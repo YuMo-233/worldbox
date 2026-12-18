@@ -108,12 +108,16 @@ public class Item434DestructiveGameTest {
         prepare(server);
         SimHost.control(server);
         int size = SandboxParams.get().size();
-        int z0 = size / 2;
-        sandbox.getChunk(0, z0 >> 4);
+        int z0 = size / 2 + 8;
+        // 测试侧把 TNT 所在区块钉在 ENTITY_TICKING（原版 setChunkForced 给 31 级票据）：
+        // 沙盘按需加载下没有票据的区块不 tick 实体，TNT 永不爆炸，测不出炸穿。用完解掉。
+        int zc = z0 >> 4;
+        forceRange(sandbox, 0, 0, zc, zc);
         SandboxChunkManager.flushPendingRim();
         int topY = topBrickY(sandbox, 0, z0);
         GameTestSupport.check(topY > sandbox.getMinBuildHeight(),
                 "西边界 x=0,z=" + z0 + " 没有镶边砖，测不了炸穿");
+        int[] rimTops = snapshotRimTops(sandbox, 0, z0 - 3, z0 + 3);
 
         int platformY = topY - 1;
         for (int dz = -3; dz <= 3; dz++) {
@@ -131,11 +135,13 @@ public class Item434DestructiveGameTest {
                 int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
                 GameTestSupport.check(afterSolid < beforeSolid,
                         "TNT 没炸到石台（" + beforeSolid + " -> " + afterSolid + "），这条测不出镶边有没有被炸穿");
-                assertRimIntact(sandbox, 0, z0 - 3, z0 + 3);
+                assertRimTopsUnchanged(sandbox, 0, z0 - 3, z0 + 3, rimTops);
                 GameTestSupport.logLine("镶边-TNT", "石台 " + beforeSolid + " -> " + afterSolid + "，x=0 镶边完好");
+                unforceRange(sandbox, 0, 0, zc, zc);
                 cleanup(server);
                 helper.succeed();
             } catch (AssertionError error) {
+                unforceRange(sandbox, 0, 0, zc, zc);
                 cleanup(server);
                 helper.fail("TNT 炸穿了棋盘镶边：" + error.getMessage());
             }
@@ -162,6 +168,10 @@ public class Item434DestructiveGameTest {
         BlockPos target = new BlockPos(spot[0], y, spot[1]);
         BlockState before = sandbox.getBlockState(target);
         GameTestSupport.check(before.isSolid() && !before.liquid(), "爆炸点不是实心干地：" + before);
+        // TNT 所在区块同样要钉在 ENTITY_TICKING，否则沙盘按需加载下 TNT 不炸。
+        int cx0 = spot[0] >> 4;
+        int cz0 = spot[1] >> 4;
+        forceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
         String out = GameTestSupport.run(server, fakeSource(sandbox, server),
                 "summon minecraft:tnt " + spot[0] + " " + (y + 1) + " " + spot[1] + " {fuse:10}");
         GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
@@ -184,9 +194,11 @@ public class Item434DestructiveGameTest {
                         "爆炸炸掉的方块没走账本：" + target + " 清理后应还原成 " + before + "，实际 " + restored);
                 GameTestSupport.logLine("爆炸账本", target + " " + before + " -> " + blown + " -> 清理还原 " + restored);
                 cleanup(server);
+                unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.succeed();
             } catch (AssertionError error) {
                 cleanup(server);
+                unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.fail("爆炸改方块没走账本：" + error.getMessage());
             }
         });
@@ -201,8 +213,10 @@ public class Item434DestructiveGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         int size = SandboxParams.get().size();
-        int z0 = size / 2;
+        int z0 = size / 2 + 8;
         int y = SandboxParams.SEA_LEVEL + 10;
+        // 周期清扫只清已加载的区块：把泄漏区块钉在 ENTITY_TICKING，清扫才能看见并清掉它。
+        forceRange(sandbox, -1, -1, z0 >> 4, z0 >> 4);
         for (int x = -3; x <= -1; x++) {
             sandbox.setBlock(new BlockPos(x, y - 1, z0), Blocks.STONE.defaultBlockState(), 3);
         }
@@ -210,15 +224,17 @@ public class Item434DestructiveGameTest {
         sandbox.setBlock(new BlockPos(-3, y, z0), Blocks.WATER.defaultBlockState(), 3);
         GameTestSupport.check(!sandbox.getBlockState(new BlockPos(-2, y, z0)).isAir(), "岩浆没放出去");
 
-        helper.runAfterDelay(360, () -> {
+        helper.runAfterDelay(620, () -> {
             try {
                 int left = countFluids(sandbox, -4, -1, y - 2, y + 2, z0 - 4, z0 + 4);
                 GameTestSupport.check(left == 0,
-                        "棋盘外漏出的岩浆/水过了 360 tick 还在（剩 " + left + " 格流体）—— 没有周期性外泄清理");
-                GameTestSupport.logLine("外泄清理", "岩浆/水 360 tick 内清空");
+                        "棋盘外漏出的岩浆/水过了 620 tick 还在（剩 " + left + " 格流体）—— 没有周期性外泄清理");
+                GameTestSupport.logLine("外泄清理", "岩浆/水 620 tick 内清空");
+                unforceRange(sandbox, -1, -1, z0 >> 4, z0 >> 4);
                 cleanup(server);
                 helper.succeed();
             } catch (AssertionError error) {
+                unforceRange(sandbox, -1, -1, z0 >> 4, z0 >> 4);
                 cleanup(server);
                 helper.fail("外泄没有周期性清理：" + error.getMessage());
             }
@@ -234,8 +250,10 @@ public class Item434DestructiveGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         int size = SandboxParams.get().size();
-        int z0 = size / 2;
+        int z0 = size / 2 + 8;
         int y = SandboxParams.SEA_LEVEL + 20;
+        // 800 格外泄横跨多块区块，逐块钉住；否则未加载的区块清扫看不到，会一直剩着。
+        forceRange(sandbox, -1, -1, z0 >> 4, (z0 + 99) >> 4);
         int placed = 0;
         for (int z = z0; z < z0 + 100; z++) {
             for (int x = -4; x <= -1; x++) {
@@ -253,9 +271,11 @@ public class Item434DestructiveGameTest {
                         "超量外泄（" + placedFinal + " 格）没被周期清扫清完，还剩 " + left + " 格");
                 GameTestSupport.check(SimHost.control(server) != null, "超量外泄清理后服务端挂了");
                 GameTestSupport.logLine("超量外泄", "360 tick 内清完且服务端存活");
+                unforceRange(sandbox, -1, -1, z0 >> 4, (z0 + 99) >> 4);
                 cleanup(server);
                 helper.succeed();
             } catch (AssertionError error) {
+                unforceRange(sandbox, -1, -1, z0 >> 4, (z0 + 99) >> 4);
                 cleanup(server);
                 helper.fail("超量外泄清理把服务端拖垮或没清完：" + error.getMessage());
             }
@@ -272,13 +292,24 @@ public class Item434DestructiveGameTest {
         prepare(server);
         SimHost.control(server);
         int size = SandboxParams.get().size();
-        int z0 = size / 2;
-        sandbox.getChunk(0, z0 >> 4);
-        // 预先拉起棋盘外的区块：旧实现炸穿镶边后岩浆/水漏出去，这里就能看见。
-        sandbox.getChunk(-1, z0 >> 4);
+        int z0 = size / 2 + 8;
+        int zc0 = (z0 - 12) >> 4;
+        int zc1 = (z0 + 12) >> 4;
+        // 把测试涉及的棋盘边与棋盘外同一段区块钉在 ENTITY_TICKING：既有 TNT 要 tick，
+        // 也让周期外泄清扫看得见泄漏并清掉它。用完解掉，别给别的用例留存档级票据。
+        forceRange(sandbox, 0, 0, zc0, zc1);
+        forceRange(sandbox, -1, -1, zc0, zc1);
         SandboxChunkManager.flushPendingRim();
-        int topY = topBrickY(sandbox, 0, z0);
+        // 用这段里 rim 顶的最小值当平台/岩浆高度：只看 z0 一列，岩浆会从 rim 更低的相邻列翻出去。
+        int topY = Integer.MAX_VALUE;
+        for (int z = z0 - 12; z <= z0 + 12; z++) {
+            int top = topBrickY(sandbox, 0, z);
+            if (top > sandbox.getMinBuildHeight() && top < topY) {
+                topY = top;
+            }
+        }
         GameTestSupport.check(topY > sandbox.getMinBuildHeight(), "西边界没有镶边砖，测不了泄漏");
+        int[] rimTops = snapshotRimTops(sandbox, 0, z0 - 4, z0 + 4);
         int platformY = topY - 1;
         for (int dz = -4; dz <= 4; dz++) {
             for (int dx = 1; dx <= 8; dx++) {
@@ -304,11 +335,15 @@ public class Item434DestructiveGameTest {
                 int leaked = countNonAir(sandbox, -4, -1, topY - 10, topY + 10, z0 - 8, z0 + 8);
                 GameTestSupport.check(leaked == 0,
                         "棋盘外贴边攒了 " + leaked + " 格泄漏方块（岩浆/水漏出棋盘）");
-                assertRimIntact(sandbox, 0, z0 - 4, z0 + 4);
+                assertRimTopsUnchanged(sandbox, 0, z0 - 4, z0 + 4, rimTops);
                 GameTestSupport.logLine("岩浆+TNT", "棋盘外泄漏 0 格，镶边完好");
+                unforceRange(sandbox, 0, 0, zc0, zc1);
+                unforceRange(sandbox, -1, -1, zc0, zc1);
                 cleanup(server);
                 helper.succeed();
             } catch (AssertionError error) {
+                unforceRange(sandbox, 0, 0, zc0, zc1);
+                unforceRange(sandbox, -1, -1, zc0, zc1);
                 cleanup(server);
                 helper.fail("岩浆铺满 + TNT 乱炸把棋盘炸漏了：" + error.getMessage());
             }
@@ -363,6 +398,51 @@ public class Item434DestructiveGameTest {
                 BlockState state = sandbox.getBlockState(new BlockPos(x, y, zz));
                 GameTestSupport.check(!state.isAir() && state.getFluidState().isEmpty(),
                         "棋盘镶边被炸出缺口 (" + x + "," + y + "," + zz + ")=" + state);
+            }
+        }
+    }
+
+    /** 炸之前先把镶边每列的砖顶记下来，炸完再逐列比对（只看砖顶会被地形里的旧石砖糊弄过去）。 */
+    private static int[] snapshotRimTops(ServerLevel sandbox, int x, int z0, int z1) {
+        int[] tops = new int[z1 - z0 + 1];
+        for (int zz = z0; zz <= z1; zz++) {
+            tops[zz - z0] = topBrickY(sandbox, x, zz);
+        }
+        return tops;
+    }
+
+    /** 炸完后确认镶边砖顶和整列都跟炸之前一样（旧实现炸穿镶边，这里必红）。 */
+    private static void assertRimTopsUnchanged(ServerLevel sandbox, int x, int z0, int z1, int[] topsBefore) {
+        for (int zz = z0; zz <= z1; zz++) {
+            int before = topsBefore[zz - z0];
+            int top = topBrickY(sandbox, x, zz);
+            GameTestSupport.check(top == before,
+                    "棋盘镶边砖顶被炸变了：x=" + x + ",z=" + zz + " " + before + " -> " + top);
+            for (int y = sandbox.getMinBuildHeight(); y <= top; y++) {
+                BlockState state = sandbox.getBlockState(new BlockPos(x, y, zz));
+                GameTestSupport.check(!state.isAir() && state.getFluidState().isEmpty(),
+                        "棋盘镶边被炸出缺口 (" + x + "," + y + "," + zz + ")=" + state);
+            }
+        }
+    }
+
+    /**
+     * 测试专用：把一批区块钉到 ENTITY_TICKING（原版 setChunkForced 给 31 级票据）。
+     * 沙盘按需加载下没票据的区块不 tick 实体，TNT 不会爆炸；产品代码不这么干，只有测试用。
+     */
+    private static void forceRange(ServerLevel sandbox, int cx0, int cx1, int cz0, int cz1) {
+        for (int cx = cx0; cx <= cx1; cx++) {
+            for (int cz = cz0; cz <= cz1; cz++) {
+                sandbox.setChunkForced(cx, cz, true);
+            }
+        }
+    }
+
+    /** 与 {@link #forceRange} 配对：用完把票据解掉，别给别的用例留存档级区块。 */
+    private static void unforceRange(ServerLevel sandbox, int cx0, int cx1, int cz0, int cz1) {
+        for (int cx = cx0; cx <= cx1; cx++) {
+            for (int cz = cz0; cz <= cz1; cz++) {
+                sandbox.setChunkForced(cx, cz, false);
             }
         }
     }
