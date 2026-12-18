@@ -12,6 +12,7 @@ uniform float AtmosTimeTint;  // 晨昏色调（默认 0）
 uniform float PostTonemap;    // 高光软压缩（默认 0）
 uniform float PostDof;        // 移轴景深（默认 0）
 uniform float AtmosTime;      // 世界昼夜时间（tick）
+uniform float PostProbe;      // 诊断探针：1=整帧品红（默认 0，仅排障用）
 
 in vec2 texCoord;
 
@@ -46,6 +47,11 @@ vec3 tonemapSoft(vec3 c) {
 }
 
 void main() {
+    // 诊断探针（默认关）：PostProbe=1 时整帧直接吐纯品红，判定后期输出到底有没有上屏。
+    if (PostProbe > 0.5) {
+        fragColor = vec4(1.0, 0.0, 1.0, 1.0);
+        return;
+    }
     vec2 uv = texCoord;
     vec3 base = texture(DiffuseSampler, uv).rgb;
 

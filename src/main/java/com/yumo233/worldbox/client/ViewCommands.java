@@ -178,6 +178,10 @@ public final class ViewCommands {
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
                                 .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
                         .then(Commands.literal("status").executes(context -> fxStatus(context.getSource())))
+                        // 诊断探针（排障用，默认关）：整帧吐品红，判定后期输出有没有上屏。
+                        .then(Commands.literal("probe")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "probe", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "probe", false))))
                         .then(Commands.literal("atmos")
                                 .then(Commands.literal("haze")
                                         .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "haze", true)))
@@ -1056,6 +1060,7 @@ public final class ViewCommands {
             case "tint" -> ViewFx.setTimeTint(on);
             case "tonemap" -> ViewFx.setTonemap(on);
             case "dof" -> ViewFx.setDof(on);
+            case "probe" -> ViewFx.setProbe(on);
             default -> {
                 source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
                 return 0;

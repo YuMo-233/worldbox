@@ -29,6 +29,7 @@ public final class ViewFx {
     private static volatile int timeTintOverride = -1;
     private static volatile int tonemapOverride = -1;
     private static volatile int dofOverride = -1;
+    private static volatile int probeOverride = -1;
 
     private ViewFx() {
     }
@@ -73,6 +74,11 @@ public final class ViewFx {
         dofOverride = on ? 1 : 0;
     }
 
+    /** 诊断探针：后期链 fragColor 直接吐纯品红，用来判定后期输出是否上屏（默认关）。 */
+    public static void setProbe(boolean on) {
+        probeOverride = on ? 1 : 0;
+    }
+
     public static void resetOverrides() {
         parallaxOverride = Double.NaN;
         rippleOverride = -1;
@@ -84,6 +90,7 @@ public final class ViewFx {
         timeTintOverride = -1;
         tonemapOverride = -1;
         dofOverride = -1;
+        probeOverride = -1;
     }
 
     public static double parallax() {
@@ -133,6 +140,10 @@ public final class ViewFx {
         return on && quality() >= QUALITY_MID;
     }
 
+    public static boolean probe() {
+        return probeOverride == 1;
+    }
+
     public static String statusLine() {
         int q = quality();
         String qName = q >= QUALITY_HIGH ? "high" : (q >= QUALITY_MID ? "mid" : "low");
@@ -140,7 +151,7 @@ public final class ViewFx {
                 "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d",
                 qName, q, parallax(), waterRipple() ? 1 : 0, waterDepth() ? 1 : 0, waterFoam() ? 1 : 0,
                 atmosHaze() ? 1 : 0, atmosCloudShadow() ? 1 : 0, atmosTimeTint() ? 1 : 0,
-                postTonemap() ? 1 : 0, postDof() ? 1 : 0);
+                postTonemap() ? 1 : 0, postDof() ? 1 : 0, probe() ? 1 : 0);
     }
 
     private static double clamp(double value, double min, double max) {

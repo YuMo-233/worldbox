@@ -61,6 +61,7 @@ public final class PostFxLayer {
             chain.setUniform("AtmosTimeTint", ViewFx.atmosTimeTint() ? 1.0F : 0.0F);
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
             chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
+            chain.setUniform("PostProbe", ViewFx.probe() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTime", (float) dayTime);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
