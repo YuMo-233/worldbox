@@ -6,6 +6,8 @@
   `git diff --name-only origin/master...HEAD | grep -E '^src/'` 无命中。
 - 本机零 JVM：本轮所有拍图与 GameTest 全在云端（不占 mcgate，本机未起任何客户端）。
 
+> **复测口径**：下文的 `#panel` 矩形、`panel off` 构造步骤与 PASS/FAIL 属于本次取证。左侧 `#panel` 已退役；`place-confirm-look.sh` 的 G-PCF-07 检查确认框与 `#eventlog`、右上 `#selpanel` 是否相交，不再先执行 `/worldbox ui panel off`。该开关只会隐藏右上面板。旧窄档交叠结果不能代替按实际日志顶边重新取数。
+
 ## 结论（一句话）
 
 宽档（GUI 768×432）**22 PASS / 0 FAIL / 0 SKIP**：确认框既不被事件日志压住、也不被左上城市信息压住；提示行与说明行都不越框；名牌不被压、也不被整块盖住。

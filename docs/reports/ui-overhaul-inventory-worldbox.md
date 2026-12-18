@@ -1,7 +1,9 @@
 # worldbox AUI 界面盘点（Item 351 子任务 A）
 
-> 本文件只记录**现状**与**可复用资产**。不含设计判断、不含改版建议（那属于下一阶段）。
+> 本文件只记录**盘点时的现状**与**可复用资产**。不含设计判断、不含改版建议（那属于下一阶段）。
 > 每一个结论都带 `file:line`；凡聚合数字（文件数、行数、颜色数）全部由 `scripts/ui-inventory/` 下的脚本生成，报告直接粘贴脚本输出。
+>
+> **HUD 盘点差异**：左侧 `#panel`（`selection.html` / `.wb-panel`）及其 `AuiHud` 生命周期已移除；选中城市或军队时只用右上 `#selpanel`（`panel.html`），`/worldbox ui panel on|off` 只控制这块。共享的 `.wb-row` / `.wb-title` / `.wb-key` / `.wb-val` 仍可复用。覆盖层预算只供 `#eventlog` 与 `#selpanel` 使用；事件日志不再避让左侧面板。见[左侧面板退役报告](item414-retire-left-panel.md)。下文的文件清单、行号、计数与布局约束均保留盘点时的口径。
 
 ## 0. 取证方式与脚本
 
