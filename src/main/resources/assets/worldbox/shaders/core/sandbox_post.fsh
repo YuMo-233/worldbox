@@ -40,6 +40,9 @@ uniform int ToneCount;        // 调色板颜色数量
 uniform float ToneCutoff;     // PixelLook 的 cutoff
 uniform float ToneAmount;     // PixelLook 的 amount（抖动强度）
 uniform int StopCount;        // 阶梯 stops 的数量（恒为 3）
+uniform float AtmosCloudShadow;  // Item 384 Phase B：云影（默认 0）
+uniform float AtmosTime;         // 世界昼夜时间（tick）
+uniform sampler2D CloudTex;     // Item 384 Phase B：烘好的 512×512 可平铺云图（3 阶值噪声，R 通道）
 // 阶梯位置拆成三个标量：小长度数组（count 2..4）在 1.21.1 的 Uniform 上传链上会变成 vecN
 // 走 glUniformN，实测 ToneStops[3] 传不到 GPU（量到恒为 0，害得 share 除零）。标量最稳。
 uniform float Stop0;
@@ -78,6 +81,9 @@ float stopAt(int i) {
     }
     return i == 1 ? Stop1 : Stop2;
 }
+
+// Item 384 Phase B 云影：世界锁 2D 值噪声。
+// 云影的 3 阶值噪声烘在 CPU 侧（见 SandboxPixelRenderer.cloudShadowTexture），这里不再逐像素算。
 
 void main() {
     // 采样坐标：近段画布铺满屏幕，uv 就是 vUv；中远 / 最远段画布跟世界锁死（一格一像素、
@@ -237,6 +243,18 @@ void main() {
     float dithered = 1.0;
     // 近黑像素（darkVoid）在这里也保持原色：俯瞰段不换成地形平均色，后面的领土叠加照旧
     vec3 base = darkVoid ? color : mix(color, avg * dithered, q);
+
+    // Item 384 Phase B：云影（量化之后叠，世界锁）。3 阶值噪声烘成一张可平铺的 512×512 云图
+    // （整张地图 = 一个平铺周期，CloudTex 的 R 通道），这里只采一次：逐像素算 3 阶噪声在软件
+    // 渲染下要吃一倍帧时间（实测 53ms → 106ms）。覆盖约 0.35、漂移 0.4 格/秒、乘 0.80~1.0。
+    if (AtmosCloudShadow > 0.5) {
+        // 噪声格坐标口径是 uv*256，漂移按同一口径换算回 uv（除以 256 格/张）
+        vec2 cuv = uv + vec2(AtmosTime * 0.02, AtmosTime * 0.012) / 256.0;
+        float n = texture(CloudTex, cuv).r;
+        float cover = smoothstep(0.55, 0.9, n);
+        base *= 1.0 - cover * 0.20;
+    }
+
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
     // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
     // 领土层和地形共用同一套采样坐标：近段画布铺满屏幕，直接采 vUv；世界锁死时采世界映射后的 uv

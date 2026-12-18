@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.postfx;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.client.Minecraft;
@@ -53,6 +54,13 @@ public final class PostFxLayer {
                 chain.resize(lastWidth, lastHeight);
             }
             chain.setUniform("Shock", PostFxState.shock());
+            // Item 384 Phase B：大气 + 后处理质感开关（默认关）。时间用世界昼夜时间，场景冻结后是定值。
+            long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
+            chain.setUniform("AtmosHaze", ViewFx.atmosHaze() ? 1.0F : 0.0F);
+            chain.setUniform("AtmosTimeTint", ViewFx.atmosTimeTint() ? 1.0F : 0.0F);
+            chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
+            chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
+            chain.setUniform("AtmosTime", (float) dayTime);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);

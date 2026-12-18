@@ -177,7 +177,24 @@ public final class ViewCommands {
                                 .then(Commands.literal("low").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_LOW)))
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
                                 .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
-                        .then(Commands.literal("status").executes(context -> fxStatus(context.getSource()))))
+                        .then(Commands.literal("status").executes(context -> fxStatus(context.getSource())))
+                        .then(Commands.literal("atmos")
+                                .then(Commands.literal("haze")
+                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "haze", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "haze", false))))
+                                .then(Commands.literal("cloud")
+                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "cloud", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "cloud", false))))
+                                .then(Commands.literal("tint")
+                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "tint", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "tint", false)))))
+                        .then(Commands.literal("post")
+                                .then(Commands.literal("tonemap")
+                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "tonemap", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "tonemap", false))))
+                                .then(Commands.literal("dof")
+                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "dof", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dof", false))))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
                 // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
@@ -1025,6 +1042,22 @@ public final class ViewCommands {
             case "foam" -> ViewFx.setFoam(on);
             default -> {
                 source.sendFailure(Component.literal("未知的水体效果：" + key));
+                return 0;
+            }
+        }
+        replyFx(source);
+        return 1;
+    }
+
+    private static int fxToggle2(CommandSourceStack source, String key, boolean on) {
+        switch (key) {
+            case "haze" -> ViewFx.setHaze(on);
+            case "cloud" -> ViewFx.setCloud(on);
+            case "tint" -> ViewFx.setTimeTint(on);
+            case "tonemap" -> ViewFx.setTonemap(on);
+            case "dof" -> ViewFx.setDof(on);
+            default -> {
+                source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
                 return 0;
             }
         }

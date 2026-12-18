@@ -13,7 +13,12 @@
             "intarget": "swap",
             "outtarget": "minecraft:main",
             "uniforms": [
-                { "name": "Shock", "values": [ 0.0 ] }
+                { "name": "Shock", "values": [ 0.0 ] },
+                { "name": "AtmosHaze", "values": [ 0.0 ] },
+                { "name": "AtmosTimeTint", "values": [ 0.0 ] },
+                { "name": "PostTonemap", "values": [ 0.0 ] },
+                { "name": "PostDof", "values": [ 0.0 ] },
+                { "name": "AtmosTime", "values": [ 0.0 ] }
             ]
         }
     ]

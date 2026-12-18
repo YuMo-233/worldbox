@@ -131,6 +131,35 @@ public class Config {
                     "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
             .defineInRange("sandbox.quality", 1, 0, 2);
 
+    // ---- 沙盘大气 + 后处理质感（Item 384 Phase B）----
+    // 距离雾 / 云影 / 晨昏色调 / tonemap / 移轴景深。默认全部关闭：旧场景（post-fx / pixel-bands 默认关）
+    // 零回归；新场景用 /worldbox view fx atmos/post ... 显式打开。推荐值见
+    // docs/reports/sandbox-view-render-quality-research.md §4/§5。
+    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_HAZE = BUILDER
+            .comment("距离雾（近地平化）：sandbox_fx.fsh 屏幕空间径向把外圈往雾色混（默认关）。",
+                    "Distance haze for the overhead view (default off).")
+            .define("sandbox.atmosHaze", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_CLOUD_SHADOW = BUILDER
+            .comment("云影：sandbox_post.fsh 量化之后按地图 uv 叠世界锁云影（默认关；需要 MID 及以上）。",
+                    "Cloud shadow applied after quantization in sandbox_post.fsh (default off; needs MID+).")
+            .define("sandbox.atmosCloudShadow", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_TIME_TINT = BUILDER
+            .comment("晨昏色调：sandbox_fx.fsh 按世界时间做昼/暮/夜三段插值（默认关，回到旧固定暖调）。",
+                    "Time-of-day tint: three-segment day/dusk/night interpolation (default off, old warm tint).")
+            .define("sandbox.atmosTimeTint", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_POST_TONEMAP = BUILDER
+            .comment("tonemap：sandbox_fx.fsh 只对高光段做软压缩 x/(x+k)（默认关，保留硬边）。",
+                    "Tonemap: soft-highlight compression x/(x+k) on the bright end (default off).")
+            .define("sandbox.postTonemap", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_POST_DOF = BUILDER
+            .comment("移轴景深：sandbox_fx.fsh 屏幕中心带清晰、上下边缘模糊（默认关；需要 MID 及以上）。",
+                    "Tilt-shift depth of field: sharp center band, blurred top/bottom edges (default off; needs MID+).")
+            .define("sandbox.postDof", false);
+
     // ---- 居民实体层（Item 110 B4 / G211-9）----
     // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。
     public static final ModConfigSpec.IntValue RESIDENT_ENTITY_CAP = BUILDER

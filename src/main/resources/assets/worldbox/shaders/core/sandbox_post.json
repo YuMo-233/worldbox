@@ -4,7 +4,8 @@
   "samplers": [
     { "name": "ArtColor" },
     { "name": "ArtDepth" },
-    { "name": "TerritoryColor" }
+    { "name": "TerritoryColor" },
+    { "name": "CloudTex" }
   ],
   "uniforms": [
     { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
@@ -37,6 +38,8 @@
     { "name": "Quantize", "type": "float", "count": 1, "values": [1.0] },
     { "name": "SpritePass", "type": "int", "count": 1, "values": [0] },
     { "name": "DitherOff", "type": "int", "count": 1, "values": [0] },
-    { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    { "name": "AtmosCloudShadow", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "AtmosTime", "type": "float", "count": 1, "values": [0.0] }
   ]
 }
