@@ -1,8 +1,11 @@
 package com.yumo233.worldbox.sandbox;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -20,12 +23,14 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 
 /**
@@ -49,6 +54,10 @@ public final class SandboxChunkManager {
     private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
     /** 树方块变动过的区块（{@link ChunkPos#toLong()}），主线程 tick 里连同四邻排队重扫。 */
     private static final Set<Long> dirtyTreeChunks = new LinkedHashSet<>();
+    /** 爆炸前抓到的方块快照（pos -> 旧状态），下一 tick 主线程里对账入账。 */
+    private static final Map<Long, BlockState> pendingExplosionBefore = new LinkedHashMap<>();
+    /** 单 tick 最多对账多少格（超量保护：TNT 乱炸也不会把一帧吃满）。 */
+    private static final int MAX_EXPLOSION_LEDGER_PER_TICK = 4096;
     /** 已经铺完的镶边区块数，铺完时打一行日志。 */
     private static int rimPlacedChunks;
     /** 排队时见到的沙盘层；按需加载下第一次有沙盘区块加载就是它。 */
@@ -92,6 +101,7 @@ public final class SandboxChunkManager {
     private static void reset() {
         sandboxLevel = null;
         pendingRimChunks.clear();
+        pendingExplosionBefore.clear();
         rimPlacedChunks = 0;
         SandboxTreeIndex.reset();
     }
@@ -171,6 +181,71 @@ public final class SandboxChunkManager {
         dirtyTreeChunks.add(pos.toLong());
     }
 
+    /**
+     * TNT 等爆炸在沙盘里的处理（Item 434）：
+     *
+     * <ol>
+     *   <li>棋盘镶边是封死棋盘的墙，爆炸一律不许动 —— 从受影响列表里剔掉，并把所在边区块排回重铺（双保险）；</li>
+     *   <li>其余会被炸到的格子先记下爆炸前状态，下一 tick 对账：真被炸掉的格子进
+     *       {@link CityBuilder} 账本（城里的格子排回重建，城外的地形记进外部账本、清理时还原）。</li>
+     * </ol>
+     */
+    @SubscribeEvent
+    public static void onExplosionDetonate(ExplosionEvent.Detonate event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level)) {
+            return;
+        }
+        List<BlockPos> affected = event.getAffectedBlocks();
+        if (affected.isEmpty()) {
+            return;
+        }
+        sandboxLevel = level;
+        SandboxParams params = SandboxParams.get();
+        int size = params.size();
+        List<BlockPos> kept = new ArrayList<>(affected.size());
+        for (BlockPos pos : affected) {
+            int x = pos.getX();
+            int z = pos.getZ();
+            if (x == 0 || x == size - 1 || z == 0 || z == size - 1) {
+                // 镶边：拦下来，所在边区块排回重铺，炸不穿。
+                ChunkPos chunkPos = new ChunkPos(x >> 4, z >> 4);
+                if (params.containsChunk(chunkPos.x, chunkPos.z)) {
+                    pendingRimChunks.add(chunkPos.toLong());
+                }
+                continue;
+            }
+            if (x < 0 || x >= size || z < 0 || z >= size) {
+                continue;
+            }
+            BlockState before = level.getBlockState(pos);
+            if (before.isAir()) {
+                continue;
+            }
+            if (before.is(BlockTags.LOGS) || before.is(BlockTags.LEAVES)) {
+                markTreesDirty(new ChunkPos(x >> 4, z >> 4));
+            }
+            pendingExplosionBefore.putIfAbsent(pos.asLong(), before);
+            kept.add(pos);
+        }
+        affected.clear();
+        affected.addAll(kept);
+    }
+
+    /** 爆炸快照对账：每 tick 限量处理，剩下的留到下一 tick（超量保护）。 */
+    private static void flushExplosionLedger(ServerLevel level) {
+        if (pendingExplosionBefore.isEmpty()) {
+            return;
+        }
+        Map<Long, BlockState> batch = new LinkedHashMap<>();
+        Iterator<Map.Entry<Long, BlockState>> it = pendingExplosionBefore.entrySet().iterator();
+        while (it.hasNext() && batch.size() < MAX_EXPLOSION_LEDGER_PER_TICK) {
+            Map.Entry<Long, BlockState> entry = it.next();
+            batch.put(entry.getKey(), entry.getValue());
+            it.remove();
+        }
+        CityBuilder.recordExplosionChanges(level, batch);
+    }
+
     /** 把攒下的脏区块连同四邻排进重扫队列。主线程 tick 里调。 */
     private static void flushDirtyTreeChunks() {
         if (dirtyTreeChunks.isEmpty() || sandboxLevel == null) {
@@ -211,6 +286,7 @@ public final class SandboxChunkManager {
         if (sandboxLevel == null) {
             return;
         }
+        flushExplosionLedger(sandboxLevel);
         flushDirtyTreeChunks();
         SandboxTreeIndex.processPending();
         if (pendingRimChunks.isEmpty()) {
