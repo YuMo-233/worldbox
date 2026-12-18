@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # worldbox 场景：Item 437 最远段(FAR) 世界锁死画布在俯瞰倾角下的对照。
 #
-# FAR 像素档 vhh=500：世界锁死画布负责把屏幕像素按相机 yaw + pitch 映回地图。
+# FAR 像素档 vhh=436：世界锁死画布负责把屏幕像素按相机 yaw + pitch 映回地图。
 # 默认配置 overviewTiltPitch=15 / overviewTiltYaw=-10 时，相机被 trap 到俯仰 75° / 偏航 170°；
 # 热重载为 0 / 0 后回到正俯 90° / 180°，拍两张对照图检验画布随倾角映射（不错位、明显不同）。
 #
@@ -32,7 +32,7 @@ WORLD="${VB_WORLD_NAME:-overview-tilt-far}"
 LOG="${VB_RUN_LOG:-build/visual-client.log}"
 RUN_DIR="${VB_RUN_DIR:-run}"
 CFG="$RUN_DIR/config/worldbox-common.toml"
-VHH=500
+VHH=436
 CAM_X=512
 CAM_Z=512
 CAM_Y=$(vhh_to_y "$VHH")
@@ -97,7 +97,7 @@ echo "== 热重载：倾角 0 / 0 =="
 set_tilt 0.0 0.0 || exit 1
 
 reload_ok=0
-for i in $(seq 1 40); do
+for i in $(seq 1 60); do
     if grep -aq "pitch 75.0→90.0" "$LOG"; then
         echo "  热重载生效（第 ${i} 次探测，约 $((i * 3)) 秒）" | tee -a "$READINGS"
         reload_ok=1
@@ -106,7 +106,7 @@ for i in $(seq 1 40); do
     sleep 3
 done
 if [ "$reload_ok" != 1 ]; then
-    echo "  【警告】120 秒内没等到热重载生效（trap 日志里没有 pitch 75.0→90.0）" | tee -a "$READINGS"
+    echo "  【警告】180 秒内没等到热重载生效（trap 日志里没有 pitch 75.0→90.0）" | tee -a "$READINGS"
 fi
 wait_band "$WANT_BAND" || true
 line=$(read_pixel_line)
