@@ -473,6 +473,10 @@ public final class FarTerrainClient {
 
     /** 画远景（老路径：直接画进主帧缓冲）。画之前换投影 + 关雾，画完恢复。 */
     public static void draw(RenderLevelStageEvent event) {
+        // Item 384：光影启用时远景层不画，避免和 Iris 的帧缓冲合成互相覆盖。
+        if (IrisCompat.active()) {
+            return;
+        }
         FarTerrainMap map = ready;
         MeshUploader.MeshHandle[] handles = regionHandles;
         if (map == null || handles == null) {
@@ -524,6 +528,10 @@ public final class FarTerrainClient {
     }
 
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
+        // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时一律不画。
+        if (IrisCompat.active()) {
+            return;
+        }
         MeshUploader.MeshHandle[] handles = regionHandles;
         FarTerrainMap map = ready;
         if (handles == null || map == null) {

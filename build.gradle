@@ -263,6 +263,9 @@ dependencies {
     // 坐标与仓库见上方 repositories 里的 Apricity（https://maven.sighs.cc/repository/maven-public/）。
     implementation "com.sighs:ApricityUI-neoforge-1.21.1:1.3.2"
 
+    // Item 384：Iris 光影 API（可选模组，仅编译期类型；运行期由 ModList 守卫 + catch 兜底，绝不打进 jar）
+    compileOnly "maven.modrinth:iris:1.8.14-beta.1+1.21.1-neoforge"
+
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。
     //

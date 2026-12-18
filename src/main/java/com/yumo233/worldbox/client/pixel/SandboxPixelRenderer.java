@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -66,11 +67,15 @@ public final class SandboxPixelRenderer {
      * 应急开关：{@code -Dworldbox.sandboxPixelLook.off=true} 时远景层退回改动前的直画路径。
      * 门禁 G23/G24 的「改动前」对照图就是靠它拍的，同一份构建里切换，避免比两个构建。
      *
+     * <p>Item 384：Iris 光影包在用时同样退回旧路径 —— 自绘 / 像素 / 过渡 shader 会和 Iris 合成
+     * 打架，而旧路径里的远景 / 精灵 / 纸片层各自被 {@code IrisCompat.active()} 挡掉，
+     * 最后就是「不画自绘、原版地形交给 Iris 受光」。</p>
+     *
      * <p>每帧读一次系统属性而不是存成常量：单机里 {@code /worldbox debug pixel off} 能在不重启客户端的情况下
      * 切回改动前的观感，拍对照图省一次启动。</p>
      */
     public static boolean disabled() {
-        return Boolean.getBoolean("worldbox.sandboxPixelLook.off");
+        return Boolean.getBoolean("worldbox.sandboxPixelLook.off") || IrisCompat.active();
     }
 
     /** 调试输出模式，见 {@code sandbox_post.fsh} 里的 {@code DebugMode}。 */

@@ -62,9 +62,11 @@
 - **沙盒相机**：`SandboxCameraController.java:59` `LOCKED_PITCH = 90.0F`（正俯 90°），`:97-117` 锁 yaw+pitch；`ViewState.java:271` 仅在纯俯瞰段生效。投影：`GameRendererMixin.java:46-72` 包 `GameRenderer.getProjectionMatrix(double)` 的返回值，按 `ProjectionMorph` 混合正交/透视，正交近远面 `ORTHO_NEAR/ORTHO_FAR`。
 - **后处理链**：`PostFxLayer.java:22-24` 指向 `assets/worldbox/shaders/post/sandbox_post.json`，在 `AFTER_LEVEL`（`:34-36`）`new PostChain(...)`（`:45`）→ `chain.process(...)`（`:55-56`）；该 json 的第二个 pass 是自建程序 `worldbox:sandbox_fx`（`assets/worldbox/shaders/program/sandbox_fx.{json,vsh,fsh}`，uniform `Shock`）。
 - **名牌**：`NameplateRenderer.java:293` 挂 `AFTER_LEVEL`；用**自建 RenderType + 原版 shader shard**：贴图牌 `worldbox_plate_textured`（`:1809-1827`，`POSITION_COLOR_TEX_LIGHTMAP` + `RenderStateShard.RENDERTYPE_TEXT_SHADER` + `NO_DEPTH_TEST`/`COLOR_WRITE`），纯色牌 `worldbox_plate_solid`（`:2170-2186`，`POSITION_COLOR` + `RenderStateShard.POSITION_COLOR_SHADER`）。
-- **屏蔽原版地形**：`LevelRendererMixin.java:30-47`（priority 1500）在 `renderSectionLayer` HEAD 取消 `solid/cutoutMipped/cutout/translucent/tripwire` 五档（沙盘俯瞰且 `ViewState.HIDE_REAL_BLOCKS` 时）。
+- **屏蔽原版地形**：`LevelRendererMixin.java:35-54`（priority 1500）在 `renderSectionLayer` HEAD 取消 `solid/cutoutMipped/cutout/translucent/tripwire` 五档（沙盘俯瞰且 `ViewState.HIDE_REAL_BLOCKS` 时）；`IrisCompat.active()` 为 true 时放行，`ViewState.HIDE_REAL_BLOCKS` 不再隐藏这些地形层。
 
 ## 4. 光影包启用后的预期行为（源码级依据）
+
+本节说明 Iris 对原版与自建渲染路径的处理；worldbox 在光影包启用时实际走的回落路径见 §5 方案 A。
 
 ### 4.1 Iris 会替换原版 core shader
 
@@ -85,7 +87,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 - `ShadowRenderer.renderShadows`（`common/src/main/java/net/irisshaders/iris/shadows/ShadowRenderer.java:363-592`）只画：区块层 `RenderType.solid()/cutout()/cutoutMipped()`（`:470-472`）与 `translucent()`（`:551`）、实体（`:514` `renderEntities`）、方块实体（`:528-530` `ShadowRenderingState.renderBlockEntities`）。整条路径**不调用 `LevelRenderer.renderLevel`**，因此 NeoForge `RenderLevelStageEvent` 的各个阶段（worldbox 的 AFTER_SKY/AFTER_ENTITIES/AFTER_LEVEL 全部依赖它）在阴影通道不会触发。
 - 唯一例外：NeoForge 侧 Iris 为了 Immersive Engineering 硬编码补发**一条**合成 `AFTER_BLOCK_ENTITIES` 事件（`neoforge/src/main/java/net/irisshaders/iris/mixin/forge/MixinShadowRenderer.java:39-50`），worldbox 不受影响，但也说明监听 `AFTER_BLOCK_ENTITIES` 的 mod 在阴影通道会被多调一次。
-- 叠加 worldbox 自己的 `LevelRendererMixin`（`LevelRendererMixin.java:30-47`）：它取消 `renderSectionLayer`，而 `ShadowRenderer` 走的正是 `levelRenderer.invokeRenderSectionLayer(...)` → 沙盘俯瞰 `HIDE_REAL_BLOCKS=true` 期间，**连原版地形都不进 shadow map**，光影包的地形投影在沙盘视图里没有来源（要改需在 `ShadowRenderer.ACTIVE` 时放行，但会真方块+远 LOD 双画，见 §8）。
+- 如果仍按非兼容路径取消原版地形层，`ShadowRenderer` 走的 `levelRenderer.invokeRenderSectionLayer(...)` 也会受影响：沙盘俯瞰 `HIDE_REAL_BLOCKS=true` 期间，**连原版地形都不进 shadow map**。方案 A 在光影包在用时放行原版地形，并关闭远景 LOD，避免两套地形双画。
 - 结论：自绘几何（远景/精灵/点/旗帜/像素层/过渡/名牌）**不进 shadow map**，也不写包的任何 gbuffer（depth/color 被 mask）；只有原版 `RenderType`（近景居民模型、原版地形在沙盘关闭时）会投影。
 
 ### 4.4 后处理链与名牌
@@ -96,15 +98,15 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 ## 5. 改造方案（至少 2 条）
 
-### 方案 A：`IrisApi.isShaderPackInUse()` 时切 fallback（推荐先做）
+### 方案 A：`IrisApi.isShaderPackInUse()` 时切 fallback
 
-做法：新增 `IrisCompat`（`ModList.get().isLoaded("iris")` 守卫，缓存 `IrisApi.getInstance().isShaderPackInUse()` 结果，可在 `ClientTickEvent.Post` 每 20 tick 刷新），光影在用时：
-- 关闭像素风/视界过渡（`SandboxPixelRenderer.disabled()` 分支、`ViewTransition` 不画全屏 shader）；
-- 远景自绘层不画（`FarTerrainClient`、`FarSpriteRenderer`、`ResidentRenderer` 中档、`BuildGrowthLayer`、`PixelDotLayer` 直接 return）；
-- `LevelRendererMixin` 在光影在用时**不 cancel** `renderSectionLayer`，让原版地形（会被 Iris 接管并正常投影/受光）顶上；`ViewState.HIDE_REAL_BLOCKS` 不再生效；
-- 名牌不受影响（原版 shard 已被 Iris 接管）。
+`IrisCompat` 用 `ModList.get().isLoaded("iris")` 守住 `IrisApi.getInstance().isShaderPackInUse()`，在 `ClientTickEvent.Post` 每 20 tick 刷新缓存。未装 Iris 或探测异常时走普通渲染；关闭光影包后，下次刷新恢复本模自绘，无需重启。`build.gradle` 只在编译期依赖 Iris API（`compileOnly`）。光影在用时：
+- 关闭像素风/视界过渡（`SandboxPixelRenderer.disabled()` 退回直画路径，`ViewTransition` 不抓帧、不画全屏 fade）；
+- 不画远景地形/海面、自绘精灵、生长动画和点层（`FarTerrainClient`、`FarSpriteRenderer`、`BuildGrowthLayer`、`PixelDotLayer`）；`ResidentRenderer` 只跳过中档纸片，近景模型照常渲染；
+- `LevelRendererMixin` **不 cancel** `renderSectionLayer`，让原版方块地形交给 Iris 受光与投影；`ViewState.HIDE_REAL_BLOCKS` 在该分支不生效；
+- 名牌不走回落守卫，仍用原版 shader shard，观感可能受光影包影响（见 §4.4）。
 
-工作量：约 1–1.5 人日（1 个兼容类 + 5–6 处门卫 + 1 处 mixin 条件 + 手动/云端回归）；风险：低–中——光影下沙盘退回「原版方块俯视 + 原版地形阴影」，失去 LOD 与像素风（但至少能看、不崩、有影子）；需要实测 Sodium 0.8.13 + Iris 下 `LevelRendererMixin`（priority 1500）放行后的 mixin 顺序（Iris 也 mixin `LevelRenderer.renderSectionLayer`：`common/src/main/java/net/irisshaders/iris/mixin/MixinLevelRenderer.java`）。
+边界：沙盘俯瞰改用原版方块地形，失去 LOD 与像素风，自绘几何不接入 Iris 管线。方案 A 不依赖 `allowUnknownShaders`。Sodium 0.8.13 + Iris 下的画面与 `LevelRendererMixin`（priority 1500）放行效果仍需实测（Iris 也 mixin `LevelRenderer.renderSectionLayer`：`common/src/main/java/net/irisshaders/iris/mixin/MixinLevelRenderer.java`）。守卫位置见 [Iris 光影兼容实现报告](iris-compat-p1.md)。
 
 ### 方案 B：把自绘几何改挂 Iris 能接管的 RenderType / vanilla core shader 命名
 
@@ -112,24 +114,20 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 - B1（轻）：自建 `ShaderInstance` 取消，改用原版 shader shard 的 `RenderType`（如 `RenderType.text(...)` / `position_color` / `entityCutoutNoCull` 等），顶点格式换成 vanilla `BLOCK`/`POSITION_COLOR_LIGHTMAP` 或 Iris 扩展格式 `IrisVertexFormats.TERRAIN/ENTITY`，让 `MixinGameRenderer` 的 override 生效；同时 GLSL 改写为读 iris 的 `iris_Entity/mc_Entity` 等属性。工作量：中–大（4–8 人日，6 个 shader + 4 个顶点格式 + 精灵/地形两套批处理都要改）；风险：高（改 `FarVoxelFormat/SpriteFormat/DotFormat/BannerFormat` 与全部 Builder 的写入，`drawWithShader` 路径：Iris 只对 vanilla `RenderType` 的 shader 方法做替换，`fix` 后仍要验证扩展属性在非 Sodium/有 Sodium 两种情况下都对；且 Iris 1.21.1 分支对 `getPositionColorLightmapShader` 等没覆盖（`MixinGameRenderer.java:153,179`））。
 - B2（重）：让自绘几何进 shadow map / gbuffer——需要向 Iris 提交兼容或另写 Iris 管线混入，超出 mod 侧可控范围，不建议本周期做。
 
-### 方案 C（零代码过渡）：文档引导 `allowUnknownShaders=true`
+### 方案 C（仅用于观察）：`allowUnknownShaders=true`
 
-做法：不动代码，在用户文档里写明：装好 Iris+包后在 `config/iris.properties` 设 `allowUnknownShaders=true`（`IrisConfig.java:174`），自绘层能正常显示（远景/精灵/旗帜/名牌都在），但**不参与包的光照/雾/阴影**，像素风全屏 `sandbox_post` 与 `view_fade` 仍可能被后续 pass 覆盖（需实测）。工作量：0（文档）；风险：低（配置项是 Iris 正式配置，不是 hack）。适合作为 A 做完前的过渡说法。
+在 `config/iris.properties` 设 `allowUnknownShaders=true`（`IrisConfig.java:174`）只会解除 Iris 对未知 shader 的颜色/深度遮罩（见 §4.2），不会绕过方案 A 的绘制守卫，也不会让自绘层参与包的光照/雾/阴影。不推荐日常使用。
 
 ## 6. 云端 visual CI 能不能挂 Iris + 光影包
 
-结论：**能，且不用改任何 workflow 文件**——只改 worldbox 的 prep 脚本（或新增一个变体 prep 脚本，通过现有 `prep_script` 输入传入）。
+结论：**能，且不用改任何 workflow 文件**——通过 `visual.yml` 的现有输入选用光影 prep、场景和结构判据。
 
 依据：
 - worldbox `.github/workflows/visual.yml` 是薄壳，`jobs.shot.uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v4`（`.github/workflows/visual.yml:49-70`），只传了 `scene/scenario/prep_script/gate_script/scenario_args/seed/cold/java_version/mc_major/scaffold_ref/timeout_minutes`；reusable workflow 的输入（`visual-shot.yml` 的 `workflow_call.inputs`，本仓库可读取其 `visual-v4` 版本）**没有** extra mods / shaderpack 任何注入口径。
 - 但 `visual-shot.yml` 的 env 把运行目录固定为 `VB_RUN_DIR=\${{ github.workspace }}/run`，并且 `prep_script` 在 checkout 之后、构建客户端之前直接执行（步骤「准备脚本（调用方）：`bash ${{ inputs.prep_script }}`」），执行时 `VB_RUN_DIR/mods` 已由 workflow 建好（第一步 `mkdir -p ... "$VB_RUN_DIR/mods"`）。worldbox 的 `runClient` 默认 gameDirectory 就是 `./run`（`build.gradle:97-109` 未改 gameDirectory；现有 `ci/visual/scenario/worldbox/prep-yumoai.sh` 已经往 `$VB_RUN_DIR/options.txt` 写文件，证明这个目录就是游戏运行目录）。
-- 因此 prep 脚本里加这几步即可（**实验脚本，不进正式 PR**）：
-  1. `mkdir -p "$VB_RUN_DIR/mods" "$VB_RUN_DIR/shaderpacks" "$VB_RUN_DIR/config"`
-  2. `curl -L -o "$VB_RUN_DIR/mods/iris-neoforge-1.8.14-beta.1+mc1.21.1.jar" https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar`（Sodium 0.8.13 已由 `build.gradle:290` 的 `clientAdditionalRuntimeClasspath` 带进 runClient，不需要再下；若某场景加了 `-PnoPerfMods` 才要另下）
-  3. `curl -L -o "$VB_RUN_DIR/shaderpacks/<包>.zip" <Modrinth CDN 直链>`（如 Complementary r5.10.1：`https://cdn.modrinth.com/data/HVnmMxH1/versions/fokAwHpM/ComplementaryReimagined_r5.10.1.zip`）
-  4. 写 `"$VB_RUN_DIR/config/iris.properties"`：`shaderPack=<包>.zip`、`enableShaders=true`，实验期加 `allowUnknownShaders=true`（键名见 `IrisConfig.java:174`；shaderpacks 目录 = gameDir/shaderpacks 见 `Iris.java:733-737`；iris.properties 读 configDir 见 `Iris.java:794`）
-  5. 其余流程照旧：`bash ci/visual/scenario/worldbox/prep-yumoai.sh` 之后再追加上述步骤（复用现有版本校验/options 基线）。
-- 谁要改：只改 worldbox 仓库——新增 `ci/visual/scenario/worldbox/prep-iris.sh` + 一个实验 scene 脚本（结构判据：日志出现 shader pack 加载/编译成功、非黑帧、无 GL 报错）；`visual-shot.yml@visual-v4`、`visual.yml` 都不用改。长期要纳入门禁时，再在 `build.yml`/`visual.yml` 之外加一条单独的光影场景 workflow（正式改动另开单）。
+- `ci/visual/scenario/worldbox/prep-iris.sh` 复用 `prep-yumoai.sh`，从 Modrinth CDN 下载 Iris jar 到 `$VB_RUN_DIR/mods`、MakeUp zip 到 `$VB_RUN_DIR/shaderpacks`，并写入 `config/iris.properties`（`enableShaders=true`、`shaderPack=MakeUp-UltraFast-9.6b.zip`，不写 `allowUnknownShaders`）。Sodium 由 `build.gradle` 的 `clientAdditionalRuntimeClasspath` 带进 `runClient`。
+- `visual.yml` 输入：`scene=worldbox/iris`、`prep_script=ci/visual/scenario/worldbox/prep-iris.sh`、`gate_script=ci/visual/scenario/worldbox/iris-gate.sh`、`timeout_minutes=90`。
+- `iris.sh` 调 `tools/iris_scene.py` 拍 `iris-overview.png` 和 `iris-near.png`。结构判据检查日志里的 `[iris-compat] ... active=true`、`Using shaderpack: ... MakeUp`、`terrain pass-through`，拒绝光影管线失败/禁用和崩溃标记，并检查两张图的非黑比例和平均亮度。
 - 云端风险：`visual-shot.yml` 用 Xvfb + Mesa llvmpipe（env / headless 步骤），Iris 需要 GL 3.2+（llvmpipe 4.5 可满足）但光影包 shader 编译 + 每帧成本很高，一轮 45 分钟可能不够（`timeout_minutes` 可调到 90 或先用最轻的 MakeUp/Sildur Fast）；判据不要挂像素级，先挂「加载成功 + 非黑 + 不崩」结构判据（与 AGENTS.md 的云端只跑软件渲染、不代表最终画面的口径一致）。
 
 ## 7. 光影包选型
@@ -148,11 +146,11 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 | # | 风险 | 影响 | 缓解 |
 |---|---|---|---|
-| R1 | 默认配置下六个自建 ShaderInstance 被 `DepthColorStorage.disableDepthColor()` mask（`MixinShaderInstance.java:159-177`） | 光影一开远景/精灵/点/旗帜/像素风/过渡全部看不见 | 方案 A 切 fallback；或至少 `allowUnknownShaders=true` 作为用户手动开关 |
-| R2 | 阴影通道不含自绘几何（`ShadowRenderer.java:470-551`）；且 `LevelRendererMixin.java:30-47` 在沙盘俯瞰取消 `renderSectionLayer`，连原版地形也进不了 shadow map | 光影地形投影在沙盘 view 里没有来源，阴影/AO 不可见 | A 里在光影启用时放行原版地形层（要处理与远 LOD 的双画/深度排序） |
-| R3 | 顶点格式不兼容：Iris 扩展属性 `IrisVertexFormats.TERRAIN/ENTITY/GLYPH` vs worldbox 自建格式 | 方案 B 直接改 RenderType 会画错/读垃圾属性 | B 必须同时改格式与 GLSL；先做 A |
-| R4 | 自建后处理 `sandbox_fx` 与 `view_fade` 被 mask | 像素风/过渡丢失（不崩） | A 里光影下显式关掉；不要在光影下挂像素判据 |
-| R5 | 名牌走原版 text/position_color shard 会被 Iris 接管（格式无 iris 扩展属性、`NO_DEPTH_TEST`） | 仍会画，但颜色/雾/位置可能被包改，缺 midTexCoord 数据 | P1 实拍验收；必要时把名牌也纳入 fallback（或改 Iris 扩展格式） |
+| R1 | 默认配置下六个自建 ShaderInstance 被 `DepthColorStorage.disableDepthColor()` mask（`MixinShaderInstance.java:159-177`） | 光影一开远景/精灵/点/旗帜/像素风/过渡全部看不见 | 方案 A 主动跳过对应自绘层，不依赖 `allowUnknownShaders` |
+| R2 | 阴影通道不含自绘几何（`ShadowRenderer.java:470-551`）；若沙盘俯瞰取消 `renderSectionLayer`，连原版地形也进不了 shadow map | 光影地形投影在沙盘 view 里没有来源，阴影/AO 不可见 | 方案 A 在光影启用时放行原版地形层并关闭远景 LOD |
+| R3 | 顶点格式不兼容：Iris 扩展属性 `IrisVertexFormats.TERRAIN/ENTITY/GLYPH` vs worldbox 自建格式 | 方案 B 直接改 RenderType 会画错/读垃圾属性 | B 必须同时改格式与 GLSL |
+| R4 | 自建后处理 `sandbox_fx` 与 `view_fade` 被 mask | 像素风/过渡丢失（不崩） | 方案 A 在光影下跳过像素风路径和视界过渡；不要在光影下挂像素判据 |
+| R5 | 名牌走原版 text/position_color shard 会被 Iris 接管（格式无 iris 扩展属性、`NO_DEPTH_TEST`） | 仍会画，但颜色/雾/位置可能被包改，缺 midTexCoord 数据 | P3 实拍验收；必要时把名牌也纳入 fallback（或改 Iris 扩展格式） |
 | R6 | 版本绑定：Iris 1.8.14 依赖 Sodium 0.8.13（worldbox 已钉 `gradle.properties:48`） | 任一边升级会错配崩溃 | 升级 Sodium 时同步复核 Iris 依赖（Modrinth 版本 dependencies） |
 | R7 | 云端 llvmpipe 跑光影编译慢/超时 | visual CI 红/超 45 分钟 | 先 MakeUp/Sildur Fast，调 `timeout_minutes`，只挂结构判据 |
 | R8 | 许可：BSL / Sildur ED / Complementary 不许直接再分发 zip | 合进仓库/整合包分发违规 | zip 只从 Modrinth CDN 临时下载，不入库；发整合包按各包许可走 Modrinth 系统 |
@@ -161,8 +159,8 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 **分期建议**：
 
-1. **P0（0.5 人日，文档）**：本报告落地 + 用户向说明（推荐 Iris `1.8.14-beta.1+1.21.1-neoforge` + Sodium 0.8.13；临时 `allowUnknownShaders=true` 的效果边界）。
-2. **P1（1–2 人日，代码，另开单）**：`IrisApi` 探测 + 光影下 fallback 渲染（方案 A），保证「装光影能看、不崩、有原版阴影」；同时加云端实验 prep（`prep-iris.sh` + 结构判据场景，不进正式 visual.yml）。
+1. **P0（文档）**：本报告与 README 的用户向说明（Iris / Sodium 搭配、自动回落的行为与边界）。
+2. **P1（代码）**：`IrisApi` 探测 + 光影下 fallback 渲染（方案 A），配套云端 prep 和结构判据场景（见 §6）。
 3. **P2（3–8 人日，可选）**：按方案 B1 把远景（far_voxel）改成 Iris 能接管的 vanilla RenderType + 扩展格式，评估真实投影；只做远景，不动精灵/名牌。
 4. **P3（验收）**：本机单实例取槽进客户端，装 Complementary Reimagined（低配档）实拍人眼验收 + 与云端结构判据对照。
 

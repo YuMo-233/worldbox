@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.BuildGrowth;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.far.FarGeometry;
@@ -59,6 +60,16 @@ public final class BuildGrowthLayer {
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        // Item 384：光影启用时生长动画不画；顺手释放可能残留的几何，避免关光影后旧图复活。
+        if (IrisCompat.active()) {
+            if (wasInSandbox || handle != null || bannerBuffer != null) {
+                wasInSandbox = false;
+                releaseGeometry();
+                releaseBanners();
+                BuildGrowthClient.reset();
+            }
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();

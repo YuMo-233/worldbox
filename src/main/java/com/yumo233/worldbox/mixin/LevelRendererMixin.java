@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.mixin;
 
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 
 import net.minecraft.client.renderer.LevelRenderer;
@@ -32,6 +33,13 @@ public abstract class LevelRendererMixin {
                                           Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {
         // 总开关只给 G47 的 before 截图用：关掉等于回到交付 A 的行为（俯瞰段也画真方块）
         if (!ViewState.MIXIN_ENABLED) {
+            return;
+        }
+        // Item 384：光影启用时本层放行，HIDE_REAL_BLOCKS 在该分支不生效（原版地形交给 Iris 受光）。
+        if (IrisCompat.active()) {
+            if (isTerrainLayer(renderType)) {
+                IrisCompat.noteTerrainPassThrough();
+            }
             return;
         }
         // 每帧由 ViewState 写好的静态开关：真方块只在「progress 满 1 且不在渐变」时藏
