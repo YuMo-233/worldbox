@@ -265,7 +265,7 @@
 
 - 适用范围：顶栏城市/军队 chip 的标签（`#cities-label` / `#armies-label`），以及时间流速旁 `#ctl-hint` 的说明文字。默认收起：标签 `display:none`，提示只留 24×24 的「?」占位，不占额外版面。
 - 展开方式：鼠标悬停目标（提示条同时响应整排控制按钮悬停）或键盘 `H` 轮转焦点（城市 → 军队 → 提示 → 清焦点）。宽度从 0 长到文本实测宽度、透明度 0→1，ease-out，140ms（≤200ms 上限），无回弹。
-- 键盘焦点：获得焦点的控件统一用 2px `var(--wb-focus-ring)`（`accent-primary`，`outline-offset:-2px`），对比度 ≥3:1。
+- 键盘焦点：获得焦点的控件统一用 2px solid `accent-primary`（`outline-offset:-2px`），对比度 ≥3:1；AUI 对整段 `outline` 变量简写不会拆分量，必须写成 `2px solid var(...)` 的形式。
 - 颜色：只用 §2 已登记 token。chip hover 边框 `accent-primary`，阴影 `var(--wb-paper-rim), var(--wb-shadow-raised), 0 0 4px var(--wb-color-accent-mint-ink)`；提示条阴影 `var(--wb-paper-rim), 0 0 4px var(--wb-color-accent-primary)`。这是 §4「禁止发光」的受控例外：仅 4px 令牌色阴影，不新增色值。
 - 对比度：标签 `accent-mint-ink` on 马卡龙 mint 底、提示文字 `text-secondary` on `bg-surface` 均 ≥4.5:1；边框与焦点环 ≥3:1。
 - 减少动效：`/worldbox ui motion off` 关闭后 hover/focus 立即直达展开/收起终态；`/worldbox ui motion on` 恢复。

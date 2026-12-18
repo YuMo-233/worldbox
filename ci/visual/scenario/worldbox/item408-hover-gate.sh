@@ -269,7 +269,7 @@ try:
     tail = css[idx:] if idx >= 0 else ''
     check(idx >= 0 and '.wb-chip.wb-reveal-on' in tail and '.wb-ctl-hint.wb-reveal-on' in tail,
           'hud.css 末尾有 Item 408 展开样式段')
-    check('outline: var(--wb-focus-ring)' in tail, 'hud.css 焦点态统一用 --wb-focus-ring')
+    check('outline: 2px solid var(--wb-color-accent-primary)' in tail, 'hud.css 焦点态统一用 accent-primary 2px solid')
     check(not re.search(r'#[0-9a-fA-F]{3,8}\b', tail, re.M) and not re.search(r'rgba?\(', tail),
           'Item 408 样式只用 §2 token，无原始 hex/rgb 色值')
 except Exception as exc:
