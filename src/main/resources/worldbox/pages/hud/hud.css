@@ -440,6 +440,11 @@ body.wb-body {
 .wb-log-row {
     flex: 0 0 auto;
     padding: 0 2px;
+    /* Item 413：一条事件固定单行显示，超长尾部省略；否则 4 条会折成多行、
+       默认 176×106 预算只装得下 2 条，折叠上限 4 行就成了空话。 */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* .wb-hidden 在文件里比 .wb-log-row 早、特指度相同，必须补一条更高的隐藏规则 */
@@ -464,7 +469,7 @@ body.wb-body {
     font-size: 9px;
     line-height: 1.22;
     color: #eef3fa;
-    white-space: normal;
+    white-space: nowrap;
 }
 
 /* ==================== 底部放置确认面板（place.html，item 138） ====================
