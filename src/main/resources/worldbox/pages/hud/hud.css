@@ -1837,6 +1837,13 @@ body.wb-sel-expanded #selpanel {
     overflow-y: hidden;
 }
 
+/* 战报那行本来按 .wb-report 允许换行（white-space: normal），但 .wb-row 把行高锁死在 20px，
+   展开后第二行会溢出到行外、又被面板底边裁掉。展开态给这行放开高度，让 14 行的文字
+   都完整落在面板和视口里；面板总高仍小于 --wb-sel-open-h。 */
+body.wb-sel-expanded #sel-row-report {
+    height: auto;
+}
+
 /* Item 295：小视口里上帝面板四块不再挤在一起 —— 图例先收，间距收紧；
    要更彻底就点 #god-collapse 把能力格也收起来。 */
 body.wb-small-view .wb-god {
