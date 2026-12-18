@@ -1194,7 +1194,11 @@ body.form-hidden #selpanel {
     display: flex;
     flex-direction: column;
     gap: var(--wb-space-1);
-    padding: var(--wb-space-1) var(--wb-space-2);
+    /* Item 386：压成扁长方形。上下内边距 4 → 2，左右 8 → 4，面板高度从 ~222 掉到 ~66；
+       196 宽里 186 内容宽：主行 4 列能力格 118 + 工具钮 ~60 挤得下。 */
+    padding: 2px 4px;
+    /* Item 386：回话行改成绝对定位浮在面板上方，不占面板高度（见 .wb-god-msg）。 */
+    overflow: visible;
     /* Item 351：面板不再是一块黑玻璃，改成不透的 raised 羊皮纸。
        文字落在 raised 上 14.71:1，压在 3D 世界上也读得出来。 */
     background: var(--wb-color-bg-raised);
@@ -1257,8 +1261,9 @@ body.form-hidden #selpanel {
 .wb-god-legend {
     box-sizing: border-box;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 3px;
     padding: 0 1px;
 }
 
@@ -1298,6 +1303,26 @@ body.form-hidden #selpanel {
     font-weight: 600;
 }
 
+/* Item 386：能力格 + 工具钮同一行，面板因此只有两行高（分类行 + 这一行）。 */
+.wb-god-main {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+}
+
+/* Item 386：工具钮（设置 / 折叠）紧贴能力格右侧，图标钮下限 28px。 */
+.wb-god-tools {
+    display: flex;
+    flex-direction: row;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+.wb-god-tools .wb-god-btn {
+    min-width: 28px;
+}
+
 /* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
    （字号、前景色、选中色全跟它走，本段不新增任何字面颜色），这里只改宽度分配。 */
 .wb-god-brush {
@@ -1328,11 +1353,11 @@ body.form-hidden #selpanel {
     padding: 0 2px;
 }
 
-/* 能力一行：每个 40×18，一格一个短标签 */
+/* 能力一行：每个 28×28，一格一个短标签 */
 .wb-god-grid {
     display: flex;
     flex-direction: row;
-    gap: 4px;
+    gap: 2px;
 }
 
 /* Item 261：「撤销」与「铲平」之间的空档 —— 原来两格只隔 4px（.wb-god-grid 的 gap），
@@ -1350,8 +1375,9 @@ body.form-hidden #selpanel {
 
 .wb-god-cell {
     box-sizing: border-box;
-    /* Item 351：18 → 28px。格子是可点的图标按钮，28 是图标按钮下限。 */
-    width: 40px;
+    /* Item 386：能力格由 40 宽收到 28，腾出右侧放工具钮（设置 / 折叠），整行仍只有一行高。 */
+    width: 28px;
+    min-width: 28px;
     height: 28px;
     display: flex;
     align-items: center;
@@ -1432,7 +1458,11 @@ body.form-hidden #selpanel {
 .wb-god-grid.wb-hidden,
 .wb-god-brush.wb-hidden,
 .wb-god-msg.wb-hidden,
-.wb-god-bar.wb-hidden {
+.wb-god-bar.wb-hidden,
+.wb-god-main.wb-hidden,
+.wb-god-tools.wb-hidden,
+.wb-god-settings.wb-hidden,
+.wb-god-btn.wb-hidden {
     display: none;
 }
 
@@ -1440,10 +1470,12 @@ body.form-hidden #selpanel {
    这是面板唯一回执通道） */
 .wb-god-msg {
     box-sizing: border-box;
-    /* Item 295：回话是面板唯一的回执通道，整句必须看得见 —— 172px + nowrap + 省略号
-       会把「点失败为什么失败」截成半句。改成按内容折行、有上限宽度。 */
-    min-width: 172px;
-    max-width: 240px;
+    /* Item 386：回话行浮在面板正上方（不占面板高度），整句仍按内容折行可见。 */
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    bottom: 100%;
+    margin-bottom: 3px;
     font-size: var(--wb-font-body);
     line-height: var(--wb-lh-body);
     color: var(--wb-color-text-secondary);
@@ -1595,8 +1627,8 @@ body.form-hidden #selpanel {
    绝不能开 image-rendering: pixelated（同 .wb-ico 那条）：高清图会被当 16×16 块放大。 */
 
 .wb-god-ico {
-    width: 14px;
-    height: 14px;
+    width: 18px;
+    height: 18px;
     flex: 0 0 auto;
 }
 
@@ -1689,6 +1721,11 @@ body.form-hidden #selpanel {
     padding: 0 2px;
 }
 
+/* 详情面板里工具钮收紧到图标下限，让「设置」二字和折叠 ▾ 挤回一行。 */
+.wb-god-detail .wb-god-tools .wb-god-btn {
+    min-width: 24px;
+}
+
 /* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
 .wb-god-detail .wb-god-msg {
     min-width: 0;
@@ -1698,7 +1735,8 @@ body.form-hidden #selpanel {
    改成一行 4 格（4×40 + 3×4 = 172），跟分类 tab 那一行同宽，面板就不横到屏幕中间。 */
 .wb-god-detail .wb-god-grid {
     flex-wrap: wrap;
-    max-width: 172px;
+    /* 4 个 28 宽格 + 3×2 缝 = 118，右侧留给工具钮 */
+    max-width: 118px;
 }
 
 /* 详情面板是 4 列换行网格（172px），分隔线 + 44px 缩进在这里会把「撤销」顶到下一行还缩一截；

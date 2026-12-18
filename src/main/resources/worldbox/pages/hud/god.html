@@ -9,11 +9,13 @@
     <link rel="stylesheet" href="hud.css">
     <title>worldbox.hud.god.title</title>
 </head>
-<!-- 上帝面板（Item 200 第三块）：沙盘里有上帝权限时常驻显示，没权限时整份文档被拆掉
+<!-- 上帝面板（Item 200 第三块 / Item 386 重排）：沙盘里有上帝权限时常驻显示，没权限时整份文档被拆掉
      （不显示空面板 —— 判据在 GodPanel.tick() 那一行 godAllowed() 上）。
 
-     布局照 docs/reports/worldbox-god-panel-research.md §8.2 的建议尺寸落到我们的 427×240 逻辑屏：
-       分类一行（4 个 tab，12px 高）+ 能力一行（每个 40×18，间隔 4）+ 一行回话（9px）。
+     Item 386 按 docs/reports/worldbox-god-panel-research.md §8 把面板重排成一条**扁长方形**：
+     控制行（分类 tab）+ 能力行（当前分类的能力格 + 设置 / 折叠两个工具钮）两行高，锚在左下角，
+     不再把显示设置栏、笔刷档位、快捷栏竖着摞高、把屏幕中间挡掉。显示设置与笔刷档位收进
+     **次级层**（点「设置」翻开），没上帝权限时这一层就是主内容、一直显示。
 
      能力格画的是**图标不是文字**（Item 245）：图源是 assets 里那 12 张 72×72 高清 Twemoji，
      HudResources 释放到 /worldbox/icons/ 供 <img> 取用；文件名由 GodActionKind#iconName() 生成，
@@ -21,16 +23,52 @@
      换能力时在快捷栏上方显示 2 秒（#god-name）—— 格子里塞不下中文，图标反而一眼认得出。
 
      按钮是静态行池（12 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
-     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点。
+     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点；切换分类 tab 只改显隐、不重建 DOM。
 
      #god-tip 故意放在 #god **外面**：面板是 flex column + gap，position:fixed 的子项在标准 CSS
      里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
-        <!-- 显示设置栏（Item 249）：对所有人开，跟上帝权限无关。
-             图层三选一是纯客户端本地状态（MapLayerMode），名牌 / HUD 开关是个人设置（发服务端）。
-             上帝段（分类 / 能力格 / 快捷栏 / 回话）没权限时整体隐藏，这一条照常在。 -->
-        <div id="god-settings" class="wb-god-settings">
+        <!-- 控制行（Item 386）：四个分类 tab，点一下主视图只留这一片的能力格。 -->
+        <div id="god-cats" class="wb-god-cats">
+            <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
+            <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
+            <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
+            <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
+        </div>
+        <!-- 能力行（Item 386）：当前分类的能力格 + 两个工具钮（设置 / 折叠）横排一行。
+             面板因此只有「控制行 + 能力行」两行高，是扁长方形，不再竖着摞高挡世界。 -->
+        <div class="wb-god-main">
+            <div id="god-grid" class="wb-god-grid">
+                <div id="god-cell-sculpt-raise" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+                <div id="god-cell-sculpt-lower" class="wb-god-cell wb-god-cell-water"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""></div>
+                <div id="god-cell-sculpt-flatten" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""></div>
+                <!-- Item 261：「撤销」从抬高/降低/铲平那一串里拆出来自成一组（左侧一道分隔线 + 44px 空档）。
+                     原来它紧贴在「铲平」右边 4px，手指滑一下就把刚捏好的地形撤销掉或反过来。 -->
+                <div id="god-undo-group" class="wb-god-sep">
+                    <div id="god-cell-sculpt-undo" class="wb-god-cell wb-god-cell-destruction"><img id="god-cell-sculpt-undo-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-undo.png" alt=""></div>
+                </div>
+                <div id="god-cell-settle" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-settle-ico" class="wb-god-ico" src="/worldbox/icons/god-settle.png" alt=""></div>
+                <div id="god-cell-order-expand" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-order-expand-ico" class="wb-god-ico" src="/worldbox/icons/god-order-expand.png" alt=""></div>
+                <div id="god-cell-order-attack" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-order-attack-ico" class="wb-god-ico" src="/worldbox/icons/god-order-attack.png" alt=""></div>
+                <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
+                <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
+                <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
+                <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
+                <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
+            </div>
+            <div id="god-tools" class="wb-god-tools">
+                <!-- Item 386：显示设置（图层三选一 / 名牌 / HUD）与笔刷档位收进次级层，点它翻开。 -->
+                <div id="god-settings-toggle" class="wb-god-btn">设置</div>
+                <!-- Item 295：折叠开关。收起分类行与能力格，只留这一行工具钮与回话行。 -->
+                <div id="god-collapse" class="wb-god-btn">▾</div>
+            </div>
+        </div>
+        <!-- 次级层（Item 386）：显示设置栏（Item 249）+ 笔刷档位（Item 313）。
+             上帝段默认收起，点「设置」翻开；没上帝权限时这一层就是主内容，一直显示。
+             显示设置栏：对所有人开，跟上帝权限无关。图层三选一是纯客户端本地状态（MapLayerMode），
+             名牌 / HUD 开关是个人设置（发服务端）。 -->
+        <div id="god-settings" class="wb-god-settings wb-hidden">
             <div id="god-settings-layers" class="wb-god-settings-row">
                 <div id="god-layer-kingdom" class="wb-god-btn"><translation>worldbox.layer.kingdom</translation></div>
                 <div id="god-layer-alliance" class="wb-god-btn"><translation>worldbox.layer.alliance</translation></div>
@@ -40,37 +78,8 @@
             <div id="god-settings-toggles" class="wb-god-settings-row">
                 <div id="god-toggle-hud" class="wb-god-btn"><translation>worldbox.god.toggle.hud</translation></div>
                 <div id="god-toggle-labels" class="wb-god-btn"><translation>worldbox.god.toggle.labels</translation></div>
-                <!-- Item 295：折叠开关。小屏四块挤一起时点它收起分类 + 能力格，只留设置栏与回话。 -->
-                <div id="god-collapse" class="wb-god-btn">▾</div>
             </div>
         </div>
-        <div id="god-cats" class="wb-god-cats">
-            <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
-            <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
-            <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
-            <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
-        </div>
-        <div id="god-grid" class="wb-god-grid">
-            <div id="god-cell-sculpt-raise" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
-            <div id="god-cell-sculpt-lower" class="wb-god-cell wb-god-cell-water"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""></div>
-            <div id="god-cell-sculpt-flatten" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""></div>
-            <!-- Item 261：「撤销」从抬高/降低/铲平那一串里拆出来自成一组（左侧一道分隔线 + 44px 空档）。
-                 原来它紧贴在「铲平」右边 4px，手指滑一下就把刚捏好的地形撤销掉或反过来。 -->
-            <div id="god-undo-group" class="wb-god-sep">
-                <div id="god-cell-sculpt-undo" class="wb-god-cell wb-god-cell-destruction"><img id="god-cell-sculpt-undo-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-undo.png" alt=""></div>
-            </div>
-            <div id="god-cell-settle" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-settle-ico" class="wb-god-ico" src="/worldbox/icons/god-settle.png" alt=""></div>
-            <div id="god-cell-order-expand" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-order-expand-ico" class="wb-god-ico" src="/worldbox/icons/god-order-expand.png" alt=""></div>
-            <div id="god-cell-order-attack" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-order-attack-ico" class="wb-god-ico" src="/worldbox/icons/god-order-attack.png" alt=""></div>
-            <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
-            <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
-            <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
-            <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
-                <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
-            </div>
-        <!-- Item 313：笔刷档位（半径 / 强度）。点一下记住这一档，之后每一格捏地形都带上去；
-             服务端拿到还会收口（越界夹回 1..256 / 1..32），所以这里选什么都改不了世界边界。
-             「自定义」那一档是服务端那份自定义值，用 /worldbox god brush 改它。 -->
         <div id="god-brush" class="wb-god-brush wb-hidden">
             <div id="god-brush-radius" class="wb-god-brush-row">
                 <div id="god-brush-label-radius" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.radius</translation></div>
