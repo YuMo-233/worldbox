@@ -10,6 +10,9 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
+import com.yumo233.worldbox.sim.SimHazardRules;
+import com.yumo233.worldbox.sim.SimWorldProbe;
+
 /**
  * 模拟层共用的网格寻路（ADR 0023 第 105 行、ADR 0018 决定第 7 条）。
  *
@@ -56,6 +59,72 @@ public final class SimPathGrid {
         return new SimPathGrid((gx, gz) -> gx >= 0 && gz >= 0 && gx < size && gz < size);
     }
 
+    /** Item 435：棋盘域 + 环境危害避让（危险格按规则表向外的 {@code avoidRadius} 也不可通行）。 */
+    public static SimPathGrid boardDomain(int size, SimWorldProbe probe) {
+        return new SimPathGrid(new HazardDomain(size, probe == null ? SimWorldProbe.SAFE : probe));
+    }
+
+    private static final class HazardDomain implements Passable {
+        private final int size;
+        private final SimWorldProbe probe;
+        private final Map<Long, SimHazardRules.Kind> hazards = new HashMap<>();
+        private final Map<Long, Integer> surfaces = new HashMap<>();
+
+        HazardDomain(int size, SimWorldProbe probe) {
+            this.size = size;
+            this.probe = probe;
+        }
+
+        @Override
+        public boolean passable(int gx, int gz) {
+            if (gx < 0 || gz < 0 || gx >= this.size || gz >= this.size) {
+                return false;
+            }
+            int radius = SimHazardRules.MAX_AVOID_RADIUS;
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    SimHazardRules.Kind kind = hazard(gx + dx, gz + dz);
+                    if (kind.blocksPath() && Math.max(Math.abs(dx), Math.abs(dz)) <= kind.avoidRadius()) {
+                        return false;
+                    }
+                }
+            }
+            int here = surface(gx, gz);
+            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (int[] d : dirs) {
+                if (Math.abs(here - surface(gx + d[0], gz + d[1])) >= SimHazardRules.CLIFF_DROP) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private SimHazardRules.Kind hazard(int x, int z) {
+            long k = (((long) x) << 32) ^ (z & 0xFFFFFFFFL);
+            SimHazardRules.Kind known = this.hazards.get(k);
+            if (known != null) {
+                return known;
+            }
+            SimHazardRules.Kind kind = this.probe.hazardAt(x, z);
+            if (kind == null) {
+                kind = SimHazardRules.Kind.SAFE;
+            }
+            this.hazards.put(k, kind);
+            return kind;
+        }
+
+        private int surface(int x, int z) {
+            long k = (((long) x) << 32) ^ (z & 0xFFFFFFFFL);
+            Integer known = this.surfaces.get(k);
+            if (known != null) {
+                return known;
+            }
+            int y = this.probe.surfaceY(x, z);
+            this.surfaces.put(k, y);
+            return y;
+        }
+    }
+
     /**
      * 求一条从 {@code (fromX,fromZ)} 到 {@code (toX,toZ)} 的路径点序列，含起点与终点。
      *
@@ -67,11 +136,14 @@ public final class SimPathGrid {
         int tx = cell(toX);
         int tz = cell(toZ);
 
-        if (sx == tx && sz == tz) {
-            return List.of(point(tx, tz));
-        }
         if (!this.passable.passable(tx, tz)) {
             return List.of();
+        }
+        if (!this.passable.passable(sx, sz)) {
+            return List.of();
+        }
+        if (sx == tx && sz == tz) {
+            return List.of(point(tx, tz));
         }
 
         Map<Long, Node> open = new HashMap<>();

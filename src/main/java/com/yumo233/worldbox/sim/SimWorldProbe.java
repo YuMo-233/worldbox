@@ -1,0 +1,26 @@
+package com.yumo233.worldbox.sim;
+
+/**
+ * Item 435：模拟核心读世界方块的端口（纯 Java，不 import net.minecraft）。
+ *
+ * <p>实现由 {@code SimHost} 以真实服务端维度提供；没有世界（detached / 单测）时读不到方块，
+ * 一律返回安全。</p>
+ */
+public interface SimWorldProbe {
+
+    /** 没有世界时的安全实现。 */
+    SimWorldProbe SAFE = new SimWorldProbe() {
+        @Override
+        public SimHazardRules.Kind hazardAt(int blockX, int blockZ) {
+            return SimHazardRules.Kind.SAFE;
+        }
+    };
+
+    /** 这一列（世界方块坐标 x,z）地表附近的环境危害种类。 */
+    SimHazardRules.Kind hazardAt(int blockX, int blockZ);
+
+    /** 这一列地表高度（格）；用于悬崖落差判定。没有世界时返回 0。 */
+    default int surfaceY(int blockX, int blockZ) {
+        return 0;
+    }
+}
