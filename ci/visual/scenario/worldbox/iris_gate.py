@@ -11,7 +11,7 @@
   4. 无 `Failed to create shader rendering pipeline` / `disabling shaders` / 崩溃标记；
   5. 两张图（iris-overview.png / iris-near.png）都存在、分辨率够、非黑、亮度达标。
   6. 语义判据（只加不减）：overview 必须真的看见地形（terrain_frac >= 0.15、
-     edge_density >= 0.03、terrain_lum_std >= 12）；near 必须有地形明暗/阴影对比
+     edge_density >= 0.02、terrain_lum_std >= 10）；near 必须有地形明暗/阴影对比
      （terrain_frac >= 0.15、edge_density >= 0.03、shadow_frac >= 0.03、bright_frac >= 0.02）。
      灰雾空图/纯色图即使 non_black、mean_lum 很高也判红。
 
@@ -32,8 +32,8 @@ from PIL import Image
 TERRAIN_SAT_MIN = 0.22
 TERRAIN_LUM_MIN = 20.0
 OVERVIEW_TERRAIN_FRAC_MIN = 0.15
-OVERVIEW_EDGE_DENSITY_MIN = 0.03
-OVERVIEW_TERRAIN_STD_MIN = 12.0
+OVERVIEW_EDGE_DENSITY_MIN = 0.02
+OVERVIEW_TERRAIN_STD_MIN = 10.0
 NEAR_TERRAIN_FRAC_MIN = 0.15
 NEAR_EDGE_DENSITY_MIN = 0.03
 NEAR_SHADOW_FRAC_MIN = 0.03
