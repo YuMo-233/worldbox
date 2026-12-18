@@ -71,16 +71,16 @@ void main() {
             float s2 = cos(ph2);
             vec3 N = normalize(vec3(0.085 * s1 + 0.047 * s2, 1.0, 0.045 * s1 - 0.062 * s2));
             float ndv = clamp(dot(N, V), 0.0, 1.0);
-            float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+            float fres = 0.06 + 0.94 * pow(1.0 - ndv, 2.5);
             vec3 R = reflect(-V, N);
             vec3 sky = mix(vec3(0.55, 0.70, 0.95), vec3(0.22, 0.45, 0.85), clamp(R.y, 0.0, 1.0));
-            color = mix(color, sky, clamp(fres * 1.8, 0.0, 0.35));
+            color = mix(color, sky, clamp(fres * 1.6, 0.0, 0.55));
             vec3 L = normalize(vec3(0.18, 0.95, 0.12));
             vec3 H = normalize(L + V);
-            float spec = pow(max(dot(N, H), 0.0), 80.0);
-            float q = step(0.35, spec) * 0.25 + step(0.60, spec) * 0.25
-                    + step(0.80, spec) * 0.25 + step(0.93, spec) * 0.25;
-            color += vec3(1.0, 0.96, 0.82) * q * 0.55;
+            float spec = pow(max(dot(N, H), 0.0), 24.0);
+            float q = step(0.22, spec) * 0.25 + step(0.38, spec) * 0.25
+                    + step(0.58, spec) * 0.25 + step(0.78, spec) * 0.25;
+            color += vec3(1.0, 0.96, 0.82) * q * 0.65;
         }
         if (WaterFoam > 0.5 && shore > 0.5) {
             float band = fract(dot(vWorld.xz, vec2(0.45, 0.45)) + Time * 0.35);
