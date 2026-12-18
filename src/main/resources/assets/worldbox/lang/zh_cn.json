@@ -23,6 +23,7 @@
   "worldbox.log.disaster_quake": "一场地震（半径 %s，强度 %s）：\u00a76死 %s 人\u00a7r，震毁建筑 %s 格",
   "worldbox.log.disaster_plague": "瘟疫夺走 \u00a76%s 人\u00a7r 的命，还有 %s 人在病中",
   "worldbox.log.strategic_alert": "急报：%s 守备空虚（价值 %s），%s 天内可攻",
+  "worldbox.log.capital_fall": "都城 %s 陷落，%s 举国震动（新主 %s）",
 
   "worldbox.panel.title": "选中信息",
   "worldbox.panel.city": "城市",

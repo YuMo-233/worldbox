@@ -60,6 +60,12 @@ public final class DiplomacyOffice {
      */
     public long tickCount = 0L;
 
+    /**
+     * Item 402：当前难度（{@link SimRules#DIFFICULTY_SOFT} / BALANCED / HARD）。
+     * 做成公开字段而不是公开方法：不加公开方法，sim 公开面计数不变；默认太平档，基线逐位不变。
+     */
+    public int difficulty = SimRules.DIFFICULTY_SOFT;
+
     /** 联盟：key = 联盟 id。 */
     private final Map<Integer, Alliance> alliances = new LinkedHashMap<>();
 
@@ -600,12 +606,14 @@ public final class DiplomacyOffice {
             Long planned = warStartDay.get(key);
             return Result.fail("已经在备战了" + (planned == null ? "" : "，第 " + planned + " 天开战"));
         }
-        long startDay = sim.day() + warPrepDays;
+        int prepDays = SimRules.difficultyWarPrepDays(warPrepDays, difficulty);
+        long startDay = sim.day() + prepDays;
         sim.setStance(from, to, Stance.TENSION);
         warStartDay.put(key, startDay);
         // 通牒不需要答复，落地即生效：状态直接记 ACCEPTED
         DiplomacyMail mail = createMailAt(sim, from, to, MailType.DECLARE_WAR, MailStatus.ACCEPTED, "");
-        announce("📜 " + attacker.name + " 向 " + defender.name + " 宣战，" + warPrepDays
+        announce("📜 " + SimRules.doctrineWarCry(attacker.doctrine) + attacker.name + " 向 "
+                + defender.name + " 宣战，" + prepDays
                 + " 天后（第 " + startDay + " 天）开战");
         // 附庸自动跟进：宗主开战，附庸一起备战
         for (Polity vassal : vassalsOf(sim, from)) {
@@ -1068,6 +1076,7 @@ public final class DiplomacyOffice {
         announcements.clear();
         announcedCursor = 0;
         warPrepDays = SimRules.WAR_PREP_DAYS_DEFAULT;
+        difficulty = SimRules.DIFFICULTY_SOFT;
     }
 
     // 存档读写：字段包内公开给 SandboxSim（同包），外面只能走上面的查询 / 动作方法。
