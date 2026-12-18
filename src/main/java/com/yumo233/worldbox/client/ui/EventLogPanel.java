@@ -545,12 +545,14 @@ public final class EventLogPanel {
         // "+N" 角标：藏起来的条数（含水位线以下的旧事件）。一行都不画不等于丢掉，
         // 把数量报出来，玩家才知道日志框外面还压着多少条。
         int hidden = EventLogRows.hidden(candidateCount, visible);
-        if (hidden != appliedHiddenCount) {
-            appliedHiddenCount = hidden;
-            setTextRaw(document, MORE_ID, hidden > 0 ? "+" + hidden : "");
+        // 已经展开到 12 行后不再显示 "+N"：上限就是 12 行，留着按钮也没有下一步可点。
+        int badge = foldExpanded() ? 0 : hidden;
+        if (badge != appliedHiddenCount) {
+            appliedHiddenCount = badge;
+            setTextRaw(document, MORE_ID, badge > 0 ? "+" + badge : "");
             Element more = document.getElementById(MORE_ID);
             if (more != null) {
-                if (hidden > 0) {
+                if (badge > 0) {
                     more.getClassList().add("wb-log-more");
                 } else {
                     more.getClassList().remove("wb-log-more");
