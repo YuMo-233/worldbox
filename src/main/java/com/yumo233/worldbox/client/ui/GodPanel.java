@@ -306,8 +306,13 @@ public final class GodPanel {
      */
     private static boolean selectKind(GodActionKind kind, String source, int slotIndex) {
         boolean changed = GodSelection.select(kind.id());
-        if (kind.group() != activeGroup) {
+        boolean groupSwitch = kind.group() != activeGroup;
+        if (groupSwitch) {
             activeGroup = kind.group();
+        }
+        // Item 386：选中态变了也要重打面板读数行。旧的只在「切分类」时清指纹，
+        // 点同分类的格时命中框没变、读数行就不刷新，云端读到的还是上一条旧读数。
+        if (groupSwitch || changed) {
             boxesDump = "";
         }
         GodAim.arm(kind);
@@ -321,6 +326,18 @@ public final class GodPanel {
     private static int slotOf(String id) {
         int index = id == null ? -1 : slotIds.indexOf(id);
         return index < 0 ? 0 : index + 1;
+    }
+
+    /**
+     * 能力在上帝面板静态行池里的下标（1 起；认不出来返回 0）。
+     *
+     * <p>行池就是 {@link GodActionKind#values()} 的顺序，与 {@code god.html} 里 12 个
+     * {@code .wb-god-cell} 的 DOM 顺序一致（放火 = 第 8 格）。近景段的「选中格」仍走
+     * {@link #slotOf}（快捷栏槽位号），两段口径不同，读数按视角段分。</p>
+     */
+    private static int cellIndexOf(String id) {
+        GodActionKind kind = GodActionKind.fromId(id);
+        return kind == null ? 0 : kind.ordinal() + 1;
     }
 
     /**
@@ -375,7 +392,8 @@ public final class GodPanel {
                 message.isEmpty() ? "-" : message,
                 viewportWidth, viewportHeight, boxText(band, 'd'), boxText(llm, 'd'),
                 shared == null ? 0 : 1, HudText.language(), near ? "NEAR" : "OVERVIEW",
-                GodRecents.describe(slotIds), slotOf(GodSelection.selected()),
+                GodRecents.describe(slotIds),
+                near ? slotOf(GodSelection.selected()) : cellIndexOf(GodSelection.selected()),
                 GodSelection.selected().isEmpty() ? "-" : GodSelection.selected(),
                 inventoryPanelShown ? "开" : "关", hoverLabel(),
                 labelTexts());
