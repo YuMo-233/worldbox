@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.ResidentNames;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 一个居民（ADR 0018，A1 只做身份，不做位置）。
  *

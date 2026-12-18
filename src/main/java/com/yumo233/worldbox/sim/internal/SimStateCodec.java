@@ -1,0 +1,429 @@
+package com.yumo233.worldbox.sim.internal;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import com.yumo233.worldbox.sim.Alliance;
+import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureRaid;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.DiplomacyMail;
+import com.yumo233.worldbox.sim.MailStatus;
+import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
+
+/**
+ * 存档编解码（ADR 0028 S7）：把 {@link SandboxSim} 的读档 / 存档两段整体搬到这里。
+ *
+ * <p>方法体与原来逐行一致，只把对 {@link SandboxSim} 的调用改成 {@code this.sim.*} 或静态直调；
+ * 存档字段语义与 {@link SimStateRecord} 的编码顺序不变。</p>
+ */
+final class SimStateCodec {
+
+    private final SandboxSim sim;
+    private final SimState state;
+    private final SimConfig config;
+
+    SimStateCodec(SandboxSim sim) {
+        this.sim = sim;
+        this.state = sim.state;
+        this.config = sim.config;
+    }
+
+    /**
+     * 按快照整体恢复。先 {@link SandboxSim#resetToEmpty()}，再原样建回王国/城/军队。
+     *
+     * <p>城的 {@code tier} / {@code walls} / {@code troops} 在 {@link City} 的构造里是按人口重算的，
+     * 存档记的是当时的值，所以建完还要按快照覆盖回去 —— 不然一座正在施工的城重进后会莫名其妙变级。
+     * 王国的 {@code cityIds} 从城的归属重新拼。
+     */
+    void restoreState(SimStateRecord state) {
+        if (state == null) {
+            this.sim.resetToEmpty();
+            return;
+        }
+        // v2（外交第一批）存档照样能灌：城策字段缺了按 expand 补，见 CityRecord.policyId()。
+        if (state.dataVersion < 2
+                || state.dataVersion > SimStateRecord.DATA_VERSION) {
+            throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
+                    + SimStateRecord.DATA_VERSION + "）");
+        }
+        this.sim.resetToEmpty();
+
+        this.state.day = Math.max(0L, state.day);
+        if (SandboxSim.speedPeriodMillis(state.speed) >= 0L) {
+            this.state.speed = state.speed;
+        }
+        this.state.settleMinDistance = SandboxSim.clamp(state.settleMinDistance, SandboxSim.MIN_SETTLE_DISTANCE, SandboxSim.MAX_SETTLE_DISTANCE);
+        this.state.marchSpeed = Math.max(SimRules.MARCH_SPEED_MIN, state.marchSpeedBlocksPerDay);
+        this.state.techFoodThreshold = Math.max(1, state.techFoodThreshold);
+        this.state.playerPolityId = state.playerPolityId;
+
+        for (SimStateRecord.PolityRecord record : state.polities) {
+            Polity polity = new Polity(record.id(), record.name(), record.colorArgb(), record.capitalCityId());
+            polity.renown = Math.max(0, Math.min(SimRules.RENOWN_MAX, record.renown()));
+            polity.vassalOf = Math.max(0, record.vassalOf());
+            this.state.polities.put(polity.id, polity);
+        }
+
+        for (SimStateRecord.CityRecord record : state.cities) {
+            int x = SandboxSim.clamp(record.x(), 0, config.size() - 1);
+            int z = SandboxSim.clamp(record.z(), 0, config.size() - 1);
+            City city = new City(record.id(), record.polityId(), x, z, record.name(),
+                    record.population(), record.food(), record.happiness(), record.tech(),
+                    record.foundedDay());
+            city.troops = Math.max(0, record.troops());
+            city.tier = SandboxSim.clamp(record.tier(), 1, 4);
+            city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
+            // v2 老档没有政策字段（policyId() 回 expand），读不出来也按默认档补，不报错。
+            city.policy = CityPolicy.fromIdOrDefault(record.policyId());
+            // v5 之前没有上缴扣减，record 侧已补 0。
+            city.tributeDelta = record.tributeDelta();
+            // v8 之前没有增长余量，record 侧已补 0；坏档也不能让余量超过一天的量。
+            city.growthResidue = Math.max(0.0d, Math.min(0.999d, record.growthResidue()));
+            city.pass = SimRules.isPassTile(this.config.terrain(), city.x, city.z);
+            this.state.cities.put(city.id, city);
+            Polity owner = this.state.polities.get(city.polityId);
+            if (owner != null) {
+                owner.cityIds.add(city.id);
+                if (owner.capitalCityId == 0) {
+                    owner.capitalCityId = city.id;
+                }
+            }
+        }
+
+        for (SimStateRecord.ArmyRecord record : state.armies) {
+            Army army = new Army(record.id(), record.polityId(), record.homeCityId(),
+                    record.x(), record.z(), record.strength(), record.targetCityId());
+            army.marching = record.marching();
+            this.state.armies.put(army.id, army);
+        }
+
+        // next*Id 必须用存档值，且不能小于现有最大 id + 1（防止手改档把 id 撞了）
+        this.state.nextCityId = Math.max(state.nextCityId, maxId(this.state.cities.keySet()));
+        this.state.nextArmyId = Math.max(state.nextArmyId, maxId(this.state.armies.keySet()));
+        this.state.nextPolityId = Math.max(state.nextPolityId, maxId(this.state.polities.keySet()));
+        restoreDiplomacy(state);
+        this.sim.restoreResidents(state);
+        restoreColonyTarget(state);
+        restoreCreatures(state);
+        restoreEnding(state);
+        this.sim.recomputePolityTroops();
+        this.state.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    /** 把终局与成就摊平进存档（v9 块，放最后）。 */
+    private void exportEnding(SimStateRecord state) {
+        if (this.state.ending == null) {
+            state.endingKind = -1;
+        } else {
+            state.endingKind = this.state.ending.kind().ordinal();
+            state.endingDay = this.state.ending.day();
+            state.endingVictorPolityId = this.state.ending.victorPolityId();
+            state.endingVictorName = this.state.ending.victorName();
+            state.endingLastRivalPolityId = this.state.ending.lastRivalPolityId();
+            state.endingLastRivalName = this.state.ending.lastRivalName();
+            state.endingTopScore = this.state.ending.topScore();
+            List<SimStateRecord.ScoreRowRecord> rows =
+                    new ArrayList<>(this.state.ending.scoreboard().size());
+            for (SimEnding.ScoreRow row : this.state.ending.scoreboard()) {
+                rows.add(new SimStateRecord.ScoreRowRecord(row.rank(), row.polityId(), row.name(),
+                        row.score(), row.population(), row.cityCount()));
+            }
+            state.scoreboard = rows;
+            List<SimStateRecord.ChronicleRowRecord> lines =
+                    new ArrayList<>(this.state.ending.chronicle().size());
+            for (SimEnding.ChronicleRow row : this.state.ending.chronicle()) {
+                lines.add(new SimStateRecord.ChronicleRowRecord(row.day(), row.kind(),
+                        row.polityId(), row.name()));
+            }
+            state.chronicle = lines;
+        }
+        state.achievements = new ArrayList<>(SimAchievement.COUNT);
+        for (SimAchievement achievement : this.state.achievements) {
+            state.achievements.add(new SimStateRecord.AchievementRecord(
+                    achievement.id(), achievement.unlocked(), achievement.unlockedDay()));
+        }
+    }
+
+    /**
+     * 灌回终局与成就（v9）。
+     *
+     * <p>v8 及以前的存档没有这一段：终局按「还没打完」处理，5 条成就全未解锁。
+     * 手改档写了不认识的成就 id / 越界的终局类型，按「这条不要」处理，不影响整份存档。</p>
+     */
+    private void restoreEnding(SimStateRecord state) {
+        if (state.dataVersion < SimStateRecord.ENDING_VERSION) {
+            this.state.ending = null;
+            return;
+        }
+        if (state.achievements != null) {
+            for (SimStateRecord.AchievementRecord record : state.achievements) {
+                int index = SimAchievement.IDS.indexOf(record.id());
+                if (index < 0) {
+                    continue;
+                }
+                this.state.achievements[index] = new SimAchievement(record.id(), record.unlocked(),
+                        record.unlockedDay());
+            }
+        }
+        SimEnding.Kind[] kinds = SimEnding.Kind.values();
+        if (state.endingKind < 0 || state.endingKind >= kinds.length) {
+            this.state.ending = null;
+            return;
+        }
+        List<SimEnding.ScoreRow> board = new ArrayList<>();
+        if (state.scoreboard != null) {
+            for (SimStateRecord.ScoreRowRecord row : state.scoreboard) {
+                board.add(new SimEnding.ScoreRow(row.rank(), row.polityId(), row.name(), row.score(),
+                        row.population(), row.cityCount()));
+            }
+        }
+        List<SimEnding.ChronicleRow> lines = new ArrayList<>();
+        if (state.chronicle != null) {
+            for (SimStateRecord.ChronicleRowRecord row : state.chronicle) {
+                lines.add(new SimEnding.ChronicleRow(row.day(), row.kind(), row.polityId(), row.name()));
+            }
+        }
+        this.state.ending = new SimEnding(kinds[state.endingKind], state.endingDay, state.endingVictorPolityId,
+                state.endingVictorName, state.endingLastRivalPolityId, state.endingLastRivalName,
+                state.endingTopScore, board, lines);
+    }
+
+    /**
+     * 把存档里的落点灌回来。老档（v4 及以前）没有这一段，读出来 {@code colonyPolityId <= 0}，
+     * 按「没有落点」处理 = 维持原来的自动选点。
+     */
+    private void restoreColonyTarget(SimStateRecord state) {
+        if (state.colonyPolityId <= 0) {
+            this.state.colonyTarget = null;
+            return;
+        }
+        // 坐标裁剪进棋盘：手改档写了 99999 也不该让分城去越界点上建城。
+        this.state.colonyTarget = new SandboxSim.ColonyTarget(state.colonyPolityId,
+                SandboxSim.clamp(state.colonyX, 0, config.size() - 1), SandboxSim.clamp(state.colonyZ, 0, config.size() - 1), state.colonySetDay);
+    }
+
+    /** 把存档里的外交切片灌回 {@link SimState#diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
+    private void restoreDiplomacy(SimStateRecord state) {
+        List<DiplomacyMail> mails = new ArrayList<>();
+        if (state.mails != null) {
+            MailType[] types = MailType.values();
+            MailStatus[] statuses = MailStatus.values();
+            for (SimStateRecord.MailRecord record : state.mails) {
+                if (record.typeOrdinal() < 0 || record.typeOrdinal() >= types.length) {
+                    continue;
+                }
+                if (record.statusOrdinal() < 0 || record.statusOrdinal() >= statuses.length) {
+                    continue;
+                }
+                mails.add(new DiplomacyMail(record.id(), record.fromPolityId(), record.toPolityId(),
+                        types[record.typeOrdinal()], record.createdDay(), this.state.diplomacy.tickCount,
+                        statuses[record.statusOrdinal()], record.counterId(), record.note()));
+            }
+        }
+        List<Alliance> alliances = new ArrayList<>();
+        if (state.alliances != null) {
+            for (SimStateRecord.AllianceRecord record : state.alliances) {
+                Alliance alliance = new Alliance(record.id(), record.name(), record.colorArgb(), record.foundedDay());
+                if (record.memberPolityIds() != null) {
+                    for (Integer member : record.memberPolityIds()) {
+                        if (member != null && member > 0) {
+                            alliance.memberPolityIds.add(member);
+                        }
+                    }
+                }
+                alliance.level = Math.max(1, Math.min(SimRules.ALLIANCE_MAX_LEVEL, record.level()));
+                alliances.add(alliance);
+            }
+        }
+        Map<Long, Long> warStart = new LinkedHashMap<>();
+        Map<Long, Long> cooldown = new LinkedHashMap<>();
+        if (state.diploTimers != null) {
+            for (SimStateRecord.DiploTimerRecord record : state.diploTimers) {
+                if (record.warStartDay() >= 0L) {
+                    warStart.put(record.stanceKey(), record.warStartDay());
+                }
+                if (record.peaceCooldownUntil() >= 0L) {
+                    cooldown.put(record.stanceKey(), record.peaceCooldownUntil());
+                }
+            }
+        }
+        Map<Integer, Long> tributes = new LinkedHashMap<>();
+        if (state.tributes != null) {
+            for (SimStateRecord.VassalTributeRecord record : state.tributes) {
+                tributes.put(record.vassalPolityId(), record.lastTributeDay());
+            }
+        }
+        this.state.diplomacy.restore(mails, state.nextMailId, alliances, state.nextAllianceId,
+                warStart, cooldown, tributes, state.warPrepDays);
+    }
+
+    /** 导出当前状态。导的是「现在」，不是开局参数。 */
+    SimStateRecord currentState() {
+        List<SimStateRecord.PolityRecord> polityRecords = new ArrayList<>(this.state.polities.size());
+        for (Polity polity : this.state.polities.values()) {
+            polityRecords.add(new SimStateRecord.PolityRecord(
+                    polity.id, polity.name, polity.colorArgb, polity.capitalCityId,
+                    polity.renown, polity.vassalOf));
+        }
+        List<SimStateRecord.CityRecord> cityRecords = new ArrayList<>(this.state.cities.size());
+        for (City city : this.state.cities.values()) {
+            cityRecords.add(new SimStateRecord.CityRecord(
+                    city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
+                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
+                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta, city.growthResidue));
+        }
+        List<SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(this.state.armies.size());
+        for (Army army : this.state.armies.values()) {
+            armyRecords.add(new SimStateRecord.ArmyRecord(
+                    army.id, army.polityId, army.homeCityId, army.x, army.z, army.strength,
+                    army.targetCityId, army.marching));
+        }
+        List<SimStateRecord.ResidentRecord> residentRecords =
+                new ArrayList<>(this.sim.residentCount());
+        for (List<Resident> roster : this.state.residentsByCity.values()) {
+            for (Resident resident : roster) {
+                residentRecords.add(new SimStateRecord.ResidentRecord(
+                        resident.id, resident.cityId, resident.name, resident.duty.ordinal(),
+                        resident.bornDay));
+            }
+        }
+        SimStateRecord state = new SimStateRecord(
+                SimStateRecord.DATA_VERSION,
+                config.seed(), this.state.day, this.state.speed, this.state.settleMinDistance, this.state.marchSpeed, this.state.techFoodThreshold, this.state.playerPolityId,
+                this.state.nextCityId, this.state.nextArmyId, this.state.nextPolityId, polityRecords, cityRecords, armyRecords);
+        exportDiplomacy(state);
+        state.residents = residentRecords;
+        // 顺序与 SimStateRecord#encode 一致：先 v5 的殖民落点，再 v7 的野兽表与袭城表。
+        exportColonyTarget(state);
+        exportCreatures(state);
+        // 顺序与 SimStateRecord#encode 一致：终局 + 成就是 v9 的最后一块。
+        exportEnding(state);
+        return state;
+    }
+
+    /** 把落点摊平进存档；没有落点写 0，读档那边按「没有落点」处理。 */
+    private void exportColonyTarget(SimStateRecord state) {
+        SandboxSim.ColonyTarget target = this.state.colonyTarget;
+        state.colonyPolityId = target == null ? 0 : target.polityId();
+        state.colonyX = target == null ? 0 : target.x();
+        state.colonyZ = target == null ? 0 : target.z();
+        state.colonySetDay = target == null ? 0L : target.setDay();
+    }
+
+    /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */
+    private void exportCreatures(SimStateRecord state) {
+        List<SimStateRecord.CreatureRecord> creaturesRecords =
+                new ArrayList<>(this.state.creatures.count());
+        for (Creature creature : this.state.creatures.all()) {
+            creaturesRecords.add(new SimStateRecord.CreatureRecord(
+                    creature.id, creature.species.key(), creature.x, creature.z, creature.health,
+                    creature.state.ordinal(), creature.targetCreatureId, creature.targetCityId,
+                    creature.bornDay));
+        }
+        state.creatures = creaturesRecords;
+
+        List<SimStateRecord.RaidRecord> raidRecords =
+                new ArrayList<>(this.state.creatures.raids().size());
+        for (CreatureRaid raid : this.state.creatures.raids()) {
+            raidRecords.add(new SimStateRecord.RaidRecord(
+                    raid.id, raid.targetCityId, raid.startDay, raid.remaining,
+                    raid.stage.ordinal(), raid.outcome.ordinal()));
+        }
+        state.raids = raidRecords;
+        state.nextCreatureId = this.state.creatures.nextId();
+        state.nextRaidId = this.state.creatures.nextRaidId();
+    }
+
+    /**
+     * 灌野兽表与袭城表（v7）。v5 及更早的存档没有这两块，读进来就是「世界里还没有野兽」，
+     * 不抛异常 —— 老档照常能玩。
+     */
+    private void restoreCreatures(SimStateRecord state) {
+        if (state.dataVersion < SimStateRecord.CREATURE_VERSION) {
+            return;
+        }
+        if (state.creatures != null) {
+            for (SimStateRecord.CreatureRecord record : state.creatures) {
+                this.state.creatures.restoreCreature(record.id(),
+                        CreatureSpecies.byKey(record.speciesKey()),
+                        record.x(), record.z(), record.health(),
+                        CreatureState.fromOrdinal(record.stateOrdinal()),
+                        record.targetCreatureId(), record.targetCityId(), record.bornDay());
+            }
+        }
+        if (state.raids != null) {
+            for (SimStateRecord.RaidRecord record : state.raids) {
+                this.state.creatures.restoreRaid(record.id(), record.targetCityId(), record.startDay(),
+                        record.remaining(),
+                        CreatureRaid.RaidStage.fromOrdinal(record.stageOrdinal()),
+                        CreatureRaid.RaidOutcome.fromOrdinal(record.outcomeOrdinal()));
+            }
+        }
+        this.state.creatures.ensureNextId(state.nextCreatureId);
+        this.state.creatures.ensureNextRaidId(state.nextRaidId);
+    }
+
+    /** 把 {@link SimState#diplomacy} 的账本摊平进存档。 */
+    private void exportDiplomacy(SimStateRecord state) {
+        state.nextMailId = this.state.diplomacy.nextMailId();
+        state.nextAllianceId = this.state.diplomacy.nextAllianceId();
+        state.warPrepDays = this.state.diplomacy.warPrepDays();
+
+        List<SimStateRecord.MailRecord> mails = new ArrayList<>();
+        for (DiplomacyMail mail : this.state.diplomacy.mailList()) {
+            mails.add(new SimStateRecord.MailRecord(mail.id, mail.fromPolityId,
+                    mail.toPolityId, mail.type.ordinal(), mail.createdDay, mail.status.ordinal(),
+                    mail.counterId, mail.note));
+        }
+        state.mails = mails;
+
+        List<SimStateRecord.AllianceRecord> alliances = new ArrayList<>();
+        for (Alliance alliance : this.state.diplomacy.allianceList()) {
+            alliances.add(new SimStateRecord.AllianceRecord(alliance.id,
+                    alliance.name, alliance.colorArgb, alliance.foundedDay, alliance.level,
+                    new ArrayList<>(alliance.memberPolityIds)));
+        }
+        state.alliances = alliances;
+
+        // 备战倒计时和停战冷却共用一张 key 表，一条记录带两个「没有就是 -1」的日号
+        Map<Long, Long> warStart = this.state.diplomacy.warStartDayView();
+        Map<Long, Long> cooldown = this.state.diplomacy.peaceCooldownView();
+        java.util.Set<Long> keys = new java.util.LinkedHashSet<>(warStart.keySet());
+        keys.addAll(cooldown.keySet());
+        List<SimStateRecord.DiploTimerRecord> timers = new ArrayList<>(keys.size());
+        for (Long key : keys) {
+            timers.add(new SimStateRecord.DiploTimerRecord(key,
+                    warStart.getOrDefault(key, -1L), cooldown.getOrDefault(key, -1L)));
+        }
+        state.diploTimers = timers;
+
+        List<SimStateRecord.VassalTributeRecord> tributes = new ArrayList<>();
+        for (Map.Entry<Integer, Long> entry : this.state.diplomacy.lastTributeDayView().entrySet()) {
+            tributes.add(new SimStateRecord.VassalTributeRecord(entry.getKey(), entry.getValue()));
+        }
+        state.tributes = tributes;
+    }
+
+    /** 集合里最大的 id；空集合返回 1（下一个可用 id）。 */
+    private static int maxId(java.util.Collection<Integer> ids) {
+        int max = 0;
+        for (int id : ids) {
+            if (id > max) {
+                max = id;
+            }
+        }
+        return max + 1;
+    }
+}

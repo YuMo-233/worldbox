@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 一封信 = 一次外交请求，躺在 {@link DiplomacyOffice} 的信箱里跟着存档走。
  *

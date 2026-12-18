@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.ResidentPlacement;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SimSnapshot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;

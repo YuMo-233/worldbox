@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 沙盘里的一座城。契约 §「城市」定稿。
  *

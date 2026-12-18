@@ -1,5 +1,9 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CreatureLedger;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SimRandom;
+import com.yumo233.worldbox.sim.internal.WeightedDraw;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;

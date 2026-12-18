@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 联盟：独立实体，不是 stance。
  *

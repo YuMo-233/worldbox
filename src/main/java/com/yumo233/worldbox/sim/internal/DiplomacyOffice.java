@@ -1,0 +1,1148 @@
+package com.yumo233.worldbox.sim.internal;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import com.yumo233.worldbox.sim.Alliance;
+import com.yumo233.worldbox.sim.AlliancePalette;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.DiplomacyMail;
+import com.yumo233.worldbox.sim.MailStatus;
+import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.Stance;
+
+/**
+ * 外交办公室：信箱、联盟、备战倒计时、停战冷却、附庸上缴，全在这里。
+ *
+ * <p>为什么单独一个类而不是塞进 {@link SandboxSim}：{@code SandboxSim} 已经 1500 行，
+ * 而且外交这套东西有自己的一整张状态表（信件 / 联盟 / 计时器 / 上缴账本），跟城市的粮食人口
+ * 是两套账。塞一起以后谁都读不动。</p>
+ *
+ * <p>本类**不持有** {@link SandboxSim} 引用：每个需要动世界的动作都把 {@code sim} 当参数传进来
+ * （{@code declareWar(sim, from, to)} 这样）。这样 {@code SandboxSim} 只要持有一个
+ * {@link DiplomacyOffice} 字段、在 {@code tick()} 里调一次 {@link #dailyTick(SandboxSim)}，
+ * 不会绕成循环引用，也不影响快照 / 存档。</p>
+ *
+ * <h2>和 AI 自动外交（{@code updateAiDiplomacy}）怎么共存</h2>
+ * <p>AI 那套只看「双方都不是玩家」的对子，而且只推进自己写过 {@code tensionSince} 的 TENSION。
+ * 本类写进去的 TENSION 一律**不写** {@code tensionSince}，只写自己的 {@code warStartDay}，
+ * 所以 AI 那套的 {@code if (since != null && ...)} 会原地跳过，两边不会抢同一个倒计时。
+ * 本类一行都没改 {@code updateAiDiplomacy}。</p>
+ *
+ * <p>纯 Java，不碰 {@code net.minecraft}。</p>
+ */
+public final class DiplomacyOffice {
+
+    /** 一次动作的结果。{@code mail} 成功发起信件时才有值，失败为 null。 */
+    public record Result(boolean ok, String message, DiplomacyMail mail) {
+
+        public static Result ok(String message) {
+            return new Result(true, message, null);
+        }
+
+        public static Result ok(String message, DiplomacyMail mail) {
+            return new Result(true, message, mail);
+        }
+
+        public static Result fail(String message) {
+            return new Result(false, message, null);
+        }
+    }
+
+    /** 全部信件，插入序 = id 升序（确定性）。收件箱 / 发件箱都是这张表的过滤视图。 */
+    private final List<DiplomacyMail> mails = new ArrayList<>();
+
+    private long nextMailId = 1L;
+
+    /**
+     * 服务端 tick 账本：{@code SandboxSim.pollAdvance()} 每被调一次加 1（速度为 0 时不涨，
+     * 暂停中的回复窗口跟着停）。玩家可见的回复窗口（{@link SimRules#REPLY_WINDOW_TICKS}）
+     * 与界面「还剩 N 秒」都按它算，与游戏速度无关（Item 312）。
+     *
+     * <p>做成公开字段而不是公开方法：net 侧（{@code DiplomacyService}）要读它，
+     * 加公开方法会动 sim 公开面计数（tools/sim_surface_report.py），字段不计。
+     * 不进存档：读档后从 0 重数，旧信等于重开一个窗口（见 {@link DiplomacyMail#createdTick}）。</p>
+     */
+    public long tickCount = 0L;
+
+    /**
+     * Item 402：当前难度（{@link SimRules#DIFFICULTY_SOFT} / BALANCED / HARD）。
+     * 做成公开字段而不是公开方法：不加公开方法，sim 公开面计数不变；默认太平档，基线逐位不变。
+     */
+    public int difficulty = SimRules.DIFFICULTY_SOFT;
+
+    /** 联盟：key = 联盟 id。 */
+    private final Map<Integer, Alliance> alliances = new LinkedHashMap<>();
+
+    private int nextAllianceId = 1;
+
+    /**
+     * 备战倒计时：key = {@link SimRules#stanceKey(int, int)}，value = 转成 WAR 的那一天。
+     * 只有本类（玩家 / 指令 / AI 之外的正式外交）会写这张表。
+     */
+    private final Map<Long, Long> warStartDay = new LinkedHashMap<>();
+
+    /**
+     * 停战冷却：key 同上，value = 冷却结束日（含当天）。{@code day <= value} 期间不许再宣战。
+     */
+    private final Map<Long, Long> peaceCooldownUntil = new LinkedHashMap<>();
+
+    /** 附庸上次上缴是哪天：key = 附庸王国 id。 */
+    private final Map<Integer, Long> lastTributeDay = new LinkedHashMap<>();
+
+    /** 全服公告（append-only）。{@link #drainAnnouncements()} 只推进广播游标，不删历史。 */
+    private final List<String> announcements = new ArrayList<>();
+
+    /** 广播游标：已经交给 {@code SimHost} 念出去几条。 */
+    private int announcedCursor = 0;
+
+    /**
+     * 备战期天数。由外部（{@code SimHost}）从 {@code GameRules.warPrepDays} 同步进来，
+     * 默认 {@link SimRules#WAR_PREP_DAYS_DEFAULT}。热项：改了对**下一次**宣战生效，
+     * 已经在倒计时的对子仍按宣战当天记下的日子走。
+     */
+    private int warPrepDays = SimRules.WAR_PREP_DAYS_DEFAULT;
+
+    // ---------------------------------------------------------------- 查询
+
+    public List<DiplomacyMail> mails() {
+        return List.copyOf(mails);
+    }
+
+    public DiplomacyMail mail(long id) {
+        for (DiplomacyMail mail : mails) {
+            if (mail.id == id) {
+                return mail;
+            }
+        }
+        return null;
+    }
+
+    /** 收件箱：寄给 {@code polityId} 的，新的在前。 */
+    public List<DiplomacyMail> inbox(int polityId) {
+        List<DiplomacyMail> out = new ArrayList<>();
+        for (int i = mails.size() - 1; i >= 0; i--) {
+            DiplomacyMail mail = mails.get(i);
+            if (mail.addressedTo(polityId)) {
+                out.add(mail);
+            }
+        }
+        return out;
+    }
+
+    /** 发件箱：{@code polityId} 寄出的，新的在前。 */
+    public List<DiplomacyMail> outbox(int polityId) {
+        List<DiplomacyMail> out = new ArrayList<>();
+        for (int i = mails.size() - 1; i >= 0; i--) {
+            DiplomacyMail mail = mails.get(i);
+            if (mail.sentBy(polityId)) {
+                out.add(mail);
+            }
+        }
+        return out;
+    }
+
+    public Collection<Alliance> alliances() {
+        return java.util.Collections.unmodifiableCollection(alliances.values());
+    }
+
+    public Alliance alliance(int allianceId) {
+        return alliances.get(allianceId);
+    }
+
+    /** {@code polityId} 所在的联盟，没有返回 null。 */
+    public Alliance allianceOf(int polityId) {
+        for (Alliance alliance : alliances.values()) {
+            if (alliance.has(polityId)) {
+                return alliance;
+            }
+        }
+        return null;
+    }
+
+    /** 联盟等级上限（跟 {@link SimRules#ALLIANCE_MAX_LEVEL} 一致，方便外部引用）。 */
+    public static final int MAX_ALLIANCE_LEVEL = SimRules.ALLIANCE_MAX_LEVEL;
+
+    /** {@code polityId} 所在联盟的等级，不在联盟返回 0。 */
+    public int allianceLevel(int polityId) {
+        Alliance alliance = allianceOf(polityId);
+        return alliance == null ? 0 : alliance.level;
+    }
+
+    /**
+     * 让两个王国结盟（item 97）：已有共同联盟就复用，没有就新建一个。
+     * 不写 stance —— 调用方 {@code SandboxSim.setStance(ALLIANCE)} 负责。
+     *
+     * <p>联盟色不看 {@code colorArgb}，一律按新联盟的编号从 {@link AlliancePalette} 取
+     * （Item 248）：联盟是跨王国的实体，配色不该跟着某个成员国的旗色走 —— 改前直接抄创始国的
+     * 王国色，同一个国家拉起来的两个盟生下来就同色，图上分不出是两个盟。</p>
+     *
+     * @param colorArgb 旧参数，已不参与取色（保留形参只是为了不惊动既有调用点）
+     * @return 同盟
+     */
+    public Alliance formAlliance(int polityA, int polityB, long day, String name, int colorArgb) {
+        Alliance alliance = allianceOf(polityA);
+        if (alliance == null) {
+            alliance = allianceOf(polityB);
+        }
+        if (alliance == null) {
+            int allianceId = nextAllianceId++;
+            alliance = new Alliance(allianceId, name == null ? "联盟" : name,
+                    AlliancePalette.colorOf(allianceId), day);
+            alliances.put(alliance.id, alliance);
+        }
+        alliance.memberPolityIds.add(polityA);
+        alliance.memberPolityIds.add(polityB);
+        return alliance;
+    }
+
+    /**
+     * 把 {@code polityId} 所在联盟升一级，满级或不在联盟返回 {@code false}。
+     * 只给调试 / 事件演示用；正常升级由 {@link #tickAlliances} 按存在天数推。
+     */
+    boolean raiseAllianceLevel(int polityId) {
+        Alliance alliance = allianceOf(polityId);
+        if (alliance == null || alliance.level >= MAX_ALLIANCE_LEVEL) {
+            return false;
+        }
+        alliance.level++;
+        return true;
+    }
+
+    /**
+     * 给自己的联盟改名（item 214 M10）：只有联盟成员能改。
+     *
+     * <p>{@code Alliance.name} 是<b>唯一一份真名</b> —— 外交面板、名牌、{@code alliance list}
+     * 都是从它现读（面板走每 20 tick 的状态包、指令走现算），所以改完不用另外同步。</p>
+     */
+    public Result renameAlliance(int polityId, String rawName) {
+        Alliance alliance = allianceOf(polityId);
+        if (alliance == null) {
+            return Result.fail("你不在任何联盟里，没得改名");
+        }
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            return Result.fail("联盟名不能为空");
+        }
+        if (name.codePointCount(0, name.length()) > SimRules.MAX_ALLIANCE_NAME_CHARS) {
+            return Result.fail("联盟名太长：最多 " + SimRules.MAX_ALLIANCE_NAME_CHARS + " 个字，现在 "
+                    + name.codePointCount(0, name.length()) + " 个");
+        }
+        if (name.equals(alliance.name)) {
+            return Result.fail("联盟本来就叫「" + name + "」");
+        }
+        String before = alliance.name;
+        alliance.name = name;
+        announce("🏷 联盟「" + before + "」改名为「" + name + "」");
+        return Result.ok("联盟「" + before + "」改名为「" + name + "」（# " + alliance.id + "）");
+    }
+
+    /**
+     * 一场攻城结束后的停战（item 99）：记 {@link SimRules#PEACE_COOLDOWN_DAYS} 天冷却，
+     * 期间 {@link #declareWar} 会被拦。stance 由 {@code SandboxSim} 置成 {@link Stance#TRUCE}。
+     */
+    public void startTruce(int polityA, int polityB, long day) {
+        peaceCooldownUntil.put(SimRules.stanceKey(polityA, polityB),
+                day + SimRules.PEACE_COOLDOWN_DAYS);
+    }
+
+    /** 这一对王国现在是不是在停战 / 冷却期（{@code day <= 结束日} 都算）。 */
+    public boolean inTruce(int polityA, int polityB, long day) {
+        Long until = peaceCooldownUntil.get(SimRules.stanceKey(polityA, polityB));
+        return until != null && day <= until;
+    }
+
+    /** 停战结束日（含当天），没有返回 -1。 */
+    public long truceUntilDay(int polityA, int polityB) {
+        Long until = peaceCooldownUntil.get(SimRules.stanceKey(polityA, polityB));
+        return until == null ? -1L : until;
+    }
+
+    /**
+     * 清掉今天已经过期的停战冷却，返回被清的 key（逗号分隔的高低 id 打包）。
+     * {@code SandboxSim} 拿它把还在 TRUCE 的关系改回 PEACE。
+     */
+    List<Long> takeExpiredTruces(long day) {
+        List<Long> expired = new ArrayList<>();
+        for (Map.Entry<Long, Long> entry : peaceCooldownUntil.entrySet()) {
+            if (entry.getValue() < day) {
+                expired.add(entry.getKey());
+            }
+        }
+        for (Long key : expired) {
+            peaceCooldownUntil.remove(key);
+        }
+        return expired;
+    }
+
+    /** 灭国时清掉跟它有关的停战记录。 */
+    void clearTrucesFor(int polityId) {
+        for (Long key : new ArrayList<>(peaceCooldownUntil.keySet())) {
+            if (lowIdOf(key) == polityId || highIdOf(key) == polityId) {
+                peaceCooldownUntil.remove(key);
+            }
+        }
+        for (Long key : new ArrayList<>(warStartDay.keySet())) {
+            if (lowIdOf(key) == polityId || highIdOf(key) == polityId) {
+                warStartDay.remove(key);
+            }
+        }
+    }
+
+    /**
+     * 灭国后的外交台账清理：从所有联盟的成员表里摘掉它，联盟不足两人就解散；
+     * 附庸记录、停战记录一并清。不留悬挂引用。
+     */
+    void removePolity(int polityId) {
+        for (Alliance alliance : new ArrayList<>(alliances.values())) {
+            alliance.memberPolityIds.remove(polityId);
+            if (alliance.memberPolityIds.size() < 2) {
+                alliances.remove(alliance.id);
+            }
+        }
+        lastTributeDay.remove(polityId);
+        clearTrucesFor(polityId);
+    }
+
+    /** stanceKey 里的低 id。 */
+    static int lowIdOf(long stanceKey) {
+        return (int) (stanceKey >>> 32);
+    }
+
+    /** stanceKey 里的高 id。 */
+    static int highIdOf(long stanceKey) {
+        return (int) stanceKey;
+    }
+
+    /** {@code polityId} 的附庸们（按 id 升序）。 */
+    public List<Polity> vassalsOf(SimControl ctl, int overlordPolityId) {
+        SandboxSim sim = (SandboxSim) ctl;
+        List<Polity> out = new ArrayList<>();
+        for (Polity polity : sim.polities()) {
+            if (polity.vassalOf == overlordPolityId) {
+                out.add(polity);
+            }
+        }
+        return out;
+    }
+
+    /** {@code polityId} 的宗主；不是附庸（或宗主已经没了）返回 {@code null}。 */
+    public Polity overlordOf(SandboxSim sim, int polityId) {
+        Polity self = sim.polity(polityId);
+        if (self == null || self.vassalOf <= 0) {
+            return null;
+        }
+        return sim.polity(self.vassalOf);
+    }
+
+    /** 上次上缴是哪天；没有记录（刚称臣 / 已经解除）返回 -1。 */
+    long lastTributeDayOf(int vassalPolityId) {
+        Long last = lastTributeDay.get(vassalPolityId);
+        return last == null ? -1L : last;
+    }
+    /**
+     * 立附庸时登记上缴起点（与「VASSAL 信被接受」同一条路径、同一口径）。
+     * 不登记的话 {@link #daysUntilTribute} 会一直返回 -1，面板上「距下次上缴」就会显示成「-」。
+     */
+    public void beginTribute(int vassalPolityId, long day) {
+        lastTributeDay.put(vassalPolityId, day);
+    }
+
+    /** 距下一次上缴还有几天；不是附庸返回 -1。 */
+    public long daysUntilTribute(SandboxSim sim, int vassalPolityId) {
+        long last = lastTributeDayOf(vassalPolityId);
+        if (last < 0) {
+            return -1L;
+        }
+        return Math.max(0L, last + SimRules.VASSAL_TRIBUTE_DAYS - sim.day());
+    }
+
+    /**
+     * 这个王国名下各城累计被上缴扣掉的兵（正数＝少了多少兵；宗主一侧是收到的）。
+     * 面板 / 指令的「上缴读数」直接读它，读的就是 {@link City#tributeDelta} 的真值。
+     */
+    public int tributeDeltaOf(SimControl ctl, int polityId) {
+        SandboxSim sim = (SandboxSim) ctl;
+        Polity polity = sim.polity(polityId);
+        if (polity == null) {
+            return 0;
+        }
+        int sum = 0;
+        for (int cityId : polity.cityIds) {
+            City city = sim.city(cityId);
+            if (city != null) {
+                sum += city.tributeDelta;
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * 直接立一个两国联盟（成员就是 {@code polityA} 与 {@code polityB}），同时把这一对的姿态设成
+     * {@link Stance#ALLIANCE}。
+     *
+     * <p>正式入盟走 {@link #respond}（一封 ALLIANCE 信被接受后建盟），这里给的是同一条路的
+     * 「先有盟」入口：开局造场景（{@code /worldbox setup diplo}）与单测要摆「我已经在 4 个联盟里」
+     * 这种局面，没必要为了造数据去伪造四封信再逐封接受。建出来的联盟与信里建的完全同构，
+     * 之后照样能被解盟 / 退盟 / 涨级路径处理。</p>
+     */
+    public Alliance foundAlliance(SimControl sim, int polityA, int polityB, String name) {
+        if (sim.polity(polityA) == null || sim.polity(polityB) == null) {
+            throw new IllegalArgumentException("王国不存在：" + polityA + " / " + polityB);
+        }
+        if (polityA == polityB) {
+            throw new IllegalArgumentException("自己跟自己不用结盟");
+        }
+        Polity founder = sim.polity(polityA);
+        String allianceName = name == null || name.isBlank() ? founder.name + "联盟" : name;
+        int allianceId = nextAllianceId++;
+        Alliance alliance = new Alliance(allianceId, allianceName, AlliancePalette.colorOf(allianceId), sim.day());
+        alliances.put(alliance.id, alliance);
+        alliance.memberPolityIds.add(polityA);
+        alliance.memberPolityIds.add(polityB);
+        sim.setStance(polityA, polityB, Stance.ALLIANCE);
+        return alliance;
+    }
+
+    /**
+     * 最终宗主：一路顺着 {@code vassalOf} 往上爬，爬到不是附庸的那一国。
+     * 不是附庸的国返回它自己。链条断在不存在 / 成环（最多爬 64 层）时，返回能爬到的最后一国。
+     *
+     * <p>胜负判定以后要按这个算：附庸算宗主一方，所以「还剩几国」只数 root。</p>
+     */
+    public int rootPolityOf(SimControl ctl, int polityId) {
+        SandboxSim sim = (SandboxSim) ctl;
+        int current = polityId;
+        for (int guard = 0; guard < 64; guard++) {
+            Polity polity = sim.polity(current);
+            if (polity == null || polity.vassalOf == 0 || polity.vassalOf == current) {
+                return current;
+            }
+            current = polity.vassalOf;
+        }
+        return current;
+    }
+
+    /** 某对国家的备战开战日，没有倒计时返回 -1。 */
+    public long warStartDay(int polityA, int polityB) {
+        Long day = warStartDay.get(SimRules.stanceKey(polityA, polityB));
+        return day == null ? -1L : day;
+    }
+
+    /** 某对国家的停战冷却结束日，没有冷却返回 -1。 */
+    public long peaceCooldownUntil(int polityA, int polityB) {
+        Long day = peaceCooldownUntil.get(SimRules.stanceKey(polityA, polityB));
+        return day == null ? -1L : day;
+    }
+
+    public int warPrepDays() {
+        return warPrepDays;
+    }
+
+    void setWarPrepDays(int days) {
+        this.warPrepDays = Math.max(SimRules.WAR_PREP_DAYS_MIN, Math.min(SimRules.WAR_PREP_DAYS_MAX, days));
+    }
+
+    /** 从开天辟地到现在的公告总条数（含已经被广播过的）。 */
+    long announcementTotal() {
+        return announcements.size();
+    }
+
+    /** 公告全文（调试 / 测试用，不消费游标）。 */
+    public List<String> announcements() {
+        return List.copyOf(announcements);
+    }
+
+    /** 有多少条公告提到了 {@code keyword}。 */
+    public long countAnnouncementsContaining(String keyword) {
+        long count = 0L;
+        for (String line : announcements) {
+            if (line.contains(keyword)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 取走还没广播的公告（推进游标）。{@code SimHost} 每次 tick 调一次。 */
+    List<String> drainAnnouncements() {
+        if (announcedCursor >= announcements.size()) {
+            return List.of();
+        }
+        List<String> fresh = new ArrayList<>(announcements.subList(announcedCursor, announcements.size()));
+        announcedCursor = announcements.size();
+        return fresh;
+    }
+
+    // ---------------------------------------------------------------- 发信
+
+    /**
+     * 发一封信。{@link MailType#DECLARE_WAR} 和 {@link MailType#BETRAY} 是通牒，
+     * 发出去立刻执行（见 {@link #declareWar} / {@link #betray}）；其余类型躺在对方收件箱等答复。
+     */
+    public Result send(SimControl ctl, int fromPolityId, int toPolityId, MailType type, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
+        if (type == null) {
+            return Result.fail("没有这种外交类型");
+        }
+        return switch (type) {
+            case DECLARE_WAR -> declareWar(sim, fromPolityId, toPolityId);
+            case BETRAY -> betray(sim, fromPolityId, toPolityId);
+            default -> sendRequest(sim, fromPolityId, toPolityId, type, note);
+        };
+    }
+
+    private Result sendRequest(SandboxSim sim, int from, int to, MailType type, String note) {
+        Polity sender = sim.polity(from);
+        Polity receiver = sim.polity(to);
+        if (sender == null || receiver == null) {
+            return Result.fail("王国不存在：" + (sender == null ? "#" + from : "#" + to));
+        }
+        if (from == to) {
+            return Result.fail("不能给自己发外交信");
+        }
+        if (type == MailType.VASSAL) {
+            return requestVassal(sim, from, to, note);
+        }
+        if (type == MailType.ALLIANCE) {
+            if (sender.renown < SimRules.ALLIANCE_RENOWN_MIN) {
+                return Result.fail("声望不够：结盟要 " + SimRules.ALLIANCE_RENOWN_MIN
+                        + "，现在只有 " + sender.renown);
+            }
+            if (allianceOf(from) != null && allianceOf(from) == allianceOf(to)) {
+                return Result.fail("你们已经在同一个联盟里了");
+            }
+        }
+        if (type == MailType.BREAK_ALLIANCE && allianceOf(from) == null) {
+            return Result.fail("不在任何联盟里，没什么可解的");
+        }
+        if (type == MailType.RELEASE_VASSAL) {
+            // 附庸递「请求解除」，宗主递「解放附庸」：两条都走正常协商，接受才散伙。
+            boolean vassalAsks = sender.vassalOf == to;
+            boolean overlordFrees = receiver.vassalOf == from;
+            if (!vassalAsks && !overlordFrees) {
+                return Result.fail("你和 " + receiver.name + " 之间没有附庸关系，没什么可解除的");
+            }
+        }
+        if (type == MailType.PEACE && sim.stance(from, to) != Stance.WAR) {
+            return Result.fail("你们没在打仗，不用求和");
+        }
+        if (hasPending(from, to, type)) {
+            return Result.fail("已经有一封" + type.label() + "信在路上，等对方答复");
+        }
+        DiplomacyMail mail = createMailAt(sim, from, to, type, MailStatus.PENDING, note);
+        return Result.ok(sender.name + " 向 " + receiver.name + " 递了" + type.label() + "信 #" + mail.id, mail);
+    }
+
+    private DiplomacyMail createMailAt(SandboxSim sim, int from, int to, MailType type, MailStatus status, String note) {
+        DiplomacyMail mail = new DiplomacyMail(nextMailId++, from, to, type, sim.day(), tickCount, status, 0L,
+                trimNote(note));
+        mails.add(mail);
+        return mail;
+    }
+
+    private static String trimNote(String note) {
+        if (note == null) {
+            return "";
+        }
+        String text = note.trim();
+        if (text.length() <= SimRules.MAX_MAIL_NOTE_CHARS) {
+            return text;
+        }
+        return text.substring(0, SimRules.MAX_MAIL_NOTE_CHARS);
+    }
+
+    private boolean hasPending(int from, int to, MailType type) {
+        for (DiplomacyMail mail : mails) {
+            if (mail.pending() && mail.type == type && mail.fromPolityId == from && mail.toPolityId == to) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 宣战
+
+    /**
+     * 宣战：公开通牒，不需要对方同意。
+     *
+     * <p>门槛 {@link SimRules#WAR_RENOWN_MIN} 声望。通过后：写一封 {@code DECLARE_WAR} 信（直接
+     * {@code ACCEPTED}，因为通牒没有「待答复」这一说）、把双方置 {@link Stance#TENSION}、
+     * 记下 {@code warStartDay = 当天 + warPrepDays}、发一条全服公告。到日子由
+     * {@link #dailyTick} 转成 {@link Stance#WAR} 并再公告一条「正式开战」。</p>
+     *
+     * <p>宗主宣战时，它的所有附庸一起进入对同一目标的 TENSION，共用同一个开战日。</p>
+     */
+    public Result declareWar(SimControl ctl, int from, int to) {
+        SandboxSim sim = (SandboxSim) ctl;
+        Polity attacker = sim.polity(from);
+        Polity defender = sim.polity(to);
+        if (attacker == null || defender == null) {
+            return Result.fail("王国不存在：" + (attacker == null ? "#" + from : "#" + to));
+        }
+        if (from == to) {
+            return Result.fail("不能对自己宣战");
+        }
+        if (attacker.vassalOf != 0) {
+            Polity overlord = sim.polity(attacker.vassalOf);
+            return Result.fail("附庸不能宣战（你是 " + (overlord == null ? "#" + attacker.vassalOf : overlord.name)
+                    + " 的附庸，要打就造反）");
+        }
+        if (attacker.renown < SimRules.WAR_RENOWN_MIN) {
+            return Result.fail("声望不够：宣战要 " + SimRules.WAR_RENOWN_MIN + "，现在只有 " + attacker.renown);
+        }
+        long key = SimRules.stanceKey(from, to);
+        Long cooldown = peaceCooldownUntil.get(key);
+        if (cooldown != null && sim.day() <= cooldown) {
+            return Result.fail("停战冷却中，还要等 " + (cooldown - sim.day() + 1) + " 天才能再宣战");
+        }
+        // Item 319：目标是自己的盟友时不许宣战 —— 联盟还在就等于白吃 AllianceBonuses 开战，
+        // 必须先走退盟（leaveAlliance）把关系断干净。变量名不用 mine，避免和下面联盟跟进块的
+        // 同名局部变量撞车。
+        Alliance allyMine = allianceOf(from);
+        if (allyMine != null && allyMine.has(to)) {
+            return Result.fail("你们还在「" + allyMine.name + "」里，想宣战先退盟");
+        }
+        Stance current = sim.stance(from, to);
+        if (current == Stance.WAR) {
+            return Result.fail("已经在打了");
+        }
+        if (current == Stance.TENSION) {
+            Long planned = warStartDay.get(key);
+            return Result.fail("已经在备战了" + (planned == null ? "" : "，第 " + planned + " 天开战"));
+        }
+        int prepDays = SimRules.difficultyWarPrepDays(warPrepDays, difficulty);
+        long startDay = sim.day() + prepDays;
+        sim.setStance(from, to, Stance.TENSION);
+        warStartDay.put(key, startDay);
+        // 通牒不需要答复，落地即生效：状态直接记 ACCEPTED
+        DiplomacyMail mail = createMailAt(sim, from, to, MailType.DECLARE_WAR, MailStatus.ACCEPTED, "");
+        announce("📜 " + SimRules.doctrineWarCry(attacker.doctrine) + attacker.name + " 向 "
+                + defender.name + " 宣战，" + prepDays
+                + " 天后（第 " + startDay + " 天）开战");
+        // 附庸自动跟进：宗主开战，附庸一起备战
+        for (Polity vassal : vassalsOf(sim, from)) {
+            if (vassal.id == to) {
+                continue;
+            }
+            sim.setStance(vassal.id, to, Stance.TENSION);
+            warStartDay.put(SimRules.stanceKey(vassal.id, to), startDay);
+            announce("🏳 " + vassal.name + " 作为 " + attacker.name + " 的附庸，一起对 " + defender.name + " 备战");
+        }
+        // 联盟共同参战（Item 318）：联盟等级达到门槛，同侧盟友一起进入备战、共用开战日
+        Alliance mine = allianceOf(from);
+        if (mine != null && mine.level >= SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL) {
+            for (int m : mine.memberPolityIds) {
+                if (m == from || m == to) {
+                    continue;
+                }
+                Stance s = sim.stance(m, to);
+                if (s == Stance.WAR || s == Stance.TENSION) {
+                    continue;
+                }
+                sim.setStance(m, to, Stance.TENSION);
+                warStartDay.put(SimRules.stanceKey(m, to), startDay);
+                Polity ally = sim.polity(m);
+                String allyName = ally == null ? "#" + m : ally.name;
+                announce("🤝 " + allyName + " 作为 " + attacker.name + " 的盟友（联盟 " + mine.name
+                        + "），一起对 " + defender.name + " 备战");
+            }
+        }
+        return Result.ok(attacker.name + " 向 " + defender.name + " 宣战，第 " + startDay + " 天开战（信 #" + mail.id + "）", mail);
+    }
+
+    /**
+     * 背叛 / 造反：单方面撕破脸，跳过备战期当场开战，代价是声望
+     * {@link SimRules#BETRAY_RENOWN_PENALTY}，并且全服公告。
+     *
+     * <p>两种情形走同一条路：盟友背叛（退出联盟）、附庸造反（解除附庸）。</p>
+     */
+    Result betray(SandboxSim sim, int from, int to) {
+        Polity traitor = sim.polity(from);
+        Polity victim = sim.polity(to);
+        if (traitor == null || victim == null) {
+            return Result.fail("王国不存在：" + (traitor == null ? "#" + from : "#" + to));
+        }
+        if (from == to) {
+            return Result.fail("不能背叛自己");
+        }
+        boolean wasVassal = traitor.vassalOf == to;
+        Alliance shared = allianceOf(from);
+        boolean wasAlly = shared != null && shared.has(to);
+        if (!wasVassal && !wasAlly) {
+            return Result.fail("你和 " + victim.name + " 既不是盟友也不是附庸关系，谈不上背叛");
+        }
+        if (wasVassal) {
+            traitor.vassalOf = 0;
+            lastTributeDay.remove(from);
+        }
+        if (wasAlly) {
+            leaveAlliance(from);
+        }
+        traitor.renown = Math.max(0, traitor.renown - SimRules.BETRAY_RENOWN_PENALTY);
+        long key = SimRules.stanceKey(from, to);
+        warStartDay.remove(key);
+        peaceCooldownUntil.remove(key);
+        sim.setStance(from, to, Stance.WAR);
+        DiplomacyMail mail = createMailAt(sim, from, to, MailType.BETRAY, MailStatus.ACCEPTED, "");
+        announce("🗡 " + traitor.name + (wasVassal ? " 造反，脱离 " : " 背叛了盟友 ") + victim.name
+                + "，当场开战（声望 -" + SimRules.BETRAY_RENOWN_PENALTY + "）");
+        return Result.ok(traitor.name + (wasVassal ? " 造反" : " 背叛") + "，对 " + victim.name
+                + " 立刻开战，声望掉到 " + traitor.renown, mail);
+    }
+
+    // ---------------------------------------------------------------- 答复
+
+    /**
+     * 答复一封信。
+     *
+     * @param decision    {@link MailStatus#ACCEPTED} / {@link MailStatus#REJECTED} / {@link MailStatus#COUNTERED}
+     * @param counterType 反提时新信的类型，其它情况传 null
+     * @param note        这条答复上带的附言；反提时随新信带给对方
+     */
+    /** 不带附言的答复（AI 与命令行走这条）。 */
+    public Result respond(SimControl ctl, long mailId, int responderPolityId, MailStatus decision,
+                          MailType counterType) {
+        SandboxSim sim = (SandboxSim) ctl;
+        return respond(sim, mailId, responderPolityId, decision, counterType, "");
+    }
+
+
+    public Result respond(SimControl ctl, long mailId, int responderPolityId, MailStatus decision,
+                          MailType counterType, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
+        DiplomacyMail mail = mail(mailId);
+        if (mail == null) {
+            return Result.fail("没有这封信：#" + mailId);
+        }
+        if (!mail.addressedTo(responderPolityId)) {
+            return Result.fail("这封信不是寄给你的");
+        }
+        if (!mail.pending()) {
+            return Result.fail("这封信已经结案了：" + mail.status.label());
+        }
+        if (decision == null) {
+            return Result.fail("没有这种答复");
+        }
+        return switch (decision) {
+            case ACCEPTED -> accept(sim, mail);
+            case REJECTED -> {
+                mail.status = MailStatus.REJECTED;
+                yield Result.ok("已拒绝 #" + mail.id + "（" + mail.type.label() + "）");
+            }
+            case COUNTERED -> counter(sim, mail, counterType, note);
+            default -> Result.fail("答复只能是 accept / reject / counter");
+        };
+    }
+
+    private Result counter(SandboxSim sim, DiplomacyMail mail, MailType counterType, String note) {
+        if (counterType == null) {
+            return Result.fail("反提要说明用什么类型");
+        }
+        mail.status = MailStatus.COUNTERED;
+        DiplomacyMail fresh = createMailAt(sim, mail.toPolityId, mail.fromPolityId, counterType, MailStatus.PENDING, note);
+        mail.counterId = fresh.id;
+        return Result.ok("已反提 #" + fresh.id + "（" + counterType.label() + "）", fresh);
+    }
+
+    private Result accept(SandboxSim sim, DiplomacyMail mail) {
+        Polity sender = sim.polity(mail.fromPolityId);
+        Polity responder = sim.polity(mail.toPolityId);
+        if (sender == null || responder == null) {
+            mail.status = MailStatus.EXPIRED;
+            return Result.fail("有一方已经不存在了，这封信作废");
+        }
+        switch (mail.type) {
+            case PEACE -> {
+                sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.PEACE);
+                long key = SimRules.stanceKey(mail.fromPolityId, mail.toPolityId);
+                warStartDay.remove(key);
+                peaceCooldownUntil.put(key, sim.day() + SimRules.PEACE_COOLDOWN_DAYS);
+                mail.status = MailStatus.ACCEPTED;
+                announce("🕊 " + sender.name + " 与 " + responder.name + " 停战，"
+                        + SimRules.PEACE_COOLDOWN_DAYS + " 天内不得再宣战");
+                return Result.ok("已接受求和，双方停战，冷却到第 "
+                        + (sim.day() + SimRules.PEACE_COOLDOWN_DAYS) + " 天");
+            }
+            case ALLIANCE -> {
+                Alliance alliance = allianceOf(mail.fromPolityId);
+                if (alliance == null) {
+                    alliance = allianceOf(mail.toPolityId);
+                }
+                if (alliance == null) {
+                    int allianceId = nextAllianceId++;
+                    alliance = new Alliance(allianceId, sender.name + "联盟",
+                            AlliancePalette.colorOf(allianceId), sim.day());
+                    alliances.put(alliance.id, alliance);
+                    alliance.memberPolityIds.add(sender.id);
+                }
+                alliance.memberPolityIds.add(responder.id);
+                sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.ALLIANCE);
+                mail.status = MailStatus.ACCEPTED;
+                announce("🤝 " + sender.name + " 与 " + responder.name + " 结盟（" + alliance.name + " Lv" + alliance.level + "）");
+                sim.recordAllianceFormed(sender.name, responder.name, "respond");
+                return Result.ok("已结盟：" + alliance.describe());
+            }
+            case BREAK_ALLIANCE -> {
+                leaveAlliance(mail.fromPolityId);
+                sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.PEACE);
+                mail.status = MailStatus.ACCEPTED;
+                announce("💔 " + sender.name + " 退出了与 " + responder.name + " 的联盟");
+                return Result.ok("已接受解盟");
+            }
+            case VASSAL -> {
+                responder.vassalOf = mail.fromPolityId;
+                lastTributeDay.put(responder.id, sim.day());
+                sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.VASSAL);
+                mail.status = MailStatus.ACCEPTED;
+                announce("🏳 " + responder.name + " 向 " + sender.name + " 称臣，每 "
+                        + SimRules.VASSAL_TRIBUTE_DAYS + " 天上缴一次");
+                return Result.ok("已接受附庸：" + responder.name + " → " + sender.name);
+            }
+            case RELEASE_VASSAL -> {
+                // 谁附庸谁：递信那侧或收信那侧，总有一个的 vassalOf 指向另一个。
+                int vassalId = sender.vassalOf == responder.id ? sender.id
+                        : (responder.vassalOf == sender.id ? responder.id : 0);
+                if (vassalId == 0) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail("附庸关系已经不存在了，这封信作废");
+                }
+                int overlordId = vassalId == sender.id ? responder.id : sender.id;
+                mail.status = MailStatus.ACCEPTED;
+                return releaseVassal(sim, vassalId, overlordId);
+            }
+            case THREAT -> {
+                mail.status = MailStatus.ACCEPTED;
+                return Result.ok("已回应威胁 #" + mail.id);
+            }
+            default -> {
+                mail.status = MailStatus.ACCEPTED;
+                return Result.ok("已接受 #" + mail.id);
+            }
+        }
+    }
+
+    /**
+     * 退出所在联盟：移出成员表，最后一人退盟时整个联盟一起删掉。
+     *
+     * <p>Item 319：从 {@code private} 放宽到<b>包内可见</b>，好让同包的客户端 / UI 侧直接调；
+     * 退盟 UI 入口留给后续单，本棒只开可见性。</p>
+     */
+    void leaveAlliance(int polityId) {
+        Alliance alliance = allianceOf(polityId);
+        if (alliance == null) {
+            return;
+        }
+        alliance.memberPolityIds.remove(polityId);
+        if (alliance.memberPolityIds.isEmpty()) {
+            alliances.remove(alliance.id);
+        }
+    }
+
+    /**
+     * 和平解除附庸（item 208）：不经战争、不扣声望，双方回 {@link Stance#PEACE}。
+     *
+     * <p>造反（{@link #betray}）那条路仍然保留：它照样当场开战、扣声望，只是也走这里收尾。
+     * 上缴账本当天就清，已经交出去的兵（{@code City.tributeDelta}）不会退回 —— 那些人是真的走了。</p>
+     */
+    private Result releaseVassal(SandboxSim sim, int vassalId, int overlordId) {
+        Polity vassal = sim.polity(vassalId);
+        Polity overlord = sim.polity(overlordId);
+        if (vassal == null || overlord == null) {
+            return Result.fail("有一方已经不在了，这桩附庸作废");
+        }
+        vassal.vassalOf = 0;
+        lastTributeDay.remove(vassalId);
+        if (sim.stance(vassalId, overlordId) == Stance.VASSAL) {
+            sim.setStance(vassalId, overlordId, Stance.PEACE);
+        }
+        announce("🕊 " + overlord.name + " 与 " + vassal.name + " 解除附庸关系（没打仗，也没掉声望）");
+        return Result.ok(vassal.name + " 不再是 " + overlord.name + " 的附庸了");
+    }
+
+    // ---------------------------------------------------------------- 附庸
+
+    /**
+     * 要求对方当附庸。硬条件：对方总兵力 ≤ 自己总兵力的
+     * {@link SimRules#VASSAL_STRENGTH_RATIO}（50%），也就是「打赢了才有资格提」。
+     */
+    public Result requestVassal(SimControl ctl, int overlordId, int targetId, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
+        Polity overlord = sim.polity(overlordId);
+        Polity target = sim.polity(targetId);
+        if (overlord == null || target == null) {
+            return Result.fail("王国不存在：" + (overlord == null ? "#" + overlordId : "#" + targetId));
+        }
+        if (overlordId == targetId) {
+            return Result.fail("不能要求自己当附庸");
+        }
+        if (target.vassalOf == overlordId) {
+            return Result.fail(target.name + " 已经是你的附庸了");
+        }
+        if (target.vassalOf != 0) {
+            return Result.fail(target.name + " 已经是别国的附庸了");
+        }
+        if (overlord.vassalOf != 0) {
+            return Result.fail("附庸不能收附庸");
+        }
+        int mine = overlord.totalTroops();
+        int theirs = target.totalTroops();
+        if (theirs > (int) (mine * SimRules.VASSAL_STRENGTH_RATIO)) {
+            return Result.fail("打不服：对方兵力 " + theirs + "，要压到你的 " + mine + " 的 "
+                    + Math.round(SimRules.VASSAL_STRENGTH_RATIO * 100) + "% 以下才有资格要求附庸");
+        }
+        if (hasPending(overlordId, targetId, MailType.VASSAL)) {
+            return Result.fail("已经有一封附庸信在路上，等对方答复");
+        }
+        DiplomacyMail mail = createMailAt(sim, overlordId, targetId, MailType.VASSAL, MailStatus.PENDING, note);
+        return Result.ok(overlord.name + " 要求 " + target.name + " 称臣（信 #" + mail.id + "）", mail);
+    }
+
+    // ---------------------------------------------------------------- 每日推进
+
+    /**
+     * 每天跑一次（{@code SandboxSim.tick()} 里 ⑤ 之后、⑥ 之前）。做四件事：
+     * <ol>
+     *   <li>备战倒计时到期 → TENSION 转 WAR，公告一次；</li>
+     *   <li>联盟按存在天数涨级；</li>
+     *   <li>附庸每 {@link SimRules#VASSAL_TRIBUTE_DAYS} 天上缴粮食和兵力；</li>
+     *   <li>过期信件作废 + 声望自然增长。</li>
+     * </ol>
+     */
+    void dailyTick(SandboxSim sim) {
+        long day = sim.day();
+        expireMails();
+        tickWarCountdowns(sim, day);
+        tickAlliances(sim, day);
+        tickTributes(sim, day);
+        tickRenown(sim);
+    }
+
+    private void expireMails() {
+        for (DiplomacyMail mail : mails) {
+            if (mail.pending() && tickCount - mail.createdTick >= SimRules.REPLY_WINDOW_TICKS) {
+                mail.status = MailStatus.EXPIRED;
+            }
+        }
+    }
+
+    private void tickWarCountdowns(SandboxSim sim, long day) {
+        if (warStartDay.isEmpty()) {
+            return;
+        }
+        List<Long> due = new ArrayList<>();
+        for (Map.Entry<Long, Long> entry : warStartDay.entrySet()) {
+            if (day >= entry.getValue()) {
+                due.add(entry.getKey());
+            }
+        }
+        for (Long key : due) {
+            warStartDay.remove(key);
+            int a = (int) (key >>> 32);
+            int b = (int) (long) key;
+            if (sim.polity(a) == null || sim.polity(b) == null) {
+                continue;
+            }
+            if (sim.stance(a, b) != Stance.TENSION) {
+                continue;
+            }
+            sim.setStance(a, b, Stance.WAR);
+            Polity pa = sim.polity(a);
+            Polity pb = sim.polity(b);
+            announce("⚔ 第 " + day + " 天，" + pa.name + " 与 " + pb.name + " 的备战期结束，正式开战");
+        }
+    }
+
+    private void tickAlliances(SandboxSim sim, long day) {
+        for (Alliance alliance : alliances.values()) {
+            alliance.refreshLevel(day);
+        }
+    }
+
+    private void tickTributes(SandboxSim sim, long day) {
+        for (Polity vassal : sim.polities()) {
+            if (vassal.vassalOf == 0) {
+                continue;
+            }
+            long last = lastTributeDay.getOrDefault(vassal.id, day);
+            if (day - last < SimRules.VASSAL_TRIBUTE_DAYS) {
+                continue;
+            }
+            payTribute(sim, vassal);
+            lastTributeDay.put(vassal.id, day);
+        }
+    }
+
+    /**
+     * 上缴：附庸每座城扣 20% 粮、10% 兵，汇总进宗主的都城。
+     *
+     * <p><b>兵是真扣的（item 208 修）</b>：驻军每天由「人口 / 10」重算，光在当天减
+     * {@code city.troops} 第二天就按人口长回来，等于白交。所以这里同时把扣掉的数目记进
+     * {@link City#tributeDelta}（持久项，存盘），宗主都城那侧记正数；每天的驻军重算都会把它
+     * 算进去（{@link SimRules#garrisonWithTribute}），交出去的兵不会「次日回满」。
+     * 附庸一侧被 {@link SimRules#VASSAL_TRIBUTE_TROOPS_CAP_PERCENT} 封顶，最多扣掉基准驻军的一半，
+     * 免得几轮之后附庸彻底没兵可守。</p>
+     *
+     * <p>粮本来就是真扣（粮库不按人口重算），这一半逻辑没动。</p>
+     */
+    private void payTribute(SandboxSim sim, Polity vassal) {
+        Polity overlord = sim.polity(vassal.vassalOf);
+        if (overlord == null) {
+            vassal.vassalOf = 0;
+            lastTributeDay.remove(vassal.id);
+            return;
+        }
+        City capital = capitalOf(sim, overlord);
+        if (capital == null) {
+            return;
+        }
+        int foodPaid = 0;
+        int troopsPaid = 0;
+        for (int cityId : vassal.cityIds) {
+            City city = sim.city(cityId);
+            if (city == null) {
+                continue;
+            }
+            int food = city.food * SimRules.VASSAL_TRIBUTE_FOOD_PERCENT / 100;
+            if (food > 0) {
+                city.food -= food;
+                foodPaid += food;
+            }
+            int troops = tributeTroopsOf(city);
+            if (troops > 0) {
+                city.tributeDelta -= troops;
+                city.troops = Math.max(0, city.troops - troops);
+                troopsPaid += troops;
+            }
+        }
+        if (foodPaid <= 0 && troopsPaid <= 0) {
+            return;
+        }
+        capital.food += foodPaid;
+        if (troopsPaid > 0) {
+            // 宗主那边也记成持久项：不然收到的兵第二天同样被人口重算抹掉
+            capital.tributeDelta += troopsPaid;
+            capital.troops += troopsPaid;
+        }
+        announce("💰 " + vassal.name + " 向宗主 " + overlord.name + " 上缴粮 " + foodPaid + "、兵 " + troopsPaid);
+    }
+
+    /**
+     * 这座城这次能缴多少兵：驻军的 {@link SimRules#VASSAL_TRIBUTE_TROOPS_PERCENT}%，
+     * 并且不超过「扣减还允许加多少」（累计扣减封顶在基准驻军的一半）。
+     */
+    private static int tributeTroopsOf(City city) {
+        int base = SimRules.garrisonForPopulation(city.population, city.policy);
+        int floor = -(base * SimRules.VASSAL_TRIBUTE_TROOPS_CAP_PERCENT / 100);
+        int room = Math.max(0, city.tributeDelta - floor);
+        return Math.min(city.troops * SimRules.VASSAL_TRIBUTE_TROOPS_PERCENT / 100, room);
+    }
+
+    private static City capitalOf(SandboxSim sim, Polity polity) {
+        City capital = polity.capitalCityId == 0 ? null : sim.city(polity.capitalCityId);
+        if (capital != null) {
+            return capital;
+        }
+        for (int cityId : polity.cityIds) {
+            City city = sim.city(cityId);
+            if (city != null) {
+                return city;
+            }
+        }
+        return null;
+    }
+
+    private void tickRenown(SandboxSim sim) {
+        for (Polity polity : sim.polities()) {
+            if (polity.renown < SimRules.RENOWN_MAX) {
+                polity.renown = Math.min(SimRules.RENOWN_MAX, polity.renown + SimRules.RENOWN_PER_DAY);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 公告
+
+    private void announce(String line) {
+        announcements.add(line);
+    }
+
+    // ---------------------------------------------------------------- 存档
+
+    /** 清空到出厂状态。{@code SandboxSim.resetToEmpty()} 调。 */
+    public void clear() {
+        mails.clear();
+        nextMailId = 1L;
+        tickCount = 0L;
+        alliances.clear();
+        nextAllianceId = 1;
+        warStartDay.clear();
+        peaceCooldownUntil.clear();
+        lastTributeDay.clear();
+        announcements.clear();
+        announcedCursor = 0;
+        warPrepDays = SimRules.WAR_PREP_DAYS_DEFAULT;
+        difficulty = SimRules.DIFFICULTY_SOFT;
+    }
+
+    // 存档读写：字段包内公开给 SandboxSim（同包），外面只能走上面的查询 / 动作方法。
+    long nextMailId() {
+        return nextMailId;
+    }
+
+    void setNextMailId(long value) {
+        this.nextMailId = Math.max(1L, value);
+    }
+
+    int nextAllianceId() {
+        return nextAllianceId;
+    }
+
+    void setNextAllianceId(int value) {
+        this.nextAllianceId = Math.max(1, value);
+    }
+
+    Map<Long, Long> warStartDayView() {
+        return warStartDay;
+    }
+
+    Map<Long, Long> peaceCooldownView() {
+        return peaceCooldownUntil;
+    }
+
+    Map<Integer, Long> lastTributeDayView() {
+        return lastTributeDay;
+    }
+
+    /** 存档回灌：把 {@code SimStateRecord} 里的外交切片塞回来（列表由调用方转好）。 */
+    void restore(List<DiplomacyMail> restoredMails, long restoredNextMailId,
+                 List<Alliance> restoredAlliances, int restoredNextAllianceId,
+                 Map<Long, Long> restoredWarStartDay, Map<Long, Long> restoredCooldown,
+                 Map<Integer, Long> restoredTribute, int restoredWarPrepDays) {
+        clear();
+        mails.addAll(restoredMails);
+        setNextMailId(restoredNextMailId);
+        for (Alliance alliance : restoredAlliances) {
+            alliances.put(alliance.id, alliance);
+        }
+        setNextAllianceId(restoredNextAllianceId);
+        warStartDay.putAll(restoredWarStartDay);
+        peaceCooldownUntil.putAll(restoredCooldown);
+        lastTributeDay.putAll(restoredTribute);
+        setWarPrepDays(restoredWarPrepDays);
+    }
+
+    /** 信件列表（包内给存档用，避免外部改）。 */
+    List<DiplomacyMail> mailList() {
+        return mails;
+    }
+
+    /** 联盟列表（包内给存档用）。 */
+    Collection<Alliance> allianceList() {
+        return alliances.values();
+    }
+}

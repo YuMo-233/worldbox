@@ -1,0 +1,2098 @@
+package com.yumo233.worldbox.sim.internal;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import com.yumo233.worldbox.sim.Alliance;
+import com.yumo233.worldbox.sim.AllianceBonuses;
+import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.Battle;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureRaid;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
+import com.yumo233.worldbox.sim.SimTerrain;
+import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.sim.Stance;
+
+/**
+ * 沙盘模拟核心（M2）。纯 Java，一行 {@code net.minecraft} 都不 import，单元测试直接 new。
+ *
+ * <p>契约见 {@code specs/worldbox-sim-api.md}。这个类实现的规则：时间流逝、粮食、人口增长、
+ * 幸福、科技、城市升级、自动分城、驻军、出兵、行军、战斗结算、城池易主、AI 外交与宣战。</p>
+ *
+ * <h2>线程</h2>
+ * <p>所有写操作只在服务端主线程发生（{@code ServerTickEvent.Post} 里调 {@link #tick()}，
+ * 指令线程也是主线程）。别的线程要读，先 {@link #snapshot()}。</p>
+ *
+ * <h2>确定性</h2>
+ * <p>同 seed + 同指令 + 同 tick 数 → 状态逐字段相同。为此：</p>
+ * <ul>
+ *   <li>不用无种子的全局随机源，随机数一律 {@code new Random(mix(seed, day, x, z))}；</li>
+ *   <li>不读系统时钟做决策（时钟只用于 {@link #nextTickInMillis()} 的倒计时显示）；</li>
+ *   <li>所有集合都是 {@link LinkedHashMap}，遍历顺序 = 插入顺序 = id 升序。</li>
+ * </ul>
+ *
+ * <h2>性能</h2>
+ * <p>64 城 8 军队 1000 tick 的平均 {@code tick()} 见 {@code SandboxSimTest#perf}。设计上每天
+ * 只做「遍历城 × 常数次算术 + 遍历军队 × 常数次算术」，不分配大对象。</p>
+ */
+public final class SandboxSim implements SimView, SimControl {
+
+    // ---------------------------------------------------------------- 不可变配置
+
+    /** 本局不可变配置（ADR 0028 S2：字段整体搬进 {@link SimConfig}，这里只留持有）。 */
+    final SimConfig config;
+
+    // ---------------------------------------------------------------- 状态
+
+    /** 本局全部可变状态（ADR 0028 S1：字段整体搬进 {@link SimState}，这里只留持有）。 */
+    final SimState state = new SimState();
+
+    /** 名册（ADR 0028 S4：居民名册/落位/名牌相关方法整体搬进 {@link ResidentRoster}，这里只留持有）。 */
+    private final ResidentRoster roster;
+
+    /** 日结（ADR 0028 S5：每日城市结算整体搬进 {@link DayLedger}，这里只留持有）。 */
+    private final DayLedger dayLedger;
+
+    /** 军队（ADR 0028 S6：行军、遭遇、战斗与攻城结算整体搬进 {@link ArmyService}，这里只留持有）。 */
+    private final ArmyService army;
+
+    /** 自动分城（ADR 0028 S7：自动扩张与选址建城整体搬进 {@link ExpansionScheduler}，这里只留持有）。 */
+    private final ExpansionScheduler expansion;
+
+    /** 主循环（ADR 0028 S8a：每 tick 驱动各子系统的总入口整体搬进 {@link SimLoop}，这里只留持有）。 */
+    private final SimLoop loop;
+
+    /** 外交 AI（ADR 0028 S8e：AI 结盟/宣战决策整体搬进 {@link DiplomacyAI}，这里只留持有）。 */
+    private final DiplomacyAI aiDiplomacy;
+
+    /** 存档编解码（ADR 0028 S7：读档/存档整体搬进 {@link SimStateCodec}，这里只留持有）。 */
+    private final SimStateCodec codec;
+
+    /** 野兽层（ADR 0028 S5：野兽表入口 / 咬人 / 事件记账整体搬进 {@link CreatureService}，这里只留持有）。 */
+    private final CreatureService beasts;
+
+    /** 天灾段（Item 317：天灾死亡 / 天灾事件记账整体搬进 {@link DisasterService}，这里只留持有）。 */
+    private final DisasterService disaster;
+
+    /** 殖民落点（ADR 0028 S6：落点登记 / 选点判据 / 建城整体搬进 {@link SiteSelector}，这里只留持有）。 */
+    private final SiteSelector site;
+
+    /** 契约里的默认新城间距。配置项 {@code sim.settleMinDistance} 的默认值也用它。 */
+    public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
+
+    /**
+     * 模拟层允许的新城间距范围。比配置项（{@code sim.settleMinDistance}，20~500）宽，
+     * 是为了让对局规则里的 {@code settleMinDistance}（16~512）整段都能热生效。
+     */
+    public static final int MIN_SETTLE_DISTANCE = 16;
+    public static final int MAX_SETTLE_DISTANCE = 512;
+
+    /** 战斗历史保留多少场（只影响调试打印，不影响模拟结果）。 */
+    public static final int BATTLE_HISTORY_LIMIT = 64;
+
+    /**
+     * 1× 速度下过一个模拟日要攒多少个服务端 tick。20 TPS × 2 秒 = 40。
+     *
+     * <p>速度 N 每天攒 N 个单位，所以 2× = 20 tick、4× = 10 tick、8× = 5 tick 过一天；
+     * 同样 N 个 tick，8× 推进的模拟日数正好是 1× 的 8 倍。改这个常数等于整体改节奏。</p>
+     */
+    public static final int TICKS_PER_DAY_AT_1X = 40;
+
+    // ---------------------------------------------------------------- 构造
+
+    /**
+     * 契约构造：到处都能建城的平地（测试与调试用）。
+     *
+     * @param seed 世界 seed，同 seed 必须得到同一套结果
+     * @param size 沙盘边长（格）
+     */
+    public SandboxSim(long seed, int size) {
+        this(seed, size, SimTerrain.allLand());
+    }
+
+    /**
+     * 带地形依赖的构造。真实地形由 {@code SimHost} 从 {@code SandboxHeightmap} 派生，
+     * 测试里给 {@link SimTerrain#allLand()} 或自定义假地形。
+     */
+    public SandboxSim(long seed, int size, SimTerrain terrain) {
+        if (size <= 0) {
+            throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
+        }
+        this.config = new SimConfig(seed, size, terrain);
+        this.roster = new ResidentRoster(this.state, this.config);
+        this.dayLedger = new DayLedger(this);
+        this.army = new ArmyService(this);
+        this.site = new SiteSelector(this);
+        this.expansion = new ExpansionScheduler(this, this.site);
+        this.loop = new SimLoop(this);
+        this.aiDiplomacy = new DiplomacyAI(this);
+        this.codec = new SimStateCodec(this);
+        this.beasts = new CreatureService(this);
+        this.disaster = new DisasterService(this);
+        this.state.speed = 0;
+        this.state.day = 0L;
+        this.state.playerPolityId = 0;
+    }
+
+    /** 某格的地形肥力（{@link SimTerrain#foodYield} 的只读视图）：承载上限与 HUD 都按它换算。 */
+    public double foodYieldAt(int x, int z) {
+        return config.terrain().foodYield(x, z);
+    }
+
+    // ---------------------------------------------------------------- SimView
+
+    @Override
+    public long day() {
+        return this.state.day;
+    }
+
+    @Override
+    public int size() {
+        return config.size();
+    }
+
+    @Override
+    public int speed() {
+        return this.state.speed;
+    }
+
+    @Override
+    public Collection<City> cities() {
+        return Collections.unmodifiableCollection(this.state.cities.values());
+    }
+
+    @Override
+    public Collection<Army> armies() {
+        return Collections.unmodifiableCollection(this.state.armies.values());
+    }
+
+    @Override
+    public Collection<Polity> polities() {
+        return Collections.unmodifiableCollection(this.state.polities.values());
+    }
+
+    @Override
+    public City city(int cityId) {
+        return this.state.cities.get(cityId);
+    }
+
+    @Override
+    public Army army(int armyId) {
+        return this.state.armies.get(armyId);
+    }
+
+    @Override
+    public Polity polity(int polityId) {
+        return this.state.polities.get(polityId);
+    }
+
+    @Override
+    public Stance stance(int polityA, int polityB) {
+        if (polityA == polityB) {
+            return Stance.ALLIANCE;
+        }
+        if (!this.state.polities.containsKey(polityA) || !this.state.polities.containsKey(polityB)) {
+            return Stance.PEACE;
+        }
+        Stance s = this.state.stances.get(SimRules.stanceKey(polityA, polityB));
+        return s == null ? Stance.PEACE : s;
+    }
+
+    /**
+     * item 104：当前处于 {@link Stance#WAR} 的王国对，按 (a,b) 升序。
+     *
+     * <p>直接遍历外交表，不搞 {@code polities × polities} 的两两查询 —— 1024 个王国时那是百万次。</p>
+     */
+    @Override
+    public List<War> wars() {
+        return warsOf(this.state.stances);
+    }
+
+    /** 从一个「关系键 → 关系」的表里挑出所有 WAR 对（快照对象与本体共用）。 */
+    static List<War> warsOf(Map<Long, Stance> table) {
+        List<War> wars = new ArrayList<>();
+        for (Map.Entry<Long, Stance> entry : table.entrySet()) {
+            if (entry.getValue() != Stance.WAR) {
+                continue;
+            }
+            long key = entry.getKey();
+            int low = (int) (key >>> 32);
+            int high = (int) (key & 0xFFFFFFFFL);
+            wars.add(new War(low, high));
+        }
+        wars.sort((left, right) -> left.polityA() != right.polityA()
+                ? Integer.compare(left.polityA(), right.polityA())
+                : Integer.compare(left.polityB(), right.polityB()));
+        return List.copyOf(wars);
+    }
+
+    @Override
+    public int territoryRadius(int cityId) {
+        City city = this.state.cities.get(cityId);
+        return city == null ? 0 : city.territoryRadius();
+    }
+
+    @Override
+    public long nextTickInMillis() {
+        long period = speedPeriodMillis(this.state.speed);
+        if (period == SimRules.SPEED_PAUSED) {
+            return Long.MAX_VALUE;
+        }
+        long remaining = period - (System.currentTimeMillis() - this.state.lastAdvanceMillis);
+        return Math.max(0L, remaining);
+    }
+
+    /**
+     * 整份状态的深拷贝。深拷贝之后的集合是新的 {@link LinkedHashMap}，
+     * 主线程继续改原来的对象也不会影响它。
+     */
+    @Override
+    public SimView snapshot() {
+        return new SimSnapshot(this);
+    }
+
+    // M6：三个 id 计数器要能被存档写出去（契约 §四.1 允许 SimView 加这类只读探针）
+
+    @Override
+    public int nextCityId() {
+        return this.state.nextCityId;
+    }
+
+    @Override
+    public int nextArmyId() {
+        return this.state.nextArmyId;
+    }
+
+    @Override
+    public int nextPolityId() {
+        return this.state.nextPolityId;
+    }
+
+    // ---------------------------------------------------------------- item 97/98 只读探针
+
+    /** 最近 {@code n} 条事件，按时间正序（最早的在最前）。 */
+    @Override
+    public List<SimEvent> recentEvents(int n) {
+        return this.state.events.recent(n);
+    }
+
+    /** 从开局到现在一共产生过多少条事件（含已被环形缓冲挤掉的）。 */
+    @Override
+    public long eventCount() {
+        return this.state.events.addedCount();
+    }
+
+    /** 这个王国所属同盟的等级，没入盟返回 0（界面显示「无」）。 */
+    @Override
+    public int allianceLevel(int polityId) {
+        return this.state.diplomacy.allianceLevel(polityId);
+    }
+
+    /** 这个王国所属的联盟 id（v10 快照带它），没入盟返回 0。 */
+    @Override
+    public int allianceId(int polityId) {
+        Alliance alliance = this.state.diplomacy.allianceOf(polityId);
+        return alliance == null ? 0 : alliance.id;
+    }
+
+    /** 当前所有联盟的名册（id + 真名 + 盟色），联盟图层的取色与图例名都用它。 */
+    @Override
+    public List<SimView.AllianceColor> alliances() {
+        List<SimView.AllianceColor> out = new ArrayList<>();
+        for (Alliance alliance : this.state.diplomacy.alliances()) {
+            out.add(new SimView.AllianceColor(alliance.id, alliance.name, alliance.colorArgb));
+        }
+        return out;
+    }
+
+    /** 外交台账（只读，测试与调试用）。 */
+    public DiplomacyOffice diplomacy() {
+        return this.state.diplomacy;
+    }
+
+    // ---------------------------------------------------------------- item 302 终局与成就
+
+    /** 这一局的终局，{@code null} = 还没打完。产生后冻结，随存档落盘。 */
+    @Override
+    public SimEnding ending() {
+        return this.state.ending;
+    }
+
+    /** 5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。 */
+    @Override
+    public List<SimAchievement> achievements() {
+        return List.of(this.state.achievements);
+    }
+
+    /** 对局天数上限（{@code 0} = 不限）。规则层由 {@code SimHost} 灌进来，测试可以直接设。 */
+    public int maxGameDays() {
+        return this.state.maxGameDays;
+    }
+
+    /** 设对局天数上限。{@code <= 0} 一律按「不限」（{@link SimRules#GAME_DAYS_UNLIMITED}）。 */
+    public void setMaxGameDays(int maxGameDays) {
+        this.state.maxGameDays = Math.max(0, maxGameDays);
+    }
+
+    // ---------------------------------------------------------------- SimControl
+
+    @Override
+    public int foundPolity(String name, int colorArgb) {
+        int id = this.state.nextPolityId++;
+        Polity polity = new Polity(id, name, colorArgb, 0);
+        this.state.polities.put(id, polity);
+        return id;
+    }
+
+    @Override
+    public int foundCity(int polityId, int x, int z, int population, String name) {
+        return foundCityInternal(polityId, x, z, population, name, true);
+    }
+
+    @Override
+    public void orderExpand(int cityId) {
+        requireCity(cityId);
+        this.state.expandRequested.add(cityId);
+    }
+
+    // ---------------------------------------------------------------- 殖民落点（item 210）
+
+    /** 记下「下一座新城往这儿长」。{@code polityId} 名下哪座城先到分城条件，就由它去这个点。 */
+    public record ColonyTarget(int polityId, int x, int z, long setDay) {
+    }
+
+    /** 上一次分城的选点来源。诊断读数用。 */
+    public enum ColonyChoice {
+        /** 还没分过城。 */
+        NONE("还没分过城"),
+        /** 按原来的自动选点找的位置。 */
+        AUTO("自动"),
+        /** 用玩家指定的落点。 */
+        COLONY("按落点");
+
+        private final String displayName;
+
+        ColonyChoice(String displayName) {
+            this.displayName = displayName;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+    }
+
+    /**
+     * 指定下一座新城的落点（item 210 A 方案）。
+     *
+     * <p>只接受棋盘内的坐标；地形能不能建、离别的城够不够远、在不在分城半径内，都在<b>真的分城那一步</b>
+     * 再判 —— 判不过就退回自动选点，绝不因此卡住分城（见 {@link #updateExpansion()}）。</p>
+     *
+     * @throws IllegalArgumentException 坐标出界 / 王国不存在
+     */
+    public void setColonyTarget(int polityId, int x, int z) {
+        this.site.setColonyTarget(polityId, x, z);
+    }
+
+    /** 取消落点。没有落点时调用是空操作。 */
+    public void clearColonyTarget() {
+        this.site.clearColonyTarget();
+    }
+
+    /** 当前落点；没有返回 {@code null}。 */
+    public ColonyTarget colonyTarget() {
+        return this.site.colonyTarget();
+    }
+
+    /** 上一次分城的选点来源（{@link ColonyChoice#NONE} = 还没分过城）。 */
+    public ColonyChoice lastExpansionChoice() {
+        return this.site.lastExpansionChoice();
+    }
+
+    /** 上一次落点被拒的原因；没被拒过 / 已经成功用掉过 = 空串。 */
+    public String lastColonyReject() {
+        return this.site.lastColonyReject();
+    }
+
+    /** 上一次落点被拒是第几天；0 = 没被拒过。 */
+    public long lastColonyRejectDay() {
+        return this.site.lastColonyRejectDay();
+    }
+
+    /**
+     * 这个落点现在合不合法。{@code null} = 合法。
+     *
+     * <p>判据和自动选点完全同一套（{@link #isSiteLegal} / {@link #tooCloseToOtherCity} /
+     * 分城半径），所以「玩家点的地方」与「自动能找的地方」共用一条规则，不会出现两套口径。</p>
+     */
+    String colonyRejectReason(City city, int x, int z) {
+        return this.site.colonyRejectReason(city, x, z);
+    }
+
+    /**
+     * 改城策。只换一个枚举，并立刻按新系数重算一次驻军（跟 tick 里同一个公式、同样扣掉在外行军的兵），
+     * 这样指令回话里报的兵数就是改完后的真值，不用等下一次每日结算。
+     *
+     * @throws IllegalArgumentException 城不存在 / 政策为 {@code null}
+     */
+    public void setCityPolicy(int cityId, CityPolicy policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("城策不能为空");
+        }
+        City city = requireCity(cityId);
+        city.policy = policy;
+        int outStrength = 0;
+        for (Army army : this.state.armies.values()) {
+            if (army.homeCityId == city.id) {
+                outStrength += army.strength;
+            }
+        }
+        city.troops = SimRules.garrisonWithTribute(
+                SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength);
+    }
+
+    @Override
+    public void orderAttack(int cityId, int targetCityId) {
+        City from = requireCity(cityId);
+        City target = requireCity(targetCityId);
+        if (from.id == target.id) {
+            throw new IllegalArgumentException("不能打自己：城 #" + cityId);
+        }
+        if (from.polityId == target.polityId) {
+            throw new IllegalArgumentException("同国不相攻：城 #" + cityId + " 与 #" + targetCityId
+                    + " 都属于国 " + from.polityId);
+        }
+        if (countArmiesFrom(cityId) >= SimRules.MAX_ARMIES_PER_CITY) {
+            throw new IllegalArgumentException("城 #" + cityId + " 已经有军队在外了");
+        }
+        if (isInTruce(from.polityId, target.polityId)) {
+            throw new IllegalArgumentException("王国 " + from.polityId + " 与 " + target.polityId
+                    + " 还在停战期（第 " + this.state.diplomacy.truceUntilDay(from.polityId, target.polityId)
+                    + " 天才结束），不能出兵");
+        }
+        if (from.troops < SimRules.ATTACK_MIN_STRENGTH) {
+            throw new IllegalArgumentException("城 #" + cityId + " 驻军只有 " + from.troops
+                    + "，少于出兵下限 " + SimRules.ATTACK_MIN_STRENGTH);
+        }
+        Army army = new Army(this.state.nextArmyId++, from.polityId, from.id, from.x, from.z,
+                from.troops, targetCityId);
+        this.state.armies.put(army.id, army);
+        from.troops = 0;
+        this.state.lastAttackDay.put(from.polityId, this.state.day);
+    }
+
+    @Override
+    public int spawnArmy(int cityId, int strength) {
+        City from = requireCity(cityId);
+        if (strength <= 0) {
+            throw new IllegalArgumentException("兵力必须 > 0，收到 " + strength);
+        }
+        if (strength > from.troops) {
+            throw new IllegalArgumentException("城 #" + cityId + " 只有 " + from.troops
+                    + " 兵，抽不出 " + strength);
+        }
+        Army army = new Army(this.state.nextArmyId++, from.polityId, from.id, from.x, from.z, strength, 0);
+        this.state.armies.put(army.id, army);
+        from.troops -= strength;
+        return army.id;
+    }
+
+    /**
+     * 给一支已经在外的军队换目标（AI 参谋的「调兵」用）。
+     *
+     * <p>跟 {@link #orderAttack(int, int)} 的区别：这里不新拉队伍、不动城里驻军，只改方向，
+     * 所以城里有没有兵、有没有军队在外都不影响。{@code targetCityId == 0} 表示原地驻守
+     * （清掉目标，下一 tick 起不再走路）。</p>
+     *
+     * @throws IllegalArgumentException 军队不存在 / 目标城不存在 / 目标是自己的城 / 还在停战期
+     */
+    public void orderArmy(int armyId, int targetCityId) {
+        Army army = army(armyId);
+        if (army == null) {
+            throw new IllegalArgumentException("军队 #" + armyId + " 不存在");
+        }
+        if (targetCityId == 0) {
+            army.targetCityId = 0;
+            army.marching = false;
+            return;
+        }
+        City target = requireCity(targetCityId);
+        if (target.polityId == army.polityId) {
+            throw new IllegalArgumentException("同国不相攻：军队 #" + armyId + " 属于国 " + army.polityId
+                    + "，城 #" + targetCityId + " 也是自己的");
+        }
+        if (isInTruce(army.polityId, target.polityId)) {
+            throw new IllegalArgumentException("王国 " + army.polityId + " 与 " + target.polityId
+                    + " 还在停战期（第 " + this.state.diplomacy.truceUntilDay(army.polityId, target.polityId)
+                    + " 天才结束），不能出兵");
+        }
+        army.targetCityId = targetCityId;
+        army.marching = true;
+    }
+
+    @Override
+    public void setSpeed(int speed) {
+        if (speedPeriodMillis(speed) < 0L) {
+            throw new IllegalArgumentException("速度只能是 0 / 1 / 2 / 4 / 8，收到 " + speed);
+        }
+        this.state.speed = speed;
+        this.state.advanceUnits = 0;
+        this.state.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    @Override
+    public List<CityGrowth> drainGrowth() {
+        if (this.state.growthQueue.isEmpty()) {
+            return List.of();
+        }
+        List<CityGrowth> out = new ArrayList<>(this.state.growthQueue);
+        this.state.growthQueue.clear();
+        return out;
+    }
+
+    @Override
+    public List<Battle> drainBattles() {
+        if (this.state.battleQueue.isEmpty()) {
+            return List.of();
+        }
+        List<Battle> out = new ArrayList<>(this.state.battleQueue);
+        this.state.battleQueue.clear();
+        return out;
+    }
+
+    // ---------------------------------------------------------------- M6 存档三口子
+
+    /**
+     * 清成空局：一个王国、一座城、一支军队都不剩，day 和 speed 归零。
+     *
+     * <p>地形和种子是 {@code final}，不动 —— 高度图由世界 seed 决定，重进必然一致；
+     * 关系表、冷却表、事件队列一并清掉，否则读档后会带着上一局的战争状态。
+     */
+    @Override
+    public void resetToEmpty() {
+        this.state.cities.clear();
+        this.state.armies.clear();
+        this.state.polities.clear();
+        this.state.stances.clear();
+        this.state.tensionSince.clear();
+        this.state.warDelay.clear();
+        this.state.lastExpandDay.clear();
+        this.state.lastAttackDay.clear();
+        this.state.expandRequested.clear();
+        this.state.colonyTarget = null;
+        this.state.lastExpansionChoice = ColonyChoice.NONE;
+        this.state.lastColonyReject = "";
+        this.state.lastColonyRejectDay = 0;
+        this.state.growthQueue.clear();
+        this.state.battleQueue.clear();
+        this.state.battleHistory.clear();
+        this.state.events.clear();
+        this.state.diplomacy.clear();
+       this.state.pendingEliminations.clear();
+        this.state.manpowerDebt.clear();
+        this.state.warStates.clear();
+       this.state.ending = null;
+        System.arraycopy(newAchievements(), 0, this.state.achievements, 0, SimAchievement.COUNT);
+        this.state.battleTotal = 0;
+        this.state.nextCityId = 1;
+        this.state.nextArmyId = 1;
+        this.state.nextPolityId = 1;
+        this.state.residentsByCity.clear();
+        this.state.nextResidentId = 1;
+        this.state.creatures.clear();
+        this.state.creatureTicks = 0L;
+        this.state.day = 0L;
+        this.state.speed = 0;
+        this.state.advanceUnits = 0;
+        this.state.pendingJumpDays = 0;
+        this.state.playerPolityId = 0;
+        this.state.lastAdvanceMillis = System.currentTimeMillis();
+        this.state.diplomacy.clear();
+    }
+
+    /**
+     * 撤回一个王国（Item 325）：和灭国结算 {@link #flushEliminations()} 清的东西一样
+     * （军队、关系、外交台账、玩家绑定、冷却），区别是不发 POLITY_DESTROYED、不解成就，
+     * 因为玩家只是撤回自己还没开跑的落点。
+     */
+    @Override
+    public boolean removePolity(int polityId) {
+        Polity polity = this.state.polities.get(polityId);
+        if (polity == null) {
+            return false;
+        }
+        List<Integer> goneCities = new ArrayList<>(polity.cityIds);
+        for (int cityId : goneCities) {
+            this.state.cities.remove(cityId);
+            this.state.residentsByCity.remove(cityId);
+            this.state.lastExpandDay.remove(cityId);
+            this.state.expandRequested.remove(cityId);
+        }
+        for (int otherId : new ArrayList<>(this.state.polities.keySet())) {
+            if (otherId != polityId) {
+                this.state.polities.get(otherId).cityIds.removeAll(goneCities);
+            }
+        }
+        this.state.growthQueue.removeIf(growth -> goneCities.contains(growth.cityId()));
+        for (Army army : new ArrayList<>(this.state.armies.values())) {
+            if (army.polityId == polityId) {
+                this.state.armies.remove(army.id);
+            }
+        }
+        for (long key : new ArrayList<>(this.state.stances.keySet())) {
+            int low = DiplomacyOffice.lowIdOf(key);
+            int high = DiplomacyOffice.highIdOf(key);
+            if (low == polityId || high == polityId) {
+                this.state.stances.remove(key);
+                this.state.tensionSince.remove(key);
+                this.state.warDelay.remove(key);
+            }
+        }
+        this.state.diplomacy.clearTrucesFor(polityId);
+        this.state.diplomacy.removePolity(polityId);
+        this.state.playerPolities.values().removeIf(bound -> bound == polityId);
+        if (this.state.playerPolityId == polityId) {
+            this.state.playerPolityId = 0;
+        }
+        this.state.lastAttackDay.remove(polityId);
+        this.state.pendingEliminations.remove(polityId);
+        if (this.state.colonyTarget != null && this.state.colonyTarget.polityId() == polityId) {
+            this.state.colonyTarget = null;
+        }
+        this.state.battleQueue.removeIf(battle -> battle.attackerPolityId() == polityId
+                || battle.defenderPolityId() == polityId);
+        polity.cityIds.clear();
+        this.state.polities.remove(polityId);
+        return true;
+    }
+
+    /** 按快照整体恢复（ADR 0028 S7：整段搬进 {@link SimStateCodec}，这里只留委托）。 */
+    @Override
+    public void restoreState(SimStateRecord state) {
+        this.codec.restoreState(state);
+    }
+
+    /** 每座城给排行榜加多少分（item 302：分数 = 总人口 + 城数 × 这个数）。 */
+    public static final int SCORE_PER_CITY = 100;
+
+    /** 大城成就的门槛：人口达到它算「大城」。 */
+    public static final int GREAT_CITY_POPULATION = 1000;
+
+    /** 编年史带多少条（item 302：取最近这段，和界面日志一个口径）。 */
+    private static final int CHRONICLE_ROWS = 60;
+
+    /** 初始化 5 条成就（全部未解锁）。 */
+    static SimAchievement[] newAchievements() {
+        SimAchievement[] out = new SimAchievement[SimAchievement.COUNT];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = new SimAchievement(SimAchievement.IDS.get(i), false, 0L);
+        }
+        return out;
+    }
+
+    /** 成就在固定顺序里的位置；不认识的 id 直接报出来，不静默吞掉。 */
+    private static int achievementIndex(String id) {
+        int index = SimAchievement.IDS.indexOf(id);
+        if (index < 0) {
+            throw new IllegalArgumentException("没有这条成就：" + id);
+        }
+        return index;
+    }
+
+    /** 记一次成就解锁（只记第一次；已经解锁的不改，包括解锁日）。 */
+    private void unlockAchievement(String id) {
+        int index = achievementIndex(id);
+        if (!this.state.achievements[index].unlocked()) {
+            this.state.achievements[index] = new SimAchievement(id, true, this.state.day);
+        }
+    }
+
+    /**
+     * 每天扫一次的成就（item 302）：人口大城、第一个联盟。
+     *
+     * <p>只扫未解锁的两条：已解锁的直接跳过，不再回头遍历城 / 联盟。</p>
+     */
+    void updateAchievements() {
+        if (!this.state.achievements[achievementIndex(SimAchievement.GREAT_CITY)].unlocked()) {
+            for (City city : this.state.cities.values()) {
+                if (city.population >= GREAT_CITY_POPULATION) {
+                    unlockAchievement(SimAchievement.GREAT_CITY);
+                    break;
+                }
+            }
+        }
+        if (!this.state.achievements[achievementIndex(SimAchievement.FIRST_ALLIANCE)].unlocked()
+                && !this.state.diplomacy.alliances().isEmpty()) {
+            unlockAchievement(SimAchievement.FIRST_ALLIANCE);
+        }
+    }
+
+    /**
+     * 终局判定（item 302）：存活政体只剩 1 个 → {@link SimEnding.Kind#LAST_POLITY}；
+     * 走满天数上限 → {@link SimEnding.Kind#TIME_UP}。产生后冻结，并把时间按停（速度 0）。
+     *
+     * <p>两种条件同一天成立时按 LAST_POLITY 算：只剩一个王国是「打完了」，
+     * 比「时间到了」更贴近玩家看到的结果，也让 TIME_UP 的语义留在多人对局的倒计时上。</p>
+     */
+    void evaluateEnding() {
+        if (this.state.ending != null) {
+            return;
+        }
+        List<SimEnding.ScoreRow> board = scoreboard();
+        if (this.state.polities.size() == 1) {
+            int survivorId = this.state.polities.keySet().iterator().next();
+            SimEvent lastKill = lastPolityDestroyed();
+            this.state.ending = new SimEnding(SimEnding.Kind.LAST_POLITY, this.state.day, survivorId,
+                    polityName(survivorId),
+                    lastKill == null ? 0 : lastKill.polityId(), killedName(lastKill),
+                    board.isEmpty() ? 0 : board.get(0).score(), board, chronicle());
+            unlockAchievement(SimAchievement.WORLD_UNITED);
+            setSpeed(0);
+        } else if (this.state.maxGameDays > 0 && this.state.day >= this.state.maxGameDays) {
+            int winnerId = board.isEmpty() ? 0 : board.get(0).polityId();
+            int rivalId = board.size() >= 2 ? board.get(1).polityId() : 0;
+            this.state.ending = new SimEnding(SimEnding.Kind.TIME_UP, this.state.day, winnerId, nameOrEmpty(winnerId),
+                    rivalId, nameOrEmpty(rivalId),
+                    board.isEmpty() ? 0 : board.get(0).score(), board, chronicle());
+            unlockAchievement(SimAchievement.TIME_SURVIVOR);
+            setSpeed(0);
+        }
+    }
+
+    /**
+     * 排行榜（item 302）：分数 = 总人口 + 城数 × {@link #SCORE_PER_CITY}。
+     *
+     * <p>排序定死：分数降序 → 人口降序 → 王国 id 升序；名次从 1 起。
+     * 同分不并列 —— 名次必须唯一，否则界面上两套口径。</p>
+     */
+    private List<SimEnding.ScoreRow> scoreboard() {
+        List<int[]> rows = new ArrayList<>(this.state.polities.size());
+        for (Polity polity : this.state.polities.values()) {
+            int population = 0;
+            for (int cityId : polity.cityIds) {
+                City city = this.state.cities.get(cityId);
+                if (city != null) {
+                    population += city.population;
+                }
+            }
+            rows.add(new int[]{polity.id, population, polity.cityIds.size()});
+        }
+        rows.sort((a, b) -> {
+            int scoreA = scoreOf(a[1], a[2]);
+            int scoreB = scoreOf(b[1], b[2]);
+            if (scoreA != scoreB) {
+                return Integer.compare(scoreB, scoreA);
+            }
+            if (a[1] != b[1]) {
+                return Integer.compare(b[1], a[1]);
+            }
+            return Integer.compare(a[0], b[0]);
+        });
+        List<SimEnding.ScoreRow> out = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            int[] row = rows.get(i);
+            out.add(new SimEnding.ScoreRow(i + 1, row[0], polityName(row[0]),
+                    scoreOf(row[1], row[2]), row[1], row[2]));
+        }
+        return out;
+    }
+
+    /** 一行的分数：总人口 + 城数 × {@link #SCORE_PER_CITY}。 */
+    private static int scoreOf(int population, int cityCount) {
+        return population + cityCount * SCORE_PER_CITY;
+    }
+
+    /**
+     * 编年史（item 302）：事件日志里最近 {@link #CHRONICLE_ROWS} 条，按时间正序。
+     *
+     * <p>{@code kind} 直接存 {@link SimEventKind} 的 ordinal，不新造类型；
+     * 王国名查不到（已经灭国）填 {@code "—"}，不编。</p>
+     */
+    private List<SimEnding.ChronicleRow> chronicle() {
+        List<SimEvent> recent = this.state.events.recent(CHRONICLE_ROWS);
+        List<SimEnding.ChronicleRow> out = new ArrayList<>(recent.size());
+        for (SimEvent event : recent) {
+            out.add(new SimEnding.ChronicleRow(event.day(), event.kind().ordinal(),
+                    event.polityId(), nameOrDash(event.polityId())));
+        }
+        return out;
+    }
+
+    /** 最近一条灭国事件（灭国一定在日志末尾，倒着扫一次就够）。 */
+    private SimEvent lastPolityDestroyed() {
+        List<SimEvent> recent = this.state.events.recent(EventLog.MAX_EVENTS);
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            if (recent.get(i).kind() == SimEventKind.POLITY_DESTROYED) {
+                return recent.get(i);
+            }
+        }
+        return null;
+    }
+
+    /** 灭国事件里被灭方的名字（{@code flushEliminations} 记的第 0 个参数）；读不到给空串。 */
+    private static String killedName(SimEvent event) {
+        if (event == null) {
+            return "";
+        }
+        Object[] params = event.params();
+        return params.length > 0 && params[0] != null ? String.valueOf(params[0]) : "";
+    }
+
+    /** 王国名，id 是 0（没这一项）时给空串。 */
+    private String nameOrEmpty(int polityId) {
+        return polityId <= 0 ? "" : polityName(polityId);
+    }
+
+    /** 王国名，查不到（已经灭国）给 {@code "—"}，不许编。 */
+    private String nameOrDash(int polityId) {
+        Polity polity = this.state.polities.get(polityId);
+        return polity == null ? "—" : polity.name;
+    }
+
+    /** 导出当前状态（ADR 0028 S7：整段搬进 {@link SimStateCodec}，这里只留委托）。 */
+    @Override
+    public SimStateRecord currentState() {
+        return this.codec.currentState();
+    }
+
+    // ---------------------------------------------------------------- 居民名册（ADR 0018）
+
+    /** 活跃半径（格）：沙盘里每个玩家周围这么多格内的居民才发给客户端（ADR 0018）。 */
+    public static final double ACTIVE_RADIUS = 96.0;
+
+    /**
+     * 一个世界平面坐标点（格，双精度）。
+     *
+     * <p>只给 {@link #activeResidents} 当入参用 —— sim 层不 import Minecraft 的 {@code Vec3}，
+     * 单测可以直接 new。</p>
+     */
+    public record Spot(double x, double z) {}
+
+    /** 一个活跃居民连同它这一档的世界坐标（格）。 */
+    public record ResidentSpot(Resident resident, double x, double z) {}
+
+    /** 某城当前活着的居民，按出生顺序。返回只读副本 —— 调用方改不到内部名册。 */
+    public List<Resident> residentsOf(int cityId) {
+        return this.roster.residentsOf(cityId);
+    }
+
+    /** 全局居民总数 = 所有城名册长度之和。 */
+    public int residentCount() {
+        return this.roster.residentCount();
+    }
+
+    /** 名册里最大的居民编号；一个居民都没有时返回 0。诊断命令用。 */
+    public int maxResidentId() {
+        return this.roster.maxResidentId();
+    }
+
+    /** 下一个居民编号（编号只增不复用）。测试与诊断用。 */
+    int nextResidentId() {
+        return this.roster.nextResidentId();
+    }
+
+    /**
+     * 按编号查一个还活着的居民；查不到返回 null（已经死了、或者 {@code /summon} 出来的散兵不在名册里）。
+     * 死亡记账（{@code LivingDeathEvent}）和 {@code /worldbox residents info} 都从这里查。
+     */
+    public Resident resident(int residentId) {
+        return this.roster.resident(residentId);
+    }
+
+    /**
+     * 名册入口 ② 的按编号版本：某个居民死了，从名册里把他一个人摘掉，人口同步减 1。
+     * 返回摘掉的那条；本来就不在名册里（例如 {@code /summon} 出来的散兵）返回 null。
+     *
+     * <p>和 {@link #removeResidents} 的区别：死亡是「特定一个人」没了，不是从尾部批量减；
+     * 名册的 id 顺序保持原样，不会把后面的居民顶上来。</p>
+     */
+    public Resident removeResident(int residentId) {
+        return this.roster.removeResident(residentId);
+    }
+
+    /**
+     * 名册入口 ① 的公开版本：给某城刷 {@code count} 个新居民，返回实际加了几个人。
+     *
+     * <p>{@code /worldbox residents spawn <n>} 走这里：新居民一律 {@link ResidentDuty#CITIZEN}，
+     * 编号从 {@link #nextResidentId} 发；实体层的真实体要等下一轮活跃集扫描才生成（1 秒内）。</p>
+     */
+    public int spawnResidents(int cityId, int count) {
+        return this.roster.spawnResidents(cityId, count);
+    }
+
+    /**
+     * 按驻军数把每城名册<b>前 N 个（id 升序）</b>标成 {@link ResidentDuty#SOLDIER}，其余 {@link ResidentDuty#CITIZEN}。
+     *
+     * <p>判据是 {@link City#troops}（tick ② 重算过的驻军数，已经扣掉在外行军的兵）。<b>幂等</b>：
+     * 同一天算几次结果都一样 —— 谁当兵只由「驻军数 + id 排序」决定，和上次是什么职业无关，
+     * 所以不会出现「一天里兵越算越多」。</p>
+     *
+     * <p>名册平时就是 id 升序（出生追加、尾部删除），但读档 / 迁移后不保证，这里先判有序、
+     * 无序才拷一份排序：日常路径不分配。</p>
+     */
+    void syncResidentDuties() {
+        this.roster.syncResidentDuties();
+    }
+
+    /** 单城版（{@code updateCityDaily} 里用，别在城循环里再套一层全城循环）。 */
+    void syncDuties(City city) {
+        this.roster.syncDuties(city);
+    }
+
+    /**
+     * 以每个玩家为圆心、{@code radius} 格内的居民<b>并集</b>，按 id 升序，最多 {@code limit} 个。
+     *
+     * <p>位置由 {@link ResidentPlacement} 从城中心撒出来（离城中心最多 12 格），所以先用
+     * 「玩家到城中心 ≤ radius + 12」筛城，再逐个居民算精确距离 —— 城多的时候省掉大部分算术。
+     * <b>没有玩家 → 空集</b>：沙盘里没人看的时候一份居民都不发，不退化成全图全量。</p>
+     */
+    List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) {
+        return this.roster.activeResidents(centers, radius, limit);
+    }
+
+    /** 活跃居民 + 世界坐标（格）。{@code activeResidents} 的带坐标版，下发快照用。 */
+    public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) {
+        return this.roster.activeResidentSpots(centers, radius, limit);
+    }
+
+    /**
+     * 全盘居民抽样：按城 id 升序，每座城取名册里 id 最小的 {@code perCity} 个人，总数不超过 {@code limit}。
+     *
+     * <p>给俯瞰段用。{@link #activeResidentSpots} 只认玩家周围 {@code ACTIVE_RADIUS} 格，镜头拉到正交俯瞰
+     * 时画面覆盖整张盘、活跃集那圈外空无一人，读出来就是「整张地图只有中央一两个人」——
+     * 那不是名册空了，是取数口径只取了身边。这里不做距离筛选：名册本身就是全量的，
+     * 每座城抽一批人出来，俯瞰画面里才看得到一簇一簇的居民点。</p>
+     *
+     * <p>取 id 最小的前 N 个（不是随机）：同一局里两次抽出来的是同一批人，快照指纹稳定，不会每帧抖。
+     * 位置仍走 {@link ResidentPlacement}，跟活跃集同源。</p>
+     */
+    public List<ResidentSpot> boardResidentSpots(int perCity, int limit) {
+        return this.roster.boardResidentSpots(perCity, limit);
+    }
+
+    /**
+     * 灌居民名册。v4 按条目原样建（未知城的孤儿记录直接丢）；v3 及更早没有居民块，
+     * 按每城 {@code population} 用 {@link ResidentNames} 一次性补齐，读进来就和 v4 一样。
+     *
+     * <p>补齐之后 {@link #nextResidentId} 定在「已用最大编号 + 1」，重进后出生的人不会和老人撞号。</p>
+     */
+    void restoreResidents(SimStateRecord state) {
+        this.roster.restoreResidents(state);
+    }
+
+    /**
+     * 名册入口 ①：出生 / 建城。给某城添 {@code count} 个新居民，编号从 {@link #nextResidentId} 一路发。
+     *
+     * <p>名字按 {@code (seed, cityId, 居民编号)} 现算；生日是今天。新居民一律 {@link ResidentDuty#CITIZEN}。</p>
+     */
+    void addResidents(int cityId, int count) {
+        this.roster.addResidents(cityId, count);
+    }
+
+    /**
+     * 名册入口 ②：饥荒 / 超容 / 战死 / 分城迁出。从名册尾部（最新出生的人）开始减，
+     * 至少留 1 个人，和 {@link City#population} 的老下限一致。
+     *
+     * <p>{@code reason} 只用于可读性 / 调试 —— A1 不按死因记账，A3 做家族与战史时在这儿分账。</p>
+     */
+    void removeResidents(int cityId, int count, String reason) {
+        this.roster.removeResidents(cityId, count, reason);
+    }
+
+    /**
+     * 名册入口 ③：城破易主，整批改归属。{@link Resident#cityId} 是 final，所以用同 id / 同名字 /
+     * 同生日 / 同职业重建一个只换城的副本 —— 居民编号和历史（生日）原样保留，不会因为换城
+     * 变成「另一个人」。
+     *
+     * <p>当前 A1 的 {@code captureCity} 是城对象原地换 {@code polityId}，城 id 不变，
+     * 所以 tick 里没有跨城迁移的调用点；这个入口按设计留好，A2 / A3 处理屠城幸存者、
+     * 难民潮时直接用。</p>
+     */
+    private void transferResidents(int fromCityId, int toCityId) {
+        this.roster.transferResidents(fromCityId, toCityId);
+    }
+
+    /** 人口只能由名册同步写：{@code population = max(1, 名册人数)}。 */
+    void syncPopulation(int cityId) {
+        this.roster.syncPopulation(cityId);
+    }
+
+    /** 名册人数；没有名册返回 0。内部用，不拷贝。 */
+    int rosterSize(int cityId) {
+        return this.roster.rosterSize(cityId);
+    }
+
+    // ---------------------------------------------------------------- 野兽层（ADR 0024）
+
+    /** 野兽层（ADR 0028 S5：整段搬进 {@link CreatureService}，这里只留委托）。 */
+    public CreatureLedger creatures() {
+        return this.beasts.creatures();
+    }
+
+    public Resident biteResident(int cityId, float damage) {
+        return this.beasts.biteResident(cityId, damage);
+    }
+
+    public Resident killSoldier(int cityId) {
+        return this.beasts.killSoldier(cityId);
+    }
+
+    public ResidentSpot nearestResident(double x, double z, double radius) {
+        return this.beasts.nearestResident(x, z, radius);
+    }
+
+    public City nearestCity(double x, double z, double radius) {
+        return this.beasts.nearestCity(x, z, radius);
+    }
+
+    public void emitCreatureSpawned(CreatureSpecies species, int count) {
+        this.beasts.emitCreatureSpawned(species, count);
+    }
+
+    public void emitCreatureKilled(Creature creature, String cause, double x, double z) {
+        this.beasts.emitCreatureKilled(creature, cause, x, z);
+    }
+
+    public void emitCreatureKilledResident(Creature creature, Resident victim) {
+        this.beasts.emitCreatureKilledResident(creature, victim);
+    }
+
+    public void emitRaidWarned(CreatureRaid raid, City city) {
+        this.beasts.emitRaidWarned(raid, city);
+    }
+
+    public void emitRaidStarted(CreatureRaid raid, City city) {
+        this.beasts.emitRaidStarted(raid, city);
+    }
+
+    public void emitRaidEnded(CreatureRaid raid, City city) {
+        this.beasts.emitRaidEnded(raid, city);
+    }
+
+    public void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) {
+        this.beasts.emitRaidResidentKilled(raid, victim, city);
+    }
+
+    // ---------------------------------------------------------------- 天灾（Item 317）
+
+    /** 天灾死亡（Item 317）：整段搬进 {@link DisasterService}，这里只留委托。 */
+    public List<Resident> disasterDeaths(int cityId, int count) {
+        return this.disaster.disasterDeaths(cityId, count);
+    }
+
+    /** 火灾记账（Item 317）：见 {@link DisasterService#emitDisasterFire}。 */
+    public void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt) {
+        this.disaster.emitDisasterFire(polityId, x, z, radius, deaths, burnt);
+    }
+
+    /** 地震记账（Item 317）：见 {@link DisasterService#emitDisasterQuake}。 */
+    public void emitDisasterQuake(int polityId, int x, int z, int radius, int strength,
+                                  int deaths, int buildings) {
+        this.disaster.emitDisasterQuake(polityId, x, z, radius, strength, deaths, buildings);
+    }
+
+    /** 瘟疫记账（Item 317）：见 {@link DisasterService#emitDisasterPlague}。 */
+    public void emitDisasterPlague(int deaths, int sick) {
+        this.disaster.emitDisasterPlague(deaths, sick);
+    }
+
+    /** 城所属王国的编号（城不在了给 0）：事件的 polityId 一栏要填它，别把城号当王国号。 */
+    int cityPolity(int cityId) {
+        City city = this.state.cities.get(cityId);
+        return city == null ? 0 : city.polityId;
+    }
+
+    /** 城坐标（城不在了给 0，事件里至少不会是坏数）。 */
+    int cityX(int cityId) {
+        City city = this.state.cities.get(cityId);
+        return city == null ? 0 : city.x;
+    }
+
+    /** 城坐标（城不在了给 0）。 */
+    int cityZ(int cityId) {
+        City city = this.state.cities.get(cityId);
+        return city == null ? 0 : city.z;
+    }
+
+    /** 城名（城不在了给空串，文案里就是「空城」）。 */
+    String cityName(int cityId) {
+        City city = this.state.cities.get(cityId);
+        return city == null ? "空城" : city.name;
+    }
+
+    /** 从开局到现在一共打过多少场仗（含已从 {@link #drainBattles()} 取走的）。 */
+    public int battleTotal() {
+        return this.state.battleTotal;
+    }
+
+    /**
+     * 最近 {@link #BATTLE_HISTORY_LIMIT} 场战斗，最早的在前。**只读副本，取走不清空**，
+     * 给调试指令抄日志用；需要「消费一次」的语义请用 {@link #drainBattles()}。
+     */
+    List<Battle> battleHistory() {
+        return List.copyOf(this.state.battleHistory);
+    }
+
+    // ---------------------------------------------------------------- 契约外的小工具
+
+    /** 玩家王国 id，0 表示还没定。AI 之间才会自动宣战，玩家王国默认不被打。 */
+    public int playerPolityId() {
+        return this.state.playerPolityId;
+    }
+
+    /**
+     * 直接改两国关系（调试指令 / 测试 / M3 的玩家外交都走它）。写入是对称的：
+     * {@code setStance(a,b,WAR)} 之后 {@code stance(b,a)} 也是 WAR。
+     *
+     * <p>契约 §「SimControl」没有这个方法（AI 自己走 {@code TENSION → WAR}），但测试要「两城宣战」，
+     * 调试也要能手搓战争，所以放在契约外，见 REPORT。</p>
+     *
+     * @throws IllegalArgumentException 王国不存在，或把某国跟自己设成非 ALLIANCE
+     */
+    public void setStance(int polityA, int polityB, Stance stance) {
+        if (polityA == polityB) {
+            if (stance != Stance.ALLIANCE) {
+                throw new IllegalArgumentException("自己跟自己只能是 ALLIANCE，收到 " + stance);
+            }
+            return;
+        }
+        if (!this.state.polities.containsKey(polityA) || !this.state.polities.containsKey(polityB)) {
+            throw new IllegalArgumentException("王国 #" + polityA + " 或 #" + polityB + " 不存在");
+        }
+        long key = SimRules.stanceKey(polityA, polityB);
+        Stance before = this.state.stances.getOrDefault(key, Stance.PEACE);
+        if (stance == Stance.PEACE) {
+            // PEACE 是默认值，直接删掉省内存
+            this.state.stances.remove(key);
+            this.state.tensionSince.remove(key);
+            this.state.warDelay.remove(key);
+        } else {
+            this.state.stances.put(key, stance);
+        }
+        // item 97：关系变化留一条事件（只有「真的变了」才记，反复设同一个值不会刷屏）
+           if (stance == Stance.WAR && before != Stance.WAR) {
+               emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                       SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+                beginWarLedger(key);
+           } else if (before == Stance.WAR && stance != Stance.WAR) {
+            emit(SimEventKind.WAR_ENDED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
+        }
+        if (stance == Stance.ALLIANCE) {
+            this.state.diplomacy.formAlliance(polityA, polityB, this.state.day, polityName(polityA),
+                    this.state.polities.get(polityA).colorArgb);
+            emit(SimEventKind.ALLIANCE_FORMED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_ALLIANCE_FORMED, polityName(polityA), polityName(polityB));
+        }
+    }
+
+    /** 指定哪个王国是玩家的。设了之后它不会被 AI 自动宣战。 */
+    public void setPlayerPolity(int polityId) {
+        if (polityId != 0 && !this.state.polities.containsKey(polityId)) {
+            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
+        }
+        this.state.playerPolityId = polityId;
+    }
+
+    /**
+     * 这个玩家 UUID 名下的王国 id，0 表示还没有。
+     *
+     * <p>Item 65 加的只读查询：名牌拿它去找玩家皮肤，模拟逻辑不看它。</p>
+     */
+    public int playerPolityId(String playerUuid) {
+        if (playerUuid == null || playerUuid.isBlank()) {
+            return 0;
+        }
+        Integer id = this.state.playerPolities.get(playerUuid);
+        return id == null ? 0 : id;
+    }
+
+    /**
+     * 把这个王国记到某个玩家 UUID 名下，同时把王国自己的 {@code playerUuid} 写上，
+     * 这样快照里的王国就带着「哪块皮肤」。不改变 {@link #playerPolityId()}。
+     */
+    public void bindPlayerPolity(String playerUuid, int polityId) {
+        if (playerUuid == null || playerUuid.isBlank()) {
+            return;
+        }
+        Polity polity = this.state.polities.get(polityId);
+        if (polity == null) {
+            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
+        }
+        this.state.playerPolities.put(playerUuid, polityId);
+        polity.playerUuid = playerUuid;
+    }
+
+    /** 新城间距（格），契约要求做成配置项。 */
+    public int settleMinDistance() {
+        return this.state.settleMinDistance;
+    }
+
+    @Override
+    public void setSettleMinDistance(int blocks) {
+        if (blocks < MIN_SETTLE_DISTANCE || blocks > MAX_SETTLE_DISTANCE) {
+            throw new IllegalArgumentException("新城间距必须在 " + MIN_SETTLE_DISTANCE + "~"
+                    + MAX_SETTLE_DISTANCE + " 格之间，收到 " + blocks);
+        }
+        this.state.settleMinDistance = blocks;
+    }
+
+    /** 军队每天走几格（格/天），默认 {@link SimRules#MARCH_SPEED_DEFAULT}。 */
+    @Override
+    public int marchSpeed() {
+        return this.state.marchSpeed;
+    }
+
+    /**
+     * 设军队每天走几格（格/天）。配置项 {@code sim.marchSpeedBlocksPerDay} 改的就是它。
+     * 行军天数 ≈ Chebyshev 城距 / 本值（向上取整），所以调大了接敌更快。
+     *
+     * @throws IllegalArgumentException 不在 {@link SimRules#MARCH_SPEED_MIN} ~
+     *                                  {@link SimRules#MARCH_SPEED_MAX} 之间
+     */
+    public void setMarchSpeed(int blocksPerDay) {
+        if (blocksPerDay < SimRules.MARCH_SPEED_MIN || blocksPerDay > SimRules.MARCH_SPEED_MAX) {
+            throw new IllegalArgumentException("行军速度必须在 " + SimRules.MARCH_SPEED_MIN + "~"
+                    + SimRules.MARCH_SPEED_MAX + " 格/天之间，收到 " + blocksPerDay);
+        }
+        this.state.marchSpeed = blocksPerDay;
+    }
+
+    /** 这个世界 seed（{@code SimHost} 用它派生同存档一致的 seed）。 */
+    public long seed() {
+        return config.seed();
+    }
+
+    /**
+     * 粮食 +10% 的科技阈值。{@code SimHost} 从 {@code Config.SIM_TECH_FOOD_THRESHOLD} 读来覆盖默认值；
+     * 测试不碰它就用 {@link SimRules#TECH_FOOD_THRESHOLD}。
+     */
+    void setTechFoodThreshold(int threshold) {
+        if (threshold < 1) {
+            throw new IllegalArgumentException("科技阈值必须 &gt;= 1，收到 " + threshold);
+        }
+        this.state.techFoodThreshold = threshold;
+    }
+
+    /** 当前的科技阈值，调试面板与测试用。 */
+    public int techFoodThreshold() {
+        return this.state.techFoodThreshold;
+    }
+
+    /**
+     * 这个格子能不能建城（出界 / 水 / 坡太陡 / 已经有城都给 false）。{@code SimHost} 开局选址用。
+     */
+    public boolean isSettleable(int x, int z) {
+        if (!isSiteLegal(x, z)) {
+            return false;
+        }
+        for (City existing : this.state.cities.values()) {
+            if (existing.x == x && existing.z == z) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 建城但跳过间距检查。只给 {@code SimHost} 放开局第一座城用（那时还没有别的城可以比距离）；
+     * 其余所有建城都必须走 {@link #foundCity(int, int, int, int, String)}。
+     */
+    public int foundCityForce(int polityId, int x, int z, int population, String name) {
+        return foundCityInternal(polityId, x, z, population, name, false);
+    }
+
+    /**
+     * 自动推进的节拍器：每调一次代表过了一个服务端 tick，按当前速度往账本里攒单位；
+     * 攒够 {@link #TICKS_PER_DAY_AT_1X} 就返回 {@code true}（调用方随后 {@link #tick()} 推一天）。
+     * 暂停（速度 0）时永远返回 {@code false}，并把零头清掉。
+     *
+     * <p>之所以用 tick 账本而不是墙钟：同样 N 个 tick，8× 推进的日数正好是 1× 的 8 倍，
+     * 单测能钉死；服务器掉 TPS 时也不会为了追墙钟一口气连推好几天。</p>
+     */
+    public boolean pollAdvance() {
+        if (this.state.speed <= 0) {
+            this.state.advanceUnits = 0;
+            return false;
+        }
+        this.state.diplomacy.tickCount++;
+        this.state.advanceUnits += this.state.speed;
+        if (this.state.advanceUnits < TICKS_PER_DAY_AT_1X) {
+            return false;
+        }
+        // 最高 8× 时 advanceUnits 最多 47，减一次就落到 0..7，一 tick 最多推一天。
+        this.state.advanceUnits -= TICKS_PER_DAY_AT_1X;
+        return true;
+    }
+
+    /**
+     * 给定速度档和 tick 数，算出应推进的模拟日数（向下取整）。与 {@link #pollAdvance()}
+     * 的账本口径一致：从零开始数，每 {@link #TICKS_PER_DAY_AT_1X} 个「单位」一天，
+     * 每 tick 加 {@code speed} 个单位。
+     *
+     * <p>{@code daysForTicks(8, n) == 8 * daysForTicks(1, n)}（n 是 40 的整数倍时严格成立）。</p>
+     */
+    static int daysForTicks(int speed, long ticks) {
+        if (speed <= 0 || ticks <= 0L) {
+            return 0;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X);
+    }
+
+    /** 还没补完的跳跃天数（{@code /worldbox time jump} 大跳排队那部分）。 */
+    public int pendingJumpDays() {
+        return this.state.pendingJumpDays;
+    }
+
+    /** 往跳跃队列里追加天数（只加，不立刻推）。 */
+    void enqueueJumpDays(int days) {
+        if (days <= 0) {
+            return;
+        }
+        long sum = (long) this.state.pendingJumpDays + days;
+        this.state.pendingJumpDays = (int) Math.min(Integer.MAX_VALUE, sum);
+    }
+
+    /**
+     * 从跳跃队列里取走最多 {@code maxDays} 天，返回实际取走的数量；调用方负责真的推进这些天。
+     * 先取后推：推到一半抛异常也不会把同一批天数再推一次。
+     */
+    int takeJumpDays(int maxDays) {
+        int take = Math.min(Math.max(0, maxDays), this.state.pendingJumpDays);
+        this.state.pendingJumpDays -= take;
+        return take;
+    }
+
+    // ---------------------------------------------------------------- 主循环
+
+    /**
+     * 推进一天。只在服务端主线程调（{@code ServerTickEvent.Post}）。一天 = 一 tick。
+     *
+     * <p>顺序固定：①每座城结算粮食/人口/幸福/科技/等级 → ②重算驻军 → ③军队行军与战斗 →
+     * ④自动分城 → ⑤AI 外交与宣战 → ⑥AI 出兵。顺序固定是为了确定性。</p>
+     */
+    public void tick() {
+        this.loop.tick();
+    }
+
+    // ---------------------------------------------------------------- ① 城市日常
+
+    void updateCityDaily(City city) {
+        this.dayLedger.updateCityDaily(city);
+    }
+
+    // ---------------------------------------------------------------- ③ 军队
+
+    void updateArmies() {
+        this.army.updateArmies();
+    }
+
+    private void resolveBattle(Army army, City target) {
+        this.army.resolveBattle(army, target);
+    }
+
+    AllianceBonuses allianceBonusesOf(int polityId) {
+        return this.army.allianceBonusesOf(polityId);
+    }
+
+    private void captureCity(City city, Army army) {
+        this.army.captureCity(city, army);
+    }
+
+    // ---------------------------------------------------------------- ④ 自动分城
+
+    void updateExpansion() {
+        this.expansion.updateExpansion();
+    }
+
+    private SiteSelector.SiteChoice chooseExpansionSite(City city) {
+        return this.site.chooseExpansionSite(city);
+    }
+
+    private int[] findExpansionSite(City city) {
+        return this.site.findExpansionSite(city);
+    }
+
+    private boolean isSiteLegal(int x, int z) {
+        return this.site.isSiteLegal(x, z);
+    }
+
+    private boolean tooCloseToOtherCity(int x, int z) {
+        return this.site.tooCloseToOtherCity(x, z);
+    }
+
+    static long squaredDistance(int x1, int z1, int x2, int z2) {
+        return SiteSelector.squaredDistance(x1, z1, x2, z2);
+    }
+
+    public int maxCities() {
+        return this.expansion.maxCities();
+    }
+
+    // ---------------------------------------------------------------- ⑤ AI 外交
+
+    void updateAiDiplomacy() {
+        this.aiDiplomacy.updateAiDiplomacy();
+    }
+
+    /** 结盟读数接日志用（{@code null} = 关掉）。 */
+    void setAllianceLog(java.util.function.Consumer<String> sink) {
+        this.state.allianceLog = sink == null ? line -> { } : sink;
+    }
+
+    /**
+     * 联盟成形时记一行读数：{@code a} / {@code b} 是两个政体名，{@code via} 是它怎么成的——
+     * {@code ai} = AI 自己按声望+兵力判断出来的，{@code respond} = 有人回了那封外交信。
+     * 判据拿这一行分辨「联盟是世界模型结的」还是「场景脚本硬塞的」（硬塞走的是 {@link #setStance} 直调，
+     * 不经过这两个入口）。
+     */
+    public void recordAllianceFormed(String a, String b, String via) {
+        this.state.allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, this.state.day));
+    }
+
+
+    // ---------------------------------------------------------------- ⑥ AI 出兵
+
+    /** 处于 WAR 的 AI 王国，如果兵力够、冷却过了，就派最强的城去打最近的敌城。 */
+    void updateAiArmies() {
+        for (Polity polity : this.state.polities.values()) {
+            if (isPlayerPolity(polity.id)) {
+                continue;
+            }
+            if (polity.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) {
+                continue;
+            }
+            Long lastAttack = this.state.lastAttackDay.get(polity.id);
+            if (lastAttack != null && this.state.day - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) {
+                continue;
+            }
+            // 找最强的城
+            City source = null;
+            for (int id : polity.cityIds) {
+                City c = this.state.cities.get(id);
+                if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) {
+                    continue;
+                }
+                if (!SimRules.allowsAutoAttack(c.policy)) {
+                    continue; // 守城档：AI 不从这座城自动出兵（玩家显式下令仍可）
+                }
+                if (countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) {
+                    continue;
+                }
+                if (source == null || c.troops > source.troops) {
+                    source = c;
+                }
+            }
+            if (source == null) {
+                continue;
+            }
+            // 找最近的敌城
+            City target = null;
+            long bestDist = Long.MAX_VALUE;
+            for (Polity other : this.state.polities.values()) {
+                if (other.id == polity.id) {
+                    continue;
+                }
+                if (stance(polity.id, other.id) != Stance.WAR) {
+                    continue;
+                }
+                for (int id : other.cityIds) {
+                    City c = this.state.cities.get(id);
+                    if (c == null) {
+                        continue;
+                    }
+                    long d = squaredDistance(source.x, source.z, c.x, c.z);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        target = c;
+                    }
+                }
+            }
+            if (target == null) {
+                continue;
+            }
+            Army army = new Army(this.state.nextArmyId++, source.polityId, source.id, source.x, source.z,
+                    source.troops, target.id);
+            this.state.armies.put(army.id, army);
+            source.troops = 0;
+            this.state.lastAttackDay.put(polity.id, this.state.day);
+        }
+    }
+
+    // ---------------------------------------------------------------- 内部工具
+
+    void recomputePolityTroops() {
+        for (Polity polity : this.state.polities.values()) {
+            polity.troops = 0;
+        }
+        for (City city : this.state.cities.values()) {
+            Polity owner = this.state.polities.get(city.polityId);
+            if (owner != null) {
+                owner.troops += city.troops;
+            }
+        }
+    }
+
+    boolean isAtWar(int polityId) {
+        if (polityId == 0) {
+            return false;
+        }
+        for (Polity other : this.state.polities.values()) {
+            if (other.id == polityId) {
+                continue;
+            }
+            if (stance(polityId, other.id) == Stance.WAR) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    boolean isPlayerPolity(int polityId) {
+        return this.state.playerPolityId != 0 && this.state.playerPolityId == polityId;
+    }
+
+    int countArmiesFrom(int cityId) {
+        int n = 0;
+        for (Army army : this.state.armies.values()) {
+            if (army.homeCityId == cityId) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private City requireCity(int cityId) {
+        City city = this.state.cities.get(cityId);
+        if (city == null) {
+            throw new IllegalArgumentException("城 #" + cityId + " 不存在");
+        }
+        return city;
+    }
+
+    /**
+     * 建城的唯一入口。{@code enforceSpacing} 为 true 时检查新城间距与地形；
+     * 开局布局（{@code SimHost}）先用 false 放第一座城，之后都走 true。
+     */
+    int foundCityInternal(int polityId, int x, int z, int population, String name,
+                                  boolean enforceSpacing) {
+        int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing);
+        City city = this.state.cities.get(id);
+        if (city != null) {
+            city.pass = SimRules.isPassTile(this.config.terrain(), x, z);
+        }
+        return id;
+    }
+
+    // ---------------------------------------------------------------- item 97/98/99 对外 API
+
+    /**
+     * 让两个王国结盟（item 97）：写进 {@link DiplomacyOffice}、留一条 {@code ALLIANCE_FORMED}。
+     * 重复调用只是复用已有同盟，不重复记事件。
+     *
+     * @return 同盟 id
+     * @throws IllegalArgumentException 王国不存在或自己跟自己结盟
+     */
+    public int formAlliance(int polityA, int polityB) {
+        if (!this.state.polities.containsKey(polityA) || !this.state.polities.containsKey(polityB)) {
+            throw new IllegalArgumentException("王国 #" + polityA + " 或 #" + polityB + " 不存在");
+        }
+        if (polityA == polityB) {
+            throw new IllegalArgumentException("自己跟自己不用结盟：" + polityA);
+        }
+        Alliance alliance = this.state.diplomacy.formAlliance(polityA, polityB, this.state.day,
+                polityName(polityA), this.state.polities.get(polityA) == null ? 0 : this.state.polities.get(polityA).colorArgb);
+        emit(SimEventKind.ALLIANCE_FORMED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_ALLIANCE_FORMED, polityName(polityA), polityName(polityB));
+        return alliance.id;
+    }
+
+    /**
+     * 同盟升一级，满级（{@link DiplomacyOffice#MAX_ALLIANCE_LEVEL}）或没入盟返回 {@code false}。
+     * 升成功记一条 {@code ALLIANCE_LEVEL_UP}。
+     */
+    boolean raiseAllianceLevel(int polityId) {
+        if (!this.state.diplomacy.raiseAllianceLevel(polityId)) {
+            return false;
+        }
+        emit(SimEventKind.ALLIANCE_LEVEL_UP, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_ALLIANCE_LEVEL_UP, polityName(polityId), this.state.diplomacy.allianceLevel(polityId));
+        return true;
+    }
+
+    /**
+     * AI 能不能主动向玩家王国宣战。
+     *
+     * <p>默认 {@code true}：玩家王国也按「接壤 + 兵力差」的门槛走，与 AI 之间没有另一套规则。
+     * 关掉后（{@code false}）恢复 ADR 0020 v1 的硬关：AI 只给玩家递结盟信，不会把玩家拖进战争。</p>
+     */
+    public boolean aiCanDeclareWarOnPlayer() {
+        return this.state.aiCanDeclareWarOnPlayer;
+    }
+
+    public void setAiCanDeclareWarOnPlayer(boolean allowed) {
+        this.state.aiCanDeclareWarOnPlayer = allowed;
+    }
+
+    /**
+     * 这一对王国现在还能不能开战（item 99）：停战期、已经是战争、同盟、附庸都算不能。
+     * AI 外交与指令层都走它，规则只有这一份。
+     */
+    public boolean canDeclareWar(int polityA, int polityB) {
+        if (polityA == polityB) {
+            return false;
+        }
+        if (!this.state.polities.containsKey(polityA) || !this.state.polities.containsKey(polityB)) {
+            return false;
+        }
+        Stance current = stance(polityA, polityB);
+        if (current == Stance.WAR || current == Stance.ALLIANCE || current == Stance.VASSAL) {
+            return false;
+        }
+        return !this.state.diplomacy.inTruce(polityA, polityB, this.state.day);
+    }
+
+    /**
+     * 按正规流程宣战：停战期直接拒绝。
+     *
+     * @return 宣战成功返回 {@code true}，被停战挡下返回 {@code false}
+     */
+    public boolean declareWar(int polityA, int polityB) {
+        if (!canDeclareWar(polityA, polityB)) {
+            return false;
+        }
+        enterWar(polityA, polityB);
+        return true;
+    }
+
+    /** 这对王国现在是不是在停战期（item 99）。 */
+    public boolean isInTruce(int polityA, int polityB) {
+        return this.state.diplomacy.inTruce(polityA, polityB, this.state.day);
+    }
+
+    /** 停战还有几天到期（0 = 没停战）。 */
+    @Override
+    public int truceDaysLeft(int polityA, int polityB) {
+        long until = this.state.diplomacy.truceUntilDay(polityA, polityB);
+        return until <= 0L ? 0 : (int) Math.max(0L, until - this.state.day);
+    }
+
+    // ---------------------------------------------------------------- item 97/99 内部
+
+    /** 进入 WAR 并记一条 {@code WAR_DECLARED}（重复调用不重复记）。 */
+    void enterWar(int polityA, int polityB) {
+        long key = SimRules.stanceKey(polityA, polityB);
+        if (this.state.stances.getOrDefault(key, Stance.PEACE) == Stance.WAR) {
+            return;
+        }
+        this.state.stances.put(key, Stance.WAR);
+        emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+        beginWarLedger(key);
+    }
+
+    /**
+     * 一场攻城结束：两国进 {@link DiplomacyOffice#PEACE_COOLDOWN_DAYS} 天停战。
+     * 原本在打仗的，同时记一条 {@code WAR_ENDED}。
+     */
+    private void startTruceBetween(int polityA, int polityB) {
+        if (polityA == polityB || polityA <= 0 || polityB <= 0) {
+            return;
+        }
+        long key = SimRules.stanceKey(polityA, polityB);
+        Stance before = this.state.stances.getOrDefault(key, Stance.PEACE);
+        this.state.diplomacy.startTruce(polityA, polityB, this.state.day);
+        this.state.stances.put(key, Stance.TRUCE);
+        this.state.tensionSince.remove(key);
+        this.state.warDelay.remove(key);
+        if (before == Stance.WAR) {
+            emit(SimEventKind.WAR_ENDED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
+        }
+    }
+
+    /** 停战到期回 PEACE（关系表里还是 TRUCE 的那些）。 */
+    void updateTruces() {
+        for (long key : this.state.diplomacy.takeExpiredTruces(this.state.day)) {
+            if (this.state.stances.getOrDefault(key, Stance.PEACE) == Stance.TRUCE) {
+                this.state.stances.remove(key);
+            }
+            // item 310：停战到期 = 上一场战争的账作废，再打从零记账
+            this.state.warStates.remove(key);
+        }
+    }
+
+    // ---------------------------------------------------------------- item 310 战争的回合与代价
+
+    /**
+     * 今天的实际驻军：从满编里扣掉「战后兵力欠账」，再把欠账按
+     * {@link SimRules#MANPOWER_RECOVERY_PERCENT}% 补掉一部分。
+     *
+     * <p>顺序是「先算今天的兵、再还一部分账」，所以掉兵之后绝不会次日回满：今天掉了 40 兵，
+     * 明天只多出满编的 8%（至少 1 人）。欠账最多压掉满编的一半
+     * （{@link SimRules#MANPOWER_DEBT_CAP_PERCENT}），免得全灭一支军队就把城的守兵清零。</p>
+     */
+    int replenishTroops(int cityId, int full) {
+        int debt = this.state.manpowerDebt.getOrDefault(cityId, 0);
+        if (debt <= 0) {
+            return full;
+        }
+        int recovered = Math.max(1, full * SimRules.MANPOWER_RECOVERY_PERCENT / 100);
+        int left = Math.max(0, debt - recovered);
+        if (left == 0) {
+            this.state.manpowerDebt.remove(cityId);
+        } else {
+            this.state.manpowerDebt.put(cityId, left);
+        }
+        int applied = Math.min(debt, full * SimRules.MANPOWER_DEBT_CAP_PERCENT / 100);
+        int troops = full - applied;
+        // 有人驻扎的城至少留 1 个守兵：代价体现在「回不满」，不是「当场变空城」
+        return full > 0 ? Math.max(1, troops) : Math.max(0, troops);
+    }
+
+   /** 给某座城记一笔兵力欠账（实战阵亡、战败裁军都走这里）。 */
+    void addManpowerDebt(int cityId, int amount) {
+        if (amount <= 0 || !this.state.cities.containsKey(cityId)) {
+            return;
+        }
+        this.state.manpowerDebt.merge(cityId, amount, Integer::sum);
+    }
+
+    /**
+     * 开战给这场战争开账（item 310）；已经开着就什么都不做。
+     *
+     * <p>宣战有三条路（AI 的 {@code enterWar}、外交院的 {@code setStance}、测试直接 {@code setStance}），
+     * 都落到这里，保证「战争从宣战那天开始算超时」而不是从第一仗才算。</p>
+     */
+    private void beginWarLedger(long key) {
+        if (this.state.stances.getOrDefault(key, Stance.PEACE) != Stance.WAR) {
+            return;
+        }
+        WarState existing = this.state.warStates.get(key);
+        if (existing == null || !existing.ongoing()) {
+            this.state.warStates.put(key, new WarState(this.state.day));
+        }
+    }
+
+    /**
+     * 一场仗打完，推进这场战争的进程账；打到结束条件才停战 + 赔款。
+     *
+     * <p>结束条件按优先级：</p>
+     * <ol>
+     *   <li>攻方拿下城 → {@link WarState.Outcome#CONQUEST}（征服目标达成，攻方胜）；</li>
+     *   <li>守方累计战损 ≥ 开战兵力 × {@link SimRules#WAR_SURRENDER_PERCENT}% → 守方投降，攻方胜；</li>
+     *   <li>攻方累计战损 ≥ 开战兵力 × {@link SimRules#WAR_ATTACKER_BREAK_PERCENT}% → 攻方打不动，守方胜；</li>
+     *   <li>打满 {@link SimRules#WAR_MAX_BATTLES} 仗 → 僵持和谈，谁都不赔。</li>
+     * </ol>
+     *
+     * @param attackerLosses 这一仗攻方的阵亡
+     * @param defenderLosses 这一仗守方的阵亡
+     * @param preAttack      这一仗开打前攻方的兵力（首仗拿它当「开战兵力」基准）
+     * @param preDefend      这一仗开打前守方的驻军（同上）
+     */
+    void settleBattleWar(int attackerPolity, int defenderPolity, boolean captured,
+                                 int attackerLosses, int defenderLosses,
+                                 int preAttack, int preDefend) {
+        long key = SimRules.stanceKey(attackerPolity, defenderPolity);
+        if (this.state.stances.getOrDefault(key, Stance.PEACE) != Stance.WAR) {
+            return; // 战争已经了结（同一 tick 里先被别的仗收场 / 一方已灭国）：不再记账
+        }
+        WarState state = this.state.warStates.computeIfAbsent(key, ignored -> new WarState(this.state.day));
+        if (state.outcome != WarState.Outcome.ONGOING) {
+            return;
+        }
+        state.battles++;
+        if (state.battles == 1) {
+            state.attackerStrength = Math.max(1, preAttack);
+            state.defenderStrength = Math.max(1, preDefend);
+        }
+        state.attackerLosses += Math.max(0, attackerLosses);
+        state.defenderLosses += Math.max(0, defenderLosses);
+        if (captured) {
+            state.citiesTaken++;
+        }
+
+        if (captured) {
+            endWar(key, state, WarState.Outcome.CONQUEST, attackerPolity, defenderPolity);
+            return;
+        }
+        if ((long) state.defenderLosses * 100L
+                >= (long) state.defenderStrength * SimRules.WAR_SURRENDER_PERCENT) {
+            endWar(key, state, WarState.Outcome.SURRENDER, attackerPolity, defenderPolity);
+            return;
+        }
+        if ((long) state.attackerLosses * 100L
+                >= (long) state.attackerStrength * SimRules.WAR_ATTACKER_BREAK_PERCENT) {
+            endWar(key, state, WarState.Outcome.ATTACKER_BROKEN, defenderPolity, attackerPolity);
+            return;
+        }
+        if (state.battles >= SimRules.WAR_MAX_BATTLES) {
+            endWar(key, state, WarState.Outcome.STALEMATE, 0, 0);
+        }
+    }
+
+    /**
+     * 给这场战争收场：记结局、进停战（战争真的结束才开始算停战）、胜方拿赔款。
+     *
+     * @param winner 胜方王国 id；僵持和谈传 0
+     * @param loser  败方王国 id；僵持和谈传 0
+     */
+    private void endWar(long key, WarState state, WarState.Outcome outcome, int winner, int loser) {
+        state.outcome = outcome;
+        state.endDay = this.state.day;
+        state.winnerPolityId = winner;
+        if (winner > 0 && loser > 0) {
+            settleReparations(state, winner, loser);
+        }
+        startTruceBetween(DiplomacyOffice.lowIdOf(key), DiplomacyOffice.highIdOf(key));
+    }
+
+    /**
+     * 战败赔款（item 310）：败方每座城把 {@link SimRules#WAR_REPARATION_FOOD_PERCENT}% 的粮食
+     * 交给胜方都城，记一笔相当于当前驻军 {@link SimRules#WAR_REPARATION_TROOP_PERCENT}% 的兵力欠账，
+     * 并掉 {@link SimRules#WAR_REPARATION_HAPPINESS_LOSS} 点幸福；胜方各城涨
+     * {@link SimRules#WAR_VICTORY_HAPPINESS_GAIN} 点幸福。
+     */
+    private void settleReparations(WarState state, int winner, int loser) {
+        Polity winnerPolity = this.state.polities.get(winner);
+        Polity loserPolity = this.state.polities.get(loser);
+        if (winnerPolity == null || loserPolity == null || winnerPolity.cityIds.isEmpty()) {
+            return;
+        }
+        int totalFood = 0;
+        int totalDebt = 0;
+        for (int cityId : new ArrayList<>(loserPolity.cityIds)) {
+            City city = this.state.cities.get(cityId);
+            if (city == null) {
+                continue;
+            }
+            int paid = Math.max(0, city.food) * SimRules.WAR_REPARATION_FOOD_PERCENT / 100;
+            city.food -= paid;
+            totalFood += paid;
+            int debt = Math.max(0, city.troops) * SimRules.WAR_REPARATION_TROOP_PERCENT / 100;
+            addManpowerDebt(cityId, debt);
+            totalDebt += debt;
+            city.happiness = SimRules.clampHappiness(
+                    city.happiness - SimRules.WAR_REPARATION_HAPPINESS_LOSS);
+        }
+        if (totalFood > 0) {
+            int seatId = winnerPolity.capitalCityId != 0
+                    ? winnerPolity.capitalCityId : winnerPolity.cityIds.iterator().next();
+            City seat = this.state.cities.get(seatId);
+            if (seat != null) {
+                seat.food += totalFood;
+            }
+        }
+        for (int cityId : winnerPolity.cityIds) {
+            City city = this.state.cities.get(cityId);
+            if (city != null) {
+                city.happiness = SimRules.clampHappiness(
+                        city.happiness + SimRules.WAR_VICTORY_HAPPINESS_GAIN);
+            }
+        }
+        state.reparationsFood = totalFood;
+        state.reparationsTroops = totalDebt;
+    }
+
+    /**
+     * 战争超时（item 310）：拖过 {@link SimRules#WAR_MAX_DAYS} 天还没分出胜负 →
+     * 僵持和谈，两国进停战，谁都不赔。放在 tick ⓪，免得两国永远挂在 WAR 上不打不和。
+     */
+    void expireWars() {
+        if (this.state.warStates.isEmpty()) {
+            return;
+        }
+        List<Long> stale = null;
+        for (Map.Entry<Long, WarState> entry : this.state.warStates.entrySet()) {
+            WarState state = entry.getValue();
+            if (!state.ongoing()) {
+                continue;
+            }
+            if (this.state.stances.getOrDefault(entry.getKey(), Stance.PEACE) != Stance.WAR) {
+                continue;
+            }
+            if (this.state.day - state.startDay >= SimRules.WAR_MAX_DAYS) {
+                if (stale == null) {
+                    stale = new ArrayList<>();
+                }
+                stale.add(entry.getKey());
+            }
+        }
+        if (stale == null) {
+            return;
+        }
+        for (long key : stale) {
+            WarState state = this.state.warStates.get(key);
+            if (state != null) {
+                endWar(key, state, WarState.Outcome.STALEMATE, 0, 0);
+            }
+        }
+    }
+
+    /** 某场战争的进程账（item 310）；没打过 / 停战已到期返回 {@code null}。 */
+    @Override
+    public WarState warState(int polityA, int polityB) {
+        if (polityA == polityB || polityA <= 0 || polityB <= 0) {
+            return null;
+        }
+        return this.state.warStates.get(SimRules.stanceKey(polityA, polityB));
+    }
+
+    /** 某城还没补回的兵力欠账（item 310）；0 表示满编。 */
+    @Override
+    public int manpowerDebtOf(int cityId) {
+        return this.state.manpowerDebt.getOrDefault(cityId, 0);
+    }
+
+    /**
+     * 灭国结算（item 99）：把王国连同它的军队、关系、同盟位置、玩家绑定一起清掉，
+     * 再记一条 {@code POLITY_DESTROYED}。id 计数器不回退（{@link #nextPolityId} 只增不减）。
+     *
+     * <p>只处理「一个城都不剩」的王国；在 {@link #updateArmies()} 之后调用，
+     * 因为攻城是在那个遍历里发生的，当场删集合会炸。</p>
+     */
+    void flushEliminations() {
+        if (this.state.pendingEliminations.isEmpty()) {
+            return;
+        }
+        List<Integer> ids = new ArrayList<>(this.state.pendingEliminations.keySet());
+        List<int[]> doomed = new ArrayList<>(this.state.pendingEliminations.values());
+        this.state.pendingEliminations.clear();
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i);
+            int killerId = doomed.get(i)[0];
+            int x = doomed.get(i)[1];
+            int z = doomed.get(i)[2];
+            Polity polity = this.state.polities.get(id);
+            if (polity == null || !polity.cityIds.isEmpty()) {
+                continue; // 不存在 / 还有城：不动
+            }
+            // 1) 它的军队全部解散
+            List<Integer> goneArmies = null;
+            for (Army army : this.state.armies.values()) {
+                if (army.polityId == id) {
+                    if (goneArmies == null) {
+                        goneArmies = new ArrayList<>();
+                    }
+                    goneArmies.add(army.id);
+                }
+            }
+            if (goneArmies != null) {
+                for (int armyId : goneArmies) {
+                    this.state.armies.remove(armyId);
+                }
+            }
+            // 2) 关系表：跟它有关的条目全清，还在打仗的补一条 WAR_ENDED
+            for (long key : new ArrayList<>(this.state.stances.keySet())) {
+                int low = DiplomacyOffice.lowIdOf(key);
+                int high = DiplomacyOffice.highIdOf(key);
+                if (low != id && high != id) {
+                    continue;
+                }
+                int other = low == id ? high : low;
+                if (this.state.stances.get(key) == Stance.WAR) {
+                    emit(SimEventKind.WAR_ENDED, other, id, SimEvent.NO_POS, SimEvent.NO_POS,
+                            SimEvent.KEY_WAR_ENDED, polityName(other), polity.name);
+                }
+               this.state.stances.remove(key);
+               this.state.tensionSince.remove(key);
+               this.state.warDelay.remove(key);
+                this.state.warStates.remove(key);
+           }
+           // 3) 外交台账：停战记录 + 所有同盟里的位置
+            this.state.diplomacy.clearTrucesFor(id);
+            this.state.diplomacy.removePolity(id);
+            // 4) 玩家绑定与冷却
+            this.state.playerPolities.values().removeIf(bound -> bound == id);
+            if (this.state.playerPolityId == id) {
+                this.state.playerPolityId = 0;
+            }
+            this.state.lastAttackDay.remove(id);
+            this.state.polities.remove(id);
+            // 5) 公告（id 计数器不回退，下一个王国照样往后发号）
+            emit(SimEventKind.POLITY_DESTROYED, id, killerId, x, z,
+                    SimEvent.KEY_POLITY_DESTROYED, polity.name,
+                    killerId > 0 ? polityName(killerId) : "不明军队");
+
+            // item 302：亲手灭国的成就只记第一次（凶手 id > 0 才算「亲手」）
+            if (killerId > 0) {
+                unlockAchievement(SimAchievement.WAR_VICTOR);
+            }
+        }
+    }
+
+    /** 人口跨过 100 / 500 / 1000 时记一条里程碑（只记往上跨的那一次）。 */
+    void notePopulationMilestones(City city, int populationBefore) {
+        for (int milestone : POPULATION_MILESTONES) {
+            if (populationBefore < milestone && city.population >= milestone) {
+                emit(SimEventKind.POPULATION_MILESTONE, city.polityId, 0, city.x, city.z,
+                        SimEvent.KEY_POPULATION_MILESTONE, city.name, milestone);
+            }
+        }
+    }
+
+    /** 记一条事件。只有主线程会调（{@link #tick()} 与指令）。 */
+    void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z,
+                      String messageKey, Object... params) {
+        this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params));
+    }
+
+    /** Item 373：战略急报扫描器，懒建（一个世界一个）。 */
+    private StrategicAlertScanner strategicAlerts;
+
+    /** Item 373：日结里的急报扫描（②-c）。 */
+    void scanStrategicAlerts() {
+        if (this.strategicAlerts == null) {
+            this.strategicAlerts = new StrategicAlertScanner(this);
+        }
+        this.strategicAlerts.tick();
+    }
+
+    /** 王国名，找不到给个能认出来的占位。 */
+    String polityName(int polityId) {
+        Polity polity = this.state.polities.get(polityId);
+        return polity == null ? "王国#" + polityId : polity.name;
+    }
+
+    /** 人口里程碑档位（item 97）。 */
+    private static final int[] POPULATION_MILESTONES = {100, 500, 1000};
+
+    /** 新城的初始幸福度。取中间值，粮足每天 +1，约 50 天满。 */
+    static final int HAPPINESS_START = 50;
+
+    static int clamp(int value, int min, int max) {
+        if (value < min) {
+            return min;
+        }
+        return Math.min(value, max);
+    }
+
+    /** 速度档位 → 毫秒周期（按 20 TPS 折算，只给倒计时/文案用）。-1 表示非法值。 */
+    public static long speedPeriodMillis(int speed) {
+        return switch (speed) {
+            case 0 -> SimRules.SPEED_PAUSED;
+            case 1 -> SimRules.SPEED_1_MILLIS;
+            case 2 -> SimRules.SPEED_2_MILLIS;
+            case 4 -> SimRules.SPEED_4_MILLIS;
+            case 8 -> SimRules.SPEED_8_MILLIS;
+            default -> -1L;
+        };
+    }
+
+}

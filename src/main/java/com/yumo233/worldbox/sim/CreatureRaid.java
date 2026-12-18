@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 一次强盗袭城（ADR 0024 第 3 节表格最后一行）。
  *

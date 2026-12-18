@@ -1,5 +1,11 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CityGrowth;
+import com.yumo233.worldbox.sim.internal.CreatureLedger;
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SimSnapshot;
+import com.yumo233.worldbox.sim.internal.WarState;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -495,16 +501,16 @@ public interface SimControl extends SimView {
     // 实体层 ResidentBehaviourGoal 原先直接依赖 sim.behaviour.* 内部类型；
     // 这里收成 sim 根包契约下的嵌套投影 + 默认委托，行为实现算法保持原样。
 
-    /** 居民行为种类（{@link com.yumo233.worldbox.sim.behaviour.ResidentBehaviour} 的门面投影）。 */
+    /** 居民行为种类（{@link com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviour} 的门面投影）。 */
     enum Behaviour {
         WANDER, GO_HOME, SEEK_WORK, EAT, FLEE;
 
-        static Behaviour of(com.yumo233.worldbox.sim.behaviour.ResidentBehaviour behaviour) {
+        static Behaviour of(com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviour behaviour) {
             return behaviour == null ? null : Behaviour.valueOf(behaviour.name());
         }
 
-        com.yumo233.worldbox.sim.behaviour.ResidentBehaviour internal() {
-            return com.yumo233.worldbox.sim.behaviour.ResidentBehaviour.valueOf(this.name());
+        com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviour internal() {
+            return com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviour.valueOf(this.name());
         }
     }
 
@@ -513,8 +519,8 @@ public interface SimControl extends SimView {
                           boolean hungry, boolean threatNear, boolean inCombat,
                           boolean hasUncancellableTask, boolean sleeping, boolean shocked) {
 
-        com.yumo233.worldbox.sim.behaviour.ResidentBehaviourState internal() {
-            return new com.yumo233.worldbox.sim.behaviour.ResidentBehaviourState(hasHome, homeFar, hasJob,
+        com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviourState internal() {
+            return new com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviourState(hasHome, homeFar, hasJob,
                     jobAvailable, hungry, threatNear, inCombat, hasUncancellableTask, sleeping, shocked);
         }
     }
@@ -539,14 +545,14 @@ public interface SimControl extends SimView {
 
     /** 行为确定性随机源（{@code BehaviourRandom} 的门面投影）。 */
     final class BehaviourRandom {
-        private final com.yumo233.worldbox.sim.behaviour.BehaviourRandom delegate;
+        private final com.yumo233.worldbox.sim.internal.behaviour.BehaviourRandom delegate;
 
         public BehaviourRandom(long worldSeed, int residentId, int decisionSeq) {
-            this.delegate = new com.yumo233.worldbox.sim.behaviour.BehaviourRandom(worldSeed, residentId, decisionSeq);
+            this.delegate = new com.yumo233.worldbox.sim.internal.behaviour.BehaviourRandom(worldSeed, residentId, decisionSeq);
         }
 
         public BehaviourRandom(long rawSeed) {
-            this.delegate = new com.yumo233.worldbox.sim.behaviour.BehaviourRandom(rawSeed);
+            this.delegate = new com.yumo233.worldbox.sim.internal.behaviour.BehaviourRandom(rawSeed);
         }
 
         public double nextDouble() {
@@ -557,27 +563,27 @@ public interface SimControl extends SimView {
             return delegate.nextInt(bound);
         }
 
-        com.yumo233.worldbox.sim.behaviour.BehaviourRandom internal() {
+        com.yumo233.worldbox.sim.internal.behaviour.BehaviourRandom internal() {
             return delegate;
         }
     }
 
     /** 居民行为的冷却 / 寻路网格 / IDLE 状态容器（实体侧目标执行器共用一份）。 */
     final class ResidentBrain {
-        private final com.yumo233.worldbox.sim.behaviour.BehaviourCooldowns cooldowns =
-                new com.yumo233.worldbox.sim.behaviour.BehaviourCooldowns();
-        private final com.yumo233.worldbox.sim.behaviour.SimPathGrid pathGrid =
-                new com.yumo233.worldbox.sim.behaviour.SimPathGrid();
-        private final com.yumo233.worldbox.sim.behaviour.IdleMotion idle;
+        private final com.yumo233.worldbox.sim.internal.behaviour.BehaviourCooldowns cooldowns =
+                new com.yumo233.worldbox.sim.internal.behaviour.BehaviourCooldowns();
+        private final com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid pathGrid =
+                new com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid();
+        private final com.yumo233.worldbox.sim.internal.behaviour.IdleMotion idle;
 
         public ResidentBrain(int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
                              int turnIntervalMin, int turnIntervalMax) {
-            this.idle = com.yumo233.worldbox.sim.behaviour.IdleMotion.fromConfig(
+            this.idle = com.yumo233.worldbox.sim.internal.behaviour.IdleMotion.fromConfig(
                     moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
         }
 
         public Behaviour select(BehaviourState state, long nowTick, BehaviourRandom random) {
-            return Behaviour.of(com.yumo233.worldbox.sim.behaviour.ResidentBehaviourSelector.select(
+            return Behaviour.of(com.yumo233.worldbox.sim.internal.behaviour.ResidentBehaviourSelector.select(
                     state.internal(), cooldowns, nowTick, random.internal()));
         }
 
@@ -606,13 +612,13 @@ public interface SimControl extends SimView {
         }
 
         public List<Point> findPath(double fromX, double fromZ, double toX, double toZ) {
-            List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> raw =
+            List<com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.Point> raw =
                     pathGrid.find(fromX, fromZ, toX, toZ);
             if (raw.isEmpty()) {
                 return List.of();
             }
             List<Point> out = new ArrayList<>(raw.size());
-            for (com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point p : raw) {
+            for (com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.Point p : raw) {
                 out.add(new Point(p.x(), p.z()));
             }
             return List.copyOf(out);
@@ -621,24 +627,24 @@ public interface SimControl extends SimView {
 
     /** 居民家锚点的只读投影（算法同 {@code ResidentAnchors.home}）。 */
     default Point residentHomeAnchor(City city, int residentId) {
-        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
-                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.home(
+        com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.home(
                         seed(), city.id, residentId, city.x, city.z, city.territoryRadius());
         return new Point(p.x(), p.z());
     }
 
     /** 工作点锚点的只读投影（算法同 {@code ResidentAnchors.work}）。 */
     default Point workAnchor(City city) {
-        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
-                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.work(
+        com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.work(
                         seed(), city.id, city.x, city.z, city.territoryRadius());
         return new Point(p.x(), p.z());
     }
 
     /** 食物点锚点的只读投影（算法同 {@code ResidentAnchors.food}）。 */
     default Point foodAnchor(City city) {
-        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
-                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.food(
+        com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors.food(
                         seed(), city.id, city.x, city.z, city.territoryRadius());
         return new Point(p.x(), p.z());
     }

@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CreatureLedger;
+import com.yumo233.worldbox.sim.internal.ResidentNames;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 一头野兽（ADR 0024 决定第 1 条：模拟名册的轻量一等公民）。
  *
