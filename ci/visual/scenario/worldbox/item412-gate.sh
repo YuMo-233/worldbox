@@ -55,7 +55,10 @@ probe_of() { # <tag> → "collapsed=.. expanded=.. hint=.. speed=.."
   grep -aE "^  probe $1 collapsed=" "$RESULT" | tail -1 | sed -n "s/^  probe $1 //p"
 }
 probe_field() { # <tag> <field>
-  probe_of "$1" | sed -n "s/.* $2=\([a-zA-Z0-9]*\).*/\1/p" | head -1
+  # 首字段（collapsed）前面没有空格，所以两端补空格再按 " field=value" 抠。
+  local s
+  s=" $(probe_of "$1") "
+  printf '%s' "$s" | sed -n "s/.* $2=\([a-zA-Z0-9]*\).*/\1/p" | head -1
 }
 pos_num() { # 断言两个数都 > 0
   awk -v w="$1" -v h="$2" 'BEGIN { exit !((w + 0) > 0 && (h + 0) > 0) }'
