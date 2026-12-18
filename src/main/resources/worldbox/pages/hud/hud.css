@@ -2542,3 +2542,14 @@ body.wb-era-4 {
 .wb-bulletin.wb-hidden {
     display: none;
 }
+
+/* ---- Item 397：顶栏城市 / 军队 chip 丢底色 ----
+   现象：顶栏 6 枚 chip 里只有第 4 枚（城市 #cities）和第 5 枚（军队 #armies）整块底色消失、
+   被后景穿透；计算样式正常（bg_color / bg_image 都在），像素透明。云端复现：master 原样也会
+   偶发（4 跑 2 挂），与 PR #245 的羊皮纸 7 层材质无关。两枚 chip 宽度同为 53px、样式相同，
+   会共用 AUI 渐变背景的离屏缓存键，一挂就一起挂（其余宽度不同的 chip 不挂）。
+   修法：芯片不再走渐变背景层，只保留 background-color 纯色底（圆角实色走基础绘制路径），
+   视觉上只少了几乎看不见的纸纤维细纹；顶栏本身的羊皮纸材质不受影响。 */
+.wb-status .wb-chip {
+    background-image: none;
+}
