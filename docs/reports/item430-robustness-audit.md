@@ -5,7 +5,7 @@
 > 分支：`item430-robustness-audit`。
 
 ## 一句话结论
-五项里 **435 模拟语义** 与 **432/433 崩溃恢复** 有明确硬伤，**431 原版实体** 是零接入，**434** 乱炸不崩但会炸穿镶边且不走账本。复现测试 4 红 2 绿（红＝缺陷复现）。
+五项里 **435 模拟语义** 与 **432/433 崩溃恢复** 有明确硬伤，**431 原版实体** 是零接入，**434** 乱炸不崩但会炸穿镶边且不走账本。复现测试 4 红 2 绿（红＝缺陷复现，512/1024 一致；1024 另复现既有 `cityplateentersheightmapasgroundnotroof` 红，见云端门禁结果）。
 
 ## 结论（按严重度）
 
@@ -32,7 +32,22 @@
 
 ## 云端门禁结果
 
-（待补）
+复跑 run `50392896445`（commit `21134a64`，PR CI；`runGameTestServer` 两套沙箱各跑 197 条）：
+
+| 矩阵 | 用时 | 本项 6 条 | 其他测试 |
+|---|---|---|---|
+| sandbox=512 | 9.71 min | **4 红 2 绿**：红＝restart / wither / lava_kill / pathfinding；绿＝ender_dragon / tnt | 全过 |
+| sandbox=1024 | 24.58 min | 同上（4 红 2 绿） | `cityplateentersheightmapasgroundnotroof` 红（既有测试，非本项） |
+
+- 4 条红全部命中真断言（缺陷复现）：
+  - `restart_during_placing_should_restore_player_mode`：崩溃重开后玩家仍是旁观者（`PREVIOUS_MODES` 只存内存不落盘）。
+  - `wither_near_residents_should_produce_feedback`：凋零在居民旁 200 tick，名册 20 -> 20，零反馈。
+  - `lava_should_kill_residents_in_sim`：居民城铺满岩浆推进 3 天，名册 20 -> 23，没少人。
+  - `pathfinding_should_avoid_lava`：路径直接穿过岩浆墙（512 在 x=194 列、1024 在 x=490 列）。
+- 2 条绿为鲁棒性用例真通过：`ender_dragon_summon_should_not_break_server`、`tnt_barrage_should_not_crash_or_stall`（末影龙召唤、TNT 乱炸都不崩不卡）。
+- **观察（既有测试，非本项）**：`cityplateentersheightmapasgroundnotroof`（`CityPlateGameTest`）在 1024 两次复跑都红（「有 22/24 列高度不对，例如 (25,25) 高度图 65 ≠ 地坪 62」），512 不红；master 基线 run `50390050188` 的 1024 是 191 条全绿。带本项测试后 1024 才稳定复现，疑与共用沙盘/捏地队列时序相关，未改它（本任务不改产品代码、不改判据），另立单排查。
+- 首轮 `50385253392`（commit `b9d9729e`）里 `tnt_barrage` 曾在 setup 阶段红（`flatPad` 造不出平地）；已把 TNT 用例改为「干地取点」后复跑为绿，不再依赖捏地队列。
+- 触发方式：推分支不触发 CI（workflow 只收 push master / pull_request / workflow_dispatch）；首轮用 `workflow_dispatch`，开 PR 后自动触发上面的 PR CI。
 
 ## 证据索引（file:line）
 
