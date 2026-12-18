@@ -247,6 +247,10 @@ def main():
     shot_names["overview"] = frame_stats(overview_path)
     log("俯瞰图 %s（%d bytes）%s", overview_path, overview_bytes, shot_names["overview"])
 
+    # Item 384 Phase D：屏幕层领土日志留痕（gate 会认这行；控制帧预期缺席）。
+    territory_line = wait_line_optional(re.compile(r"\[iris-territory\] screen=true[^\n]*"),
+                                        30, "屏幕层领土日志 [iris-territory]")
+
     wait_line_optional(re.compile(r"\[iris-compat\] terrain pass-through"),
                        45, "原版地形层放行留痕")
 
@@ -263,6 +267,8 @@ def main():
         "seed": SEED,
         "log_path": os.path.abspath(LOG_PATH),
         "wait_compat_active": compat is not None,
+        "territory_screen_seen": territory_line is not None,
+        "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
         "evidence": evidence,
         "shot_paths": {"overview": os.path.abspath(overview_path),
                        "near": os.path.abspath(near_path)},

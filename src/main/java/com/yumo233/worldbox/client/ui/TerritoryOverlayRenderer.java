@@ -99,6 +99,11 @@ public final class TerritoryOverlayRenderer {
     private static boolean lastOutline = false;
     private static TerritoryClaim lastClaim;
 
+    /** 屏幕层路径（光影下）复用的宣称图缓存：与旧路径同一套签名 / 节流，但不传几何。 */
+    private static TerritoryClaim screenClaim;
+    private static long screenClaimSignature = Long.MIN_VALUE;
+    private static long screenClaimAtMillis;
+
     private TerritoryOverlayRenderer() {}
 
     @SubscribeEvent
@@ -108,6 +113,11 @@ public final class TerritoryOverlayRenderer {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            release();
+            return;
+        }
+        // 光影包在跑时旧世界层画法会被包接管成黑线 / 无填色：交给屏幕层路径（Item 384 Phase D）。
+        if (IrisTerritoryOverlay.active()) {
             release();
             return;
         }
@@ -301,6 +311,33 @@ public final class TerritoryOverlayRenderer {
     /** 上一次重建出来的四边形数（调试 / 门禁用）。 */
     public static int quads() {
         return lastQuads;
+    }
+
+    /**
+     * 屏幕层路径（光影下的 {@link IrisTerritoryOverlay}）要的宣称图。
+     *
+     * <p>光影下本类的世界层绘制整段让位（{@link IrisTerritoryOverlay#active()}），
+     * {@link #lastClaim()} 就永远不会被填上；屏幕层照样要「哪些格属于谁、用什么颜色」，
+     * 所以这里单独缓存一份，签名与节流口径和 {@link #rebuild} 一致（城多时最差 500ms 一次），
+     * 只是不生成、不上传世界层几何。</p>
+     */
+    public static TerritoryClaim claimFor(SimSnapshot snapshot, MapLayerColors colors) {
+        if (snapshot == null) {
+            return null;
+        }
+        long signature = signature(snapshot, colors);
+        if (screenClaim != null && signature == screenClaimSignature) {
+            return screenClaim;
+        }
+        long now = System.currentTimeMillis();
+        if (screenClaim != null && now - screenClaimAtMillis < rebuildIntervalMillis()) {
+            return screenClaim;
+        }
+        screenClaim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
+                snapshot.size(), FarTerrainClient.seaLevel(), colors);
+        screenClaimSignature = signature;
+        screenClaimAtMillis = now;
+        return screenClaim;
     }
 
     /** 上一次是按哪种画法建的（true = 只画轮廓）。 */
