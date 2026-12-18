@@ -28,15 +28,6 @@ cli(){ vb_cmd "$*" 2>&1 | tee -a "$RESULT" | tail -2; }
 
 # 读数统一写成 "  reading <key> <v...>"，门禁按 key 取列。
 rd(){ echo "  reading $*" | tee -a "$RESULT"; }
-dump_diag(){
-    local f
-    f=$(find "$RUN_DIR" -name "eventlog-resize-diag.txt" 2>/dev/null | head -1)
-    if [ -n "$f" ]; then
-        while IFS= read -r dl; do note "  DIAG $dl"; done <"$f"
-    else
-        note "  【无】没找到 eventlog-resize-diag.txt"
-    fi
-}
 rbox(){ local tag="$1" sel="$2" raw; raw=$(python3 "$AUI_PY" borderbox "$sel" 2>/dev/null); rd "box$tag" ${raw:-0 0 0 0}; note "  $tag 框 $sel ${raw:-0 0 0 0}"; }
 
 shot(){
@@ -149,7 +140,6 @@ rd height01 "$eh"
 note "  事件日志 高01 ${eh}px"
 shot "01-log-default.png" 01
 crop "01-log-default.png" "01b-log-default-closeup.png" "$((ex - 6))" "$((ey - 6))" "$((ew + 12))" "$((eh + 12))" 4
-dump_diag
 
 note "---- 段 D：按住底部热区向下拖 120px（真实拖拽） ----"
 HANDLE_BOX=$(python3 "$AUI_PY" borderbox "#log-resize" 2>/dev/null); read -r hx hy hw hh <<<"${HANDLE_BOX:-0 0 0 8}"
@@ -196,9 +186,7 @@ else
 fi
 
 note "---- 段 H：重开客户端，验证高度保留 ----"
-dump_diag
 
-note "---- 段 H：重开客户端，验证高度保留 ----"
 stop_game
 start_client
 enter_sandbox
