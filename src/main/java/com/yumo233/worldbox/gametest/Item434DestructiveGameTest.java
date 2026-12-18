@@ -244,12 +244,13 @@ public class Item434DestructiveGameTest {
                 placed += 2;
             }
         }
-        GameTestSupport.logLine("超量外泄", "棋盘外放了 " + placed + " 格");
+        final int placedFinal = placed;
+        GameTestSupport.logLine("超量外泄", "棋盘外放了 " + placedFinal + " 格");
         helper.runAfterDelay(360, () -> {
             try {
                 int left = countNonAir(sandbox, -4, -1, y - 1, y + 2, z0, z0 + 99);
                 GameTestSupport.check(left == 0,
-                        "超量外泄（" + placed + " 格）没被周期清扫清完，还剩 " + left + " 格");
+                        "超量外泄（" + placedFinal + " 格）没被周期清扫清完，还剩 " + left + " 格");
                 GameTestSupport.check(SimHost.control(server) != null, "超量外泄清理后服务端挂了");
                 GameTestSupport.logLine("超量外泄", "360 tick 内清完且服务端存活");
                 cleanup(server);
