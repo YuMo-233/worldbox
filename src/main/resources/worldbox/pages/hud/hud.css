@@ -94,19 +94,19 @@
     --wb-color-accent-lemon-ink: #6B4E00;
     --wb-color-accent-lavender-ink: #4E3078;
 
-    /* Item 372：羊皮纸纹与纸边层次。纸纹 = 内联 SVG feTurbulence 噪声（base64 data-URI，
-       纯 CSS 加载、不引外部资源）叠在纸底上，再配顶/底径向受光做「纸面受光」；
+    /* Item 372：羊皮纸纹与纸边层次。纸纹只用 AUI 能渲染的线性渐变（repeating-linear-gradient）
+       叠在纸底上（AUI 会丢掉内联 SVG 噪点与径向渐变层）；颜色全部来自 --wb-color-* token。
        要回到平涂，把 --wb-parchment-fiber 置 none 即可。--wb-paper-fiber 仍供面板 / 日志
        等共用的竖向 + 横向纤维使用，顶栏走新的 --wb-parchment-* 一套。 */
     --wb-paper-fiber: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0px, rgba(255, 255, 255, 0.045) 2px, rgba(255, 255, 255, 0) 2px, rgba(255, 255, 255, 0) 5px), repeating-linear-gradient(90deg, rgba(120, 96, 60, 0.035) 0px, rgba(120, 96, 60, 0.035) 3px, rgba(120, 96, 60, 0) 3px, rgba(120, 96, 60, 0) 9px);
     --wb-paper-rim: inset 0 1px 0 rgba(255, 255, 255, 0.60), inset 0 -1px 0 rgba(120, 96, 60, 0.12);
 
-    /* Item 372：顶栏羊皮纸三件套（纸底 / 噪声 / 受光）+ 纸边。颜色一律取自上面的
+    /* Item 372：顶栏羊皮纸三件套（纸底 / 线性纤维 / 受光）+ 纸边。颜色一律取自上面的
        --wb-color-* token，不新增字面色值；四文明阶段皮肤在 body.wb-era-N 上换 --wb-parchment-base。 */
     --wb-parchment-base: var(--wb-color-bg-surface);
-    --wb-parchment-fiber: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4Ij48ZmlsdGVyIGlkPSJuIiB4PSIwIiB5PSIwIiB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIj48ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iMC44IiBudW1PY3RhdmVzPSIzIiBzdGl0Y2hUaWxlcz0ic3RpdGNoIi8+PGZlQ29sb3JNYXRyaXggdHlwZT0ic2F0dXJhdGUiIHZhbHVlcz0iMCIvPjwvZmlsdGVyPjxyZWN0IHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiBmaWx0ZXI9InVybCgjbikiIG9wYWNpdHk9IjAuMDYiLz48L3N2Zz4=");
-    --wb-parchment-sheen: radial-gradient(120% 120% at 50% -12%, var(--wb-color-bg-raised), transparent 58%);
-    --wb-parchment-edge: radial-gradient(140% 160% at 50% 120%, var(--wb-color-bg-base), transparent 62%);
+    --wb-parchment-fiber: repeating-linear-gradient(90deg, var(--wb-parchment-base) 0px, var(--wb-color-accent-mint) 2px, var(--wb-parchment-base) 4px, var(--wb-parchment-base) 12px);
+    --wb-parchment-sheen: none;
+    --wb-parchment-edge: none;
     --wb-parchment-rim: var(--wb-paper-rim);
 
     /* 字号阶梯：11 非关键标签 / 12 hint / 13 正文下限 / 14 键值 / 16 面板标题
