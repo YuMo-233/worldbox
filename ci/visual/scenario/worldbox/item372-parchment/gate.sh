@@ -231,6 +231,72 @@ for n in (1, 2, 3, 4):
         print('PASS era%d 非周期条纹（自相关 lag2..10 峰值 %.2f ≤ 0.60）' % (n, peak))
     else:
         print('FAIL era%d 像周期条纹（自相关 lag2..10 峰值 %.2f > 0.60）' % (n, peak))
+
+# 材质指纹：四阶段必须是四种不同「材质」，不是一套纹理换四个颜色。
+def profiles(path):
+    w, h, px = _decode_png(path)
+    y0 = max(2, round(h * 3 / 480)); y1 = max(y0 + 2, round(h * 21 / 480))
+    xl0 = max(1, round(w * 2 / 854)); xl1 = max(xl0 + 2, round(w * 60 / 854))
+    lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    at = lambda x, y: px[y * w + x]
+    colp = [sum(lum(at(x, y)) for y in range(y0, y1)) / (y1 - y0) for x in range(xl0, xl1)]
+    rowp = [sum(lum(at(x, y)) for x in range(xl0, xl1)) / (xl1 - xl0) for y in range(h)]
+    m = lambda a, b: sum(rowp[a:b]) / (b - a)
+    cm = sum(colp) / len(colp)
+    return dict(colp=colp, rowp=rowp, interior=m(y0 + 5, y0 + 12), top3=m(y0, y0 + 3), bot3=m(y1 - 3, y1),
+                top0=m(0, 3), bot0=m(h - 3, h), rc=max(rowp[y0:y1]) - min(rowp[y0:y1]),
+                colmax=max(colp) - cm)
+
+def corr(a, b):
+    ma = sum(a) / len(a); mb = sum(b) / len(b)
+    num = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+    da = sum((x - ma) ** 2 for x in a) ** 0.5; db = sum((y - mb) ** 2 for y in b) ** 0.5
+    return num / (da * db) if da > 0 and db > 0 else 0.0
+
+pr = {}
+for n in (1, 2, 3, 4):
+    try:
+        pr[n] = profiles(shot_dir + '/era%d.png' % n)
+    except Exception as e:
+        print('FAIL era%d 材质指纹取不到：%s' % (n, e))
+if len(pr) == 4:
+    worst = ('', 0.0)
+    for a in (1, 2, 3):
+        for b in range(a + 1, 5):
+            for kind in ('colp', 'rowp'):
+                v = corr(pr[a][kind], pr[b][kind])
+                if v > worst[1]:
+                    worst = ('era%d-era%d %s' % (a, b, kind[:-1]), v)
+    if worst[1] < 0.85:
+        print('PASS 四阶段材质不同源：行列轮廓互相关最大 %.2f（%s）< 0.85（同一套纹理换色会≈1.00）' % (worst[1], worst[0]))
+    else:
+        print('FAIL 四阶段像同一套纹理换色：行列轮廓互相关 %.2f（%s）≥ 0.85' % (worst[1], worst[0]))
+    p1, p2, p3, p4 = pr[1], pr[2], pr[3], pr[4]
+    d = lambda p, k: p[k] - p['interior']
+    # era2 羊皮纸：上下缘焦黄（比中段暗）
+    if d(p2, 'top3') <= -10.0 and d(p2, 'bot3') <= -10.0 and d(p2, 'top0') <= -25.0:
+        print('PASS era2 是羊皮纸：焦边比中段暗 top3 %.1f / bot3 %.1f / top0 %.1f（门槛 ≤ -10 / ≤ -10 / ≤ -25）'
+              % (d(p2, 'top3'), d(p2, 'bot3'), d(p2, 'top0')))
+    else:
+        print('FAIL era2 没有焦边：top3 %.1f / bot3 %.1f / top0 %.1f（要 ≤ -10 / ≤ -10 / ≤ -25）'
+              % (d(p2, 'top3'), d(p2, 'bot3'), d(p2, 'top0')))
+    # era3 砖墙：横灰缝（行轮廓大起大落）+ 竖灰缝（列高亮峰）
+    if p3['rc'] >= 30.0 and p3['colmax'] >= 15.0:
+        print('PASS era3 是砖墙：行轮廓起伏 %.1f（≥ 30，横灰缝）+ 竖缝亮峰 %.1f（≥ 15）' % (p3['rc'], p3['colmax']))
+    else:
+        print('FAIL era3 不像砖墙：行轮廓起伏 %.1f（要 ≥ 30）/ 竖缝亮峰 %.1f（要 ≥ 15）' % (p3['rc'], p3['colmax']))
+    # era4 金边漆面：上下缘金边明显比中段亮
+    if d(p4, 'top0') >= 20.0 and d(p4, 'bot0') >= 20.0:
+        print('PASS era4 是金边：上下金边比中段亮 top0 %.1f / bot0 %.1f（≥ 20）' % (d(p4, 'top0'), d(p4, 'bot0')))
+    else:
+        print('FAIL era4 没有金边：top0 %.1f / bot0 %.1f（要 ≥ 20）' % (d(p4, 'top0'), d(p4, 'bot0')))
+    # era1 原木：无亮缝/金线、无灰缝大起大落、底部压暗
+    if p1['colmax'] <= 20.0 and p1['rc'] <= 45.0 and d(p1, 'bot0') <= -12.0:
+        print('PASS era1 是原木：无亮竖缝 %.1f（≤ 20）、无灰缝起伏 %.1f（≤ 45）、落地压暗 %.1f（≤ -12）'
+              % (p1['colmax'], p1['rc'], d(p1, 'bot0')))
+    else:
+        print('FAIL era1 不像原木：亮竖缝 %.1f（要 ≤ 20）/ 行起伏 %.1f（要 ≤ 45）/ 底边 %.1f（要 ≤ -12）'
+              % (p1['colmax'], p1['rc'], d(p1, 'bot0')))
 PY
 )
 if [ -z "$PYOUT" ]; then

@@ -101,12 +101,16 @@
     --wb-paper-fiber: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0px, rgba(255, 255, 255, 0.045) 2px, rgba(255, 255, 255, 0) 2px, rgba(255, 255, 255, 0) 5px), repeating-linear-gradient(90deg, rgba(120, 96, 60, 0.035) 0px, rgba(120, 96, 60, 0.035) 3px, rgba(120, 96, 60, 0) 3px, rgba(120, 96, 60, 0) 9px);
     --wb-paper-rim: inset 0 1px 0 rgba(255, 255, 255, 0.60), inset 0 -1px 0 rgba(120, 96, 60, 0.12);
 
-    /* Item 372：顶栏羊皮纸三件套（纸底 / 线性纤维 / 受光）+ 纸边。颜色一律取自上面的
-       --wb-color-* token，不新增字面色值；四文明阶段皮肤在 body.wb-era-N 上换 --wb-parchment-base。 */
-    --wb-parchment-base: var(--wb-color-bg-surface);
-    --wb-parchment-fiber: repeating-linear-gradient(90deg, var(--wb-parchment-base) 0px, var(--wb-color-accent-mint) 2px, var(--wb-parchment-base) 4px, var(--wb-parchment-base) 12px);
-    --wb-parchment-sheen: none;
-    --wb-parchment-edge: none;
+    /* Item 372 e5002：顶栏四文明阶段「材质」，不是四色条纹。每阶段 7 层线性渐变
+       （AUI 只渲染 linear-gradient / repeating-linear-gradient；内联 SVG 与径向渐变会整层丢掉）：
+       一阶段原木（木纹 + 板缝）、二阶段羊皮纸（纸纤维 + 焦边）、三阶段砖墙（砖身 + 灰缝 + 倒角）、
+       四阶段金边漆面（金柱 + 金边 + 内辉光）。颜色只用 --wb-color-* 的通道（写进 rgba() 调透明度），
+       不新增字面色值。叠层 = fiber(3 层) + sheen(1 层) + edge(3 层)，这里的默认值 = 二阶段羊皮纸。
+       要回到平涂，把 --wb-parchment-fiber 置 none 即可。 */
+    --wb-parchment-base: var(--wb-color-bg-raised);
+    --wb-parchment-fiber: linear-gradient(180deg, rgba(122,58,15,0.5) 0px, rgba(122,58,15,0.26) 1.6px, rgba(122,58,15,0.12) 3.4px, rgba(122,58,15,0.05) 6px, rgba(122,58,15,0) 9px, rgba(122,58,15,0) 15px, rgba(122,58,15,0.05) 18px, rgba(122,58,15,0.12) 20.6px, rgba(122,58,15,0.26) 22.4px, rgba(122,58,15,0.5) 24px), repeating-linear-gradient(180deg, rgba(122,90,18,0.045) 0px, rgba(122,90,18,0) 1.1px, rgba(122,90,18,0) 5.5px), repeating-linear-gradient(90deg, rgba(122,90,18,0.2) 0px, rgba(122,90,18,0) 1.3px, rgba(122,90,18,0) 15px, rgba(122,90,18,0.1) 16.2px, rgba(122,90,18,0) 17.4px, rgba(122,90,18,0) 28px, rgba(122,90,18,0.14) 29.4px, rgba(122,90,18,0) 30.8px, rgba(122,90,18,0) 43px);
+    --wb-parchment-sheen: repeating-linear-gradient(90deg, rgba(122,90,18,0.07) 0px, rgba(122,90,18,0.025) 58px, rgba(122,90,18,0.08) 132px, rgba(122,90,18,0.02) 198px, rgba(122,90,18,0.055) 263px);
+    --wb-parchment-edge: repeating-linear-gradient(90deg, rgba(122,58,15,0) 0px, rgba(122,58,15,0.045) 30px, rgba(122,58,15,0) 66px, rgba(122,58,15,0.03) 112px, rgba(122,58,15,0) 167px), linear-gradient(180deg, rgba(122,90,18,0) 0px, rgba(122,90,18,0.05) 4.5px, rgba(122,90,18,0.02) 6.5px, rgba(122,90,18,0) 9px, rgba(122,90,18,0) 15px, rgba(122,90,18,0.02) 17.5px, rgba(122,90,18,0.05) 19.5px, rgba(122,90,18,0) 24px), linear-gradient(180deg, rgba(122,58,15,0.1) 0px, rgba(122,58,15,0) 7px, rgba(122,58,15,0) 17px, rgba(122,58,15,0.1) 24px);
     --wb-parchment-rim: var(--wb-paper-rim);
 
     /* 字号阶梯：11 非关键标签 / 12 hint / 13 正文下限 / 14 键值 / 16 面板标题
@@ -2146,17 +2150,41 @@ body.wb-body {
 .wb-status {
     background-color: var(--wb-parchment-base);
     background-image: var(--wb-parchment-fiber), var(--wb-parchment-sheen), var(--wb-parchment-edge);
-    background-size: 128px 128px, 100% 100%, 100% 100%;
-    background-repeat: repeat, no-repeat, no-repeat;
+    background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+    background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
     border-color: var(--wb-color-text-tertiary);
     box-shadow: var(--wb-parchment-rim), var(--wb-shadow-raised);
 }
-/* Item 372：四文明阶段顶栏皮肤。只换纸底色（取 §2 既有 token），噪声 / 受光 / 纸边不变；
-   阶段由 AuiHud 按「场上最高城 tier」挂在 body.wb-era-N 上（无城市按 1 兜底）。 */
+/* Item 372 e5002：四文明阶段顶栏「材质」。上四行换纸底 token（取 §2 既有值），下面四个块把
+   叠层换成对应阶段的材质；阶段由 AuiHud 按「场上最高城 tier」挂在 body.wb-era-N 上（无城市按 1 兜底）。 */
 body.wb-era-1 { --wb-parchment-base: var(--wb-color-accent-warning); }
 body.wb-era-2 { --wb-parchment-base: var(--wb-color-bg-raised); }
 body.wb-era-3 { --wb-parchment-base: var(--wb-color-accent-lemon); }
 body.wb-era-4 { --wb-parchment-base: var(--wb-color-accent-secondary); }
+/* era1 = 原木 */
+body.wb-era-1 {
+    --wb-parchment-fiber: linear-gradient(180deg, rgba(255,255,255,0.14) 0px, rgba(255,255,255,0) 2px, rgba(0,0,0,0) 2px, rgba(0,0,0,0) 20.6px, rgba(0,0,0,0.3) 21.2px, rgba(0,0,0,0.3) 24px), linear-gradient(180deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0) 6px, rgba(0,0,0,0) 14px, rgba(0,0,0,0.16) 24px), linear-gradient(180deg, rgba(0,0,0,0) 3px, rgba(0,0,0,0.1) 7px, rgba(0,0,0,0) 10.5px, rgba(0,0,0,0.07) 14px, rgba(0,0,0,0) 17.5px, rgba(0,0,0,0.11) 20.8px, rgba(0,0,0,0) 23px);
+    --wb-parchment-sheen: repeating-linear-gradient(90deg, rgba(0,0,0,0.45) 0px, rgba(0,0,0,0.45) 1.6px, rgba(255,255,255,0.09) 1.6px, rgba(255,255,255,0) 3px, rgba(0,0,0,0) 213.5px);
+    --wb-parchment-edge: repeating-linear-gradient(90deg, rgba(0,0,0,0.26) 0px, rgba(0,0,0,0) 1.2px, rgba(0,0,0,0) 14px, rgba(0,0,0,0.12) 15.2px, rgba(0,0,0,0) 16.4px, rgba(0,0,0,0) 27px, rgba(255,255,255,0.07) 28.4px, rgba(255,255,255,0) 29.6px, rgba(0,0,0,0) 43px, rgba(0,0,0,0.18) 44.6px, rgba(0,0,0,0) 46px, rgba(0,0,0,0) 61px), repeating-linear-gradient(90deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0.16) 33px, rgba(0,0,0,0) 35px, rgba(0,0,0,0) 67px, rgba(255,255,255,0.06) 68.5px, rgba(255,255,255,0) 70px, rgba(0,0,0,0) 97px), repeating-linear-gradient(90deg, rgba(255,255,255,0) 0px, rgba(255,255,255,0.05) 155px, rgba(255,255,255,0) 311px);
+}
+/* era2 = 羊皮纸 */
+body.wb-era-2 {
+    --wb-parchment-fiber: linear-gradient(180deg, rgba(122,58,15,0.5) 0px, rgba(122,58,15,0.26) 1.6px, rgba(122,58,15,0.12) 3.4px, rgba(122,58,15,0.05) 6px, rgba(122,58,15,0) 9px, rgba(122,58,15,0) 15px, rgba(122,58,15,0.05) 18px, rgba(122,58,15,0.12) 20.6px, rgba(122,58,15,0.26) 22.4px, rgba(122,58,15,0.5) 24px), repeating-linear-gradient(180deg, rgba(122,90,18,0.045) 0px, rgba(122,90,18,0) 1.1px, rgba(122,90,18,0) 5.5px), repeating-linear-gradient(90deg, rgba(122,90,18,0.2) 0px, rgba(122,90,18,0) 1.3px, rgba(122,90,18,0) 15px, rgba(122,90,18,0.1) 16.2px, rgba(122,90,18,0) 17.4px, rgba(122,90,18,0) 28px, rgba(122,90,18,0.14) 29.4px, rgba(122,90,18,0) 30.8px, rgba(122,90,18,0) 43px);
+    --wb-parchment-sheen: repeating-linear-gradient(90deg, rgba(122,90,18,0.07) 0px, rgba(122,90,18,0.025) 58px, rgba(122,90,18,0.08) 132px, rgba(122,90,18,0.02) 198px, rgba(122,90,18,0.055) 263px);
+    --wb-parchment-edge: repeating-linear-gradient(90deg, rgba(122,58,15,0) 0px, rgba(122,58,15,0.045) 30px, rgba(122,58,15,0) 66px, rgba(122,58,15,0.03) 112px, rgba(122,58,15,0) 167px), linear-gradient(180deg, rgba(122,90,18,0) 0px, rgba(122,90,18,0.05) 4.5px, rgba(122,90,18,0.02) 6.5px, rgba(122,90,18,0) 9px, rgba(122,90,18,0) 15px, rgba(122,90,18,0.02) 17.5px, rgba(122,90,18,0.05) 19.5px, rgba(122,90,18,0) 24px), linear-gradient(180deg, rgba(122,58,15,0.1) 0px, rgba(122,58,15,0) 7px, rgba(122,58,15,0) 17px, rgba(122,58,15,0.1) 24px);
+}
+/* era3 = 砖墙 */
+body.wb-era-3 {
+    --wb-parchment-fiber: linear-gradient(180deg, rgba(122,90,18,0.75) 0px, rgba(122,90,18,0.75) 1.6px, rgba(122,90,18,0) 1.6px, rgba(122,90,18,0) 22.6px, rgba(122,90,18,0.75) 22.6px, rgba(122,90,18,0.75) 24px), repeating-linear-gradient(180deg, rgba(255,255,255,0.1) 0px, rgba(255,255,255,0.1) 1px, rgba(255,255,255,0) 2.4px, rgba(0,0,0,0) 5.4px, rgba(0,0,0,0.13) 6.2px, rgba(0,0,0,0.13) 7px, rgba(0,0,0,0) 7.4px), repeating-linear-gradient(180deg, rgba(250,240,188,0) 0px, rgba(250,240,188,0) 7px, rgba(250,240,188,0.58) 7px, rgba(250,240,188,0.58) 8.6px);
+    --wb-parchment-sheen: repeating-linear-gradient(90deg, rgba(250,240,188,0) 0px, rgba(250,240,188,0) 36.4px, rgba(250,240,188,0.58) 36.4px, rgba(250,240,188,0.58) 38px);
+    --wb-parchment-edge: repeating-linear-gradient(90deg, rgba(154,106,0,0.3) 0px, rgba(154,106,0,0.3) 12px, rgba(154,106,0,0) 15px, rgba(154,106,0,0) 52px, rgba(0,0,0,0.1) 55px, rgba(0,0,0,0.1) 72px, rgba(0,0,0,0) 76px), repeating-linear-gradient(90deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0.06) 40px, rgba(0,0,0,0) 90px, rgba(255,255,255,0.04) 140px, rgba(255,255,255,0) 190px, rgba(0,0,0,0) 211px), linear-gradient(180deg, var(--wb-color-god-fire) 0px, var(--wb-color-god-fire) 24px);
+}
+/* era4 = 金边漆面 */
+body.wb-era-4 {
+    --wb-parchment-fiber: linear-gradient(180deg, rgba(250,240,188,0.95) 0px, rgba(250,240,188,0.95) 1px, rgba(154,106,0,0.95) 1px, rgba(154,106,0,0.95) 2.2px, rgba(250,240,188,0.25) 2.2px, rgba(250,240,188,0) 5.5px, rgba(0,0,0,0) 18.5px, rgba(250,240,188,0) 18.5px, rgba(250,240,188,0.25) 21.8px, rgba(154,106,0,0.95) 21.8px, rgba(154,106,0,0.95) 23px, rgba(250,240,188,0.95) 23px, rgba(250,240,188,0.95) 24px), linear-gradient(180deg, rgba(250,240,188,0) 0px, rgba(250,240,188,0.1) 6.5px, rgba(250,240,188,0) 10px, rgba(250,240,188,0) 14px, rgba(250,240,188,0.1) 17.5px, rgba(250,240,188,0) 24px), repeating-linear-gradient(90deg, rgba(250,240,188,0.9) 0px, rgba(250,240,188,0.9) 0.9px, rgba(154,106,0,0.9) 0.9px, rgba(154,106,0,0.9) 2px, rgba(154,106,0,0.55) 2px, rgba(154,106,0,0) 5px, rgba(0,0,0,0) 97px);
+    --wb-parchment-sheen: repeating-linear-gradient(90deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0.3) 48.5px, rgba(0,0,0,0.3) 49.5px, rgba(0,0,0,0) 50.5px, rgba(0,0,0,0) 194px);
+    --wb-parchment-edge: repeating-linear-gradient(90deg, rgba(20,107,107,0.35) 0px, rgba(20,107,107,0) 120px, rgba(20,107,107,0.25) 210px, rgba(20,107,107,0) 311px), linear-gradient(180deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0) 4px, rgba(0,0,0,0.32) 12px, rgba(0,0,0,0.1) 22px), repeating-linear-gradient(90deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0) 1.4px, rgba(0,0,0,0) 26px, rgba(0,0,0,0.06) 27.6px, rgba(0,0,0,0) 29.2px, rgba(0,0,0,0) 53px);
+}
 .wb-chip {
     color: var(--wb-color-accent-mint-ink);
     background-color: var(--wb-color-accent-mint);
