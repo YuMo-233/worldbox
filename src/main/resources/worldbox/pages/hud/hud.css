@@ -407,16 +407,29 @@ body.wb-body {
     white-space: nowrap;
 }
 
-/* "+N" 角标：日志框装不下的旧事件条数（EventLogRows 算、EventLogPanel 每 tick 写文本）。
-   flex-shrink:0 保证标题被截它自己也整块显示；没有藏起来的事件时 Java 会摘掉这个类。 */
+/* "+N" 展开按钮（Item 413）：独立于 #log-handle 拖动把手，命中区至少 24×24。
+   文本由 EventLogPanel 每 tick 写；没有藏起来的事件时 Java 摘掉 wb-log-more 类，空 span 不占位。 */
 .wb-log-more {
-    flex: 0 0 auto;
-    flex-shrink: 0;
-    margin-left: 4px;
-    padding: 0 3px;
-    background: rgba(255, 210, 74, 0.18);
-    color: #ffd24a;
+    position: absolute;
+    top: 2px;
+    right: 5px;
+    box-sizing: border-box;
+    min-width: 24px;
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0 4px;
+    border-radius: 10px;
+    background-color: var(--wb-color-accent-lemon);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    color: var(--wb-color-accent-lemon-ink);
+    font-size: var(--wb-font-xs);
+    line-height: 1;
     white-space: nowrap;
+    cursor: pointer;
 }
 
 
@@ -2388,6 +2401,7 @@ body.wb-era-4 {
 }
 .wb-log-handle .wb-log-title {
     flex: 1 1 auto;
+    margin-right: 22px;
     margin-bottom: 0;
     color: var(--wb-color-accent-lemon-ink);
 }

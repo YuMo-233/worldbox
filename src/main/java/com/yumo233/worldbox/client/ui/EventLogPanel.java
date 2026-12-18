@@ -206,6 +206,7 @@ public final class EventLogPanel {
         attached = false;
         dragging = false;
         resizing = false;
+        expandPending = false;
         customHeight = null;
         appliedHeight = Double.NaN;
         lastKey = "";
@@ -506,7 +507,8 @@ public final class EventLogPanel {
         while (filled < ROWS && shownRows[filled] != null) {
             filled++;
         }
-        int visible = EventLogRows.visible(rowHeights, filled, available);
+        int fit = EventLogRows.visible(rowHeights, filled, available);
+        int visible = EventLogFold.visible(fit, customRows != null);
         if (visible != appliedRowCount) {
             appliedRowCount = visible;
             int seen = 0;
@@ -517,6 +519,27 @@ public final class EventLogPanel {
                 }
                 seen++;
                 toggleRow(document, "row-" + i, seen <= visible);
+            }
+        }
+        // 展开后之前 display:none 的行可能只按 11px 兜底量过：量高轮把行放出来后
+        // 若仍装不下 12 行，就按实测行高继续补高，直到全露出或触到视口上限。
+        if (expandPending) {
+            if (customRows == null || customRows < EventLogFold.EXPANDED_ROWS
+                    || visible >= Math.min(ROWS, filled)) {
+                expandPending = false;
+            } else {
+                double[] view = viewport();
+                double cap = EventLogDrag.maxHeight(view[1] - logTop, MIN_ROW_HEIGHT, RESIZE_CHROME);
+                double needed = EventLogFold.heightForRows(rowHeights, ROWS, MIN_ROW_HEIGHT,
+                        padding + BOTTOM_INSET + header + 1.0);
+                double next = Math.min(Math.max(needed, logHeight), cap);
+                if (next > logHeight + 0.5) {
+                    customHeight = next;
+                    applyHeight(log, next);
+                    savePosition();
+                    return;
+                }
+                expandPending = false;
             }
         }
         // "+N" 角标：藏起来的条数（含水位线以下的旧事件）。一行都不画不等于丢掉，
@@ -814,8 +837,35 @@ public final class EventLogPanel {
         return element == null ? null : element.getBoundingClientRect();
     }
 
+    /** 探针：展开按钮的矩形（不存在或当前没有隐藏行时返回 {@code null}）。 */
+    public static Element.DOMRect moreBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element element = doc.getElementById(MORE_ID);
+        if (element == null || !element.getClassList().contains("wb-log-more")) {
+            return null;
+        }
+        return element.getBoundingClientRect();
+    }
+
+    /** 探针：当前是不是展开态（按自适应行高开了 12 行）。 */
+    public static boolean foldExpanded() {
+        return customRows != null && customRows >= EventLogFold.EXPANDED_ROWS;
+    }
+
+    /** 探针：最近一帧真画出来的日志行数。 */
+    public static int visibleRowCount() {
+        return Math.max(0, appliedRowCount);
+    }
+
+    /** 探针：最近一帧报给 "+N" 的隐藏条数。 */
+    public static int hiddenRowCount() {
+        return Math.max(0, appliedHiddenCount);
+    }
+
     /**
-     * 点一下（GUI 坐标）：先认两个 chip，再认 12 行。
+     * 点一下（GUI 坐标）：先认展开按钮、再认两个 chip，最后认 12 行。
      *
      * <p>行点了就飞镜头到那条事件的城：复用 {@code SandboxInputHandler#focusCity}，
      * 相机就是本地玩家，不另写一套移动逻辑。返回 {@code true} 表示这一下被日志面板吃掉。</p>
@@ -829,6 +879,11 @@ public final class EventLogPanel {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft != null && minecraft.screen != null) {
             return false;
+        }
+        // 展开按钮排在拖动把手前面：命中 #log-more 就展开，不开始拖日志。
+        if (inside(moreBox(), guiX, guiY)) {
+            expand();
+            return true;
         }
         if (inside(chipBox(true), guiX, guiY)) {
             setFilter(true, !filterWar);
@@ -846,6 +901,62 @@ public final class EventLogPanel {
             return true;
         }
         return false;
+    }
+
+    /** 点 "+N"：把面板补高到能装下 12 行实测高度（受视口-60 限制），并落盘记住。 */
+    public static boolean expand() {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element log = doc.getElementById("eventlog");
+        if (log == null) {
+            return false;
+        }
+        Element.DOMRect rect = log.getBoundingClientRect();
+        if (rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        double[] view = viewport();
+        if (view[1] <= 0) {
+            return false;
+        }
+        double padding = Double.isNaN(appliedPaddingTop)
+                ? DEFAULT_PADDING_TOP
+                : Math.max(DEFAULT_PADDING_TOP, appliedPaddingTop);
+        double header = measuredHeader(rect, padding);
+        double needed = EventLogFold.heightForRows(rowHeights, ROWS, MIN_ROW_HEIGHT,
+                padding + BOTTOM_INSET + header + 1.0);
+        double cap = EventLogDrag.maxHeight(view[1] - rect.y, MIN_ROW_HEIGHT, RESIZE_CHROME);
+        double height = Math.min(Math.max(needed, rect.height), cap);
+        height = Math.max(height, EventLogDrag.heightForRows(EventLogDrag.MIN_ROWS, MIN_ROW_HEIGHT, RESIZE_CHROME));
+        customRows = EventLogFold.EXPANDED_ROWS;
+        customHeight = height;
+        expandPending = true;
+        applyHeight(log, height);
+        savePosition();
+        WorldBoxMod.LOGGER.info("[eventlog-fold] expanded=1 rows={} visible={} hidden={} height={} needed={} cap={}",
+                customRows, appliedRowCount, appliedHiddenCount, height, needed, cap);
+        return true;
+    }
+
+    /** 当前标题行占高：AUI 里 #log-title 的包围盒可能为 0，就拿 row-0 距框顶反推。 */
+    private static double measuredHeader(Element.DOMRect logRect, double padding) {
+        if (doc == null) {
+            return RESIZE_CHROME - DEFAULT_PADDING_TOP - BOTTOM_INSET;
+        }
+        Element title = doc.getElementById("log-title");
+        double header = title == null ? 0 : title.getBoundingClientRect().height;
+        Element first = doc.getElementById("row-0");
+        if (first != null) {
+            Element.DOMRect firstRect = first.getBoundingClientRect();
+            if (firstRect.height > 0.5 && firstRect.y > 0) {
+                header = Math.max(header, firstRect.y - logRect.y - padding);
+            }
+        }
+        if (header <= 0.5) {
+            header = RESIZE_CHROME - DEFAULT_PADDING_TOP - BOTTOM_INSET;
+        }
+        return Math.max(0, header);
     }
 
     /** 点第 {@code row} 行：飞到那条事件的城。返回有没有飞成。 */
@@ -887,6 +998,8 @@ public final class EventLogPanel {
     private static Integer customRows;
     /** 拖动/命令确定下来的高度；和行数一起落盘，重开客户端按它精确还原。 */
     private static Double customHeight;
+    /** 点开 "+N" 后还在补高/等实测行高，直到 12 行全露出或触到视口上限。 */
+    private static boolean expandPending;
     private static boolean resizing;
     private static double resizeStartY;
     private static double resizeStartHeight;
@@ -1009,6 +1122,7 @@ public final class EventLogPanel {
             customPos = loadPosition();
             customRows = loadRows();
             customHeight = loadHeight();
+            expandPending = customRows != null && customRows >= EventLogFold.EXPANDED_ROWS;
         }
         applySavedHeight();
         if (customPos == null) {
@@ -1148,15 +1262,23 @@ public final class EventLogPanel {
         if (view[0] <= 0 || view[1] <= 0) {
             return;
         }
-        // 行数与高度的换算统一用基准行高，保证落盘的高度与重开后的换算一致。
+        // 行数与高度的换算统一用基准行高；展开态的高度是按实测行高算出的非整数倍，
+        // 重开时原样保留，别再按 11px 吸附把 12 行高度吸掉。
         double rowHeight = MIN_ROW_HEIGHT;
         double chrome = RESIZE_CHROME;
-        double height = customHeight != null
-                ? EventLogDrag.snapHeight(customHeight, view[1] - rect.y, rowHeight, chrome)
-                : EventLogDrag.snapHeight(EventLogDrag.heightForRows(customRows, rowHeight, chrome),
-                        view[1] - rect.y, rowHeight, chrome);
-        customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
-        customHeight = height;
+        double raw = customHeight != null
+                ? customHeight
+                : EventLogDrag.heightForRows(customRows, rowHeight, chrome);
+        double cap = EventLogDrag.maxHeight(view[1] - rect.y, rowHeight, chrome);
+        double floor = EventLogDrag.heightForRows(EventLogDrag.MIN_ROWS, rowHeight, chrome);
+        double height = raw;
+        if (raw > cap + 0.5) {
+            height = EventLogDrag.snapHeight(raw, view[1] - rect.y, rowHeight, chrome);
+            customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
+            customHeight = height;
+        } else {
+            height = Math.max(floor, raw);
+        }
         applyHeight(log, height);
     }
 
