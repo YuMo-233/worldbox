@@ -73,4 +73,23 @@ class OverviewTiltTest {
                     "倾角后 w 恒为 1：tilt=" + java.util.Arrays.toString(t));
         }
     }
+
+    /** 世界锁死画布：正俯（pitch=90°）时 scale=1、shift=0 逐位等于改动前；倾角下按 1/sin 与 cot 推导。 */
+    @Test
+    void worldLockedTiltScaleAndShiftMatchProjection() {
+        // 倾角 0：逐位回到原公式
+        assertEquals(Float.floatToIntBits(1.0F),
+                Float.floatToIntBits(OverviewTilt.lockedUpScale(LOCKED_PITCH)));
+        assertEquals(Float.floatToIntBits(0.0F),
+                Float.floatToIntBits(OverviewTilt.lockedUpShift(LOCKED_PITCH, 450.0F, 65.5F)));
+
+        float defaultPitch = 75.0F;
+        double radians = Math.toRadians(defaultPitch);
+        float expectedScale = (float) (1.0 / Math.sin(radians));
+        float expectedShift = (float) ((450.0 - 65.5) * Math.cos(radians) / Math.sin(radians));
+        assertEquals(expectedScale, OverviewTilt.lockedUpScale(defaultPitch), 1.0E-6F,
+                "屏幕纵向在世界平面上拉伸 1/sin(pitch)");
+        assertEquals(expectedShift, OverviewTilt.lockedUpShift(defaultPitch, 450.0F, 65.5F), 1.0E-4F,
+                "屏幕中心沿偏航方向平移 (camY-planeY)*cot(pitch)");
+    }
 }
