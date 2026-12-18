@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# worldbox 场景：Item 437 中远段(MID) 世界锁死画布在俯瞰倾角下的对照。
+#
+# MID 像素档 vhh=320：世界锁死画布负责把屏幕像素按相机 yaw + pitch 映回地图。
+# 默认配置 overviewTiltPitch=15 / overviewTiltYaw=-10 时，相机被 trap 到俯仰 75° / 偏航 170°；
+# 热重载为 0 / 0 后回到正俯 90° / 180°，拍两张对照图检验画布随倾角映射（不错位、明显不同）。
+#
+# 产物：overview-tilt-mid-default.png / overview-tilt-mid-zero.png / tilt-readings.txt
+# 用法：ci/visual/scenario/worldbox/overview-tilt-mid.sh [输出目录]
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export VB_SCENE_LIB_ONLY=1
+# shellcheck source=three-cities.sh
+. "$HERE/three-cities.sh"
+# shellcheck source=fx-common.sh
+. "$HERE/fx-common.sh"
+
+OUT_ARG=""
+case "${1:-}" in
+    en_us|zh_cn) ;;
+    "") ;;
+    *) OUT_ARG="$1" ;;
+esac
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/overview-tilt-mid}}"
+mkdir -p "$OUT"
+SEED="${VB_WORLD_SEED:-20261206}"
+WORLD="${VB_WORLD_NAME:-overview-tilt-mid}"
+LOG="${VB_RUN_LOG:-build/visual-client.log}"
+RUN_DIR="${VB_RUN_DIR:-run}"
+CFG="$RUN_DIR/config/worldbox-common.toml"
+VHH=320
+CAM_X=512
+CAM_Z=512
+CAM_Y=$(vhh_to_y "$VHH")
+WANT_BAND='中远段(MID)'
+READINGS="$OUT/tilt-readings.txt"
+
+set_tilt() { # pitch yaw
+    local pitch="$1" yaw="$2"
+    if [ ! -f "$CFG" ]; then
+        echo "【配置缺失】$CFG（客户端起来之后才会有，重跑一次）" >&2
+        return 1
+    fi
+    cp "$CFG" "$CFG.bak"
+    echo "  写 $CFG：overviewTiltPitch=$pitch overviewTiltYaw=$yaw"
+    python3 "$HERE/set-tilt-config.py" "$CFG" "$pitch" "$yaw" "$READINGS"
+}
+
+read_pixel_line() {
+    cli '/worldbox view pixel'
+    sleep 1
+    if [ ! -f "$LOG" ]; then
+        echo '（客户端日志里还没有像素档位读数）'
+        return 0
+    fi
+    grep -a '像素档位' "$LOG" | tail -1
+}
+
+wait_band() { # 期望档位子串
+    local want="$1" line i
+    for i in 1 2 3 4 5 6; do
+        line=$(read_pixel_line)
+        if printf '%s' "$line" | grep -q "$want" && printf '%s' "$line" | grep -q '世界锁死=是'; then
+            return 0
+        fi
+        echo "  还没到 $want（第 $i 次），等 6 秒"
+        sleep 6
+    done
+    echo "  【警告】等不到 $want（含世界锁死=是）" >&2
+    return 1
+}
+
+fx_enter_world "$WORLD" "$SEED"
+
+echo "== 相机到棋盘中心 (512,$CAM_Y,512) yaw180 pitch90 vhh=$VHH（MID） =="
+tp "$CAM_X" "$CAM_Y" "$CAM_Z" 180 90
+sleep 12
+wait_band "$WANT_BAND" || true
+line=$(read_pixel_line)
+printf '像素档位\t%s\n' "$line" | tee -a "$READINGS"
+dump_diag "  机位" | tee -a "$READINGS"
+wait_server_idle || exit 1
+
+fx_ui_hide
+
+echo "== 默认配置（应为 15 / -10） =="
+grep -a "overviewTilt" "$CFG" | tee -a "$READINGS"
+
+echo "== 拍默认倾角（pitch 15 / yaw -10） =="
+shot_valid overview-tilt-mid-default.png
+
+echo "== 热重载：倾角 0 / 0 =="
+set_tilt 0.0 0.0 || exit 1
+
+reload_ok=0
+for i in $(seq 1 40); do
+    if grep -aq "pitch 75.0→90.0" "$LOG"; then
+        echo "  热重载生效（第 ${i} 次探测，约 $((i * 3)) 秒）" | tee -a "$READINGS"
+        reload_ok=1
+        break
+    fi
+    sleep 3
+done
+if [ "$reload_ok" != 1 ]; then
+    echo "  【警告】120 秒内没等到热重载生效（trap 日志里没有 pitch 75.0→90.0）" | tee -a "$READINGS"
+fi
+wait_band "$WANT_BAND" || true
+line=$(read_pixel_line)
+printf '像素档位\t%s\n' "$line" | tee -a "$READINGS"
+grep -a "trap 俯瞰段" "$LOG" | tail -2 | tee -a "$READINGS"
+dump_diag "  热重载后" | tee -a "$READINGS"
+
+echo "== 拍倾角 0 =="
+shot_valid overview-tilt-mid-zero.png
+
+fx_ui_show
+echo "== 场景结束，产物 =="
+ls -l "$OUT"
