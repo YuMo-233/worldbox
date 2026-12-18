@@ -155,6 +155,8 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 
 见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)。**`FarTerrainMap.buildVoidPlane` 整段删掉**，`VOID_COLOR` 一起删。
 
+以下是未启用 Iris 光影包时的自绘海面（`OceanPlane`）。
+
 - **一张跟着相机走的大平面**：4096×4096 格量级，每帧把它的水平位置对齐到相机（`floor(cameraX)` / `floor(cameraZ)` 再减半边长），两个三角形，y = `seaLevel - 0.5`。
 - 基色 `VoxelBaseColors.WATER`，水体效果默认全关，保持**一块纯色**。开启 `sandbox.waterDepth` 时，盘外海按距棋盘边的距离分浅／中／深三档；`sandbox.waterRipple` 在 `MID` 及以上为盘内外水面加波纹、高光，`sandbox.waterFoam` 在 `HIGH` 档只为带岸线标记的盘内水格加泡沫。
 - **低半格**：`seaLevel - 0.5`。棋盘内的湖面仍 `seaLevel - 0.125`，同高会闪。
@@ -163,6 +165,8 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 - **纯视觉**：不铺真水方块、不改碰撞、不改 `sim/`。玩家能飞过去、能穿过去。
 - 底锥/侧裙仍可保留（被水面挡住看不见），不再为了遮虚空把海面压到 `lowest - 184`。
 - 门禁 `gametest/FarMeshGameTest.java` 里 `terrain.voidPlane().quadCount() > 0` 那条改成断言**海面存在且 y = seaLevel - 0.5**。
+
+**Iris 光影包启用时**：不画 `OceanPlane`。集成服务端的 `SandboxChunkGenerator` 在新生成的棋盘外环带区块铺原版海水；环带宽为棋盘边长的一半（至少一个区块，默认 512 格 = 32 区块）。最底一层为基岩，水方块铺到 y=65（水面 y=66）。海水走原版区块渲染，由 Iris 光影包着色，可见范围受区块渲染距离限制。切换光影不会重写已生成的区块。
 
 ### 3.10 接缝：远景高度不变，只在视距边啃成毛边
 

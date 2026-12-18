@@ -92,7 +92,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 ### 4.4 后处理链与名牌
 
-- `PostFxLayer` 的 `PostChain`（`PostFxLayer.java:45,55-56`）里 `worldbox:sandbox_fx` 是自建 ShaderInstance（`SandboxPixelShaders.java:41-54`）→ 同样被 mask：光影下这条 pass 不写像素，只剩 json 里的 `blit`。Iris 自己在 `renderLevel` 末尾做最终合成（`MixinGameRenderer.java` 的 `@Inject(method="renderLevel", at=TAIL)` → `finalizeGameRendering`），两者叠在 `AFTER_LEVEL` / 帧尾的先后关系未实测。
+- `PostFxLayer` 在沙盘的 `AFTER_LEVEL` 阶段照常执行 `PostChain`，不因 Iris 光影启用而跳过（`PostFxLayer.java:39-51,71-78`）。这条链的 `sandbox_fx` → `blit` 与 §4.2 的像素风 core shader 不是同一路径。Iris 自己在 `renderLevel` 末尾做最终合成（`MixinGameRenderer.java` 的 `@Inject(method="renderLevel", at=TAIL)` → `finalizeGameRendering`）；链执行不等于结果一定留在最终画面，是否写入主帧由 §6 的象限探针验证。
 - `view_fade` 也是自建（`ViewFadeShaders.java:41-43`、`ViewTransition.java:292-322`）→ 光影下被 mask，过渡等于直切（不崩）。
 - 名牌 `worldbox_plate_textured/solid` 用的是原版 shard（`RENDERTYPE_TEXT_SHADER`/`POSITION_COLOR_SHADER`）→ Iris 会替换成包的 text/basic 程序（§4.1）。顶点格式仍是 vanilla 的 `POSITION_COLOR_TEX_LIGHTMAP`/`POSITION_COLOR`（`NameplateRenderer.java:1809-1827,2170-2186`），缺少包的扩展属性，GL 属性按 mesh 格式绑定，额外属性只会取默认值，不崩但拿不到 midTexCoord 等数据；且名牌在 AFTER_LEVEL 绘制，不在阴影通道（无投影）。
 
@@ -102,8 +102,9 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 
 `IrisCompat` 用 `ModList.get().isLoaded("iris")` 守住 `IrisApi.getInstance().isShaderPackInUse()`，在 `ClientTickEvent.Post` 每 20 tick 刷新缓存。未装 Iris 或探测异常时走普通渲染；关闭光影包后，下次刷新恢复本模自绘，无需重启。`build.gradle` 只在编译期依赖 Iris API（`compileOnly`）。光影在用时：
 - 关闭像素风/视界过渡（`SandboxPixelRenderer.disabled()` 退回直画路径，`ViewTransition` 不抓帧、不画全屏 fade）；
-- 不画远景地形/海面、自绘精灵、生长动画和点层（`FarTerrainClient`、`FarSpriteRenderer`、`BuildGrowthLayer`、`PixelDotLayer`）；`ResidentRenderer` 只跳过中档纸片，近景模型照常渲染；
+- 不画远景地形/自绘海面、自绘精灵、生长动画和点层（`FarTerrainClient`、`FarSpriteRenderer`、`BuildGrowthLayer`、`PixelDotLayer`）；`ResidentRenderer` 只跳过中档纸片，近景模型照常渲染；
 - `LevelRendererMixin` **不 cancel** `renderSectionLayer`，让原版方块地形交给 Iris 受光与投影；`ViewState.HIDE_REAL_BLOCKS` 在该分支不生效；
+- `IrisCompat` 刷新时把光影状态同步给同进程集成服务端的 `OceanGenGate`。光影在用时，`SandboxChunkGenerator` 在新生成的棋盘外环带区块填原版海水，交给 Iris 的水体管线；环带宽为棋盘边长的一半（至少一个区块，默认 512 格 = 32 区块），水面 y=66。关闭光影后不再生成环带海水，不会回改已生成的区块。
 - 名牌不走回落守卫，仍用原版 shader shard，观感可能受光影包影响（见 §4.4）。
 - 领土在沙盘维度由 `client/ui/IrisTerritoryOverlay.java` 接管：`AFTER_LEVEL` 取投影矩阵与主帧深度，GUI 层用不被 Iris 接管的原版 GUI shader 绘制，并按主帧深度判遮挡。俯瞰画填色与边界，近景只画边界。`client.irisTerritoryScreenSpace` 默认 `true`，设为 `false` 则交回旧世界层路径；`client.irisTerritoryGlow` 控制屏幕层边界发光（0–1，默认 0.25）。未启用光影包时不走屏幕层。
 
@@ -128,8 +129,9 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 - 但 `visual-shot.yml` 的 env 把运行目录固定为 `VB_RUN_DIR=\${{ github.workspace }}/run`，并且 `prep_script` 在 checkout 之后、构建客户端之前直接执行（步骤「准备脚本（调用方）：`bash ${{ inputs.prep_script }}`」），执行时 `VB_RUN_DIR/mods` 已由 workflow 建好（第一步 `mkdir -p ... "$VB_RUN_DIR/mods"`）。worldbox 的 `runClient` 默认 gameDirectory 就是 `./run`（`build.gradle:97-109` 未改 gameDirectory；现有 `ci/visual/scenario/worldbox/prep-yumoai.sh` 已经往 `$VB_RUN_DIR/options.txt` 写文件，证明这个目录就是游戏运行目录）。
 - `ci/visual/scenario/worldbox/prep-iris.sh` 复用 `prep-yumoai.sh`，从 Modrinth CDN 下载 Iris jar 到 `$VB_RUN_DIR/mods`、MakeUp zip 到 `$VB_RUN_DIR/shaderpacks`，并写入 `config/iris.properties`（`enableShaders=true`、`shaderPack=MakeUp-UltraFast-9.6b.zip`，不写 `allowUnknownShaders`）。Sodium 由 `build.gradle` 的 `clientAdditionalRuntimeClasspath` 带进 `runClient`。
 - `visual.yml` 输入：`scene=worldbox/iris`、`prep_script=ci/visual/scenario/worldbox/prep-iris.sh`、`gate_script=ci/visual/scenario/worldbox/iris-gate.sh`、`timeout_minutes=90`。
-- `iris.sh` 调 `tools/iris_scene.py` 拍 `iris-overview.png` 和 `iris-near.png`。结构判据检查日志里的 `[iris-compat] ... active=true`、`Using shaderpack: ... MakeUp`、`terrain pass-through`，拒绝光影管线失败/禁用和崩溃标记，并检查两张图的非黑比例和平均亮度。`iris_gate.py` 还要求 `[iris-territory] screen=true`，并检查俯瞰帧的 `kingdom_frac ≥ 0.015`、`kingdom_lum_mean ≥ 70`、`claimed_frac ≥ 0.015`。`iris-control-gate.sh` 用关闭屏幕层的对照帧验证边界与填色判据均判红，且屏幕层日志缺席。详见 [Phase D 验证报告](item384-phase-d.md)。
-- 云端风险：`visual-shot.yml` 用 Xvfb + Mesa llvmpipe（env / headless 步骤），Iris 需要 GL 3.2+（llvmpipe 4.5 可满足）但光影包 shader 编译 + 每帧成本很高，一轮 45 分钟可能不够（`timeout_minutes` 可调到 90 或先用最轻的 MakeUp/Sildur Fast）；判据不要挂像素级，先挂「加载成功 + 非黑 + 不崩」结构判据（与 AGENTS.md 的云端只跑软件渲染、不代表最终画面的口径一致）。
+- `iris.sh` 调 `tools/iris_scene.py` 拍 `iris-overview.png`、`iris-near.png`，环带海水场景另拍环带上空俯视的 `iris-sea.png`。结构判据检查日志里的 `[iris-compat] ... active=true`、`Using shaderpack: ... MakeUp`、`terrain pass-through`，拒绝光影管线失败/禁用和崩溃标记，并检查图的非黑比例和平均亮度。`iris_gate.py` 还要求 `[iris-territory] screen=true`，并检查俯瞰帧的 `kingdom_frac ≥ 0.015`、`kingdom_lum_mean ≥ 70`、`claimed_frac ≥ 0.015`。`iris-control-gate.sh` 用关闭屏幕层的对照帧验证边界与填色判据均判红，且屏幕层日志缺席。详见 [Phase D 验证报告](item384-phase-d.md)。
+- 验证环带海水和后处理时，改用 `prep_script=ci/visual/scenario/worldbox/prep-iris-probe.sh`、`gate_script=ci/visual/scenario/worldbox/iris-water-gate.sh`。探针 prep 在运行目录放 `worldbox-postfx-probe.flag`，后处理把左上象限染成洋红。water gate 保留原结构判据，并检查环带生成日志（512 格 / 32 区块、水面 y=66）、后处理链载入及首帧和后续帧日志、三张截图的洋红占比，以及海面图去除探针像素干扰后的 `water_frac`（阈值 0.25）和 `sea_lum_std`。
+- 云端风险：`visual-shot.yml` 用 Xvfb + Mesa llvmpipe（env / headless 步骤），Iris 需要 GL 3.2+（llvmpipe 4.5 可满足）但光影包 shader 编译 + 每帧成本很高，一轮 45 分钟可能不够（`timeout_minutes` 可调到 90 或先用最轻的 MakeUp/Sildur Fast）；普通冒烟用「加载成功 + 非黑 + 不崩」结构判据；海水探针用区域统计，不做逐像素比图（与 AGENTS.md 的云端只跑软件渲染、不代表最终画面的口径一致）。
 
 ## 7. 光影包选型
 
@@ -150,7 +152,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 | R1 | 默认配置下六个自建 ShaderInstance 被 `DepthColorStorage.disableDepthColor()` mask（`MixinShaderInstance.java:159-177`） | 光影一开远景/精灵/点/旗帜/像素风/过渡全部看不见 | 方案 A 主动跳过对应自绘层，不依赖 `allowUnknownShaders` |
 | R2 | 阴影通道不含自绘几何（`ShadowRenderer.java:470-551`）；若沙盘俯瞰取消 `renderSectionLayer`，连原版地形也进不了 shadow map | 光影地形投影在沙盘 view 里没有来源，阴影/AO 不可见 | 方案 A 在光影启用时放行原版地形层并关闭远景 LOD |
 | R3 | 顶点格式不兼容：Iris 扩展属性 `IrisVertexFormats.TERRAIN/ENTITY/GLYPH` vs worldbox 自建格式 | 方案 B 直接改 RenderType 会画错/读垃圾属性 | B 必须同时改格式与 GLSL |
-| R4 | 自建后处理 `sandbox_fx` 与 `view_fade` 被 mask | 像素风/过渡丢失（不崩） | 方案 A 在光影下跳过像素风路径和视界过渡；不要在光影下挂像素判据 |
+| R4 | `view_fade` 在光影下跳过；`PostFxLayer` 虽执行，输出仍可能被 Iris 最终合成覆盖 | 过渡直切；不能只凭日志认定后处理可见 | 用洋红象限探针检查 `sandbox_fx` 是否写到最终截图（见 §6） |
 | R5 | 名牌走原版 text/position_color shard 会被 Iris 接管（格式无 iris 扩展属性、`NO_DEPTH_TEST`） | 仍会画，但颜色/雾/位置可能被包改，缺 midTexCoord 数据 | P3 实拍验收；必要时把名牌也纳入 fallback（或改 Iris 扩展格式） |
 | R6 | 版本绑定：Iris 1.8.14 依赖 Sodium 0.8.13（worldbox 已钉 `gradle.properties:48`） | 任一边升级会错配崩溃 | 升级 Sodium 时同步复核 Iris 依赖（Modrinth 版本 dependencies） |
 | R7 | 云端 llvmpipe 跑光影编译慢/超时 | visual CI 红/超 45 分钟 | 先 MakeUp/Sildur Fast，调 `timeout_minutes`，只挂结构判据 |
