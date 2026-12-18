@@ -228,11 +228,11 @@ public final class SandboxSim implements SimView, SimControl {
     public List<Resident> residentsOf(int cityId) { return this.roster.residentsOf(cityId); }
     public int residentCount() { return this.roster.residentCount(); }
     public int maxResidentId() { return this.roster.maxResidentId(); }
-    int nextResidentId() { return this.roster.nextResidentId(); }
+    public int nextResidentId() { return this.roster.nextResidentId(); }
     public Resident resident(int residentId) { return this.roster.resident(residentId); }
     public Resident removeResident(int residentId) { return this.roster.removeResident(residentId); }
     public int spawnResidents(int cityId, int count) { return this.roster.spawnResidents(cityId, count); }
-    void syncResidentDuties() { this.roster.syncResidentDuties(); }
+    public void syncResidentDuties() { this.roster.syncResidentDuties(); }
     void syncDuties(City city) { this.roster.syncDuties(city); }
     List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidents(centers, radius, limit); }
     public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidentSpots(centers, radius, limit); }

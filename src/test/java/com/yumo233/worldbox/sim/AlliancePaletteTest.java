@@ -2,7 +2,6 @@ package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
-import com.yumo233.worldbox.sim.internal.SimSnapshot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;

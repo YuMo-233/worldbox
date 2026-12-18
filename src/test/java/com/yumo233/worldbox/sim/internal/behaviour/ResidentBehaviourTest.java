@@ -1,4 +1,4 @@
-package com.yumo233.worldbox.sim.behaviour;
+package com.yumo233.worldbox.sim.internal.behaviour;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

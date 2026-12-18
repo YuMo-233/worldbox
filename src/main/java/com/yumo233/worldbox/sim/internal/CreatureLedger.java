@@ -328,7 +328,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         long day = sim.day();
         if (day != lastRespawnDay) {
             lastRespawnDay = day;
-            dailyRespawn(sim, respawnPerDay, rosterCap, day);
+          public   dailyRespawn(sim, respawnPerDay, rosterCap, day);
         }
         raidTick(sim, day);
 
@@ -365,7 +365,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      *
      * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。</p>
      */
-    void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
+    public void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
         if (perDay <= 0 || sim == null) {
             return;
         }

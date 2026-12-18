@@ -26,7 +26,7 @@ public final class SimRandom {
      * @param purpose   用途（不同用途取值不同，见调用点的常量）
      * @param seq       序号（决策序号 / 撒点序号）
      */
-    static long bits(long worldSeed, int id, int purpose, int seq) {
+    public static long bits(long worldSeed, int id, int purpose, int seq) {
         long h = worldSeed * GOLDEN
                 ^ ((long) id * 0xC2B2AE3D27D4EB4FL)
                 ^ ((long) purpose * 0x165667B19E3779F9L)
