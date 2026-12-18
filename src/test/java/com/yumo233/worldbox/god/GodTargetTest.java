@@ -11,7 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimTerrain;
 
 /**

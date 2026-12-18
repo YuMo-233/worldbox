@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimControl;
 
 /**

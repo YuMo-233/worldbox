@@ -16,7 +16,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
  *
  * <p>尺寸 / 追踪距离都从 {@link CreatureProfiles} 表里读，加物种时不在这里写数字。
  * 分类用 {@code MobCategory.CREATURE}：野兽不是怪物，不该进 {@code MONSTER} 的刷怪上限与难度缩放；
- * 真正的存活数量由模拟层说了算（{@link com.yumo233.worldbox.sim.CreatureLedger}），
+ * 真正的存活数量由模拟层说了算（{@link com.yumo233.worldbox.sim.internal.CreatureLedger}），
  * 原版刷怪器不会自然生成它们（没有 spawn placement 注册）。</p>
  */
 public final class CreatureEntityTypes {

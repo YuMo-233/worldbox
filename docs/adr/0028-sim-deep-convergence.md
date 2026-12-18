@@ -2,7 +2,7 @@
 
 ## 状态
 
-已提议。本条只出设计，**零 `src/` 改动**，待主人拍板后按第 5 节逐步实现。
+部分落地：`SandboxSim` 和居民行为实现分别位于 `sim.internal` 和 `sim.internal.behaviour`；接口瘦身仍以 §3.3 为目标。第 1、2 节保留设计时的基线。
 
 前置：ADR 0001（模拟核心纯 Java）、ADR 0023（居民行为层）、ADR 0027（sim 对外契约：三扇门 + 端口化）。
 0027 的阶段 0–4 已合入（#168、#173），公开面从 40 涨到 **53**——因为 0027 只断了反向边、把 GameTest 挪到门面，没动「外部直接 import sim 内部类型」。本条处理的就是剩下的三件事。
@@ -23,7 +23,7 @@
 
 三件必须按 1 → 2 的顺序：先让外部调用点落到接口类型上，脚本才能把方法记为「接口被用」，接口瘦身才有准确依据；拆分放最后，因为它只改 sim 内部结构，对外读数不该再变。
 
-## 2. 现状证据（`python tools/sim_surface_report.py` 本次实跑）
+## 2. 设计时基线（`python tools/sim_surface_report.py` 实跑）
 
 ### 2.1 头部读数
 
@@ -321,7 +321,7 @@ python -X utf8 tools/sim_surface_report.py | sed -n '/外部包对 sim 的直接
 
 **收（4 条，重复声明收到门面）**：`emitCreatureKilled`、`lastColonyRejectDay` 从「只在 `SandboxSim` 上能用」改成「`SimControl` 上声明并实现一次」。这需要连带把 `SandboxSim` 上多余的公开副本去掉，否则脚本会把两份都记成候选。
 
-**提（契约类型提升）**。`SimControl`/`SimView` 现在的签名直接引用了内部嵌套类型，这些类型一旦进 `internal`，接口就编译不过：
+**提（契约类型提升）**。`SimControl`/`SimView` 的签名引用内部类型；迁入 `internal` 后仍可引用可见类型，但这不等于把实现类型从契约中移除：
 
 | 现在签名 | 问题 | 提成 |
 |---|---|---|
@@ -388,6 +388,8 @@ SimState / SimConfig / SimRandom / WeightedDraw / ResidentNames / EventLog：叶
 | S8 | 主循环/日结/军队/分城/外交 AI → `SimLoop` + `DailySettlement` + `ArmyService` + `ExpansionScheduler` + `DiplomacyAI` | 迁 2159–2962 + 2963–3059；**行为最敏感，一次只搬一个子系统**，S8a 主循环、S8b 日结、S8c 军队、S8d 分城、S8e 外交 AI |
 | S9 | 收口 | 全部内部类迁 `sim.internal`；`SandboxSim` 删多余公开副本；`SimControl`/`SimView`/`SimTerrain` 按 3.3 瘦身；口径补丁（Step 0）已在，跑脚本核目标读数 |
 
+S9 实测：`sim/internal/SandboxSim.java` 为 **340 行**（目标 ≤ 400），搬出的 43 个方法在 `SandboxSim` 中保留单行委托。`sim_public_type_count: 38`，`sim_production_outbound_file_count: 0`，`reverse_edge_count: 0`。这些读数不代表 §3.3 的接口瘦身或「候选可收口 = 0」已经验收。
+
 ## 4. 风险与不做的事
 
 **风险**
@@ -435,5 +437,5 @@ python -X utf8 tools/sim_surface_report.py | grep -E 'sim_production_outbound_fi
 python -X utf8 tools/sim_surface_report.py
 ```
 
-输出 539 行，头部读数见 2.1，候选可收口段 131 行见 2.4 的分类，per-package import 清单见 2.3、2.5（`src/main` 下真实文件路径）。`SandboxSim.java` 3505 行来自 `wc -l`，分节行号来自对同一文件的 `grep -nE '// -{6,}'`。没有手算数字；目标值（38、0、≤400）是设计目标，不是现状读数，已在 3.1 表格中分开标注。
+输出 539 行，头部读数见 2.1，候选可收口段 131 行见 2.4 的分类，per-package import 清单见 2.3、2.5（`src/main` 下真实文件路径）。`SandboxSim.java` 3505 行来自 `wc -l`，分节行号来自对同一文件的 `grep -nE '// -{6,}'`。没有手算数字；3.1 表格区分设计时基线与目标，S9 的实测读数见 3.4。
 

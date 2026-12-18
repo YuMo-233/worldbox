@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 联盟色板（Item 248）：联盟的颜色由<b>联盟编号</b>索引，不再借创始国 / 发起国的王国色。
  *

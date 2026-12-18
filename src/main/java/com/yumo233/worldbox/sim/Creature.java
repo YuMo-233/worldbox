@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CreatureLedger;
+import com.yumo233.worldbox.sim.internal.ResidentNames;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 一头野兽（ADR 0024 决定第 1 条：模拟名册的轻量一等公民）。
  *
@@ -47,7 +50,7 @@ public final class Creature {
      */
     public double heading;
 
-    Creature(int id, CreatureSpecies species, double x, double z, long bornDay) {
+    public Creature(int id, CreatureSpecies species, double x, double z, long bornDay) {
         this.id = id;
         this.species = species == null ? CreatureSpecies.SHEEP : species;
         this.x = x;
@@ -57,7 +60,7 @@ public final class Creature {
     }
 
     /** 血到 0 就算死。判定只有这一条，别处不许另写一套。 */
-    boolean isDead() {
+    public boolean isDead() {
         return health <= 0.0F;
     }
 

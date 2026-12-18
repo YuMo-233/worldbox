@@ -24,7 +24,7 @@ public interface SimTerrain {
     }
 
     /** 到处都能建、地力恒为 1.0 的默认地形：测试与没有高度图的调试环境用它。 */
-    static SimTerrain allLand() {
+    public static SimTerrain allLand() {
         return (x, z) -> true;
     }
 }

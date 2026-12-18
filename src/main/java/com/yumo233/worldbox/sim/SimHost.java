@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;

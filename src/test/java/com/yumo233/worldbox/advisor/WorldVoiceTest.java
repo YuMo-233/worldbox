@@ -14,7 +14,7 @@ import com.yumo233.worldbox.advisor.WorldVoice.EventRead;
 import com.yumo233.worldbox.advisor.WorldVoice.Kind;
 import com.yumo233.worldbox.advisor.WorldVoice.PolityRead;
 import com.yumo233.worldbox.advisor.WorldVoice.Reading;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimTerrain;
 
