@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
+import com.yumo233.worldbox.client.audio.WaterfallAudioCommands;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
@@ -346,16 +347,24 @@ public final class ViewCommands {
             }
             CommandNode<CommandSourceStack> debugNode = server.getChild("debug");
             if (debugNode == null) {
-                server.addChild(Commands.literal("debug").then(skinNode()).build());
-            } else if (debugNode.getChild("skin") == null) {
+                server.addChild(Commands.literal("debug").then(skinNode())
+                        .then(WaterfallAudioCommands.node()).build());
+            } else {
                 // 服务端已经注册了 /worldbox debug（item 324 把 pixel / sprite 收进去之后），
-                // 这时只能往上补挂 skin，否则同名 addChild 会把服务端那棵 debug 顶掉。
-                debugNode.addChild(skinNode().build());
+                // 这时只能往上补挂 skin / audio（各自独立判断，缺哪个补哪个），
+                // 否则同名 addChild 会把服务端那棵 debug 顶掉。
+                if (debugNode.getChild("skin") == null) {
+                    debugNode.addChild(skinNode().build());
+                }
+                if (debugNode.getChild("audio") == null) {
+                    debugNode.addChild(WaterfallAudioCommands.node().build());
+                }
             }
             return;
         }
         event.getDispatcher().register(Commands.literal("worldbox").then(view)
-                .then(Commands.literal("debug").then(skinNode()))
+                .then(Commands.literal("debug").then(skinNode())
+                        .then(WaterfallAudioCommands.node()))
                 .then(com.yumo233.worldbox.client.ui.Probe296.build()));
         return;
     }

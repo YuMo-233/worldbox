@@ -94,6 +94,8 @@ public class WorldBoxMod {
         CREATIVE_MODE_TABS.register(modEventBus);
         // Item 372 P1：战斗氛围粒子类型（扬尘 / 飞沙走石）
         com.yumo233.worldbox.particle.WorldBoxParticles.PARTICLE_TYPES.register(modEventBus);
+        // Item 427：瀑布环境音的两个声音事件（只复用原版 ogg，不新增音频文件）
+        com.yumo233.worldbox.audio.WorldBoxSounds.SOUND_EVENTS.register(modEventBus);
         // 居民实体类型（Item 110 B1）与它们的属性：属性必须在 EntityAttributeCreationEvent 里补齐，
         // 否则 LivingEntity 构造器拿不到 AttributeSupplier，召唤瞬间就 NPE。
         ENTITY_TYPES.register(modEventBus);

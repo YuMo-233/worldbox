@@ -180,3 +180,14 @@
 云端默认 `854×480` + `guiScale:0`(auto) 落在 **GUI 427×240**（最窄档），该档下两者几何上必然相交，不是回归；
 观感档要带 `-f scenario_args=--wide`（1536×864 + guiScale 2 → 768×432，场景自己拷 options 并重启客户端）。
 读数与门槛推导见 `docs/reports/item138-place-confirm-look-evidence.md`。
+
+## 9. 瀑布环境音
+
+沙盘里，瀑布声来自世界域（海洋外沿）四条边在海平面上的中点。音量按玩家到最近锚点的 3D 距离算（高度差也算）：16 格以内满音量，之后逐渐衰减，128 格及以外静音。走远时，原版雨声和水下环境音两层交叉淡出，近似低通；离开沙盘会停掉两层。
+
+在客户端聊天栏执行，输出同时写入客户端日志：
+
+- `/worldbox debug audio waterfall` —— 看玩家当前位置的读数：`active` / `reason`、最近锚点 `anchor`、距离 `dist`、总音量 `vol`、模型截止频率 `cutoff` 和混音读数 `mix` / `bright` / `dark`。
+- `/worldbox debug audio waterfall anchors` —— 列出四个锚点的世界坐标。
+- `/worldbox debug audio waterfall probe <x> <y> <z>` —— 用绝对世界坐标算衰减，不用移动玩家，也不会改变实际播放。以某个锚点为起点，只把 y 加 72，应读到 `dist=72.00 vol=0.707 cutoff=3162.3 mix=0.500`；加 128 应为 `reason=out-of-range`、`vol=0.000`。
+- `/worldbox debug audio waterfall none` —— 验证无锚点时的模型读数（`active=false reason=no-waterfall`、`vol=0.000`），不会关掉当前瀑布声。
