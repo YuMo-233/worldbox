@@ -156,7 +156,7 @@ public final class FarTerrainRasterizer {
     private static int toArgb(int abgr) {
         // 离线光栅器的输出一律不透明：水面顶点 alpha 现在编码了深度档（Item 384 Phase A），
         // 那是给着色器读的元数据，不是 PNG 的透明度。
-        return 0xFF000000 | (abgr & 0x00FF00FF) | ((abgr & 0x000000FF) << 16) | ((abgr >>> 16) & 0x000000FF);
+        return 0xFF000000 | (abgr & 0x0000FF00) | ((abgr & 0x000000FF) << 16) | ((abgr >>> 16) & 0x000000FF);
     }
 
     // ------------------------------------------------------------------ 内部
