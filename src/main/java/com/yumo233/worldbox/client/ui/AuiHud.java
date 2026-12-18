@@ -707,6 +707,9 @@ public final class AuiHud {
             root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
             root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
             root.getStyle().setProperty("--wb-hud-font", font + "px");
+            // Item 411 验收补丁：展开态的最大高度。AUI 的 max-height 只认裸长度 / var()，
+            // 不能写 calc(100vh - 32px)；这里按真实 GUI 视口算好（顶边 26 + 底边留 6）。
+            root.getStyle().setProperty("--wb-sel-open-h", Math.max(0, viewportHeight - 32) + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -714,6 +717,13 @@ public final class AuiHud {
                 body.getClassList().add("wb-small-view");
             } else {
                 body.getClassList().remove("wb-small-view");
+            }
+            if (panelDoc) {
+                if (panelExpanded) {
+                    body.getClassList().add("wb-sel-expanded");
+                } else {
+                    body.getClassList().remove("wb-sel-expanded");
+                }
             }
         }
         boolean counted = PANEL_PATH.equals(path);

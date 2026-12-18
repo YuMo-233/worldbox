@@ -10,6 +10,7 @@ import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.element.Img;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -922,16 +923,37 @@ public final class SelectionPanel {
         Element badge = id == null ? null : doc.getElementById(id);
         Element.DOMRect br = badge == null ? null : badge.getBoundingClientRect();
         String badgeText = badge == null ? "-" : badge.getTextContent();
+        Element panel = doc.getElementById("selpanel");
+        Element.DOMRect pb = panel == null ? null : panel.getBoundingClientRect();
+        double contentH = panel == null ? 0.0d : panel.scrollHeight;
+        double clientH = panel == null ? 0.0d : panel.getClientHeight();
+        // Item 411 验收补丁：语义断言看最后一行的真实矩形是否真的落在面板与视口里，
+        // 不再只数 wb-folded（max-height 裁切时类名口径会假绿）。
+        String lastRowId = "sel-row-report";
+        Element lastRow = doc.getElementById(lastRowId);
+        Element.DOMRect lr = lastRow == null ? null : lastRow.getBoundingClientRect();
+        Size vp = doc.getViewportSize();
+        double vpW = vp == null ? 0.0d : vp.width();
+        double vpH = vp == null ? 0.0d : vp.height();
+        boolean lastInside = lr != null && pb != null && inside(lr, pb);
+        boolean lastBottomOk = lr != null && lr.height > 0 && lr.y >= -0.5d
+                && lr.y + lr.height <= vpH + 0.5d
+                && lr.x >= -0.5d && lr.x + lr.width <= vpW + 0.5d;
         WorldBoxMod.LOGGER.info(
                 "[worldbox] panel fold collapsed={} small={} expanded={} kind={} rows_city={} rows_army={} "
                         + "rows_extra={} folded_city={} folded_army={} folded_extra={} visible_rows={} "
-                        + "total_rows={} badge={} badge_text={} button={}x{}",
+                        + "total_rows={} badge={} badge_text={} button={}x{} "
+                        + "panel={}x{} content_h={} client_h={} last_row={} last_inside={} "
+                        + "last_bottom={} viewport_h={} last_bottom_ok={}",
                 foldExpanded ? "false" : "true", small ? "yes" : "no", foldExpanded ? "yes" : "no",
                 lastKind == SimSnapshot.SELECT_CITY ? "city"
                         : lastKind == SimSnapshot.SELECT_ARMY ? "army" : "none",
                 rowsCity, rowsArmy, rowsExtra, foldedCity, foldedArmy, foldedExtra, visible,
                 rowsCity + rowsArmy + rowsExtra, id == null ? "-" : id, badgeText,
                 br == null ? "0.0" : String.format(Locale.ROOT, "%.1f", br.width),
-                br == null ? "0.0" : String.format(Locale.ROOT, "%.1f", br.height));
+                br == null ? "0.0" : String.format(Locale.ROOT, "%.1f", br.height),
+                pb == null ? "0.0" : num(pb.width), pb == null ? "0.0" : num(pb.height),
+                num(contentH), num(clientH), lastRowId, lastInside ? "yes" : "no",
+                lr == null ? "0.0" : num(lr.y + lr.height), num(vpH), lastBottomOk ? "yes" : "no");
     }
 }

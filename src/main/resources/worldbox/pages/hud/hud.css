@@ -1826,6 +1826,17 @@ body.wb-small-view .wb-folded {
     display: none;
 }
 
+/* Item 411 验收补丁：展开态 #selpanel 要真的长开。常态 max-height 吃的是覆盖层预算
+   （--wb-ov-h，两档都只有 106px），展开后若不覆盖就会被裁成只露 4 行、右侧还挂滚动条。
+   坑：AUI 1.3.2 的 max-height 只认裸长度 / var()（calc()/min() 静默忽略），所以高度由
+   AuiHud.applyViewportTier 按真实 GUI 视口算好（vh - 32 = 顶边 26 + 底部留 6）写进
+   --wb-sel-open-h；展开时同时去掉内部滚动（overflow-y: hidden），城 11 + 折算 3 = 14 行
+   一次全可见，也不超出视口。 */
+body.wb-sel-expanded #selpanel {
+    max-height: var(--wb-sel-open-h, 100vh);
+    overflow-y: hidden;
+}
+
 /* Item 295：小视口里上帝面板四块不再挤在一起 —— 图例先收，间距收紧；
    要更彻底就点 #god-collapse 把能力格也收起来。 */
 body.wb-small-view .wb-god {

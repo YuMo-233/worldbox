@@ -77,6 +77,9 @@ else bad "hud.css .wb-sel-more 不是 ≥24×24 的可点按钮：$MORE_BLOCK"; 
 if grep -q "prefers-reduced-motion" "$HUD_CSS" && grep -q "^\.wb-folded" "$HUD_CSS" && grep -q "body.wb-small-view .wb-folded" "$HUD_CSS" && grep -q "transition: background var(--wb-motion-fast)" "$HUD_CSS"; then
     ok "hud.css 常态折叠 .wb-folded 隐藏、动效走 --wb-motion-fast 且带 prefers-reduced-motion 回退"
 else bad "hud.css 折叠隐藏 / 动效 token / 减少动效回退不全"; fi
+if grep -q "body.wb-sel-expanded #selpanel" "$HUD_CSS" && grep -q -- "--wb-sel-open-h" "$HUD_CSS" && grep -q "wb-sel-expanded" "$AUHUD_JAVA" && grep -q -- "--wb-sel-open-h" "$AUHUD_JAVA"; then
+    ok "展开态覆盖 max-height：body.wb-sel-expanded #selpanel + --wb-sel-open-h（AuiHud 按视口下发）"
+else bad "展开态没有覆盖 #selpanel 的 max-height（缺少 wb-sel-expanded / --wb-sel-open-h）"; fi
 
 echo "== F 探针读数（两档视口各四步） =="
 for tag in 1920x1080 640x360; do
@@ -93,6 +96,8 @@ for tag in 1920x1080 640x360; do
     C_FX=$(field "$LC" folded_extra)
     C_BTN=$(field "$LC" button)
     C_BADGE=$(field "$LC" badge_text)
+    C_PANEL=$(field "$LC" panel)
+    C_PH=$(printf "%s" "$C_PANEL" | cut -dx -f2)
     if [ "$C_COLL" = "true" ]; then ok "$tag 默认收起：collapsed=true"; else bad "$tag 默认不是收起态（collapsed=$C_COLL）"; fi
     if [ "${C_VIS:-99}" -le 5 ] && [ "${C_VIS:-0}" -ge 1 ]; then ok "$tag 默认可见行 ≤5（visible_rows=$C_VIS）"; else bad "$tag 默认可见行不是 ≤5（visible_rows=$C_VIS）"; fi
     if [ "${C_FX:-0}" -ge 3 ] && [ "${C_FC:-0}" -ge 6 ]; then ok "$tag 默认收起折掉次要行（folded_city=$C_FC folded_extra=$C_FX，核心 5 行常显）"; else bad "$tag 折叠计数不对（folded_city=$C_FC folded_extra=$C_FX）"; fi
@@ -115,6 +120,24 @@ for tag in 1920x1080 640x360; do
         if [ "${E_VIS:-0}" -gt "${C_VIS:-0}" ] && [ "${E_VIS:-0}" -eq 14 ]; then
             ok "$tag 点开后可见行 $C_VIS → $E_VIS（城 11 + 折算 3 = 14）"
         else bad "$tag 点开后可见行不对：$C_VIS → $E_VIS（应 14）"; fi
+        E_PANEL=$(field "$LE" panel)
+        E_PH=$(printf "%s" "$E_PANEL" | cut -dx -f2)
+        if awk -v e="$E_PH" -v c="$C_PH" 'BEGIN{exit !(c+0 > 0 && e+0 >= 2*(c+0))}'; then
+            ok "$tag 展开态 #selpanel 真的长开：box 高 ${C_PH} → ${E_PH}（≥2 倍，${E_PANEL}）"
+        else bad "$tag 展开态 #selpanel 没长开：box 高 collapsed=${C_PH} expanded=${E_PH}（要求 expanded ≥ 2×collapsed）"; fi
+        E_CONTENT=$(field "$LE" content_h)
+        E_CLIENT=$(field "$LE" client_h)
+        if awk -v s="$E_CONTENT" -v c="$E_CLIENT" 'BEGIN{exit !(c+0 >= 0 && s+0 <= c+1)}'; then
+            ok "$tag 展开态 DOM 无溢出裁切：scrollHeight=${E_CONTENT} ≤ clientHeight=${E_CLIENT}+1"
+        else bad "$tag 展开态 DOM 仍被裁切：scrollHeight=${E_CONTENT} > clientHeight=${E_CLIENT}+1"; fi
+        E_LAST=$(field "$LE" last_row)
+        E_INSIDE=$(field "$LE" last_inside)
+        E_BOTTOM=$(field "$LE" last_bottom)
+        E_VP=$(field "$LE" viewport_h)
+        E_BOK=$(field "$LE" last_bottom_ok)
+        if [ "$E_LAST" = "sel-row-report" ] && [ "$E_INSIDE" = "yes" ] && [ "$E_BOK" = "yes" ] && awk -v b="$E_BOTTOM" -v v="$E_VP" 'BEGIN{exit !(b+0 <= v+0 && b+0 > 0)}'; then
+            ok "$tag 展开态最后一行 #$E_LAST 完全在 #selpanel 矩形内，底边 y=${E_BOTTOM} ≤ 视口高 ${E_VP}"
+        else bad "$tag 展开态最后一行没完全可见：last_row=$E_LAST inside=$E_INSIDE bottom=$E_BOTTOM viewport=$E_VP bottom_ok=$E_BOK"; fi
     else bad "$tag 缺少点开后的探针读数"; fi
     if [ -n "$KC" ] && printf "%s" "$KC" | grep -q "hit=yes"; then ok "$tag 点「+N」走真实命中（$KC）"; else bad "$tag 点「+N」没命中真实包围盒（$KC）"; fi
     if [ -n "$LM" ] && [ "$(field "$LM" collapsed)" = "false" ]; then ok "$tag 换选中后仍是展开态（collapsed=false，会话内记忆）"; else bad "$tag 换选中后展开态丢了（$LM）"; fi
@@ -141,14 +164,14 @@ check_shot() { # <name> <proves> <floor>
     size=$(stat -c%s "$file" 2>/dev/null || echo 0)
     if [ "$size" -ge "$floor" ]; then ok "$name（${size} 字节）证明：$proves"; else bad "$name 只有 ${size} 字节（门槛 ${floor}）"; fi
 }
-check_shot "01-1920x1080-collapsed.png" "1920x1080 档默认收起：选中面板只显示核心 ≤5 行 + 右上角 +N 按钮" 40000
-check_shot "02-1920x1080-expanded.png" "1920x1080 档点开：全部行可见（含城墙/联盟/幸福/科技/等级/疆域/折算三行）" 40000
-check_shot "03-640x360-collapsed.png" "640x360 档默认收起：同样只显示核心 ≤5 行 + +N 按钮" 40000
-check_shot "04-640x360-expanded.png" "640x360 档点开：全部行可见" 40000
-check_shot "01b-1920x1080-collapsed-closeup.png" "1920x1080 收起态特写：+N 按钮可点外观" 1500
-check_shot "02b-1920x1080-expanded-closeup.png" "1920x1080 展开态特写：核心行 + 次要行全展开" 1500
-check_shot "03b-640x360-collapsed-closeup.png" "640x360 收起态特写" 1500
-check_shot "04b-640x360-expanded-closeup.png" "640x360 展开态特写" 1500
+check_shot "01-1920x1080-collapsed.png" "1920x1080 档默认收起：选中面板 4 行 + 右上角 +N 按钮" 40000
+check_shot "02-1920x1080-expanded.png" "1920x1080 档点开：城 14 行全部可见（面板长开、无滚动条）" 40000
+check_shot "03-640x360-collapsed.png" "640x360 档默认收起：选中面板 4 行 + +N 按钮" 40000
+check_shot "04-640x360-expanded.png" "640x360 档点开：城 14 行全部可见（不出视口）" 40000
+check_shot "01b-1920x1080-collapsed-closeup.png" "1920x1080 收起态特写：默认 4 行 + +N 按钮可点外观" 1500
+check_shot "02b-1920x1080-expanded-closeup.png" "1920x1080 展开态特写：14 行全可见、无滚动条" 1500
+check_shot "03b-640x360-collapsed-closeup.png" "640x360 收起态特写：默认 4 行" 1500
+check_shot "04b-640x360-expanded-closeup.png" "640x360 展开态特写：14 行全可见、无滚动条" 1500
 
 echo ""
 echo "判据汇总：PASS $PASS_N / FAIL $FAIL_N / SKIP $SKIP_N"
