@@ -1272,6 +1272,13 @@ body.form-hidden #selpanel {
     display: flex;
     flex-direction: row;
     gap: 4px;
+    /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
+       宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
+       让 tab 条出流后根矩形只剩能力格 + 工具那一行：28 + 上下内边距 4 + 边框 2 = 34px（占比 0.14）。 */
+    position: absolute;
+    left: 4px;
+    bottom: 100%;
+    margin-bottom: 2px;
 }
 
 .wb-god-cat {
@@ -1729,6 +1736,8 @@ body.form-hidden #selpanel {
 /* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
 .wb-god-detail .wb-god-msg {
     min-width: 0;
+    /* 分类 tab 条浮在面板上方占 24 + 2，回话行再往上让一档，别压在 tab 上。 */
+    margin-bottom: 29px;
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
