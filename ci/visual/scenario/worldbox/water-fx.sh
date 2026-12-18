@@ -54,17 +54,11 @@ while read -r wx wz br rise; do
     [ -n "$wx" ] || continue
     echo "  水盆 ($wx,$wz) r=$br 抬 $rise"
     fx_goto "$wx" "$wz" || exit 1
-    sculpt_lower "$wx" "$wz" 1 32 || exit 1
-    sleep 0.5
-    sculpt_lower "$wx" "$wz" 1 32 || exit 1
-    sleep 0.5
-    base=$(sculpt_seq)
-    sculpt_flatten "$wx" "$wz" "$br" 32 || exit 1
-    wait_sculpt_seq "${base:-0}" 300 || exit 1
+    sculpt_lower_wait "$wx" "$wz" 1 32 || exit 1
+    sculpt_lower_wait "$wx" "$wz" 1 32 || exit 1
+    sculpt_flatten_wait "$wx" "$wz" "$br" 32 || exit 1
     if [ "$rise" -gt 0 ]; then
-        base=$(sculpt_seq)
-        sculpt_raise "$wx" "$wz" "$br" "$rise" || exit 1
-        wait_sculpt_seq "${base:-0}" 300 || exit 1
+        sculpt_raise_wait "$wx" "$wz" "$br" "$rise" || exit 1
     fi
     sleep 2
 done <<'EOF'

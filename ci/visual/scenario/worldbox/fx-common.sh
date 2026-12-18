@@ -11,6 +11,11 @@ sculpt_raise() { # x z radius amount
     reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise $3 $4")
     case "$reply" in
         *'"ok":true'*) return 0 ;;
+        *'"error":"timeout"'*)
+            # 第一笔 / 服务端主线程忙时 mc.runCommand 30s 会判 timeout，命令已在服务端排队稍后执行；
+            # 不能当失败退出，交给 wait_sculpt_seq 等它真的铺完。
+            echo "  sculpt raise at $1 $2 r=$3 a=$4 已入队（RPC timeout，等服务端执行）"
+            return 0 ;;
     esac
     echo "  【捏地形失败】raise at $1 $2 r=$3 a=$4 => $reply" >&2
     return 1
@@ -21,6 +26,9 @@ sculpt_lower() { # x z radius amount
     reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
     case "$reply" in
         *'"ok":true'*) return 0 ;;
+        *'"error":"timeout"'*)
+            echo "  sculpt lower at $1 $2 r=$3 a=$4 已入队（RPC timeout，等服务端执行）"
+            return 0 ;;
     esac
     echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2
     return 1
@@ -31,6 +39,9 @@ sculpt_flatten() { # x z radius amount
     reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
     case "$reply" in
         *'"ok":true'*) return 0 ;;
+        *'"error":"timeout"'*)
+            echo "  sculpt flatten at $1 $2 r=$3 a=$4 已入队（RPC timeout，等服务端执行）"
+            return 0 ;;
     esac
     echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2
     return 1
@@ -54,6 +65,26 @@ wait_sculpt_seq() { # 起始序号 超时秒
     done
     echo "  【警告】等 heightmapSeq 超过 ${base} 超时（${limit}s）" >&2
     return 1
+}
+
+# 发一笔 sculpt 并等高度图重发序号前进（服务端队列排空）后再发下一笔。
+sculpt_raise_wait() {
+    local base
+    base=$(sculpt_seq)
+    sculpt_raise "$@" || return 1
+    wait_sculpt_seq "${base:-0}" 300 || return 1
+}
+sculpt_lower_wait() {
+    local base
+    base=$(sculpt_seq)
+    sculpt_lower "$@" || return 1
+    wait_sculpt_seq "${base:-0}" 300 || return 1
+}
+sculpt_flatten_wait() {
+    local base
+    base=$(sculpt_seq)
+    sculpt_flatten "$@" || return 1
+    wait_sculpt_seq "${base:-0}" 300 || return 1
 }
 
 # 把 vhh 变成相机 y：y = 海平面 + vhh / tan(fov/2)

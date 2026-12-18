@@ -60,18 +60,11 @@ while read -r wx wz br amount; do
     [ -n "$wx" ] || continue
     echo "  水盆 ($wx,$wz) r=$br 平台抬 $amount"
     fx_goto "$wx" "$wz" || exit 1
-    sculpt_lower "$wx" "$wz" 1 32 || exit 1
-    sleep 0.5
-    sculpt_lower "$wx" "$wz" 1 32 || exit 1
-    sleep 0.5
-    sculpt_raise "$wx" "$wz" 1 17 || exit 1
-    sleep 0.5
-    base=$(sculpt_seq)
-    sculpt_flatten "$wx" "$wz" "$br" 32 || exit 1
-    wait_sculpt_seq "${base:-0}" 300 || exit 1
-    base=$(sculpt_seq)
-    sculpt_raise "$wx" "$wz" 8 "$amount" || exit 1
-    wait_sculpt_seq "${base:-0}" 300 || exit 1
+    sculpt_lower_wait "$wx" "$wz" 1 32 || exit 1
+    sculpt_lower_wait "$wx" "$wz" 1 32 || exit 1
+    sculpt_raise_wait "$wx" "$wz" 1 17 || exit 1
+    sculpt_flatten_wait "$wx" "$wz" "$br" 32 || exit 1
+    sculpt_raise_wait "$wx" "$wz" 8 "$amount" || exit 1
     sleep 2
 done <<'EOF'
 112 512 26 16
