@@ -2,7 +2,7 @@
 
 ## 结论
 
-- PR（base master），分支 `item384-phase-b-atmos`，head `d46851f6`。只开不自合。
+- PR [#262](https://github.com/YuMo-233/worldbox/pull/262)（base master），分支 `item384-phase-b-atmos`，head `f317e751`。只开不自合。
 - 云端视觉 run [`50360830225`](https://github.com/YuMo-233/worldbox/actions/runs/50360830225)：`atmos_gate verdict=PASS`，24 条判据全 PASS（含帧时间）。
 - 旧门禁 post-fx / pixel-bands **在 master 上本来就红**，不是本 PR 回归；对照证据见下文「旧门禁 master 对照」。
 - 截图在 artifact `visual-worldbox-*` 的 `worldbox/atmos/shots/`（6 张，只存盘不回看）。
