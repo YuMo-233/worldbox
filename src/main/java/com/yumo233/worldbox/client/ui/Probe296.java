@@ -151,6 +151,15 @@ public final class Probe296 {
                 + " war_y=" + oneDecimal(war == null ? -1 : war.y)
                 + " mine_x=" + oneDecimal(mine == null ? -1 : mine.x)
                 + " mine_y=" + oneDecimal(mine == null ? -1 : mine.y));
+        Element.DOMRect root = EventLogPanel.rootBox();
+        Element.DOMRect more = EventLogPanel.moreBox();
+        sim(source, "LOG-FOLD expanded=" + (EventLogPanel.foldExpanded() ? 1 : 0)
+                + " visible=" + EventLogPanel.visibleRowCount()
+                + " hidden=" + EventLogPanel.hiddenRowCount()
+                + " height=" + oneDecimal(root == null ? -1 : root.height)
+                + " more=" + (more == null ? 0 : 1)
+                + " more_w=" + oneDecimal(more == null ? -1 : more.width)
+                + " more_h=" + oneDecimal(more == null ? -1 : more.height));
     }
 
     private static void filter(CommandSourceStack source, String which, boolean on) {

@@ -95,7 +95,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 ### 1.4 事件日志面板 `#eventlog`
 
-- 名字：`eventlog.html`，class `wb-log`，标题行 + 12 行日志 + `chip-war` / `chip-mine` 两个过滤 chip（`eventlog.html:11`）。
+- 名字：`eventlog.html`，class `wb-log`，标题行 + 12 个日志槽位 + `chip-war` / `chip-mine` 两个过滤 chip（`eventlog.html:11`）。有隐藏条目时，标题右侧显示独立的 `#log-more` 展开按钮（`eventlog.html:12-13`）。
 - 打开方式：随快照，无按键；`EventLogPanel.tick()` `EventLogPanel.java:129`，文档 `EventLogPanel.java:228` `Document.create(PATH)`。
 - 源码：`EventLogPanel.java:40`（路径）、`EventLogPanel.java:129`（tick / 显隐）、`EventLogPanel.java:187`（detach）、`EventLogPanel.java:218`（ensureDocument）。另 `AuiHud.java:459` 也留了一份 `EVENTLOG_PATH`。
 - 资源：`pages/hud/eventlog.html`（63 行）；样式 `.wb-log` `hud.css:242`、`.wb-log-title` `hud.css:261`、`.wb-log-title-text` `hud.css:276`、`.wb-log-more` `hud.css:286`、`.wb-log-row` `hud.css:301`、`.wb-log-day` `hud.css:317`、`.wb-log-text` `hud.css:324`、`#eventlog` `hud.css:843`。
@@ -496,6 +496,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | 外交 | `inbox-accept-N` / `inbox-reject-N` / `inbox-counter-N`（N=0..6）、`vassal-request`、`vassal-free-0..2`、`#ui-send`、目标项、事项格 | `diplomacy.html:57-99`、`:32`、`:36-44`、`hud.css:1011` |
 | HUD 控制条 / 倍速芯片 | `chip-speed`（循环下一档）、`ctl-speed-toggle`（展开 / 收起）、`ctl-speed-0/1/2/4/8`（展开后直选）、`ctl-year` | `status.html:19`、`:43-51` |
 | 事件日志 过滤 | `chip-war`、`chip-mine`（点一下只留这一类，状态挂 `wb-on`） | `eventlog.html:11` |
+| 事件日志「+N」展开 | `log-more`（至少 24×24，不在 `log-handle` 拖动把手内） | `eventlog.html:12-13`、`hud.css:412-422` |
 | 放置确认 | `place-confirm`、`place-cancel` | `place.html:17-18` |
 | 右侧详情「+N」展开 / 「收起」（命中区 ≥24×24，先于拖动把手判定） | `sel-more-city` / `sel-more-army` | `panel.html:20-21`、`hud.css:1780-1799`、`SandboxInputHandler.java:105-106` |
 | 选中文档监听 | body 一级 `click` 分派 | `DiplomacyScreen.java:296/301/358`、`GameSetupScreen.java:125/132` |
@@ -516,7 +517,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 
 ### 6.5 翻页 / 分页
 
-- 事件日志：固定 12 行 `row-0..11`（`eventlog.html:13-59`），多出来的收进 `log-more`（`eventlog.html:11` 里的 `<span id="log-more">`，样式 `.wb-log-more` `hud.css:286`）。**行数变小就等于少显示条目**；「只画整行」依赖 `hud.css:295-336` 的行规则（整行按 160px 宽自然折行，不用 flex）。
+- 事件日志：固定 12 个槽位 `row-0..11`，默认最多显示 4 条；点 `log-more`（`+N`）按实测行高向下加高面板，位置不动，最多显示 12 条。候选不足或视口高度不够时仍只画装得下的整行（`EventLogFold.java:13-25`、`EventLogPanel.java:906-939`）。展开时把 `rows=12` 和高度写入 `eventlog-pos.txt`；重开客户端时，只要保存的高度仍适合视口，就直接恢复，不按 11px 行高重新吸附（`EventLogPanel.java:1120-1127`、`:1248-1282`）。
 - 事件日志新事件高亮 1.5 秒：`.wb-log-new` `hud.css:312`（Java 每 tick 挂/摘这个类，不靠 CSS 动画）。
 - 外交收件箱：固定 7 行（`inbox-*-0..6`，`diplomacy.html:57-99`）。
 - 上帝快捷栏：9 格（`GodPanel.java:127` 的 `slotIds` 注释「快捷栏 9 格上各是哪一种能力」），数字键选格。

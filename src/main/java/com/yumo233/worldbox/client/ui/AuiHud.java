@@ -823,6 +823,11 @@ public final class AuiHud {
             if (Minecraft.getInstance().screen != null) {
                 return false;
             }
+            // 事件日志的 +N / 过滤 chip / 行点击和真人鼠标共用 handleClick 判定；
+            // 注入 tap 不经过 InputEvent，所以这里补上同一条入口（Item 413）。
+            if (EventLogPanel.handleClick(guiX, guiY)) {
+                return true;
+            }
             return controlTapped(guiX, guiY);
         });
     }

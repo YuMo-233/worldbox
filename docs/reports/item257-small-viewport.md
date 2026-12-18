@@ -3,7 +3,7 @@
 ## 结论
 
 - 侧栏不再按「固定矩形」拍死，改成**按行定形**：高度 = 标题栏 `PANEL_CHROME`(19) + 行数 × `ROW_HEIGHT`(11)。小视口新增 `rail-small` 152×63 = 19 + 4×11，`form-rail-narrow` 140×44 只够 2 行，不再是 427×240 的落点。
-- 事件日志只画**装得下的整行**；藏起来的条数（含 `clearedSeq` 水位线以下的旧事件）在标题行右侧显示 `+N`。可见行判定的浮点容差从 0.5px 收到 `1e-4`——0.5px 容差会让 10.9px 的槽位吞下 11px 的行，那正是半行的来源。
+- 事件日志只画**装得下的整行**，默认最多 4 行；藏起来的条数（含 `clearedSeq` 水位线以下的旧事件）在标题行右侧显示为独立的 `+N` 按钮，不在 `#log-handle` 拖拽区内。点击后面板按实测行高补高，位置不动，最多露 12 行；视口放不下时仍只画整行。可见行判定的浮点容差从 0.5px 收到 `1e-4`——0.5px 容差会让 10.9px 的槽位吞下 11px 的行，那正是半行的来源。
 - 三条单测全绿，云端实拍两张。老的三个云端判据里 g1 的期望落点仍是 `rail-narrow 140×44`，本轮没动（见「已知未处理」）。
 
 ## 验收命令（三处同步：PR 描述 / 本报告 / Item 评论）
@@ -64,7 +64,7 @@ EventLogRowsTest > G265：高度只够 2.4 行时画 2 行，绝不把第 3 行�
 EventLogRowsTest > G265/G266 连起来：装不下就停，藏的条数正好是余数 PASSED
 ```
 
-实现侧：`EventLogPanel` 里原来的 `MIN_ROWS = 3` 兜底删掉了——它会在只剩 2 行空间时硬塞 3 行，正是半行的另一半来源。现在可见行只来自 `EventLogRows.visible(...)`。
+实现侧：`EventLogPanel` 里原来的 `MIN_ROWS = 3` 兜底删掉了——它会在只剩 2 行空间时硬塞 3 行，正是半行的另一半来源。`EventLogRows.visible(...)` 先算装得下的整行数，`EventLogFold.visible(...)` 再套默认或展开的行数上限。
 
 ## G266：12 条画 3 行时藏 9 条（`+N` 角标）
 
@@ -72,7 +72,7 @@ EventLogRowsTest > G265/G266 连起来：装不下就停，藏的条数正好是
 EventLogRowsTest > G266：12 条事件画 3 行时，藏起来的是 9 条（含水位线以下的旧事件） PASSED
 ```
 
-角标 `N = all.size() - visible`，算的是**全部**事件，不按 `clearedSeq` 截断，所以水位线以下被清掉的旧事件也计入。`tools/item257_overlay_budget.py` 从源码里数角标的落点（原样输出）：
+角标 `N = all.size() - visible`，算的是**全部**事件，不按 `clearedSeq` 截断，所以水位线以下被清掉的旧事件也计入。以下为验收时 `tools/item257_overlay_budget.py` 从源码里数角标落点的原样输出：
 
 ```text
 === G266: where the '+N' hidden-row badge lives in the sources ===
