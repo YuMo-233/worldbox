@@ -28,6 +28,15 @@ cli(){ vb_cmd "$*" 2>&1 | tee -a "$RESULT" | tail -2; }
 
 # 读数统一写成 "  reading <key> <v...>"，门禁按 key 取列。
 rd(){ echo "  reading $*" | tee -a "$RESULT"; }
+dump_diag(){
+    local f
+    f=$(find "$RUN_DIR" -name "eventlog-resize-diag.txt" 2>/dev/null | head -1)
+    if [ -n "$f" ]; then
+        while IFS= read -r dl; do note "  DIAG $dl"; done <"$f"
+    else
+        note "  【无】没找到 eventlog-resize-diag.txt"
+    fi
+}
 rbox(){ local tag="$1" sel="$2" raw; raw=$(python3 "$AUI_PY" borderbox "$sel" 2>/dev/null); rd "box$tag" ${raw:-0 0 0 0}; note "  $tag 框 $sel ${raw:-0 0 0 0}"; }
 
 shot(){
@@ -54,7 +63,26 @@ wait_box(){
     return 1
 }
 
-stop_game(){ bash "${VB_LIB_DIR:-$HERE/../../../}/stop.sh" 2>&1 | tee -a "$RESULT" | tail -3; }
+VB_PIDFILE="${VB_PIDFILE:-build/visual-client.pid}"
+VB_JAVA_BEFORE="${VB_JAVA_BEFORE:-build/java-before.txt}"
+# 只杀本次的游戏 JVM，不碰 Xvfb：第二段重开客户端还要用同一个显示。
+stop_game(){
+    if [ -f "$VB_PIDFILE" ]; then kill -TERM "$(cat "$VB_PIDFILE")" 2>/dev/null || true; fi
+    local pid
+    for pid in $(pgrep -x java || true); do
+        grep -qx "$pid" "$VB_JAVA_BEFORE" 2>/dev/null && continue
+        case "$(tr "\0" " " <"/proc/$pid/cmdline" 2>/dev/null)" in *GradleDaemon*) continue;; esac
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+    sleep 8
+    for pid in $(pgrep -x java || true); do
+        grep -qx "$pid" "$VB_JAVA_BEFORE" 2>/dev/null && continue
+        case "$(tr "\0" " " <"/proc/$pid/cmdline" 2>/dev/null)" in *GradleDaemon*) continue;; esac
+        kill -KILL "$pid" 2>/dev/null || true
+    done
+    sleep 2
+    note "  已停游戏 JVM（Xvfb 保留）"
+}
 
 start_client(){
     bash "${VB_LIB_DIR:-$HERE/../../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
@@ -121,6 +149,7 @@ rd height01 "$eh"
 note "  事件日志 高01 ${eh}px"
 shot "01-log-default.png" 01
 crop "01-log-default.png" "01b-log-default-closeup.png" "$((ex - 6))" "$((ey - 6))" "$((ew + 12))" "$((eh + 12))" 4
+dump_diag
 
 note "---- 段 D：按住底部热区向下拖 120px（真实拖拽） ----"
 HANDLE_BOX=$(python3 "$AUI_PY" borderbox "#log-resize" 2>/dev/null); read -r hx hy hw hh <<<"${HANDLE_BOX:-0 0 0 8}"
@@ -165,6 +194,9 @@ else
     note "  【失败】没找到 eventlog-pos.txt"
     rd persist ""
 fi
+
+note "---- 段 H：重开客户端，验证高度保留 ----"
+dump_diag
 
 note "---- 段 H：重开客户端，验证高度保留 ----"
 stop_game

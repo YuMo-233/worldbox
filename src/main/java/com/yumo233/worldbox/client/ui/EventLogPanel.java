@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -1117,6 +1118,8 @@ public final class EventLogPanel {
         double height = EventLogDrag.heightForRows(rows, resizeRowHeight, resizeChrome);
         customHeight = height;
         applyHeight(log, height);
+        diag(String.format(Locale.ROOT, "moveResize rows=%d height=%.1f startH=%.1f dy=%.1f avail=%.1f",
+                rows, height, resizeStartHeight, guiY - resizeStartY, resizeAvail));
         return true;
     }
 
@@ -1127,9 +1130,12 @@ public final class EventLogPanel {
         }
         resizing = false;
         savePosition();
-        WorldBoxMod.LOGGER.info("[eventlog-resize] 结束 行数={} 高度={} DIAG avail={} startH={} startY={} rowH={} chrome={}",
-                customRows, Double.isNaN(appliedHeight) ? "default" : Math.round(appliedHeight),
-                (int) resizeAvail, (int) resizeStartHeight, (int) resizeStartY, resizeRowHeight, resizeChrome);
+        String endLine = String.format(Locale.ROOT,
+                "endResize rows=%d height=%.1f avail=%.1f startH=%.1f startY=%.1f rowH=%.1f chrome=%.1f",
+                customRows, Double.isNaN(appliedHeight) ? -1.0 : appliedHeight,
+                resizeAvail, resizeStartHeight, resizeStartY, resizeRowHeight, resizeChrome);
+        diag(endLine);
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 结束 {}", endLine);
         return true;
     }
 
@@ -1222,9 +1228,13 @@ public final class EventLogPanel {
         customHeight = height;
         applyHeight(log, height);
         savePosition();
-        WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 行数={} 实际={} 高度={} DIAG view={} rectY={} cap={} maxRows={} chrome={}",
-                rows, customRows, height, (int) view[0] + "x" + (int) view[1], (int) rect.y,
-                EventLogDrag.maxHeight(view[1] - rect.y, rowHeight, chrome), diagMaxRows, chrome);
+        String diagLine = String.format(Locale.ROOT,
+                "logresize rows=%d clamped=%d height=%.1f view=%dx%d rectY=%.1f avail=%.1f cap=%.1f maxRows=%d chrome=%.1f",
+                rows, clamped, height, (int) view[0], (int) view[1], rect.y,
+                view[1] - rect.y, EventLogDrag.maxHeight(view[1] - rect.y, rowHeight, chrome),
+                diagMaxRows, chrome);
+        diag(diagLine);
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 {}", diagLine);
         Element.DOMRect after = rootBox();
         return String.format(Locale.ROOT, "logresize hit 行数=%d 框前=%s 框后=%s 存=%s",
                 customRows, rectText(before), rectText(after), positionText());
@@ -1248,6 +1258,17 @@ public final class EventLogPanel {
             return Files.readString(file);
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    /** 临时诊断：把高度换算的中间量追加写到面板旁的独立文件，方便云端取回（重启日志会被覆盖）。 */
+    private static void diag(String line) {
+        try {
+            Files.writeString(positionFile().resolveSibling("eventlog-resize-diag.txt"),
+                    line + System.lineSeparator(),
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException | RuntimeException ignored) {
+            // 诊断写不进去不影响功能。
         }
     }
 
