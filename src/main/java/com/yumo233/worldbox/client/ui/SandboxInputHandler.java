@@ -206,6 +206,8 @@ public final class SandboxInputHandler {
     @SubscribeEvent
     public static void onRenderFramePre(RenderFrameEvent.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // Item 409：上帝面板底部收纳条每帧采指针、做接近预测与弹出/收回动效（早于下面所有早退）。
+        GodPanel.frame(minecraft);
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
@@ -248,6 +250,15 @@ public final class SandboxInputHandler {
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && AreaSelectOverlay.pending()) {
             AreaSelectOverlay.cancel("Esc");
             reset();
+            return;
+        }
+        // Item 409：P 打开并聚焦上帝面板固定钮（再按失焦）；焦点在固定钮上时 Enter / 空格切换钉住。
+        // 只在完整上帝面板（屏幕未开、沙盘内）且还没被别的功能占用时生效，P 不与既有热键冲突。
+        if (event.getKey() == GLFW.GLFW_KEY_P && GodPanel.toggleDockFocus()) {
+            return;
+        }
+        if ((event.getKey() == GLFW.GLFW_KEY_ENTER || event.getKey() == GLFW.GLFW_KEY_KP_ENTER
+                || event.getKey() == GLFW.GLFW_KEY_SPACE) && GodPanel.dockFocusActivate()) {
             return;
         }
         // 界面开着时 G / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
