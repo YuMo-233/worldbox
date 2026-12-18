@@ -37,13 +37,16 @@ def log(msg, *args):
     print("[%s] %s" % (time.strftime("%H:%M:%S"), msg % args if args else msg), flush=True)
 
 
-def http(path, body=None, timeout=180):
+def http(path, body=None, timeout=180, raw=False):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(BASE + path, data=data,
                                  method="GET" if body is None else "POST",
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", "replace"))
+        blob = resp.read()
+    if raw:
+        return blob
+    return json.loads(blob.decode("utf-8", "replace"))
 
 
 def pcmd(text):
@@ -96,7 +99,7 @@ def shot_to(path):
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    blob = http("/api/screen/shot", timeout=180)
+    blob = http("/api/screen/shot", raw=True, timeout=180)
     with open(path, "wb") as handle:
         handle.write(blob)
     return len(blob)
