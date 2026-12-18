@@ -4,7 +4,8 @@
   "samplers": [
     { "name": "ArtColor" },
     { "name": "ArtDepth" },
-    { "name": "TerritoryColor" }
+    { "name": "TerritoryColor" },
+    { "name": "CloudTex" }
   ],
   "uniforms": [
     { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },

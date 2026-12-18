@@ -131,6 +131,8 @@ public final class SandboxPixelRenderer {
     private static RenderTarget territory;
     /** 全透明的 1×1 缓冲：精灵层合成时绑给 TerritoryColor，等价于「这一遍不叠领土」。 */
     private static RenderTarget transparentLayer;
+    /** Item 384 Phase B：云影图（512×512 可平铺 3 阶值噪声，R 通道）。-1 = 还没烘。 */
+    private static int cloudTexture = -1;
 
     /**
      * 精灵层离屏缓冲：和 {@link #art} 同尺寸、同一套投影，单独画一遍。
@@ -502,6 +504,77 @@ public final class SandboxPixelRenderer {
     }
 
     /**
+     * 云影图（Item 384 Phase B）：512×512、可无缝平铺的 3 阶值噪声，值存进 R 通道（0..255）。
+     *
+     * <p>和原来在着色器里逐像素算的是同一条曲线（每张地图 256 / 512 / 1024 格，幅度 0.5 / 0.25 /
+     * 0.125，除以 0.875 归一到 0..1），只是烘一次存成纹理：逐像素算 3 阶噪声在软件渲染下要吃一倍
+     * 帧时间（实测 53ms → 106ms），采一次纹理就回去了。格坐标按格数取模，所以整张图首尾相接。</p>
+     */
+    private static int cloudShadowTexture() {
+        if (cloudTexture > 0) {
+            return cloudTexture;
+        }
+        int size = 512;
+        int[] cells = {256, 512, 1024};
+        double[] amps = {0.5, 0.25, 0.125};
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocateDirect(size * size * 4);
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                double u = (x + 0.5) / size;
+                double v = (y + 0.5) / size;
+                double n = 0.0;
+                for (int o = 0; o < 3; o++) {
+                    n += amps[o] * periodicValueNoise(u * cells[o], v * cells[o], cells[o]);
+                }
+                int b = (int) Math.round(Math.max(0.0, Math.min(1.0, n / 0.875)) * 255.0);
+                buf.put((byte) b).put((byte) b).put((byte) b).put((byte) 255);
+            }
+        }
+        buf.flip();
+        cloudTexture = GL11.glGenTextures();
+        com.mojang.blaze3d.platform.GlStateManager._bindTexture(cloudTexture);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, size, size, 0,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+        com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);
+        return cloudTexture;
+    }
+
+    /** 周期值噪声：格坐标按 cells 取模，所以首尾相接、可平铺。 */
+    private static double periodicValueNoise(double x, double y, int cells) {
+        int xi = (int) Math.floor(x);
+        int yi = (int) Math.floor(y);
+        double fx = x - xi;
+        double fy = y - yi;
+        fx = fx * fx * (3.0 - 2.0 * fx);
+        fy = fy * fy * (3.0 - 2.0 * fy);
+        int x0 = Math.floorMod(xi, cells);
+        int y0 = Math.floorMod(yi, cells);
+        int x1 = (x0 + 1) % cells;
+        int y1 = (y0 + 1) % cells;
+        double a = cloudHash(x0, y0);
+        double b = cloudHash(x1, y0);
+        double c = cloudHash(x0, y1);
+        double d = cloudHash(x1, y1);
+        double top = a + (b - a) * fx;
+        double bottom = c + (d - c) * fx;
+        return top + (bottom - top) * fy;
+    }
+
+    /** 整数格点哈希，返回 [0,1)。 */
+    private static double cloudHash(int x, int y) {
+        double v = Math.sin(x * 123.34 + y * 456.21) * 43758.5453;
+        return v - Math.floor(v);
+    }
+
+    /**
      * 合成一遍。{@code withTerritory = false} 是精灵层那一遍：精灵本来就是原色直出（量化只作用于
      * 地形），领土再叠一次会把房子/树也染上王国色，破坏贴图原色 —— G65 就是按贴图原色（红烟囱
      * (160,4,30)、树干棕 (102,33,19)）量的，染过就量不出来。所以那一遍绑一张全透明的 1×1 缓冲，
@@ -542,6 +615,10 @@ public final class SandboxPixelRenderer {
         // 精灵层那一遍绑透明缓冲，等价于这遍不叠领土）
         shader.setSampler("TerritoryColor", withTerritory && territory != null
                 ? territory.getColorTextureId() : transparentColorTexture());
+        // Item 384 Phase B：云影图（3 阶值噪声烘成 512×512 可平铺纹理）。云影关时绑 1×1 透明纹理，
+        // 着色器里没开就不采它。
+        shader.setSampler("CloudTex", ViewFx.atmosCloudShadow()
+                ? cloudShadowTexture() : transparentColorTexture());
         shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
         shader.safeGetUniform("DebugMode").set(debugMode());
         // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
@@ -561,11 +638,13 @@ public final class SandboxPixelRenderer {
             shader.safeGetUniform("YawCS").set(locked.yawCos(), locked.yawSin());
             shader.safeGetUniform("HalfHeight").set(locked.halfHeight());
             shader.safeGetUniform("Aspect").set(locked.aspect());
-            // Item 384 Phase B：云影（量化之后叠，世界锁）。时间用世界昼夜时间，场景冻结后是定值（不漂）。
-            shader.safeGetUniform("AtmosCloudShadow").set(ViewFx.atmosCloudShadow() ? 1.0F : 0.0F);
-            shader.safeGetUniform("AtmosTime").set(
-                    (float) (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getDayTime() : 0L));
         }
+        // Item 384 Phase B：云影（量化之后叠，世界锁）。每帧都设（不放在 locked 块里，否则近段会
+        // 沿用上一帧的旧值）；近段画布是屏幕坐标、没有地图 uv，直接给 0。时间用世界昼夜时间，
+        // 场景冻结后是定值（不漂）。
+        shader.safeGetUniform("AtmosCloudShadow").set(locked != null && ViewFx.atmosCloudShadow() ? 1.0F : 0.0F);
+        shader.safeGetUniform("AtmosTime").set(
+                (float) (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getDayTime() : 0L));
 
         RenderSystem.disableScissor();
         RenderSystem.disableBlend();
@@ -878,6 +957,10 @@ public final class SandboxPixelRenderer {
         if (transparentLayer != null) {
             transparentLayer.destroyBuffers();
             transparentLayer = null;
+        }
+        if (cloudTexture > 0) {
+            GL11.glDeleteTextures(cloudTexture);
+            cloudTexture = -1;
         }
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;
