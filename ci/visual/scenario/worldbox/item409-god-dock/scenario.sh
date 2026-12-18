@@ -239,11 +239,17 @@ STATIC=$(dock_status)
 rd static_state "$(fval "$STATIC" state)"
 rd static_progress "$(fval "$STATIC" progress)"
 note "  静止在 (CX,300) 0.7s：$STATIC"
-# 快速下移到 320（仍在热区上沿 328 之外）：应触发预测并弹出
+# 先上移到接近区外 (CX,140) 并等指针停稳；云端低帧率下 EMA 才会从 0 起算。
+cli "/worldbox view godhover $CX 140" >/dev/null
+sleep 0.8
+# 快速下移到 327（仍在热区上沿 328 之外）：140→327 跨 187px，应触发预测并弹出
 M=$(clog_mark)
 cli "/worldbox view godhover $CX 327" >/dev/null
-sleep 0.30
-SEG=$(clog_since "$M")
+for _ in $(seq 1 40); do
+  sleep 0.05
+  SEG=$(clog_since "$M")
+  printf '%s\n' "$SEG" | grep -aq '\[god-dock\] done state=open' && break
+done
 PRED=$(printf '%s\n' "$SEG" | grep -a '\[god-dock\] predict=1' | tail -1)
 APP=$(printf '%s\n' "$SEG" | grep -a '\[god-dock\] done state=open' | tail -1)
 rd approach_predict "$(printf '%s\n' "$PRED" | grep -c 'predict=1' || true)"

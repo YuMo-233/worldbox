@@ -34,7 +34,8 @@ GP="$REPO/src/main/java/com/yumo233/worldbox/client/ui/GodPanel.java"
 SIH="$REPO/src/main/java/com/yumo233/worldbox/client/ui/SandboxInputHandler.java"
 VC="$REPO/src/main/java/com/yumo233/worldbox/client/ViewCommands.java"
 HR="$REPO/src/main/java/com/yumo233/worldbox/client/ui/HudResources.java"
-STATS="$REPO/ci/visual/png_stats.py"
+STATS="${VB_LIB_DIR:-}/png_stats.py"
+[ -f "$STATS" ] || STATS="$REPO/ci/visual/png_stats.py"
 
 echo "== A 静态判据 =="
 for f in "$HTML" "$CSS" "$GD" "$GDT" "$GP" "$SIH" "$VC" "$HR" "$ZH" "$EN"; do
@@ -150,12 +151,12 @@ check_shot(){
     if [ ! -f "$file" ]; then bad "$name 不存在"; return; fi
     size=$(stat -c%s "$file" 2>/dev/null || echo 0)
     if [ "$size" -lt "$floor" ]; then bad "$name 只有 ${size} 字节（门槛 ${floor}）"; return; fi
-    stats=$(python3 "$STATS" "$file" 2>/dev/null || true)
+    stats=$(python3 "$STATS" "$file" 2>&1 || true)
     nb=$(printf '%s\n' "$stats" | sed -n 's/.*nonblack=\([0-9.]*\).*/\1/p')
     if [ -n "${nb:-}" ] && awk -v n="$nb" 'BEGIN{exit !(n+0 >= 0.05)}'; then
         ok "$name（${size} 字节，nonblack=$nb）证明：$proves"
     else
-        bad "$name 非黑比例不足（nonblack=${nb:-?}）"
+        bad "$name 非黑比例不足（nonblack=${nb:-?}; $(printf '%s' "$stats" | tail -c 120)）"
     fi
 }
 check_shot "01-docked-strip.png" "默认收起：屏上只露底部上帝面板小条" 50000
