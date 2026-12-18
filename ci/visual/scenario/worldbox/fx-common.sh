@@ -79,17 +79,24 @@ fx_apply() { # 标签 命令...
 # 等服务端线程从首轮区块扫描里腾出来：/worldbox sculpt 的 RPC 内部 30s 超时，
 # 扫描期间发会被判 timeout（命令其实稍后执行），场景不能把它当捏地形失败。
 wait_server_idle() {
-    local i reply
+    local i reply streak=0
     for ((i = 1; i <= 12; i++)); do
         reply=$(VB_HTTP_TIMEOUT=45 vb_server_cmd '/list' 2>/dev/null || true)
         case "$reply" in
             *'"ok":true'*)
-                echo "  服务端就绪（第 ${i} 次探测）"
-                return 0
+                streak=$((streak + 1))
+                if [ "$streak" -ge 2 ]; then
+                    echo "  服务端连续 2 次就绪（第 ${i} 次探测）"
+                    return 0
+                fi
+                sleep 1
+                ;;
+            *)
+                streak=0
+                echo "  服务端仍忙（第 ${i} 次探测未回），等 10 秒"
+                sleep 10
                 ;;
         esac
-        echo "  服务端仍忙（第 ${i} 次探测未回），等 10 秒"
-        sleep 10
     done
     echo "  【服务端长时间未就绪】" >&2
     return 1

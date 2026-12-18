@@ -47,6 +47,7 @@ dump_diag '  机位'
 cli '/worldbox view pixel'
 sleep 1
 grep -a '像素档位' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
+wait_server_idle || exit 1
 
 echo "== 压低水盆中心到 40 =="
 while read -r wx wz; do

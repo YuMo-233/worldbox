@@ -51,6 +51,7 @@ dump_diag '  机位'
 cli '/worldbox view pixel'
 sleep 1
 grep -a '像素档位' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
+wait_server_idle || exit 1
 
 # 1) 先把四个盆心压到 40，再抬到统一盆底 57（r=1 圆片同步落定）。
 echo "== 设四个盆心到统一底面 57 =="

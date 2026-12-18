@@ -326,6 +326,7 @@ HUI_Z=$(( HUI_Z / 4 * 4 ))
 echo "== 相机先挪到回字中心（让区块加载，捏方块才落得下去） =="
 tp "$HUI_X" "$(vhh_to_y 320)" "$HUI_Z" 180 90
 sleep 10
+wait_server_idle || true
 
 # 底板分两步：
 #   1) 中心单格 raise 抬到 95（5 列、同步铺完、命令返回即落定）；
