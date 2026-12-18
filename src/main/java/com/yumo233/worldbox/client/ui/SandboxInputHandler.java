@@ -98,9 +98,11 @@ public final class SandboxInputHandler {
                         minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
                 // Item 372：拖动把手就在标题行上（chips 也在那一行）——先让 handleClick 认 chip / 行，
                 // 都没命中才轮到把手起拖。评论 e4958 起选中信息面板的把手也在这里起拖。
+                // 评论 e5002：底部 8px 热区是拖高度，排在把手之后（把手优先）。
                 if (EventLogPanel.handleClick(logGuiX, logGuiY)
                         || EventLogPanel.beginDrag(logGuiX, logGuiY)
-                        || SelectionPanel.beginDrag(logGuiX, logGuiY)) {
+                        || SelectionPanel.beginDrag(logGuiX, logGuiY)
+                        || EventLogPanel.beginResize(logGuiX, logGuiY)) {
                     event.setCanceled(true);
                     return;
                 }
@@ -170,6 +172,15 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
+            // Item 372 评论 e5002：底部热区拖高度松手 —— 落盘记住新高度。
+            if (EventLogPanel.isResizing() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
+                EventLogPanel.moveResize(
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                EventLogPanel.endResize();
+                event.setCanceled(true);
+                return;
+            }
             if (pressedButton == null || pressedButton != event.getButton()) {
                 return;
             }
@@ -198,6 +209,12 @@ public final class SandboxInputHandler {
             SelectionPanel.moveDrag(
                     CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+        }
+        // Item 372 评论 e5002：底部热区拖高度跟手（只吃 Y 位移）。
+        if (EventLogPanel.isResizing()) {
+            EventLogPanel.moveResize(
                     CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                             minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
         }
@@ -416,6 +433,7 @@ public final class SandboxInputHandler {
         simulated = false;
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
+        EventLogPanel.endResize();
         SelectionPanel.endDrag();
     }
 

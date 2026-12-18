@@ -2251,6 +2251,22 @@ body.wb-body {
     color: var(--wb-color-accent-lemon-ink);
 }
 
+/* Item 372 评论 e5002：事件日志下边缘 8px 拖动热区，按住上下拖改面板高度（行数取整）。
+   绝对定位不占流，默认高度/行高/字号都不动；拖动逻辑在 EventLogPanel。 */
+.wb-log-resize {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 8px;
+    background-color: var(--wb-color-accent-lemon);
+    background-image: var(--wb-paper-fiber);
+    border-radius: 0 0 10px 10px;
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    opacity: 1;
+    cursor: ns-resize;
+}
+
 /* Item 372 评论 e4958：选中信息面板顶端把手（#sel-handle），外观照事件日志把手，
    不动事件日志那套样式本身。 */
 .wb-sel-handle {
