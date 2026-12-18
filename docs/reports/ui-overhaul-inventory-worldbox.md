@@ -81,7 +81,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 ### 1.3 右侧选中详情面板 `#selpanel`（文件是 panel.html）
 
-- 名字：右上选中详情面板，root id `#selpanel`，class `wb-sel`；带「+N」展开行 `sel-more-city` / `sel-more-army`（`panel.html:16-17`，Item 220）。
+- 名字：右上选中详情面板，root id `#selpanel`，class `wb-sel`；小视口折叠时用 `sel-more-city` / `sel-more-army` 显示「+N」角标，仅显示折叠行数，不可点击（`panel.html:16-17`，`AuiHud.java:720-725`）。
 - 打开方式：随快照，无按键；归 `SelectionPanel` 所有，`SelectionPanel.java:47` `tick()`、`SelectionPanel.java:142` `update(...)`。
 - 源码：`SelectionPanel.java:31`（`PATH = worldbox/hud/panel.html`）、`SelectionPanel.java:124` `Document.create(PATH)`、`SelectionPanel.java:104`（detach）。
 - 资源：`pages/hud/panel.html`（112 行）；样式 `#selpanel` `hud.css:838-845`、`.wb-sel` `hud.css:118`、`.wb-sel-more` `hud.css:1428`（小视口变体 `hud.css:1445`）。
@@ -486,7 +486,6 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | 外交 | `inbox-accept-N` / `inbox-reject-N` / `inbox-counter-N`（N=0..6）、`vassal-request`、`vassal-free-0..2`、`#ui-send`、目标项、事项格 | `diplomacy.html:57-99`、`:32`、`:36-44`、`hud.css:1011` |
 | 事件日志 过滤 | `chip-war`、`chip-mine`（点一下只留这一类，状态挂 `wb-on`） | `eventlog.html:11` |
 | 放置确认 | `place-confirm`、`place-cancel` | `place.html:17-18` |
-| 右侧详情「+N」展开 | `sel-more-city` / `sel-more-army` | `panel.html:16-17` |
 | 选中文档监听 | body 一级 `click` 分派 | `DiplomacyScreen.java:296/301/358`、`GameSetupScreen.java:125/132` |
 
 ### 6.3 滚轮
