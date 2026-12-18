@@ -72,6 +72,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     /** Item 431：原版威胁杀死居民。 */
     public static final String KEY_VANILLA_THREAT_KILLED_RESIDENT =
             "worldbox.log.vanilla_threat_killed_resident";
+    /** Item 435：环境危害致死，params 依次是城名、遇难居民名、危害名。 */
+    public static final String KEY_ENVIRONMENT_HAZARD = "worldbox.log.environment_hazard";
 
     private static final Object[] NO_PARAMS = new Object[0];
 
@@ -109,6 +111,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case PLAN_COMPLETED -> KEY_PLAN_COMPLETED;
             case CAPITAL_FALL -> KEY_CAPITAL_FALL;
             case VANILLA_THREAT_KILLED_RESIDENT -> KEY_VANILLA_THREAT_KILLED_RESIDENT;
+            case ENVIRONMENT_HAZARD -> KEY_ENVIRONMENT_HAZARD;
         };
     }
 

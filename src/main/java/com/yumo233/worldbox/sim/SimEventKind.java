@@ -60,5 +60,7 @@ public enum SimEventKind {
     /** Item 402：都城陷落（全国幸福波动 + 级联事件）。params 依次是都城名、旧主名、新主名。 */
     CAPITAL_FALL,
     /** Item 431：原版威胁（凋零 / 末影龙 / 敌对怪）杀死了居民。params 依次是威胁语言键、死者名字、城名。 */
-    VANILLA_THREAT_KILLED_RESIDENT
+    VANILLA_THREAT_KILLED_RESIDENT,
+    /** Item 435：环境危害致死（岩浆/火/溺水等）。params 依次是城名、遇难居民名、危害名。 */
+    ENVIRONMENT_HAZARD
 }

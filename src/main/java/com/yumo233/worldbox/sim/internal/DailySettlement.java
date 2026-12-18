@@ -37,6 +37,10 @@ final class DailySettlement {
             this.sim.updateCityDaily(city);
         }
 
+        // ①b 环境危害（Item 435）：读方块危险格，按显式规则表扣模拟血 / 死亡。
+        // 放在城市日常之后、驻军重算之前，人口同步走名册唯一入口。
+        this.sim.applyEnvironmentalHazards();
+
         // ② 驻军重算（要扣掉在外行军的兵，避免一支兵算两次）
         Map<Integer, Integer> outStrength = new LinkedHashMap<>();
         for (Army army : this.state.armies.values()) {

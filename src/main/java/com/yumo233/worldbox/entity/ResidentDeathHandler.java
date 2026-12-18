@@ -12,6 +12,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimHazardRules;
 
 /**
  * 居民死亡的记账员（Item 110 B3 / G211-5、G211-6）。
@@ -67,8 +68,10 @@ public final class ResidentDeathHandler {
         ResidentDeaths.get(server).record(new ResidentDeaths.Death(
                 resident.getResidentId(), cityId, raceKey, duty, day, cause, killer));
 
-        WorldBoxMod.LOGGER.info("[worldbox] 居民死亡 residentId={} cause={} killer={} race={} duty={} city={}",
-                resident.getResidentId(), cause, killer.isEmpty() ? "-" : killer, raceKey, duty, cityId);
+        // Item 435：实体层死因与模拟层环境规则共用同一张显式规则表（岩浆/火/溺水/坠落/爆炸/龙/凋零）。
+        SimHazardRules.Kind hazardRule = SimHazardRules.forDamageCause(cause);
+        WorldBoxMod.LOGGER.info("[worldbox] 居民死亡 residentId={} cause={} hazardRule={} killer={} race={} duty={} city={}",
+                resident.getResidentId(), cause, hazardRule.id(), killer.isEmpty() ? "-" : killer, raceKey, duty, cityId);
     }
 
     /**

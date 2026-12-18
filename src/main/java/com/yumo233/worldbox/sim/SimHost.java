@@ -16,7 +16,11 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -269,7 +273,10 @@ public final class SimHost {
 
     /** {@link #shell} 的本体：种子与边长由调用方给，其余照样板配置。 */
     private static SandboxSim shellOf(ServerLevel level, long seed, int size, int seaLevel) {
-        SandboxSim sim = new SandboxSim(seed, size, buildTerrain(level, size, seaLevel));
+        // Item 435：真实世界方块探针（寻路避让 + 日结环境危害共用这一份）。
+        SimWorldProbe hazardProbe = new LevelHazardProbe(level);
+        SimWorldProbes.setActive(hazardProbe);
+        SandboxSim sim = new SandboxSim(seed, size, buildTerrain(level, size, seaLevel), hazardProbe);
         sim.setSettleMinDistance(settings.settleMinDistance());
         sim.setTechFoodThreshold(settings.techFoodThreshold());
         sim.setMarchSpeed(settings.marchSpeed());
@@ -602,6 +609,7 @@ public final class SimHost {
     public static void onServerStopped(ServerStoppedEvent event) {
         SandboxSim removed = SIMS.remove(event.getServer());
         eventSinkFactory.apply(event.getServer()).reset();
+        SimWorldProbes.clear();
         lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
@@ -613,6 +621,7 @@ public final class SimHost {
     public static void reset(MinecraftServer server) {
         SIMS.remove(server);
         eventSinkFactory.apply(server).reset();
+        SimWorldProbes.clear();
     }
 
     // ---------------------------------------------------------------- 初始化
@@ -743,6 +752,12 @@ public final class SimHost {
         return new SandboxSim(seed, size, terrain);
     }
 
+    /** 纯模拟层沙盘（带环境探针），供规则断言与寻路用例直接构造，不碰全局服务端世界。 */
+    public static SimControl detachedSandbox(long seed, int size, SimTerrain terrain,
+                                             SimWorldProbe hazardProbe) {
+        return new SandboxSim(seed, size, terrain, hazardProbe);
+    }
+
     /**
      * 造一个「自己钉世界尺寸」的独立模拟核心，走公开面 {@link SimControl}。
      * 给 GameTest 用：不经 {@code SimHost.get}/注册表，用自造地形，方便在用例里钉死边长。
@@ -830,5 +845,49 @@ public final class SimHost {
             }
         }
         return false;
+    }
+    /**
+     * Item 435：真实服务端维度的方块探针。只看这一列地表上下有限格，
+     * 优先级 岩浆 > 火 > 深水（≥2 格水才算溺水危险，浅水照常可通行）。
+     */
+    private static final class LevelHazardProbe implements SimWorldProbe {
+        private final ServerLevel level;
+
+        LevelHazardProbe(ServerLevel level) {
+            this.level = level;
+        }
+
+        @Override
+        public SimHazardRules.Kind hazardAt(int blockX, int blockZ) {
+            int top = this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
+            // 只扫地表附近几格：够判岩浆 / 火 / 深水，又别让寻路每次探测拖死主线程。
+            int from = Math.min(this.level.getMaxBuildHeight() - 1, top + 2);
+            int to = Math.max(this.level.getMinBuildHeight(), top - 4);
+            boolean fire = false;
+            int water = 0;
+            for (int y = from; y >= to; y--) {
+                BlockState state = this.level.getBlockState(new BlockPos(blockX, y, blockZ));
+                if (state.is(Blocks.LAVA)) {
+                    return SimHazardRules.Kind.LAVA;
+                }
+                if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)) {
+                    fire = true;
+                } else if (state.is(Blocks.WATER)) {
+                    water++;
+                }
+            }
+            if (fire) {
+                return SimHazardRules.Kind.FIRE;
+            }
+            if (water >= 2) {
+                return SimHazardRules.Kind.WATER;
+            }
+            return SimHazardRules.Kind.SAFE;
+        }
+
+        @Override
+        public int surfaceY(int blockX, int blockZ) {
+            return this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ) - 1;
+        }
     }
 }

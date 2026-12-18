@@ -1,0 +1,70 @@
+package com.yumo233.worldbox.sim.internal;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimHazardRules;
+import com.yumo233.worldbox.sim.SimWorldProbe;
+
+/**
+ * Item 435：日结环境危害。每座城的每个居民按自己的固定世界位置查方块危害，
+ * 按 {@link SimHazardRules} 扣模拟血 / 直接死亡，并留下 {@link SimEventKind#ENVIRONMENT_HAZARD} 事件。
+ */
+final class HazardService {
+
+    private final SandboxSim sim;
+    private final SimState state;
+    private final SimConfig config;
+
+    HazardService(SandboxSim sim) {
+        this.sim = sim;
+        this.state = sim.state;
+        this.config = sim.config;
+    }
+
+    void dailySweep() {
+        SimWorldProbe probe = this.config.hazardProbe();
+        if (probe == null) {
+            return;
+        }
+        List<City> cities = new ArrayList<>(this.state.cities.values());
+        for (City city : cities) {
+            List<Resident> roster = this.state.residentsByCity.get(city.id);
+            if (roster == null || roster.isEmpty()) {
+                continue;
+            }
+            List<Resident> snapshot = new ArrayList<>(roster);
+            for (Resident resident : snapshot) {
+                double rx = ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius());
+                double rz = ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
+                int bx = (int) Math.floor(rx);
+                int bz = (int) Math.floor(rz);
+                SimHazardRules.Kind kind = probe.hazardAt(bx, bz);
+                if (kind == null || kind == SimHazardRules.Kind.SAFE) {
+                    continue;
+                }
+                float damage = SimHazardRules.hitDamage(kind);
+                if (damage <= 0.0f && !kind.lethal()) {
+                    continue;
+                }
+                resident.hazardHealth -= damage;
+                if (!kind.lethal() && resident.hazardHealth > 0.0f) {
+                    continue;
+                }
+                if (this.sim.removeResident(resident.id) == null) {
+                    continue;
+                }
+                if (resident.duty == ResidentDuty.SOLDIER) {
+                    city.troops = Math.max(0, city.troops - 1);
+                }
+                this.sim.emit(SimEventKind.ENVIRONMENT_HAZARD, city.polityId, 0, bx, bz,
+                        SimEvent.KEY_ENVIRONMENT_HAZARD, city.name, resident.name, kind.label());
+            }
+        }
+    }
+}

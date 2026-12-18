@@ -30,6 +30,9 @@ public final class Resident {
     /** 出生那天的 {@link SandboxSim#day()}。旧档补齐的人取 {@code day - (序号 % 20)}。 */
     public final long bornDay;
 
+    /** 环境危害用的模拟血量（Item 435）；新居民满血，日结按规则扣。 */
+    public float hazardHealth = SimHazardRules.RESIDENT_ENV_HEALTH;
+
     public Resident(int id, int cityId, String name, ResidentDuty duty, long bornDay) {
         this.id = id;
         this.cityId = cityId;

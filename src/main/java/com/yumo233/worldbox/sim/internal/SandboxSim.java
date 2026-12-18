@@ -49,6 +49,7 @@ public final class SandboxSim implements SimView, SimControl {
     final CreatureService beasts;
     final DisasterService disaster;
     final SiteSelector site;
+    final HazardService hazard;
     public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
     public static final int MIN_SETTLE_DISTANCE = 16;
     public static final int MAX_SETTLE_DISTANCE = 512;
@@ -56,10 +57,14 @@ public final class SandboxSim implements SimView, SimControl {
     public static final int TICKS_PER_DAY_AT_1X = 40;
     public SandboxSim(long seed, int size) { this(seed, size, SimTerrain.allLand()); }
     public SandboxSim(long seed, int size, SimTerrain terrain) {
+        this(seed, size, terrain, null);
+    }
+    public SandboxSim(long seed, int size, SimTerrain terrain,
+                      com.yumo233.worldbox.sim.SimWorldProbe hazardProbe) {
         if (size <= 0) {
             throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
         }
-        this.config = new SimConfig(seed, size, terrain);
+        this.config = new SimConfig(seed, size, terrain, hazardProbe);
         this.roster = new ResidentRoster(this.state, this.config);
         this.dayLedger = new DayLedger(this);
         this.army = new ArmyService(this);
@@ -70,6 +75,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.codec = new SimStateCodec(this);
         this.beasts = new CreatureService(this);
         this.disaster = new DisasterService(this);
+        this.hazard = new HazardService(this);
         this.state.speed = 0;
         this.state.day = 0L;
         this.state.playerPolityId = 0;
@@ -322,6 +328,8 @@ public final class SandboxSim implements SimView, SimControl {
      public void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
      public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
     public void tick() { this.loop.tick(); }
+    /** Item 435：日结环境危害扫描（读方块危害 → 按规则扣血/死亡）。 */
+    void applyEnvironmentalHazards() { this.hazard.dailySweep(); }
     void updateCityDaily(City city) { this.dayLedger.updateCityDaily(city); }
     void updateArmies() { this.army.updateArmies(); }
     void resolveBattle(Army army, City target) { this.army.resolveBattle(army, target); }
