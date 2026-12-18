@@ -438,6 +438,26 @@ public final class NameplateLayout {
     }
 
     /**
+     * 带滞回的模式切换，额外知道当前主投影是不是完整的正交投影。
+     *
+     * <p>俯瞰视角倾角生效时，相机 pitch 会从 90° 抬头到 75°（默认值），低于
+     * {@link #PITCH_ENTER_ORTHO_DEGREES} 78°；但投影矩阵仍然是正交的、名牌坐标也是按正交屏幕算的。
+     * 此时如果只按 pitch 判，名牌会被切回透视 layout，和实际正交投影错位。正交投影已经完整生效
+     * （{@code orthoWeight >= 1}）时直接留在 ORTHO，不依赖相机抬头角度；退回透视时仍按原来的
+     * 68° 滞回门槛离开 ORTHO，近景透视段的切换行为不变（Item 437）。</p>
+     *
+     * @param current 上一帧的模式
+     * @param pitchDegrees 相机俯角（0 = 平视，90 = 正下方看）
+     * @param orthoProjection 当前帧主投影是否是完整正交（权重 >= 1 且未被应急开关关掉）
+     */
+    public static Mode nextMode(Mode current, double pitchDegrees, boolean orthoProjection) {
+        if (orthoProjection) {
+            return Mode.ORTHO;
+        }
+        return nextMode(current, pitchDegrees);
+    }
+
+    /**
      * 一格像素在世界里有多大。
      *
      * <p>两段都按「距离越远世界尺寸越大」走，这样屏幕占比基本不变：正交段<b>不封顶</b>

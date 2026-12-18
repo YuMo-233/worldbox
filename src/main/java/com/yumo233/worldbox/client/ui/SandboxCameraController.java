@@ -95,20 +95,13 @@ public final class SandboxCameraController {
     }
 
     /**
-     * 俯瞰段视角倾角是否生效：只在近段像素档（视野半高 <= sandbox.pixelBandNearMax）叠加。
-     * 视野半高用玩家眼睛高度算（不读主相机位置，避免事件时序里主相机还没更新）。
+     * 俯瞰段视角倾角是否生效：整个俯瞰段都生效（近段屏幕画布 + 中远 / 最远段世界锁死画布）。
+     *
+     * <p>Item 423 只在近段叠加倾角，因为当时世界锁死画布只按 yaw 采样、不含 pitch；
+     * Item 437 把 pitch 也带进 {@code sandbox_post.fsh} 的 WorldLocked 映射，三档可以共用同一个倾角。</p>
      */
     static boolean tiltActive(Minecraft minecraft) {
-        if (!ViewPhase.overview(minecraft)) {
-            return false;
-        }
-        LocalPlayer player = minecraft.player;
-        if (player == null) {
-            return false;
-        }
-        double vhh = ProjectionMorph.viewHalfHeight(
-                player.getEyeY(), SandboxParams.get().seaLevel(), LiveFov.fovY(minecraft));
-        return vhh <= Config.PIXEL_BAND_NEAR_MAX.get();
+        return ViewPhase.overview(minecraft) && minecraft.player != null;
     }
 
     /** 当前该钉的俯瞰 pitch：倾角生效时按配置抬头，否则 90° 正俯（倾角 0 也返回 90°）。 */

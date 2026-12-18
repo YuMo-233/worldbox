@@ -35,6 +35,25 @@ class NameplateLayoutTest {
                 NameplateLayout.nextMode(NameplateLayout.Mode.ORTHO, 89.0));
     }
 
+    @Test
+    void orthoProjectionKeepsOrthoLayoutUnderTiltPitch() {
+        // Item 437：侧倾开启后默认相机 pitch = 90 - 15 = 75，低于进入门槛 78；
+        // 只要主投影已经完整正交，名牌 layout 仍必须是 ORTHO，不能切回透视。
+        assertEquals(NameplateLayout.Mode.ORTHO,
+                NameplateLayout.nextMode(NameplateLayout.Mode.PERSPECTIVE, 75.0, true),
+                "倾角 75° + 正交投影必须留在正交排版");
+        assertEquals(NameplateLayout.Mode.ORTHO,
+                NameplateLayout.nextMode(NameplateLayout.Mode.ORTHO, 75.0, true));
+        // 非正交投影时沿用原门槛：75° 还没到 78°，仍按透视段处理。
+        assertEquals(NameplateLayout.Mode.PERSPECTIVE,
+                NameplateLayout.nextMode(NameplateLayout.Mode.PERSPECTIVE, 75.0, false));
+        // 离开正交投影后仍按 68° 滞回，不会因倾角一刀切。
+        assertEquals(NameplateLayout.Mode.ORTHO,
+                NameplateLayout.nextMode(NameplateLayout.Mode.ORTHO, 70.0, false));
+        assertEquals(NameplateLayout.Mode.PERSPECTIVE,
+                NameplateLayout.nextMode(NameplateLayout.Mode.ORTHO, 60.0, false));
+    }
+
     /** 打底：1080p 高、FOV 70（tan35°≈0.7）时 1 个牌面像素 ≈ 1.25 个屏幕像素。 */
     private static final double BASE = NameplateLayout.baseWorldPerPixel(0.7, 1080);
 

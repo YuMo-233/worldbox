@@ -16,6 +16,8 @@
     { "name": "YawCS", "type": "float", "count": 2, "values": [-1.0, 0.0] },
     { "name": "HalfHeight", "type": "float", "count": 1, "values": [1.0] },
     { "name": "Aspect", "type": "float", "count": 1, "values": [1.0] },
+    { "name": "LockedUpScale", "type": "float", "count": 1, "values": [1.0] },
+    { "name": "LockedUpShift", "type": "float", "count": 1, "values": [0.0] },
     { "name": "TerrainCount", "type": "int", "count": 1, "values": [9] },
     { "name": "TerrainColors", "type": "float", "count": 27, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
     { "name": "TerrainSlots", "type": "float", "count": 9, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
