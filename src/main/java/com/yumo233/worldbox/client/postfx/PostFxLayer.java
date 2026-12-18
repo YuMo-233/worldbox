@@ -48,6 +48,7 @@ public final class PostFxLayer {
                 lastHeight = target.height;
                 chain.resize(lastWidth, lastHeight);
                 WorldBoxMod.LOGGER.info("[worldbox-postfx] post chain 载入 {}", POST);
+                WorldBoxMod.LOGGER.info("[postfx] chain=ok shader=sandbox_fx");
             } else if (target.width != lastWidth || target.height != lastHeight) {
                 lastWidth = target.width;
                 lastHeight = target.height;
@@ -67,6 +68,7 @@ public final class PostFxLayer {
         } catch (Exception e) {
             failed = true;
             WorldBoxMod.LOGGER.error("[worldbox-postfx] post chain 失败，已停用", e);
+            WorldBoxMod.LOGGER.error("[postfx] chain=failed reason={}", e.toString());
         }
     }
 }

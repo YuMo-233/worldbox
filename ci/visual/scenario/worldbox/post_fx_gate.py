@@ -2,6 +2,8 @@
 """Item 372 P4 门禁：后期质感层数值判据（白色暗角版），直接读 shots/ 里两张 PNG。
 
 判据（写死）：
+  0) 后期链（后加，排最前）：客户端日志（VB_RUN_LOG）必须含 [postfx] chain=ok ——
+     PostFxLayer 建链成功的语义断言（光量亮度证不出后期层在跑）。
   1) 暗角：四角各 8×8 区域平均亮度 ≤ 中心 40×40 区域平均亮度的 85%（平静帧）
   2) 交战帧峰值时中心 40×40 平均亮度比平静帧提升 ≤ 5%（中心不许泛白）
   3) 交战帧峰值时四角 8×8 平均亮度比平静帧提升在 10% ~ 30% 之间（白色暗角要看得见、不能像闪光弹）
@@ -20,6 +22,37 @@ SHOT_DIR = os.environ.get('VB_SHOT_DIR', 'build/cloud-post-fx/shots')
 
 def log(msg, *args):
     print(msg % args if args else msg, flush=True)
+
+
+def _client_log_path():
+    """客户端日志候选路径：reusable workflow 把 VB_RUN_LOG 设在 job env。"""
+    cands = []
+    v = os.environ.get('VB_RUN_LOG')
+    if v:
+        cands.append(v)
+    out = os.environ.get('VB_OUT_DIR')
+    if out:
+        cands.append(os.path.join(out, 'client.log'))
+    cands.append('build/visual-client.log')
+    for p in cands:
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def chain_ok_line():
+    """在客户端日志里找 [postfx] chain=ok；返回 (日志路径, 命中行或 None)。"""
+    path = _client_log_path()
+    if not path:
+        return None, None
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            for ln in fh:
+                if '[postfx] chain=ok' in ln:
+                    return path, ln.strip()
+    except Exception:
+        return None, None
+    return path, None
 
 
 def decode(path):
@@ -151,6 +184,15 @@ def main():
             readings = json.load(fh)
     else:
         readings = {}
+    # 判据0（后加，第一条）：后期链必须真的建起来——日志里要有 [postfx] chain=ok。
+    # 光量亮度证不出后期层在跑（悄悄没跑也能量出一堆数字），这条补语义断言。
+    log_path, chain_line = chain_ok_line()
+    if chain_line:
+        log('post-fx 判据0 后期链：日志含 [postfx] chain=ok（%s）', chain_line)
+    else:
+        log('post-fx 判据0 后期链：日志缺 [postfx] chain=ok（日志=%s）—— 后期链没建起来',
+            log_path or '(没找到客户端日志)')
+        fails.append('后期链没建起来（客户端日志缺 [postfx] chain=ok）')
     cam_ok = readings.get('same_camera', True)
     log('post-fx 图像：平静帧 %dx%d 均值=%.2f 亮像素=%d | 交战帧 均值=%.2f 亮像素=%d',
         calm['width'], calm['height'], calm['mean_lum'], calm['bright'],
