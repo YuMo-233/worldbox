@@ -7,7 +7,9 @@
 
 模拟存档解析失败时，先把 `data/worldbox_sim.dat` **原样复制**成同目录的
 `worldbox_sim.dat.bad-<UTC时间戳>`，再给操作者一句人话（日志 + 广播 / 下次登录补发），
-然后照常按空存档自动开局。原档不改名、不删除、不改写；同一秒连续坏两次也不覆盖旧备份；
+再尝试从 `data/worldbox_sim.state` 恢复模拟状态。副本缺失或校验失败时会尝试 `worldbox_sim.state.bak`；
+只有读到通过校验且能解码的状态才回滚，否则按空存档自动开局。回滚成功时，提示会在原有「按空存档自动开局」文案后另加一行「已从最后一份完整副本 … 回滚」，有这一行就以回滚提示为准。
+备份留底时原档不改名、不删除、不改写；同一秒连续坏两次也不覆盖旧备份；
 备份失败时文案直说「备份失败」，不假装成功。sim 层 `SimStore` 端口（save/load/hasState/clear）一字未动。
 
 ## 改了什么
@@ -15,7 +17,8 @@
 - `sandbox/SimSaveRecovery.java`（新，纯 Java，不引 `net.minecraft`）：`recover()` 复制留底、
   `uniqueBackup()` 撞名加后缀、`notice()` 拼提示。
 - `sandbox/SimSavedData.java`：`load()` 记下 `corrupt` 标记；`get()` 触发 `recoverIfCorrupt`（一次性守卫）；
-  `salvage()` / `announce()` / `flushPendingNotice()` 走既有 `broadcastSystemMessage` 通道。
+  `salvage()` 备份坏档后尝试读取副本，`announce()` / `flushPendingNotice()` 走既有 `broadcastSystemMessage` 通道。
+- `sandbox/SandboxSimStore.java`：写模拟存档时用 `AtomicSave` 同步写带 CRC 校验的副本；清档时也清理副本和 `.bak`。
 - `sim/SimHost.java`：`restoreOrCreate` 的 catch 文案改明确（坏档已在存档层备份，此处只退回自动开局）。
 - `sandbox/SetupSyncService.java`：`onPlayerLoggedIn` 补一行 `flushPendingNotice`，把启动阶段攒的提示补发。
 

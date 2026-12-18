@@ -104,7 +104,7 @@
 2. `/worldbox setup start` —— 世界清空进「选点模式」：屏幕底部一行提示，地上绿/红格子标出能不能建；鼠标左键放下自己的部落（每人一次）。
 3. `/worldbox setup status` —— 一行 `phase=… mode=… players=… cities=… day=…`。
 4. `/worldbox setup reset` —— 回到选点模式重来（房主才能用，会连存档一起清掉）。
-5. `/worldbox save info` / `/worldbox save now` —— 看/立刻写模拟存档（平时每 30 天自动存一次，退出世界前也会存）。
+5. `/worldbox save info` / `/worldbox save now` —— 看/立刻写模拟存档（平时每 30 天自动存一次，退出世界前也会存；账本周期存档时，已加载的模拟也会一起存）。
 
 ### 7.2 锚点
 
@@ -117,13 +117,13 @@
 | 鼠标点到哪一格 | `client/setup/ScreenRay.pick`（屏幕 → 地面反投影） |
 | 谁能改时间/重置 | `host/HostGate.isHost`（纯判定）+ `host/HostCheck`（MC 适配）；两个包都别往 `command` 里塞，业务层要判房主就得反向 import 命令树（Item 235） |
 | 存档写了什么 | `net/SimStateRecord`（`dataVersion = 1`，带 `nextCityId/nextArmyId/nextPolityId`） |
-| 存档存哪 | `sandbox/SimSavedData`（`worldbox_sim`，挂 overworld） |
+| 存档存哪 | `sandbox/SimSavedData`（`worldbox_sim`，挂 overworld）；`sandbox/SandboxSimStore` 另写带 CRC 校验的 `data/worldbox_sim.state`，清档时也清理该副本及其 `.bak` |
 
 ### 7.3 为什么模拟存档挂在 overworld（不是沙盘维度）
 
 1. 模拟核心每服务器只有一份，它不属于任何一个维度；挂沙盘维度会在「沙盘还没加载」时读不到，而自动开局/恢复恰恰发生在服务器刚起来的时候。
 2. overworld 一定存在、一定先加载，`server.overworld().getDataStorage()` 随时可读可写。
-3. 建城账本 `CityBuildSavedData` 也挂在 `overworld().getDataStorage()`，两份档同生共死 —— 不会出现「城账本还在、模拟状态丢了」的半截状态。
+3. 建城账本 `CityBuildSavedData` 也挂在 `overworld().getDataStorage()`。模拟存档时会同步保存已加载且有改动的账本；账本每 1200 tick 的存档点也会保存已加载的模拟。两份档对齐保存时机，但不是一次原子写入。
 4. 沙盘维度被卸载/重建、或换维度进出，都不影响这份档。
 
 ### 7.4 常见异常
@@ -135,6 +135,7 @@
   `TerritoryOverlayRenderer` 把重建间隔自适应成 `lastBuildMillis * 8`（夹在 `MIN_REBUILD_INTERVAL_MS=500` /
   `MAX_REBUILD_INTERVAL_MS=5000`），并且城数超过 `FILL_MAX_CITIES=32` 就只画描边、不画填充。
   2G 堆在城数上百时会 OOM（light 引擎和 `c2me-worker` 线程都会抛），10 分钟自跑建议 `-Xmx3g`。
+- **提示模拟存档损坏**：先看提示里的 `worldbox_sim.dat.bad-…` 留底文件名（或备份失败提示）。即使前一行说「按空存档自动开局」，只要后面跟着「已从最后一份完整副本 … 回滚」，就是从 `data/worldbox_sim.state`（必要时用其 `.bak`）恢复；没有可用副本才走空档开局。
 - **进世界发现城没了 / 只有一座城**：看日志有没有 `[worldbox] 模拟从存档恢复：seed …`。选点进度只在内存，
   `setup start` 之后直接退出世界会存下空局；下次进来会打 `[worldbox] 存档是空局（没王国没城），改走自动开局` 并重新自动开局（不然就是死局）。
 - **选点界面没有绿红格子**：栅格只在「沙盘维度里有玩家 + 处于选点模式」时下发；先 `/worldbox setup start` 再进沙盘。
@@ -170,6 +171,7 @@
 - 顶部状态条是 AUI 浮层，**只在没有界面挡着时才画**；屏幕还开着截图，拍到的是界面而不是状态条。
 - 「下一局」按钮在设置页的高级折叠区里，默认收着，要先展开。
 - 阶段读数以 `/worldbox game status` 那一行为准（同一行也会写进日志）。
+- 选点时被切成旁观者的参与者，原游戏模式会记入对局存档。选点期间崩服重开后，只要这条记录已存下，进入「进行中」时就能恢复原模式，不是在登录时立刻切回。
 - 视觉探针的「画了几个点 / 几块牌」读数只算这一帧真画出去、没被 NDC 裁掉的那些：机位没框住目标就是 0，不是没画。野兽色点的探针要先把镜头退后平视（`tp @s ~ ~ ~-40 0 0`），贴脸俯视会全被裁掉。详见 `docs/reports/item296-battle-log-legibility.md` §已知。
 
 云端取证：场景与判据在 `ci/visual/scenario/worldbox/ui-shots.sh` / `ui-gate.sh`（设置页 → 结束态共 13 张）；
