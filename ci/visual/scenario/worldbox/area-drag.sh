@@ -135,7 +135,7 @@ INFO=$(wait_log "$MARK3" '圈选 读数' 20) || INFO=''
 note "  FINISH=$FINISH"
 note "  INFO=$INFO"
 PARSED=$(FINISH="$FINISH" INFO="$INFO" python3 - <<'PY'
-import os, re
+import os, re, shlex
 fin = os.environ.get('FINISH', '')
 info = os.environ.get('INFO', '')
 m = re.search(r'区域=\((-?\d+),(-?\d+)\)-\((-?\d+),(-?\d+)\) 尺寸=(\d+)x(\d+)', fin)
@@ -144,7 +144,7 @@ if m:
     x0, z0, x1, z1, w, h = map(int, m.groups())
     area = '(%d,%d)-(%d,%d)' % (x0, z0, x1, z1)
     box_ok = (x0 <= x1 and z0 <= z1 and w == x1 - x0 + 1 and h == z1 - z0 + 1)
-    print('F_AREA=%s' % area)
+    print('F_AREA=%s' % shlex.quote(area))
     print('F_SIZE=%dx%d' % (w, h))
     print('F_BOX_OK=%s' % ('true' if box_ok else 'false'))
 else:
@@ -153,7 +153,7 @@ ctx_ok = ('上下文="' in fin) and ('玩家刚圈了一片地：(' in fin)
 print('F_CTX_OK=%s' % ('true' if ctx_ok else 'false'))
 if i:
     a = '(%d,%d)-(%d,%d)' % tuple(map(int, i.groups()[:4]))
-    print('I_AREA=%s' % a)
+    print('I_AREA=%s' % shlex.quote(a))
     print('I_SIZE=%sx%s' % (i.group(5), i.group(6)))
     print('I_MATCH=%s' % ('true' if (m and a == area and i.group(5) == str(w) and i.group(6) == str(h)) else 'false'))
     print('I_CTX_OK=%s' % ('true' if ('上下文="' in info and '玩家刚圈了一片地：(' in info) else 'false'))
