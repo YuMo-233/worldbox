@@ -93,7 +93,10 @@ def main():
 
     log('== 2) 近景机位拍平静帧')
     g.place_camera(br, cam, 'NEAR')
-    time.sleep(1.2)
+    # 命令回执（CommandReceipts，左下角那叠）不受 hud 总开关影响、也没有清除命令，
+    # 只能等它按 CommandReceiptLines.LIFETIME_MILLIS（6s）自己淡出。tp/ui off 的回执
+    # 最晚在 place_camera 时出生，等寿命走完再拍，平静帧四角才没有回执噪声。
+    time.sleep(7.0)
     war_calm, rec_calm = br.view_war()
     calm_path = os.path.join(SHOT_DIR, 'postfx-calm.png')
     br.shot_to(calm_path)
