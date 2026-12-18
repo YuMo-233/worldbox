@@ -10,9 +10,13 @@
   3. 三张图都能测到探针象限（Item 428 象限探针：Probe>1.5 只把左上 1/4 染洋红）：
      magenta_frac 落在 [0.15, 0.40] —— 后处理 pass 真的写到了主帧上（不只是日志说跑过）；
   4. iris-sea.png（站在棋盘外环带的上空俯视海面）：去掉探针洋红像素后，水面像素占比
-     water_frac >= 0.12、水面亮度方差 sea_lum_std >= 2.0 —— 环带海水被原版/Iris 水体管线
-     渲染出来了（没有水方块的旧对照帧这里近乎 0，判红）；
+     water_frac >= 0.25、水面亮度方差 sea_lum_std >= 2.0 —— 环带海水被原版/Iris 水体管线
+     渲染出来了（没有水方块的旧对照帧这里只有 0.1278，判红）；
   5. 无光影失败/崩溃标记。
+
+说明：远海图（iris-far.png）的海平面带仍只记录、不断言 —— 远景 LOD 走自有渲染管线，
+在 Iris 下会被光影包的程序遮罩（见 docs/reports/item428-iris-water-band-impl.md 的路线分析），
+因此远海带没有可信的可断言读数，不写成假断言。
 """
 import argparse
 import json
@@ -23,7 +27,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-SEA_FRAC_MIN = 0.12
+SEA_FRAC_MIN = 0.25
 SEA_LUM_STD_MIN = 2.0
 PROBE_FRAC_MIN = 0.15
 PROBE_FRAC_MAX = 0.40
