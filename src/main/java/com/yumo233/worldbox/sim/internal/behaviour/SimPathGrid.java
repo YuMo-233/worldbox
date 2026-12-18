@@ -49,6 +49,14 @@ public final class SimPathGrid {
     }
 
     /**
+     * 棋盘边界：{@code [0, size)} 之外一律不可通行 —— 棋盘外那一圈是世界域的海洋（水体），
+     * 再往外留空，两者都不能走。棋盘内的格子照旧全通。
+     */
+    public static SimPathGrid boardDomain(int size) {
+        return new SimPathGrid((gx, gz) -> gx >= 0 && gz >= 0 && gx < size && gz < size);
+    }
+
+    /**
      * 求一条从 {@code (fromX,fromZ)} 到 {@code (toX,toZ)} 的路径点序列，含起点与终点。
      *
      * @return 世界坐标路径点（格心 {@code +0.5}）；无解返回空列表（调用方按「放弃」处理，不重试）

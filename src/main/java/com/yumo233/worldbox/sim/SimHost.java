@@ -783,49 +783,4 @@ public final class SimHost {
         }
         return false;
     }
-
-    /** 基于沙盘高度图的地形：水面不能建城、坡度 &lt; 3 才能建，陆地肥力恒 1.0。 */
-    static final class HeightmapTerrain implements SimTerrain {
-
-        private final SimHeightmap map;
-
-        HeightmapTerrain(SimHeightmap map) {
-            this.map = map;
-        }
-
-        @Override
-        public boolean isSettleable(int x, int z) {
-            int size = map.size();
-            if (x < 0 || z < 0 || x >= size || z >= size) {
-                return false;
-            }
-            int height = map.topSolidAt(x, z);
-            if (height < map.seaLevel()) {
-                return false; // 水列
-            }
-            // 坡度：四邻高度差必须都 < 3 格
-            int maxStep = SimRules.MAX_SLOPE_STEP;
-            if (x + 1 < size && Math.abs(map.topSolidAt(x + 1, z) - height) >= maxStep) {
-                return false;
-            }
-            if (x - 1 >= 0 && Math.abs(map.topSolidAt(x - 1, z) - height) >= maxStep) {
-                return false;
-            }
-            if (z + 1 < size && Math.abs(map.topSolidAt(x, z + 1) - height) >= maxStep) {
-                return false;
-            }
-            return z - 1 < 0 || Math.abs(map.topSolidAt(x, z - 1) - height) < maxStep;
-        }
-
-        @Override
-        public double foodYield(int x, int z) {
-            // 肥力只由「这一格高出海平面几格」决定（地形量，不新造噪声），按 SimRules 的分档算。
-            // 盘外取不到高度，沿用基准 1.0（正常不会有城落在盘外）。
-            int size = map.size();
-            if (x < 0 || z < 0 || x >= size || z >= size) {
-                return 1.0d;
-            }
-            return SimRules.terrainFoodYield(map.topSolidAt(x, z) - map.seaLevel());
-        }
-    }
 }

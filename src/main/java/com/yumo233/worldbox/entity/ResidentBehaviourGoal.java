@@ -82,7 +82,8 @@ public class ResidentBehaviourGoal extends Goal {
         this.brain = new SimControl.ResidentBrain(
                 Config.IDLE_MOVE_INTERVAL_MIN.get(), Config.IDLE_MOVE_INTERVAL_MAX.get(),
                 Config.IDLE_MOVE_MAX_DISTANCE.get(),
-                Config.IDLE_TURN_INTERVAL_MIN.get(), Config.IDLE_TURN_INTERVAL_MAX.get());
+                Config.IDLE_TURN_INTERVAL_MIN.get(), Config.IDLE_TURN_INTERVAL_MAX.get(),
+                com.yumo233.worldbox.sandbox.SandboxParams.get().size());
     }
 
     @Override
