@@ -4,6 +4,8 @@
 
 ## 结论
 
+以下结论与门禁读数记录 Stage 3 的验收时点；后续包迁移与 GameTest 例外见「遗留 / 下一步」。
+
 - GameTest 对**内部类型**（`SandboxSim`、`DiplomacyOffice`、`CreatureLedger`、`SimTerrain`）的 import 已归零，只保留契约数据与 `SimControl` / `SimView` / `SimHost`。
 - `SimControl` 扩为 `extends SimView`，成为 GameTest 唯一句柄：一次取到读写面，不必区分两个接口。
 - 读方法按「快照能否承载」分流：`SimView` 只收纯值读（`settleMinDistance` / `seed` / `playerPolityId` 两版 / `nearestCity`），活体读（居民、地形、外交院、生物）与全部写方法只放 `SimControl`。
@@ -55,7 +57,8 @@ INTERNAL-type imports found: none (gate clean)
 
 ## 遗留 / 下一步
 
-- Stage 4：把 `SandboxSim`（含嵌套 `Snap`）挪进 `sim.internal`，届时 `SimControl` 里 `SandboxSim.Spot`/`ResidentSpot`/`ColonyTarget`/`ColonyChoice` 的签名限定名需同步处理。
+- Stage 4 包迁移：`SandboxSim` 位于 `sim.internal`，快照由同包的独立类 `SimSnapshot` 实现。`SimControl` 随包迁移调整导入；契约类型提升仍见 ADR 0028 §3.3。
+- GameTest 内部导入例外：`Item310WarRoundsGameTest` 直接 import `sim.internal.WarState`，因此 Stage 3 的「内部类型归零」读数不代表迁移后的状态。
 - 仓库内未找到 `CLAUDE.md` 引用的 `GATES.md`（`docs/` 下只有 `adr`/`debug_md`/`reports`），本阶段未新增门禁条目，仅报告。
 
 `.claude` 相关：无。

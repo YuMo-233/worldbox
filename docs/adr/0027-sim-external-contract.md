@@ -2,7 +2,7 @@
 
 ## 状态
 
-已提议（2026-12-13）。本条只出设计，未改任何 `src/` 代码，待主人拍板后再实现。
+反向依赖已收口：`reverse_edge_count: 0`，`sim_production_outbound_file_count: 0`。`SandboxSim` 等实现已迁入 `sim.internal`，但 GameTest 仍有直接引用内部类型的例外。下文保留设计时的基线与分阶段验收目标。
 
 ## 背景
 
@@ -10,7 +10,7 @@
 
 ADR 0001 定过「模拟核心纯 Java、不碰 `net.minecraft`」。核心确实守得住，但适配层为了取配置、读对局规则、取地形、发事件、同步包体，把外部包反向 import 回来，环就是这么来的。0001 也预告过「要写一层投影/适配」，本文就是给这层定对外契约。
 
-现状证据（全部来自 `tools/sim_surface_report.py` 原始输出，贴在 `docs/reports/item234-sim-contract.md`）：
+设计时基线（全部来自 `tools/sim_surface_report.py` 原始输出，贴在 `docs/reports/item234-sim-contract.md`）：
 
 - sim 生产代码里带出边的只有 **2** 个文件：
   - `SimHost.java`：`Config`、`advisor.AiActionService`/`PendingOrders`、`far.SandboxHeightmapFactory`、`game.GameService`/`GameRules`、`sandbox.SandboxDimension`/`SandboxHeightmap`/`SandboxParams`/`SimSavedData`、`worldgen.SandboxChunkGenerator`；
@@ -40,7 +40,7 @@ ADR 0001 定过「模拟核心纯 Java、不碰 `net.minecraft`」。核心确�
 
 `SandboxSim`、`DiplomacyOffice`、`CreatureLedger`、`EventLog`、`SimSyncService`、`SimRandom`、`WeightedDraw`、`ResidentNames`、`ResidentPlacement`、`CityGrowth`、`SimHost.HeightmapTerrain`、`SandboxSim.Snap`、`behaviour.*`。实体层与模拟层之间的协作已由 [ADR 0025](0025-shared-entity-and-movement-layers.md) 定过接缝，本文不重设。
 
-落地手段：把「内部」类迁入 `com.yumo233.worldbox.sim.internal` 子包，外部 import 直接编译不过。契约由编译器守，不靠口头约定。
+落地手段：把 sim 的内部实现迁入 `com.yumo233.worldbox.sim.internal` 子包，并通过可见性约束外部调用。包名本身不禁止 import：`Item310WarRoundsGameTest` 仍直接 import `sim.internal.WarState`。
 
 ### 2. 7 条反向依赖改端口，sim 不再 import 外部包
 
@@ -92,6 +92,6 @@ GameTest 在 `src/main`，是最大越界者。按它 import 的 sim 类型成�
 
 ## 验证
 
-- 本文所有计数均来自 `tools/sim_surface_report.py` 原始输出（全文贴于 `docs/reports/item234-sim-contract.md`）：`scanned_java_files: 454`、`sim_type_count: 90`、`sim_production_type_count: 69`、`sim_production_public_method_count: 401`、`sim_public_type_count: 40`、`sim_public_method_count: 406`、`external_package_count: 14`、`reverse_edge_count: 7`、`reverse_edge_count_test_only: 0`、`gametest_class_count: 34`、`gametest_sim_import_count: 107`、`sim_production_outbound_file_count: 2`。
+- 设计时基线计数来自 `tools/sim_surface_report.py` 原始输出（全文贴于 `docs/reports/item234-sim-contract.md`）：`scanned_java_files: 454`、`sim_type_count: 90`、`sim_production_type_count: 69`、`sim_production_public_method_count: 401`、`sim_public_type_count: 40`、`sim_public_method_count: 406`、`external_package_count: 14`、`reverse_edge_count: 7`、`reverse_edge_count_test_only: 0`、`gametest_class_count: 34`、`gametest_sim_import_count: 107`、`sim_production_outbound_file_count: 2`。
 - 阶段 0 验收：G1–G4，见 `docs/reports/item234-sim-contract.md`，均为命令实跑并贴原始输出。
 - 后续阶段每条验收都能用同一个脚本复跑复核（反向边 7 → 0、gametest 内部 import 归零、公开面收敛）。
