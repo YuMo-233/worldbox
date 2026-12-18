@@ -97,14 +97,19 @@ public final class SandboxTreeIndex {
             // 只扫已经在内存里的区块：getChunk 会同步生成+加载，方块变动时顺手排上四邻，
             // 一用 getChunk 就会把整片没加载的邻区块硬拉进来，主线程直接卡住。
             // 没加载的区块本来也没人看得见，等它真加载时会自己再排一次。
-            if (!level.hasChunk(pos.x, pos.z)) {
-                // 这次没扫成：加载标记也一并丢掉，等它真加载时会重新排（并重新打标记）
-                LOAD_QUEUED.remove(packed);
+            // 用 getChunkNow 只拿已升到 FULL 的区块：hasChunk 对正在加载的区块也可能为真，
+            // 这时 getChunk 会在主线程同步等待生成，反过来把服务器线程卡死。
+            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+            if (chunk == null) {
+                if (level.hasChunk(pos.x, pos.z)) {
+                    PENDING.add(packed);
+                } else {
+                    // 这次没扫成：加载标记也一并丢掉，等它真加载时会重新排（并重新打标记）
+                    LOAD_QUEUED.remove(packed);
+                }
                 continue;
             }
-            LevelChunk chunk = level.getChunk(pos.x, pos.z);
-            if (chunk == null
-                    || chunk.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {
+            if (chunk.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {
                 PENDING.add(packed);
                 continue;
             }
@@ -147,7 +152,7 @@ public final class SandboxTreeIndex {
         for (int[] d : deltas) {
             int nx = pos.x + d[0];
             int nz = pos.z + d[1];
-            if (!level.hasChunk(nx, nz)) {
+            if (level.getChunkSource().getChunkNow(nx, nz) == null) {
                 continue;
             }
             long packed = ChunkPos.asLong(nx, nz);
@@ -283,10 +288,11 @@ public final class SandboxTreeIndex {
         LevelChunk chunk;
         if (cx == selfChunkX && cz == selfChunkZ) {
             chunk = self;
-        } else if (level.hasChunk(cx, cz)) {
-            chunk = level.getChunk(cx, cz);
         } else {
-            return false;
+            chunk = level.getChunkSource().getChunkNow(cx, cz);
+            if (chunk == null) {
+                return false;
+            }
         }
         return chunk.getBlockState(cursor.set(x & 15, y, z & 15)).is(BlockTags.LEAVES);
     }
