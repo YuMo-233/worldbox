@@ -42,6 +42,8 @@ srv()    { vb_server_cmd "$1" 2>/dev/null || true; }
 # 裸 "body" 会命中 Target.list 里第一个活动文档、读错，用阶段类列表把选择器钉死到状态页 body。
 ERA_SEL="body.wb-era-1,body.wb-era-2,body.wb-era-3,body.wb-era-4"
 body_class() { python3 "$AUI_PY" attrs "$ERA_SEL" | grep "^class=" | head -1; }
+# 从计算样式 cssText 里取一条属性值（color / background-color / --wb-parchment-base 等）。
+css_field() { python3 "$AUI_PY" css "$1" 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *$2 *: *//p" | head -1; }
 # 客户端把服务端快照落到 body class 有秒级延迟：轮询等到 wb-era-$1 再返回 0。
 wait_era() {
   local want="$1" sec="${2:-40}" waited=0
@@ -110,11 +112,24 @@ era_of() {
     era_base=$(python3 "$AUI_PY" css .wb-status 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *background-color *: *//p" | head -1)
   fi
   era_box=$(python3 "$AUI_PY" borderbox .wb-status 2>/dev/null)
+  # chip 文字/底：纸纹换肤不许弄坏可读性，判据要真色值（场景运行时烤进读数）。
+  era_chip_fg=$(css_field .wb-chip color)
+  era_chip_bg=$(css_field .wb-chip background-color)
+  era_phase_fg=$(css_field "#chip-phase" color)
+  era_phase_bg=$(css_field "#chip-phase" background-color)
+  era_cd_fg=$(css_field "#chip-countdown" color)
+  era_cd_bg=$(css_field "#chip-countdown" background-color)
   note "era$era.polity=$polity"
   note "era$era.city=$x,$z,$pop"
   note "era$era.class=$era_class"
   note "era$era.base=$era_base"
   note "era$era.box=$era_box"
+  note "era$era.chip_fg=$era_chip_fg"
+  note "era$era.chip_bg=$era_chip_bg"
+  note "era$era.phase_fg=$era_phase_fg"
+  note "era$era.phase_bg=$era_phase_bg"
+  note "era$era.countdown_fg=$era_cd_fg"
+  note "era$era.countdown_bg=$era_cd_bg"
   vb_shot "$OUT/era$era.png"
   note "era$era.shot=$(stat -c%s "$OUT/era$era.png" 2>/dev/null)"
 }

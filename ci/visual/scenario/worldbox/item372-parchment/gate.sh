@@ -104,12 +104,17 @@ if grep "body.wb-era" "$HUD_CSS" | grep -q "#"; then
 else ok "阶段规则无字面色值，全部走 --wb-color-* token"; fi
 
 echo "== C 对比度：chip 文字 vs chip 底（纸纹换肤不许弄坏可读性）=="
-chip_prop() {
-    "$PYTHON" "$AUI_PY" css "$1" 2>/dev/null | tr ";" "\n" | sed -n "s/^ *$2 *: *//p" | head -1
+# 读数在客户端运行时由场景烤进 readings：判据跑在客户端停掉之后，不能再连调试服取色。
+chip_field() {
+    local f="$1" n v
+    for n in 1 2 3 4; do
+        v=$(reading_field "era$n" "$f"); [ -n "$v" ] && { echo "$v"; return; };
+    done
+    echo ""
 }
-for pair in ".wb-chip:常规 chip" "#chip-phase:阶段 chip" "#chip-countdown:倒计时 chip"; do
-    sel=${pair%%:*}; label=${pair#*:}
-    check_contrast "chip 文字/底（$label）" "$(chip_prop "$sel" "color")" "$(chip_prop "$sel" "background-color")"
+for pair in ".wb-chip:常规 chip:chip" "#chip-phase:阶段 chip:phase" "#chip-countdown:倒计时 chip:cd"; do
+    sel=${pair%%:*}; rest=${pair#*:}; label=${rest%%:*}; key=${rest#*:}
+    check_contrast "chip 文字/底（$label）" "$(chip_field "${key}_fg")" "$(chip_field "${key}_bg")"
 done
 
 echo "== E 阶段：body 类 + 顶栏位置 =="
