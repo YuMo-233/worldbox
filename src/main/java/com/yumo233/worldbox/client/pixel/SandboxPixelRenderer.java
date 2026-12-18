@@ -535,10 +535,13 @@ public final class SandboxPixelRenderer {
         com.mojang.blaze3d.platform.GlStateManager._bindTexture(cloudTexture);
         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, size, size, 0,
                 GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        // NEAREST：软件渲染下双线性采样是每像素 4 次纹理取（llvmpipe 没缓存，实测 +53ms），
+        // NEAREST 只取 1 次（约 +12ms）。512 texel 摊到 1024 格、屏上一格约 1.8 像素，
+        // 云块本来就带像素画的粗颗粒感，和沙盘风格一致。
         com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         com.mojang.blaze3d.platform.GlStateManager._texParameter(
                 GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
         com.mojang.blaze3d.platform.GlStateManager._texParameter(
