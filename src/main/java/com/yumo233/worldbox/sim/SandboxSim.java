@@ -1571,7 +1571,12 @@ public final class SandboxSim implements SimView, SimControl {
      */
     int foundCityInternal(int polityId, int x, int z, int population, String name,
                                   boolean enforceSpacing) {
-        return this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing);
+        int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing);
+        City city = this.state.cities.get(id);
+        if (city != null) {
+            city.pass = SimRules.isPassTile(this.config.terrain(), x, z);
+        }
+        return id;
     }
 
     // ---------------------------------------------------------------- item 97/98/99 对外 API

@@ -12,10 +12,12 @@
   记 `warStartDay = 当天 + warPrepDays`；`warPrepDays` 是 `GameRules` 第十项规则（默认 5、范围 3~7、
   **不是** mapLocked、热生效，由 `SimHost` 每 tick 前从 `GameService.rules()` 同步进 `SandboxSim`）；
   到期日由独立 step 把 `TENSION` 转 `WAR`，与 `updateAiDiplomacy` 分离。
+  实际备战期以 `warPrepDays` 为基准，太平 / 争雄 / 乱世分别减 0 / 1 / 2 天，限制在 3~7 天；排定日期和公告都用修正后的天数。仁君沿用默认公告，霸主、守成、外交家各有措辞前缀。
 - 联盟：独立实体 `Alliance`（id/name/colorArgb/memberPolityIds/foundedDay/level），门槛 renown ≥ 60；
   等级 1~5 效果 = +5 兵 / +1 塔 / +10% 护甲 / +10% 伤害 / +1 单位等级；本批只做等级数值可查 +
   随存在天数涨级，`allianceBonuses()` 返回结构化加成留待下一批接战斗；成员同时保留 `Stance.ALLIANCE`；
   解盟走 `BREAK_ALLIANCE` 请求对方接受；背叛 = 退出 + 立即宣战（跳过准备期）、扣 20 声望、全服公告。
+  AI 自动结盟另有声望门槛：AI↔AI 双方各按自己的国策判断，AI 向玩家发结盟信时检查发信 AI；默认 80，外交家 60。
 - 附庸：`Polity` 加 `vassalOf`（0 = 不是附庸）；只有打赢一方可要求附庸，条件写死「对方总兵力 ≤ 自己总兵力的 50%」；
   接受后附庸不能自己宣战、宗主宣战时附庸自动跟进（stance 一起 TENSION → 到期 WAR）、每 30 天上缴
   粮食 20% + troops 10%、可造反（解除附庸并立即宣战、扣 20 声望、全服公告）；`rootPolityOf()` 返回最终宗主。

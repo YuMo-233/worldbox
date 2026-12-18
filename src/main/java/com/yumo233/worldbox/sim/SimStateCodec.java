@@ -74,6 +74,7 @@ final class SimStateCodec {
             city.tributeDelta = record.tributeDelta();
             // v8 之前没有增长余量，record 侧已补 0；坏档也不能让余量超过一天的量。
             city.growthResidue = Math.max(0.0d, Math.min(0.999d, record.growthResidue()));
+            city.pass = SimRules.isPassTile(this.config.terrain(), city.x, city.z);
             this.state.cities.put(city.id, city);
             Polity owner = this.state.polities.get(city.polityId);
             if (owner != null) {

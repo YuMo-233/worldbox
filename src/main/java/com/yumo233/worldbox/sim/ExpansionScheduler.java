@@ -54,7 +54,13 @@ final class ExpansionScheduler {
                 continue;
             }
             Long last = this.state.lastExpandDay.get(city.id);
-            if (last != null && this.state.day - last < SimRules.expandCooldownDays(city.policy)) {
+            int cooldown = SimRules.expandCooldownDays(city.policy);
+            Polity owner = this.state.polities.get(city.polityId);
+            if (owner != null) {
+                cooldown = SimRules.doctrineExpandCooldownDays(cooldown, owner.doctrine);
+            }
+            cooldown = SimRules.difficultyExpandCooldownDays(cooldown, this.state.diplomacy.difficulty);
+            if (last != null && this.state.day - last < cooldown) {
                 continue;
             }
             SiteChoice choice = this.site.chooseExpansionSite(city);

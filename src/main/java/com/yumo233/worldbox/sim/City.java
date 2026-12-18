@@ -49,6 +49,9 @@ public final class City {
      */
     public CityPolicy policy = CityPolicy.DEFAULT;
 
+    /** Item 402：城所在格是不是隘口（地形静态属性，建城 / 读档时算一次）。 */
+    public boolean pass = false;
+
     /**
      * 附庸上缴的常备扣减（{@link DiplomacyOffice} 记的持久项，存盘）。
      *
@@ -105,6 +108,7 @@ public final class City {
         this.walls = other.walls;
         this.foundedDay = other.foundedDay;
         this.policy = other.policy;
+        this.pass = other.pass;
         this.tributeDelta = other.tributeDelta;
         this.growthResidue = other.growthResidue;
     }

@@ -56,5 +56,7 @@ public enum SimEventKind {
     /** Item 403 Phase 5：长线计划开始。params 依次是标题、总步数。 */
     PLAN_STARTED,
     /** Item 403 Phase 5：长线计划全部办完。params 依次是标题、总步数。 */
-    PLAN_COMPLETED
+    PLAN_COMPLETED,
+    /** Item 402：都城陷落（全国幸福波动 + 级联事件）。params 依次是都城名、旧主名、新主名。 */
+    CAPITAL_FALL
 }

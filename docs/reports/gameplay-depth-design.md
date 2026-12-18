@@ -45,7 +45,7 @@
 | 权限 | `god/GodPermissions.java`（`GodAccess.allowed`：房主/op 规则）、`advisor/AiActionService.java`（AI 动作也走校验） | 人与 AI 的动作在服务端过同一道闸 |
 | 城策 | `sim/CityPolicy.java`：`muster 征兵 / expand 扩张 / defend 守城` | AI 办「先征兵」「先守城」的操作口 |
 | 外交 | `sim/MailType.java`（宣战/求和/结盟/解盟/背叛/附庸/威胁/解除附庸）、`sim/Stance.java`、`Alliance`/`AllianceBonuses`、`Polity.renown` | 外交类指令的底层 |
-| 数值规则 | `sim/SimRules.java`：`AI_TENSION_TROOP_RATIO=1.4`、`WAR_RENOWN_MIN=50`、`WAR_PREP_DAYS` 3–7 天、`EXPAND_COOLDOWN_DAYS=200`、`EXPAND_RADIUS_FACTOR=3`、`terrainFoodYield(height)`、`WALL_DEFENSE_BONUS=0.3`、`GARRISON_PER_POPULATION=10`、`VASSAL_TRIBUTE_DAYS=30`、`VASSAL_STRENGTH_RATIO=0.5` | 「因地制宜」「先机」的数值依据，全部真实存在 |
+| 数值规则 | `sim/SimRules.java`：`AI_WAR_FORCE_RATIO=1.0`（基础值，受难度和攻方国策修正）、`WAR_RENOWN_MIN=50`、`WAR_PREP_DAYS` 3–7 天、`EXPAND_COOLDOWN_DAYS=200`（基础值）、`EXPAND_RADIUS_FACTOR=3`、`terrainFoodYield(height)`、`WALL_DEFENSE_BONUS=0.3`、`GARRISON_PER_POPULATION=10`、`VASSAL_TRIBUTE_DAYS=30`、`VASSAL_STRENGTH_RATIO=0.5` | 「因地制宜」「先机」的数值依据，全部真实存在 |
 | 城市/军队/国家数据 | `sim/SimSnapshot`：`CityInfo(id,polityId,name,x,z,population,food,troops,happiness,tech,tier,walls,territoryRadius,policy)`、`ArmyInfo(id,polityId,homeCityId,x,z,strength,targetCityId,marching)`、`PolityInfo(...,capitalCityId,cityCount,totalTroops,allyPolityIds,allianceLevel,vassalOf,allianceId)` | **定位**（坐标/名字/方位）与**可行性判断**（兵力/粮/城防）全靠它 |
 | **拍照 / 取景坐标** | `client/chat/WorldInfoSource.java`（`aimForPhoto()`、`lastAim`）、`client/chat/WorldInfo.java`（`pickAim` 四级、`aimText`）、`yumoai` 的 `ChatTurn` / `PhotoAim`（`block` / `flat` / `none` / `hasPoint` / `text()`） | **「拍张照说打它」就是目标定位的锚**（见 B.3） |
 | **屏幕点 → 世界坐标** | `client/ScreenRay.java`（`pick(camera, mouseX, mouseY, height)` → 沙盘格 `[x,z]`）、`client/ScreenProjector.java`（`pick(candidates, mouseX, mouseY, maxPixels)` → 选中的城/军） | 圈选区域、光标指认的底层能力 |
@@ -304,7 +304,7 @@
 
 ### D.1 抢占先机（三路先手，全部公开可见——不做雾）
 
-1. **扩张先手**：无主肥地，谁先 `settle`/`expand` 谁得。`EXPAND_COOLDOWN_DAYS=200` 给了窗口；AI 按国策盯着空地并报「北原那片还没人占」。
+1. **扩张先手**：无主肥地，谁先 `settle`/`expand` 谁得。`EXPAND_COOLDOWN_DAYS=200` 是自动分城的基础冷却，实际按城策、国策与难度计算；AI 按国策盯着空地并报「北原那片还没人占」。
 2. **战机窗口（急报倒计时）**：敌城 `walls` 低 / `troops` 少 / 刚战损时，来一张**急报**，倒计时取 `WAR_PREP_DAYS`（3–7 天）或数天。**早打 = 少伤亡 + 拿城 + 回补声望；晚打 = 对方补墙、援军到。** 你能看见对手在补墙（这就是「看得到对面在干嘛」的乐趣）。
 3. **外交先手**：弱国将被吞并 / 结盟时，急报「X 或于数日内附庸于 Y」。玩家抢先用更优条件附庸 / 结盟——`VASSAL_STRENGTH_RATIO=0.5`（对方兵力≤我方一半才可提附庸）。
 
@@ -401,8 +401,12 @@
 - **风险**：overlay 性能/遮挡 → 复用 maplayer 分层；急报刷屏 → 每 N 天最多 1 条 + 价值阈值。
 
 ### Phase 4 · 地理支点深化 + 难度档 + 国策人格
-- **改哪些系统**：隘口识别 + 守关加成、都城陷落级联（全国幸福波动）、难度预设、国策人格（改 AI 倾向与措辞）。
-- **验收怎么看**：守隘口能少挡多；都城陷落触发全国事件；三档难度可切且差异可感。
+- **已落地（sim）**：
+  - **隘口**：可建城格在横向或纵向被两侧不可建地形夹住时算作隘口；建城、读档时判定，战斗结算时守方防御 ×1.5。
+  - **都城陷落**：旧主其余各城幸福一次性 -15，另发一条 `CAPITAL_FALL` 日志事件；都城迁往旧主剩余城市之一，无城则清空。
+  - **难度**：`DiplomacyOffice.difficulty` 为太平 / 争雄 / 乱世（0 / 1 / 2，默认太平）。AI 开战兵力门槛与自动分城冷却分别乘 1 / 0.75 / 0.5；外交宣战备战期减 0 / 1 / 2 天（限制在 3–7 天，默认规则值下为 5 / 4 / 3 天）。
+  - **国策**：`Polity.doctrine` 默认仁君。霸主降低开战门槛、加快分城；守成提高开战门槛、放慢分城；外交家提高开战门槛、降低 AI 结盟声望门槛。非仁君国策给外交宣战公告加对应前缀。
+- **验收怎么看**：`Phase4DepthGameTest` 覆盖隘口战损、都城陷落级联、三档难度的备战期与 AI 紧张判定、分城节奏及国策差异。难度和国策在 sim 层设置，不包含游戏内切换入口；隘口与都城的图层展示仍归 Phase 3。
 - **风险**：动 sim 战斗/地形数值 → 回归风险，**必须 GameTest 钉死数值**（本机禁起 JVM，走云端 workflow）。
 
 ### Phase 5（可选）· 圈选区域 + 长线多步计划 + 史官/成就
