@@ -51,6 +51,21 @@ echo "== Item 403 Phase 5 圈地拖拽场景（$LANG_CODE，种子 $SEED） ==" 
 note "  客户端日志：$LOG_FILE"
 sp_setup_world "$WORLD" "$SEED" || true
 sp_wait_sandbox || true
+# 新世界默认处于手动选点态（SetupClientState.selecting()=true），圈选会因「瞄准态或布线态」被拒。
+# 用 setup three 关闭选点（栅格推 off），setup go 走完开局后再把模拟速度压回 0。
+SEL_MARK=$(log_lines)
+sp_srv "/worldbox setup three $SEED" >/dev/null || true
+sleep 3
+sp_srv '/worldbox setup go' >/dev/null || true
+sleep 3
+SEL_OK=0
+for _ in $(seq 1 30); do
+    sp_cli '/worldbox view place info' >/dev/null || true
+    if clog | tail -n +$((SEL_MARK + 1)) | grep -aq '放置 选点=否'; then SEL_OK=1; break; fi
+    sleep 1
+done
+note "  选点开关：$([ "$SEL_OK" = 1 ] && echo '放置 选点=否' || echo '没读到 选点=否')"
+sp_srv '/worldbox sim speed 0' >/dev/null || true
 # 低一点、向下看，保证屏幕中部的两条射线都能打到地面。
 sp_srv '/execute as @a at @s run tp @s ~ ~ ~ 0 55' >/dev/null
 sleep 2
