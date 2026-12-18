@@ -17,7 +17,7 @@
 - `SandboxInputHandler.java`：PRESS 命中把手开始拖、帧内跟随、RELEASE 落盘。
 - `ViewCommands.java`：`/worldbox view logdrag <x> <y> <dx> <dy>`（云端无真鼠标，等价拖动）。
 - 视觉场景与门禁：`ci/visual/scenario/worldbox/item372-hud{,.sh,-gate.sh}` 及同名子目录。
-- `docs/ui/design-language.md` §2.7 马卡龙色板（含实测对比度）、§4 允许 2–4% 纸纹叠层；`scripts/ui-research/contrast.py` 加 macaron/macaronInk 审计行。
+- `docs/ui/design-language.md` §2.7 马卡龙色板（含实测对比度）、当时的 §4 允许 2–4% 纸纹叠层；`scripts/ui-research/contrast.py` 加 macaron/macaronInk 审计行。
 
 ## 新色板（12 令牌）
 
@@ -55,3 +55,5 @@ verdict=PASS
 - `#panel` 在沙盘里量到 0 0 0 0：item 98 既有规则「右上角新面板在场时旧选中面板让位」，非本工单改动；面板皮肤由静态判据与 HUD 整帧证明。
 - 本机不起 JVM；构建、三档 GameTest、视觉全在云端。
 - 与 PR #215（royal 顶栏段）无冲突：合并 origin/master 时两段共存。
+- 顶栏 `.wb-status` 按快照中最高城市 tier 换材质，无城市按 1。`AuiHud.applyStatusEra` 只在阶段变化时切换状态页 body 的 `wb-era-1` 至 `wb-era-4`，不依赖 chip 文案是否变化。四阶段依次是原木（木纹 + 板缝）、羊皮纸（纸纤维 + 焦边）、砖墙（砖身 + 灰缝）、金边漆面（金柱 + 金边 + 内辉光）。
+- `hud.css` 的顶栏底色走 `--wb-parchment-base`，材质由 `--wb-parchment-fiber` / `--wb-parchment-sheen` / `--wb-parchment-edge` 叠成，纸边内阴影走 `--wb-parchment-rim`。按 `docs/ui/design-language.md` §4，叠层只用 AUI 支持的线性 / 重复线性渐变，不用内联 SVG、径向渐变或外部资源；面板等仍可用 `--wb-paper-fiber`、`--wb-paper-rim`。

@@ -2,6 +2,7 @@
 
 > 本文件只记录**现状**与**可复用资产**。不含设计判断、不含改版建议（那属于下一阶段）。
 > 每一个结论都带 `file:line`；凡聚合数字（文件数、行数、颜色数）全部由 `scripts/ui-inventory/` 下的脚本生成，报告直接粘贴脚本输出。
+> 脚本输出、行号与旧样式描述保留为原盘点基线；顶栏材质与 token 见 §1.1、§2.2。
 
 ## 0. 取证方式与脚本
 
@@ -69,6 +70,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 - 打开方式：进沙盘维度且快照 `hud=true` 即常驻，无按键；文档由 `AuiHud.tick()` 建，`AuiHud.java:156` `statusDoc = Document.create(STATUS_PATH)`。
 - 源码：`AuiHud.java:45`（路径）、`AuiHud.java:156`（建）、`AuiHud.java:74` `updateStatus(snapshot)`；拆在 `AuiHud.java:132-135`。
 - 资源：`pages/hud/status.html`（50 行）；样式 `.wb-status` `hud.css:66`、`.wb-chip` `hud.css:86`、`.wb-ico` `hud.css:54`。
+- 材质：`AuiHud.applyStatusEra`（`AuiHud.java:286`）按快照最高城市 tier（无城市按 1）给状态页 body 挂 `wb-era-1` 至 `wb-era-4`，只随阶段变化切换；`hud.css:2150-2188` 依次对应原木、羊皮纸、砖墙、金边漆面。
 
 ### 1.2 左侧城市信息面板 `#panel`（文件是 selection.html）
 
@@ -161,9 +163,9 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 `.wb-` 前缀类定义：`hud.css` 里 **135 条规则 / 97 个不同类名**（`grep -c '^\.wb-'` 与 `grep -o '^\.wb-[a-z0-9-]*' | sort -u | wc -l`），`ending.css` 里 43 条。
 
-### 2.2 自定义属性（CSS 变量）：全部由 Java 每 tick 下发
+### 2.2 自定义属性（CSS 变量）：布局预算与材质 token
 
-项目里**没有** `:root` 变量表，唯一的变量机制是「Java 往每份文档的根元素写内联变量，CSS 用 `var(--x, 默认值)` 读」：
+原盘点记录的 5 个布局变量由 Java 写到文档根元素，CSS 用 `var(--x, 默认值)` 读：
 
 | 变量 | 谁写 | CSS 读点 | 语义 |
 | --- | --- | --- | --- |
@@ -171,7 +173,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 | `--wb-ov-w` / `--wb-ov-h` | `AuiHud.applyOverlayBudget` 每 tick | `hud.css:839-845`、`hud.css:885`、`hud.css:245` | 覆盖层预算（宽 / 高），左 `#panel`、左 `#eventlog`、右 `#selpanel` 三块共用 |
 | `--wb-diplo-top` / `--wb-diplo-h` | `DiplomacyScreen.applyViewportBudget` 每 tick | `hud.css:907-910` | 外交面板的顶边与最大高 |
 
-结论：**变量层只有这 5 个，且全是「布局尺寸」，一个颜色变量都没有。** 颜色全是字面量（见 §5）。
+顶栏材质由 `hud.css` 的 `:root` 和 `body.wb-era-*` 规则定义，不由 Java 逐项下发（`hud.css:104-115`、`:2150-2188`）。`.wb-status` 用 `--wb-parchment-base` 读取阶段底色（引用既有 `--wb-color-*`），用 `--wb-parchment-fiber` / `--wb-parchment-sheen` / `--wb-parchment-edge` 叠七层线性或重复线性渐变；`--wb-parchment-rim` 与 `--wb-shadow-raised` 叠内边和外阴影。
 
 ### 2.3 字号 / 间距 / 圆角
 
@@ -382,7 +384,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 | `.wb-place-*` | `hud.css:338-422` | 放置确认框 |
 | `.wb-ach*` / `.wb-end*` | `hud.css` 尾段 + `ending.css` | 成就与终局 |
 
-## 5. 现有配色实测（脚本输出）
+## 5. 原盘点配色实测（脚本输出）
 
 脚本：`python scripts/ui-inventory/color_inventory.py --top 30`
 扫描范围：`src/main/resources/worldbox/pages/hud`（CSS/HTML）+ `src/main/java/com/yumo233/worldbox/client` + `src/main/java/com/yumo233/worldbox/god`。
@@ -457,9 +459,9 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 
 `#ffd24a` 23 次（金色强调，同时出现在文字、背景、边框三类）、`rgba(255,255,255,0.14/0.18/0.3)` 分别 6/4/4 次（白色描边三档）、`rgba(0,0,0,0.45/0.55/0.5/0.4)` 共 16 次（内阴影四档）、`rgba(255,210,74,0.45)` 2 次。边框/强调合计 26 次/14 值，阴影 14 次/4 值。
 
-### 5.4 一条独立事实：颜色零变量化
+### 5.4 字面量统计与顶栏颜色变量
 
-§2.2 已确认 `hud.css` 里自定义属性只有 5 个且全是尺寸；`color_inventory.py` 的 113 个不同颜色值全部是字面量，没有任何一个走 `var()`。
+`color_inventory.py` 的 113 个不同颜色值是原盘点的字面量统计，不代表顶栏没有颜色变量。`.wb-status` 的底色通过 `--wb-parchment-base` 引用颜色 token，描边用 `--wb-color-text-tertiary`（`hud.css:2150-2163`，见 §2.2）。
 
 ## 6. 可操作性底线清单（改版不能丢、不能变小、不能被遮挡）
 
