@@ -36,15 +36,21 @@
     <!-- Item 298：控制条。速度档一排 0/1/2/4/8 + 快进一年 + 剩余时长。
          文案（含剩余时长）全部由 AuiHud 每 tick 写；静态标签走语言键，切语言整块跟着变。
          pointer-events: none —— HUD 不许吃世界里的点击，命中判定由 AuiHud 自己算包围盒。 -->
+    <!-- Item 412：5 档速度默认收在「速度 ▾」里（#ctl-speed-menu 挂 wb-hidden），当前档与读数只在顶栏
+         #chip-speed 常显；按钮文本由 AuiHud 每 tick 写成「速度 4× ▾」，收起也一眼看得见当前档。
+         说明行 #ctl-hint 同样默认 wb-hidden（idle 不占位），指针压在控制条 / 芯片上才出。 -->
     <div id="ctl" class="wb-ctl">
-        <div class="wb-ctl-btn" id="ctl-speed-0"><translation>worldbox.hud.ctl.speed0</translation></div>
-        <div class="wb-ctl-btn" id="ctl-speed-1"><translation>worldbox.hud.ctl.speed1</translation></div>
-        <div class="wb-ctl-btn" id="ctl-speed-2"><translation>worldbox.hud.ctl.speed2</translation></div>
-        <div class="wb-ctl-btn" id="ctl-speed-4"><translation>worldbox.hud.ctl.speed4</translation></div>
-        <div class="wb-ctl-btn" id="ctl-speed-8"><translation>worldbox.hud.ctl.speed8</translation></div>
+        <div class="wb-ctl-btn wb-ctl-speedbtn" id="ctl-speed-toggle"><span id="ctl-speed-label"><translation>worldbox.hud.ctl.speed</translation></span></div>
+        <div class="wb-ctl-menu wb-hidden" id="ctl-speed-menu">
+            <div class="wb-ctl-btn" id="ctl-speed-0"><translation>worldbox.hud.ctl.speed0</translation></div>
+            <div class="wb-ctl-btn" id="ctl-speed-1"><translation>worldbox.hud.ctl.speed1</translation></div>
+            <div class="wb-ctl-btn" id="ctl-speed-2"><translation>worldbox.hud.ctl.speed2</translation></div>
+            <div class="wb-ctl-btn" id="ctl-speed-4"><translation>worldbox.hud.ctl.speed4</translation></div>
+            <div class="wb-ctl-btn" id="ctl-speed-8"><translation>worldbox.hud.ctl.speed8</translation></div>
+        </div>
         <div class="wb-ctl-btn wb-ctl-year" id="ctl-year"><translation>worldbox.hud.ctl.year</translation></div>
         <div class="wb-ctl-dur" id="ctl-dur"><translation>worldbox.hud.dash</translation></div>
-        <div class="wb-ctl-hint" id="ctl-hint"></div>
+        <div class="wb-ctl-hint wb-hidden" id="ctl-hint"></div>
     </div>
 </body>
 </html>

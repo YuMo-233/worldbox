@@ -1969,6 +1969,19 @@ body.wb-small-view .wb-god-legend {
     white-space: nowrap;
 }
 
+/* Item 412：5 档速度默认收在「速度 ▾」后面（#ctl-speed-menu 挂 wb-hidden），收起时零宽零高不占位。
+   .wb-ctl-menu 的 display:flex 比 .wb-hidden 晚写在文件里，得补一条更高特指度的隐藏规则。 */
+.wb-ctl-menu {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--wb-space-1);
+}
+
+.wb-ctl-menu.wb-hidden {
+    display: none;
+}
+
 /* 悬停说明那一行：高度写死，免得文字长短不一让控制条抖 */
 .wb-ctl-hint {
     box-sizing: border-box;
@@ -1984,6 +1997,21 @@ body.wb-small-view .wb-god-legend {
     border-radius: var(--wb-radius-sm);
     margin-left: var(--wb-space-2);
     white-space: nowrap;
+}
+
+/* Item 412：idle 时整块不占位 —— .wb-ctl-hint 的 display:flex 在上面，得补一条更高的隐藏规则。 */
+.wb-ctl-hint.wb-hidden {
+    display: none;
+}
+
+/* Item 412（D5）：展开 / 收起是瞬时的，没有过渡；减少动效时把控制条上原有的过渡也一并关掉。 */
+@media (prefers-reduced-motion: reduce) {
+    .wb-ctl-btn,
+    .wb-ctl-menu,
+    .wb-ctl-hint {
+        transition: none;
+        animation: none;
+    }
 }
 
 /* 矮屏（逻辑高 < 300）字号已经够小，只把控制条往上提一档，别压到日志区 */

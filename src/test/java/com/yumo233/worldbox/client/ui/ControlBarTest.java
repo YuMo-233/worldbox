@@ -81,6 +81,16 @@ class ControlBarTest {
     }
 
     @Test
+    void speed_menu_toggle_has_no_command() {
+        // Item 412：「速度 ▾」只做本地展开 / 收起，不发指令；展开后的 5 档仍各发自己的速度。
+        assertNull(ControlBar.command(ControlBar.MENU_TOGGLE, 4));
+        assertEquals(-1, ControlBar.speedOf(ControlBar.MENU_TOGGLE));
+        for (int speed : new int[] {0, 1, 2, 4, 8}) {
+            assertEquals("worldbox speed " + speed, ControlBar.command("ctl-speed-" + speed, 1));
+        }
+    }
+
+    @Test
     void unknown_cell_has_no_command() {
         assertNull(ControlBar.command("ctl-dur", 4));
         assertNull(ControlBar.command("ctl-speed-x", 4));

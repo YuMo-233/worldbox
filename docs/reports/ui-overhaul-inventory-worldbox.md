@@ -14,7 +14,7 @@
 
 ## 1. 界面清单（AUI 实现的 GUI / HUD）
 
-先给规模（`file_inventory.py` 原样输出）：
+先给盘点时的规模（`file_inventory.py` 原样输出）：
 
 ```
 == AUI 页面资源（src/main/resources/worldbox/pages/hud）==
@@ -68,7 +68,9 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 - 名字：`status.html`，class `wb-status`，一行 chip（天数 / 速度 / 城市 / 军队 / 时钟 / 人口等）。
 - 打开方式：进沙盘维度且快照 `hud=true` 即常驻，无按键；文档由 `AuiHud.tick()` 建，`AuiHud.java:156` `statusDoc = Document.create(STATUS_PATH)`。
 - 源码：`AuiHud.java:45`（路径）、`AuiHud.java:156`（建）、`AuiHud.java:74` `updateStatus(snapshot)`；拆在 `AuiHud.java:132-135`。
-- 资源：`pages/hud/status.html`（50 行）；样式 `.wb-status` `hud.css:66`、`.wb-chip` `hud.css:86`、`.wb-ico` `hud.css:54`。
+- 资源：`pages/hud/status.html`（56 行）；样式 `.wb-status` `hud.css:66`、`.wb-chip` `hud.css:86`、`.wb-ico` `hud.css:54`。
+- 控制条：顶栏 `#chip-speed` 常显倍速读数，点一下循环下一档（`status.html:19-22`、`ControlBar.java:51-52`）。点「速度 ▾」展开 / 收起默认隐藏的 5 档菜单，按钮上带当前档（如「速度 4× ▾」）；「+1 年」与剩余时长仍在控制条上（`status.html:42-54`）。
+- 悬停说明：鼠标压到控制条可点格或倍速芯片上才显示 `#ctl-hint`，移开后不占位（`status.html:53`、`AuiHud.java:1055-1102`）。
 
 ### 1.2 左侧城市信息面板 `#panel`（文件是 selection.html）
 
@@ -484,6 +486,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | 上帝面板 能力格 | `god-cell-*`（每格含 `god-cell-*-ico` 图标） | `god.html:54-66` |
 | 设置 | `ui-start`、`preset-<key>-<value>`、`ui-reset`、`ui-reset-confirm`、`ui-adv-toggle` | `setup.html:17`、`:28-30`、`:40-42`、`:52-55`、`:64-67` |
 | 外交 | `inbox-accept-N` / `inbox-reject-N` / `inbox-counter-N`（N=0..6）、`vassal-request`、`vassal-free-0..2`、`#ui-send`、目标项、事项格 | `diplomacy.html:57-99`、`:32`、`:36-44`、`hud.css:1011` |
+| HUD 控制条 / 倍速芯片 | `chip-speed`（循环下一档）、`ctl-speed-toggle`（展开 / 收起）、`ctl-speed-0/1/2/4/8`（展开后直选）、`ctl-year` | `status.html:19`、`:43-51` |
 | 事件日志 过滤 | `chip-war`、`chip-mine`（点一下只留这一类，状态挂 `wb-on`） | `eventlog.html:11` |
 | 放置确认 | `place-confirm`、`place-cancel` | `place.html:17-18` |
 | 右侧详情「+N」展开 | `sel-more-city` / `sel-more-army` | `panel.html:16-17` |
