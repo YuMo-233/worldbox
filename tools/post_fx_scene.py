@@ -98,11 +98,23 @@ def main():
     # 最晚在 place_camera 时出生，等寿命走完再拍，平静帧四角才没有回执噪声。
     time.sleep(7.0)
     war_calm, rec_calm = br.view_war()
+    # 判据1 改成「同机位同帧、后期开/关」对照：后期关帧是基线（整帧不画后期链），
+    # 后期开帧必须把四角压下去（比 ≤0.80）、中心不动（比 0.95~1.05）。
+    br.cmd('/worldbox view fx postfx off')
+    time.sleep(0.5)
+    calm_off_path = os.path.join(SHOT_DIR, 'postfx-calm-off.png')
+    br.shot_to(calm_off_path)
+    calm_off_stats = frame_stats(calm_off_path)
+    br.cmd('/worldbox view fx postfx on')
+    time.sleep(0.5)
     calm_path = os.path.join(SHOT_DIR, 'postfx-calm.png')
     br.shot_to(calm_path)
     calm_stats = frame_stats(calm_path)
-    log('平静帧：%s | 均值=%.2f 亮像素=%d 暗角比=%.4f', war_calm, calm_stats['mean_lum'],
-        calm_stats['bright'], calm_stats['vignette_ratio'])
+    log('平静帧同帧对照：后期关 均值=%.2f 四角=%.2f 中心=%.2f | 后期开 均值=%.2f 四角=%.2f 中心=%.2f | 四角比=%.4f 中心比=%.4f',
+        calm_off_stats['mean_lum'], calm_off_stats['corner_avg'], calm_off_stats['center_avg'],
+        calm_stats['mean_lum'], calm_stats['corner_avg'], calm_stats['center_avg'],
+        calm_stats['corner_avg'] / max(1e-6, calm_off_stats['corner_avg']),
+        calm_stats['center_avg'] / max(1e-6, calm_off_stats['center_avg']))
 
     # 诊断探针：后期链 PostProbe=1 时整帧吐纯品红。整幅变品红 ⇒ 后期输出确实上屏；
     # 没变品红 ⇒ 后期输出被后面画的东西盖掉了。探针拍完立刻关掉，不留在默认路径上。
@@ -176,38 +188,54 @@ def main():
                 log('第 %d 步：还没打起来', step)
             continue
         t0 = time.time()
-        p = os.path.join(SHOT_DIR, 'cand-%02d.png' % len(cands))
-        br.shot_to(p)
-        stats = frame_stats(p)
-        stats['after_ms'] = int((time.time() - t0) * 1000)
-        stats['war'] = hit.get('raw', '')
-        cands.append(stats)
-        stats['corner_delta'] = round(stats['corner_avg'] - calm_stats['corner_avg'], 2)
-        stats['center_delta'] = round(stats['center_avg'] - calm_stats['center_avg'], 2)
-        stats['mean_delta'] = round(stats['mean_lum'] - calm_stats['mean_lum'], 2)
-        log('候选 %d：均值差=%+.2f 四角差=%+.2f(%.1f%%) 中心差=%+.2f（%s）', len(cands) - 1,
-            stats['mean_delta'], stats['corner_delta'],
-            100.0 * stats['corner_delta'] / max(1e-6, calm_stats['corner_avg']),
-            stats['center_delta'], stats['war'])
+        idx = len(cands)
+        # 判据2/3/4 改成「同帧 Shock=0 vs Shock=1」对照：直接强制 uniform，尘埃/碎屑
+        # 同时出现在两张里被抵掉，测到的才是 Shock 本身的白色暗角。
+        br.cmd('/worldbox view fx shock off')
+        time.sleep(0.4)
+        p0 = os.path.join(SHOT_DIR, 'cand-%02d-s0.png' % idx)
+        br.shot_to(p0)
+        s0 = frame_stats(p0)
+        br.cmd('/worldbox view fx shock on')
+        time.sleep(0.4)
+        p1 = os.path.join(SHOT_DIR, 'cand-%02d-s1.png' % idx)
+        br.shot_to(p1)
+        s1 = frame_stats(p1)
+        br.cmd('/worldbox view fx shock auto')
+        s1['after_ms'] = int((time.time() - t0) * 1000)
+        s1['war'] = hit.get('raw', '')
+        s1['shock0'] = s0
+        s1['path0'] = p0
+        s1['corner_gain'] = round(100.0 * (s1['corner_avg'] - s0['corner_avg']) / max(1e-6, s0['corner_avg']), 2)
+        s1['center_gain'] = round(100.0 * (s1['center_avg'] - s0['center_avg']) / max(1e-6, s0['center_avg']), 2)
+        s1['mean_gain'] = round(100.0 * (s1['mean_lum'] - s0['mean_lum']) / max(1e-6, s0['mean_lum']), 2)
+        cands.append(s1)
+        log('候选 %d：Shock 0→1 四角=%+.2f%% 中心=%+.2f%% 均值=%+.2f%%（%s）', idx,
+            s1['corner_gain'], s1['center_gain'], s1['mean_gain'], s1['war'])
         if hit.get('captured', 0) > 0 and len(cands) >= 3:
             break
 
     if not cands:
         raise SystemExit('推进 %d 天一场仗都没打起来' % steps)
-    best = max(cands, key=lambda s: (s.get('corner_delta', 0.0), s['mean_lum']))
+    best = max(cands, key=lambda s: (s.get('corner_gain', 0.0), s['mean_lum']))
     battle_path = os.path.join(SHOT_DIR, 'postfx-battle.png')
     shutil.copyfile(best['path'], battle_path)
+    battle_off_path = os.path.join(SHOT_DIR, 'postfx-battle-off.png')
+    shutil.copyfile(best['path0'], battle_off_path)
     best = dict(best)
     best['path'] = battle_path
-    log('交战帧选定：均值差 %+.2f 四角差 %+.2f 中心差 %+.2f',
-        best.get('mean_delta', 0.0), best.get('corner_delta', 0.0), best.get('center_delta', 0.0))
+    best['path0'] = battle_off_path
+    log('交战帧选定：Shock 0→1 四角=%+.2f%% 中心=%+.2f%% 均值=%+.2f%%',
+        best.get('corner_gain', 0.0), best.get('center_gain', 0.0), best.get('mean_gain', 0.0))
 
     readings = {
         'same_camera': True,
         'camera': cam,
         'calm': {'path': calm_path, 'war': war_calm, 'stats': calm_stats},
+        'calm_off': {'path': calm_off_path, 'stats': calm_off_stats},
         'battle': {'path': battle_path, 'war': best.get('war', ''), 'stats': best},
-        'candidates': [{k: v for k, v in c.items() if k != 'path'} for c in cands],
+        'battle_off': {'path': battle_off_path, 'stats': best.get('shock0', {})},
+        'candidates': [{k: v for k, v in c.items() if k not in ('path', 'path0', 'shock0')} for c in cands],
         'steps': steps,
     }
     with open(os.path.join(SHOT_DIR, 'readings.json'), 'w', encoding='utf-8') as fh:

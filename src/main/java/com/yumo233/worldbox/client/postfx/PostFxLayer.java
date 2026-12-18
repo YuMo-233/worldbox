@@ -27,6 +27,7 @@ public final class PostFxLayer {
     private static boolean failed;
     private static int lastWidth;
     private static int lastHeight;
+    private static boolean lastEnabled = true;
 
     private PostFxLayer() {
     }
@@ -41,6 +42,18 @@ public final class PostFxLayer {
             return;
         }
         RenderTarget target = mc.getMainRenderTarget();
+        if (!ViewFx.postFxEnabled()) {
+            // 后期总开关关：整帧不画后期链（场景里「后期关」基线与「后期开」同帧对照用）。
+            if (lastEnabled) {
+                lastEnabled = false;
+                WorldBoxMod.LOGGER.info("[postfx] master=off（总开关关：本帧起不画后期链）");
+            }
+            return;
+        }
+        if (!lastEnabled) {
+            lastEnabled = true;
+            WorldBoxMod.LOGGER.info("[postfx] master=on");
+        }
         try {
             if (chain == null) {
                 chain = new PostChain(mc.getTextureManager(), mc.getResourceManager(), target, POST);
@@ -54,7 +67,8 @@ public final class PostFxLayer {
                 lastHeight = target.height;
                 chain.resize(lastWidth, lastHeight);
             }
-            chain.setUniform("Shock", PostFxState.shock());
+            chain.setUniform("Shock", ViewFx.shockOverride() >= 0
+                    ? (float) ViewFx.shockOverride() : PostFxState.shock());
             // Item 384 Phase B：大气 + 后处理质感开关（默认关）。时间用世界昼夜时间，场景冻结后是定值。
             long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
             chain.setUniform("AtmosHaze", ViewFx.atmosHaze() ? 1.0F : 0.0F);

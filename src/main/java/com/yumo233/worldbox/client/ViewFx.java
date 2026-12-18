@@ -30,6 +30,10 @@ public final class ViewFx {
     private static volatile int tonemapOverride = -1;
     private static volatile int dofOverride = -1;
     private static volatile int probeOverride = -1;
+    /** 后期总开关：-1=默认（开），0=整帧不画后期链，1=强制画。场景对照组用。 */
+    private static volatile int postFxOverride = -1;
+    /** 交战冲击强制值：-1=跟随战场脉冲，0=强制 Shock=0，1=强制 Shock=1。场景对照组用。 */
+    private static volatile int shockOverride = -1;
 
     private ViewFx() {
     }
@@ -79,6 +83,16 @@ public final class ViewFx {
         probeOverride = on ? 1 : 0;
     }
 
+    /** 后期总开关：关=PostFxLayer 整帧不画后期链（同机位同帧拍「后期关」基线用）。 */
+    public static void setPostFx(boolean on) {
+        postFxOverride = on ? 1 : 0;
+    }
+
+    /** 交战冲击强制值：-1 跟随战场脉冲，0/1 强制（同帧对照 Shock 本身用）。 */
+    public static void setShockOverride(int value) {
+        shockOverride = value >= 1 ? 1 : (value == 0 ? 0 : -1);
+    }
+
     public static void resetOverrides() {
         parallaxOverride = Double.NaN;
         rippleOverride = -1;
@@ -91,6 +105,8 @@ public final class ViewFx {
         tonemapOverride = -1;
         dofOverride = -1;
         probeOverride = -1;
+        postFxOverride = -1;
+        shockOverride = -1;
     }
 
     public static double parallax() {
@@ -144,14 +160,23 @@ public final class ViewFx {
         return probeOverride == 1;
     }
 
+    public static boolean postFxEnabled() {
+        return postFxOverride != 0;
+    }
+
+    public static int shockOverride() {
+        return shockOverride;
+    }
+
     public static String statusLine() {
         int q = quality();
         String qName = q >= QUALITY_HIGH ? "high" : (q >= QUALITY_MID ? "mid" : "low");
         return String.format(java.util.Locale.ROOT,
-                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d",
+                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d post=%d shock=%d",
                 qName, q, parallax(), waterRipple() ? 1 : 0, waterDepth() ? 1 : 0, waterFoam() ? 1 : 0,
                 atmosHaze() ? 1 : 0, atmosCloudShadow() ? 1 : 0, atmosTimeTint() ? 1 : 0,
-                postTonemap() ? 1 : 0, postDof() ? 1 : 0, probe() ? 1 : 0);
+                postTonemap() ? 1 : 0, postDof() ? 1 : 0, probe() ? 1 : 0,
+                postFxEnabled() ? 1 : 0, shockOverride());
     }
 
     private static double clamp(double value, double min, double max) {
