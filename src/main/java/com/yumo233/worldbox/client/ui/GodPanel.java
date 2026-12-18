@@ -1583,7 +1583,9 @@ public final class GodPanel {
         }
         if (dockAnimating) {
             double to = dockTargetOpen ? 1.0 : 0.0;
-            long elapsed = now - dockAnimStartMs;
+            // 动效时间轴封顶在硬上限：软件渲染偶发长帧时，下一帧直接按封顶时间收尾，
+            // 不把帧间隔算成动效被拉长（真实帧间隔属于渲染节拍，不是动画时长）。
+            long elapsed = Math.min(Math.max(0L, now - dockAnimStartMs), GodDock.HARD_CAP_MS);
             boolean done = GodDock.motionComplete(elapsed, dockAnimDurationMs, dockMotion);
             dockProgress = GodDock.progressAt(dockAnimFrom, to, elapsed, dockAnimDurationMs, dockMotion);
             if (done) {
