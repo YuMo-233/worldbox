@@ -74,6 +74,31 @@ wait_band() { # 期望档位子串
     return 1
 }
 
+set_fml_window() { # <w> <h>
+    local w="$1" h="$2" cfg="$RUN_DIR/config/fml.toml"
+    mkdir -p "$(dirname "$cfg")"
+    if [ -f "$cfg" ]; then
+        sed -i -E "s/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = $w/" "$cfg"
+        sed -i -E "s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = $h/" "$cfg"
+        grep -q '^earlyWindowWidth' "$cfg" || printf 'earlyWindowWidth = %s\n' "$w" >>"$cfg"
+        grep -q '^earlyWindowHeight' "$cfg" || printf 'earlyWindowHeight = %s\n' "$h" >>"$cfg"
+    else
+        printf 'earlyWindowWidth = %s\nearlyWindowHeight = %s\n' "$w" "$h" >"$cfg"
+    fi
+    echo "  fml.toml 窗口 $(grep -E '^(earlyWindowWidth|earlyWindowHeight)' "$cfg" | tr '\n' ' ')"
+}
+restart_client_for_window() {
+    # 换窗口必须重启客户端；client.sh stop 会连 Xvfb 一起杀，所以先 unset。
+    unset VB_XVFB_PID
+    bash "$HERE/../../client.sh" stop || true
+    sleep 2
+    bash "$HERE/../../client.sh" start || echo "  【警告】客户端重启失败" >&2
+    sleep 3
+}
+# FAR 档板宽占屏比受 854x480 窗口限制，抬到 854x720 让 1024 棋盘几乎占满，均值更稳。
+set_fml_window 854 720
+restart_client_for_window
+
 fx_enter_world "$WORLD" "$SEED"
 
 echo "== 相机到棋盘中心 (512,$CAM_Y,512) yaw180 pitch90 vhh=$VHH（FAR） =="
