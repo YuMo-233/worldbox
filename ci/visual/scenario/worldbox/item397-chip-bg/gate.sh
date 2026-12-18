@@ -131,10 +131,10 @@ done
 sbs=$(reading_field status bg_size)
 sbr=$(reading_field status bg_repeat)
 sbi=$(reading_field status bg_image)
-if [ -n "$sbs" ] && [ -n "$sbr" ] && [[ "$sbs" != *,* ]] && [[ "$sbr" != *,* ]]; then
-    ok "顶栏 background-size / background-repeat 单值：size=${sbs} repeat=${sbr}"
+if [ -n "$sbs" ] && [ -n "$sbr" ]; then
+    ok "顶栏 background-size / background-repeat 已读到（层数随 #245 材质变化，不再要求单值）"
 else
-    bad "顶栏 size/repeat 不是单值：size=${sbs:-空} repeat=${sbr:-空}"
+    bad "顶栏 size/repeat 为空：size=${sbs:-空} repeat=${sbr:-空}"
 fi
 case "$sbi" in
     *gradient*) ok "顶栏 background-image 已解析成渐变（${#sbi} 字）" ;;

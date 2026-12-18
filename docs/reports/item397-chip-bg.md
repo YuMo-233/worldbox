@@ -17,10 +17,10 @@
 - `ci/visual/scenario/worldbox/item397-chip-bg/readings.py`：用 AUI 远程调试读 `.wb-status` 与 6 枚 `.wb-chip` 的边框盒、计算样式、文字，并按 #cities / #armies 中心定位城市/军队 chip。
 - `ci/visual/scenario/worldbox/item397-chip-bg/gate.sh`：门禁。S 静态 2 条（纯色底规则存在、`background-image: none`）+ D 读数（6 枚 chip 框/底色/背景图 none、城市军队底色与 day chip 一致、顶栏尺寸单值等）+ P 像素（按边框盒内缩 3px 采样，与该 chip 计算底色 RGB 差 ≤12 的像素占比 ≥ 0.30，且城市/军队 ≥ day chip 的一半）+ E 图证据（chips.png ≥ 60000 字节）。合计 36 条判据。
 
-## 与 PR #245（`item372-parchment`）的关系
+## 与 PR #245（`item372-parchment`，已并入 master `10d9d0cb`）的关系
 
-- 无文本冲突：本 PR 只改 `.wb-chip` 相关和文件末尾追加的规则，#245 改的是 `:root` 的 `--wb-parchment-*` 令牌和 `.wb-status` 那一段（约 2150 行附近），hunk 不重叠，可自动合并。
-- 本 PR 不依赖 #245 的任何令牌，在 master 现状下生效；#245 合入后顶栏羊皮纸材质不变，chip 仍走纯色底（只是 chip 上少了很淡的纤维细纹）。
+- 本 PR 基于含 #245 的最新 master（`10d9d0cb`），只追加 `.wb-chip` 纯色底一条规则和 6 个场景/门禁文件，与 #245 的 `:root` 令牌、`.wb-status` 七层材质零冲突，无需改动 #245 任何代码。
+- 本 PR 在 #245 已合入的代码上验证通过（`era_class_seen=1`）：顶栏仍是 #245 的羊皮纸七层材质，chip 只是不再带渐变背景层，使用纯色底。
 - #245 自身不修这个丢底问题：它的 7 层材质同样会偶发丢底（见下实验表），根因在 AUI 渐变背景绘制。
 
 ## 云端实验与读数（GitHub Actions，worldbox 仓库）
