@@ -73,7 +73,7 @@ public final class PostFxLayer {
             chain.setUniform("FxTime", (float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
             chain.setUniform("DustParticles", ViewFx.dustParticles() ? 1.0F : 0.0F);
             chain.setUniform("GodRays", ViewFx.godRays() ? 1.0F : 0.0F);
-            chain.setUniform("Probe", probeTint ? 1.0F : 0.0F);
+            chain.setUniform("Probe", probeTint ? 2.0F : 0.0F);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             frames++;
             if (frames == 1 || frames % 120 == 0) {
