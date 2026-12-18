@@ -490,5 +490,7 @@
   "worldbox.panel.verdict_defense": "defender wins",
   "worldbox.panel.verdict_uncertain": "too close to call",
 
-  "worldbox.game.next.running": "This game is still running, so the next round cannot start yet: run /worldbox game end to finish this game first (time pauses and players stay in the sandbox to see the result), then /worldbox game next to start a new round."
+  "worldbox.game.next.running": "This game is still running, so the next round cannot start yet: run /worldbox game end to finish this game first (time pauses and players stay in the sandbox to see the result), then /worldbox game next to start a new round.",
+
+  "worldbox.subtitle.waterfall": "Waterfall"
 }
