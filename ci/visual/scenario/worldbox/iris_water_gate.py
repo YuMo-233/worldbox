@@ -159,6 +159,30 @@ def main():
               "海面有明暗变化（不是纯色块）：sea_lum_std=%.2f (>=%.2f) sea_lum_mean=%.1f"
               % (sea["sea_lum_std"], SEA_LUM_STD_MIN, sea["sea_lum_mean"]))
 
+    # Item 428：远海图的地平线下方带 = 远景海面 LOD 区域，量它有没有被画出来。
+    far_band = None
+    far_path = os.path.join(shot_dir, "iris-far.png")
+    if os.path.exists(far_path):
+        try:
+            with Image.open(far_path) as img:
+                far_arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+            hh = far_arr.shape[0]
+            band = far_arr[int(hh * 0.30):int(hh * 0.60), :, :]
+            br, bg, bb = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+            blum = 0.299 * br + 0.587 * bg + 0.114 * bb
+            bmag = magenta_mask(band)
+            bwater = (~bmag) & (bb >= br + 12.0) & (bb >= bg + 4.0) & (bb >= 50.0) & (blum <= 150.0)
+            bn = float(band.shape[0] * band.shape[1])
+            far_band = {
+                "water_frac": round(float(bwater.sum()) / bn, 4),
+                "magenta_frac": round(float(bmag.sum()) / bn, 4),
+                "mean_rgb": [round(float(band[:, :, i].mean()), 1) for i in range(3)],
+                "mean_lum": round(float(blum.mean()), 2),
+                "blue_mean": round(float(bb[bwater].mean()), 2) if bwater.any() else 0.0,
+            }
+        except Exception as exc:  # noqa: BLE001
+            check(False, "远海图无法解码：%s" % exc)
+
     gate = {
         "verdict": "PASS" if not fails else "FAIL",
         "client_log": log_path,
@@ -171,6 +195,7 @@ def main():
             "no_failure_markers": not bad_hits,
         },
         "shots": stats,
+        "far_band": far_band,
         "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
                        "PROBE_FRAC_MIN": PROBE_FRAC_MIN, "PROBE_FRAC_MAX": PROBE_FRAC_MAX,
                        "RING_WIDTH_BLOCKS": RING_WIDTH_BLOCKS, "RING_WIDTH_CHUNKS": RING_WIDTH_CHUNKS},
