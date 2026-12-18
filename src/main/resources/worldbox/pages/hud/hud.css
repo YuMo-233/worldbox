@@ -2688,3 +2688,70 @@ body.wb-era-4 {
 .wb-status .wb-chip {
     background-image: none;
 }
+
+/* ==================== Item 408：hover / 键盘 focus 展开（默认收起） ====================
+   顶栏城市 / 军队 chip 的说明标签与时间流速旁的 #ctl-hint 默认隐藏：
+   - 标签由 AuiHud 每 tick 写 width/opacity（0→展开，ease-out ≤140ms，AUI 的 CSS
+     transition 在这台客户端上不动，所以动画走 Java 内联样式）；
+   - #ctl-hint 收起时保留 24×24 的「?」占位（item298 的 RECT 判据要求非零盒），
+     说明文字平滑展开，左侧固定、向右长出，邻居被推开而不重叠；
+   - focus 用 2px 主色焦点环（统一规范 §6）；
+   - 颜色只用 §2 token，发光是 4px 主色/墨色 box-shadow，属于 §4「一点发光」的
+     交互例外；减少动效由 /worldbox ui motion off 立即切到终态。 */
+.wb-chip-label {
+    display: none;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-accent-mint-ink);
+}
+
+.wb-ctl-hint {
+    min-width: 24px;
+    padding: 0;
+    gap: 0;
+    overflow: hidden;
+}
+
+.wb-hint-mark {
+    box-sizing: border-box;
+    display: flex;
+    flex: 0 0 22px;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    font-size: var(--wb-font-sm);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-secondary);
+}
+
+.wb-hint-text {
+    display: none;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: var(--wb-font-sm);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-secondary);
+}
+
+.wb-chip.wb-reveal-on {
+    border-color: var(--wb-color-accent-primary);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised), 0 0 4px var(--wb-color-accent-mint-ink);
+}
+
+.wb-ctl-hint.wb-reveal-on {
+    border-color: var(--wb-color-accent-primary);
+    box-shadow: var(--wb-paper-rim), 0 0 4px var(--wb-color-accent-primary);
+}
+
+.wb-chip.wb-reveal-focus,
+.wb-ctl-hint.wb-reveal-focus {
+    outline: 2px solid var(--wb-color-accent-primary);
+    outline-offset: -2px;
+}

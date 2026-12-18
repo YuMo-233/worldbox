@@ -5,6 +5,9 @@ import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.loader.ClientLoader;
+import com.sighs.apricityui.style.Style;
+import com.sighs.apricityui.event.Event;
+import com.sighs.apricityui.event.KeyEvent;
 
 import com.mojang.blaze3d.platform.Window;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -17,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.Util;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -127,6 +131,9 @@ public final class AuiHud {
         ctlSpeedOpen = false;
         hintVisible = false;
         lastControlProbe = "";
+        lastHintText = "";
+        resetReveal();
+        revealKeyBody = null;
         if (statusDoc == null) {
             return;
         }
@@ -160,6 +167,7 @@ public final class AuiHud {
         statusKey = "";
         statusGeneration = -1L;
         statusEra = -1;
+        resetReveal();
         // 先按当前 GUI 档位把 zoom 拨到位，下面的「视口 WxH」和第一帧排版才用得上补偿后的视口（item 117）
         applyGuiScaleCompensation(statusDoc, STATUS_PATH);
         if (!announced) {
@@ -194,6 +202,17 @@ public final class AuiHud {
     private static volatile double hoverProbeX;
     private static volatile double hoverProbeY;
     private static volatile long hoverProbeUntil;
+    /** 上一次写进 {@code #ctl-hint-text} 的悬停说明，只在变的时候写 DOM。 */
+    private static String lastHintText = "";
+    /** Item 408：可展开目标，H 键按这个顺序轮转焦点。 */
+    private static final List<String> REVEAL_IDS = List.of("chip-cities", "chip-armies", "ctl-hint");
+    private static final HudReveal CITIES_REVEAL = new HudReveal();
+    private static final HudReveal ARMIES_REVEAL = new HudReveal();
+    private static final HudReveal HINT_REVEAL = new HudReveal();
+    /** 减少动效开关（{@code /worldbox ui motion off}）：关掉后展开/收回直达终态。 */
+    private static boolean hudMotion = true;
+    private static String lastRevealFocus = "";
+    private static Element revealKeyBody;
     /** HUD 的 mcadb 注入桥句柄：装过一次就不重装（单例槽，重复注册会顶掉别人）。 */
     private static Object controlBarBridge;
     /** 上一次打时长探针日志的整行文案，只在变的时候打。 */
@@ -224,6 +243,9 @@ public final class AuiHud {
             statusKey = "";
             // 新文档里 #ctl-hint 与 #ctl-speed-menu 都是页面默认的收起态，本侧状态跟着归零再重新对账。
             hintVisible = false;
+            // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
+            lastHintText = "";
+            resetReveal();
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
         // Item 412：折叠态先落到 DOM 上，再量命中框 —— 收起时 5 档不该进 CONTROL_BOXES。
@@ -244,31 +266,34 @@ public final class AuiHud {
         String speedLabel = HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
                 + countdown + "|" + phase + "|" + duration + "|" + speedLabel;
-        if (key.equals(statusKey)) {
-            return;
+        if (!key.equals(statusKey)) {
+            statusKey = key;
+            setText(statusDoc, "phase", phase);
+            setText(statusDoc, "day", Long.toString(snapshot.day()));
+            setText(statusDoc, "speed", speed);
+            setText(statusDoc, "ctl-speed-label", speedLabel);
+            setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
+            setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
+            setText(statusDoc, "cities-label", HudText.tr("worldbox.hud.status.cities.label"));
+            setText(statusDoc, "armies-label", HudText.tr("worldbox.hud.status.armies.label"));
+            setText(statusDoc, "countdown", countdown);
+            setText(statusDoc, "ctl-dur", duration);
+            // 探针：云端判据读这一行的「剩=/约=/总=」三个数，不靠看图数（Item 298）。
+            if (!duration.equals(lastDurationText)) {
+                lastDurationText = duration;
+                WorldBoxMod.LOGGER.info("[worldbox] 时长 剩={} 当前天={} 总天={} 速度={}",
+                        duration, snapshot.day(), GameDuration.totalDays(maxGameDays()),
+                        snapshot.speed());
+            }
+            // 探针：状态条这两格是 item 262 的判据来源（云端 grep 这两行就够，不靠看图）。
+            if (!speed.equals(lastSpeedText) || !countdown.equals(lastCountdownText)) {
+                lastSpeedText = speed;
+                lastCountdownText = countdown;
+                WorldBoxMod.LOGGER.info("[worldbox] 状态条 速度={} 倒计时={} 阶段={}", speed, countdown, phase);
+            }
         }
-        statusKey = key;
-        setText(statusDoc, "phase", phase);
-        setText(statusDoc, "day", Long.toString(snapshot.day()));
-        setText(statusDoc, "speed", speed);
-        setText(statusDoc, "ctl-speed-label", speedLabel);
-        setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
-        setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
-        setText(statusDoc, "countdown", countdown);
-        setText(statusDoc, "ctl-dur", duration);
-        // 探针：云端判据读这一行的「剩=/约=/总=」三个数，不靠看图数（Item 298）。
-        if (!duration.equals(lastDurationText)) {
-            lastDurationText = duration;
-            WorldBoxMod.LOGGER.info("[worldbox] 时长 剩={} 当前天={} 总天={} 速度={}",
-                    duration, snapshot.day(), GameDuration.totalDays(maxGameDays()),
-                    snapshot.speed());
-        }
-        // 探针：状态条这两格是 item 262 的判据来源（云端 grep 这两行就够，不靠看图）。
-        if (!speed.equals(lastSpeedText) || !countdown.equals(lastCountdownText)) {
-            lastSpeedText = speed;
-            lastCountdownText = countdown;
-            WorldBoxMod.LOGGER.info("[worldbox] 状态条 速度={} 倒计时={} 阶段={}", speed, countdown, phase);
-        }
+        // Item 408：悬停/焦点展开逐帧推进，不并进文本抖键。
+        updateReveal();
     }
 
     /**
@@ -661,6 +686,13 @@ public final class AuiHud {
         LiteralArgumentBuilder<CommandSourceStack> panelfold = Commands.literal("panelfold")
                 .executes(context -> printPanelFold(context.getSource()))
                 .then(Commands.literal("click").executes(context -> clickPanelFold(context.getSource())));
+        // Item 408：hover / focus 展开的读数与减少动效开关。
+        LiteralArgumentBuilder<CommandSourceStack> reveal = Commands.literal("reveal")
+                .executes(context -> printReveal(context.getSource()));
+        LiteralArgumentBuilder<CommandSourceStack> motion = Commands.literal("motion")
+                .executes(context -> setHudMotion(context.getSource(), !hudMotion))
+                .then(Commands.literal("on").executes(context -> setHudMotion(context.getSource(), true)))
+                .then(Commands.literal("off").executes(context -> setHudMotion(context.getSource(), false)));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -671,13 +703,13 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion).build());
         } else {
             if (ui.getChild("rects") == null) {
                 ui.addChild(rects.build());
@@ -687,6 +719,12 @@ public final class AuiHud {
             }
             if (ui.getChild("panelfold") == null) {
                 ui.addChild(panelfold.build());
+            }
+            if (ui.getChild("reveal") == null) {
+                ui.addChild(reveal.build());
+            }
+            if (ui.getChild("motion") == null) {
+                ui.addChild(motion.build());
             }
         }
         if (worldbox.getChild("godpanel") == null) {
@@ -730,6 +768,29 @@ public final class AuiHud {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(AuiHud::dumpRects);
         source.sendSuccess(() -> Component.literal("HUD 元素矩形已写进日志（搜 RECT-）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui reveal}：把三个展开目标的几何 / 显示 / 计算色打到日志（Item 408 门禁读数）。 */
+    private static int printReveal(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> {
+            WorldBoxMod.LOGGER.info("[worldbox] REVEAL-BEGIN lang={} motion={} focus={}",
+                    HudText.language(), hudMotion ? "on" : "off", currentRevealFocus());
+            logRevealChip("chip-cities", "cities-label", CITIES_REVEAL);
+            logRevealChip("chip-armies", "armies-label", ARMIES_REVEAL);
+            logRevealHint();
+            WorldBoxMod.LOGGER.info("[worldbox] REVEAL-END");
+        });
+        source.sendSuccess(() -> Component.literal("HUD 展开读数已写进日志（搜 REVEAL-）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui motion on|off}：减少动效回退；关掉后 hover/focus 直达展开终态。 */
+    private static int setHudMotion(CommandSourceStack source, boolean enabled) {
+        hudMotion = enabled;
+        WorldBoxMod.LOGGER.info("[worldbox] HUD 展开动效 {}", enabled ? "on" : "off");
+        source.sendSuccess(() -> Component.literal("HUD 展开动效：" + (enabled ? "开" : "关")), false);
         return 1;
     }
 
@@ -952,9 +1013,15 @@ public final class AuiHud {
             }
         }
         String id = havePointer ? SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) : null;
-        setHintVisible(id != null);
-        if (id != null) {
-            setText(statusDoc, "ctl-hint", HudText.tr(controlHintKey(id)));
+        boolean hintHovered = havePointer && insideRect(statusDoc.getElementById("ctl-hint"), guiX, guiY);
+        boolean hintFocused = "ctl-hint".equals(currentRevealFocus());
+        setHintVisible(id != null || hintHovered || hintFocused);
+        String hintKey = id != null ? controlHintKey(id) : "worldbox.hud.ctl.hint.idle";
+        String text = HudText.tr(hintKey);
+        if (!text.equals(lastHintText)) {
+            lastHintText = text;
+            // Item 408：#ctl-hint 外层是 24×24「?」stub（idle 时 412 挂 wb-hidden），说明文字只写内部文字条。
+            setText(statusDoc, "ctl-hint-text", text);
         }
         logControlProbe(snapshot.speed());
     }
@@ -964,6 +1031,7 @@ public final class AuiHud {
         if (statusDoc == null || hintVisible == visible) {
             return;
         }
+
         Element hint = statusDoc.getElementById("ctl-hint");
         if (hint == null) {
             return;
@@ -1048,6 +1116,271 @@ public final class AuiHud {
         };
     }
 
+    // ------------------------------------------------------------------ Item 408：hover / focus 展开
+
+    /** 拆文档或重载刷新后把三个展开动画归零，下次按真实 hover/focus 重新起。 */
+    private static void resetReveal() {
+        CITIES_REVEAL.snap(false);
+        ARMIES_REVEAL.snap(false);
+        HINT_REVEAL.snap(false);
+        lastRevealFocus = "";
+    }
+
+    private static void bindRevealKeyListener() {
+        if (statusDoc == null) {
+            return;
+        }
+        Element body = statusDoc.body;
+        if (body == null || body == revealKeyBody) {
+            return;
+        }
+        revealKeyBody = body;
+        body.addEventListener("keydown", AuiHud::onRevealKeyDown);
+    }
+
+    /**
+     * H 键在三个可展开目标之间轮转键盘焦点（默认无 → 城市 → 军队 → 提示 → 无），Esc 之外的键都不占。
+     *
+     * <p>AUI 会把一次 keydown 广播给每个文档，别的浮层（对局设置、AI 输入框）正拿着焦点时不能抢。</p>
+     */
+    private static void onRevealKeyDown(Event event) {
+        if (statusDoc == null || !(event instanceof KeyEvent key)) {
+            return;
+        }
+        String pressed = key.key;
+        if (pressed == null || !"h".equalsIgnoreCase(pressed) || key.repeat
+                || key.controlKey || key.altKey || key.metaKey) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            return;
+        }
+        for (Document other : Document.getAll()) {
+            if (other != null && other != statusDoc && other.getFocusedElement() != null) {
+                return;
+            }
+        }
+        Element focused = statusDoc.getFocusedElement();
+        String current = focused == null || focused.id == null ? "" : focused.id;
+        int next = REVEAL_IDS.indexOf(current) + 1;
+        if (next >= REVEAL_IDS.size()) {
+            statusDoc.clearFocus();
+        } else {
+            Element target = statusDoc.getElementById(REVEAL_IDS.get(next));
+            if (target == null) {
+                return;
+            }
+            if ("ctl-hint".equals(REVEAL_IDS.get(next))) {
+                // Item 412 让提示条 idle 时 display:none；先露出外层再 focus，否则隐藏元素拿不到焦点。
+                setHintVisible(true);
+            }
+            target.focus();
+        }
+        key.preventDefault();
+    }
+
+    private static boolean insideRect(Element element, double x, double y) {
+        if (element == null || "none".equals(element.getComputedStyle().display)) {
+            return false;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        return rect != null && rect.width > 0.0d && rect.height > 0.0d
+                && x >= rect.x && x < rect.x + rect.width
+                && y >= rect.y && y < rect.y + rect.height;
+    }
+
+    private static void setInline(Element element, String property, String value) {
+        if (element == null) {
+            return;
+        }
+        String current = element.getInlineStylePropertyValue(property);
+        if (value.equals(current)) {
+            return;
+        }
+        element.setInlineStyleProperty(property, value);
+    }
+
+    private static void setRevealClass(Element element, String className, boolean on) {
+        if (element == null) {
+            return;
+        }
+        boolean has = element.getClassList().contains(className);
+        if (on && !has) {
+            element.getClassList().add(className);
+        } else if (!on && has) {
+            element.getClassList().remove(className);
+        }
+    }
+
+    private static String clampedProgressText(double progress) {
+        return String.format(Locale.ROOT, "%.2f", Math.max(0.0d, Math.min(1.0d, progress)));
+    }
+
+    private static void paintChipReveal(String chipId, String labelId, double progress) {
+        Element chip = statusDoc.getElementById(chipId);
+        Element label = statusDoc.getElementById(labelId);
+        if (chip == null || label == null) {
+            return;
+        }
+        double p = Math.max(0.0d, Math.min(1.0d, progress));
+        boolean visible = p > 0.0005d;
+        String text = label.getTextContent();
+        double naturalWidth = Size.measureText(label, text == null ? "" : text);
+        setInline(label, "display", visible ? "inline-block" : "none");
+        setInline(label, "width", visible ? oneDecimal(naturalWidth * p) + "px" : "0px");
+        setInline(label, "opacity", visible ? clampedProgressText(p) : "0");
+        setRevealClass(chip, "wb-reveal-on", visible);
+    }
+
+    private static void paintHintReveal(double progress) {
+        Element hint = statusDoc.getElementById("ctl-hint");
+        Element text = statusDoc.getElementById("ctl-hint-text");
+        if (hint == null || text == null) {
+            return;
+        }
+        double p = Math.max(0.0d, Math.min(1.0d, progress));
+        boolean visible = p > 0.0005d;
+        String copy = lastHintText == null ? "" : lastHintText;
+        double naturalWidth = Size.measureText(text, copy) + 8.0d;
+        setInline(text, "display", visible ? "inline-block" : "none");
+        setInline(text, "width", visible ? oneDecimal(naturalWidth * p) + "px" : "0px");
+        setInline(text, "opacity", visible ? clampedProgressText(p) : "0");
+        setRevealClass(hint, "wb-reveal-on", visible);
+    }
+
+    /** 每 tick 推进三个展开状态；宽度从 0 长到文字量出来宽度，父容器跟着长大、把邻居往右推。 */
+    private static void updateReveal() {
+        if (statusDoc == null || statusDoc.isDisposed()) {
+            return;
+        }
+        bindRevealKeyListener();
+        Minecraft minecraft = Minecraft.getInstance();
+        double guiX = 0.0d;
+        double guiY = 0.0d;
+        boolean pointer = false;
+        if (hoverProbeActive()) {
+            // 云端 Xvfb 里真鼠标是冻的：/worldbox view ctlhover 投进来的坐标优先（跟 updateControlHint 同一条路）。
+            guiX = hoverProbeX;
+            guiY = hoverProbeY;
+            pointer = true;
+        } else if (minecraft != null && minecraft.screen == null
+                && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
+            guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+            guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                    minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+            pointer = true;
+        }
+        Element focused = statusDoc.getFocusedElement();
+        String focusId = focused == null || focused.id == null ? "" : focused.id;
+        if (!REVEAL_IDS.contains(focusId)) {
+            focusId = "";
+        }
+        if (!focusId.equals(lastRevealFocus)) {
+            if (!lastRevealFocus.isEmpty()) {
+                setRevealClass(statusDoc.getElementById(lastRevealFocus), "wb-reveal-focus", false);
+            }
+            if (!focusId.isEmpty()) {
+                setRevealClass(statusDoc.getElementById(focusId), "wb-reveal-focus", true);
+            }
+            lastRevealFocus = focusId;
+        }
+        boolean cityHover = pointer && insideRect(statusDoc.getElementById("chip-cities"), guiX, guiY);
+        boolean armyHover = pointer && insideRect(statusDoc.getElementById("chip-armies"), guiX, guiY);
+        // 悬停任一控制按钮也展开提示条：说明本来就是为那一格写的，只露个「?」没人看得懂。
+        boolean hintHover = pointer && (insideRect(statusDoc.getElementById("ctl-hint"), guiX, guiY)
+                || SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) != null);
+        long now = Util.getMillis();
+        paintChipReveal("chip-cities", "cities-label",
+                CITIES_REVEAL.update(cityHover || "chip-cities".equals(focusId), now, hudMotion));
+        paintChipReveal("chip-armies", "armies-label",
+                ARMIES_REVEAL.update(armyHover || "chip-armies".equals(focusId), now, hudMotion));
+        paintHintReveal(HINT_REVEAL.update(hintHover || "ctl-hint".equals(focusId), now, hudMotion));
+    }
+
+    private static String currentRevealFocus() {
+        Element focused = statusDoc == null ? null : statusDoc.getFocusedElement();
+        if (focused == null || focused.id == null || focused.id.isEmpty()) {
+            return "none";
+        }
+        return focused.id;
+    }
+
+    private static String styleSafe(String value) {
+        return value == null ? "unset" : value;
+    }
+
+    private static void logRevealChip(String chipId, String labelId, HudReveal reveal) {
+        if (statusDoc == null) {
+            return;
+        }
+        Element chip = statusDoc.getElementById(chipId);
+        Element label = statusDoc.getElementById(labelId);
+        Element.DOMRect chipRect = chip == null ? null : chip.getBoundingClientRect();
+        Element.DOMRect labelRect = label == null ? null : label.getBoundingClientRect();
+        Style chipStyle = chip == null ? null : chip.getComputedStyle();
+        Style labelStyle = label == null ? null : label.getComputedStyle();
+        String shadow = chipStyle == null ? "unset" : styleSafe(chipStyle.boxShadow);
+        WorldBoxMod.LOGGER.info("[worldbox] REVEAL target={} chip_x={} chip_y={} chip_w={} chip_h={}"
+                        + " label_display={} label_x={} label_y={} label_w={} label_h={} label_opacity={}"
+                        + " label_color={} chip_bg={} border_color={} outline_width={} outline_style={}"
+                        + " outline_color={} focus={} progress={} shadow={}",
+                chipId, oneDecimal(chipRect == null ? 0.0d : chipRect.x),
+                oneDecimal(chipRect == null ? 0.0d : chipRect.y),
+                oneDecimal(chipRect == null ? 0.0d : chipRect.width),
+                oneDecimal(chipRect == null ? 0.0d : chipRect.height),
+                labelStyle == null ? "unset" : styleSafe(labelStyle.display),
+                oneDecimal(labelRect == null ? 0.0d : labelRect.x),
+                oneDecimal(labelRect == null ? 0.0d : labelRect.y),
+                oneDecimal(labelRect == null ? 0.0d : labelRect.width),
+                oneDecimal(labelRect == null ? 0.0d : labelRect.height),
+                labelStyle == null ? "unset" : styleSafe(labelStyle.opacity),
+                labelStyle == null ? "unset" : styleSafe(labelStyle.color),
+                chipStyle == null ? "unset" : styleSafe(chipStyle.backgroundColor),
+                chipStyle == null ? "unset" : styleSafe(chipStyle.borderColor),
+                chipStyle == null ? "unset" : styleSafe(chipStyle.outlineWidth),
+                chipStyle == null ? "unset" : styleSafe(chipStyle.outlineStyle),
+                chipStyle == null ? "unset" : styleSafe(chipStyle.outlineColor),
+                chipId.equals(currentRevealFocus()) ? 1 : 0,
+                clampedProgressText(reveal.progress()), shadow);
+    }
+
+    private static void logRevealHint() {
+        if (statusDoc == null) {
+            return;
+        }
+        Element hint = statusDoc.getElementById("ctl-hint");
+        Element text = statusDoc.getElementById("ctl-hint-text");
+        Element.DOMRect hintRect = hint == null ? null : hint.getBoundingClientRect();
+        Element.DOMRect textRect = text == null ? null : text.getBoundingClientRect();
+        Style hintStyle = hint == null ? null : hint.getComputedStyle();
+        Style textStyle = text == null ? null : text.getComputedStyle();
+        String shadow = hintStyle == null ? "unset" : styleSafe(hintStyle.boxShadow);
+        WorldBoxMod.LOGGER.info("[worldbox] REVEAL target=ctl-hint outer_x={} outer_y={} outer_w={} outer_h={}"
+                        + " text_display={} text_x={} text_y={} text_w={} text_h={} text_opacity={}"
+                        + " text_color={} bg={} border_color={} outline_width={} outline_style={}"
+                        + " outline_color={} focus={} progress={} shadow={}",
+                oneDecimal(hintRect == null ? 0.0d : hintRect.x),
+                oneDecimal(hintRect == null ? 0.0d : hintRect.y),
+                oneDecimal(hintRect == null ? 0.0d : hintRect.width),
+                oneDecimal(hintRect == null ? 0.0d : hintRect.height),
+                textStyle == null ? "unset" : styleSafe(textStyle.display),
+                oneDecimal(textRect == null ? 0.0d : textRect.x),
+                oneDecimal(textRect == null ? 0.0d : textRect.y),
+                oneDecimal(textRect == null ? 0.0d : textRect.width),
+                oneDecimal(textRect == null ? 0.0d : textRect.height),
+                textStyle == null ? "unset" : styleSafe(textStyle.opacity),
+                textStyle == null ? "unset" : styleSafe(textStyle.color),
+                hintStyle == null ? "unset" : styleSafe(hintStyle.backgroundColor),
+                hintStyle == null ? "unset" : styleSafe(hintStyle.borderColor),
+                hintStyle == null ? "unset" : styleSafe(hintStyle.outlineWidth),
+                hintStyle == null ? "unset" : styleSafe(hintStyle.outlineStyle),
+                hintStyle == null ? "unset" : styleSafe(hintStyle.outlineColor),
+                "ctl-hint".equals(currentRevealFocus()) ? 1 : 0,
+                clampedProgressText(HINT_REVEAL.progress()), shadow);
+    }
+
     /**
      * 这一击落在控制条 / 倍速芯片上吗？落在就执行并返回 {@code true}（调用方要 {@code setCanceled}，别让世界也吃到）。
      *
@@ -1106,9 +1439,10 @@ public final class AuiHud {
     private static List<String> rootIds(String path) {
         return switch (path) {
             // Item 298：控制条那一排也要在 RECT- 日志里读得到（判据点它的中心，得先知道矩形）。
-            // Item 412：展开按钮与 5 档容器也出 RECT（门禁要点展开按钮、要看展开前后 5 档的可见性）。
+            // Item 412 / 408：展开按钮、5 档容器与 hover 展开的标签 / 提示文字也出 RECT；默认 display:none 的由 logRect 跳过。
             case STATUS_PATH -> List.of("status", "ctl", "ctl-speed-toggle", "ctl-speed-menu", "ctl-speed-0",
-                    "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint");
+                    "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint",
+                    "chip-cities", "chip-armies", "cities-label", "armies-label", "ctl-hint-text");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
             case RoyalHud.PATH -> List.of("wb-throne", "wb-coronation", "wb-bulletin");

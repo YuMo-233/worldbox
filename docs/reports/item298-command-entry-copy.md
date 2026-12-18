@@ -16,8 +16,8 @@
 - `#ctl-year`：一次推进 360 天（界面口径 1 年 = 360 天，**与 `/worldbox time jump 1y` 的 365 天不是同一把尺**，
   两个口径都只在代码注释与本报告里写死，界面上不混用）；
 - `#ctl-dur`：常驻「剩 X 天（约 Y 分钟）」，速度一变跟着变；
-- 鼠标压到控制条可点格或顶栏倍速芯片上，`#ctl-hint` 立即显示对应说明（`worldbox.hud.ctl.hint.*`）；
-  移开就隐藏，整行不占位。逐帧算鼠标位置，不走 AUI 的 hover 事件（它只绑过 click/keydown）。
+- 鼠标压到控制条可点格或顶栏倍速芯片上，`#ctl-hint` 立即显示对应说明（`worldbox.hud.ctl.hint.*`），默认 idle 挂 `wb-hidden` 整行不占位；说明文字随 hover 或 `H` 焦点向右展开（Item 408），鼠标移开且没有焦点时收回。
+  悬停仍由 AuiHud 逐帧算鼠标位置，不走 AUI 的 hover 事件（它只绑过 click/keydown）。
 
 命中规则：控制条整条 `pointer-events:none`（不能吃世界左键点击），由 AuiHud 自算包围盒判定。
 非房主点档位/跳年，回执是「只有房主能改流速」，不是静默失败。
@@ -114,7 +114,7 @@
 亮绿地表上读不出来。`HudResources.UI_VERSION` 22 → 23：样式变了，页面得重载。
 
 判据多一条硬断言：可点的 7 格（`ctl-speed-0/1/2/4/8`、`ctl-year`；`chip-speed` 不在场景清单里）里最小的也必须 ≥ 28×20；
-`#ctl`（容器）、`#ctl-dur`、`#ctl-hint`（只读文字）不参与这条。`ControlBarTest` 的行几何同步换成 30 宽 / 间隔 4 / 行高 20。
+`#ctl`（容器）、`#ctl-dur`（只读文字）、`#ctl-hint`（可展开的只读提示）不参与这条。`ControlBarTest` 的行几何同步换成 30 宽 / 间隔 4 / 行高 20。
 
 新读数（visual.yml run 49482893216，`verdict=PASS`）：`ctl-speed-0 = 36.0×20.0`、`ctl-speed-1/2/4/8 = 30.2×20.0`、
 `ctl-year = 44.7×20.0`；三下 tap 仍 `mode=hook`，跳年 +422 天。图：`docs/debug_shots/01-hud.png`（8× 高亮、剩 1800 天）、

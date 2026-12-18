@@ -61,7 +61,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 ```
 
 页面的解包清单与图标清单在 `HudResources.java:69-90`（`UI_FILES`）与 `HudResources.java:93-99`（`ICON_NAMES`）；
-解包版本号是 `HudResources.java:61` 的 `UI_VERSION = "26"`，页面内容一改必须升版才会重新解包。
+解包版本号是 `HudResources.java:72` 的 `UI_VERSION = "29"`。页面与样式的内容指纹会写进 `hud/version.txt`，内容变化后下次启动自动重拷；只有要强制所有客户端重新解包时才手工升版。
 
 下面逐个界面。字段固定为：**名字 / 玩家怎么打开 / 源码 / 关联资源**。
 
@@ -70,9 +70,8 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 - 名字：`status.html`，class `wb-status`，一行 chip（天数 / 速度 / 城市 / 军队 / 时钟 / 人口等）。
 - 打开方式：进沙盘维度且快照 `hud=true` 即常驻，无按键；文档由 `AuiHud.tick()` 建，`AuiHud.java:156` `statusDoc = Document.create(STATUS_PATH)`。
 - 源码：`AuiHud.java:45`（路径）、`AuiHud.java:156`（建）、`AuiHud.java:74` `updateStatus(snapshot)`；拆在 `AuiHud.java:132-135`。
-- 资源：`pages/hud/status.html`（56 行）；样式 `.wb-status` `hud.css:66`、`.wb-chip` `hud.css:86`、`.wb-ico` `hud.css:54`。
-- 控制条：顶栏 `#chip-speed` 常显倍速读数，点一下循环下一档（`status.html:19-22`、`ControlBar.java:51-52`）。点「速度 ▾」展开 / 收起默认隐藏的 5 档菜单，按钮上带当前档（如「速度 4× ▾」）；「+1 年」与剩余时长仍在控制条上（`status.html:42-54`）。
-- 悬停说明：鼠标压到控制条可点格或倍速芯片上才显示 `#ctl-hint`，移开后不占位（`status.html:53`、`AuiHud.java:1055-1102`）。
+- 交互 / 控制条：顶栏 `#chip-speed` 常显倍速读数，点一下循环下一档（`status.html:19-22`、`ControlBar.java:51-52`）；点「速度 ▾」展开 / 收起默认隐藏的 5 档菜单，按钮上带当前档（如「速度 4× ▾」）；「+1 年」与剩余时长仍在控制条上（`status.html:42-54`）。城市 / 军队 chip 默认只显示图标与数值，悬停或获得键盘焦点时展开标签；控制条旁的 `#ctl-hint` 默认挂 `wb-hidden` 不占位，鼠标压到控制条可点格或倍速芯片才显示，说明文字随 hover 或 `H` 焦点向右展开（`status.html:23-32`、`status.html:41-49`；动效见 `docs/ui/design-language.md` §8.1）。
+- 资源：`pages/hud/status.html`（58 行）；样式 `.wb-status` `hud.css:66`、`.wb-chip` `hud.css:86`、`.wb-ico` `hud.css:54`。
 
 ### 1.2 左侧城市信息面板 `#panel`（文件是 selection.html）
 
@@ -483,6 +482,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | `P` | 有上帝权限、未开其他界面且处于完整面板时，展开并聚焦固定钮；再按一次移除焦点 | `SandboxInputHandler.java:241-244` |
 | `Enter` / 小键盘 `Enter` / 空格 | 固定钮有焦点时切换固定 | `SandboxInputHandler.java:245-248` |
 | `Esc` | 关闭全屏界面（`ApricityScreen` 体系） | `DiplomacyKeys.java:62` 注释 |
+| `H` | 顶栏焦点轮转：城市 → 军队 → 提示 → 清焦点；有打开的界面或其他 AUI 文档持有焦点时不触发 | `AuiHud.java:1156-1186` |
 
 ### 6.2 点击目标（每个都是被玩家/脚本点到的 id）
 
@@ -524,7 +524,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 
 ### 6.6 输入框 / 文本输入
 
-- 现状：AUI 页面里**没有 `<input>` 文本输入元素**，唯一接收键盘的是全屏两页的 body 级 `keydown`（`GameSetupScreen.java:127`、`GameSetupScreen.java:156`）；外交面板的「反提案附言」「威胁信」走的是按钮点选 + 服务器回话，不是输入框（`DiplomacyScreen.java:358` 的动作表）。
+- 现状：AUI 页面里**没有 `<input>` 文本输入元素**，顶栏也通过 body 级 `keydown` 处理 `H` 键焦点轮转（`AuiHud.java:1139-1149`），不接收文本输入；外交面板的「反提案附言」「威胁信」走的是按钮点选 + 服务器回话，不是输入框（`DiplomacyScreen.java:358` 的动作表）。
 - 改版若新增输入框，注意 `ApricityUI` 的既有坑收录在 `docs/debug_md/`：清空输入框要把光标归零、回车要在页面里挂 `keydown`（见 `docs/debug_md/INDEX.md` 的界面坑条目）。
 
 ### 6.7 遮挡与命中框（改了就会点不到）

@@ -20,12 +20,14 @@
             <img class="wb-ico" src="/worldbox/icons/speed.png" alt="">
             <span class="wb-txt" id="speed">1×</span>
         </div>
-        <div class="wb-chip">
+        <div class="wb-chip" id="chip-cities">
             <img class="wb-ico" src="/worldbox/icons/city.png" alt="">
+            <span class="wb-chip-label" id="cities-label"><translation>worldbox.hud.status.cities.label</translation></span>
             <span class="wb-txt" id="cities">0</span>
         </div>
-        <div class="wb-chip">
+        <div class="wb-chip" id="chip-armies">
             <img class="wb-ico" src="/worldbox/icons/army.png" alt="">
+            <span class="wb-chip-label" id="armies-label"><translation>worldbox.hud.status.armies.label</translation></span>
             <span class="wb-txt" id="armies">0</span>
         </div>
         <div class="wb-chip" id="chip-countdown">
@@ -50,7 +52,7 @@
         </div>
         <div class="wb-ctl-btn wb-ctl-year" id="ctl-year"><translation>worldbox.hud.ctl.year</translation></div>
         <div class="wb-ctl-dur" id="ctl-dur"><translation>worldbox.hud.dash</translation></div>
-        <div class="wb-ctl-hint wb-hidden" id="ctl-hint"></div>
+        <div class="wb-ctl-hint wb-hidden" id="ctl-hint"><span class="wb-hint-mark" aria-hidden="true">?</span><span class="wb-hint-text" id="ctl-hint-text"></span></div>
     </div>
 </body>
 </html>
