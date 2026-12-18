@@ -280,7 +280,7 @@ public final class SandboxSim implements SimView, SimControl {
     public boolean isSettleable(int x, int z) { return site.isSettleable(this, x, z); }
     public int foundCityForce(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, false); }
     public boolean pollAdvance() { return loop.pollAdvance(this); }
-    static int daysForTicks(int speed, long ticks) { if (speed <= 0 || ticks <= 0L) { return 0; } return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X); }
+    public static int daysForTicks(int speed, long ticks) { if (speed <= 0 || ticks <= 0L) { return 0; } return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X); }
     public int pendingJumpDays() { return this.state.pendingJumpDays; }
      public void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
      public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }

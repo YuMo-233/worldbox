@@ -13,7 +13,7 @@ package com.yumo233.worldbox.sim.internal;
 public record CityGrowth(int cityId, int popBefore, int popAfter, int tierBefore, int tierAfter) {
 
     /** 只升级了等级、人口没动形式上的事件。 */
-    boolean tierChanged() {
+    public boolean tierChanged() {
         return tierAfter != tierBefore;
     }
 

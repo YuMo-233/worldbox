@@ -50,7 +50,7 @@ public final class EventLog {
     }
 
     /** 历史总条数（含已被挤掉的）。 */
-    long addedCount() {
+    public long addedCount() {
         return added;
     }
 
@@ -58,7 +58,7 @@ public final class EventLog {
      * 最近 {@code n} 条，<b>按时间正序</b>（最早的在最前）。{@code n <= 0} 返回空表；
      * {@code n} 大于现有条数就全给。
      */
-    List<SimEvent> recent(int n) {
+    public List<SimEvent> recent(int n) {
         if (n <= 0 || size == 0) {
             return List.of();
         }
