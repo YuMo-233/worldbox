@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.client.ui;
 
 
+import java.nio.ByteBuffer;
+
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.BufferUtils;
@@ -174,7 +176,7 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
             frameReady = true;
             return;
         }
-        org.lwjgl.BufferUtils.ByteBuffer pixels = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+        ByteBuffer pixels = BufferUtils.createByteBuffer(w * h * 4);
         GL11.glReadPixels(0, 0, w, h, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixels);
         pixels.asFloatBuffer().get(depth);
         depthWidth = w;
