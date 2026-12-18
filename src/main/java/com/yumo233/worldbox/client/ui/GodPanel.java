@@ -127,6 +127,8 @@ public final class GodPanel {
     private static String hoverId = "";
     /** 名字条上一帧是不是画着的（用来在它淡到 0 时打一次性 {@code [god-toast] gone}）。 */
     private static boolean nameBarShown;
+    /** Item 386：上帝段的次级层（显示设置 + 笔刷档位）是否翻开。默认收起，点工具行「设置」翻开。 */
+    private static boolean secondaryOpen;
     /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
     private static String placementKey = "";
 
@@ -653,13 +655,28 @@ public final class GodPanel {
                 root.getClassList().remove("wb-god-detail");
             }
         }
-        // 显示设置栏（god-settings）永远可见；上帝段（tab/格/回话/快捷栏）没权限就整组藏起来。
-        setHidden(doc.getElementById("god-settings"), false);
+        // 近景单条快捷栏不算「完整面板」：次级层跟着收起来，免得从俯瞰切近景时还挂着没合上的设置。
+        if (!full) {
+            secondaryOpen = false;
+        }
+        // Item 386：主视图只留「分类行 + 能力格/工具行」两行；显示设置与笔刷档位收进次级层
+        // （god-settings / god-brush），上帝段默认收起，点工具行「设置」翻开；非上帝段始终展开。
+        setHidden(doc.getElementById("god-main"), !godActions || !full);
         setHidden(doc.getElementById("god-bar"), !godActions || full);
         setHidden(doc.getElementById("god-cats"), !godActions || !full);
         setHidden(doc.getElementById("god-grid"), !godActions || !full);
-        // Item 313：笔刷三行跟能力格同进同出（近景只画快捷栏，俯瞰/详情才给选档）。
-        setHidden(doc.getElementById("god-brush"), !godActions || !full);
+        setHidden(doc.getElementById("god-settings"), godActions && !secondaryOpen);
+        // Item 313：笔刷三行跟能力格同进同出；次级层合上（secondaryOpen=false）时先藏笔刷。
+        setHidden(doc.getElementById("god-brush"), (!godActions || !full) || !secondaryOpen);
+        setHidden(doc.getElementById("god-settings-toggle"), !godActions);
+        Element settingsToggle = doc.getElementById("god-settings-toggle");
+        if (settingsToggle != null) {
+            if (secondaryOpen) {
+                settingsToggle.getClassList().add("wb-selected");
+            } else {
+                settingsToggle.getClassList().remove("wb-selected");
+            }
+        }
         // Item 295：回话行只跟「有没有上帝权限」走，不跟「是不是完整面板」走（近景也要看得见）。
         setHidden(doc.getElementById("god-msg"), !godActions);
     }
@@ -1057,14 +1074,21 @@ public final class GodPanel {
             dy = lastPlaced.y() - rootRect.y;
         }
         // 显示设置栏（Item 249）：图层三选一 + 名牌 / HUD 开关，对所有人可点，
-        // 跟 godActions 无关；图例只是读数，不给命中框。
-        addBox("god-layer-kingdom", doc.getElementById("god-layer-kingdom"), dx, dy);
-        addBox("god-layer-alliance", doc.getElementById("god-layer-alliance"), dx, dy);
-        addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
-        addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
-        addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
-        // Item 295：折叠开关在设置栏里，与上帝权限无关，但必须进命中框，否则点不中、收不起来。
-        addBox("god-collapse", doc.getElementById("god-collapse"), dx, dy);
+        // 跟 godActions 无关；图例只是读数，不给命中框。Item 386：上帝段里收进次级层，
+        // 合上时干脆不收框（子节点没有 wb-hidden，光靠 addBox 跳不过去）。
+        boolean settingsShown = !godActions || secondaryOpen;
+        if (settingsShown) {
+            addBox("god-layer-kingdom", doc.getElementById("god-layer-kingdom"), dx, dy);
+            addBox("god-layer-alliance", doc.getElementById("god-layer-alliance"), dx, dy);
+            addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
+            addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
+            addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
+        }
+        // Item 386：工具行（设置 / 折叠）只在完整上帝面板里画，命中框跟着显隐走。
+        if (godActions && full) {
+            addBox("god-collapse", doc.getElementById("god-collapse"), dx, dy);
+            addBox("god-settings-toggle", doc.getElementById("god-settings-toggle"), dx, dy);
+        }
         if (!godActions) {
             // 没上帝权限：上帝段的节点还挂在 DOM 上但全挂了 wb-hidden，addBox 自己会跳过；
             // 这里直接不收，免得白跑一遍 getBoundingClientRect。
@@ -1087,13 +1111,16 @@ public final class GodPanel {
             }
             // Item 313：笔刷档位（半径一行 / 强度一行 / 自定义一行）。跟能力格一样按页面 id 收框，
             // 云端脚本照 `[worldbox] [god-hitbox] god-brush-r-24 cx=…` 就能点。
-            for (int radius : GodBrush.RADIUS_PRESETS) {
-                addBox(brushRadiusId(radius), doc.getElementById(brushRadiusId(radius)), dx, dy);
+            // Item 386：笔刷收进次级层，次级层合上（settingsShown=false）时不收框。
+            if (settingsShown) {
+                for (int radius : GodBrush.RADIUS_PRESETS) {
+                    addBox(brushRadiusId(radius), doc.getElementById(brushRadiusId(radius)), dx, dy);
+                }
+                for (int amount : GodBrush.AMOUNT_PRESETS) {
+                    addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
+                }
+                addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
             }
-            for (int amount : GodBrush.AMOUNT_PRESETS) {
-                addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
-            }
-            addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
         if (dump.equals(boxesDump)) {
@@ -1359,6 +1386,14 @@ public final class GodPanel {
                 WorldBoxMod.LOGGER.info("[worldbox] [maplayer] layer={} （{}）from=god-panel",
                         mode.id(), mode.label());
             }
+            return;
+        }
+        // Item 386：工具行「设置」翻开 / 合上次级层（显示设置 + 笔刷档位）。只改显隐，不重建 DOM。
+        if (id.equals("god-settings-toggle")) {
+            secondaryOpen = !secondaryOpen;
+            message = "";
+            messageOk = true;
+            boxesDump = ""; // 可见按钮换了，下一 tick 必须重打命中框
             return;
         }
         if (id.startsWith("god-toggle-")) {
