@@ -35,12 +35,12 @@
 
 新增：
 
-- `ci/visual/scenario/worldbox/prep-iris.sh`：在 `prep-yumoai.sh` 基础上把 Iris jar 放进 `$VB_RUN_DIR/mods`，把 MakeUp zip 放进 `$VB_RUN_DIR/shaderpacks`，写 `config/iris.properties`（`enableShaders=true`、`shaderPack=MakeUp-UltraFast-9.6b.zip`，不写 `allowUnknownShaders`）。
-- `tools/iris_scene.py`：等客户端 → 新建 `iris-compat` 世界（seed 20261218）→ `worldbox enter` / `setup go` / 冻结模拟、时间、天气、清 HUD 与面板 → 等 `[iris-compat] ... active=true` → 拍 `iris-overview.png`（Y=430 俯瞰远景区）与 `iris-near.png`（Y=120 近景 LOD 覆盖区）→ 写 `readings.json`（含日志证据与两张图统计）。
+- `ci/visual/scenario/worldbox/prep-iris.sh`：在 `prep-yumoai.sh` 基础上把 Iris jar 放进 `$VB_RUN_DIR/mods`，把 MakeUp zip 放进 `$VB_RUN_DIR/shaderpacks`，写 `config/iris.properties`（`enableShaders=true`、`shaderPack=MakeUp-UltraFast-9.6b.zip`，不写 `allowUnknownShaders`），并把 `run/options.txt` 的 `renderDistance` 提到 20、`simulationDistance` 保持 12。
+- `tools/iris_scene.py`：等客户端 → 新建 `iris-compat` 世界（seed 20261218）→ `worldbox enter` / `setup go` / 冻结模拟、时间、天气、清 HUD 与面板 → 等 `[iris-compat] ... active=true` → 拍 `iris-overview.png`（Y=230 俯瞰，靠 `renderDistance:20` 保证中心地面落在原版区块与雾内）与 `iris-near.png`（Y=120 近景）→ 写 `readings.json`（含日志证据与两张图统计）。俯瞰等待从 12s 提到 20s，近景从 10s 提到 12s。
 - `ci/visual/scenario/worldbox/iris.sh`：调 `tools/iris_scene.py`，输出 `scene-run.txt` / `timing.txt`。
-- `ci/visual/scenario/worldbox/iris-gate.sh` + `iris_gate.py`：判据 —— 日志有 `[iris-compat] ... active=true`、有 `Using shaderpack: ... MakeUp`、有 `terrain pass-through`、无 `Failed to create shader rendering pipeline` / `disabling shaders` / 崩溃标记；两张图存在且 `non_black >= 0.5`、`mean_lum >= 20`（与 far-tint-gate 同口径）；输出 `iris-gate.txt` 与 `verdict=PASS/FAIL`。
+- `ci/visual/scenario/worldbox/iris-gate.sh` + `iris_gate.py`：判据 —— 日志有 `[iris-compat] ... active=true`、有 `Using shaderpack: ... MakeUp`、有 `terrain pass-through`、无 `Failed to create shader rendering pipeline` / `disabling shaders` / 崩溃标记；两张图存在且 `non_black >= 0.5`、`mean_lum >= 20`（与 far-tint-gate 同口径）；再加语义判据：overview 必须真的看见地形（`terrain_frac >= 0.15`、`edge_density >= 0.02`、`terrain_lum_std >= 10`），near 必须有可测出的明暗/阴影对比（`terrain_frac >= 0.15`、`edge_density >= 0.03`、`shadow_frac >= 0.03`、`bright_frac >= 0.02`）；输出 `iris-gate.txt` 与 `verdict=PASS/FAIL`。
 
-调用参数（待云端跑后补 run 号与 verdict）：
+调用参数与最终结果：
 
 ```
 gh workflow run visual.yml --ref feat/item384-iris-compat \
@@ -50,7 +50,11 @@ gh workflow run visual.yml --ref feat/item384-iris-compat \
   -f timeout_minutes=90
 ```
 
-产物路径（云端工作区，待跑后核）：`build/cloud-iris/shots/iris-overview.png`、`build/cloud-iris/shots/iris-near.png`、`build/cloud-iris/readings.json`、`build/cloud-iris/iris-gate.txt`。
+- Iris visual：run [50355472246](https://github.com/YuMo-233/worldbox/actions/runs/50355472246)，artifact `visual-worldbox-900`，`verdict=PASS`。
+- far-tint 回归：run [50355479053](https://github.com/YuMo-233/worldbox/actions/runs/50355479053)，artifact `visual-worldbox-901`，`success`。
+- Build & GameTest：run [50355482912](https://github.com/YuMo-233/worldbox/actions/runs/50355482912)，`build` / `game-test (sandbox=512)` / `game-test (sandbox=1024)` 三 job 全绿。
+
+产物路径（云端 artifact）：`visual-worldbox-900/worldbox/iris/shots/iris-overview.png`、`visual-worldbox-900/worldbox/iris/shots/iris-near.png`、`visual-worldbox-900/worldbox/iris/readings.json`、`visual-worldbox-900/worldbox/iris/iris-gate.txt`。
 
 ## 4. 已知边界
 
@@ -58,3 +62,11 @@ gh workflow run visual.yml --ref feat/item384-iris-compat \
 - CI 仅用 MakeUp-UltraFast-9.6b（LGPL-3.0）做 llvmpipe 结构烟测；其他光影包 / 真实显卡观感需本机另行验收。
 - jar 与 zip 不入库：prep 脚本在云端运行时从 Modrinth CDN 下载；`allowUnknownShaders` 未启用。
 - 本 PR 仅开分支提交，**不合并**；由监工在 CI 绿后合并。
+
+## 5. 返工后的云端读数
+
+- 俯瞰图 `visual-worldbox-900/worldbox/iris/shots/iris-overview.png`：854×480，`non_black=0.9875`，`mean_lum=124.51`；语义读数 `terrain_frac=0.3211`、`edge_density=0.0251`、`terrain_lum_std=15.95`。Y=230 机位 + `renderDistance:20` 后，中心地面距相机约 160 格，落在 20×16=320 格渲染半径与约 240 格雾起始之内。
+- 近景图 `visual-worldbox-900/worldbox/iris/shots/iris-near.png`：854×480，`non_black=0.9909`，`mean_lum=98.64`；语义读数 `terrain_frac=0.9244`、`edge_density=0.1299`、`terrain_lum_std=28.78`、`shadow_frac=0.0920`、`bright_frac=0.0521`。光影下的明暗/阴影区域可测出。
+- 旧空图对照：上一版 `iris-overview.png` 虽然 `non_black=0.9897`、`mean_lum=132.16`，但 `terrain_frac=0.0151`、`edge_density=0.0116`，新语义判据直接 FAIL；新图同一判据 PASS。
+- 近景右侧纯黑斜带：旧图 `lum<5` 最大连通块 3558 px，bbox x657-833、y84-198；最终图同阈值最大连通块仅 142 px，bbox x371-393、y238-260。黑带随 `renderDistance` 12→20 消失，定性为视野边缘区块覆盖不足的空带，不是 MakeUp 阴影痤疮。
+- Plan A 远景边界：光影在用时本模组不画自有远景 LOD，俯瞰能看到多远受原版 `renderDistance` 与雾约束；本次用 Y=230 + `renderDistance:20` 覆盖中心沙盘，更高机位或更大地形仍会进入雾/天空。
