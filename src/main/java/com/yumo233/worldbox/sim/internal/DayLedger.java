@@ -2,6 +2,8 @@ package com.yumo233.worldbox.sim.internal;
 
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
 
 /**
  * 每日城市结算（ADR 0028 S5）：产出/消费/粮/人口/幸福/科技/等级与成长事件。
@@ -134,4 +136,6 @@ final class DayLedger {
         // 但直接调 updateCityDaily 的地方（测试 / 手动结算）也能立刻拿到一致的职业。
         this.sim.syncDuties(city);
     }
+
+void notePopulationMilestones(SandboxSim sim, City city, int populationBefore) { for (int milestone : sim.POPULATION_MILESTONES) { if (populationBefore < milestone && city.population >= milestone) { sim.emit(SimEventKind.POPULATION_MILESTONE, city.polityId, 0, city.x, city.z, SimEvent.KEY_POPULATION_MILESTONE, city.name, milestone); } } }
 }

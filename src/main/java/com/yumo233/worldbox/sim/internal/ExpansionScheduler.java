@@ -96,4 +96,6 @@ final class ExpansionScheduler {
     int maxCities() {
         return Math.max(16, (int) ((long) config.size() * config.size() / 8192L));
     }
+
+public void orderExpand(SandboxSim sim, int cityId) { sim.requireCity(cityId); sim.state.expandRequested.add(cityId); }
 }

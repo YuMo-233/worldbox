@@ -426,4 +426,6 @@ final class SimStateCodec {
         }
         return max + 1;
     }
+
+public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTarget = null; sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; System.arraycopy(sim.newAchievements(), 0, sim.state.achievements, 0, SimAchievement.COUNT); sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
 }

@@ -5,6 +5,8 @@ import java.util.Map;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimRules;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 日结（ADR 0028 S8b）：每个游戏日推进一次的入口，及按顺序调用的日结步骤。
@@ -100,4 +102,6 @@ final class DailySettlement {
         this.sim.updateAchievements();
         this.sim.evaluateEnding();
     }
+
+public List<CityGrowth> drainGrowth(SandboxSim sim) { if (sim.state.growthQueue.isEmpty()) { return List.of(); } List<CityGrowth> out = new ArrayList<>(sim.state.growthQueue); sim.state.growthQueue.clear(); return out; }
 }

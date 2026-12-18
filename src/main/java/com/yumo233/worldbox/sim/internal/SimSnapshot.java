@@ -14,6 +14,8 @@ import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.sim.Stance;
+import java.util.ArrayList;
+import com.yumo233.worldbox.sim.SimEventKind;
 
 /**
  * {@link SandboxSim#snapshot()} 的产物：把所有集合深拷贝一份，之后主线程怎么改都不影响它。
@@ -199,4 +201,11 @@ final class SimSnapshot implements SimView {
     public int settleMinDistance() {
         return settleMinDistance;
     }
+
+static void unlockAchievement(SandboxSim sim, String id) { int index = sim.achievementIndex(id); if (!sim.state.achievements[index].unlocked()) { sim.state.achievements[index] = new SimAchievement(id, true, sim.state.day); } }
+static void updateAchievements(SandboxSim sim) { if (!sim.state.achievements[sim.achievementIndex(SimAchievement.GREAT_CITY)].unlocked()) { for (City city : sim.state.cities.values()) { if (city.population >= sim.GREAT_CITY_POPULATION) { sim.unlockAchievement(SimAchievement.GREAT_CITY); break; } } } if (!sim.state.achievements[sim.achievementIndex(SimAchievement.FIRST_ALLIANCE)].unlocked() && !sim.state.diplomacy.alliances().isEmpty()) { sim.unlockAchievement(SimAchievement.FIRST_ALLIANCE); } }
+static void evaluateEnding(SandboxSim sim) { if (sim.state.ending != null) { return; } List<SimEnding.ScoreRow> board = sim.scoreboard(); if (sim.state.polities.size() == 1) { int survivorId = sim.state.polities.keySet().iterator().next(); SimEvent lastKill = sim.lastPolityDestroyed(); sim.state.ending = new SimEnding(SimEnding.Kind.LAST_POLITY, sim.state.day, survivorId, sim.polityName(survivorId), lastKill == null ? 0 : lastKill.polityId(), sim.killedName(lastKill), board.isEmpty() ? 0 : board.get(0).score(), board, sim.chronicle()); sim.unlockAchievement(SimAchievement.WORLD_UNITED); sim.setSpeed(0); } else if (sim.state.maxGameDays > 0 && sim.state.day >= sim.state.maxGameDays) { int winnerId = board.isEmpty() ? 0 : board.get(0).polityId(); int rivalId = board.size() >= 2 ? board.get(1).polityId() : 0; sim.state.ending = new SimEnding(SimEnding.Kind.TIME_UP, sim.state.day, winnerId, sim.nameOrEmpty(winnerId), rivalId, sim.nameOrEmpty(rivalId), board.isEmpty() ? 0 : board.get(0).score(), board, sim.chronicle()); sim.unlockAchievement(SimAchievement.TIME_SURVIVOR); sim.setSpeed(0); } }
+static List<SimEnding.ScoreRow> scoreboard(SandboxSim sim) { List<int[]> rows = new ArrayList<>(sim.state.polities.size()); for (Polity polity : sim.state.polities.values()) { int population = 0; for (int cityId : polity.cityIds) { City city = sim.state.cities.get(cityId); if (city != null) { population += city.population; } } rows.add(new int[]{polity.id, population, polity.cityIds.size()}); } rows.sort((a, b) -> { int scoreA = sim.scoreOf(a[1], a[2]); int scoreB = sim.scoreOf(b[1], b[2]); if (scoreA != scoreB) { return Integer.compare(scoreB, scoreA); } if (a[1] != b[1]) { return Integer.compare(b[1], a[1]); } return Integer.compare(a[0], b[0]); }); List<SimEnding.ScoreRow> out = new ArrayList<>(rows.size()); for (int i = 0; i < rows.size(); i++) { int[] row = rows.get(i); out.add(new SimEnding.ScoreRow(i + 1, row[0], sim.polityName(row[0]), sim.scoreOf(row[1], row[2]), row[1], row[2])); } return out; }
+static List<SimEnding.ChronicleRow> chronicle(SandboxSim sim) { List<SimEvent> recent = sim.state.events.recent(sim.CHRONICLE_ROWS); List<SimEnding.ChronicleRow> out = new ArrayList<>(recent.size()); for (SimEvent event : recent) { out.add(new SimEnding.ChronicleRow(event.day(), event.kind().ordinal(), event.polityId(), sim.nameOrDash(event.polityId()))); } return out; }
+static SimEvent lastPolityDestroyed(SandboxSim sim) { List<SimEvent> recent = sim.state.events.recent(EventLog.MAX_EVENTS); for (int i = recent.size() - 1; i >= 0; i--) { if (recent.get(i).kind() == SimEventKind.POLITY_DESTROYED) { return recent.get(i); } } return null; }
 }

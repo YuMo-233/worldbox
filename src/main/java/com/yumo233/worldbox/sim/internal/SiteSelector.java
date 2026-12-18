@@ -7,6 +7,8 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.CityPolicy;
 
 /**
  * 殖民落点（item 210）：落点登记、合法性判据、自动选点与建城（ADR 0028 S6）。
@@ -226,4 +228,7 @@ final class SiteSelector {
                 cityName, polity.name);
         return id;
     }
+
+public void setCityPolicy(SandboxSim sim, int cityId, CityPolicy policy) { if (policy == null) { throw new IllegalArgumentException("城策不能为空"); } City city = sim.requireCity(cityId); city.policy = policy; int outStrength = 0; for (Army army : sim.state.armies.values()) { if (army.homeCityId == city.id) { outStrength += army.strength; } } city.troops = SimRules.garrisonWithTribute( SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength); }
+public boolean isSettleable(SandboxSim sim, int x, int z) { if (!sim.isSiteLegal(x, z)) { return false; } for (City existing : sim.state.cities.values()) { if (existing.x == x && existing.z == z) { return false; } } return true; }
 }
