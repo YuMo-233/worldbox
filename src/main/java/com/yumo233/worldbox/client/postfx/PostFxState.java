@@ -152,12 +152,14 @@ public final class PostFxState {
         sparkHoldUntilNanos = System.nanoTime() + holdMillis * 1_000_000L;
     }
 
-    public static int sparkX() {
-        return sparkX;
+    /** 世界坐标传进 uniform 必须是 float：int 会落到 Uniform.set(int, int) 那个重载，
+     *  在 float uniform 上 intValues 缓冲是 null，直接空指针崩渲染线程。 */
+    public static float sparkX() {
+        return (float) sparkX;
     }
 
-    public static int sparkZ() {
-        return sparkZ;
+    public static float sparkZ() {
+        return (float) sparkZ;
     }
 
     public static void clearSpark() {
