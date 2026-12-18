@@ -5,6 +5,7 @@ import com.yumo233.worldbox.sim.internal.SiteSelector.SiteChoice;
 import java.util.ArrayList;
 import java.util.List;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimRules;
 
 /**

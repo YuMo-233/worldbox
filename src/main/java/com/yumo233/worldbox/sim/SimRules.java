@@ -736,7 +736,7 @@ public final class SimRules {
     }
 
     /** Item 402：这一格是不是隘口 —— 能建城，且横向或纵向两侧都被不可建地形夹住。 */
-    static boolean isPassTile(SimTerrain terrain, int x, int z) {
+    public static boolean isPassTile(SimTerrain terrain, int x, int z) {
         if (terrain == null || !terrain.isSettleable(x, z)) {
             return false;
         }
@@ -757,7 +757,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对 AI 宣战兵力门槛的影响（太平 1.0 / 争雄 0.75 / 乱世 0.5）。 */
-    static double difficultyWarForceRatio(int difficulty) {
+    public static double difficultyWarForceRatio(int difficulty) {
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
                 return 0.75d;
@@ -769,7 +769,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对自动分城冷却的影响（太平 100% / 争雄 75% / 乱世 50%）。 */
-    static int difficultyExpandCooldownDays(int base, int difficulty) {
+    public static int difficultyExpandCooldownDays(int base, int difficulty) {
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
                 return Math.max(1, base * 3 / 4);
@@ -781,7 +781,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对备战期的影响（太平照规则值 / 争雄 -1 天 / 乱世 -2 天，夹在 3~7）。 */
-    static int difficultyWarPrepDays(int base, int difficulty) {
+    public static int difficultyWarPrepDays(int base, int difficulty) {
         int prep = base;
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
@@ -797,7 +797,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对宣战门槛的影响（仁君 1.0 / 霸主 0.8 / 守成 1.25 / 外交家 1.2）。 */
-    static double doctrineWarForceRatio(String doctrine) {
+    public static double doctrineWarForceRatio(String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return 0.8d;
         }
@@ -822,7 +822,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对自动结盟声望门槛的影响（外交家 -20，其余不变）。 */
-    static int doctrineAllianceRenownMin(String doctrine) {
+    public static int doctrineAllianceRenownMin(String doctrine) {
         if (Polity.DOCTRINE_DIPLOMAT.equals(doctrine)) {
             return Math.max(0, AI_ALLIANCE_RENOWN_MIN - 20);
         }
@@ -830,7 +830,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格的宣战措辞前缀；默认仁君返回空串，保持旧公告逐字不变。 */
-    static String doctrineWarCry(String doctrine) {
+    public static String doctrineWarCry(String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return "【霸主】顺我者昌；";
         }
