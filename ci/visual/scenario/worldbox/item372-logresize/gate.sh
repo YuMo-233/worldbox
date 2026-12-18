@@ -23,7 +23,7 @@ ELD="$REPO/src/main/java/com/yumo233/worldbox/client/ui/EventLogDrag.java"
 ELDT="$REPO/src/test/java/com/yumo233/worldbox/client/ui/EventLogDragTest.java"
 
 # 读数字：场景用 "  reading <key> <v1> [v2 v3 v4]" 落盘，这里按 key 取第 n 列。
-rv(){ awk -v k="$1" -v i="${2:-3}" '$1==""{next} $1=="reading" && $2==k {print $i; exit}' "$RESULT"; }
+rv(){ awk -v k="$1" -v i="${2:-3}" '{ sub(/.*reading /, "reading "); if ($1=="reading" && $2==k) { print $i; exit } }' "$RESULT"; }
 
 echo "== A 静态存在性 =="
 [ -f "$HTML" ] && ok "eventlog.html 存在" || bad "eventlog.html 不存在"
@@ -68,7 +68,7 @@ else skip "拖动前后高度读数不全"
 fi
 
 echo "== D 夹边：上限不越界、下限 ≥3 行 =="
-B3Y=$(rv box03 3); H3=$(rv height03)
+B3Y=$(rv box03 4); H3=$(rv height03)
 if [ -n "$B3Y" ] && [ -n "$H3" ] && [ -n "$VH" ]; then
     BOTTOM=$((B3Y + H3)); LIMIT=$((VH - 60))
     if [ "$BOTTOM" -le "$LIMIT" ]; then ok "上限夹边：底边 $BOTTOM ≤ 视口底留白 $LIMIT（不越界）"; else bad "上限夹边失败：底边 $BOTTOM > $LIMIT"; fi
