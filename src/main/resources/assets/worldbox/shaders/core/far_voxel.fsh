@@ -33,6 +33,11 @@ void main() {
             discard;
         }
     }
+    // Item 384 Phase A：三个效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
+    if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5) {
+        fragColor = vec4(vColor.rgb, 1.0);
+        return;
+    }
     // 水面顶点 alpha 编码（Item 384 Phase A）：144 + 档位*32 + 岸线 16；陆地 alpha = 255。
     // 默认开关关闭时只走 color = vColor.rgb 原样直出，旧场景逐像素不变。
     float alphaByte = floor(vColor.a * 255.0 + 0.5);

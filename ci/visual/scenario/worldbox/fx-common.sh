@@ -76,6 +76,25 @@ fx_apply() { # 标签 命令...
     echo "  $label：${line:-（无 fx status）}"
 }
 
+# 等服务端线程从首轮区块扫描里腾出来：/worldbox sculpt 的 RPC 内部 30s 超时，
+# 扫描期间发会被判 timeout（命令其实稍后执行），场景不能把它当捏地形失败。
+wait_server_idle() {
+    local i reply
+    for ((i = 1; i <= 12; i++)); do
+        reply=$(VB_HTTP_TIMEOUT=45 vb_server_cmd '/list' 2>/dev/null || true)
+        case "$reply" in
+            *'"ok":true'*)
+                echo "  服务端就绪（第 ${i} 次探测）"
+                return 0
+                ;;
+        esac
+        echo "  服务端仍忙（第 ${i} 次探测未回），等 10 秒"
+        sleep 10
+    done
+    echo "  【服务端长时间未就绪】" >&2
+    return 1
+}
+
 # 进入新世界 + 沙盘维度 + 冻结天气时间。
 fx_enter_world() { # 世界名 种子
     local world="$1" seed="$2"
@@ -96,6 +115,7 @@ fx_enter_world() { # 世界名 种子
     srv '/execute in worldbox:sandbox run weather clear'
     cli '/yumoai hud off'
     sleep 1
+    wait_server_idle || true
 }
 
 fx_ui_hide() {

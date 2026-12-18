@@ -48,8 +48,12 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
+# shellcheck source=fx-common.sh
+. "$HERE/fx-common.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/pixel-bands}}"
+OUT_ARG="${1:-}"
+case "$OUT_ARG" in zh_cn|en_us) OUT_ARG="" ;; esac
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/pixel-bands}}"
 mkdir -p "$OUT"
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-pixel-bands}"
@@ -267,6 +271,8 @@ srv '/execute in worldbox:sandbox run weather clear'
 echo "== 关掉 yumoai 的黑横幅（客户端指令，不改 yumoai 代码） =="
 cli '/yumoai hud off'
 sleep 1
+echo "== 等服务端首轮区块扫描完成 =="
+wait_server_idle || true
 
 echo "== 铺三城 =="
 srv "/worldbox setup three $SEED"
