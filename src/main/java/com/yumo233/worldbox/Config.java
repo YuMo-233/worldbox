@@ -111,6 +111,25 @@ public class Config {
                     "Vertex-only radial lift; scenes must enable it explicitly.")
             .defineInRange("sandbox.viewParallax", 0.0, 0.0, 0.0020);
 
+    // ---- 俯瞰相机视角倾角（Item 423）----
+    // 俯瞰正交相机在「锁 yaw + 正俯 90°」之上叠加的视角旋转（改 view matrix，不是 2D 图像旋转）。
+    // 只在俯瞰段、且像素档位落在近段（vhh <= sandbox.pixelBandNearMax）时生效：中远 / 最远段是
+    // 正北朝上的世界锁死画布（sandbox_post.fsh 的 WorldLocked 分支按 yaw 采样、不含 pitch），
+    // 相机一倾就和画布错位，所以那两档保持正俯。倾角 0 = 逐像素回到改动前。
+    public static final ModConfigSpec.DoubleValue OVERVIEW_TILT_PITCH = BUILDER
+            .comment("俯瞰相机视角倾角：在正俯（pitch 90°）基础上「抬头」多少度，默认 15，范围 0 ~ 60。",
+                    "0 = 正俯（和改动前逐像素一致）；正值 = 抬头，能看到方块侧面/立面，产生立体感。",
+                    "Overhead ortho camera tilt: degrees to raise the view from straight-down (default 15, range 0-60).",
+                    "0 = straight down (pixel-identical to before); positive = raise. Applies in the near pixel band only.")
+            .defineInRange("sandbox.overviewTiltPitch", 15.0, 0.0, 60.0);
+
+    public static final ModConfigSpec.DoubleValue OVERVIEW_TILT_YAW = BUILDER
+            .comment("俯瞰相机 yaw 偏移：在锁定 yaw 基础上往右转多少度，默认 -10（= 往左 10°），范围 -180 ~ 180。",
+                    "正 = 从正上方看顺时针（往右），负 = 逆时针（往左）。",
+                    "Overhead ortho camera yaw offset from the locked yaw (default -10 = 10 degrees left, range -180..180).",
+                    "Positive = clockwise seen from above (right); negative = counter-clockwise (left).")
+            .defineInRange("sandbox.overviewTiltYaw", -10.0, -180.0, 180.0);
+
     public static final ModConfigSpec.BooleanValue SANDBOX_WATER_RIPPLE = BUILDER
             .comment("水面波纹扰动法线 + 太阳高光（默认关；需要质量档 MID 及以上）。",
                     "Water ripple normal perturbation + sun glints (default off; requires MID quality or above).")
