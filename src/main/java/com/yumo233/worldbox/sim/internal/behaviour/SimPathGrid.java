@@ -39,6 +39,11 @@ public final class SimPathGrid {
     /** 一步走不过去的格子。模拟层没有方块碰撞表时给「全都走得通」，由调用方按需替换。 */
     public interface Passable {
         boolean passable(int gx, int gz);
+
+        /** 从 {@code (fx,fz)} 走到本格是否安全；默认不设障碍（老的行为）。 */
+        default boolean stepOk(int fx, int fz, int gx, int gz) {
+            return true;
+        }
     }
 
     private final Passable passable;
@@ -89,14 +94,12 @@ public final class SimPathGrid {
                     }
                 }
             }
-            int here = surface(gx, gz);
-            int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-            for (int[] d : dirs) {
-                if (Math.abs(here - surface(gx + d[0], gz + d[1])) >= SimHazardRules.CLIFF_DROP) {
-                    return false;
-                }
-            }
             return true;
+        }
+
+        @Override
+        public boolean stepOk(int fx, int fz, int gx, int gz) {
+            return Math.abs(surface(gx, gz) - surface(fx, fz)) < SimHazardRules.CLIFF_DROP;
         }
 
         private SimHazardRules.Kind hazard(int x, int z) {
@@ -174,6 +177,9 @@ public final class SimPathGrid {
                 int nx = current.x + step[0] * CELL;
                 int nz = current.z + step[1] * CELL;
                 if (!this.passable.passable(nx, nz)) {
+                    continue;
+                }
+                if (!this.passable.stepOk(current.x, current.z, nx, nz)) {
                     continue;
                 }
                 long nk = key(nx, nz);

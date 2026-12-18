@@ -115,9 +115,9 @@ public class Item435EnvironmentRulesGameTest {
         for (SimPathGrid.Point p : cliffPath) {
             int gx = (int) Math.floor(p.x());
             int gz = (int) Math.floor(p.z());
-            if (gx >= 9 && gx <= 11) {
-                GameTestSupport.check(gz <= 7 || gz >= 13,
-                        "路径跨过了 4 格落差悬崖：点 (" + gx + "," + gz + ")");
+            if (gx == 10 && gz >= 9 && gz <= 11) {
+                GameTestSupport.check(false,
+                        "路径踩进了 4 格落差悬崖带：点 (" + gx + "," + gz + ")");
             }
         }
 
