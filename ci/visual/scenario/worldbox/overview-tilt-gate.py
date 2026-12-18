@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,11 @@ def load_rgb(p: Path) -> np.ndarray:
 def nonblack(img: np.ndarray) -> float:
     luma = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     return float((luma > 6.0).mean())
+
+
+def has_kv(text: str, key: str, value: str) -> bool:
+    """readings 里是否有 key = value（容忍 = 两边空白）。"""
+    return re.search(r"%s\s*=\s*%s(\s|$)" % (re.escape(key), re.escape(value)), text) is not None
 
 
 def main() -> int:
@@ -56,12 +62,17 @@ def main() -> int:
 
     readings_file = shot_dir / "tilt-readings.txt"
     readings = readings_file.read_text(encoding="utf-8", errors="replace") if readings_file.is_file() else ""
-    check("读数含默认倾角配置", ("overviewTiltPitch = 15.0" in readings) and ("overviewTiltYaw = -10.0" in readings),
+
+    check("默认配置 15 / -10 落盘", has_kv(readings, "overviewTiltPitch", "15.0") and has_kv(readings, "overviewTiltYaw", "-10.0"),
           "tilt-readings.txt 含 overviewTiltPitch = 15.0 与 overviewTiltYaw = -10.0")
-    check("读数含热重载后 0 倾角配置", ("overviewTiltPitch = 0.0" in readings) and ("overviewTiltYaw = 0.0" in readings),
+    check("热重载写入 0 / 0", has_kv(readings, "overviewTiltPitch", "0.0") and has_kv(readings, "overviewTiltYaw", "0.0"),
           "tilt-readings.txt 含 overviewTiltPitch = 0.0 与 overviewTiltYaw = 0.0")
-    check("像素档位 NEAR（倾角生效档）", "像素档位" in readings,
-          "读数里有像素档位行：%s" % (readings.strip().splitlines()[-1] if readings.strip() else "（空）"))
+    check("像素档位 NEAR（倾角生效档）", "近段(NEAR)" in readings,
+          "读数含 像素档位 近段(NEAR) 行")
+    check("默认倾角生效（俯仰 75 / 偏航 170）", "俯仰75° 偏航170°" in readings,
+          "机位读数含 俯仰75° 偏航170°")
+    check("热重载生效（俯仰 90 / 偏航 180）", "俯仰90° 偏航180°" in readings,
+          "热重载后机位读数含 俯仰90° 偏航180°")
 
     diff = np.abs(d - z)
     mean_abs = float(diff.mean())
