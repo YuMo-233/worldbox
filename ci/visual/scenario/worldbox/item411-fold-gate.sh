@@ -7,7 +7,7 @@
 # 用法：bash ci/visual/scenario/worldbox/item411-fold-gate.sh [readings.txt]
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$HERE/../../../../.." && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
 RESULT="${1:-${VB_OUT_DIR:-$REPO/build}/item411-fold-readings.txt}"
 SHOT_DIR="${VB_SHOT_DIR:-$REPO/docs/debug_shots/cloud-item411}"
 HUD_CSS="$REPO/src/main/resources/worldbox/pages/hud/hud.css"
