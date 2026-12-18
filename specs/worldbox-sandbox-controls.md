@@ -76,6 +76,8 @@ Item：64（同一个单子，接在正交相机之后）
 - 过渡期间不额外做姿态动画，交给 ADR 0011 的 300 ms 权重插值。
 - 调试口：`/worldbox view info` 已有 pitch/yaw 打印，沿用。
 
+> 上面的 90° 锁定是原始工单要求。俯瞰锁定期间，仅在近段像素档（视野半高 ≤ `sandbox.pixelBandNearMax`）应用倾角。中远和最远像素档用正北朝上的世界锁定画布，保持 90° 正俯，不叠加偏航偏移。 鼠标纵向输入仍不调俯瞰俯仰；倾角由 `worldbox-common.toml` 的 `sandbox.overviewTiltPitch` 和 `sandbox.overviewTiltYaw` 控制，两项可热重载。近景段仍由玩家控制俯仰。参见[沙盘正交相机](worldbox-ortho-camera.md)。
+
 ## 6. 门禁（写进 `GATES.md` 的 M6 节，编号 G71–G80）
 
 | 编号 | 判据 | 怎么验 |

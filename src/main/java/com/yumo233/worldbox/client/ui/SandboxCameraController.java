@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.Locale;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
@@ -94,8 +95,41 @@ public final class SandboxCameraController {
     }
 
     /**
-     * 俯瞰段把相机角度按死在（锁住的 yaw, 90°, 0）。{@code overviewCameraLocked()} 一放开
-     * （往近景切的那一刻）就不管了，交还原版的抬头低头。
+     * 俯瞰段视角倾角是否生效：只在近段像素档（视野半高 <= sandbox.pixelBandNearMax）叠加。
+     * 视野半高用玩家眼睛高度算（不读主相机位置，避免事件时序里主相机还没更新）。
+     */
+    static boolean tiltActive(Minecraft minecraft) {
+        if (!ViewPhase.overview(minecraft)) {
+            return false;
+        }
+        LocalPlayer player = minecraft.player;
+        if (player == null) {
+            return false;
+        }
+        double vhh = ProjectionMorph.viewHalfHeight(
+                player.getEyeY(), SandboxParams.get().seaLevel(), LiveFov.fovY(minecraft));
+        return vhh <= Config.PIXEL_BAND_NEAR_MAX.get();
+    }
+
+    /** 当前该钉的俯瞰 pitch：倾角生效时按配置抬头，否则 90° 正俯（倾角 0 也返回 90°）。 */
+    static float lockedPitch(Minecraft minecraft) {
+        if (!tiltActive(minecraft)) {
+            return LOCKED_PITCH;
+        }
+        return OverviewTilt.pitch(LOCKED_PITCH, Config.OVERVIEW_TILT_PITCH.get().floatValue());
+    }
+
+    /** 当前该钉的俯瞰 yaw：倾角生效时在锁定 yaw 上叠加左右偏移，否则原样。 */
+    static float lockedYaw(float yaw, Minecraft minecraft) {
+        if (!tiltActive(minecraft)) {
+            return yaw;
+        }
+        return OverviewTilt.yaw(yaw, Config.OVERVIEW_TILT_YAW.get().floatValue());
+    }
+
+    /**
+     * 俯瞰段把相机角度按死在（锁住的 yaw, 90°, 0）；倾角生效时按配置叠加抬头与左右偏移。
+     * {@code overviewCameraLocked()} 一放开（往近景切的那一刻）就不管了，交还原版的抬头低头。
      */
     @SubscribeEvent
     public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
@@ -104,17 +138,19 @@ public final class SandboxCameraController {
         if (yaw == null || !ViewPhase.overview(minecraft) || !ViewState.get().overviewCameraLocked()) {
             return;
         }
-        if (Math.abs(event.getYaw() - yaw) > 1.0E-3F || Math.abs(event.getPitch() - LOCKED_PITCH) > 1.0E-3F) {
+        float targetYaw = lockedYaw(yaw, minecraft);
+        float targetPitch = lockedPitch(minecraft);
+        if (Math.abs(event.getYaw() - targetYaw) > 1.0E-3F || Math.abs(event.getPitch() - targetPitch) > 1.0E-3F) {
             long now = System.currentTimeMillis();
             if (now - lastTrapLogMillis >= TRAP_LOG_INTERVAL_MILLIS) {
                 lastTrapLogMillis = now;
                 LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
                         "沙盒相机 trap 俯瞰段 yaw %.1f→%.1f pitch %.1f→%.1f（近景段交还原版）",
-                        event.getYaw(), yaw, event.getPitch(), LOCKED_PITCH));
+                        event.getYaw(), targetYaw, event.getPitch(), targetPitch));
             }
         }
-        event.setYaw(yaw);
-        event.setPitch(LOCKED_PITCH);
+        event.setYaw(targetYaw);
+        event.setPitch(targetPitch);
         event.setRoll(0.0F);
     }
 
@@ -293,9 +329,10 @@ public final class SandboxCameraController {
         float pitch = player.getXRot();
         ORIENTATION.enter(yaw, pitch);
         lockPlayerRotation(player);
+        Minecraft minecraft = Minecraft.getInstance();
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "沙盒相机锁定 yaw=%.1f pitch=%.1f（俯瞰段钉死；近景段交还原版）存档 yaw=%.1f pitch=%.1f",
-                yaw, LOCKED_PITCH, yaw, pitch));
+                "沙盒相机锁定 yaw=%.1f pitch=%.1f（倾角生效后 yaw=%.1f pitch=%.1f；近景段交还原版）存档 yaw=%.1f pitch=%.1f",
+                yaw, LOCKED_PITCH, lockedYaw(yaw, minecraft), lockedPitch(minecraft), yaw, pitch));
     }
 
     /** 俯瞰段把玩家朝向钉住（yaw 锁、pitch 钉 90°）；渐变一开始就不钉俯仰（ADR 0011 §5）。 */
@@ -304,10 +341,13 @@ public final class SandboxCameraController {
         if (yaw == null || !ViewState.get().overviewCameraLocked()) {
             return;
         }
-        player.setYRot(yaw);
-        player.yRotO = yaw;
-        player.setXRot(LOCKED_PITCH);
-        player.xRotO = LOCKED_PITCH;
+        Minecraft minecraft = Minecraft.getInstance();
+        float targetYaw = lockedYaw(yaw, minecraft);
+        float targetPitch = lockedPitch(minecraft);
+        player.setYRot(targetYaw);
+        player.yRotO = targetYaw;
+        player.setXRot(targetPitch);
+        player.xRotO = targetPitch;
     }
 
     /** 回近景段：停止钉朝向，把进俯瞰前的朝向原样还回去（不然玩家一落地就在看自己的脚）。 */
