@@ -1,6 +1,6 @@
 # 沙盒俯瞰视角画面质感调研（Item 384 R4–R7）
 
-> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。基线现状与方案保留作调研记录；Phase A 实现的配置与门禁见第 7、8 节。
+> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。第 0–6 节的现状、参数与门禁方案保留作基线调研记录；Phase A、B 的实际配置与门禁见第 7、8 节。
 
 ## 0. 结论摘要（先看这段）
 
@@ -230,6 +230,8 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 
 **Phase A 实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.viewParallax` 默认 0（关），范围 0 ~ 0.0020，推荐开启值仍为 0.00088；`sandbox.waterRipple`、`sandbox.waterDepth`、`sandbox.waterFoam` 默认均为 `false`。`sandbox.quality` 为 0 / 1 / 2（`LOW` / `MID` / `HIGH`），默认 `MID`。质量档不自动打开效果：波纹需 `MID` 及以上，泡沫需 `HIGH`，视差和深浅着色不受质量档限制。可用客户端 `/worldbox view fx` 临时覆盖配置，不写回配置文件。
 
+**Phase B 实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.atmosCloudShadow`、`sandbox.atmosTimeTint`、`sandbox.atmosHaze`、`sandbox.postTonemap`、`sandbox.postDof` 默认均为 `false`。云影和移轴景深需 `MID` 及以上，且云影只在世界锁画布生效；其余三项不受质量档限制。客户端命令 `/worldbox view fx atmos <cloud|tint|haze> <on|off>` 与 `/worldbox view fx post <tonemap|dof> <on|off>` 临时覆盖配置，不写回文件；`/worldbox view fx status` 显示 `haze`、`cloud`、`tint`、`tonemap`、`dof` 的读数。
+
 **基线调研建议（非实际默认值）**：键前缀 `sandbox.`（`Config.java:87`/`:95`/`:101`）。建议命名：
 
 | 键 | 默认 | 质量档 | 估算 GPU 成本 | 依据 |
@@ -268,9 +270,9 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 - 内容：`far_voxel.vsh` 在 `progress > 0.5` 时按高出海平面的高度径向抬升顶点，接缝带乘过渡系数；`far_voxel.fsh` 支持波纹与太阳高光、三档深浅水色和岸线泡沫。盘内水面顶点 alpha 编码深度档与岸线，盘外海按离棋盘边的距离分档，两侧贴边处用同一浅水档。视差及三项水体效果默认全关，保留旧场景画面。
 - 视觉门禁：`ci/visual/scenario/worldbox/parallax.sh` + `parallax_gate.py`（对比 0 与 0.00088，检查平台顶面径向位移、位移随高度递增、中心不动与纯水环不变）；同目录的 `water-fx.sh` + `water_fx_gate.py`（检查波纹高光、深浅档亮度差 ∈ [8,30]、边界水色衔接、岸线泡沫和全开差异）。
 
-### Phase B · 大气 + 后处理
-- 内容：距离雾（`sandbox_fx`）、云影（`sandbox_post` 量化后）、晨昏三段色调、tonemap、移轴景深。
-- 新增场景：`worldbox/atmos.sh` + `atmos_gate.py`（第 4 节 4 条断言）；`worldbox/post-fx-v2.sh` → 复跑 `post_fx_gate.py` 并加 tonemap/DoF 断言；fps 行用 `ViewCommands.java:593` 抓。
+### Phase B · 大气 + 后处理（已实现）
+- 内容：`sandbox_post.fsh` 在地形量化之后、领土合成之前按地图 uv 叠云影，单次采样由 `SandboxPixelRenderer.java` 烘焙的 512×512 可平铺云图。`sandbox_fx.fsh` 在 bloom 前做径向抖动距离雾和移轴景深（中心带清晰、上下边缘 4 抽模糊，半径 ≤ 1.5 px），在对比调整后按世界昼夜时间（24000 tick 一循环）插值昼/暮/夜色调，并只对高光做软压缩 `x/(x+k)`。五项默认全关，关闭晨昏色调时保留原固定暖调。
+- 视觉门禁：`ci/visual/scenario/worldbox/atmos.sh` + `atmos-gate.sh` + `atmos_gate.py`，固定机位与世界时间，逐项对比开启与全关画面。检查云影压暗分布、晨昏红蓝比偏移、雾改外圈不改中心、高光峰值下降且保留硬边、景深降低上下带方差且中心清晰；用 `frameMs` 检查单项最大增量 ≤ max(全关帧时间 × 30%, 8ms)。实测与旧门禁基线见 [Phase B 验证报告](item384-phase-b-atmos.md)。
 
 ### Phase C · 粒子 + 体积光
 - 内容：炊烟/鸟群/萤火/落叶/行军尘土 + 俯瞰段启用 `DUST`（把 `BattleAtmosphere.java:94` 的早退改成按 `progress` 降密度）+ cheap 体积光（HIGH 档）。
