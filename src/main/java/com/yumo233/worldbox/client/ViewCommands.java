@@ -175,6 +175,9 @@ public final class ViewCommands {
                                 .then(Commands.literal("foam")
                                         .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "foam", true)))
                                         .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "foam", false)))))
+                                .then(Commands.literal("waterfall")
+                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "waterfall", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "waterfall", false)))))
                         .then(Commands.literal("quality")
                                 .then(Commands.literal("low").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_LOW)))
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
@@ -1057,6 +1060,7 @@ public final class ViewCommands {
             case "ripple" -> ViewFx.setRipple(on);
             case "depth" -> ViewFx.setDepth(on);
             case "foam" -> ViewFx.setFoam(on);
+            case "waterfall" -> ViewFx.setWaterfall(on);
             default -> {
                 source.sendFailure(Component.literal("未知的水体效果：" + key));
                 return 0;

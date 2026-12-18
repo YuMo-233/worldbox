@@ -145,6 +145,11 @@ public class Config {
                     "Shoreline foam (default off; requires HIGH quality).")
             .define("sandbox.waterFoam", false);
 
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATERFALL = BUILDER 
+        .comment("世界域边缘水幕瀑布（默认关；打开后棋盘四条边向下垂落水幕，与海面连续过渡）。",
+                "World-edge waterfall curtain (default off; drapes down from the four board edges, continuous with the sea).")
+        .define("sandbox.waterfall", false);
+
     public static final ModConfigSpec.IntValue SANDBOX_QUALITY = BUILDER
             .comment("画面质量档：0=LOW、1=MID（默认）、2=HIGH。LOW = 基础；MID 才能开水面波纹；HIGH 才能开岸线泡沫。",
                     "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
