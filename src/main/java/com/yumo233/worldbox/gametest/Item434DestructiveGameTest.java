@@ -1,0 +1,481 @@
+package com.yumo233.worldbox.gametest;
+
+import java.util.List;
+import java.util.UUID;
+
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.god.GodTools;
+import com.yumo233.worldbox.god.SculptPlan;
+import com.yumo233.worldbox.god.SculptService;
+import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
+
+/**
+ * Item 434 破坏性操作容错：TNT 乱炸 / 岩浆铺满不炸穿棋盘镶边、不漏出棋盘、爆炸改方块走账本。
+ *
+ * <p>第一条 {@code tnt_barrage_should_not_crash_or_stall} 原样取自 Item 430 盘点分支的
+ * {@code Item430RobustnessGameTest}（旧实现下也是绿的鲁棒性用例，判据不动）；其余几条是
+ * Item 434 的判据：镶边不许被炸穿、外泄要周期性清掉、爆炸改的方块要进建造账本、超量也不许把服务端拖死。
+ * 每条用例独占一个 batch（GameService / CityBuilder 的静态状态是全局的）。</p>
+ */
+@GameTestHolder(WorldBoxMod.MODID)
+@PrefixGameTestTemplate(false)
+public class Item434DestructiveGameTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
+
+    private static final int SPOT_STEP = 8;
+
+    /**
+     * 434（Item 430 原样判据）：在城里连放几组点燃的 TNT，跑一段服务器 tick。只要求服务端不崩、
+     * 模拟还活着、寻路机制没失效。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2000, batch = "item430_tnt")
+    public static void tnt_barrage_should_not_crash_or_stall(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        SimControl sim = SimHost.control(server);
+
+        int[] spot = drySpot(sandbox, SandboxHeightmapSender.map(sandbox));
+        int polity = sim.foundPolity("TNT试验国", 0xFF888888);
+        sim.foundCityForce(polity, spot[0], spot[1], 20, "TNT城");
+        sim.setSpeed(0);
+
+        GameTestSupport.FakeSource source = fakeSource(sandbox, server);
+        int placed = 0;
+        for (int dz = -4; dz <= 4; dz += 2) {
+            for (int dx = -4; dx <= 4; dx += 2) {
+                int x = spot[0] + dx, z = spot[1] + dz;
+                int y = surfaceY(sandbox, x, z) + 1;
+                String out = GameTestSupport.run(server, source,
+                        "summon minecraft:tnt " + x + " " + y + " " + z + " {fuse:20}");
+                if (out.contains("Summoned new")) placed++;
+            }
+        }
+        GameTestSupport.logLine("TNT-布置", "放了 " + placed + " 组 TNT");
+        GameTestSupport.check(placed > 0, "一组 TNT 都没召出来，测不了乱炸");
+
+        helper.runAfterDelay(160, () -> {
+            try {
+                GameTestSupport.check(SimHost.control(server) != null, "TNT 乱炸后模拟核心没了，服务端可能已崩");
+                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40)
+                        .findPath(spot[0] - 6, spot[1], spot[0] + 6, spot[1]);
+                GameTestSupport.check(!path.isEmpty(), "TNT 乱炸后寻路机制失效（返回空路径）");
+                GameTestSupport.logLine("TNT-结果", "服务端存活，寻路仍可用（" + path.size() + " 点）");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("TNT 乱炸把服务端搞坏了：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：贴着棋盘西边界放 TNT，跑一段 tick。爆炸可以炸掉旁边的石台，但不许炸穿镶边 ——
+     * 镶边是封死棋盘的墙，炸穿后岩浆/水会顺着缺口漏到棋盘外。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2000, batch = "item434_rim")
+    public static void tnt_near_rim_should_not_breach_board_border(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        SimHost.control(server);
+        int size = SandboxParams.get().size();
+        int z0 = size / 2;
+        sandbox.getChunk(0, z0 >> 4);
+        SandboxChunkManager.flushPendingRim();
+        int topY = topBrickY(sandbox, 0, z0);
+        GameTestSupport.check(topY > sandbox.getMinBuildHeight(),
+                "西边界 x=0,z=" + z0 + " 没有镶边砖，测不了炸穿");
+
+        int platformY = topY - 1;
+        for (int dz = -3; dz <= 3; dz++) {
+            for (int dx = 1; dx <= 6; dx++) {
+                sandbox.setBlock(new BlockPos(dx, platformY, z0 + dz), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        int beforeSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
+        String out = GameTestSupport.run(server, fakeSource(sandbox, server),
+                "summon minecraft:tnt 2 " + (platformY + 1) + " " + z0 + " {fuse:10}");
+        GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
+
+        helper.runAfterDelay(160, () -> {
+            try {
+                int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
+                GameTestSupport.check(afterSolid < beforeSolid,
+                        "TNT 没炸到石台（" + beforeSolid + " -> " + afterSolid + "），这条测不出镶边有没有被炸穿");
+                assertRimIntact(sandbox, 0, z0 - 3, z0 + 3);
+                GameTestSupport.logLine("镶边-TNT", "石台 " + beforeSolid + " -> " + afterSolid + "，x=0 镶边完好");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("TNT 炸穿了棋盘镶边：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：爆炸炸掉的方块要走 CityBuilder 账本 —— 炸完再 clearAll，被炸的野外方块要逐格还原回爆炸前状态。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2000, batch = "item434_ledger")
+    public static void tnt_explosion_blocks_should_enter_build_ledger(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        SimControl sim = SimHost.control(server);
+        int[] citySpot = drySpot(sandbox, SandboxHeightmapSender.map(sandbox));
+        int polity = sim.foundPolity("账本试验国", 0xFF6688AA);
+        sim.foundCityForce(polity, citySpot[0], citySpot[1], 20, "账本城");
+        sim.setSpeed(0);
+
+        int[] spot = drySpotAway(sandbox, SandboxHeightmapSender.map(sandbox),
+                citySpot[0], citySpot[1], 80);
+        int y = surfaceY(sandbox, spot[0], spot[1]);
+        BlockPos target = new BlockPos(spot[0], y, spot[1]);
+        BlockState before = sandbox.getBlockState(target);
+        GameTestSupport.check(before.isSolid() && !before.liquid(), "爆炸点不是实心干地：" + before);
+        String out = GameTestSupport.run(server, fakeSource(sandbox, server),
+                "summon minecraft:tnt " + spot[0] + " " + (y + 1) + " " + spot[1] + " {fuse:10}");
+        GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
+
+        helper.runAfterDelay(120, () -> {
+            try {
+                GameTestSupport.check(CityBuilder.trackedCities(server) > 0, "城市建造账本没建起来");
+                BlockState blown = sandbox.getBlockState(target);
+                GameTestSupport.check(blown != before,
+                        "TNT 没炸掉目标方块，测不了入账：" + target + " 仍是 " + blown);
+                // clearAll 的 drain 要求目标区块和上下左右邻块都是已生成的 FULL 区块。
+                for (int cx = (spot[0] >> 4) - 1; cx <= (spot[0] >> 4) + 1; cx++) {
+                    for (int cz = (spot[1] >> 4) - 1; cz <= (spot[1] >> 4) + 1; cz++) {
+                        sandbox.getChunk(cx, cz);
+                    }
+                }
+                CityBuilder.clearAll(server);
+                BlockState restored = sandbox.getBlockState(target);
+                GameTestSupport.check(restored == before,
+                        "爆炸炸掉的方块没走账本：" + target + " 清理后应还原成 " + before + "，实际 " + restored);
+                GameTestSupport.logLine("爆炸账本", target + " " + before + " -> " + blown + " -> 清理还原 " + restored);
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("爆炸改方块没走账本：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：棋盘外贴边漏出来的岩浆/水要周期性清掉，不能一直攒着（旧实现只在 SetupService 里清）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 1600, batch = "item434_leak")
+    public static void leaked_lava_and_water_outside_board_should_be_cleaned_periodically(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        int size = SandboxParams.get().size();
+        int z0 = size / 2;
+        int y = SandboxParams.SEA_LEVEL + 10;
+        for (int x = -3; x <= -1; x++) {
+            sandbox.setBlock(new BlockPos(x, y - 1, z0), Blocks.STONE.defaultBlockState(), 3);
+        }
+        sandbox.setBlock(new BlockPos(-2, y, z0), Blocks.LAVA.defaultBlockState(), 3);
+        sandbox.setBlock(new BlockPos(-3, y, z0), Blocks.WATER.defaultBlockState(), 3);
+        GameTestSupport.check(!sandbox.getBlockState(new BlockPos(-2, y, z0)).isAir(), "岩浆没放出去");
+
+        helper.runAfterDelay(360, () -> {
+            try {
+                int left = countFluids(sandbox, -4, -1, y - 2, y + 2, z0 - 4, z0 + 4);
+                GameTestSupport.check(left == 0,
+                        "棋盘外漏出的岩浆/水过了 360 tick 还在（剩 " + left + " 格流体）—— 没有周期性外泄清理");
+                GameTestSupport.logLine("外泄清理", "岩浆/水 360 tick 内清空");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("外泄没有周期性清理：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：超量外泄（800 格 > 单 tick 清理上限）也要在若干 tick 内清完，而且不能把服务端拖垮。
+     */
+    @GameTest(template = "empty", timeoutTicks = 1600, batch = "item434_overload")
+    public static void over_limit_outside_leak_should_be_cleaned_without_stall(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        int size = SandboxParams.get().size();
+        int z0 = size / 2;
+        int y = SandboxParams.SEA_LEVEL + 20;
+        int placed = 0;
+        for (int z = z0; z < z0 + 100; z++) {
+            for (int x = -4; x <= -1; x++) {
+                sandbox.setBlock(new BlockPos(x, y, z), Blocks.STONE.defaultBlockState(), 3);
+                sandbox.setBlock(new BlockPos(x, y + 1, z), Blocks.STONE.defaultBlockState(), 3);
+                placed += 2;
+            }
+        }
+        GameTestSupport.logLine("超量外泄", "棋盘外放了 " + placed + " 格");
+        helper.runAfterDelay(360, () -> {
+            try {
+                int left = countNonAir(sandbox, -4, -1, y - 1, y + 2, z0, z0 + 99);
+                GameTestSupport.check(left == 0,
+                        "超量外泄（" + placed + " 格）没被周期清扫清完，还剩 " + left + " 格");
+                GameTestSupport.check(SimHost.control(server) != null, "超量外泄清理后服务端挂了");
+                GameTestSupport.logLine("超量外泄", "360 tick 内清完且服务端存活");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("超量外泄清理把服务端拖垮或没清完：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：岩浆铺满 + TNT 贴边乱炸 —— 服务端不崩不卡，镶边完好，棋盘外贴边一格泄漏都不许攒。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "item434_lava_tnt")
+    public static void lava_fill_with_tnt_should_not_leak_outside_board(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        SimHost.control(server);
+        int size = SandboxParams.get().size();
+        int z0 = size / 2;
+        sandbox.getChunk(0, z0 >> 4);
+        // 预先拉起棋盘外的区块：旧实现炸穿镶边后岩浆/水漏出去，这里就能看见。
+        sandbox.getChunk(-1, z0 >> 4);
+        SandboxChunkManager.flushPendingRim();
+        int topY = topBrickY(sandbox, 0, z0);
+        GameTestSupport.check(topY > sandbox.getMinBuildHeight(), "西边界没有镶边砖，测不了泄漏");
+        int platformY = topY - 1;
+        for (int dz = -4; dz <= 4; dz++) {
+            for (int dx = 1; dx <= 8; dx++) {
+                sandbox.setBlock(new BlockPos(dx, platformY, z0 + dz), Blocks.STONE.defaultBlockState(), 3);
+            }
+        }
+        int lava = 0;
+        for (int dz = -2; dz <= 2; dz++) {
+            for (int dx = 2; dx <= 5; dx++) {
+                sandbox.setBlock(new BlockPos(dx, topY, z0 + dz), Blocks.LAVA.defaultBlockState(), 3);
+                lava++;
+            }
+        }
+        sandbox.setBlock(new BlockPos(4, topY, z0 + 2), Blocks.WATER.defaultBlockState(), 3);
+        GameTestSupport.logLine("岩浆+TNT", "铺了 " + lava + " 格岩浆 + 1 格水，TNT 贴西边界");
+        String out = GameTestSupport.run(server, fakeSource(sandbox, server),
+                "summon minecraft:tnt 1 " + topY + " " + z0 + " {fuse:20}");
+        GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
+
+        helper.runAfterDelay(320, () -> {
+            try {
+                GameTestSupport.check(SimHost.control(server) != null, "岩浆铺满 + TNT 乱炸后模拟核心没了");
+                int leaked = countNonAir(sandbox, -4, -1, topY - 10, topY + 10, z0 - 8, z0 + 8);
+                GameTestSupport.check(leaked == 0,
+                        "棋盘外贴边攒了 " + leaked + " 格泄漏方块（岩浆/水漏出棋盘）");
+                assertRimIntact(sandbox, 0, z0 - 4, z0 + 4);
+                GameTestSupport.logLine("岩浆+TNT", "棋盘外泄漏 0 格，镶边完好");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("岩浆铺满 + TNT 乱炸把棋盘炸漏了：" + error.getMessage());
+            }
+        });
+    }
+
+    /**
+     * 434：棋盘里整片铺岩浆（441 格）跑一段 tick —— 服务端不崩不卡，寻路仍然可用。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2000, batch = "item434_lava_fill")
+    public static void lava_fill_should_not_stall_server(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        SimHost.control(server);
+        int[] spot = drySpot(sandbox, SandboxHeightmapSender.map(sandbox));
+        int base = surfaceY(sandbox, spot[0], spot[1]);
+        int laid = 0;
+        for (int dz = -10; dz <= 10; dz++) {
+            for (int dx = -10; dx <= 10; dx++) {
+                sandbox.setBlock(new BlockPos(spot[0] + dx, base, spot[1] + dz),
+                        Blocks.LAVA.defaultBlockState(), 3);
+                laid++;
+            }
+        }
+        GameTestSupport.logLine("岩浆铺满", "铺了 " + laid + " 格岩浆");
+        helper.runAfterDelay(120, () -> {
+            try {
+                GameTestSupport.check(SimHost.control(server) != null, "岩浆铺满后模拟核心没了，服务端可能已崩");
+                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40)
+                        .findPath(spot[0] - 6, spot[1], spot[0] + 6, spot[1]);
+                GameTestSupport.check(!path.isEmpty(), "岩浆铺满后寻路机制失效（返回空路径）");
+                GameTestSupport.logLine("岩浆铺满", "服务端存活，寻路仍可用（" + path.size() + " 点）");
+                cleanup(server);
+                helper.succeed();
+            } catch (AssertionError error) {
+                cleanup(server);
+                helper.fail("岩浆铺满把服务端搞坏了：" + error.getMessage());
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 公共辅助
+
+    /** 检查 x 列 z0..z1 这段棋盘镶边完整：有石砖顶，且从底到顶没有空气/流体缺口。 */
+    private static void assertRimIntact(ServerLevel sandbox, int x, int z0, int z1) {
+        for (int zz = z0; zz <= z1; zz++) {
+            int top = topBrickY(sandbox, x, zz);
+            GameTestSupport.check(top > sandbox.getMinBuildHeight(),
+                    "棋盘镶边砖没了：x=" + x + ",z=" + zz);
+            for (int y = sandbox.getMinBuildHeight(); y <= top; y++) {
+                BlockState state = sandbox.getBlockState(new BlockPos(x, y, zz));
+                GameTestSupport.check(!state.isAir() && state.getFluidState().isEmpty(),
+                        "棋盘镶边被炸出缺口 (" + x + "," + y + "," + zz + ")=" + state);
+            }
+        }
+    }
+
+    private static int topBrickY(ServerLevel sandbox, int x, int z) {
+        int top = Math.min(sandbox.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+        for (int y = top; y >= sandbox.getMinBuildHeight(); y--) {
+            if (sandbox.getBlockState(new BlockPos(x, y, z)).is(Blocks.STONE_BRICKS)) {
+                return y;
+            }
+        }
+        return sandbox.getMinBuildHeight() - 1;
+    }
+
+    private static int countNonAir(ServerLevel sandbox, int x0, int x1, int y0, int y1, int z0, int z1) {
+        int count = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                for (int y = y0; y <= y1; y++) {
+                    if (!sandbox.getBlockState(pos.set(x, y, z)).isAir()) {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int countFluids(ServerLevel sandbox, int x0, int x1, int y0, int y1, int z0, int z1) {
+        int count = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int x = x0; x <= x1; x++) {
+            for (int z = z0; z <= z1; z++) {
+                for (int y = y0; y <= y1; y++) {
+                    if (!sandbox.getBlockState(pos.set(x, y, z)).getFluidState().isEmpty()) {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    private static void prepare(MinecraftServer server) {
+        GameService.resetForTesting(server);
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SimHost.startEmpty(server);
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.clearAll(server);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        if (SimHost.control(server) == null) {
+            throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
+        }
+    }
+
+    private static void cleanup(MinecraftServer server) {
+        CityBuilder.clearAll(server);
+        CityBuilder.forceActive(server, false);
+        GameService.resetForTesting(server);
+        GameService.resetClockForTesting();
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SimHost.control(server);
+    }
+
+    private static ServerLevel sandboxLevel(GameTestHelper helper) {
+        ServerLevel sandbox = SandboxLevelFixture.get(helper.getLevel().getServer());
+        if (sandbox == null) {
+            throw new AssertionError("沙盘维度没注册出来");
+        }
+        return sandbox;
+    }
+
+    private static GameTestSupport.FakeSource fakeSource(ServerLevel level, MinecraftServer server) {
+        return GameTestSupport.fakeSource(level, server, Vec3.ZERO);
+    }
+
+    private static int surfaceY(ServerLevel sandbox, double x, double z) {
+        return SandboxHeightmapSender.map(sandbox).topSolidAt((int) Math.round(x), (int) Math.round(z));
+    }
+
+    private static int[] drySpot(ServerLevel sandbox, SandboxHeightmap map) {
+        return drySpotAway(sandbox, map, 0, 0, 0);
+    }
+
+    /** 找一块干的实心陆地；给 avoid 坐标和最小距离时避开那一带（别落进城里）。 */
+    private static int[] drySpotAway(ServerLevel sandbox, SandboxHeightmap map,
+                                     int avoidX, int avoidZ, int minDistance) {
+        int size = SandboxParams.get().size();
+        int minTop = GodTools.minSurfaceY();
+        int maxTop = GodTools.maxSurfaceY();
+        int margin = 6;
+        for (int z = margin; z < size - margin; z += SPOT_STEP) {
+            for (int x = margin; x < size - margin; x += SPOT_STEP) {
+                if (minDistance > 0) {
+                    int dx = x - avoidX;
+                    int dz = z - avoidZ;
+                    if (dx * dx + dz * dz < minDistance * minDistance) {
+                        continue;
+                    }
+                }
+                int base = map.topSolidAt(x, z);
+                if (base < minTop + 12 || base > maxTop - 12) continue;
+                if (solidDry(sandbox, x, z, base)) return new int[] {x, z};
+            }
+        }
+        throw new AssertionError("找不到一块干的实心陆地，size=" + size);
+    }
+
+    private static boolean solidDry(ServerLevel sandbox, int x, int z, int base) {
+        BlockState state = sandbox.getBlockState(new BlockPos(x, base, z));
+        return state.isSolid() && !state.liquid() && sandbox.getBlockState(new BlockPos(x, base + 1, z)).isAir();
+    }
+}
