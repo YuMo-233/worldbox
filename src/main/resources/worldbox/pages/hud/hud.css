@@ -1819,8 +1819,10 @@ body.form-hidden #selpanel {
    并挂 body.wb-small-view。Item 411 起常态也收起（SelectionFold），不再只在小视口折。 */
 
 /* 折哪几行由 AuiHud.markFolded 按 SelectionFold 算出的保留数挂 wb-folded 决定，
-   这里只认这一类，不再写死行 id（写死就会跟「+N」的数字对不上）。 */
-.wb-folded {
+   这里只认这一类，不再写死行 id（写死就会跟「+N」的数字对不上）。
+   常态收起（Item 411）与 item295 小视口都靠这一条隐藏；下面保留小视口旧选择器给旧门禁读。 */
+.wb-folded,
+body.wb-small-view .wb-folded {
     display: none;
 }
 

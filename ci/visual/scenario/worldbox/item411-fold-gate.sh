@@ -74,7 +74,7 @@ MORE_BLOCK=$(awk '/\.wb-sel-more \{/{flag=1} flag{print} flag&&/\}/{exit}' "$HUD
 if printf "%s" "$MORE_BLOCK" | grep -q "min-width: 24px" && printf "%s" "$MORE_BLOCK" | grep -q "min-height: 24px" && printf "%s" "$MORE_BLOCK" | grep -q "display: flex" && printf "%s" "$MORE_BLOCK" | grep -q "cursor: pointer"; then
     ok "hud.css .wb-sel-more：display:flex + min-width/min-height 24px + cursor:pointer（可点按钮）"
 else bad "hud.css .wb-sel-more 不是 ≥24×24 的可点按钮：$MORE_BLOCK"; fi
-if grep -q "prefers-reduced-motion" "$HUD_CSS" && grep -q "\.wb-folded \{" "$HUD_CSS" && grep -q "transition: background var(--wb-motion-fast)" "$HUD_CSS"; then
+if grep -q "prefers-reduced-motion" "$HUD_CSS" && grep -q "^\.wb-folded" "$HUD_CSS" && grep -q "body.wb-small-view .wb-folded" "$HUD_CSS" && grep -q "transition: background var(--wb-motion-fast)" "$HUD_CSS"; then
     ok "hud.css 常态折叠 .wb-folded 隐藏、动效走 --wb-motion-fast 且带 prefers-reduced-motion 回退"
 else bad "hud.css 折叠隐藏 / 动效 token / 减少动效回退不全"; fi
 

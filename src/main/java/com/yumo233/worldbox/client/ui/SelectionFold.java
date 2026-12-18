@@ -61,20 +61,20 @@ public final class SelectionFold {
         return rowsExtra;
     }
 
-    /** 城组保留前几行：收起态 5（小视口 4）；展开态全留（小视口仍按 4 兜底，防撑破预算框）。 */
+    /** 城组保留前几行：收起态 5（小视口 4）；点开后全留（跟视口无关，展开就是全部行）。 */
     public int keepCity() {
-        if (small) {
-            return KEEP_CITY_SMALL;
+        if (!collapsed) {
+            return rowsCity;
         }
-        return collapsed ? Math.min(KEEP_CITY, rowsCity) : rowsCity;
+        return Math.min(small ? KEEP_CITY_SMALL : KEEP_CITY, rowsCity);
     }
 
-    /** 军组保留前几行：收起态 5（小视口 3）；展开态全留（小视口仍按 3 兜底）。 */
+    /** 军组保留前几行：收起态 5（小视口 3）；点开后全留。 */
     public int keepArmy() {
-        if (small) {
-            return KEEP_ARMY_SMALL;
+        if (!collapsed) {
+            return rowsArmy;
         }
-        return collapsed ? Math.min(KEEP_ARMY, rowsArmy) : rowsArmy;
+        return Math.min(small ? KEEP_ARMY_SMALL : KEEP_ARMY, rowsArmy);
     }
 
     /** 折算了 3 行保留几行：收起态 0，展开态全留。 */

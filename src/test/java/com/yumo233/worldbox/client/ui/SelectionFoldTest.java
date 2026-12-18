@@ -59,8 +59,10 @@ class SelectionFoldTest {
         assertEquals(5, collapsed.badgeArmy());
 
         SelectionFold expanded = SelectionFold.of(ROWS_CITY, ROWS_ARMY, ROWS_EXTRA, true, false);
-        assertEquals(4, expanded.keepCity());
-        assertEquals(3, expanded.keepArmy());
+        assertEquals(ROWS_CITY, expanded.keepCity());
+        assertEquals(ROWS_ARMY, expanded.keepArmy());
+        assertEquals(0, expanded.hiddenCity());
+        assertEquals(0, expanded.hiddenArmy());
         assertEquals(0, expanded.hiddenExtra());
         assertEquals(0, expanded.badgeCity());
     }
