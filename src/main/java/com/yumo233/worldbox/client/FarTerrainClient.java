@@ -61,6 +61,9 @@ import java.util.concurrent.atomic.AtomicReference;
 @OnlyIn(Dist.CLIENT)
 public final class FarTerrainClient {
     private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** Item 422 诊断节流：确认近景水格外扩路径真的被吃到（每 5 秒最多一条）。 */
+    private static long lastWaterPadDiagMillis;
     private static final MeshUploader UPLOADER = new VanillaMeshUploader();
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "worldbox-far-mesh");
@@ -589,6 +592,12 @@ public final class FarTerrainClient {
                 shader = RenderSystem.getShader();
             } else {
                 applyFarUniforms(shader, waterPadX, waterPadY);
+                long nowDiag = System.currentTimeMillis();
+                if (nowDiag - lastWaterPadDiagMillis >= 5000L) {
+                    lastWaterPadDiagMillis = nowDiag;
+                    LOGGER.info("[worldbox] [water-pad] shader={} padX={} padY={} ocean={} terrain={}",
+                            shader.getClass().getSimpleName(), waterPadX, waterPadY, withOcean, withTerrain);
+                }
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
