@@ -44,9 +44,6 @@ void main() {
     color = mix(color, vec3(1.00, 1.00, 1.00), 0.70);
     color += vec3(0.25, 0.32, 0.42) * (0.5 + 0.5 * streak);
 
-    // 诊断提交 2：全段落差不透明着色 —— t>0.4 纯红，其余纯绿，alpha 写 1 不参与混合，
-    // 直接暴露「这个着色器到底有没有画到屏幕上的哪些像素、像素落在哪一段」。
-    if (t > 0.4) { color = vec3(1.0, 0.0, 0.0); }
-    else         { color = vec3(0.0, 1.0, 0.0); }
-    fragColor = vec4(color, 1.0);
+    // 水幕本体提亮（诊断版本：还原产品提亮，不做纯色覆盖）。
+    fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
 }
