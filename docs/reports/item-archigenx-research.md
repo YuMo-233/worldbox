@@ -134,3 +134,27 @@
 - jar 实测件：`D:/tmp/archigenx-1.21.1-neoforge.jar`（下载自 forgecdn `mediafilez.forgecdn.net/files/10380/578/`，大小与 cfwidget 一致），元数据见 `D:/tmp/axx/`，类访问标志核对脚本与结果见 `D:/tmp/cls/`
 - 1.21.1 群系源 codec：https://jsprismarine.dev/research/data-driven-dimensions 、https://datapack.wiki/wiki/worldgen/custom-worldgen
 - worldbox：`D:/app/小游戏mod`（build/CityBuilder.java、CityMaterial.java、CityPlots.java、plan/CityPlanner.java；far/SandboxHeightmapSender.java；worldgen/SandboxChunkGenerator.java、WorldBoxWorldgen.java；sandbox/SandboxLevels.java L371-385；resources/data/worldbox/**；gradle.properties；.github/workflows/build.yml、visual.yml；docs/reports/item-372-wall-farm-plan.md 经 `git show item372-wall-plan:` 读取；PR #224 状态经 `gh pr view 224` 实测为 MERGED）
+## P0 可行性验证结论（CI 实测，2026-12-19，PR #282）
+
+依赖接线已完成：`build` 绿、`archigenx-api` job 产出完整 javap 备忘录。但 `game-test`（专用服务器）**起不来**——
+这是硬性不可行结论，不是接线 bug，也不是版本号 / required 声明能绕开的。
+
+### 现象
+
+`runGameTestServer` 在 ModLauncher 构建 JPMS 模块层时直接抛错，服务器进程在加载任何模组前就退出：
+
+    java.lang.module.ResolutionException: Modules archigenx and onnxruntime
+        export package ai.onnxruntime.providers to module minecraft
+
+### 根因
+
+- ArchiGenX 的 fat jar 把 ONNX Runtime 直接打进了自己：`ai/onnxruntime/**` 共 77 个 class（含 `providers`），
+  无 `module-info`、无嵌套 jar。作为 NeoForge 模组它就是一个自动模块 `archigenx`，会把 `ai.onnxruntime.*` 全部 export。
+- yumoai 为语音识别（SenseVoice）单独依赖真的 `com.microsoft.onnxruntime:onnxruntime:1.22.0`
+  （见 yumoai `build.gradle` 的 `asrLibs`），在服务器 classpath 上是独立模块 `onnxruntime`，同样 export `ai.onnxruntime.*`。
+- 两个模块同时向 `minecraft` export 同一个包 → JPMS 模块解析失败。
+
+### 结论
+
+只要 worldbox 服务器上同时存在「yumoai（带 onnxruntime）」与「ArchiGenX（自带 onnxruntime）」，专用服务器就起不来。
+这是包归属冲突，P0 判为**不可行**，需要产品级拍板才能继续（见派单回报里的选项）。
