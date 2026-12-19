@@ -112,6 +112,56 @@ jobs:
       - name: 下载 ArchiGenX 依赖 jar
         run: bash scripts/fetch-archigenx.sh
 
+      # Item 445：把 fat jar 里的 ai.onnxruntime 重定位到 com.yumo233.archigenx.shaded.ai.onnxruntime。
+      # build-only（buildscript classpath 的 asm-commons + ClassRemapper），不随产品发布。必须在
+      # fetch 之后、build 之前：compileOnly / localRuntime 都指向重定位产物。
+      - name: 重定位 ArchiGenX 的 onnxruntime
+        run: ./gradlew relocateArchigenx --console=plain
+
+      # 验收口径 4：重定位 jar 的 SHA-256 存档断言。build.gradle 的 archigenxShadedSha256 首次是
+      # 占位符（本步只打印实际值并告警跳过）；回填后逐次校验「跨运行确定性」。
+      - name: 断言重定位 jar SHA-256
+        run: |
+          JAR="libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar"
+          [ -f "$JAR" ] || { echo "::error::重定位 jar 不存在：$JAR"; exit 1; }
+          ACTUAL="$(sha256sum "$JAR" | awk '{print $1}')"
+          echo "重定位 jar 实际 SHA-256：$ACTUAL"
+          EXPECTED="$(grep -m1 -oE "archigenxShadedSha256 = '[0-9a-f]{64}'" build.gradle | grep -oE '[0-9a-f]{64}' || true)"
+          if [ -z "$EXPECTED" ]; then
+            echo "::warning::archigenxShadedSha256 仍是占位符，跳过断言；请把上面的实际值回填 build.gradle 后再跑一遍，验证跨运行确定性。"
+          elif [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "::error::重定位 jar SHA-256 不符：期望 $EXPECTED，实际 $ACTUAL（重定位不确定或源 jar 变了）"
+            exit 1
+          else
+            echo "重定位 jar SHA-256 断言通过：$ACTUAL"
+          fi
+
+      # 验收口径 3：重定位 jar 里不应再有独立的 ai.onnxruntime 引用。只扫类文件与文本资源
+      # （ASM ClassRemapper 的职责范围）；JNI 桥接库里的 ai/onnxruntime 符号无法用字节码重定位，
+      # 单独计数报告（属已报告的运行期 JNI 绑定风险，见交付报告），不在此判失败。
+      - name: 扫描重定位 jar 的 ai.onnxruntime 引用残留
+        run: |
+          set +e
+          set +o pipefail
+          JAR="libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar"
+          [ -f "$JAR" ] || { echo "::error::重定位 jar 不存在：$JAR"; exit 1; }
+          TMP="$(mktemp -d)"
+          unzip -qq "$JAR" -d "$TMP"
+          CLASS_SLASH="$(grep -raoP --include='*.class' '(?<!shaded/)ai/onnxruntime' "$TMP" 2>/dev/null | wc -l)"
+          CLASS_DOT="$(grep -raoP --include='*.class' '(?<!shaded\.)ai\.onnxruntime' "$TMP" 2>/dev/null | wc -l)"
+          TEXT_RES="$({ find "$TMP" -type f ! -name '*.class' ! -path '*/native/*' -print0 | xargs -0 grep -aoP '(?<!shaded\.)ai\.onnxruntime|(?<!shaded/)ai/onnxruntime' 2>/dev/null || true; } | wc -l)"
+          NATIVE_RES="$(grep -rao 'ai/onnxruntime' "$TMP" --include='*.so' --include='*.dll' --include='*.dylib' --include='*.pdb' 2>/dev/null | wc -l)"
+          echo "类文件斜杠形态 ai/onnxruntime 独立残留：$CLASS_SLASH"
+          echo "类文件点号形态 ai.onnxruntime 独立残留：$CLASS_DOT"
+          echo "文本资源独立残留：$TEXT_RES"
+          echo "JNI/native 库内 ai/onnxruntime 残留（报告项，非失败）：$NATIVE_RES"
+          rm -rf "$TMP"
+          if [ "$CLASS_SLASH" != "0" ] || [ "$CLASS_DOT" != "0" ] || [ "$TEXT_RES" != "0" ]; then
+            echo "::error::重定位 jar 仍有独立 ai.onnxruntime 引用残留（类/文本）"
+            exit 1
+          fi
+          echo "重定位 jar 类文件/文本资源无独立 ai.onnxruntime 引用残留"
+
       - name: Build with Gradle
         run: ./gradlew build --console=plain
 
@@ -178,6 +228,11 @@ jobs:
 
       - name: 下载 ArchiGenX 依赖 jar
         run: bash scripts/fetch-archigenx.sh
+
+      # Item 445：runGameTestServer 经 build.gradle 的 dependsOn 也会触发 relocateArchigenx；
+      # 这里再显式跑一次，确保重定位 jar 一定先于游戏进程产出。
+      - name: 重定位 ArchiGenX 的 onnxruntime
+        run: ./gradlew relocateArchigenx --console=plain
 
       # 沙盘尺寸不用改 run/config/worldbox-common.toml（那个目录整个在 .gitignore 里，
       # runner 上本来就不存在）：build.gradle 的 runs.configureEach 通过

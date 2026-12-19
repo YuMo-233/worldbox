@@ -1,5 +1,18 @@
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 
+// Item 445：build-only 重定位工具。asm-commons 只挂在 buildscript classpath 上，供
+// relocateArchigenx 任务把 ArchiGenX fat jar 里的 ai.onnxruntime 重定位用；不进任何产品
+// 配置、不随发布 jar 分发（发布 jar 与开关无关）。
+buildscript {
+    repositories {
+        mavenCentral()
+        maven { url = 'https://maven.aliyun.com/repository/public' }
+    }
+    dependencies {
+        classpath 'org.ow2.asm:asm-commons:9.8'
+    }
+}
+
 plugins {
     id 'java-library'
     id 'maven-publish'
@@ -257,6 +270,37 @@ def perfModsEnabled = !project.hasProperty('noPerfMods')
 // 不入库（.gitignore 忽略 libs/）。本地没跑 fetch 时 files() 是惰性的，不会让配置期报错。
 def archigenxJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge.jar')
 
+// Item 445：ArchiGenX fat jar 自带 onnxruntime（ai.onnxruntime.*，实测 1.18.0），与 yumoai 的命名模块
+// onnxruntime（com.microsoft.onnxruntime:onnxruntime:1.22.0）在 JPMS 层同 export 同包，专用服务器
+// 模块解析失败。这里由 relocateArchigenx 任务（build 专用，ASM ClassRemapper，不随产品发布）把 fat jar
+// 里的 ai.onnxruntime 重定位到私有包名 com.yumo233.archigenx.shaded.ai.onnxruntime；compileOnly /
+// localRuntime 一律指向重定位后的 jar。原 jar 与其 SHA-256 由 fetch-archigenx.sh 锁定，重定位 jar 不入库。
+def archigenxShadedJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar')
+
+// 重定位后 jar 的 SHA-256 存档值。重定位是确定性的（固定条目时间戳 + 按名排序条目 + 保留原压缩方式），
+// 跨 CI 运行稳定。首次由 CI 跑出实际值后回填；build.yml 有一步断言重定位 jar 的 SHA-256 等于该值。
+def archigenxShadedSha256 = 'TBD-FILL-AFTER-FIRST-CI-RUN'
+
+// build-only：把 archigenx fat jar 里的 ai.onnxruntime 重写为 com.yumo233.archigenx.shaded.ai.onnxruntime。
+// asm-commons 来自 buildscript classpath。输出 jar 确定性，便于跨运行比对 SHA-256。
+tasks.register('relocateArchigenx') {
+    description = 'Item 445: relocate ai.onnxruntime in the ArchiGenX fat jar to a private package.'
+    group = 'build'
+    def inJar = archigenxJar
+    def outJar = archigenxShadedJar
+    inputs.file(inJar)
+    outputs.file(outJar)
+    doLast {
+        ArchigenxRelocation.relocate(inJar, outJar)
+    }
+}
+
+// 需要 compileOnly / localRuntime（即重定位 jar）的任务都先跑 relocateArchigenx，保证 jar 先产出。
+def archigenxRelocateConsumers = ['compileJava', 'classes', 'jar', 'test', 'runGameTestServer',
+                                  'runClient', 'runServer', 'runData', 'client2', 'client3', 'client4', 'serverMp']
+tasks.matching { archigenxRelocateConsumers.contains(it.name) || it.name.startsWith('run') }
+     .configureEach { it.dependsOn 'relocateArchigenx' }
+
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
@@ -275,8 +319,11 @@ dependencies {
     // compileOnly：编译期能引到 com.archigenx.gen.* 的 API（P0 只验证可编译/可加载，不接产品逻辑）。
     // localRuntime：进 sourceSet.runtimeClasspath -> run 任务真实 -cp -> FML UserdevLocator 扫得到，
     //               runGameTestServer / runClient 运行时它才作为模组被加载。
-    compileOnly files(archigenxJar)
-    localRuntime files(archigenxJar)
+    // Item 445：指向重定位后的 jar —— fat jar 里的 ai.onnxruntime 已被 relocateArchigenx 任务
+    // 挪到 com.yumo233.archigenx.shaded.ai.onnxruntime，消除与 yumoai 命名模块 onnxruntime 的
+    // JPMS 同包 export 冲突。原 jar 仍在 libs/（fetch-archigenx.sh 下载并锁 SHA），只是不再直接挂依赖。
+    compileOnly files(archigenxShadedJar)
+    localRuntime files(archigenxShadedJar)
 
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。
@@ -405,5 +452,154 @@ idea {
     module {
         downloadSources = true
         downloadJavadoc = true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Item 445：ArchiGenX onnxruntime 重定位实现（build-only，仅 relocateArchigenx 任务调用，不随产品发布）。
+// 用 ASM ClassRemapper 把 ai.onnxruntime 重写为 com.yumo233.archigenx.shaded.ai.onnxruntime：
+//   - 类常量池内部名 / 描述符（ClassRemapper + 自定义 Remapper 同时改本类名与全部引用）；
+//   - 字符串常量里的包名（点号形态 Class.forName / 服务名，斜杠形态 /ai/onnxruntime/native/ 资源路径）；
+//   - META-INF/services 条目名与内容；
+//   - 随包 native 资源整体挪到 shaded 路径，与重定位后的资源路径字符串保持一致。
+// 输出确定性：固定条目时间戳 + 按名排序条目 + 保留原条目压缩方式 => 跨 CI 运行 SHA-256 稳定。
+// ---------------------------------------------------------------------------
+class ArchigenxRelocation {
+
+    static final String OLD_INTERNAL_PREFIX = 'ai/onnxruntime'
+    static final String SHADED_ROOT = 'com/yumo233/archigenx/shaded/'
+    // 固定条目时间戳，保证输出 jar 的确定性（与源 jar 的时间无关）。
+    static final long FIXED_ENTRY_TIME = java.time.Instant.parse('2021-01-01T00:00:00Z').toEpochMilli()
+
+    static String shadeInternalName(String s) {
+        if (s == null) return null
+        if (s == OLD_INTERNAL_PREFIX || s.startsWith(OLD_INTERNAL_PREFIX + '/')) return SHADED_ROOT + s
+        return s
+    }
+
+    // 字符串常量里的包名：点号（ai.onnxruntime）与斜杠（ai/onnxruntime）两种形态都挪。
+    // 先点号后斜杠；两种替换互不引入对方形态，单次替换不会二次命中。
+    static String remapString(String s) {
+        if (s == null) return null
+        if (s.indexOf('ai.onnxruntime') < 0 && s.indexOf('ai/onnxruntime') < 0) return s
+        s = s.replace('ai.onnxruntime', 'com.yumo233.archigenx.shaded.ai.onnxruntime')
+        s = s.replace('ai/onnxruntime', 'com/yumo233/archigenx/shaded/ai/onnxruntime')
+        return s
+    }
+
+    static byte[] remapClassBytes(byte[] data) {
+        def reader = new org.objectweb.asm.ClassReader(data)
+        def writer = new org.objectweb.asm.ClassWriter(reader, 0)
+        def cv = new OnnxClassRemapper(writer, new OnnxPackageRemapper())
+        reader.accept(cv, 0)
+        return writer.toByteArray()
+    }
+
+    static java.util.zip.ZipEntry shadedEntry(String outName, java.util.zip.ZipEntry src) {
+        def ze = new java.util.zip.ZipEntry(outName)
+        ze.time = FIXED_ENTRY_TIME
+        ze.method = src.method
+        return ze
+    }
+
+    static byte[] readEntry(java.util.zip.ZipFile zin, java.util.zip.ZipEntry entry) {
+        def ins = zin.getInputStream(entry)
+        try {
+            def bos = new ByteArrayOutputStream()
+            byte[] buf = new byte[65536]
+            int n
+            while ((n = ins.read(buf)) > 0) bos.write(buf, 0, n)
+            return bos.toByteArray()
+        } finally { ins.close() }
+    }
+
+    static void copyEntry(java.util.zip.ZipFile zin, java.util.zip.ZipEntry entry, java.util.zip.ZipOutputStream zout) {
+        def ins = zin.getInputStream(entry)
+        try {
+            byte[] buf = new byte[65536]
+            int n
+            while ((n = ins.read(buf)) > 0) zout.write(buf, 0, n)
+        } finally { ins.close() }
+    }
+
+    static void relocate(File inJar, File outJar) {
+        if (!inJar.exists()) {
+            throw new GradleException('ArchiGenX 原 jar 不存在（先跑 scripts/fetch-archigenx.sh）：' + inJar)
+        }
+        outJar.parentFile?.mkdirs()
+        def zin = new java.util.zip.ZipFile(inJar)
+        def zout = new java.util.zip.ZipOutputStream(new BufferedOutputStream(outJar.newOutputStream()))
+        try {
+            def entries = []
+            def en = zin.entries()
+            while (en.hasMoreElements()) entries.add(en.nextElement())
+            entries.sort { a, b -> a.name <=> b.name }
+            for (def entry : entries) {
+                if (entry.directory) continue
+                def name = entry.name
+                def outName = name
+                boolean isClass = name.endsWith('.class')
+                boolean isService = name.startsWith('META-INF/services/')
+                boolean inOnnxTree = name.startsWith('ai/onnxruntime/') || name.contains('/ai/onnxruntime/')
+
+                if (isClass && name.startsWith('ai/onnxruntime/')) {
+                    // onnxruntime 自己的类：重定位包名 + 改引用
+                    outName = SHADED_ROOT + name
+                } else if (!isClass && !isService && inOnnxTree) {
+                    // native 资源 / dSYM 等随包走：挪到 shaded 路径（与类里的资源路径字符串一致）
+                    outName = name.replace('ai/onnxruntime/', SHADED_ROOT + 'ai/onnxruntime/')
+                } else if (isService && name.startsWith('META-INF/services/ai.onnxruntime')) {
+                    // 服务接口名（点号形态）改名
+                    outName = 'META-INF/services/' + name.substring('META-INF/services/'.length()).replace('ai.onnxruntime', 'com.yumo233.archigenx.shaded.ai.onnxruntime')
+                }
+
+                if (isClass) {
+                    byte[] data = remapClassBytes(readEntry(zin, entry))
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    zout.write(data)
+                    zout.closeEntry()
+                } else if (isService) {
+                    byte[] data = remapString(new String(readEntry(zin, entry), 'UTF-8')).getBytes('UTF-8')
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    zout.write(data)
+                    zout.closeEntry()
+                } else {
+                    // 其余原样拷贝（含大体积 native 库），流式搬运不整块进堆
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    copyEntry(zin, entry, zout)
+                    zout.closeEntry()
+                }
+            }
+        } finally {
+            zout.close()
+            zin.close()
+        }
+    }
+}
+
+// 只把 ai/onnxruntime 前缀的内部名映射到 shaded 前缀，其余原样。ClassRemapper 用 mapType 改本类名，
+// 用 map / mapDesc 改引用；两者都走这里，保证本类与引用一致。
+class OnnxPackageRemapper extends org.objectweb.asm.Remapper {
+    String map(String internalName) {
+        return ArchigenxRelocation.shadeInternalName(internalName)
+    }
+    String mapType(String typeName) {
+        return ArchigenxRelocation.shadeInternalName(typeName)
+    }
+}
+
+// ClassRemapper 子类：ClassRemapper 默认只改类型、不改普通 String 常量；这里把字符串常量里的包名一并重定位。
+class OnnxClassRemapper extends org.objectweb.asm.commons.ClassRemapper {
+    OnnxClassRemapper(org.objectweb.asm.ClassVisitor cv, org.objectweb.asm.Remapper r) {
+        super(org.objectweb.asm.Opcodes.ASM9, cv, r)
+    }
+    void visitLdcInsn(Object value) {
+        if (value instanceof String) {
+            value = ArchigenxRelocation.remapString((String) value)
+        }
+        super.visitLdcInsn(value)
     }
 }
