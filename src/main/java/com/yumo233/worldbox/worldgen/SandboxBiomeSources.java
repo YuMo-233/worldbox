@@ -24,7 +24,7 @@ import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
  * <p>为什么走代码而不是数据包参数表 JSON：1.21 的
  * {@code data/minecraft/worldgen/multi_noise_biome_source_parameter_list/overworld.json}
  * 只有一行 {@code {"preset": "minecraft:overworld"}}，真正的参数点写死在
- * {@link MultiNoiseBiomeSourceParameterList.Preset#generateOverworldBiomes} 里，数据包
+ * {@code MultiNoiseBiomeSourceParameterList.Preset#generateOverworldBiomes} 里，数据包
  * 自定义不了参数，只能在这层用代码过滤。</p>
  *
  * <p>贴片半径靠气候噪声的空间频率控制（参数点不变）：{@code noise_settings/sandbox.json}
@@ -47,8 +47,10 @@ public final class SandboxBiomeSources {
      */
     public static MultiNoiseBiomeSource create(RegistryAccess registries) {
         Registry<Biome> biomeRegistry = registries.registryOrThrow(Registries.BIOME);
+        // Preset#generateOverworldBiomes 是包私有的；走公开的 record 访问器 provider()，
+        // 它返回的 SourceProvider.apply(Function) 就是同一套主世界参数点。
         Climate.ParameterList<ResourceKey<Biome>> vanilla =
-                MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD.generateOverworldBiomes(key -> key);
+                MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD.provider().apply(key -> key);
         List<Pair<Climate.ParameterPoint, Holder<Biome>>> kept = new ArrayList<>();
         for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> pair : vanilla.values()) {
             Optional<Holder.Reference<Biome>> holder = biomeRegistry.getHolder(pair.getSecond());
