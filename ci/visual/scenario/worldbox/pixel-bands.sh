@@ -459,6 +459,38 @@ cat "$OUT/pixel-heights.txt"
 grep -a '重发高度图' "$LOG" 2>/dev/null | tail -5 >"$OUT/pixel-heightmap-resend.txt" || true
 [ -s "$OUT/pixel-heightmap-resend.txt" ] && cat "$OUT/pixel-heightmap-resend.txt"
 
+
+# ---- 俯瞰倾角归零（Item 423 倾角默认 15/-10，只在近段像素档生效）----
+# 近段档不锁世界画布，直接用真 3D 相机；Item 423 的俯瞰倾角默认把近段相机扭成俯仰75/偏航170，
+# 而门禁按「正俯视正交投影」采样回字，斜视会把方框扭成圆弧环（near 回字不是方框的根因）。
+# 中远/最远是正北朝上的世界锁死画布，倾角本来就不生效。拍档位三连前把倾角热重载为 0，
+# 近段相机回到正俯 90/180；倾角 0 与改动前逐像素一致，只去掉视角倾斜、不改任何画面内容。
+reset_overview_tilt() {
+    local cfg="$RUN_DIR/config/worldbox-common.toml" i
+    RUN_DIR="${VB_RUN_DIR:-run}"
+    if [ ! -f "$cfg" ]; then
+        echo "  【倾角归零】配置缺失 $cfg（客户端起来之后才会有）" >&2
+        return 1
+    fi
+    cp "$cfg" "$cfg.bak" 2>/dev/null || true
+    if ! "$PY" "$HERE/set-tilt-config.py" "$cfg" 0.0 0.0 "$OUT/tilt-reset-readings.txt"; then
+        echo "  【倾角归零】配置写入失败" >&2
+        return 1
+    fi
+    # NeoForge 配置文件监视是轮询的（约 30 秒一次），最多等 120 秒，直到相机 trap 把俯仰从 75 拉回 90。
+    for i in $(seq 1 40); do
+        if grep -aq "pitch 75.0→90.0" "$LOG" 2>/dev/null; then
+            echo "  倾角归零生效（trap 日志 pitch 75.0→90.0，第 $i 次探测约 $((i * 3)) 秒）"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "  【警告】倾角归零 120 秒内未确认生效（trap 日志没有 pitch 75.0→90.0），near 可能仍是斜视" >&2
+    return 1
+}
+
+echo "== 俯瞰倾角归零（近段是真 3D 相机，Item 423 倾角会把回字扭成圆弧环） =="
+reset_overview_tilt || true
 echo "== 档位三连（回字区） =="
 # 回字图关名牌：最远段整盘都在画面里，别的城的名牌会飘到方框上把采样点糊掉
 srv '/worldbox ui labels off'
