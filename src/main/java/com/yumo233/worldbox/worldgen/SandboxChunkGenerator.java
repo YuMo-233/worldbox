@@ -220,8 +220,13 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public void applyCarvers(WorldGenRegion region, long seed, RandomState random, BiomeManager biomeManager, StructureManager structureManager,
             ChunkAccess chunk, GenerationStep.Carving step) {
-        // 沙盘不开洞穴：一来沙盘要的是「一眼看得清的地形」，二来 aquifers 关掉之后
-        // 海平面以下的洞会被灌满水，看上去像一堆水母洞。M5 做地形工具时再考虑。
+        // Item 446：恢复洞穴。以前关着是因为当时 aquifers 关闭，海平面以下的洞被灌满水、
+        // 看着像一堆水母洞；现在 aquifers 开了，水下洞穴由 aquifer 系统按原版规则管，
+        // 不再靠「不开洞」回避。棋盘外区块不参与雕刻。
+        if (outsideBoard(chunk)) {
+            return;
+        }
+        super.applyCarvers(region, seed, randomState(random), biomeManager, structureManager, chunk, step);
     }
 
     @Override
