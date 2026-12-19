@@ -220,10 +220,18 @@ shoot_band() { # name camX camZ targetVhh expectedBand
 }
 
 # 城市机位：城市放画面中部偏上（相机 z 往 +Z 挪 0.2·vhh，yaw180 时屏幕上方 = −Z）
+# vhh>400（最远档）把相机 x 夹回 [448,576]：城市贴边（如 (1000,24)）时 ±1069 的横向
+# 视域单侧出黑虚空 25%，远超门禁 0.9 余量；夹回带内出界 ≤5%，城市仍留在画面偏右。
+# 纵向 z 一律夹到 [89,935]，保 ±601 的纵向视域也在海平面世界域 [−512,1536]² 内。
+# 近段视域只有 ±268 格，怎么摆都不出界，保持城市居中。
 city_cam() { # vhh
     local off
     off=$(awk -v v="$1" 'BEGIN{printf "%d", v * 0.2 + 0.5}')
-    echo "$CITY_X $((CITY_Z + off))"
+    awk -v v="$1" -v cx0="$CITY_X" -v cz0="$((CITY_Z + off))" 'BEGIN{
+        cx = (v > 400) ? (cx0 > 576 ? 576 : (cx0 < 448 ? 448 : cx0)) : cx0
+        cz = (cz0 < 89) ? 89 : ((cz0 > 935) ? 935 : cz0)
+        print cx, cz
+    }'
 }
 
 echo "== 建世界（种子 $SEED，创造） =="
@@ -268,12 +276,15 @@ else
 fi
 
 # ---- 回字选址：离所有城市最远的候选点（64 格网格），避免 cityGuard 把环带挡掉 ----
+# x 额外收进 [448,576]：最远档 vhh=600 的横向视域 ±1069 格，而海平面只铺到世界域
+# [−512,1536]²（OceanPlane.build），域外是黑虚空。中心 x 在这个带内，最远档两侧出界
+# 各 ≤~57 格（合计 ≈4% 非黑损失）；出带则单侧出界 20%+，必吃门禁第 0 节的 0.9 红线。
 read -r HUI_X HUI_Z HUI_DIST < <(printf '%s\n' "$CITY_COORDS" | awk -v board="$BOARD" '
     NF { split($0, p, ","); cx[n] = p[1] + 0; cz[n] = p[2] + 0; n++ }
     END {
         if (n == 0) { printf "%d %d -1\n", int(board / 2), int(board / 2); exit }
         best = -1; bx = int(board / 2); bz = int(board / 2)
-        for (x = 128; x <= board - 128; x += 64)
+        for (x = 448; x <= 576; x += 64)
             for (z = 128; z <= board - 128; z += 64) {
                 mind = 1e18
                 for (i = 0; i < n; i++) {
@@ -374,6 +385,40 @@ for i in 1 2 3 4 5 6; do
     sleep 6
 done
 dump_diag '  捏完'
+
+echo "== 环带注水：/fill 真水方块到两条环带，近段档才看得见水 =="
+# 门禁第 3 节近段档看的是真方块：挖完的环带是空气坑——中远/最远档靠高度图叠层把低于
+# 海平面的列画成水色（所以那两档环带是蓝的），近段没有叠层，俯视看到的是 40 格的坑底。
+# 挖完用 /fill 给两条环带灌真水方块（y 64..66 三层）。/fill 只动真方块、不进高度图，
+# 第 2/4 节读数与中远/最远档画面完全不变；坑被 95 的底板与环脊围死，水不会流到盘外。
+# 水随后落进坑底（41..43 一带），俯视仍是水；probe_top 从 63 往下扫，读到的顶高
+# 要么是坑底 40、要么是水面 41..43，都还在门禁环顶 [40,65] 里。
+WATER_Y0=64
+WATER_Y1=66
+fill_water() { # x1 z1 x2 z2（相对回字中心的偏移）
+    srv "/execute in worldbox:sandbox run fill $((HUI_X + $1)) $WATER_Y0 $((HUI_Z + $2)) $((HUI_X + $3)) $WATER_Y1 $((HUI_Z + $4)) minecraft:water replace"
+}
+# 按门禁的环带定义灌：外环 max(|dx|,|dz|)∈[24,32]（块 −32..31）、内环 ∈[8,16]，各拆四块矩形。
+fill_water -32 -32 31 -24 # 外环北边
+fill_water -32 24 31 31   # 外环南边
+fill_water -32 -23 -24 23 # 外环西边
+fill_water 24 -23 31 23   # 外环东边
+fill_water -16 -16 16 -8  # 内环北边
+fill_water -16 8 16 16    # 内环南边
+fill_water -16 -7 -8 7    # 内环西边
+fill_water 8 -7 16 7      # 内环东边
+echo "  注水完毕，等 60 秒让水落坑摊平（流体模拟 20 tick/s，23 格落底足够）"
+sleep 60
+# 读回（软断言，只记日志不终止）：水要么还在 64..66（流体模拟没开），要么已落到坑底。
+water_seen=0
+for wy in 65 50 42; do
+    if ! block_is_air "$((HUI_X + 28))" "$wy" "$HUI_Z"; then water_seen=$wy; break; fi
+done
+if [ "$water_seen" -ne 0 ]; then
+    echo "  注水读回：环带 (28,0) 在 y=$water_seen 读到非空气（水在）"
+else
+    echo "  【警告】注水读回：环带 (28,0) 的 y=65/50/42 全是空气，水可能没灌进去" >&2
+fi
 
 echo "== 方块探针（环带该是空气，中缝/中心/盘内环外该是实心） =="
 for p in "28 0" "-28 0" "0 28" "0 -28" "28 28" "28 -28" "-28 28" "-28 -28" \
