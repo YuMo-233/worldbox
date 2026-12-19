@@ -25,8 +25,6 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
-import com.yumo233.worldbox.build.CityPlateOverlay;
-import com.yumo233.worldbox.build.CityPlateRefresher;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodTools;
@@ -525,13 +523,6 @@ public class Item434DestructiveGameTest {
     private static void cleanup(MinecraftServer server) {
         CityBuilder.clearAll(server);
         CityBuilder.forceActive(server, false);
-        // 城市地坪/高度图覆盖层是全局静态状态：不清的话，下一条共享同一沙盘的用例
-        // （CityPlateGameTest 等）会读到残留的地坪增量，cityPlateEntersHeightmap… 会红。
-        CityPlateOverlay.clearAll();
-        CityPlateRefresher.setAsync(true);
-        CityPlateRefresher.setClock(null);
-        CityPlateRefresher.reset();
-        SandboxHeightmapSender.invalidateCache();
         GameService.resetForTesting(server);
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
