@@ -113,12 +113,13 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 - `/worldbox view force overview|near|auto`：强制状态（门禁与截图用；`auto` 恢复自动）。
 - `/worldbox view fx parallax off|<数值>`：设远景高度视差强度，范围 `0..0.002`，`off` 等于 `0`。
 - `/worldbox view fx water ripple|depth|foam on|off`：分别开关水面波纹与高光、深浅着色、岸线泡沫。
+- `/worldbox view fx water waterfall on|off`：开关世界域边缘水幕瀑布；配置项 `sandbox.waterfall` 默认 `false`，不受质量档限制。
 - `/worldbox view fx quality low|mid|high`：设质量档；波纹需 `mid` 及以上，泡沫需 `high`，质量档不自动打开效果。默认 `mid`，高度视差和三项水体效果默认全关。
 - `/worldbox view fx particles water|dust|spark on|off`：分别开关浪缘水花、屏幕空间浮尘和交战命中火花；火花只在世界锁画布生效。
 - `/worldbox view fx rays on|off`（也可用 `/worldbox view fx particles rays on|off`）：开关体积光。三项粒子效果和体积光默认全关，不受质量档限制。
 - `/worldbox view fx particles spark burst [x z]`：在指定世界坐标（省略时用玩家脚下）定格火花 20 秒，用于截图验证；需另开 `spark`。
 - `/worldbox view fx shock on|off`：截图验证时强制开启或关闭白色冲击暗角，覆盖交战事件驱动的强度。
-- `/worldbox view fx status`：打印质量档、设置的视差强度及应用质量档限制后的水体开关，并以 `pwater`、`pdust`、`pspark`、`rays` 分别显示四项效果的开关读数（`0`/`1`）。`fx` 设置仅覆盖客户端运行期的配置值，不写回配置文件。
+- `/worldbox view fx status`：打印质量档、设置的视差强度及应用质量档限制后的水体开关，并以 `pwater`、`pdust`、`pspark`、`rays` 分别显示四项效果的开关读数（`0`/`1`），以 `waterfall` 显示水幕瀑布的开关读数（`0`/`1`）。`fx` 设置仅覆盖客户端运行期的配置值，不写回配置文件。
 - `/worldbox far lod` / `/worldbox far info` 保留，读数接到新状态。
 
 ## 8. 门禁（G40–G49）
