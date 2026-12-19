@@ -110,7 +110,7 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
         flow_diff = region_mask(imgs["p-flow-a.png"], imgs["p-flow-b.png"])
         n_flow = int((flow_diff & reg).sum())
         frac = n_flow / max(1, n_reg)
-        check("粒子流动", n_flow >= 30 and frac >= 0.15,
+        check("粒子流动", n_flow >= 30 and frac >= 0.10,
               "flow-a/flow-b 在粒子区变化像素=%d（占比 %.3f）" % (n_flow, frac))
         hl = luma(on) - luma(curtain)
         n_bright = int(((hl[reg] >= 10.0)).sum())

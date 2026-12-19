@@ -66,7 +66,7 @@ fx_apply p-flow-a '/worldbox view fx water waterfall on' '/worldbox view fx wate
 sleep 12
 shot_valid p-flow-a.png
 grep -a '瀑布粒子' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
-sleep 2
+sleep 4
 fx_apply p-flow-b '/worldbox view fx water waterfall on' '/worldbox view fx water waterfall-particles on'
 sleep 12
 shot_valid p-flow-b.png
