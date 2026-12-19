@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.worldgen;
 
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 
 import com.mojang.serialization.MapCodec;
@@ -231,7 +232,13 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(chunk)) {
             return;
         }
+        // far_mesh 硬约束：地表最高固体由密度零点决定，高度图只按密度算。原版群系装饰（沙漠仙人掌、
+        // 沙漠井等）会在地表上方放实心块，把「维度里最高固体」顶高，高度图就对不上（本轮失败就是
+        // 沙漠格的 2 格仙人掌）。先记下每列装饰前的地形顶，装饰后把顶上方「会被 far_mesh 扫描算成
+        // 固体」的方块清掉；树叶/原木保留（扫描跳过），森林照常长树。
+        int[] terrainTops = captureTerrainTops(chunk);
         super.applyBiomeDecoration(level, chunk, structureManager);
+        stripSurfaceDecoration(chunk, terrainTops);
         // Item 446：只挖 y<50 的深层洞穴（不碰地表，见 carveDeepCaves），再封边缘墙。
         carveDeepCaves(chunk);
         // 生成完立刻把棋盘最外一圈封成石砖墙。光在顶上放一格砖是挡不住流体的：边缘那一列里的
@@ -285,6 +292,82 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         v = (v ^ (v >>> 13)) * 1274126177L;
         v ^= v >>> 16;
         return (int) (v & 0x7FFFFFFFL);
+    }
+
+    /** 地形顶的扫描上限：沙盘 relief 带地表 60~95，海平面 66，留足余量到 130。 */
+    private static int terrainScanTop(ChunkAccess chunk) {
+        return Math.min(chunk.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+    }
+
+    /**
+     * 记下每列装饰前的地形顶（从顶往下第一个「会被 far_mesh 扫描算成固体」的方块），
+     * 供 {@link #stripSurfaceDecoration} 用。装饰还没跑，此时区块里只有地形，顶就是密度零点。
+     */
+    private static int[] captureTerrainTops(ChunkAccess chunk) {
+        int minY = chunk.getMinBuildHeight();
+        int maxY = terrainScanTop(chunk);
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int[] tops = new int[SandboxParams.CHUNK_SIZE * SandboxParams.CHUNK_SIZE];
+        Arrays.fill(tops, minY - 1);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                int x = minX + dx;
+                int z = minZ + dz;
+                if (!SandboxParams.get().containsBlock(x, z)) {
+                    continue;
+                }
+                for (int y = maxY; y >= minY; y--) {
+                    pos.set(x, y, z);
+                    if (isTerrainSolid(chunk.getBlockState(pos))) {
+                        tops[dz * SandboxParams.CHUNK_SIZE + dx] = y;
+                        break;
+                    }
+                }
+            }
+        }
+        return tops;
+    }
+
+    /**
+     * 把每列地形顶上方的「实心、非流体、非树叶/原木、非可替换」方块挖成空气，保住 far_mesh 的
+     * 「最高固体 = 密度零点」硬约束。树叶/原木保留，森林树冠照常；沙漠仙人掌、沙漠井被清掉。
+     */
+    private static void stripSurfaceDecoration(ChunkAccess chunk, int[] terrainTops) {
+        int maxY = terrainScanTop(chunk);
+        int minY = chunk.getMinBuildHeight();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                int top = terrainTops[dz * SandboxParams.CHUNK_SIZE + dx];
+                if (top <= minY - 1) {
+                    continue;
+                }
+                int x = minX + dx;
+                int z = minZ + dz;
+                for (int y = top + 1; y <= maxY; y++) {
+                    pos.set(x, y, z);
+                    if (isTerrainSolid(chunk.getBlockState(pos))) {
+                        chunk.setBlockState(pos, air, false);
+                    }
+                }
+            }
+        }
+    }
+
+    /** far_mesh 扫描会算成固体的条件：非空气、非流体、非树叶/原木、不可替换。 */
+    private static boolean isTerrainSolid(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+            return false;
+        }
+        return !state.canBeReplaced();
     }
 
     /** 把这一区块里落在棋盘最外一圈的列，从地基到墙顶的非实心格填成石砖。 */
