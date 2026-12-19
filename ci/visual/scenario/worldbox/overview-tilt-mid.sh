@@ -148,24 +148,24 @@ diff_mean() { # <a.png> <b.png> → stdout 只打纯数字；算不出来返回�
 # 为什么这张图必须走这条：MID 档一格投影只有 0.853px，倾角带来的错位本来就小，
 # 而世界没落定时的「半成品远景」噪声实测 mean_abs≈23（归一化 0.09），跟倾角信号同一量级 ——
 # 不冻住不落定就拍，门禁量到的是噪声不是倾角。
-shot_settled() { # 名字
-    local i=0 d
-    shot_valid "$1-try0" || return 1
+shot_settled() { # 名字（带 .png 后缀；vb_shot 按给定的字面路径落盘，不会自己补后缀）
+    local name="$1" stem="${1%.png}" i=0 d
+    shot_valid "$stem-try0.png" || return 1
     while [ "$i" -lt 20 ]; do
         sleep 1
-        shot_valid "$1-try1" || return 1
-        if d=$(diff_mean "$OUT/$1-try0.png" "$OUT/$1-try1.png" 2>/dev/null) && \
+        shot_valid "$stem-try1.png" || return 1
+        if d=$(diff_mean "$OUT/$stem-try0.png" "$OUT/$stem-try1.png" 2>/dev/null) && \
            awk -v x="$d" 'BEGIN{exit !(x+0 <= 0.01)}'; then
-            mv -f "$OUT/$1-try1.png" "$OUT/$1.png"
-            rm -f "$OUT/$1-try0.png"
-            echo "  落定 $1（连拍差 $d，第 $((i + 1)) 轮）" | tee -a "$READINGS"
+            mv -f "$OUT/$stem-try1.png" "$OUT/$name"
+            rm -f "$OUT/$stem-try0.png"
+            echo "  落定 $name（连拍差 $d，第 $((i + 1)) 轮）" | tee -a "$READINGS"
             return 0
         fi
-        mv -f "$OUT/$1-try1.png" "$OUT/$1-try0.png"
+        mv -f "$OUT/$stem-try1.png" "$OUT/$stem-try0.png"
         i=$((i + 1))
     done
-    echo "  【失败】$1 连拍 20 轮都没落定（最后一轮差 ${d:-测不出}），画面不可比，不进门禁" | tee -a "$READINGS"
-    rm -f "$OUT/$1-try0.png" "$OUT/$1-try1.png"
+    echo "  【失败】$name 连拍 20 轮都没落定（最后一轮差 ${d:-测不出}），画面不可比，不进门禁" | tee -a "$READINGS"
+    rm -f "$OUT/$stem-try0.png" "$OUT/$stem-try1.png"
     return 1
 }
 
@@ -186,7 +186,7 @@ grep -a "overviewTilt" "$CFG" | tee -a "$READINGS"
 echo "== 拍默认倾角（pitch 15 / yaw -10） =="
 wait_far_idle 180 || true
 freeze_world || exit 1
-shot_settled overview-tilt-mid-default || { thaw_world; exit 1; }
+shot_settled overview-tilt-mid-default.png || { thaw_world; exit 1; }
 thaw_world || exit 1
 
 echo "== 热重载：倾角 0 / 0 =="
@@ -213,7 +213,7 @@ dump_diag "  热重载后" | tee -a "$READINGS"
 echo "== 拍倾角 0 =="
 wait_far_idle 180 || true
 freeze_world || exit 1
-shot_settled overview-tilt-mid-zero || { thaw_world; exit 1; }
+shot_settled overview-tilt-mid-zero.png || { thaw_world; exit 1; }
 thaw_world || exit 1
 
 fx_ui_show
