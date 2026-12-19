@@ -12,7 +12,7 @@
 
 - 分支：YuMo-233/item437-tilt-mid-far（基线 origin/master 6e1d2541）
 - PR：https://github.com/YuMo-233/worldbox/pull/276
-- 最终 HEAD：代码 HEAD 9a15c5e8；其后为本交付报告文档提交（无源码/测试改动）
+- 最终 HEAD：e578e1ad（已 rebase 到最新 origin/master 1ceff7f6 之上，落后 18 个提交已补齐）
 
 ## 提交
 
@@ -70,10 +70,19 @@ MID 的 mean_abs 下限从 25.0 调到 20.0 的依据（不是放宽到能过，
 - 相机 trap 日志包含 pitch 75.0→90.0
 - 默认倾角 vs 倾角 0 明显不同：mean_abs >= 25.0 且 changed_frac >= 0.35
 
-## 云端运行（最终 HEAD c5add357）
+## 云端运行（rebase 后最终 HEAD e578e1ad）
 
 | 场景 | Run | 结论 | 实测 | 门禁输出 |
 | --- | --- | --- | --- | --- |
+权威读数（rebase 到最新 origin/master 1ceff7f6 后重跑，head e578e1ad）：
+
+| 场景 | Run | 结论 | 实测 | 门禁输出 |
+| --- | --- | --- | --- | --- |
+| MID | 50457509201 | success | mean_abs=28.20 changed_frac=0.621 | overview_tilt_mid_gate verdict=PASS |
+| FAR | 50457512616 | success | mean_abs=34.41 changed_frac=0.689 | overview_tilt_far_gate verdict=PASS |
+| Build & GameTest | 50457506629 | success | 512 档 All 203 required tests passed（8.090 min）；1024 档 All 203 required tests passed（24.46 min） | 三档全绿 |
+
+以下为 rebase 前旧 master 上的历史读数，保留作沿革：
 | MID | 50450832490 | success | mean_abs=28.20 changed_frac=0.621 | overview_tilt_mid_gate verdict=PASS |
 | FAR | 50450737049 | success | overview_tilt_far_gate verdict=PASS | overview_tilt_far_gate verdict=PASS |
 | MID（调阈值前的冻结+落定复跑，未调阈值） | 50449234042 | failure | mean_abs=23.43 changed_frac=0.597 | overview_tilt_mid_gate verdict=FAIL |
