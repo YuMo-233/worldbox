@@ -90,7 +90,8 @@ public final class WaterfallParticles {
         return MAX_PARTICLES;
     }
 
-    /** 推进一帧：先按预算发射，再积分、消亡。dt 截断到 [0, 0.1] 秒。 */
+    /** 推进一帧：先积分、消亡，再按预算发射补位 —— 死亡空出的槽位同帧即被新粒子填上，
+     *  池满时复用最老粒子。dt 截断到 [0, 0.1] 秒。 */
     public void update(float dt) {
         if (dt <= 0.0f) {
             return;
@@ -98,7 +99,6 @@ public final class WaterfallParticles {
         if (dt > 0.1f) {
             dt = 0.1f;
         }
-        emit();
         for (int i = 0; i < MAX_PARTICLES; i++) {
             if (!active[i]) {
                 continue;
@@ -123,6 +123,7 @@ public final class WaterfallParticles {
                 activeCount--;
             }
         }
+        emit();
     }
 
     // ---- 发射 ----
