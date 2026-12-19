@@ -41,8 +41,9 @@ void main() {
 
     // 水幕本体提亮：水色偏深蓝、坠底 alpha 只有 0.06，过非黑线靠这里把水体
     // 往亮蓝白提，并加一层随条纹起伏、不随 alpha 衰减的基础亮度，让垂面肉眼可辨。
-    color = mix(color, vec3(0.60, 0.78, 1.00), 0.45);
-    color += vec3(0.09, 0.15, 0.22) * (0.5 + 0.5 * streak);
+    color = mix(color, vec3(0.78, 0.92, 1.00), 0.62);
+    color += vec3(0.20, 0.28, 0.38) * (0.5 + 0.5 * streak);
+    color = clamp(color * 1.25, 0.0, 1.0);
 
     fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
 }
