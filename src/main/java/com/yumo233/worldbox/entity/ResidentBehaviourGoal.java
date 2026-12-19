@@ -173,8 +173,9 @@ public class ResidentBehaviourGoal extends Goal {
     /** 近似威胁判定：附近有敌对怪，或附近有别的城的居民。 */
     private boolean threatNear(ServerLevel level) {
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
-        List<Monster> monsters = level.getEntitiesOfClass(Monster.class, box);
-        if (!monsters.isEmpty()) {
+        List<LivingEntity> threats = level.getEntitiesOfClass(LivingEntity.class, box,
+                VanillaThreats::isThreat);
+        if (!threats.isEmpty()) {
             return true;
         }
         for (AbstractResident other : level.getEntitiesOfClass(AbstractResident.class, box)) {
@@ -251,11 +252,12 @@ public class ResidentBehaviourGoal extends Goal {
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
         LivingEntity best = null;
         double bestSq = Double.MAX_VALUE;
-        for (Monster monster : level.getEntitiesOfClass(Monster.class, box)) {
-            double d = this.resident.distanceToSqr(monster);
+        for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class, box,
+                VanillaThreats::isThreat)) {
+            double d = this.resident.distanceToSqr(threat);
             if (d < bestSq) {
                 bestSq = d;
-                best = monster;
+                best = threat;
             }
         }
         return best;

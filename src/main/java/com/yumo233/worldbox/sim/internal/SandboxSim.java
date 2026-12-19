@@ -282,6 +282,12 @@ public final class SandboxSim implements SimView, SimControl {
     public void emitCreatureSpawned(CreatureSpecies species, int count) { this.beasts.emitCreatureSpawned(species, count); }
     public void emitCreatureKilled(Creature creature, String cause, double x, double z) { this.beasts.emitCreatureKilled(creature, cause, x, z); }
     public void emitCreatureKilledResident(Creature creature, Resident victim) { this.beasts.emitCreatureKilledResident(creature, victim); }
+    public void emitVanillaThreatKilledResident(String threatKey, Resident victim) {
+        this.emit(SimEventKind.VANILLA_THREAT_KILLED_RESIDENT, this.cityPolity(victim.cityId), 0,
+                this.cityX(victim.cityId), this.cityZ(victim.cityId),
+                SimEvent.KEY_VANILLA_THREAT_KILLED_RESIDENT, threatKey, victim.name,
+                this.cityName(victim.cityId));
+    }
     public void emitRaidWarned(CreatureRaid raid, City city) { this.beasts.emitRaidWarned(raid, city); }
     public void emitRaidStarted(CreatureRaid raid, City city) { this.beasts.emitRaidStarted(raid, city); }
     public void emitRaidEnded(CreatureRaid raid, City city) { this.beasts.emitRaidEnded(raid, city); }
