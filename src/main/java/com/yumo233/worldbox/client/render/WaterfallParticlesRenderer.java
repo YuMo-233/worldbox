@@ -83,11 +83,10 @@ public final class WaterfallParticlesRenderer {
         float[] hashes = new float[verts];
         int waterRgb = VoxelFarColors.packed(VoxelFarColors.water()) & 0x00FFFFFF;
 
-        // 观察矩阵旋转部分的行就是相机基（世界系）：行 0 = 右、行 1 = 上。JOML 列主序：
-        // m[列*4+行]，所以右 = (m0, m4, m8)、上 = (m1, m5, m9)。
-        float[] m = modelView.m;
-        float rx = m[0], ry = m[4], rz = m[8];
-        float ux = m[1], uy = m[5], uz = m[9];
+        // 观察矩阵旋转部分的行就是相机基（世界系）：行 0 = 右、行 1 = 上。
+        // JOML 列主序，mIJ() = 第 I 列第 J 行：右 = (m00, m10, m20)、上 = (m01, m11, m21)。
+        float rx = modelView.m00(), ry = modelView.m10(), rz = modelView.m20();
+        float ux = modelView.m01(), uy = modelView.m11(), uz = modelView.m21();
 
         int v = 0;
         for (int i = 0; i < WaterfallParticles.MAX_PARTICLES; i++) {
