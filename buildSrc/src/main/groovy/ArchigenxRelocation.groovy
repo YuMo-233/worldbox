@@ -65,7 +65,9 @@ class ArchigenxRelocation {
 
     static void relocate(File inJar, File outJar) {
         if (!inJar.exists()) {
-            throw new GradleException('ArchiGenX 原 jar 不存在（先跑 scripts/fetch-archigenx.sh）：' + inJar)
+            // 不用 GradleException：buildSrc 源文件没有构建脚本的 org.gradle.api 隐式导入，
+            // 且此处无需依赖 gradleApi()；任务抛任何异常都会失败，语义等价。
+            throw new IllegalStateException('ArchiGenX 原 jar 不存在（先跑 scripts/fetch-archigenx.sh）：' + inJar)
         }
         outJar.parentFile?.mkdirs()
         def zin = new java.util.zip.ZipFile(inJar)
