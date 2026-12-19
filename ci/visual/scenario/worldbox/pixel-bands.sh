@@ -313,15 +313,17 @@ echo "== 抬底板：中心抬到 95，再 flatten 半径 $DISC_R 压平到 95 =
 for i in 1 2 3 4 5 6; do
     top=$(probe_top "$HUI_X" "$HUI_Z")
     echo "  中心顶高 = $top"
-    [ "$top" = 95 ] && break
+    # 门禁只要求 gap/center 顶高 ≥ GAP_TOP_MIN=90（雪线 95，留余量）；抬到 ≥90 即可停。
+    [ "$top" -ge 90 ] && break
     echo "  raise $HUI_X $HUI_Z r=$STAMP_R a=$RAISE_AMOUNT"
     sculpt_raise_wait "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
 done
-# 读回断言：raise 必须真的把中心抬到 95。fx-common 的 *_wait 只保证「队列排空」，
+# 读回断言：raise 必须真的把中心抬起来。fx-common 的 *_wait 只保证「队列排空」，
 # 不保证「目标高度达成」；超时命令是稍后才落笔的，排空后立刻探针才能读到。
+# 判据用 ≥90，与 pixel-bands-gate.py 的 GAP_TOP_MIN=90 对齐，不钉死 95（自然地形高度随种子浮动）。
 top=$(probe_top "$HUI_X" "$HUI_Z")
-echo "  抬底板读回：中心顶高 = $top（应 95）"
-[ "$top" = 95 ] || { echo "  【抬底板失败】中心没抬到 95（$top），终止，不跳过门禁" >&2; exit 1; }
+echo "  抬底板读回：中心顶高 = $top（应 ≥90）"
+[ "$top" -ge 90 ] || { echo "  【抬底板失败】中心没抬到 ≥90（$top），终止，不跳过门禁" >&2; exit 1; }
 seq_base=$(sculpt_seq)
 echo "  flatten 半径 $DISC_R（中心顶高 $(probe_top "$HUI_X" "$HUI_Z")）→ 全图 95"
 # flatten 半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧；等队列排空并重发高度图（上限 600s），
