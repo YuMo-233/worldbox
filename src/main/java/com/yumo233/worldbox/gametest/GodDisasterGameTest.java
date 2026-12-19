@@ -600,9 +600,17 @@ public class GodDisasterGameTest {
                 if (!state.isSolid() || state.liquid()) {
                     return false;
                 }
-                // 火要铺得上、地震要往上抬：圆里得是干地面，且头顶没挡。
-                if (!sandbox.getBlockState(pos.above()).isAir()) {
-                    return false;
+               // 火要铺得上、地震要往上抬：圆里得是干地面，且头顶没挡。
+               if (!sandbox.getBlockState(pos.above()).isAir()) {
+                   return false;
+               }
+
+                // 头顶整列都不能有实心方块：树冠 / 草木 / 柱类会顶在高度图（密度零点）之上，
+                // 地震是按高度图抬地，头顶多出来的实心块会让抬升读数偏小（本轮回归就是树冠顶在高度图上 4 格）。
+                for (int y = base + 1; y < sandbox.getMaxBuildHeight(); y++) {
+                    if (sandbox.getBlockState(new BlockPos(cx + dx, y, cz + dz)).isSolid()) {
+                        return false;
+                    }
                 }
             }
         }
