@@ -29,6 +29,9 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.OceanGenGate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.WorldGenLevel;
@@ -42,6 +45,10 @@ import net.minecraft.world.level.WorldGenLevel;
  * 免得树、花草这类特征跑到虚空里长出来。</p>
  */
 public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-ocean");
+
+    /** 已铺过海水的环带区块数（只用于留痕，判据靠它确认海水真的生成了）。 */
+    private static final java.util.concurrent.atomic.AtomicLong oceanChunks = new java.util.concurrent.atomic.AtomicLong();
     public static final MapCodec<SandboxChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(
             instance -> instance.group(
                             BiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.biomeSource),
@@ -126,9 +133,77 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         return !SandboxParams.get().containsBlock(blockX, blockZ);
     }
 
+    /**
+     * 海洋环带每一边比棋盘外扩的宽度（格）：棋盘边长的一半。
+     *
+     * <p>默认棋盘 1024 → 环带宽 512 格 = 32 区块（Item 428 调研报告推荐值：Iris 下近处吃到原版
+     * 水体光影，远处受原版渲染距离限制）。这个数刻意从棋盘边长推导而不是写死：Item 424 落地后
+     * 世界域外沿正好是 {@code center + size}（{@code oceanRingWidth() = size / 2}），两边自动对齐，
+     * 不需要再改这里。</p>
+     */
+    static int oceanRingWidth() {
+        return Math.max(SandboxParams.CHUNK_SIZE, SandboxParams.get().size() / 2);
+    }
+
+    /** 区块是否压到海洋环带（棋盘外、环带内）的方块范围上。 */
+    static boolean chunkTouchesOceanBand(int minBlockX, int minBlockZ) {
+        int size = SandboxParams.get().size();
+        int ring = oceanRingWidth();
+        int lo = -ring;
+        int hi = size + ring;
+        return minBlockX < hi && minBlockX + SandboxParams.CHUNK_SIZE > lo
+                && minBlockZ < hi && minBlockZ + SandboxParams.CHUNK_SIZE > lo;
+    }
+
+    /** 方块坐标是否落在海洋环带里（棋盘外、世界域内）。 */
+    static boolean inOceanBand(int blockX, int blockZ) {
+        if (SandboxParams.get().containsBlock(blockX, blockZ)) {
+            return false;
+        }
+        int size = SandboxParams.get().size();
+        int ring = oceanRingWidth();
+        return blockX >= -ring && blockX < size + ring && blockZ >= -ring && blockZ < size + ring;
+    }
+
+    /**
+     * 在海洋环带区块里填原版海水：水面 y = {@link SandboxParams#SEA_LEVEL}（水方块到 y=65），
+     * 最底一层基岩兜底，其余全水。只在光影包在用时走到（见 {@link OceanGenGate}）。
+     */
+    private static void fillOceanBand(ChunkAccess chunk) {
+        int minY = chunk.getMinBuildHeight();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
+        BlockState water = Blocks.WATER.defaultBlockState();
+        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                int x = minX + dx;
+                int z = minZ + dz;
+                if (!inOceanBand(x, z)) {
+                    continue;
+                }
+                chunk.setBlockState(new BlockPos(x, minY, z), bedrock, false);
+                for (int y = minY + 1; y < SandboxParams.SEA_LEVEL; y++) {
+                    chunk.setBlockState(new BlockPos(x, y, z), water, false);
+                }
+            }
+        }
+        long n = oceanChunks.incrementAndGet();
+        if (n == 1L || n % 256L == 0L) {
+            LOGGER.info("[worldbox-ocean] 环带海水已生成 {} 个区块：chunk={},{} 环带宽 {} 格（{} 区块）水面 y={} 最底 y={}",
+                    n, chunk.getPos().x, chunk.getPos().z, oceanRingWidth(),
+                    oceanRingWidth() / SandboxParams.CHUNK_SIZE, SandboxParams.SEA_LEVEL, chunk.getMinBuildHeight());
+        }
+    }
+
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState, StructureManager structureManager, ChunkAccess chunk) {
         if (outsideBoard(chunk)) {
+            // Item 428：光影开启时，棋盘外海洋环带铺原版海水（近处的海面交给 Iris 的水体管线）。
+            if (OceanGenGate.shadersActive()
+                    && chunkTouchesOceanBand(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
+                fillOceanBand(chunk);
+            }
             return CompletableFuture.completedFuture(chunk);
         }
         return super.fillFromNoise(blender, randomState(randomState), structureManager, chunk);
@@ -230,6 +305,10 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
         if (outsideBoard(x, z)) {
+            // Item 428：环带里是海，高度查询按水面（海平面）作答，跟原版海一致。
+            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
+                return SandboxParams.SEA_LEVEL;
+            }
             return level.getMinBuildHeight();
         }
         return super.getBaseHeight(x, z, type, level, randomState(random));
@@ -238,6 +317,15 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
         if (outsideBoard(x, z)) {
+            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
+                int minY = height.getMinBuildHeight();
+                int top = Math.min(Math.max(SandboxParams.SEA_LEVEL, minY + 1), height.getMaxBuildHeight());
+                BlockState[] states = new BlockState[top - minY];
+                for (int i = 0; i < states.length; i++) {
+                    states[i] = (i == 0) ? Blocks.BEDROCK.defaultBlockState() : Blocks.WATER.defaultBlockState();
+                }
+                return new NoiseColumn(minY, states);
+            }
             return new NoiseColumn(height.getMinBuildHeight(), new BlockState[0]);
         }
         return super.getBaseColumn(x, z, height, randomState(random));

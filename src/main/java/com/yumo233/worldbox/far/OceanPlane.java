@@ -34,6 +34,11 @@ public final class OceanPlane {
         return seaLevel - DROP;
     }
 
+    /** 指定下压量的海面 y（光影下的 LOD 海环用 drop=0，和原版水方块顶面同高）。 */
+    public static float height(int seaLevel, float drop) {
+        return seaLevel - drop;
+    }
+
     /**
      * 建海面几何：棋盘外围的回字形环，共 {@link #QUAD_COUNT} 个四边形。
      *
@@ -43,7 +48,12 @@ public final class OceanPlane {
      * @param boardSize 棋盘边长（格），洞正好是 {@code [0, boardSize] × [0, boardSize]}
      */
     public static FarGeometry build(int seaLevel, int boardSize) {
-        float y = height(seaLevel);
+        return build(seaLevel, boardSize, DROP);
+    }
+
+    /** 带自定义下压量的一份海面几何（光影 LOD 用 0 压量，与非光影的自绘海面互不影响）。 */
+    public static FarGeometry build(int seaLevel, int boardSize, float drop) {
+        float y = height(seaLevel, drop);
         float lo = SandboxParams.worldMinBlock(boardSize);
         float hi = SandboxParams.worldMaxBlock(boardSize);
         // 四条边互不相交：南北两条横跨整个外框、东西两条只填棋盘两侧那段。

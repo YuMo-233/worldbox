@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Item 428 判据：Iris 光影下「棋盘外海洋环带 = 原版海水」+「自有后处理器仍生效」。
+
+在 iris_gate.py（Item 384 旧判据，一条不减）之后跑，只加新断言：
+
+  1. 日志有 `[worldbox-ocean] 环带海水已生成 ... 环带宽 512 格（32 区块）...`
+     —— 服务端真的在棋盘外环带铺了原版海水方块，且环带宽就是拍板的 N=32 区块（512 格）；
+  2. 日志有 `[worldbox-postfx] post chain 载入` 且至少有首帧与后续帧（n=1 与 n>=100）两条
+     `frame n=` 行 —— PostFxLayer 的 PostChain 在光影下仍在每帧跑（后处理器保留）；
+  3. 三张图都能测到探针象限（Item 428 象限探针：Probe>1.5 只把左上 1/4 染洋红）：
+     magenta_frac 落在 [0.15, 0.40] —— 后处理 pass 真的写到了主帧上（不只是日志说跑过）；
+  4. iris-sea.png（站在棋盘外环带的上空俯视海面）：去掉探针洋红像素后，水面像素占比
+     water_frac >= 0.25、水面亮度方差 sea_lum_std >= 2.0 —— 环带海水被原版/Iris 水体管线
+     渲染出来了（没有水方块的旧对照帧这里只有 0.1278，判红）；
+  5. 无光影失败/崩溃标记。
+
+说明：远海图（iris-far.png）的海平面带仍只记录、不断言 —— 远景 LOD 走自有渲染管线，
+在 Iris 下会被光影包的程序遮罩（见 docs/reports/item428-iris-water-band-impl.md 的路线分析），
+因此远海带没有可信的可断言读数，不写成假断言。
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+import numpy as np
+from PIL import Image
+
+SEA_FRAC_MIN = 0.25
+SEA_LUM_STD_MIN = 2.0
+PROBE_FRAC_MIN = 0.15
+PROBE_FRAC_MAX = 0.40
+RING_WIDTH_BLOCKS = 512
+RING_WIDTH_CHUNKS = 32
+
+
+def magenta_mask(arr):
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    return (r >= 200.0) & (g <= 60.0) & (b >= 200.0)
+
+
+def sea_metrics(arr):
+    """whole 帧统计：探针洋红占比；去掉洋红后的水面像素占比与水面亮度方差。"""
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mag = magenta_mask(arr)
+    water = (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0)
+    total = float(arr.shape[0] * arr.shape[1])
+    wl = lum[water]
+    return {
+        "magenta_frac": round(float(mag.sum()) / total, 4),
+        "water_frac": round(float(water.sum()) / total, 4),
+        "water_pixels": int(water.sum()),
+        "sea_lum_mean": round(float(wl.mean()), 2) if wl.size else 0.0,
+        "sea_lum_std": round(float(wl.std()), 2) if wl.size else 0.0,
+        "blue_mean": round(float(b[water].mean()), 2) if wl.size else 0.0,
+        "whole_mean_lum": round(float(lum.mean()), 2),
+    }
+
+
+def read_tail(path, nbytes=4_000_000):
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - nbytes))
+            blob = handle.read()
+    except OSError:
+        return ""
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return blob.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return blob.decode("utf-8", "replace")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dir", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--repo-root", default=".")
+    args = parser.parse_args()
+    shot_dir, out_dir, repo_root = args.dir, args.out, args.repo_root
+
+    readings = {}
+    for cand in (os.path.join(shot_dir, "readings.json"), os.path.join(out_dir, "readings.json")):
+        if os.path.exists(cand):
+            try:
+                with open(cand, encoding="utf-8") as handle:
+                    readings = json.load(handle)
+                break
+            except (OSError, ValueError):
+                pass
+
+    log_path = None
+    for cand in (os.environ.get("VB_RUN_LOG"), os.path.join(out_dir, "client.log"),
+                 os.path.join(repo_root, "run", "client.log"),
+                 os.path.join(shot_dir, "client.log"), readings.get("log_path")):
+        if cand and os.path.exists(cand):
+            log_path = cand
+            break
+    log_text = read_tail(log_path) if log_path else ""
+
+    lines = []
+    fails = []
+
+    def check(ok, text):
+        lines.append(("PASS " if ok else "FAIL ") + text)
+        if not ok:
+            fails.append(text)
+        return ok
+
+    # 1. 环带海水真的生成了，环带宽就是 N=32 区块 / 512 格。
+    ocean = re.search(r"\[worldbox-ocean\] 环带海水已生成[^\n]*", log_text)
+    check(ocean is not None, "日志有环带海水生成留痕：%s" % (ocean.group(0).strip() if ocean else "无"))
+    ring_ok = ocean is not None and ("环带宽 %d 格（%d 区块）" % (RING_WIDTH_BLOCKS, RING_WIDTH_CHUNKS)) in ocean.group(0)
+    check(ring_ok, "环带宽 = N=%d 区块（%d 格）：%s" % (RING_WIDTH_CHUNKS, RING_WIDTH_BLOCKS,
+                 (ocean.group(0).strip() if ocean else "无")))
+    sea_level_ok = ocean is not None and ("水面 y=66" in ocean.group(0))
+    check(sea_level_ok, "环带水面 y=66（海平面）：%s" % (ocean.group(0).strip() if ocean else "无"))
+
+    # 2. 后处理器仍在跑（PostChain 载入 + 至少首帧与后续帧）。
+    post_load = re.search(r"\[worldbox-postfx\] post chain 载入[^\n]*", log_text)
+    check(post_load is not None, "日志有后处理链载入：%s" % (post_load.group(0).strip() if post_load else "无"))
+    frame_ns = sorted(set(int(m) for m in re.findall(r"\[worldbox-postfx\] frame n=(\d+)", log_text)))
+    check(any(n == 1 for n in frame_ns), "后处理首帧有留痕 n=1：%s" % (frame_ns[:6] or "无"))
+    check(any(n >= 100 for n in frame_ns),
+          "后处理持续在跑（有 n>=100 的帧留痕）：%s" % (frame_ns[-4:] or "无"))
+
+    bad_markers = [r"Failed to create shader rendering pipeline", r"disabling shaders",
+                   r"---- Minecraft Crash Report ----", r"EXCEPTION_ACCESS_VIOLATION"]
+    bad_hits = [m for m in bad_markers if re.search(m, log_text, re.I)]
+    check(not bad_hits, "日志无光影失败/崩溃标记：%s" % (bad_hits if bad_hits else "干净"))
+
+    # 3/4. 截图：三张都要有探针象限；海面图要量到被渲染的水面像素。
+    stats = {}
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png"):
+        path = os.path.join(shot_dir, name)
+        exists = os.path.exists(path) and os.path.getsize(path) > 1000
+        check(exists, "截图存在且非空：%s" % path)
+        if not exists:
+            continue
+        try:
+            with Image.open(path) as img:
+                arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+        except Exception as exc:  # noqa: BLE001
+            check(False, "截图 %s 无法解码：%s" % (name, exc))
+            continue
+        m = sea_metrics(arr)
+        stats[name] = m
+        check(PROBE_FRAC_MIN <= m["magenta_frac"] <= PROBE_FRAC_MAX,
+              "%s 探针象限可见（后处理画到了主帧）：magenta_frac=%.4f (%.2f~%.2f)"
+              % (name, m["magenta_frac"], PROBE_FRAC_MIN, PROBE_FRAC_MAX))
+
+    sea = stats.get("iris-sea.png")
+    if sea is not None:
+        check(sea["water_frac"] >= SEA_FRAC_MIN,
+              "海面图量到被渲染的海水：water_frac=%.4f (>=%.2f) blue_mean=%.1f"
+              % (sea["water_frac"], SEA_FRAC_MIN, sea["blue_mean"]))
+        check(sea["sea_lum_std"] >= SEA_LUM_STD_MIN,
+              "海面有明暗变化（不是纯色块）：sea_lum_std=%.2f (>=%.2f) sea_lum_mean=%.1f"
+              % (sea["sea_lum_std"], SEA_LUM_STD_MIN, sea["sea_lum_mean"]))
+
+    # Item 428：远海图的地平线下方带 = 远景海面 LOD 区域，量它有没有被画出来。
+    far_band = None
+    far_path = os.path.join(shot_dir, "iris-far.png")
+    if os.path.exists(far_path):
+        try:
+            with Image.open(far_path) as img:
+                far_arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+            hh = far_arr.shape[0]
+            band = far_arr[int(hh * 0.30):int(hh * 0.60), :, :]
+            br, bg, bb = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+            blum = 0.299 * br + 0.587 * bg + 0.114 * bb
+            bmag = magenta_mask(band)
+            bwater = (~bmag) & (bb >= br + 12.0) & (bb >= bg + 4.0) & (bb >= 50.0) & (blum <= 150.0)
+            bn = float(band.shape[0] * band.shape[1])
+            far_band = {
+                "water_frac": round(float(bwater.sum()) / bn, 4),
+                "magenta_frac": round(float(bmag.sum()) / bn, 4),
+                "mean_rgb": [round(float(band[:, :, i].mean()), 1) for i in range(3)],
+                "mean_lum": round(float(blum.mean()), 2),
+                "blue_mean": round(float(bb[bwater].mean()), 2) if bwater.any() else 0.0,
+            }
+        except Exception as exc:  # noqa: BLE001
+            check(False, "远海图无法解码：%s" % exc)
+
+    gate = {
+        "verdict": "PASS" if not fails else "FAIL",
+        "client_log": log_path,
+        "log_checks": {
+            "ocean_band_generated": ocean is not None,
+            "ocean_ring_width": ring_ok,
+            "ocean_water_level": sea_level_ok,
+            "postfx_loaded": post_load is not None,
+            "postfx_frames": frame_ns[-6:],
+            "no_failure_markers": not bad_hits,
+        },
+        "shots": stats,
+        "far_band": far_band,
+        "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
+                       "PROBE_FRAC_MIN": PROBE_FRAC_MIN, "PROBE_FRAC_MAX": PROBE_FRAC_MAX,
+                       "RING_WIDTH_BLOCKS": RING_WIDTH_BLOCKS, "RING_WIDTH_CHUNKS": RING_WIDTH_CHUNKS},
+        "fails": fails,
+    }
+
+    out_readings = dict(readings) if readings else {}
+    out_readings["water_gate"] = gate
+    for path in (os.path.join(out_dir, "readings.json"), os.path.join(shot_dir, "readings.json")):
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(out_readings, handle, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
+
+    with open(os.path.join(out_dir, "iris-water-gate.txt"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+        handle.write("verdict=%s\n" % gate["verdict"])
+    with open(os.path.join(out_dir, "iris-water-gate-summary.md"), "w", encoding="utf-8") as handle:
+        handle.write("### Iris 环带海水 + 后处理 gate (Item 428)\n```\n")
+        handle.write("\n".join(lines) + "\n")
+        handle.write("verdict=%s\n```\n" % gate["verdict"])
+    print("\n".join(lines))
+    print("verdict=%s" % gate["verdict"])
+    sys.exit(0 if not fails else 1)
+
+
+if __name__ == "__main__":
+    main()

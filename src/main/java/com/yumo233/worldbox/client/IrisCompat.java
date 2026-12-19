@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.sandbox.OceanGenGate;
 
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.neoforged.api.distmarker.Dist;
@@ -104,6 +105,8 @@ public final class IrisCompat {
         boolean prevInUse = shaderPackInUse;
         irisLoaded = loaded;
         shaderPackInUse = inUse;
+        // Item 428：光影开启时棋盘外海洋环带改由原版水体生成（见 OceanGenGate）。
+        OceanGenGate.setShadersActive(inUse);
         if (!stateLogged || loaded != prevLoaded || inUse != prevInUse) {
             stateLogged = true;
             LOGGER.info("[iris-compat] irisLoaded={} shaderPackInUse={} active={}", loaded, inUse, inUse);

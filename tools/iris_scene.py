@@ -187,6 +187,8 @@ def collect_evidence(text):
     lines = text.splitlines()
     return {
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
+        "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
+        "ocean": [l for l in lines if "[worldbox-ocean]" in l][-20:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
@@ -263,6 +265,23 @@ def main():
     shot_names["near"] = frame_stats(near_path)
     log("近景图 %s（%d bytes）%s", near_path, near_bytes, shot_names["near"])
 
+    # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
+    tp(CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0)
+    time.sleep(14.0)
+    sea_path = os.path.join(SHOT_DIR, "iris-sea.png")
+    sea_bytes = shot_to(sea_path)
+    shot_names["sea"] = frame_stats(sea_path)
+    log("海面图 %s（%d bytes）%s", sea_path, sea_bytes, shot_names["sea"])
+
+    # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
+    # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
+    tp(CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0)
+    time.sleep(14.0)
+    far_path = os.path.join(SHOT_DIR, "iris-far.png")
+    far_bytes = shot_to(far_path)
+    shot_names["far"] = frame_stats(far_path)
+    log("远海图 %s（%d bytes）%s", far_path, far_bytes, shot_names["far"])
+
     log_text = read_tail()
     evidence = collect_evidence(log_text)
     report = {
@@ -271,9 +290,13 @@ def main():
         "wait_compat_active": compat is not None,
         "territory_screen_seen": territory_line is not None,
         "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
+        "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
+                                                   "worldbox-postfx-probe.flag")),
         "evidence": evidence,
         "shot_paths": {"overview": os.path.abspath(overview_path),
-                       "near": os.path.abspath(near_path)},
+                       "near": os.path.abspath(near_path),
+                       "sea": os.path.abspath(sea_path),
+                       "far": os.path.abspath(far_path)},
         "shots": shot_names,
     }
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
