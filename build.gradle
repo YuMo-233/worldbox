@@ -253,6 +253,10 @@ configurations {
 // ---------------------------------------------------------------------------
 def perfModsEnabled = !project.hasProperty('noPerfMods')
 
+// ArchiGenX 房屋生成模组的 jar（Item 442 P0）。由 scripts/fetch-archigenx.sh 下载到 libs/ 并锁 SHA-256；
+// 不入库（.gitignore 忽略 libs/）。本地没跑 fetch 时 files() 是惰性的，不会让配置期报错。
+def archigenxJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge.jar')
+
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
@@ -265,6 +269,14 @@ dependencies {
 
     // Item 384：Iris 光影 API（可选模组，仅编译期类型；运行期由 ModList 守卫 + catch 兜底，绝不打进 jar）
     compileOnly "maven.modrinth:iris:1.8.14-beta.1+1.21.1-neoforge"
+
+    // ArchiGenX：AI 房屋生成模组（Item 442 P0）。无 Maven 分发，jar 由 scripts/fetch-archigenx.sh
+    // 下载到 libs/ 并锁 SHA-256（详见该脚本与 neoforge.mods.toml 的 required 依赖）。严禁提交 jar 进仓库。
+    // compileOnly：编译期能引到 com.archigenx.gen.* 的 API（P0 只验证可编译/可加载，不接产品逻辑）。
+    // localRuntime：进 sourceSet.runtimeClasspath -> run 任务真实 -cp -> FML UserdevLocator 扫得到，
+    //               runGameTestServer / runClient 运行时它才作为模组被加载。
+    compileOnly files(archigenxJar)
+    localRuntime files(archigenxJar)
 
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。

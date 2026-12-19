@@ -51,6 +51,9 @@ repo/
 # 性能模组档排查的临时产物（日志/jar 副本/抓到的 JVM 命令行），不进 git
 .tmp-perf/
 /.tmp/
+
+# ArchiGenX 等第三方 mod jar 由 ci 脚本下载到 libs/，严禁入库（Item 442 P0）
+/libs/
 /tools/__pycache__/
 .tmp-m3b/
 
