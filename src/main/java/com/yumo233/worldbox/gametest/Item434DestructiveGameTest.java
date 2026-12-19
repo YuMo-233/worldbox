@@ -13,6 +13,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.Level;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -98,8 +99,12 @@ public class Item434DestructiveGameTest {
     }
 
     /**
-     * 434：贴着棋盘西边界放 TNT，跑一段 tick。爆炸可以炸掉旁边的石台，但不许炸穿镶边 ——
+     * 434：贴着棋盘西边界放爆炸。爆炸可以炸掉旁边的石台，但不许炸穿镶边 ——
      * 镶边是封死棋盘的墙，炸穿后岩浆/水会顺着缺口漏到棋盘外。
+     *
+     * <p>直接用原版 Level.explode 触发（同样会走 ExplosionEvent.Detonate 那条拦截路径）：半径 6 既炸得动石砖台子，
+     * 也炸得到 x=0 的石砖镶边，所以能真正验证「镶边被拦下」。（召唤 TNT 实体不行：TNT 火力只有 4，打不动石砖，
+     * 台子根本不会被破坏，测不出拦截。）</p>
      */
     @GameTest(template = "empty", timeoutTicks = 2000, batch = "item434_rim")
     public static void tnt_near_rim_should_not_breach_board_border(GameTestHelper helper) {
@@ -134,24 +139,26 @@ public class Item434DestructiveGameTest {
             }
         }
         int beforeSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
-        String out = GameTestSupport.run(server, fakeSource(sandbox, server),
-                "summon minecraft:tnt 2 " + (platformY + 1) + " " + z0 + " {fuse:20}");
-        GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
+        // 直接用原版爆炸（同样走 ExplosionEvent.Detonate 这条拦截路径），
+        // 半径 6 炸得动石砖台子，也炸得到 x=0 的石砖镶边，所以能真正验证「镶边被拦下」。
+        sandbox.explode(null, 2.5, platformY + 0.5, z0 + 0.5, 6.0F, false, Level.ExplosionInteraction.BLOCK);
 
-        helper.runAfterDelay(160, () -> {
+        // 等两 tick 让爆炸改的方块先入账（ServerTickEvent.Post 才刷账本），再断言并清理；
+        // 立刻 cleanup 会把尚未入账的 pending 改动留到下一 tick，污染后面的用例。
+        helper.runAfterDelay(5, () -> {
+            int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
             try {
-                int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
                 GameTestSupport.check(afterSolid < beforeSolid,
-                        "TNT 没炸到石台（" + beforeSolid + " -> " + afterSolid + "），这条测不出镶边有没有被炸穿");
+                        "爆炸没炸到石台（" + beforeSolid + " -> " + afterSolid + "），这条测不出镶边有没有被炸穿");
                 assertRimTopsUnchanged(sandbox, 0, z0 - 3, z0 + 3, rimTops);
-                GameTestSupport.logLine("镶边-TNT", "石台 " + beforeSolid + " -> " + afterSolid + "，x=0 镶边完好");
+                GameTestSupport.logLine("镶边-爆炸", "石台 " + beforeSolid + " -> " + afterSolid + "，x=0 镶边完好");
                 unforceRange(sandbox, 0, 0, zc, zc);
                 cleanup(server);
                 helper.succeed();
             } catch (AssertionError error) {
                 unforceRange(sandbox, 0, 0, zc, zc);
                 cleanup(server);
-                helper.fail("TNT 炸穿了棋盘镶边：" + error.getMessage());
+                helper.fail("爆炸炸穿了棋盘镶边：" + error.getMessage());
             }
         });
     }
@@ -176,24 +183,23 @@ public class Item434DestructiveGameTest {
         BlockPos target = new BlockPos(spot[0], y, spot[1]);
         BlockState before = sandbox.getBlockState(target);
         GameTestSupport.check(before.isSolid() && !before.liquid(), "爆炸点不是实心干地：" + before);
-        // TNT 所在区块同样要钉在 ENTITY_TICKING，否则沙盘按需加载下 TNT 不炸。
         int cx0 = spot[0] >> 4;
         int cz0 = spot[1] >> 4;
         forceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
-        // 目标上方可能压着树/草，TNT 落进去就炸不动目标；先掏空。
+        // 目标上方可能压着树/草，爆炸波被挡就炸不到目标；先掏空。
         for (int dy = 1; dy <= 2; dy++) {
             sandbox.setBlock(target.above(dy), Blocks.AIR.defaultBlockState(), 3);
         }
-        String out = GameTestSupport.run(server, fakeSource(sandbox, server),
-                "summon minecraft:tnt " + spot[0] + " " + (y + 1) + " " + spot[1] + " {fuse:10}");
-        GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
+        // 直接用原版爆炸（同样走 ExplosionEvent.Detonate 这条拦截路径），
+        // 不再依赖 TNT 实体在按需加载的沙盘里 tick；测的还是同一条爆炸→入账路径。
+        sandbox.explode(null, spot[0] + 0.5, y + 0.5, spot[1] + 0.5, 4.0F, false, Level.ExplosionInteraction.BLOCK);
 
         helper.runAfterDelay(120, () -> {
             try {
                 GameTestSupport.check(CityBuilder.trackedCities(server) > 0, "城市建造账本没建起来");
                 BlockState blown = sandbox.getBlockState(target);
                 GameTestSupport.check(blown != before,
-                        "TNT 没炸掉目标方块，测不了入账：" + target + " 仍是 " + blown);
+                        "爆炸没炸掉目标方块，测不了入账：" + target + " 仍是 " + blown);
                 // clearAll 的 drain 要求目标区块和上下左右邻块都是已生成的 FULL 区块。
                 for (int cx = (spot[0] >> 4) - 1; cx <= (spot[0] >> 4) + 1; cx++) {
                     for (int cz = (spot[1] >> 4) - 1; cz <= (spot[1] >> 4) + 1; cz++) {
