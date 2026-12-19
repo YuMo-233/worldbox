@@ -45,11 +45,12 @@ public class SimSaveRecoveryGameTest {
         Files.createDirectories(file.getParent());
         // 记下原档内容，测完还原；同时记下开跑前已有的备份，测完只删这次新建的那个，不碰别人的东西。
         byte[] original = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-        List<Path> preExistingBackups;
+        List<String> preExistingBackupNames;
         try (var listing = Files.list(file.getParent())) {
-            preExistingBackups = listing
+            preExistingBackupNames = listing
                     .filter(p -> p.getFileName().toString().startsWith(
                             SimSaveRecovery.DATA_FILE_NAME + SimSaveRecovery.BAD_INFIX))
+                    .map(p -> p.getFileName().toString())
                     .toList();
         }
         Files.write(file, JUNK);
@@ -61,6 +62,9 @@ public class SimSaveRecoveryGameTest {
             backup = listing
                     .filter(p -> p.getFileName().toString().startsWith(
                             SimSaveRecovery.DATA_FILE_NAME + SimSaveRecovery.BAD_INFIX))
+                    // 只认本次新建的那一条：data 目录里可能躺着别的用例（Item 433 坏档救援）留下的旧备份，
+                    // 直接 findFirst() 会抓到旧备份，断言偶发红。详见 Item 441。
+                    .filter(p -> !preExistingBackupNames.contains(p.getFileName().toString()))
                     .findFirst()
                     .orElse(null);
         }
@@ -89,7 +93,7 @@ public class SimSaveRecoveryGameTest {
                         .filter(q -> q.getFileName().toString().startsWith(
                                 SimSaveRecovery.DATA_FILE_NAME + SimSaveRecovery.BAD_INFIX))
                         .toList()) {
-                    if (!preExistingBackups.contains(p)) {
+                    if (!preExistingBackupNames.contains(p.getFileName().toString())) {
                         Files.deleteIfExists(p);
                     }
                 }
