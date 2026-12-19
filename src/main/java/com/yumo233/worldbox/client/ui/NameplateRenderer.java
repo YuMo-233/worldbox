@@ -803,7 +803,10 @@ public final class NameplateRenderer {
         // 俯仰：正 = 低头（与原版 xRot 同号）。偏航：0 = 正南(+Z)，90 = 正西(-X)，与 /tp 的 yaw 同一套口径。
         double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
         lastYawDegrees = Math.toDegrees(Math.atan2(-look.x(), look.z()));
-        mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        // 倾角生效时相机 pitch 只有 75°，仍在正交投影里；投影完整正交就强制按 ORTHO 排版（Item 437）。
+        boolean orthoProjection = !ProjectionMorph.isOrthoDisabled()
+                && ViewState.get().orthoWeight() >= 1.0f;
+        mode = NameplateLayout.nextMode(mode, pitchDegrees, orthoProjection);
         lastPitchDegrees = pitchDegrees;
         lastCameraX = cameraPos.x;
         lastCameraY = cameraPos.y;

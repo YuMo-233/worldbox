@@ -28,6 +28,8 @@ uniform vec2 CameraXZ;        // 相机世界 (x, z)
 uniform vec2 YawCS;           // (cos yaw, sin yaw)，yaw 是相机水平朝向（度）
 uniform float HalfHeight;     // 正交视野半高（世界格）
 uniform float Aspect;         // 屏幕宽 / 高
+uniform float LockedUpScale;  // 世界锁死画布：屏幕纵向在世界平面上的缩放 1/sin(pitch)（正俯 = 1）
+uniform float LockedUpShift;  // 世界锁死画布：相机射线落到参考平面时的纵向平移（格，正俯 = 0）
 uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 + 覆盖色 2 = 9）
 uniform float TerrainColors[27];  // 9 个基色，RGB 归一化：地形 6 + 海面 + 焦黑/病斑
 uniform float TerrainSlots[9];    // 每个基色对应的调色板槽位
@@ -87,6 +89,19 @@ float stopAt(int i) {
     return i == 1 ? Stop1 : Stop2;
 }
 
+// Item 437：世界锁死画布的屏幕像素 → 水平世界 (x, z)。
+// 正俯时等价于沿相机 yaw 的两条世界轴做正交反投影；倾角生效时正交视野沿屏幕「上」方向拉伸
+// 1/sin(pitch)，并平移 (cameraY − planeY) × cot(pitch)（两个量在 Java 侧按相机 pitch 算好）。
+// pitch = 90° 时 scale = 1、shift = 0，逐像素回到改动前。
+vec2 worldLockedWorld(vec2 ndc) {
+    // 正交俯视时屏幕「右」「上」对应的世界方向（和 SpriteMath.uprightBasis 同一套）
+    vec2 dirRight = vec2(-YawCS.x, -YawCS.y);
+    vec2 dirUp = vec2(-YawCS.y, YawCS.x);
+    return CameraXZ
+            + dirRight * (ndc.x * HalfHeight * Aspect)
+            + dirUp * (ndc.y * HalfHeight * LockedUpScale + LockedUpShift);
+}
+
 // Item 384 Phase B 云影：世界锁 2D 值噪声。
 // 云影的 3 阶值噪声烘在 CPU 侧（见 SandboxPixelRenderer.cloudShadowTexture），这里不再逐像素算。
 
@@ -97,12 +112,7 @@ void main() {
     vec2 uv = vUv;
     if (WorldLocked > 0.5) {
         vec2 ndc = vUv * 2.0 - 1.0;
-        // 正交俯视时屏幕「右」「上」对应的世界方向（和 SpriteMath.uprightBasis 同一套）
-        vec2 dirRight = vec2(-YawCS.x, -YawCS.y);
-        vec2 dirUp = vec2(-YawCS.y, YawCS.x);
-        vec2 world = CameraXZ
-                + dirRight * (ndc.x * HalfHeight * Aspect)
-                + dirUp * (ndc.y * HalfHeight);
+        vec2 world = worldLockedWorld(ndc);
         // 画布是正北朝上的地图：u 沿世界 +X，v 沿世界 -Z（北在上）
         uv = vec2((world.x - CanvasOrigin.x) / CanvasSpan.x,
                   (CanvasOrigin.y + CanvasSpan.y - world.y) / CanvasSpan.y);
@@ -265,11 +275,7 @@ void main() {
     // 都只用常量方向表和 smoothstep，不调 sin / 不采纹理；只画在俯瞰（世界锁）且不是精灵层时。
     if (SparkParticles > 0.5 && SpritePass == 0 && WorldLocked > 0.5 && Spark > 0.01) {
         vec2 ndc = vUv * 2.0 - 1.0;
-        vec2 dirRight = vec2(-YawCS.x, -YawCS.y);
-        vec2 dirUp = vec2(-YawCS.y, YawCS.x);
-        vec2 wpos = CameraXZ
-                + dirRight * (ndc.x * HalfHeight * Aspect)
-                + dirUp * (ndc.y * HalfHeight);
+        vec2 wpos = worldLockedWorld(ndc);
         vec2 wpp = CanvasSpan / max(ArtSize, vec2(1.0));   // 世界格 / 画布像素
         vec2 dp = (wpos - SparkXZ) / wpp;                   // 相对锚点的像素位移
         vec2 keys[6] = vec2[6](vec2(1.0, 0.0), vec2(0.5, 0.87), vec2(-0.5, 0.87),

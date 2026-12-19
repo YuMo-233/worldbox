@@ -6,7 +6,8 @@
 #   sandbox.overviewTiltYaw   默认 -10（从正上方往左 10°，yaw 180→170）
 # 两角独立、支持热重载；倾角 0 时逐像素回到改动前。
 #
-# 机位：棋盘中心 (512,512)，vhh=160（NEAR 像素档，世界锁死画布不生效、倾角才看得见），
+# 机位：棋盘中心 (512,512)，vhh=160（NEAR 像素档；NEAR 是屏幕相对画布，倾角直接改 view matrix，最直观）。
+# MID/FAR 的世界锁死画布对照见 overview-tilt-mid.sh / overview-tilt-far.sh。
 # 相机会候选俯瞰（离海平面约 201 > 120），等 400ms 切 OVERVIEW + 300ms 渐变后拍。
 #
 # 产物：overview-tilt-default.png / overview-tilt-zero.png / tilt-readings.txt

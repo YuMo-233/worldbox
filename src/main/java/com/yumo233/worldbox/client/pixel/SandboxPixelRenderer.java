@@ -36,10 +36,13 @@ import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
 import com.yumo233.worldbox.client.render.WaterfallRenderer;
+import com.yumo233.worldbox.client.ui.OverviewTilt;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import org.joml.Vector3f;
 
 /**
  * 沙盘远景层的像素风管线：<b>低分辨率离屏缓冲 → 最近邻放大 → 调色板量化 + 4x4 抖动</b>。
@@ -287,11 +290,18 @@ public final class SandboxPixelRenderer {
             canvasView = FarTerrainClient.boardView((float) cameraPos.y, boardSize);
             canvasProjection = FarTerrainClient.boardProjection(boardSize);
             float yaw = (float) Math.toRadians(event.getCamera().getYRot());
+            Vector3f look = event.getCamera().getLookVector();
+            float cameraPitch = (float) Math.toDegrees(Math.asin(Mth.clamp(-look.y(), -1.0F, 1.0F)));
+            // 倾角生效时相机不再正俯：屏幕纵向按 1/sin(pitch) 拉伸，并沿 dirUp 平移 (camY-海面)*cot(pitch)。
+            // 参考平面取盘外海面高度，画布边缘才和主画面里的海面「回」字环对齐。
+            float planeY = OceanPlane.height(FarTerrainClient.seaLevel());
             locked = new LockedUv((float) cameraPos.x, (float) cameraPos.z,
                     Mth.cos(yaw), Mth.sin(yaw),
                     FarTerrainClient.viewHalfHeight(minecraft),
                     screenWidth / (float) screenHeight,
-                    0.0F, 0.0F, (float) boardSize, (float) boardSize);
+                    0.0F, 0.0F, (float) boardSize, (float) boardSize,
+                    OverviewTilt.lockedUpScale(cameraPitch),
+                    OverviewTilt.lockedUpShift(cameraPitch, (float) cameraPos.y, planeY));
         }
 
         // ---- 第 1 步：远景层画进低分辨率缓冲 ----
@@ -459,7 +469,8 @@ public final class SandboxPixelRenderer {
      */
     private record LockedUv(float cameraX, float cameraZ, float yawCos, float yawSin,
                             float halfHeight, float aspect,
-                            float originX, float originZ, float spanX, float spanZ) {
+                            float originX, float originZ, float spanX, float spanZ,
+                            float upScale, float upShift) {
     }
 
     /**
@@ -653,6 +664,8 @@ public final class SandboxPixelRenderer {
             shader.safeGetUniform("YawCS").set(locked.yawCos(), locked.yawSin());
             shader.safeGetUniform("HalfHeight").set(locked.halfHeight());
             shader.safeGetUniform("Aspect").set(locked.aspect());
+            shader.safeGetUniform("LockedUpScale").set(locked.upScale());
+            shader.safeGetUniform("LockedUpShift").set(locked.upShift());
         }
         // Item 384 Phase B：云影（量化之后叠，世界锁）。每帧都设（不放在 locked 块里，否则近段会
         // 沿用上一帧的旧值）；近段画布是屏幕坐标、没有地图 uv，直接给 0。时间用世界昼夜时间，
