@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sandbox;
 
+import java.io.IOException;
 import java.nio.file.Path;
 
 import net.minecraft.core.HolderLookup;
@@ -113,9 +114,28 @@ public final class SimSavedData extends SavedData {
         Path file = SimSaveRecovery.dataFile(server.getWorldPath(LevelResource.ROOT));
         SimSaveRecovery.Recovery recovery =
                 SimSaveRecovery.recover(file, SimSaveRecovery.stamp(System.currentTimeMillis()));
+        String notice = recovery.notice();
+        // Item 433 S7：主存档读不出来时先试原子副本（CRC 校验过），能救回就不用按空档开局。
+        SimStateRecord restored = readMirror(server);
+        if (restored != null) {
+            compute(server).setState(restored);
+            notice = notice + "\n[worldbox] 已从最后一份完整副本 data/" + SimSaveRecovery.MIRROR_FILE_NAME
+                    + " 回滚（CRC 校验通过）";
+        }
         WorldBoxMod.LOGGER.warn("[worldbox] 坏档救援：{}", recovery.detail());
-        announce(server, recovery.notice());
-        return recovery.notice();
+        announce(server, notice);
+        return notice;
+    }
+
+    /** 读原子副本（校验不过 / 解不出来都返回 null，不抛）。 */
+    private static SimStateRecord readMirror(MinecraftServer server) {
+        Path mirror = SimSaveRecovery.mirrorFile(server.getWorldPath(LevelResource.ROOT));
+        try {
+            return decodeOrNull(AtomicSave.read(mirror));
+        } catch (IOException | RuntimeException e) {
+            WorldBoxMod.LOGGER.warn("[worldbox] 模拟状态原子副本读不出来：{}", e.getMessage());
+            return null;
+        }
     }
 
     /** 有在线玩家就直接广播；没有就攒着（自动开局通常发生在没人连着的启动阶段）。 */

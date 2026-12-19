@@ -32,6 +32,9 @@ public final class SimSaveRecovery {
     /** 备份文件名的中间段：{@code worldbox_sim.dat.bad-20260101-120000}。 */
     public static final String BAD_INFIX = ".bad-";
 
+    /** 原子副本文件名（Item 433 S7）：每次落盘都会写一份 CRC 校验过的 {@code worldbox_sim.state}。 */
+    public static final String MIRROR_FILE_NAME = "worldbox_sim.state";
+
     private static final DateTimeFormatter STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC);
 
@@ -45,6 +48,11 @@ public final class SimSaveRecovery {
     /** 世界根目录下的存档文件：{@code <world>/data/worldbox_sim.dat}。 */
     public static Path dataFile(Path worldRoot) {
         return worldRoot.resolve("data").resolve(DATA_FILE_NAME);
+    }
+
+    /** 世界根目录下的原子副本：{@code <world>/data/worldbox_sim.state}。 */
+    public static Path mirrorFile(Path worldRoot) {
+        return worldRoot.resolve("data").resolve(MIRROR_FILE_NAME);
     }
 
     /** UTC 时间戳 {@code yyyyMMdd-HHmmss}；同一秒内重复救援由 {@link #uniqueBackup} 兜。 */

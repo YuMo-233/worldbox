@@ -1,6 +1,13 @@
 package com.yumo233.worldbox.sandbox;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
+
+import com.yumo233.worldbox.WorldBoxMod;
 
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimStore;
@@ -33,6 +40,12 @@ public final class SandboxSimStore implements SimStore {
             return;
         }
         SimSavedData.get(this.server).setState(SimStateRecord.decode(data));
+        // Item 433 S7：同一次落盘再写一份带 CRC 的原子副本；主存档读不出来时靠它回滚。
+        try {
+            AtomicSave.write(SimSaveRecovery.mirrorFile(this.server.getWorldPath(LevelResource.ROOT)), data);
+        } catch (IOException | RuntimeException e) {
+            WorldBoxMod.LOGGER.warn("[worldbox] 模拟状态原子副本写入失败（主存档仍照常保存）", e);
+        }
     }
 
     @Override
@@ -43,5 +56,17 @@ public final class SandboxSimStore implements SimStore {
     @Override
     public void clear() {
         SimSavedData.get(this.server).clear();
+        deleteMirror();
+    }
+
+    /** 清档时把原子副本也删掉，免得下一次读档把旧局当「可回滚的上一份好档」翻出来。 */
+    private void deleteMirror() {
+        try {
+            Path mirror = SimSaveRecovery.mirrorFile(this.server.getWorldPath(LevelResource.ROOT));
+            Files.deleteIfExists(mirror);
+            Files.deleteIfExists(AtomicSave.backupOf(mirror));
+        } catch (IOException | RuntimeException e) {
+            WorldBoxMod.LOGGER.warn("[worldbox] 删除模拟状态原子副本失败", e);
+        }
     }
 }
