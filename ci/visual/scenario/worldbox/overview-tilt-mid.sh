@@ -131,19 +131,22 @@ thaw_world() {
     return 1
 }
 
-diff_mean() { # <a.png> <b.png> → stdout 只打纯数字；算不出来返回非零（原因走 stderr）
-    local out
-    # 用 $PY 而不是写死 python3：three-cities.sh 在 runner 上没有 python3 时会退回 python，
-    # 写死 python3 会让每一轮都「算不出」，落定判据永远判不过（实测踩过：连拍 20 轮帧字节全同却测不出）。
-    if ! out=$("$PY" "$STATS_PY" --diff "$1" "$2" 2>&1); then
-        printf 'diff_mean 算不出（%s vs %s）：%s\n' "$1" "$2" "$(printf '%s' "$out" | head -1)" >&2
+frames_settled() { # <a.png> <b.png> → 两帧是否算「落定」：字节全同，或像素平均差 <=0.01
+    # 冻住世界之后连拍两帧实测字节全同（md5 一致），所以先比字节：又快又不依赖任何解析器。
+    # 字节不同才去算像素差；算不出来就打全量报错（别只打 head -1，上一轮就是这么把根因藏住的）。
+    local a="$1" b="$2" out
+    if cmp -s "$a" "$b"; then
+        return 0
+    fi
+    if ! out=$("$PY" "$STATS_PY" --diff "$a" "$b" 2>&1); then
+        printf 'frames_settled 像素差算不出（%s vs %s）：\n%s\n' "$a" "$b" "$out" >&2
         return 1
     fi
     out=$(printf '%s' "$out" | sed -n 's/^mean_abs_diff=\([0-9.]*\).*/\1/p')
     case "$out" in
-        ''|*[!0-9.]*) printf 'diff_mean 读数不可解析（%s）：%s\n' "$1 vs $2" "$out" >&2; return 1 ;;
+        ''|*[!0-9.]*) printf 'frames_settled 读数不可解析：%s\n' "$out" >&2; return 1 ;;
     esac
-    printf '%s' "$out"
+    awk -v x="$out" 'BEGIN{exit !(x+0 <= 0.01)}'
 }
 
 # 连拍两张、两帧差 <=0.01 才算画面落定，落定那张才进门禁。
@@ -151,22 +154,21 @@ diff_mean() { # <a.png> <b.png> → stdout 只打纯数字；算不出来返回�
 # 而世界没落定时的「半成品远景」噪声实测 mean_abs≈23（归一化 0.09），跟倾角信号同一量级 ——
 # 不冻住不落定就拍，门禁量到的是噪声不是倾角。
 shot_settled() { # 名字（带 .png 后缀；vb_shot 按给定的字面路径落盘，不会自己补后缀）
-    local name="$1" stem="${1%.png}" i=0 d
+    local name="$1" stem="${1%.png}" i=0
     shot_valid "$stem-try0.png" || return 1
     while [ "$i" -lt 20 ]; do
         sleep 1
         shot_valid "$stem-try1.png" || return 1
-        if d=$(diff_mean "$OUT/$stem-try0.png" "$OUT/$stem-try1.png") && \
-           awk -v x="$d" 'BEGIN{exit !(x+0 <= 0.01)}'; then
+        if frames_settled "$OUT/$stem-try0.png" "$OUT/$stem-try1.png"; then
             mv -f "$OUT/$stem-try1.png" "$OUT/$name"
             rm -f "$OUT/$stem-try0.png"
-            echo "  落定 $name（连拍差 $d，第 $((i + 1)) 轮）" | tee -a "$READINGS"
+            echo "  落定 $name（连拍两帧一致，第 $((i + 1)) 轮）" | tee -a "$READINGS"
             return 0
         fi
         mv -f "$OUT/$stem-try1.png" "$OUT/$stem-try0.png"
         i=$((i + 1))
     done
-    echo "  【失败】$name 连拍 20 轮都没落定（最后一轮差 ${d:-测不出}），画面不可比，不进门禁" | tee -a "$READINGS"
+    echo "  【失败】$name 连拍 20 轮都没落定（两帧一直对不上），画面不可比，不进门禁" | tee -a "$READINGS"
     rm -f "$OUT/$stem-try0.png" "$OUT/$stem-try1.png"
     return 1
 }
