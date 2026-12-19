@@ -30,7 +30,7 @@
 ## 关键决策（为什么这么做）
 
 1. **切点用 `viewHalfHeight`（正交半高）**，与 Unity `orthographicSize` 同口径；240 = 原版桌面 `_main_zoom`、400 = `BOUND_STRATOSPHERE_ORTHOGRAPHIC`。迟滞 ±8%（可配），避免边界抖动。
-2. **MID/FAR 画布 = 地图格数，内容是一张「正北朝上」的固定地图**；合成时按相机 yaw/位置把屏幕像素反查回地图 uv。**不是**把 yaw 烘进视图矩阵——那样像素格会跟着相机转、推拉时抖，正北画布才能让格子粘在世界上。
+2. **MID/FAR 画布 = 地图格数，内容是一张「正北朝上」的固定地图**；交付时合成只按相机 yaw/位置把屏幕像素反查回地图 uv。**不是**把 yaw 烘进视图矩阵——那样像素格会跟着相机转、推拉时抖，正北画布才能让格子粘在世界上。俯瞰锁定时的采样规则见 [ADR 0022](../adr/0022-sandbox-pixel-bands.md)：MID/FAR 合成也考虑相机 pitch，正俯时恢复原映射。
 3. **MID 精灵按 yaw=180、`pixelsPerBlock = 相机离地高度` 画**：精灵着色器 `px = Anchor.w * PixelsPerBlock / dist` 是透视形；正交画布上填「相机离地高度」后，棋盘中心一格的屏幕像素刚好等于画布像素。最初填 `artWidth/(2*vhh)` 会让房子算出几千格、全被抬成巨物，已修正。
 4. **地形 LOD 数值不动**（近景 `V=1` / 俯瞰 `V=4`），只把概念拆成 `terrainGridWidth()`。原因：1024 盘 `V=1` 实测 1,166,279 四边形 / 建网格 157~214 ms（`docs/reports/far-mesh-v1.md`），为进俯瞰重建百万面网格不值。
 5. **FAR 平滑采样** = 一格投影 < 1 屏幕像素时把 art/territory 纹理的 MIN/MAG 过滤切成 `GL_LINEAR`（否则 `GL_NEAREST`），离开 FAR 再切回最近邻。
