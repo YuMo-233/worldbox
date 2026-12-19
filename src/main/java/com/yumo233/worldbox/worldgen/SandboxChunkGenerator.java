@@ -274,7 +274,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             int start = y0 + Math.floorMod(h >>> 2, span);
             int len = 4 + Math.floorMod(h >>> 5, 8);
             for (int y = start; y < start + len && y <= y1; y++) {
-                chunk.setBlockState(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+                chunk.setBlockState(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), false);
             }
         }
     }
