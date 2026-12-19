@@ -89,6 +89,7 @@ class ArchigenxRelocation {
             throw new IllegalStateException('ArchiGenX 原 jar 不存在（先跑 scripts/fetch-archigenx.sh）：' + inJar)
         }
         outJar.parentFile?.mkdirs()
+        def stats = [classes: 0, renamed: 0, natives: 0, services: 0, sample: null, sampleRaw: -1, sampleShaded: -1]
         def zin = new java.util.zip.ZipFile(inJar)
         def zout = new java.util.zip.ZipOutputStream(new BufferedOutputStream(outJar.newOutputStream()))
         try {
@@ -110,13 +111,22 @@ class ArchigenxRelocation {
                 } else if (!isClass && !isService && inOnnxTree) {
                     // native 资源 / dSYM 等随包走：挪到 shaded 路径（与类里的资源路径字符串一致）
                     outName = name.replace('ai/onnxruntime/', SHADED_ROOT + 'ai/onnxruntime/')
+                    stats.natives++
                 } else if (isService && name.startsWith('META-INF/services/ai.onnxruntime')) {
                     // 服务接口名（点号形态）改名
                     outName = 'META-INF/services/' + name.substring('META-INF/services/'.length()).replace('ai.onnxruntime', 'com.yumo233.archigenx.shaded.ai.onnxruntime')
+                    stats.services++
                 }
 
                 if (isClass) {
                     byte[] data = remapClassBytes(readEntry(zin, entry))
+                    stats.classes++
+                    if (outName != name) stats.renamed++
+                    if (stats.sample == null && name.startsWith('ai/onnxruntime/')) {
+                        stats.sample = name + ' -> ' + outName
+                        stats.sampleRaw = occurrenceCount(data, 'ai/onnxruntime'.bytes)
+                        stats.sampleShaded = occurrenceCount(data, 'shaded/ai/onnxruntime'.bytes)
+                    }
                     def ze = shadedEntry(outName, entry)
                     sealStored(ze, entry, data)
                     zout.putNextEntry(ze)
@@ -142,6 +152,22 @@ class ArchigenxRelocation {
             zout.close()
             zin.close()
         }
+        // 诊断（保留为 CI 证据）：确认改名与字节码重写各自生效，别让「只改时间戳」冒充重定位成功。
+        println "[relocate] classes=${stats.classes} renamed=${stats.renamed} natives=${stats.natives} services=${stats.services}"
+        println "[relocate] sample: ${stats.sample} rawOccurrences=${stats.sampleRaw} shadedOccurrences=${stats.sampleShaded}"
+    }
+
+    // 统计 byte[] 里 needle 出现的次数（诊断用）。
+    static int occurrenceCount(byte[] hay, byte[] needle) {
+        int n = 0
+        outer:
+        for (int i = 0; i <= hay.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) continue outer
+            }
+            n++
+        }
+        return n
     }
 }
 

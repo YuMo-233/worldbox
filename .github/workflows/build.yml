@@ -147,6 +147,14 @@ jobs:
           [ -f "$JAR" ] || { echo "::error::重定位 jar 不存在：$JAR"; exit 1; }
           TMP="$(mktemp -d)"
           unzip -qq "$JAR" -d "$TMP"
+          # 判别证据：onnxruntime 的类到底落在哪个路径——ai/onnxruntime/ 原路径=条目没改名，
+          # com/yumo233/.../shaded/ai/onnxruntime/=改名生效。同时给出 OnnxTensor 落点与条目总数。
+          echo "shaded jar 条目目录（前 12 个两级目录）："
+          find "$TMP" -maxdepth 2 -type d | head -12
+          echo "OnnxTensor class 落点："
+          find "$TMP" -name 'OnnxTensor*.class' | head -4
+          echo "shaded 路径下 class 数：$(find "$TMP" -path '*shaded*' -name '*.class' | wc -l)"
+          echo "原 ai/onnxruntime 路径下 class 数：$(find "$TMP" -path '*ai/onnxruntime*' -name '*.class' | wc -l)"
           CLASS_SLASH="$(grep -raoP --include='*.class' '(?<!shaded/)ai/onnxruntime' "$TMP" 2>/dev/null | wc -l)"
           CLASS_DOT="$(grep -raoP --include='*.class' '(?<!shaded\.)ai\.onnxruntime' "$TMP" 2>/dev/null | wc -l)"
           TEXT_RES="$({ find "$TMP" -type f ! -name '*.class' ! -path '*/native/*' -print0 | xargs -0 grep -aoP '(?<!shaded\.)ai\.onnxruntime|(?<!shaded/)ai/onnxruntime' 2>/dev/null || true; } | wc -l)"
