@@ -23,7 +23,7 @@ Done means（主人的原话）：高空视角能看出王国疆域染色、城�
   - 用 varint / 短字符串编码；几百座城也就几十 KB。加防御性上限（城 ≤ 4096、军队 ≤ 4096），超了报错并拒绝解包。
 - 新增 `com.yumo233.worldbox.sim.SimSyncService`（服务端）：
   - `ServerTickEvent.Post` 里判断「距上次发包 ≥ 50 ms」且「`day` 变了 / 城数变了 / 军队数变了 / 速度变了 / 有城易主」才发；
-  - 玩家首次进入 `worldbox:sandbox` 维度、或 `/worldbox enter` 之后，立刻单发一份给该玩家；
+  - 玩家登出、切换维度进出 `worldbox:sandbox`，或 `/worldbox enter` / `/worldbox leave` 传送完成后，作废该玩家按 UUID 记录的发包签名，不改个人设置与模拟状态；首次进入、再次进入或同 UUID 重连后回到沙盘时，首轮同步要单发一份快照给该玩家，即使状态没变；
   - 组装时走 `SimView#snapshot()`，别直接遍历活集合（见 `SimView` 类注释的线程规则）。
 - `WorldBoxNetwork.VERSION` 从 `"1"` 改成 `"2"`，登记新包。老客户端连新服务端要报协议不匹配，属正常。
 - 客户端 `com.yumo233.worldbox.client.ui.SimClientState`：保存最近一份快照 + 收到时刻（`System.nanoTime`），渲染线程只读。

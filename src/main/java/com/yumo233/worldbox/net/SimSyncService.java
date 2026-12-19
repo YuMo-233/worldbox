@@ -25,6 +25,7 @@ import com.yumo233.worldbox.sim.SimView;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -533,5 +534,34 @@ public final class SimSyncService {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         STATES.remove(event.getServer());
+    }
+
+    /** 玩家登出：忘掉上次发包签名，重连时首包必发（Item 432）。 */
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        forgetSentSignature(event.getEntity());
+    }
+
+    /** 玩家换维度（进出沙盘）：签名作废，进沙盘后的第一包照发（Item 432）。 */
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (SandboxDimension.KEY.equals(event.getFrom()) || SandboxDimension.KEY.equals(event.getTo())) {
+            forgetSentSignature(event.getEntity());
+        }
+    }
+
+    /** 只删「上次发过什么」的比较记录，不动个人设置与模拟状态。 */
+    public static void forgetSentSignature(net.minecraft.world.entity.player.Player player) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        MinecraftServer server = serverPlayer.getServer();
+        if (server == null) {
+            return;
+        }
+        ServerState state = STATES.get(server);
+        if (state != null) {
+            state.lastSentSignature.remove(serverPlayer.getUUID());
+        }
     }
 }

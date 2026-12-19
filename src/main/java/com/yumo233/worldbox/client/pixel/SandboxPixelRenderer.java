@@ -35,6 +35,7 @@ import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
+import com.yumo233.worldbox.client.render.WaterfallRenderer;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -414,6 +415,11 @@ public final class SandboxPixelRenderer {
             // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」
             // 的结构读数 —— 正交俯视帧不做截图逐像素差分（像素级门禁只认透视干净帧）。
             logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, countBrightScreen(minecraft));
+        }
+
+        // Item 425：世界域边缘的水幕瀑布。合成之后画到主帧缓冲，不进艺术缓冲（alpha 渐隐会被合成丢弃）。
+        if (ViewFx.waterfall()) {
+            FarTerrainClient.drawWaterfall(modelView, event.getProjectionMatrix());
         }
     }
 

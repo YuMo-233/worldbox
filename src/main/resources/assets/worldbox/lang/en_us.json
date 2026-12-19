@@ -406,6 +406,7 @@
   "worldbox.god.msg.aim": "Aiming: left-click to place / right-click to cancel (%s)",
   "worldbox.log.creature_killed": "%s was \u00a76killed\u00a7r (%s)",
   "worldbox.log.creature_killed_resident": "%s \u00a76killed\u00a7r %s of %s",
+  "worldbox.log.vanilla_threat_killed_resident": "%s \u00a76killed\u00a7r %s of %s",
   "worldbox.log.cause.eaten_by.sheep": "eaten by a sheep",
   "worldbox.log.cause.eaten_by.wolf": "eaten by a wolf",
   "worldbox.log.cause.eaten_by.bandit": "eaten by bandits",
@@ -462,6 +463,9 @@
   "worldbox.species.sheep": "sheep",
   "worldbox.species.wolf": "wolf",
   "worldbox.species.bandit": "bandit",
+  "worldbox.threat.wither": "wither",
+  "worldbox.threat.ender_dragon": "ender dragon",
+  "worldbox.threat.hostile": "hostile mob",
   "worldbox.raid.outcome.none": "never happened",
   "worldbox.raid.outcome.repelled": "beaten off",
   "worldbox.raid.outcome.sacked": "looted",
@@ -490,5 +494,7 @@
   "worldbox.panel.verdict_defense": "defender wins",
   "worldbox.panel.verdict_uncertain": "too close to call",
 
-  "worldbox.game.next.running": "This game is still running, so the next round cannot start yet: run /worldbox game end to finish this game first (time pauses and players stay in the sandbox to see the result), then /worldbox game next to start a new round."
+  "worldbox.game.next.running": "This game is still running, so the next round cannot start yet: run /worldbox game end to finish this game first (time pauses and players stay in the sandbox to see the result), then /worldbox game next to start a new round.",
+
+  "worldbox.subtitle.waterfall": "Waterfall"
 }

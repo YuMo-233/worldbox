@@ -1,6 +1,6 @@
 # 沙盒俯瞰视角画面质感调研（Item 384 R4–R7）
 
-> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。第 0–6 节的现状、参数与门禁方案保留作基线调研记录；Phase A、B、C 的实际配置与门禁见第 7、8 节。
+> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。第 0–6 节的现状、参数与门禁方案保留作基线调研记录；Phase A、B、C、D 的实际配置与门禁见第 7、8 节。
 
 ## 0. 结论摘要（先看这段）
 
@@ -234,6 +234,8 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 
 **Phase C 实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.waterParticles`、`sandbox.dustParticles`、`sandbox.sparkParticles`、`sandbox.godRays` 默认均为 `false`，不受质量档限制。客户端命令 `/worldbox view fx particles <water|dust|spark|rays> <on|off>`（体积光也可用 `/worldbox view fx rays <on|off>`）临时覆盖配置，不写回文件；`/worldbox view fx status` 显示 `pwater`、`pdust`、`pspark`、`rays` 的读数。
 
+**Phase D 实际配置**（`Config.java`）：`client.irisTerritoryScreenSpace` 默认 `true`，仅当沙盘内有 Iris 光影包在用时切到领土屏幕层；设为 `false` 则保留旧世界层画法。`client.irisTerritoryGlow` 范围 0–1，默认 0.25，仅控制屏幕层边界发光。
+
 **基线调研建议（非实际默认值）**：键前缀 `sandbox.`（`Config.java:87`/`:95`/`:101`）。建议命名：
 
 | 键 | 默认 | 质量档 | 估算 GPU 成本 | 依据 |
@@ -279,6 +281,10 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 ### Phase C · 粒子 + 体积光（已实现）
 - 内容：`far_voxel.fsh` 在贴岸浅水叠随浪漂移的世界锚定水花，水花关闭且其他水体效果全关时保留原样直出。`sandbox_fx.fsh` 叠屏幕空间稀疏浮尘（一格最多一粒）和从右上角斜照的固定方向弱光柱（不做纹理采样）。`sandbox_post.fsh` 仅在世界锁画布上于量化后、领土合成前叠命中火花（六个暖点加中心核）；`PostFxState.java` 在交战后 320ms 起、260ms 内衰减，避开同次交战的白色暗角。
 - 视觉门禁：`ci/visual/scenario/worldbox/particles.sh` + `particles-gate.sh` + `particles_gate.py`。固定机位与世界时间，检查逐项效果与全开画面、白色暗角与火花分离，以及首尾全关帧逐像素一致。用 `/worldbox view fx particles spark burst [x z]` 定格火花 20 秒、`/worldbox view fx shock <on|off>` 拍暗角对照帧；在 llvmpipe 854×480 下，全开与全关的最小 `frameMs` 之差须 ≤ 15ms。
+
+### Phase D · 光影下的领土屏幕层（已实现）
+- 内容：光影启用时，领土不经过 `sandbox_post.fsh` 合成；`IrisTerritoryOverlay.java` 用原版 GUI shader 绘制俯瞰填色和边界、近景边界，并以主帧深度判遮挡。无光影时屏幕层不激活。
+- 视觉门禁：`ci/visual/scenario/worldbox/iris_gate.py` 检查屏幕层日志与俯瞰帧的边界、填色像素；关闭屏幕层的对照帧须使两项领土像素判据判红，无光影场景另做画面对比。详见 [Phase D 验证报告](item384-phase-d.md)。
 
 ### 阶段依赖与回退
 - A 的着色改动在 `far_voxel`，不改 `sandbox_fx.fsh`；C 独立。

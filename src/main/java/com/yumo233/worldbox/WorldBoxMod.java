@@ -94,6 +94,8 @@ public class WorldBoxMod {
         CREATIVE_MODE_TABS.register(modEventBus);
         // Item 372 P1：战斗氛围粒子类型（扬尘 / 飞沙走石）
         com.yumo233.worldbox.particle.WorldBoxParticles.PARTICLE_TYPES.register(modEventBus);
+        // Item 427：瀑布环境音的两个声音事件（只复用原版 ogg，不新增音频文件）
+        com.yumo233.worldbox.audio.WorldBoxSounds.SOUND_EVENTS.register(modEventBus);
         // 居民实体类型（Item 110 B1）与它们的属性：属性必须在 EntityAttributeCreationEvent 里补齐，
         // 否则 LivingEntity 构造器拿不到 AttributeSupplier，召唤瞬间就 NPE。
         ENTITY_TYPES.register(modEventBus);
@@ -142,6 +144,8 @@ public class WorldBoxMod {
         SimHost.setSandboxDimension(SandboxDimension.KEY);
         SimHost.setEnvironmentFactory(SandboxEnvironment::new);
         SimHost.setStoreFactory(SandboxSimStore::new);
+        // Item 433 S7：模拟每次落盘时同一刻把方块账本也写下去，崩服后两份存档不会错位
+        SimHost.setLedgerSaveHook(CityBuilder::saveLedgerNow);
         // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
         SimHost.setEventSinkFactory(AdvisorEventSink::new);
         // 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：只存实例不取值，Config 是静态注册表，真用到时才现读
@@ -164,6 +168,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentDeathHandler.class);
         // 野兽实体层（ADR 0024）：每秒扫一次活跃集，生成 / 回收真身、压同屏上限，并把真身摆到模拟坐标上
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.CreatureEntityService.class);
+        // 原版威胁接入（Item 431）：每秒扫一次沙盘，把凋零 / 末影龙 / 敌对怪的攻击回灌给模拟名册
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.VanillaThreatService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

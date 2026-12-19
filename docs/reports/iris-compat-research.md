@@ -105,6 +105,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 - 不画远景地形/海面、自绘精灵、生长动画和点层（`FarTerrainClient`、`FarSpriteRenderer`、`BuildGrowthLayer`、`PixelDotLayer`）；`ResidentRenderer` 只跳过中档纸片，近景模型照常渲染；
 - `LevelRendererMixin` **不 cancel** `renderSectionLayer`，让原版方块地形交给 Iris 受光与投影；`ViewState.HIDE_REAL_BLOCKS` 在该分支不生效；
 - 名牌不走回落守卫，仍用原版 shader shard，观感可能受光影包影响（见 §4.4）。
+- 领土在沙盘维度由 `client/ui/IrisTerritoryOverlay.java` 接管：`AFTER_LEVEL` 取投影矩阵与主帧深度，GUI 层用不被 Iris 接管的原版 GUI shader 绘制，并按主帧深度判遮挡。俯瞰画填色与边界，近景只画边界。`client.irisTerritoryScreenSpace` 默认 `true`，设为 `false` 则交回旧世界层路径；`client.irisTerritoryGlow` 控制屏幕层边界发光（0–1，默认 0.25）。未启用光影包时不走屏幕层。
 
 边界：沙盘俯瞰改用原版方块地形，失去 LOD 与像素风，自绘几何不接入 Iris 管线。方案 A 不依赖 `allowUnknownShaders`。Sodium 0.8.13 + Iris 下的画面与 `LevelRendererMixin`（priority 1500）放行效果仍需实测（Iris 也 mixin `LevelRenderer.renderSectionLayer`：`common/src/main/java/net/irisshaders/iris/mixin/MixinLevelRenderer.java`）。守卫位置见 [Iris 光影兼容实现报告](iris-compat-p1.md)。
 
@@ -127,7 +128,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 - 但 `visual-shot.yml` 的 env 把运行目录固定为 `VB_RUN_DIR=\${{ github.workspace }}/run`，并且 `prep_script` 在 checkout 之后、构建客户端之前直接执行（步骤「准备脚本（调用方）：`bash ${{ inputs.prep_script }}`」），执行时 `VB_RUN_DIR/mods` 已由 workflow 建好（第一步 `mkdir -p ... "$VB_RUN_DIR/mods"`）。worldbox 的 `runClient` 默认 gameDirectory 就是 `./run`（`build.gradle:97-109` 未改 gameDirectory；现有 `ci/visual/scenario/worldbox/prep-yumoai.sh` 已经往 `$VB_RUN_DIR/options.txt` 写文件，证明这个目录就是游戏运行目录）。
 - `ci/visual/scenario/worldbox/prep-iris.sh` 复用 `prep-yumoai.sh`，从 Modrinth CDN 下载 Iris jar 到 `$VB_RUN_DIR/mods`、MakeUp zip 到 `$VB_RUN_DIR/shaderpacks`，并写入 `config/iris.properties`（`enableShaders=true`、`shaderPack=MakeUp-UltraFast-9.6b.zip`，不写 `allowUnknownShaders`）。Sodium 由 `build.gradle` 的 `clientAdditionalRuntimeClasspath` 带进 `runClient`。
 - `visual.yml` 输入：`scene=worldbox/iris`、`prep_script=ci/visual/scenario/worldbox/prep-iris.sh`、`gate_script=ci/visual/scenario/worldbox/iris-gate.sh`、`timeout_minutes=90`。
-- `iris.sh` 调 `tools/iris_scene.py` 拍 `iris-overview.png` 和 `iris-near.png`。结构判据检查日志里的 `[iris-compat] ... active=true`、`Using shaderpack: ... MakeUp`、`terrain pass-through`，拒绝光影管线失败/禁用和崩溃标记，并检查两张图的非黑比例和平均亮度。
+- `iris.sh` 调 `tools/iris_scene.py` 拍 `iris-overview.png` 和 `iris-near.png`。结构判据检查日志里的 `[iris-compat] ... active=true`、`Using shaderpack: ... MakeUp`、`terrain pass-through`，拒绝光影管线失败/禁用和崩溃标记，并检查两张图的非黑比例和平均亮度。`iris_gate.py` 还要求 `[iris-territory] screen=true`，并检查俯瞰帧的 `kingdom_frac ≥ 0.015`、`kingdom_lum_mean ≥ 70`、`claimed_frac ≥ 0.015`。`iris-control-gate.sh` 用关闭屏幕层的对照帧验证边界与填色判据均判红，且屏幕层日志缺席。详见 [Phase D 验证报告](item384-phase-d.md)。
 - 云端风险：`visual-shot.yml` 用 Xvfb + Mesa llvmpipe（env / headless 步骤），Iris 需要 GL 3.2+（llvmpipe 4.5 可满足）但光影包 shader 编译 + 每帧成本很高，一轮 45 分钟可能不够（`timeout_minutes` 可调到 90 或先用最轻的 MakeUp/Sildur Fast）；判据不要挂像素级，先挂「加载成功 + 非黑 + 不崩」结构判据（与 AGENTS.md 的云端只跑软件渲染、不代表最终画面的口径一致）。
 
 ## 7. 光影包选型

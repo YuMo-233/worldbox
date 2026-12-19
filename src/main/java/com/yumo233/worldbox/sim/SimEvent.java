@@ -69,6 +69,9 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_PLAN_COMPLETED = "worldbox.log.plan_completed";
     /** Item 402：都城陷落，params 依次是都城名、旧主名、新主名。 */
     public static final String KEY_CAPITAL_FALL = "worldbox.log.capital_fall";
+    /** Item 431：原版威胁杀死居民。 */
+    public static final String KEY_VANILLA_THREAT_KILLED_RESIDENT =
+            "worldbox.log.vanilla_threat_killed_resident";
 
     private static final Object[] NO_PARAMS = new Object[0];
 
@@ -105,6 +108,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case PLAN_STARTED -> KEY_PLAN_STARTED;
             case PLAN_COMPLETED -> KEY_PLAN_COMPLETED;
             case CAPITAL_FALL -> KEY_CAPITAL_FALL;
+            case VANILLA_THREAT_KILLED_RESIDENT -> KEY_VANILLA_THREAT_KILLED_RESIDENT;
         };
     }
 

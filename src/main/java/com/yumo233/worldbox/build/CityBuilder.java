@@ -93,6 +93,12 @@ public final class CityBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
     private static boolean persistenceEnabled = true;
+
+    /** 统一落盘钩子被调用次数（测试看；含「没脏所以没写」的空转）。 */
+    private static long ledgerSyncCount;
+
+    /** 账本真的写进存档的次数（测试看）。 */
+    private static long ledgerSaveCount;
     /** 城市地坪覆盖层是否已经挂进高度图装饰链。 */
     private static boolean plateHooked;
 
@@ -212,7 +218,10 @@ public final class CityBuilder {
             if (state.dirty) {
                 save(server, state);
                 state.dirty = false;
+                ledgerSaveCount++;
             }
+            // Item 433 S7：账本周期到点，同一 tick 把模拟存档也对齐写下去（反过来模拟落盘会回调这里）。
+            SimHost.saveNowIfLoaded(server);
         }
         return finishTick(state, applied, start);
     }
@@ -628,6 +637,48 @@ public final class CityBuilder {
                 LOGGER.warn("[worldbox] city build ledger clear failed", e);
             }
         }
+    }
+
+    /**
+     * 立刻把账本写下去（Item 433 S7 的统一落盘点）。
+     *
+     * <p>由 {@code SimHost} 在模拟每次落盘后回调（构造里注入 {@code SimHost.setLedgerSaveHook}），
+     * 也可以由命令 / 测试直接调。没读档 / 没改过 / 持久化关着时什么都不做。
+     *
+     * @return 这次是否真的写了
+     */
+    public static boolean saveLedgerNow(MinecraftServer server) {
+        if (server == null) {
+            return false;
+        }
+        ledgerSyncCount++;
+        if (!persistenceEnabled) {
+            return false;
+        }
+        State state = STATES.get(server);
+        if (state == null || !state.loaded || !state.dirty) {
+            return false;
+        }
+        try {
+            save(server, state);
+            state.dirty = false;
+            state.saveTimer = 0;
+            ledgerSaveCount++;
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] city build ledger save failed", e);
+            return false;
+        }
+    }
+
+    /** 测试用：统一落盘钩子被调用过几次（含空转的调用）。 */
+    public static long ledgerSyncCount() {
+        return ledgerSyncCount;
+    }
+
+    /** 测试用：账本真的落盘过几次。 */
+    public static long ledgerSaveCount() {
+        return ledgerSaveCount;
     }
 
     /** 测试/命令用：把队列里剩下的都铺完。 */

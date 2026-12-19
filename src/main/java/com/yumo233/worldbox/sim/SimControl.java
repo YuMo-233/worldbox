@@ -700,6 +700,9 @@ public interface SimControl extends SimView {
     /** 记一笔「居民被野兽杀」事件。 */
     void emitCreatureKilledResident(Creature creature, Resident victim);
 
+    /** Item 431：记一笔「居民被原版威胁（凋零 / 末影龙 / 敌对怪）杀死」事件。 */
+    void emitVanillaThreatKilledResident(String threatKey, Resident victim);
+
     /** 记一笔「突袭开始」事件。 */
     void emitRaidStarted(CreatureRaid raid, City city);
 

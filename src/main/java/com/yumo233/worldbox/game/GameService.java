@@ -118,6 +118,7 @@ public final class GameService {
     public static void resetForTesting(MinecraftServer server) {
         GameState fresh = new GameState();
         GameSavedData.get(server).setState(fresh);
+        GameSavedData.get(server).clearPreviousModes();
         STATES.put(server, fresh);
         SURVIVOR_ANNOUNCEMENTS.remove(server);
         TIME_LIMIT_PAUSES.remove(server);
@@ -606,6 +607,13 @@ public final class GameService {
         // 否则进来是创造的玩家会一直挂在旁观里，落地动不了。
         if (current != GameType.SPECTATOR) {
             PREVIOUS_MODES.put(player.getUUID(), current);
+            // Item 433 S4：同一步落盘。选点期间崩服/重开时内存里的 PREVIOUS_MODES 跟着没了，
+            // 玩家存档里留着的是旁观者；没有这份记录，重开进对局时玩家永远挂在旁观里。
+            try {
+                GameSavedData.get(sandbox.getServer()).putPreviousMode(player.getUUID(), current);
+            } catch (RuntimeException e) {
+                LOGGER.warn("[worldbox] 选点前的游戏模式落盘失败（内存仍记着）", e);
+            }
         }
         // 旁观者：无碰撞无摔伤，可以从高空看整张棋盘，还拆不了方块。
         player.setGameMode(GameType.SPECTATOR);
@@ -633,7 +641,7 @@ public final class GameService {
         int moved = 0;
         for (ServerPlayer player : participants(server)) {
             try {
-                restoreMode(player);
+                restoreMode(server, player);
                 net.minecraft.core.BlockPos spawn = home.getSharedSpawnPos();
                 int surface = home.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                         spawn.getX(), spawn.getZ());
@@ -652,13 +660,19 @@ public final class GameService {
     /** 把选点期间的旁观者模式还回去。 */
     private static void restoreModes(MinecraftServer server) {
         for (ServerPlayer player : participants(server)) {
-            restoreMode(player);
+            restoreMode(server, player);
         }
         PREVIOUS_MODES.clear();
+        GameSavedData.get(server).clearPreviousModes();
     }
 
-    private static void restoreMode(ServerPlayer player) {
+    private static void restoreMode(MinecraftServer server, ServerPlayer player) {
         GameType previous = PREVIOUS_MODES.remove(player.getUUID());
+        // 内存里没有（崩服重开后）就回落盘上那份；取走即删，免得下一局又翻出来。
+        GameType persisted = GameSavedData.get(server).takePreviousMode(player.getUUID());
+        if (previous == null) {
+            previous = persisted;
+        }
         if (previous == null) {
             return;
         }
@@ -1029,6 +1043,7 @@ public final class GameService {
         TIME_LIMIT_PAUSES.remove(server);
         TIME_LIMIT_ANNOUNCEMENTS.remove(server);
         PARTICIPANTS.remove(server);
+        // 只清内存缓存；盘上那份 previousModes 要留给重开后的 restoreMode 用
         PREVIOUS_MODES.clear();
         SandboxLevels.clear(server);
     }

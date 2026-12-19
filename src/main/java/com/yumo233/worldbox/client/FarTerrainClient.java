@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.client.far.BlockAverageColors;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.render.WaterfallRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
 import com.yumo233.worldbox.far.FarTerrainMap;
@@ -527,6 +528,11 @@ public final class FarTerrainClient {
         drawMeshesWith(modelView, wideProjection(projection), true, false);
     }
 
+    /** 画世界域边缘的水幕瀑布（只在 ViewFx 开关打开时由 SandboxPixelRenderer 调）。 */
+    public static void drawWaterfall(Matrix4f modelView, Matrix4f projection) {
+        WaterfallRenderer.draw(modelView, wideProjection(projection));
+    }
+
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
         // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时一律不画。
         if (IrisCompat.active()) {
@@ -699,6 +705,7 @@ public final class FarTerrainClient {
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.lod = -1;
+        WaterfallRenderer.release();
         FarDebugStats.hasMesh = false;
         FarDebugStats.rebuildCount = 0;
     }
@@ -722,6 +729,7 @@ public final class FarTerrainClient {
         FarDebugStats.hasMesh = true;
         LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 岩壁 + 海面，共 {} 四边形 / {} 顶点，上传 {} ms",
                 handles.length, map.quadCount(), map.vertexCount(), (System.nanoTime() - start) / 1_000_000L);
+        WaterfallRenderer.upload(seaLevel(), map.size());
     }
 
     private static void release() {

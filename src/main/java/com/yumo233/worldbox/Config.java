@@ -145,6 +145,11 @@ public class Config {
                     "Shoreline foam (default off; requires HIGH quality).")
             .define("sandbox.waterFoam", false);
 
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATERFALL = BUILDER 
+        .comment("世界域边缘水幕瀑布（默认关；打开后棋盘四条边向下垂落水幕，与海面连续过渡）。",
+                "World-edge waterfall curtain (default off; drapes down from the four board edges, continuous with the sea).")
+        .define("sandbox.waterfall", false);
+
     public static final ModConfigSpec.IntValue SANDBOX_QUALITY = BUILDER
             .comment("画面质量档：0=LOW、1=MID（默认）、2=HIGH。LOW = 基础；MID 才能开水面波纹；HIGH 才能开岸线泡沫。",
                     "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
@@ -347,6 +352,22 @@ public class Config {
                     "Sandbox far layer: draw pixel sprites for buildings and trees (ADR 0010).",
                     "When off, the far layer shows terrain voxels only; useful for before/after shots.")
             .define("client.farSprites", true);
+
+    // 光影包启用时国界 / 领土填色改走屏幕层（Item 384 Phase D）。
+    // 默认开；关掉 = 回到旧世界层画法（光影下黑线、无填色），拿来做对照帧。
+    public static final ModConfigSpec.BooleanValue IRIS_TERRITORY_SCREEN_SPACE = CLIENT_BUILDER
+            .comment("光影包（Iris）启用时，国界与领土填色改在屏幕层画（默认开）。",
+                    "关掉 = 回到旧世界层画法：光影下只剩黑线、不填色，拍对照帧用。",
+                    "Draw territory borders and fill in screen space while an Iris shaderpack is active (default on).",
+                    "When off, the legacy world-layer path is used (black lines, no fill under a shaderpack).")
+            .define("client.irisTerritoryScreenSpace", true);
+
+    // 屏幕层边界线的 additive 发光强度：0 = 完全关掉发光，默认 0.25 克制一点。
+    public static final ModConfigSpec.DoubleValue IRIS_TERRITORY_GLOW = CLIENT_BUILDER
+            .comment("屏幕层国界线的 additive 发光强度，默认 0.25；0 = 关掉发光。",
+                    "只叠加一层低强度亮边，不改变底下的王国色。",
+                    "Additive glow strength for the screen-space borders, default 0.25 (0 = off).")
+            .defineInRange("client.irisTerritoryGlow", 0.25, 0.0, 1.0);
 
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
 }

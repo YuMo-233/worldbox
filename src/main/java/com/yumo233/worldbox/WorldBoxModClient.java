@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.NameplateOverlay;
 import com.yumo233.worldbox.client.ui.SandboxHud;
+import com.yumo233.worldbox.client.ui.IrisTerritoryOverlay;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -32,6 +33,8 @@ public class WorldBoxModClient {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         // M4：顶部 HUD + 左上选中面板（RegisterGuiLayersEvent 走 mod 总线，只能在这儿挂）
         // 名牌文字/图标层先注册，AUI HUD 后注册 → HUD 永远盖在名牌上面（G242）
+        // Item 384 Phase D：光影下的国界 / 填充屏幕层排最底，名牌与 HUD 都压在它上面。
+        IrisTerritoryOverlay.register(container.getEventBus());
         NameplateOverlay.register(container.getEventBus());
         SandboxHud.register(container.getEventBus());
         // 沙盘 HUD 的每 tick 处理要挂游戏总线：网络线程收的快照靠它搬进 SimClientState，
@@ -43,6 +46,8 @@ public class WorldBoxModClient {
         //（@EventBusSubscriber 自动注册）。旧的 OverviewCameraLock 是第二个写 xRot=90° 的地方，
         // 它先跑会把「进俯瞰前的 pitch」污染成 90，回近景段就低头看脚，已删。
         NeoForge.EVENT_BUS.register(ViewCommands.class);
+        // Item 427：瀑布环境音（每 tick 按玩家到世界域边界锚点的 3D 距离混音量 + 低通）
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.audio.WaterfallAmbience.class);
         // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
         // Item 249：Esc 暂停菜单里的显示设置栏 —— AUI 平面文档只在无界面时自画，暂停菜单

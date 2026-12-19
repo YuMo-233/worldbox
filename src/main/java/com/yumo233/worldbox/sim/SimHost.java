@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
@@ -95,6 +96,31 @@ public final class SimHost {
     /** 注入模拟存档端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setStoreFactory(Function<MinecraftServer, SimStore> factory) {
         storeFactory = factory;
+    }
+
+    /**
+     * 模拟存档每次落盘后顺带把另一份存档（方块账本）也写下去的钩子（Item 433 S7）。
+     *
+     * <p>sim 包不能反向 import build，所以由 {@code WorldBoxMod} 注入；没注入时就是「只存模拟」。
+     * 这样「模拟每 30 天自动存」和「账本每 1200 tick 存」两个时机统一成同一刻，崩服后两边不会错位。</p>
+     */
+    private static Consumer<MinecraftServer> ledgerSaveHook;
+
+    /** 注入账本落盘钩子；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setLedgerSaveHook(Consumer<MinecraftServer> hook) {
+        ledgerSaveHook = hook;
+    }
+
+    private static void syncLedgerSave(MinecraftServer server) {
+        Consumer<MinecraftServer> hook = ledgerSaveHook;
+        if (hook == null) {
+            return;
+        }
+        try {
+            hook.accept(server);
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 模拟落盘后同步账本失败（不影响本局）", e);
+        }
     }
 
     /** 注入日结算事件端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
@@ -358,6 +384,26 @@ public final class SimHost {
             return -1;
         }
         storeFactory.apply(server).save(sim.currentState().encode());
+        syncLedgerSave(server);
+        return sim.cities().size();
+    }
+
+    /**
+     * 只在模拟核心已经加载时落盘（不会顺手 {@link #get} 初始化一份）。
+     * 给 CityBuilder 的周期存档点回调用：同一 tick 把模拟和账本对齐写下去。
+     */
+    public static int saveNowIfLoaded(MinecraftServer server) {
+        SandboxSim sim = SIMS.get(server);
+        if (sim == null) {
+            return -1;
+        }
+        try {
+            storeFactory.apply(server).save(sim.currentState().encode());
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
+            return -1;
+        }
+        syncLedgerSave(server);
         return sim.cities().size();
     }
 
@@ -532,7 +578,9 @@ public final class SimHost {
             storeFactory.apply(server).save(sim.currentState().encode());
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
+            return;
         }
+        syncLedgerSave(server);
     }
 
     /**
