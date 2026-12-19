@@ -11,8 +11,7 @@
   字段按工单：`day / speed / size / nextTickInMillis / polities[] / cities[] / armies[] / selectedKind / selectedId /
   hud / labels / territory / armiesOn`。
 - `SimSnapshotPayload` + `SimSnapshotInbox` + `SimSelectPayload`：包注册与网络线程 → 渲染线程的交接。
-- `com.yumo233.worldbox.sim.SimSyncService`：`ServerTickEvent.Post` 里 50 ms 节流 + 有变化才发；玩家首进沙盘
-  或 `/worldbox enter` 后立刻单发；改开关 / 改选中走 `pushNow` 跳过节流。组装一律走 `SimHost.view(server)` 深拷贝。
+- `com.yumo233.worldbox.sim.SimSyncService`：`ServerTickEvent.Post` 里 50 ms 节流 + 按玩家的发包签名去重；玩家登出、切换维度进出沙盘，或执行 `/worldbox enter` / `/worldbox leave` 完成传送时，只清该玩家的发包签名，不动个人设置与模拟状态。玩家首进、重进或重连后回到沙盘时，首轮同步即使状态没变也会发一份快照；改开关 / 改选中走 `pushNow` 跳过节流。组装一律走 `SimHost.view(server)` 深拷贝。
 - `WorldBoxNetwork.VERSION` `"1"` → **`"2"`**。
 - `client/ui/SimClientState`：渲染线程只读的快照缓存，持有当前 + 上一份（插值用），本地乐观选中。
 

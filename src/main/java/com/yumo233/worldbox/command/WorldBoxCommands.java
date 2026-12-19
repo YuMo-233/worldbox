@@ -55,6 +55,7 @@ import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
 import com.yumo233.worldbox.god.GodModeService;
 import com.yumo233.worldbox.host.HostCheck;
+import com.yumo233.worldbox.net.SimSyncService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -541,6 +542,8 @@ public final class WorldBoxCommands {
         String defaultMode = GameService.state(source.getServer()).rules().defaultGameMode();
         player.setGameMode("creative".equals(defaultMode) ? GameType.CREATIVE : GameType.SPECTATOR);
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
+        // 进出沙盘后第一份快照必须重发（Item 432）：别让上一轮记下的签名把首包跳掉。
+        SimSyncService.forgetSentSignature(player);
 
         // 整块棋盘的地形高度图（zlib 压一次）发给这个玩家，客户端拿它建远景网格。
         //
@@ -650,6 +653,7 @@ public final class WorldBoxCommands {
         final double targetY = y;
         final double targetZ = z;
         player.teleportTo(targetLevel, targetX, targetY, targetZ, player.getYRot(), player.getXRot());
+        SimSyncService.forgetSentSignature(player);
         player.setDeltaMovement(Vec3.ZERO);
         player.fallDistance = 0.0F;
 
