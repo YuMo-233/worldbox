@@ -22,6 +22,7 @@ import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.build.CityPlateOverlay;
 import com.yumo233.worldbox.build.CityPlateRefresher;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.sandbox.HeightmapOverlay;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -111,6 +112,11 @@ public class CityPlateGameTest {
         CityBuilder.setPersistenceEnabled(false);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
+        // 清掉前面批次（捏地形/巨龙等）留在本服务上的雕塑覆盖：resolveTop 里雕塑优先于城地坪，
+        // 这些列会顶掉本用例的地坪，让「地坪进高度图」的取样出现假性不符（run 50418381763 的
+        // 1024 档有 24 列，例如 (25,25) 的 flatten 覆盖）；bump 版本作废上一批的装饰图缓存。
+        SculptService.reset(server);
+        SandboxHeightmapSender.bumpOverlayVersion();
         CityPlateRefresher.reset();
         CityPlateRefresher.setAsync(false);
         AtomicLong clock = new AtomicLong(1_000_000_000L);
