@@ -466,8 +466,7 @@ grep -a '重发高度图' "$LOG" 2>/dev/null | tail -5 >"$OUT/pixel-heightmap-re
 # 中远/最远是正北朝上的世界锁死画布，倾角本来就不生效。拍档位三连前把倾角热重载为 0，
 # 近段相机回到正俯 90/180；倾角 0 与改动前逐像素一致，只去掉视角倾斜、不改任何画面内容。
 reset_overview_tilt() {
-    local cfg="$RUN_DIR/config/worldbox-common.toml" i
-    RUN_DIR="${VB_RUN_DIR:-run}"
+    local cfg="${VB_RUN_DIR:-run}/config/worldbox-common.toml" i
     if [ ! -f "$cfg" ]; then
         echo "  【倾角归零】配置缺失 $cfg（客户端起来之后才会有）" >&2
         return 1
