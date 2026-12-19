@@ -133,7 +133,9 @@ thaw_world() {
 
 diff_mean() { # <a.png> <b.png> → stdout 只打纯数字；算不出来返回非零（原因走 stderr）
     local out
-    if ! out=$(python3 "$STATS_PY" --diff "$1" "$2" 2>&1); then
+    # 用 $PY 而不是写死 python3：three-cities.sh 在 runner 上没有 python3 时会退回 python，
+    # 写死 python3 会让每一轮都「算不出」，落定判据永远判不过（实测踩过：连拍 20 轮帧字节全同却测不出）。
+    if ! out=$("$PY" "$STATS_PY" --diff "$1" "$2" 2>&1); then
         printf 'diff_mean 算不出（%s vs %s）：%s\n' "$1" "$2" "$(printf '%s' "$out" | head -1)" >&2
         return 1
     fi
@@ -154,7 +156,7 @@ shot_settled() { # 名字（带 .png 后缀；vb_shot 按给定的字面路径�
     while [ "$i" -lt 20 ]; do
         sleep 1
         shot_valid "$stem-try1.png" || return 1
-        if d=$(diff_mean "$OUT/$stem-try0.png" "$OUT/$stem-try1.png" 2>/dev/null) && \
+        if d=$(diff_mean "$OUT/$stem-try0.png" "$OUT/$stem-try1.png") && \
            awk -v x="$d" 'BEGIN{exit !(x+0 <= 0.01)}'; then
             mv -f "$OUT/$stem-try1.png" "$OUT/$name"
             rm -f "$OUT/$stem-try0.png"
