@@ -100,6 +100,15 @@ jobs:
           echo "build.gradle 要的 yumoai 版本：$V"
           ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
+      # game-test 两档都要 yumoai。build 里只编译一次，把制品上传，两档下载复用，
+      # 省掉每档重复的 publishToMavenLocal（每档省 ~25 s，也不用重复起一遍 Gradle）。
+      - name: 上传 yumoai 制品（给 game-test 复用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: yumoai-m2
+          path: ~/.m2/repository/com/yumo233/yumoai
+          if-no-files-found: error
+
       - name: Build with Gradle
         run: ./gradlew build --console=plain
 
@@ -150,23 +159,14 @@ jobs:
       - name: 去掉本机专用的 org.gradle.java.home
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
-      - name: 检出 yumoai 源码
-        uses: actions/checkout@v4
+      # yumoai 由 build job 编译一次并上传制品（yumoai-m2），两档直接下载复用，
+      # 不再各自 publishToMavenLocal。版本号仍从 build.gradle 现抠，制品里就是那个版本。
+      - name: 下载 yumoai 制品（build 已编译，复用）
+        uses: actions/download-artifact@v4
         with:
-          repository: ${{ env.YUMOAI_REPO }}
-          ref: ${{ env.YUMOAI_REF }}
-          path: yumoai-src
+          name: yumoai-m2
+          path: ~/.m2/repository/com/yumo233/yumoai
 
-      - name: 构建 yumoai 并发布到本地 Maven 仓库
-        working-directory: yumoai-src
-        run: |
-          chmod +x gradlew
-          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
-          ./gradlew publishToMavenLocal --console=plain
-
-      # 版本号从 build.gradle 抠，别在这里写死：yumoai 升版时漏改这一行会让 CI 直接
-      # 红在「ls: cannot access …/yumoai/1.1.8/」（2026-12-10 升 1.1.10 时就踩了，
-      # 本机因为 ~/.m2 里早有旧版一直看不出来）。prep-yumoai.sh 用的是同一条抠法。
       - name: 确认 yumoai 制品就位
         run: |
           V=$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)
