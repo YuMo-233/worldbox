@@ -2,9 +2,11 @@
 # worldbox 场景：Item 426 世界域边缘瀑布的粒子层（落点水花 / 水雾 / 丝状水束）。
 #
 # 粒子挂在水幕坠底（世界域四条边的落点线）上：水花向上溅、水雾弥漫、水束贴幕下坠。
-# 相机用 425 验证过的 3D 近景机位（世界域北边内侧 512,85,-455 yaw180 pitch12），正对北边
-# 落点线。拍六张：双关基线 -> 只水幕（粒子关）-> 水幕+粒子 -> flow-a/flow-b（间隔 2s 看
-# 粒子在动）-> 双关收尾。只水幕帧与双开帧的差分就是粒子层自己，门禁拿它证明粒子真的可见。
+# 相机放在世界域北边**外侧**、贴近盘底高度，正对北边垂面（Item 426 打回后改的机位）：
+# 幕挂在盘外 z=-524，竖直段 y 54..2；盘内往北看会被海面和盘边岩壁挡住（上一版 512,85,-455
+# yaw180 pitch12 的失败现场）。拍六张：双关基线 -> 只水幕（粒子关）-> 水幕+粒子 ->
+# flow-a/flow-b（间隔 4s 看粒子在动）-> 双关收尾。只水幕帧与双开帧的差分就是粒子层自己，
+# 门禁拿它证明粒子真的可见。
 #
 # 用法：ci/visual/scenario/worldbox/waterfall-particles.sh [输出目录]
 set -uo pipefail
@@ -36,12 +38,15 @@ LOG="${VB_RUN_LOG:-build/visual-client.log}"
 
 fx_enter_world "$WORLD" "$SEED"
 
-# ---- 3D 近景机位：世界域北边内侧，正对北边落点线 ----
-NEAR_X=512
-NEAR_Z=-455
-NEAR_Y=85
-echo "== 近景机位 ($NEAR_X,$NEAR_Y,$NEAR_Z) yaw180 pitch12 ="
-tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" 180 12
+# ---- 3D 近景机位：世界域北边外侧、贴近盘底高度，正对北边垂面 ----
+# 幕面 z=-524（worldMinBlock - SHOULDER_RADIUS），竖直段 y 54..2，肩口 y 54..66 贴着盘边。
+# 相机 (0,4,-554) 距幕面 30 格、朝 +z（yaw0）、抬头 31°（pitch-31）：画面底边压在幕底 y=2
+# 上方一点点，幕面占画面约九成；幕后半透明处背后是盘边石砖封壁（亮），不露世界外虚空。
+NEAR_X=0
+NEAR_Y=4
+NEAR_Z=-554
+echo "== 近景机位 ($NEAR_X,$NEAR_Y,$NEAR_Z) yaw0 pitch-31 ="
+tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" 0 -31
 sleep 10
 dump_diag '  机位'
 cli '/worldbox view pixel'

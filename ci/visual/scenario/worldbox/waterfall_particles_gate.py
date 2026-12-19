@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# 机位坐标（waterfall-particles.sh 里写死，一个：3D 近景，正对世界域北边落点线）。
-NEAR = (512.0, 85.0, -455.0, 180.0, 12.0)
+# 机位坐标（waterfall-particles.sh 里写死，一个：世界域北边外侧近景，正对北边垂面与落点线）。
+NEAR = (0.0, 4.0, -554.0, 0.0, -31.0)
 
 SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png", "p-off-end.png"]
 
@@ -55,7 +55,9 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     h, w, _ = off.shape
     check("尺寸一致", all(im.shape == off.shape for im in imgs.values()), "%dx%d" % (w, h))
     nb = {n: nonblack(im) for n, im in imgs.items()}
-    check("画面非黑", all(v >= 0.40 for v in nb.values()),
+    # 阈值与 shot_valid 的 0.99 对齐（three-cities.sh:92）：取景对了的画面幕面占九成、
+    # 世界外虚空不露，六帧都在 0.99 以上；旧机位那种 0.75 的画面必须判红。
+    check("画面非黑", all(v >= 0.99 for v in nb.values()),
           "最小=%.3f（%s）" % (min(nb.values()), min(nb, key=nb.get)))
 
     readings = ""
