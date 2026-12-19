@@ -96,6 +96,79 @@ wait_far_idle() { # 超时秒
     return 1
 }
 
+srv_ok() { # 同 srv，但**判成功**：mc.runCommand 成功回 {"ok":true,…}，失败是 ok:false / 空 / 错误体。
+    # 「世界冻住了」这种判据前提必须走这条 —— 光打日志不看 ok，会把「/tick freeze 没生效」当成冻住了。
+    local r
+    r=$(vb_server_cmd "$1")
+    echo "  > [ok?] $1  =>  $r"
+    case "$r" in *'"ok":true'*) return 0 ;; esac
+    return 1
+}
+
+# 冻世界 / 解冻：解冻要**确认**真解冻（回 ok=true），没回就重试三次。口径同 god-panel.sh。
+freeze_world() {
+    if srv_ok '/tick freeze'; then
+        sleep 2
+        echo "  冻结世界：tick=frozen" | tee -a "$READINGS"
+        return 0
+    fi
+    echo "  【失败】冻结：/tick freeze 没回 ok，这一张不许当落定帧" | tee -a "$READINGS"
+    return 1
+}
+
+thaw_world() {
+    local i=0
+    while [ "$i" -lt 3 ]; do
+        if srv_ok '/tick unfreeze'; then
+            sleep 1
+            echo "  解冻世界：tick=unfrozen" | tee -a "$READINGS"
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    echo "  【失败】解冻没确认（/tick unfreeze 三次都没回 ok）：世界可能还冻着" | tee -a "$READINGS"
+    return 1
+}
+
+diff_mean() { # <a.png> <b.png> → stdout 只打纯数字；算不出来返回非零（原因走 stderr）
+    local out
+    if ! out=$(python3 "$STATS_PY" --diff "$1" "$2" 2>&1); then
+        printf 'diff_mean 算不出（%s vs %s）：%s\n' "$1" "$2" "$(printf '%s' "$out" | head -1)" >&2
+        return 1
+    fi
+    out=$(printf '%s' "$out" | sed -n 's/^mean_abs_diff=\([0-9.]*\).*/\1/p')
+    case "$out" in
+        ''|*[!0-9.]*) printf 'diff_mean 读数不可解析（%s）：%s\n' "$1 vs $2" "$out" >&2; return 1 ;;
+    esac
+    printf '%s' "$out"
+}
+
+# 连拍两张、两帧差 <=0.01 才算画面落定，落定那张才进门禁。
+# 为什么这张图必须走这条：MID 档一格投影只有 0.853px，倾角带来的错位本来就小，
+# 而世界没落定时的「半成品远景」噪声实测 mean_abs≈23（归一化 0.09），跟倾角信号同一量级 ——
+# 不冻住不落定就拍，门禁量到的是噪声不是倾角。
+shot_settled() { # 名字
+    local i=0 d
+    shot_valid "$1-try0" || return 1
+    while [ "$i" -lt 20 ]; do
+        sleep 1
+        shot_valid "$1-try1" || return 1
+        if d=$(diff_mean "$OUT/$1-try0.png" "$OUT/$1-try1.png" 2>/dev/null) && \
+           awk -v x="$d" 'BEGIN{exit !(x+0 <= 0.01)}'; then
+            mv -f "$OUT/$1-try1.png" "$OUT/$1.png"
+            rm -f "$OUT/$1-try0.png"
+            echo "  落定 $1（连拍差 $d，第 $((i + 1)) 轮）" | tee -a "$READINGS"
+            return 0
+        fi
+        mv -f "$OUT/$1-try1.png" "$OUT/$1-try0.png"
+        i=$((i + 1))
+    done
+    echo "  【失败】$1 连拍 20 轮都没落定（最后一轮差 ${d:-测不出}），画面不可比，不进门禁" | tee -a "$READINGS"
+    rm -f "$OUT/$1-try0.png" "$OUT/$1-try1.png"
+    return 1
+}
+
 echo "== 相机到棋盘中心 (512,$CAM_Y,512) yaw180 pitch90 vhh=$VHH（MID） =="
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" 180 90
 sleep 12
@@ -112,7 +185,9 @@ grep -a "overviewTilt" "$CFG" | tee -a "$READINGS"
 
 echo "== 拍默认倾角（pitch 15 / yaw -10） =="
 wait_far_idle 180 || true
-shot_valid overview-tilt-mid-default.png
+freeze_world || exit 1
+shot_settled overview-tilt-mid-default || { thaw_world; exit 1; }
+thaw_world || exit 1
 
 echo "== 热重载：倾角 0 / 0 =="
 set_tilt 0.0 0.0 || exit 1
@@ -137,7 +212,9 @@ dump_diag "  热重载后" | tee -a "$READINGS"
 
 echo "== 拍倾角 0 =="
 wait_far_idle 180 || true
-shot_valid overview-tilt-mid-zero.png
+freeze_world || exit 1
+shot_settled overview-tilt-mid-zero || { thaw_world; exit 1; }
+thaw_world || exit 1
 
 fx_ui_show
 echo "== 场景结束，产物 =="
