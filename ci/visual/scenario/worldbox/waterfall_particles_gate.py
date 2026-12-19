@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# 机位坐标（waterfall-particles.sh 里写死，一个：世界域北边外侧近景，正对北边垂面与落点线）。
-NEAR = (0.0, 4.0, -554.0, 0.0, -31.0)
+# 机位坐标（waterfall-particles.sh 里写死，一个：世界域北边外侧、盘底高度抬头近景，正对北边垂面与落点线）。
+NEAR = (0.0, 0.0, -544.0, 0.0, -39.5)
 
 SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png", "p-off-end.png"]
 
