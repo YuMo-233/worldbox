@@ -8,8 +8,9 @@ repositories {
 dependencies {
     implementation gradleApi()
     implementation localGroovy()
-    // Remapper / ClassReader / ClassWriter 在核心 asm；ClassRemapper 在 asm-commons。
-    // 两个都显式声明，避免 asm-commons 的传递 asm 没落到 compileGroovy 的 classpath。
+    // 实测 asm-9.8.jar 清单：ClassReader/ClassWriter/ClassVisitor/Opcodes 在核心 asm；
+    // Remapper/ClassRemapper 在 asm-commons（org.objectweb.asm.commons.Remapper）。
+    // 两个都显式声明，保证 compileGroovy 的 classpath 完整。
     implementation 'org.ow2.asm:asm:9.8'
     implementation 'org.ow2.asm:asm-commons:9.8'
 }

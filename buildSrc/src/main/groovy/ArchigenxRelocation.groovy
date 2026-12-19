@@ -122,18 +122,19 @@ class ArchigenxRelocation {
 }
 
 // 只把 ai/onnxruntime 前缀的内部名映射到 shaded 前缀，其余原样。
-class OnnxPackageRemapper extends org.objectweb.asm.Remapper {
+// 注意：ASM 9.8 实测 jar 清单里 Remapper 在 asm-commons（org.objectweb.asm.commons.Remapper），
+// 核心 asm 包里没有这个类——这是前三轮 CI unable to resolve class 的根因。
+// 只覆盖 map()：mapType/mapDesc/mapMethodDesc/mapSignature/mapValue 的默认实现都委托回 map()，
+// 数组、描述符、签名里的包名由默认实现正确委托；自行覆盖 mapType 反而会漏掉数组形态。
+class OnnxPackageRemapper extends org.objectweb.asm.commons.Remapper {
     String map(String internalName) {
         return ArchigenxRelocation.shadeInternalName(internalName)
-    }
-    String mapType(String typeName) {
-        return ArchigenxRelocation.shadeInternalName(typeName)
     }
 }
 
 // ClassRemapper 子类：ClassRemapper 默认只改类型、不改普通 String 常量；这里把字符串常量里的包名一并重定位。
 class OnnxClassRemapper extends org.objectweb.asm.commons.ClassRemapper {
-    OnnxClassRemapper(org.objectweb.asm.ClassVisitor cv, org.objectweb.asm.Remapper r) {
+    OnnxClassRemapper(org.objectweb.asm.ClassVisitor cv, org.objectweb.asm.commons.Remapper r) {
         super(org.objectweb.asm.Opcodes.ASM9, cv, r)
     }
     void visitLdcInsn(Object value) {
