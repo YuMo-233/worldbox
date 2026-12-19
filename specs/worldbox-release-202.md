@@ -44,6 +44,8 @@ worldbox-<version>/
   README.md
 ```
 
+ArchiGenX 是客户端和服务端的必需依赖，不在上述 zip 内；安装时要另行下载 NeoForge 1.21.1 构建，放进各端的 `mods/`。
+
 ## 门禁
 
 `G202-1` 版本三处一致，任一处不一致 workflow 必须红（不许警告放过）：

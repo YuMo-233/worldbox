@@ -14,6 +14,8 @@ jar 内性能模组条目 0）。8 条 GameTest 在性能档下**全绿**，1024
 
 ## 怎么用
 
+两档都需要 ArchiGenX。先在仓库根目录运行 `bash scripts/fetch-archigenx.sh`，将校验过的 jar 下载到 `libs/`；`-PnoPerfMods` 只关下面三个性能模组，不会关掉 ArchiGenX。下文实测读数对应报告开头记录的检出版本。
+
 ```bash
 ./gradlew runClient                  # 客户端：Sodium + FerriteCore + C2ME
 ./gradlew runData                    # 数据生成：FerriteCore + C2ME（无 Sodium）
@@ -331,10 +333,7 @@ HTTP 200
    窗口拉伸/全屏切换、多显示器。
 9. **性能档下的 AI 流式回复**。本机没有 `llama-server.exe` 和模型文件，没有触发 yumoai 的对话链路。
    Sodium 下流式逐字渲染、字数多时的重排，**没验**。
-10. **CI**。`.github/workflows/build.yml` 只跑 `./gradlew build`（ubuntu-latest），不跑 `run*`。
-    它天然不覆盖性能档，也不需要覆盖——两档 jar 逐字节相同（P1）。
-    但要提醒：CI 上装不了这些模组，**任何只有在 `runClient` / `runGameTestServer` 里才炸的问题，CI 永远抓不到**。
-    而且 CI 跑不了本仓库最关键的 8 条 GameTest（要起游戏测试服）。
+10. **CI**。本报告的两档对照是本机实测，不是 CI 结果。`.github/workflows/build.yml` 的 `build` 和 `game-test` 作业都先下载 ArchiGenX；`game-test` 会起游戏测试服，但不能替代 `runClient` 的客户端验收。
 11. **macOS / Linux 客户端**。Sodium 的渲染后端、C2ME 的线程调度在不同平台行为不同，
     本次只在 Windows 11 的机器上跑过。
 12. **C2ME 是 alpha 通道**。1.21.1 上它没有 release 版本，钉的是 `0.4.0-alpha.0.124`。
@@ -350,6 +349,7 @@ HTTP 200
 ## 复现命令
 
 ```bash
+bash scripts/fetch-archigenx.sh
 # P1：两档 jar 逐字节对比
 ./gradlew clean build --console=plain
 cp build/libs/worldbox-1.0.0.jar /tmp/perf.jar

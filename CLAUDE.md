@@ -27,6 +27,7 @@
 
 - 构建：`./gradlew build` → `build/libs/worldbox-1.0.0.jar`；启动：`./gradlew runClient` / `runServer` / `runData`。
 - 构建依赖本地 Maven 工件（`com.yumo233:yumoai`、`ApricityUI`），需先在对应工程 `publishToMavenLocal`，详见 `build.gradle` 注释。
+- 构建或启动前先在仓库根目录执行 `bash scripts/fetch-archigenx.sh`，把 ArchiGenX jar 下载并校验到 `libs/`；jar 不入库。
 - **GameTest 必须自己钉死世界尺寸**：用例按 `center ± 256` 定位，别读 run 配置（worktree 与主检出目录生成的尺寸不同，会假红）。
 - 需要起实例的验证先取 mcgate；纯静态检查（grep / `git` / 读文件）**不占**槽位。
 
