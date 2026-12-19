@@ -5,12 +5,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceProvider;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.bus.api.EventBusSubscriber;
+import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RegisterShadersEvent;
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.far.FarVoxelFormat;
 
 /**
  * 注册水幕瀑布专用着色器 {@code worldbox:waterfall}。

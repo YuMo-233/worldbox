@@ -29,7 +29,6 @@ public final class WaterfallRenderer {
 
     private static volatile MeshUploader.MeshHandle handle;
     private static volatile float maskSize;
-    private static volatile float maskSea;
 
     private WaterfallRenderer() {
     }
@@ -40,7 +39,6 @@ public final class WaterfallRenderer {
         FarGeometry geometry = WaterfallCurtain.build(seaLevel, boardSize);
         handle = UPLOADER.upload(geometry, false);
         maskSize = boardSize;
-        maskSea = seaLevel;
     }
 
     /** 释放 GL 资源（换世界 / 退出时调）。 */
@@ -74,7 +72,6 @@ public final class WaterfallRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         try {
             shader.safeGetUniform("BoardSize").set(maskSize);
-            shader.safeGetUniform("SeaLevel").set(maskSea);
             shader.safeGetUniform("ShoulderRadius").set(WaterfallCurtain.SHOULDER_RADIUS);
             shader.safeGetUniform("DropDepth").set(WaterfallCurtain.DROP_DEPTH);
             shader.safeGetUniform("Time").set((float) (System.nanoTime() / 1.0e9));
