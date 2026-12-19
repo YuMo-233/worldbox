@@ -516,7 +516,14 @@ public final class FarTerrainClient {
      * 退回原版 {@code position_color}（多出来的两个属性没人读，不碍事），只是没有毛边。</p>
      */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
-        drawMeshesWith(modelView, wideProjection(projection), true, true);
+        // 2 参重载给非像素档旧路径用：不做水格外扩。
+        drawMeshes(modelView, projection, 0.0F, 0.0F);
+    }
+
+    /** 近景像素档专用：带水格屏幕外扩量（裁剪空间每边像素数）的远景绘制。 */
+    public static void drawMeshes(Matrix4f modelView, Matrix4f projection,
+            float waterPadX, float waterPadY) {
+        drawMeshesWith(modelView, wideProjection(projection), true, true, waterPadX, waterPadY);
     }
 
     /**
@@ -529,12 +536,12 @@ public final class FarTerrainClient {
      * @param projection {@link #boardProjection} 那个棋盘正交投影（已是「远景投影」，不再套 wideProjection）
      */
     public static void drawBoardTerrain(Matrix4f modelView, Matrix4f projection) {
-        drawMeshesWith(modelView, projection, false, true);
+        drawMeshesWith(modelView, projection, false, true, 0.0F, 0.0F);
     }
 
     /** 只画海面「回」字环（世界锁死画布时它留在主画面里）。 */
     public static void drawOceanOnly(Matrix4f modelView, Matrix4f projection) {
-        drawMeshesWith(modelView, wideProjection(projection), true, false);
+        drawMeshesWith(modelView, wideProjection(projection), true, false, 0.0F, 0.0F);
     }
 
     /** 画世界域边缘的水幕瀑布（只在 ViewFx 开关打开时由 SandboxPixelRenderer 调）。 */
@@ -546,6 +553,11 @@ public final class FarTerrainClient {
     }
 
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
+        drawMeshesWith(modelView, wide, withOcean, withTerrain, 0.0F, 0.0F);
+    }
+
+    private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain,
+                                    float waterPadX, float waterPadY) {
         // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时只放行「只画海环」这一种。
         if (IrisCompat.active() && (withTerrain || !withOcean)) {
             return;
@@ -576,7 +588,7 @@ public final class FarTerrainClient {
             if (shader == null) {
                 shader = RenderSystem.getShader();
             } else {
-                applyFarUniforms(shader);
+                applyFarUniforms(shader, waterPadX, waterPadY);
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
@@ -611,7 +623,7 @@ public final class FarTerrainClient {
     }
 
     /** 把接缝与海面要的几个 uniform 塞进远景着色器（没登记的名字会静默忽略）。 */
-    private static void applyFarUniforms(ShaderInstance shader) {
+    private static void applyFarUniforms(ShaderInstance shader, float waterPadX, float waterPadY) {
         Minecraft minecraft = Minecraft.getInstance();
         Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
         float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
@@ -648,6 +660,8 @@ public final class FarTerrainClient {
         // Item 384 Phase C：浪缘水花（默认关）。注意 far_voxel.fsh 的早退要把这开关算进去，
         // 否则关的时候也会走慢路径。
         shader.safeGetUniform("WaterParticles").set(ViewFx.waterParticles() ? 1.0f : 0.0f);
+        // Item 422：近景水格屏幕外扩量（裁剪空间每边像素数）。非近景档传 0，着色器此步恒等。
+        shader.safeGetUniform("WaterPadClip").set(waterPadX, waterPadY);
     }
 
     /**

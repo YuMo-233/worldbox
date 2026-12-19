@@ -18,6 +18,7 @@ uniform float SinkDepth;   // 带内最多下压多少格
 uniform float ViewParallax; // 俯瞰高度视差强度（Item 384 Phase A；0 = 关）
 uniform float SeaLevel;     // 海平面高度（视差基线）
 
+uniform vec2 WaterPadClip;   // Item 422：近景水格屏幕外扩（裁剪空间每边像素数）；世界锁死档为 0
 out vec4 vColor;
 out vec3 vWorld;
 out float vOcean;
@@ -52,5 +53,17 @@ void main() {
     float lift = ViewParallax * max(pos.y - SeaLevel, 0.0) * p;
     if (lift > 0.0) {
         gl_Position.xy *= 1.0 + lift;
+    }
+    // Item 422：近景亚像素水格外扩。near 画布一格才 ~0.4 艺术像素，水方块亚像素、
+    // 光栅化会随机掉格，直边水带碎成断段。给水格（顶点色 alpha<1，只有 emitLayer
+    // 的水方块带非满 alpha；地形/海环 alpha=255）沿「相对格心的方向」把每个顶点外推
+    // WaterPadClip 个裁剪像素，让每格盖满 >=1 像素、相邻格重叠、覆盖确定。
+    // WaterPadClip 只在近景档由 Java 设非零；世界锁死档为 0，此步恒等，mid/far 零回归。
+    if (WaterPadClip.x > 0.0 && Color.a < 0.95 && CellHash >= 0.0 && CellHash < 2.0) {
+        vec4 centerClip = ProjMat * ModelViewMat * vec4(CellCenter.x, pos.y, CellCenter.y, 1.0);
+        vec2 centerNdc = centerClip.xy / centerClip.w;
+        vec2 ndc = gl_Position.xy / gl_Position.w;
+        vec2 outDir = sign(ndc - centerNdc);
+        gl_Position.xy = (ndc + outDir * WaterPadClip) * gl_Position.w;
     }
 }
