@@ -39,5 +39,10 @@ void main() {
     // 丝状条纹只调亮度，alpha 保持几何给的随落差递减。
     color *= 0.85 + 0.30 * streak;
 
+    // 水幕本体提亮：水色偏深蓝、坠底 alpha 只有 0.06，过非黑线靠这里把水体
+    // 往亮蓝白提，并加一层随条纹起伏、不随 alpha 衰减的基础亮度，让垂面肉眼可辨。
+    color = mix(color, vec3(0.60, 0.78, 1.00), 0.45);
+    color += vec3(0.09, 0.15, 0.22) * (0.5 + 0.5 * streak);
+
     fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
 }

@@ -42,13 +42,13 @@ fx_enter_world "$WORLD" "$SEED"
 
 # ---- 3D 近景机位：世界域北边外侧、贴近盘底高度，正对北边垂面 ----
 # 幕面 z=-524（worldMinBlock - SHOULDER_RADIUS），竖直段 y 54..2，肩口 y 54..66 贴着盘边。
-# 相机 (0,0,-544) 距幕面 20 格、盘底高度、朝 +z（yaw0）、抬头 39.5°（pitch-39.5）：画面底边
-# 压在幕底 y=2 之上约 1°，幕面占画面约八成，幕底落水处落在画面下部。
+# 相机 (0,0,-544) 距幕面 20 格、盘底高度、朝 +z（yaw0）、抬头 44.4°（pitch-44.4）：画面底边
+# 压在幕底 y=2 之上，底行射线在幕面 z=-524 处 y≈2.1，不再从海面下穿出世界外虚空；幕面占画面约八成。
 NEAR_X=0
 NEAR_Y=0
 NEAR_Z=-544
-echo "== 近景机位 ($NEAR_X,$NEAR_Y,$NEAR_Z) yaw0 pitch-39.5 ="
-tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" 0 -39.5
+echo "== 近景机位 ($NEAR_X,$NEAR_Y,$NEAR_Z) yaw0 pitch-44.4 ="
+tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" 0 -44.4
 sleep 10
 dump_diag '  机位'
 cli '/worldbox view pixel'
