@@ -43,6 +43,25 @@ class ArchigenxRelocation {
         return ze
     }
 
+    // STORED 条目 JDK ZipOutputStream 要求 putNextEntry 前就有准确的 size/compressedSize/crc
+    // （CI 实测 ZipException: STORED entry missing size, compressed size, or crc-32）。
+    // 内容被重写的条目（类/服务）按新数据算 size/crc；原样搬运的条目按源条目值抄。
+    // DEFLATED 条目无需声明，ZipOutputStream 自行计算。
+    static void sealStored(java.util.zip.ZipEntry ze, java.util.zip.ZipEntry src, byte[] data) {
+        if (ze.method != java.util.zip.ZipEntry.STORED) return
+        if (data != null) {
+            def crc = new java.util.zip.CRC32()
+            crc.update(data)
+            ze.size = data.length
+            ze.compressedSize = data.length
+            ze.crc = crc.value
+        } else {
+            ze.size = src.size
+            ze.compressedSize = src.compressedSize
+            ze.crc = src.crc
+        }
+    }
+
     static byte[] readEntry(java.util.zip.ZipFile zin, java.util.zip.ZipEntry entry) {
         def ins = zin.getInputStream(entry)
         try {
@@ -99,18 +118,21 @@ class ArchigenxRelocation {
                 if (isClass) {
                     byte[] data = remapClassBytes(readEntry(zin, entry))
                     def ze = shadedEntry(outName, entry)
+                    sealStored(ze, entry, data)
                     zout.putNextEntry(ze)
                     zout.write(data)
                     zout.closeEntry()
                 } else if (isService) {
                     byte[] data = remapString(new String(readEntry(zin, entry), 'UTF-8')).getBytes('UTF-8')
                     def ze = shadedEntry(outName, entry)
+                    sealStored(ze, entry, data)
                     zout.putNextEntry(ze)
                     zout.write(data)
                     zout.closeEntry()
                 } else {
                     // 其余原样拷贝（含大体积 native 库），流式搬运不整块进堆
                     def ze = shadedEntry(outName, entry)
+                    sealStored(ze, entry, null)
                     zout.putNextEntry(ze)
                     copyEntry(zin, entry, zout)
                     zout.closeEntry()
