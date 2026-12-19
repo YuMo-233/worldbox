@@ -125,9 +125,17 @@ public class Item434DestructiveGameTest {
                 sandbox.setBlock(new BlockPos(dx, platformY, z0 + dz), Blocks.STONE.defaultBlockState(), 3);
             }
         }
+        // 台面上方可能还压着原地形，TNT 埋进方块里就不会炸；先掏空再点。
+        for (int dz = -3; dz <= 3; dz++) {
+            for (int dx = 1; dx <= 6; dx++) {
+                for (int dy = 1; dy <= 2; dy++) {
+                    sandbox.setBlock(new BlockPos(dx, platformY + dy, z0 + dz), Blocks.AIR.defaultBlockState(), 3);
+                }
+            }
+        }
         int beforeSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
         String out = GameTestSupport.run(server, fakeSource(sandbox, server),
-                "summon minecraft:tnt 2 " + (platformY + 1) + " " + z0 + " {fuse:10}");
+                "summon minecraft:tnt 2 " + (platformY + 1) + " " + z0 + " {fuse:20}");
         GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
 
         helper.runAfterDelay(160, () -> {
@@ -172,12 +180,15 @@ public class Item434DestructiveGameTest {
         int cx0 = spot[0] >> 4;
         int cz0 = spot[1] >> 4;
         forceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
+        // 速度 0 会把世界也冻住，TNT 永远不爆；先放开，等拿到爆炸结果再冻回去。
+        sim.setSpeed(1);
         String out = GameTestSupport.run(server, fakeSource(sandbox, server),
                 "summon minecraft:tnt " + spot[0] + " " + (y + 1) + " " + spot[1] + " {fuse:10}");
         GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
 
         helper.runAfterDelay(120, () -> {
             try {
+                sim.setSpeed(0);
                 GameTestSupport.check(CityBuilder.trackedCities(server) > 0, "城市建造账本没建起来");
                 BlockState blown = sandbox.getBlockState(target);
                 GameTestSupport.check(blown != before,
@@ -197,6 +208,7 @@ public class Item434DestructiveGameTest {
                 unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.succeed();
             } catch (AssertionError error) {
+                sim.setSpeed(0);
                 cleanup(server);
                 unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.fail("爆炸改方块没走账本：" + error.getMessage());
