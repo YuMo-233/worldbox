@@ -12,7 +12,7 @@
 
 - 分支：YuMo-233/item437-tilt-mid-far（基线 origin/master 6e1d2541）
 - PR：https://github.com/YuMo-233/worldbox/pull/276
-- 最终 HEAD：9a15c5e8
+- 最终 HEAD：代码 HEAD 9a15c5e8；其后为本交付报告文档提交（无源码/测试改动）
 
 ## 提交
 
@@ -26,6 +26,8 @@
 | a4059e52 | test：FAR 用 854x720 窗口，让 1024 棋盘在 FAR 档几乎占满，均值更稳 |
 | c749467f | test：拍图前等远景装饰层静止（far status pending=0 busy=false），避免半成品网格混入对照 |
 | 9a15c5e8 | test：城地坪用例先清前序批次的残留雕塑覆盖（SculptService.reset + bumpOverlayVersion），修 1024 档 24 列假性不符 |
+
+其后另提交本交付报告文档（仅 docs/reports/item437-overview-tilt-mid-far.md，无源码/测试改动）。
 
 ## 改动文件
 
@@ -54,14 +56,14 @@
 - 相机 trap 日志包含 pitch 75.0→90.0
 - 默认倾角 vs 倾角 0 明显不同：mean_abs >= 25.0 且 changed_frac >= 0.35
 
-## 云端运行（最终 HEAD 9a15c5e8）
+## 云端运行（最终 HEAD c5add357）
 
 | 场景 | Run | 结论 | 实测 | 门禁输出 |
 | --- | --- | --- | --- | --- |
 | MID | 50426097382 | success | mean_abs=28.17 changed_frac=0.621 | overview_tilt_mid_gate verdict=PASS |
 | FAR | 50426100965 | success | mean_abs=34.41 changed_frac=0.689 | overview_tilt_far_gate verdict=PASS |
 
-Build & GameTest：run 50426049732，build / game-test 512 / game-test 1024 三档全绿（198 GAME TESTS COMPLETE IN 36.97 min，cityPlateEntersHeightmapAsGroundNotRoof PASS）。
+Build & GameTest：最终提交 c5add357 的 run 50430903081（attempt 2）build / game-test 512 / game-test 1024 三档全绿；代码 HEAD 9a15c5e8 的 run 50426049732 亦三档全绿（198 GAME TESTS COMPLETE IN 36.97 min，cityPlateEntersHeightmapAsGroundNotRoof PASS）。
 
 ## 负向对照（门禁变红证据）
 
@@ -87,4 +89,5 @@ Build & GameTest：run 50426049732，build / game-test 512 / game-test 1024 三�
 - FAR 场景为了把 1024 棋盘尽量占满画布，把窗口抬到 854x720；MID 保持 854x480。门禁只比较两张图尺寸一致，未改判据。
 - 拍图前统一等 far status 的 pending=0 busy=false（远景装饰层静止），与 god-panel 场景同一口径；实测 MID/FAR 均值落在之前成功基线的同一区间（MID 28.17，FAR 34.41；同场景复跑曾在 31.69~34.41 间波动），说明该等待只是收口拍图时机，没有靠放宽判据过。
 - 热重载等待在部分云端运行时会超过设定等待秒数并打印警告，但后续读数仍能读到 pitch 75.0→90.0，门禁照常 PASS。
+- run 50430903081 首轮 attempt 1 的 1024 档因时间测量用例 city_build_respects_tick_budget（60 秒墙钟兜底、依赖后台区块生成，512/1024 并行时易抖动）变红；同一份编译代码在 run 50426049732 的 1024 档为绿，故按 gh run rerun --failed 复跑 attempt 2 全绿。判据与断言未改，未针对该用例放宽。
 - 1024 档 Build & GameTest 曾在 9a15c5e8 之前有 24 列地坪假性不符（如 (25,25)）：前序批次（捏地形/巨龙等）留在本服务的 flatten 雕塑覆盖在 resolveTop 里优先于城地坪。9a15c5e8 在用例开头 SculptService.reset(server) + bumpOverlayVersion() 清掉残留雕塑并作废装饰缓存，判据未改；1024 档随后全绿（198 GAME TESTS COMPLETE）。
