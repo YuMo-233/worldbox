@@ -53,20 +53,20 @@ wait_server_idle || exit 1
 fx_ui_hide
 
 echo "== 俯瞰拍 off/on/flow-a/flow-b/off =="
-fx_apply off '/worldbox view fx waterfall off'
+fx_apply off '/worldbox view fx water waterfall off'
 sleep 12
 shot_valid overview-off.png
-fx_apply on '/worldbox view fx waterfall on'
+fx_apply on '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid overview-on.png
-fx_apply flow-a '/worldbox view fx waterfall on'
+fx_apply flow-a '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid overview-flow-a.png
 sleep 2
-fx_apply flow-b '/worldbox view fx waterfall on'
+fx_apply flow-b '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid overview-flow-b.png
-fx_apply overview-off-end '/worldbox view fx waterfall off'
+fx_apply overview-off-end '/worldbox view fx water waterfall off'
 sleep 12
 shot_valid overview-off-end.png
 
@@ -83,20 +83,20 @@ wait_server_idle || exit 1
 fx_ui_hide
 
 echo "== 近景拍 off/on/flow-a/flow-b/off =="
-fx_apply near-off '/worldbox view fx waterfall off'
+fx_apply near-off '/worldbox view fx water waterfall off'
 sleep 12
 shot_valid near-off.png
-fx_apply near-on '/worldbox view fx waterfall on'
+fx_apply near-on '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid near-on.png
-fx_apply near-flow-a '/worldbox view fx waterfall on'
+fx_apply near-flow-a '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid near-flow-a.png
 sleep 2
-fx_apply near-flow-b '/worldbox view fx waterfall on'
+fx_apply near-flow-b '/worldbox view fx water waterfall on'
 sleep 12
 shot_valid near-flow-b.png
-fx_apply near-off-end '/worldbox view fx waterfall off'
+fx_apply near-off-end '/worldbox view fx water waterfall off'
 sleep 12
 shot_valid near-off-end.png
 
