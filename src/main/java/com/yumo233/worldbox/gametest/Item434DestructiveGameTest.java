@@ -180,15 +180,16 @@ public class Item434DestructiveGameTest {
         int cx0 = spot[0] >> 4;
         int cz0 = spot[1] >> 4;
         forceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
-        // 速度 0 会把世界也冻住，TNT 永远不爆；先放开，等拿到爆炸结果再冻回去。
-        sim.setSpeed(1);
+        // 目标上方可能压着树/草，TNT 落进去就炸不动目标；先掏空。
+        for (int dy = 1; dy <= 2; dy++) {
+            sandbox.setBlock(target.above(dy), Blocks.AIR.defaultBlockState(), 3);
+        }
         String out = GameTestSupport.run(server, fakeSource(sandbox, server),
                 "summon minecraft:tnt " + spot[0] + " " + (y + 1) + " " + spot[1] + " {fuse:10}");
         GameTestSupport.check(out.contains("Summoned new"), "TNT 没召出来：" + out);
 
         helper.runAfterDelay(120, () -> {
             try {
-                sim.setSpeed(0);
                 GameTestSupport.check(CityBuilder.trackedCities(server) > 0, "城市建造账本没建起来");
                 BlockState blown = sandbox.getBlockState(target);
                 GameTestSupport.check(blown != before,
@@ -208,7 +209,6 @@ public class Item434DestructiveGameTest {
                 unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.succeed();
             } catch (AssertionError error) {
-                sim.setSpeed(0);
                 cleanup(server);
                 unforceRange(sandbox, cx0 - 1, cx0 + 1, cz0 - 1, cz0 + 1);
                 helper.fail("爆炸改方块没走账本：" + error.getMessage());
