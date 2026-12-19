@@ -74,6 +74,26 @@ wait_band() { # 期望档位子串
     return 1
 }
 
+# 远景装饰层（网格/城牌）是异步刷的：没静止就拍，会把「半成品网格」算进两图差异。
+# 项目口径：pending=0 且 busy=false 才允许截图（与 god-panel 场景同一套 far status）。
+wait_far_idle() { # 超时秒
+    local limit="${1:-180}" i before line pending busy
+    for ((i = 0; i < limit; i += 3)); do
+        before=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+        srv '/worldbox far status' >/dev/null 2>&1
+        sleep 3
+        line=$(tail -n +$((before + 1)) "$LOG" | grep -a '\[worldbox\] far status: ' | tail -1)
+        pending=$(printf '%s' "$line" | grep -o '"pending":[^,}]*' | cut -d: -f2 | tr -d ' ')
+        busy=$(printf '%s' "$line" | grep -o '"busy":[^,}]*' | cut -d: -f2 | tr -d ' ')
+        if [ "$pending" = "0" ] && [ "$busy" = "false" ]; then
+            echo "  远景静止：$line" | tee -a "$READINGS"
+            return 0
+        fi
+    done
+    echo "  【警告】${limit} 秒内等不到远景静止（最后：${line:-无}）" | tee -a "$READINGS"
+    return 1
+}
+
 set_fml_window() { # <w> <h>
     local w="$1" h="$2" cfg="$RUN_DIR/config/fml.toml"
     mkdir -p "$(dirname "$cfg")"
@@ -116,6 +136,7 @@ echo "== 默认配置（应为 15 / -10） =="
 grep -a "overviewTilt" "$CFG" | tee -a "$READINGS"
 
 echo "== 拍默认倾角（pitch 15 / yaw -10） =="
+wait_far_idle 180 || true
 shot_valid overview-tilt-far-default.png
 
 echo "== 热重载：倾角 0 / 0 =="
@@ -140,6 +161,7 @@ grep -a "trap 俯瞰段" "$LOG" | tail -2 | tee -a "$READINGS"
 dump_diag "  热重载后" | tee -a "$READINGS"
 
 echo "== 拍倾角 0 =="
+wait_far_idle 180 || true
 shot_valid overview-tilt-far-zero.png
 
 fx_ui_show

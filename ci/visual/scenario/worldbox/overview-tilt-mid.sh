@@ -76,6 +76,26 @@ wait_band() { # 期望档位子串
 
 fx_enter_world "$WORLD" "$SEED"
 
+# 远景装饰层（网格/城牌）是异步刷的：没静止就拍，会把「半成品网格」算进两图差异，
+# 同参数一次 28 一次 23 的漂移就是这么来的。项目口径：pending=0 且 busy=false 才允许截图。
+wait_far_idle() { # 超时秒
+    local limit="${1:-180}" i before line pending busy
+    for ((i = 0; i < limit; i += 3)); do
+        before=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+        srv '/worldbox far status' >/dev/null 2>&1
+        sleep 3
+        line=$(tail -n +$((before + 1)) "$LOG" | grep -a '\[worldbox\] far status: ' | tail -1)
+        pending=$(printf '%s' "$line" | grep -o '"pending":[^,}]*' | cut -d: -f2 | tr -d ' ')
+        busy=$(printf '%s' "$line" | grep -o '"busy":[^,}]*' | cut -d: -f2 | tr -d ' ')
+        if [ "$pending" = "0" ] && [ "$busy" = "false" ]; then
+            echo "  远景静止：$line" | tee -a "$READINGS"
+            return 0
+        fi
+    done
+    echo "  【警告】${limit} 秒内等不到远景静止（最后：${line:-无}）" | tee -a "$READINGS"
+    return 1
+}
+
 echo "== 相机到棋盘中心 (512,$CAM_Y,512) yaw180 pitch90 vhh=$VHH（MID） =="
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" 180 90
 sleep 12
@@ -91,6 +111,7 @@ echo "== 默认配置（应为 15 / -10） =="
 grep -a "overviewTilt" "$CFG" | tee -a "$READINGS"
 
 echo "== 拍默认倾角（pitch 15 / yaw -10） =="
+wait_far_idle 180 || true
 shot_valid overview-tilt-mid-default.png
 
 echo "== 热重载：倾角 0 / 0 =="
@@ -115,6 +136,7 @@ grep -a "trap 俯瞰段" "$LOG" | tail -2 | tee -a "$READINGS"
 dump_diag "  热重载后" | tee -a "$READINGS"
 
 echo "== 拍倾角 0 =="
+wait_far_idle 180 || true
 shot_valid overview-tilt-mid-zero.png
 
 fx_ui_show
