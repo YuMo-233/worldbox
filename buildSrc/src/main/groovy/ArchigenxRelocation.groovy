@@ -1,0 +1,145 @@
+// Item 445：ArchiGenX onnxruntime 重定位实现（build-only，仅 relocateArchigenx 任务调用，不随产品发布）。
+// 放在 buildSrc：buildSrc 先于主构建编译，asm-commons 依赖与这些类自动进入主构建的 buildscript classpath。
+// （主 build.gradle 顶部的 buildscript{} 解析不到脚本内定义类的编译期依赖，CI 实测 unable to resolve class。）
+// 用 ASM ClassRemapper 把 ai.onnxruntime 重写为 com.yumo233.archigenx.shaded.ai.onnxruntime：
+//   - 类常量池内部名 / 描述符；字符串常量里的包名；META-INF/services 条目名与内容；
+//   - 随包 native 资源整体挪到 shaded 路径。
+// 输出确定性：固定条目时间戳 + 按名排序条目 + 保留原条目压缩方式 => 跨 CI 运行 SHA-256 稳定。
+
+class ArchigenxRelocation {
+
+    static final String OLD_INTERNAL_PREFIX = 'ai/onnxruntime'
+    static final String SHADED_ROOT = 'com/yumo233/archigenx/shaded/'
+    // 固定条目时间戳，保证输出 jar 的确定性（与源 jar 的时间无关）。
+    static final long FIXED_ENTRY_TIME = java.time.Instant.parse('2021-01-01T00:00:00Z').toEpochMilli()
+
+    static String shadeInternalName(String s) {
+        if (s == null) return null
+        if (s == OLD_INTERNAL_PREFIX || s.startsWith(OLD_INTERNAL_PREFIX + '/')) return SHADED_ROOT + s
+        return s
+    }
+
+    // 字符串常量里的包名：点号（ai.onnxruntime）与斜杠（ai/onnxruntime）两种形态都挪。
+    static String remapString(String s) {
+        if (s == null) return null
+        if (s.indexOf('ai.onnxruntime') < 0 && s.indexOf('ai/onnxruntime') < 0) return s
+        s = s.replace('ai.onnxruntime', 'com.yumo233.archigenx.shaded.ai.onnxruntime')
+        s = s.replace('ai/onnxruntime', 'com/yumo233/archigenx/shaded/ai/onnxruntime')
+        return s
+    }
+
+    static byte[] remapClassBytes(byte[] data) {
+        def reader = new org.objectweb.asm.ClassReader(data)
+        def writer = new org.objectweb.asm.ClassWriter(reader, 0)
+        def cv = new OnnxClassRemapper(writer, new OnnxPackageRemapper())
+        reader.accept(cv, 0)
+        return writer.toByteArray()
+    }
+
+    static java.util.zip.ZipEntry shadedEntry(String outName, java.util.zip.ZipEntry src) {
+        def ze = new java.util.zip.ZipEntry(outName)
+        ze.time = FIXED_ENTRY_TIME
+        ze.method = src.method
+        return ze
+    }
+
+    static byte[] readEntry(java.util.zip.ZipFile zin, java.util.zip.ZipEntry entry) {
+        def ins = zin.getInputStream(entry)
+        try {
+            def bos = new ByteArrayOutputStream()
+            byte[] buf = new byte[65536]
+            int n
+            while ((n = ins.read(buf)) > 0) bos.write(buf, 0, n)
+            return bos.toByteArray()
+        } finally { ins.close() }
+    }
+
+    static void copyEntry(java.util.zip.ZipFile zin, java.util.zip.ZipEntry entry, java.util.zip.ZipOutputStream zout) {
+        def ins = zin.getInputStream(entry)
+        try {
+            byte[] buf = new byte[65536]
+            int n
+            while ((n = ins.read(buf)) > 0) zout.write(buf, 0, n)
+        } finally { ins.close() }
+    }
+
+    static void relocate(File inJar, File outJar) {
+        if (!inJar.exists()) {
+            throw new GradleException('ArchiGenX 原 jar 不存在（先跑 scripts/fetch-archigenx.sh）：' + inJar)
+        }
+        outJar.parentFile?.mkdirs()
+        def zin = new java.util.zip.ZipFile(inJar)
+        def zout = new java.util.zip.ZipOutputStream(new BufferedOutputStream(outJar.newOutputStream()))
+        try {
+            def entries = []
+            def en = zin.entries()
+            while (en.hasMoreElements()) entries.add(en.nextElement())
+            entries.sort { a, b -> a.name <=> b.name }
+            for (def entry : entries) {
+                if (entry.directory) continue
+                def name = entry.name
+                def outName = name
+                boolean isClass = name.endsWith('.class')
+                boolean isService = name.startsWith('META-INF/services/')
+                boolean inOnnxTree = name.startsWith('ai/onnxruntime/') || name.contains('/ai/onnxruntime/')
+
+                if (isClass && name.startsWith('ai/onnxruntime/')) {
+                    // onnxruntime 自己的类：重定位包名 + 改引用
+                    outName = SHADED_ROOT + name
+                } else if (!isClass && !isService && inOnnxTree) {
+                    // native 资源 / dSYM 等随包走：挪到 shaded 路径（与类里的资源路径字符串一致）
+                    outName = name.replace('ai/onnxruntime/', SHADED_ROOT + 'ai/onnxruntime/')
+                } else if (isService && name.startsWith('META-INF/services/ai.onnxruntime')) {
+                    // 服务接口名（点号形态）改名
+                    outName = 'META-INF/services/' + name.substring('META-INF/services/'.length()).replace('ai.onnxruntime', 'com.yumo233.archigenx.shaded.ai.onnxruntime')
+                }
+
+                if (isClass) {
+                    byte[] data = remapClassBytes(readEntry(zin, entry))
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    zout.write(data)
+                    zout.closeEntry()
+                } else if (isService) {
+                    byte[] data = remapString(new String(readEntry(zin, entry), 'UTF-8')).getBytes('UTF-8')
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    zout.write(data)
+                    zout.closeEntry()
+                } else {
+                    // 其余原样拷贝（含大体积 native 库），流式搬运不整块进堆
+                    def ze = shadedEntry(outName, entry)
+                    zout.putNextEntry(ze)
+                    copyEntry(zin, entry, zout)
+                    zout.closeEntry()
+                }
+            }
+        } finally {
+            zout.close()
+            zin.close()
+        }
+    }
+}
+
+// 只把 ai/onnxruntime 前缀的内部名映射到 shaded 前缀，其余原样。
+class OnnxPackageRemapper extends org.objectweb.asm.Remapper {
+    String map(String internalName) {
+        return ArchigenxRelocation.shadeInternalName(internalName)
+    }
+    String mapType(String typeName) {
+        return ArchigenxRelocation.shadeInternalName(typeName)
+    }
+}
+
+// ClassRemapper 子类：ClassRemapper 默认只改类型、不改普通 String 常量；这里把字符串常量里的包名一并重定位。
+class OnnxClassRemapper extends org.objectweb.asm.commons.ClassRemapper {
+    OnnxClassRemapper(org.objectweb.asm.ClassVisitor cv, org.objectweb.asm.Remapper r) {
+        super(org.objectweb.asm.Opcodes.ASM9, cv, r)
+    }
+    void visitLdcInsn(Object value) {
+        if (value instanceof String) {
+            value = ArchigenxRelocation.remapString((String) value)
+        }
+        super.visitLdcInsn(value)
+    }
+}
