@@ -450,4 +450,4 @@ idea {
 
 // ---------------------------------------------------------------------------
 // Item 445：重定位实现（ArchigenxRelocation / OnnxPackageRemapper / OnnxClassRemapper）
-// yi移至 buildSrc/src/main/groovy/ArchigenxRelocation.groovy，由 relocateArchigenx 任务调用。
+// 已移至 buildSrc/src/main/groovy/ArchigenxRelocation.groovy，由 relocateArchigenx 任务调用。
