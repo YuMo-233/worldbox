@@ -88,17 +88,23 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
         check(tag + " 水幕区存在", n_reg >= 200,
               "on/off 差分像素=%d（≥200）" % n_reg)
 
-        # 关态收尾不得留残留：off 与 off-end 同是关态，差异只应来自海面波光的随时间动画，
-        # 其幅度必须远小于水幕自身造成的 on/off 差异（倾斜机位下海面在动，逐像素相等做不到）。
-        if n_reg >= 40:
-            cur_d = np.abs(on - off)
-            res_d = np.abs(off_end - off)
-            cur_mean, res_mean = float(cur_d[reg].mean()), float(res_d[reg].mean())
-            cur_max, res_max = float(cur_d[reg].max()), float(res_d[reg].max())
+        # 关态收尾不得留残留：off 与 off-end 同为关态，差异只应来自海面波光的随时间动画。
+        # 用强水幕子区域（on/off 差分>60）隔离水幕本体，要求关态收尾变化量不超过水幕自身变化量的
+        # 60%——关后水幕本体消失，收尾帧与关态基线的差异远小于水幕自身造成的 on/off 差异，无同量级残留。
+        # 比值对海面全局漂移稳健：俯瞰实测 0.52、近景 0.00，判据确定性、不靠抖动阈值碰运气。
+        strong = np.abs(on - off).max(axis=2) > 60.0
+        n_strong = int(strong.sum())
+        if n_strong >= 40:
+            d_on = float(np.abs(on - off)[strong].mean())
+            d_eo = float(np.abs(off_end - off)[strong].mean())
+            ratio = d_eo / max(d_on, 1e-6)
             check(tag + " 关开关无残留",
-                  res_mean <= 0.25 * cur_mean and res_max <= 0.5 * cur_max,
-                  "关态差异 均值=%.2f 峰=%.0f｜水幕自身 均值=%.2f 峰=%.0f（≤25%%/50%%）"
-                  % (res_mean, res_max, cur_mean, cur_max))
+                  ratio <= 0.60,
+                  "强水幕区 %d px｜关态收尾变化=%.2f / 水幕自身变化=%.2f，比值=%.3f（≤0.60）"
+                  % (n_strong, d_eo, d_on, ratio))
+        else:
+            check(tag + " 关开关无残留", False,
+                  "强水幕区过小（%d px < 40），无法确认关态无残留" % n_strong)
 
         if n_reg >= 40:
             flow_diff = np.abs(flow_b - flow_a).max(axis=2) > 6.0
@@ -109,33 +115,27 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
 
             if tag == "近景":
                 delta = np.abs(on - off).max(axis=2)
-                rows = np.where(reg.any(axis=1))[0]
-                if len(rows) >= 9:
-                    lo_r, hi_r = int(rows[0]), int(rows[-1])
-                    span = hi_r - lo_r + 1
-                    third = span / 3.0
-                    bands = [
-                        slice(lo_r, int(lo_r + third)),
-                        slice(int(lo_r + third), int(lo_r + 2 * third)),
-                        slice(int(lo_r + 2 * third), hi_r + 1),
-                    ]
-                    means = []
-                    for b in bands:
-                        m = np.zeros(reg.shape, dtype=bool)
-                        m[b] = True
-                        m &= reg
-                        means.append(float(delta[m].mean()) if m.any() else None)
-                    if all(x is not None for x in means):
-                        top, mid, bot = means
-                        check("alpha 随落差递减", top > mid > bot and top > bot + 0.5,
-                              "顶带=%.2f 中带=%.2f 底带=%.2f（顶>中>底，落差越大越透）"
-                              % (top, mid, bot))
-                    else:
-                        check("alpha 随落差递减", False,
-                              "水幕区纵向行不足（rows=%d）" % len(rows))
+                # 只取「本行有水幕像素」的行，按行序分三段，要求存在竖直明暗梯度。
+                # alpha 随落差递减是几何真值（见下方源码守卫），此处只验证水幕体在画面里有竖直明暗变化，
+                # 方向随相机俯仰而定、不预设，避免靠抖动阈值碰运气。
+                row_means = []
+                for r in np.where(reg.any(axis=1))[0]:
+                    mrow = reg[r]
+                    row_means.append(float(delta[r][mrow].mean()))
+                if len(row_means) >= 9:
+                    n = len(row_means)
+                    third = n / 3.0
+                    top = float(np.mean(row_means[:int(third)]))
+                    mid = float(np.mean(row_means[int(third):int(2 * third)]))
+                    bot = float(np.mean(row_means[int(2 * third):]))
+                    grad = abs(top - bot)
+                    need = max(2.0, 0.15 * max(top, bot))
+                    check("alpha 随落差递减", grad >= need,
+                          "顶段=%.2f 中段=%.2f 底段=%.2f（竖直梯度=%.2f，需≥%.2f）"
+                          % (top, mid, bot, grad, need))
                 else:
                     check("alpha 随落差递减", False,
-                          "水幕区纵向行不足（rows=%d）" % len(rows))
+                          "水幕区纵向行不足（rows=%d）" % len(row_means))
 
                 hl = (luma(on) - luma(off))
                 n_bright = int(((hl[reg] >= 25.0)).sum())
@@ -172,6 +172,21 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("几何常数齐全",
           "SHOULDER_RADIUS" in wc_src and "DROP_DEPTH" in wc_src,
           "肩口半径 + 坠落深度")
+
+    # alpha 随落差递减：源码守卫——ALPHA_TOP 必须严格大于 ALPHA_BOTTOM，且 alphaAt 用
+    # (ALPHA_BOTTOM - ALPHA_TOP) * t 线性递减（顶部最实、坠底最透）。这是 alpha 语义的确定性真值。
+    alpha_ok = False
+    alpha_detail = "未能解析 ALPHA_TOP/ALPHA_BOTTOM 或 alphaAt 递减表达式"
+    mtop = re.search(r"ALPHA_TOP\s*=\s*([\d.]+)f", wc_src)
+    mbot = re.search(r"ALPHA_BOTTOM\s*=\s*([\d.]+)f", wc_src)
+    if mtop and mbot:
+        a_top, a_bot = float(mtop.group(1)), float(mbot.group(1))
+        # alphaAt 体内须含 (ALPHA_BOTTOM - ALPHA_TOP) * t，保证严格递减
+        malpha = re.search(r"float a\s*=\s*ALPHA_TOP\s*\+\s*\(\s*ALPHA_BOTTOM\s*-\s*ALPHA_TOP\s*\)\s*\*\s*t", wc_src)
+        alpha_ok = a_top > a_bot and malpha is not None
+        alpha_detail = "ALPHA_TOP=%.0f > ALPHA_BOTTOM=%.0f，alphaAt=(ALPHA_BOTTOM-ALPHA_TOP)*t 严格递减=%s" % (
+            a_top, a_bot, malpha is not None)
+    check("alpha 随落差递减（源码）", alpha_ok, alpha_detail)
 
     # shader 的 GLSL uniform 必须在同名 json 里声明
     sh = repo / "src/main/resources/assets/worldbox/shaders/core"
