@@ -64,10 +64,10 @@ public class SandboxTerrainBiomeGameTest {
     /** 单群系连续段 p90 上限（方块）：原版贴片是几百方块量级，1/5 应低于此值。 */
     private static final int RUN_P90_MAX = 250;
 
-    /** 水体列数下限（保守字面量）：aquifers 开 + 原版水位噪声，低洼处应积水。 */
+    /** 水体列数下限（保守字面量）：density 低洼处低于海平面 66 的列会积水（aquifers 关着，水只来自地形低洼）。 */
     private static final int WATER_COLUMN_MIN = 5;
 
-    /** 含洞穴（地表以下有空腔）的列数下限（保守字面量）：carvers 恢复后应有空洞。 */
+    /** 含洞穴（地表以下有空腔）的列数下限（保守字面量）：carvers 恢复后海平面以上应有干洞空腔。 */
     private static final int CAVE_COLUMN_MIN = 20;
 
     @GameTest(template = "empty", batch = "g179", timeoutTicks = 12000)

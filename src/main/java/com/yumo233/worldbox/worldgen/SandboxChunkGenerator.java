@@ -220,9 +220,10 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public void applyCarvers(WorldGenRegion region, long seed, RandomState random, BiomeManager biomeManager, StructureManager structureManager,
             ChunkAccess chunk, GenerationStep.Carving step) {
-        // Item 446：恢复洞穴。以前关着是因为当时 aquifers 关闭，海平面以下的洞被灌满水、
-        // 看着像一堆水母洞；现在 aquifers 开了，水下洞穴由 aquifer 系统按原版规则管，
-        // 不再靠「不开洞」回避。棋盘外区块不参与雕刻。
+        // Item 446：恢复洞穴。aquifers 必须保持关着（沙盘高度图按 density 零点精确算，
+        // 开 aquifer 会让实际固体偏离 density，破坏 far_mesh/城市地坪/relief 三处硬约束），
+        // 所以海平面（y=66）以下的洞仍会被水灌满；但海平面以上的洞保持空气，是真正的干洞。
+        // 棋盘外区块不参与雕刻。
         if (outsideBoard(chunk)) {
             return;
         }
