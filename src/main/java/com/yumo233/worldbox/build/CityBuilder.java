@@ -687,6 +687,58 @@ public final class CityBuilder {
         return state.setBlockFailures;
     }
 
+    /**
+     * 爆炸对账（Item 434）：把爆炸前抓到、这一 tick 真的被炸掉的格子入账。
+     *
+     * <p>属于某座城的格子：从 {@code placed} 里摘掉并按当前 plan 排回重建，原始状态仍在
+     * {@code original} 里，清理时照常还原；不属于任何城的格子（野外/地形）：记进外部账本，
+     * {@link #clearAll} / {@link #resetTracking} 时逐格还原。</p>
+     *
+     * @param level  沙盘层
+     * @param before 爆炸前快照（pos -> 旧状态）
+     * @return 这次入账的格数
+     */
+    public static int recordExplosionChanges(ServerLevel level, Map<Long, BlockState> before) {
+        if (level == null || before == null || before.isEmpty()) {
+            return 0;
+        }
+        MinecraftServer server = level.getServer();
+        if (server == null) {
+            return 0;
+        }
+        State state = state(server);
+        int tracked = 0;
+        for (Map.Entry<Long, BlockState> entry : before.entrySet()) {
+            long packed = entry.getKey();
+            BlockPos pos = BlockPos.of(packed);
+            BlockState now = level.getBlockState(pos);
+            BlockState prev = entry.getValue();
+            if (now == prev) {
+                continue;
+            }
+            Integer ownerId = state.owner.get(packed);
+            CityRecord rec = ownerId == null ? null : state.cities.get(ownerId);
+            if (rec != null) {
+                BlockState planned = rec.plan == null ? null
+                        : rec.plan.at(pos.getX(), pos.getY(), pos.getZ());
+                rec.placed.remove(packed);
+                if (planned != null && planned != now) {
+                    state.queue.addLast(new Change(packed, planned, flagsFor(planned), rec.cityId,
+                            rec.version, true));
+                }
+            } else {
+                state.externalOriginal.putIfAbsent(packed, prev);
+            }
+            tracked++;
+            state.dirty = true;
+        }
+        if (tracked > 0) {
+            state.explosionTracked += tracked;
+            LOGGER.info("[worldbox] 爆炸入账 {} 格（累计 {}）", tracked, state.explosionTracked);
+        }
+        return tracked;
+    }
+
     public static int flush(MinecraftServer server, int maxRounds) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
@@ -708,7 +760,8 @@ public final class CityBuilder {
     public static void resetTracking(MinecraftServer server) {
         State state = state(server);
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
-        if (sandbox != null && (!state.queue.isEmpty() || !state.cities.isEmpty())) {
+        if (sandbox != null && (!state.queue.isEmpty() || !state.cities.isEmpty()
+                || !state.externalOriginal.isEmpty())) {
             enqueueClearAll(sandbox, state);
             int guard = 0;
             while (!state.queue.isEmpty() && guard++ < 20_000) {
@@ -717,6 +770,7 @@ public final class CityBuilder {
         }
         state.cities.clear();
         state.queue.clear();
+        state.externalOriginal.clear();
         state.owner.clear();
         state.loaded = false;
     }
@@ -999,6 +1053,15 @@ public final class CityBuilder {
         ids.sort(Integer::compare);
         for (Integer id : ids) {
             removeCity(level, state, id);
+        }
+        if (!state.externalOriginal.isEmpty()) {
+            int restored = state.externalOriginal.size();
+            for (Map.Entry<Long, BlockState> entry : state.externalOriginal.entrySet()) {
+                state.queue.addLast(new Change(entry.getKey(), entry.getValue(),
+                        flagsFor(entry.getValue()), -1, 0L, false));
+            }
+            state.externalOriginal.clear();
+            LOGGER.info("[worldbox] 外部账本（爆炸等）还原 {} 格", restored);
         }
     }
 
@@ -1284,6 +1347,9 @@ public final class CityBuilder {
         final Map<Integer, CityRecord> cities = new LinkedHashMap<>();
         final ArrayDeque<Change> queue = new ArrayDeque<>();
         final Map<Long, Integer> owner = new HashMap<>();
+        /** 爆炸等外部原因改掉、不属于任何城的格子（pos -> 改动前状态），清理时还原。 */
+        final Map<Long, BlockState> externalOriginal = new LinkedHashMap<>();
+        long explosionTracked;
         long setBlockFailures;
         int failureLogLimit;
         SandboxHeightmap heightmap;

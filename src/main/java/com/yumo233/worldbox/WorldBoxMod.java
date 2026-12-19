@@ -130,6 +130,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(this);
         // 沙盘：整块强制加载 + 边界镶边（监听 ChunkEvent.Load / ServerTickEvent 等，全是静态方法）
         NeoForge.EVENT_BUS.register(SandboxChunkManager.class);
+        // 沙盘边界卫生：周期清理棋盘外漏出的岩浆/水（Item 434，ServerTickEvent.Post 里小步推进）
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.sandbox.SandboxHygiene.class);
         // /worldbox enter|leave|god|info（RegisterCommandsEvent）
         NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
         // 模拟核心：ServerTickEvent.Post 里推进 /worldbox sim 的数据（静态方法，挂 NeoForge 总线）

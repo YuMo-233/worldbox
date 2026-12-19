@@ -1,8 +1,11 @@
 package com.yumo233.worldbox.sandbox;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -20,12 +23,14 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 
 /**
@@ -49,8 +54,18 @@ public final class SandboxChunkManager {
     private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
     /** 树方块变动过的区块（{@link ChunkPos#toLong()}），主线程 tick 里连同四邻排队重扫。 */
     private static final Set<Long> dirtyTreeChunks = new LinkedHashSet<>();
+    /** 爆炸前抓到的方块快照（pos -> 旧状态），下一 tick 主线程里对账入账。 */
+    private static final Map<Long, BlockState> pendingExplosionBefore = new LinkedHashMap<>();
+    /** 单 tick 最多对账多少格（超量保护：TNT 乱炸也不会把一帧吃满）。 */
+    private static final int MAX_EXPLOSION_LEDGER_PER_TICK = 4096;
     /** 已经铺完的镶边区块数，铺完时打一行日志。 */
     private static int rimPlacedChunks;
+    /** 周期修补镶边列：每 tick 最多补多少列（墙里渗进来的流体/空气重新填成石砖）。 */
+    private static final int BORDER_REPAIR_COLUMNS_PER_TICK = 16;
+    /** 周期修补镶边列的游标。 */
+    private static int borderRepairCursor;
+    /** 累计修补的镶边格数。 */
+    private static long borderRepairedTotal;
     /** 排队时见到的沙盘层；按需加载下第一次有沙盘区块加载就是它。 */
     private static ServerLevel sandboxLevel;
 
@@ -92,6 +107,7 @@ public final class SandboxChunkManager {
     private static void reset() {
         sandboxLevel = null;
         pendingRimChunks.clear();
+        pendingExplosionBefore.clear();
         rimPlacedChunks = 0;
         SandboxTreeIndex.reset();
     }
@@ -171,6 +187,71 @@ public final class SandboxChunkManager {
         dirtyTreeChunks.add(pos.toLong());
     }
 
+    /**
+     * TNT 等爆炸在沙盘里的处理（Item 434）：
+     *
+     * <ol>
+     *   <li>棋盘镶边是封死棋盘的墙，爆炸一律不许动 —— 从受影响列表里剔掉，并把所在边区块排回重铺（双保险）；</li>
+     *   <li>其余会被炸到的格子先记下爆炸前状态，下一 tick 对账：真被炸掉的格子进
+     *       {@link CityBuilder} 账本（城里的格子排回重建，城外的地形记进外部账本、清理时还原）。</li>
+     * </ol>
+     */
+    @SubscribeEvent
+    public static void onExplosionDetonate(ExplosionEvent.Detonate event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level)) {
+            return;
+        }
+        List<BlockPos> affected = event.getAffectedBlocks();
+        if (affected.isEmpty()) {
+            return;
+        }
+        sandboxLevel = level;
+        SandboxParams params = SandboxParams.get();
+        int size = params.size();
+        List<BlockPos> kept = new ArrayList<>(affected.size());
+        for (BlockPos pos : affected) {
+            int x = pos.getX();
+            int z = pos.getZ();
+            if (x == 0 || x == size - 1 || z == 0 || z == size - 1) {
+                // 镶边：拦下来，所在边区块排回重铺，炸不穿。
+                ChunkPos chunkPos = new ChunkPos(x >> 4, z >> 4);
+                if (params.containsChunk(chunkPos.x, chunkPos.z)) {
+                    pendingRimChunks.add(chunkPos.toLong());
+                }
+                continue;
+            }
+            if (x < 0 || x >= size || z < 0 || z >= size) {
+                continue;
+            }
+            BlockState before = level.getBlockState(pos);
+            if (before.isAir()) {
+                continue;
+            }
+            if (before.is(BlockTags.LOGS) || before.is(BlockTags.LEAVES)) {
+                markTreesDirty(new ChunkPos(x >> 4, z >> 4));
+            }
+            pendingExplosionBefore.putIfAbsent(pos.asLong(), before);
+            kept.add(pos);
+        }
+        affected.clear();
+        affected.addAll(kept);
+    }
+
+    /** 爆炸快照对账：每 tick 限量处理，剩下的留到下一 tick（超量保护）。 */
+    private static void flushExplosionLedger(ServerLevel level) {
+        if (pendingExplosionBefore.isEmpty()) {
+            return;
+        }
+        Map<Long, BlockState> batch = new LinkedHashMap<>();
+        Iterator<Map.Entry<Long, BlockState>> it = pendingExplosionBefore.entrySet().iterator();
+        while (it.hasNext() && batch.size() < MAX_EXPLOSION_LEDGER_PER_TICK) {
+            Map.Entry<Long, BlockState> entry = it.next();
+            batch.put(entry.getKey(), entry.getValue());
+            it.remove();
+        }
+        CityBuilder.recordExplosionChanges(level, batch);
+    }
+
     /** 把攒下的脏区块连同四邻排进重扫队列。主线程 tick 里调。 */
     private static void flushDirtyTreeChunks() {
         if (dirtyTreeChunks.isEmpty() || sandboxLevel == null) {
@@ -211,8 +292,12 @@ public final class SandboxChunkManager {
         if (sandboxLevel == null) {
             return;
         }
+        flushExplosionLedger(sandboxLevel);
         flushDirtyTreeChunks();
         SandboxTreeIndex.processPending();
+        // 周期修补棋盘边缘（Item 434）：爆炸拦下的只有那一轮，之后岩浆/水还能从侧面渗进边列，
+        // 每个 tick 顺游标补一小段，整圈扫完再从头来。
+        repairBorderStep(sandboxLevel);
         if (pendingRimChunks.isEmpty()) {
             return;
         }
@@ -335,6 +420,97 @@ public final class SandboxChunkManager {
             }
         }
         level.setBlock(new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+    }
+
+    /** 周期修补一小段棋盘边缘列（Item 434）：爆炸/施工只会拦下本轮，之后岩浆/水从侧面渗进
+     *  镶边列没人管。每 tick 顺游标走一小段，把边列里的空气/流体重新填成石砖，一圈扫完从头再来。
+     *  用 {@link #repairBorderColumn}：与铺边同一套高度口径，从上往下跳过石砖，重复调用不会把墙往上堆，幂等。 */
+    public static int repairBorderStep(ServerLevel level) {
+        SandboxParams params = SandboxParams.get();
+        int size = params.size();
+        int total = borderColumnCount(size);
+        if (total <= 0) {
+            return 0;
+        }
+        int repaired = 0;
+        for (int i = 0; i < BORDER_REPAIR_COLUMNS_PER_TICK; i++) {
+            if (borderRepairCursor >= total) {
+                borderRepairCursor = 0;
+            }
+            int[] column = borderColumn(size, borderRepairCursor);
+            borderRepairCursor++;
+            // 没加载的边区块不动：getBlockState 会把按需加载的区块硬拉进内存，白占内存。
+            if (!level.hasChunk(column[0] >> 4, column[1] >> 4)) {
+                continue;
+            }
+            repaired += repairBorderColumn(level, column[0], column[1]);
+        }
+        borderRepairedTotal += repaired;
+        return repaired;
+    }
+
+    /** 棋盘四边一共多少列（每边 size 列，四个角各算一次，数量与铺边时一致）。 */
+    static int borderColumnCount(int size) {
+        return 4 * size;
+    }
+
+    /** 第 {@code index} 列是哪条边哪一格：先西/东两条竖边，再南/北两条横边。 */
+    static int[] borderColumn(int size, int index) {
+        if (index < size) {
+            return new int[] { 0, index };
+        }
+        index -= size;
+        if (index < size) {
+            return new int[] { size - 1, index };
+        }
+        index -= size;
+        if (index < size) {
+            return new int[] { index, 0 };
+        }
+        return new int[] { index, size - 1 };
+    }
+
+    /**
+     * 把一列镶边重新封死：从下往上，空气/流体一律填成石砖（实心方块保留），并保证墙顶那一格是石砖。
+     * 和铺边用的 {@link #placeBorderColumn} 同一套高度口径，重复调用不会把墙往上堆，幂等。
+     *
+     * @return 本列实际填掉的格数
+     */
+    static int repairBorderColumn(ServerLevel level, int x, int z) {
+        // 从上往下找这一列最高的石砖：那是墙顶。墙里被炸出的空/流体要填到墙顶为止，
+        // 不能按 findGroundY 重算的铺边高度填 —— 那会填到墙的底部，留个洞在上面。
+        // 墙顶那一格砖本身也可能被炸掉，那就退而用这一列最高的流体顶，把它也填掉。
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int top = -1;
+        int fluidTop = -1;
+        int y = Math.min(level.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+        for (; y >= level.getMinBuildHeight(); y--) {
+            pos.set(x, y, z);
+            BlockState state = level.getBlockState(pos);
+            if (state.is(Blocks.STONE_BRICKS)) {
+                top = y;
+                break;
+            }
+            if (!state.getFluidState().isEmpty()) {
+                fluidTop = y;
+            }
+        }
+        if (top < level.getMinBuildHeight() && fluidTop < level.getMinBuildHeight()) {
+            // 这一列还没铺过镶边：走正常铺边（找地面、立墙顶），下次再扫时它已有墙顶。
+            placeBorderColumn(level, x, z);
+            return 0;
+        }
+        int ceiling = Math.max(top, fluidTop);
+        int filled = 0;
+        for (int y0 = level.getMinBuildHeight(); y0 <= ceiling; y0++) {
+            pos.set(x, y0, z);
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty()) {
+                level.setBlock(pos, Blocks.STONE_BRICKS.defaultBlockState(), 3);
+                filled++;
+            }
+        }
+        return filled;
     }
 
     /** 从上往下找这一列第一块「实心地面」（跳过空气、水、树叶、原木）。 */
