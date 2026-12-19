@@ -42,7 +42,7 @@ N = **32 区块 = 512 格**（棋盘边长一半，每边多出一半）。理�
 | 用途 | run | verdict |
 |---|---|---|
 | 本 PR（tighten 判据）visual iris | [50412459814](https://github.com/YuMo-233/worldbox/actions/runs/50412459814) | **PASS**（water_gate 15 条全过） |
-| build & game-test | [50412466099](https://github.com/YuMo-233/worldbox/actions/runs/50412466099) | 进行中（本 HEAD 的 PR 触发） |
+| build & game-test（PR 触发，含 1024 档） | [50413591298](https://github.com/YuMo-233/worldbox/actions/runs/50413591298) | **PASS**（build / game-test 512 / game-test 1024 全 success） |
 | 本 PR 非光影回归 water-fx | [50404440072](https://github.com/YuMo-233/worldbox/actions/runs/50404440072) | **PASS**（8 条全过） |
 | 旧对照（无环带海水）visual iris | [50410000513](https://github.com/YuMo-233/worldbox/actions/runs/50410000513) | **FAIL**（环带/环带宽度/水面 y 三条日志判红） |
 | 早期允许未知 shader 探针 | [50397053215](https://github.com/YuMo-233/worldbox/actions/runs/50397053215) | FAIL（已 revert） |
@@ -66,4 +66,4 @@ N = **32 区块 = 512 格**（棋盘边长一半，每边多出一半）。理�
 
 ## 结论
 
-环带铺原版海水 + 后处理保留 + 非光影回归 + 旧对照判红，四项全部云端验证通过；LOD 在 Iris 下真兼容（接光影包程序）是下一步，本报告已写清路线与证伪证据。
+环带铺原版海水 + 后处理保留 + 非光影回归 + 旧对照判红，四项全部云端验证通过；三档 CI（build / game-test 512 / game-test 1024）+ visual iris + visual water-fx 全绿。LOD 在 Iris 下真兼容（接光影包程序）是下一步，本报告已写清路线与证伪证据；iris-far.png 远海带目前只记录、不写断言。
