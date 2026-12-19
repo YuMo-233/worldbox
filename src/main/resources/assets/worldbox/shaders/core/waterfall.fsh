@@ -44,5 +44,7 @@ void main() {
     color = mix(color, vec3(1.00, 1.00, 1.00), 0.70);
     color += vec3(0.25, 0.32, 0.42) * (0.5 + 0.5 * streak);
 
+    // 诊断提交：下半段落差 (t>0.4) 强制纯红，验证着色器是否真的生效、黑区是否水幕本体。alpha 不动。
+    if (t > 0.4) { color = vec3(1.0, 0.0, 0.0); }
     fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
 }
