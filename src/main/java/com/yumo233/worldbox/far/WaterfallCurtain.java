@@ -77,7 +77,7 @@ public final class WaterfallCurtain {
                     int vi = edge * vertsPerSide + row * perSide + col;
                     positions[vi * 3] = p[0];
                     positions[vi * 3 + 1] = y;
-                    positions[vi * 3 + 2] = p[2];
+                    positions[vi * 3 + 2] = p[1];
                     colors[vi] = color;
                     cellCenters[vi * 2] = u;
                     cellCenters[vi * 2 + 1] = d / DROP_DEPTH;
