@@ -181,7 +181,9 @@ All 8 required tests passed :)
 
 ---
 
-## 四、网格高度和真方块为什么一定对得上
+## 四、v1 实测时网格高度和真方块为什么对得上
+
+这节解释的是 v1 实测时关闭含水层和洞穴雕刻的生成配置。沙盘的 `noise_settings/sandbox.json` 启用了含水层，`SandboxChunkGenerator.applyCarvers` 在棋盘内按群系执行洞穴雕刻。密度零点只描述基础地形，不能反映洞穴开口或含水层的实际水面；上面的 G11 高度差是 v1 的实测值，不能直接套用到这套生成配置。
 
 因为网格用的不是「另算一遍地形」，而是把游戏生成器自己算出来的那个地表抄下来的：
 `SandboxHeightmapFactory` 直接拿维度里的 `NoiseBasedChunkGenerator` 取它的密度函数，按网格节点（每 4 格一个）求
