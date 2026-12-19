@@ -102,6 +102,10 @@ public class CityPlateGameTest {
     @GameTest(template = "empty", batch = "viewplateA", timeoutTicks = 3000)
     public static void cityPlateEntersHeightmapAsGroundNotRoof(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 用例之间共用一个沙盘维度：前面用例（如 Item431 造平地）留下的按列雕塑覆盖是绝对高度、
+        // 优先级高于城市地坪，会盖住刚铺的地坪读数。先重建沙盘，把雕塑覆盖与城市地坪一起清空，
+        // 判据只反映本用例的生成器地形 + 城市地坪。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);
