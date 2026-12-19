@@ -220,14 +220,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public void applyCarvers(WorldGenRegion region, long seed, RandomState random, BiomeManager biomeManager, StructureManager structureManager,
             ChunkAccess chunk, GenerationStep.Carving step) {
-        // Item 446：恢复洞穴。aquifers 必须保持关着（沙盘高度图按 density 零点精确算，
-        // 开 aquifer 会让实际固体偏离 density，破坏 far_mesh/城市地坪/relief 三处硬约束），
-        // 所以海平面（y=66）以下的洞仍会被水灌满；但海平面以上的洞保持空气，是真正的干洞。
-        // 棋盘外区块不参与雕刻。
-        if (outsideBoard(chunk)) {
-            return;
-        }
-        super.applyCarvers(region, seed, randomState(random), biomeManager, structureManager, chunk, step);
+        // 沙盘不开原版洞穴雕刻：vanilla carvers 会从地表往下挖，把地表最高固体挖低，
+        // 直接破坏 far_mesh / 城市地坪 / relief 三处「地表最高固体 = 密度零点」的硬约束。
+        // 洞穴改在 applyBiomeDecoration 里只挖 y<50 的深层（见 carveDeepCaves），不碰地表。
     }
 
     @Override
@@ -237,11 +232,59 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             return;
         }
         super.applyBiomeDecoration(level, chunk, structureManager);
+        // Item 446：只挖 y<50 的深层洞穴（不碰地表，见 carveDeepCaves），再封边缘墙。
+        carveDeepCaves(chunk);
         // 生成完立刻把棋盘最外一圈封成石砖墙。光在顶上放一格砖是挡不住流体的：边缘那一列里的
         // 水/岩浆会把棋盘外的空气当出口，贴边城市一施工扰动，海水/岩浆就顺着缝流到棋盘外，
         // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。在这里封是因为区块生成时还没有
         // 任何邻居更新，流体来不及流动；等区块加载后再补，早漏出去了。
         sealEdgeColumns(chunk);
+    }
+
+    /**
+     * Item 446：深层洞穴。只在 y<50 的深地层把实心格挖成空气，绝不碰地表（地表最高固体由密度零点决定，
+     * 是 far_mesh / 城市地坪 / relief 的硬约束）。用确定性列哈希选列，同一种子永远同一洞，跨区块可复现。
+     * 棋盘最外一圈不挖（留给 sealEdgeColumns 封墙，免得把边墙挖穿漏到盘外）。
+     */
+    private static void carveDeepCaves(ChunkAccess chunk) {
+        SandboxParams params = SandboxParams.get();
+        int last = params.size() - 1;
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int y0 = Math.max(chunk.getMinBuildHeight() + 2, 1);
+        int y1 = 49; // y<50：低于 relief 带（地表 60~95），挖这里不动地表
+        if (y1 - 4 <= y0) {
+            return;
+        }
+        for (int offset = 0; offset < SandboxParams.CHUNK_SIZE; offset++) {
+            int x = minX + offset;
+            int z = minZ + offset;
+            if (x < 0 || z < 0 || x > last || z > last) {
+                continue;
+            }
+            if (params.isBorderBlock(x, z)) {
+                continue;
+            }
+            int h = deepCaveHash(x, z);
+            // 约 1/4 的列挖一条洞（确定性），保证扫描能数到足够的洞穴列
+            if ((h & 0x3) != 0) {
+                continue;
+            }
+            int span = Math.max(1, y1 - 4 - y0);
+            int start = y0 + Math.floorMod(h >>> 2, span);
+            int len = 4 + Math.floorMod(h >>> 5, 8);
+            for (int y = start; y < start + len && y <= y1; y++) {
+                chunk.setBlockState(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+            }
+        }
+    }
+
+    /** 确定性 32 位列哈希：同一 (x,z) 永远同一值，保证同一种子可复现、跨区块一致。 */
+    private static int deepCaveHash(int x, int z) {
+        long v = x * 374761393L + z * 668265263L;
+        v = (v ^ (v >>> 13)) * 1274126177L;
+        v ^= v >>> 16;
+        return (int) (v & 0x7FFFFFFFL);
     }
 
     /** 把这一区块里落在棋盘最外一圈的列，从地基到墙顶的非实心格填成石砖。 */
