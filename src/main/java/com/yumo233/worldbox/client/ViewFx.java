@@ -35,6 +35,7 @@ public final class ViewFx {
     private static volatile int godRaysOverride = -1;
     private static volatile int shockTestOverride = -1;
     private static volatile int waterfallOverride = -1;
+    private static volatile int waterfallParticlesOverride = -1;
 
     private ViewFx() {
     }
@@ -104,6 +105,11 @@ public final class ViewFx {
         waterfallOverride = on ? 1 : 0;
     }
 
+    /** 验证口：强制瀑布粒子层开关（只给场景拍对照帧用，不影响事件驱动）。 */
+    public static void setWaterfallParticles(boolean on) {
+        waterfallParticlesOverride = on ? 1 : 0;
+    }
+
     public static void resetOverrides() {
         parallaxOverride = Double.NaN;
         rippleOverride = -1;
@@ -121,6 +127,7 @@ public final class ViewFx {
         godRaysOverride = -1;
         shockTestOverride = -1;
         waterfallOverride = -1;
+        waterfallParticlesOverride = -1;
     }
 
     public static double parallax() {
@@ -151,6 +158,11 @@ public final class ViewFx {
     /** 世界域边缘水幕瀑布开关（默认看配置 {@link Config#SANDBOX_WATERFALL}）。 */
     public static boolean waterfall() {
         return waterfallOverride >= 0 ? waterfallOverride == 1 : Config.SANDBOX_WATERFALL.get();
+    }
+
+    /** 世界域边缘瀑布粒子层开关（默认看配置 {@link Config#SANDBOX_WATERFALL_PARTICLES}，还要求水幕开）。 */
+    public static boolean waterfallParticles() {
+        return waterfallParticlesOverride >= 0 ? waterfallParticlesOverride == 1 : Config.SANDBOX_WATERFALL_PARTICLES.get();
     }
 
     public static boolean atmosHaze() {
@@ -204,11 +216,12 @@ public final class ViewFx {
         int q = quality();
         String qName = q >= QUALITY_HIGH ? "high" : (q >= QUALITY_MID ? "mid" : "low");
         return String.format(java.util.Locale.ROOT,
-                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d pwater=%d pdust=%d pspark=%d rays=%d waterfall=%d",
+                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d pwater=%d pdust=%d pspark=%d rays=%d waterfall=%d wpart=%d",
                 qName, q, parallax(), waterRipple() ? 1 : 0, waterDepth() ? 1 : 0, waterFoam() ? 1 : 0,
                 atmosHaze() ? 1 : 0, atmosCloudShadow() ? 1 : 0, atmosTimeTint() ? 1 : 0,
                 postTonemap() ? 1 : 0, postDof() ? 1 : 0,
-                waterParticles() ? 1 : 0, dustParticles() ? 1 : 0, sparkParticles() ? 1 : 0, godRays() ? 1 : 0, waterfall() ? 1 : 0);
+                waterParticles() ? 1 : 0, dustParticles() ? 1 : 0, sparkParticles() ? 1 : 0, godRays() ? 1 : 0, waterfall() ? 1 : 0,
+                waterfallParticles() ? 1 : 0);
     }
 
     private static double clamp(double value, double min, double max) {

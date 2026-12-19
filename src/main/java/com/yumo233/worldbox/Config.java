@@ -149,6 +149,12 @@ public class Config {
                 "World-edge waterfall curtain (default off; drapes down from the four board edges, continuous with the sea).")
         .define("sandbox.waterfall", false);
 
+    /** Item 426：世界域边缘瀑布的粒子层（落点水花 / 水雾 / 丝状水束；默认开，随水幕开关生效，粒子池硬上限 2000）。 */
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATERFALL_PARTICLES = BUILDER 
+        .comment("世界域边缘瀑布粒子层（默认开；随水幕开关生效：落点水花 / 水雾 / 丝状水束，粒子池硬上限 2000）。",
+                "World-edge waterfall particles (default on; gated by the waterfall curtain: splash / mist / streak, pool capped at 2000).")
+        .define("sandbox.waterfallParticles", true);
+
     public static final ModConfigSpec.IntValue SANDBOX_QUALITY = BUILDER
             .comment("画面质量档：0=LOW、1=MID（默认）、2=HIGH。LOW = 基础；MID 才能开水面波纹；HIGH 才能开岸线泡沫。",
                     "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
