@@ -40,6 +40,23 @@ env:
   # runner 默认堆是物理内存的 1/4，显式钉 4 GB 免得 runner 规格变了直接 OOM。
   GAMETEST_JAVA_OPTIONS: -Xmx4g
 
+# Item 476 第一步：CI 缓存。先查过云端日志再动手，避免叠一层重复缓存：
+#   - gradle 依赖包、transforms、wrapper dist、neoformruntime（Minecraft 服务端/资源）
+#     已经被 gradle/actions/setup-gradle@v4 缓存在 ~/.gradle/caches 里，日志原文是
+#     「Cache hit for: gradle-dependencies-v1-a4c288ade6…」「Restored cache entry with key
+#     gradle-transforms-v1-…」「Received 235910958 of 235910958 (100.0%)」。
+#     所以这里不再往 ~/.gradle 叠 actions/cache：那是同一个路径，只会重复拉 1 GB、
+#     抢同一条仓库配额，纯属浪费。
+#   - 真正每轮重下的是下面两类，只缓存这两类：
+#       1) ArchiGenX jar（234 MB，build / 512 / 1024 / archigenx-api 四个 job 各下一份，
+#          约 940 MB/轮）：缓存 libs/ 下的原始 jar，key 取 scripts/fetch-archigenx.sh 的
+#          文件 hash（URL / SHA-256 / SIZE 三个常量都在那个文件里，换件必换 key）。
+#          命中缓存后脚本自己会再核一次 SHA-256，哈希不符会重新下载，判据一条不改。
+#       2) yumoai 的 mavenLocal 制品：key 取 YUMOAI_REF + build.gradle 的哈希（依赖坐标
+#          在 build.gradle 里，改坐标必换 key）。命中缓存时跳过 publishToMavenLocal，
+#          但「确认 yumoai 制品就位」的断言步骤照跑，缓存不对会当场红。
+#   - build/ 产物一律不缓存：脏产物会让 CI 假绿，代价比省的时间大得多。
+
 jobs:
   build:
     name: build
@@ -84,7 +101,20 @@ jobs:
           ref: ${{ env.YUMOAI_REF }}
           path: yumoai-src
 
+      # Item 476：缓存 yumoai 的 mavenLocal 制品（约 200 MB，key 钉 YUMOAI_REF + build.gradle）。
+      # 依赖坐标在 build.gradle 里，坐标或 ref 变了 key 就变，不会拿旧制品糊新构建。
+      # 命中缓存时跳过 publishToMavenLocal（省掉每轮 ~25 s），但「确认 yumoai 制品就位」的断言
+      # 步骤照跑，缓存内容不对会当场红。
+      - name: 缓存 yumoai mavenLocal 制品（按 YUMOAI_REF + build.gradle 锁 key）
+        id: yumoai-m2-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/com/yumo233/yumoai
+          key: yumoai-m2-${{ env.YUMOAI_REF }}-${{ hashFiles('build.gradle') }}
+
+      # 缓存未命中时才需要编译发布；命中时直接复用制品。
       - name: 构建 yumoai 并发布到本地 Maven 仓库
+        if: steps.yumoai-m2-cache.outputs.cache-hit != 'true'
         working-directory: yumoai-src
         run: |
           chmod +x gradlew
@@ -108,6 +138,16 @@ jobs:
           name: yumoai-m2
           path: ~/.m2/repository/com/yumo233/yumoai
           if-no-files-found: error
+
+      # Item 476：缓存 ArchiGenX 原始 jar（234 MB，按脚本常量 hash 锁 key）。
+      # URL / SHA-256 / SIZE 三个常量都在 fetch-archigenx.sh 里，换件必换 key；
+      # 命中缓存时脚本仍会自己重新校验 SHA-256，不符会重新下载，判据一条不改。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
 
       # Item 442 A方案：下载 + SHA/大小双锁校验 + 剥掉 ai/onnxruntime/ 条目确定性重打包。
       # fetch-archigenx.sh 调 scripts/repack_archigenx.py，脚本内断言：产物无任何
@@ -180,6 +220,15 @@ jobs:
           echo "build.gradle 要的 yumoai 版本：$V"
           ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
+      # Item 476：缓存 ArchiGenX 原始 jar（234 MB，按脚本常量 hash 锁 key）。
+      # 同 build job：命中缓存时 fetch-archigenx.sh 仍会自己重新校验 SHA-256。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
       # Item 442 A方案：下载 + 校验 + 剥除 ai/onnxruntime 重打包（脚本内断言，细节见 build job 注释）。
       # runGameTestServer 的 compileOnly / localRuntime 指向剥除 jar，由 fetch 脚本产出。
       - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
@@ -240,6 +289,15 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+
+      # Item 476：缓存 ArchiGenX 原始 jar（234 MB，按脚本常量 hash 锁 key）。
+      # 命中缓存时 fetch-archigenx.sh 仍会自己重新校验 SHA-256。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
 
       - name: 下载 ArchiGenX jar
         run: bash scripts/fetch-archigenx.sh
