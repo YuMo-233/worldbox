@@ -86,37 +86,12 @@ CITY_Z=598
 # ---- 捏地形 ----
 # PR #57 起 raise / lower / flatten 在 `sculpt` 与 `sculpt at <x> <z>` 两级都是并列子命令，
 # 正常语法 `sculpt at <x> <z> lower|flatten <r> <a>` 直接可用（旧链式 `raise lower` 已失效）。
-sculpt_raise() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】raise at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
-
-sculpt_lower() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
-
 # flatten：把盘内每一列都设成圆心当前高度（SculptPlan FLATTEN -> centerTop），一次规划、
 # 不看盘内旧高度，所以不会被分帧队列的旧高程带偏；半径 48 盖住 64×64 方框的角（45.25）。
-sculpt_flatten() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
+# 本场景不再重复定义 sculpt_raise/lower/flatten：直接复用 fx-common.sh 的稳健版。
+# 服务端 sculpt RPC 内部 30s 超时（`{"ok":false,"error":"timeout"}`）只表示命令已入队、
+# 稍后执行，记为 rc=2（已入队）而不是失败；配 *_wait 变体等「重发高度图 seq=N」前进后再发下一笔，
+# 并在每笔世界改动后读回断言（世界改动会静默失败，不能只看命令返回）。
 
 # 服务端「重发高度图 seq=N」日志里的最大序号：finishForward 只在整个队列排空时触发，
 # 所以 seq 前进 = 这一批捏地形真的铺完了、且新高度图已经广播给客户端。
@@ -335,19 +310,25 @@ wait_server_idle || true
 #      盘内每一列的目标都是 95，一次规划不看盘内旧高度 ⇒ 不会像「连抬三次」那样被
 #      分帧队列的旧高程带偏，也不会留下 63/95 的补丁。
 echo "== 抬底板：中心抬到 95，再 flatten 半径 $DISC_R 压平到 95 =="
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5 6; do
     top=$(probe_top "$HUI_X" "$HUI_Z")
     echo "  中心顶高 = $top"
     [ "$top" = 95 ] && break
     echo "  raise $HUI_X $HUI_Z r=$STAMP_R a=$RAISE_AMOUNT"
-    sculpt_raise "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
-    sleep 3
+    sculpt_raise_wait "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
 done
+# 读回断言：raise 必须真的把中心抬到 95。fx-common 的 *_wait 只保证「队列排空」，
+# 不保证「目标高度达成」；超时命令是稍后才落笔的，排空后立刻探针才能读到。
+top=$(probe_top "$HUI_X" "$HUI_Z")
+echo "  抬底板读回：中心顶高 = $top（应 95）"
+[ "$top" = 95 ] || { echo "  【抬底板失败】中心没抬到 95（$top），终止，不跳过门禁" >&2; exit 1; }
 seq_base=$(sculpt_seq)
 echo "  flatten 半径 $DISC_R（中心顶高 $(probe_top "$HUI_X" "$HUI_Z")）→ 全图 95"
-sculpt_flatten "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT"
-# 等 flatten 铺完并重发高度图（半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧）
-wait_sculpt_seq "${seq_base:-0}" 300
+# flatten 半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧；等队列排空并重发高度图（上限 600s），
+# 排空后再等服务端线程就绪，避免抬/压没落定就开拍。
+sculpt_flatten_wait "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT" || true
+wait_sculpt_seq "${seq_base:-0}" 600 || true
+wait_server_idle || true
 
 echo "== 挖方框回字：r=$DISC_STAMP 圆片、步距 1 格铺满两条环带 =="
 # 方框 64x64（block -32..31）：外环 -32..-25 / 24..31，中缝 -24..-17 / 16..23，
@@ -380,7 +361,9 @@ while read -r dig_x dig_z; do
 done <"$DIG_LIST"
 # 等下挖全部铺完并重发高度图（FIFO 队列，最后一枚 (28,28) 落定 = 前面全部落定）
 seq_base=$(sculpt_seq)
-wait_sculpt_seq "${seq_base:-0}" 300 || true
+# 384 枚下挖叠加在 40 万块的 flatten 之后，300s 实测不够（seq 卡住），放宽到 900s。
+wait_sculpt_seq "${seq_base:-0}" 900 || true
+wait_server_idle || true
 # 直接量最后落定的一列顶高，兜底确认（FIFO 下它 = 全部；重叠列夹到 40 也算落定）
 for i in 1 2 3 4 5 6; do
     top=$(probe_top "$((HUI_X + 28))" "$((HUI_Z + 28))")
