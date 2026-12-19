@@ -28,12 +28,23 @@ class ArchigenxRelocation {
         return s
     }
 
-    static byte[] remapClassBytes(byte[] data) {
+    static byte[] remapClassBytes(byte[] data, String entryName) {
         def reader = new org.objectweb.asm.ClassReader(data)
-        def writer = new org.objectweb.asm.ClassWriter(reader, 0)
+        // 不能用 new ClassWriter(reader, 0)：该构造器会把 ClassReader 的整个常量池复制进输出，
+        // ClassRemapper 改名后旧条目仍以孤儿身份留在产物里（CI 实测：原 jar 的 875 处引用
+        // 全部原样残留在输出 jar，残留扫描全部判残留）。ClassWriter(0) 常量池从零开始，
+        // 只有重映射后的新名字会被写入。
+        def writer = new org.objectweb.asm.ClassWriter(0)
         def cv = new OnnxClassRemapper(writer, new OnnxPackageRemapper())
         reader.accept(cv, 0)
-        return writer.toByteArray()
+        byte[] out = writer.toByteArray()
+        // fail-fast：重映射后的字节里不允许再出现裸 ai/onnxruntime（每处合法出现都必须紧跟在
+        // shaded/ 之后）。shaded 形态自身包含 ai/onnxruntime 子串，需逐处核对前 7 字节。
+        int bare = unshadedOccurrences(out, 'ai/onnxruntime'.bytes)
+        if (bare > 0) {
+            throw new IllegalStateException('重定位后的类仍含 ' + bare + ' 处裸 ai/onnxruntime 引用（应有 shaded/ 前缀）：' + entryName)
+        }
+        return out
     }
 
     static java.util.zip.ZipEntry shadedEntry(String outName, java.util.zip.ZipEntry src) {
@@ -119,7 +130,7 @@ class ArchigenxRelocation {
                 }
 
                 if (isClass) {
-                    byte[] data = remapClassBytes(readEntry(zin, entry))
+                    byte[] data = remapClassBytes(readEntry(zin, entry), name)
                     stats.classes++
                     if (outName != name) stats.renamed++
                     if (stats.sample == null && name.startsWith('ai/onnxruntime/')) {
@@ -169,6 +180,26 @@ class ArchigenxRelocation {
         }
         return n
     }
+
+    // 统计 hay 里未紧跟 'shaded/' 之前的 needle 出现次数（fail-fast 校验用）。
+    static int unshadedOccurrences(byte[] hay, byte[] needle) {
+        byte[] prefix = 'shaded/'.bytes
+        int n = 0
+        for (int i = 0; i <= hay.length - needle.length; i++) {
+            boolean match = true
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) { match = false; break }
+            }
+            if (!match) continue
+            boolean ok = i >= prefix.length
+            for (int j = 0; ok && j < prefix.length; j++) {
+                if (hay[i - prefix.length + j] != prefix[j]) ok = false
+            }
+            if (!ok) n++
+            i += needle.length - 1
+        }
+        return n
+    }
 }
 
 // 只把 ai/onnxruntime 前缀的内部名映射到 shaded 前缀，其余原样。
@@ -182,15 +213,31 @@ class OnnxPackageRemapper extends org.objectweb.asm.commons.Remapper {
     }
 }
 
-// ClassRemapper 子类：ClassRemapper 默认只改类型、不改普通 String 常量；这里把字符串常量里的包名一并重定位。
+// ClassRemapper 子类：默认 MethodRemapper.visitLdcInsn 走 Remapper.mapValue，String 常量原样通过，
+// 字符串常量（native 资源路径、反射/日志字符串里的类名）不会被重定位。官方扩展点是
+// createMethodRemapper：在 MethodRemapper 内层再包一个字符串重映射 MethodVisitor。
+// 教训：不能在 ClassVisitor 子类上直接覆写 visitLdcInsn——那是 MethodVisitor 的方法，
+// ClassRemapper 没有可覆写的同名方法，覆写永远不会被调用（CI 实测字符串常量未被重定位）。
 class OnnxClassRemapper extends org.objectweb.asm.commons.ClassRemapper {
+    org.objectweb.asm.commons.Remapper pkgRemapper
     OnnxClassRemapper(org.objectweb.asm.ClassVisitor cv, org.objectweb.asm.commons.Remapper r) {
         super(org.objectweb.asm.Opcodes.ASM9, cv, r)
+        pkgRemapper = r
+    }
+    org.objectweb.asm.MethodVisitor createMethodRemapper(org.objectweb.asm.MethodVisitor methodVisitor) {
+        return new org.objectweb.asm.commons.MethodRemapper(
+                org.objectweb.asm.Opcodes.ASM9,
+                new StringRemappingMethodVisitor(org.objectweb.asm.Opcodes.ASM9, methodVisitor),
+                pkgRemapper)
+    }
+}
+
+// LDC 字符串常量里的包名重定位；其他常量原样传递。
+class StringRemappingMethodVisitor extends org.objectweb.asm.MethodVisitor {
+    StringRemappingMethodVisitor(int api, org.objectweb.asm.MethodVisitor mv) {
+        super(api, mv)
     }
     void visitLdcInsn(Object value) {
-        if (value instanceof String) {
-            value = ArchigenxRelocation.remapString((String) value)
-        }
-        super.visitLdcInsn(value)
+        super.visitLdcInsn(value instanceof String ? ArchigenxRelocation.remapString((String) value) : value)
     }
 }
