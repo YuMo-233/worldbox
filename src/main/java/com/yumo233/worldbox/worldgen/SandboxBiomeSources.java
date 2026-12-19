@@ -47,10 +47,10 @@ public final class SandboxBiomeSources {
      */
     public static MultiNoiseBiomeSource create(RegistryAccess registries) {
         Registry<Biome> biomeRegistry = registries.registryOrThrow(Registries.BIOME);
-        // Preset#generateOverworldBiomes 是包私有的；走公开的 record 访问器 provider()，
-        // 它返回的 SourceProvider.apply(Function) 就是同一套主世界参数点。
+        // Preset#generateOverworldBiomes 与 SourceProvider#apply 都是包私有的；
+        // knownPresets() 是公开静态方法，直接给出主世界的参数点表（键为 Preset）。
         Climate.ParameterList<ResourceKey<Biome>> vanilla =
-                MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD.provider().apply(key -> key);
+                MultiNoiseBiomeSourceParameterList.knownPresets().get(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
         List<Pair<Climate.ParameterPoint, Holder<Biome>>> kept = new ArrayList<>();
         for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> pair : vanilla.values()) {
             Optional<Holder.Reference<Biome>> holder = biomeRegistry.getHolder(pair.getSecond());
