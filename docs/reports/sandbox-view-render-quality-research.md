@@ -234,6 +234,8 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 
 **Phase C 实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.waterParticles`、`sandbox.dustParticles`、`sandbox.sparkParticles`、`sandbox.godRays` 默认均为 `false`，不受质量档限制。客户端命令 `/worldbox view fx particles <water|dust|spark|rays> <on|off>`（体积光也可用 `/worldbox view fx rays <on|off>`）临时覆盖配置，不写回文件；`/worldbox view fx status` 显示 `pwater`、`pdust`、`pspark`、`rays` 的读数。
 
+**瀑布粒子实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.waterfallParticles` 默认 `true`，仅在世界域边缘水幕开启时绘制落点水花、水雾和丝状水束。客户端命令 `/worldbox view fx water waterfall-particles <on|off>` 临时覆盖配置，不写回文件；`/worldbox view fx status` 的 `wpart` 显示粒子开关本身，不受水幕开关影响。
+
 **Phase D 实际配置**（`Config.java`）：`client.irisTerritoryScreenSpace` 默认 `true`，仅当沙盘内有 Iris 光影包在用时切到领土屏幕层；设为 `false` 则保留旧世界层画法。`client.irisTerritoryGlow` 范围 0–1，默认 0.25，仅控制屏幕层边界发光。
 
 **基线调研建议（非实际默认值）**：键前缀 `sandbox.`（`Config.java:87`/`:95`/`:101`）。建议命名：

@@ -123,8 +123,8 @@ public final class WaterfallCurtain {
         return new float[] {o, d};
     }
 
-    /** 第 edge 条边、沿边坐标 u、外扩量 o 处的世界 (x, z)。 */
-    private static float[] position(int edge, float lo, float hi, float u, float o) {
+    /** 第 edge 条边、沿边坐标 u、外扩量 o 处的世界 (x, z)。Item 426 粒子层也用它定位落点线。 */
+    public static float[] position(int edge, float lo, float hi, float u, float o) {
         switch (edge) {
             case 0:  // 北边：z = lo，外法线朝 -z
                 return new float[] {u, lo - o};
@@ -137,10 +137,33 @@ public final class WaterfallCurtain {
         }
     }
 
+    /** 第 edge 条边的水平外法线（单位向量，[dx, dz]）：北 -z、南 +z、西 -x、东 +x。 */
+    public static float[] edgeOutward(int edge) {
+        return switch (edge) {
+            case 0 -> new float[] {0.0f, -1.0f};
+            case 1 -> new float[] {0.0f, 1.0f};
+            case 2 -> new float[] {-1.0f, 0.0f};
+            default -> new float[] {1.0f, 0.0f};
+        };
+    }
+
+    /** 第 edge 条边沿边方向的单位切线（[dx, dz]）：北/南边沿 x，东/西边沿 z。 */
+    public static float[] edgeTangent(int edge) {
+        return switch (edge) {
+            case 0, 1 -> new float[] {1.0f, 0.0f};
+            default -> new float[] {0.0f, 1.0f};
+        };
+    }
+
     /** 按归一化落差 t 取顶点 alpha：顶部最实，坠底最透，严格递减。 */
-    private static int alphaAt(float t) {
+    public static float alphaAtDrop(float t) {
         float a = ALPHA_TOP + (ALPHA_BOTTOM - ALPHA_TOP) * t;
-        return Math.max(0, Math.min(255, Math.round(a)));
+        return Math.max(0, Math.min(255, (float) Math.round(a)));
+    }
+
+    /** 顶点 alpha（整型 0~255）：几何构建用，口径与 {@link #alphaAtDrop(float)} 完全一致。 */
+    private static int alphaAt(float t) {
+        return Math.round(alphaAtDrop(t));
     }
 
     /** 逐列固定伪随机值 [0,1)：同列所有行一致，着色器据此拉竖条纹。 */
