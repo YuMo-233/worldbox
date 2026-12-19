@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -97,12 +98,12 @@ public final class ArchigenxHouses {
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
-        int facadeWidth = Math.max(3, Math.min(4, size));
         String templateId = templateId(tier);
+        int facadeWidth = primaryFacadeWidth(templateId);
         long seed = houseSeed(tier, index);
         long key = memoKey(tier, index, facadeWidth);
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, facadeWidth, templateId));
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId));
         if (gen == null) {
             gen = List.of();
         }
@@ -149,8 +150,43 @@ public final class ArchigenxHouses {
         return (a + b - 1) / b;
     }
 
-    /** 真跑 ArchiGenX 生成：blueprint(seed) → plan(params, template) → 每格 previewState。 */
-    private static List<GenBlock> generate(long seed, int facadeWidth, String templateId) {
+    /**
+     * 真跑 ArchiGenX 生成：blueprint(seed) → plan(params, template) → 每格 previewState。
+     *
+     * <p>facadeWidth 必须命中模板实际提供的立面宽度（模板自身 {@code width}，或其 {@code facadeVariants}
+     * 的某个键），否则 ArchiGenX 抛「X has no facade of width N」而返回空。这里按候选宽度逐个尝试，
+     * 取第一个真出方块的；全部未命中才退化为「一块地基平面」。</p>
+     */
+    private static List<GenBlock> generate(long seed, String templateId) {
+        for (int w : facadeCandidates(templateId)) {
+            List<GenBlock> out = tryGenerate(seed, w, templateId);
+            if (!out.isEmpty()) {
+                return out;
+            }
+        }
+        return List.of();
+    }
+
+    /** 候选立面宽度：模板自身 {@code width} 优先，再补 5/4/3（去重保序）。 */
+    private static List<Integer> facadeCandidates(String templateId) {
+        LinkedHashSet<Integer> set = new LinkedHashSet<>();
+        set.add(primaryFacadeWidth(templateId));
+        set.add(5);
+        set.add(4);
+        set.add(3);
+        return new ArrayList<>(set);
+    }
+
+    /** 模板自身宽度即其基础立面宽度；找不到模板退到 {@link BuildingTemplate#DEFAULT}。 */
+    private static int primaryFacadeWidth(String templateId) {
+        BuildingTemplate t = BuildingTemplate.byId(templateId);
+        if (t == null) {
+            t = BuildingTemplate.DEFAULT;
+        }
+        return Math.max(1, t.width);
+    }
+
+    private static List<GenBlock> tryGenerate(long seed, int facadeWidth, String templateId) {
         long t0 = System.nanoTime();
         try {
             JsonArray bp = blueprint(seed);

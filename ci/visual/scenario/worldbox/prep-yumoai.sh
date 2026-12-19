@@ -52,6 +52,32 @@ if ! ls "$YUMOAI_M2"/*.jar >/dev/null 2>&1; then
   exit 1
 fi
 
+# Item 442 P2：ArchiGenX 是房屋生成的硬依赖（CityLayout 每栋房都直接调 com.archigenx.gen.Generator）。
+# 视觉 job 此前只准备 yumoai，libs/ 里的 ArchiGenX 从没拉过 → compileOnly 为空 →
+# 编译期直接「package com.archigenx.gen does not exist」。这里和 build.yml 一样先跑 fetch 脚本，
+# 再回读 stripped jar 的条目断言，绝不让「缺失/剥错」静默通过（Item 384 静默失败教训）。
+echo "== 取 ArchiGenX（硬依赖）=="
+bash scripts/fetch-archigenx.sh
+ARCHGENX_STRIPPED="libs/archigenx-1.7.0-release-mc1.21.1-neoforge-stripped.jar"
+if [ ! -s "${ARCHGENX_STRIPPED}" ]; then
+  echo "prep-yumoai: ArchiGenX stripped jar 不存在或为空：${ARCHGENX_STRIPPED}" >&2
+  exit 1
+fi
+python3 - "${ARCHGENX_STRIPPED}" <<'PY'
+import sys
+import zipfile
+
+path = sys.argv[1]
+names = zipfile.ZipFile(path).namelist()
+if "com/archigenx/gen/Generator.class" not in names:
+    print(f"prep-yumoai: stripped jar 缺 com/archigenx/gen/Generator.class：{path}", file=sys.stderr)
+    sys.exit(1)
+leftovers = [n for n in names if n.startswith("ai/onnxruntime/")]
+if leftovers:
+    print(f"prep-yumoai: stripped jar 仍含 {len(leftovers)} 个 ai/onnxruntime/ 条目", file=sys.stderr)
+    sys.exit(1)
+print(f"prep-yumoai: ArchiGenX stripped jar 就位 {len(names)} 条目 {path}")
+PY
 echo "== 运行目录（options 基线）=="
 mkdir -p "$VB_RUN_DIR/mods"
 cp ci/visual/scenario/worldbox/options.txt "$VB_RUN_DIR/options.txt"
