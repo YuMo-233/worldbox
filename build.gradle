@@ -272,7 +272,7 @@ def archigenxShadedJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge-sh
 
 // 重定位后 jar 的 SHA-256 存档值。重定位是确定性的（固定条目时间戳 + 按名排序条目 + 保留原压缩方式），
 // 跨 CI 运行稳定。首次由 CI 跑出实际值后回填；build.yml 有一步断言重定位 jar 的 SHA-256 等于该值。
-def archigenxShadedSha256 = 'TBD-FILL-AFTER-FIRST-CI-RUN'
+def archigenxShadedSha256 = 'e9312450ffe342a1fdc5cb671d81fd08a0e720ec0805bf7b29e361fc827165f0'
 
 // build-only：把 archigenx fat jar 里的 ai.onnxruntime 重写为 com.yumo233.archigenx.shaded.ai.onnxruntime。
 // asm-commons 与重定位实现来自 buildSrc。输出 jar 确定性，便于跨运行比对 SHA-256。
