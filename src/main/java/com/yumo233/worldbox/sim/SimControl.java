@@ -573,10 +573,12 @@ public interface SimControl extends SimView {
                 new com.yumo233.worldbox.sim.internal.behaviour.BehaviourCooldowns();
         /** 寻路网格：棋盘 [0, size) 之外是世界域的海洋（水体）→ 不可通行（{@code SimPathGrid.boardDomain}）。 */
         private final com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid pathGrid;
+        private final int boardSize;
         private final com.yumo233.worldbox.sim.internal.behaviour.IdleMotion idle;
 
         public ResidentBrain(int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
                              int turnIntervalMin, int turnIntervalMax, int boardSize) {
+            this.boardSize = boardSize;
             this.pathGrid = com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.boardDomain(boardSize);
             this.idle = com.yumo233.worldbox.sim.internal.behaviour.IdleMotion.fromConfig(
                     moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
@@ -612,8 +614,14 @@ public interface SimControl extends SimView {
         }
 
         public List<Point> findPath(double fromX, double fromZ, double toX, double toZ) {
+            // Item 435：有服务端世界探针时绕开岩浆/火/深水/悬崖；没世界时保持旧的棋盘域行为。
+            com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid grid = pathGrid;
+            if (com.yumo233.worldbox.sim.SimWorldProbes.hasActive()) {
+                grid = com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.boardDomain(
+                        boardSize, com.yumo233.worldbox.sim.SimWorldProbes.active());
+            }
             List<com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.Point> raw =
-                    pathGrid.find(fromX, fromZ, toX, toZ);
+                    grid.find(fromX, fromZ, toX, toZ);
             if (raw.isEmpty()) {
                 return List.of();
             }

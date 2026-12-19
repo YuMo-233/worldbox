@@ -359,6 +359,7 @@ public class CityBuildGameTest {
         CityBuilder.resetTracking(server);
         // 没玩家在沙盘里时建造器默认罢工（会去拆城），测试要它干活。
         CityBuilder.forceActive(server, true);
+        SimStateRecord cityBudgetSimBefore = SimHost.control(server).currentState();
 
         try {
             // 1) 先把盘面上已有的城全部铺完，空出队列（否则大城要跟别的城分预算）。
@@ -517,6 +518,9 @@ public class CityBuildGameTest {
             helper.succeed();
         } finally {
             CityBuilder.setTickBudgetMillisOverride(null);
+            // 把这座 tier4 大城从模拟里摘掉，免得后面的用例在 (384,384) 撞上「已经有城」。
+            CityBuilder.clearAll(server);
+            SimHost.control(server).restoreState(cityBudgetSimBefore);
         }
     }
 

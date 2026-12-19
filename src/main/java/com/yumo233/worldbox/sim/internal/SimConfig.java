@@ -12,11 +12,22 @@ final class SimConfig {
     private final long seed;
     private final int size;
     private final SimTerrain terrain;
+    private final com.yumo233.worldbox.sim.SimWorldProbe hazardProbe;
 
     SimConfig(long seed, int size, SimTerrain terrain) {
+        this(seed, size, terrain, null);
+    }
+
+    SimConfig(long seed, int size, SimTerrain terrain,
+            com.yumo233.worldbox.sim.SimWorldProbe hazardProbe) {
         this.seed = seed;
         this.size = size;
         this.terrain = terrain == null ? SimTerrain.allLand() : terrain;
+        this.hazardProbe = hazardProbe;
+    }
+
+    com.yumo233.worldbox.sim.SimWorldProbe hazardProbe() {
+        return hazardProbe;
     }
 
     long seed() {

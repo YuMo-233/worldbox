@@ -27,6 +27,7 @@
   "worldbox.log.plan_started": "Started a long-term plan \"%s\": %s steps",
   "worldbox.log.plan_completed": "Completed long-term plan \"%s\" (%s steps)",
   "worldbox.log.capital_fall": "Capital %s has fallen; %s is shaken (new ruler %s)",
+  "worldbox.log.environment_hazard": "%s lost %s to %s",
   "worldbox.panel.title": "Selection",
   "worldbox.panel.city": "City",
   "worldbox.panel.polity": "Polity",
