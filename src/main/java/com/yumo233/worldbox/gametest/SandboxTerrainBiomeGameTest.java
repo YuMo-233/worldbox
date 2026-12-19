@@ -168,6 +168,8 @@ public class SandboxTerrainBiomeGameTest {
                 "单群系连续段过大：p90=" + p90 + " max=" + maxRun + "（上限 " + RUN_P90_MAX + "）");
         helper.assertTrue(waterColumns >= WATER_COLUMN_MIN, "水体列不足：" + waterColumns + "（下限 " + WATER_COLUMN_MIN + "）");
         helper.assertTrue(caveColumns >= CAVE_COLUMN_MIN, "含洞穴列不足：" + caveColumns + "（下限 " + CAVE_COLUMN_MIN + "）");
+        // 判据全过才落成功；不落成功会一直挂到 12000 tick 超时（GameTestRunner 判超时而非通过）。
+        helper.succeed();
     }
 
     private static ResourceKey<Biome> biomeKeyAt(ServerLevel level, int x, int z) {
