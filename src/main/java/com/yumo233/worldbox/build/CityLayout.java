@@ -848,90 +848,20 @@ public final class CityLayout {
             int floor = house.floorY();
             int maxX = house.maxX();
             int maxZ = house.maxZ();
-            BlockState wall = wallState(minX, minZ);
-            BlockState floorState = floorState(minX, minZ);
-            BlockState foundation = foundationState();
             CityMaterial.Palette palette = CityMaterial.of(tier);
 
-            // 地基 + 地板
+            // 地基柱：从原地坪填到 floor-1（沿用旧「不越雕塑列」既有实现）。
             for (int z = minZ; z <= maxZ; z++) {
                 for (int x = minX; x <= maxX; x++) {
                     buildFoundationColumn(x, z, floor);
-                    put(x, floor, z, floorState);
                 }
             }
 
-            // 四面墙，高 3 格
-            for (int y = floor + 1; y <= floor + 3; y++) {
-                for (int x = minX; x <= maxX; x++) {
-                    put(x, y, minZ, wall);
-                    put(x, y, maxZ, wall);
-                }
-                for (int z = minZ + 1; z < maxZ; z++) {
-                    put(minX, y, z, wall);
-                    put(maxX, y, z, wall);
-                }
-            }
-
-            // 角柱（tier2 起用原木，更像木屋）
-            if (tier >= 2) {
-                BlockState log = palette.post();
-                for (int y = floor + 1; y <= floor + 3; y++) {
-                    put(minX, y, minZ, log);
-                    put(maxX, y, minZ, log);
-                    put(minX, y, maxZ, log);
-                    put(maxX, y, maxZ, log);
-                }
-            }
-
-            // 窗（tier3 起，每 3 格一扇）
-            if (tier >= 3) {
-                for (int x = minX + 2; x <= maxX - 2; x += 3) {
-                    if (x != house.doorX()) {
-                        put(x, floor + 2, minZ, GLASS);
-                        put(x, floor + 2, maxZ, GLASS);
-                    }
-                }
-                for (int z = minZ + 2; z <= maxZ - 2; z += 3) {
-                    if (z != house.doorZ()) {
-                        put(minX, floor + 2, z, GLASS);
-                        put(maxX, floor + 2, z, GLASS);
-                    }
-                }
-            }
-
-            // 门（1×2，活门），清出门洞
-            for (int y = floor + 1; y <= floor + 2; y++) {
-                put(house.doorX(), y, house.doorZ(), AIR);
-            }
-            put(house.doorX(), floor + 1, house.doorZ(), doorState(house.doorFacing(), DoubleBlockHalf.LOWER));
-            put(house.doorX(), floor + 2, house.doorZ(), doorState(house.doorFacing(), DoubleBlockHalf.UPPER));
-
-            // 门外台阶（1~3 格）
+            // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
+            // 地板平面 + 生成体统一走 put，自带棋盘/雕塑列裁剪；门外台阶照旧。
+            ArchigenxHouses.place(minX, minZ, size, floor, tier, seed, cityId,
+                    house.index(), palette.floorA(), this::put);
             buildDoorSteps(house);
-
-            // 室内清空 + 家具
-            for (int z = minZ + 1; z <= maxZ - 1; z++) {
-                for (int x = minX + 1; x <= maxX - 1; x++) {
-                    for (int y = floor + 1; y <= floor + 3; y++) {
-                        clear(x, y, z);
-                    }
-                }
-            }
-            furnish(house);
-
-            // 屋顶：tier1 干草块 + 橡木楼梯坡顶（茅草棚屋），2..4 级照样人字瓦顶
-            buildGableRoof(minX, minZ, size, size, floor + 4, palette.roofStair(), palette.roofFull());
-            // 炊烟：隔一栋在屋脊角落竖烟囱，顶上篝火冒烟
-            if ((house.index() & 1) == 0) {
-                int chX = (house.index() & 2) == 0 ? minX + 1 : maxX - 1;
-                int chZ = minZ + 1;
-                BlockState ch = tier == 1 ? OAK_LOG : COBBLESTONE;
-                for (int y = floor + 4; y <= floor + 7; y++) {
-                    put(chX, y, chZ, ch);
-                }
-                put(chX, floor + 8, chZ, CAMPFIRE);
-            }
         }
 
         private void buildGableRoof(int minX, int minZ, int width, int depth, int baseY,
