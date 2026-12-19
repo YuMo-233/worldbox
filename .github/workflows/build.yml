@@ -133,13 +133,16 @@ jobs:
     # fail-fast: false：两档都跑完并各自出报告，不因一档红就掐掉另一档。
     strategy:
       fail-fast: false
-      # !!! Item 442 A方案探针分支：临时只跑 512 档（任务要求「1024 不用等，省时间」，
-      # 且本分支不等待 1024 结果）。合并前必须还原 master 的 512/1024 两档矩阵 !!!
       matrix:
-        sandbox: [512]
+        sandbox: [512, 1024]
         include:
           # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 分钟。
           - sandbox: 512
+            step_timeout: 15
+          # 1024 档单独抬堆（说明见下方 step 的 env 注释），步骤帽 60 分钟。
+          - sandbox: 1024
+            java_opts: "-Xmx10g -XX:MaxDirectMemorySize=2g"
+            step_timeout: 60
     timeout-minutes: 90
     steps:
       - name: Checkout worldbox
