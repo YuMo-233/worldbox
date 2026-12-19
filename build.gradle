@@ -1,10 +1,5 @@
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 
-// Item 445：build-only 重定位工具 relocateArchigenx 的 ASM 依赖与实现放在 buildSrc/。
-// buildSrc 先于主构建编译，其类与 asm-commons 依赖自动进入主构建的 buildscript classpath。
-// 不用主 build.gradle 顶部的 buildscript{}：脚本内定义的类在编译期解析不到
-// buildscript classpath 里的 org.objectweb.asm.*（CI 实测 unable to resolve class）。
-
 
 plugins {
     id 'java-library'
@@ -259,40 +254,20 @@ configurations {
 // ---------------------------------------------------------------------------
 def perfModsEnabled = !project.hasProperty('noPerfMods')
 
-// ArchiGenX 房屋生成模组的 jar（Item 442 P0）。由 scripts/fetch-archigenx.sh 下载到 libs/ 并锁 SHA-256；
+// ArchiGenX 房屋生成模组的 jar（Item 442）。由 scripts/fetch-archigenx.sh 下载到 libs/ 并锁 SHA-256；
 // 不入库（.gitignore 忽略 libs/）。本地没跑 fetch 时 files() 是惰性的，不会让配置期报错。
-def archigenxJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge.jar')
+// 构建前必须先跑 bash scripts/fetch-archigenx.sh（CI 各 job 都已接好；本地开发手动跑一次）。
 
-// Item 445：ArchiGenX fat jar 自带 onnxruntime（ai.onnxruntime.*，实测 1.18.0），与 yumoai 的命名模块
-// onnxruntime（com.microsoft.onnxruntime:onnxruntime:1.22.0）在 JPMS 层同 export 同包，专用服务器
-// 模块解析失败。这里由 relocateArchigenx 任务（build 专用，ASM ClassRemapper，不随产品发布）把 fat jar
-// 里的 ai.onnxruntime 重定位到私有包名 com.yumo233.archigenx.shaded.ai.onnxruntime；compileOnly /
-// localRuntime 一律指向重定位后的 jar。原 jar 与其 SHA-256 由 fetch-archigenx.sh 锁定，重定位 jar 不入库。
-def archigenxShadedJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar')
-
-// 重定位后 jar 的 SHA-256 存档值。重定位是确定性的（固定条目时间戳 + 按名排序条目 + 保留原压缩方式），
-// 跨 CI 运行稳定。首次由 CI 跑出实际值后回填；build.yml 有一步断言重定位 jar 的 SHA-256 等于该值。
-def archigenxShadedSha256 = 'e9312450ffe342a1fdc5cb671d81fd08a0e720ec0805bf7b29e361fc827165f0'
-
-// build-only：把 archigenx fat jar 里的 ai.onnxruntime 重写为 com.yumo233.archigenx.shaded.ai.onnxruntime。
-// asm-commons 与重定位实现来自 buildSrc。输出 jar 确定性，便于跨运行比对 SHA-256。
-tasks.register('relocateArchigenx') {
-    description = 'Item 445: relocate ai.onnxruntime in the ArchiGenX fat jar to a private package.'
-    group = 'build'
-    def inJar = archigenxJar
-    def outJar = archigenxShadedJar
-    inputs.file(inJar)
-    outputs.file(outJar)
-    doLast {
-        ArchigenxRelocation.relocate(inJar, outJar)
-    }
-}
-
-// 需要 compileOnly / localRuntime（即重定位 jar）的任务都先跑 relocateArchigenx，保证 jar 先产出。
-def archigenxRelocateConsumers = ['compileJava', 'classes', 'jar', 'test', 'runGameTestServer',
-                                  'runClient', 'runServer', 'runData', 'client2', 'client3', 'client4', 'serverMp']
-tasks.matching { archigenxRelocateConsumers.contains(it.name) || it.name.startsWith('run') }
-     .configureEach { it.dependsOn 'relocateArchigenx' }
+// Item 442 A方案：ArchiGenX fat jar 自带的 ai/onnxruntime（实测 1.18.0，77 个 class + 各平台 native）
+// 与 yumoai 的 onnxruntime（com.microsoft.onnxruntime:onnxruntime:1.22.0，单 jar 自带全平台 native）
+// 在 JPMS 层同包同 export，专用服务器模块解析直接失败（ResolutionException，见 Item 442 调研）。
+// 重定位方案（PR #282/#286）已实测生成全挂：类名改得掉、JNI 桥接库里的 Java_ai_onnxruntime_*
+// 符号改不到，运行期 UnsatisfiedLinkError。A 方案改为整段剥除：scripts/repack_archigenx.py 把
+// ai/onnxruntime/ 开头的条目（类+native）从 jar 里删掉，FQN 不变 -> JNI 符号天然对上，运行期
+// 直接共享 yumoai 那份 onnxruntime。重打包确定性（按名排序 + 固定时间戳）与断言（产物无任何
+// ai/onnxruntime/ 条目、ArchiGenX 自有条目数与剥除前一致、两次重打包字节相同）都在脚本里。
+// 剥除 jar 由 fetch-archigenx.sh 产出，不入库。
+def archigenxStrippedJar = file('libs/archigenx-1.7.0-release-mc1.21.1-neoforge-stripped.jar')
 
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
@@ -307,16 +282,16 @@ dependencies {
     // Item 384：Iris 光影 API（可选模组，仅编译期类型；运行期由 ModList 守卫 + catch 兜底，绝不打进 jar）
     compileOnly "maven.modrinth:iris:1.8.14-beta.1+1.21.1-neoforge"
 
-    // ArchiGenX：AI 房屋生成模组（Item 442 P0）。无 Maven 分发，jar 由 scripts/fetch-archigenx.sh
+    // ArchiGenX：AI 房屋生成模组（Item 442）。无 Maven 分发，jar 由 scripts/fetch-archigenx.sh
     // 下载到 libs/ 并锁 SHA-256（详见该脚本与 neoforge.mods.toml 的 required 依赖）。严禁提交 jar 进仓库。
-    // compileOnly：编译期能引到 com.archigenx.gen.* 的 API（P0 只验证可编译/可加载，不接产品逻辑）。
+    // compileOnly：编译期能引到 com.archigenx.gen.* 的 API（探针验证可编译/可加载，不接产品逻辑）。
     // localRuntime：进 sourceSet.runtimeClasspath -> run 任务真实 -cp -> FML UserdevLocator 扫得到，
     //               runGameTestServer / runClient 运行时它才作为模组被加载。
-    // Item 445：指向重定位后的 jar —— fat jar 里的 ai.onnxruntime 已被 relocateArchigenx 任务
-    // 挪到 com.yumo233.archigenx.shaded.ai.onnxruntime，消除与 yumoai 命名模块 onnxruntime 的
-    // JPMS 同包 export 冲突。原 jar 仍在 libs/（fetch-archigenx.sh 下载并锁 SHA），只是不再直接挂依赖。
-    compileOnly files(archigenxShadedJar)
-    localRuntime files(archigenxShadedJar)
+    // Item 442 A方案：指向剥掉 ai/onnxruntime 后的重打包 jar（fetch-archigenx.sh 产出并断言）。
+    // 剥除后自动模块 archigenx 不再 export ai.onnxruntime.*，JPMS 冲突消除；运行期 onnxruntime
+    // 由 yumoai 那份提供，FQN 不变，JNI 符号 Java_ai_onnxruntime_* 天然对上。
+    compileOnly files(archigenxStrippedJar)
+    localRuntime files(archigenxStrippedJar)
 
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。
@@ -447,7 +422,3 @@ idea {
         downloadJavadoc = true
     }
 }
-
-// ---------------------------------------------------------------------------
-// Item 445：重定位实现（ArchigenxRelocation / OnnxPackageRemapper / OnnxClassRemapper）
-// 已移至 buildSrc/src/main/groovy/ArchigenxRelocation.groovy，由 relocateArchigenx 任务调用。

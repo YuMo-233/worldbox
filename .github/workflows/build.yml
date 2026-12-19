@@ -109,66 +109,12 @@ jobs:
           path: ~/.m2/repository/com/yumo233/yumoai
           if-no-files-found: error
 
-      - name: 下载 ArchiGenX 依赖 jar
+      # Item 442 A方案：下载 + SHA/大小双锁校验 + 剥掉 ai/onnxruntime/ 条目确定性重打包。
+      # fetch-archigenx.sh 调 scripts/repack_archigenx.py，脚本内断言：产物无任何
+      # ai/onnxruntime/ 条目、ArchiGenX 自有条目数与剥除前一致、两次重打包字节相同。
+      # build 的 compileOnly / localRuntime 消费剥除 jar（见 build.gradle）。
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
         run: bash scripts/fetch-archigenx.sh
-
-      # Item 445：把 fat jar 里的 ai.onnxruntime 重定位到 com.yumo233.archigenx.shaded.ai.onnxruntime。
-      # build-only（buildscript classpath 的 asm-commons + ClassRemapper），不随产品发布。必须在
-      # fetch 之后、build 之前：compileOnly / localRuntime 都指向重定位产物。
-      - name: 重定位 ArchiGenX 的 onnxruntime
-        run: ./gradlew relocateArchigenx --console=plain
-
-      # 验收口径 4：重定位 jar 的 SHA-256 存档断言。build.gradle 的 archigenxShadedSha256 首次是
-      # 占位符（本步只打印实际值并告警跳过）；回填后逐次校验「跨运行确定性」。
-      - name: 断言重定位 jar SHA-256
-        run: |
-          JAR="libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar"
-          [ -f "$JAR" ] || { echo "::error::重定位 jar 不存在：$JAR"; exit 1; }
-          ACTUAL="$(sha256sum "$JAR" | awk '{print $1}')"
-          echo "重定位 jar 实际 SHA-256：$ACTUAL"
-          EXPECTED="$(grep -m1 -oE "archigenxShadedSha256 = '[0-9a-f]{64}'" build.gradle | grep -oE '[0-9a-f]{64}' || true)"
-          if [ -z "$EXPECTED" ]; then
-            echo "::warning::archigenxShadedSha256 仍是占位符，跳过断言；请把上面的实际值回填 build.gradle 后再跑一遍，验证跨运行确定性。"
-          elif [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "::error::重定位 jar SHA-256 不符：期望 $EXPECTED，实际 $ACTUAL（重定位不确定或源 jar 变了）"
-            exit 1
-          else
-            echo "重定位 jar SHA-256 断言通过：$ACTUAL"
-          fi
-
-      # 验收口径 3：重定位 jar 里不应再有独立的 ai.onnxruntime 引用。只扫类文件与文本资源
-      # （ASM ClassRemapper 的职责范围）；JNI 桥接库里的 ai/onnxruntime 符号无法用字节码重定位，
-      # 单独计数报告（属已报告的运行期 JNI 绑定风险，见交付报告），不在此判失败。
-      - name: 扫描重定位 jar 的 ai.onnxruntime 引用残留
-        run: |
-          set +e
-          set +o pipefail
-          JAR="libs/archigenx-1.7.0-release-mc1.21.1-neoforge-shaded.jar"
-          [ -f "$JAR" ] || { echo "::error::重定位 jar 不存在：$JAR"; exit 1; }
-          TMP="$(mktemp -d)"
-          unzip -qq "$JAR" -d "$TMP"
-          # 判别证据：onnxruntime 的类到底落在哪个路径——ai/onnxruntime/ 原路径=条目没改名，
-          # com/yumo233/.../shaded/ai/onnxruntime/=改名生效。同时给出 OnnxTensor 落点与条目总数。
-          echo "shaded jar 条目目录（前 12 个两级目录）："
-          find "$TMP" -maxdepth 2 -type d | head -12
-          echo "OnnxTensor class 落点："
-          find "$TMP" -name 'OnnxTensor*.class' | head -4
-          echo "shaded 路径下 class 数：$(find "$TMP" -path '*shaded*' -name '*.class' | wc -l)"
-          echo "原 ai/onnxruntime 路径下 class 数：$(find "$TMP" -path '*ai/onnxruntime*' -name '*.class' | wc -l)"
-          CLASS_SLASH="$(grep -raoP --include='*.class' '(?<!shaded/)ai/onnxruntime' "$TMP" 2>/dev/null | wc -l)"
-          CLASS_DOT="$(grep -raoP --include='*.class' '(?<!shaded\.)ai\.onnxruntime' "$TMP" 2>/dev/null | wc -l)"
-          TEXT_RES="$({ find "$TMP" -type f ! -name '*.class' ! -path '*/native/*' -print0 | xargs -0 grep -aoP '(?<!shaded\.)ai\.onnxruntime|(?<!shaded/)ai/onnxruntime' 2>/dev/null || true; } | wc -l)"
-          NATIVE_RES="$(grep -rao 'ai/onnxruntime' "$TMP" --include='*.so' --include='*.dll' --include='*.dylib' --include='*.pdb' 2>/dev/null | wc -l)"
-          echo "类文件斜杠形态 ai/onnxruntime 独立残留：$CLASS_SLASH"
-          echo "类文件点号形态 ai.onnxruntime 独立残留：$CLASS_DOT"
-          echo "文本资源独立残留：$TEXT_RES"
-          echo "JNI/native 库内 ai/onnxruntime 残留（报告项，非失败）：$NATIVE_RES"
-          rm -rf "$TMP"
-          if [ "$CLASS_SLASH" != "0" ] || [ "$CLASS_DOT" != "0" ] || [ "$TEXT_RES" != "0" ]; then
-            echo "::error::重定位 jar 仍有独立 ai.onnxruntime 引用残留（类/文本）"
-            exit 1
-          fi
-          echo "重定位 jar 类文件/文本资源无独立 ai.onnxruntime 引用残留"
 
       - name: Build with Gradle
         run: ./gradlew build --console=plain
@@ -187,16 +133,13 @@ jobs:
     # fail-fast: false：两档都跑完并各自出报告，不因一档红就掐掉另一档。
     strategy:
       fail-fast: false
+      # !!! Item 442 A方案探针分支：临时只跑 512 档（任务要求「1024 不用等，省时间」，
+      # 且本分支不等待 1024 结果）。合并前必须还原 master 的 512/1024 两档矩阵 !!!
       matrix:
-        sandbox: [512, 1024]
+        sandbox: [512]
         include:
           # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 分钟。
           - sandbox: 512
-            step_timeout: 15
-          # 1024 档单独抬堆（说明见下方 step 的 env 注释），步骤帽 60 分钟。
-          - sandbox: 1024
-            java_opts: "-Xmx10g -XX:MaxDirectMemorySize=2g"
-            step_timeout: 60
     timeout-minutes: 90
     steps:
       - name: Checkout worldbox
@@ -234,13 +177,10 @@ jobs:
           echo "build.gradle 要的 yumoai 版本：$V"
           ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
-      - name: 下载 ArchiGenX 依赖 jar
+      # Item 442 A方案：下载 + 校验 + 剥除 ai/onnxruntime 重打包（脚本内断言，细节见 build job 注释）。
+      # runGameTestServer 的 compileOnly / localRuntime 指向剥除 jar，由 fetch 脚本产出。
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
         run: bash scripts/fetch-archigenx.sh
-
-      # Item 445：runGameTestServer 经 build.gradle 的 dependsOn 也会触发 relocateArchigenx；
-      # 这里再显式跑一次，确保重定位 jar 一定先于游戏进程产出。
-      - name: 重定位 ArchiGenX 的 onnxruntime
-        run: ./gradlew relocateArchigenx --console=plain
 
       # 沙盘尺寸不用改 run/config/worldbox-common.toml（那个目录整个在 .gitignore 里，
       # runner 上本来就不存在）：build.gradle 的 runs.configureEach 通过
