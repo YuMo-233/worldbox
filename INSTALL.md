@@ -12,7 +12,7 @@ worldbox-<版本>/
   README.md
 ```
 
-把 `mods/` 里的 jar 放进 `.minecraft/mods/` 就行。
+把 `mods/` 里的 jar 放进 `.minecraft/mods/`，再单独下载 [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx/files/10380578) 的 NeoForge 1.21.1 构建，放进同一个目录。
 
 ## 1. 先准备环境
 
@@ -24,16 +24,17 @@ worldbox-<版本>/
 
 显卡不是硬性要求。没有显卡照常能玩，只是 AI 参谋不自动开起来，详见第 4 节。
 
-## 2. 三个 jar，缺一不可
+## 2. 客户端四个 jar，缺一不可
 
 | jar | 是谁的 | 干什么 | 缺了会怎样 |
 | --- | --- | --- | --- |
 | `worldbox-<版本>.jar` | 本项目 | 沙盘：模拟、建造、画面、指令 | 连游戏功能都没有 |
 | `yumoai-1.1.10.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎 | 加载阶段就报依赖错误 |
 | `ApricityUI-neoforge-1.21.1-1.3.2.jar` | [ApricityUI](https://maven.sighs.cc/repository/maven-public/) | HUD 的 HTML/CSS 渲染引擎 | 加载阶段就报依赖错误 |
+| ArchiGenX（NeoForge 1.21.1 构建） | [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx/files/10380578) | worldbox 的双端依赖 | 加载阶段就报依赖错误 |
 
-worldbox 的 `neoforge.mods.toml` 把 `yumoai` 与 `apricityui` 都声明成**必需**（`type="required"`），
-所以三个 jar 一个都不能少，少一个游戏就不加载。
+worldbox 的 `neoforge.mods.toml` 把 `yumoai`、`apricityui` 与 `archigenx` 都声明成**必需**（`type="required"`），
+所以客户端少装任一依赖，游戏就不加载。
 
 两个 jar 里的版本号别搞混：
 
@@ -46,10 +47,10 @@ worldbox 的 `neoforge.mods.toml` 把 `yumoai` 与 `apricityui` 都声明成**�
 
 ## 3. 联机时各端装什么
 
-- **服务端（专用服务器）：只装 `worldbox-<版本>.jar` 一个。**
+- **服务端（专用服务器）：装 `worldbox-<版本>.jar` 和 ArchiGenX。**
   `yumoai` 与 `ApricityUI` 在 `neoforge.mods.toml` 里的声明都是 `side="CLIENT"`，
   专用服务器不装它们也能正常加载；worldbox 里所有用到它们的功能（AI 顾问、HUD）本来就只在客户端跑。
-- **客户端：三个 jar 都要装。** 服务端没装不代表客户端可以省——客户端是依赖的强制方，
+- **客户端：四个 jar 都要装。** 服务端没装不代表客户端可以省——客户端是依赖的强制方，
   少一个就加载失败。
 - 进服后 `/worldbox` 系列指令需要权限等级 2：单人开作弊即可；多人游戏要 OP（房主自己）。
 
@@ -80,7 +81,7 @@ worldbox 的 `neoforge.mods.toml` 把 `yumoai` 与 `apricityui` 都声明成**�
 
 | 现象 | 原因 |
 | --- | --- |
-| 加载阶段报依赖错误 | 三个 jar 没装齐，或 ApricityUI 的版本低于 1.3.2 |
+| 加载阶段报依赖错误 | 对照第 2、3 节检查本端的 jar 是否装齐，再核对依赖版本是否符合要求 |
 | HUD 一片空白、按钮点不动 | ApricityUI 版本不对（本模组要求 1.3.2） |
 | 装了却 `/worldbox enter` 没反应 | 指令需要权限等级 2，单人开作弊 / 服务器要 OP |
 | AI 面板有、但问什么都不回 | 本地引擎没起来，见第 4 节 |
@@ -88,5 +89,5 @@ worldbox 的 `neoforge.mods.toml` 把 `yumoai` 与 `apricityui` 都声明成**�
 ## 6. 升级与卸载
 
 - 升级：把 `mods/` 里的 jar 换掉。worldbox 升版时 `yumoai` 与 `ApricityUI` 一起换，
-  免得版本对不上。
+  免得版本对不上。ArchiGenX 单独下载，升级时也要核对它是否符合 `neoforge.mods.toml` 的版本要求。
 - 卸载：删掉 worldbox 的 jar。`yumoai` 与 `ApricityUI` 也可以一起删——它们离开 worldbox 没有别的用途。
