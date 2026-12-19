@@ -10,6 +10,7 @@ import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.client.WaterfallShaders;
+import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.WaterfallCurtain;
 
 /**
