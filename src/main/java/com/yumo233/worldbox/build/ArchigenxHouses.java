@@ -2,6 +2,7 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -103,7 +104,7 @@ public final class ArchigenxHouses {
         long seed = houseSeed(tier, index);
         long key = memoKey(tier, index, facadeWidth);
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId));
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier));
         if (gen == null) {
             gen = List.of();
         }
@@ -157,9 +158,9 @@ public final class ArchigenxHouses {
      * 的某个键），否则 ArchiGenX 抛「X has no facade of width N」而返回空。这里按候选宽度逐个尝试，
      * 取第一个真出方块的；全部未命中才退化为「一块地基平面」。</p>
      */
-    private static List<GenBlock> generate(long seed, String templateId) {
+    private static List<GenBlock> generate(long seed, String templateId, int tier) {
         for (int w : facadeCandidates(templateId)) {
-            List<GenBlock> out = tryGenerate(seed, w, templateId);
+            List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
             if (!out.isEmpty()) {
                 return out;
             }
@@ -186,7 +187,7 @@ public final class ArchigenxHouses {
         return Math.max(1, t.width);
     }
 
-    private static List<GenBlock> tryGenerate(long seed, int facadeWidth, String templateId) {
+    private static List<GenBlock> tryGenerate(long seed, int facadeWidth, String templateId, int tier) {
         long t0 = System.nanoTime();
         try {
             JsonArray bp = blueprint(seed);
@@ -204,6 +205,7 @@ public final class ArchigenxHouses {
                 LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
                 return List.of();
             }
+            CityMaterial.Palette palette = CityMaterial.of(tier);
             List<GenBlock> out = new ArrayList<>(blocks.size());
             for (Assembly.McBlock b : blocks) {
                 BlockState state = null;
@@ -212,7 +214,13 @@ public final class ArchigenxHouses {
                 } catch (Throwable t) {
                     LOGGER.warn("[archigenx] seed={} previewState 单格失败，跳过: {}", seed, t.toString());
                 }
-                out.add(new GenBlock(b.x, b.y, b.z, state));
+                if (state == null) {
+                    continue;
+                }
+                // 区域材质归一：ArchiGenX 自产材质（砖石/原木/玻璃…）不在城材质族内，M5 的
+                // 「建筑方块必须落在 CityMaterial 调色板」判据会判红。几何仍由 ArchiGenX 真生成，
+                // 这里只把每格折算回该 tier 的城市材质（按结构角色：柱/门/窗/栏杆/瓦/墙）。
+                out.add(new GenBlock(b.x, b.y, b.z, paletteState(b.blockId, b.isRoof(), palette)));
             }
             long ms = (System.nanoTime() - t0) / 1_000_000L;
             LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 ({} ms)", seed, facadeWidth,
@@ -224,5 +232,41 @@ public final class ArchigenxHouses {
                     templateId, ms, t.toString());
             return List.of();
         }
+    }
+
+    /**
+     * 把 ArchiGenX 一格按结构角色折算回该 tier 的城市材质（{@link CityMaterial.Palette}）。
+     *
+     * <p>roof → 瓦；原木/柱 → post；树叶 → roofFull；门 → door；栅栏 → fence；
+     * 玻璃/玻璃板/铁栏杆/陷阱门 → window；楼梯/台阶 → 瓦；end_rod/讲台 → light；
+     * 其余砖石/木板/混凝土等一律墙面 wall。所有结果都落在调色板内，几何不变、材质归一。</p>
+     */
+    private static BlockState paletteState(String blockId, boolean roof, CityMaterial.Palette p) {
+        if (roof) {
+            return p.roofStair();
+        }
+        String id = blockId == null ? "" : blockId.toLowerCase(Locale.ROOT);
+        if (id.contains("log") || id.contains("pillar")) {
+            return p.post();
+        }
+        if (id.contains("leaf")) {
+            return p.roofFull();
+        }
+        if (id.contains("door")) {
+            return p.door();
+        }
+        if (id.contains("fence")) {
+            return p.fence();
+        }
+        if (id.contains("trapdoor") || id.contains("bars") || id.contains("glass") || id.contains("pane")) {
+            return p.window();
+        }
+        if (id.contains("stairs") || id.contains("slab")) {
+            return p.roofStair();
+        }
+        if (id.contains("end_rod") || id.contains("lectern")) {
+            return p.light();
+        }
+        return p.wall();
     }
 }
