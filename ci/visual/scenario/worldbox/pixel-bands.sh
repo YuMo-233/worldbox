@@ -420,6 +420,34 @@ else
     echo "  【警告】注水读回：环带 (28,0) 的 y=65/50/42 全是空气，水可能没灌进去" >&2
 fi
 
+# ---- 水方块探针（定位东北角白块：那一列到底有没有水方块） ----
+# near 档看的是真水方块；mid/far 看高度图叠层，所以 mid/far 过门禁不证明真水在。
+# 图上东北角 (28,28) 与 dz=+28 边右半段露白：逐点从上往下找最高的 minecraft:water，
+# 判清白块是「水没灌住/流走」还是「near 渲染伪影」。只记日志，不影响判据。
+block_is_water() { # x y z：该坐标命中 minecraft:water 即 true
+    local reply
+    reply=$(vb_server_cmd "/execute in worldbox:sandbox if block $1 $2 $3 minecraft:water")
+    case "$reply" in
+        *'"ok":true'*) return 0 ;;
+    esac
+    return 1
+}
+echo "== 水探针（东北角与 dz=+28 边右半段：该列有没有水方块、最高水 y） =="
+: >"$OUT/pixel-water-probes.txt"
+water_probe() { # dx dz -> 打印最高水 y（无则 NONE）
+    local dx="$1" dz="$2" x=$((HUI_X + $1)) z=$((HUI_Z + $2)) y top=NONE
+    for y in $(seq 80 -1 30); do
+        if block_is_water "$x" "$y" "$z"; then top=$y; break; fi
+    done
+    printf '  水探针 (%d,%d) 世界=(%d,%d) 最高水y=%s\n' "$dx" "$dz" "$x" "$z" "$top" \
+        | tee -a "$OUT/pixel-water-probes.txt"
+}
+# dz=+28 边从右往左（图上水只到 x≈15.5，右半段白）+ 已知水对照点
+for p in "28 28" "24 28" "20 28" "16 28" "12 28" "8 28" "0 28" \
+         "28 0" "0 -28" "28 -28" "-28 28" "-28 -28"; do
+    water_probe $p
+done
+
 echo "== 方块探针（环带该是空气，中缝/中心/盘内环外该是实心） =="
 for p in "28 0" "-28 0" "0 28" "0 -28" "28 28" "28 -28" "-28 28" "-28 -28" \
     "12 0" "-12 0" "0 12" "0 -12" "12 12" "12 -12" "-12 12" "-12 -12"; do
