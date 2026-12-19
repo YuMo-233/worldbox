@@ -233,9 +233,10 @@ def selftest(shot: Path, repo: Path):
         copy_all(dst)
         rf = dst / "fx-readings.txt"
         txt = rf.read_text(encoding="utf-8")
-        m = re.search(r"active=\d+/\d+", txt)
-        if m:
-            txt = txt.replace(m.group(0), "active=9999/9999")
+        # 场景会把 瀑布粒子 结构行追加多次，门禁只读最后一行 —— 必须把所有
+        # active= 出现处都改掉，否则反例 D 改的是第一行，门禁读的还是原行。
+        txt, nsub = re.subn(r"active=\d+/\d+", "active=9999/9999", txt)
+        if nsub > 0:
             rf.write_text(txt, encoding="utf-8")
             failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
             ok = any("粒子池硬上限" == n for n in failed)
