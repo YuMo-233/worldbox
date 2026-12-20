@@ -16,6 +16,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.order.Aim;
 import com.yumo233.worldbox.order.Intent;
 import com.yumo233.worldbox.order.LlmPort;
+import com.yumo233.worldbox.order.EmperorCommand;
 import com.yumo233.worldbox.order.Order;
 import com.yumo233.worldbox.order.OrderInterpreter;
 import com.yumo233.worldbox.order.OrderOutcome;
@@ -114,7 +115,7 @@ public class OrderFlowGameTest {
 
         @Override
         public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
-                int whenTroops) {
+                int whenTroops, boolean confirmed) {
             List<String> args = new ArrayList<>(cityIds.size() + 2);
             args.add(policy.id());
             for (Integer id : cityIds) {
@@ -124,11 +125,12 @@ public class OrderFlowGameTest {
             if (!condition.isEmpty()) {
                 args.add(condition);
             }
-            return send(AiActionService.KIND_SET_CITY_POLICY, args);
+            return gated(AiActionService.KIND_SET_CITY_POLICY, args, confirmed);
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed) {
             List<String> args = new ArrayList<>(3);
             args.add(Integer.toString(armyId));
             args.add(Integer.toString(Math.max(0, targetCityId)));
@@ -136,7 +138,18 @@ public class OrderFlowGameTest {
             if (!condition.isEmpty()) {
                 args.add(condition);
             }
-            return send(AiActionService.KIND_ORDER_ARMY, args);
+            return gated(AiActionService.KIND_ORDER_ARMY, args, confirmed);
+        }
+
+        /** 仿生产后端：玩家没点头只记下并回预览、不动世界；点了头才带 confirmed 真发。 */
+        private AdvisorTools.Result gated(String kind, List<String> args, boolean confirmed) {
+            if (!confirmed) {
+                calls.add(kind + " " + String.join(" ", args));
+                return AdvisorTools.Result.ok("已记下，等玩家点头");
+            }
+            List<String> withMark = new ArrayList<>(args);
+            withMark.add(AiActionService.CONFIRMED);
+            return send(kind, withMark);
         }
 
         @Override
@@ -197,8 +210,8 @@ public class OrderFlowGameTest {
         check(!llm.contexts.isEmpty() && llm.contexts.get(0).contains("王城")
                         && llm.contexts.get(0).contains("共 3 座城"),
                 "给模型的局势里要有自己的城和世界规模，实际 " + llm.contexts);
-        check(outcome.status() == OrderOutcome.Status.DONE,
-                "兵够就该立刻下令（DONE），实际 " + outcome.status() + " / " + outcome.message());
+        check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM,
+                "调兵是大动作，该先等玩家点头（NEED_CONFIRM），实际 " + outcome.status() + " / " + outcome.message());
         check(outcome.target() instanceof Target.City city && city.cityId() == southeast,
                 "要定位到东南的「东城」(#" + southeast + ")，实际 " + outcome.target());
         check(outcome.orders().size() == 1 && outcome.orders().get(0).action() == Order.Action.ORDER_ARMY,
@@ -208,11 +221,26 @@ public class OrderFlowGameTest {
         check(outcome.message().contains("东城"), "给玩家的人话要点名打哪座城，实际 " + outcome.message());
         check(outcome.message().contains("东城") && !outcome.message().contains("北边那座"),
                 "人话里不许把东北那座也算上，实际 " + outcome.message());
+        check(outcome.message().contains("还没真的动兵"),
+                "人话要讲清还没执行、等玩家点头，实际 " + outcome.message());
 
-        // 后端真的被调过，而且是真下了令
+        // 没点头之前：命令只是被记下，世界一点没动
         check(backend.calls.size() == 1 && backend.calls.get(0).startsWith("order_army "),
-                "后端该只收到一条 order_army，实际 " + backend.calls);
-        // 世界真被改了：军队目标就是东南那座城，且在行军；东北那座没被碰
+                "后端该只记下一条 order_army，实际 " + backend.calls);
+        check(!backend.calls.get(0).contains(AiActionService.CONFIRMED),
+                "没点头前记下的命令不该带 confirmed，实际 " + backend.calls);
+        check(sim.army(army).targetCityId == 0 && !sim.army(army).marching,
+                "玩家没点头之前不许动兵，实际目标 #" + sim.army(army).targetCityId);
+
+        // 玩家点头：按记下的命令原样重放（带 confirmed），世界这才真被改
+        for (EmperorCommand cmd : outcome.commands()) {
+            AdvisorTools.Result r = cmd.confirmed().run(backend);
+            check(r.ok(), "确认后重放该成功，实际 " + r.message());
+        }
+        check(backend.calls.size() == 2 && backend.calls.get(1).startsWith("order_army "),
+                "确认后该再收到一条 order_army，实际 " + backend.calls);
+        check(backend.calls.get(1).contains(AiActionService.CONFIRMED),
+                "确认后的命令该带 confirmed，实际 " + backend.calls);
         check(sim.army(army).targetCityId == southeast,
                 "军队目标该是 #" + southeast + "，实际 #" + sim.army(army).targetCityId);
         check(sim.army(army).marching, "下完令军队该在行军");
@@ -291,10 +319,14 @@ public class OrderFlowGameTest {
         OrderOutcome outcome = new OrderInterpreter(llm, backend)
                 .handle(snapshot, me, "打南漠", Aim.none());
 
-        check(outcome.status() == OrderOutcome.Status.DONE,
-                "点名一座城且兵够，该 DONE，实际 " + outcome.status() + " / " + outcome.message());
+        check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM,
+                "调兵是大动作，该先等玩家点头，实际 " + outcome.status() + " / " + outcome.message());
         check(outcome.target() instanceof Target.City city && city.cityId() == south,
                 "该打点名的「南漠」(#" + south + ")，实际 " + outcome.target());
+        for (EmperorCommand cmd : outcome.commands()) {
+            AdvisorTools.Result r = cmd.confirmed().run(backend);
+            check(r.ok(), "确认后重放该成功，实际 " + r.message());
+        }
         check(sim.army(army).targetCityId == south,
                 "军队该去打 #" + south + "，实际 #" + sim.army(army).targetCityId);
         check(sim.army(army).targetCityId != north, "不该串到「北关」去");
@@ -325,18 +357,69 @@ public class OrderFlowGameTest {
         OrderOutcome outcome = new OrderInterpreter(llm, backend)
                 .handle(snapshot, me, "等兵攒到 200 再打下东南那个城", Aim.none());
 
-        check(outcome.status() == OrderOutcome.Status.PENDING,
-                "带条件的令该挂待办（PENDING），实际 " + outcome.status() + " / " + outcome.message());
+        check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM,
+                "带条件的调兵同样要玩家点头，实际 " + outcome.status() + " / " + outcome.message());
         check(outcome.target() instanceof Target.City city && city.cityId() == target,
                 "仍要定位到东南那座城，实际 " + outcome.target());
         String tail = PendingOrders.encodeCondition(0, 200);
         check(backend.calls.equals(List.of("order_army " + army + " " + target + " " + tail)),
-                "后端该收到带条件尾巴的一条 order_army，实际 " + backend.calls);
+                "没点头前只该记下带条件尾巴的一条 order_army，实际 " + backend.calls);
+        check(PendingOrders.pendingCount(PLAYER) == 0, "没点头前不该记进待办，实际 " + PendingOrders.pendingCount(PLAYER));
+        check(sim.army(army).targetCityId == 0 && !sim.army(army).marching, "没点头前不许动兵");
+
+        // 玩家点头：条件令照原样重放，这才真进 PendingOrders
+        for (EmperorCommand cmd : outcome.commands()) {
+            AdvisorTools.Result r = cmd.confirmed().run(backend);
+            check(r.ok(), "确认后重放该成功，实际 " + r.message());
+        }
+        check(backend.calls.equals(List.of("order_army " + army + " " + target + " " + tail,
+                        "order_army " + army + " " + target + " " + tail + " " + AiActionService.CONFIRMED)),
+                "确认后该收到带 confirmed 的同一条令，实际 " + backend.calls);
         check(PendingOrders.pendingCount(PLAYER) == 1,
                 "命令该真记进 PendingOrders，实际 " + PendingOrders.pendingCount(PLAYER));
         check(sim.army(army).targetCityId == 0 && !sim.army(army).marching, "带条件的令现在不许动兵");
         PendingOrders.clear();
         pass("conditional_attack_waits_in_pending_orders");
+        helper.succeed();
+    }
+
+    /**
+     * Item 495：「把城策都改成征兵」→ 改城策同属大动作：先给预览等点头（NEED_CONFIRM），
+     * 没点头前城策一点没动；点头后重放才真改。
+     */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "orderflow-policy")
+    public static void city_policy_waits_for_the_player(GameTestHelper helper) {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+        int me = sim.foundPolity("我", 0xFFFF0000);
+        int home = sim.foundCityForce(me, 60, 60, 100, "王城");
+        sim.city(home).policy = CityPolicy.EXPAND;
+
+        SimSnapshot snapshot = SimSnapshot.from(sim.snapshot(), SimSnapshot.SELECT_NONE, 0,
+                true, true, true, true);
+        ScriptedLlm llm = new ScriptedLlm(new Intent(Intent.Action.MUSTER, "", "", "", 0, 0));
+        SimBackend backend = new SimBackend(sim, me, PLAYER);
+        OrderOutcome outcome = new OrderInterpreter(llm, backend)
+                .handle(snapshot, me, "把城策都改成征兵", Aim.none());
+
+        check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM,
+                "改城策是大动作，该先等玩家点头，实际 " + outcome.status() + " / " + outcome.message());
+        check(outcome.message().contains("征兵") && outcome.message().contains("还没真的改"),
+                "人话要点清改的是什么、还没改，实际 " + outcome.message());
+        check(backend.calls.size() == 1 && backend.calls.get(0).startsWith("set_city_policy "),
+                "没点头前只该记下一条 set_city_policy，实际 " + backend.calls);
+        check(!backend.calls.get(0).contains(AiActionService.CONFIRMED),
+                "没点头前记下的命令不该带 confirmed，实际 " + backend.calls);
+        check(sim.city(home).policy == CityPolicy.EXPAND,
+                "没点头前城策不该被改，实际 " + sim.city(home).policy);
+
+        for (EmperorCommand cmd : outcome.commands()) {
+            AdvisorTools.Result r = cmd.confirmed().run(backend);
+            check(r.ok(), "确认后重放该成功，实际 " + r.message());
+        }
+        check(sim.city(home).policy == CityPolicy.MUSTER,
+                "点头后城策该改成征兵，实际 " + sim.city(home).policy);
+
+        pass("city_policy_waits_for_the_player");
         helper.succeed();
     }
 

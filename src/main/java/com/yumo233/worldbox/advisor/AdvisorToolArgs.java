@@ -169,6 +169,16 @@ public final class AdvisorToolArgs {
 
     /** 可选的 {@code confirmed}：缺省 / null / 假都当 false。 */
     public static boolean mailConfirmed(JsonObject args) {
+        return confirmed(args);
+    }
+
+    /**
+     * 可选的 {@code confirmed}：缺省 / null / 假都当 false。
+     *
+     * <p>Item 495 起给 {@code order_army} / {@code set_city_policy} 共用：这两个动作也要玩家点头，
+     * 模型在确认后的兜底轮里带 {@code confirmed=true} 调用。</p>
+     */
+    public static boolean confirmed(JsonObject args) {
         JsonElement element = args.get("confirmed");
         if (element == null || element.isJsonNull()) {
             return false;

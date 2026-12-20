@@ -7,6 +7,7 @@ import java.util.List;
 import com.yumo233.worldbox.advisor.AdvisorContext;
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.PlanConfirm;
 import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
@@ -258,16 +259,20 @@ public final class OrderInterpreter {
             }
             String brief = "目标是「" + target.name() + "」（兵 " + target.troops() + "、墙 " + target.walls()
                     + " 级，要 " + needed + " 兵才稳）。";
+            String summary = "攻打「" + target.name() + "」，出动第 " + String.join("、", ids) + " 军";
+            String say = brief + "这是要你点头的大动作：已经把命令记下来了，还没真的动兵；"
+                    + "你在计划卡上点「就这么干」才算数。";
             if (whenDay > 0 || whenTroops > 0) {
-                return new OrderOutcome(OrderOutcome.Status.PENDING,
-                        brief + "已记下：第 " + whenDay + " 天以后、老家兵到 " + whenTroops + " 再让第 "
-                                + String.join("、", ids) + " 军打「" + target.name() + "」（条件都满足才动，最多等 60 天）。",
-                        tc, orders, commands, List.of());
+                return confirmGated(summary + "（带条件）", "动用军队，开打后收不回",
+                        List.of("给第 " + String.join("、", ids) + " 军下令攻打「" + target.name() + "」",
+                                "第 " + whenDay + " 天以后、老家兵到 " + whenTroops + " 才动（最多等 60 天）"),
+                        commands, orders, tc,
+                                say + "命令条件：第 " + whenDay + " 天以后、老家兵到 " + whenTroops
+                                        + "（条件都满足才动，最多等 60 天）。");
             }
-            return new OrderOutcome(OrderOutcome.Status.DONE,
-                    brief + "咱出动 " + sumStrength(picked) + " 兵，够。已让第 " + String.join("、", ids)
-                            + " 军出发打「" + target.name() + "」。",
-                    tc, orders, commands, List.of());
+            return confirmGated(summary, "动用军队，开打后收不回",
+                        List.of("给第 " + String.join("、", ids) + " 军下令攻打「" + target.name() + "」"),
+                        commands, orders, tc, say);
         }
         if (mine.isEmpty()) {
             CityInfo home = strongestOwnCity(snapshot, selfPolityId);
@@ -281,9 +286,12 @@ public final class OrderInterpreter {
             if (bad != null) {
                 return bad;
             }
-            return new OrderOutcome(OrderOutcome.Status.PENDING,
-                    "现在没有能出动的军队。已把「" + home.name() + "」改成征兵——改的是城策，兵会慢慢涨，不是立刻多出多少兵；等兵出来了再打「" + target.name() + "」。",
-                    tc, orders, commands, List.of());
+            return confirmGated("把「" + home.name() + "」改成征兵",
+                    "改城策是国策大动作，确认后不是立刻能反悔的",
+                    List.of("把「" + home.name() + "」的城策改成征兵（兵会慢慢涨，不是立刻多出兵）"),
+                    commands, orders, tc,
+                    "改城策是要你点头的大动作：已经记下把「" + home.name() + "」改成征兵，还没真的改 —— "
+                            + "改的是城策，兵会慢慢涨，不是立刻多出多少兵；等兵出来了再打「" + target.name() + "」。");
         }
         ArmyInfo lead = mine.get(0);
         CityInfo home = snapshot.city(lead.homeCityId());
@@ -304,13 +312,17 @@ public final class OrderInterpreter {
         if (bad != null) {
             return bad;
         }
-        return new OrderOutcome(OrderOutcome.Status.PENDING,
+        return confirmGated("征兵后调第 " + lead.id() + " 军打「" + target.name() + "」",
+                "动用军队，开打后收不回",
+                List.of("把「" + home.name() + "」的城策改成征兵（兵会慢慢涨，不是立刻多出兵）",
+                        "兵攒到 " + targetTroops + " 就让第 " + lead.id() + " 军去打「" + target.name() + ""),
+                commands, orders, tc,
                 "「" + target.name() + "」兵 " + target.troops() + "、墙 " + target.walls() + " 级，要 " + needed
-                        + " 兵才稳；咱的兵一共 " + total + "，还差 " + (needed - total) + "。已把「" + home.name()
-                        + "」改成征兵——改的是城策，兵会慢慢涨，不是立刻多出 " + (needed - total) + " 兵。也挂了待办：「"
-                        + home.name() + "」的兵攒到 " + targetTroops + " 就让第 " + lead.id() + " 军去打「"
-                        + target.name() + "」（60 天没等到就作废）。",
-                tc, orders, commands, List.of());
+                        + " 兵才稳；咱的兵一共 " + total + "，还差 " + (needed - total) + "。改城策和调兵都是要你点头的大动作：
+                        + "已经记下把「" + home.name()
+                        + "」改成征兵（改的是城策，兵会慢慢涨，不是立刻多出 " + (needed - total) + " 兵），
+                        + "也挂好待办：「" + home.name() + "」的兵攒到 " + targetTroops + " 就让第 " + lead.id()
+                        + " 军去打「" + target.name() + "」（60 天没等到就作废）；在计划卡上点「就这么干」才算数。");
     }
 
     /** 驻守：把在外军队目标城市设 0。 */
@@ -340,9 +352,15 @@ public final class OrderInterpreter {
         if (bad != null) {
             return bad;
         }
-        return new OrderOutcome(whenDay > 0 || whenTroops > 0 ? OrderOutcome.Status.PENDING : OrderOutcome.Status.DONE,
-                "已让第 " + String.join("、", ids) + " 军原地驻守。",
-                picked.size() == 1 ? new Target.Army(picked.get(0).id()) : null, orders, commands, List.of());
+        String summary = "让第 " + String.join("、", ids) + " 军原地驻守";
+        String say = "驻守是要你点头的大动作：已经记下让第 " + String.join("、", ids) + " 军原地驻守，还没真的执行；"
+                + "你在计划卡上点「就这么干」才算数。";
+        if (whenDay > 0 || whenTroops > 0) {
+            say += "命令条件：第 " + whenDay + " 天以后、老家兵到 " + whenTroops + "（条件都满足才动，最多等 60 天）。";
+        }
+        return confirmGated(summary, "调兵改战局，驻守之后不是立刻能反悔的",
+                List.of("给第 " + String.join("、", ids) + " 军下令原地驻守"),
+                commands, orders, picked.size() == 1 ? new Target.Army(picked.get(0).id()) : null, say);
     }
 
     /** 改城策（征兵 / 扩张 / 守城）：只动自己的城；没指城就落到自己所有城。 */
@@ -378,16 +396,17 @@ public final class OrderInterpreter {
         String tail = policy == CityPolicy.MUSTER ? "（改的是城策，兵会慢慢涨，不是立刻多出多少兵）" : "";
         String head;
         if (names.size() == 1) {
-            head = "已把「" + names.get(0) + "」改成" + what;
+            head = "「" + names.get(0) + "」改成" + what;
         } else {
-            head = "已把 " + names.size() + " 座城改成" + what + "：" + String.join("、", names);
+            head = names.size() + " 座城改成" + what + "：" + String.join("、", names);
         }
+        String say = "改城策是要你点头的大动作：已经记下把 " + head + "，还没真的改；"
+                + "你在计划卡上点「就这么干」才算数。" + tail;
         if (whenDay > 0 || whenTroops > 0) {
-            return new OrderOutcome(OrderOutcome.Status.PENDING,
-                    "已记下：不早于第 " + whenDay + " 天、城里兵至少 " + whenTroops + " 时，" + head + "。" + tail,
-                    single, orders, commands, List.of());
+            say += "命令条件：不早于第 " + whenDay + " 天、城里兵至少 " + whenTroops + "（条件都满足才动，最多等 60 天）。";
         }
-        return new OrderOutcome(OrderOutcome.Status.DONE, head + "。" + tail, single, orders, commands, List.of());
+        return confirmGated("改城策：" + head, "改城策是国策大动作，确认后不是立刻能反悔的",
+                List.of("把 " + head + "的城策改成" + what), commands, orders, single, say);
     }
 
     /** 宣战 / 背叛：大动作，先经 Backend 暂存（confirmed=false）+ 计划卡，等玩家点头。 */
@@ -1238,6 +1257,21 @@ public final class OrderInterpreter {
             }
         }
         return null;
+    }
+
+    /**
+     * 大动作闸门（Item 495）：调兵 / 改城策的命令先照原样交给后端（生产后端只记预览、不执行），
+     * 整批命令暂存、交一份计划卡，等玩家点头，之后系统才带 confirmed 按记下的参数原样重放。
+     */
+    private OrderOutcome confirmGated(String summary, String risk, List<String> steps,
+            List<EmperorCommand> commands, List<Order> orders, Target target, String message) {
+        List<PlanConfirm.Orders.Spec> specs = new ArrayList<>();
+        for (EmperorCommand cmd : commands) {
+            specs.add(new PlanConfirm.Orders.Spec(cmd.kind(), cmd.args()));
+        }
+        PlanConfirm.stash(new PlanConfirm.Orders(specs, summary));
+        plans.submit(new PlanGate.PlanRequest(summary, steps, risk));
+        return new OrderOutcome(OrderOutcome.Status.NEED_CONFIRM, message, target, orders, commands, List.of());
     }
 
     // ------------------------------------------------------------------ ① 上下文 / ⑤ 回报

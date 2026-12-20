@@ -59,6 +59,17 @@ public final class AdvisorTools {
                     + "城没了或易主也作废。返回的话会说明记下了什么，照原话转告玩家。";
 
     /**
+     * 玩家确认闸门的说明，接在工具描述后面。
+     *
+     * <p>Item 495：{@code order_army} / {@code set_city_policy} 和 {@code send_mail} 的宣战 / 背叛
+     * 共用同一套闸门 —— 先预览、玩家点头才执行。</p>
+     */
+    private static final String CONFIRM_DESC =
+            " 本动作需要玩家确认：调用后客户端只照实记下参数并给出人话执行预览，不会立刻执行；"
+                    + "接着用 submit_plan 交一份计划，玩家在计划卡上点「就这么干」之后，系统才按记下的参数发出执行。"
+                    + "confirmed=true 只在玩家刚确认过这份计划、让你照计划执行时填；平时省略。";
+
+    /**
      * 工具要世界做什么。客户端实现：读本地快照 / 发包到服务端；单测实现：记下参数。
      */
     public interface Backend {
@@ -82,15 +93,19 @@ public final class AdvisorTools {
          *
          * @param whenDay 不早于第几天（绝对天数，0 = 不限）；{@code whenTroops} 城里兵至少多少（0 = 不限）。
          *                两个都 0 立刻执行，否则由服务端排队等条件。
+         * @param confirmed 玩家刚在计划卡上确认过这份计划才为 true；否则只记预览、不执行（Item 495）
          */
-        Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops);
+        Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops,
+                boolean confirmed);
 
         /**
          * 给一支在外军队下令：{@code targetCityId == 0} 表示原地驻守。
          *
          * <p>{@code whenDay} / {@code whenTroops} 同 {@link #setCityPolicy}，兵数看的是这支军队老家的城。</p>
+         *
+         * @param confirmed 玩家刚在计划卡上确认过这份计划才为 true；否则只记预览、不执行（Item 495）
          */
-        Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops);
+        Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed);
 
         /**
          * 发信。宣战 / 背叛在这里只会变成「暂存、等玩家确认」，不会直接生效；
@@ -169,33 +184,41 @@ public final class AdvisorTools {
                 new SimpleTool(SET_CITY_POLICY, "批量改城策",
                         "给自己的一座或多座城改城策。policy：muster=征兵、expand=扩张、defend=守城。"
                                 + "一次最多 64 座，只能改自己的城。"
-                                + CONDITION_DESC,
+                                + CONDITION_DESC
+                                + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"cityIds\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
                                 + "\"maxItems\":64,\"description\":\"要改的城 id，最多 64 座\"},"
                                 + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
                                 + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"},"
-                                + CONDITION_SCHEMA + "},"
+                                + CONDITION_SCHEMA
+                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}"
+                                + "},"
                                 + "\"required\":[\"cityIds\",\"policy\"]}",
                         (args, reply) -> relay(reply,
                                 backend.setCityPolicy(AdvisorToolArgs.cityIds(args), AdvisorToolArgs.policy(args),
                                         AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
-                                        AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数")))),
+                                        AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
+                                        AdvisorToolArgs.confirmed(args)))),
                 new SimpleTool(ORDER_ARMY, "调兵",
                         "给一支在外军队下令：去某座城开打，或者原地驻守。"
                                 + "armyId 是「在外军队」里的 #号数字；targetCityId 省略或填 0 表示原地驻守。"
-                                + CONDITION_DESC,
+                                + CONDITION_DESC
+                                + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"armyId\":{\"type\":\"integer\",\"description\":\"军队 id\"},"
                                 + "\"targetCityId\":{\"type\":\"integer\","
                                 + "\"description\":\"目标城 id；省略或 0 = 原地驻守\"},"
-                                + CONDITION_SCHEMA + "},"
+                                + CONDITION_SCHEMA
+                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}"
+                                + "},"
                                 + "\"required\":[\"armyId\"]}",
                         (args, reply) -> relay(reply, backend.orderArmy(
                                 AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
                                 AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id"),
                                 AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
-                                AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数")))),
+                                AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
+                                AdvisorToolArgs.confirmed(args)))),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
                                 + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"

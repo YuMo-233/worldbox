@@ -60,19 +60,38 @@ public record EmperorCommand(String kind, List<String> args) {
         }
     }
 
-    /** 条件尾巴解析结果；没有条件返回 null。 */
+    /** 条件尾巴解析结果；没有条件返回 null。确认标记不参与条件解析。 */
     public PendingOrders.Condition condition() {
-        return PendingOrders.peekCondition(args);
+        return PendingOrders.peekCondition(withoutConfirmed());
     }
 
-    /** 去掉条件尾巴后的纯参数。 */
+    /** 去掉条件尾巴后的纯参数（确认标记同样不算动作参数）。 */
     public List<String> plainArgs() {
-        return condition() == null ? args : PendingOrders.argsWithoutCondition(args);
+        List<String> stripped = withoutConfirmed();
+        return condition() == null ? stripped : PendingOrders.argsWithoutCondition(stripped);
     }
 
-    /** 复盘一行：{@code order_army 7 12 when:0:90}。 */
+    /** 补上确认标记（玩家已点头，照这条令执行；标记在条件尾巴之后，不影响条件解析）。 */
+    public EmperorCommand confirmed() {
+        List<String> out = new ArrayList<>(args);
+        out.add(CONFIRMED);
+        return new EmperorCommand(kind, out);
+    }
+
+    /** 摘掉确认标记的参数；没有就原样返回。 */
+    private List<String> withoutConfirmed() {
+        if (!args.contains(CONFIRMED)) {
+            return args;
+        }
+        List<String> out = new ArrayList<>(args);
+        out.remove(CONFIRMED);
+        return out;
+    }
+
+    /** 复盘一行：{@code order_army 7 12 when:0:90}（确认标记不上复盘）。 */
     public String line() {
-        return args.isEmpty() ? kind : kind + " " + String.join(" ", args);
+        List<String> shown = withoutConfirmed();
+        return shown.isEmpty() ? kind : kind + " " + String.join(" ", shown);
     }
 
     /** 走现成 {@link AdvisorTools.Backend} 执行这一条。 */
@@ -85,6 +104,8 @@ public record EmperorCommand(String kind, List<String> args) {
             PendingOrders.Condition cond = condition();
             int whenDay = cond == null ? 0 : cond.whenDay();
             int whenTroops = cond == null ? 0 : cond.whenTroops();
+            // 玩家点头后的令才带 confirmed（Item 495：调兵 / 改城策与宣战同一套闸门）
+            boolean confirmed = args.contains(CONFIRMED);
             return switch (kind) {
                 case KIND_SET_CITY_POLICY -> {
                     if (plain.size() < 2) {
@@ -98,23 +119,20 @@ public record EmperorCommand(String kind, List<String> args) {
                     for (int i = 1; i < plain.size(); i++) {
                         ids.add(Integer.parseInt(plain.get(i)));
                     }
-                    yield backend.setCityPolicy(ids, policy, whenDay, whenTroops);
+                    yield backend.setCityPolicy(ids, policy, whenDay, whenTroops, confirmed);
                 }
                 case KIND_ORDER_ARMY -> {
                     if (plain.size() != 2) {
                         yield AdvisorTools.Result.fail("调兵的参数不对");
                     }
                     yield backend.orderArmy(Integer.parseInt(plain.get(0)),
-                            Integer.parseInt(plain.get(1)), whenDay, whenTroops);
+                            Integer.parseInt(plain.get(1)), whenDay, whenTroops, confirmed);
                 }
                 case KIND_SEND_MAIL -> {
-                    if (plain.size() < 3) {
-                        yield AdvisorTools.Result.fail("发信的参数不全");
-                    }
-                    boolean confirmed = plain.size() == 4 && CONFIRMED.equals(plain.get(3));
-                    if (plain.size() > 4 || (plain.size() == 4 && !confirmed)) {
+                    if (plain.size() != 3) {
                         yield AdvisorTools.Result.fail("发信的参数不对");
                     }
+                    boolean confirmed = args.contains(CONFIRMED);
                     AdvisorMailKind mailKind = AdvisorMailKind.parse(plain.get(1));
                     if (mailKind == null) {
                         yield AdvisorTools.Result.fail("不认识的信种：" + plain.get(1));

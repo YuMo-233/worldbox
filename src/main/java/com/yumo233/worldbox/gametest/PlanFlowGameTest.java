@@ -234,8 +234,8 @@ public class PlanFlowGameTest {
         @Override public String politySummary(int polityId) { return ""; }
         @Override public String mailboxText() { return ""; }
         @Override public String allianceText() { return ""; }
-        @Override public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) { return AdvisorTools.Result.fail("不走这个口"); }
-        @Override public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) { return AdvisorTools.Result.fail("不走这个口"); }
+        @Override public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
+        @Override public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
         @Override public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
         @Override public AdvisorTools.Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text) { return AdvisorTools.Result.fail("不走这个口"); }
     }

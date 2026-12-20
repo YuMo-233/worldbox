@@ -11,7 +11,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
 
@@ -84,7 +83,6 @@ public final class AdvisorClient {
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
     /** 等玩家确认的大动作（同一时间只有一个）。 */
-    private static final AtomicReference<PlanConfirm.Stashed> PENDING_PLAN = new AtomicReference<>();
 
     /** 新信主动汇报：只在信箱待答复数变多时报一句，还有冷却。 */
     private static final MailWatch MAIL_WATCH = new MailWatch();
@@ -158,7 +156,7 @@ public final class AdvisorClient {
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
             case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（9 个）");
             case UNMOUNTED -> {
-                PENDING_PLAN.set(null);
+                PlanConfirm.stash(null);
                 PlanConfirm.clearCredit();
                 MAIL_WATCH.reset();
                 LOGGER.info("[worldbox] 参谋工具已注销");
@@ -274,7 +272,7 @@ public final class AdvisorClient {
      * 参谋正忙 → 什么都不做，并且明说这次没执行。
      */
     static void onPlanConfirmed(com.yumo233.yumoai.api.ApiPlan plan) {
-        PlanConfirm.Stashed stashed = PENDING_PLAN.getAndSet(null);
+        PlanConfirm.Stashed stashed = PlanConfirm.takeStash();
         PlanConfirm.Outcome outcome = PlanConfirm.decide(stashed, plan, YumoAi.isBusy());
         switch (outcome.step()) {
             case EXECUTE -> {
@@ -285,6 +283,15 @@ public final class AdvisorClient {
                                     AiActionService.CONFIRMED), outcome.label());
                     case PlanConfirm.ReplyMail reply -> submit(AiActionService.KIND_RESPOND_MAIL,
                             replyArgs(reply), outcome.label());
+                    case PlanConfirm.SetCityPolicy policy -> submit(AiActionService.KIND_SET_CITY_POLICY,
+                            confirmedArgs(policyArgs(policy)), outcome.label());
+                    case PlanConfirm.OrderArmy army -> submit(AiActionService.KIND_ORDER_ARMY,
+                            confirmedArgs(armyArgs(army)), outcome.label());
+                    case PlanConfirm.Orders orders -> {
+                        for (PlanConfirm.Orders.Spec spec : orders.orders()) {
+                            submit(spec.kind(), confirmedArgs(spec.args()), orders.label());
+                        }
+                    }
                 }
                 LOGGER.info("[worldbox] 计划已确认，按暂存的参数发出：{}", outcome.label());
             }
@@ -309,6 +316,40 @@ public final class AdvisorClient {
                 reply.option(),
                 reply.counterKind() == null ? "" : reply.counterKind().kind());
     }
+
+    /** 改城策的重放参数：{@code [城策, 城1, 城2..., 条件?]}，条件尾巴在最后。 */
+    private static List<String> policyArgs(PlanConfirm.SetCityPolicy stash) {
+        List<String> args = new ArrayList<>(stash.cityIds().size() + 2);
+        args.add(stash.policy().id());
+        for (Integer id : stash.cityIds()) {
+            args.add(Integer.toString(id));
+        }
+        String condition = PendingOrders.encodeCondition(stash.whenDay(), stash.whenTroops());
+        if (!condition.isEmpty()) {
+            args.add(condition);
+        }
+        return args;
+    }
+
+    /** 调兵的重放参数：{@code [军队 id, 目标城 id, 条件?]}，条件尾巴在最后。 */
+    private static List<String> armyArgs(PlanConfirm.OrderArmy stash) {
+        List<String> args = new ArrayList<>(3);
+        args.add(Integer.toString(stash.armyId()));
+        args.add(Integer.toString(Math.max(0, stash.targetCityId())));
+        String condition = PendingOrders.encodeCondition(stash.whenDay(), stash.whenTroops());
+        if (!condition.isEmpty()) {
+            args.add(condition);
+        }
+        return args;
+    }
+
+    /** 确认后的动作参数：原样参数末尾补 {@code confirmed}（在条件尾巴之后，服务端才能照常解析条件）。 */
+    private static List<String> confirmedArgs(List<String> args) {
+        List<String> out = new ArrayList<>(args);
+        out.add(AiActionService.CONFIRMED);
+        return out;
+    }
+
 
     // ---------------------------------------------------------------- 工具后端
 
@@ -351,7 +392,7 @@ public final class AdvisorClient {
 
         @Override
         public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
-                int whenTroops) {
+                int whenTroops, boolean confirmed) {
             List<String> args = new ArrayList<>(cityIds.size() + 2);
             args.add(policy.id());
             for (Integer id : cityIds) {
@@ -361,11 +402,13 @@ public final class AdvisorClient {
             if (!condition.isEmpty()) {
                 args.add(condition);
             }
-            return send(AiActionService.KIND_SET_CITY_POLICY, args);
+            return confirmedAction(AiActionService.KIND_SET_CITY_POLICY, args, confirmed,
+                    new PlanConfirm.SetCityPolicy(cityIds, policy, whenDay, whenTroops));
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed) {
             List<String> args = new ArrayList<>(3);
             args.add(Integer.toString(armyId));
             args.add(Integer.toString(Math.max(0, targetCityId)));
@@ -373,7 +416,29 @@ public final class AdvisorClient {
             if (!condition.isEmpty()) {
                 args.add(condition);
             }
-            return send(AiActionService.KIND_ORDER_ARMY, args);
+            return confirmedAction(AiActionService.KIND_ORDER_ARMY, args, confirmed,
+                    new PlanConfirm.OrderArmy(armyId, targetCityId, whenDay, whenTroops));
+        }
+
+        /**
+         * 调兵 / 改城策的确认闸门（Item 495）：和宣战 / 背叛同一套 ——
+         * 玩家刚确认过、这一轮照计划执行才带 confirmed 发；否则只记预览、不动世界，让模型交计划。
+         */
+        private AdvisorTools.Result confirmedAction(String kind, List<String> args, boolean confirmed,
+                PlanConfirm.Stashed stashed) {
+            if (confirmed && PlanConfirm.consumeCredit(System.currentTimeMillis())) {
+                PlanConfirm.stash(null);
+                return send(kind, confirmedArgs(args));
+            }
+            PlanConfirm.stash(stashed);
+            String recorded = "「" + stashed.label() + "」";
+            if (confirmed) {
+                return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没动。"
+                        + "已经重新记下 " + recorded + "，等玩家在计划卡上再点一次「就这么干」。");
+            }
+            return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住 " + recorded
+                    + "。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，steps 写 3 到 6 条），"
+                    + "玩家点确认后才会真的执行；在确认之前别说已经动了。");
         }
 
         @Override
@@ -384,11 +449,11 @@ public final class AdvisorClient {
             }
             // 玩家刚确认过、这一轮就是照计划执行：额度一次性，用完就没了
             if (confirmed && PlanConfirm.consumeCredit(System.currentTimeMillis())) {
-                PENDING_PLAN.set(null);
+                PlanConfirm.stash(null);
                 return send(AiActionService.KIND_SEND_MAIL,
                         List.of(Integer.toString(toPolityId), kind.kind(), text, AiActionService.CONFIRMED));
             }
-            PENDING_PLAN.set(new PlanConfirm.SendMail(toPolityId, kind, text));
+            PlanConfirm.stash(new PlanConfirm.SendMail(toPolityId, kind, text));
             String recorded = "「对 #" + toPolityId + " " + kind.displayName() + "」";
             if (confirmed) {
                 return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没发。"
@@ -421,7 +486,7 @@ public final class AdvisorClient {
                 }
             }
             PlanConfirm.ReplyMail stashed = new PlanConfirm.ReplyMail(mailId, option, kind, text == null ? "" : text);
-            PENDING_PLAN.set(stashed);
+            PlanConfirm.stash(stashed);
             String body = stashed.text().isEmpty() ? "" : "，正文是「" + stashed.text() + "」";
             return AdvisorTools.Result.ok("回信已经拟好（" + stashed.label() + "）" + body
                     + "。现在用 submit_plan 交一份计划（summary 一句话，steps 写 2 到 4 条），"

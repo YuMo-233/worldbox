@@ -13,6 +13,7 @@ import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
@@ -34,6 +35,10 @@ public final class AdvisorContext {
     public static final int MAX_CITY_LINES = 12;
     /** 最近事件最多几条。 */
     public static final int MAX_EVENT_LINES = 10;
+    /** 敌方动向最多列几支（别国军队正扑向我的城）。 */
+    public static final int MAX_ENEMY_INTENT_LINES = 4;
+    /** 最近战况最多回看几场战斗（从快照事件里数）。 */
+    public static final int MAX_BATTLE_EVENTS = 10;
     /** 整段上下文最多多少字符。 */
     public static final int MAX_CHARS = 1400;
     /** 连快照都没有（没进世界 / 掉线）时的回话。 */
@@ -131,10 +136,14 @@ public final class AdvisorContext {
         }
 
         for (ArmyInfo army : armiesOf(snapshot, self.id())) {
-            String where = army.targetCityId() > 0
-                    ? "正前往 #" + army.targetCityId() + (army.marching() ? "" : "（已停下）")
-                    : "驻守";
-            lines.add("在外军队：#" + army.id() + " 兵力 " + army.strength() + " " + where);
+            lines.add(armyLine(snapshot, army));
+        }
+
+        lines.addAll(enemyIntentLines(snapshot, self.id()));
+
+        String battleLoss = battleLossLine(snapshot, self.id());
+        if (battleLoss != null) {
+            lines.add(battleLoss);
         }
 
         for (PolityInfo other : snapshot.polities()) {
@@ -360,6 +369,133 @@ public final class AdvisorContext {
             }
         }
         return out;
+    }
+
+    // ------------------------------------------------------------ 军队段：坐标 / 距离 / 敌方动向 / 战况
+
+    /**
+     * 一支在外军队的一行：编号、兵力、坐标、目标城（名字 / 坐标 / 距离 / 预计天数）、是否在行军。
+     *
+     * <p>坐标、目标城、行军状态都直接取快照；距离是切比雪夫距离、天数按快照里的行军速度向上取整 ——
+     * 快照里找不到目标城（数据缺失 / 城已不在）就只报编号，不编距离。没有目标 = 驻守。</p>
+     */
+    private static String armyLine(SimSnapshot snapshot, ArmyInfo army) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("在外军队：#").append(army.id()).append(" 兵力 ").append(army.strength())
+                .append(" 在 (").append(army.x()).append(",").append(army.z()).append(")");
+        if (army.targetCityId() <= 0) {
+            sb.append(" 驻守");
+            return sb.toString();
+        }
+        sb.append(" 前往 #").append(army.targetCityId());
+        CityInfo target = cityById(snapshot, army.targetCityId());
+        if (target != null) {
+            sb.append("「").append(target.name()).append("」(")
+                    .append(target.x()).append(",").append(target.z()).append(")")
+                    .append(marchTail(snapshot, army, target));
+        }
+        if (!army.marching()) {
+            sb.append("（已停下）");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 敌方动向：别国的军队正扑向我的城 —— 快照里有谁在打我就照实说，不猜意图。
+     * 最多 {@value #MAX_ENEMY_INTENT_LINES} 行；没有这种军队就一行不出。
+     */
+    private static List<String> enemyIntentLines(SimSnapshot snapshot, int selfPolityId) {
+        List<String> lines = new ArrayList<>();
+        for (ArmyInfo army : snapshot.armies()) {
+            if (lines.size() >= MAX_ENEMY_INTENT_LINES) {
+                break;
+            }
+            if (army.polityId() == selfPolityId || army.targetCityId() <= 0) {
+                continue;
+            }
+            CityInfo target = cityById(snapshot, army.targetCityId());
+            if (target == null || target.polityId() != selfPolityId) {
+                continue;
+            }
+            PolityInfo owner = polity(snapshot, army.polityId());
+            String ownerName = owner == null ? "#" + army.polityId() : owner.name();
+            lines.add("敌方动向：#" + army.id() + " 兵力 " + army.strength() + "（" + ownerName + " #"
+                    + army.polityId() + "）正扑我的城 #" + target.id() + "「" + target.name() + "」"
+                    + marchTail(snapshot, army, target));
+        }
+        return lines;
+    }
+
+    /**
+     * 最近战况：从快照里的战斗事件算我方 / 敌方战损；一场都没有就回 {@code null}（不编）。
+     *
+     * <p>只认快照 {@code events()} 里 {@link SimEventKind#BATTLE} 的事件 —— 服务端结算战斗时发的那条，
+     * params 依次是攻方损失、守方损失、是否夺城。战争累计战损（WarState）不上网络快照，客户端拿不到，
+     * 所以这里按最近 {@value #MAX_BATTLE_EVENTS} 场战斗数 —— 有就算，没有就不说。</p>
+     */
+    private static String battleLossLine(SimSnapshot snapshot, int selfPolityId) {
+        List<EventInfo> events = snapshot.events();
+        int from = Math.max(0, events.size() - MAX_BATTLE_EVENTS);
+        int battles = 0;
+        int selfLoss = 0;
+        int enemyLoss = 0;
+        for (int i = events.size() - 1; i >= from; i--) {
+            EventInfo event = events.get(i);
+            boolean involved = event.polityId() == selfPolityId || event.otherPolityId() == selfPolityId;
+            if (event.eventKind() != SimEventKind.BATTLE || !involved) {
+                continue;
+            }
+            List<String> params = event.params();
+            if (params == null || params.size() < 2) {
+                continue;
+            }
+            int attackerLoss;
+            int defenderLoss;
+            try {
+                attackerLoss = Integer.parseInt(params.get(0));
+                defenderLoss = Integer.parseInt(params.get(1));
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            battles++;
+            if (event.polityId() == selfPolityId) {
+                selfLoss += attackerLoss;
+                enemyLoss += defenderLoss;
+            } else {
+                selfLoss += defenderLoss;
+                enemyLoss += attackerLoss;
+            }
+        }
+        if (battles == 0) {
+            return null;
+        }
+        return "最近战况：近 " + battles + " 场战斗，我方损 " + selfLoss + " 兵、敌方损 " + enemyLoss + " 兵";
+    }
+
+    /** 从军队当前位置到目标城还要走几天：切比雪夫距离 ÷ 快照行军速度，向上取整。 */
+    private static int travelDays(SimSnapshot snapshot, ArmyInfo army, CityInfo target) {
+        int speed = Math.max(1, snapshot.marchSpeed());
+        int dist = chebyshev(army.x(), army.z(), target.x(), target.z());
+        return (dist + speed - 1) / speed;
+    }
+
+    /** 距离 + 预计天数那段尾巴（军队行与敌方动向行共用）。 */
+    private static String marchTail(SimSnapshot snapshot, ArmyInfo army, CityInfo target) {
+        int dist = chebyshev(army.x(), army.z(), target.x(), target.z());
+        return " 距 " + dist + " 格 约 " + travelDays(snapshot, army, target) + " 天";
+    }
+
+    private static int chebyshev(int x0, int z0, int x1, int z1) {
+        return Math.max(Math.abs(x0 - x1), Math.abs(z0 - z1));
+    }
+
+    private static CityInfo cityById(SimSnapshot snapshot, int id) {
+        for (CityInfo c : snapshot.cities()) {
+            if (c.id() == id) {
+                return c;
+            }
+        }
+        return null;
     }
 
     private static String clamp(String text) {
