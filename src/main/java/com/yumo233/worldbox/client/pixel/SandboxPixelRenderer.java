@@ -76,11 +76,16 @@ public final class SandboxPixelRenderer {
      * 打架，而旧路径里的远景 / 精灵 / 纸片层各自被 {@code IrisCompat.active()} 挡掉，
      * 最后就是「不画自绘、原版地形交给 Iris 受光」。</p>
      *
+     * <p>Item 446 拆分单：像素化后处理总开关 {@code client.pixelPostFx}（Config.PIXEL_POST_FX，默认开）
+     * 关掉时也走这里 —— 不开光影时回到无像素风的直画路径；光影下的像素后处理改由后期链的
+     * 最后一遍负责（见 {@code PostFxLayer} 的 Pixelate uniform），那条路在光影处理完画面之后接入。</p>
+     *
      * <p>每帧读一次系统属性而不是存成常量：单机里 {@code /worldbox debug pixel off} 能在不重启客户端的情况下
      * 切回改动前的观感，拍对照图省一次启动。</p>
      */
     public static boolean disabled() {
-        return Boolean.getBoolean("worldbox.sandboxPixelLook.off") || IrisCompat.active();
+        return Boolean.getBoolean("worldbox.sandboxPixelLook.off") || IrisCompat.active()
+                || !Config.PIXEL_POST_FX.get();
     }
 
     /** 调试输出模式，见 {@code sandbox_post.fsh} 里的 {@code DebugMode}。 */

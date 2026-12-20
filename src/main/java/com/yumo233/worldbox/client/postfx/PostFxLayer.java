@@ -3,7 +3,9 @@ package com.yumo233.worldbox.client.postfx;
 import java.io.File;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -17,7 +19,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 /**
  * 全屏后期链（Item 372 P4）：关卡的 AFTER_LEVEL 阶段把主帧过一条 PostChain
- * （assets/worldbox/shaders/post/sandbox_post.json：sandbox_fx → blit）。
+ * （assets/worldbox/shaders/post/sandbox_post.json：blit → sandbox_fx → sandbox_pixel）。
  * 只在沙盘维度生效；载入失败就记一条日志停用，不影响原版画面。
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -32,6 +34,11 @@ public final class PostFxLayer {
     /** Item 428 探针：主帧计数 + 探针标志（run/worldbox-postfx-probe.flag 存在时整屏染洋红）。 */
     private static long frames;
     private static boolean probeTint;
+
+    /** Item 446 拆分单：像素化后处理的固定像素格大小（一个艺术像素 = 4×4 物理像素，与近段像素档同口径）。 */
+    private static final float PIXEL_POST_SCALE = 4.0F;
+    /** 像素后处理接入状态的上次值：只在翻转时打一条日志（开关/光影来回切时的证据行）。 */
+    private static boolean pixelPostLogged;
 
     private PostFxLayer() {
     }
@@ -74,6 +81,19 @@ public final class PostFxLayer {
             chain.setUniform("DustParticles", ViewFx.dustParticles() ? 1.0F : 0.0F);
             chain.setUniform("GodRays", ViewFx.godRays() ? 1.0F : 0.0F);
             chain.setUniform("Probe", probeTint ? 2.0F : 0.0F);
+            // Item 446 拆分单：像素化后处理。开关（client.pixelPostFx）开 且 光影在用 时，
+            // 链的最后一遍把整屏压成像素格 —— 在光影处理完画面之后作为最后一步接入；
+            // 其余情况（开关关 / 不开光影）这一遍逐像素直通，结果与改动前一致。
+            // 每帧读配置与光影状态：来回切只影响后续帧，不重建链、无残留。
+            boolean pixelPost = Config.PIXEL_POST_FX.get() && IrisCompat.active();
+            if (pixelPost != pixelPostLogged) {
+                pixelPostLogged = pixelPost;
+                WorldBoxMod.LOGGER.info("[worldbox-postfx] 像素后处理{}（开关={}，光影={}）",
+                        pixelPost ? "已接入：最后一遍压像素格" : "直通",
+                        Config.PIXEL_POST_FX.get(), IrisCompat.active());
+            }
+            chain.setUniform("Pixelate", pixelPost ? 1.0F : 0.0F);
+            chain.setUniform("PixelScale", PIXEL_POST_SCALE);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             frames++;
             if (frames == 1 || frames % 120 == 0) {

@@ -1,6 +1,7 @@
 {
     "targets": [
-        "swap"
+        "swap",
+        "swap2"
     ],
     "passes": [
         {
@@ -11,7 +12,7 @@
         {
             "name": "worldbox:sandbox_fx",
             "intarget": "swap",
-            "outtarget": "minecraft:main",
+            "outtarget": "swap2",
             "uniforms": [
                 { "name": "Shock", "values": [ 0.0 ] },
                 { "name": "AtmosHaze", "values": [ 0.0 ] },
@@ -20,6 +21,15 @@
                 { "name": "PostDof", "values": [ 0.0 ] },
                 { "name": "AtmosTime", "values": [ 0.0 ] },
                 { "name": "Probe", "values": [ 0.0 ] }
+            ]
+        },
+        {
+            "name": "worldbox:sandbox_pixel",
+            "intarget": "swap2",
+            "outtarget": "minecraft:main",
+            "uniforms": [
+                { "name": "Pixelate", "values": [ 0.0 ] },
+                { "name": "PixelScale", "values": [ 4.0 ] }
             ]
         }
     ]

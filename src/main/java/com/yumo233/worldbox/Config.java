@@ -374,5 +374,19 @@ public class Config {
                     "Additive glow strength for the screen-space borders, default 0.25 (0 = off).")
             .defineInRange("client.irisTerritoryGlow", 0.25, 0.0, 1.0);
 
+    // ---- 像素化后处理（item 446 渲染拆分单）----
+    // 像素化后处理总开关。开着的时候，下面两种情况都做像素化：
+    // 不开光影包 = 现有的像素管线（低分辨率离屏缓冲 + 最近邻放大 + 调色板量化 + 抖动，
+    // 见 SandboxPixelRenderer 的类注释）；开光影包 = 光影处理完画面之后，由后期链的
+    // 最后一遍把整屏压成像素格（shaders/program/sandbox_pixel，作为最后一步接入）。
+    // 关掉 = 两种模式下都不做像素化：不开光影时回到无像素风的直画路径；光影下是纯光影画面。
+    // 开关每帧读取，来回切换只影响后续帧，不重建渲染资源、无残留。
+    public static final ModConfigSpec.BooleanValue PIXEL_POST_FX = CLIENT_BUILDER
+            .comment("像素化后处理总开关，默认开。",
+                    "开：不开光影时走现有像素管线；开光影时，在光影处理完画面之后、作为最后一步把整屏压成像素格。",
+                    "关：光影下不再叠加像素后处理（纯光影画面）；不开光影时回到无像素风的直画路径。",
+                    "可反复开关对比效果：切换只影响后续帧，不重建渲染资源、无残留。")
+            .define("client.pixelPostFx", true);
+
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
 }
