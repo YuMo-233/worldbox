@@ -415,6 +415,19 @@ tasks.named('test', Test).configure {
     }
 }
 
+// Item 447 P3：ArchiGenX ONNX 冷启动 + 批量生成性能压测。云端专用（GitHub Actions perf-bench job
+// 跑 ./gradlew archigenxBench）；本机一个 JVM 都不许起，别在本地跑这条。
+// 固定参数钉在 ArchigenxBench 里（seed_base=20261221、n=32、cell=1.0、打包模板轮转），
+// 读数只认 CI 日志的 BENCH 行。
+tasks.register('archigenxBench', JavaExec) {
+    group = 'verification'
+    description = 'ArchiGenX ONNX cold start + batch generation perf bench (Item 447 P3, CI only)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.yumo233.worldbox.tools.ArchigenxBench'
+    // 129 MB 模型 + onnxruntime 会话：显式钉堆，别让 runner 规格变化影响读数。
+    jvmArgs '-Xmx4g'
+}
+
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
     module {

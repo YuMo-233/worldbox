@@ -156,6 +156,12 @@ jobs:
       - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
         run: bash scripts/fetch-archigenx.sh
 
+      # Item 447 P3：模板库一致性门禁（静态、无 JVM）。worldbox 打包进 resources 的 5 份模板
+      # 必须与锁件 jar 自带模板逐字节一致 + schema 校验。jar 换件先被 fetch 脚本的 SHA-256 挡；
+      # 这条门管另一半：打包副本不许偏离锁件（ADR 0029）。
+      - name: 模板库一致性检查（打包 == 锁件 jar 自带）
+        run: python3 tools/check_archigenx_templates.py
+
       - name: Build with Gradle
         run: ./gradlew build --console=plain
 
@@ -310,3 +316,69 @@ jobs:
         with:
           name: archigenx-api-notes
           path: docs/reports/item-442-p0-api-notes.md
+
+  # Item 447 P3：ArchiGenX ONNX 冷启动 + 批量生成性能压测。云端专用（本机一个 JVM 都不许起）。
+  # 固定参数钉在 ArchigenxBench（seed_base=20261221、n=32、cell=1.0、打包模板轮转、-Xmx4g）；
+  # 读数 = CI 日志的 BENCH 行，artifact archigenx-bench 留档，报告逐字抄。
+  perf-bench:
+    name: perf-bench (ArchiGenX ONNX)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 修 gradlew 执行位
+        run: chmod +x gradlew
+
+      - name: 去掉本机专用的 org.gradle.java.home
+        run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 下载 yumoai 制品（build 已编译，复用）
+        uses: actions/download-artifact@v4
+        with:
+          name: yumoai-m2
+          path: ~/.m2/repository/com/yumo233/yumoai
+
+      - name: 确认 yumoai 制品就位
+        run: |
+          V=$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)
+          echo "build.gradle 要的 yumoai 版本：$V"
+          ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
+
+      # 与 build job 同一把锁（脚本常量 hash 锁 key；命中缓存时 fetch 脚本仍自核 SHA-256）。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
+        run: bash scripts/fetch-archigenx.sh
+
+      - name: 跑压测（ONNX 冷启动 + 批量生成 n=32）
+        run: |
+          set -o pipefail
+          ./gradlew archigenxBench --console=plain 2>&1 | tee bench.log
+
+      - name: 压测读数汇总（BENCH 行）
+        if: always()
+        run: grep -a "^BENCH" bench.log | tail -60 || true
+
+      - name: 上传压测留档
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archigenx-bench
+          path: bench.log
