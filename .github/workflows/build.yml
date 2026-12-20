@@ -214,8 +214,8 @@ jobs:
     runs-on: ubuntu-latest
     # 矩阵并行：512 / 1024 两档各占一个 job 同时跑，整轮墙钟只由最慢的一档决定，
     # 不再是两档串行相加（串行版实测整轮 27~46 分钟，1024 档单独就占 37~45 分钟）。
-    # 1024 档仍是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
-    # 按这个速率整档约需 37 分钟（512 档 6.1 分钟跑完 139 条）。
+    # 1024 档仍是最重的一档：用例已涨到约 213 条，整档耗时随之变长（下方 60 分钟步骤帽留余量）；
+    # 512 档实测 10~16 分钟，负载高会顶到旧的 15 分钟帽被杀，已抬到 25 留余量。
     # 每档的堆与步骤时间帽跟档位绑定（见下方 GameTest 步骤的 env/timeout 表达式）：1024 步骤帽 60、job 帽 90，
     # 堆抬到 10 GB 后 GC 抖动消失，整档约 37~45 分钟，60 分钟留足余量；
     # 不抬的话用例跑到一半会被 GitHub 掐掉（会被误判成"用例红"）。只调堆与时间帽，不动任何用例。
@@ -304,7 +304,7 @@ jobs:
       - name: GameTest sandbox.size=${{ matrix.sandbox }}
         env:
           # 1024 档（棋盘 1024×1024，是 512 档的 4 倍）在 4 GB 堆下跑到第 73 条左右
-          # 就抛 OutOfMemoryError: Java heap space（512 档同样 139 条用例 6.1 分钟跑完，
+          # 就抛 OutOfMemoryError: Java heap space（512 档同样约 213 条用例、实测 10~16 分钟跑完，
           # 说明不是用例红，是 1024 档工作集超过 4 GB）。这里单独给游戏 JVM 抬到 10 GB，
           # 并给 Netty/IO 的堆外直接内存封顶 2 GB（默认会跟着 -Xmx 走，不封的话 RSS 可能顶到 12 GB+）。
           # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。
@@ -312,7 +312,7 @@ jobs:
           # Item 476 第二步：矩阵档位改由 ci-scope 动态给出后，include 已移除，
           # 堆与步骤帽改为按 matrix.sandbox 直接取值，判据不变（1024 抬堆、512 维持 4 GB）。
           _JAVA_OPTIONS: ${{ matrix.sandbox == 1024 && '-Xmx10g -XX:MaxDirectMemorySize=2g' || env.GAMETEST_JAVA_OPTIONS }}
-        timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 15 }}
+        timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 25 }}
         run: |
           set -o pipefail
           ( sleep 480
