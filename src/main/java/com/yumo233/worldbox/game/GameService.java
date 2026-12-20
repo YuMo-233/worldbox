@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.host.HostGate;
+import com.yumo233.worldbox.sandbox.OnboardHintService;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
@@ -633,6 +634,8 @@ public final class GameService {
         player.sendSystemMessage(Component.literal(
                 "现在是选点阶段：左键点一下地面（或 /worldbox game place <x> <z>）立国，"
                         + "全员选完自动开跑。"));
+        // Item 486：首次进世界时主动广播一次操作引导（J/G/B 等按键），记过标记就不重复。
+        OnboardHintService.hintOnce(player);
     }
 
     /** 重建沙盘之前把人请出这一层（回主世界出生点），顺便把游戏模式还原。 */
