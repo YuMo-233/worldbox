@@ -153,7 +153,8 @@ public final class WorldboxTemplates {
                             + " 里有非五元组格：" + cell);
                 }
                 JsonElement blockId = cell.getAsJsonArray().get(3);
-                if (!blockId.isJsonString() || blockId.getAsString().isEmpty()) {
+                if (!blockId.isJsonPrimitive() || !blockId.getAsJsonPrimitive().isString()
+                        || blockId.getAsString().isEmpty()) {
                     throw new IllegalStateException("模板 " + id + " 的 parts." + role
                             + " 里 blockId 非法：" + cell);
                 }
