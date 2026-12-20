@@ -6,12 +6,19 @@
 # 判据在 terrain-biomes-gate.sh（png_stats：唯一颜色数 / 非黑比例 + 帧互异数）。
 # 本脚本只负责：建世界、进沙盘、冻结时间天气、按固定机位拍俯瞰图。相机一次都不动地拍完一组。
 #
-# 用法：ci/visual/scenario/worldbox/terrain-biomes.sh [输出目录]
+# 用法：ci/visual/scenario/worldbox/terrain-biomes.sh [语言标记 en_us|zh_cn | 输出目录]
+#   visual.yml 把 lang 当第一个场景参数传进来，$1 不能直接当输出目录——
+#   否则图落到 <仓库>/zh_cn/ 下，门禁按 $VB_SHOT_DIR 找图必缺图（three-cities.sh 2026-09 实踩）。
 set -uo pipefail
 
 # [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
-LANG_CODE="$(vb_lang_code "${1:-}")"
+OUT_ARG=""
+case "${1:-}" in
+    "") [ -n "${LANG_CODE:-}" ] || LANG_CODE="$(vb_lang_code)" ;;
+    en_us|zh_cn) LANG_CODE="$1" ;;
+    *) OUT_ARG="$1"; [ -n "${LANG_CODE:-}" ] || LANG_CODE="$(vb_lang_code)" ;;
+esac
 vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # 复用 three-cities.sh 的 helper（srv/tp/shot_valid/wait_plates_stable/进沙盘…），
@@ -20,7 +27,7 @@ export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/terrain-biomes}}"
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/terrain-biomes}}"
 mkdir -p "$OUT"
 
 echo "== 建世界（种子 $SEED，创造） =="
