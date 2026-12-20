@@ -133,7 +133,7 @@ public final class IrisLodCompat {
             long vptr = vertexBuilder.reserve(vertexCount * stride);
             // 整块清零：没显式写的属性（UV2 / Normal / mc_Entity / at_tangent / at_midBlock）都是 0
             for (int i = 0; i < vertexCount; i++) {
-                MemoryUtil.memSet(vptr + (long) i * stride, 0, stride);
+                MemoryUtil.memSet(vptr + (long) i * stride, (byte) 0, stride);
             }
             float[] pos = solid.positions;
             int[] col = solid.colors;
