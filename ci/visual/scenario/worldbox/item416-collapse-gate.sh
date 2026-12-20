@@ -112,7 +112,9 @@ fi
 
 echo ""
 echo "判据汇总：PASS $PASS_N / FAIL $FAIL_N / SKIP $SKIP_N"
-if [ "$FAIL_N" -eq 0 ] && [ "$PASS_N" -ge 12 ]; then
+# 有云端读数时要求 S + F 全过（15 条）；只跑静态 S 时 10 条即可。
+if [ -s "$RESULT" ]; then NEED=15; else NEED=10; fi
+if [ "$FAIL_N" -eq 0 ] && [ "$PASS_N" -ge "$NEED" ]; then
     echo "verdict=PASS"
     exit 0
 fi
