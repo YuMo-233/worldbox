@@ -1723,6 +1723,22 @@ body.form-hidden #selpanel {
     letter-spacing: 1px;
     white-space: nowrap;
 }
+.wb-legend-extra {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+}
+.wb-legend-more {
+    color: #9fb0c8;
+    white-space: nowrap;
+}
+/* Item 416：联盟图例默认 3 行，多出来的收进 .wb-legend-extra（高度压 0，行名字仍在 DOM 里供门禁
+   对账），并补一行「+N」。hover 时 Java 用 HudReveal 把高度 / 透明度推上来并藏掉「+N」，≤150ms；
+   减少动效走 /worldbox ui motion off。 */
 
 
 /* ==================== 上帝面板图标 / 悬停名 / 名字条（Item 245） ==================== */
@@ -2578,6 +2594,18 @@ body.wb-era-4 {
     align-items: baseline;
     gap: var(--wb-space-1);
 }
+.wb-throne-detail {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--wb-space-3);
+    overflow: hidden;
+    height: 0;
+    opacity: 0;
+}
+/* Item 416：王座明细默认高度压 0（不 display:none，#throne-troops 等仍在 DOM 里可读）；
+   hover 时 Java 按 HudReveal 进度把 height / opacity 一起推上来，≤150ms；
+   /worldbox ui motion off 时直达终态。 */
 .wb-throne-title {
     font-size: var(--wb-font-key);
     color: var(--wb-color-accent-primary);

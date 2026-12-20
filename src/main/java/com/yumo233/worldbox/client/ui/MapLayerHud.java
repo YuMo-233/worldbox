@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
@@ -40,6 +41,15 @@ public final class MapLayerHud {
     private static final String LINE_PREVIEW_CLASS = "wb-legend-line-preview";
     private static final String HIDDEN = "wb-hidden";
 
+    /** Item 416：图例默认只留 3 行；多出来的收进 hover 展开的溢出区，并补一行「+N」。 */
+    private static final int LEGEND_VISIBLE_ROWS = 3;
+    private static final String EXTRA_CLASS = "wb-legend-extra";
+    private static final String MORE_CLASS = "wb-legend-more";
+    private static final HudReveal LEGEND_REVEAL = new HudReveal();
+    private static Element legendExtra;
+    private static Element legendMore;
+    private static double legendRowHeight = -1.0d;
+
     private static Document doc;
     /** 上次写进 DOM 的「形态」：变了才重写，省一次重排。 */
     private static String writtenKey = "";
@@ -73,13 +83,14 @@ public final class MapLayerHud {
         List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
         String label = mode.label();
         String wanted = generation + "|" + label + "|" + rows;
-        if (wanted.equals(writtenKey)) {
-            return;
+        if (!wanted.equals(writtenKey)) {
+            writtenKey = wanted;
+            writeLine(label);
+            writeLegend(rows);
+            logStrategicPoints(snapshot, mode);
         }
-        writtenKey = wanted;
-        writeLine(label);
-        writeLegend(rows);
-        logStrategicPoints(snapshot, mode);
+        // 展开态每 tick 都要推进（hover 进 / 移出），与「内容变没变」无关。
+        updateLegendReveal(rows);
     }
 
     /** 拆掉整份文档（HUD 关掉、退出沙盘、断开连接时调）。 */
@@ -92,6 +103,10 @@ public final class MapLayerHud {
         generation = -1L;
         retryCooldown = 0;
         warned = false;
+        legendExtra = null;
+        legendMore = null;
+        legendRowHeight = -1.0d;
+        LEGEND_REVEAL.snap(false);
     }
 
     /** 按需建文档；页面还没解压出来时给一段冷却，别每 tick 都试一次。 */
@@ -147,7 +162,10 @@ public final class MapLayerHud {
         }
         legend.getClassList().remove(HIDDEN);
         legend.setTextContent("");
-        appendRows(doc, legend, rows);
+        legendExtra = null;
+        legendMore = null;
+        legendRowHeight = -1.0d;
+        appendRowsCapped(doc, legend, rows, LEGEND_VISIBLE_ROWS);
         logLegend(rows);
     }
 
@@ -159,35 +177,130 @@ public final class MapLayerHud {
      */
     public static void appendRows(Document document, Element legend, List<MapLayerLegend.Row> rows) {
         for (MapLayerLegend.Row row : rows) {
-            Element item = document.createElement("div");
-            item = legend.appendChild(item);
-            item.getClassList().add(ROW_CLASS);
-            Element swatch = document.createElement("span");
-            swatch = item.appendChild(swatch);
-            swatch.getClassList().add(SWATCH_CLASS);
-            swatch.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgb()) + ";");
-            if (row.colorArgbB() != 0) {
-                // 战争行：第二个色块是交战另一方，DOM 上紧挨着主色块，所以图例上「一对色块」照抄即可。
-                Element second = document.createElement("span");
-                second = item.appendChild(second);
-                second.getClassList().add(SWATCH_CLASS);
-                second.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgbB()) + ";");
-            }
-            Element name = document.createElement("span");
-            name = item.appendChild(name);
-            name.getClassList().add(NAME_CLASS);
-            name.setTextContent(row.name());
-            // Item 308：线型小样本（色盲辅助的图例侧读数，DOM 上能回读文字）。
-            Element preview = document.createElement("span");
-            preview = item.appendChild(preview);
-            preview.getClassList().add(LINE_PREVIEW_CLASS);
-            preview.setAttribute("data-line", row.lineStyle().id());
-            // Item 308 评审：图形字符后面跟中文名，图例回读才有可读文本；「无」的图形字符
-            // 本来就是空串，保持原样。
-            ColorBlindAid.LineStyle style = row.lineStyle();
-            preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
-                    : style.glyph() + " " + style.label());
+            appendOneRow(document, legend, row);
         }
+    }
+
+    /** Item 416：图例默认只画前 {@code limit} 行，其余行收进一个高度压 0 的溢出容器，再补一行「+N」。 */
+    private static void appendRowsCapped(Document document, Element legend,
+                                         List<MapLayerLegend.Row> rows, int limit) {
+        Element extra = null;
+        for (int i = 0; i < rows.size(); i++) {
+            Element target = legend;
+            if (i >= limit) {
+                if (extra == null) {
+                    extra = document.createElement("div");
+                    extra = legend.appendChild(extra);
+                    extra.getClassList().add(EXTRA_CLASS);
+                    legendExtra = extra;
+                }
+                target = extra;
+            }
+            appendOneRow(document, target, rows.get(i));
+        }
+        if (extra != null && rows.size() > limit) {
+            Element more = document.createElement("div");
+            more = legend.appendChild(more);
+            more.getClassList().add(MORE_CLASS);
+            more.setTextContent(HudText.tr("worldbox.maplayer.legend.more", rows.size() - limit));
+            legendMore = more;
+        }
+    }
+
+    private static void appendOneRow(Document document, Element legend, MapLayerLegend.Row row) {
+        Element item = document.createElement("div");
+        item = legend.appendChild(item);
+        item.getClassList().add(ROW_CLASS);
+        Element swatch = document.createElement("span");
+        swatch = item.appendChild(swatch);
+        swatch.getClassList().add(SWATCH_CLASS);
+        swatch.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgb()) + ";");
+        if (row.colorArgbB() != 0) {
+            // 战争行：第二个色块是交战另一方，DOM 上紧挨着主色块，所以图例上「一对色块」照抄即可。
+            Element second = document.createElement("span");
+            second = item.appendChild(second);
+            second.getClassList().add(SWATCH_CLASS);
+            second.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgbB()) + ";");
+        }
+        Element name = document.createElement("span");
+        name = item.appendChild(name);
+        name.getClassList().add(NAME_CLASS);
+        name.setTextContent(row.name());
+        // Item 308：线型小样本（色盲辅助的图例侧读数，DOM 上能回读文字）。
+        Element preview = document.createElement("span");
+        preview = item.appendChild(preview);
+        preview.getClassList().add(LINE_PREVIEW_CLASS);
+        preview.setAttribute("data-line", row.lineStyle().id());
+        // Item 308 评审：图形字符后面跟中文名，图例回读才有可读文本；「无」的图形字符
+        // 本来就是空串，保持原样。
+        ColorBlindAid.LineStyle style = row.lineStyle();
+        preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
+                : style.glyph() + " " + style.label());
+    }
+
+    // ------------------------------------------------------------------ Item 416：图例 hover 展开
+
+    /**
+     * 联盟多过 3 个时默认收起；hover 图例才把溢出区展开，长度 {@link HudReveal#DURATION_MS}（≤150ms），
+     * {@code /worldbox ui motion off} 时直达终态。溢出区不用 {@code display:none}，高度压 0 ——
+     * 溢出行的名字仍留在 DOM 里，{@link #logLegend} 的服务器对账读数不受影响。
+     */
+    private static void updateLegendReveal(List<MapLayerLegend.Row> rows) {
+        if (doc == null || legendExtra == null || rows.size() <= LEGEND_VISIBLE_ROWS) {
+            LEGEND_REVEAL.snap(false);
+            return;
+        }
+        Element legend = doc.getElementById(LEGEND_ID);
+        if (legend == null || legend.getClassList().contains(HIDDEN)) {
+            LEGEND_REVEAL.snap(false);
+            return;
+        }
+        double[] pointer = AuiHud.pointerGui();
+        boolean hover = pointer != null && AuiHud.insideRectFor(legend, pointer[0], pointer[1]);
+        long now = System.currentTimeMillis();
+        double progress = LEGEND_REVEAL.update(hover, now, AuiHud.hudMotionEnabled());
+        paintLegendExtra(progress, rows);
+    }
+
+    private static void paintLegendExtra(double progress, List<MapLayerLegend.Row> rows) {
+        double p = Math.max(0.0d, Math.min(1.0d, progress));
+        if (legendRowHeight <= 0.0d) {
+            for (Element node : doc.getElementsByClassName(ROW_CLASS)) {
+                Element.DOMRect rect = node == null ? null : node.getBoundingClientRect();
+                if (rect != null && rect.height > 0.0d) {
+                    legendRowHeight = rect.height;
+                    break;
+                }
+            }
+            if (legendRowHeight <= 0.0d) {
+                legendRowHeight = 16.0d;
+            }
+        }
+        int extraCount = rows.size() - LEGEND_VISIBLE_ROWS;
+        double natural = legendRowHeight * Math.max(1, extraCount);
+        setInline(legendExtra, "height", oneDecimal(natural * p) + "px");
+        setInline(legendExtra, "opacity", clampedProgressText(p));
+        if (legendMore != null) {
+            setInline(legendMore, "display", p > 0.0005d ? "none" : "block");
+        }
+    }
+
+    private static void setInline(Element element, String property, String value) {
+        if (element == null) {
+            return;
+        }
+        if (value.equals(element.getInlineStylePropertyValue(property))) {
+            return;
+        }
+        element.setInlineStyleProperty(property, value);
+    }
+
+    private static String oneDecimal(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    private static String clampedProgressText(double value) {
+        return String.format(Locale.ROOT, "%.2f", Math.max(0.0d, Math.min(1.0d, value)));
     }
 
     /**

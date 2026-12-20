@@ -14,16 +14,17 @@
     [royal] coronation start/stage/end ...                                  ← 加冕演出（≤3s）
     [royal] bulletin line=.. numbers=..                                    ← 战报演出
 -->
+<!-- 王座顶栏（Item 373 / 416）：常态只留一行「陛下 + 国名 + 纪元 + 在位」，兵 / 粮 / 民心收进
+     hover 展开明细。明细行不用 display:none 而是高度压 0——#throne-troops 等仍留在 DOM 里，
+     item373 门禁回读数字不受影响；展开长度走 HudReveal（≤150ms），减少动效开关一关就直达终态。 -->
 <div id="wb-throne" class="wb-throne wb-hidden">
-    <div class="wb-throne-row">
+    <div class="wb-throne-row wb-throne-line" id="throne-line">
         <span class="wb-throne-title" id="throne-title"></span>
         <span class="wb-throne-nation" id="throne-nation"></span>
         <span class="wb-throne-era" id="throne-era"></span>
-    </div>
-    <div class="wb-throne-row">
         <span class="wb-throne-reign" id="throne-reign"></span>
     </div>
-    <div class="wb-throne-row">
+    <div class="wb-throne-row wb-throne-detail" id="throne-detail">
         <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-troops-label"></span><span class="wb-throne-num" id="throne-troops"></span></span>
         <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-food-label"></span><span class="wb-throne-num" id="throne-food"></span></span>
         <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-mood-label"></span><span class="wb-throne-num" id="throne-mood"></span></span>
@@ -31,7 +32,7 @@
 </div>
 <div id="wb-coronation" class="wb-coronation wb-hidden">
     <div id="coronation-seat" class="wb-coronation-seat"></div>
-    <img id="coronation-crown" class="wb-coronation-crown" src="/worldbox/icons/crown.png" alt="">
+    <img id="coronation-crown" class="coronation-crown" src="/worldbox/icons/crown.png" alt="">
     <div id="coronation-seal" class="wb-coronation-seal"></div>
     <div id="coronation-line" class="wb-coronation-line"></div>
 </div>

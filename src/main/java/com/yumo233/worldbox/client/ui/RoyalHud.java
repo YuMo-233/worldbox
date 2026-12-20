@@ -50,6 +50,11 @@ public final class RoyalHud {
 
     private static String throneKey = "";
 
+    /** Item 416：王座明细的 hover 展开——常态一行，兵/粮/民心 hover 才展开；140ms，减少动效直达终态。 */
+    private static final HudReveal THRONE_REVEAL = new HudReveal();
+    private static long throneRevealGeneration = -1L;
+    private static double throneDetailHeight = -1.0d;
+
     private static int lastPhase = SimSnapshot.PHASE_IDLE;
     private static long lastDay = -1L;
     private static long startDay = -1L;
@@ -104,6 +109,7 @@ public final class RoyalHud {
         lastDay = day;
 
         updateThrone(snapshot, me, day, running);
+        updateThroneReveal(running && me != null);
         updateCoronation(me);
         updateBulletin(snapshot, me);
     }
@@ -126,6 +132,9 @@ public final class RoyalHud {
         tracker = null;
         trackerSelf = -1;
         bulletinStart = -1L;
+        throneRevealGeneration = -1L;
+        throneDetailHeight = -1.0d;
+        THRONE_REVEAL.snap(false);
     }
 
     private static boolean ensureDocument() {
@@ -199,6 +208,67 @@ public final class RoyalHud {
                 read("throne-troops"), read("throne-food"), read("throne-mood"));
         WorldBoxMod.LOGGER.info("[royal] throne-src nation={} troops={} food={} mood={} reignDays={} cities={}",
                 me.name(), me.totalTroops(), food, mood, t.reignDays(), count);
+    }
+
+    // ------------------------------------------------------------------ 王座明细 hover 展开（Item 416）
+
+    /**
+     * 常态只留一行「陛下 + 国名 + 纪元 + 在位」；兵 / 粮 / 民心收进 {@code #throne-detail}，
+     * hover 王座那一行才展开，长度 {@link HudReveal#DURATION_MS}（≤150ms），
+     * {@code /worldbox ui motion off} 时直达终态。
+     *
+     * <p>明细行不用 {@code display:none}，而是高度压 0 —— {@code #throne-troops} 等仍留在 DOM 里，
+     * item373 门禁回读数字不受影响。自然高度取常驻行的实测高，展开时按进度放大。</p>
+     */
+    private static void updateThroneReveal(boolean throneVisible) {
+        if (doc == null || !throneVisible) {
+            THRONE_REVEAL.snap(false);
+            return;
+        }
+        Element root = doc.getElementById("wb-throne");
+        Element detail = doc.getElementById("throne-detail");
+        if (root == null || detail == null) {
+            return;
+        }
+        if (throneRevealGeneration != generation) {
+            throneRevealGeneration = generation;
+            throneDetailHeight = -1.0d;
+            THRONE_REVEAL.snap(false);
+        }
+        double[] pointer = AuiHud.pointerGui();
+        boolean hover = pointer != null && AuiHud.insideRectFor(root, pointer[0], pointer[1]);
+        long now = System.currentTimeMillis();
+        double progress = THRONE_REVEAL.update(hover, now, AuiHud.hudMotionEnabled());
+        paintThroneDetail(detail, progress);
+    }
+
+    private static void paintThroneDetail(Element detail, double progress) {
+        double p = Math.max(0.0d, Math.min(1.0d, progress));
+        if (throneDetailHeight <= 0.0d) {
+            Element line = doc == null ? null : doc.getElementById("throne-line");
+            Element.DOMRect rect = line == null ? null : line.getBoundingClientRect();
+            throneDetailHeight = rect == null || rect.height <= 0.0d ? 18.0d : rect.height;
+        }
+        setInline(detail, "height", oneDecimal(throneDetailHeight * p) + "px");
+        setInline(detail, "opacity", clamped(p));
+    }
+
+    private static void setInline(Element element, String property, String value) {
+        if (element == null) {
+            return;
+        }
+        if (value.equals(element.getInlineStylePropertyValue(property))) {
+            return;
+        }
+        element.setInlineStyleProperty(property, value);
+    }
+
+    private static String oneDecimal(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    private static String clamped(double value) {
+        return String.format(Locale.ROOT, "%.2f", Math.max(0.0d, Math.min(1.0d, value)));
     }
 
     // ------------------------------------------------------------------ 加冕演出
