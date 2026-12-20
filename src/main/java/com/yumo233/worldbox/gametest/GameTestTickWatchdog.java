@@ -123,7 +123,11 @@ public final class GameTestTickWatchdog {
                 return;
             }
             long now = System.nanoTime();
-            long startedAt = tickStartNanos;
+            // 基准取「本 tick 开始」和「最近一次排空有进展」里更晚的那个：
+            // 清场是单个 tick 内长时间落笔（CityBuilder 每轮排空都会刷新心跳），
+            // 只要还在推进就说明没卡死，不能按 tick 起点算卡了多久。
+            long startedAt = Math.max(tickStartNanos,
+                    com.yumo233.worldbox.build.CityBuilder.lastDrainProgressNanos());
             long stalledMillis = (now - startedAt) / 1_000_000L;
             if (stalledMillis < TIMEOUT_MILLIS) {
                 continue;

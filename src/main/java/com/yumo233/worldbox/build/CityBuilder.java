@@ -1095,7 +1095,9 @@ public final class CityBuilder {
         int total = 0;
         int guard = 0;
         while (!state.queue.isEmpty() && guard++ < maxRounds) {
-            total += drain(level, state, MAX_BLOCKS_PER_TICK, deadline);
+            int before = state.queue.size();
+            int appliedThisRound = drain(level, state, MAX_BLOCKS_PER_TICK, deadline);
+            total += appliedThisRound;
             // 唯一收口：墙钟到点。到点时队列还没空，由下面按 failIfNotEmpty 决定
             // 是抛异常（清场）还是把剩余留给调用方（flush）。
             if (System.nanoTime() >= deadline) {
@@ -1106,6 +1108,20 @@ public final class CityBuilder {
             // 全程非阻塞（tick + pollTask，绝不 getChunk 等结果），所以可以放心循环。
             if (pumpChunks) {
                 pumpChunkPipeline(level);
+            }
+            if (appliedThisRound > 0 || state.queue.size() < before) {
+                // 还在落笔：刷新心跳，让 tick 看门狗知道这里是「忙」不是「卡」。
+                lastDrainProgressNanos = System.nanoTime();
+                continue;
+            }
+            // 这一轮一格都没落笔：剩下的格子全卡在「区块还没生成」。区块生成在后台
+            // worker 线程跑，实测单块 60~174 ms，光靠空转烧 CPU 只会跟 worker 抢核、
+            // 反而更慢。这里让出 1 ms，把时间片交给 worker，下一轮再来试。
+            try {
+                Thread.sleep(1L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             }
         }
         int remaining = state.queue.size();
@@ -1143,16 +1159,34 @@ public final class CityBuilder {
     }
 
     /** 排空轮次的安全上限，纯粹防「队列只增不减」的兜底守卫，正常到不到。 */
-    private static final int DRAIN_MAX_ROUNDS = 20_000;
+    private static final int DRAIN_MAX_ROUNDS = 400_000;
+
+    /**
+     * 最近一次「排空有进展」的时刻（{@link System#nanoTime()}），给 GameTest 的 tick 看门狗做存活心跳。
+     *
+     * <p>看门狗按「server 线程多久没动静」判卡死，而清场是在<b>单个 tick 内</b>长时间干活：
+     * 只要还在落笔就说明没卡，不该被杀。所以每轮排空有进展就刷新这个时间戳，看门狗取
+     * {@code max(本 tick 开始时刻, 这个时间戳)} 当基准 —— 有进展就一直续命，真卡住才判失败。</p>
+     */
+    private static volatile long lastDrainProgressNanos;
+
+    /** GameTest 看门狗用：最近一次排空有进展的时刻（{@link System#nanoTime()}）；0 = 还没跑过排空。 */
+    public static long lastDrainProgressNanos() {
+        return lastDrainProgressNanos;
+    }
 
     /**
      * 清场路径（{@link #clearAll} / {@link #resetTracking}）的墙钟上限（毫秒）。
      *
      * <p>清场必须当场排空（GameTest 没有后续 tick 帮忙收尾），所以预算给得宽：区块是冷的、
-     * 要靠管线现生成时，512 沙盘上千个区块也得留够时间。真正兜底的是 tick 看门狗，
-     * 那条按墙钟算、超时直接 dump 栈并判失败，不会让这里无限等下去。</p>
+     * 要靠管线现生成时，512 沙盘上千个区块也得留够时间（区块并行生成，实测远用不到这么多）。</p>
+     *
+     * <p><b>这个值必须小于 tick 看门狗阈值的 1/3</b>：{@code freshGame} 在同一个 server tick 里
+     * 连调 {@code clearAll} + {@code resetTracking}（两个都走这条预算），若两者都跑满，总耗时
+     * 就是 2 倍预算；看门狗按「单条 tick 卡多久」算，被两次预算叠加触发就会把正常慢启动误判成
+     * 卡死、直接 halt。留三倍余量，保证「预算用尽抛异常」永远先于「看门狗 halt」。</p>
      */
-    private static final long DRAIN_BUDGET_MILLIS = 120_000L;
+    private static final long DRAIN_BUDGET_MILLIS = 60_000L;
 
     /** 泵区块管线时单轮最多执行多少个主线程任务，防任务队列自我增殖时停不下来。 */
     private static final int PUMP_MAX_TASKS = 100_000;
