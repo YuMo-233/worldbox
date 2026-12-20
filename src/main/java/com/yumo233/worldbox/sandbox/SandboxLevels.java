@@ -24,12 +24,9 @@ import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.progress.ChunkProgressListener;
 import net.minecraft.server.level.progress.LoggerChunkProgressListener;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.CustomSpawner;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -42,6 +39,7 @@ import net.minecraft.world.level.storage.ServerLevelData;
 
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+import com.yumo233.worldbox.worldgen.SandboxBiomeSources;
 
 /**
  * 沙盘那一层的「拆了重建」工具。
@@ -501,9 +499,6 @@ public final class SandboxLevels {
     }
 
     private static LevelStem stem(MinecraftServer server) {
-        Holder<Biome> plains = server.registryAccess()
-                .registryOrThrow(Registries.BIOME)
-                .getHolderOrThrow(Biomes.PLAINS);
         Holder<DimensionType> dimensionType =
                 server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE)
                         .getHolder(SandboxDimension.ID).orElse(null);
@@ -514,7 +509,7 @@ public final class SandboxLevels {
             return null;
         }
         return new LevelStem(dimensionType,
-                new SandboxChunkGenerator(new FixedBiomeSource(plains), noiseSettings));
+                new SandboxChunkGenerator(SandboxBiomeSources.create(server.registryAccess()), noiseSettings));
     }
 
     /**

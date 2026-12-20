@@ -101,6 +101,8 @@
    `dimension_type` / `noise_settings`）新建 `ServerLevel`，用
    `Util.backgroundExecutor()` 当 dispatcher —— 必须是真的线程池，传 `server` 会活锁
    （第一批 `SandboxLevelFixture` 踩过的坑）。`new DerivedLevelData(...)` 包世界数据。
+   这里的 `FixedBiomeSource(plains)` 是本报告实测用的群系源；沙盘重建使用
+   `SandboxBiomeSources.create(...)`，从原版主世界的 multi-noise 预设里只保留平原、森林、沙漠。
 4. `generator.setGameSeed(seed, registries)`：`SandboxChunkGenerator` 自建
    `RandomState.create(noiseSettings.value(), registryAccess.lookupOrThrow(NOISE), seed)`，
    并在 `fillFromNoise` / `buildSurface` / `getBaseHeight` / `getBaseColumn` 里把调用方传进来的

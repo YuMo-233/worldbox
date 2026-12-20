@@ -19,10 +19,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.progress.LoggerChunkProgressListener;
 import net.minecraft.Util;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.Biomes;
-import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -37,6 +34,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+import com.yumo233.worldbox.worldgen.SandboxBiomeSources;
 
 /**
  * GameTest 专用：给测试环境补建沙盘维度那一层。
@@ -115,10 +113,6 @@ public final class SandboxLevelFixture {
 
     private static ServerLevel create(MinecraftServer server) {
         try {
-            Holder<Biome> plains = server.registryAccess()
-                    .registryOrThrow(Registries.BIOME)
-                    .getHolderOrThrow(Biomes.PLAINS);
-
             // 维度类型 + 噪声配置都是数据包注册的，worldgen 层在 GameTestServer 里是齐的。
             Holder<DimensionType> dimensionType =
                     holder(server, Registries.DIMENSION_TYPE, SandboxDimension.ID, "维度类型");
@@ -129,7 +123,7 @@ public final class SandboxLevelFixture {
             }
 
             SandboxChunkGenerator generator =
-                    new SandboxChunkGenerator(new FixedBiomeSource(plains), noiseSettings);
+                    new SandboxChunkGenerator(SandboxBiomeSources.create(server.registryAccess()), noiseSettings);
             LevelStem stem = new LevelStem(dimensionType, generator);
 
             Path levelDir = server.getWorldPath(LevelResource.ROOT)

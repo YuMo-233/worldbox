@@ -21,6 +21,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -886,19 +888,22 @@ public final class SimHost {
             if (cached != null) {
                 return cached;
             }
-            if (!this.level.hasChunk(blockX >> 4, blockZ >> 4)) {
-                // 未加载区块不能在这里同步读——会卡死服务器主线程；当作无危害，等人走进已加载区再算。
+            // 只碰已经在内存里、已升到 FULL 的区块：hasChunk 对正在加载的区块也可能为真，
+            // 这时 getHeight/getBlockState 会在主线程同步等待区块生成，反过来把服务器线程卡死。
+            // getChunkNow 非阻塞，拿不到就当无危害，等人走进已加载区再算。
+            LevelChunk chunk = this.level.getChunkSource().getChunkNow(blockX >> 4, blockZ >> 4);
+            if (chunk == null || chunk.getPersistedStatus() != ChunkStatus.FULL) {
                 this.hazardCache.put(key, SimHazardRules.Kind.SAFE);
                 return SimHazardRules.Kind.SAFE;
             }
-            int top = this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
+            int top = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
             // 只扫地表附近几格：够判岩浆 / 火 / 深水，又别让寻路每次探测拖死主线程。
             int from = Math.min(this.level.getMaxBuildHeight() - 1, top + 2);
             int to = Math.max(this.level.getMinBuildHeight(), top - 4);
             boolean fire = false;
             int water = 0;
             for (int y = from; y >= to; y--) {
-                BlockState state = this.level.getBlockState(new BlockPos(blockX, y, blockZ));
+                BlockState state = chunk.getBlockState(new BlockPos(blockX, y, blockZ));
                 if (state.is(Blocks.LAVA)) {
                     this.hazardCache.put(key, SimHazardRules.Kind.LAVA);
                     return SimHazardRules.Kind.LAVA;
@@ -929,12 +934,14 @@ public final class SimHost {
             if (cached != null) {
                 return cached;
             }
-            if (!this.level.hasChunk(blockX >> 4, blockZ >> 4)) {
+            // 同 hazardAt：只用非阻塞的 getChunkNow 拿已升到 FULL 的区块，避免主线程同步等生成。
+            LevelChunk chunk = this.level.getChunkSource().getChunkNow(blockX >> 4, blockZ >> 4);
+            if (chunk == null || chunk.getPersistedStatus() != ChunkStatus.FULL) {
                 // 未加载区块返回 0，和正常地表形成落差，寻路不会往未加载区钻。
                 this.surfaceCache.put(key, 0);
                 return 0;
             }
-            int y = this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ) - 1;
+            int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ) - 1;
             this.surfaceCache.put(key, y);
             return y;
         }

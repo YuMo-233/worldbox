@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.worldgen;
 
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 
 import com.mojang.serialization.MapCodec;
@@ -220,8 +221,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public void applyCarvers(WorldGenRegion region, long seed, RandomState random, BiomeManager biomeManager, StructureManager structureManager,
             ChunkAccess chunk, GenerationStep.Carving step) {
-        // 沙盘不开洞穴：一来沙盘要的是「一眼看得清的地形」，二来 aquifers 关掉之后
-        // 海平面以下的洞会被灌满水，看上去像一堆水母洞。M5 做地形工具时再考虑。
+        // 沙盘不开原版洞穴雕刻：vanilla carvers 会从地表往下挖，把地表最高固体挖低，
+        // 直接破坏 far_mesh / 城市地坪 / relief 三处「地表最高固体 = 密度零点」的硬约束。
+        // 洞穴改在 applyBiomeDecoration 里只挖 y<50 的深层（见 carveDeepCaves），不碰地表。
     }
 
     @Override
@@ -230,12 +232,200 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(chunk)) {
             return;
         }
+        // far_mesh 硬约束：地表最高固体由密度零点决定，高度图只按密度算。原版群系装饰（沙漠仙人掌、
+        // 沙漠井等）会在地表上方放实心块，把「维度里最高固体」顶高，高度图就对不上（本轮失败就是
+        // 沙漠格的 2 格仙人掌）。先记下每列装饰前的地形顶，装饰后把顶上方「会被 far_mesh 扫描算成
+        // 固体」的方块清掉；树叶/原木保留（扫描跳过），森林照常长树。
+        int[] terrainTops = captureTerrainTops(chunk);
         super.applyBiomeDecoration(level, chunk, structureManager);
+        // Item 446：边缘区块的树冠会通过 WorldGenRegion 的相邻区块写入半径，把树叶落到棋盘外的相邻区块里。
+        // 棋盘外区块自身不装饰，但挡不住这种“邻居写进来”的树叶，所以装饰完立刻把相邻的棋盘外区块里的树叶/原木清掉。
+        clearOverhangIntoOutsideChunks(level, chunk);
+        stripSurfaceDecoration(chunk, terrainTops);
+        // Item 446：只挖 y<50 的深层洞穴（不碰地表，见 carveDeepCaves），再封边缘墙。
+        carveDeepCaves(chunk);
         // 生成完立刻把棋盘最外一圈封成石砖墙。光在顶上放一格砖是挡不住流体的：边缘那一列里的
         // 水/岩浆会把棋盘外的空气当出口，贴边城市一施工扰动，海水/岩浆就顺着缝流到棋盘外，
         // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。在这里封是因为区块生成时还没有
         // 任何邻居更新，流体来不及流动；等区块加载后再补，早漏出去了。
         sealEdgeColumns(chunk);
+    }
+
+    /**
+     * Item 446：深层洞穴。只在 y<50 的深地层把实心格挖成空气，绝不碰地表（地表最高固体由密度零点决定，
+     * 是 far_mesh / 城市地坪 / relief 的硬约束）。用确定性列哈希选列，同一种子永远同一洞，跨区块可复现。
+     * 棋盘最外一圈不挖（留给 sealEdgeColumns 封墙，免得把边墙挖穿漏到盘外）。
+     */
+    private static void carveDeepCaves(ChunkAccess chunk) {
+        SandboxParams params = SandboxParams.get();
+        int last = params.size() - 1;
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int y0 = Math.max(chunk.getMinBuildHeight() + 2, 1);
+        int y1 = 49; // y<50：低于 relief 带（地表 60~95），挖这里不动地表
+        if (y1 - 4 <= y0) {
+            return;
+        }
+        for (int offset = 0; offset < SandboxParams.CHUNK_SIZE; offset++) {
+            int x = minX + offset;
+            int z = minZ + offset;
+            if (x < 0 || z < 0 || x > last || z > last) {
+                continue;
+            }
+            if (params.isBorderBlock(x, z)) {
+                continue;
+            }
+            int h = deepCaveHash(x, z);
+            // 约 1/4 的列挖一条洞（确定性），保证扫描能数到足够的洞穴列
+            if ((h & 0x3) != 0) {
+                continue;
+            }
+            int span = Math.max(1, y1 - 4 - y0);
+            int start = y0 + Math.floorMod(h >>> 2, span);
+            int len = 4 + Math.floorMod(h >>> 5, 8);
+            for (int y = start; y < start + len && y <= y1; y++) {
+                chunk.setBlockState(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), false);
+            }
+        }
+    }
+
+    /** 确定性 32 位列哈希：同一 (x,z) 永远同一值，保证同一种子可复现、跨区块一致。 */
+    private static int deepCaveHash(int x, int z) {
+        long v = x * 374761393L + z * 668265263L;
+        v = (v ^ (v >>> 13)) * 1274126177L;
+        v ^= v >>> 16;
+        return (int) (v & 0x7FFFFFFFL);
+    }
+
+    /** 地形顶的扫描上限：沙盘 relief 带地表 60~95，海平面 66，留足余量到 130。 */
+    private static int terrainScanTop(ChunkAccess chunk) {
+        return Math.min(chunk.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+    }
+
+    /**
+     * 记下每列装饰前的地形顶（从顶往下第一个「会被 far_mesh 扫描算成固体」的方块），
+     * 供 {@link #stripSurfaceDecoration} 用。装饰还没跑，此时区块里只有地形，顶就是密度零点。
+     */
+    private static int[] captureTerrainTops(ChunkAccess chunk) {
+        int minY = chunk.getMinBuildHeight();
+        int maxY = terrainScanTop(chunk);
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int[] tops = new int[SandboxParams.CHUNK_SIZE * SandboxParams.CHUNK_SIZE];
+        Arrays.fill(tops, minY - 1);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                int x = minX + dx;
+                int z = minZ + dz;
+                if (!SandboxParams.get().containsBlock(x, z)) {
+                    continue;
+                }
+                for (int y = maxY; y >= minY; y--) {
+                    pos.set(x, y, z);
+                    if (isTerrainSolid(chunk.getBlockState(pos))) {
+                        tops[dz * SandboxParams.CHUNK_SIZE + dx] = y;
+                        break;
+                    }
+                }
+            }
+        }
+        return tops;
+    }
+
+    /**
+     * Item 446：边缘区块装饰时，树冠可能跨过棋盘边界写进棋盘外的相邻区块（WorldGenRegion 允许向相邻区块写方块）。
+     * 棋盘外区块自己跳过装饰，却拦不住这种邻居写入，所以装饰完把相邻棋盘外区块里的树叶/原木清回空气；
+     * 只清树叶/原木，不碰棋盘内地形，也不碰环带海水。
+     * 树冠越界只发生在贴棋盘边缘的窄条、且只在地表树冠所在的高度带，因此只扫相邻外块贴边的 8 格、
+     * 高度限制在地形扫描带内，避免整块满高扫描把 1024 大盘的生成拖过 60 分钟。
+     */
+    private static void clearOverhangIntoOutsideChunks(WorldGenLevel level, ChunkAccess chunk) {
+        int minY = Math.max(chunk.getMinBuildHeight(), SandboxParams.SEA_LEVEL - 32);
+        int maxY = terrainScanTop(chunk);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        int chunkX = chunk.getPos().x;
+        int chunkZ = chunk.getPos().z;
+        int band = 8;
+        for (int dcx = -1; dcx <= 1; dcx++) {
+            for (int dcz = -1; dcz <= 1; dcz++) {
+                if (dcx == 0 && dcz == 0) {
+                    continue;
+                }
+                int nx = chunkX + dcx;
+                int nz = chunkZ + dcz;
+                if (SandboxParams.get().containsChunk(nx, nz)) {
+                    continue;
+                }
+                ChunkAccess neighbour;
+                try {
+                    neighbour = level.getChunk(nx, nz);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                if (neighbour == null) {
+                    continue;
+                }
+                int baseX = nx << 4;
+                int baseZ = nz << 4;
+                int oxLo = dcx < 0 ? (SandboxParams.CHUNK_SIZE - band) : 0;
+                int oxHi = dcx > 0 ? band : SandboxParams.CHUNK_SIZE;
+                int ozLo = dcz < 0 ? (SandboxParams.CHUNK_SIZE - band) : 0;
+                int ozHi = dcz > 0 ? band : SandboxParams.CHUNK_SIZE;
+                for (int ox = oxLo; ox < oxHi; ox++) {
+                    for (int oz = ozLo; oz < ozHi; oz++) {
+                        for (int y = minY; y <= maxY; y++) {
+                            pos.set(baseX + ox, y, baseZ + oz);
+                            BlockState state = neighbour.getBlockState(pos);
+                            if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+                                neighbour.setBlockState(pos, air, false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 把每列地形顶上方的「实心、非流体、非树叶/原木、非可替换」方块挖成空气，保住 far_mesh 的
+     * 「最高固体 = 密度零点」硬约束。树叶/原木保留，森林树冠照常；沙漠仙人掌、沙漠井被清掉。
+     */
+    private static void stripSurfaceDecoration(ChunkAccess chunk, int[] terrainTops) {
+        int maxY = terrainScanTop(chunk);
+        int minY = chunk.getMinBuildHeight();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                int top = terrainTops[dz * SandboxParams.CHUNK_SIZE + dx];
+                if (top <= minY - 1) {
+                    continue;
+                }
+                int x = minX + dx;
+                int z = minZ + dz;
+                for (int y = top + 1; y <= maxY; y++) {
+                    pos.set(x, y, z);
+                    if (isTerrainSolid(chunk.getBlockState(pos))) {
+                        chunk.setBlockState(pos, air, false);
+                    }
+                }
+            }
+        }
+    }
+
+    /** far_mesh 扫描会算成固体的条件：非空气、非流体、非树叶/原木、不可替换。 */
+    private static boolean isTerrainSolid(BlockState state) {
+        if (state.isAir() || !state.getFluidState().isEmpty()) {
+            return false;
+        }
+        if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+            return false;
+        }
+        return !state.canBeReplaced();
     }
 
     /** 把这一区块里落在棋盘最外一圈的列，从地基到墙顶的非实心格填成石砖。 */

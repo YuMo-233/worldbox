@@ -3,8 +3,8 @@
   "generator": {
     "type": "worldbox:sandbox",
     "biome_source": {
-      "type": "minecraft:fixed",
-      "biome": "minecraft:plains"
+      "type": "minecraft:multi_noise",
+      "preset": "minecraft:overworld"
     },
     "settings": "worldbox:sandbox"
   }
