@@ -51,7 +51,7 @@ CAMERAS = [
 PROBE_MIN_STD = 4.0
 # 相机落位后等网格稳定的秒数：region(0,0) 的面片是随区块加载逐步重建的
 # （日志里 2487 → 95533 → 7882 面就是重建过程），没稳就拍，on↔on2 会假性偏高。
-SETTLE_SECONDS = 25.0
+SETTLE_SECONDS = 12.0
 # region(0,0) 的保守世界包围盒（X/Z 各 0..256，Y 取 50..320 覆盖浮空/山体）。
 # 用来把差分裁到「这块地形在屏幕上占的像素」，把海面环、天空、HUD 全排除掉 ——
 # 否则 on↔on2 的 0.10 全是海面波浪 dither 和云在动，跟地形无关（上一轮的误判）。
@@ -169,6 +169,10 @@ def capture_trio(tag, pos, yaw, pitch):
     on2_path = os.path.join(SHOT_DIR, "lod440-%s-on2.png" % tag)
     # 顺序改成 on → on2 → off：on/on2 只隔 0.4 秒，网格来不及重建，
     # 「同一输入两次渲染一致」才真的在测可复现性，而不是在测网格收敛。
+    # 先拍一张丢弃：tp/等待之后第一帧常常还没把地形画进去（上一轮 on 的亮度
+    # std=20.8 明显低于 off/on2 的 26.2，就是「未完成 vs 完成」被当成闪烁）。
+    I.shot_to(os.path.join(SHOT_DIR, "lod440-%s-warmup.png" % tag))
+    time.sleep(1.0)
     I.shot_to(on_path)
     time.sleep(0.4)
     I.shot_to(on2_path)
