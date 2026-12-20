@@ -44,7 +44,8 @@
 - **game-test sandbox=512**：`214 GAME TESTS COMPLETE IN 12.53 min`、`All 214 required tests passed :)`、`BUILD SUCCESSFUL in 13m 28s`，真实 FAIL 为 0。
 - **game-test sandbox=1024**：`214 GAME TESTS COMPLETE IN 35.81 min`、`All 214 required tests passed :)`。
 - 本分支上此前两轮红（run 1734 未闭合字符串、run 1735 重复声明 `confirmed`）与一轮单测红（4 处断言、run 1737 宣战确认被闸门误拦）均已修复，最终全绿。
-- **最终 PR 头 `ae3c047a`**（run 1748，https://github.com/YuMo-233/worldbox/actions/runs/50579273471）：build ✓、game-test 1024 ✓；512 首跑与第一次重跑都被一条**与本改动无关的既有 flake** 打断（`Item432ReconnectGameTest` 崩 `worldbox:sandbox_heightmap may not be sent to the client`，另见 `cityplateresendisthrottledtofiveseconds` 时序竞态）——同一签名在 **master 自己的 run 1749（item494，不含本改动）也红**，证明是仓库级环境抖动而非本 PR 引入。第二次重跑 512 转绿：`216 GAME TESTS COMPLETE IN 11.40 min`、`All 216 required tests passed :)`（216 = 含 master 已并入的 item493/494 新增 2 条 GameTest）。PR #294 四项检查全 SUCCESS，`mergeable=MERGEABLE / mergeStateStatus=CLEAN`。
+- **报告提交 `0fb7c97c`（最终 PR 头，docs-only）**（run 1755，https://github.com/YuMo-233/worldbox/actions/runs/50586435894）：build ✓、game-test 512 ✓ `217 GAME TESTS COMPLETE IN 12.83 min` `All 217 required tests passed :)`、game-test 1024 ✓，四项检查全 SUCCESS，`mergeable=MERGEABLE / mergeStateStatus=CLEAN`。
+- **说明（仓库级环境抖动，非本 PR 引入）**：该头前的 512/1024 多次被**与本改动无关的既有 flake** 打断——`Item432ReconnectGameTest` 崩 `worldbox:sandbox_heightmap may not be sent to the client`，以及 `cityplateresendisthrottledtofiveseconds` 时序竞态（“4 秒就发了广播，应隔 ≥5 秒”）。同一 `sandbox_heightmap` 签名在 **master 自己的 run 1749（item494，完全不含本改动）也红**，可确证是仓库级环境抖动。重跑后本 PR 全部转绿；本改动自身逻辑在 run 1745（head `d074c2e6`）已全绿（214 用例）。
 
 ## 四、不变量自查
 
