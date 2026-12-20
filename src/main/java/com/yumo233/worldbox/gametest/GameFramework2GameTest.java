@@ -195,6 +195,12 @@ public class GameFramework2GameTest {
         int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
 
+        // 预热落点周边区块（同步 getChunk + 泵一遍区块管线）：#297 之后 drain 不再同步生成区块，
+        // 冷区块会让 placePlayer 内部的 flush 一格都铺不出来；本用例断言「落子即有方块」，
+        // 所以落子前先把两个落点周边的区块拉起来（与 CityPlateGameTest 的预热同款思路）。
+        warmChunksAround(sandbox, spotA[0], spotA[1]);
+        warmChunksAround(sandbox, spotB[0], spotB[1]);
+
         GameService.Outcome early = GameService.withdrawPlayer(b);
         check(!early.ok(), "没落过点时撤回应被拒，实际：" + early.message());
 
@@ -209,6 +215,9 @@ public class GameFramework2GameTest {
             }
         }
         check(oldCityId > 0, "A 落子后应有城");
+        // #297 之后 drain 非阻塞，区块冷时 placePlayer 内部的 flush 会铺 0 格就返回；
+        // 等区块生成、方块真正落笔之后再读账本（带 guard，防死循环）。
+        waitUntilPlaced(server, sandbox, sim, oldCityId);
         var origin = CityBuilder.originalOf(server, oldCityId);
         int blocks = CityBuilder.placedOf(server, oldCityId);
         check(!origin.isEmpty() && blocks > 0, "A 的城应铺出方块");
@@ -722,6 +731,56 @@ public class GameFramework2GameTest {
         source.recorder.messages.clear();
         server.getCommands().performPrefixedCommand(source.stack, command);
         return String.join("\n", source.recorder.messages);
+    }
+
+    /**
+     * 预热落点周边的区块（同步 getChunk，再泵一遍区块管线）。#297 之后 drain 不再同步生成区块，
+     * 冷区块会让 placePlayer 内部的 flush 一格都铺不出来；断言依赖「落子即有方块」的用例，
+     * 落子前先把落点 ±32 格（约 5×5 区块）的区块拉起来。与 CityPlateGameTest 的预热同款思路。
+     */
+    private static void warmChunksAround(ServerLevel sandbox, int x, int z) {
+        int fromX = (x - 32) >> 4;
+        int toX = (x + 32) >> 4;
+        int fromZ = (z - 32) >> 4;
+        int toZ = (z + 32) >> 4;
+        for (int cz = fromZ; cz <= toZ; cz++) {
+            for (int cx = fromX; cx <= toX; cx++) {
+                sandbox.getChunk(cx, cz);
+            }
+        }
+        pumpChunks(sandbox);
+    }
+
+    /** 泵区块管线（与 CityPlateGameTest#pumpChunks 同款）：tick 一次 + 排空主线程排队任务。 */
+    private static void pumpChunks(ServerLevel level) {
+        level.getChunkSource().tick(() -> true, true);
+        int guard = 0;
+        while (level.getChunkSource().pollTask() && guard++ < 100_000) {
+            // 排空主线程排队任务
+        }
+    }
+
+    /**
+     * 等这座城真正铺出方块：泵区块管线 + tick + flush 轮询，直到 placedOf > 0。
+     * #297 之后 drain 非阻塞，区块冷的时候 placePlayer 内部的 flush 会铺 0 格就返回
+     * （日志「排空 0 格后队列还剩 N 格（区块未就绪）」），方块要等后台管线生成区块后才落笔。
+     * 带轮数 guard 防死循环；一格没铺时让出 1ms 时间片（与 CityBuildGameTest 同款）。
+     */
+    private static void waitUntilPlaced(MinecraftServer server, ServerLevel sandbox, SimControl sim, int cityId) {
+        for (int i = 0; i < 2000; i++) {
+            if (CityBuilder.placedOf(server, cityId) > 0) {
+                return;
+            }
+            pumpChunks(sandbox);
+            CityBuilder.tick(server, sandbox, sim);
+            CityBuilder.flush(server, 64);
+            try {
+                Thread.sleep(1L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     private static void check(boolean condition, String message) {
