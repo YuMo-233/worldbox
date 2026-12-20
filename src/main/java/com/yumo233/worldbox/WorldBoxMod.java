@@ -154,6 +154,9 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
         NeoForge.EVENT_BUS.register(CityBuilder.class);
+        // GameTest 的 tick 级看门狗（安全网）：GameTest 超时是 tick 口径，server 线程卡在一条 tick 里时
+        // 那个超时永远触发不了，只能靠这道墙钟闸把卡死变成秒级失败 + 带线程栈的日志。只在 GameTestServer 上生效
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.gametest.GameTestTickWatchdog.class);
         // 模拟状态同步（M4）：给沙盘里的客户端发 SimSnapshot（ServerTickEvent.Post，有变化才发）
         NeoForge.EVENT_BUS.register(SimSyncService.class);
         // 选点栅格同步（M6）：进沙盘 / 进选点模式时给客户端发合法性栅格（一次性，不常推）
