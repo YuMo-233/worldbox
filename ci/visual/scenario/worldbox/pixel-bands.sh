@@ -224,10 +224,10 @@ shoot_band() { # name camX camZ targetVhh expectedBand [late_fill]
         fill_water -16 8 16 16    # 内环南边
         fill_water -16 -7 -8 7    # 内环西边
         fill_water 8 -7 16 7      # 内环东边
-        # 注水后给水落坑摊平的时间：流体在坑内持续再分布——实测 50s 时北边(z=-28)、
-        # 东边(x=+28)两段仍被掏空（水淌向南/西），约 85s 后四边才全湿且不再流动
-        # （坑被 95 底板与环脊围死，稳态后不流失）。等水摊到稳态再拍，别在再分布途中截图。
-        sleep 90
+        # 注水后给水落坑摊平的时间：流体在坑内持续再分布——实测 90s 时东(x=+28)、西(x=-28)
+        # 直边仍被掏空，约 120s 后(mid 档截图时)才见四边全湿且不再流动（坑被 95 底板与环脊
+        # 围死，稳态后不流失）。near 档必须等水摊到稳态再拍，留足余量取 150s。
+        sleep 150
     fi
     shot_valid "${name}-clean.png"
     srv '/worldbox ui hud on'
