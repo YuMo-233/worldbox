@@ -94,7 +94,10 @@ IDS=''
 for i in 1 2 3 4 5 6 7 8; do
     srv "/worldbox sim polity new 盟国$i"
     sleep 0.6
-    id=$(last_log '新建王国 #' | grep -oE '#[0-9]+' | tail -1 | tr -d '#')
+    # 回话形如「新建王国 #5 盟国1（旗色 #006600）」——只能从「新建王国 #N」里取 N，
+    # 直接 grep '#[0-9]+' 会把旗色当成编号（第一次跑就是这么把 sim stance 打到 006600 上的）。
+    id=$(last_log '\[worldbox\] sim polity new' | sed -nE 's/.*新建王国 #([0-9]+).*/\1/p' | tail -1)
+    [ -n "$id" ] || fail "第 $i 个新王国没有解析到编号：$(last_log '\[worldbox\] sim polity new')"
     IDS="$IDS $id"
     note "  新王国 #$id"
 done
@@ -103,10 +106,16 @@ if [ "$#" -lt 8 ]; then fail "新王国不足 8 个（$IDS）"; fi
 
 echo "== 摆 4 条互不相交的盟（每盟一行 → 图例 4 行 > 3） =="
 A=$1; B=$2; C=$3; D=$4; E=$5; F=$6; G=$7; Hh=$8
-srv "/worldbox sim stance $A $B alliance"
-srv "/worldbox sim stance $C $D alliance"
-srv "/worldbox sim stance $E $F alliance"
-srv "/worldbox sim stance $G $Hh alliance"
+# 回话里 count=1 才算成了：count=0 说明编号不存在，图例就不会超过 3 行。
+STANCE_OK=0
+for pair in "$A $B" "$C $D" "$E $F" "$G $Hh"; do
+    set -- $pair
+    r=$(vb_server_cmd "/worldbox sim stance $1 $2 alliance")
+    note "> sim stance $1 $2 alliance => $r"
+    case "$r" in *'count=1'*) STANCE_OK=$((STANCE_OK + 1)) ;; esac
+done
+data alliances_formed "$STANCE_OK"
+[ "$STANCE_OK" -eq 4 ] || fail "只摆成 $STANCE_OK/4 条盟，图例不会超过 3 行"
 srv '/worldbox sim tick 1'
 sleep 3
 log_text | grep -a 'sim stance' | tail -4 | sed 's/^/    /' | tee -a "$RESULT"
