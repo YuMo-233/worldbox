@@ -494,6 +494,19 @@ echo "== 档位三连（回字区） =="
 # 回字图关名牌：最远段整盘都在画面里，别的城的名牌会飘到方框上把采样点糊掉
 srv '/worldbox ui labels off'
 sleep 2
+# 拍图前重注水：注水到拍图之间隔着倾角归零（最长 120 秒）+ 探针，水会在这段里流失
+# （读回 60 秒时水还在 y=65，约 2 分钟后拍图时近段看到的就是干坑底）。近段看的是真水方块，
+# 故在拍图前紧注重水，保证四条直边水带贯通到 |x|≥22。
+echo "== 拍图前重注水（近段看真水，注水到拍图隔太久水会流失） =="
+fill_water -32 -32 31 -24 # 外环北边
+fill_water -32 24 31 31   # 外环南边
+fill_water -32 -23 -24 23 # 外环西边
+fill_water 24 -23 31 23   # 外环东边
+fill_water -16 -16 16 -8  # 内环北边
+fill_water -16 8 16 16    # 内环南边
+fill_water -16 -7 -8 7    # 内环西边
+fill_water 8 -7 16 7      # 内环东边
+sleep 3
 shoot_band near-vhh150-huizi "$HUI_X" "$HUI_Z" 150 '近段'
 shoot_band mid-vhh320-huizi "$HUI_X" "$HUI_Z" 320 '中远段'
 shoot_band far-vhh600-huizi "$HUI_X" "$HUI_Z" 600 '最远段'
