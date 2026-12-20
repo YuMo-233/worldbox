@@ -196,8 +196,8 @@ wait_band() { # 期望档位子串
     return 1
 }
 
-shoot_band() { # name camX camZ targetVhh expectedBand
-    local name="$1" cx="$2" cz="$3" target="$4" want="$5" y line
+shoot_band() { # name camX camZ targetVhh expectedBand [late_fill]
+    local name="$1" cx="$2" cz="$3" target="$4" want="$5" y line late_fill="${6:-}"
     y=$(vhh_to_y "$target")
     echo "== $name：相机 ($cx, $y, $cz) yaw180 pitch90（目标 vhh=$target） =="
     tp "$cx" "$y" "$cz" 180 90
@@ -213,6 +213,18 @@ shoot_band() { # name camX camZ targetVhh expectedBand
     srv '/worldbox ui panel off'
     # 聊天栏留言 10 秒才淡出，等够再拍，别把指令回显拍进去
     sleep 12
+    # 近段看真水方块：注水到拍图之间隔着等待，水会漏掉。在聊天淡出之后、截图之前
+    # 再紧注重注水一次，把注水到截图的间隔压到最短，保证四条直边水带贯通到 |x|≥22。
+    if [ "$late_fill" = "1" ]; then
+        fill_water -32 -32 31 -24 # 外环北边
+        fill_water -32 24 31 31   # 外环南边
+        fill_water -32 -23 -24 23 # 外环西边
+        fill_water 24 -23 31 23   # 外环东边
+        fill_water -16 -16 16 -8  # 内环北边
+        fill_water -16 8 16 16    # 内环南边
+        fill_water -16 -7 -8 7    # 内环西边
+        fill_water 8 -7 16 7      # 内环东边
+    fi
     shot_valid "${name}-clean.png"
     srv '/worldbox ui hud on'
     srv '/worldbox ui panel on'
@@ -507,7 +519,7 @@ fill_water -16 8 16 16    # 内环南边
 fill_water -16 -7 -8 7    # 内环西边
 fill_water 8 -7 16 7      # 内环东边
 sleep 3
-shoot_band near-vhh150-huizi "$HUI_X" "$HUI_Z" 150 '近段'
+shoot_band near-vhh150-huizi "$HUI_X" "$HUI_Z" 150 '近段' 1
 shoot_band mid-vhh320-huizi "$HUI_X" "$HUI_Z" 320 '中远段'
 shoot_band far-vhh600-huizi "$HUI_X" "$HUI_Z" 600 '最远段'
 
