@@ -76,10 +76,24 @@ jobs:
           echo "build.gradle 要的 yumoai 版本：$V"
           ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
+      # Item 476 第二步：GC 诊断同样吃三态判定。exempt（只改版本号且同提交已绿）时
+      # 连诊断 GameTest 都不跑；full/scoped 照跑 —— 本 workflow 是对 1024 档的专项
+      # 诊断（GC 停顿就是冲着 1024 档的内存压力来的），build.yml 里 scoped 的降级
+      # 规则（砍 1024）在这里不适用：诊断要的就是 1024 档的数据。
+      - name: Compute test scope (scripts/ci-scope.py)
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git fetch --no-tags --prune origin "+refs/heads/master:refs/remotes/origin/master"
+          python3 scripts/ci-scope.py --base origin/master --head HEAD --github-output
+
       # 诊断跑：1024 档、4 GB 堆、GC 日志落盘到 workspace。
       # 注意：_JAVA_OPTIONS 里的路径必须用 ${{ github.workspace }}（Actions 表达式）展开，
       # 写成 $GITHUB_WORKSPACE 会被原样传给 JVM（env 值不做 shell 变量展开），日志文件打不开。
       - name: GameTest 1024 -Xmx4g + GC 日志
+        if: steps.scope.outputs.scope != 'exempt'
         env:
           _JAVA_OPTIONS: "-Xmx4g -XX:MaxDirectMemorySize=2g -Xlog:gc*:file=${{ github.workspace }}/gc-1024.log:utctime,uptime,level,tags"
         timeout-minutes: 50
@@ -88,7 +102,7 @@ jobs:
 
       # OOM 会让上一步失败；GC 日志与 GameTest 日志必须照传，所以 if: always() 是硬要求。
       - name: 上传 GC 日志
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'exempt'
         uses: actions/upload-artifact@v4
         with:
           name: gc-1024
@@ -96,7 +110,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: 上传 GameTest 日志
-        if: always()
+        if: always() && steps.scope.outputs.scope != 'exempt'
         uses: actions/upload-artifact@v4
         with:
           name: gt-1024
