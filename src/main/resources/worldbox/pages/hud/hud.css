@@ -147,6 +147,27 @@
     --wb-shadow-panel: 0 8px 24px rgba(43, 36, 25, 0.35);
 }
 
+/* Item 415：全局「减少动效」回退 —— 两个入口，都把动效 token 归零：
+   ① 系统级 prefers-reduced-motion: reduce（浏览器 / 预览端）；
+   ② 游戏内设置项 /worldbox ui motion off → AuiHud 给每份 HUD 文档的 <body>
+      挂 wb-reduce-motion 类（见 AuiHud.setHudMotion / applyViewportTier）。
+   归零之后所有引用 token 的 transition 自动变 0ms，不必再给每条规则单写
+   「关掉过渡」那条规则；Java 驱动的展开（HudReveal）走同一个开关，瞬时到终态
+   （HudReveal.update 的 motion 参数）。机验判据：
+   src/test/java/com/yumo233/worldbox/client/ui/HudMotionFallbackTest.java
+   与 scripts/motion-mode-probe.mjs。 */
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --wb-motion-fast: 0ms;
+        --wb-motion-base: 0ms;
+    }
+}
+
+body.wb-reduce-motion {
+    --wb-motion-fast: 0ms;
+    --wb-motion-base: 0ms;
+}
+
 html,
 body {
     margin: 0;
