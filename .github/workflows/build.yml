@@ -205,6 +205,12 @@ jobs:
     name: game-test (sandbox=${{ matrix.sandbox }})
     # Item 476 第二步：矩阵档位由 ci-scope 的三态判定给出，见脚本与下方矩阵注释。
     needs: [build, ci-scope]
+    # Item 476 第二步：exempt 态 ci-scope 输出空数组 sandboxes=[]，而 GitHub 把空矩阵
+    # 展开成「零个 job」后会把整个 run 标成 failure——run 50581626532 实证：build /
+    # test-scope / 签名三个 job 全绿、game-test job 根本不存在，run 仍红。所以跳过改用
+    # job 级 if 实现：exempt 态本 job 直接 skipped（UI 显示 skipped），run 保持绿、只出包
+    # （口径 3 的本意）。full/scoped 不受影响：条件为真，矩阵照常按 sandboxes 展开。
+    if: needs.ci-scope.outputs.scope != 'exempt'
     runs-on: ubuntu-latest
     # 矩阵并行：512 / 1024 两档各占一个 job 同时跑，整轮墙钟只由最慢的一档决定，
     # 不再是两档串行相加（串行版实测整轮 27~46 分钟，1024 档单独就占 37~45 分钟）。
