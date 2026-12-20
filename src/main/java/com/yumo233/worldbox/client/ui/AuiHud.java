@@ -1190,6 +1190,37 @@ public final class AuiHud {
                 && y >= rect.y && y < rect.y + rect.height;
     }
 
+    /** Item 416：王座栏 / 联盟图例复用状态条那套「减少动效」开关（{@code /worldbox ui motion on|off}）。 */
+    static boolean hudMotionEnabled() {
+        return hudMotion;
+    }
+
+    /**
+     * Item 416：当前指针的 GUI 坐标（云端 Xvfb 真鼠标冻结，走 {@code /worldbox view ctlhover} 注入）；
+     * {@code null} = 没有指针。与 {@link #updateReveal()} 同一条口径，王座 / 图例不另起一套。
+     */
+    static double[] pointerGui() {
+        if (hoverProbeActive()) {
+            return new double[]{hoverProbeX, hoverProbeY};
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen == null
+                && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
+            return new double[]{
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())
+            };
+        }
+        return null;
+    }
+
+    /** Item 416：hover 判定复用状态条的几何口径（{@code display:none} 不算命中）。 */
+    static boolean insideRectFor(Element element, double x, double y) {
+        return insideRect(element, x, y);
+    }
+
     private static void setInline(Element element, String property, String value) {
         if (element == null) {
             return;
