@@ -99,7 +99,7 @@ public final class IrisLodCompat {
     }
 
     /**
-     * 把 {@code map.solid()} 的前 {@link #MAX_QUADS} 个四边形按 TERRAIN 格式编码成一个 VBO。
+     * 把 {@code map.region(0,0)}（一角地形面片）的前 {@link #MAX_QUADS} 个四边形按 TERRAIN 格式编码成 VBO。
      *
      * <p>步长直接问 {@link IrisVertexFormats#TERRAIN} 要，不写死；只填 Position（偏移 0）和
      * Color（紧跟其后的 4 字节），其余属性（UV2 / Normal / mc_Entity / at_tangent / at_midBlock）
@@ -111,7 +111,10 @@ public final class IrisLodCompat {
             return terrainBuf;
         }
         closeBuffer();
-        FarGeometry solid = map.solid();
+        // 取一块「远景地形」：region(0,0) 是沙盘一个角上的地形面片，在 1024 沙盘、
+        // 渲染距离 20（≈320 格）的俯瞰机位下整块都落在原版渲染距离之外 —— 干净的远景区，
+        // 画出来就是「本该由 LOD 补上的那块地面」，不会和原版区块重叠。
+        FarGeometry solid = map.region(0, 0);
         if (solid == null || solid.quadCount() <= 0) {
             return null;
         }
