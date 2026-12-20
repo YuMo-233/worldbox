@@ -1,0 +1,335 @@
+package com.yumo233.worldbox.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
+import com.mojang.blaze3d.vertex.VertexSorting;
+import com.mojang.logging.LogUtils;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.irisshaders.iris.pipeline.WorldRenderingPipeline;
+import net.irisshaders.iris.pipeline.programs.ExtendedShader;
+import net.irisshaders.iris.pipeline.programs.ShaderKey;
+import net.irisshaders.iris.vertices.IrisVertexFormats;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+import org.joml.Matrix4f;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.opengl.GL11;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.slf4j.Logger;
+
+import com.yumo233.worldbox.far.FarGeometry;
+import com.yumo233.worldbox.far.FarTerrainMap;
+import com.yumo233.worldbox.far.FarRegionMesh;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/**
+ * Item 440 第一步：把一小块远景地形按 {@link IrisVertexFormats#TERRAIN} 顶点格式提交，
+ * 用光影包自己的 TERRAIN_SOLID 程序（ExtendedShader）写进 Iris gbuffer，让包的
+ * gbuffer / deferred / composite 真处理它 —— 对标 Iris 自带的 Distant Horizons 集成，
+ * 但不依赖光影包提供 dh_* 专用程序（任意包都能跑）。
+ *
+ * <p>只在 {@link IrisCompat#active()} 时被调；无光影路径一行都不碰。所有 Iris 内部调用
+ * 都包了 try/catch，任何异常都退化成「这一步不画」，绝不影响主渲染。</p>
+ */
+@OnlyIn(Dist.CLIENT)
+public final class IrisLodCompat {
+    private IrisLodCompat() {
+    }
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** 一次提交多少面（第一步只验证机制，不铺整个网格）。 */
+    private static final int MAX_QUADS = 120_000;
+
+    /** 云视觉差分开关：run/ 下放这个空文件时，本帧不画（证明「关掉就变样」= 真被光影管线吃进去）。 */
+    private static final String PROOF_OFF_FLAG = "lod440-off.flag";
+    private static long flagCheckAt;
+    private static boolean proofOff;
+
+    private static VertexBuffer terrainBuf;
+    private static FarTerrainMap terrainBufMap;
+    private static int terrainBufQuads;
+    private static int whiteTexId;
+    private static long logAt;
+
+    /**
+     * 拿光影包当前的 TERRAIN_SOLID 程序。Iris 的 ProgramId 兜底链保证它一定存在
+     * （真包程序或兜底程序）。返回 null 表示 Iris 不可用或没拿到，这一步就不画。
+     */
+    private static ShaderInstance terrainShader() {
+        try {
+            if (!IrisCompat.active()) {
+                return null;
+            }
+            WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+            if (!(pipeline instanceof IrisRenderingPipeline irisPipeline)) {
+                return null;
+            }
+            ShaderInstance shader = irisPipeline.getShaderMap().getShader(ShaderKey.TERRAIN_SOLID);
+            if (!(shader instanceof ExtendedShader)) {
+                LOGGER.debug("[worldbox] Iris LOD：TERRAIN_SOLID 不可用（{}），跳过",
+                        shader == null ? "null" : shader.getClass().getSimpleName());
+                return null;
+            }
+            return shader;
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] Iris LOD 取 TERRAIN_SOLID 程序失败：{}", t.toString());
+            return null;
+        }
+    }
+
+    /** 1x1 纯白纹理：让包的 albedo 采样到白，顶点色直接驱动反照率（不靠贴图伪装）。 */
+    private static int whiteTexture() {
+        int id = whiteTexId;
+        if (id == 0) {
+            id = GL11.glGenTextures();
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            ByteBuffer white = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
+            white.put((byte) 255).put((byte) 255).put((byte) 255).put((byte) 255).flip();
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0, GL11.GL_RGBA,
+                    GL11.GL_UNSIGNED_BYTE, white);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            whiteTexId = id;
+        }
+        return id;
+    }
+
+    private static boolean proofDisabled() {
+        long now = System.nanoTime();
+        if (now - flagCheckAt >= 500_000_000L) {
+            flagCheckAt = now;
+            try {
+                Path flag = Minecraft.getInstance().gameDirectory.toPath().resolve(PROOF_OFF_FLAG);
+                proofOff = Files.exists(flag);
+            } catch (Throwable t) {
+                proofOff = false;
+            }
+        }
+        return proofOff;
+    }
+
+    /**
+     * 把 {@code map.region(0,0)}（一角地形面片）的前 {@link #MAX_QUADS} 个四边形按 TERRAIN 格式编码成 VBO。
+     *
+     * <p>步长直接问 {@link IrisVertexFormats#TERRAIN} 要，不写死；只填 Position（偏移 0）和
+     * Color（紧跟其后的 4 字节），其余属性（UV2 / Normal / mc_Entity / at_tangent / at_midBlock）
+     * 全部留零 —— 光影包的 gbuffers_terrain 靠这些算光照与材质，留零等于「没有特殊材质」，
+     * 顶点色进 albedo。</p>
+     */
+    private static VertexBuffer terrainBuffer(FarTerrainMap map) {
+        if (terrainBuf != null && terrainBufMap == map) {
+            return terrainBuf;
+        }
+        closeBuffer();
+        // 取一块「远景地形」：region(0,0) 是沙盘一个角上的地形面片，在 1024 沙盘、
+        // 渲染距离 20（≈320 格）的俯瞰机位下整块都落在原版渲染距离之外 —— 干净的远景区，
+        // 画出来就是「本该由 LOD 补上的那块地面」，不会和原版区块重叠。
+        FarRegionMesh solid = map.region(0, 0);
+        if (solid == null || solid.quadCount() <= 0) {
+            return null;
+        }
+        int quadsToDraw = Math.min(MAX_QUADS, solid.quadCount());
+        int maxVertex = 0;
+        for (int q = 0; q < quadsToDraw; q++) {
+            for (int v = 0; v < 4; v++) {
+                maxVertex = Math.max(maxVertex, solid.quadVerts[q * 4 + v]);
+            }
+        }
+        int vertexCount = maxVertex + 1;
+        int indexCount = quadsToDraw * 6;
+        int stride = IrisVertexFormats.TERRAIN.getVertexSize();
+        ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(vertexCount * stride);
+        ByteBufferBuilder indexBuilder = new ByteBufferBuilder(indexCount * 4);
+        ByteBufferBuilder.Result vertexResult;
+        ByteBufferBuilder.Result indexResult;
+        try {
+            long vptr = vertexBuilder.reserve(vertexCount * stride);
+            // 先把整块清零，再按需填；剩下的属性（mc_Entity / at_tangent / at_midBlock）留 0。
+            for (int i = 0; i < vertexCount; i++) {
+                MemoryUtil.memSet(vptr + (long) i * stride, (byte) 0, stride);
+            }
+            // 属性偏移不写死：按格式元素顺序累加，认 usage/index 找到 UV2（光照贴图）、
+            // Normal 和 UV1（mc_midTexCoord）。光影包靠 UV2 决定明暗 —— 留 0 等于
+            // 「天空光 0、方块光 0」，gbuffers_terrain 会把整块算成全黑（云上实测就是纯黑）。
+            int uv2Offset = -1;
+            int normalOffset = -1;
+            int midTexOffset = -1;
+            int walk = 0;
+            for (VertexFormatElement element : IrisVertexFormats.TERRAIN.getElements()) {
+                if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 2) {
+                    uv2Offset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.NORMAL) {
+                    normalOffset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 1) {
+                    midTexOffset = walk;
+                }
+                walk += element.byteSize();
+            }
+            if (logAt == 0L) {
+                LOGGER.info("[worldbox] Iris LOD：顶点属性偏移 步长={} UV2={} Normal={} midTexCoord={}",
+                        stride, uv2Offset, normalOffset, midTexOffset);
+            }
+            float[] pos = solid.positions;
+            int[] col = solid.colors;
+            for (int i = 0; i < vertexCount; i++) {
+                long o = vptr + (long) i * stride;
+                // Position：格式里第一个元素，3 个 float，偏移 0
+                MemoryUtil.memPutFloat(o, pos[i * 3]);
+                MemoryUtil.memPutFloat(o + 4, pos[i * 3 + 1]);
+                MemoryUtil.memPutFloat(o + 8, pos[i * 3 + 2]);
+                // Color：紧跟 Position 的 4 个 ubyte（ABGR，原样用）
+                MemoryUtil.memPutInt(o + 12, col[i]);
+                if (uv2Offset >= 0) {
+                    // 光照贴图：原版打包成两个 0..240 的 short（方块光, 天空光）。给满亮度
+                    // （240 = 15 级 × 16），包按白天全照处理，不会被当成「零光照」。
+                    MemoryUtil.memPutShort(o + uv2Offset, (short) 240);
+                    MemoryUtil.memPutShort(o + uv2Offset + 2, (short) 240);
+                }
+                if (normalOffset >= 0) {
+                    // 法线是 3 个 signed byte（±127）；远景是高度场，朝上即 (0, 1, 0)。
+                    MemoryUtil.memPutByte(o + normalOffset, (byte) 0);
+                    MemoryUtil.memPutByte(o + normalOffset + 1, (byte) 127);
+                    MemoryUtil.memPutByte(o + normalOffset + 2, (byte) 0);
+                }
+                if (midTexOffset >= 0) {
+                    // 方块中心 UV：没有真贴图，给 0.5，让包的中缝/晃动逻辑拿到合理值。
+                    MemoryUtil.memPutFloat(o + midTexOffset, 0.5F);
+                    MemoryUtil.memPutFloat(o + midTexOffset + 4, 0.5F);
+                    // at_tangent 紧跟在 mc_midTexCoord（8 字节）之后：4 个 signed byte。
+                    // PBR 类光影包（MakeUp）拿它建切线空间，留 0 会让法线贴图整块变黑。
+                    int tangentOffset = midTexOffset + 8;
+                    if (tangentOffset + 4 <= stride) {
+                        MemoryUtil.memPutByte(o + tangentOffset, (byte) 127);
+                        MemoryUtil.memPutByte(o + tangentOffset + 1, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 2, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 3, (byte) 127);
+                    }
+                }
+            }
+            long iptr = indexBuilder.reserve(indexCount * 4);
+            for (int q = 0; q < quadsToDraw; q++) {
+                int a = solid.quadVerts[q * 4];
+                int b = solid.quadVerts[q * 4 + 1];
+                int c = solid.quadVerts[q * 4 + 2];
+                int d = solid.quadVerts[q * 4 + 3];
+                int o = q * 6;
+                MemoryUtil.memPutInt(iptr + (long) o * 4L, a);
+                MemoryUtil.memPutInt(iptr + (long) (o + 1) * 4L, b);
+                MemoryUtil.memPutInt(iptr + (long) (o + 2) * 4L, c);
+                MemoryUtil.memPutInt(iptr + (long) (o + 3) * 4L, c);
+                MemoryUtil.memPutInt(iptr + (long) (o + 4) * 4L, d);
+                MemoryUtil.memPutInt(iptr + (long) (o + 5) * 4L, a);
+            }
+            vertexResult = vertexBuilder.build();
+            indexResult = indexBuilder.build();
+        } catch (RuntimeException e) {
+            vertexBuilder.close();
+            indexBuilder.close();
+            throw e;
+        }
+        MeshData.DrawState drawState = new MeshData.DrawState(IrisVertexFormats.TERRAIN, vertexCount,
+                indexCount, VertexFormat.Mode.TRIANGLES, VertexFormat.IndexType.INT);
+        MeshData mesh = new MeshData(vertexResult, drawState);
+        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        buffer.bind();
+        buffer.upload(mesh);
+        buffer.uploadIndexBuffer(indexResult);
+        VertexBuffer.unbind();
+        mesh.close();
+        indexResult.close();
+        vertexBuilder.close();
+        indexBuilder.close();
+        terrainBuf = buffer;
+        terrainBufMap = map;
+        terrainBufQuads = quadsToDraw;
+        LOGGER.info("[worldbox] Iris LOD：远景地形 {} 顶点 / {} 面已按 TERRAIN 格式（步长 {}）提交",
+                vertexCount, quadsToDraw, stride);
+        LOGGER.info("[worldbox] Iris LOD：远景区域 region(0,0) 世界坐标 X[{},{}] Z[{},{}] 全画",
+                solid.minX, solid.maxX, solid.minZ, solid.maxZ);
+        return buffer;
+    }
+
+    private static void closeBuffer() {
+        if (terrainBuf != null) {
+            try {
+                terrainBuf.close();
+            } catch (Throwable ignored) {
+                // 释放失败不影响画面
+            }
+            terrainBuf = null;
+        }
+        terrainBufMap = null;
+        terrainBufQuads = 0;
+    }
+
+    /**
+     * 用光影包的 TERRAIN_SOLID 程序把这块地形画进 Iris gbuffer。画完把主帧缓冲和投影恢复原样。
+     *
+     * <p>{@code ExtendedShader.apply()} 会自己绑 Iris 的 gbuffer 帧缓冲并推 iris_* uniform，
+     * {@code clear()} 把主帧缓冲绑回来 —— 所以这块几何是真的进了光影包的 gbuffer，
+     * 后面的 deferred / composite 会处理它，不是往主画面糊一层贴图。</p>
+     */
+    public static void drawTerrainLod(FarTerrainMap map, Matrix4f modelView, Matrix4f wide) {
+        if (map == null) {
+            return;
+        }
+        if (proofDisabled()) {
+            return;
+        }
+        try {
+            ShaderInstance shader = terrainShader();
+            if (shader == null) {
+                return;
+            }
+            VertexBuffer buffer = terrainBuffer(map);
+            if (buffer == null) {
+                return;
+            }
+            int white = whiteTexture();
+            RenderSystem.setShaderTexture(0, white);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            RenderSystem.disableBlend();
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
+            // 远景 LOD 在渲染距离之外，原版雾（FogStart/FogEnd 由 RenderSystem 喂给包）会把它糊成雾色。
+            // 临时把雾推开：让包的 gbuffers_terrain 真画到我们这块几何，而不是雾化掉。
+            float prevFogStart = RenderSystem.getShaderFogStart();
+            float prevFogEnd = RenderSystem.getShaderFogEnd();
+            RenderSystem.setShaderFogStart(0.0F);
+            RenderSystem.setShaderFogEnd(1.0E7F);
+            Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+            RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
+            VertexBuffer.unbind();
+            try {
+                buffer.bind();
+                buffer.drawWithShader(modelView, wide, shader);
+            } finally {
+                VertexBuffer.unbind();
+                RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+                RenderSystem.setShaderFogStart(prevFogStart);
+                RenderSystem.setShaderFogEnd(prevFogEnd);
+            }
+            if (logAt == 0L) {
+                logAt = System.nanoTime();
+                LOGGER.info("[worldbox] Iris LOD：已用光影包 TERRAIN_SOLID 程序提交远景地形 {} 面并写进 gbuffer",
+                        terrainBufQuads);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] Iris LOD 渲染失败：{}", t.toString());
+        }
+    }
+}

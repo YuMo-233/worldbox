@@ -496,7 +496,13 @@ public final class FarTerrainClient {
         // 远裁剪面、关雾都在 drawMeshes 里统一处理（两条渲染路径共用）。
         // Item 428：光影启用时只放行海面 LOD 环（地形 LOD 继续不画），先看 Iris 的
         // MixinShaderInstance 会不会把我们自己的 far_voxel 程序整层遮掉。
-        drawMeshesWith(modelView, wideProjection(event.getProjectionMatrix()), true, !IrisCompat.active());
+        // Item 440 第一步：光影启用时，除海面环外，再用光影包的 TERRAIN_SOLID 程序把一小块
+        // 远景地形按 IrisVertexFormats.TERRAIN 提交、写进 Iris gbuffer，验证「真渲染」机制。
+        Matrix4f wide = wideProjection(event.getProjectionMatrix());
+        drawMeshesWith(modelView, wide, true, !IrisCompat.active());
+        if (IrisCompat.active()) {
+            IrisLodCompat.drawTerrainLod(map, modelView, wide);
+        }
     }
 
     /**
