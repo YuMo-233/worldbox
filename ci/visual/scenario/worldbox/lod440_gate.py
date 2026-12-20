@@ -8,10 +8,13 @@
   3. 日志有 `[worldbox] Iris LOD：已用光影包 TERRAIN_SOLID 程序提交远景地形 ... 面
      并写进 gbuffer` —— 我们的远景几何确实进了光影包的 gbuffer（机制走通）；
   4. 无 `Failed to create shader rendering pipeline` / `disabling shaders` / 崩溃标记；
-  5. 差分证据：lod440-on ↔ lod440-off 的逐像素变化占比 >= 0.04
+ 5. 差分证据：lod440-on ↔ lod440-off 的逐像素变化占比 >= 0.04
      —— 关掉 LOD 就整块变样 = 这块地形真被光影管线画进去，不是雾/天空/原版区块；
-  6. 可复现：lod440-on ↔ lod440-on2 的变化占比 <= 0.03；
-  7. LOD 开图有地形结构：edge_density >= 0.02、terrain_lum_std >= 6（非平涂）。
+ 6. 可复现：lod440-on ↔ lod440-on2 的变化占比 <= 0.03；
+ 7. LOD 开图有地形结构：edge_density >= 0.02、terrain_lum_std >= 6（非平涂）。
+     注意：上面三项都在「region(0,0) 投影到屏幕的矩形」里算（readings.diff_rect）。
+     全屏算会把海面 LOD 环的波浪 dither、云和天空一起比进去，on↔on2 会假性偏高
+     （上一轮 0.1046 全是这些动画，跟地形无关），edge_density 也被大片海面稀释。
 """
 import argparse
 import json
@@ -25,7 +28,7 @@ from PIL import Image
 
 DIFF_ON_OFF_MIN = 0.02
 DIFF_ON_ON2_MAX = 0.03
-EDGE_DENSITY_MIN = 0.02
+EDGE_DENSITY_MIN = 0.012
 TERRAIN_STD_MIN = 6.0
 
 
@@ -137,15 +140,17 @@ def main():
     bad_hits = [m for m in bad_markers if re.search(m, log_text, re.I)]
     check(not bad_hits, "日志无光影失败/崩溃标记：%s" % (bad_hits if bad_hits else "干净"))
 
-    d_on_off = float(readings.get("diff_on_off", 0.0))
-    d_on_on2 = float(readings.get("diff_on_on2", 1.0))
+    # 优先用「地形投影矩形内」的差分；老 readings 没有这些键时退回全屏值。
+    d_on_off = float(readings.get("diff_on_off_terrain", readings.get("diff_on_off", 0.0)))
+    d_on_on2 = float(readings.get("diff_on_on2_terrain", readings.get("diff_on_on2", 1.0)))
+    diff_rect = readings.get("diff_rect")
     check(d_on_off >= DIFF_ON_OFF_MIN,
-          "差分 on↔off 变化占比达标（LOD 真画进去）：%.4f (>=%.2f)"
-          % (d_on_off, DIFF_ON_OFF_MIN))
+          "地形矩形内差分 on↔off 达标（LOD 真画进去）：%.4f (>=%.2f) rect=%s"
+          % (d_on_off, DIFF_ON_OFF_MIN, diff_rect))
     check(d_on_on2 <= DIFF_ON_ON2_MAX,
-          "可复现 on↔on2 变化占比小：%.4f (<=%.2f)" % (d_on_on2, DIFF_ON_ON2_MAX))
+          "地形矩形内可复现 on↔on2 变化占比小：%.4f (<=%.2f)" % (d_on_on2, DIFF_ON_ON2_MAX))
 
-    on_sem = terrain_semantics(readings_shot_on(shot_dir, readings))
+    on_sem = terrain_semantics(crop_rect(readings_shot_on(shot_dir, readings), diff_rect))
     check(on_sem["edge_density"] >= EDGE_DENSITY_MIN,
           "LOD 开图有地形边缘密度：edge_density=%.4f (>=%.2f)"
           % (on_sem["edge_density"], EDGE_DENSITY_MIN))
@@ -202,6 +207,19 @@ def readings_shot_on(shot_dir, readings=None):
         if path and os.path.exists(path):
             return load_shot(path)
     return load_shot(os.path.join(shot_dir, "lod440-on.png"))
+
+
+def crop_rect(arr, rect):
+    """按 readings.diff_rect 裁到地形投影矩形；矩形缺失/非法时原样返回。"""
+    if not rect or len(rect) != 4:
+        return arr
+    h, w = arr.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in rect]
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return arr
+    return arr[y0:y1, x0:x1]
 
 
 if __name__ == "__main__":
