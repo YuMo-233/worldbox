@@ -1,0 +1,345 @@
+package com.yumo233.worldbox.far;
+
+import com.yumo233.worldbox.sandbox.SandboxParams;
+
+/**
+ * 世界域边缘瀑布的粒子层（Item 426）：落点水花 splash / 水雾 mist / 丝状水束 streak 三层。
+ *
+ * <p>纯 Java、不引用任何 {@code net.minecraft} 类型，GameTest 与单测里能直接软件比对。</p>
+ *
+ * <p>粒子池有硬上限 {@link #MAX_PARTICLES}：所有数组一次性按上限分配，永不增长；
+ * 超出上限复用最老的粒子（生成序号最小者），不新建。每帧发射预算是写死常量
+ * （splash 6 + mist 8 + streak 10），不随帧率或粒子数动态放大。</p>
+ *
+ * <p>透明度衰减沿用 Item 425 水幕口径：{@link WaterfallCurtain#alphaAtDrop(float)}
+ * 按归一化落差 t 线性衰减（幕顶最实、坠底最透）。每个粒子按自己当前落差取曲线值，
+ * 再乘类型基础值与生命淡入淡出系数 —— 越往下越透明。</p>
+ */
+public final class WaterfallParticles {
+
+    /** 粒子池硬上限（个）：数组按此尺寸一次分配，永不增长；超出上限复用最老粒子。 */
+    public static final int MAX_PARTICLES = 2000;
+
+    /** 三层粒子：落点水花 / 水雾 / 丝状水束。 */
+    public static final byte TYPE_SPLASH = 0;
+    public static final byte TYPE_MIST = 1;
+    public static final byte TYPE_STREAK = 2;
+
+    /** 每帧发射预算（写死常量）：三层合计每帧最多 24 个，不动态放大。 */
+    public static final int EMIT_SPLASH_PER_FRAME = 6;
+    public static final int EMIT_MIST_PER_FRAME = 8;
+    public static final int EMIT_STREAK_PER_FRAME = 10;
+
+    /** 水花 / 水束的重力加速度（格/秒²）。 */
+    private static final float GRAVITY = 14.0f;
+
+    /** 类型基础透明度乘数（与 425 曲线值相乘后再截断到 [0,1]）：水花亮、水雾轻、水束中等。 */
+    private static final float BASE_SPLASH = 3.5f;
+    private static final float BASE_MIST = 2.2f;
+    private static final float BASE_STREAK = 1.2f;
+
+    /** 粒子尺寸（格）：水花小圆点、水雾大面积薄雾、水束细而长。实际尺寸再乘每粒子随机缩放。 */
+    private static final float SPLASH_SIZE = 0.5f;
+    private static final float MIST_W = 4.5f;
+    private static final float MIST_H = 3.0f;
+    private static final float STREAK_W = 0.3f;
+    private static final float STREAK_H = 2.6f;
+
+    private final byte[] type = new byte[MAX_PARTICLES];
+    private final float[] px = new float[MAX_PARTICLES];
+    private final float[] py = new float[MAX_PARTICLES];
+    private final float[] pz = new float[MAX_PARTICLES];
+    private final float[] vx = new float[MAX_PARTICLES];
+    private final float[] vy = new float[MAX_PARTICLES];
+    private final float[] vz = new float[MAX_PARTICLES];
+    private final float[] life = new float[MAX_PARTICLES];
+    private final float[] maxLife = new float[MAX_PARTICLES];
+    private final float[] alphaBase = new float[MAX_PARTICLES];
+    private final float[] scale = new float[MAX_PARTICLES];
+    /** 片元着色器用的种子：整数部分是类型、小数部分是每粒子随机值。 */
+    private final float[] seed = new float[MAX_PARTICLES];
+    /** 生成序号：池满时按它挑最老的粒子复用。 */
+    private final int[] stamps = new int[MAX_PARTICLES];
+    private final boolean[] active = new boolean[MAX_PARTICLES];
+
+    private int activeCount;
+    private int nextStamp = 1;
+    private int cursor;
+    private long rngState;
+
+    private float topY;
+    private float landingY;
+    private float lo;
+    private float hi;
+
+    /** 换世界 / 换尺寸时调：重算幕顶 / 落点高度与世界域边界，并清空粒子池。 */
+    public void configure(int seaLevel, int boardSize) {
+        this.topY = WaterfallCurtain.topY(seaLevel);
+        this.landingY = topY - WaterfallCurtain.DROP_DEPTH;
+        this.lo = SandboxParams.worldMinBlock(boardSize);
+        this.hi = SandboxParams.worldMaxBlock(boardSize);
+        java.util.Arrays.fill(active, false);
+        activeCount = 0;
+        nextStamp = 1;
+        cursor = 0;
+        rngState = 0x5EED1234L;
+    }
+
+    /** 池容量（恒等于硬上限，永不增长 —— 单测钉住这条）。 */
+    public int capacity() {
+        return MAX_PARTICLES;
+    }
+
+    /** 推进一帧：先积分、消亡，再按预算发射补位 —— 死亡空出的槽位同帧即被新粒子填上，
+     *  池满时复用最老粒子。dt 截断到 [0, 0.1] 秒。 */
+    public void update(float dt) {
+        if (dt <= 0.0f) {
+            return;
+        }
+        if (dt > 0.1f) {
+            dt = 0.1f;
+        }
+        for (int i = 0; i < MAX_PARTICLES; i++) {
+            if (!active[i]) {
+                continue;
+            }
+            byte t = type[i];
+            if (t == TYPE_SPLASH) {
+                vy[i] -= GRAVITY * dt;
+            }
+            px[i] += vx[i] * dt;
+            py[i] += vy[i] * dt;
+            pz[i] += vz[i] * dt;
+            life[i] -= dt;
+            boolean dead = life[i] <= 0.0f;
+            if (!dead && t == TYPE_SPLASH && py[i] <= landingY - 0.5f) {
+                dead = true; // 水花落回落点以下：入水消亡
+            }
+            if (!dead && t == TYPE_STREAK && py[i] <= landingY) {
+                dead = true; // 水束落到落点：消亡
+            }
+            if (dead) {
+                active[i] = false;
+                activeCount--;
+            }
+        }
+        emit();
+    }
+
+    // ---- 发射 ----
+
+    private void emit() {
+        for (int k = 0; k < EMIT_SPLASH_PER_FRAME; k++) {
+            spawnSplash();
+        }
+        for (int k = 0; k < EMIT_MIST_PER_FRAME; k++) {
+            spawnMist();
+        }
+        for (int k = 0; k < EMIT_STREAK_PER_FRAME; k++) {
+            spawnStreak();
+        }
+    }
+
+    /** 落点水花：在四条边的落点线上向上溅起，重力拉回落点以下消亡。 */
+    private void spawnSplash() {
+        int edge = rndInt(4);
+        float u = lo + rnd() * (hi - lo);
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS);
+        float[] n = WaterfallCurtain.edgeOutward(edge);
+        float[] tg = WaterfallCurtain.edgeTangent(edge);
+        float outward = 0.5f + rnd() * 1.5f;
+        float lateral = (rnd() - 0.5f) * 3.0f;
+        activate(slot(), TYPE_SPLASH,
+                p[0], landingY + 0.3f, p[1],
+                n[0] * outward + tg[0] * lateral, 7.0f + rnd() * 4.0f, n[1] * outward + tg[1] * lateral,
+                0.9f + rnd() * 0.8f, BASE_SPLASH, 0.7f + rnd() * 0.6f);
+    }
+
+    /**
+     * 水雾：落点附近弥漫，越靠近落点越浓 —— 离落点线的水平距离按指数分布抽样，
+     * 距离越小概率越大；缓慢上飘外扩，寿命长、面积极大、透明度低。
+     */
+    private void spawnMist() {
+        int edge = rndInt(4);
+        float u = lo + rnd() * (hi - lo);
+        float off = Math.min(12.0f, (float) (-Math.log(1.0 - rnd() * 0.98) * 2.5));
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS + off * 0.6f);
+        float[] n = WaterfallCurtain.edgeOutward(edge);
+        float[] tg = WaterfallCurtain.edgeTangent(edge);
+        float lateral = (rnd() - 0.5f) * 6.0f;
+        float outward = 0.1f + rnd() * 0.3f;
+        activate(slot(), TYPE_MIST,
+                p[0] + tg[0] * lateral, landingY + 0.5f + rnd() * 7.0f, p[1] + tg[1] * lateral,
+                n[0] * outward, 0.25f + rnd() * 0.55f, n[1] * outward,
+                3.0f + rnd() * 3.0f, BASE_MIST, 0.8f + rnd() * 1.4f);
+    }
+
+    /** 丝状水束：下落过程中贴着幕面的细长水丝，匀速下坠，落到落点消亡。 */
+    private void spawnStreak() {
+        int edge = rndInt(4);
+        float u = lo + rnd() * (hi - lo);
+        float d0 = WaterfallCurtain.SHOULDER_RADIUS
+                + rnd() * (WaterfallCurtain.DROP_DEPTH - WaterfallCurtain.SHOULDER_RADIUS - 6.0f);
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS * 0.97f);
+        float[] n = WaterfallCurtain.edgeOutward(edge);
+        float outward = 0.15f + rnd() * 0.2f;
+        activate(slot(), TYPE_STREAK,
+                p[0], topY - d0, p[1],
+                n[0] * outward, -(12.0f + rnd() * 8.0f), n[1] * outward,
+                1.2f + rnd() * 1.8f, BASE_STREAK, 0.7f + rnd() * 0.9f);
+    }
+
+    /**
+     * 取一个槽位：优先取空槽（游标扫描）；池满时复用最老的粒子（生成序号最小者），不新建。
+     */
+    private int slot() {
+        for (int k = 0; k < MAX_PARTICLES; k++) {
+            int i = cursor + k;
+            if (i >= MAX_PARTICLES) {
+                i -= MAX_PARTICLES;
+            }
+            if (!active[i]) {
+                cursor = (i + 1) % MAX_PARTICLES;
+                return i;
+            }
+        }
+        int oldest = 0;
+        for (int i = 1; i < MAX_PARTICLES; i++) {
+            if (stamps[i] < stamps[oldest]) {
+                oldest = i;
+            }
+        }
+        return oldest;
+    }
+
+    private void activate(int i, byte t, float x, float y, float z,
+            float svx, float svy, float svz, float lifeSec, float base, float scl) {
+        boolean wasActive = active[i];
+        active[i] = true;
+        type[i] = t;
+        px[i] = x;
+        py[i] = y;
+        pz[i] = z;
+        vx[i] = svx;
+        vy[i] = svy;
+        vz[i] = svz;
+        this.life[i] = lifeSec;
+        maxLife[i] = lifeSec;
+        alphaBase[i] = base;
+        scale[i] = scl;
+        seed[i] = t + 0.05f + rnd() * 0.9f;
+        stamps[i] = nextStamp++;
+        if (!wasActive) {
+            activeCount++;
+        }
+    }
+
+    // ---- 渲染器读取口 ----
+
+    public int activeCount() {
+        return activeCount;
+    }
+
+    public int countOfType(byte t) {
+        int n = 0;
+        for (int i = 0; i < MAX_PARTICLES; i++) {
+            if (active[i] && type[i] == t) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    public boolean activeAt(int i) {
+        return active[i];
+    }
+
+    public byte typeAt(int i) {
+        return type[i];
+    }
+
+    public float xAt(int i) {
+        return px[i];
+    }
+
+    public float yAt(int i) {
+        return py[i];
+    }
+
+    public float zAt(int i) {
+        return pz[i];
+    }
+
+    public float seedAt(int i) {
+        return seed[i];
+    }
+
+    public int stampAt(int i) {
+        return stamps[i];
+    }
+
+    public float sizeWAt(int i) {
+        if (type[i] == TYPE_SPLASH) {
+            return SPLASH_SIZE * scale[i];
+        }
+        if (type[i] == TYPE_MIST) {
+            return MIST_W * scale[i];
+        }
+        return STREAK_W * scale[i];
+    }
+
+    public float sizeHAt(int i) {
+        if (type[i] == TYPE_SPLASH) {
+            return SPLASH_SIZE * scale[i];
+        }
+        if (type[i] == TYPE_MIST) {
+            return MIST_H * scale[i];
+        }
+        return STREAK_H * scale[i];
+    }
+
+    /**
+     * 粒子当前透明度 [0,1]：425 曲线值（按粒子当前落差取）× 类型基础值 × 生命淡入淡出。
+     * 越往下（落差越大）曲线值越小 —— 越往下越透明。
+     */
+    public float alphaAt(int i) {
+        float curve = curveAlphaForY(py[i]) / 255.0f;
+        float lifeFrac = life[i] / maxLife[i];
+        float ageFrac = 1.0f - lifeFrac;
+        float fade = Math.min(1.0f, ageFrac / 0.15f) * Math.min(1.0f, lifeFrac / 0.4f);
+        return Math.max(0.0f, Math.min(1.0f, curve * alphaBase[i] * fade));
+    }
+
+    /** 425 衰减曲线在高度 y 处的取值（0~255）：t = (幕顶 - y) / 坠落深度，截断到 [0,1]。 */
+    public float curveAlphaForY(float y) {
+        float t = (topY - y) / WaterfallCurtain.DROP_DEPTH;
+        t = Math.max(0.0f, Math.min(1.0f, t));
+        return WaterfallCurtain.alphaAtDrop(t);
+    }
+
+    /** 幕顶高度（与海面同高）。 */
+    public float topY() {
+        return topY;
+    }
+
+    /** 落点高度：水幕坠底，水花 / 水雾从这里溅起。 */
+    public float landingY() {
+        return landingY;
+    }
+
+    // ---- 确定性伪随机（splitmix64 变体，同种子必同序列，单测钉住） ----
+
+    private float rnd() {
+        rngState += 0x9E3779B97F4A7C15L;
+        long z = rngState;
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        z = z ^ (z >>> 31);
+        return ((z >>> 11) & 0x3FFFFFFFL) * (1.0f / 0x3FFFFFFFL);
+    }
+
+    private int rndInt(int n) {
+        int v = (int) (rnd() * n);
+        return v < 0 ? 0 : (v >= n ? n - 1 : v);
+    }
+}
