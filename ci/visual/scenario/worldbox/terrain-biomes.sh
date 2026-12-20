@@ -60,7 +60,9 @@ shoot_overhead() { # name x z
     tp "$2" 170 "$3" 0 75
     sleep 10
     wait_plates_stable 60 || true
-    shot_valid "$1"
+    # 落盘名必须带 .png：vb_shot 按传入名原样写，门禁按 ${name}.png 找图
+    #   （run 50587640850 实锤：不带后缀九张全「缺图」RED）。three-cities.sh 同款惯例。
+    shot_valid "$1.png"
     sleep 2
 }
 
