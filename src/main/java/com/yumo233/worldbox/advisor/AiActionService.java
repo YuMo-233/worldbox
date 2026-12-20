@@ -143,6 +143,7 @@ public final class AiActionService {
                     + "先让模型用 submit_plan 交一份计划，玩家点「就这么干」之后系统按记下的参数执行。");
         }
         // 确认标记只是执行许可，不是动作参数：从参数里摘掉，免得条件尾巴被挤到中间解析不到。
+        boolean hadConfirmed = args.contains(CONFIRMED);
         args = stripConfirmed(args);
         PendingOrders.Condition condition = null;
         if (conditionCapable) {
@@ -173,7 +174,9 @@ public final class AiActionService {
         return switch (kind) {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, args);
-            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, args);
+            // send_mail 的 confirmed 按位置读（第四个参数），摘掉标记后要补回去，否则宣战闸门看不见玩家点过头。
+            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId,
+                    hadConfirmed ? withConfirmedMark(args) : args);
             case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
             case KIND_SETTLE -> settleAction(sim, selfPolityId, actionId, args);
             case KIND_PLAN -> planAction(sim, selfPolityId, playerId, actionId, args);
@@ -433,6 +436,13 @@ public final class AiActionService {
     /** 参谋里的信种 → 世界里的信种（映射写在 {@link AdvisorMailKind} 里，只有一处）。 */
     static MailType mailType(AdvisorMailKind kind) {
         return kind.mailType();
+    }
+
+    /** 把确认标记补回参数末尾（send_mail 这类按位置读 confirmed 的动作用）。 */
+    private static List<String> withConfirmedMark(List<String> args) {
+        List<String> out = new ArrayList<>(args);
+        out.add(CONFIRMED);
+        return out;
     }
 
     /** 摘掉参数里的确认标记（它只是执行许可，不是动作参数；没有就原样返回）。 */
