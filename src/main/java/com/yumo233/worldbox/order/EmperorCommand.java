@@ -132,7 +132,6 @@ public record EmperorCommand(String kind, List<String> args) {
                     if (plain.size() != 3) {
                         yield AdvisorTools.Result.fail("发信的参数不对");
                     }
-                    boolean confirmed = args.contains(CONFIRMED);
                     AdvisorMailKind mailKind = AdvisorMailKind.parse(plain.get(1));
                     if (mailKind == null) {
                         yield AdvisorTools.Result.fail("不认识的信种：" + plain.get(1));
