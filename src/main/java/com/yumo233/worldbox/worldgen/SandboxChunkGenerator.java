@@ -25,7 +25,6 @@ import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
-import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
@@ -54,44 +53,16 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     public static final MapCodec<SandboxChunkGenerator> CODEC = RecordCodecBuilder.mapCodec(
             instance -> instance.group(
                             BiomeSource.CODEC.fieldOf("biome_source").forGetter(generator -> generator.biomeSource),
-                            NoiseGeneratorSettings.CODEC.fieldOf("settings").forGetter(generator -> generator.originalSettings))
+                            NoiseGeneratorSettings.CODEC.fieldOf("settings").forGetter(NoiseBasedChunkGenerator::generatorSettings))
                     .apply(instance, SandboxChunkGenerator::new));
 
     /** 本局种子；0 表示没开对局，地形照旧跟服务器世界种子走。 */
     private long gameSeed;
     /** 按 {@link #gameSeed} 建的地形噪波状态；null 表示用调用方传进来的那个。 */
     private RandomState seededState;
-    /**
-     * 数据包传来的原始 settings holder。CODEC 序列化的是它：运行时 holder 被
-     * {@link #withColumnCachedFinalDensity} 包装过，不在注册表里，没法编码回注册表引用。
-     */
-    private final Holder<NoiseGeneratorSettings> originalSettings;
 
     public SandboxChunkGenerator(BiomeSource biomeSource, Holder<NoiseGeneratorSettings> settings) {
-        super(biomeSource, withColumnCachedFinalDensity(settings));
-        this.originalSettings = settings;
-    }
-
-    /**
-     * 把噪声设置的 finalDensity 包上按列缓存（{@link SandboxColumnCacheDensity}）。
-     * 沙盘密度树的全部噪声项 y_scale = 0，原版逐块重采整棵树纯属浪费；包装后每列只采一次，
-     * 求值结果与未包装的树逐位一致。包装版 holder 只存在于运行时，CODEC 永远序列化
-     * 原始 holder，反序列化回来再包一次，行为一致。
-     */
-    private static Holder<NoiseGeneratorSettings> withColumnCachedFinalDensity(Holder<NoiseGeneratorSettings> settings) {
-        NoiseGeneratorSettings value = settings.value();
-        NoiseRouter router = value.noiseRouter();
-        NoiseRouter cached = new NoiseRouter(
-                router.barrierNoise(), router.fluidLevelFloodednessNoise(), router.fluidLevelSpreadNoise(),
-                router.lavaNoise(), router.temperature(), router.vegetation(), router.continents(),
-                router.erosion(), router.depth(), router.ridges(),
-                router.initialDensityWithoutJaggedness(), new SandboxColumnCacheDensity(router.finalDensity()),
-                router.veinToggle(), router.veinRidged(), router.veinGap());
-        NoiseGeneratorSettings rebuilt = new NoiseGeneratorSettings(
-                value.noiseSettings(), value.defaultBlock(), value.defaultFluid(), cached,
-                value.surfaceRule(), value.spawnTarget(), value.seaLevel(), value.disableMobGeneration(),
-                value.aquifersEnabled(), value.oreVeinsEnabled(), value.useLegacyRandomSource());
-        return Holder.direct(rebuilt);
+        super(biomeSource, settings);
     }
 
     /**
