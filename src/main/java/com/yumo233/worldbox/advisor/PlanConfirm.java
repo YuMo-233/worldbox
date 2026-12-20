@@ -100,7 +100,7 @@ public final class PlanConfirm {
         public String label() {
             String what = targetCityId <= 0 ? "原地驻守" : "攻打城 #" + targetCityId;
             String cond = conditionTail(whenDay, whenTroops);
-            String base = "派军队 #" + armyId + what;
+            String base = "派军队 #" + armyId + " " + what;
             return cond == null ? base : base + "（" + cond + "）";
         }
     }

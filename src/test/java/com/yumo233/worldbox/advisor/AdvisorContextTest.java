@@ -207,7 +207,7 @@ class AdvisorContextTest {
                 List.of(new CityInfo(1, SELF, "首府", 10, 10, 100, 50, 10, 60, 1, 0, 30, 4)),
                 List.of(new ArmyInfo(7, SELF, 1, 12, 13, 33, 0, false)),
                 List.of(), List.of()), SELF);
-        assertTrue(withArmy.contains("在外军队：#7 兵力 33 驻守"), "驻守要写清楚，实际：" + withArmy);
+        assertTrue(withArmy.contains("在外军队：#7 兵力 33 在 (12,13) 驻守"), "驻守要写清楚，实际：" + withArmy);
     }
 
     @Test

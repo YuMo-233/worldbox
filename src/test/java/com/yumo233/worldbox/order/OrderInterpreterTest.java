@@ -427,7 +427,7 @@ class OrderInterpreterTest {
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
         assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(List.of("orderArmy(7,12,0,0,false)", "orderArmy(8,12,0,0,false)"), backend.calls);
-        assertTrue(out.message().contains("7、8"));
+        assertTrue(out.message().contains("还没真的动兵"), out.message());
     }
 
     @Test

@@ -319,7 +319,7 @@ public final class OrderInterpreter {
                 commands, orders, tc,
                 "「" + target.name() + "」兵 " + target.troops() + "、墙 " + target.walls() + " 级，要 " + needed
                         + " 兵才稳；咱的兵一共 " + total + "，还差 " + (needed - total) + "。"
-                        + "改城策和调兵都是要你点头的大动作：已经记下把「" + home.name()
+                        + "改城策和调兵都是要你点头的大动作，还没真的动兵：已经记下把「" + home.name()
                         + "」改成征兵（改的是城策，兵会慢慢涨，不是立刻多出 " + (needed - total) + " 兵），"
                         + "也挂好待办：「" + home.name() + "」的兵攒到 " + targetTroops + " 就让第 " + lead.id()
                         + " 军去打「" + target.name() + "」（60 天没等到就作废）；在计划卡上点「就这么干」才算数。");
