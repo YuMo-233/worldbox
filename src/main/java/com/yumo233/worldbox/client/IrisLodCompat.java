@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import com.mojang.logging.LogUtils;
 import net.irisshaders.iris.Iris;
@@ -157,9 +158,30 @@ public final class IrisLodCompat {
         ByteBufferBuilder.Result indexResult;
         try {
             long vptr = vertexBuilder.reserve(vertexCount * stride);
-            // 整块清零：没显式写的属性（UV2 / Normal / mc_Entity / at_tangent / at_midBlock）都是 0
+            // 先把整块清零，再按需填；剩下的属性（mc_Entity / at_tangent / at_midBlock）留 0。
             for (int i = 0; i < vertexCount; i++) {
                 MemoryUtil.memSet(vptr + (long) i * stride, (byte) 0, stride);
+            }
+            // 属性偏移不写死：按格式元素顺序累加，认 usage/index 找到 UV2（光照贴图）、
+            // Normal 和 UV1（mc_midTexCoord）。光影包靠 UV2 决定明暗 —— 留 0 等于
+            // 「天空光 0、方块光 0」，gbuffers_terrain 会把整块算成全黑（云上实测就是纯黑）。
+            int uv2Offset = -1;
+            int normalOffset = -1;
+            int midTexOffset = -1;
+            int walk = 0;
+            for (VertexFormatElement element : IrisVertexFormats.TERRAIN.getElements()) {
+                if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 2) {
+                    uv2Offset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.NORMAL) {
+                    normalOffset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 1) {
+                    midTexOffset = walk;
+                }
+                walk += element.byteSize();
+            }
+            if (logAt == 0L) {
+                LOGGER.info("[worldbox] Iris LOD：顶点属性偏移 步长={} UV2={} Normal={} midTexCoord={}",
+                        stride, uv2Offset, normalOffset, midTexOffset);
             }
             float[] pos = solid.positions;
             int[] col = solid.colors;
@@ -169,8 +191,34 @@ public final class IrisLodCompat {
                 MemoryUtil.memPutFloat(o, pos[i * 3]);
                 MemoryUtil.memPutFloat(o + 4, pos[i * 3 + 1]);
                 MemoryUtil.memPutFloat(o + 8, pos[i * 3 + 2]);
-                // Color：紧跟 Position 的 4 个 ubyte（ABGR，原版序）
+                // Color：紧跟 Position 的 4 个 ubyte（ABGR，原样用）
                 MemoryUtil.memPutInt(o + 12, col[i]);
+                if (uv2Offset >= 0) {
+                    // 光照贴图：原版打包成两个 0..240 的 short（方块光, 天空光）。给满亮度
+                    // （240 = 15 级 × 16），包按白天全照处理，不会被当成「零光照」。
+                    MemoryUtil.memPutShort(o + uv2Offset, (short) 240);
+                    MemoryUtil.memPutShort(o + uv2Offset + 2, (short) 240);
+                }
+                if (normalOffset >= 0) {
+                    // 法线是 3 个 signed byte（±127）；远景是高度场，朝上即 (0, 1, 0)。
+                    MemoryUtil.memPutByte(o + normalOffset, (byte) 0);
+                    MemoryUtil.memPutByte(o + normalOffset + 1, (byte) 127);
+                    MemoryUtil.memPutByte(o + normalOffset + 2, (byte) 0);
+                }
+                if (midTexOffset >= 0) {
+                    // 方块中心 UV：没有真贴图，给 0.5，让包的中缝/晃动逻辑拿到合理值。
+                    MemoryUtil.memPutFloat(o + midTexOffset, 0.5F);
+                    MemoryUtil.memPutFloat(o + midTexOffset + 4, 0.5F);
+                    // at_tangent 紧跟在 mc_midTexCoord（8 字节）之后：4 个 signed byte。
+                    // PBR 类光影包（MakeUp）拿它建切线空间，留 0 会让法线贴图整块变黑。
+                    int tangentOffset = midTexOffset + 8;
+                    if (tangentOffset + 4 <= stride) {
+                        MemoryUtil.memPutByte(o + tangentOffset, (byte) 127);
+                        MemoryUtil.memPutByte(o + tangentOffset + 1, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 2, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 3, (byte) 127);
+                    }
+                }
             }
             long iptr = indexBuilder.reserve(indexCount * 4);
             for (int q = 0; q < quadsToDraw; q++) {

@@ -42,10 +42,9 @@ FLAG = os.path.join(RUN_DIR, "lod440-off.flag")
 # 否则原版区块也把那块地形画了，关掉 LOD 画面不变（差分 ≈ 0，白测）。
 # 同时 y 必须落在世界高度内（上一轮 tp 到 y=700 越界，整屏灰雾，等于没测）。
 CAMERAS = [
-    ("region 北侧远观", 128.0, 200.0, -380.0, REGION_CX, REGION_CY, REGION_CZ),
-    ("region 东侧远观", 620.0, 200.0, 128.0, REGION_CX, REGION_CY, REGION_CZ),
-    ("region 西南远观", -280.0, 170.0, -280.0, REGION_CX, REGION_CY, REGION_CZ),
-    ("region 正上方近俯视", 128.0, 250.0, 128.0, 128.0, 94.0, 128.0),
+    ("region 北侧 500 格外", 128.0, 320.0, -320.0, REGION_CX, REGION_CY, REGION_CZ),
+    ("region 东北 480 格外", 600.0, 300.0, -300.0, REGION_CX, REGION_CY, REGION_CZ),
+    ("region 西南 460 格外", -300.0, 280.0, -300.0, REGION_CX, REGION_CY, REGION_CZ),
 ]
 
 PROBE_MIN_STD = 4.0
