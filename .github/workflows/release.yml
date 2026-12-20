@@ -209,6 +209,19 @@ jobs:
           chmod +x gradlew
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
+      # Item 447 P3：ArchiGenX 是硬依赖（neoforge.mods.toml required + [1.7.0,1.7.1) 版本锁），
+      # 编译期就要在 classpath 上，所以必须在「构建 worldbox jar」之前拉下来。
+      # 与 build.yml 同一把锁：URL + SHA-256 + SIZE 三锁 + 剥除 onnxruntime 的确定性重打包（A 方案，Item 442）。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
+        run: bash scripts/fetch-archigenx.sh
+
       - name: 构建 worldbox jar
         run: ./gradlew build -Pmod_version="$VER" --console=plain
 
@@ -223,19 +236,6 @@ jobs:
             exit 1
           fi
           echo "PASS worldbox jar：$JAR  $(stat -c%s "$JAR") 字节"
-
-      # Item 447 P3：ArchiGenX 是硬依赖（neoforge.mods.toml required + [1.7.0,1.7.1) 版本锁），
-      # 发布包必须随包分发，否则玩家装齐 zip 也起不了服。与 build.yml 同一把锁：
-      # URL + SHA-256 + SIZE 三锁 + 剥除 onnxruntime 的确定性重打包（A 方案，Item 442）。
-      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
-        uses: actions/cache@v4
-        with:
-          path: libs
-          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
-          restore-keys: archigenx-jar-${{ runner.os }}-
-
-      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
-        run: bash scripts/fetch-archigenx.sh
 
       - name: 组装 zip
         run: |
