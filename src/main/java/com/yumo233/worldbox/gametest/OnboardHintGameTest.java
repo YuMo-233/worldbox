@@ -98,16 +98,14 @@ public class OnboardHintGameTest {
     public static void hint_marker_is_saved_and_survives_reload(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        freshGame(server);
 
         CapturedPlayer cap = detachedPlayer(server, sandbox, "item486-persist-a");
         UUID id = cap.player().getUUID();
-        GameService.setParticipantsForTesting(server, List.of(cap.player()));
 
-        String out = run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
-        check(out.contains("进入选点阶段"), "game start 应回选点阶段提示，实际：" + out);
-
-        // 第一次进世界：恰好一条含 J 的引导。
+        // 第一次广播：恰好一条含 J 的引导，并且记下标记。
+        // 这里直接调服务、不走 game start：真跑一遍进世界的那条链由上面那条用例负责，
+        // 这条只管「标记有没有真的落盘」，重建沙盘对它是白花的钱（512 档步骤帽只有 15 分钟）。
+        check(OnboardHintService.hintOnce(cap.player()), "第一次进世界应该广播引导");
         List<String> first = drainSystemChat(cap.channel());
         long firstJ = first.stream().filter(t -> t.contains("J")).count();
         check(firstJ == 1, "首次进世界应恰好收到 1 条含 J 的引导，实际 " + firstJ + " 条：" + first);
@@ -126,7 +124,6 @@ public class OnboardHintGameTest {
         List<String> second = drainSystemChat(cap.channel());
         check(second.isEmpty(), "重载后重进不该再发引导，实际发：" + second);
 
-        cleanup(server, false);
         pass("hint_marker_is_saved_and_survives_reload");
         helper.succeed();
     }
@@ -141,8 +138,6 @@ public class OnboardHintGameTest {
     public static void settings_switch_clears_marker_and_replays_hint(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        freshGame(server);
-
         CapturedPlayer cap = detachedPlayer(server, sandbox, "item486-tutorial-a");
         UUID id = cap.player().getUUID();
 
@@ -167,7 +162,6 @@ public class OnboardHintGameTest {
         CapturedPlayer fresh = detachedPlayer(server, sandbox, "item486-tutorial-b");
         check(!OnboardHintService.resetTutorial(fresh.player()), "没广播过的玩家没有标记可清");
 
-        cleanup(server, false);
         pass("settings_switch_clears_marker_and_replays_hint");
         helper.succeed();
     }
