@@ -58,6 +58,12 @@ public class GodAccessGuestGameTest {
     @GameTest(template = "empty", timeoutTicks = 1800, batch = "g494-access")
     public static void guestOpenedActionRunsAndUnopenedStaysBlocked(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 前置：沙盘从刚生成的状态起算，与 GodDisasterGameTest 同口径。自动开局那几轮会把
+        // 对局种子换成随机值，上一条用例还会留下按列雕塑覆盖与城市地坪；SculptService.reset
+        // 只清服务器的覆盖表、不动真方块、也不把高度图补丁接回来，flatten 就会在「高度图
+        // 与真方块各说各话」的板子上找平地，扫完整张图也报「造不出半径 6 的平地」。
+        // resetTerrain 必须排在拿 ServerLevel 之前：重建会关掉旧层，旧引用再写就是写死层。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         GameService.resetForTesting(server);
