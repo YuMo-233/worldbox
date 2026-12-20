@@ -209,7 +209,9 @@ public final class AuiHud {
     private static final HudReveal CITIES_REVEAL = new HudReveal();
     private static final HudReveal ARMIES_REVEAL = new HudReveal();
     private static final HudReveal HINT_REVEAL = new HudReveal();
-    /** 减少动效开关（{@code /worldbox ui motion off}）：关掉后展开/收回直达终态。 */
+    /** 减少动效开关（{@code /worldbox ui motion off}）：关掉后展开/收回直达终态；
+     *  同时给每份 HUD 文档的 body 挂 {@code wb-reduce-motion} 类，把 hud.css 的
+     *  动效 token 归零（Item 415，见 hud.css「全局减少动效回退」段）。 */
     private static boolean hudMotion = true;
     private static String lastRevealFocus = "";
     private static Element revealKeyBody;
@@ -558,7 +560,8 @@ public final class AuiHud {
         // Item 411：选中面板的折叠还取决于会话内的展开记忆（点过「+N」），展开态一变就要重算。
         boolean panelDoc = PANEL_PATH.equals(path);
         boolean panelExpanded = panelDoc && SelectionPanel.isFoldExpanded();
-        String key = viewportWidth + "x" + viewportHeight + "|" + font
+        // Item 415：动效开关也要进指纹，否则 motion off 时已挂过档的文档不会重挂 body 类。
+        String key = viewportWidth + "x" + viewportHeight + "|" + font + "|m" + (hudMotion ? 1 : 0)
                 + (panelDoc ? "|x" + (panelExpanded ? 1 : 0) : "");
         if (key.equals(tierAppliedKey.get(document))) {
             return;
@@ -579,6 +582,13 @@ public final class AuiHud {
                 body.getClassList().add("wb-small-view");
             } else {
                 body.getClassList().remove("wb-small-view");
+            }
+            // Item 415：减少动效开关落到 body 类，hud.css 里 body.wb-reduce-motion
+            // 把 --wb-motion-fast / --wb-motion-base 归零（过渡降为 0ms）。
+            if (hudMotion) {
+                body.getClassList().remove("wb-reduce-motion");
+            } else {
+                body.getClassList().add("wb-reduce-motion");
             }
             if (panelDoc) {
                 if (panelExpanded) {
@@ -786,12 +796,34 @@ public final class AuiHud {
         return 1;
     }
 
-    /** {@code /worldbox ui motion on|off}：减少动效回退；关掉后 hover/focus 直达展开终态。 */
+    /** {@code /worldbox ui motion on|off}：减少动效回退；关掉后 hover/focus 直达展开终态，
+     *  并同步摘挂各 HUD 文档 body 上的 {@code wb-reduce-motion}（Item 415，CSS token 归零）。 */
     private static int setHudMotion(CommandSourceStack source, boolean enabled) {
         hudMotion = enabled;
-        WorldBoxMod.LOGGER.info("[worldbox] HUD 展开动效 {}", enabled ? "on" : "off");
+        applyMotionClassToOpenDocs();
+        WorldBoxMod.LOGGER.info("[worldbox] HUD_MOTION state={} bodyClass={}", enabled ? "on" : "off",
+                enabled ? "absent" : "present");
         source.sendSuccess(() -> Component.literal("HUD 展开动效：" + (enabled ? "开" : "关")), false);
         return 1;
+    }
+
+    /** Item 415：切换后立刻给所有已打开的 HUD 文档同步 {@code wb-reduce-motion} 类；
+     *  后续每 tick 由 {@link #applyViewportTier} 兜底（文档重建 / 新开页面也不会漏）。 */
+    private static void applyMotionClassToOpenDocs() {
+        for (Document document : Document.getAll()) {
+            if (document == null || document.isDisposed() || document.body == null) {
+                continue;
+            }
+            String path = document.getPath();
+            if (path == null || !HUD_PATHS.contains(path)) {
+                continue;
+            }
+            if (hudMotion) {
+                document.body.getClassList().remove("wb-reduce-motion");
+            } else {
+                document.body.getClassList().add("wb-reduce-motion");
+            }
+        }
     }
 
     /** 逐文档打印视口 + body + 各浮层根 + 各行的包围盒；单行 ASCII，方便脚本 grep。 */

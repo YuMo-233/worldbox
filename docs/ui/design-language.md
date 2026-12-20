@@ -122,7 +122,7 @@
 
 - **时长**：交互反馈 80–150ms；任何动效上限 **200ms**。
 - **缓动**：ease-out；无回弹、无弹跳。
-- **减少动效**：必须提供「减少动效」开关并遵循系统 Reduce Motion；关闭后去掉位移、缩放、回弹，只保留即时状态变化。
+- **减少动效**：必须提供「减少动效」开关并遵循系统 Reduce Motion；关闭后去掉位移、缩放、回弹，只保留即时状态变化。落地（Item 415）：hud.css 的全局回退把 `--wb-motion-fast` / `--wb-motion-base` 归零（`@media (prefers-reduced-motion: reduce)` 与 `body.wb-reduce-motion` 两个入口），游戏内开关是 `/worldbox ui motion on|off`（AuiHud 同步挂/摘 body 类），Java 驱动的展开（HudReveal）关着时瞬时到终态；机验判据 `HudMotionFallbackTest` 与 `scripts/motion-mode-probe.mjs`。
 - **不得延迟信息出现**：数值与状态随 tick 立即出现，动效只作用于已出现内容的过渡；禁止用入场动画遮住或推迟关键信息。
 - 事件日志新事件的 1.5 秒高亮是 Java 每 tick 挂类、不是 CSS 动画（inventory §6.5），保留该机制与时长。
 - 与调研草案的差异：报告 §三.6 / §四.4 的「180–260ms 慢半拍」在本规范收紧为 ≤200ms 上限，保留 ease-out、无回弹、可关三条。
