@@ -59,16 +59,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      * 常驻物种在名册总上限（{@code rosterCap}）里各自占的份额，分母都是 8。
      *
      * 为什么按份额而不是每物种一个固定数：名册总上限是配置项（{@code sim.creatureRosterCap}），
-     * 固定数会跟配置脱节。为什么羊狼不各拿一半：总上限还要留给袭城强盗（{@code add()} 按总上限拒绝），
-     * 羊 7/16 + 狼 3/16 + 野猪 2/16 + 鼠 1/16 + 蝗 1/16，留出 2/16（默认 128 → 16 个名额）给强盗。
-     * 默认 128 时羊 56、狼 24、野猪 16、鼠 8、蝗 8。
-     */
-    private static final int SPECIES_SHARE_DENOMINATOR = 16;
-    private static final int SHEEP_SHARE_NUMERATOR = 7;
-    private static final int WOLF_SHARE_NUMERATOR = 3;
-    private static final int BOAR_SHARE_NUMERATOR = 2;
-    private static final int RAT_SHARE_NUMERATOR = 1;
-    private static final int LOCUST_SHARE_NUMERATOR = 1;
+    * 固定数会跟配置脱节。为什么羊狼不各拿一半：总上限还要留给袭城强盗（{@code add()} 按总上限拒绝），
+     * 羊 5/8 + 狼 2/8 留出 1/8（默认 128 → 16 个名额）给强盗。默认 128 时羊 80、狼 32。
+    */
+    private static final int SPECIES_SHARE_DENOMINATOR = 8;
+    private static final int SHEEP_SHARE_NUMERATOR = 5;
+    private static final int WOLF_SHARE_NUMERATOR = 2;
 
     /** 一个活跃野兽连同它的世界坐标（格）。 */
     public record CreatureSpot(Creature creature, double x, double z) {}
@@ -140,15 +136,6 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         if (species == CreatureSpecies.WOLF) {
             return Math.max(1, rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
-        }
-        if (species == CreatureSpecies.BOAR) {
-            return Math.max(1, rosterCap * BOAR_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
-        }
-        if (species == CreatureSpecies.RAT) {
-            return Math.max(1, rosterCap * RAT_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
-        }
-        if (species == CreatureSpecies.LOCUST) {
-            return Math.max(1, rosterCap * LOCUST_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
         }
         return 0;
     }
