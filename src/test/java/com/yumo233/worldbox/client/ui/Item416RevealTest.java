@@ -43,8 +43,11 @@ class Item416RevealTest {
     @Test
     void collapse_back_to_closed_state() {
         // hover 移出后收回 0，供「展开 → 收起」的截图差分用。
+        // HudReveal 第一次 update 会把 startMs 记成当帧，得先给一个起点帧再推进。
         HudReveal reveal = new HudReveal();
+        reveal.update(true, 0L, true);
         assertEquals(1.0d, reveal.update(true, HudReveal.DURATION_MS, true), 1e-9d);
+        reveal.update(false, HudReveal.DURATION_MS, true);
         assertEquals(0.0d, reveal.update(false, HudReveal.DURATION_MS * 2L, true), 1e-9d);
     }
 }
