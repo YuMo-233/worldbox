@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
@@ -41,6 +42,8 @@ public final class CityPlateRefresher {
     });
     private static final AtomicReference<SandboxHeightmapSender.Prepared> READY = new AtomicReference<>();
     private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean();
+    /** 重置纪元：reset() 会把它加一。后台重算带着开工时的纪元回来，纪元变了就丢弃结果。 */
+    private static final AtomicLong EPOCH = new AtomicLong();
 
     private static volatile LongSupplier clock = System::nanoTime;
     private static volatile boolean async = true;
@@ -139,13 +142,22 @@ public final class CityPlateRefresher {
         CityPlateOverlay.takeChanges();
         if (async) {
             IN_FLIGHT.set(true);
+            // 带上开工纪元：reset() 之后才跑完的旧重算属于上一代状态，结果直接丢弃。
+            // 没有这道闸，旧结果会塞进 READY，被下一次 flushReady 不节流地发出去
+            // （CityPlateGameTest 的节流断言就被这样撞红过：async 已关，READY 却凭空多了一条）。
+            long epoch = EPOCH.get();
             WORKER.execute(() -> {
                 try {
-                    READY.set(SandboxHeightmapSender.prepare(sandbox));
+                    SandboxHeightmapSender.Prepared prepared = SandboxHeightmapSender.prepare(sandbox);
+                    if (EPOCH.get() == epoch) {
+                        READY.set(prepared);
+                    }
                 } catch (RuntimeException error) {
                     WorldBoxMod.LOGGER.error("[worldbox] 高度图后台重算失败", error);
                 } finally {
-                    IN_FLIGHT.set(false);
+                    if (EPOCH.get() == epoch) {
+                        IN_FLIGHT.set(false);
+                    }
                 }
             });
         } else {
@@ -188,6 +200,8 @@ public final class CityPlateRefresher {
 
     /** 世界停了：清状态（后台线程保留，daemon）。 */
     public static void reset() {
+        // 纪元加一：还在跑的旧重算回来后对不上号，结果与 IN_FLIGHT 都不再落地。
+        EPOCH.incrementAndGet();
         READY.set(null);
         IN_FLIGHT.set(false);
         dirty = false;

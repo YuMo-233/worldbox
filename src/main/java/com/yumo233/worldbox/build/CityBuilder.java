@@ -626,10 +626,7 @@ public final class CityBuilder {
             loadSaved(server, sandbox, state);
         }
         enqueueClearAll(sandbox, state);
-        int guard = 0;
-        while (!state.queue.isEmpty() && guard++ < 20_000) {
-            drain(sandbox, state, MAX_BLOCKS_PER_TICK);
-        }
+        drainUntilEmpty(sandbox, state, "clearAll", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
         if (persistenceEnabled) {
             try {
                 CityBuildSavedData.get(server).clear();
@@ -745,10 +742,9 @@ public final class CityBuilder {
             return 0;
         }
         State state = state(server);
-        int total = 0;
-        for (int i = 0; i < maxRounds && !state.queue.isEmpty(); i++) {
-            total += drain(sandbox, state, MAX_BLOCKS_PER_TICK);
-        }
+        // flush 是「显式要求一次做完」的场合（命令 / 测试）：允许顺手把区块管线泵几下，
+        // 但只泵不可阻塞的 tick + pollTask，绝不 getChunk 等结果，所以同样必然返回。
+        int total = drainUntilEmpty(sandbox, state, "flush", true, Math.max(1, maxRounds), FLUSH_BUDGET_MILLIS, false);
         if (persistenceEnabled && state.dirty) {
             save(server, state);
             state.dirty = false;
@@ -763,10 +759,7 @@ public final class CityBuilder {
         if (sandbox != null && (!state.queue.isEmpty() || !state.cities.isEmpty()
                 || !state.externalOriginal.isEmpty())) {
             enqueueClearAll(sandbox, state);
-            int guard = 0;
-            while (!state.queue.isEmpty() && guard++ < 20_000) {
-                drain(sandbox, state, MAX_BLOCKS_PER_TICK);
-            }
+            drainUntilEmpty(sandbox, state, "resetTracking", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
         }
         state.cities.clear();
         state.queue.clear();
@@ -1072,24 +1065,145 @@ public final class CityBuilder {
         }
     }
 
-    private static int drain(ServerLevel level, State state, int budget) {
-        return drain(level, state, budget, Long.MAX_VALUE, true);
+    /**
+     * 排空队列，但<b>绝不同步生成区块</b>，且<b>必然终止</b>——clearAll / resetTracking / flush
+     * 这类「清场」路径唯一该走的排空入口。
+     *
+     * <p>以前它们走的是「阻塞 drain」：队列里每一格只要所在区块（或它的四个邻块）还没生成，
+     * 就在 server 线程上 {@code level.getChunk()} 把区块同步生成出来。队列一大（实测 6.5 万条
+     * 拆除账本）、又碰上沙盘刚重建把区块整片丢弃的场合，这条路就再也回不来：server 线程被摁在
+     * 单次 {@code getChunk} 里出不去，而 GameTest 的 {@code timeoutTicks} 靠 tick 计数前进，
+     * 线程卡住 tick 就永不推进，600 tick 的超时永远触发不了，只能等 CI 的作业帽把整个 run 掐掉
+     * （a09f7a9 的 512 档静默 26 分钟、1024 档静默 63 分钟就是这么来的）。</p>
+     *
+     * <p>队列大小本身不是病根：同样 6.5 万条，区块都在内存里时这条路 300 ms 就排完了。</p>
+     *
+     * <p>现在改成：区块没就绪就挂 region ticket 预约、把格子放回队首，并手动把区块管线泵一下
+     * （{@code ServerChunkCache.tick} + {@code pollTask}，<b>绝不</b> {@code getChunk} 等结果），
+     * 让区块由原版管线正常生成，下一轮再来落笔。全程非阻塞，所以 server 线程不会被摁死，
+     * tick 计数照常前进。</p>
+     *
+     * <p><b>清场路径必须当场排空</b>（{@code failIfNotEmpty=true}）：GameTest 的测试体整段跑在
+     * 同一个 server tick 内、跑完立刻判定，没有任何后续 tick 会替它消化残余队列；留着半清状态
+     * 返回只会让后面某条断言莫名其妙地红。所以到点还没排空就直接抛，让这条 GameTest 明确失败、
+     * 日志里说清楚剩了多少格。{@link #flush} 走 {@code failIfNotEmpty=false}，它本来就只是
+     * 「尽量一次铺完」，剩余由调用方的测量循环继续 tick。</p>
+     */
+    private static int drainUntilEmpty(ServerLevel level, State state, String tag, boolean pumpChunks,
+            int maxRounds, long budgetMillis, boolean failIfNotEmpty) {
+        long deadline = System.nanoTime() + budgetMillis * 1_000_000L;
+        int total = 0;
+        int guard = 0;
+        while (!state.queue.isEmpty() && guard++ < maxRounds) {
+            int before = state.queue.size();
+            int appliedThisRound = drain(level, state, MAX_BLOCKS_PER_TICK, deadline);
+            total += appliedThisRound;
+            // 唯一收口：墙钟到点。到点时队列还没空，由下面按 failIfNotEmpty 决定
+            // 是抛异常（清场）还是把剩余留给调用方（flush）。
+            if (System.nanoTime() >= deadline) {
+                break;
+            }
+            // 喷一轮区块管线：区块没就绪时 drain 会把格子挂 ticket 放回队首，
+            // 这里把 ticket 兑现、主线程任务排空，下一轮再来落笔。
+            // 全程非阻塞（tick + pollTask，绝不 getChunk 等结果），所以可以放心循环。
+            if (pumpChunks) {
+                pumpChunkPipeline(level);
+            }
+            if (appliedThisRound > 0 || state.queue.size() < before) {
+                // 还在落笔：刷新心跳，让 tick 看门狗知道这里是「忙」不是「卡」。
+                lastDrainProgressNanos = System.nanoTime();
+                continue;
+            }
+            // 这一轮一格都没落笔：剩下的格子全卡在「区块还没生成」。区块生成在后台
+            // worker 线程跑，实测单块 60~174 ms，光靠空转烧 CPU 只会跟 worker 抢核、
+            // 反而更慢。这里让出 1 ms，把时间片交给 worker，下一轮再来试。
+            try {
+                Thread.sleep(1L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        int remaining = state.queue.size();
+        if (remaining == 0) {
+            return total;
+        }
+        if (failIfNotEmpty) {
+            // 清场路径必须当场排空：GameTest 的测试体整段跑在同一个 server tick 内、
+            // 跑完立刻判定，没有任何后续 tick 会替它把残余队列消化掉。留着半清状态返回，
+            // 只会变成后面某条断言莫名其妙地红。所以这里直接抛，让该条 GameTest 明确失败。
+            throw new IllegalStateException("[worldbox] " + tag + "：排空 " + total + " 格后队列还剩 "
+                    + remaining + " 格没能落笔（区块未就绪），清场未完成，拒绝返回半清状态");
+        }
+        LOGGER.info("[worldbox] {}：排空 {} 格后队列还剩 {} 格（区块未就绪）", tag, total, remaining);
+        return total;
     }
 
     /**
-     * @param deadlineNanos 每铺一格都看一眼表：过了这个时刻就收手，剩下的留给下一 tick
-     *                      （{@code Long.MAX_VALUE} = 不限时，给 flush / clearAll 这种要一次做完的场合用）。
-     *                      哪怕预算已经过点也至少放行一格，保证队列不会卡死。
+     * 把区块管线泵一下：兑现我们自己挂的 region ticket，再把主线程任务队列里排着的活干完。
+     *
+     * <p><b>全程不阻塞</b>：{@code ServerChunkCache.tick} 只是把该做的区块任务排进队列，
+     * {@code pollTask} 是一个个取出来执行，都不等结果、不 {@code getChunk}。真实游戏里这活由
+     * {@code ServerLevel.tick} 每 tick 自己做，这里只是为了「一次调用内尽量铺完」而手动推一下。</p>
+     *
+     * @return 这一轮是否真的执行了主线程任务（只是信息量，调用方不再据此收手）
+     */
+    private static boolean pumpChunkPipeline(ServerLevel level) {
+        boolean worked = false;
+        level.getChunkSource().tick(() -> true, true);
+        int guard = 0;
+        while (level.getChunkSource().pollTask() && guard++ < PUMP_MAX_TASKS) {
+            worked = true;
+        }
+        return worked;
+    }
+
+    /** 排空轮次的安全上限，纯粹防「队列只增不减」的兜底守卫，正常到不到。 */
+    private static final int DRAIN_MAX_ROUNDS = 400_000;
+
+    /**
+     * 最近一次「排空有进展」的时刻（{@link System#nanoTime()}），给 GameTest 的 tick 看门狗做存活心跳。
+     *
+     * <p>看门狗按「server 线程多久没动静」判卡死，而清场是在<b>单个 tick 内</b>长时间干活：
+     * 只要还在落笔就说明没卡，不该被杀。所以每轮排空有进展就刷新这个时间戳，看门狗取
+     * {@code max(本 tick 开始时刻, 这个时间戳)} 当基准 —— 有进展就一直续命，真卡住才判失败。</p>
+     */
+    private static volatile long lastDrainProgressNanos;
+
+    /** GameTest 看门狗用：最近一次排空有进展的时刻（{@link System#nanoTime()}）；0 = 还没跑过排空。 */
+    public static long lastDrainProgressNanos() {
+        return lastDrainProgressNanos;
+    }
+
+    /**
+     * 清场路径（{@link #clearAll} / {@link #resetTracking}）的墙钟上限（毫秒）。
+     *
+     * <p>清场必须当场排空（GameTest 没有后续 tick 帮忙收尾），所以预算给得宽：区块是冷的、
+     * 要靠管线现生成时，512 沙盘上千个区块也得留够时间（区块并行生成，实测远用不到这么多）。</p>
+     *
+     * <p><b>这个值必须小于 tick 看门狗阈值的 1/3</b>：{@code freshGame} 在同一个 server tick 里
+     * 连调 {@code clearAll} + {@code resetTracking}（两个都走这条预算），若两者都跑满，总耗时
+     * 就是 2 倍预算；看门狗按「单条 tick 卡多久」算，被两次预算叠加触发就会把正常慢启动误判成
+     * 卡死、直接 halt。留三倍余量，保证「预算用尽抛异常」永远先于「看门狗 halt」。</p>
+     */
+    private static final long DRAIN_BUDGET_MILLIS = 60_000L;
+
+    /** 泵区块管线时单轮最多执行多少个主线程任务，防任务队列自我增殖时停不下来。 */
+    private static final int PUMP_MAX_TASKS = 100_000;
+
+    /**
+     * {@link #flush} 的墙钟预算（毫秒）：测试要求一次排完，给得比清场宽。
+     * 十万格上下、按实测 50~90 µs/格要 5~10 秒，这里留足余量。
+     */
+    private static final long FLUSH_BUDGET_MILLIS = 30_000L;
+
+    /**
+     * <p>区块没就绪（本块或四邻）就挂 region ticket 预约、把格子放回队首，真正的区块生成
+     * 交给原版任务队列在后台跑，下一轮 / 下一 tick 再来落笔 —— 这里<b>绝不</b>在 server 线程上
+     * 同步 {@code getChunk}：那会卡帧，卡死时还会把 GameTest 的 tick 计数一起冻住，让超时
+     * 永远触发不了。见 {@link #drainUntilEmpty}。</p>
      */
     private static int drain(ServerLevel level, State state, int budget, long deadlineNanos) {
-        return drain(level, state, budget, deadlineNanos, false);
-    }
-
-    /**
-     * @param blockingOnChunk true 时（flush / clearAll 这种要一把梭的场合）区块没生成就同步生成，
-     *                       false 时只挂票排队。tick 路径必须用 false，否则会卡帧。
-     */
-    private static int drain(ServerLevel level, State state, int budget, long deadlineNanos, boolean blockingOnChunk) {
         int applied = 0;
         int inspected = 0;
         // 一个都没铺成时（多半是周围区块还没上来）连续空转没意义，扫完这么多次就收手，下一 tick 再来。
@@ -1135,9 +1249,6 @@ public final class CityBuilder {
             int writeCx = BlockPos.getX(change.pos) >> 4;
             int writeCz = BlockPos.getZ(change.pos) >> 4;
             if (!chunkReady(level, writeCx, writeCz)) {
-                if (blockingOnChunk) {
-                    forceChunks(level, writeCx, writeCz);
-                } else {
                     if (deferred == null) {
                         deferred = new ArrayList<>();
                         requested = new HashSet<>(MAX_CHUNK_REQUESTS_PER_TICK * 2);
@@ -1156,7 +1267,6 @@ public final class CityBuilder {
                     // 否则队首永远是没上线的区块，整个城会一直停在原地（实测会变成「8000 tick 只铺 1.6 万格」）。
                     deferred.add(change);
                     continue;
-                }
             }
             if (change.addition) {
                 pos.set(BlockPos.getX(change.pos), BlockPos.getY(change.pos), BlockPos.getZ(change.pos));
@@ -1235,13 +1345,6 @@ public final class CityBuilder {
         level.getChunkSource().addRegionTicket(BUILD_TICKET, chunkPos, 1, chunkPos);
     }
 
-    /** 只有 flush / clearAll 这种「一次做完」的场合才用：同步把中心块和四个邻块生成出来。 */
-    private static void forceChunks(ServerLevel level, int chunkX, int chunkZ) {
-        level.getChunk(chunkX, chunkZ);
-        for (int i = 0; i < NEIGHBOR_DX.length; i++) {
-            level.getChunk(chunkX + NEIGHBOR_DX[i], chunkZ + NEIGHBOR_DZ[i]);
-        }
-    }
 
     private static int flagsFor(BlockState state) {
         if (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof BedBlock) {
