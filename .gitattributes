@@ -10,3 +10,7 @@ ci/visual/** text eol=lf
 
 # 单测基准文本按字节比对（AdvisorContextGoldenTest），换行符一变就假红
 src/test/resources/*.txt text eol=lf
+
+# ArchiGenX 模板库与锁件 jar 逐字节比对（tools/check_archigenx_templates.py），
+# 签出必须保持 LF，否则 CRLF 会让一致性门禁假红（Item 447 P3）
+src/main/resources/data/worldbox/archigenx-templates/** text eol=lf
