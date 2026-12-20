@@ -337,14 +337,17 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
      * Item 446：边缘区块装饰时，树冠可能跨过棋盘边界写进棋盘外的相邻区块（WorldGenRegion 允许向相邻区块写方块）。
      * 棋盘外区块自己跳过装饰，却拦不住这种邻居写入，所以装饰完把相邻棋盘外区块里的树叶/原木清回空气；
      * 只清树叶/原木，不碰棋盘内地形，也不碰环带海水。
+     * 树冠越界只发生在贴棋盘边缘的窄条、且只在地表树冠所在的高度带，因此只扫相邻外块贴边的 8 格、
+     * 高度限制在地形扫描带内，避免整块满高扫描把 1024 大盘的生成拖过 60 分钟。
      */
     private static void clearOverhangIntoOutsideChunks(WorldGenLevel level, ChunkAccess chunk) {
-        int minY = chunk.getMinBuildHeight();
-        int maxY = chunk.getMaxBuildHeight() - 1;
+        int minY = Math.max(chunk.getMinBuildHeight(), SandboxParams.SEA_LEVEL - 32);
+        int maxY = terrainScanTop(chunk);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         BlockState air = Blocks.AIR.defaultBlockState();
         int chunkX = chunk.getPos().x;
         int chunkZ = chunk.getPos().z;
+        int band = 8;
         for (int dcx = -1; dcx <= 1; dcx++) {
             for (int dcz = -1; dcz <= 1; dcz++) {
                 if (dcx == 0 && dcz == 0) {
@@ -366,14 +369,16 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
                 }
                 int baseX = nx << 4;
                 int baseZ = nz << 4;
-                for (int ox = 0; ox < SandboxParams.CHUNK_SIZE; ox++) {
-                    for (int oz = 0; oz < SandboxParams.CHUNK_SIZE; oz++) {
-                        int x = baseX + ox;
-                        int z = baseZ + oz;
+                int oxLo = dcx < 0 ? (SandboxParams.CHUNK_SIZE - band) : 0;
+                int oxHi = dcx > 0 ? band : SandboxParams.CHUNK_SIZE;
+                int ozLo = dcz < 0 ? (SandboxParams.CHUNK_SIZE - band) : 0;
+                int ozHi = dcz > 0 ? band : SandboxParams.CHUNK_SIZE;
+                for (int ox = oxLo; ox < oxHi; ox++) {
+                    for (int oz = ozLo; oz < ozHi; oz++) {
                         for (int y = minY; y <= maxY; y++) {
-                            pos.set(x, y, z);
-                            BlockState st = neighbour.getBlockState(pos);
-                            if (st.is(BlockTags.LEAVES) || st.is(BlockTags.LOGS)) {
+                            pos.set(baseX + ox, y, baseZ + oz);
+                            BlockState state = neighbour.getBlockState(pos);
+                            if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
                                 neighbour.setBlockState(pos, air, false);
                             }
                         }
