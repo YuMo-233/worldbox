@@ -62,5 +62,12 @@ public enum SimEventKind {
     /** Item 431：原版威胁（凋零 / 末影龙 / 敌对怪）杀死了居民。params 依次是威胁语言键、死者名字、城名。 */
     VANILLA_THREAT_KILLED_RESIDENT,
     /** Item 435：环境危害致死（岩浆/火/溺水等）。params 依次是城名、遇难居民名、危害名。 */
-    ENVIRONMENT_HAZARD
+    ENVIRONMENT_HAZARD,
+
+    /** Item 493：旱灾。params 依次是半径、死亡人数、粮库损失。 */
+    DISASTER_DROUGHT,
+    /** Item 493：涝灾。params 依次是半径、死亡人数、冲毁城墙段数。 */
+    DISASTER_FLOOD,
+    /** Item 493：虫灾。params 依次是半径、死亡人数、落地蝗群只数。 */
+    DISASTER_SWARM
 }

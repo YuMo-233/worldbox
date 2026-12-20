@@ -101,6 +101,11 @@ final class DailySettlement {
         this.state.creatureTicks++;
         this.state.creatures.tick(this.sim, this.state.creatureTicks);
 
+        // ⑨-b 天灾自动调度（Item 493）：插在野兽层之后、成就判定之前。
+        // 模拟层只决定「哪天、哪种、落在哪座城」，排在队列里；落地（收人 / 记事件）由上帝侧
+        // 在下一个 tick 里用玩家放灾的同一条入口做。排在 ⑩ 之前，是为了让当天的灾害数已经定下来。
+        this.sim.autoDisasters.tick(this.sim, this.state.day);
+
         // ⑩ 成就与终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
         // 同一天里不会判到半截状态。
         this.sim.updateAchievements();

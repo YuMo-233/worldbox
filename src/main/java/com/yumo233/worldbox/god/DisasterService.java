@@ -37,7 +37,9 @@ import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.AutoDisaster;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
@@ -107,6 +109,9 @@ public final class DisasterService {
     private static final int DEFAULT_PLAGUE_RADIUS = 64;
     private static final int DEFAULT_QUAKE_RADIUS = 16;
     private static final int DEFAULT_QUAKE_STRENGTH = 3;
+    private static final int DEFAULT_DROUGHT_RADIUS = 8;
+    private static final int DEFAULT_FLOOD_RADIUS = 8;
+    private static final int DEFAULT_SWARM_RADIUS = 10;
 
     // ---------------------------------------------------------------- 伤亡折算（Item 317）
 
@@ -122,6 +127,24 @@ public final class DisasterService {
 
     /** 地震：每 1 级强度对应的人口死亡份额（强度 1..5 → 5%..25%）。 */
     public static final double QUAKE_DEATH_RATE_PER_POWER = 0.05d;
+
+    /** 旱灾：受灾城当场死掉的人口份额（旱是「粮没了、人渴死」，比火温和）。 */
+    public static final double DROUGHT_DEATH_RATE = 0.08d;
+
+    /** 涝灾：受灾城当场死掉的人口份额。 */
+    public static final double FLOOD_DEATH_RATE = 0.10d;
+
+    /** 虫灾：受灾城当场死掉的人口份额（蝗虫主要啃粮，直接咬死的人不多）。 */
+    public static final double SWARM_DEATH_RATE = 0.04d;
+
+    /** 虫灾落地时在受灾中心周围撒多少只蝗虫。 */
+    public static final int SWARM_LOCUSTS = 6;
+
+    /** 旱灾每座受灾城啃掉多少粮。 */
+    public static final int DROUGHT_FOOD_LOSS = 20;
+
+    /** 涝灾每座受灾城冲毁多少段城墙。 */
+    public static final int FLOOD_WALL_LOSS = 2;
 
     /** 一次灾害最多死多少人：天灾是灾难，不是灭国按钮。 */
     public static final int MAX_DEATHS_PER_DISASTER = 240;
@@ -211,6 +234,9 @@ public final class DisasterService {
             case FIRE -> startFire(server, sandbox, sim, centerX, centerZ, r);
             case PLAGUE -> startPlague(server, sandbox, sim, centerX, centerZ, r);
             case QUAKE -> startQuake(server, sandbox, sim, centerX, centerZ, r, strength);
+            case DROUGHT -> startDrought(server, sim, centerX, centerZ, r);
+            case FLOOD -> startFlood(server, sim, centerX, centerZ, r);
+            case SWARM -> startSwarm(server, sim, centerX, centerZ, r);
         };
     }
 
@@ -931,6 +957,9 @@ public final class DisasterService {
         if (sandbox == null || sim == null) {
             return;
         }
+        // 天灾自动调度（Item 493）：模拟层排好的待执行天灾，用玩家放灾的同一条入口落地。
+        // 放在灾害状态之前，落地后 state 会带上当天的灾害记录。
+        applyAutoDisasters(server, sandbox, sim);
         DisasterState state = state(server);
         tickFire(server, sandbox, state);
         tickPlague(server, sandbox, sim, state);
@@ -996,12 +1025,92 @@ public final class DisasterService {
             case FIRE -> DEFAULT_FIRE_RADIUS;
             case PLAGUE -> DEFAULT_PLAGUE_RADIUS;
             case QUAKE -> DEFAULT_QUAKE_RADIUS;
+            case DROUGHT -> DEFAULT_DROUGHT_RADIUS;
+            case FLOOD -> DEFAULT_FLOOD_RADIUS;
+            case SWARM -> DEFAULT_SWARM_RADIUS;
         };
     }
 
     /** 默认强度（只有地震用得上）。 */
     public static int defaultStrength(DisasterKind kind) {
         return kind == DisasterKind.QUAKE ? DEFAULT_QUAKE_STRENGTH : 0;
+    }
+
+    // ---------------------------------------------------------------- 旱 / 涝 / 虫（Item 493）
+
+    /**
+     * 旱灾（Item 493）：受灾城粮库受损、按旱死率收人、记事件。不动方块（旱不改地形）。
+     */
+    private static Result startDrought(MinecraftServer server, SimControl sim,
+                                       int centerX, int centerZ, int radius) {
+        List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
+        int foodLost = 0;
+        for (City city : hitCities) {
+            int lost = Math.min(city.food, DROUGHT_FOOD_LOSS);
+            city.food -= lost;
+            foodLost += lost;
+        }
+        int deaths = applyCasualties(server, sim, hitCities, DROUGHT_DEATH_RATE, "drought");
+        sim.emitDisasterDrought(polityOf(hitCities), centerX, centerZ, radius, deaths, foodLost);
+        return new Result(true, String.format(Locale.ROOT,
+                "旱灾落在 (%d,%d) 半径%d：受灾 %d 座城，死 %d 人，粮库损失 %d 粮",
+                centerX, centerZ, radius, hitCities.size(), deaths, foodLost));
+    }
+
+    /**
+     * 涝灾（Item 493）：受灾城冲毁城墙、按涝死率收人、记事件。不动方块。
+     */
+    private static Result startFlood(MinecraftServer server, SimControl sim,
+                                     int centerX, int centerZ, int radius) {
+        List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
+        int wallsLost = 0;
+        for (City city : hitCities) {
+            city.walls = Math.max(0, city.walls - FLOOD_WALL_LOSS);
+            wallsLost += FLOOD_WALL_LOSS;
+        }
+        int deaths = applyCasualties(server, sim, hitCities, FLOOD_DEATH_RATE, "flood");
+        sim.emitDisasterFlood(polityOf(hitCities), centerX, centerZ, radius, deaths, wallsLost);
+        return new Result(true, String.format(Locale.ROOT,
+                "涝灾落在 (%d,%d) 半径%d：受灾 %d 座城，死 %d 人，冲毁城墙 %d 段",
+                centerX, centerZ, radius, hitCities.size(), deaths, wallsLost));
+    }
+
+    /**
+     * 虫灾（Item 493）：受灾中心周围撒一批蝗虫、按虫灾死率收人、记事件。不动方块。
+     */
+    private static Result startSwarm(MinecraftServer server, SimControl sim,
+                                     int centerX, int centerZ, int radius) {
+        List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
+        int spawned = 0;
+        for (int i = 0; i < SWARM_LOCUSTS; i++) {
+            double angle = Math.PI * 2.0d * i / SWARM_LOCUSTS;
+            int lx = (int) Math.round(centerX + Math.cos(angle) * radius * 0.5d);
+            int lz = (int) Math.round(centerZ + Math.sin(angle) * radius * 0.5d);
+            if (sim.creatures().add(CreatureSpecies.LOCUST, lx, lz, 0L) != null) {
+                spawned++;
+            }
+        }
+        int deaths = applyCasualties(server, sim, hitCities, SWARM_DEATH_RATE, "swarm");
+        sim.emitDisasterSwarm(polityOf(hitCities), centerX, centerZ, radius, deaths, spawned);
+        return new Result(true, String.format(Locale.ROOT,
+                "虫灾落在 (%d,%d) 半径%d：受灾 %d 座城，死 %d 人，落地蝗群 %d 只",
+                centerX, centerZ, radius, hitCities.size(), deaths, spawned));
+    }
+
+    /**
+     * 天灾自动调度落地（Item 493）：把模拟层排好的待执行天灾用 {@link #start} 落地。
+     *
+     * <p>模拟层只决定「哪天、哪种、落在哪座城」；这里走玩家放灾的同一条入口，收人 / 记事件 /
+     * 撒蝗虫全复用既有逻辑。落点超出沙盘的条目会被 {@link #start} 拒掉。</p>
+     */
+    private static void applyAutoDisasters(MinecraftServer server, ServerLevel sandbox, SimControl sim) {
+        for (AutoDisaster auto : sim.drainAutoDisasters()) {
+            DisasterKind kind = DisasterKind.parse(auto.kindId());
+            if (kind == null) {
+                continue;
+            }
+            start(server, kind, auto.x(), auto.z(), auto.radius(), auto.strength());
+        }
     }
 
     // ---------------------------------------------------------------- 内部

@@ -87,8 +87,47 @@ public record CreatureProfiles(
             "player",
             ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"));
 
+    /** 蝗虫：复用四足模型层，贴原版鸡的贴图（小节肢）。 */
+    public static final CreatureProfiles LOCUST = new CreatureProfiles(
+            CreatureSpecies.LOCUST.key(),
+            CreatureSpecies.LOCUST.entityId(),
+            CreatureSpecies.LOCUST.maxHealth(),
+            (float) (CreatureSpecies.LOCUST.moveSpeed() / ticksPerSecond()),
+            0.0F,
+            0.5F,
+            0.5F,
+            8,
+            "sheep",
+            ResourceLocation.withDefaultNamespace("textures/entity/chicken/chicken.png"));
+
+    /** 鼠：复用四足模型层，贴原版兔的贴图（棕色小兽）。 */
+    public static final CreatureProfiles RAT = new CreatureProfiles(
+            CreatureSpecies.RAT.key(),
+            CreatureSpecies.RAT.entityId(),
+            CreatureSpecies.RAT.maxHealth(),
+            (float) (CreatureSpecies.RAT.moveSpeed() / ticksPerSecond()),
+            1.0F,
+            0.5F,
+            0.4F,
+            8,
+            "wolf",
+            ResourceLocation.withDefaultNamespace("textures/entity/rabbit/rabbit.png"));
+
+    /** 野猪：复用四足模型层，贴原版猪的贴图（粉红壮实）。 */
+    public static final CreatureProfiles BOAR = new CreatureProfiles(
+            CreatureSpecies.BOAR.key(),
+            CreatureSpecies.BOAR.entityId(),
+            CreatureSpecies.BOAR.maxHealth(),
+            (float) (CreatureSpecies.BOAR.moveSpeed() / ticksPerSecond()),
+            3.0F,
+            0.9F,
+            0.9F,
+            10,
+            "wolf",
+            ResourceLocation.withDefaultNamespace("textures/entity/pig/pig.png"));
+
     /** 表本体。 */
-    public static final List<CreatureProfiles> ALL = List.of(SHEEP, WOLF, BANDIT);
+    public static final List<CreatureProfiles> ALL = List.of(SHEEP, WOLF, BANDIT, LOCUST, RAT, BOAR);
 
     private static final Map<String, CreatureProfiles> BY_KEY;
 

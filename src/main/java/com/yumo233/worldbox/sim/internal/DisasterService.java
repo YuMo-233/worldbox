@@ -82,4 +82,22 @@ final class DisasterService {
         this.sim.emit(SimEventKind.DISASTER_PLAGUE, 0, 0, SimEvent.NO_POS, SimEvent.NO_POS,
                 SimEvent.KEY_DISASTER_PLAGUE, deaths, sick);
     }
+
+    /** 旱灾记账（Item 493）：半径 / 死亡 / 粮库损失。 */
+    void emitDisasterDrought(int polityId, int x, int z, int radius, int deaths, int foodLost) {
+        this.sim.emit(SimEventKind.DISASTER_DROUGHT, polityId, 0, x, z,
+                SimEvent.KEY_DISASTER_DROUGHT, radius, deaths, foodLost);
+    }
+
+    /** 涝灾记账（Item 493）：半径 / 死亡 / 冲毁城墙段数。 */
+    void emitDisasterFlood(int polityId, int x, int z, int radius, int deaths, int wallsLost) {
+        this.sim.emit(SimEventKind.DISASTER_FLOOD, polityId, 0, x, z,
+                SimEvent.KEY_DISASTER_FLOOD, radius, deaths, wallsLost);
+    }
+
+    /** 虫灾记账（Item 493）：半径 / 死亡 / 落地蝗群只数。 */
+    void emitDisasterSwarm(int polityId, int x, int z, int radius, int deaths, int locusts) {
+        this.sim.emit(SimEventKind.DISASTER_SWARM, polityId, 0, x, z,
+                SimEvent.KEY_DISASTER_SWARM, radius, deaths, locusts);
+    }
 }

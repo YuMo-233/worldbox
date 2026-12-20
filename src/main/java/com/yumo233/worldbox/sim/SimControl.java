@@ -736,6 +736,29 @@ public interface SimControl extends SimView {
     /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
     void emitDisasterPlague(int deaths, int sick);
 
+    /** 旱灾记账（Item 493）：半径 / 死亡 / 粮库损失。 */
+    void emitDisasterDrought(int polityId, int x, int z, int radius, int deaths, int foodLost);
+
+    /** 涝灾记账（Item 493）：半径 / 死亡 / 冲毁城墙段数。 */
+    void emitDisasterFlood(int polityId, int x, int z, int radius, int deaths, int wallsLost);
+
+    /** 虫灾记账（Item 493）：半径 / 死亡 / 落地蝗群只数。 */
+    void emitDisasterSwarm(int polityId, int x, int z, int radius, int deaths, int locusts);
+
+    /** 天灾自动调度（Item 493）：取出模拟层排好的待执行天灾并清空队列。 */
+    default List<AutoDisaster> drainAutoDisasters() {
+        return List.of();
+    }
+
+    /** 天灾自动调度：队列里还排着几条没落地。 */
+    default int autoDisasterPending() {
+        return 0;
+    }
+
+    /** 天灾自动调度：开关。不接的实现对调用无感。 */
+    default void setAutoDisasterEnabled(boolean enabled) {
+    }
+
     /** 排行榜一行的分数 = 总人口 + 城数 × 这个系数。 */
     int SCORE_PER_CITY = SandboxSim.SCORE_PER_CITY;
 

@@ -308,6 +308,9 @@ public final class SimHost {
                 !gameTest && settings.banditRaidEnabled(),
                 settings.banditRaidMinDay(),
                 settings.banditRaidIntervalDays());
+        // 天灾自动调度（Item 493）：GameTest 里一律关掉（别的用例断言的是精确读数），
+        // 需要自动灾害的用例自己显式 setAutoDisasterEnabled(true)。
+        sim.setAutoDisasterEnabled(!gameTest && SimRules.DISASTER_AUTO_ENABLED);
         if (gameTest) {
             LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
         }
