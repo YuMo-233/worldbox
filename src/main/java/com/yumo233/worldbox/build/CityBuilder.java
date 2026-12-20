@@ -1094,25 +1094,18 @@ public final class CityBuilder {
         long deadline = System.nanoTime() + budgetMillis * 1_000_000L;
         int total = 0;
         int guard = 0;
-        int stall = 0;
         while (!state.queue.isEmpty() && guard++ < maxRounds) {
-            int before = state.queue.size();
             total += drain(level, state, MAX_BLOCKS_PER_TICK, deadline);
+            // 唯一收口：墙钟到点。到点时队列还没空，由下面按 failIfNotEmpty 决定
+            // 是抛异常（清场）还是把剩余留给调用方（flush）。
             if (System.nanoTime() >= deadline) {
                 break;
             }
-            if (state.queue.size() < before) {
-                stall = 0;
-                continue;
-            }
-            // 这一轮队列一条没少：格子所在的区块还没上线。把区块管线泵一下再试 ——
-            // 泵是非阻塞的（tick + pollTask，绝不 getChunk 等结果），区块由原版管线正常生成。
-            if (!pumpChunks || !pumpChunkPipeline(level)) {
-                if (++stall >= MAX_STALL_ROUNDS) {
-                    break;
-                }
-            } else {
-                stall = 0;
+            // 喷一轮区块管线：区块没就绪时 drain 会把格子挂 ticket 放回队首，
+            // 这里把 ticket 兑现、主线程任务排空，下一轮再来落笔。
+            // 全程非阻塞（tick + pollTask，绝不 getChunk 等结果），所以可以放心循环。
+            if (pumpChunks) {
+                pumpChunkPipeline(level);
             }
         }
         int remaining = state.queue.size();
@@ -1137,7 +1130,7 @@ public final class CityBuilder {
      * {@code pollTask} 是一个个取出来执行，都不等结果、不 {@code getChunk}。真实游戏里这活由
      * {@code ServerLevel.tick} 每 tick 自己做，这里只是为了「一次调用内尽量铺完」而手动推一下。</p>
      *
-     * @return 这一轮是否真的干了活（没活可干时返回 false，调用方据此收手）
+     * @return 这一轮是否真的执行了主线程任务（只是信息量，调用方不再据此收手）
      */
     private static boolean pumpChunkPipeline(ServerLevel level) {
         boolean worked = false;
@@ -1163,14 +1156,6 @@ public final class CityBuilder {
 
     /** 泵区块管线时单轮最多执行多少个主线程任务，防任务队列自我增殖时停不下来。 */
     private static final int PUMP_MAX_TASKS = 100_000;
-
-    /**
-     * 「连续多少轮没进展就收手」的上限，只在 {@link #flush} 这种允许泵区块管线的场合用。
-     *
-     * <p>区块生成在后台线程跑，主线程任务队列前几轮确实可能没东西可做、得等后台把区块算出来，
-     * 所以给 {@link #MAX_STALL_ROUNDS} 轮机会；到点就退出，剩下的交给后续 tick。</p>
-     */
-    private static final int MAX_STALL_ROUNDS = 32;
 
     /**
      * {@link #flush} 的墙钟预算（毫秒）：测试要求一次排完，给得比清场宽。
