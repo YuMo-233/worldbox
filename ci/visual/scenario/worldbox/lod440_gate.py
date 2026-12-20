@@ -11,6 +11,10 @@
  5. 差分证据：lod440-on ↔ lod440-off 的逐像素变化占比 >= 0.04
      —— 关掉 LOD 就整块变样 = 这块地形真被光影管线画进去，不是雾/天空/原版区块；
  6. 可复现：lod440-on ↔ lod440-on2 的变化占比 <= 0.03；
+     这一项用「块均值结构差」（diff_struct_on_on2_terrain），不是像素级：远处地形在
+     MakeUp 里逐帧带一点 dither/噪声，像素级差 mean≈+0.2、std≈12（无偏噪声），
+     像素级比会把它算成 5% 变化。12×12 块均值只留几何/明暗结构，实测几何稳定的
+     机位是 0.0000–0.0196，关掉 LOD 是 0.043–0.080 —— 判据清楚。
  7. LOD 开图有地形结构：edge_density >= 0.02、terrain_lum_std >= 6（非平涂）。
      注意：上面三项都在「region(0,0) 投影到屏幕的矩形」里算（readings.diff_rect）。
      全屏算会把海面 LOD 环的波浪 dither、云和天空一起比进去，on↔on2 会假性偏高
@@ -147,8 +151,13 @@ def main():
     check(d_on_off >= DIFF_ON_OFF_MIN,
           "地形矩形内差分 on↔off 达标（LOD 真画进去）：%.4f (>=%.2f) rect=%s"
           % (d_on_off, DIFF_ON_OFF_MIN, diff_rect))
-    check(d_on_on2 <= DIFF_ON_ON2_MAX,
-          "地形矩形内可复现 on↔on2 变化占比小：%.4f (<=%.2f)" % (d_on_on2, DIFF_ON_ON2_MAX))
+    # 可复现用块均值结构差：像素级差分被光影包的逐帧 dither 噪声主导（见文件头第 6 条）。
+    d_struct = readings.get("diff_struct_on_on2_terrain")
+    if d_struct is None:
+        d_struct = d_on_on2
+    check(float(d_struct) <= DIFF_ON_ON2_MAX,
+          "地形矩形内可复现（块均值结构差）on↔on2：%.4f (<=%.2f) 像素级=%.4f"
+          % (float(d_struct), DIFF_ON_ON2_MAX, d_on_on2))
 
     on_sem = terrain_semantics(crop_rect(readings_shot_on(shot_dir, readings), diff_rect))
     check(on_sem["edge_density"] >= EDGE_DENSITY_MIN,

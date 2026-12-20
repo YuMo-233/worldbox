@@ -159,6 +159,52 @@ def diff_frac(path_a, path_b, rect=None, step=2, thr=24):
     return round(changed / max(1, total), 4)
 
 
+def block_mean(path, rect, k=12):
+    """把 rect 内的亮度图切成 k×k 块取均值，返回二维列表（「结构图」）。
+
+    远处地形在光影包里逐帧带一点 dither/噪声（on↔on2 的像素级差 mean≈+0.2、std≈12，
+    无偏），像素级比会把这点噪声算成「不可复现」。块均值只保留几何/明暗结构，
+    地形真变了才有差 —— 实测几何稳定的机位块级差 0.00–0.02，关 LOD 是 0.04–0.08。"""
+    w, h, bpp, rows, _raw = I.decode_png(path)
+    x0, y0, x1, y1 = rect
+    x1 = min(x1, w)
+    y1 = min(y1, h)
+    bh, bw = (y1 - y0) // k, (x1 - x0) // k
+    if bh < 1 or bw < 1 or bpp < 3:
+        return None
+    out = []
+    for by in range(bh):
+        line = []
+        for bx in range(bw):
+            acc = 0.0
+            for yy in range(y0 + by * k, y0 + by * k + k):
+                row = rows[yy]
+                for xx in range(x0 + bx * k, x0 + bx * k + k):
+                    i = xx * bpp
+                    acc += 0.299 * row[i] + 0.587 * row[i + 1] + 0.114 * row[i + 2]
+            line.append(acc / (k * k))
+        out.append(line)
+    return out
+
+
+def struct_diff(path_a, path_b, rect, k=12, thr=16.0):
+    """两张图在 rect 内、k×k 块均值上的结构差异占比（判「地形结构是否稳定」）。"""
+    try:
+        ma = block_mean(path_a, rect, k)
+        mb = block_mean(path_b, rect, k)
+    except Exception:
+        return 1.0
+    if not ma or not mb or len(ma) != len(mb):
+        return 1.0
+    changed = total = 0
+    for ra, rb in zip(ma, mb):
+        for va, vb in zip(ra, rb):
+            total += 1
+            if abs(va - vb) > thr:
+                changed += 1
+    return round(changed / max(1, total), 4)
+
+
 def capture_trio(tag, pos, yaw, pitch):
     """在给定机位拍 on/off/on2 三张，返回 (rect, diff_on_off, diff_on_on2, stats)。
 
@@ -192,9 +238,11 @@ def capture_trio(tag, pos, yaw, pitch):
     I.log("机位 %s 截图 %dx%d，地形投影矩形 %s", tag, img_w, img_h, rect)
     d_off = diff_frac(on_path, off_path, rect)
     d_on2 = diff_frac(on_path, on2_path, rect)
+    d_struct = struct_diff(on_path, on2_path, rect)
     stats = {"on": lum_std(on_path), "off": lum_std(off_path), "on2": lum_std(on2_path)}
-    I.log("机位 %s：on↔off=%.4f on↔on2=%.4f 亮度std=%s", tag, d_off, d_on2, stats)
-    return rect, d_off, d_on2, stats, (on_path, off_path, on2_path)
+    I.log("机位 %s：on↔off=%.4f on↔on2=%.4f 结构on↔on2=%.4f 亮度std=%s",
+          tag, d_off, d_on2, d_struct, stats)
+    return rect, d_off, d_on2, d_struct, stats, (on_path, off_path, on2_path)
 
 
 def main():
@@ -265,11 +313,12 @@ def main():
             tag = "cam%d" % len(probes)
         # 裁剪矩形在 capture_trio 里按实际截图分辨率算：地形只占画面一小块，
         # 不裁的话海面环波浪 dither 会把 on↔on2 抬到 0.10（上一轮就是这么误判的）。
-        rect, d_off, d_on2, stats, paths = capture_trio(tag, (cx, cy, cz), yaw, pitch)
+        rect, d_off, d_on2, d_struct, stats, paths = capture_trio(tag, (cx, cy, cz), yaw, pitch)
         probes.append({"name": name, "tag": tag, "yaw": round(yaw, 1), "pitch": round(pitch, 1),
                        "pos": [cx, cy, cz], "look": [tx, ty, tz], "rect": list(rect) if rect else None,
                        "pos_now": pos_line,
-                       "diff_on_off": d_off, "diff_on_on2": d_on2, "lum_std": stats,
+                       "diff_on_off": d_off, "diff_on_on2": d_on2, "diff_struct_on_on2": d_struct,
+                       "lum_std": stats,
                        "shots": list(paths)})
         # 挑「差分大且可复现」的机位：on↔off 越大越好，on↔on2 越小越好。
         score = d_off - max(0.0, d_on2 - 0.02)
@@ -292,6 +341,8 @@ def main():
         "diff_on_on2": chosen["diff_on_on2"],
         "diff_on_off_terrain": chosen["diff_on_off"],
         "diff_on_on2_terrain": chosen["diff_on_on2"],
+        # 像素级 on↔on2 含光影包逐帧 dither 噪声，块均值结构差才是「地形有没有动」。
+        "diff_struct_on_on2_terrain": chosen["diff_struct_on_on2"],
         "diff_rect": chosen.get("rect"),
         "terrain_lum_std": chosen["lum_std"].get("on"),
         "chosen_camera": chosen,
