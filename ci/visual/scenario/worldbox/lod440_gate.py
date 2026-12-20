@@ -145,7 +145,7 @@ def main():
     check(d_on_on2 <= DIFF_ON_ON2_MAX,
           "可复现 on↔on2 变化占比小：%.4f (<=%.2f)" % (d_on_on2, DIFF_ON_ON2_MAX))
 
-    on_sem = terrain_semantics(readings_shot_on(shot_dir))
+    on_sem = terrain_semantics(readings_shot_on(shot_dir, readings))
     check(on_sem["edge_density"] >= EDGE_DENSITY_MIN,
           "LOD 开图有地形边缘密度：edge_density=%.4f (>=%.2f)"
           % (on_sem["edge_density"], EDGE_DENSITY_MIN))
@@ -184,15 +184,24 @@ def main():
     sys.exit(0 if not fails else 1)
 
 
-def readings_shot_on(shot_dir):
-    path = os.path.join(shot_dir, "lod440-on.png")
-    if not os.path.exists(path):
+def load_shot(path):
+    if not path or not os.path.exists(path):
         return np.zeros((4, 4, 3), dtype=np.float32)
     try:
         with Image.open(path) as img:
             return np.asarray(img.convert("RGB"), dtype=np.float32)
     except Exception:
         return np.zeros((4, 4, 3), dtype=np.float32)
+
+
+def readings_shot_on(shot_dir, readings=None):
+    # 多机位探测后选中的可能不是 lod440-on.png，优先读 readings 里记录的三张图路径。
+    if readings:
+        paths = readings.get("shot_paths") or {}
+        path = paths.get("on")
+        if path and os.path.exists(path):
+            return load_shot(path)
+    return load_shot(os.path.join(shot_dir, "lod440-on.png"))
 
 
 if __name__ == "__main__":
