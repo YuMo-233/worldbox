@@ -57,8 +57,8 @@ public final class GodModeService {
         }
         // 上帝视角 = 旁观者模式，也是「上帝工具」的一部分：卡开着的非房主（哪怕有 op）不许切。
         // 判定跟 sculpt / order / disaster 同一条口径（GodPermissions），文案也走同一处（GodAccess#denyMessage）。
-        if (!GodPermissions.allowed(source)) {
-            return Result.fail(GodPermissions.denyMessage(source));
+        if (!GodPermissions.allowed(source, GodActionKind.VIEW_GOD_ON)) {
+            return Result.fail(GodPermissions.denyMessage(source, GodActionKind.VIEW_GOD_ON));
         }
         if (!SandboxDimension.isSandbox(player.level())) {
             return Result.fail("你现在不在沙盘里，/worldbox god 只在沙盘里好使");

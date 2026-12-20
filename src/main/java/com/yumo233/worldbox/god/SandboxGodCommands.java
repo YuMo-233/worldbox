@@ -201,7 +201,11 @@ public final class SandboxGodCommands {
     private static int status(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         MinecraftServer server = source.getServer();
-        String text = GodTools.status(GodPermissions.allowed(source), SculptService.undoDepth(server),
+        boolean godAllowed = GodPermissions.allowed(source);
+        if (!godAllowed && source.getPlayer() != null) {
+            godAllowed = GodPermissions.panelAllowed(server, source.getPlayer());
+        }
+        String text = GodTools.status(godAllowed, SculptService.undoDepth(server),
                 SculptService.lastPlan(server), SculptService.resendSeq(server));
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
@@ -216,7 +220,10 @@ public final class SandboxGodCommands {
      */
     private static int brush(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
-        if (!GodPermissions.allowed(source)) {
+        boolean canBrush = GodPermissions.allowed(source)
+                || (source.getPlayer() != null
+                        && GodPermissions.panelAllowed(source.getServer(), source.getPlayer()));
+        if (!canBrush) {
             return reply(source, false, GodPermissions.denyMessage(source));
         }
         GodBrush brush = GodBrush.setCustom(IntegerArgumentType.getInteger(context, "radius"),

@@ -499,6 +499,8 @@
   "worldbox.panel.verdict_defense": "守方赢",
   "worldbox.panel.verdict_uncertain": "胜负难料",
   "worldbox.game.next.running": "对局还在进行中，不能直接开下一局：先执行 /worldbox game end 结束本局（时间会暂停，玩家留在沙盘看结果），再执行 /worldbox game next 重开新的一局。",
+  "worldbox.hud.order.llm_engine_unavailable": "模型没开或引擎不可用，这句还没问到模型。稍后再试，或先按规则手动下令。",
+  "worldbox.hud.order.llm_unanswered": "模型在线，但这句没听懂或没生成出可执行的意图。可以换句说法再试。",
 
   "worldbox.subtitle.waterfall": "瀑布"
 }

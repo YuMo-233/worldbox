@@ -252,7 +252,7 @@ public final class SimSyncService {
                 ? List.of()
                 : activeResidentInfos(live, sandboxPlayers(server));
         SimSnapshot world = baseWorld(server, view, residents);
-        return personalize(world, st).withGodAllowed(player != null && GodPermissions.allowed(server, player));
+        return personalize(world, st).withGodAllowed(player != null && GodPermissions.panelAllowed(server, player));
     }
 
    /** 同一份世界内容，换成这位玩家自己的视图设置（选中 / HUD / 面板 / 图层开关）。 */
@@ -390,7 +390,7 @@ public final class SimSyncService {
        for (ServerPlayer player : players) {
            Settings st = settings(server, player);
            SimSnapshot mine = personalize(world, st)
-                   .withGodAllowed(GodPermissions.allowed(server, player));
+                   .withGodAllowed(GodPermissions.panelAllowed(server, player));
             long sig = mine.signature();
            Long last = state.lastSentSignature.get(player.getUUID());
             if (player != requester && last != null && last == sig) {
@@ -411,7 +411,7 @@ public final class SimSyncService {
 
     /** 这份世界快照对这个玩家来说「能不能用上帝工具」。 */
     public static SimSnapshot forPlayer(SimSnapshot snapshot, MinecraftServer server, ServerPlayer player) {
-        return snapshot.withGodAllowed(GodPermissions.allowed(server, player));
+        return snapshot.withGodAllowed(GodPermissions.panelAllowed(server, player));
     }
 
     /** 选中的城 / 军队没了就退回「没选」。 */
@@ -513,7 +513,7 @@ public final class SimSyncService {
         for (ServerPlayer player : players) {
             Settings st = settings(server, player);
             SimSnapshot mine = personalize(world, st)
-                    .withGodAllowed(GodPermissions.allowed(server, player));
+                    .withGodAllowed(GodPermissions.panelAllowed(server, player));
             long sig = mine.signature();
             Long last = state.lastSentSignature.get(player.getUUID());
             if (last != null && last == sig) {

@@ -49,8 +49,8 @@ public final class SettleService {
      * @param polityId 指定王国；{@code null} 表示用玩家自己的（没有就新开）
      */
     public static Outcome settle(CommandSourceStack source, int x, int z, String name, Integer polityId) {
-        if (!GodPermissions.allowed(source)) {
-            return fail(GodPermissions.denyMessage(source));
+        if (!GodPermissions.allowed(source, GodActionKind.SETTLE)) {
+            return fail(GodPermissions.denyMessage(source, GodActionKind.SETTLE));
         }
         MinecraftServer server = source.getServer();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);

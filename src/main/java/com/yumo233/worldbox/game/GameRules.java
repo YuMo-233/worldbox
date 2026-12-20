@@ -3,6 +3,7 @@ package com.yumo233.worldbox.game;
 import java.util.List;
 import java.util.Locale;
 
+import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.sim.SimRules;
 
 import net.minecraft.nbt.CompoundTag;
@@ -52,6 +53,9 @@ public final class GameRules {
     public static final int GLOBAL_SPEED_DEFAULT = 1;
 
     public static final boolean GOD_TOOLS_ENABLED_DEFAULT = true;
+
+    /** 房主开放给非房主的动作清单，逗号分隔的动作 id / 分类名；空串 = 不开放（默认）。 */
+    public static final String GOD_SHARED_ACTIONS_DEFAULT = "";
 
     /**
      * AI 能否主动向玩家王国宣战（item 303）。默认 {@code true}：玩家王国也按
@@ -118,7 +122,8 @@ public final class GameRules {
         GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
         WAR_PREP_DAYS("warPrepDays", false, "备战天数"),
         AI_CAN_DECLARE_WAR_ON_PLAYER("aiCanDeclareWarOnPlayer", false, "AI 宣战"),
-        DEFAULT_GAME_MODE("defaultGameMode", false, "默认游戏模式");
+        DEFAULT_GAME_MODE("defaultGameMode", false, "默认游戏模式"),
+        GOD_SHARED_ACTIONS("godSharedActions", false, "开放给非房主的动作");
 
         public final String key;
         public final boolean mapLocked;
@@ -177,6 +182,7 @@ public final class GameRules {
     private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
     private boolean aiCanDeclareWarOnPlayer = AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT;
     private String defaultGameMode = DEFAULT_GAME_MODE_DEFAULT;
+    private String godSharedActions = GOD_SHARED_ACTIONS_DEFAULT;
 
     public int worldSize() {
         return worldSize;
@@ -228,6 +234,11 @@ public final class GameRules {
     /** 进沙盘时默认用的游戏模式（item 364）：spectator 或 creative。 */
     public String defaultGameMode() {
         return defaultGameMode;
+    }
+
+    /** 房主开放给非房主的动作清单（逗号分隔的动作 id / 分类名；空串 = 全关）。 */
+    public String godSharedActions() {
+        return godSharedActions;
     }
 
     /** 进沙盘是否用创造模式；除此之外（含旧存档缺字段）一律旁观者。 */
@@ -326,6 +337,14 @@ public final class GameRules {
                     }
                     defaultGameMode = value;
                 }
+                case GOD_SHARED_ACTIONS -> {
+                    String normalized = GodActionKind.normalizeShare(text);
+                    if (normalized == null) {
+                        return Result.fail("godSharedActions 里有不认识的动作或分类，收到「" + text
+                                + "」。可用：" + GodActionKind.shareHint());
+                    }
+                    godSharedActions = normalized;
+                }
             }
         } catch (NumberFormatException e) {
             return Result.fail(field.key + " 需要整数，收到「" + text + "」");
@@ -349,6 +368,9 @@ public final class GameRules {
         if (field == Field.DEFAULT_GAME_MODE) {
             return defaultGameModeCreative() ? "创造" : "旁观者";
         }
+        if (field == Field.GOD_SHARED_ACTIONS) {
+            return godSharedActions.isBlank() ? "无" : godSharedActions;
+        }
         return display(field);
     }
 
@@ -366,6 +388,7 @@ public final class GameRules {
             case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
             case AI_CAN_DECLARE_WAR_ON_PLAYER -> Boolean.toString(aiCanDeclareWarOnPlayer);
             case DEFAULT_GAME_MODE -> defaultGameMode;
+            case GOD_SHARED_ACTIONS -> godSharedActions;
         };
     }
 
@@ -375,10 +398,11 @@ public final class GameRules {
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
                         + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameDays=%d "
                         + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d aiCanDeclareWarOnPlayer=%s "
-                        + "defaultGameMode=%s",
+                        + "defaultGameMode=%s godSharedActions=%s",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
                 marchSpeedBlocksPerDay, wildAiPolities, maxGameDays,
-                globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer, defaultGameMode);
+                globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer, defaultGameMode,
+                godSharedActions);
     }
 
     /**
@@ -424,6 +448,7 @@ public final class GameRules {
         tag.putInt("warPrepDays", warPrepDays);
         tag.putBoolean("aiCanDeclareWarOnPlayer", aiCanDeclareWarOnPlayer);
         tag.putString("defaultGameMode", defaultGameMode);
+        tag.putString("godSharedActions", godSharedActions);
         return tag;
     }
 
@@ -445,6 +470,7 @@ public final class GameRules {
         loadField(tag, Field.AI_CAN_DECLARE_WAR_ON_PLAYER,
                 Boolean.toString(tag.getBoolean("aiCanDeclareWarOnPlayer")));
         loadField(tag, Field.DEFAULT_GAME_MODE, tag.getString("defaultGameMode"));
+        loadField(tag, Field.GOD_SHARED_ACTIONS, tag.getString("godSharedActions"));
     }
 
     private void loadField(CompoundTag tag, Field field, String raw) {

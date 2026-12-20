@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.game.GameService;
@@ -101,8 +102,9 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
-            if (requiresGod(payload) && !GodPermissions.allowed(server, player)) {
-                return fail(actionId, GodPermissions.denyMessage(player.createCommandSourceStack()));
+            if (requiresGod(payload) && !GodPermissions.allowed(server, player, GodActionKind.SETTLE)) {
+                return fail(actionId,
+                        GodPermissions.denyMessage(player.createCommandSourceStack(), GodActionKind.SETTLE));
             }
             return apply(sim, polityId, player.getUUID(), payload);
         } catch (IllegalArgumentException e) {

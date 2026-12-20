@@ -12,6 +12,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.yumo233.worldbox.order.Intent;
 import com.yumo233.worldbox.order.LlmPort;
+import com.yumo233.worldbox.order.LlmAvailability;
 import com.yumo233.yumoai.ChatCallbacks;
 import com.yumo233.yumoai.ChatHandle;
 import com.yumo233.yumoai.YumoAi;
@@ -71,6 +72,11 @@ public final class AdvisorOrderLlm implements LlmPort {
         }
         String reply = ask(buildParsePrompt(input, context), parseTimeoutMillis);
         return parseReply(reply);
+    }
+    /** 引擎状态直接读 yumoai 的就绪位，供编排层区分「模型没开」与「没听懂」。 */
+    @Override
+    public LlmAvailability availability() {
+        return YumoAi.isReady() ? LlmAvailability.READY : LlmAvailability.UNAVAILABLE;
     }
 
     @Override

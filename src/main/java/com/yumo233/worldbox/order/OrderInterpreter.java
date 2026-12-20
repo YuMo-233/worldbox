@@ -81,12 +81,12 @@ public final class OrderInterpreter {
         if (intent == null) {
             return say(new OrderOutcome(OrderOutcome.Status.UNPARSED,
                     "臣暂时接不上话，这句臣按规则办不了。可以说：打某座城、让军队驻守、改城策（征兵/扩张/守城）、查家底、查某个国家，或者给别国发信。",
-                    null, List.of(), List.of(), List.of()));
+                    null, List.of(), List.of(), List.of(), degrade(llm)));
         }
         if (intent.unclear()) {
             return say(new OrderOutcome(OrderOutcome.Status.UNPARSED,
                     "没听懂你想干什么。可以说：打某座城、让军队驻守、改城策（征兵/扩张/守城）、查家底、查某个国家，或者给别国发信。",
-                    null, List.of(), List.of(), List.of()));
+                    null, List.of(), List.of(), List.of(), degrade(llm)));
         }
         OrderOutcome outcome;
         try {
@@ -1282,6 +1282,16 @@ public final class OrderInterpreter {
             return outcome;
         }
         return new OrderOutcome(outcome.status(), polished, outcome.target(), outcome.orders(),
-                outcome.commands(), outcome.choices());
+                outcome.commands(), outcome.choices(), outcome.degradation());
+    }
+
+    /**
+     * 这次没解析出来，归到哪一种降级：引擎没开 / 不可用就是引擎问题，
+     * 引擎在、只是这句没听懂或没生成，就是模型产出问题。两条路给玩家的提示不一样。
+     */
+    private static OrderOutcome.Degradation degrade(LlmPort llm) {
+        return llm.availability() == LlmAvailability.UNAVAILABLE
+                ? OrderOutcome.Degradation.ENGINE_UNAVAILABLE
+                : OrderOutcome.Degradation.MODEL_UNANSWERED;
     }
 }
