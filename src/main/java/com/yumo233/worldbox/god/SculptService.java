@@ -59,6 +59,8 @@ public final class SculptService {
     public static final int UNDO_DEPTH = SculptUndoStack.MAX_DEPTH;
     /** 抓方块时的 flag：2 = 只发通知给客户端，不触发邻块更新（工单指定）。 */
     private static final int SET_FLAGS = 2;
+    /** 一列 setBlock 没生效（多半是所在 chunk 还没加载）时重新入队的重试上限，防止永远修不好时无限重试。 */
+    private static final int MAX_COLUMN_RETRIES = 8;
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
@@ -310,6 +312,7 @@ public final class SculptService {
             Queued queued = state.queue.peek();
             Change change = queued.change();
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            boolean columnFailed = false;
             if (!queued.undo()) {
                 // 正着改：升就往上填，降就把上面挖掉（挖掉的方块状态存下来给撤销还原）。
                 if (change.newTop > change.oldTop) {
@@ -326,15 +329,24 @@ public final class SculptService {
                     }
                     change.removed = removed;
                 } else if (change.newTop < change.oldTop) {
-                    BlockState[] removed = new BlockState[change.oldTop - change.newTop];
-                    for (int y = change.newTop + 1; y <= change.oldTop; y++) {
-                        removed[y - change.newTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
+                    // 原始方块只在第一遍读（给撤销还原用）；重试遍 removed 已非 null，只重设不再读，
+                    // 否则撤销明细会被已经挖掉的状态覆盖。
+                    BlockState[] removed = change.removed;
+                    if (removed == null) {
+                        removed = new BlockState[change.oldTop - change.newTop];
+                        for (int y = change.newTop + 1; y <= change.oldTop; y++) {
+                            removed[y - change.newTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
+                        }
+                        change.removed = removed;
                     }
+                    boolean ok = true;
                     for (int y = change.newTop + 1; y <= change.oldTop; y++) {
-                        set(sandbox, pos, change.x, y, change.z, Blocks.AIR.defaultBlockState());
+                        if (!set(sandbox, pos, change.x, y, change.z, Blocks.AIR.defaultBlockState())) {
+                            ok = false;
+                        }
                         blocksThisCall++;
                     }
-                    change.removed = removed;
+                    columnFailed = !ok;
                 }
                 state.overrides.put(columnKey(change.x, change.z), change.newTop);
             } else {
@@ -359,6 +371,11 @@ public final class SculptService {
                     }
                 }
                 state.overrides.put(columnKey(change.x, change.z), change.oldTop);
+            }
+            // setBlock 没生效的列（多半是 chunk 还没加载）重新入队重试，等 chunk 加载好再挖一遍；
+            // 重试到上限仍失败才放弃（保留原来的日志行为）。只重试正向，撤销向维持原逻辑。
+            if (columnFailed && !queued.undo() && queued.retries() < MAX_COLUMN_RETRIES) {
+                state.queue.add(new Queued(change, false, queued.entry(), queued.retries() + 1));
             }
             state.queue.poll();
             columnsThisCall++;
@@ -415,11 +432,13 @@ public final class SculptService {
         state(server).overrides.put(columnKey(x, z), top);
     }
 
-    private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
-                            int x, int y, int z, BlockState state) {
+    private static boolean set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
+                               int x, int y, int z, BlockState state) {
         if (!sandbox.setBlock(pos.set(x, y, z), state, SET_FLAGS)) {
             WorldBoxMod.LOGGER.debug("[worldbox] sculpt setBlock 没生效：{},{},{}", x, y, z);
+            return false;
         }
+        return true;
     }
 
     /** 地表材质：按高度图色号挑，和远处网格一个颜色口径。 */
@@ -499,7 +518,10 @@ public final class SculptService {
 
     private record UndoEntry(SculptPlan.Result plan, List<Change> changes) {}
 
-    private record Queued(Change change, boolean undo, UndoEntry entry) {
+    private record Queued(Change change, boolean undo, UndoEntry entry, int retries) {
+        Queued(Change change, boolean undo, UndoEntry entry) {
+            this(change, undo, entry, 0);
+        }
         SculptPlan.Result plan() {
             return this.entry.plan();
         }
