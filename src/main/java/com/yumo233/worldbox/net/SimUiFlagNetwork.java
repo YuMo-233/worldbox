@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.net;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.sandbox.OnboardHintService;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -28,7 +30,28 @@ public final class SimUiFlagNetwork {
                 .playToServer(
                         SimUiFlagPayload.TYPE,
                         SimUiFlagPayload.STREAM_CODEC,
-                        SimUiFlagNetwork::handleFlag);
+                        SimUiFlagNetwork::handleFlag)
+                // 「重看教程」跟界面开关同属上帝面板设置栏，搭同一个 registrar；
+                // 但它是个动作（清掉档上的已广播标记）不是状态位，所以单开一个包、单开一个处理。
+                .playToServer(
+                        TutorialResetPayload.TYPE,
+                        TutorialResetPayload.STREAM_CODEC,
+                        SimUiFlagNetwork::handleTutorialReset);
+    }
+
+    /** 「重看教程」包：清掉发包人自己的已广播标记，回一句确认。 */
+    private static void handleTutorialReset(TutorialResetPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer player)) {
+                return;
+            }
+            if (!OnboardHintService.resetTutorial(player)) {
+                return;
+            }
+            player.sendSystemMessage(Component.literal(OnboardHintService.TUTORIAL_RESET_DONE));
+            WorldBoxMod.LOGGER.info("[worldbox] [tutorial-reset] {} 重开了开局引导",
+                    player.getName().getString());
+        });
     }
 
     /** 开关包：回服务端主线程改设置，再给所有人推一份快照。 */

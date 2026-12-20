@@ -1,9 +1,5 @@
 package com.yumo233.worldbox.sandbox;
 
-import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -11,24 +7,28 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import com.yumo233.worldbox.command.SandboxHints;
+import com.yumo233.worldbox.game.GameSavedData;
 
 /**
  * 进世界引导：玩家首次进沙盘俯瞰位时，给「还没收到过引导」的人主动广播一次操作提示
  * （含 J 开局设置 / G 切城 / B 外交 等按键），广播后记标记，之后不再重复。
  *
- * <p>标记是「每服务器一份」的内存态，服务器停了就清（跟 {@link SetupSession} 同寿命）。
- * 同一玩家重进沙盘不再念；名单里没他的人才会在下一次进世界时被念一次。</p>
+ * <p>标记落在 {@link GameSavedData} 的「已广播名单」那一段，<b>随存档保存</b>：玩家退出重进、
+ * 重载世界都不会再被念一次。以前它是「每服务器一份」的内存态，服务器停了就清，结果重开一次
+ * 存档又被念一遍 —— 那不是玩家要的效果。</p>
+ *
+ * <p>只有在上帝面板显示设置栏里点了「重看教程」才会把标记清掉（{@link #resetTutorial}），
+ * 清掉之后下一次进世界会再念一次。</p>
  */
 public final class OnboardHintService {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 每台服务器已经收过引导的玩家 UUID。用 IdentityHashMap：服务器对象是唯一身份。 */
-    private static final Map<MinecraftServer, Set<UUID>> HINTED = new IdentityHashMap<>();
+    /** 「重看教程」点完之后回给玩家的一句确认。 */
+    public static final String TUTORIAL_RESET_DONE = "已重开开局引导：下次进世界会再念一次操作提示。";
 
     private OnboardHintService() {}
 
@@ -42,19 +42,26 @@ public final class OnboardHintService {
         if (player == null || player.getServer() == null) {
             return false;
         }
-        MinecraftServer server = player.getServer();
-        Set<UUID> hinted = HINTED.computeIfAbsent(server, s -> new LinkedHashSet<>());
         UUID id = player.getUUID();
-        if (id == null || !hinted.add(id)) {
+        GameSavedData data = GameSavedData.get(player.getServer());
+        if (id == null || data.hasOnboarded(id)) {
             return false;
         }
+        data.markOnboarded(id);
         player.sendSystemMessage(Component.literal(SandboxHints.GOD_KEYBINDINGS));
         LOGGER.debug("[worldbox] 已给 {} 广播开局操作引导", player.getGameProfile().getName());
         return true;
     }
 
-    /** 服务器停了就把标记清掉（跟 {@link SetupSession} 同寿命）。 */
-    public static void clear(MinecraftServer server) {
-        HINTED.remove(server);
+    /**
+     * 设置里的「重看教程」：把该玩家的已广播标记清掉，让引导能再触发一次。
+     *
+     * @return {@code true} 表示档上确实有他的标记、这次清掉了；{@code false} 表示本来就没有。
+     */
+    public static boolean resetTutorial(ServerPlayer player) {
+        if (player == null || player.getServer() == null) {
+            return false;
+        }
+        return GameSavedData.get(player.getServer()).clearOnboarded(player.getUUID());
     }
 }

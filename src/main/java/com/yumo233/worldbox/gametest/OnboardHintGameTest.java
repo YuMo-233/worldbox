@@ -15,6 +15,7 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
@@ -35,6 +36,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.sandbox.OnboardHintService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
@@ -81,6 +83,92 @@ public class OnboardHintGameTest {
 
         cleanup(server, false);
         pass("first_entry_sends_hint_once_and_never_again");
+        helper.succeed();
+    }
+
+    /**
+     * 引导标记必须落在存档里，不是只活在内存：把这份 SavedData 写成 NBT 再读回来，
+     * 读出来的那份还认得这个玩家；重载之后重进世界也不再念一遍。
+     *
+     * <p>落盘判据走仓里现成的口径（{@code GodDisasterGameTest} 同款）：
+     * {@code save} 成 NBT 再 {@code load} 回一份新对象，断言标记跟着过去了 ——
+     * 只活在内存里的话这一步是读不出来的。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "item486persist")
+    public static void hint_marker_is_saved_and_survives_reload(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        CapturedPlayer cap = detachedPlayer(server, sandbox, "item486-persist-a");
+        UUID id = cap.player().getUUID();
+        GameService.setParticipantsForTesting(server, List.of(cap.player()));
+
+        String out = run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+        check(out.contains("进入选点阶段"), "game start 应回选点阶段提示，实际：" + out);
+
+        // 第一次进世界：恰好一条含 J 的引导。
+        List<String> first = drainSystemChat(cap.channel());
+        long firstJ = first.stream().filter(t -> t.contains("J")).count();
+        check(firstJ == 1, "首次进世界应恰好收到 1 条含 J 的引导，实际 " + firstJ + " 条：" + first);
+
+        // 标记落盘：写成 NBT 再读回来，读出来的那份必须还认得这个玩家。
+        CompoundTag tag = GameSavedData.get(server).save(new CompoundTag(), server.registryAccess());
+        GameSavedData reloaded = GameSavedData.load(tag, server.registryAccess());
+        check(reloaded.hasOnboarded(id), "标记没落盘：重载出来的存档里找不到已广播的玩家 " + id);
+
+        // 对照组：一份空存档不该带着任何人的标记，免得上一条是恒真断言。
+        GameSavedData blank = GameSavedData.load(new CompoundTag(), server.registryAccess());
+        check(!blank.hasOnboarded(id), "空存档不该带着已广播标记（对照组）");
+
+        // 重载之后重进：同一个人再进世界，不该再念一遍。
+        check(!OnboardHintService.hintOnce(cap.player()), "重载后重进不该再广播引导");
+        List<String> second = drainSystemChat(cap.channel());
+        check(second.isEmpty(), "重载后重进不该再发引导，实际发：" + second);
+
+        cleanup(server, false);
+        pass("hint_marker_is_saved_and_survives_reload");
+        helper.succeed();
+    }
+
+    /**
+     * 设置里的「重看教程」开关：点一下把档上的已广播标记清掉，之后引导能再念一次。
+     *
+     * <p>顺带钉住边界：没广播过的人去点这个开关，没什么可清的（返回 false），
+     * 别把「清标记」写成无条件的成功。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "item486tutorial")
+    public static void settings_switch_clears_marker_and_replays_hint(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        CapturedPlayer cap = detachedPlayer(server, sandbox, "item486-tutorial-a");
+        UUID id = cap.player().getUUID();
+
+        // 先让他收过一次引导，并且确认不会重复念。
+        check(OnboardHintService.hintOnce(cap.player()), "第一次进世界应该广播引导");
+        List<String> first = drainSystemChat(cap.channel());
+        long firstJ = first.stream().filter(t -> t.contains("J")).count();
+        check(firstJ == 1, "首次进世界应恰好收到 1 条含 J 的引导，实际 " + firstJ + " 条：" + first);
+        check(!OnboardHintService.hintOnce(cap.player()), "已收过引导的玩家不该再广播");
+
+        // 设置里点「重看教程」：标记被清掉。
+        check(OnboardHintService.resetTutorial(cap.player()), "设置开关应清掉已广播标记");
+        check(!GameSavedData.get(server).hasOnboarded(id), "开关打开后标记应被清掉");
+
+        // 清掉之后教程能再念一次。
+        check(OnboardHintService.hintOnce(cap.player()), "清掉标记后应能再次广播");
+        List<String> again = drainSystemChat(cap.channel());
+        long againJ = again.stream().filter(t -> t.contains("J")).count();
+        check(againJ == 1, "重开教程后应恰好收到 1 条含 J 的引导，实际 " + againJ + " 条：" + again);
+
+        // 没广播过的人去点开关：没什么可清的。
+        CapturedPlayer fresh = detachedPlayer(server, sandbox, "item486-tutorial-b");
+        check(!OnboardHintService.resetTutorial(fresh.player()), "没广播过的玩家没有标记可清");
+
+        cleanup(server, false);
+        pass("settings_switch_clears_marker_and_replays_hint");
         helper.succeed();
     }
 

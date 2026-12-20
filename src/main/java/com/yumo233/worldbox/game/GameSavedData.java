@@ -2,8 +2,10 @@ package com.yumo233.worldbox.game;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import net.minecraft.core.HolderLookup;
@@ -42,6 +44,8 @@ public final class GameSavedData extends SavedData {
     private static final String TAG_GOD_RECENTS_VERSION = "godRecentsVersion";
     /** 选点期间被切成旁观者前的游戏模式（Item 433 S4）：按玩家 UUID 记，崩服重开后据此还原。 */
     private static final String TAG_PREVIOUS_MODES = "previousModes";
+    /** 已经收过开局引导的玩家（Item 486 后续）：按玩家 UUID 记，随存档保存，重载世界不再重复广播。 */
+    private static final String TAG_ONBOARDED = "onboarded";
     /** 这一段落的格式版本：改了字段含义 +1。 */
     private static final int GOD_RECENTS_VERSION = 1;
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -51,6 +55,9 @@ public final class GameSavedData extends SavedData {
     private List<String> godRecents = List.of();
     /** 选点前原游戏模式，按 UUID 落盘：崩溃重开后内存里的 PREVIOUS_MODES 没了，靠这一段还原。 */
     private final Map<UUID, GameType> previousModes = new LinkedHashMap<>();
+
+    /** 已经收过开局引导的玩家 UUID。跟 godRecents 一样是「这个世界」的记录，不是「这一局」的临时状态。 */
+    private final Set<UUID> onboarded = new LinkedHashSet<>();
 
     public GameSavedData() {
     }
@@ -170,10 +177,36 @@ public final class GameSavedData extends SavedData {
         setDirty();
     }
 
+    /** 这个玩家收过开局引导没有。 */
+    public boolean hasOnboarded(UUID playerId) {
+        return playerId != null && onboarded.contains(playerId);
+    }
+
+    /** 记下「已广播过开局引导」并标脏落盘。 */
+    public void markOnboarded(UUID playerId) {
+        if (playerId == null || !onboarded.add(playerId)) {
+            return;
+        }
+        setDirty();
+    }
+
+    /**
+     * 清掉某玩家的已广播标记（设置里的「重看教程」），让引导能再触发一次。
+     *
+     * @return {@code true} 表示档上确实有他的标记、这次清掉了。
+     */
+    public boolean clearOnboarded(UUID playerId) {
+        if (playerId == null || !onboarded.remove(playerId)) {
+            return false;
+        }
+        setDirty();
+        return true;
+    }
+
     public void clear() {
         this.state = null;
         this.disasters = null;
-        // 快捷栏顺序不清：它是「这个世界里我用过什么」，不是这一局的临时状态
+        // 快捷栏顺序、开局引导名单都不清：它们是「这个世界里发生过什么」，不是这一局的临时状态
         setDirty();
     }
 
@@ -223,6 +256,17 @@ public final class GameSavedData extends SavedData {
                 }
             }
         }
+        // 已经收过开局引导的玩家：逐条读，坏一条只丢那一条（UUID 写坏不该连累整份存档）
+        if (tag.contains(TAG_ONBOARDED)) {
+            ListTag list = tag.getList(TAG_ONBOARDED, Tag.TAG_STRING);
+            for (int i = 0; i < list.size(); i++) {
+                try {
+                    data.onboarded.add(UUID.fromString(list.getString(i)));
+                } catch (RuntimeException e) {
+                    LOGGER.warn("[worldbox] 开局引导名单有一条读不出来，跳过", e);
+                }
+            }
+        }
         return data;
     }
 
@@ -248,6 +292,11 @@ public final class GameSavedData extends SavedData {
             modes.add(c);
         }
         tag.put(TAG_PREVIOUS_MODES, modes);
+        ListTag onboardedTags = new ListTag();
+        for (UUID id : onboarded) {
+            onboardedTags.add(StringTag.valueOf(id.toString()));
+        }
+        tag.put(TAG_ONBOARDED, onboardedTags);
         return tag;
     }
 }

@@ -119,7 +119,5 @@ public final class SetupSyncService {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         SetupSession.clear(event.getServer());
-        // 进世界引导标记也按服务器清掉（跟 SetupSession 同寿命）。
-        OnboardHintService.clear(event.getServer());
     }
 }

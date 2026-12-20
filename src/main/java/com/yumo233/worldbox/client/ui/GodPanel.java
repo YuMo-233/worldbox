@@ -31,6 +31,7 @@ import com.yumo233.worldbox.god.GodRecents;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimUiFlagPayload;
+import com.yumo233.worldbox.net.TutorialResetPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.api.AuiPaths;
 
@@ -1144,6 +1145,7 @@ public final class GodPanel {
             addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
             addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
             addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
+            addBox("god-btn-tutorial", doc.getElementById("god-btn-tutorial"), dx, dy);
         }
         // Item 386：工具行（设置 / 折叠）只在完整上帝面板里画，命中框跟着显隐走。
         if (godActions && full) {
@@ -1767,6 +1769,13 @@ public final class GodPanel {
             message = "";
             messageOk = true;
             boxesDump = ""; // 可见按钮换了，下一 tick 必须重打命中框
+            return;
+        }
+        // 「重看教程」是个动作不是状态位：点一下就把服务端档上的已广播标记清掉，
+        // 下一次进世界会再念一次引导。服务端回一句确认，这里不本地改状态。
+        if (id.equals("god-btn-tutorial")) {
+            PacketDistributor.sendToServer(new TutorialResetPayload());
+            WorldBoxMod.LOGGER.info("[worldbox] [godpanel] 重看教程");
             return;
         }
         if (id.startsWith("god-toggle-")) {
