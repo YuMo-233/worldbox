@@ -39,7 +39,7 @@ public final class GameTestTickWatchdog {
 
     private static final Object LOCK = new Object();
     /** 当前在盯的服务器；null = 没在盯。 */
-    private static MinecraftServer watched;
+    private static volatile MinecraftServer watched;
     private static Thread thread;
     /** 最近一次「一条 tick 完整走完」的时刻（{@link System#nanoTime()}）。 */
     private static volatile long lastTickDoneNanos;
