@@ -151,6 +151,16 @@ jobs:
           echo "yumoai ref（跟随 build.yml）：$REF"
           echo "YUMOAI_REF=$REF" >> "$GITHUB_ENV"
 
+      # Item 476：缓存 yumoai 的 mavenLocal 制品。ref 刚由上一步写进 GITHUB_ENV，key 再拼
+      # build.gradle 的哈希 —— 坐标或 ref 变了 key 就变。命中缓存时跳过 publishToMavenLocal，
+      # 但下面「断言 yumoai 源码版本」与「断言 m2 制品就位」两条硬断言照跑，缓存不对当场红。
+      - name: 缓存 yumoai mavenLocal 制品（按 YUMOAI_REF + build.gradle 锁 key）
+        id: yumoai-m2-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/com/yumo233/yumoai
+          key: yumoai-m2-${{ env.YUMOAI_REF }}-${{ hashFiles('build.gradle') }}
+
       # 目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒。
       - name: 检出 yumoai 源码
         uses: actions/checkout@v4
@@ -172,6 +182,7 @@ jobs:
           echo "PASS yumoai 源码版本 $SRC_V == build.gradle 坐标 $YUMOAI_VERSION"
 
       - name: 构建 yumoai 并发布到本地 Maven 仓库
+        if: steps.yumoai-m2-cache.outputs.cache-hit != 'true'
         working-directory: yumoai-src
         run: |
           chmod +x gradlew
