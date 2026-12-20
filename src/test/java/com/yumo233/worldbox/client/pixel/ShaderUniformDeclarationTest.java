@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 class ShaderUniformDeclarationTest {
 
     private static final Path CORE = Path.of("src/main/resources/assets/worldbox/shaders/core");
+    private static final Path PROGRAM = Path.of("src/main/resources/assets/worldbox/shaders/program");
 
     private static final Pattern GLSL_UNIFORM =
             Pattern.compile("^uniform\\s+\\w+\\s+(\\w+)", Pattern.MULTILINE);
@@ -37,6 +38,38 @@ class ShaderUniformDeclarationTest {
             "FogStart", "FogEnd", "FogColor", "FogShape",
             "ColorModulator", "LineWidth", "ScreenSize", "GlintAlpha", "GameTime",
             "Light0_Direction", "Light1_Direction");
+
+    /** 后期程序（shaders/program）同一条规则：sandbox_pixel 的 GLSL 用到的 uniform 必须全部在 JSON 里声明。 */
+    @Test
+    void everyProgramGlslUniformIsDeclaredInJson() throws IOException {
+        assertTrue(Files.isDirectory(PROGRAM), "找不到后期程序目录：" + PROGRAM.toAbsolutePath());
+        List<String> problems = new ArrayList<>();
+        try (Stream<Path> files = Files.list(PROGRAM)) {
+            for (Path json : files.filter(p -> p.toString().endsWith(".json")).toList()) {
+                String base = json.getFileName().toString().replace(".json", "");
+                Set<String> declared = new LinkedHashSet<>();
+                Matcher m = JSON_NAME.matcher(Files.readString(json, StandardCharsets.UTF_8));
+                while (m.find()) {
+                    declared.add(m.group(1));
+                }
+                for (String ext : new String[] {".vsh", ".fsh"}) {
+                    Path glsl = PROGRAM.resolve(base + ext);
+                    if (!Files.isRegularFile(glsl)) {
+                        continue;
+                    }
+                    Matcher g = GLSL_UNIFORM.matcher(Files.readString(glsl, StandardCharsets.UTF_8));
+                    while (g.find()) {
+                        String name = g.group(1);
+                        if (!BUILTIN.contains(name) && !declared.contains(name)) {
+                            problems.add(glsl.getFileName() + " 的 " + name
+                                    + " 没在 " + json.getFileName() + " 里声明（会静默拿 GL 默认值 0）");
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(problems.isEmpty(), String.join("\n", problems));
+    }
 
     @Test
     void everyGlslUniformIsDeclaredInJson() throws IOException {
