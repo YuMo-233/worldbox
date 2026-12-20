@@ -47,7 +47,9 @@ sleep 2
 
 # 俯瞰机位：y=170 俯视 pitch=75。九个机位覆盖 ±256 窗口，尽量把群系贴片与水体拍全。
 shoot_overhead() { # name x z
-    echo "== $name：俯瞰 ($1 在 x=$2 z=$3，y=170 pitch=75) =="
+    # 位置参数统一用 $1/$2/$3：本脚本只有 set -u 没有 -e，函数里引用不存在的
+    # $name 会直接 unbound variable 崩掉（run 50586690359 实测），别引入未定义变量。
+    echo "== $1：俯瞰 ($1 在 x=$2 z=$3，y=170 pitch=75) =="
     tp "$2" 170 "$3" 0 75
     sleep 10
     wait_plates_stable 60 || true
