@@ -20,6 +20,13 @@ public interface LlmPort {
     default String polish(String text) {
         return text;
     }
+    /**
+     * 模型通道现在能不能用。默认就绪：单测的假实现与无界面路径都不用额外声明，
+     * 生产实现读引擎就绪位（见 {@code AdvisorOrderLlm}）。
+     */
+    default LlmAvailability availability() {
+        return LlmAvailability.READY;
+    }
 
     /** 模型不可用时的空实现：不做自然语言解析，规则照算。 */
     LlmPort NONE = (text, context) -> Intent.unknown();

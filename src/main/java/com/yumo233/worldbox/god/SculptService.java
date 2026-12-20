@@ -92,8 +92,8 @@ public final class SculptService {
      */
     public static Submission submit(CommandSourceStack source, int centerX, int centerZ,
                                     int radius, SculptPlan.Mode mode, int amount) {
-        if (!GodPermissions.allowed(source)) {
-            return fail(GodPermissions.denyMessage(source));
+        if (!GodPermissions.allowed(source, GodActionKind.sculptKind(mode))) {
+            return fail(GodPermissions.denyMessage(source, GodActionKind.sculptKind(mode)));
         }
         if (source == null) {
             return fail("指令来源丢了");
@@ -147,8 +147,8 @@ public final class SculptService {
      * 撤销最近一次捏地形。没有记录时 {@code ok=false}。
      */
     public static Submission undo(CommandSourceStack source) {
-        if (!GodPermissions.allowed(source)) {
-            return fail(GodPermissions.denyMessage(source));
+        if (!GodPermissions.allowed(source, GodActionKind.SCULPT_UNDO)) {
+            return fail(GodPermissions.denyMessage(source, GodActionKind.SCULPT_UNDO));
         }
         if (source == null) {
             return fail("指令来源丢了");

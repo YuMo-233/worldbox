@@ -31,6 +31,12 @@ public final class GodTools {
      */
     public static final String HOST_ONLY_MESSAGE = "只有房主能动这个世界";
 
+    /**
+     * 规则卡开着、但不是房主、且这个动作房主没开放时的回话：跟「房主专属」分开，
+     * 让非房主知道这句不是「你永远不能动」，而是「房主没把这个动作开放给你」。
+     */
+    public static final String NOT_SHARED_MESSAGE = "房主没把这个动作开放给你";
+
     /** 玩家实体上的 god 标签：带这个标签的玩家算上帝，不要求 op。 */
     public static final String GOD_TAG = "god";
 

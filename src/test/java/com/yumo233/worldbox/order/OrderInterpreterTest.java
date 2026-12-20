@@ -34,6 +34,7 @@ class OrderInterpreterTest {
         Intent intent;
         boolean throwParse;
         boolean throwPolish;
+        boolean engineUnavailable;
         String polishPrefix;
         final List<String> parseCalls = new ArrayList<>();
         final List<String> contexts = new ArrayList<>();
@@ -50,6 +51,11 @@ class OrderInterpreterTest {
                 throw new IllegalStateException("模型挂了");
             }
             return intent;
+        }
+
+        @Override
+        public LlmAvailability availability() {
+            return engineUnavailable ? LlmAvailability.UNAVAILABLE : LlmAvailability.READY;
         }
 
         @Override
@@ -202,6 +208,28 @@ class OrderInterpreterTest {
         assertEquals(OrderOutcome.Status.UNPARSED, out.status());
         assertFalse(out.message().isBlank());
         assertTrue(backend.calls.isEmpty());
+    }
+
+    @Test
+    void engineUnavailableIsDistinguishableFromModelNotAnswering() {
+        // 「模型没开 / 引擎不可用」和「模型在、但没听懂」必须能靠 degradation 分开：
+        // 前者是 ENGINE_UNAVAILABLE，后者是 MODEL_UNANSWERED，HUD 据此给不同文案。
+        FakeLlm engineDown = new FakeLlm(Intent.unknown());
+        engineDown.engineUnavailable = true;
+        OrderOutcome engineOut = run(engineDown, new FakeBackend(), base(), Aim.none());
+        assertEquals(OrderOutcome.Status.UNPARSED, engineOut.status());
+        assertEquals(OrderOutcome.Degradation.ENGINE_UNAVAILABLE, engineOut.degradation(),
+                "引擎不可用要标成 ENGINE_UNAVAILABLE，别跟「没听懂」混");
+
+        FakeLlm engineUp = new FakeLlm(Intent.unknown());
+        OrderOutcome modelOut = run(engineUp, new FakeBackend(), base(), Aim.none());
+        assertEquals(OrderOutcome.Status.UNPARSED, modelOut.status());
+        assertEquals(OrderOutcome.Degradation.MODEL_UNANSWERED, modelOut.degradation(),
+                "引擎在、模型没听懂要标成 MODEL_UNANSWERED");
+
+        // 两条降级都不许动手：没听懂不能动世界。
+        assertFalse(engineOut.acted());
+        assertFalse(modelOut.acted());
     }
 
     @Test

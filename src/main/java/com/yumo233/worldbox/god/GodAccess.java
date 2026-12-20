@@ -42,4 +42,29 @@ public final class GodAccess {
     public static String denyMessage(boolean godToolsEnabled, boolean host) {
         return godToolsEnabled && !host ? GodTools.HOST_ONLY_MESSAGE : GodTools.DENY_MESSAGE;
     }
+
+    /**
+     * 带「动作是否开放」的纯判定：卡关着维持老规矩（只看 op），卡开着时房主恒可、
+     * 非房主只对房主开放过的动作放行。开放清单由调用方按动作算好传进来。
+     *
+     * @param shared 房主有没有把这个具体动作开放给非房主
+     */
+    public static boolean allowed(boolean godToolsEnabled, boolean host, boolean op, boolean shared) {
+        if (!godToolsEnabled) {
+            return op;
+        }
+        return host || shared;
+    }
+
+    /**
+     * 带「开放清单是否为空」的被拒文案：卡开着、不是房主、且清单非空却偏偏没开放这一项时，
+     * 才说「房主没把这个动作开放给你」；清单本来就空（什么都没开放）时维持「只有房主能动这个世界」，
+     * 跟老口径一致。其余情形沿用老文案。
+     *
+     * @param anyShared 房主的开放清单是不是非空
+     */
+    public static String denyMessage(boolean godToolsEnabled, boolean host, boolean anyShared) {
+        return godToolsEnabled && !host && anyShared ? GodTools.NOT_SHARED_MESSAGE
+                : denyMessage(godToolsEnabled, host);
+    }
 }

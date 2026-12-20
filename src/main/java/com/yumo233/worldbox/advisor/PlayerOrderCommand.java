@@ -10,6 +10,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.chat.WorldInfoSource;
+import com.yumo233.worldbox.client.ui.HudText;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.order.Aim;
@@ -208,7 +209,15 @@ public final class PlayerOrderCommand {
             LOGGER.info("[worldbox] 一句话下令「{}」→ 出错", what);
             return;
         }
-        report(source, outcome.message());
+        // 降级原因要分开说：模型没开 / 引擎不可用跟「模型在但没听懂」是两件事，
+        // 玩家才知道该等模型启动还是换句说法。文案全部走语言文件，不写死、不留裸键。
+        if (outcome.degradation() == OrderOutcome.Degradation.ENGINE_UNAVAILABLE) {
+            report(source, HudText.tr("worldbox.hud.order.llm_engine_unavailable"));
+        } else if (outcome.degradation() == OrderOutcome.Degradation.MODEL_UNANSWERED) {
+            report(source, HudText.tr("worldbox.hud.order.llm_unanswered"));
+        } else {
+            report(source, outcome.message());
+        }
         if (outcome.acted()) {
             report(source, "已下令：" + String.join("；", outcome.actionLines()));
         }

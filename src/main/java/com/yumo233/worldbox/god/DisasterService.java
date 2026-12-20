@@ -191,8 +191,8 @@ public final class DisasterService {
      */
     public static Result start(CommandSourceStack source, DisasterKind kind,
                                int centerX, int centerZ, int radius, int strength) {
-        if (!GodPermissions.allowed(source)) {
-            return fail(GodPermissions.denyMessage(source));
+        if (!GodPermissions.allowed(source, GodActionKind.disasterKind(kind))) {
+            return fail(GodPermissions.denyMessage(source, GodActionKind.disasterKind(kind)));
         }
         if (source == null) {
             return fail("指令来源丢了");

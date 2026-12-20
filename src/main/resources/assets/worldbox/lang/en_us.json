@@ -499,6 +499,8 @@
   "worldbox.panel.verdict_uncertain": "too close to call",
 
   "worldbox.game.next.running": "This game is still running, so the next round cannot start yet: run /worldbox game end to finish this game first (time pauses and players stay in the sandbox to see the result), then /worldbox game next to start a new round.",
+  "worldbox.hud.order.llm_engine_unavailable": "The model is off or the engine is unavailable, so this order never reached the model. Try again later, or issue a manual order.",
+  "worldbox.hud.order.llm_unanswered": "The model is online but did not understand this order or produced no actionable intent. Try rephrasing it.",
 
   "worldbox.subtitle.waterfall": "Waterfall"
 }

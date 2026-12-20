@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.god;
 
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 上帝面板上的一个能力（Item 200 第三块）。
@@ -87,6 +89,99 @@ public enum GodActionKind {
     /** 协议值（上线后不许改）。 */
     public String id() {
         return id;
+    }
+
+    /**
+     * 把房主写的「开放给非房主的动作」解析成集合。逗号 / 中文逗号 / 空白分隔；
+     * 每个 token 可以是动作 id（{@code sculpt.raise}）或分类名（{@code terrain}），认不出的忽略。
+     */
+    public static Set<GodActionKind> parseShare(String raw) {
+        Set<GodActionKind> kinds = new LinkedHashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return kinds;
+        }
+        for (String token : raw.split("[,，\s]+")) {
+            String t = token.trim().toLowerCase(Locale.ROOT);
+            if (t.isEmpty()) {
+                continue;
+            }
+            GodActionKind kind = fromId(t);
+            if (kind != null) {
+                kinds.add(kind);
+                continue;
+            }
+            for (GodActionKind k : values()) {
+                if (k.group.htmlSuffix().equals(t)) {
+                    kinds.add(k);
+                }
+            }
+        }
+        return kinds;
+    }
+
+    /**
+     * 规范化开放清单：展开分类、按动作 id 去重、逗号连接；有任何认不出的 token 返回 {@code null}。
+     * 规则校验与存档都走这一份，存进来的就是「能直接解析」的规范串。
+     */
+    public static String normalizeShare(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        Set<GodActionKind> kinds = new LinkedHashSet<>();
+        for (String token : raw.split("[,，\s]+")) {
+            String t = token.trim().toLowerCase(Locale.ROOT);
+            if (t.isEmpty()) {
+                continue;
+            }
+            GodActionKind kind = fromId(t);
+            if (kind != null) {
+                kinds.add(kind);
+                continue;
+            }
+            boolean hit = false;
+            for (GodActionKind k : values()) {
+                if (k.group.htmlSuffix().equals(t)) {
+                    kinds.add(k);
+                    hit = true;
+                }
+            }
+            if (!hit) {
+                return null;
+            }
+        }
+        return String.join(",", kinds.stream().map(GodActionKind::id).toList());
+    }
+
+    /** 可写进规则的全部 token（动作 id + 分类名），校验失败的回话用。 */
+    public static String shareHint() {
+        Set<String> tokens = new LinkedHashSet<>();
+        for (GodActionKind k : values()) {
+            tokens.add(k.id());
+            tokens.add(k.group.htmlSuffix());
+        }
+        return String.join("、", tokens);
+    }
+
+    /** 捏地形模式 → 对应的上帝动作（{@code SculptService} 权限闸门用）。 */
+    public static GodActionKind sculptKind(SculptPlan.Mode mode) {
+        if (mode == SculptPlan.Mode.RAISE) {
+            return SCULPT_RAISE;
+        }
+        if (mode == SculptPlan.Mode.LOWER) {
+            return SCULPT_LOWER;
+        }
+        return SCULPT_FLATTEN;
+    }
+
+    /** 灾害 → 对应的上帝动作（{@code DisasterService} 权限闸门用）。 */
+    public static GodActionKind disasterKind(DisasterKind kind) {
+        if (kind == DisasterKind.FIRE) {
+            return DISASTER_FIRE;
+        }
+        if (kind == DisasterKind.PLAGUE) {
+            return DISASTER_PLAGUE;
+        }
+        return DISASTER_QUAKE;
     }
 
     /** 属于哪一类（决定点哪个 tab 才看得见）。 */

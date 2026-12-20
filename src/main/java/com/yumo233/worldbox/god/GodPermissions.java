@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.god;
 
+import java.util.Set;
+
 import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GameService;
@@ -96,5 +98,70 @@ public final class GodPermissions {
         Entity entity = source.getEntity();
         return GodTools.allowed(entity == null ? null : entity.getTags(),
                 source.hasPermission(GodTools.REQUIRED_PERMISSION));
+    }
+
+    /** 房主开放给非房主的动作集合（规则 {@code godSharedActions}；默认空 = 不开放）。 */
+    public static Set<GodActionKind> sharedActions(MinecraftServer server) {
+        if (server == null) {
+            return Set.of();
+        }
+        return GodActionKind.parseShare(GameService.state(server).rules().godSharedActions());
+    }
+
+    /**
+     * 带动作的显式判定：卡关着只看 op，卡开着房主 / 被开放该动作的非房主放行。
+     * 这是所有 god 服务 / 指令唯一的动作级闸门。
+     */
+    public static boolean allowed(CommandSourceStack source, GodActionKind kind) {
+        if (source == null) {
+            return false;
+        }
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return source.hasPermission(HostGate.OP_LEVEL);
+        }
+        return allowed(source.getServer(), player, kind);
+    }
+
+    /** 带动作的玩家判定：卡关着只看 op，卡开着房主 / 被开放该动作的非房主放行。 */
+    public static boolean allowed(MinecraftServer server, ServerPlayer player, GodActionKind kind) {
+        if (server == null || player == null) {
+            return false;
+        }
+        boolean op = player.hasPermissions(HostGate.OP_LEVEL);
+        boolean host = isHost(server, player);
+        boolean shared = kind != null && sharedActions(server).contains(kind);
+        return GodAccess.allowed(cardOn(server), host, op, shared);
+    }
+
+    /** 带动作的被拒文案：区分「房主没开放这个动作」与「只有房主 / 裁判能动」。 */
+    public static String denyMessage(CommandSourceStack source, GodActionKind kind) {
+        if (source == null) {
+            return GodTools.DENY_MESSAGE;
+        }
+        ServerPlayer player = source.getPlayer();
+        MinecraftServer server = source.getServer();
+        if (player == null || server == null) {
+            return GodTools.DENY_MESSAGE;
+        }
+        boolean host = isHost(server, player);
+        // 被拒文案只看「清单开没开过东西」：清单非空却没开放这一项才说「房主没开放这个动作」，
+        // 清单本来就空时沿用「只有房主能动这个世界」。
+        boolean anyShared = !sharedActions(server).isEmpty();
+        return GodAccess.denyMessage(cardOn(server), host, anyShared);
+    }
+
+    /**
+     * 上帝面板对这个玩家可不可见：房主 / op 恒可见；卡开着时，房主只要开放过动作，
+     * 非房主也能看见面板（没开放的动作由服务端逐动作拒掉）。卡关着不看开放清单。
+     */
+    public static boolean panelAllowed(MinecraftServer server, ServerPlayer player) {
+        if (server == null || player == null) {
+            return false;
+        }
+        if (allowed(server, player)) {
+            return true;
+        }
+        return cardOn(server) && !sharedActions(server).isEmpty();
     }
 }
