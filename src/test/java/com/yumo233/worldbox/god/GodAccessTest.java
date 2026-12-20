@@ -48,4 +48,31 @@ class GodAccessTest {
         assertEquals(GodTools.DENY_MESSAGE, GodAccess.denyMessage(false, false), "关卡 + 没 op：老文案");
         assertEquals(GodTools.DENY_MESSAGE, GodAccess.denyMessage(false, true), "关卡 + 房主没 op：老文案");
     }
+
+    /**
+     * Item 494：开放清单的动作级闸门。卡开着时房主恒可；非房主只对「开放过」的动作放行，
+     * 没开放的动作照旧被挡（op 也不顶用）。
+     */
+    @Test
+    void sharedWhitelistGatesEachActionForNonHost() {
+        assertTrue(GodAccess.allowed(true, false, false, true), "开放过的动作，非房主该放行");
+        assertFalse(GodAccess.allowed(true, false, false, false), "没开放的动作，非房主不该放行");
+        assertTrue(GodAccess.allowed(true, true, false, false), "房主对任何动作恒可，哪怕没开放");
+        assertFalse(GodAccess.allowed(true, false, true, false), "卡开着时 op 也不顶用，开放才算");
+        assertFalse(GodAccess.allowed(false, false, false, true), "卡关着维持老规矩：非房主没 op 不算");
+    }
+
+    /**
+     * Item 494：被拒文案要能区分「清单非空却没开放这一项」与「清单本来就空」。
+     * 前者说「房主没把这个动作开放给你」，后者维持「只有房主能动这个世界」。
+     */
+    @Test
+    void denialSeparatesNotSharedFromHostOnly() {
+        assertEquals(GodTools.NOT_SHARED_MESSAGE, GodAccess.denyMessage(true, false, true),
+                "清单非空却没开放这一项：说房主没开放");
+        assertEquals("只有房主能动这个世界", GodAccess.denyMessage(true, false, false),
+                "清单本来就空：维持只有房主能动");
+        assertEquals(GodTools.DENY_MESSAGE, GodAccess.denyMessage(false, false, true),
+                "卡关着：维持老文案");
+    }
 }

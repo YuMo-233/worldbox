@@ -57,11 +57,14 @@ public final class GodAccess {
     }
 
     /**
-     * 带「动作是否开放」的被拒文案：卡开着、不是房主、又没开放这个动作时说清
-     * 「房主没开放」，而不是笼统的「只有房主能动」。其余情形沿用老文案。
+     * 带「开放清单是否为空」的被拒文案：卡开着、不是房主、且清单非空却偏偏没开放这一项时，
+     * 才说「房主没把这个动作开放给你」；清单本来就空（什么都没开放）时维持「只有房主能动这个世界」，
+     * 跟老口径一致。其余情形沿用老文案。
+     *
+     * @param anyShared 房主的开放清单是不是非空
      */
-    public static String denyMessage(boolean godToolsEnabled, boolean host, boolean shared) {
-        return godToolsEnabled && !host && !shared ? GodTools.NOT_SHARED_MESSAGE
+    public static String denyMessage(boolean godToolsEnabled, boolean host, boolean anyShared) {
+        return godToolsEnabled && !host && anyShared ? GodTools.NOT_SHARED_MESSAGE
                 : denyMessage(godToolsEnabled, host);
     }
 }

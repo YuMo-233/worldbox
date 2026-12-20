@@ -73,7 +73,8 @@ public class GodAccessGuestGameTest {
         GameService.setRule(server, "godToolsEnabled", "true");
         GameService.state(server).setHostUuid(host.getUUID().toString());
 
-        // ① 默认关闭：清单为空，非房主对任何动作都该被挡，且文案是「房主没开放」而不是笼统的「只有房主」。
+        // ① 默认关闭：清单为空，非房主对任何动作都该被挡；清单本来就空时回「只有房主能动这个世界」，
+        //    跟老口径一致（「房主没开放这个动作」只在清单非空、偏偏没开这一项时才出现，见 ④）。
         GameService.setRule(server, "godSharedActions", "");
         GameTestSupport.check(!GodPermissions.allowed(server, guest, GodActionKind.DISASTER_FIRE),
                 "清单为空，非房主不该放行放火");
@@ -81,8 +82,8 @@ public class GodAccessGuestGameTest {
                 "清单为空，非房主不该看到上帝面板");
         CommandSourceStack guestSource = guest.createCommandSourceStack();
         GameTestSupport.check(GodPermissions.denyMessage(guestSource, GodActionKind.DISASTER_FIRE)
-                        .equals(GodTools.NOT_SHARED_MESSAGE),
-                "没开放时的回话要跟「只有房主」区分："
+                        .equals(GodTools.HOST_ONLY_MESSAGE),
+                "清单为空时回话该是「只有房主能动这个世界」："
                         + GodPermissions.denyMessage(guestSource, GodActionKind.DISASTER_FIRE));
 
         GodActionService.Result refused = GodActionService.apply(guest, GodActionKind.DISASTER_FIRE);

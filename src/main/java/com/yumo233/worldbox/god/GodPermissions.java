@@ -145,8 +145,10 @@ public final class GodPermissions {
             return GodTools.DENY_MESSAGE;
         }
         boolean host = isHost(server, player);
-        boolean shared = kind != null && sharedActions(server).contains(kind);
-        return GodAccess.denyMessage(cardOn(server), host, shared);
+        // 被拒文案只看「清单开没开过东西」：清单非空却没开放这一项才说「房主没开放这个动作」，
+        // 清单本来就空时沿用「只有房主能动这个世界」。
+        boolean anyShared = !sharedActions(server).isEmpty();
+        return GodAccess.denyMessage(cardOn(server), host, anyShared);
     }
 
     /**

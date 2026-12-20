@@ -254,6 +254,11 @@ public final class GameRules {
             return Result.fail("没有这个规则字段。可用字段：" + Field.keys());
         }
         if (raw == null || raw.isBlank()) {
+            // 开放清单允许被清空：空串 = 不开放任何动作，是合法取值，不能当「缺值」拒掉。
+            if (field == Field.GOD_SHARED_ACTIONS) {
+                godSharedActions = "";
+                return Result.ok("已改：" + field.label + " = " + displayLabel(field));
+            }
             return Result.fail("缺少 " + field.key + " 的值");
         }
         String text = raw.trim();
