@@ -14,15 +14,19 @@ import net.irisshaders.iris.pipeline.programs.ExtendedShader;
 import net.irisshaders.iris.pipeline.programs.ShaderKey;
 import net.irisshaders.iris.vertices.IrisVertexFormats;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.opengl.GL11;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.FarTerrainMap;
+import com.yumo233.worldbox.far.FarRegionMesh;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -44,7 +48,12 @@ public final class IrisLodCompat {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /** 一次提交多少面（第一步只验证机制，不铺整个网格）。 */
-    private static final int MAX_QUADS = 512;
+    private static final int MAX_QUADS = 120_000;
+
+    /** 云视觉差分开关：run/ 下放这个空文件时，本帧不画（证明「关掉就变样」= 真被光影管线吃进去）。 */
+    private static final String PROOF_OFF_FLAG = "lod440-off.flag";
+    private static long flagCheckAt;
+    private static boolean proofOff;
 
     private static VertexBuffer terrainBuf;
     private static FarTerrainMap terrainBufMap;
@@ -98,6 +107,20 @@ public final class IrisLodCompat {
         return id;
     }
 
+    private static boolean proofDisabled() {
+        long now = System.nanoTime();
+        if (now - flagCheckAt >= 500_000_000L) {
+            flagCheckAt = now;
+            try {
+                Path flag = Minecraft.getInstance().gameDirectory.toPath().resolve(PROOF_OFF_FLAG);
+                proofOff = Files.exists(flag);
+            } catch (Throwable t) {
+                proofOff = false;
+            }
+        }
+        return proofOff;
+    }
+
     /**
      * 把 {@code map.region(0,0)}（一角地形面片）的前 {@link #MAX_QUADS} 个四边形按 TERRAIN 格式编码成 VBO。
      *
@@ -114,7 +137,7 @@ public final class IrisLodCompat {
         // 取一块「远景地形」：region(0,0) 是沙盘一个角上的地形面片，在 1024 沙盘、
         // 渲染距离 20（≈320 格）的俯瞰机位下整块都落在原版渲染距离之外 —— 干净的远景区，
         // 画出来就是「本该由 LOD 补上的那块地面」，不会和原版区块重叠。
-        FarGeometry solid = map.region(0, 0);
+        FarRegionMesh solid = map.region(0, 0);
         if (solid == null || solid.quadCount() <= 0) {
             return null;
         }
@@ -187,6 +210,8 @@ public final class IrisLodCompat {
         terrainBufQuads = quadsToDraw;
         LOGGER.info("[worldbox] Iris LOD：远景地形 {} 顶点 / {} 面已按 TERRAIN 格式（步长 {}）提交",
                 vertexCount, quadsToDraw, stride);
+        LOGGER.info("[worldbox] Iris LOD：远景区域 region(0,0) 世界坐标 X[{},{}] Z[{},{}] 全画",
+                solid.minX, solid.maxX, solid.minZ, solid.maxZ);
         return buffer;
     }
 
@@ -214,6 +239,9 @@ public final class IrisLodCompat {
         if (map == null) {
             return;
         }
+        if (proofDisabled()) {
+            return;
+        }
         try {
             ShaderInstance shader = terrainShader();
             if (shader == null) {
@@ -229,6 +257,12 @@ public final class IrisLodCompat {
             RenderSystem.disableBlend();
             RenderSystem.enableDepthTest();
             RenderSystem.depthMask(true);
+            // 远景 LOD 在渲染距离之外，原版雾（FogStart/FogEnd 由 RenderSystem 喂给包）会把它糊成雾色。
+            // 临时把雾推开：让包的 gbuffers_terrain 真画到我们这块几何，而不是雾化掉。
+            float prevFogStart = RenderSystem.getShaderFogStart();
+            float prevFogEnd = RenderSystem.getShaderFogEnd();
+            RenderSystem.setShaderFogStart(0.0F);
+            RenderSystem.setShaderFogEnd(1.0E7F);
             Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
             RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
             VertexBuffer.unbind();
@@ -238,6 +272,8 @@ public final class IrisLodCompat {
             } finally {
                 VertexBuffer.unbind();
                 RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+                RenderSystem.setShaderFogStart(prevFogStart);
+                RenderSystem.setShaderFogEnd(prevFogEnd);
             }
             if (logAt == 0L) {
                 logAt = System.nanoTime();
