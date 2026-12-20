@@ -62,8 +62,10 @@ public class AdvisorActionGameTest {
         int theirs = sim.foundCityForce(other, 140, 60, 100, "他的城");
 
         // 只动别人的城：拒绝，且说清楚是哪一座
+        // 带上确认标记跑：证越权该在权限检查就被拒，而不是被确认闸门先拦下
         AiActionResultPayload only = AiActionService.apply(sim, me, action(
-                AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(theirs)));
+                AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(theirs),
+                AiActionService.CONFIRMED));
         check(!only.ok(), "改别人的城必须被拒，实际：" + only.message());
         check(only.message().contains("#" + theirs + " 不是你的城"),
                 "失败文案要点名越权的那座城，实际：" + only.message());
@@ -72,7 +74,7 @@ public class AdvisorActionGameTest {
         // 合法的城混着别人一座：整批拒，自己那座也不能被改
         AiActionResultPayload mixed = AiActionService.apply(sim, me, action(
                 AiActionService.KIND_SET_CITY_POLICY, "muster",
-                Integer.toString(mine), Integer.toString(theirs)));
+                Integer.toString(mine), Integer.toString(theirs), AiActionService.CONFIRMED));
         check(!mixed.ok(), "混着越权必须整批拒，实际：" + mixed.message());
         check(sim.city(mine).policy == CityPolicy.EXPAND,
                 "整批拒时自己那座也不能被改，实际 " + sim.city(mine).policy);
@@ -81,7 +83,8 @@ public class AdvisorActionGameTest {
         // 别人的军队也不许调
         int theirArmy = sim.spawnArmy(theirs, 5);
         AiActionResultPayload army = AiActionService.apply(sim, me, action(
-                AiActionService.KIND_ORDER_ARMY, Integer.toString(theirArmy), Integer.toString(mine)));
+                AiActionService.KIND_ORDER_ARMY, Integer.toString(theirArmy), Integer.toString(mine),
+                AiActionService.CONFIRMED));
         check(!army.ok(), "调别人的军队必须被拒，实际：" + army.message());
         check(army.message().contains("不是你的"), "失败文案要说清是谁的军队，实际：" + army.message());
 
@@ -118,7 +121,7 @@ public class AdvisorActionGameTest {
 
     // ------------------------------------------------------------ G254
 
-    /** G254：自己的城批量改策生效；自己的军队改目标生效、填 0 变驻守。 */
+    /** G254：改城策 / 调兵要玩家点头（Item 495）；带确认标记后，改策生效、调兵改目标生效、填 0 变驻守。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g254")
     public static void city_policy_and_army_order_take_effect(GameTestHelper helper) {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
@@ -127,24 +130,39 @@ public class AdvisorActionGameTest {
         int a = sim.foundCityForce(me, 60, 60, 100, "城甲");
         int b = sim.foundCityForce(me, 100, 60, 100, "城乙");
         int target = sim.foundCityForce(enemy, 160, 60, 100, "敌城");
+        int army = sim.spawnArmy(a, 10);
 
-        AiActionResultPayload policy = AiActionService.apply(sim, me, action(
+        // 没带确认标记：改策 / 调兵一律不动世界
+        AiActionResultPayload noPolicy = AiActionService.apply(sim, me, action(
                 AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(a), Integer.toString(b)));
-        check(policy.ok(), "改自己的城应成功，实际：" + policy.message());
+        check(!noPolicy.ok(), "没确认的改城策必须被拒，实际：" + noPolicy.message());
+        check(noPolicy.message().contains("确认"), "失败文案要说明要玩家确认，实际：" + noPolicy.message());
+        check(sim.city(a).policy == CityPolicy.DEFAULT && sim.city(b).policy == CityPolicy.DEFAULT,
+                "确认前城策不该被改，实际 " + sim.city(a).policy + " / " + sim.city(b).policy);
+        AiActionResultPayload noOrder = AiActionService.apply(sim, me, action(
+                AiActionService.KIND_ORDER_ARMY, Integer.toString(army), Integer.toString(target)));
+        check(!noOrder.ok(), "没确认的调兵必须被拒，实际：" + noOrder.message());
+        check(sim.army(army).targetCityId == 0 && !sim.army(army).marching, "确认前军队不该被调动");
+
+        // 玩家点头后：批量改策生效
+        AiActionResultPayload policy = AiActionService.apply(sim, me, action(
+                AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(a), Integer.toString(b),
+                AiActionService.CONFIRMED));
+        check(policy.ok(), "带确认标记的改城策应成功，实际：" + policy.message());
         check(sim.city(a).policy == CityPolicy.MUSTER, "城甲应变成征兵，实际 " + sim.city(a).policy);
         check(sim.city(b).policy == CityPolicy.MUSTER, "城乙应变成征兵，实际 " + sim.city(b).policy);
 
-        // 调兵：军队从城甲出发去打敌城
-        int army = sim.spawnArmy(a, 10);
+        // 调兵：带确认后，军队从城甲出发去打敌城
         AiActionResultPayload order = AiActionService.apply(sim, me, action(
-                AiActionService.KIND_ORDER_ARMY, Integer.toString(army), Integer.toString(target)));
-        check(order.ok(), "调自己的军队应成功，实际：" + order.message());
+                AiActionService.KIND_ORDER_ARMY, Integer.toString(army), Integer.toString(target),
+                AiActionService.CONFIRMED));
+        check(order.ok(), "带确认标记调自己的军队应成功，实际：" + order.message());
         check(sim.army(army).targetCityId == target, "军队目标应是敌城，实际 " + sim.army(army).targetCityId);
         check(sim.army(army).marching, "下完令应在行军");
 
         AiActionResultPayload rest = AiActionService.apply(sim, me, action(
-                AiActionService.KIND_ORDER_ARMY, Integer.toString(army)));
-        check(rest.ok(), "不给目标应成功（= 驻守），实际：" + rest.message());
+                AiActionService.KIND_ORDER_ARMY, Integer.toString(army), AiActionService.CONFIRMED));
+        check(rest.ok(), "带确认、不给目标应成功（= 驻守），实际：" + rest.message());
         check(sim.army(army).targetCityId == 0, "驻守时目标应清成 0，实际 " + sim.army(army).targetCityId);
         check(!sim.army(army).marching, "驻守时不该还在行军");
 

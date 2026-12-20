@@ -107,13 +107,17 @@ class OrderInterpreterTest {
         }
 
         @Override
-        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) {
-            return write("setCityPolicy(" + cityIds + "," + policy.id() + "," + whenDay + "," + whenTroops + ")");
+        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
+                int whenTroops, boolean confirmed) {
+            return write("setCityPolicy(" + cityIds + "," + policy.id() + "," + whenDay + "," + whenTroops
+                    + "," + confirmed + ")");
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
-            return write("orderArmy(" + armyId + "," + targetCityId + "," + whenDay + "," + whenTroops + ")");
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed) {
+            return write("orderArmy(" + armyId + "," + targetCityId + "," + whenDay + "," + whenTroops
+                    + "," + confirmed + ")");
         }
 
         @Override
@@ -237,7 +241,8 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         llm.polishPrefix = "臣遵旨：";
         OrderOutcome out = run(llm, new FakeBackend(), base(), Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        // Item 495：调兵是大动作，先等点头（NEED_CONFIRM）；润色照旧作用在这句预览人话上
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertTrue(out.message().startsWith("臣遵旨："));
     }
 
@@ -248,14 +253,16 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, base(), Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        // Item 495：调兵先等玩家点头，命令只被记下（confirmed=false），不许谎称已出兵
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(12), out.target());
-        assertEquals(List.of("orderArmy(7,12,0,0)"), backend.calls);
+        assertEquals(List.of("orderArmy(7,12,0,0,false)"), backend.calls);
         assertEquals(1, out.orders().size());
         assertEquals(Order.Action.ORDER_ARMY, out.orders().get(0).action());
         assertEquals(new Target.City(12), out.orders().get(0).target());
         assertTrue(out.message().contains("赤岸城"));
-        assertTrue(out.message().contains("够"));
+        assertTrue(out.message().contains("还没真的动兵"), out.message());
+        assertTrue(out.message().contains("才稳"), out.message());
     }
 
     @Test
@@ -264,9 +271,9 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, base(), Aim.point(-75, 85));
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(13), out.target());
-        assertEquals(List.of("orderArmy(7,13,0,0)"), backend.calls);
+        assertEquals(List.of("orderArmy(7,13,0,0,false)"), backend.calls);
     }
 
     @Test
@@ -276,9 +283,9 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", ""));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.point(75, 85));
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(12), out.target());
-        assertEquals(List.of("orderArmy(7,12,0,0)"), backend.calls);
+        assertEquals(List.of("orderArmy(7,12,0,0,false)"), backend.calls);
     }
 
     @Test
@@ -289,9 +296,9 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(21), out.target());
-        assertEquals(List.of("orderArmy(7,21,0,0)"), backend.calls);
+        assertEquals(List.of("orderArmy(7,21,0,0,false)"), backend.calls);
     }
 
     @Test
@@ -301,7 +308,7 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(12), out.target());
     }
 
@@ -381,7 +388,7 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", ""));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.box(-90, 70, 90, 90));
-        assertEquals(OrderOutcome.Status.DONE, out.status());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(new Target.City(12), out.target());
     }
 
@@ -395,16 +402,18 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.PENDING, out.status());
-        assertEquals(List.of("setCityPolicy([1],muster,0,0)", "orderArmy(7,12,0,90)"), backend.calls);
+        // Item 495：改城策 + 挂条件调兵都是大动作，整批等玩家点头
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("setCityPolicy([1],muster,0,0,false)", "orderArmy(7,12,0,90,false)"), backend.calls);
         assertEquals(2, out.orders().size());
         assertEquals(Order.Action.SET_CITY_POLICY, out.orders().get(0).action());
         assertEquals(new Target.City(1), out.orders().get(0).target());
         assertEquals(Order.Action.ORDER_ARMY, out.orders().get(1).action());
         assertEquals(90, out.orders().get(1).whenTroops());
         String msg = out.message();
-        assertTrue(msg.contains("已把「老家」改成征兵"), msg);
+        assertTrue(msg.contains("「老家」改成征兵"), msg);
         assertTrue(msg.contains("还差 30"), msg);
+        assertTrue(msg.contains("还没真的"), "没点头前不许谎称已办：" + msg);
         assertFalse(msg.contains("征了"), "没有征兵数量这回事，不能谎报：" + msg);
         assertFalse(msg.contains("征到"), msg);
     }
@@ -415,10 +424,11 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.PENDING, out.status());
-        assertEquals(List.of("setCityPolicy([1],muster,0,0)"), backend.calls);
-        assertTrue(out.message().contains("没有能出动的军队"));
-        assertTrue(out.message().contains("已把「老家」改成征兵"));
+        // Item 495：只征兵也要点头；如实说「还没改」，不许谎报已征
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("setCityPolicy([1],muster,0,0,false)"), backend.calls);
+        assertTrue(out.message().contains("「老家」改成征兵"));
+        assertTrue(out.message().contains("还没真的改"));
         assertFalse(out.message().contains("征了"));
     }
 
@@ -443,9 +453,9 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
-        assertEquals(List.of("orderArmy(7,12,0,0)", "orderArmy(8,12,0,0)"), backend.calls);
-        assertTrue(out.message().contains("7、8"));
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("orderArmy(7,12,0,0,false)", "orderArmy(8,12,0,0,false)"), backend.calls);
+        assertTrue(out.message().contains("还没真的动兵"), out.message());
     }
 
     @Test
@@ -453,8 +463,8 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南").when(30, 0));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, base(), Aim.none());
-        assertEquals(OrderOutcome.Status.PENDING, out.status());
-        assertEquals(List.of("orderArmy(7,12,30,0)"), backend.calls);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("orderArmy(7,12,30,0,false)"), backend.calls);
         assertTrue(out.commands().get(0).line().contains("when:30:0"));
         assertTrue(out.message().contains("第 30 天"));
     }
@@ -466,8 +476,8 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.policy(Intent.Action.MUSTER, "", ""));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, base(), Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
-        assertEquals(List.of("setCityPolicy([1, 2],muster,0,0)"), backend.calls);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("setCityPolicy([1, 2],muster,0,0,false)"), backend.calls);
         assertTrue(out.message().contains("2 座城改成征兵"));
         assertTrue(out.message().contains("不是立刻"));
         assertFalse(out.message().contains("征了"));
@@ -478,8 +488,8 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.policy(Intent.Action.MUSTER, "北城", "").when(10, 20));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, base(), Aim.none());
-        assertEquals(OrderOutcome.Status.PENDING, out.status());
-        assertEquals(List.of("setCityPolicy([2],muster,10,20)"), backend.calls);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("setCityPolicy([2],muster,10,20,false)"), backend.calls);
         assertTrue(out.message().contains("不早于第 10 天"));
         assertTrue(out.message().contains("北城"));
     }
@@ -501,8 +511,8 @@ class OrderInterpreterTest {
         FakeLlm llm = new FakeLlm(Intent.hold("", ""));
         FakeBackend backend = new FakeBackend();
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
-        assertEquals(OrderOutcome.Status.DONE, out.status());
-        assertEquals(List.of("orderArmy(7,0,0,0)"), backend.calls);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
+        assertEquals(List.of("orderArmy(7,0,0,0,false)"), backend.calls);
         assertEquals(new Target.Army(7), out.orders().get(0).target());
         assertTrue(out.message().contains("驻守"));
     }

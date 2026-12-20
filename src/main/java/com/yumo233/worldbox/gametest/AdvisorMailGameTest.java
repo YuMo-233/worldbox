@@ -119,7 +119,8 @@ public class AdvisorMailGameTest {
         check(!"muster".equals(before.policyId()), "用例前提：城策本来不是征兵，实际 " + before.policyId());
 
         AiActionResultPayload result = AiActionService.apply(sim, me,
-                action(AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(city)));
+                action(AiActionService.KIND_SET_CITY_POLICY, "muster", Integer.toString(city),
+                        AiActionService.CONFIRMED));
         check(result.ok(), "改自己的城应成功，实际：" + result.message());
         check(sim.city(city).policy == CityPolicy.MUSTER, "模拟核心里城策应变成征兵");
         check("muster".equals(cityOf(sim, city).policyId()),

@@ -218,12 +218,13 @@ class AdvisorToolSyncTest {
 
         @Override
         public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, com.yumo233.worldbox.sim.CityPolicy policy,
-                int whenDay, int whenTroops) {
+                int whenDay, int whenTroops, boolean confirmed) {
             return AdvisorTools.Result.ok("");
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed) {
             return AdvisorTools.Result.ok("");
         }
 

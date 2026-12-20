@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+
+import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.yumoai.api.ApiPlan;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -90,6 +93,45 @@ class PlanConfirmTest {
         assertEquals("", outcome.prompt(), "连兜底那一轮都发不出去");
         assertNotNull(outcome.label());
         assertTrue(outcome.label().contains("什么都没执行"), "必须明说没执行，否则玩家以为宣战了：" + outcome.label());
+    }
+
+    @Test
+    void policyAndArmyStashesShowWhatWillHappen() {
+        PlanConfirm.SetCityPolicy policy = new PlanConfirm.SetCityPolicy(
+                List.of(2, 7), CityPolicy.MUSTER, 10, 0);
+        assertEquals("把城 #2、#7 的城策改成征兵（第 10 天以后）", policy.label(),
+                "改城策的预览要点清哪些城、改成什么、带什么条件");
+        PlanConfirm.SetCityPolicy immediate = new PlanConfirm.SetCityPolicy(
+                List.of(2), CityPolicy.EXPAND, 0, 0);
+        assertEquals("把城 #2 的城策改成扩张", immediate.label(), "没条件就不带括号");
+
+        PlanConfirm.OrderArmy march = new PlanConfirm.OrderArmy(8, 22, 0, 0);
+        assertEquals("派军队 #8 攻打城 #22", march.label(), "调兵预览要点清哪支军队打哪座城");
+        PlanConfirm.OrderArmy hold = new PlanConfirm.OrderArmy(8, 0, 0, 0);
+        assertEquals("派军队 #8 原地驻守", hold.label(), "目标为 0 是驻守，别写成打某座城");
+        PlanConfirm.OrderArmy conditional = new PlanConfirm.OrderArmy(8, 22, 5, 200);
+        assertEquals("派军队 #8 攻打城 #22（第 5 天以后、兵至少 200）", conditional.label(),
+                "带条件的调兵预览要把条件写全");
+
+        for (PlanConfirm.Stashed stashed : new PlanConfirm.Stashed[] {policy, march, hold, conditional}) {
+            assertEquals(PlanConfirm.Step.EXECUTE, PlanConfirm.decide(stashed, plan("x"), true).step(),
+                    "这些大动作都该走执行暂存，跟宣战一致");
+        }
+    }
+
+    @Test
+    void batchedOrdersStashAndReplayInOrder() {
+        PlanConfirm.Orders orders = new PlanConfirm.Orders(List.of(
+                new PlanConfirm.Orders.Spec("set_city_policy", List.of("muster", "2")),
+                new PlanConfirm.Orders.Spec("order_army", List.of("8", "22", "when:0:200"))), "征兵后打东城");
+        assertEquals("征兵后打东城", orders.label(), "批令的预览用编排层给的一句话");
+        assertEquals(PlanConfirm.Step.EXECUTE, PlanConfirm.decide(orders, plan("x"), false).step(),
+                "批令也要走执行暂存");
+
+        // 暂存槽位：存进去、取出来，取完清空
+        PlanConfirm.stash(orders);
+        assertSame(orders, PlanConfirm.takeStash(), "存进去的批令该原样取出来");
+        assertNull(PlanConfirm.takeStash(), "取走之后槽位该清空，别重复执行");
     }
 
     private static ApiPlan plan(String summary) {

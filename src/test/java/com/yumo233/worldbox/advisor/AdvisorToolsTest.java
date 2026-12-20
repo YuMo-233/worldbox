@@ -60,6 +60,40 @@ class AdvisorToolsTest {
         ApiTool draft = tool(new FakeBackend(), AdvisorTools.DRAFT_MAIL);
         assertTrue(draft.description().contains("只起草") && draft.description().contains("submit_plan"),
                 "draft_mail 描述要写明只起草、要交计划：" + draft.description());
+
+        // 调兵 / 改城策的确认闸门也要写在描述里（Item 495），否则模型会当成已经生效了
+        ApiTool policy = tool(new FakeBackend(), AdvisorTools.SET_CITY_POLICY);
+        assertTrue(policy.description().contains("玩家确认"),
+                "set_city_policy 描述要写明要玩家确认：" + policy.description());
+        ApiTool army = tool(new FakeBackend(), AdvisorTools.ORDER_ARMY);
+        assertTrue(army.description().contains("玩家确认"),
+                "order_army 描述要写明要玩家确认：" + army.description());
+    }
+
+    @Test
+    void policyAndArmyToolsPassConfirmedFlagThrough() {
+        // Item 495：confirmed 标记要原样透传后端 —— 不带默认 false，带 true 就真是 true
+        FakeBackend policy = new FakeBackend();
+        Recorder p1 = new Recorder();
+        tool(policy, AdvisorTools.SET_CITY_POLICY).execute("{\"cityIds\":[1],\"policy\":\"muster\"}", p1);
+        assertFalse(p1.failed, "参数合法应走到后端：" + p1.message);
+        assertFalse(policy.lastConfirmed, "不带 confirmed 默认不确认");
+
+        Recorder p2 = new Recorder();
+        tool(policy, AdvisorTools.SET_CITY_POLICY).execute("{\"cityIds\":[1],\"policy\":\"muster\",\"confirmed\":true}", p2);
+        assertFalse(p2.failed, "参数合法应走到后端：" + p2.message);
+        assertTrue(policy.lastConfirmed, "confirmed=true 要原样传给后端");
+
+        FakeBackend army = new FakeBackend();
+        Recorder a1 = new Recorder();
+        tool(army, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"targetCityId\":12}", a1);
+        assertFalse(a1.failed, "参数合法应走到后端：" + a1.message);
+        assertFalse(army.lastConfirmed, "不带 confirmed 默认不确认");
+
+        Recorder a2 = new Recorder();
+        tool(army, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"targetCityId\":12,\"confirmed\":true}", a2);
+        assertFalse(a2.failed, "参数合法应走到后端：" + a2.message);
+        assertTrue(army.lastConfirmed, "confirmed=true 要原样传给后端");
     }
 
     @Test
@@ -368,19 +402,21 @@ class AdvisorToolsTest {
         }
 
         @Override
-        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) {
+        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops, boolean confirmed) {
             cityPolicyCalls++;
             lastWhenDay = whenDay;
             lastWhenTroops = whenTroops;
+            lastConfirmed = confirmed;
             return AdvisorTools.Result.ok("改好了 " + cityIds.size() + " 座");
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed) {
             lastArmyId = armyId;
             lastTargetCityId = targetCityId;
             lastWhenDay = whenDay;
             lastWhenTroops = whenTroops;
+            lastConfirmed = confirmed;
             return AdvisorTools.Result.ok("下好令了");
         }
 

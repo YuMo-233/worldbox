@@ -36,9 +36,9 @@ import net.minecraft.server.level.ServerPlayer;
  * {@link SimControl#orderArmy(int, int)}、发信走
  * {@link SimControl#sendMail(int, int, MailType, String)}。</p>
  *
- * <p><b>宣战 / 背叛</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
+ * <p><b>宣战 / 背叛、调兵、改城策</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
  * 那个标记只有计划卡片点了「就这么干」之后才由客户端补上。所以「确认前不生效」是服务端保证的，
- * 不是靠界面自觉。</p>
+ * 不是靠界面自觉（Item 495 把调兵 / 改城策也纳入这套闸门）。</p>
  */
 public final class AiActionService {
 
@@ -52,7 +52,7 @@ public final class AiActionService {
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
-    /** 计划已确认的标记（只有宣战 / 背叛需要）。 */
+    /** 计划已确认的标记（宣战 / 背叛、调兵、改城策都要）。 */
     public static final String CONFIRMED = "confirmed";
 
     /** 同一 tick 最多处理几批动作（防刷）；超出的直接回「太频繁」让模型下一轮再来。 */
@@ -135,9 +135,18 @@ public final class AiActionService {
         SimControl sim = ctl;
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
-        List<String> args = payload.args();
+        List<String> args = payload.args() == null ? List.of() : payload.args();
         // 只有这两个动作认条件尾巴；别拿邮件正文的最后一个参数去猜，它可能正好以 when: 开头。
         boolean conditionCapable = KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind);
+        // Item 495：调兵 / 改城策会改世界状态，没有玩家确认标记一律不执行（同宣战 / 背叛）。
+        if (conditionCapable && !args.contains(CONFIRMED)) {
+            return fail(actionId, (KIND_ORDER_ARMY.equals(kind) ? "order_army" : "set_city_policy")
+                    + " 要玩家在计划卡片上确认后才执行：没有 confirmed 标记，什么都没动；"
+                    + "先让模型用 submit_plan 交一份计划，玩家点「就这么干」之后系统按记下的参数执行。");
+        }
+        // 确认标记只是执行许可，不是动作参数：从参数里摘掉，免得条件尾巴被挤到中间解析不到。
+        boolean hadConfirmed = args.contains(CONFIRMED);
+        args = stripConfirmed(args);
         PendingOrders.Condition condition = null;
         if (conditionCapable) {
             try {
@@ -149,8 +158,10 @@ public final class AiActionService {
         if (condition != null) {
             List<String> plain = PendingOrders.argsWithoutCondition(args);
             if (condition.none()) {
-                // when:0:0 等于没条件，照普通动作立刻办
-                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, plain));
+                // when:0:0 等于没条件，照普通动作立刻办（把确认标记补回去，别被自己这道闸门拦住）
+                List<String> immediate = new ArrayList<>(plain);
+                immediate.add(CONFIRMED);
+                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate));
             }
             if (playerId == null) {
                 return fail(actionId, "带条件的命令要绑定玩家，这里没有玩家身份");
@@ -165,7 +176,9 @@ public final class AiActionService {
         return switch (kind) {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, args);
-            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, args);
+            // send_mail 的 confirmed 按位置读（第四个参数），摘掉标记后要补回去，否则宣战闸门看不见玩家点过头。
+            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId,
+                    hadConfirmed ? withConfirmedMark(args) : args);
             case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
             case KIND_SETTLE -> settleAction(sim, selfPolityId, actionId, args);
             case KIND_PLAN -> planAction(sim, selfPolityId, playerId, actionId, args);
@@ -178,15 +191,21 @@ public final class AiActionService {
      * （参数还会再校验一次，多一道保险）。
      */
     public static PendingOrders.Outcome executePending(SimControl sim, PendingOrders.Order order) {
+        // 下单那一刻玩家已经点过头，系统代执行时补上确认标记（Item 495）。
+        List<String> args = new ArrayList<>(order.args());
+        args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, order.polityId(),
-                new AiActionPayload(0, order.kind(), order.args()));
+                new AiActionPayload(0, order.kind(), args));
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
     }
 
     /** 长线计划到点的一步：照普通动作执行，结果转成 Plans.Outcome。 */
     public static Plans.Outcome executePlanStep(SimControl sim, UUID playerId, int polityId, Plans.Step step) {
+        // 计划被玩家确认过，到点执行的那一步补上确认标记（Item 495）。
+        List<String> args = new ArrayList<>(step.args() == null ? List.of() : step.args());
+        args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, polityId, playerId,
-                new AiActionPayload(0, step.kind(), step.args()));
+                new AiActionPayload(0, step.kind(), args));
         return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
     }
 
@@ -419,6 +438,23 @@ public final class AiActionService {
     /** 参谋里的信种 → 世界里的信种（映射写在 {@link AdvisorMailKind} 里，只有一处）。 */
     static MailType mailType(AdvisorMailKind kind) {
         return kind.mailType();
+    }
+
+    /** 把确认标记补回参数末尾（send_mail 这类按位置读 confirmed 的动作用）。 */
+    private static List<String> withConfirmedMark(List<String> args) {
+        List<String> out = new ArrayList<>(args);
+        out.add(CONFIRMED);
+        return out;
+    }
+
+    /** 摘掉参数里的确认标记（它只是执行许可，不是动作参数；没有就原样返回）。 */
+    private static List<String> stripConfirmed(List<String> args) {
+        if (!args.contains(CONFIRMED)) {
+            return args;
+        }
+        List<String> out = new ArrayList<>(args);
+        out.remove(CONFIRMED);
+        return out;
     }
 
     /**

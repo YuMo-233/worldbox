@@ -16,6 +16,7 @@ import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
@@ -206,7 +207,7 @@ class AdvisorContextTest {
                 List.of(new CityInfo(1, SELF, "首府", 10, 10, 100, 50, 10, 60, 1, 0, 30, 4)),
                 List.of(new ArmyInfo(7, SELF, 1, 12, 13, 33, 0, false)),
                 List.of(), List.of()), SELF);
-        assertTrue(withArmy.contains("在外军队：#7 兵力 33 驻守"), "驻守要写清楚，实际：" + withArmy);
+        assertTrue(withArmy.contains("在外军队：#7 兵力 33 在 (12,13) 驻守"), "驻守要写清楚，实际：" + withArmy);
     }
 
     @Test
@@ -290,6 +291,79 @@ class AdvisorContextTest {
         assertTrue(text.contains("世界：共 1 座城、100 人、1 个国"), text);
         assertTrue(text.contains(AdvisorContext.NO_POLITY), text);
         assertTrue(text.contains("各国：#9 别人，城 1，人 100，兵 10"), text);
+    }
+
+    /**
+     * Item 495：军队行要带坐标、目标城、距离与预计天数；敌方扑向我的城的动向要单独成行；
+     * 最近战况按快照里的战斗事件算战损。全部只用快照里已有的数据，编不出来。
+     */
+    @Test
+    void armyLineCarriesCoordsEtaAndEnemyIntent() {
+        List<PolityInfo> polities = List.of(
+                new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 1, 10),
+                new PolityInfo(2, "敌国", 0xFF0000FF, 1, 1, 10));
+        List<CityInfo> cities = List.of(
+                new CityInfo(1, SELF, "首府", 10, 10, 100, 50, 10, 60, 1, 0, 30, 4),
+                new CityInfo(22, 2, "黄沙城22", 88, 66, 100, 50, 10, 60, 1, 0, 30, 4));
+        // 我的军队在 (12,13)、正去 #22：切比雪夫距离 max(76,53)=76，速度 4 → 向上取整 19 天
+        List<ArmyInfo> armies = List.of(new ArmyInfo(7, SELF, 1, 12, 13, 33, 22, true));
+        String text = AdvisorContext.build(snapshot(polities, cities, armies, List.of(), List.of()), SELF);
+        assertTrue(text.contains("在外军队：#7 兵力 33 在 (12,13) 前往 #22「黄沙城22」(88,66) 距 76 格 约 19 天"),
+                "军队行要带坐标 / 目标 / 距离 / 天数，实际：" + text);
+        assertFalse(text.contains("敌方动向"), "自己的军队不该被写成敌方动向，实际：" + text);
+
+        // 敌方军队扑向我的城 #1：单独一行，写清是谁的兵、扑哪座城、还有多远
+        List<ArmyInfo> attackers = List.of(new ArmyInfo(8, 2, 22, 0, 0, 22, 1, true));
+        String withEnemy = AdvisorContext.build(
+                snapshot(polities, cities, List.of(armies.get(0), attackers.get(0)), List.of(), List.of()), SELF);
+        // 距离 max(10,10)=10，速度 4 → 3 天（上面那支自己的军队也还在，两行都要在）
+        assertTrue(withEnemy.contains("敌方动向：#8 兵力 22（敌国 #2）正扑我的城 #1「首府」 距 10 格 约 3 天"),
+                "敌方动向要写清来源与目标，实际：" + withEnemy);
+        assertTrue(withEnemy.contains("在外军队：#7"), "自己的军队行不许被敌方动向顶掉，实际：" + withEnemy);
+
+        // 目标城不在快照里（数据缺失）：只报编号，不编距离天数
+        String brokenTarget = AdvisorContext.build(
+                snapshot(polities, List.of(cities.get(0)), List.of(new ArmyInfo(9, SELF, 1, 0, 0, 5, 22, true)),
+                        List.of(), List.of()), SELF);
+        assertTrue(brokenTarget.contains("在外军队：#9 兵力 5 在 (0,0) 前往 #22"),
+                "找不到目标城时不许编距离，实际：" + brokenTarget);
+        assertFalse(brokenTarget.contains("距 "), "编出来的距离会骗模型，实际：" + brokenTarget);
+    }
+
+    /** Item 495：最近战况按快照事件里的战斗算战损；没有战斗事件就一行不出。 */
+    @Test
+    void battleLossesComeFromSnapshotEvents() {
+        List<PolityInfo> polities = List.of(new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 1, 10));
+        List<CityInfo> cities = List.of(new CityInfo(1, SELF, "首府", 10, 10, 100, 50, 10, 60, 1, 0, 30, 4));
+        int battle = SimEventKind.BATTLE.ordinal();
+
+        // 我是攻方：params 依次是攻方损失、守方损失、是否夺城
+        List<EventInfo> attacking = List.of(
+                new EventInfo(1L, 30, battle, SELF, 2, 10, 10, "worldbox.event.battle", List.of("12", "30", "false")));
+        String text = AdvisorContext.build(snapshot(polities, cities, List.of(), attacking, List.of()), SELF);
+        assertTrue(text.contains("最近战况：近 1 场战斗，我方损 12 兵、敌方损 30 兵"),
+                "攻方战况要按攻/守分账，实际：" + text);
+
+        // 我是守方：我的损失取守方那份
+        List<EventInfo> defending = List.of(
+                new EventInfo(1L, 30, battle, 2, SELF, 10, 10, "worldbox.event.battle", List.of("12", "30", "false")));
+        String asDefender = AdvisorContext.build(
+                snapshot(polities, cities, List.of(), defending, List.of()), SELF);
+        assertTrue(asDefender.contains("我方损 30 兵、敌方损 12 兵"), "守方战况要按攻/守分账，实际：" + asDefender);
+
+        // 无关方的战斗不算我的战况；一场都没有就一行不出
+        List<EventInfo> others = List.of(
+                new EventInfo(1L, 30, battle, 2, 3, 10, 10, "worldbox.event.battle", List.of("1", "2", "false")));
+        String unrelated = AdvisorContext.build(
+                snapshot(polities, cities, List.of(), others, List.of()), SELF);
+        assertFalse(unrelated.contains("最近战况"), "跟我无关的战斗不该算进来，实际：" + unrelated);
+
+        String noBattles = AdvisorContext.build(
+                snapshot(polities, cities, List.of(),
+                        List.of(new EventInfo(1L, 30, SimEventKind.CITY_FOUNDED.ordinal(), SELF, 0, 10, 10,
+                                "worldbox.event.city_founded", List.of("首府"))),
+                        List.of()), SELF);
+        assertFalse(noBattles.contains("最近战况"), "没有战斗事件就不许编战况，实际：" + noBattles);
     }
 
     // ---------------------------------------------------------------- 工具
