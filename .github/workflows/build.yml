@@ -176,9 +176,12 @@ jobs:
       matrix:
         sandbox: [512, 1024]
         include:
-          # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 分钟。
+          # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 → 25 分钟：
+          # 用例已增至 200+，15 分钟帽在 master 上被顶破（run 50638706438，READINGS 87 PASS /
+          # 0 FAIL，日志里只有「timed out after 15 minutes」，没有任何用例 FAIL），
+          # 会被误判成「用例红」并卡住所有 PR；抬到 25 留余量，不动堆、不动用例、不动断言。
           - sandbox: 512
-            step_timeout: 15
+            step_timeout: 25
           # 1024 档单独抬堆（说明见下方 step 的 env 注释），步骤帽 60 分钟。
           - sandbox: 1024
             java_opts: "-Xmx10g -XX:MaxDirectMemorySize=2g"
