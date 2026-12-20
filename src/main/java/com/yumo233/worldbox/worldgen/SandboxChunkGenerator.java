@@ -238,6 +238,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         // 固体」的方块清掉；树叶/原木保留（扫描跳过），森林照常长树。
         int[] terrainTops = captureTerrainTops(chunk);
         super.applyBiomeDecoration(level, chunk, structureManager);
+        // Item 446：边缘区块的树冠会通过 WorldGenRegion 的相邻区块写入半径，把树叶落到棋盘外的相邻区块里。
+        // 棋盘外区块自身不装饰，但挡不住这种“邻居写进来”的树叶，所以装饰完立刻把相邻的棋盘外区块里的树叶/原木清掉。
+        clearOverhangIntoOutsideChunks(level, chunk);
         stripSurfaceDecoration(chunk, terrainTops);
         // Item 446：只挖 y<50 的深层洞穴（不碰地表，见 carveDeepCaves），再封边缘墙。
         carveDeepCaves(chunk);
@@ -328,6 +331,56 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             }
         }
         return tops;
+    }
+
+    /**
+     * Item 446：边缘区块装饰时，树冠可能跨过棋盘边界写进棋盘外的相邻区块（WorldGenRegion 允许向相邻区块写方块）。
+     * 棋盘外区块自己跳过装饰，却拦不住这种邻居写入，所以装饰完把相邻棋盘外区块里的树叶/原木清回空气；
+     * 只清树叶/原木，不碰棋盘内地形，也不碰环带海水。
+     */
+    private static void clearOverhangIntoOutsideChunks(WorldGenLevel level, ChunkAccess chunk) {
+        int minY = chunk.getMinBuildHeight();
+        int maxY = chunk.getMaxBuildHeight() - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        int chunkX = chunk.getPos().x;
+        int chunkZ = chunk.getPos().z;
+        for (int dcx = -1; dcx <= 1; dcx++) {
+            for (int dcz = -1; dcz <= 1; dcz++) {
+                if (dcx == 0 && dcz == 0) {
+                    continue;
+                }
+                int nx = chunkX + dcx;
+                int nz = chunkZ + dcz;
+                if (SandboxParams.get().containsChunk(nx, nz)) {
+                    continue;
+                }
+                ChunkAccess neighbour;
+                try {
+                    neighbour = level.getChunk(nx, nz);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                if (neighbour == null) {
+                    continue;
+                }
+                int baseX = nx << 4;
+                int baseZ = nz << 4;
+                for (int ox = 0; ox < SandboxParams.CHUNK_SIZE; ox++) {
+                    for (int oz = 0; oz < SandboxParams.CHUNK_SIZE; oz++) {
+                        int x = baseX + ox;
+                        int z = baseZ + oz;
+                        for (int y = minY; y <= maxY; y++) {
+                            pos.set(x, y, z);
+                            BlockState st = neighbour.getBlockState(pos);
+                            if (st.is(BlockTags.LEAVES) || st.is(BlockTags.LOGS)) {
+                                neighbour.setBlockState(pos, air, false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
