@@ -11,6 +11,12 @@
 #   两者都可被环境变量覆盖（薄壳可以传），对不上就大声失败，不许静默继续。
 set -euo pipefail
 
+# 【视觉构建前置】先把 ArchiGenX mod jar 下到 libs/：Item 442 起 build.gradle 的
+#   relocateArchigenx 依赖 libs/archigenx-*.jar，缺了它任何 gradle 任务都会失败。
+#   build.yml 在构建前会调 scripts/fetch-archigenx.sh，但 reusable visual-shot 的
+#   构建步骤不会，所以要在这里补上（脚本幂等：jar 已存在且哈希匹配就跳过）。
+bash scripts/fetch-archigenx.sh
+
 # 版本号：从 build.gradle 抠（唯一事实源）。
 YUMOAI_VERSION="${YUMOAI_VERSION:-$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle 2>/dev/null | cut -d: -f3 || true)}"
 if [ -z "${YUMOAI_VERSION:-}" ]; then
