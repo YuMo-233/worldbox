@@ -36,7 +36,8 @@ public final class ArchigenxHouses {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-archigenx");
 
-    /** tier → ArchiGenX 模板 id（下标即 tier，0 占位）。 */
+    /** tier → 模板 id（下标即 tier，0 占位）。id 指向 worldbox 打包模板库
+     * （{@link WorldboxTemplates}，Item 447 P3 / ADR 0029），与锁件 jar 自带模板字节一致。 */
     private static final String[] TEMPLATE_BY_TIER = {"timber", "timber", "default", "brick", "azalea"};
 
     /** 一格 = 一个方块。 */
@@ -178,9 +179,10 @@ public final class ArchigenxHouses {
         return new ArrayList<>(set);
     }
 
-    /** 模板自身宽度即其基础立面宽度；找不到模板退到 {@link BuildingTemplate#DEFAULT}。 */
+    /** 模板自身宽度即其基础立面宽度；找不到模板退到 {@link BuildingTemplate#DEFAULT}。
+     * Item 447 P3：模板取自 worldbox 打包模板库（{@link WorldboxTemplates}，见 ADR 0029）。 */
     private static int primaryFacadeWidth(String templateId) {
-        BuildingTemplate t = BuildingTemplate.byId(templateId);
+        BuildingTemplate t = WorldboxTemplates.byId(templateId);
         if (t == null) {
             t = BuildingTemplate.DEFAULT;
         }
@@ -194,7 +196,8 @@ public final class ArchigenxHouses {
             if (bp == null) {
                 return List.of();
             }
-            BuildingTemplate template = BuildingTemplate.byId(templateId);
+            // Item 447 P3：模板取自 worldbox 打包模板库（与锁件 jar 字节一致，ADR 0029）。
+            BuildingTemplate template = WorldboxTemplates.byId(templateId);
             if (template == null) {
                 template = BuildingTemplate.DEFAULT;
             }

@@ -6,13 +6,17 @@
 worldbox-<版本>/
   mods/
     worldbox-<版本>.jar
-    yumoai-1.1.10.jar
+    yumoai-1.2.0.jar
     ApricityUI-neoforge-1.21.1-1.3.2.jar
+    archigenx-1.7.0-release-mc1.21.1-neoforge-stripped.jar
+  NOTICE-archigenx.md
   安装说明.md
   README.md
 ```
 
-把 `mods/` 里的 jar 放进 `.minecraft/mods/`，再单独下载 [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx/files/10380578) 的 NeoForge 1.21.1 构建，放进同一个目录。
+把 `mods/` 里的 jar 全部放进 `.minecraft/mods/` 即可。zip 里的 ArchiGenX 是本项目重打包过的剥除版
+（去掉了它自带的 onnxruntime，改由 yumoai 提供，见 `NOTICE-archigenx.md`），
+**不要**再去 CurseForge 另下一份原版换进去——两份 onnxruntime 会在加载阶段撞车。
 
 ## 1. 先准备环境
 
@@ -29,25 +33,25 @@ worldbox-<版本>/
 | jar | 是谁的 | 干什么 | 缺了会怎样 |
 | --- | --- | --- | --- |
 | `worldbox-<版本>.jar` | 本项目 | 沙盘：模拟、建造、画面、指令 | 连游戏功能都没有 |
-| `yumoai-1.1.10.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎 | 加载阶段就报依赖错误 |
+| `yumoai-1.2.0.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎 | 加载阶段就报依赖错误 |
 | `ApricityUI-neoforge-1.21.1-1.3.2.jar` | [ApricityUI](https://maven.sighs.cc/repository/maven-public/) | HUD 的 HTML/CSS 渲染引擎 | 加载阶段就报依赖错误 |
-| ArchiGenX（NeoForge 1.21.1 构建） | [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx/files/10380578) | worldbox 的双端依赖 | 加载阶段就报依赖错误 |
+| `archigenx-1.7.0-release-mc1.21.1-neoforge-stripped.jar` | [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx)（本项目重打包剥除版） | worldbox 的双端依赖：模板与房屋生成 | 加载阶段就报依赖错误 |
 
 worldbox 的 `neoforge.mods.toml` 把 `yumoai`、`apricityui` 与 `archigenx` 都声明成**必需**（`type="required"`），
 所以客户端少装任一依赖，游戏就不加载。
 
 两个 jar 里的版本号别搞混：
 
-- `yumoai-1.1.10.jar` 里的 `1.1.10` 是 yumoai 的版本；
+- `yumoai-1.2.0.jar` 里的 `1.2.0` 是 yumoai 的版本；
 - `ApricityUI-neoforge-1.21.1-1.3.2.jar` 里的 `1.21.1` 是 **Minecraft 版本**，末尾的 `1.3.2` 才是 ApricityUI 的版本。
   ApricityUI 按 Minecraft 版本分开构建，别拿别的 MC 版本下的同名 jar。
 
-本模组要的是 **ApricityUI 1.3.2**（NeoForge 1.21.1 构建）与 **yumoai 1.1.10**。这两个版本号不需要你记：
+本模组要的是 **ApricityUI 1.3.2**（NeoForge 1.21.1 构建）与 **yumoai 1.2.0**。这两个版本号不需要你记：
 发布件 zip 里的 jar 就是对的那两个，照原样放进 `mods/` 即可。
 
 ## 3. 联机时各端装什么
 
-- **服务端（专用服务器）：装 `worldbox-<版本>.jar` 和 ArchiGenX。**
+- **服务端（专用服务器）：装 `worldbox-<版本>.jar` 和 ArchiGenX 剥除版。**
   `yumoai` 与 `ApricityUI` 在 `neoforge.mods.toml` 里的声明都是 `side="CLIENT"`，
   专用服务器不装它们也能正常加载；worldbox 里所有用到它们的功能（AI 顾问、HUD）本来就只在客户端跑。
 - **客户端：四个 jar 都要装。** 服务端没装不代表客户端可以省——客户端是依赖的强制方，
@@ -88,6 +92,6 @@ worldbox 的 `neoforge.mods.toml` 把 `yumoai`、`apricityui` 与 `archigenx` �
 
 ## 6. 升级与卸载
 
-- 升级：把 `mods/` 里的 jar 换掉。worldbox 升版时 `yumoai` 与 `ApricityUI` 一起换，
-  免得版本对不上。ArchiGenX 单独下载，升级时也要核对它是否符合 `neoforge.mods.toml` 的版本要求。
+- 升级：把 `mods/` 里的 jar 换掉。worldbox 升版时 `yumoai`、`ApricityUI` 与 ArchiGenX 剥除版
+  一起换，免得版本对不上。三个依赖的版本都由发布件 zip 带齐，按 zip 原样替换即可。
 - 卸载：删掉 worldbox 的 jar。`yumoai` 与 `ApricityUI` 也可以一起删——它们离开 worldbox 没有别的用途。

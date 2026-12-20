@@ -209,6 +209,19 @@ jobs:
           chmod +x gradlew
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
+      # Item 447 P3：ArchiGenX 是硬依赖（neoforge.mods.toml required + [1.7.0,1.7.1) 版本锁），
+      # 编译期就要在 classpath 上，所以必须在「构建 worldbox jar」之前拉下来。
+      # 与 build.yml 同一把锁：URL + SHA-256 + SIZE 三锁 + 剥除 onnxruntime 的确定性重打包（A 方案，Item 442）。
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
+        run: bash scripts/fetch-archigenx.sh
+
       - name: 构建 worldbox jar
         run: ./gradlew build -Pmod_version="$VER" --console=plain
 
@@ -232,6 +245,11 @@ jobs:
           cp "build/libs/worldbox-$VER.jar" "$STAGE/mods/"
           cp "$HOME/.m2/repository/com/yumo233/yumoai/$YUMOAI_VERSION/yumoai-$YUMOAI_VERSION.jar" "$STAGE/mods/"
           cp "dist/$AUI_JAR" "$STAGE/mods/"
+          # Item 447 P3：ArchiGenX 剥除版随包（发布用剥除 jar，原版自带 onnxruntime 与 yumoai
+          # JPMS 同包冲突，见 NOTICE-archigenx.md）。
+          cp libs/archigenx-*-stripped.jar "$STAGE/mods/"
+          # MIT 声明与下载取证（许可、来源、哈希、重打包说明都在这个文件里）。
+          cp NOTICE-archigenx.md "$STAGE/NOTICE-archigenx.md"
           cp README.md "$STAGE/README.md"
           cp INSTALL.md "$STAGE/安装说明.md"
           ( cd dist && zip -qr "worldbox-$VER.zip" "worldbox-$VER" )
@@ -290,10 +308,21 @@ jobs:
             bad "处2 zip 内找不到刚好一个 mods/worldbox-$VER.jar"
           fi
           N_JARS="$(unzip -l "$ZIP" | grep -cE 'mods/[^/]+\.jar')"
-          if [ "$N_JARS" = "3" ]; then
-            ok "处2 zip 内 mods/ 下恰好 3 个 jar"
+          # Item 447 P3：ArchiGenX 剥除 jar 与 MIT 声明/取证文件必须随包。
+          if [ "$(unzip -l "$ZIP" | grep -c "mods/archigenx-")" = "1" ]; then
+            ok "处2 zip 内刚好一个 mods/archigenx-*-stripped.jar"
           else
-            bad "处2 zip 内 mods/ 下有 $N_JARS 个 jar，期望 3 个"
+            bad "处2 zip 内 mods/archigenx-*.jar 数量不是 1"
+          fi
+          if unzip -l "$ZIP" | grep -q "NOTICE-archigenx.md"; then
+            ok "处2 zip 内 NOTICE-archigenx.md（MIT 声明与取证）"
+          else
+            bad "处2 zip 内缺 NOTICE-archigenx.md"
+          fi
+          if [ "$N_JARS" = "4" ]; then
+            ok "处2 zip 内 mods/ 下恰好 4 个 jar"
+          else
+            bad "处2 zip 内 mods/ 下有 $N_JARS 个 jar，期望 4 个"
           fi
 
           # ── 处 3：文档里写的版本（每一处都要对）────────────────────
@@ -336,7 +365,7 @@ jobs:
             fi
           done
 
-          echo "=============== 三个 jar 的文件名与字节数 ==============="
+          echo "=============== 四个 jar 的文件名与字节数 ==============="
           for j in "$STAGE/mods"/*.jar; do
             printf '%s\t%s 字节\n' "$(basename "$j")" "$(stat -c%s "$j")"
           done
@@ -356,8 +385,10 @@ jobs:
             echo
             echo "适用环境：Minecraft 1.21.1 + NeoForge 21.1.268，Java 21。客户端模组。"
             echo
-            echo "下载下面的 zip，把 \`mods/\` 里**三个** jar 全部放进 \`.minecraft/mods/\`；"
+            echo "下载下面的 zip，把 \`mods/\` 里**四个** jar 全部放进 \`.minecraft/mods/\`；"
             echo "只放 worldbox 一个会在加载阶段报依赖错误。zip 里另附 \`安装说明.md\` 与 \`README.md\`。"
+            echo "硬依赖 ArchiGenX 1.7.0（MIT）随包分发：发布的是剥除 onnxruntime 的确定性重打包 jar"
+            echo "（与 yumoai 共享 onnxruntime，避免 JPMS 同包冲突）；许可声明与下载取证见 zip 内 \`NOTICE-archigenx.md\`。"
             echo
             echo "| 文件 | 字节数 |"
             echo "| --- | --- |"
@@ -366,6 +397,7 @@ jobs:
             done
             echo
             echo "依赖版本：yumoai $YUMOAI_VERSION、ApricityUI $AUI_V（均由本次构建现取，不进仓库）。"
+            echo "ArchiGenX 1.7.0（SHA-256 锁件，见 NOTICE-archigenx.md）。"
             echo
             echo "首次进服后执行 \`/worldbox enter\` 进入沙盘。"
           } > dist/notes.md

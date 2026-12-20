@@ -415,6 +415,34 @@ tasks.named('test', Test).configure {
     }
 }
 
+// Item 447 P3：ArchiGenX ONNX 冷启动 + 批量生成性能压测。云端专用（GitHub Actions perf-bench job
+// 跑 ./gradlew archigenxBench）；本机一个 JVM 都不许起，别在本地跑这条。
+// 固定参数钉在 ArchigenxBench 里（seed_base=20261221、n=32、cell=1.0、打包模板轮转），
+// 读数只认 CI 日志的 BENCH 行。
+//
+// 这条任务踩过一个坑：yumoai 把 onnxruntime 以 jar-in-jar 方式塞在自己的 jar 里
+// （META-INF/jarjar/onnxruntime-1.22.0.jar），只有游戏运行期由 FML 解包才会进 classpath。
+// GameTest 有 FML 所以能跑，但 archigenxBench 是纯 JavaExec（无 ModLauncher / FML），
+// 直接跑就是 java.lang.ClassNotFoundException: ai.onnxruntime.OrtEnvironment。
+// 这里显式把同一版本挂进压测 classpath；版本必须与 yumoai build.gradle 的 asrLibs
+// （com.microsoft.onnxruntime:onnxruntime:1.22.0）对齐，不一致读数会飘。
+configurations {
+    benchOnnxRuntime
+}
+
+dependencies {
+    benchOnnxRuntime "com.microsoft.onnxruntime:onnxruntime:1.22.0"
+}
+
+tasks.register('archigenxBench', JavaExec) {
+    group = 'verification'
+    description = 'ArchiGenX ONNX cold start + batch generation perf bench (Item 447 P3, CI only)'
+    classpath = sourceSets.main.runtimeClasspath + configurations.benchOnnxRuntime
+    mainClass = 'com.yumo233.worldbox.tools.ArchigenxBench'
+    // 129 MB 模型 + onnxruntime 会话：显式钉堆，别让 runner 规格变化影响读数。
+    jvmArgs '-Xmx4g'
+}
+
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
 idea {
     module {

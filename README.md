@@ -18,14 +18,14 @@
 ## 安装
 
 1. 装好 **Minecraft 1.21.1 + NeoForge 21.1.268**（官方安装器即可，Java 21 交给启动器管）。
-2. 下载 release 里的 zip 解开，把 `mods/` 里的 jar 全部丢进 `.minecraft/mods/`。表中的 ArchiGenX 不随 zip 提供，要单独下载后放进同一个目录：
+2. 下载 release 里的 zip 解开，把 `mods/` 里的 jar 全部丢进 `.minecraft/mods/`：
 
    | jar | 是谁的 | 干什么 |
    | --- | --- | --- |
    | `worldbox-<版本>.jar` | 本项目 | 沙盘本体：模拟、建造、画面、指令 |
-   | `yumoai-1.1.10.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎；worldbox 只做接入 |
+   | `yumoai-1.2.0.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎；worldbox 只做接入 |
    | `ApricityUI-neoforge-1.21.1-1.3.2.jar` | [ApricityUI](https://maven.sighs.cc/) | HUD 的 HTML/CSS 渲染引擎 |
-   | ArchiGenX（NeoForge 1.21.1 构建） | [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx/files/10380578) | worldbox 的必需依赖，客户端与服务端都要装 |
+   | `archigenx-1.7.0-release-mc1.21.1-neoforge-stripped.jar` | [ArchiGenX](https://www.curseforge.com/minecraft/mc-mods/archigenx)（本项目重打包剥除版） | 模板与房屋生成；客户端与服务端都要装 |
 
 3. 客户端要装齐上表四个 jar：没有 worldbox 就没有沙盘；少了任一依赖，游戏会在加载阶段报错。
 
@@ -135,7 +135,7 @@ bash scripts/fetch-archigenx.sh  # 下载并校验 ArchiGenX jar，放到 libs/
 ./gradlew runData      # 运行数据生成器
 ```
 
-另外两个构建依赖从 Maven 解析：`com.yumo233:yumoai:1.1.10`（从 Maven Local 解析，需要先在 yumoai 工程执行 `publishToMavenLocal`）与 `com.sighs:ApricityUI-neoforge-1.21.1:1.3.2`（从 `maven.sighs.cc` 解析）。两者的版本与坐标都只写在 `build.gradle`，`ci/visual/scenario/worldbox/prep-yumoai.sh` 与 `.github/workflows/build.yml` 从那里抠，不要各处各写一份。
+另外两个构建依赖从 Maven 解析：`com.yumo233:yumoai:1.2.0`（从 Maven Local 解析，需要先在 yumoai 工程执行 `publishToMavenLocal`）与 `com.sighs:ApricityUI-neoforge-1.21.1:1.3.2`（从 `maven.sighs.cc` 解析）。两者的版本与坐标都只写在 `build.gradle`，`ci/visual/scenario/worldbox/prep-yumoai.sh` 与 `.github/workflows/build.yml` 从那里抠，不要各处各写一份。
 
 ## 许可证
 

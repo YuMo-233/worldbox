@@ -104,14 +104,15 @@ config="${mod_id}.mixins.json"
     ordering="AFTER"
     side="CLIENT"
 
-# ArchiGenX：AI 房屋生成模组（Item 442）。P0 作为硬依赖接入，验证「依赖能挂上、世界能跑、API 可调」。
-# versionRange 用 [1.7.0,)：jar 自报版本是字面量 "1.7.0-release"，Maven/NeoForge 的 ComparableVersion
-# 把 release（及 ga/final）当「等同无后缀」，所以 1.7.0-release == 1.7.0，能过下界。
-# 真正的锁版本在 scripts/fetch-archigenx.sh（锁 URL + SHA-256），这里只声明硬依赖关系。
+# ArchiGenX：AI 房屋生成模组（Item 442）。P0 作为硬依赖接入；P3（Item 447）把版本锁收紧：
+# versionRange 用 [1.7.0,1.7.1)——jar 自报版本是字面量 "1.7.0-release"，Maven/NeoForge 的
+# ComparableVersion 把 release（及 ga/final）当「等同无后缀」，所以 1.7.0-release == 1.7.0，
+# 上下界都能过。上界 1.7.1 把可用版本钉死在 1.7.0：升版必须走 fetch-archigenx.sh 的
+# URL + SHA-256 + SIZE 三锁重新验证（独立工单），不许悄悄换件。
 [[dependencies.${mod_id}]]
     modId="archigenx"
     type="required"
-    versionRange="[1.7.0,)"
+    versionRange="[1.7.0,1.7.1)"
     ordering="AFTER"
     side="BOTH"
 
