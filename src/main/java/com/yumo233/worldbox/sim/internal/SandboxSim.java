@@ -50,6 +50,8 @@ public final class SandboxSim implements SimView, SimControl {
     final DisasterService disaster;
     final SiteSelector site;
     final HazardService hazard;
+    /** 天灾自动调度器（Item 493）：只由模拟层决定落点与种类，落地走 god/DisasterService。 */
+    final AutoDisasterScheduler autoDisasters = new AutoDisasterScheduler();
     public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
     public static final int MIN_SETTLE_DISTANCE = 16;
     public static final int MAX_SETTLE_DISTANCE = 512;
@@ -302,6 +304,12 @@ public final class SandboxSim implements SimView, SimControl {
     public void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt) { this.disaster.emitDisasterFire(polityId, x, z, radius, deaths, burnt); }
     public void emitDisasterQuake(int polityId, int x, int z, int radius, int strength, int deaths, int buildings) { this.disaster.emitDisasterQuake(polityId, x, z, radius, strength, deaths, buildings); }
     public void emitDisasterPlague(int deaths, int sick) { this.disaster.emitDisasterPlague(deaths, sick); }
+    public void emitDisasterDrought(int polityId, int x, int z, int radius, int deaths, int foodLost) { this.disaster.emitDisasterDrought(polityId, x, z, radius, deaths, foodLost); }
+    public void emitDisasterFlood(int polityId, int x, int z, int radius, int deaths, int wallsLost) { this.disaster.emitDisasterFlood(polityId, x, z, radius, deaths, wallsLost); }
+    public void emitDisasterSwarm(int polityId, int x, int z, int radius, int deaths, int locusts) { this.disaster.emitDisasterSwarm(polityId, x, z, radius, deaths, locusts); }
+    public java.util.List<com.yumo233.worldbox.sim.AutoDisaster> drainAutoDisasters() { return this.autoDisasters.drain(); }
+    public int autoDisasterPending() { return this.autoDisasters.pendingCount(); }
+    public void setAutoDisasterEnabled(boolean enabled) { this.autoDisasters.configure(enabled); }
     int cityPolity(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.polityId; }
     int cityX(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.x; }
     int cityZ(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.z; }

@@ -11,8 +11,8 @@ import net.minecraft.world.entity.MobCategory;
 import net.neoforged.neoforge.registries.DeferredHolder;
 
 /**
- * 野兽实体类型注册（ADR 0024）。三条：{@code worldbox:sheep_creature}、
- * {@code wolf_creature}、{@code bandit_creature}。
+ * 野兽实体类型注册（ADR 0024）。羊 / 狼 / 强盗 / 蝗虫 / 鼠 / 野猪各一条，
+ * 实体 id 都从 {@link CreatureProfiles} 读。
  *
  * <p>尺寸 / 追踪距离都从 {@link CreatureProfiles} 表里读，加物种时不在这里写数字。
  * 分类用 {@code MobCategory.CREATURE}：野兽不是怪物，不该进 {@code MONSTER} 的刷怪上限与难度缩放；
@@ -45,12 +45,39 @@ public final class CreatureEntityTypes {
                             .clientTrackingRange(CreatureProfiles.BANDIT.trackingRange())
                             .build(CreatureProfiles.BANDIT.entityId()));
 
+    /** 蝗虫：{@code worldbox:locust_creature}。 */
+    public static final DeferredHolder<EntityType<?>, EntityType<LocustCreature>> LOCUST_CREATURE =
+            WorldBoxMod.ENTITY_TYPES.register(CreatureProfiles.LOCUST.entityId(),
+                    () -> EntityType.Builder.of(LocustCreature::new, MobCategory.CREATURE)
+                            .sized(CreatureProfiles.LOCUST.width(), CreatureProfiles.LOCUST.height())
+                            .clientTrackingRange(CreatureProfiles.LOCUST.trackingRange())
+                            .build(CreatureProfiles.LOCUST.entityId()));
+
+    /** 鼠：{@code worldbox:rat_creature}。 */
+    public static final DeferredHolder<EntityType<?>, EntityType<RatCreature>> RAT_CREATURE =
+            WorldBoxMod.ENTITY_TYPES.register(CreatureProfiles.RAT.entityId(),
+                    () -> EntityType.Builder.of(RatCreature::new, MobCategory.CREATURE)
+                            .sized(CreatureProfiles.RAT.width(), CreatureProfiles.RAT.height())
+                            .clientTrackingRange(CreatureProfiles.RAT.trackingRange())
+                            .build(CreatureProfiles.RAT.entityId()));
+
+    /** 野猪：{@code worldbox:boar_creature}。 */
+    public static final DeferredHolder<EntityType<?>, EntityType<BoarCreature>> BOAR_CREATURE =
+            WorldBoxMod.ENTITY_TYPES.register(CreatureProfiles.BOAR.entityId(),
+                    () -> EntityType.Builder.of(BoarCreature::new, MobCategory.CREATURE)
+                            .sized(CreatureProfiles.BOAR.width(), CreatureProfiles.BOAR.height())
+                            .clientTrackingRange(CreatureProfiles.BOAR.trackingRange())
+                            .build(CreatureProfiles.BOAR.entityId()));
+
     /** 物种键 → 实体类型。属性注册、渲染器注册、实体层生成都从这里走，不写 if/else。 */
     private static final Map<String, Supplier<? extends EntityType<? extends CreatureEntity>>> BY_SPECIES =
             Map.of(
                     CreatureProfiles.SHEEP.key(), SHEEP_CREATURE,
                     CreatureProfiles.WOLF.key(), WOLF_CREATURE,
-                    CreatureProfiles.BANDIT.key(), BANDIT_CREATURE);
+                    CreatureProfiles.BANDIT.key(), BANDIT_CREATURE,
+                    CreatureProfiles.LOCUST.key(), LOCUST_CREATURE,
+                    CreatureProfiles.RAT.key(), RAT_CREATURE,
+                    CreatureProfiles.BOAR.key(), BOAR_CREATURE);
 
     private CreatureEntityTypes() {}
 

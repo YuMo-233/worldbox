@@ -52,16 +52,23 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     /** 抽签用途：补种撒点。 */
     private static final int PURPOSE_SPAWN = 3;
 
+    /** 抽签用途：蝗虫啃粮。 */
+    private static final int PURPOSE_EAT = 4;
+
     /*
      * 常驻物种在名册总上限（{@code rosterCap}）里各自占的份额，分母都是 8。
      *
      * 为什么按份额而不是每物种一个固定数：名册总上限是配置项（{@code sim.creatureRosterCap}），
      * 固定数会跟配置脱节。为什么羊狼不各拿一半：总上限还要留给袭城强盗（{@code add()} 按总上限拒绝），
-     * 羊 5/8 + 狼 2/8 留出 1/8（默认 128 → 16 个名额）给强盗。默认 128 时羊 80、狼 32。
+     * 羊 7/16 + 狼 3/16 + 野猪 2/16 + 鼠 1/16 + 蝗 1/16，留出 2/16（默认 128 → 16 个名额）给强盗。
+     * 默认 128 时羊 56、狼 24、野猪 16、鼠 8、蝗 8。
      */
-    private static final int SPECIES_SHARE_DENOMINATOR = 8;
-    private static final int SHEEP_SHARE_NUMERATOR = 5;
-    private static final int WOLF_SHARE_NUMERATOR = 2;
+    private static final int SPECIES_SHARE_DENOMINATOR = 16;
+    private static final int SHEEP_SHARE_NUMERATOR = 7;
+    private static final int WOLF_SHARE_NUMERATOR = 3;
+    private static final int BOAR_SHARE_NUMERATOR = 2;
+    private static final int RAT_SHARE_NUMERATOR = 1;
+    private static final int LOCUST_SHARE_NUMERATOR = 1;
 
     /** 一个活跃野兽连同它的世界坐标（格）。 */
     public record CreatureSpot(Creature creature, double x, double z) {}
@@ -134,6 +141,15 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         if (species == CreatureSpecies.WOLF) {
             return Math.max(1, rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
         }
+        if (species == CreatureSpecies.BOAR) {
+            return Math.max(1, rosterCap * BOAR_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
+        }
+        if (species == CreatureSpecies.RAT) {
+            return Math.max(1, rosterCap * RAT_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
+        }
+        if (species == CreatureSpecies.LOCUST) {
+            return Math.max(1, rosterCap * LOCUST_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
+        }
         return 0;
     }
 
@@ -179,7 +195,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return total;
     }
 
-    /** 常驻野兽（羊 + 狼，不含袭城强盗）有几头。 */
+    /** 常驻野兽（羊 / 狼 / 野猪 / 鼠 / 蝗，不含袭城强盗）有几头。 */
     int residentBeastCount() {
         int total = 0;
         for (Creature creature : byId.values()) {
@@ -433,6 +449,10 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             return;
         }
         if (creature.state == CreatureState.MARCH) {
+            return;
+        }
+        if (creature.species.eatsCrops() && tryEatCrops(sim, creature, tickIndex)) {
+            // 蝗虫这 tick 在啃粮库：吃上了就不再去走捕猎 / 游荡候选表。
             return;
         }
         Creature prey = nearestPrey(sim, creature);
@@ -954,5 +974,27 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         raid.stage = CreatureRaid.RaidStage.OVER;
         raid.outcome = outcome;
         sim.emitRaidEnded(raid, city);
+    }
+
+    /**
+     * 蝗虫吃粮（Item 493）：落在城里的蝗虫按确定性概率啃一口最近城的粮库。
+     *
+     * <p>用 {@link SimRandom} 抽签（世界种子 + 个体编号 + 用途 + tick），不用时钟，同一种子重放一致。
+     * 只啃模拟层的 {@code city.food}，不动方块、不动人口 —— 那是粮库与天灾落地的事。</p>
+     *
+     * @return 这一 tick 是否真的啃了（啃了就别再走捕猎 / 游荡候选表）
+     */
+    private boolean tryEatCrops(SandboxSim sim, Creature creature, long tickIndex) {
+        double roll = SimRandom.unit(sim.seed(), creature.id, PURPOSE_EAT,
+                (int) (tickIndex & 0x7FFFFFFFL));
+        if (roll >= SimRules.CREATURE_LOCUST_EAT_CHANCE) {
+            return false;
+        }
+        City city = sim.nearestCity(creature.x, creature.z, SimRules.CREATURE_LOCUST_EAT_RADIUS);
+        if (city == null || city.food <= 0) {
+            return false;
+        }
+        city.food = Math.max(0, city.food - 1);
+        return true;
     }
 }

@@ -954,6 +954,138 @@ public class GodDisasterGameTest {
         helper.succeed();
     }
 
+    // ---------------------------------------------------------------- 天灾自动调度 + 新三灾（Item 493）
+
+    /**
+     * Item 493：天灾自己会来 —— 不点任何指令，只推模拟日，过些日子就该有一场灾落地。
+     *
+     * <p>打开自动调度后循环推进：模拟层（{@code AutoDisasterScheduler}）按季节 / 概率排队，
+     * 上帝侧 {@link DisasterService#tick} 用玩家放灾的同一条入口落地。这里只断言
+     * 「确实有一场 DISASTER_* 事件进了日志、且人口掉了」，不指定是哪种 —— 种类是抽签抽的。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 3600, batch = "g512")
+    public static void godAutoDisasterTriggersWithoutCommand(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SandboxLevelFixture.resetTerrain(server);
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        CityBuilder.forceActive(server, false);
+        SimControl sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            throw new AssertionError("沙盘模拟核心没起来");
+        }
+        sim.setSpeed(0);
+
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 8);
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        int top = topBlock(sandbox, map, spot[0], spot[1]);
+        int polity = sim.foundPolity("自灾国", 0xFFFFAA00);
+        int cityId = sim.foundCityForce(polity, spot[0], spot[1], 120, "自灾城");
+        layPlanks(sandbox, spot[0], spot[1], 3, top);
+        SimHost.advance(server, 1);
+        int popBefore = sim.city(cityId).population;
+        GameTestSupport.check(popBefore > 0, "城该有人口：" + popBefore);
+
+        // 打开自动调度（GameTest 环境默认被 SimHost 关掉，这里显式打开）。
+        sim.setAutoDisasterEnabled(true);
+
+        boolean sawDisaster = false;
+        for (int day = 0; day < 500 && !sawDisaster; day++) {
+            SimHost.advance(server, 1);
+            DisasterService.tick(server);
+            sawDisaster = anyDisasterEvent(sim) != null;
+        }
+        GameTestSupport.logLine("自动天灾", "推了若干天后是否出现灾害事件：" + sawDisaster);
+        GameTestSupport.check(sawDisaster,
+                "推了 500 天、开着自动调度，却一场 DISASTER_* 都没落地（调度器该按概率自己来）");
+        int popAfter = sim.city(cityId).population;
+        GameTestSupport.check(popAfter < popBefore,
+                "自动天灾该收人：人口 " + popBefore + " → " + popAfter);
+
+        cleanup(server);
+        helper.succeed();
+    }
+
+    /**
+     * Item 493 新三灾的语义结果：旱灾掉粮、涝灾掉墙、虫灾撒蝗虫，各进各的事件日志、各收各的人。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "g513")
+    public static void godNewDisastersLandWithTheirEffects(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SandboxLevelFixture.resetTerrain(server);
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        CityBuilder.forceActive(server, false);
+        SimControl sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            throw new AssertionError("沙盘模拟核心没起来");
+        }
+        sim.setSpeed(0);
+
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 8);
+        int polity = sim.foundPolity("新灾国", 0xFFFFAA00);
+        int cityId = sim.foundCityForce(polity, spot[0], spot[1], 120, "新灾城");
+        SimHost.advance(server, 1);
+        // 把粮 / 墙钉到已知值，免得「新成立的城恰好没粮没墙」让判据失真。
+        sim.city(cityId).food = 50;
+        sim.city(cityId).walls = 3;
+
+        // ---- 旱灾：粮库该掉、人该死、事件该进日志 ----
+        int foodBefore = sim.city(cityId).food;
+        long eventsBefore = sim.eventCount();
+        DisasterService.Result drought = DisasterService.start(
+                server, DisasterKind.DROUGHT, spot[0], spot[1], 8, 1);
+        GameTestSupport.check(drought.ok(), "旱灾该落地，回了：" + drought.message());
+        GameTestSupport.check(sim.eventCount() > eventsBefore, "旱灾没进事件日志");
+        GameTestSupport.check(sim.city(cityId).food < foodBefore,
+                "旱灾该掉粮：粮库 " + foodBefore + " → " + sim.city(cityId).food);
+        SimEvent droughtEvent = latestEvent(sim, SimEventKind.DISASTER_DROUGHT);
+        GameTestSupport.check(droughtEvent != null, "事件日志里没有 DISASTER_DROUGHT");
+        GameTestSupport.check(((Integer) droughtEvent.params()[1]).intValue() > 0,
+                "旱灾事件里的死亡数该大于 0，实际 " + droughtEvent.params()[1]);
+
+        // ---- 涝灾：城墙该掉、人该死 ----
+        int wallsBefore = sim.city(cityId).walls;
+        eventsBefore = sim.eventCount();
+        DisasterService.Result flood = DisasterService.start(
+                server, DisasterKind.FLOOD, spot[0], spot[1], 8, 1);
+        GameTestSupport.check(flood.ok(), "涝灾该落地，回了：" + flood.message());
+        GameTestSupport.check(sim.eventCount() > eventsBefore, "涝灾没进事件日志");
+        GameTestSupport.check(sim.city(cityId).walls < wallsBefore,
+                "涝灾该掉墙：城墙 " + wallsBefore + " → " + sim.city(cityId).walls);
+        GameTestSupport.check(latestEvent(sim, SimEventKind.DISASTER_FLOOD) != null,
+                "事件日志里没有 DISASTER_FLOOD");
+
+        // ---- 虫灾：该撒蝗虫、人该死 ----
+        eventsBefore = sim.eventCount();
+        int locustsBefore = sim.creatures().countOf("locust");
+        DisasterService.Result swarm = DisasterService.start(
+                server, DisasterKind.SWARM, spot[0], spot[1], 10, 1);
+        GameTestSupport.check(swarm.ok(), "虫灾该落地，回了：" + swarm.message());
+        GameTestSupport.check(sim.eventCount() > eventsBefore, "虫灾没进事件日志");
+        GameTestSupport.check(sim.creatures().countOf("locust") > locustsBefore,
+                "虫灾该撒蝗虫：蝗虫 " + locustsBefore + " → " + sim.creatures().countOf("locust"));
+        GameTestSupport.check(latestEvent(sim, SimEventKind.DISASTER_SWARM) != null,
+                "事件日志里没有 DISASTER_SWARM");
+
+        cleanup(server);
+        helper.succeed();
+    }
+
+    /** 日志里最近一条灾害事件（六种里任意一种）；没有返回 null。 */
+    private static SimEvent anyDisasterEvent(SimControl sim) {
+        List<SimEvent> recent = sim.recentEvents(200);
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            SimEventKind kind = recent.get(i).kind();
+            if (kind == SimEventKind.DISASTER_FIRE || kind == SimEventKind.DISASTER_PLAGUE
+                    || kind == SimEventKind.DISASTER_QUAKE || kind == SimEventKind.DISASTER_DROUGHT
+                    || kind == SimEventKind.DISASTER_FLOOD || kind == SimEventKind.DISASTER_SWARM) {
+                return recent.get(i);
+            }
+        }
+        return null;
+    }
+
     /** 最近一条指定种类的事件；日志里没有这种事件时返回 null。 */
     private static SimEvent latestEvent(SimControl sim, SimEventKind kind) {
         List<SimEvent> recent = sim.recentEvents(200);

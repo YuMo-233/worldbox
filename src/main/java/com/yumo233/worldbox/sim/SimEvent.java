@@ -75,6 +75,13 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     /** Item 435：环境危害致死，params 依次是城名、遇难居民名、危害名。 */
     public static final String KEY_ENVIRONMENT_HAZARD = "worldbox.log.environment_hazard";
 
+    /** Item 493：旱灾。 */
+    public static final String KEY_DISASTER_DROUGHT = "worldbox.log.disaster_drought";
+    /** Item 493：涝灾。 */
+    public static final String KEY_DISASTER_FLOOD = "worldbox.log.disaster_flood";
+    /** Item 493：虫灾。 */
+    public static final String KEY_DISASTER_SWARM = "worldbox.log.disaster_swarm";
+
     private static final Object[] NO_PARAMS = new Object[0];
 
     public SimEvent {
@@ -112,6 +119,9 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case CAPITAL_FALL -> KEY_CAPITAL_FALL;
             case VANILLA_THREAT_KILLED_RESIDENT -> KEY_VANILLA_THREAT_KILLED_RESIDENT;
             case ENVIRONMENT_HAZARD -> KEY_ENVIRONMENT_HAZARD;
+            case DISASTER_DROUGHT -> KEY_DISASTER_DROUGHT;
+            case DISASTER_FLOOD -> KEY_DISASTER_FLOOD;
+            case DISASTER_SWARM -> KEY_DISASTER_SWARM;
         };
     }
 

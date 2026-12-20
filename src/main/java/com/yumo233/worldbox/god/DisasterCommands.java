@@ -20,7 +20,10 @@ import net.minecraft.world.phys.HitResult;
  * /worldbox disaster fire   [radius]
  * /worldbox disaster plague [radius]
  * /worldbox disaster quake  [radius] [strength]
- * /worldbox disaster at &lt;x&gt; &lt;z&gt; fire|plague|quake [radius] [strength]
+ * /worldbox disaster drought [radius]
+ * /worldbox disaster flood  [radius]
+ * /worldbox disaster swarm  [radius]
+ * /worldbox disaster at &lt;x&gt; &lt;z&gt; fire|plague|quake|drought|flood|swarm [radius] [strength]
  * /worldbox disaster status
  * </pre>
  *
@@ -49,7 +52,10 @@ public final class DisasterCommands {
                         .then(Commands.argument("x", IntegerArgumentType.integer()).then(zNode)))
                 .then(kindsTail(Commands.literal("fire"), DisasterKind.FIRE, false))
                 .then(kindsTail(Commands.literal("plague"), DisasterKind.PLAGUE, false))
-                .then(kindsTail(Commands.literal("quake"), DisasterKind.QUAKE, false));
+                .then(kindsTail(Commands.literal("quake"), DisasterKind.QUAKE, false))
+                .then(kindsTail(Commands.literal("drought"), DisasterKind.DROUGHT, false))
+                .then(kindsTail(Commands.literal("flood"), DisasterKind.FLOOD, false))
+                .then(kindsTail(Commands.literal("swarm"), DisasterKind.SWARM, false));
     }
 
     /** 根下（不带 {@code at}）的三个种类，名字跟 {@link DisasterKind#id()} 对齐。 */

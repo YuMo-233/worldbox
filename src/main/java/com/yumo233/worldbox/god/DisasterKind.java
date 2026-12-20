@@ -1,9 +1,9 @@
 package com.yumo233.worldbox.god;
 
 /**
- * 上帝工具的三种灾害（工单 B）：<b>火 / 瘟疫 / 地震</b>。
+ * 上帝工具的六种灾害（工单 B）：<b>火 / 瘟疫 / 地震 / 旱灾 / 涝灾 / 虫灾</b>。
  *
- * <p>服务端权威：三种都由 {@link DisasterService} 自己推进，AI 工具够不着。</p>
+ * <p>服务端权威：六种都由 {@link DisasterService} 自己推进，AI 工具够不着。</p>
  */
 public enum DisasterKind {
 
@@ -12,7 +12,16 @@ public enum DisasterKind {
     /** 瘟疫：城内按密度传播，感染有上限，死亡走既有居民死亡入口。 */
     PLAGUE("plague", "瘟疫"),
     /** 地震：抬压地形（<b>允许</b>进城，不削平城），震落后重算建筑层。 */
-    QUAKE("quake", "地震");
+    QUAKE("quake", "地震"),
+
+    /** 旱灾（Item 493）：粮库受损、按旱死率收人，可随季节 / 概率自动来。 */
+    DROUGHT("drought", "旱灾"),
+
+    /** 涝灾（Item 493）：冲毁城墙、按涝死率收人，可随季节 / 概率自动来。 */
+    FLOOD("flood", "涝灾"),
+
+    /** 虫灾（Item 493）：撒一批蝗虫、按虫灾死率收人，可随季节 / 概率自动来。 */
+    SWARM("swarm", "虫灾");
 
     private final String id;
     private final String label;

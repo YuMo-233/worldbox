@@ -1088,4 +1088,25 @@ public final class SimRules {
      * 惩罚过头；压到一半既有实感（半个城的兵凭空没了、要慢慢长回来），又不至于把城送人。</p>
      */
     public static final int MANPOWER_DEBT_CAP_PERCENT = 50;
+
+    // ---------------------------------------------------------------- Item 493 天灾自动调度 / 新物种
+
+    /** 天灾自动调度默认开关：让灾害随季节 / 概率自己来（落地仍走 {@code god/DisasterService}）。 */
+    public static final boolean DISASTER_AUTO_ENABLED = true;
+    /** 第几天开始可能自动来灾。 */
+    public static final long DISASTER_AUTO_MIN_DAY = 20L;
+    /** 多久抽一次签（天）。 */
+    public static final int DISASTER_AUTO_CHECK_PERIOD_DAYS = 5;
+    /** 每次抽签的中签百分比（0..100）。 */
+    public static final int DISASTER_AUTO_BASE_PERCENT = 20;
+    /** 受灾城至少要有多少人口才参与抽签（人太少的城不挨灾，看着没意思）。 */
+    public static final int DISASTER_AUTO_MIN_CITY_POP = 12;
+    /** 同一座城两次受灾之间的冷却（天）。 */
+    public static final long DISASTER_AUTO_COOLDOWN_DAYS = 10L;
+    /** 一个日历年最多自动来几场灾。 */
+    public static final int DISASTER_AUTO_MAX_PER_YEAR = 6;
+    /** 蝗虫啃一口粮库的概率（每 tick、且在啃的半径内）。 */
+    public static final double CREATURE_LOCUST_EAT_CHANCE = 0.35d;
+    /** 蝗虫啃粮的有效半径（格）：超出这个距离就不啃了。 */
+    public static final double CREATURE_LOCUST_EAT_RADIUS = 48.0d;
 }
