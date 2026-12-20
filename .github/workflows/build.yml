@@ -3,10 +3,13 @@ name: Build & GameTest
 # 云端跑构建与 GameTest。本机内存常年只剩 1–5 GB，一次 runGameTestServer 要吃 1.5 GB，
 # 27 条 GameTest 还要按 512 / 1024 两种沙盘各跑一遍，这里整个搬到 GitHub runner 上。
 #
-# 两个 job：
+# 四个 job：
+#   ci-scope   — 测试范围判定（Item 476 第二步）：只跑 scripts/ci-scope.py，秒级，
+#                 产出三态（exempt/full/scoped）与各档 sandbox 供 game-test 矩阵消费
 #   build      — 编译 + 单测 + 打包（原来的 build.yml 内容）
-#   game-test  — 矩阵 job：沙盘尺寸 512 / 1024 各占一个并行 job，各跑一遍
-#                 runGameTestServer，任一条红整个 workflow 红
+#   game-test  — 矩阵 job：沙盘档位由 ci-scope 判定给出（full=512/1024 两档、
+#                 scoped=只跑 512、exempt=空矩阵跳过），任一条红整个 workflow 红
+#   archigenx-api — Item 442 P0 的 javap 导出，独立运行，与测试范围无关
 
 on:
   push:
@@ -159,30 +162,77 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew build --console=plain
 
+  # Item 476 第二步：测试范围判定 job（郁酱四口径的落地点）。只 checkout + 跑
+  # scripts/ci-scope.py，不装 JDK、不编译，秒级完成。把三态判定与各档 sandbox 写成
+  # outputs 供 game-test 的矩阵消费。判据与降级规则见脚本头部注释。
+  ci-scope:
+    name: test-scope decision
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      sandboxes: ${{ steps.scope.outputs.sandboxes }}
+      tests: ${{ steps.scope.outputs.tests }}
+      note: ${{ steps.scope.outputs.note }}
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+        with:
+          # 判定要对比 base..head 的文件清单与完整 ref 历史，浅克隆不够。
+          fetch-depth: 0
+
+      - name: Compute test scope (scripts/ci-scope.py)
+        id: scope
+        env:
+          # exempt 态要查同提交最近一次 build.yml run 是否绿（gh run list），需要 token。
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # PR：对比目标分支。merge ref 上没有远端跟踪 ref，先显式 fetch 出来。
+            BASE_REF="${{ github.base_ref }}"
+            git fetch --no-tags --prune origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            python3 scripts/ci-scope.py --base "origin/${BASE_REF}" --head HEAD --github-output
+          elif [ -n "${{ github.event.before }}" ] && ! printf '%s' "${{ github.event.before }}" | grep -q '^0*$'; then
+            # push：对比推送前的旧 tip（fetch-depth 0 已把它的历史拉全，sha 可直接用）。
+            python3 scripts/ci-scope.py --base "${{ github.event.before }}" --head HEAD --github-output
+          else
+            # 手动触发等拿不到 before 的场景：退化成只看最近一个提交。
+            python3 scripts/ci-scope.py --base HEAD~1 --head HEAD --github-output
+          fi
+
   game-test:
     name: game-test (sandbox=${{ matrix.sandbox }})
-    needs: build
+    # Item 476 第二步：矩阵档位由 ci-scope 的三态判定给出，见脚本与下方矩阵注释。
+    needs: [build, ci-scope]
+    # Item 476 第二步：exempt 态 ci-scope 输出空数组 sandboxes=[]，而 GitHub 把空矩阵
+    # 展开成「零个 job」后会把整个 run 标成 failure——run 50581626532 实证：build /
+    # test-scope / 签名三个 job 全绿、game-test job 根本不存在，run 仍红。所以跳过改用
+    # job 级 if 实现：exempt 态本 job 直接 skipped（UI 显示 skipped），run 保持绿、只出包
+    # （口径 3 的本意）。full/scoped 不受影响：条件为真，矩阵照常按 sandboxes 展开。
+    if: needs.ci-scope.outputs.scope != 'exempt'
     runs-on: ubuntu-latest
     # 矩阵并行：512 / 1024 两档各占一个 job 同时跑，整轮墙钟只由最慢的一档决定，
     # 不再是两档串行相加（串行版实测整轮 27~46 分钟，1024 档单独就占 37~45 分钟）。
-    # 1024 档仍是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
-    # 按这个速率整档约需 37 分钟（512 档 6.1 分钟跑完 139 条）。
-    # 每档的堆与步骤时间帽跟档位绑定（见 matrix.include）：1024 步骤帽 60、job 帽 90，
+    # 1024 档仍是最重的一档：用例已涨到约 213 条，整档耗时随之变长（下方 60 分钟步骤帽留余量）；
+    # 512 档实测 10~16 分钟，负载高会顶到旧的 15 分钟帽被杀，已抬到 25 留余量。
+    # 每档的堆与步骤时间帽跟档位绑定（见下方 GameTest 步骤的 env/timeout 表达式）：1024 步骤帽 60、job 帽 90，
     # 堆抬到 10 GB 后 GC 抖动消失，整档约 37~45 分钟，60 分钟留足余量；
     # 不抬的话用例跑到一半会被 GitHub 掐掉（会被误判成"用例红"）。只调堆与时间帽，不动任何用例。
     # fail-fast: false：两档都跑完并各自出报告，不因一档红就掐掉另一档。
     strategy:
       fail-fast: false
       matrix:
-        sandbox: [512, 1024]
-        include:
-          # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 分钟。
-          - sandbox: 512
-            step_timeout: 15
-          # 1024 档单独抬堆（说明见下方 step 的 env 注释），步骤帽 60 分钟。
-          - sandbox: 1024
-            java_opts: "-Xmx10g -XX:MaxDirectMemorySize=2g"
-            step_timeout: 60
+        # Item 476 第二步：档位不再写死 [512, 1024]，改吃 ci-scope 的三态判定——
+        #   full   -> [512, 1024]：基础层/构建脚本改动，两档照跑（原行为不变）；
+        #   scoped -> [512]：降级。headless GameTestServer 没有按 batch/类名过滤的口子
+        #          （net.minecraft.server.Main 直接 GameTestRegistry.getAllTestFunctions()
+        #          全量取用例，已核 NeoForge 21.1 字节码；唯一过滤是命名空间级、切不动），
+        #          跑不了映射出来的测试子集，只能砍掉更重的 1024 档。不假装支持测试级过滤。
+        #   exempt -> []：只改版本号且同提交已绿的场合，空矩阵 -> 本 job 零组合直接跳过，
+        #          即「不跑任何测试，只出包」。
+        # 原 include 里的 java_opts / step_timeout 改为 GameTest 步骤内按 matrix.sandbox 取值。
+        sandbox: ${{ fromJson(needs.ci-scope.outputs.sandboxes) }}
     timeout-minutes: 90
     steps:
       - name: Checkout worldbox
@@ -190,6 +240,14 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+
+      # Item 476 第二步：把判定结果打进日志（取证用：scope/sandboxes/note 一目了然）。
+      - name: Test scope decision (from ci-scope job)
+        run: |
+          echo "scope     = ${{ needs.ci-scope.outputs.scope }}"
+          echo "sandboxes = ${{ needs.ci-scope.outputs.sandboxes }}"
+          echo "tests     = ${{ needs.ci-scope.outputs.tests }}"
+          echo "note      = ${{ needs.ci-scope.outputs.note }}"
 
       - name: Setup JDK 21
         uses: actions/setup-java@v4
@@ -246,13 +304,15 @@ jobs:
       - name: GameTest sandbox.size=${{ matrix.sandbox }}
         env:
           # 1024 档（棋盘 1024×1024，是 512 档的 4 倍）在 4 GB 堆下跑到第 73 条左右
-          # 就抛 OutOfMemoryError: Java heap space（512 档同样 139 条用例 6.1 分钟跑完，
+          # 就抛 OutOfMemoryError: Java heap space（512 档同样约 213 条用例、实测 10~16 分钟跑完，
           # 说明不是用例红，是 1024 档工作集超过 4 GB）。这里单独给游戏 JVM 抬到 10 GB，
           # 并给 Netty/IO 的堆外直接内存封顶 2 GB（默认会跟着 -Xmx 走，不封的话 RSS 可能顶到 12 GB+）。
-          # 512 档没有 java_opts，沿用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。
+          # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。
           # 不改任何用例、判据、期望值，只调堆。
-          _JAVA_OPTIONS: ${{ matrix.java_opts || env.GAMETEST_JAVA_OPTIONS }}
-        timeout-minutes: ${{ matrix.step_timeout }}
+          # Item 476 第二步：矩阵档位改由 ci-scope 动态给出后，include 已移除，
+          # 堆与步骤帽改为按 matrix.sandbox 直接取值，判据不变（1024 抬堆、512 维持 4 GB）。
+          _JAVA_OPTIONS: ${{ matrix.sandbox == 1024 && '-Xmx10g -XX:MaxDirectMemorySize=2g' || env.GAMETEST_JAVA_OPTIONS }}
+        timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 25 }}
         run: |
           set -o pipefail
           ( sleep 480
