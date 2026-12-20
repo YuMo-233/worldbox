@@ -224,6 +224,9 @@ shoot_band() { # name camX camZ targetVhh expectedBand [late_fill]
         fill_water -16 8 16 16    # 内环南边
         fill_water -16 -7 -8 7    # 内环西边
         fill_water 8 -7 16 7      # 内环东边
+        # 注水后给水落坑摊平的时间：近段曾在 0s 间隔时 +z 西段仍是干的，约 40s 后的
+        # 中远段同一位置已是水——水要时间落坑。等沉降完成再拍，别在落坑途中截图。
+        sleep 50
     fi
     shot_valid "${name}-clean.png"
     srv '/worldbox ui hud on'
