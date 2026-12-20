@@ -42,6 +42,18 @@ public final class ArchigenxBench {
         System.out.println("BENCH start: seed_base=" + SEED_BASE + " n=" + BATCH_N + " cell=" + CELL);
         System.out.flush();
 
+        // 纯 JavaExec 里没有 FML 的 mod 加载期，Minecraft 的 BuiltInRegistries 还没被填。
+        // Generator.plan 要读 BlockState / Blocks，不 bootstrap 会拿到空注册表。
+        // 这一步不计入任何测量段（在 t0 之前），失败只记一行、不判红——真正的判据是出块数 > 0。
+        long tb = System.nanoTime();
+        try {
+            net.minecraft.server.Bootstrap.bootStrap();
+            System.out.println("BENCH bootstrap ms=" + (System.nanoTime() - tb) / 1_000_000L);
+        } catch (Throwable t) {
+            System.out.println("BENCH bootstrap WARN: " + t);
+        }
+        System.out.flush();
+
         // ---- 1. ONNX 冷启动：native 库加载 + OrtEnvironment 创建 ----
         long t0 = System.nanoTime();
         try {
