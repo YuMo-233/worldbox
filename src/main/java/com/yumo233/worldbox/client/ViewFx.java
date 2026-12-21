@@ -34,6 +34,10 @@ public final class ViewFx {
     private static volatile int sparkParticlesOverride = -1;
     private static volatile int godRaysOverride = -1;
     private static volatile int shockTestOverride = -1;
+    /** 后期总开关：-1=默认（开），0=整帧不画后期链，1=强制画。场景对照组用。 */
+    private static volatile int postFxOverride = -1;
+    /** 诊断探针：-1=关，1=整帧染洋红（判定后期输出有没有真的上屏）。 */
+    private static volatile int probeOverride = -1;
     private static volatile int waterfallOverride = -1;
     private static volatile int waterfallParticlesOverride = -1;
 
@@ -100,6 +104,18 @@ public final class ViewFx {
     public static void setShockTest(boolean on) {
         shockTestOverride = on ? 1 : 0;
     }
+    /** 验证口：auto = 跟随交战事件（与 -1 同义，场景拍完对照帧后恢复用）。 */
+    public static void setShockTestAuto() {
+        shockTestOverride = -1;
+    }
+    /** 后期总开关：关=PostFxLayer 整帧不画后期链（同机位同帧拍「后期关」基线用）。 */
+    public static void setPostFx(boolean on) {
+        postFxOverride = on ? 1 : 0;
+    }
+    /** 诊断探针：1=整帧染洋红，判定后期输出有没有真的上屏。 */
+    public static void setProbe(boolean on) {
+        probeOverride = on ? 1 : 0;
+    }
 
     public static void setWaterfall(boolean on) {
         waterfallOverride = on ? 1 : 0;
@@ -126,6 +142,8 @@ public final class ViewFx {
         sparkParticlesOverride = -1;
         godRaysOverride = -1;
         shockTestOverride = -1;
+        postFxOverride = -1;
+        probeOverride = -1;
         waterfallOverride = -1;
         waterfallParticlesOverride = -1;
     }
@@ -210,6 +228,14 @@ public final class ViewFx {
     /** 验证口：-1 = 跟交战事件走，0 / 1 = 强制关 / 开（场景拍对照帧用）。 */
     public static int shockTest() {
         return shockTestOverride;
+    }
+    /** 后期总开关：false = 整帧不画后期链。 */
+    public static boolean postFxEnabled() {
+        return postFxOverride != 0;
+    }
+    /** 诊断探针：true = 整帧染洋红。 */
+    public static boolean probe() {
+        return probeOverride == 1;
     }
 
     public static String statusLine() {

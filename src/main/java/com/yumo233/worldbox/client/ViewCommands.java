@@ -186,6 +186,14 @@ public final class ViewCommands {
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
                                 .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
                         .then(Commands.literal("status").executes(context -> fxStatus(context.getSource())))
+                        // 后期总开关（场景对照组用，默认开）：关=整帧不画后期链。
+                        .then(Commands.literal("postfx")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "post", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "post", false))))
+                        // 诊断探针：整帧染洋红，判定后期输出有没有真的上屏。拍完立刻关。
+                        .then(Commands.literal("probe")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "probe", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "probe", false))))
                         .then(Commands.literal("atmos")
                                 .then(Commands.literal("haze")
                                         .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "haze", true)))
@@ -209,7 +217,8 @@ public final class ViewCommands {
                                 .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "rays", false))))
                         .then(Commands.literal("shock")
                                 .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "shock", true)))
-                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "shock", false)))))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "shock", false)))
+                                .then(Commands.literal("auto").executes(context -> { ViewFx.setShockTestAuto(); return 1; }))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
                 // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
@@ -1137,6 +1146,8 @@ public final class ViewCommands {
             case "spark" -> ViewFx.setSparkParticles(on);
             case "rays" -> ViewFx.setGodRays(on);
             case "shock" -> ViewFx.setShockTest(on);
+            case "post" -> ViewFx.setPostFx(on);
+            case "probe" -> ViewFx.setProbe(on);
             default -> {
                 source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
                 return 0;

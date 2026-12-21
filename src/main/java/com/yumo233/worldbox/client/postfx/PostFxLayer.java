@@ -31,6 +31,8 @@ public final class PostFxLayer {
     private static boolean failed;
     private static int lastWidth;
     private static int lastHeight;
+    /** 后期总开关的上次状态：只在翻转时打一条日志（开关来回切时的证据行）。 */
+    private static boolean lastEnabled = true;
     /** Item 428 探针：主帧计数 + 探针标志（run/worldbox-postfx-probe.flag 存在时整屏染洋红）。 */
     private static long frames;
     private static boolean probeTint;
@@ -53,6 +55,18 @@ public final class PostFxLayer {
             return;
         }
         RenderTarget target = mc.getMainRenderTarget();
+        // 后期总开关：关=整帧不画后期链（场景里「后期关」基线与「后期开」同帧对照用）。
+        if (!ViewFx.postFxEnabled()) {
+            if (lastEnabled) {
+                lastEnabled = false;
+                WorldBoxMod.LOGGER.info("[postfx] master=off（总开关关：本帧起不画后期链）");
+            }
+            return;
+        }
+        if (!lastEnabled) {
+            lastEnabled = true;
+            WorldBoxMod.LOGGER.info("[postfx] master=on");
+        }
         try {
             if (chain == null) {
                 chain = new PostChain(mc.getTextureManager(), mc.getResourceManager(), target, POST);
@@ -61,6 +75,7 @@ public final class PostFxLayer {
                 chain.resize(lastWidth, lastHeight);
                 probeTint = new File(mc.gameDirectory, "worldbox-postfx-probe.flag").exists();
                 WorldBoxMod.LOGGER.info("[worldbox-postfx] post chain 载入 {}", POST);
+                WorldBoxMod.LOGGER.info("[postfx] chain=ok shader=sandbox_fx");
                 WorldBoxMod.LOGGER.info("[worldbox-postfx] probe flag={} size={}x{}", probeTint, lastWidth, lastHeight);
             } else if (target.width != lastWidth || target.height != lastHeight) {
                 lastWidth = target.width;
@@ -80,7 +95,7 @@ public final class PostFxLayer {
             chain.setUniform("FxTime", (float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
             chain.setUniform("DustParticles", ViewFx.dustParticles() ? 1.0F : 0.0F);
             chain.setUniform("GodRays", ViewFx.godRays() ? 1.0F : 0.0F);
-            chain.setUniform("Probe", probeTint ? 2.0F : 0.0F);
+            chain.setUniform("Probe", (probeTint || ViewFx.probe()) ? 2.0F : 0.0F);
             // Item 446 拆分单：像素化后处理。开关（client.pixelPostFx）开 且 光影在用 时，
             // 链的最后一遍把整屏压成像素格 —— 在光影处理完画面之后作为最后一步接入；
             // 其余情况（开关关 / 不开光影）这一遍逐像素直通，结果与改动前一致。
