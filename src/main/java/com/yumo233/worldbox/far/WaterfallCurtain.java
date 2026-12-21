@@ -89,7 +89,7 @@ public final class WaterfallCurtain {
         float[] cellCenters = new float[totalVerts * 2];
         float[] cellHashes = new float[totalVerts];
 
-        float waterColor = VoxelFarColors.packed(VoxelFarColors.water()) & 0x00FFFFFF;
+        int waterColor = VoxelFarColors.packed(VoxelFarColors.water()) & 0x00FFFFFF;
         float alphaMul = LAYER_ALPHA_MUL[layer];
 
         for (int edge = 0; edge < 4; edge++) {
