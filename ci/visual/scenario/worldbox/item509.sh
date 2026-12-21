@@ -56,12 +56,12 @@ clean_shot() {
     tp "$@"
     sleep 8
     wait_plates_stable 20
-    srv '/worldbox ui hud off'
-    srv '/worldbox ui panel off'
+    srv '/execute as @a run worldbox ui hud off'
+    srv '/execute as @a run worldbox ui panel off'
     sleep 3
     shot_valid "$name"
-    srv '/worldbox ui panel on'
-    srv '/worldbox ui hud on'
+    srv '/execute as @a run worldbox ui panel on'
+    srv '/execute as @a run worldbox ui hud on'
     sleep 2
 }
 
@@ -95,7 +95,7 @@ srv '/worldbox sim tick 40'
 sleep 3
 srv '/execute in worldbox:sandbox run time set 6000'
 srv '/execute in worldbox:sandbox run weather clear'
-srv '/worldbox ui labels on'
+srv '/execute as @a run worldbox ui labels on'
 sleep 3
 
 # 城列表：指令回执走 HTTP（拿不到多行文本），只能读客户端日志。
@@ -189,35 +189,35 @@ sleep 2
 
 echo "== 画面 01：俯瞰城群（艺术填充，①填充完整性） =="
 clean_shot 01-wide-ortho.png "$C1_X" 420 "$C1_Z" 135 89
-srv '/worldbox ui hud off'
-srv '/worldbox ui panel off'
-srv '/worldbox ui territory mode off'
+srv '/execute as @a run worldbox ui hud off'
+srv '/execute as @a run worldbox ui panel off'
+srv '/execute as @a run worldbox ui territory mode off'
 # 艺术层的重建节流最长 5 秒（TerritoryArtLayer.rebuildIntervalMillis），关掉后等 12 秒
 # 再拍，否则拍到的还是带疆域的旧画布，差分直接作废。
 sleep 12
 shot_valid 01b-wide-off.png
-srv '/worldbox ui territory mode fill'
-srv '/worldbox ui panel on'
-srv '/worldbox ui hud on'
+srv '/execute as @a run worldbox ui territory mode fill'
+srv '/execute as @a run worldbox ui panel on'
+srv '/execute as @a run worldbox ui hud on'
 sleep 3
 
 echo "== 画面 02：斜向边界转角局部放大（②转角衔接） =="
 # 高度 120 比俯瞰的 420 更近，格子更大，转角处的边界条与填充在画面里清晰可辨；
 # 画面同时含转角（两王国疆域交线）和两侧填充区。
 clean_shot 02-diagonal-closeup.png "$D_X" 120 "$D_Z" 135 89
-srv '/worldbox ui hud off'
-srv '/worldbox ui panel off'
-srv '/worldbox ui territory mode off'
+srv '/execute as @a run worldbox ui hud off'
+srv '/execute as @a run worldbox ui panel off'
+srv '/execute as @a run worldbox ui territory mode off'
 sleep 12
 shot_valid 02b-diagonal-off.png
-srv '/worldbox ui territory mode fill'
-srv '/worldbox ui panel on'
-srv '/worldbox ui hud on'
+srv '/execute as @a run worldbox ui territory mode fill'
+srv '/execute as @a run worldbox ui panel on'
+srv '/execute as @a run worldbox ui hud on'
 srv '/worldbox sim speed 1'
 sleep 3
 
 echo "== 收尾：浮层恢复 =="
-srv '/worldbox ui labels on'
+srv '/execute as @a run worldbox ui labels on'
 dump_diag '  收尾'
 
 echo "item509 场景完成，截图在 $OUT"
