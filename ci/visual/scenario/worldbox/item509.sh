@@ -101,7 +101,9 @@ sleep 3
 # 城列表：指令回执走 HTTP（拿不到多行文本），只能读客户端日志。
 # 日志行形如 `[worldbox] sim city: #3 赤岩港 国2 @900,24 人口27 等级1 …`，
 # 抽成 `x z 国号 等级`，拿不到的列写 0。
-CITY_LOG="${VB_RUN_LOG:-build/visual-client.log}"
+# 客户端日志：visual.yml 只给 VB_RUN_LOG 之外的路径约定是 $OUT/client.log（别的场景脚本都这么读）。
+# 写死 build/visual-client.log 会读空 —— 城列表空 -> 配对退默认 -> 相机不在城上、转角帧拍空。
+CITY_LOG="${VB_RUN_LOG:-$OUT/client.log}"
 city_rows() {
     local log="$1"
     [ -f "$log" ] || return 0
@@ -119,7 +121,10 @@ city_rows() {
 srv '/worldbox sim city list'
 sleep 3
 city_rows "$CITY_LOG" | sort -u > "$OUT/city-pos.txt"
-C1_X=$(awk 'NR==1{print $1}' "$OUT/city-pos.txt"); C1_Z=$(awk 'NR==1{print $2}' "$OUT/city-pos.txt")
+# 主城机位取**离棋盘中心最近**的那座：city list 按编号排，直接取第一行会挑到碗角上的城，
+# 俯瞰帧就只剩一块边角。按到 (512,512) 的距离取最小。
+C1_LINE=$(awk -v c=512 '{ d=(($1-c)*($1-c)+(($2-c)*($2-c))); if (best=="" || d<best) { best=d; bx=$1; bz=$2 } } END { print bx, bz }' "$OUT/city-pos.txt")
+C1_X=$(echo "$C1_LINE" | cut -d" " -f1); C1_Z=$(echo "$C1_LINE" | cut -d" " -f2)
 if [ -z "${C1_X:-}" ] || [ -z "${C1_Z:-}" ]; then
     echo "  【警告】日志里没读到初始城坐标，机位退化到棋盘中心一带" >&2
     C1_X=480; C1_Z=520
@@ -204,7 +209,9 @@ sleep 3
 echo "== 画面 02：斜向边界转角局部放大（②转角衔接） =="
 # 高度 120 比俯瞰的 420 更近，格子更大，转角处的边界条与填充在画面里清晰可辨；
 # 画面同时含转角（两王国疆域交线）和两侧填充区。
-clean_shot 02-diagonal-closeup.png "$D_X" 120 "$D_Z" 135 89
+# 机位高度必须留在**俯瞰段**（ViewState.overviewAbove 缺省 120；低于它就切近景 outline 细线、
+# 没有填充面，拍不出①）。170 仍在俯瞰段、但比 420 近：格子更大，转角与两侧填充同框。
+clean_shot 02-diagonal-closeup.png "$D_X" 170 "$D_Z" 135 89
 srv '/execute as @a run worldbox ui hud off'
 srv '/execute as @a run worldbox ui panel off'
 srv '/execute as @a run worldbox ui territory mode off'
