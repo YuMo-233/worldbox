@@ -86,8 +86,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          git fetch --no-tags --prune origin "+refs/heads/master:refs/remotes/origin/master"
-          python3 scripts/ci-scope.py --base origin/master --head HEAD --github-output
+          git fetch --no-tags --prune origin "+refs/heads/main:refs/remotes/origin/main"
+          python3 scripts/ci-scope.py --base origin/main --head HEAD --github-output
 
       # 诊断跑：1024 档、4 GB 堆、GC 日志落盘到 workspace。
       # 注意：_JAVA_OPTIONS 里的路径必须用 ${{ github.workspace }}（Actions 表达式）展开，

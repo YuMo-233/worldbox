@@ -28,10 +28,10 @@ on:
         description: '冷启动模式：换一个空的 GRADLE_USER_HOME，量真冷启动耗时'
         type: boolean
         default: false
-# 注意：workflow_dispatch 要求本文件已经存在于**默认分支**（master）上，否则
+# 注意：workflow_dispatch 要求本文件已经存在于**默认分支**（main）上，否则
 # `gh workflow run visual-spike.yml --ref <分支>` 直接 404「not found on the default branch」。
 # spike 开发期为了能跑，临时挂过一条 push 触发（只挂开发分支），**进 PR 前已删掉**；
-# 合到 master 之后就能正常手动触发。
+# 合到 main 之后就能正常手动触发。
 # 报告里所有实测数据都来自那条临时 push 触发的 run —— 两者跑的是同一个 job，内容不受触发方式影响。
 
 # 手动触发的 run 天然独立分组，谁也取消不了谁
@@ -42,7 +42,7 @@ concurrency:
 env:
   # ↓ 照抄 build.yml：yumoai 只发布到 mavenLocal，没有公开 Maven 源，CI 上必须先 publishToMavenLocal。
   #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.10，和 build.gradle 的依赖坐标对齐）。
-  #   worldbox 升版本时要跟着改这里：master 的 build.yml 用同一个 ref，照它抄。
+  #   worldbox 升版本时要跟着改这里：main 的 build.yml 用同一个 ref，照它抄。
   YUMOAI_REPO: YuMo-233/yumoai
   YUMOAI_REF: 248270ed098c36877ae560f670dbfe10f29e9978
   # ↓ 拍照/取景/指令全靠 mc-adb 的 HTTP 接口。它不发布 Maven 制品，
