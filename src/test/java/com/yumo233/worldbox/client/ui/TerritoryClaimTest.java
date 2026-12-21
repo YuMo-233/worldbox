@@ -164,22 +164,24 @@ class TerritoryClaimTest {
     @Test
     void unknownHeightFallsBack() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
-        // 采样格中心有高度（90），格子四角没图 → 顶点用兜底 100
-        TerritoryClaim.Height partial = (x, z) -> (x % 8 == 0) ? -1 : 90;
+        // 按「列」给缺图：x/8 为偶数的格没高度（-1），为奇的格有高度（90）。
+        // 格内采样点 4gx+1 / 4gx+3 的 x/8 恒等于 gx/2，所以「整列缺图」= 整格缺图：
+        // gx/2 为偶的格子 tileTops 全部落到兜底 100，为奇的格子 tileTops = 90。
+        TerritoryClaim.Height partial = (x, z) -> ((x / 8) % 2 == 0) ? -1 : 90;
         TerritoryClaim claim = TerritoryClaim.build(snapshot, partial, SIZE, SEA);
         FarGeometry geometry = claim.geometry();
 
         assertTrue(claim.claimedCells() > 0, "格中心有高度就能宣称");
-        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：它的顶点在格内任意位置，
-        // 高度按该格四角双线性内插再抬 BORDER_LIFT，必然夹在两端角高度 + BORDER_LIFT 之间。
+        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：顶点在格内任意位置，
+        // Item 509 起高度就是该格渲染顶面（tileTops）再抬 BORDER_LIFT：要么 90+，要么兜底 100+。
         boolean[] patchVertex = cornerPatchVertices(geometry);
         boolean sawFallback = false;
         for (int i = 0; i < geometry.vertexCount(); i++) {
             if (patchVertex[i]) {
                 float y = geometry.positions[i * 3 + 1];
-                assertTrue(y >= 90.0F + TerritoryClaim.BORDER_LIFT - 0.02F
-                                && y <= TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT + 0.02F,
-                        "角片内插高度必须夹在两端角之间，实测 y=" + y);
+                assertTrue(Math.abs(y - (90.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F
+                                || Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT)) < 0.02F,
+                        "角片高度 = 该格渲染顶面 + BORDER_LIFT（90 或兜底 100），实测 y=" + y);
                 continue;
             }
             float y = geometry.positions[i * 3 + 1];
