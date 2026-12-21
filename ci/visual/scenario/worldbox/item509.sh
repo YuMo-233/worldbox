@@ -103,7 +103,17 @@ sleep 3
 # 抽成 `x z 国号 等级`，拿不到的列写 0。
 # 客户端日志：visual.yml 只给 VB_RUN_LOG 之外的路径约定是 $OUT/client.log（别的场景脚本都这么读）。
 # 写死 build/visual-client.log 会读空 —— 城列表空 -> 配对退默认 -> 相机不在城上、转角帧拍空。
-CITY_LOG="${VB_RUN_LOG:-$OUT/client.log}"
+# 客户端日志落在哪，取决于跑法：直接跑在 build/visual-client.log；CI 里最终也会被
+# 复制成 $OUT/client.log，但那是**场景结束之后**才复制的，跑的过程中它还是空文件。
+# 所以按「显式指定 → build 下 → $OUT 下」挨个试，取第一个非空的，不能只认一个。
+CITY_LOG=""
+for cand in "${VB_RUN_LOG:-}" "build/visual-client.log" "$OUT/client.log"; do
+    [ -n "$cand" ] && [ -s "$cand" ] || continue
+    CITY_LOG="$cand"; break
+done
+if [ -z "$CITY_LOG" ]; then
+    echo "  【警告】没找到非空的客户端日志，城坐标只能退回兜底值" >&2
+fi
 city_rows() {
     local log="$1"
     [ -f "$log" ] || return 0
@@ -131,12 +141,17 @@ if [ -z "${C1_X:-}" ] || [ -z "${C1_Z:-}" ]; then
 fi
 echo "  初始城：#1 ($C1_X,$C1_Z)  共 $(wc -l ~ "$OUT/city-pos.txt") 座"
 
-# 补一座国2 的 3 级城：放在城#1 对角外侧 265,265（斜向、与城#1 不同王国），
+# 补一座国2 的 3 级城：放在城#1 斜向外侧（斜向、与城#1 不同王国），
 # 保证画面里出现「两个王国疆域相交的转角」。候选点逐座试（水/坡会拒）。
 echo "== 补对角城（国2，3 级，供转角证据帧） =="
 C2_OK=0
-for cand in "$((C1_X + 265)) $((C1_Z + 265))" "$((C1_X - 265)) $((C1_Z + 265))" \
-            "$((C1_X + 265)) $((C1_Z - 265))" "$((C1_X - 265)) $((C1_Z - 265))"; do
+# 偏移量必须让两块疆域**真的接上**：疆域半径按等级是 {0,40,60,90,130} 格，两座 3 级城各 90，
+# 半径和 180；斜放 85,85 → 两城相距 120（< 180 会重叠，边界线落在中垂线上，正好是斜的转角），
+# 同时 120 > 建城要求的最小间距 60，不会被拒。原来放 265,265 相距 375，两块疆域中间是空地，
+# 压根没有「两王国交界」可拍。
+C2_OFF=85
+for cand in "$((C1_X + C2_OFF)) $((C1_Z + C2_OFF))" "$((C1_X - C2_OFF)) $((C1_Z + C2_OFF))" \
+            "$((C1_X + C2_OFF)) $((C1_Z - C2_OFF))" "$((C1_X - C2_OFF)) $((C1_Z - C2_OFF))"; do
     set -- $cand; fx=$1; fz=$2
     [ "$fx" -ge 40 ] && [ "$fz" -ge 40 ] && [ "$fx" -lt "$((BOARD - 40))" ] && [ "$fz" -lt "$((BOARD - 40))" ] || continue
     RESP=$(vb_server_cmd "/worldbox sim city found $fx $fz 2 200")
@@ -209,9 +224,10 @@ sleep 3
 echo "== 画面 02：斜向边界转角局部放大（②转角衔接） =="
 # 高度 120 比俯瞰的 420 更近，格子更大，转角处的边界条与填充在画面里清晰可辨；
 # 画面同时含转角（两王国疆域交线）和两侧填充区。
-# 机位高度必须留在**俯瞰段**（ViewState.overviewAbove 缺省 120；低于它就切近景 outline 细线、
-# 没有填充面，拍不出①）。170 仍在俯瞰段、但比 420 近：格子更大，转角与两侧填充同框。
-clean_shot 02-diagonal-closeup.png "$D_X" 170 "$D_Z" 135 89
+# 机位高度必须留在**俯瞰段**：判据是「相机高度 - 海平面 > ViewState.overviewAbove(120)」，
+# 本图海平面 66，所以相机至少要 186；低于它整帧切近景 outline 细线，没有填充面，①根本拍不到。
+# 取 200（相对高度 134，刚过线且离得最近）：格子够大，转角与两侧填充同框。
+clean_shot 02-diagonal-closeup.png "$D_X" 200 "$D_Z" 135 89
 srv '/execute as @a run worldbox ui hud off'
 srv '/execute as @a run worldbox ui panel off'
 srv '/execute as @a run worldbox ui territory mode off'

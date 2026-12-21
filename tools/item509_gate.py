@@ -41,6 +41,11 @@ def main() -> int:
     results: list[str] = []
     hard_fail = False
 
+    # 世界区域判据的两个系数：底部 15% 是聊天回显 / 提示文字带，整条排除；
+    # 世界区域差分至少要达到总阈值的一半，才算「疆域本尊在画面里」。
+    WORLD_KEEP_ROWS = 0.85
+    WORLD_DIFF_RATIO = 0.5
+
     def record(ok: bool, text: str, hard: bool | None = None) -> None:
         """hard=None 表示「这条对 before 也该过」；before 上放宽的判据显式传 False。"""
         enforce = (not before) if hard is None else (hard and not before)
@@ -73,6 +78,16 @@ def main() -> int:
         px = int(mask.sum())
         record(int(diff.sum()) > min_diff,
                f"{label} 疆域开关差分像素 {int(diff.sum())} > {min_diff}（疆域确实画在画面里）",
+               hard=True)
+        # 防假绿：界面开关（hud / panel / 聊天回显）也在两帧之间变，那些像素全挤在屏幕底部。
+        # 只看总数的话，底部文字一变就能冒充「疆域画出来了」。所以再去掉底部聊天带单独数一遍，
+        # 世界区域里必须仍有足量差分，才说明疆域本尊确实进入画面而被关掉过。
+        h = diff.shape[0]
+        world = diff[: int(h * WORLD_KEEP_ROWS), :]
+        world_px = int(world.sum())
+        record(world_px > min_diff * WORLD_DIFF_RATIO,
+               f"{label} 世界区域差分像素 {world_px} > {int(min_diff * WORLD_DIFF_RATIO)}"
+               f"（去掉底部 {int((1 - WORLD_KEEP_ROWS) * 100)}% 聊天带后仍要有疆域，防界面文字冒充）",
                hard=True)
         hole = enclosed_hole_share(mask)
         record(hole <= hole_max,
