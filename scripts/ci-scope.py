@@ -25,8 +25,8 @@ GameTest 能不能按批次/类名过滤（已核 NeoForge 21.1 字节码，别�
   Gradle --tests 的包/类过滤，选择子只喂给 unit test，不喂给 GameTest。
 
 用法：
-  python3 scripts/ci-scope.py --base origin/master --head HEAD
-  python3 scripts/ci-scope.py --base origin/master --head HEAD --github-output
+  python3 scripts/ci-scope.py --base origin/main --head HEAD
+  python3 scripts/ci-scope.py --base origin/main --head HEAD --github-output
 """
 
 import argparse
@@ -195,7 +195,7 @@ def classify(files, base, head, sha):
 
 def main():
     ap = argparse.ArgumentParser(description="Item 476 第二步：CI 测试范围判定")
-    ap.add_argument("--base", required=True, help="基线 ref，如 origin/master")
+    ap.add_argument("--base", required=True, help="基线 ref，如 origin/main")
     ap.add_argument("--head", default="HEAD", help="待判定 ref，默认 HEAD")
     ap.add_argument("--github-output", action="store_true",
                     help="把 scope/sandboxes/tests/note 写进 $GITHUB_OUTPUT 供后续 job 用")
