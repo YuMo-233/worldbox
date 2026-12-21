@@ -6,9 +6,9 @@
 其中 avg 是贴图不透明像素的 alpha 加权平均，-> 是乘完 tint 后装进远景调色板的最终色。
 
 判据（阈值写死在这里，绝不按结果放宽）：
-  一、原件读数：7 类（草/叶/沙/石/粘土/冰/水）的 [far-color] 行都在。
+  一、原件读数：7 类（草/叶/沙/石/粘土/雪块/水）的 [far-color] 行都在。
   二、染色方块：草、叶、水的最终色 == 原版参考色（草 #7CBD6B、叶 #48B518、水 #3F76E4），每通道容差 8。
-  三、无染色方块：沙/石/粘土/冰的最终色 == 贴图平均色（差 ≤ 2，即没被 tint 改色）。
+  三、无染色方块：沙/石/粘土/雪块的最终色 == 贴图平均色（差 ≤ 2，即没被 tint 改色）。
   四、贴图平均色：草顶 ≈(147,147,147)、叶 ≈(144,144,144)、水 ≈(177,177,177)，每通道容差 6。
   五、新链路生效：草最终色必须 ≠ 旧手写色表 VoxelBaseColors.GRASS=(48,153,109)（欧氏距离 > 20）。
   六、没退回默认色表：日志里出现 [far-color] 的「退回默认色表」警告即判 FAIL——
@@ -28,7 +28,7 @@ VANILLA_FINAL = {
     "WATER": (63, 118, 228),
 }
 TINTED = set(VANILLA_FINAL.keys())
-UNTINTED = ["minecraft:sand", "minecraft:stone", "minecraft:clay", "minecraft:ice"]
+UNTINTED = ["minecraft:sand", "minecraft:stone", "minecraft:clay", "minecraft:snow_block"]
 VANILLA_AVG = {
     "minecraft:grass_block": (147, 147, 147),
     "minecraft:oak_leaves": (144, 144, 144),

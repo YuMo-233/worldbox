@@ -22,6 +22,7 @@
     { "name": "WaterRipple", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterDepth", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterFoam", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "WaterParticles", "type": "float", "count": 1, "values": [0.0] }
+    { "name": "WaterParticles", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "WaterPadClip", "type": "float", "count": 2, "values": [0.0, 0.0] }
   ]
 }

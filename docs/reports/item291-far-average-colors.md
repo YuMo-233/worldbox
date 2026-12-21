@@ -64,4 +64,10 @@ G179 远景基色走贴图平均色（item291）
 
 - 贴图平均色在客户端首次需要时才算（`ensure()` 只脏时重算），资源重载会置脏。服务端/GameTest 用默认色板，行为不变。
 - `VoxelTerrainMap.WATER_COLOR` 常量仍指旧 `VoxelBaseColors.WATER`，被 `FarMeshGameTest` 断言用，未动；水面深度分层用的是运行时水色。
-- `tintOf` 的哨兵只认恰好 -1：`GrassColor/FoliageColor.getDefaultColor()` 是带 alpha 0xFF 的负数，不能按符号判（本轮第一版判据写错过一次，已被云端判据抓出并修掉）。
+ - `tintOf` 的哨兵只认恰好 -1：`GrassColor/FoliageColor.getDefaultColor()` 是带 alpha 0xFF 的负数，不能按符号判（本轮第一版判据写错过一次，已被云端判据抓出并修掉）。
+
+## 追记（12-19）：SNOW 档代表方块 ice -> snow_block
+
+`BlockAverageColors.TOP_BLOCKS` 的 SNOW 档原本是 `Blocks.ICE`（沿用 `VoxelBaseColors.SNOW` 取冰块地图色的老理由：地图色方向把雪和石头分开）。换成贴图平均色后，远景雪顶整片画成冰蓝 `(146,184,254)`（蓝减绿 +59），和水的 `(60,117,222)` 同色系 —— `pixel-bands` 判据第 3 节的固定水色线（蓝减绿 25）把整片雪顶判成了水（run 50385375507 三档全红）。
+
+雪块贴图 `snow.png` 是近白 `(249,254,254)`，蓝减绿 = 0，与水面拉开。因此把 SNOW 档改回 `Blocks.SNOW_BLOCK`；`tools/item291_far.py` 的 UNTINTED 名单同步把 `minecraft:ice` 换成 `minecraft:snow_block`（判据语义与阈值不变，只是跟随产品改名的方块行）。手写基色表 `VoxelBaseColors.SNOW` 仍是冰块地图色 —— 那是给「地图色方向」用的，没有贴图资源时的兜底路径不变。

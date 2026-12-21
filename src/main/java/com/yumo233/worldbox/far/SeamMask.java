@@ -32,6 +32,15 @@ public final class SeamMask {
      */
     public static final float ANNOTATION = 2.0f;
 
+    /**
+     * 水格的伪随机哨兵（1.5）：既不是海面（{@code < 0}）、也不是注记（{@code >= 2}），
+     * 但接缝带的啃除只会拿它跟 {@code eat}（0..1）比，{@code eat > 1.5} 恒不成立，
+     * 所以近景过渡带里水格永不被啃掉。1.5 落在 0..2 内，着色器的水格外扩
+     * （{@code WaterPadClip}）判据照常成立，近景直边水带不会被啃出断口。
+     * 中/远档接缝本身关断（{@code SeamStart = SEAM_OFF}，{@code eat = 0}），此哨兵不改变中/远结果。
+     */
+    public static final float WATER = 1.5f;
+
     private SeamMask() {
     }
 
