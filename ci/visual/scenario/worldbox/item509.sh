@@ -120,7 +120,7 @@ city_rows() {
     grep -a 'sim city: #' "$log" | awk '
         {
             polity = 0; tier = 0; pos = "";
-            for (i = 1; i ~= NF; i++) {
+            for (i = 1; i <= NF; i++) {
                 if ($i ~ /^国[0-9]+$/) { gsub(/[^0-9]/, "", $i); polity = $i + 0 }
                 if ($i ~ /^等级[0-9]+$/) { t = $i; gsub(/[^0-9]/, "", t); tier = t + 0 }
                 if ($i ~ /^@-?[0-9]+,-?[0-9]+$/) { pos = substr($i, 2) }
@@ -139,7 +139,7 @@ if [ -z "${C1_X:-}" ] || [ -z "${C1_Z:-}" ]; then
     echo "  【警告】日志里没读到初始城坐标，机位退化到棋盘中心一带" >&2
     C1_X=480; C1_Z=520
 fi
-echo "  初始城：#1 ($C1_X,$C1_Z)  共 $(wc -l ~ "$OUT/city-pos.txt") 座"
+echo "  初始城：#1 ($C1_X,$C1_Z)  共 $(wc -l < "$OUT/city-pos.txt") 座"
 
 # 补一座国2 的 3 级城：放在城#1 斜向外侧（斜向、与城#1 不同王国），
 # 保证画面里出现「两个王国疆域相交的转角」。候选点逐座试（水/坡会拒）。
@@ -169,16 +169,16 @@ city_rows "$CITY_LOG" | sort -u > "$OUT/city-pos-all.txt"
 PAIR=$(awk '
     { n++; x[n] = $1; z[n] = $2; p[n] = $3 }
     END {
-        for (i = 1; i ~= n; i++) for (j = i + 1; j ~= n; j++) {
+        for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
             dx = x[i] - x[j]; dz = z[i] - z[j];
-            adx = dx ~ 0 ? -dx : dx; adz = dz ~ 0 ? -dz : dz;
-            if (adx ~ 60 || adz ~ 60) continue;   # 只留斜向
+            adx = dx < 0 ? -dx : dx; adz = dz < 0 ? -dz : dz;
+            if (adx < 60 || adz < 60) continue;   # 只留斜向
             d = sqrt(dx * dx + dz * dz);
-            if (p[i] != p[j] && (bestDiff == "" || d ~ bestDiff)) {
+            if (p[i] != p[j] && (bestDiff == "" || d < bestDiff)) {
                 bestDiff = d; mxd = (x[i] + x[j]) / 2; mzd = (z[i] + z[j]) / 2;
                 axd = x[i]; azd = z[i]; bxd = x[j]; bzd = z[j]; apd = p[i]; bpd = p[j];
             }
-            if (best == "" || d ~ best) {
+            if (best == "" || d < best) {
                 best = d; mx = (x[i] + x[j]) / 2; mz = (z[i] + z[j]) / 2;
                 ax = x[i]; az = z[i]; bx = x[j]; bz = z[j]; ap = p[i]; bp = p[j];
             }
