@@ -77,6 +77,6 @@ void main() {
     // 与落点水花/雾气粒子衔接。
     float ragged = 1.0 - smoothstep(0.55, 1.0, t) * 0.6 * (0.35 + 0.65 * vnoise(vec2(u * 0.13 + vHash * 9.0, t * 3.0 - fall)));
 
-    fragColor = vec4(1.0, 0.0, 1.0, 1.0); // DIAGNOSTIC magenta
+    fragColor = vec4(color, 1.0); // DIAGNOSTIC: computed color, opaque
     // fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0) * ragged);
 }
