@@ -204,10 +204,9 @@ public final class WaterfallCurtain {
 
     /** 每列一个固定伪随机值 [0,1)：同列所有行一致，shader 拿它抽竖纹。 */
     private static float columnHash(int edge, int col) {
-        int h = 2166136261 ^ (edge * 0x9E3779B1) ^ Integer.rotateLeft(col, 7);
-        h ^= (h >>> 13);
-        h *= 0x85EBCA6B;
-        h ^= (h >>> 16);
-        return (h & 0xFFFF) / 65535.0f;
+        int h = edge * 73856093 ^ col * 19349663;
+        h = (h ^ (h >>> 13)) * 1274126177;
+        h = h ^ (h >>> 16);
+        return ((h & 0x7FFFFFFF) % 100003) / 100003.0f;
     }
 }
