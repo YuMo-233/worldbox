@@ -77,12 +77,19 @@ void main() {
     // 与落点水花/雾气粒子衔接。
     float ragged = 1.0 - smoothstep(0.55, 1.0, t) * 0.6 * (0.35 + 0.65 * vnoise(vec2(u * 0.13 + vHash * 9.0, t * 3.0 - fall)));
 
-    // Item 426：幕底 alpha 只有 ALPHA_BOTTOM 那么点，竖直段又垂在世界盒外的虚空上，
-    // 实测近景暗区 luma 掉到 4~11（六帧非黑 0.55，判据 0.99 红）。这里给幕面加两道下限：
-    // 颜色下限保证哪怕叠在纯黑虚空上也是亮水色，透明度下限保证低 alpha 段也能把虚空盖住。
-    // 分层感仍由条纹、泡沫与三层 alpha 曲线（232->16）提供，只是不再让虚空透出来。
-    color = max(color, vec3(0.46, 0.56, 0.70));
+    // Item 426：竖丝亮核——把条纹核再往亮蓝白提，近景仰视时一层层的丝束往下滚，
+    // 三层扇开幕面（alpha 1.0/0.55/0.30，外扩不同）因此叠得出层递关系，不再糊成一块布。
+    color = mix(color, vec3(0.94, 0.97, 1.0), pow(streak, 3.0) * 0.55 * smoothstep(0.0, 0.3, t));
+    // 肩口翻腾段白沫再加重一层（水翻过海面砸下来的观感）。
+    color = mix(color, vec3(1.0, 1.0, 1.0), foam * 0.40);
+    // 幕底雾气：最下段再提亮，和落点雾气/水花粒子衔接，不让低 alpha 段贴黑。
+    float mist = smoothstep(0.62, 1.0, t);
+    color = mix(color, vec3(0.78, 0.85, 0.95), mist * 0.40);
+
+    // Item 426：竖直段垂在世界盒外的虚空上，幕底 alpha 只有 ALPHA_BOTTOM 那么点，
+    // 叠在纯黑虚空上会整片压黑（首轮门禁近景非黑 0.55）。这里只给幕底最低段加一个很小的
+    // 透明度下限，让 232->16 的衰减曲线保留分层，同时不把虚空透出来。
     float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged;
-    float floorAlpha = 0.42 * ragged;
+    float floorAlpha = 0.20 * ragged;
     fragColor = vec4(color, max(curveAlpha, floorAlpha));
 }
