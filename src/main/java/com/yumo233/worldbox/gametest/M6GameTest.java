@@ -97,6 +97,15 @@ public class M6GameTest {
         if (sites == null) {
             throw new AssertionError("M6-4 按种子 " + THREE_SEED + " 算不出三个落点");
         }
+        // 建城前把三个落点周边的区块预热起来（同步 getChunk + 泵一遍管线）：#297 之后 drain
+        // 不再同步生成区块，冷区块会让 buildUntilSettled 里的 flush 铺 0 格就返回（那时
+        // allCitiesPlanned 已经为真，会直接返回），后面扫城墙落在未加载区块上扫出 0 格——
+        // 本用例偶发失败（「冷区块铺 0 格」家族）的根因，与 #305 的修法同款。
+        // 先把区块拉起来，再读「建城前地面高度」、再调 setup three，让城墙扫描与地面
+        // 对照读到的都是已加载的区块。
+        for (int[] site : sites) {
+            warmChunksAround(sandbox, params.size(), site[0], site[1]);
+        }
         Map<Long, Integer> groundBefore = new HashMap<>();
         for (int[] site : sites) {
             for (int[] probe : platformRing(site[0], site[1], map.size())) {
@@ -194,6 +203,14 @@ public class M6GameTest {
         }
         LOGGER.info("[worldbox-gametest] M6-4 选址：3 城两两间隔 {} 格以上，spacing={}（{} 棋盘）",
                 spacing, spacing, params.size());
+
+        // 扫描前先轮询确认每座城的方块真的落笔了：冷区块时 setup three 里 buildUntilSettled
+        // 的 flush 可能铺 0 格就返回（队列里还扣着格子等区块就绪），直接扫会落在未加载
+        // 区块上得到 0。这里手动泵区块 + tick + flush 把铺完这件事推到位（带轮数 guard）；
+        // 断言判据不变，仍是「扫到城墙方块」。
+        for (City city : cities) {
+            waitUntilCityPlaced(server, sandbox, sim, city);
+        }
 
         // 3) 城外有城墙方块、城内 ≥100 非空气、脚下没平台
         CityMaterial.Palette palette = CityMaterial.of(2);
@@ -755,5 +772,76 @@ public class M6GameTest {
                     .append('t').append(city.tier).append(' ');
         }
         return sb.append('}').toString();
+    }
+
+    // ------------------------------------------------------------ 区块预热（与 #305 / CityPlateGameTest 同款）
+
+    /**
+     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 32 格，
+     * 而建造器落笔前会确认「本块 + 上下左右四邻区块」都生成好了，再多留一个区块（16 格）余量。
+     * #305 给单城落点用的是 ±32，m6 三城带农田，放宽到 48。
+     */
+    private static final int WARM_RADIUS = CityPlots.wallRadius(2) + CityPlots.FARM_GAP + 9 + 16;
+
+    /**
+     * 预热落点周边的区块（同步 getChunk，再泵一遍区块管线）。#297 之后 drain 不再同步生成区块，
+     * 冷区块会让 buildUntilSettled 里的 flush 一格都铺不出来就返回，后续扫描落在未加载区块上
+     * 扫出 0 格。区块号夹在沙盘维度以内，不去拿棋盘外的区块。
+     */
+    private static void warmChunksAround(ServerLevel sandbox, int boardSize, int x, int z) {
+        int maxChunk = (boardSize >> 4) - 1;
+        int fromX = Math.max(0, (x - WARM_RADIUS) >> 4);
+        int toX = Math.min(maxChunk, (x + WARM_RADIUS) >> 4);
+        int fromZ = Math.max(0, (z - WARM_RADIUS) >> 4);
+        int toZ = Math.min(maxChunk, (z + WARM_RADIUS) >> 4);
+        for (int cz = fromZ; cz <= toZ; cz++) {
+            for (int cx = fromX; cx <= toX; cx++) {
+                sandbox.getChunk(cx, cz);
+            }
+        }
+        pumpChunks(sandbox);
+    }
+
+    /** 泵区块管线（与 CityPlateGameTest#pumpChunks / #305 同款）：tick 一次 + 排空主线程排队任务。 */
+    private static void pumpChunks(ServerLevel level) {
+        level.getChunkSource().tick(() -> true, true);
+        int guard = 0;
+        while (level.getChunkSource().pollTask() && guard++ < 100_000) {
+            // 排空主线程排队任务
+        }
+    }
+
+    /**
+     * 等这座城的方块真正落笔：泵区块 + tick + flush 轮询，直到 placed+overlapped ≥ 计划格数
+     * （与 CityPlateGameTest 建城后的循环同款）。冷区块时 buildUntilSettled 里的 flush 会铺 0 格
+     * 就返回，格子要等管线生成区块后才落笔；这里手动把这件事推到位，带轮数 guard 防死循环；
+     * 一格没铺时让出 1ms 时间片给区块工作线程，仍等不到就放弃，交给后面的城墙扫描断言判
+     * （断言判据不变）。
+     */
+    private static void waitUntilCityPlaced(MinecraftServer server, ServerLevel sandbox,
+            SimControl sim, City city) {
+        CityLayout.Plan plan = CityBuilder.planOf(server, city.id);
+        int stuck = 0;
+        for (int i = 0; i < 2000; i++) {
+            if (plan != null && CityBuilder.placedOf(server, city.id)
+                    + CityBuilder.overlappedOf(server, city.id) >= plan.blockCount()) {
+                return;
+            }
+            pumpChunks(sandbox);
+            CityBuilder.tick(server, sandbox, sim);
+            CityBuilder.flush(server, 64);
+            if (plan == null) {
+                plan = CityBuilder.planOf(server, city.id);
+            }
+            if (CityBuilder.placedOf(server, city.id) == 0 && ++stuck > 300) {
+                return;
+            }
+            try {
+                Thread.sleep(1L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 }
