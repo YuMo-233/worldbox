@@ -39,6 +39,14 @@ LOG="${VB_RUN_LOG:-build/visual-client.log}"
 
 fx_enter_world "$WORLD" "$SEED"
 
+# ---- 清掉建城选点态（Item 426 打回）：选点预览框会糊住近景中央，必须让近景只留瀑布本体。
+# 走 setup diplo：它把会话设为 THREE 模式并推一份 off 网格，选点框随之消失，但不铺任何方块，
+# 近景里不会透出城体（setup three 会建三座城，可能透过半透明幕面进入近景）。
+echo "== 清选点态（setup diplo，seed $SEED，不铺方块） =="
+srv '/worldbox setup diplo $SEED'
+sleep 8
+wait_server_idle || true
+
 # ---- 主相机位（亮段机位）：世界域北边外侧、抬高到 y=16、正对北边垂面 ----
 # 幕面 z=-524（worldMinBlock - SHOULDER_RADIUS），竖直段 y 54..2，肩口 y 54..66 贴着盘边。
 # 相机 (0,16,-534) 距幕面 10 格、抬到 y=16、朝 +z（yaw0）、抬头 43.2°（pitch-43.2）：画面底行

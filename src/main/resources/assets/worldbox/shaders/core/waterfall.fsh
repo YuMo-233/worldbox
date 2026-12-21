@@ -37,12 +37,19 @@ void main() {
     float t = vFlow.y;
     float fall = Time * LayerSpeed;
 
-    // Item 426：竖纹改成双频——细丝纹（高次正弦）+ 粗噪声纹（值噪声），
-    // 各自以不同速度向下滚动，打破「一张印出来的布」的平面感。
-    float phase = t * 10.0 - fall * 0.8;
-    float streak = pow(0.5 + 0.5 * sin(u * 0.12 + vHash * 6.2831853 + phase * 2.0 + sin(u * 0.037) * 1.3), 3.0);
-    float coarse = vnoise(vec2(u * 0.045 + vHash * 5.0, t * 2.6 - fall * 0.55));
-    float flow = clamp(streak * 0.75 + coarse * 0.55, 0.0, 1.0);
+    // Item 426：竖丝必须真正竖——丝位只由沿边坐标 u 决定（不掺 t），列剖面才保得住周期；
+    // 三层频率分别落在近景的 2~11px，autocorr 在 2~10px 才会出现峰。相位按层不同（vHash
+    // 每层自带偏移），三层丝束错开，叠出层叠纵深；时间项只让丝整体平移，不把竖丝洗成斜纹。
+    float ph1 = u * 10.0 + vHash * 6.2831853 + fall * 0.50;
+    float ph2 = u * 17.0 - vHash * 6.2831853 - fall * 0.30;
+    float ph3 = u * 24.0 + vHash * 12.56637 - fall * 0.20;
+    float s1 = 0.5 + 0.5 * sin(ph1);
+    float s2 = 0.5 + 0.5 * sin(ph2 + 1.7);
+    float s3 = 0.5 + 0.5 * sin(ph3 + 3.1);
+    float streak = pow(clamp(0.55 * s1 + 0.40 * s2 + 0.30 * s3, 0.0, 1.0), 2.0);
+    // 向下流动：只调制丝的亮度，不移动丝位，否则竖丝会被洗成斜纹、列剖面周期全塌。
+    float flowBright = 0.85 + 0.15 * sin(t * 9.0 - fall * 1.6 + vHash * 3.0);
+    streak *= flowBright;
 
     // Item 426：水沫——肩口翻腾段（t 小的上半截）白色泡沫最重，沿条纹核也有沫；
     // 这是「水从海面翻过边缘砸下来」的关键观感。
@@ -69,7 +76,7 @@ void main() {
     // 泡沫推向亮蓝白；权重必须够高，否则低 alpha 的幕底叠在盘外黑虚空上会整片压黑
     // （Item 426 首轮门禁实测：0.42 混暗蓝时近景暗区 luma 掉到 4~6，非黑判据红）。
     color = mix(color, vec3(0.80, 0.89, 1.0), 0.62);
-    color *= 0.85 + 0.30 * flow;
+    color *= 0.85 + 0.30 * streak;
     color = mix(color, vec3(1.0, 1.0, 1.0), foam * 0.85);
     // Item 426：丝束靠反差立起来——条纹暗槽压深、亮核提亮，一条条竖丝才看得出在往下滚。
     // 只提亮不留暗槽时整面糊成一块板（早前「桌布感」的根源就在这）。
@@ -105,12 +112,14 @@ void main() {
     // 画面却从「桌布」变成「暗墙」（Item 426 实测：0.34 下限时近景整块平整深藏青，
     // 实测像素 (69,77,87) 与 0.34*亮色 完全吻合）。真正撑起丝束的是明暗反差不是底色，
     // 所以这里只把曲线整体抬高到能压住虚空，反差交给上面的竖丝亮核/暗槽。
-    float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged * layerFade;
-    // 幕纱必须有稳定底线：竖直段垂在黑虚空上，最低 alpha 掉到 0.05 时叠出来的 luma
-    // 就不到 6，整帧非黑直接跌到 0.700（Item 426 本轮实测：暗槽做透空会连判据一起做掉）。
-    // 底线给 0.50 保证每像素都是亮水色，丝束反差再叠在这条亮底上——亮丝更实、暗槽略薄，
-    // 这样既压住虚空，又看得出一条条往下滚的水丝，而不是一整块暗墙。
-    float veilAlpha = (0.50 + 0.24 * streak) * ragged * layerFade
+    // 顶点 alpha 已含三层厚薄（1.0/0.55/0.30），这里不再乘 layerFade，免得外层丝束被二次削薄；
+    // layerFade 只留给下面的兜底透明度，让外层更透、露出内层。
+    float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged;
+    // 幕纱兜底要随竖丝起伏：亮丝更实、暗槽略薄，才看得出一条条往下滚的水丝，而不是一块暗墙。
+    // 底线不能做透空——竖直段垂在黑虚空上，最低 alpha 掉到 0.05 时叠出来的 luma 不到 6，
+    // 整帧非黑直接跌到 0.700（Item 426 实测：暗槽做透空会连判据一起做掉）。0.30 底线叠三层
+    // 后每像素仍是亮水色，明暗反差由竖丝提供，既压住虚空又立得起丝束。
+    float veilAlpha = (0.30 + 0.60 * streak) * ragged * layerFade
                     * mix(0.80, 1.0, smoothstep(0.0, 0.40, t));
     fragColor = vec4(color, max(curveAlpha, veilAlpha));
 }
