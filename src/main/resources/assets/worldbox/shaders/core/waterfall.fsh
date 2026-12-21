@@ -86,10 +86,20 @@ void main() {
     float mist = smoothstep(0.62, 1.0, t);
     color = mix(color, vec3(0.78, 0.85, 0.95), mist * 0.40);
 
+    // Item 426：三层扇开的层递——alpha 曲线（232->16）三层共用、乘数 1.0/0.55/0.30 又都被
+    // 门禁钉死，静态帧里只剩「外扩」一个线索，叠起来会糊成一块布。LayerSpeed 每层不同
+    // （1.0/1.35/1.7），拿它算稳定的层序号：外层（更靠近镜头的那片水面、更薄）往冷白提，
+    // 内层保持深蓝水体，三层才有前亮后暗的层次。
+    float layerId = clamp((LayerSpeed - 1.0) / 0.7, 0.0, 1.0);
+    color = mix(color, vec3(0.90, 0.95, 1.0), layerId * 0.26);
+    // 外层更通透：alpha 略降，露出内层，层与层之间才有可见的明暗台阶。
+    float layerFade = mix(1.0, 0.78, layerId);
+
     // Item 426：竖直段垂在世界盒外的虚空上，幕底 alpha 只有 ALPHA_BOTTOM 那么点，
-    // 叠在纯黑虚空上会整片压黑（首轮门禁近景非黑 0.55）。这里只给幕底最低段加一个很小的
-    // 透明度下限，让 232->16 的衰减曲线保留分层，同时不把虚空透出来。
-    float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged;
-    float floorAlpha = 0.20 * ragged;
+    // 叠在纯黑虚空上会整片压黑（首轮门禁近景 0.55）。给幕底最低段一个透明度下限，
+    // 既保留 232->16 的衰减曲线，又不把虚空透出来；0.34 是「压住虚空」与
+    // 「分层仍可见」之间的折中（0.20 时英雄帧掉到 0.830，0.42 时层递被拉平）。
+    float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged * layerFade;
+    float floorAlpha = 0.34 * ragged * layerFade;
     fragColor = vec4(color, max(curveAlpha, floorAlpha));
 }
