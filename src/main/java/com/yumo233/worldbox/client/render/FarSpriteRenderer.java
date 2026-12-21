@@ -39,6 +39,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.client.render.CreatureDotSource;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
@@ -613,6 +614,7 @@ public final class FarSpriteRenderer {
         firstTreeAnchor = null;
         // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
         int buriedTrees = 0;
+        int hoistedSkip = 0;
         int buriedMax = 0;
         int outOfBoard = 0;
         int cellMod = dotStride();
@@ -628,7 +630,6 @@ public final class FarSpriteRenderer {
                     outOfBoard++;
                     continue;
                 }
-                kept[keptN++] = site;
                 float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
                 float wx = x + 0.5f;
                 float wz = z + 0.5f;
@@ -637,9 +638,18 @@ public final class FarSpriteRenderer {
                 int renderedTop = FarTerrainClient.renderedTopYAt(x, z);
                 float wy = renderedTop + lift;
                 if (renderedTop > map.surfaceY(x, z)) {
+                    int gap = renderedTop - map.surfaceY(x, z);
                     buriedTrees++;
-                    buriedMax = Math.max(buriedMax, renderedTop - map.surfaceY(x, z));
+                    buriedMax = Math.max(buriedMax, gap);
+                    // Item 422：远景顶面比这一列真实顶面高出一整个粗格以上，说明这列已被挖成水柱 / 深沟，
+                    // 精灵贴的是相邻台面的顶面，会整棵悬在环带水面上空、在 near 档把 8 格水带盖住。
+                    // 实机正常埋深只有 0~2 格，超过一个粗格就整棵不画，把水带让出来。
+                    if (gap > VoxelSurface.COARSE) {
+                        hoistedSkip++;
+                        continue;
+                    }
                 }
+                kept[keptN++] = site;
                 if (firstTreeAnchor == null) {
                     firstTreeAnchor = new float[]{wx, wy, wz, blocks};
                 }
@@ -659,9 +669,9 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
         LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 真实树点 {} 棵 / 城 {} 座）{} 棵 / {} ms；"
-                        + "按远景顶面抬平 {} 棵（最多 {} 格）；树点 {} 颗（{}×{} 格最多一颗）；越界 {}",
+                        + "按远景顶面抬平 {} 棵（最多 {} 格）；悬空跳过 {} 棵；树点 {} 颗（{}×{} 格最多一颗）；越界 {}",
                 stamp, sites.length, views.size(), quads, FarDebugStats.spriteBuildMillis,
-                buriedTrees, buriedMax, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT, outOfBoard);
+                buriedTrees, buriedMax, hoistedSkip, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT, outOfBoard);
     }
 
     /** 门禁用：真正摆进树网格的树干数（矩形内）；精灵层关掉时返回 0，挡住「表里有数但没画」的假绿。 */
