@@ -77,5 +77,12 @@ void main() {
     // 与落点水花/雾气粒子衔接。
     float ragged = 1.0 - smoothstep(0.55, 1.0, t) * 0.6 * (0.35 + 0.65 * vnoise(vec2(u * 0.13 + vHash * 9.0, t * 3.0 - fall)));
 
-    fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0) * ragged);
+    // Item 426：幕底 alpha 只有 ALPHA_BOTTOM 那么点，竖直段又垂在世界盒外的虚空上，
+    // 实测近景暗区 luma 掉到 4~11（六帧非黑 0.55，判据 0.99 红）。这里给幕面加两道下限：
+    // 颜色下限保证哪怕叠在纯黑虚空上也是亮水色，透明度下限保证低 alpha 段也能把虚空盖住。
+    // 分层感仍由条纹、泡沫与三层 alpha 曲线（232->16）提供，只是不再让虚空透出来。
+    color = max(color, vec3(0.46, 0.56, 0.70));
+    float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged;
+    float floorAlpha = 0.42 * ragged;
+    fragColor = vec4(color, max(curveAlpha, floorAlpha));
 }
