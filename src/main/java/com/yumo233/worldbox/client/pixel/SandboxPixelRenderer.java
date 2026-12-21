@@ -327,7 +327,12 @@ public final class SandboxPixelRenderer {
                 // 画布只有棋盘那么大：只画棋盘内的地形，海面「回」字环整块在棋盘外，留给主画面
                 FarTerrainClient.drawBoardTerrain(canvasView, canvasProjection);
             } else {
-                FarTerrainClient.drawMeshes(canvasView, canvasProjection);
+                // Item 422：近景画布一格才 ~0.4 艺术像素，水方块亚像素会随机掉格，直边水带
+                // 碎成断段。给水格屏幕外扩 0.35 艺术像素（小于中缝采样块到环带的 1 格距离，
+                // 不侵入中缝），让水带盖满、覆盖确定。世界锁死档不外扩（上分支），mid/far 零回归。
+                float waterPad = 0.35F;
+                FarTerrainClient.drawMeshes(canvasView, canvasProjection,
+                        2.0F * waterPad / artWidth, 2.0F * waterPad / artHeight);
             }
             // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
             drawTerritory(canvasView, canvasProjection, target);

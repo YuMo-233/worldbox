@@ -86,37 +86,12 @@ CITY_Z=598
 # ---- 捏地形 ----
 # PR #57 起 raise / lower / flatten 在 `sculpt` 与 `sculpt at <x> <z>` 两级都是并列子命令，
 # 正常语法 `sculpt at <x> <z> lower|flatten <r> <a>` 直接可用（旧链式 `raise lower` 已失效）。
-sculpt_raise() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】raise at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
-
-sculpt_lower() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
-
 # flatten：把盘内每一列都设成圆心当前高度（SculptPlan FLATTEN -> centerTop），一次规划、
 # 不看盘内旧高度，所以不会被分帧队列的旧高程带偏；半径 48 盖住 64×64 方框的角（45.25）。
-sculpt_flatten() { # x z radius amount
-    local reply
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2
-    return 1
-}
+# 本场景不再重复定义 sculpt_raise/lower/flatten：直接复用 fx-common.sh 的稳健版。
+# 服务端 sculpt RPC 内部 30s 超时（`{"ok":false,"error":"timeout"}`）只表示命令已入队、
+# 稍后执行，记为 rc=2（已入队）而不是失败；配 *_wait 变体等「重发高度图 seq=N」前进后再发下一笔，
+# 并在每笔世界改动后读回断言（世界改动会静默失败，不能只看命令返回）。
 
 # 服务端「重发高度图 seq=N」日志里的最大序号：finishForward 只在整个队列排空时触发，
 # 所以 seq 前进 = 这一批捏地形真的铺完了、且新高度图已经广播给客户端。
@@ -221,8 +196,8 @@ wait_band() { # 期望档位子串
     return 1
 }
 
-shoot_band() { # name camX camZ targetVhh expectedBand
-    local name="$1" cx="$2" cz="$3" target="$4" want="$5" y line
+shoot_band() { # name camX camZ targetVhh expectedBand [late_fill]
+    local name="$1" cx="$2" cz="$3" target="$4" want="$5" y line late_fill="${6:-}"
     y=$(vhh_to_y "$target")
     echo "== $name：相机 ($cx, $y, $cz) yaw180 pitch90（目标 vhh=$target） =="
     tp "$cx" "$y" "$cz" 180 90
@@ -238,6 +213,22 @@ shoot_band() { # name camX camZ targetVhh expectedBand
     srv '/worldbox ui panel off'
     # 聊天栏留言 10 秒才淡出，等够再拍，别把指令回显拍进去
     sleep 12
+    # 近段看真水方块：注水到拍图之间隔着等待，水会漏掉。在聊天淡出之后、截图之前
+    # 再紧注重注水一次，把注水到截图的间隔压到最短，保证四条直边水带贯通到 |x|≥22。
+    if [ "$late_fill" = "1" ]; then
+        fill_water -32 -32 31 -24 # 外环北边
+        fill_water -32 24 31 31   # 外环南边
+        fill_water -32 -23 -24 23 # 外环西边
+        fill_water 24 -23 31 23   # 外环东边
+        fill_water -16 -16 16 -8  # 内环北边
+        fill_water -16 8 16 16    # 内环南边
+        fill_water -16 -7 -8 7    # 内环西边
+        fill_water 8 -7 16 7      # 内环东边
+        # 注水后给水落坑摊平的时间：流体在坑内持续再分布——实测 90s 时东(x=+28)、西(x=-28)
+        # 直边仍被掏空，约 120s 后(mid 档截图时)才见四边全湿且不再流动（坑被 95 底板与环脊
+        # 围死，稳态后不流失）。near 档必须等水摊到稳态再拍，留足余量取 150s。
+        sleep 150
+    fi
     shot_valid "${name}-clean.png"
     srv '/worldbox ui hud on'
     srv '/worldbox ui panel on'
@@ -245,10 +236,18 @@ shoot_band() { # name camX camZ targetVhh expectedBand
 }
 
 # 城市机位：城市放画面中部偏上（相机 z 往 +Z 挪 0.2·vhh，yaw180 时屏幕上方 = −Z）
+# vhh>400（最远档）把相机 x 夹回 [448,576]：城市贴边（如 (1000,24)）时 ±1069 的横向
+# 视域单侧出黑虚空 25%，远超门禁 0.9 余量；夹回带内出界 ≤5%，城市仍留在画面偏右。
+# 纵向 z 一律夹到 [89,935]，保 ±601 的纵向视域也在海平面世界域 [−512,1536]² 内。
+# 近段视域只有 ±268 格，怎么摆都不出界，保持城市居中。
 city_cam() { # vhh
     local off
     off=$(awk -v v="$1" 'BEGIN{printf "%d", v * 0.2 + 0.5}')
-    echo "$CITY_X $((CITY_Z + off))"
+    awk -v v="$1" -v cx0="$CITY_X" -v cz0="$((CITY_Z + off))" 'BEGIN{
+        cx = (v > 400) ? (cx0 > 576 ? 576 : (cx0 < 448 ? 448 : cx0)) : cx0
+        cz = (cz0 < 89) ? 89 : ((cz0 > 935) ? 935 : cz0)
+        print cx, cz
+    }'
 }
 
 echo "== 建世界（种子 $SEED，创造） =="
@@ -293,12 +292,15 @@ else
 fi
 
 # ---- 回字选址：离所有城市最远的候选点（64 格网格），避免 cityGuard 把环带挡掉 ----
+# x 额外收进 [448,576]：最远档 vhh=600 的横向视域 ±1069 格，而海平面只铺到世界域
+# [−512,1536]²（OceanPlane.build），域外是黑虚空。中心 x 在这个带内，最远档两侧出界
+# 各 ≤~57 格（合计 ≈4% 非黑损失）；出带则单侧出界 20%+，必吃门禁第 0 节的 0.9 红线。
 read -r HUI_X HUI_Z HUI_DIST < <(printf '%s\n' "$CITY_COORDS" | awk -v board="$BOARD" '
     NF { split($0, p, ","); cx[n] = p[1] + 0; cz[n] = p[2] + 0; n++ }
     END {
         if (n == 0) { printf "%d %d -1\n", int(board / 2), int(board / 2); exit }
         best = -1; bx = int(board / 2); bz = int(board / 2)
-        for (x = 128; x <= board - 128; x += 64)
+        for (x = 448; x <= 576; x += 64)
             for (z = 128; z <= board - 128; z += 64) {
                 mind = 1e18
                 for (i = 0; i < n; i++) {
@@ -335,19 +337,27 @@ wait_server_idle || true
 #      盘内每一列的目标都是 95，一次规划不看盘内旧高度 ⇒ 不会像「连抬三次」那样被
 #      分帧队列的旧高程带偏，也不会留下 63/95 的补丁。
 echo "== 抬底板：中心抬到 95，再 flatten 半径 $DISC_R 压平到 95 =="
-for i in 1 2 3 4; do
+for i in 1 2 3 4 5 6; do
     top=$(probe_top "$HUI_X" "$HUI_Z")
     echo "  中心顶高 = $top"
-    [ "$top" = 95 ] && break
+    # 门禁只要求 gap/center 顶高 ≥ GAP_TOP_MIN=90（雪线 95，留余量）；抬到 ≥90 即可停。
+    [ "$top" -ge 90 ] && break
     echo "  raise $HUI_X $HUI_Z r=$STAMP_R a=$RAISE_AMOUNT"
-    sculpt_raise "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
-    sleep 3
+    sculpt_raise_wait "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
 done
+# 读回断言：raise 必须真的把中心抬起来。fx-common 的 *_wait 只保证「队列排空」，
+# 不保证「目标高度达成」；超时命令是稍后才落笔的，排空后立刻探针才能读到。
+# 判据用 ≥90，与 pixel-bands-gate.py 的 GAP_TOP_MIN=90 对齐，不钉死 95（自然地形高度随种子浮动）。
+top=$(probe_top "$HUI_X" "$HUI_Z")
+echo "  抬底板读回：中心顶高 = $top（应 ≥90）"
+[ "$top" -ge 90 ] || { echo "  【抬底板失败】中心没抬到 ≥90（$top），终止，不跳过门禁" >&2; exit 1; }
 seq_base=$(sculpt_seq)
 echo "  flatten 半径 $DISC_R（中心顶高 $(probe_top "$HUI_X" "$HUI_Z")）→ 全图 95"
-sculpt_flatten "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT"
-# 等 flatten 铺完并重发高度图（半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧）
-wait_sculpt_seq "${seq_base:-0}" 300
+# flatten 半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧；等队列排空并重发高度图（上限 600s），
+# 排空后再等服务端线程就绪，避免抬/压没落定就开拍。
+sculpt_flatten_wait "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT" || true
+wait_sculpt_seq "${seq_base:-0}" 600 || true
+wait_server_idle || true
 
 echo "== 挖方框回字：r=$DISC_STAMP 圆片、步距 1 格铺满两条环带 =="
 # 方框 64x64（block -32..31）：外环 -32..-25 / 24..31，中缝 -24..-17 / 16..23，
@@ -380,7 +390,9 @@ while read -r dig_x dig_z; do
 done <"$DIG_LIST"
 # 等下挖全部铺完并重发高度图（FIFO 队列，最后一枚 (28,28) 落定 = 前面全部落定）
 seq_base=$(sculpt_seq)
-wait_sculpt_seq "${seq_base:-0}" 300 || true
+# 384 枚下挖叠加在 40 万块的 flatten 之后，300s 实测不够（seq 卡住），放宽到 900s。
+wait_sculpt_seq "${seq_base:-0}" 900 || true
+wait_server_idle || true
 # 直接量最后落定的一列顶高，兜底确认（FIFO 下它 = 全部；重叠列夹到 40 也算落定）
 for i in 1 2 3 4 5 6; do
     top=$(probe_top "$((HUI_X + 28))" "$((HUI_Z + 28))")
@@ -389,6 +401,40 @@ for i in 1 2 3 4 5 6; do
     sleep 6
 done
 dump_diag '  捏完'
+
+echo "== 环带注水：/fill 真水方块到两条环带，近段档才看得见水 =="
+# 门禁第 3 节近段档看的是真方块：挖完的环带是空气坑——中远/最远档靠高度图叠层把低于
+# 海平面的列画成水色（所以那两档环带是蓝的），近段没有叠层，俯视看到的是 40 格的坑底。
+# 挖完用 /fill 给两条环带灌真水方块（y 64..66 三层）。/fill 只动真方块、不进高度图，
+# 第 2/4 节读数与中远/最远档画面完全不变；坑被 95 的底板与环脊围死，水不会流到盘外。
+# 水随后落进坑底（41..43 一带），俯视仍是水；probe_top 从 63 往下扫，读到的顶高
+# 要么是坑底 40、要么是水面 41..43，都还在门禁环顶 [40,65] 里。
+WATER_Y0=64
+WATER_Y1=66
+fill_water() { # x1 z1 x2 z2（相对回字中心的偏移）
+    srv "/execute in worldbox:sandbox run fill $((HUI_X + $1)) $WATER_Y0 $((HUI_Z + $2)) $((HUI_X + $3)) $WATER_Y1 $((HUI_Z + $4)) minecraft:water replace"
+}
+# 按门禁的环带定义灌：外环 max(|dx|,|dz|)∈[24,32]（块 −32..31）、内环 ∈[8,16]，各拆四块矩形。
+fill_water -32 -32 31 -24 # 外环北边
+fill_water -32 24 31 31   # 外环南边
+fill_water -32 -23 -24 23 # 外环西边
+fill_water 24 -23 31 23   # 外环东边
+fill_water -16 -16 16 -8  # 内环北边
+fill_water -16 8 16 16    # 内环南边
+fill_water -16 -7 -8 7    # 内环西边
+fill_water 8 -7 16 7      # 内环东边
+echo "  注水完毕，等 60 秒让水落坑摊平（流体模拟 20 tick/s，23 格落底足够）"
+sleep 60
+# 读回（软断言，只记日志不终止）：水要么还在 64..66（流体模拟没开），要么已落到坑底。
+water_seen=0
+for wy in 65 50 42; do
+    if ! block_is_air "$((HUI_X + 28))" "$wy" "$HUI_Z"; then water_seen=$wy; break; fi
+done
+if [ "$water_seen" -ne 0 ]; then
+    echo "  注水读回：环带 (28,0) 在 y=$water_seen 读到非空气（水在）"
+else
+    echo "  【警告】注水读回：环带 (28,0) 的 y=65/50/42 全是空气，水可能没灌进去" >&2
+fi
 
 echo "== 方块探针（环带该是空气，中缝/中心/盘内环外该是实心） =="
 for p in "28 0" "-28 0" "0 28" "0 -28" "28 28" "28 -28" "-28 28" "-28 -28" \
@@ -429,11 +475,55 @@ cat "$OUT/pixel-heights.txt"
 grep -a '重发高度图' "$LOG" 2>/dev/null | tail -5 >"$OUT/pixel-heightmap-resend.txt" || true
 [ -s "$OUT/pixel-heightmap-resend.txt" ] && cat "$OUT/pixel-heightmap-resend.txt"
 
+
+# ---- 俯瞰倾角归零（Item 423 倾角默认 15/-10，只在近段像素档生效）----
+# 近段档不锁世界画布，直接用真 3D 相机；Item 423 的俯瞰倾角默认把近段相机扭成俯仰75/偏航170，
+# 而门禁按「正俯视正交投影」采样回字，斜视会把方框扭成圆弧环（near 回字不是方框的根因）。
+# 中远/最远是正北朝上的世界锁死画布，倾角本来就不生效。拍档位三连前把倾角热重载为 0，
+# 近段相机回到正俯 90/180；倾角 0 与改动前逐像素一致，只去掉视角倾斜、不改任何画面内容。
+reset_overview_tilt() {
+    local cfg="${VB_RUN_DIR:-run}/config/worldbox-common.toml" i
+    if [ ! -f "$cfg" ]; then
+        echo "  【倾角归零】配置缺失 $cfg（客户端起来之后才会有）" >&2
+        return 1
+    fi
+    cp "$cfg" "$cfg.bak" 2>/dev/null || true
+    if ! "$PY" "$HERE/set-tilt-config.py" "$cfg" 0.0 0.0 "$OUT/tilt-reset-readings.txt"; then
+        echo "  【倾角归零】配置写入失败" >&2
+        return 1
+    fi
+    # NeoForge 配置文件监视是轮询的（约 30 秒一次），最多等 120 秒，直到相机 trap 把俯仰从 75 拉回 90。
+    for i in $(seq 1 40); do
+        if grep -aq "pitch 75.0→90.0" "$LOG" 2>/dev/null; then
+            echo "  倾角归零生效（trap 日志 pitch 75.0→90.0，第 $i 次探测约 $((i * 3)) 秒）"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "  【警告】倾角归零 120 秒内未确认生效（trap 日志没有 pitch 75.0→90.0），near 可能仍是斜视" >&2
+    return 1
+}
+
+echo "== 俯瞰倾角归零（近段是真 3D 相机，Item 423 倾角会把回字扭成圆弧环） =="
+reset_overview_tilt || true
 echo "== 档位三连（回字区） =="
 # 回字图关名牌：最远段整盘都在画面里，别的城的名牌会飘到方框上把采样点糊掉
 srv '/worldbox ui labels off'
 sleep 2
-shoot_band near-vhh150-huizi "$HUI_X" "$HUI_Z" 150 '近段'
+# 拍图前重注水：注水到拍图之间隔着倾角归零（最长 120 秒）+ 探针，水会在这段里流失
+# （读回 60 秒时水还在 y=65，约 2 分钟后拍图时近段看到的就是干坑底）。近段看的是真水方块，
+# 故在拍图前紧注重水，保证四条直边水带贯通到 |x|≥22。
+echo "== 拍图前重注水（近段看真水，注水到拍图隔太久水会流失） =="
+fill_water -32 -32 31 -24 # 外环北边
+fill_water -32 24 31 31   # 外环南边
+fill_water -32 -23 -24 23 # 外环西边
+fill_water 24 -23 31 23   # 外环东边
+fill_water -16 -16 16 -8  # 内环北边
+fill_water -16 8 16 16    # 内环南边
+fill_water -16 -7 -8 7    # 内环西边
+fill_water 8 -7 16 7      # 内环东边
+sleep 3
+shoot_band near-vhh150-huizi "$HUI_X" "$HUI_Z" 150 '近段' 1
 shoot_band mid-vhh320-huizi "$HUI_X" "$HUI_Z" 320 '中远段'
 shoot_band far-vhh600-huizi "$HUI_X" "$HUI_Z" 600 '最远段'
 

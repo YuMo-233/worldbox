@@ -207,8 +207,10 @@ public final class VoxelTerrainMap {
                     int alpha = WATER_ALPHA_BASE + tier * WATER_ALPHA_TIER
                             + (shore ? WATER_ALPHA_SHORE : 0);
                     int water = (waterBase & 0x00FFFFFF) | (alpha << 24);
+                    // 水格用 WATER 哨兵：近景接缝带里永不啃掉（直边水带不能出断口），
+                    // 且仍满足水格外扩的判据；中/远档接缝关断，不受影响。
                     builder.quad(x, z, topFace(x, waterY, z, fx1, fz1), water, water, water, water,
-                            centerX, centerZ, hash);
+                            centerX, centerZ, SeamMask.WATER);
                     counters.water++;
                 }
 
