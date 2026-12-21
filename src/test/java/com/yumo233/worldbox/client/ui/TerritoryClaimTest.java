@@ -162,37 +162,33 @@ class TerritoryClaimTest {
     }
 
     @Test
-    void unknownHeightFallsBack() {
+    void unknownHeightSamplesNeverSinkTheTop() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
-        // 采样格中心有高度（90），格子四角没图 → 顶点用兜底 100
-        TerritoryClaim.Height partial = (x, z) -> (x % 8 == 0) ? -1 : 90;
+        // Item 509 逐格平屋顶：宣称细分格的采样点与 tileTops 的格内采样点同坐标（4g+1 / 4g+3），
+        // 被宣称的格子必然有采样点有高度；没图的点（-1）不参与抬高，也拖不垮顶面。
+        // 高度只给 x%4==1 或 z%4==1 的点 → 每格 4 个采样点里 3 个有高度（90）、1 个没图。
+        TerritoryClaim.Height partial = (x, z) -> (x % 4 == 1 || z % 4 == 1) ? 90 : -1;
         TerritoryClaim claim = TerritoryClaim.build(snapshot, partial, SIZE, SEA);
         FarGeometry geometry = claim.geometry();
 
-        assertTrue(claim.claimedCells() > 0, "格中心有高度就能宣称");
-        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：它的顶点在格内任意位置，
-        // 高度按该格四角双线性内插再抬 BORDER_LIFT，必然夹在两端角高度 + BORDER_LIFT 之间。
+        assertTrue(claim.claimedCells() > 0, "格内有采样点有高度就能宣称");
+        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：顶点在格内任意位置，
+        // Item 509 起高度就是该格渲染顶面（tileTops）再抬 BORDER_LIFT = 90+。
         boolean[] patchVertex = cornerPatchVertices(geometry);
-        boolean sawFallback = false;
         for (int i = 0; i < geometry.vertexCount(); i++) {
+            float y = geometry.positions[i * 3 + 1];
             if (patchVertex[i]) {
-                float y = geometry.positions[i * 3 + 1];
-                assertTrue(y >= 90.0F + TerritoryClaim.BORDER_LIFT - 0.02F
-                                && y <= TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT + 0.02F,
-                        "角片内插高度必须夹在两端角之间，实测 y=" + y);
+                assertTrue(Math.abs(y - (90.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F,
+                        "角片高度 = 该格顶面 + BORDER_LIFT，实测 y=" + y);
                 continue;
             }
-            float y = geometry.positions[i * 3 + 1];
-            if (Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.LIFT)) < 0.02F
-                    || Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT)) < 0.02F) {
-                sawFallback = true;
-            } else {
-                boolean fill = Math.abs(y - (90.0F + TerritoryClaim.LIFT)) < 0.02F;
-                boolean border = Math.abs(y - (90.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F;
-                assertTrue(fill || border, "有高度的角必须用真值，实测 y=" + y);
-            }
+            boolean fill = Math.abs(y - (90.0F + TerritoryClaim.LIFT)) < 0.02F;
+            boolean border = Math.abs(y - (90.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F;
+            assertTrue(fill || border, "没图的采样点不拖垮顶面：顶点必须是 90+ 抬升（填充/边界），实测 y=" + y);
+            assertTrue(Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.LIFT)) > 0.02F
+                            && Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT)) > 0.02F,
+                    "被宣称的格子不会用到兜底高度，实测 y=" + y);
         }
-        assertTrue(sawFallback, "没图的角必须落到兜底高度");
     }
 
     /** 标出转角角片的顶点：所在四边形 x/z 跨度都小于一格（窄条与填充面都正好跨一格或更长）。 */
