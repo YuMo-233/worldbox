@@ -1,0 +1,11 @@
+# 临时占位（Item 523）：修复的失败场景是 1024 档 GameTest，但 ci-scope 把
+# far/god 包改动判为 scoped（只跑 512 档）。本文件让这次 push 的 diff 命中基础层
+#（.github/workflows/ 前缀），使 Build & GameTest 正式门禁按 full 跑满 512+1024 两档；
+# 拿到 1024 结果后即删除，PR 最终 diff 只含两个 java 文件。
+name: item523-gate-placeholder
+on: workflow_dispatch
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo placeholder
