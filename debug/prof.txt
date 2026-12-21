@@ -1,0 +1,19 @@
+     */
+    private static float[] profile(int row, int layer) {
+        if (row <= ARC_SEGMENTS) {
+            double theta = (double) row / ARC_SEGMENTS * (Math.PI / 2.0);
+            float o = SHOULDER_RADIUS * (float) Math.sin(theta);
+            float d = SHOULDER_RADIUS * (float) (1.0 - Math.cos(theta));
+            return new float[] {o, d};
+        }
+        int j = row - ARC_SEGMENTS;
+        float u = j / (float) DROP_SEGMENTS;
+        float o = SHOULDER_RADIUS + LAYER_FAN[layer] * (float) Math.pow(u, FAN_EXP);
+        float d = SHOULDER_RADIUS + (DROP_DEPTH - SHOULDER_RADIUS) * u;
+        return new float[] {o, d};
+    }
+
+    /**
+     * 边 {@code edge} 上、沿边坐标 u、外扩 o 处的世界 (x, z)。Item 426 的粒子层也用它定位落点。
+     */
+    public static float[] position(int edge, float lo, float hi, float u, float o) {

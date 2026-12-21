@@ -1,0 +1,20 @@
+﻿00| for (int i = 0
+01| i < vertexCount
+02| i++) { long offset = i * (long) stride
+03| MemoryUtil.memPutFloat(vertexPointer + offset, positions[i * 3])
+04| MemoryUtil.memPutFloat(vertexPointer + offset + 4L, positions[i * 3 + 1])
+05| MemoryUtil.memPutFloat(vertexPointer + offset + 8L, positions[i * 3 + 2])
+06| MemoryUtil.memPutInt(vertexPointer + offset + 12L, colors[i])
+07| MemoryUtil.memPutFloat(vertexPointer + offset + 16L, centers[i * 2])
+08| MemoryUtil.memPutFloat(vertexPointer + offset + 20L, centers[i * 2 + 1])
+09| MemoryUtil.memPutFloat(vertexPointer + offset + 24L, hashes[i])
+10| } vertexResult = vertexBuilder.build()
+11| int[] indices = geometry.buildIndices()
+12| if (indices.length != quadCount * 6) { throw new IllegalStateException("索引数不对：" + indices.length + " != " + quadCount * 
+13| } long indexPointer = indexBuilder.reserve(indices.length * 4)
+14| for (int i = 0
+15| i < indices.length
+16| i++) { MemoryUtil.memPutInt(indexPointer + i * 4L, indices[i])
+17| } indexResult = indexBuilder.build()
+18| } catch (RuntimeException e) { vertexBuilder.close()
+19| indexBuilder.close()

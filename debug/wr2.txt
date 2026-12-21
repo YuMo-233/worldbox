@@ -1,0 +1,55 @@
+    }
+
+    /**
+     * 每帧画一次三层水幕。关开关时首行返回，不碰任何 GL 状态。
+     *
+     * @param modelView 已含 -cameraPos 平移的观察矩阵
+     * @param projection 投影矩阵（宽屏投影，和远景一致）
+     */
+    public static void draw(Matrix4f modelView, Matrix4f projection) {
+        if (!ViewFx.waterfall() || handle == null) {
+            return;
+        }
+        ShaderInstance shader = WaterfallShaders.shader();
+        if (shader == null) {
+            return;
+        }
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.enableDepthTest();
+        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        RenderSystem.depthMask(false);
+        RenderSystem.disableCull();
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        try {
+            shader.safeGetUniform("BoardSize").set(maskSize);
+            shader.safeGetUniform("ShoulderRadius").set(WaterfallCurtain.SHOULDER_RADIUS);
+            shader.safeGetUniform("DropDepth").set(WaterfallCurtain.DROP_DEPTH);
+            shader.safeGetUniform("Time").set((float) (System.nanoTime() / 1.0e9));
+            var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+            shader.safeGetUniform("CameraPos").set((float) camera.x, (float) camera.y, (float) camera.z);
+            drawLayer(handle, 0, shader, modelView, projection);
+            if (handleFan1 != null) {
+                drawLayer(handleFan1, 1, shader, modelView, projection);
+            }
+            if (handleFan2 != null) {
+                drawLayer(handleFan2, 2, shader, modelView, projection);
+            }
+        } finally {
+            RenderSystem.depthMask(true);
+            RenderSystem.enableCull();
+            RenderSystem.disableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        }
+    }
+
+    /** 画一层：先设该层的扇开量 / 流速 uniform 再画。 */
+    private static void drawLayer(MeshUploader.MeshHandle layerHandle, int layer,
+            ShaderInstance shader, Matrix4f modelView, Matrix4f projection) {
+        shader.safeGetUniform("LayerFan").set(WaterfallCurtain.layerFan(layer));
+        shader.safeGetUniform("LayerSpeed").set(WaterfallCurtain.layerSpeed(layer));
+        UPLOADER.draw(layerHandle, modelView, projection, shader);
+    }
+}

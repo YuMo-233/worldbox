@@ -1,0 +1,72 @@
+L61| /**
+L62| * 按世界域 [lo, hi] 的棋盘边长铺四条边的水幕（内层主体幕）。
+L63| *
+L64| * @param seaLevel 海面高度
+L65| * @param boardSize 棋盘边长（格）
+L66| */
+L67| public static FarGeometry build(int seaLevel, int boardSize) {
+L68| return buildLayer(seaLevel, boardSize, 0);
+L69| }
+L71| /**
+L72| * 铺第 {@code layer} 层水幕：0 层是内层主体幕（Item 425 剖面，扇开量为 0），
+L73| * 外层的竖直段按 {@link #LAYER_FAN} 越落越往外扇，透明度按 {@link #LAYER_ALPHA_MUL} 缩放。
+L74| */
+L75| public static FarGeometry buildLayer(int seaLevel, int boardSize, int layer) {
+L76| float top = topY(seaLevel);
+L77| float lo = SandboxParams.worldMinBlock(boardSize);
+L78| float hi = SandboxParams.worldMaxBlock(boardSize);
+L79| float edgeLen = hi - lo;
+L80| int cols = Math.max(1, (int) (edgeLen / COLUMN_BLOCKS));
+L81| int perSide = cols + 1;
+L82| int vertsPerSide = ROWS * perSide;
+L83| int totalVerts = 4 * vertsPerSide;
+L84| int totalQuads = 4 * (ROWS - 1) * cols;
+L86| float[] positions = new float[totalVerts * 3];
+L87| int[] colors = new int[totalVerts];
+L88| int[] quadVerts = new int[totalQuads * 4];
+L89| float[] cellCenters = new float[totalVerts * 2];
+L90| float[] cellHashes = new float[totalVerts];
+L92| int waterColor = VoxelFarColors.packed(VoxelFarColors.water()) & 0x00FFFFFF;
+L93| float alphaMul = LAYER_ALPHA_MUL[layer];
+L95| for (int edge = 0; edge < 4; edge++) {
+L96| for (int row = 0; row < ROWS; row++) {
+L97| float[] od = profile(row, layer);
+L98| float o = od[0];
+L99| float d = od[1];
+L100| float y = top - d;
+L101| int alpha = Math.round(alphaAtDrop(d / DROP_DEPTH) * alphaMul);
+L102| int color = (alpha << 24) | waterColor;
+L103| for (int col = 0; col <= cols; col++) {
+L104| float u = lo + (float) col / cols * edgeLen;
+L105| float[] p = position(edge, lo, hi, u, o);
+L106| int vi = edge * vertsPerSide + row * perSide + col;
+L107| positions[vi * 3] = p[0];
+L108| positions[vi * 3 + 1] = y;
+L109| positions[vi * 3 + 2] = p[1];
+L110| colors[vi] = color;
+L111| cellCenters[vi * 2] = u;
+L112| cellCenters[vi * 2 + 1] = d / DROP_DEPTH;
+L113| cellHashes[vi] = columnHash(edge, col + LAYER_HASH_SHIFT[layer]);
+L114| }
+L115| }
+L116| }
+L118| int q = 0;
+L119| for (int edge = 0; edge < 4; edge++) {
+L120| for (int row = 0; row < ROWS - 1; row++) {
+L121| for (int col = 0; col < cols; col++) {
+L122| int v00 = edge * vertsPerSide + row * perSide + col;
+L123| int v10 = v00 + 1;
+L124| int v01 = v00 + perSide;
+L125| int v11 = v01 + 1;
+L126| quadVerts[q * 4] = v00;
+L127| quadVerts[q * 4 + 1] = v10;
+L128| quadVerts[q * 4 + 2] = v11;
+L129| quadVerts[q * 4 + 3] = v01;
+L130| q++;
+L131| }
+L132| }
+L133| }
+L135| return new FarGeometry(positions, colors, quadVerts, cellCenters, cellHashes);
+L136| }
+L138| /**
+L139| * 第 {@code row} 行在 {@code layer} 层的（水平外扩 o，竖直落差 d）。前 7 行是半径 SHOULDER_RADIUS
