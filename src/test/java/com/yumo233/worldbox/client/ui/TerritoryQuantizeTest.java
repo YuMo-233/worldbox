@@ -232,4 +232,24 @@ class TerritoryQuantizeTest {
     private static SimSnapshot.CityInfo city(int id, int polityId, int x, int z, int radius) {
         return new SimSnapshot.CityInfo(id, polityId, "城" + id, x, z, 76, 100, 7, 60, 20, 4, 1, radius);
     }
+    @Test
+    void quadsStayFlatOnSlopedGroundSoFillNeverSinks() {
+        SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, 60));
+        // 坡面高度源：x 每过 8 格升 1 —— 模拟起伏地形。旧版双线性面 / 整段角高在这种
+        // 地面会沉进渲染顶面被深度裁掉（Item 509：填充漏洞、边界转角断裂）。
+        TerritoryClaim.Height slope = (x, z) -> 64 + x / 8;
+        TerritoryClaim claim = TerritoryClaim.build(snapshot, slope, SIZE, SEA);
+        assertTrue(claim.claimedCells() > 100);
+        FarGeometry fill = claim.geometry();
+        assertTrue(fill.quadCount() > 0);
+        // 每个四边形（填充 / 边界 / 角片）四顶点必须同高 —— 平屋顶口径，
+        // 保证整片坐在渲染顶面之上、不会被深度裁出洞。
+        for (int q = 0; q < fill.quadCount(); q++) {
+            float y = fill.positions[fill.quadVerts[q * 4] * 3 + 1];
+            for (int k = 1; k < 4; k++) {
+                assertEquals(y, fill.positions[fill.quadVerts[q * 4 + k] * 3 + 1], 0.0F,
+                        "四边形四顶点必须同高 @quad " + q);
+            }
+        }
+    }
 }

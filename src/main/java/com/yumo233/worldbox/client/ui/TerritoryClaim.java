@@ -686,48 +686,55 @@ public final class TerritoryClaim {
         int grid = this.gridWidth;
         if (grid <= 0) {
             return empty();
-        }
-        // 顶点高度：先把 (grid+1)² 个角的高度采一遍，格子共用角、不会裂缝
-        int cornerSide = grid + 1;
-        int[] corners = new int[cornerSide * cornerSide];
-        for (int cz = 0; cz < cornerSide; cz++) {
-            for (int cx = 0; cx < cornerSide; cx++) {
-                int blockX = Math.min(cx * CELL, this.size - 1);
-                int blockZ = Math.min(cz * CELL, this.size - 1);
-                int y = this.heightAt(blockX, blockZ);
-                corners[cz * cornerSide + cx] = y < 0 ? FALLBACK_Y : y;
+        }        // 顶点高度：每格取「本格渲染顶面」的最大值 —— 在格内严格内部的四个点各采一次
+        // （偏移 1 / 3：与任何重叠本格的 LOD 格都相交、又不会采到邻格的 LOD 格）。
+        // 填充 / 边界 / 角片 / 线型全部坐在这张平屋顶上：旧做法采 (grid+1)² 个角的高度，
+        // 边界条整段套首格角高、填充按角高双线性铺开，起伏地形上表面会沉进渲染顶面以下
+        // 被深度裁掉 —— 填充坑坑洼洼漏了一地洞、边界在转角处断裂（Item 509 验收①②）。
+        int[] tileTops = new int[grid * grid];
+        for (int cz = 0; cz < grid; cz++) {
+            for (int cx = 0; cx < grid; cx++) {
+                int blockX = cx * CELL;
+                int blockZ = cz * CELL;
+                int top = this.heightAt(blockX + 1, blockZ + 1);
+                top = Math.max(top, this.heightAt(blockX + 3, blockZ + 1));
+                top = Math.max(top, this.heightAt(blockX + 1, blockZ + 3));
+                top = Math.max(top, this.heightAt(blockX + 3, blockZ + 3));
+                tileTops[cz * grid + cx] = top < 0 ? FALLBACK_Y : top;
             }
         }
 
         Builder out = new Builder(Math.max(1024, this.claimedCells));
         if (mode == Mode.FILL) {
-            emitFill(out, corners, cornerSide, fillAlpha);
+            emitFill(out, tileTops, fillAlpha);
         }
         if (borderLayers > 0) {
             for (int gz = 0; gz < grid; gz++) {
-                emitHorizontalBorders(out, corners, cornerSide, gz, true, borderLayers, borderAlpha, borderWidth);
-                emitHorizontalBorders(out, corners, cornerSide, gz, false, borderLayers, borderAlpha, borderWidth);
+                emitHorizontalBorders(out, tileTops, gz, true, borderLayers, borderAlpha, borderWidth);
+                emitHorizontalBorders(out, tileTops, gz, false, borderLayers, borderAlpha, borderWidth);
             }
             for (int gx = 0; gx < grid; gx++) {
-                emitVerticalBorders(out, corners, cornerSide, gx, true, borderLayers, borderAlpha, borderWidth);
-                emitVerticalBorders(out, corners, cornerSide, gx, false, borderLayers, borderAlpha, borderWidth);
+                emitVerticalBorders(out, tileTops, gx, true, borderLayers, borderAlpha, borderWidth);
+                emitVerticalBorders(out, tileTops, gx, false, borderLayers, borderAlpha, borderWidth);
             }
             // 水平段和竖直段只铺自己那一行 / 一列，斜线在转角处两段只差一个点接触，
             // 拐角那一格见方是空的（斜线看着断断续续，Item 166）。每个拐点补一片角片。
-            emitCornerPatches(out, corners, cornerSide, borderLayers, borderAlpha, borderWidth);
+            emitCornerPatches(out, tileTops, borderLayers, borderAlpha, borderWidth);
             // Item 308：在现有疆域绘制路径里叠一层不依赖色相的线型（实线 / 虚线 / 点线 / 双线）。
-            emitAidPatterns(out, corners, cornerSide);
+            emitAidPatterns(out, tileTops);
         }
         return out.toGeometry();
     }
 
     /**
-     * 同色行合并：同一行里连续的、同归属、四个角高度都相同的块合成一个四边形。
+     * 填充：每格一块「本格渲染顶面 + {@link #LIFT}」的平四边形；同一行里连续、同归属、
+     * 顶面相同的格合成一整条（平屋顶同高，合成不改变覆盖面）。
      *
-     * <p>高度必须完全一致才合并 —— 这样合并出来的四边形和逐格版本覆盖的平面一模一样，
-     * 像素外观不变，只是顶点数少一个量级（平原 / 城市台地整行一整段）。</p>
+     * <p>高度必须逐格取渲染顶面 —— 旧版按格子四角高双线性铺开，格内表面会沉进渲染顶面
+     * 以下被深度裁掉，俯瞰就是坑坑洼洼漏了一地洞（Item 509 验收①）。只合并等高段，
+     * 合并结果与逐格版本覆盖的平面完全一致，顶点数照样少一个量级。</p>
      */
-    private void emitFill(Builder out, int[] corners, int cornerSide, int fillAlpha) {
+    private void emitFill(Builder out, int[] tileTops, int fillAlpha) {
         int grid = this.gridWidth;
         for (int gz = 0; gz < grid; gz++) {
             int gx = 0;
@@ -737,34 +744,23 @@ public final class TerritoryClaim {
                     gx++;
                     continue;
                 }
-                int yTop0 = corners[gz * cornerSide + gx];
-                int yTop1 = corners[gz * cornerSide + gx + 1];
-                int yBot0 = corners[(gz + 1) * cornerSide + gx];
-                int yBot1 = corners[(gz + 1) * cornerSide + gx + 1];
+                int top = tileTops[gz * grid + gx];
                 int end = gx;
-                while (end + 1 < grid) {
-                    int next = end + 1;
-                    if (this.owners[gz * grid + next] != owner) {
-                        break;
-                    }
-                    // 四个角高必须逐一相同：这样合并后的长条和逐格四边形覆盖的平面完全一致。
-                    if (corners[gz * cornerSide + next] != yTop0
-                            || corners[gz * cornerSide + next + 1] != yTop1
-                            || corners[(gz + 1) * cornerSide + next] != yBot0
-                            || corners[(gz + 1) * cornerSide + next + 1] != yBot1) {
-                        break;
-                    }
-                    end = next;
+                while (end + 1 < grid
+                        && this.owners[gz * grid + end + 1] == owner
+                        && tileTops[gz * grid + end + 1] == top) {
+                    end++;
                 }
                 int color = fillColor(this.baseColors[gz * grid + gx], fillAlpha);
                 float x0 = gx * (float) CELL;
                 float x1 = Math.min(this.size, (end + 1) * (float) CELL);
                 float z0 = gz * (float) CELL;
                 float z1 = Math.min(this.size, (gz + 1) * (float) CELL);
-                int a = out.vertex(x0, yTop0 + LIFT, z0, color);
-                int b = out.vertex(x1, yTop1 + LIFT, z0, color);
-                int c = out.vertex(x1, yBot1 + LIFT, z1, color);
-                int d = out.vertex(x0, yBot0 + LIFT, z1, color);
+                float y = top + LIFT;
+                int a = out.vertex(x0, y, z0, color);
+                int b = out.vertex(x1, y, z0, color);
+                int c = out.vertex(x1, y, z1, color);
+                int d = out.vertex(x0, y, z1, color);
                 out.quad(a, b, c, d);
                 gx = end + 1;
             }
@@ -772,9 +768,10 @@ public final class TerritoryClaim {
     }
 
     /**
-     * 水平边界（上边 / 下边）：逐行找「本块归属 = owner 且边界外邻居 = edgeOwner」的连续段，段内角高一致就合并。
+     * 水平边界（上边 / 下边）：逐行找「本块归属 = owner 且边界外邻居 = edgeOwner」的连续段，
+     * 段内再按「本格渲染顶面」切子段，等高子段合成一条平四边形。
      */
-    private void emitHorizontalBorders(Builder out, int[] corners, int cornerSide, int gz,
+    private void emitHorizontalBorders(Builder out, int[] tileTops, int gz,
                                        boolean top, int layers, int borderAlpha, float borderWidth) {
         int grid = this.gridWidth;
         int row = gz * grid;
@@ -787,8 +784,6 @@ public final class TerritoryClaim {
                 gx++;
                 continue;
             }
-            int y0 = corners[gz * cornerSide + gx];
-            int y1 = corners[(gz + 1) * cornerSide + gx];
             int end = gx;
             while (end + 1 < grid) {
                 int next = end + 1;
@@ -799,33 +794,41 @@ public final class TerritoryClaim {
                 if (nextEdge != edgeOwner) {
                     break;
                 }
-                if (corners[gz * cornerSide + next] != y0
-                        || corners[(gz + 1) * cornerSide + next] != y1) {
-                    break;
-                }
                 end = next;
             }
             int argb = this.baseColors[row + gx];
-            float x0 = gx * (float) CELL;
-            float x1 = Math.min(this.size, (end + 1) * (float) CELL);
-            for (int layer = 0; layer < layers; layer++) {
-                float za = top ? zEdge + layer * borderWidth : zEdge - layer * borderWidth;
-                float zb = top ? za + borderWidth : za - borderWidth;
-                int color = borderLineColor(argb, layers, layer, borderAlpha);
-                out.quad(
-                        out.vertex(x0, y0 + BORDER_LIFT, za, color),
-                        out.vertex(x1, y0 + BORDER_LIFT, za, color),
-                        out.vertex(x1, y1 + BORDER_LIFT, zb, color),
-                        out.vertex(x0, y1 + BORDER_LIFT, zb, color));
+            // 段内再按「本格渲染顶面」切子段：每个子段一条平四边形。旧版整段套首格西角高，
+            // 段尾 / 转角处高度是错的，窄条会沉进地形被裁掉 —— 边界在转角处断裂（Item 509 验收②）。
+            int k = gx;
+            while (k <= end) {
+                int cellTop = tileTops[row + k];
+                int m = k;
+                while (m + 1 <= end && tileTops[row + m + 1] == cellTop) {
+                    m++;
+                }
+                float x0 = k * (float) CELL;
+                float x1 = Math.min(this.size, (m + 1) * (float) CELL);
+                for (int layer = 0; layer < layers; layer++) {
+                    float za = top ? zEdge + layer * borderWidth : zEdge - layer * borderWidth;
+                    float zb = top ? za + borderWidth : za - borderWidth;
+                    int color = borderLineColor(argb, layers, layer, borderAlpha);
+                    float y = cellTop + BORDER_LIFT;
+                    out.quad(
+                            out.vertex(x0, y, za, color),
+                            out.vertex(x1, y, za, color),
+                            out.vertex(x1, y, zb, color),
+                            out.vertex(x0, y, zb, color));
+                }
+                k = m + 1;
             }
             gx = end + 1;
         }
     }
 
     /**
-     * 垂直边界（左边 / 右边）：逐列找连续段，段内角高一致就合并。
+     * 垂直边界（左边 / 右边）：逐列找连续段，段内再按「本格渲染顶面」切子段，等高子段合成一条平四边形。
      */
-    private void emitVerticalBorders(Builder out, int[] corners, int cornerSide, int gx,
+    private void emitVerticalBorders(Builder out, int[] tileTops, int gx,
                                      boolean leftSide, int layers, int borderAlpha, float borderWidth) {
         int grid = this.gridWidth;
         float xEdge = leftSide ? gx * (float) CELL : Math.min(this.size, (gx + 1) * (float) CELL);
@@ -837,8 +840,6 @@ public final class TerritoryClaim {
                 gz++;
                 continue;
             }
-            int y0 = corners[gz * cornerSide + gx];
-            int y1 = corners[(gz + 1) * cornerSide + gx];
             int end = gz;
             while (end + 1 < grid) {
                 int next = end + 1;
@@ -849,25 +850,33 @@ public final class TerritoryClaim {
                 if (nextEdge != edgeOwner) {
                     break;
                 }
-                if (corners[next * cornerSide + gx] != y0
-                        || corners[(next + 1) * cornerSide + gx] != y1) {
-                    break;
-                }
                 end = next;
             }
             int argb = this.baseColors[gz * grid + gx];
-            float z0 = gz * (float) CELL;
-            float z1 = Math.min(this.size, (end + 1) * (float) CELL);
-            for (int layer = 0; layer < layers; layer++) {
-                // 条子必须画在「自己这一块」的内侧：左边界向右伸、右边界向左伸。
-                float xa = leftSide ? xEdge + layer * borderWidth : xEdge - layer * borderWidth;
-                float xb = leftSide ? xa + borderWidth : xa - borderWidth;
-                int color = borderLineColor(argb, layers, layer, borderAlpha);
-                out.quad(
-                        out.vertex(xa, y0 + BORDER_LIFT, z0, color),
-                        out.vertex(xa, y1 + BORDER_LIFT, z1, color),
-                        out.vertex(xb, y1 + BORDER_LIFT, z1, color),
-                        out.vertex(xb, y0 + BORDER_LIFT, z0, color));
+            // 段内再按「本格渲染顶面」切子段：每个子段一条平四边形。旧版整段套首格北角高，
+            // 段尾 / 转角处高度是错的，窄条会沉进地形被裁掉 —— 边界在转角处断裂（Item 509 验收②）。
+            int k = gz;
+            while (k <= end) {
+                int cellTop = tileTops[k * grid + gx];
+                int m = k;
+                while (m + 1 <= end && tileTops[(m + 1) * grid + gx] == cellTop) {
+                    m++;
+                }
+                float z0 = k * (float) CELL;
+                float z1 = Math.min(this.size, (m + 1) * (float) CELL);
+                for (int layer = 0; layer < layers; layer++) {
+                    // 条子必须画在「自己这一块」的内侧：左边界向右伸、右边界向左伸。
+                    float xa = leftSide ? xEdge + layer * borderWidth : xEdge - layer * borderWidth;
+                    float xb = leftSide ? xa + borderWidth : xa - borderWidth;
+                    int color = borderLineColor(argb, layers, layer, borderAlpha);
+                    float y = cellTop + BORDER_LIFT;
+                    out.quad(
+                            out.vertex(xa, y, z0, color),
+                            out.vertex(xa, y, z1, color),
+                            out.vertex(xb, y, z1, color),
+                            out.vertex(xb, y, z0, color));
+                }
+                k = m + 1;
             }
             gz = end + 1;
         }
@@ -881,10 +890,11 @@ public final class TerritoryClaim {
      * {@code borderWidth²} 见方 —— 窄条之间只剩一个点接触（4 连通断开、斜线发虚）。
      * 这里给每个这样的拐点在对角格里补一片方角片，两层照窄条的内外错层方向铺。</p>
      *
-     * <p>高度取对角格四角高在角片实际位置的双线性插值（与填充面的分片平面同源），
-     * 再抬 {@link #BORDER_LIFT}：和两段窄条在 V 处同高，不会悬空、也不会拱进地形。</p>
+     * <p>高度取对角格自己的渲染顶面（与填充 / 窄条同一口径），
+     * 再抬 {@link #BORDER_LIFT}：平屋顶同高，角片和两段窄条在 V 处严丝合缝，
+     * 不悬空、也不会沉进地形被裁掉。</p>
      */
-    private void emitCornerPatches(Builder out, int[] corners, int cornerSide, int layers,
+    private void emitCornerPatches(Builder out, int[] tileTops, int layers,
                                    int borderAlpha, float borderWidth) {
         int grid = this.gridWidth;
         for (int vz = 0; vz <= grid; vz++) {
@@ -925,19 +935,14 @@ public final class TerritoryClaim {
                 // 角片铺在异己格的对角象限：沿 -ux / -uz 方向张开。
                 float sx = -ux;
                 float sz = -uz;
-                float cu = dx * (float) CELL;
-                float cv = dz * (float) CELL;
-                int c00 = corners[dz * cornerSide + dx];
-                int c10 = corners[dz * cornerSide + dx + 1];
-                int c01 = corners[(dz + 1) * cornerSide + dx];
-                int c11 = corners[(dz + 1) * cornerSide + dx + 1];
+                int cellTop = tileTops[dz * grid + dx];
                 for (int layer = 0; layer < layers; layer++) {
                     int color = borderLineColor(argb, layers, layer, borderAlpha);
                     if (layer == 0) {
                         // 贴着拐点那一格见方：正好补上两段窄条之间那个点接触的缺口。
                         emitPatchQuad(out, vxw, vxw + sx * borderWidth,
                                 vzw, vzw + sz * borderWidth,
-                                color, cu, cv, c00, c10, c01, c11);
+                                color, cellTop);
                         continue;
                     }
                     // 第 l 层：把「距边界 bw..(l+1)bw」的一圈补齐，拆成不重叠的两片 ——
@@ -946,34 +951,31 @@ public final class TerritoryClaim {
                     float near = layer * borderWidth;
                     emitPatchQuad(out, vxw, vxw + sx * far,
                             vzw + sz * far, vzw + sz * near,
-                            color, cu, cv, c00, c10, c01, c11);
+                            color, cellTop);
                     emitPatchQuad(out, vxw + sx * near, vxw + sx * far,
                             vzw, vzw + sz * near,
-                            color, cu, cv, c00, c10, c01, c11);
+                            color, cellTop);
                 }
             }
         }
     }
 
-    /** 角片四边形：四顶点高度按对角格四角高双线性插值（与填充面同源）。 */
+    /** 角片四边形：四顶点同高（对角格的渲染顶面），平平整整坐在那格的平屋顶上。 */
     private static void emitPatchQuad(Builder out, float x0, float x1, float z0, float z1, int color,
-                                     float cellX, float cellZ, int c00, int c10, int c01, int c11) {
-        int y00 = cornerHeight(x0, z0, cellX, cellZ, c00, c10, c01, c11);
-        int y10 = cornerHeight(x1, z0, cellX, cellZ, c00, c10, c01, c11);
-        int y11 = cornerHeight(x1, z1, cellX, cellZ, c00, c10, c01, c11);
-        int y01 = cornerHeight(x0, z1, cellX, cellZ, c00, c10, c01, c11);
+                                      int cellTop) {
+        float y = cellTop + BORDER_LIFT;
         out.quad(
-                out.vertex(x0, y00 + BORDER_LIFT, z0, color),
-                out.vertex(x1, y10 + BORDER_LIFT, z0, color),
-                out.vertex(x1, y11 + BORDER_LIFT, z1, color),
-                out.vertex(x0, y01 + BORDER_LIFT, z1, color));
+                out.vertex(x0, y, z0, color),
+                out.vertex(x1, y, z0, color),
+                out.vertex(x1, y, z1, color),
+                out.vertex(x0, y, z1, color));
     }
 
     /**
      * Item 308 线型层：逐格判四个方向的邻居归属，是边界格就沿那条边叠本政体的线型图案。
      * 完全落在现有 {@link #buildGeometry} 的同一份 {@link FarGeometry} 里，不新开渲染层。
      */
-    private void emitAidPatterns(Builder out, int[] corners, int cornerSide) {
+    private void emitAidPatterns(Builder out, int[] tileTops) {
         if (this.lineStyles == null) {
             return;
         }
@@ -990,25 +992,22 @@ public final class TerritoryClaim {
                     continue;
                 }
                 ColorBlindAid.LineStyle style = ColorBlindAid.LineStyle.values()[styleOrdinal];
-                int c00 = corners[gz * cornerSide + gx];
-                int c10 = corners[gz * cornerSide + gx + 1];
-                int c01 = corners[(gz + 1) * cornerSide + gx];
-                int c11 = corners[(gz + 1) * cornerSide + gx + 1];
+                int cellTop = tileTops[idx];
                 float cellX = gx * (float) CELL;
                 float cellZ = gz * (float) CELL;
                 float x1 = Math.min(this.size, cellX + CELL);
                 float z1 = Math.min(this.size, cellZ + CELL);
                 if (neighborOwner(gx, gz - 1) != owner) {
-                    emitAidSide(out, style, 0, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                    emitAidSide(out, style, 0, gx, gz, cellX, cellZ, x1, z1, cellTop);
                 }
                 if (neighborOwner(gx, gz + 1) != owner) {
-                    emitAidSide(out, style, 1, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                    emitAidSide(out, style, 1, gx, gz, cellX, cellZ, x1, z1, cellTop);
                 }
                 if (neighborOwner(gx - 1, gz) != owner) {
-                    emitAidSide(out, style, 2, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                    emitAidSide(out, style, 2, gx, gz, cellX, cellZ, x1, z1, cellTop);
                 }
                 if (neighborOwner(gx + 1, gz) != owner) {
-                    emitAidSide(out, style, 3, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                    emitAidSide(out, style, 3, gx, gz, cellX, cellZ, x1, z1, cellTop);
                 }
             }
         }
@@ -1018,8 +1017,7 @@ public final class TerritoryClaim {
      * 一条边界格边上的线型图案。side：0 北边（z 小）、1 南边（z 大）、2 西边（x 小）、3 东边（x 大）。
      */
     private void emitAidSide(Builder out, ColorBlindAid.LineStyle style, int side, int gx, int gz,
-                             float cellX, float cellZ, float x1, float z1,
-                             int c00, int c10, int c01, int c11) {
+                             float cellX, float cellZ, float x1, float z1, int cellTop) {
         boolean horizontal = side == 0 || side == 1;
         boolean nearLow = side == 0 || side == 2;
         int index = horizontal ? gx : gz;
@@ -1031,18 +1029,18 @@ public final class TerritoryClaim {
         switch (style) {
             case SOLID -> {
                 emitAidBars(out, new float[] {0F}, 0.7F, AID_LIGHT, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
                 emitAidBars(out, new float[] {0.7F}, 0.3F, AID_DARK, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
             }
             case DASHED -> {
                 if (index % 4 >= 2) {
                     return;
                 }
                 emitAidBars(out, new float[] {0F}, 0.7F, AID_LIGHT, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
                 emitAidBars(out, new float[] {0.7F}, 0.3F, AID_DARK, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
             }
             case DOTTED -> {
                 if (index % 3 != 1) {
@@ -1052,15 +1050,15 @@ public final class TerritoryClaim {
                 alongLo = mid - 0.5F;
                 alongHi = mid + 0.5F;
                 emitAidBars(out, new float[] {0F}, 0.9F, AID_LIGHT, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
                 emitAidBars(out, new float[] {0.9F}, 0.35F, AID_DARK, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
             }
             case DOUBLE -> {
                 emitAidBars(out, new float[] {0.25F, 1.15F}, 0.35F, AID_DARK, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
                 emitAidBars(out, new float[] {0.62F}, 0.5F, AID_LIGHT, horizontal, nearLow,
-                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                        cellX, cellZ, x1, z1, alongLo, alongHi, cellTop);
             }
             default -> {
             }
@@ -1071,8 +1069,7 @@ public final class TerritoryClaim {
     private void emitAidBars(Builder out, float[] offsets, float thickness, int color,
                              boolean horizontal, boolean nearLow,
                              float cellX, float cellZ, float x1, float z1,
-                             float alongLo, float alongHi,
-                             int c00, int c10, int c01, int c11) {
+                             float alongLo, float alongHi, int cellTop) {
         for (float offset : offsets) {
             float perpLo;
             float perpHi;
@@ -1084,8 +1081,7 @@ public final class TerritoryClaim {
                     perpLo = z1 - offset - thickness;
                     perpHi = z1 - offset;
                 }
-                emitAidRect(out, alongLo, alongHi, perpLo, perpHi, color,
-                        cellX, cellZ, c00, c10, c01, c11);
+                emitAidRect(out, alongLo, alongHi, perpLo, perpHi, color, cellTop);
             } else {
                 if (nearLow) {
                     perpLo = cellX + offset;
@@ -1094,32 +1090,23 @@ public final class TerritoryClaim {
                     perpLo = x1 - offset - thickness;
                     perpHi = x1 - offset;
                 }
-                emitAidRect(out, perpLo, perpHi, alongLo, alongHi, color,
-                        cellX, cellZ, c00, c10, c01, c11);
+                emitAidRect(out, perpLo, perpHi, alongLo, alongHi, color, cellTop);
             }
         }
     }
 
     private static void emitAidRect(Builder out, float xa, float xb, float za, float zb, int color,
-                                    float cellX, float cellZ, int c00, int c10, int c01, int c11) {
-        // Item 308 评审：整条取本格四角最高 —— 逐角双线性会让线型带跟着坡面走，
-        // 下坡格里嵌进地形；四顶点同高才能保证越过高点、整条悬在格子之上。
-        int y = Math.max(Math.max(c00, c10), Math.max(c01, c11));
+                                    int cellTop) {
+        // Item 308 评审：整条同高 —— 逐角双线性会让线型带跟着坡面走，下坡格里嵌进地形；
+        // 四顶点同高才能保证越过高点、整条悬在格子之上。
+        // Item 509：高度口径统一成「本格渲染顶面」（tileTops，与填充 / 边界同源），
+        // 平屋顶同高，线型带稳稳压在边界条之上。
+        int y = cellTop;
         out.quad(
                 out.vertex(xa, y + AID_LIFT, za, color),
                 out.vertex(xb, y + AID_LIFT, za, color),
                 out.vertex(xb, y + AID_LIFT, zb, color),
                 out.vertex(xa, y + AID_LIFT, zb, color));
-    }
-
-    /** 单格内双线性取高（越界按 0 / 1 夹住，角片宽度不会超出本格）。 */
-    private static int cornerHeight(float x, float z, float cellX, float cellZ,
-                                    int c00, int c10, int c01, int c11) {
-        float u = Math.max(0F, Math.min(1F, (x - cellX) / CELL));
-        float v = Math.max(0F, Math.min(1F, (z - cellZ) / CELL));
-        float top = c00 + (c10 - c00) * u;
-        float bottom = c01 + (c11 - c01) * u;
-        return Math.round(top + (bottom - top) * v);
     }
 
     /** 替换顶点色的 alpha（几何里边界色默认用 {@link #BORDER_ALPHA}）。 */
@@ -1138,7 +1125,7 @@ public final class TerritoryClaim {
         return (argbPacked & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
-    /** 采角高用。 */
+    /** 采渲染顶面用（网格未就绪时返回 -1）。 */
     private int heightAt(int x, int z) {
         return this.height == null ? -1 : this.height.surfaceY(x, z);
     }
