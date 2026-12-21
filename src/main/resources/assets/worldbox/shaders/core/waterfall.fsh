@@ -106,9 +106,11 @@ void main() {
     // 实测像素 (69,77,87) 与 0.34*亮色 完全吻合）。真正撑起丝束的是明暗反差不是底色，
     // 所以这里只把曲线整体抬高到能压住虚空，反差交给上面的竖丝亮核/暗槽。
     float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged * layerFade;
-    // 幕纱自己也要有丝束形状：亮丝处不透明、暗槽处近乎透空，漏出下层幕面/海面，
-    // 才看得出「一条条水丝往下滚」，而不是一整块中灰蓝板。
-    float veilAlpha = (0.16 + 0.62 * streak * streak) * ragged * layerFade
-                    * mix(0.55, 1.0, smoothstep(0.0, 0.35, t));
+    // 幕纱必须有稳定底线：竖直段垂在黑虚空上，最低 alpha 掉到 0.05 时叠出来的 luma
+    // 就不到 6，整帧非黑直接跌到 0.700（Item 426 本轮实测：暗槽做透空会连判据一起做掉）。
+    // 底线给 0.50 保证每像素都是亮水色，丝束反差再叠在这条亮底上——亮丝更实、暗槽略薄，
+    // 这样既压住虚空，又看得出一条条往下滚的水丝，而不是一整块暗墙。
+    float veilAlpha = (0.50 + 0.24 * streak) * ragged * layerFade
+                    * mix(0.80, 1.0, smoothstep(0.0, 0.40, t));
     fragColor = vec4(color, max(curveAlpha, veilAlpha));
 }
