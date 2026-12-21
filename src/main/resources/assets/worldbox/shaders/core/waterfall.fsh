@@ -71,7 +71,11 @@ void main() {
     color = mix(color, vec3(0.80, 0.89, 1.0), 0.62);
     color *= 0.85 + 0.30 * flow;
     color = mix(color, vec3(1.0, 1.0, 1.0), foam * 0.85);
-    color += vec3(0.20, 0.24, 0.30) * (0.5 + 0.5 * streak);
+    // Item 426：丝束靠反差立起来——条纹暗槽压深、亮核提亮，一条条竖丝才看得出在往下滚。
+    // 只提亮不留暗槽时整面糊成一块板（早前「桌布感」的根源就在这）。
+    float strandDark = 1.0 - streak;
+    color *= mix(1.06, 0.52, strandDark * strandDark);
+    color += vec3(0.16, 0.20, 0.26) * streak;
 
     // Item 426：幕底溶进雾气——alpha 被噪声撕出毛边，幕底不再是齐刷刷的直线，
     // 与落点水花/雾气粒子衔接。
@@ -95,11 +99,16 @@ void main() {
     // 外层更通透：alpha 略降，露出内层，层与层之间才有可见的明暗台阶。
     float layerFade = mix(1.0, 0.78, layerId);
 
-    // Item 426：竖直段垂在世界盒外的虚空上，幕底 alpha 只有 ALPHA_BOTTOM 那么点，
-    // 叠在纯黑虚空上会整片压黑（首轮门禁近景 0.55）。给幕底最低段一个透明度下限，
-    // 既保留 232->16 的衰减曲线，又不把虚空透出来；0.34 是「压住虚空」与
-    // 「分层仍可见」之间的折中（0.20 时英雄帧掉到 0.830，0.42 时层递被拉平）。
+    // Item 426：最后才定不透明度。幕底 alpha 很小（ALPHA_BOTTOM=16/255），竖直段又垂在
+    // 世界盒外的黑虚空上，纯靠 232->16 曲线会让下方八成画面压黑（首轮门禁近景 0.55）。
+    // 但「抬高透明度下限」是错的解法——亮色乘 0.34 叠在纯黑上正好是暗蓝平墙，判据能过、
+    // 画面却从「桌布」变成「暗墙」（Item 426 实测：0.34 下限时近景整块平整深藏青，
+    // 实测像素 (69,77,87) 与 0.34*亮色 完全吻合）。真正撑起丝束的是明暗反差不是底色，
+    // 所以这里只把曲线整体抬高到能压住虚空，反差交给上面的竖丝亮核/暗槽。
     float curveAlpha = clamp(vColor.a, 0.0, 1.0) * ragged * layerFade;
-    float floorAlpha = 0.34 * ragged * layerFade;
-    fragColor = vec4(color, max(curveAlpha, floorAlpha));
+    // 幕纱自己也要有丝束形状：亮丝处不透明、暗槽处近乎透空，漏出下层幕面/海面，
+    // 才看得出「一条条水丝往下滚」，而不是一整块中灰蓝板。
+    float veilAlpha = (0.16 + 0.62 * streak * streak) * ragged * layerFade
+                    * mix(0.55, 1.0, smoothstep(0.0, 0.35, t));
+    fragColor = vec4(color, max(curveAlpha, veilAlpha));
 }
