@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Item 426 瀑布粒子池的验收测试：硬上限永不增长 / 超上限复用最老粒子 / 确定性 /
- * 三层都能生成 / 透明度随落差衰减（425 口径）/ 粒子留在水幕附近。
+ * 四类都能生成 / 透明度随落差衰减（425 口径）/ 粒子留在水幕附近。
  */
 class WaterfallParticlesTest {
     private static final int SEA = 66;
@@ -49,7 +49,7 @@ class WaterfallParticlesTest {
     @Test
     void overCapSpawnsReuseOldestInsteadOfGrowing() {
         WaterfallParticles p = pool();
-        // 填到上限：发射 24/帧，前 ~84 帧一个都不消亡，池子必然打满。
+        // 填到上限：四类合计 26/帧，头 33 帧没有粒子消亡、之后消亡也追不上发射，池子必然打满。
         for (int frame = 0; frame < 100; frame++) {
             p.update(DT);
         }
@@ -85,7 +85,7 @@ class WaterfallParticlesTest {
     }
 
     @Test
-    void allThreeTypesSpawn() {
+    void allFourTypesSpawn() {
         WaterfallParticles p = pool();
         for (int frame = 0; frame < 180; frame++) {
             p.update(DT);
@@ -93,6 +93,7 @@ class WaterfallParticlesTest {
         assertTrue(p.countOfType(WaterfallParticles.TYPE_SPLASH) > 0, "应有落点水花");
         assertTrue(p.countOfType(WaterfallParticles.TYPE_MIST) > 0, "应有水雾");
         assertTrue(p.countOfType(WaterfallParticles.TYPE_STREAK) > 0, "应有丝状水束");
+        assertTrue(p.countOfType(WaterfallParticles.TYPE_CREST) > 0, "应有海缘翻腾白沫");
     }
 
     @Test

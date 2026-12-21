@@ -3,13 +3,14 @@ package com.yumo233.worldbox.far;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
 /**
- * 世界域边缘瀑布的粒子层（Item 426）：落点水花 splash / 水雾 mist / 丝状水束 streak 三层。
+ * 世界域边缘瀑布的粒子层（Item 425/426）：海洋边缘翻腾白沫 crest / 落点水花 splash /
+ * 水雾 mist / 丝状水束 streak 四类。
  *
  * <p>纯 Java、不引用任何 {@code net.minecraft} 类型，GameTest 与单测里能直接软件比对。</p>
  *
  * <p>粒子池有硬上限 {@link #MAX_PARTICLES}：所有数组一次性按上限分配，永不增长；
  * 超出上限复用最老的粒子（生成序号最小者），不新建。每帧发射预算是写死常量
- * （splash 6 + mist 8 + streak 10），不随帧率或粒子数动态放大。</p>
+ * （splash 6 + mist 8 + streak 8 + crest 4，合计 26），不随帧率或粒子数动态放大。</p>
  *
  * <p>透明度衰减沿用 Item 425 水幕口径：{@link WaterfallCurtain#alphaAtDrop(float)}
  * 按归一化落差 t 线性衰减（幕顶最实、坠底最透）。每个粒子按自己当前落差取曲线值，
@@ -20,30 +21,34 @@ public final class WaterfallParticles {
     /** 粒子池硬上限（个）：数组按此尺寸一次分配，永不增长；超出上限复用最老粒子。 */
     public static final int MAX_PARTICLES = 2000;
 
-    /** 三层粒子：落点水花 / 水雾 / 丝状水束。 */
+    /** 四类粒子：海洋边缘翻腾白沫 / 落点水花 / 水雾 / 丝状水束。 */
     public static final byte TYPE_SPLASH = 0;
     public static final byte TYPE_MIST = 1;
     public static final byte TYPE_STREAK = 2;
+    public static final byte TYPE_CREST = 3;
 
-    /** 每帧发射预算（写死常量）：三层合计每帧最多 24 个，不动态放大。 */
+    /** 每帧发射预算（写死常量）：四类合计每帧最多 26 个，不动态放大。 */
     public static final int EMIT_SPLASH_PER_FRAME = 6;
     public static final int EMIT_MIST_PER_FRAME = 8;
-    public static final int EMIT_STREAK_PER_FRAME = 10;
+    public static final int EMIT_STREAK_PER_FRAME = 8;
+    public static final int EMIT_CREST_PER_FRAME = 4;
 
-    /** 水花 / 水束的重力加速度（格/秒²）。 */
+    /** 水花 / 白沫 / 水束的重力加速度（格/秒²）。 */
     private static final float GRAVITY = 14.0f;
 
-    /** 类型基础透明度乘数（与 425 曲线值相乘后再截断到 [0,1]）：水花亮、水雾轻、水束中等。 */
+    /** 类型基础透明度乘数（与 425 曲线值相乘后再截断到 [0,1]）：白沫最亮、水花亮、水雾轻、水束中等。 */
     private static final float BASE_SPLASH = 3.5f;
     private static final float BASE_MIST = 2.2f;
     private static final float BASE_STREAK = 1.2f;
+    private static final float BASE_CREST = 4.0f;
 
-    /** 粒子尺寸（格）：水花小圆点、水雾大面积薄雾、水束细而长。实际尺寸再乘每粒子随机缩放。 */
-    private static final float SPLASH_SIZE = 0.5f;
-    private static final float MIST_W = 4.5f;
-    private static final float MIST_H = 3.0f;
+    /** 粒子尺寸（格）：白沫小圆点、水花稍大圆点、水雾大面积薄雾、水束细而长。实际尺寸再乘每粒子随机缩放。 */
+    private static final float SPLASH_SIZE = 0.75f;
+    private static final float MIST_W = 6.5f;
+    private static final float MIST_H = 4.5f;
     private static final float STREAK_W = 0.3f;
     private static final float STREAK_H = 2.6f;
+    private static final float CREST_SIZE = 0.6f;
 
     private final byte[] type = new byte[MAX_PARTICLES];
     private final float[] px = new float[MAX_PARTICLES];
@@ -104,7 +109,7 @@ public final class WaterfallParticles {
                 continue;
             }
             byte t = type[i];
-            if (t == TYPE_SPLASH) {
+            if (t == TYPE_SPLASH || t == TYPE_CREST) {
                 vy[i] -= GRAVITY * dt;
             }
             px[i] += vx[i] * dt;
@@ -114,6 +119,9 @@ public final class WaterfallParticles {
             boolean dead = life[i] <= 0.0f;
             if (!dead && t == TYPE_SPLASH && py[i] <= landingY - 0.5f) {
                 dead = true; // 水花落回落点以下：入水消亡
+            }
+            if (!dead && t == TYPE_CREST && py[i] <= topY - 30.0f) {
+                dead = true; // 白沫在幕面上半段耗散：碰不到落点，提前消亡
             }
             if (!dead && t == TYPE_STREAK && py[i] <= landingY) {
                 dead = true; // 水束落到落点：消亡
@@ -138,6 +146,29 @@ public final class WaterfallParticles {
         for (int k = 0; k < EMIT_STREAK_PER_FRAME; k++) {
             spawnStreak();
         }
+        for (int k = 0; k < EMIT_CREST_PER_FRAME; k++) {
+            spawnCrest();
+        }
+    }
+
+    /**
+     * 海洋边缘翻腾白沫：贴着肩口弧面（海面翻过边缘的翻腾段）生成，向上向外抛出，
+     * 重力拉着一边下落一边在幕面上半段耗散 —— 「水从海面翻过边缘砸下来」的第一现场。
+     */
+    private void spawnCrest() {
+        int edge = rndInt(4);
+        float u = lo + rnd() * (hi - lo);
+        float o = 1.5f + rnd() * 9.5f;
+        float d = shoulderDropAt(o);
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, o);
+        float[] n = WaterfallCurtain.edgeOutward(edge);
+        float[] tg = WaterfallCurtain.edgeTangent(edge);
+        float outward = 1.0f + rnd() * 2.0f;
+        float lateral = (rnd() - 0.5f) * 2.5f;
+        activate(slot(), TYPE_CREST,
+                p[0] + tg[0] * lateral, topY - d + 0.3f, p[1] + tg[1] * lateral,
+                n[0] * outward + tg[0] * lateral, 1.5f + rnd() * 2.5f, n[1] * outward + tg[1] * lateral,
+                0.55f + rnd() * 0.7f, BASE_CREST, 0.6f + rnd() * 0.7f);
     }
 
     /** 落点水花：在四条边的落点线上向上溅起，重力拉回落点以下消亡。 */
@@ -147,25 +178,39 @@ public final class WaterfallParticles {
         float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS);
         float[] n = WaterfallCurtain.edgeOutward(edge);
         float[] tg = WaterfallCurtain.edgeTangent(edge);
-        float outward = 0.5f + rnd() * 1.5f;
+        float outward = 0.8f + rnd() * 1.4f;
         float lateral = (rnd() - 0.5f) * 3.0f;
         activate(slot(), TYPE_SPLASH,
                 p[0], landingY + 0.3f, p[1],
-                n[0] * outward + tg[0] * lateral, 7.0f + rnd() * 4.0f, n[1] * outward + tg[1] * lateral,
+                n[0] * outward + tg[0] * lateral, 8.0f + rnd() * 5.0f, n[1] * outward + tg[1] * lateral,
                 0.9f + rnd() * 0.8f, BASE_SPLASH, 0.7f + rnd() * 0.6f);
     }
 
     /**
-     * 水雾：落点附近弥漫，越靠近落点越浓 —— 离落点线的水平距离按指数分布抽样，
+     * 水雾两区：约四成从海洋边缘的肩口升起（边缘雾气，缓慢外飘上腾），
+     * 其余在落点附近弥漫，越靠近落点越浓 —— 离落点线的水平距离按指数分布抽样，
      * 距离越小概率越大；缓慢上飘外扩，寿命长、面积极大、透明度低。
      */
     private void spawnMist() {
         int edge = rndInt(4);
         float u = lo + rnd() * (hi - lo);
-        float off = Math.min(12.0f, (float) (-Math.log(1.0 - rnd() * 0.98) * 2.5));
-        float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS + off * 0.6f);
         float[] n = WaterfallCurtain.edgeOutward(edge);
         float[] tg = WaterfallCurtain.edgeTangent(edge);
+        if (rnd() < 0.4f) {
+            // 边缘雾气：贴着肩口弧面升起，往外飘。
+            float o = 1.0f + rnd() * 10.0f;
+            float d = shoulderDropAt(o);
+            float[] p = WaterfallCurtain.position(edge, lo, hi, u, o);
+            float lateral = (rnd() - 0.5f) * 4.0f;
+            float outward = 0.25f + rnd() * 0.5f;
+            activate(slot(), TYPE_MIST,
+                    p[0] + tg[0] * lateral, topY - d + 0.5f + rnd() * 2.0f, p[1] + tg[1] * lateral,
+                    n[0] * outward, 0.5f + rnd() * 0.8f, n[1] * outward,
+                    2.5f + rnd() * 2.5f, BASE_MIST, 0.8f + rnd() * 1.4f);
+            return;
+        }
+        float off = Math.min(12.0f, (float) (-Math.log(1.0 - rnd() * 0.98) * 2.5));
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, WaterfallCurtain.SHOULDER_RADIUS + off * 0.6f);
         float lateral = (rnd() - 0.5f) * 6.0f;
         float outward = 0.1f + rnd() * 0.3f;
         activate(slot(), TYPE_MIST,
@@ -187,6 +232,13 @@ public final class WaterfallParticles {
                 p[0], topY - d0, p[1],
                 n[0] * outward, -(12.0f + rnd() * 8.0f), n[1] * outward,
                 1.2f + rnd() * 1.8f, BASE_STREAK, 0.7f + rnd() * 0.9f);
+    }
+
+    /** 肩口弧面上、外扩 o 处的竖直落差：四分之一圆弧 o = R·sinθ、d = R·(1-cosθ) 的反解。 */
+    private static float shoulderDropAt(float o) {
+        float r = WaterfallCurtain.SHOULDER_RADIUS;
+        float c = (float) Math.sqrt(Math.max(0.0, 1.0 - (o / r) * (o / r)));
+        return r * (1.0f - c);
     }
 
     /**
@@ -285,6 +337,9 @@ public final class WaterfallParticles {
         if (type[i] == TYPE_MIST) {
             return MIST_W * scale[i];
         }
+        if (type[i] == TYPE_CREST) {
+            return CREST_SIZE * scale[i];
+        }
         return STREAK_W * scale[i];
     }
 
@@ -294,6 +349,9 @@ public final class WaterfallParticles {
         }
         if (type[i] == TYPE_MIST) {
             return MIST_H * scale[i];
+        }
+        if (type[i] == TYPE_CREST) {
+            return CREST_SIZE * scale[i];
         }
         return STREAK_H * scale[i];
     }

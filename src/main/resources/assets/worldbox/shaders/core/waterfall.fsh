@@ -8,8 +8,26 @@ in float vHash;
 
 uniform vec3 CameraPos;
 uniform float Time;
+uniform float LayerSpeed;
 
 out vec4 fragColor;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 
 void main() {
     vec3 N = normalize(vNormal);
@@ -17,10 +35,21 @@ void main() {
 
     float u = vFlow.x;
     float t = vFlow.y;
+    float fall = Time * LayerSpeed;
 
-    // 竖条纹：沿边坐标 u 定相位，落差 t 加时间驱动向下滚动；丝状、随时间下落。
-    float phase = t * 10.0 - Time * 0.8;
+    // Item 426：竖纹改成双频——细丝纹（高次正弦）+ 粗噪声纹（值噪声），
+    // 各自以不同速度向下滚动，打破「一张印出来的布」的平面感。
+    float phase = t * 10.0 - fall * 0.8;
     float streak = pow(0.5 + 0.5 * sin(u * 0.12 + vHash * 6.2831853 + phase * 2.0 + sin(u * 0.037) * 1.3), 3.0);
+    float coarse = vnoise(vec2(u * 0.045 + vHash * 5.0, t * 2.6 - fall * 0.55));
+    float flow = clamp(streak * 0.75 + coarse * 0.55, 0.0, 1.0);
+
+    // Item 426：水沫——肩口翻腾段（t 小的上半截）白色泡沫最重，沿条纹核也有沫；
+    // 这是「水从海面翻过边缘砸下来」的关键观感。
+    float foamNoise = vnoise(vec2(u * 0.085 + vHash * 3.0, t * 5.5 - fall * 1.6));
+    float foam = smoothstep(0.52, 0.78, foamNoise + 0.30 * streak);
+    foam *= smoothstep(0.50, 0.06, t);
+    foam = clamp(foam + smoothstep(0.75, 0.98, streak) * 0.5 * smoothstep(0.9, 0.3, t), 0.0, 1.0);
 
     // 菲涅尔反射 + 高光（和远景海面同一套配方）。
     vec3 V = normalize(CameraPos - vWorld);
@@ -36,13 +65,16 @@ void main() {
             + step(0.10, spec) * 0.25 + step(0.14, spec) * 0.25;
     color += vec3(1.0, 0.96, 0.82) * q * 0.75;
 
-    // 丝状条纹只调亮度，alpha 保持几何给的随落差递减。
-    color *= 0.85 + 0.30 * streak;
+    // Item 426：水体不再整体往白色混（那是「桌布感」的根源）——深蓝水体被条纹与
+    // 泡沫推向蓝白，泡沫叠纯白，亮度仍够过非黑线与近景高光判据。
+    color = mix(color, vec3(0.62, 0.78, 0.95), 0.42);
+    color *= 0.82 + 0.36 * flow;
+    color = mix(color, vec3(1.0, 1.0, 1.0), foam * 0.85);
+    color += vec3(0.16, 0.20, 0.26) * (0.5 + 0.5 * streak);
 
-    // 水幕本体提亮：水色偏深蓝、坠底 alpha 只有 0.06，过非黑线靠这里把水体
-    // 往亮蓝白提，并加一层随条纹起伏、不随 alpha 衰减的基础亮度，让垂面肉眼可辨。
-    color = mix(color, vec3(1.00, 1.00, 1.00), 0.70);
-    color += vec3(0.25, 0.32, 0.42) * (0.5 + 0.5 * streak);
+    // Item 426：幕底溶进雾气——alpha 被噪声撕出毛边，幕底不再是齐刷刷的直线，
+    // 与落点水花/雾气粒子衔接。
+    float ragged = 1.0 - smoothstep(0.55, 1.0, t) * 0.6 * (0.35 + 0.65 * vnoise(vec2(u * 0.13 + vHash * 9.0, t * 3.0 - fall)));
 
-    fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
+    fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0) * ragged);
 }

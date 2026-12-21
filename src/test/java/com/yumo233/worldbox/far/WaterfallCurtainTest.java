@@ -144,4 +144,52 @@ class WaterfallCurtainTest {
         assertEquals(g.quadCount() * 6, indices.length, "索引数该是四边形数 ×6");
         assertFalse(indices.length == 0, "索引不该是空的");
     }
+
+    /** Item 426 立体化：三层水幕——肩口无缝、外层扇开、外层渐薄、alpha 仍逐行递减。 */
+    @Test void multiLayerFansOutwardAndDims() {
+        FarGeometry core = WaterfallCurtain.build(SEA, BOARD);
+        FarGeometry fan1 = WaterfallCurtain.buildLayer(SEA, BOARD, 1);
+        FarGeometry fan2 = WaterfallCurtain.buildLayer(SEA, BOARD, 2);
+        assertEquals(core.vertexCount(), fan1.vertexCount(), "外层顶点数该与内层一致");
+        assertEquals(core.vertexCount(), fan2.vertexCount(), "外层顶点数该与内层一致");
+        // 肩口弧面（前 7 行）三层完全一致：贴着海面，没有接缝。
+        for (int edge = 0; edge < 4; edge++) {
+            for (int row = 0; row <= 6; row++) {
+                for (int col = 0; col <= cols(); col++) {
+                    int vi = edge * vertsPerSide() + row * perSide() + col;
+                    assertEquals(core.positions[vi * 3], fan1.positions[vi * 3], EPS, "肩口弧面该三层一致");
+                    assertEquals(core.positions[vi * 3 + 2], fan1.positions[vi * 3 + 2], EPS, "肩口弧面该三层一致");
+                    assertEquals(core.positions[vi * 3], fan2.positions[vi * 3], EPS, "肩口弧面该三层一致");
+                    assertEquals(core.positions[vi * 3 + 2], fan2.positions[vi * 3 + 2], EPS, "肩口弧面该三层一致");
+                }
+            }
+        }
+        // 竖直段：外层越落越往外扇，底行外扩量逐层更大。
+        float lo = SandboxParams.worldMinBlock(BOARD);
+        float r = WaterfallCurtain.SHOULDER_RADIUS;
+        int westBot = 2 * vertsPerSide() + (ROWS - 1) * perSide();
+        assertEquals(lo - r, core.positions[westBot * 3], EPS, "内层底行该在肩口半径处");
+        assertTrue(fan1.positions[westBot * 3] < core.positions[westBot * 3], "外层 1 底行该更靠外");
+        assertTrue(fan2.positions[westBot * 3] < fan1.positions[westBot * 3], "外层 2 底行该更靠外");
+        // 透明度：外层顶行 alpha 逐层更低，且每列随落差仍严格递减。
+        int aCore = (core.colors[0] >>> 24) & 0xFF;
+        int aFan1 = (fan1.colors[0] >>> 24) & 0xFF;
+        int aFan2 = (fan2.colors[0] >>> 24) & 0xFF;
+        assertTrue(aFan1 < aCore && aFan2 < aFan1, "外层顶行 alpha 该逐层更低：" + aCore + "/" + aFan1 + "/" + aFan2);
+        for (FarGeometry g : new FarGeometry[] { fan1, fan2 }) {
+            for (int edge = 0; edge < 4; edge++) {
+                for (int col = 0; col <= cols(); col++) {
+                    int prev = -1;
+                    for (int row = 0; row < ROWS; row++) {
+                        int vi = edge * vertsPerSide() + row * perSide() + col;
+                        int alpha = (g.colors[vi] >>> 24) & 0xFF;
+                        if (prev >= 0) {
+                            assertTrue(alpha < prev, "外层 alpha 该随落差严格递减");
+                        }
+                        prev = alpha;
+                    }
+                }
+            }
+        }
+    }
 }

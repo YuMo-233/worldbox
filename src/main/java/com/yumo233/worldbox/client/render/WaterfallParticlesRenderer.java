@@ -15,7 +15,7 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 
 /**
- * 世界域边缘瀑布的粒子渲染层（Item 426）：落点水花 / 水雾 / 丝状水束。
+ * 世界域边缘瀑布的粒子渲染层（Item 426）：海洋边缘翻腾白沫 / 落点水花 / 水雾 / 丝状水束。
  *
  * <p>和水幕本体同一套画法规矩：画在主帧缓冲、不进艺术缓冲；关开关（水幕关或粒子关）
  * 首行直接返回，<b>零 GL 状态改动</b>。粒子每个面向相机拼成四边形（billboard），
@@ -100,8 +100,9 @@ public final class WaterfallParticlesRenderer {
             float y = particles.yAt(i);
             float z = particles.zAt(i);
             byte t = particles.typeAt(i);
-            int rgb = t == WaterfallParticles.TYPE_MIST ? 0xF0D7BE
-                    : (t == WaterfallParticles.TYPE_SPLASH ? 0xFFF4E8 : waterRgb);
+            int rgb = t == WaterfallParticles.TYPE_MIST ? 0xE8F0F8
+                    : (t == WaterfallParticles.TYPE_SPLASH ? 0xFFF4E8
+                            : (t == WaterfallParticles.TYPE_CREST ? 0xFFFFFF : waterRgb));
             int color = (Math.max(0, Math.min(255, Math.round(alpha * 255.0f))) << 24) | rgb;
             // 四边形四角：c ± 右*hw ± 上*hh，顺序 v00, v10, v11, v01（和 FarGeometry 约定一致）。
             putVertex(positions, colors, centers, hashes, quadVerts, v + 0, color,
@@ -164,10 +165,11 @@ public final class WaterfallParticlesRenderer {
             return;
         }
         lastLogNanos = now;
-        WorldBoxMod.LOGGER.info("[worldbox] 瀑布粒子：splash={} mist={} streak={} active={}/{}",
+        WorldBoxMod.LOGGER.info("[worldbox] 瀑布粒子：splash={} mist={} streak={} crest={} active={}/{}",
                 particles.countOfType(WaterfallParticles.TYPE_SPLASH),
                 particles.countOfType(WaterfallParticles.TYPE_MIST),
                 particles.countOfType(WaterfallParticles.TYPE_STREAK),
+                particles.countOfType(WaterfallParticles.TYPE_CREST),
                 particles.activeCount(), WaterfallParticles.MAX_PARTICLES);
     }
 }

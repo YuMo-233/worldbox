@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# worldbox 场景：Item 426 世界域边缘瀑布的粒子层（落点水花 / 水雾 / 丝状水束）。
+# worldbox 场景：Item 426 世界域边缘瀑布的粒子层（海洋边缘翻腾白沫 / 落点水花 / 水雾 / 丝状水束）。
 #
-# 粒子挂在水幕坠底（世界域四条边的落点线）上：水花向上溅、水雾弥漫、水束贴幕下坠。
-# 相机放在世界域北边**外侧**、抬高到 y=16、正对北边垂面（Item 426 打回后改的机位）：
-# 幕挂在盘外 z=-524，竖直段 y 54..2、肩口 y 54..66；盘内往北看会被海面和盘边岩壁挡住（上一版 512,85,-455
-# yaw180 pitch12 的失败现场）。上一版贴盘底 y=0 的机位把幕底暗带（y2..6）和粒子暗竖条（y6..15）拍进画面、
-# 非黑掉到 0.69；改为抬高 16 格、抬头 43.2°：画面底行落在幕 y≈17，顶行落在肩口 y66，把这两段暗区移出取景，画面只留
-# 幕的亮段 y17..66，六帧非黑抬到 ≥0.99。拍六张：双关基线 -> 只水幕（粒子关）
-# -> 水幕+粒子 -> flow-a/flow-b（间隔 4s 看粒子在动）-> 双关收尾。只水幕帧与双开帧的差分就是粒子层自己，
-# 门禁拿它证明粒子真的可见。
+# 粒子挂在水幕上：白沫贴着肩口（海面翻过边缘的翻腾段）、水花与雾气在落点线、水束贴着幕面下坠。
+# 主相机沿用 Item 426 打回后验证过的亮段机位：世界域北边外侧、y=16、抬头 43.2°，画面只留
+# 幕的亮段 y17..66（幕底暗带 y2..6 与粒子暗竖条 y6..15 在取景之外），六帧非黑 ≥0.99：
+# 双关基线 -> 只水幕（粒子关）-> 水幕+粒子 -> flow-a/flow-b（间隔 4s 看粒子在动）。
+# 另加两张**全景英雄机位**（Item 426 立体瀑布验收）：相机拉远到 z=-594、抬头 10.6°，
+# 把肩口白沫 -> 三层幕面 -> 落点水花/雾气整条瀑布收进取景，各拍一张「只水幕 / 双开」，
+# 门禁拿这两帧的差分直接证明落点水花与雾气真的可见。拍完回主相机位补双关收尾帧。
 #
 # 用法：ci/visual/scenario/worldbox/waterfall-particles.sh [输出目录]
 set -uo pipefail
@@ -40,7 +39,7 @@ LOG="${VB_RUN_LOG:-build/visual-client.log}"
 
 fx_enter_world "$WORLD" "$SEED"
 
-# ---- 3D 近景机位：世界域北边外侧、抬高到 y=16、正对北边垂面 ----
+# ---- 主相机位（亮段机位）：世界域北边外侧、抬高到 y=16、正对北边垂面 ----
 # 幕面 z=-524（worldMinBlock - SHOULDER_RADIUS），竖直段 y 54..2，肩口 y 54..66 贴着盘边。
 # 相机 (0,16,-534) 距幕面 10 格、抬到 y=16、朝 +z（yaw0）、抬头 43.2°（pitch-43.2）：画面底行
 # 射线在幕面 z=-524 处 y≈17，顶行射线 y≈66（肩口）；幕底暗带 y2..6 与粒子暗竖条 y6..15
@@ -59,7 +58,7 @@ wait_server_idle || exit 1
 
 fx_ui_hide
 
-echo "== 拍 双关 / 只水幕 / 水幕+粒子 / flow-a / flow-b / 双关收尾 ="
+echo "== 拍 双关 / 只水幕 / 水幕+粒子 / flow-a / flow-b ="
 fx_apply p-off '/worldbox view fx water waterfall off' '/worldbox view fx water waterfall-particles off'
 sleep 12
 shot_valid p-off.png
@@ -79,6 +78,32 @@ fx_apply p-flow-b '/worldbox view fx water waterfall on' '/worldbox view fx wate
 sleep 12
 shot_valid p-flow-b.png
 grep -a '瀑布粒子' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
+
+# ---- 全景英雄机位（Item 426 验收）：整条瀑布从肩口白沫到落点水花/雾气 ----
+# 相机 (512,34,-594) 在世界域北边外侧更远处（距幕面 70 格）、朝 +z（yaw0）、抬头 10.6°：
+# 画面约覆盖幕面 y0..68，肩口（y66）、幕面、落点线（y2）与外扩的扇开层都在取景内；
+# 落点区背景是盘外暗虚空，雾气/水花粒子本身是亮色，门禁用「双开 vs 只水幕」差分证明其可见。
+HERO_X=512
+HERO_Y=34
+HERO_Z=-594
+echo "== 全景英雄机位 ($HERO_X,$HERO_Y,$HERO_Z) yaw0 pitch-10.6 ="
+tp "$HERO_X" "$HERO_Y" "$HERO_Z" 0 -10.6
+sleep 10
+dump_diag '  英雄机位'
+fx_apply p-hero-curtain '/worldbox view fx water waterfall on' '/worldbox view fx water waterfall-particles off'
+sleep 12
+# 英雄帧背景含盘外虚空，非黑天然低于 0.99：只拍不校验，比例记进日志，阈值由门禁实测后定。
+shot p-hero-curtain.png
+echo "  p-hero-curtain 非黑比例：$(frame_nonblack "$OUT/p-hero-curtain.png")"
+fx_apply p-hero '/worldbox view fx water waterfall on' '/worldbox view fx water waterfall-particles on'
+sleep 12
+shot p-hero.png
+echo "  p-hero 非黑比例：$(frame_nonblack "$OUT/p-hero.png")"
+grep -a '瀑布粒子' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
+
+# ---- 回主相机位补双关收尾帧（与 p-off 同机位逐像素对照）----
+tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" 0 -43.2
+sleep 10
 fx_apply p-off-end '/worldbox view fx water waterfall off' '/worldbox view fx water waterfall-particles off'
 sleep 12
 shot_valid p-off-end.png

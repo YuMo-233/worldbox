@@ -14,7 +14,10 @@ import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.WaterfallCurtain;
 
 /**
- * 世界域边缘的水幕瀑布渲染层。
+ * 世界域边缘的水幕瀑布渲染层（Item 425/426）。
+ *
+ * <p>Item 426 立体化：三层水幕（内层主体 + 外层两层扇开）各上传一份几何，每帧从内到外依次画，
+ * 每层带自己的扇开量与流速 uniform——层间速度差与空间扇开产生层层递进的体积感。</p>
  *
  * <p>几何在 {@link #upload} 时一次性传上显卡，每帧只在 {@link ViewFx#waterfall()} 打开时画一次。
  * 关开关时 {@link #draw} 首行直接返回，<b>零 GL 状态改动</b> —— 这是「关开关逐像素一致」的唯一保证。</p>
@@ -27,17 +30,22 @@ public final class WaterfallRenderer {
 
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
+    /** 三层网格句柄：0 = 内层主体幕，1 / 2 = 外层扇开层。 */
     private static volatile MeshUploader.MeshHandle handle;
+    private static volatile MeshUploader.MeshHandle handleFan1;
+    private static volatile MeshUploader.MeshHandle handleFan2;
     private static volatile float maskSize;
 
     private WaterfallRenderer() {
     }
 
-    /** 把当前海平面 / 棋盘边长下的水幕几何传上显卡。换世界 / 换尺寸时调。 */
+    /** 把当前海平面 / 棋盘边长下的三层水幕几何传上显卡。换世界 / 换尺寸时调。 */
     public static void upload(int seaLevel, int boardSize) {
         release();
-        FarGeometry geometry = WaterfallCurtain.build(seaLevel, boardSize);
-        handle = UPLOADER.upload(geometry, false);
+        FarGeometry core = WaterfallCurtain.buildLayer(seaLevel, boardSize, 0);
+        handle = UPLOADER.upload(core, false);
+        handleFan1 = UPLOADER.upload(WaterfallCurtain.buildLayer(seaLevel, boardSize, 1), false);
+        handleFan2 = UPLOADER.upload(WaterfallCurtain.buildLayer(seaLevel, boardSize, 2), false);
         maskSize = boardSize;
     }
 
@@ -47,10 +55,18 @@ public final class WaterfallRenderer {
             UPLOADER.close(handle);
             handle = null;
         }
+        if (handleFan1 != null) {
+            UPLOADER.close(handleFan1);
+            handleFan1 = null;
+        }
+        if (handleFan2 != null) {
+            UPLOADER.close(handleFan2);
+            handleFan2 = null;
+        }
     }
 
     /**
-     * 每帧画一次水幕。关开关时首行返回，不碰任何 GL 状态。
+     * 每帧画一次三层水幕。关开关时首行返回，不碰任何 GL 状态。
      *
      * @param modelView 已含 -cameraPos 平移的观察矩阵
      * @param projection 投影矩阵（宽屏投影，和远景一致）
@@ -77,7 +93,13 @@ public final class WaterfallRenderer {
             shader.safeGetUniform("Time").set((float) (System.nanoTime() / 1.0e9));
             var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
             shader.safeGetUniform("CameraPos").set((float) camera.x, (float) camera.y, (float) camera.z);
-            UPLOADER.draw(handle, modelView, projection, shader);
+            drawLayer(handle, 0, shader, modelView, projection);
+            if (handleFan1 != null) {
+                drawLayer(handleFan1, 1, shader, modelView, projection);
+            }
+            if (handleFan2 != null) {
+                drawLayer(handleFan2, 2, shader, modelView, projection);
+            }
         } finally {
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
@@ -86,5 +108,13 @@ public final class WaterfallRenderer {
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         }
+    }
+
+    /** 画一层：先设该层的扇开量 / 流速 uniform 再画。 */
+    private static void drawLayer(MeshUploader.MeshHandle layerHandle, int layer,
+            ShaderInstance shader, Matrix4f modelView, Matrix4f projection) {
+        shader.safeGetUniform("LayerFan").set(WaterfallCurtain.layerFan(layer));
+        shader.safeGetUniform("LayerSpeed").set(WaterfallCurtain.layerSpeed(layer));
+        UPLOADER.draw(layerHandle, modelView, projection, shader);
     }
 }

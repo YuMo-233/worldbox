@@ -10,6 +10,8 @@
     { "name": "BoardSize", "type": "float", "count": 1, "values": [1024.0] },
     { "name": "ShoulderRadius", "type": "float", "count": 1, "values": [12.0] },
     { "name": "DropDepth", "type": "float", "count": 1, "values": [64.0] },
-    { "name": "Time", "type": "float", "count": 1, "values": [0.0] }
+    { "name": "Time", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "LayerFan", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "LayerSpeed", "type": "float", "count": 1, "values": [1.0] }
   ]
 }
