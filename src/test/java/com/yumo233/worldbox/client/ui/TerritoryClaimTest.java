@@ -164,10 +164,10 @@ class TerritoryClaimTest {
     @Test
     void unknownHeightFallsBack() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
-        // 按「列」给缺图：x/8 为偶数的格没高度（-1），为奇的格有高度（90）。
-        // 格内采样点 4gx+1 / 4gx+3 的 x/8 恒等于 gx/2，所以「整列缺图」= 整格缺图：
-        // gx/2 为偶的格子 tileTops 全部落到兜底 100，为奇的格子 tileTops = 90。
-        TerritoryClaim.Height partial = (x, z) -> ((x / 8) % 2 == 0) ? -1 : 90;
+        // 采样格中心有高度（90），格内采样点没图 → tileTops 用兜底 100。
+        // 高度只给 x%4==2（即格中心 x0+2）；格内采样点 x0+1 / x0+3 的 x%4 是 1 / 3：
+        // 量化按中心判定能宣称，逐格顶面采样四个点全没图，max 为 -1 → 落到 FALLBACK_Y。
+        TerritoryClaim.Height partial = (x, z) -> (x % 4 == 2) ? 90 : -1;
         TerritoryClaim claim = TerritoryClaim.build(snapshot, partial, SIZE, SEA);
         FarGeometry geometry = claim.geometry();
 
