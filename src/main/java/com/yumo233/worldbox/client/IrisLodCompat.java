@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.FarRegionMesh;
+import com.yumo233.worldbox.far.OceanPlane;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -59,8 +60,15 @@ public final class IrisLodCompat {
     private static VertexBuffer terrainBuf;
     private static FarTerrainMap terrainBufMap;
     private static int terrainBufQuads;
+    private static VertexBuffer waterBuf;
+    private static FarTerrainMap waterBufMap;
+    private static int waterBufQuads;
     private static int whiteTexId;
     private static long logAt;
+    private static long waterLogAt;
+
+    /** 光影下远景海面的下压量：比原版水方块顶面低 1/16 格，避免共面闪烁。 */
+    private static final float WATER_SURFACE_DROP = 0.0625F;
 
     /**
      * 拿光影包当前的 TERRAIN_SOLID 程序。Iris 的 ProgramId 兜底链保证它一定存在
@@ -84,6 +92,32 @@ public final class IrisLodCompat {
             return shader;
         } catch (Throwable t) {
             LOGGER.warn("[worldbox] Iris LOD 取 TERRAIN_SOLID 程序失败：{}", t.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Item 522：拿光影包的半透明地形程序（gbuffers_water）。原版水、光影包的水面波纹都认它，
+     * 所以远景水用它提交才和近景原版水是同一套光照与波形 —— 这就是「自绘 LOD 与原版水合并绘制」。
+     */
+    private static ShaderInstance waterShader() {
+        try {
+            if (!IrisCompat.active()) {
+                return null;
+            }
+            WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+            if (!(pipeline instanceof IrisRenderingPipeline irisPipeline)) {
+                return null;
+            }
+            ShaderInstance shader = irisPipeline.getShaderMap().getShader(ShaderKey.TERRAIN_TRANSLUCENT);
+            if (!(shader instanceof ExtendedShader)) {
+                LOGGER.debug("[worldbox] Iris LOD：TERRAIN_TRANSLUCENT 不可用（{}），跳过水体",
+                        shader == null ? "null" : shader.getClass().getSimpleName());
+                return null;
+            }
+            return shader;
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] Iris LOD 取 TERRAIN_TRANSLUCENT 程序失败：{}", t.toString());
             return null;
         }
     }
@@ -330,6 +364,201 @@ public final class IrisLodCompat {
             }
         } catch (Throwable t) {
             LOGGER.warn("[worldbox] Iris LOD 渲染失败：{}", t.toString());
+        }
+    }
+
+    // ---------------------------------------------------------------- Item 522：水体走光影包的水程序
+
+    /**
+     * 把盘外海环按 {@link IrisVertexFormats#TERRAIN} 编码成一份 VBO。
+     *
+     * <p>几何来源只有 {@link OceanPlane#build} 的回字形海环（北南东西 4 面），下压量
+     * {@link #WATER_SURFACE_DROP}。顶点色自带 alpha（144..224），交给混合当透明度。</p>
+     */
+    private static VertexBuffer waterBuffer(FarTerrainMap map) {
+        if (waterBuf != null && waterBufMap == map) {
+            return waterBuf;
+        }
+        closeWaterBuffer();
+        // 海环比原版水方块顶面低 1/16 格，绝不与它共面：共面的话深度测试两边都过不去，
+        // 谁先画谁赢，边界那一圈会闪。低这 1/16 格之后，原版水在前面就盖住我们，
+        // 原版没画到的地方（渲染距离之外）才露出来 —— 正好是 LOD 该补的那一圈。
+        FarGeometry ocean = OceanPlane.build(map.seaLevel(), map.size(), WATER_SURFACE_DROP);
+        // 只铺盘外海环（回字形 4 面）。盘内湖面不在这儿补：光影下近景是原版 1 格地形，
+        // 而湖面面片是 4 格一格的粗几何，两者贴在一起岸线必花；本机又没法实测，先不碰。
+        int totalQuads = ocean.quadCount();
+        if (totalQuads <= 0) {
+            return null;
+        }
+        int vertexCount = totalQuads * 4;
+        int indexCount = totalQuads * 6;
+        int stride = IrisVertexFormats.TERRAIN.getVertexSize();
+        float[] positions = new float[vertexCount * 3];
+        int[] colors = new int[vertexCount];
+        int[] quadVerts = new int[vertexCount];
+        int v = 0;
+        for (int q = 0; q < totalQuads; q++) {
+            for (int k = 0; k < 4; k++) {
+                int src = ocean.quadVerts[q * 4 + k];
+                positions[v * 3] = ocean.positions[src * 3];
+                positions[v * 3 + 1] = ocean.positions[src * 3 + 1];
+                positions[v * 3 + 2] = ocean.positions[src * 3 + 2];
+                colors[v] = ocean.colors[src];
+                quadVerts[v] = v;
+                v++;
+            }
+        }
+        ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(vertexCount * stride);
+        ByteBufferBuilder indexBuilder = new ByteBufferBuilder(indexCount * 4);
+        ByteBufferBuilder.Result vertexResult;
+        ByteBufferBuilder.Result indexResult;
+        try {
+            long vptr = vertexBuilder.reserve(vertexCount * stride);
+            for (int i = 0; i < vertexCount; i++) {
+                MemoryUtil.memSet(vptr + (long) i * stride, (byte) 0, stride);
+            }
+            int uv2Offset = -1;
+            int normalOffset = -1;
+            int midTexOffset = -1;
+            int walk = 0;
+            for (VertexFormatElement element : IrisVertexFormats.TERRAIN.getElements()) {
+                if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 2) {
+                    uv2Offset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.NORMAL) {
+                    normalOffset = walk;
+                } else if (element.usage() == VertexFormatElement.Usage.UV && element.index() == 1) {
+                    midTexOffset = walk;
+                }
+                walk += element.byteSize();
+            }
+            for (int i = 0; i < vertexCount; i++) {
+                long o = vptr + (long) i * stride;
+                MemoryUtil.memPutFloat(o, positions[i * 3]);
+                MemoryUtil.memPutFloat(o + 4, positions[i * 3 + 1]);
+                MemoryUtil.memPutFloat(o + 8, positions[i * 3 + 2]);
+                MemoryUtil.memPutInt(o + 12, colors[i]);
+                if (uv2Offset >= 0) {
+                    MemoryUtil.memPutShort(o + uv2Offset, (short) 240);
+                    MemoryUtil.memPutShort(o + uv2Offset + 2, (short) 240);
+                }
+                if (normalOffset >= 0) {
+                    MemoryUtil.memPutByte(o + normalOffset, (byte) 0);
+                    MemoryUtil.memPutByte(o + normalOffset + 1, (byte) 127);
+                    MemoryUtil.memPutByte(o + normalOffset + 2, (byte) 0);
+                }
+                if (midTexOffset >= 0) {
+                    MemoryUtil.memPutFloat(o + midTexOffset, 0.5F);
+                    MemoryUtil.memPutFloat(o + midTexOffset + 4, 0.5F);
+                    int tangentOffset = midTexOffset + 8;
+                    if (tangentOffset + 4 <= stride) {
+                        MemoryUtil.memPutByte(o + tangentOffset, (byte) 127);
+                        MemoryUtil.memPutByte(o + tangentOffset + 1, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 2, (byte) 0);
+                        MemoryUtil.memPutByte(o + tangentOffset + 3, (byte) 127);
+                    }
+                }
+            }
+            long iptr = indexBuilder.reserve(indexCount * 4);
+            for (int q = 0; q < totalQuads; q++) {
+                int o = q * 6;
+                MemoryUtil.memPutInt(iptr + (long) o * 4L, quadVerts[q * 4]);
+                MemoryUtil.memPutInt(iptr + (long) (o + 1) * 4L, quadVerts[q * 4 + 1]);
+                MemoryUtil.memPutInt(iptr + (long) (o + 2) * 4L, quadVerts[q * 4 + 2]);
+                MemoryUtil.memPutInt(iptr + (long) (o + 3) * 4L, quadVerts[q * 4 + 2]);
+                MemoryUtil.memPutInt(iptr + (long) (o + 4) * 4L, quadVerts[q * 4 + 3]);
+                MemoryUtil.memPutInt(iptr + (long) (o + 5) * 4L, quadVerts[q * 4]);
+            }
+            vertexResult = vertexBuilder.build();
+            indexResult = indexBuilder.build();
+        } catch (RuntimeException e) {
+            vertexBuilder.close();
+            indexBuilder.close();
+            throw e;
+        }
+        MeshData.DrawState drawState = new MeshData.DrawState(IrisVertexFormats.TERRAIN, vertexCount,
+                indexCount, VertexFormat.Mode.TRIANGLES, VertexFormat.IndexType.INT);
+        MeshData mesh = new MeshData(vertexResult, drawState);
+        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        buffer.bind();
+        buffer.upload(mesh);
+        buffer.uploadIndexBuffer(indexResult);
+        VertexBuffer.unbind();
+        mesh.close();
+        indexResult.close();
+        vertexBuilder.close();
+        indexBuilder.close();
+        waterBuf = buffer;
+        waterBufMap = map;
+        waterBufQuads = totalQuads;
+        LOGGER.info("[worldbox] Iris LOD：远景水体 {} 顶点 / {} 面已按 TERRAIN 格式提交",
+                vertexCount, totalQuads);
+        return buffer;
+    }
+
+    private static void closeWaterBuffer() {
+        if (waterBuf != null) {
+            try {
+                waterBuf.close();
+            } catch (Throwable ignored) {
+                // 释放失败不影响画面
+            }
+            waterBuf = null;
+        }
+        waterBufMap = null;
+        waterBufQuads = 0;
+    }
+
+    /**
+     * Item 522：用光影包的半透明地形程序（gbuffers_water）把远景水画进 Iris gbuffer。
+     *
+     * <p>关键点和地形那条路不同：水要开混合、且不写深度（透明面不能占深度，否则后面的水
+     * 和天空会被它挡住）。画完把深度掩码和混合恢复原样。</p>
+     */
+    public static void drawWaterLod(FarTerrainMap map, Matrix4f modelView, Matrix4f wide) {
+        if (map == null || proofDisabled()) {
+            return;
+        }
+        try {
+            ShaderInstance shader = waterShader();
+            if (shader == null) {
+                return;
+            }
+            VertexBuffer buffer = waterBuffer(map);
+            if (buffer == null) {
+                return;
+            }
+            int white = whiteTexture();
+            RenderSystem.setShaderTexture(0, white);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(false);
+            float prevFogStart = RenderSystem.getShaderFogStart();
+            float prevFogEnd = RenderSystem.getShaderFogEnd();
+            RenderSystem.setShaderFogStart(0.0F);
+            RenderSystem.setShaderFogEnd(1.0E7F);
+            Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+            RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
+            VertexBuffer.unbind();
+            try {
+                buffer.bind();
+                buffer.drawWithShader(modelView, wide, shader);
+            } finally {
+                VertexBuffer.unbind();
+                RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+                RenderSystem.setShaderFogStart(prevFogStart);
+                RenderSystem.setShaderFogEnd(prevFogEnd);
+                // 混合与深度掩码也放进 finally：画到一半抛异常也不能把全局状态留在「不写深度」上。
+                RenderSystem.depthMask(true);
+                RenderSystem.disableBlend();
+            }
+            if (waterLogAt == 0L) {
+                waterLogAt = System.nanoTime();
+                LOGGER.info("[worldbox] Iris LOD：已用光影包 gbuffers_water 程序提交远景水体 {} 面", waterBufQuads);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] Iris LOD 水体渲染失败：{}", t.toString());
         }
     }
 }

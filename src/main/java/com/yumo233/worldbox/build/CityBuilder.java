@@ -17,6 +17,9 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
+import com.yumo233.worldbox.god.GodTools;
+import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
@@ -705,6 +708,15 @@ public final class CityBuilder {
         }
         State state = state(server);
         int tracked = 0;
+        // Item 522：野外列的被炸痕迹要登记成高度图补丁，否则远景 LOD 还是生成器那座山。
+        // 只收野生列（有城的列归城市地坪管，这里一律不碰，免得把城市地坪钉死）。
+        // 按「真被改到的列」收，不按包围盒收：一批账本可能横跨大半张图，
+        // 照包围盒逐列查高度图就是上百万次查询。
+        Set<Long> wildColumns = null;
+        int wildMinX = Integer.MAX_VALUE;
+        int wildMinZ = Integer.MAX_VALUE;
+        int wildMaxX = Integer.MIN_VALUE;
+        int wildMaxZ = Integer.MIN_VALUE;
         for (Map.Entry<Long, BlockState> entry : before.entrySet()) {
             long packed = entry.getKey();
             BlockPos pos = BlockPos.of(packed);
@@ -725,6 +737,14 @@ public final class CityBuilder {
                 }
             } else {
                 state.externalOriginal.putIfAbsent(packed, prev);
+                if (wildColumns == null) {
+                    wildColumns = new HashSet<>();
+                }
+                wildColumns.add(columnKeyOf(pos.getX(), pos.getZ()));
+                wildMinX = Math.min(wildMinX, pos.getX());
+                wildMaxX = Math.max(wildMaxX, pos.getX());
+                wildMinZ = Math.min(wildMinZ, pos.getZ());
+                wildMaxZ = Math.max(wildMaxZ, pos.getZ());
             }
             tracked++;
             state.dirty = true;
@@ -733,7 +753,53 @@ public final class CityBuilder {
             state.explosionTracked += tracked;
             LOGGER.info("[worldbox] 爆炸入账 {} 格（累计 {}）", tracked, state.explosionTracked);
         }
+        if (wildColumns != null) {
+            refreshFarViewAfterExplosion(server, level, wildColumns,
+                    wildMinX, wildMinZ, wildMaxX, wildMaxZ);
+        }
         return tracked;
+    }
+
+    /** 列键：和 {@code SculptService.columnKey} 同口径（x 高 32 位、z 低 32 位）。 */
+    private static long columnKeyOf(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
+    }
+
+    /**
+     * 爆炸之后让远景跟着变：把这片矩形里的<b>每一列</b>按真实方块登记成高度图补丁，
+     * 再登记一块待刷矩形，交给 {@link OverlayRefreshQueue} 按节拍重发。
+     *
+     * <p>为什么必须登记补丁：远景底图来自生成器密度场（{@code SandboxHeightmapFactory}），
+     * 不读真实方块；{@code HeightmapOverlay.resolveTop} 的口径是「雕塑先答、答了就用」。
+     * 所以不登记的话，TNT 炸掉一座山，远景还是那座山。</p>
+     *
+     * <p>列顶用原版高度图 {@code OCEAN_FLOOR} 减一（= 最高固体方块的 y，和城市建造里
+     * {@code surfaceY} 的口径一致），是常数次查询，不逐格下扫。</p>
+     */
+    private static void refreshFarViewAfterExplosion(MinecraftServer server, ServerLevel level,
+                                                     Set<Long> columns,
+                                                     int minX, int minZ, int maxX, int maxZ) {
+        try {
+            int limit = SandboxParams.get().size();
+            for (long key : columns) {
+                int x = (int) (key >> 32);
+                int z = (int) key;
+                // 棋盘外没有沙盘高度图，查了只会读到别的区块甚至触发加载，直接跳过。
+                if (x < 0 || z < 0 || x >= limit || z >= limit) {
+                    continue;
+                }
+                // OCEAN_FLOOR 给的是「第一格空气」的 y，减一才是最高固体方块；
+                // 整列空到底时取地形下限，别把列登记成负数（-1 在补丁口径里是「不答」）。
+                int top = Math.max(GodTools.minSurfaceY(),
+                        level.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z) - 1);
+                SculptService.recordColumnOverride(server, x, z, top);
+            }
+            OverlayRefreshQueue.markRect(Math.max(0, minX), Math.max(0, minZ),
+                    Math.min(limit - 1, maxX), Math.min(limit - 1, maxZ));
+        } catch (Throwable t) {
+            // 远景刷新是附加效果，炸不掉爆炸入账本身
+            LOGGER.warn("[worldbox] 爆炸后刷新远景失败：{}", t.toString());
+        }
     }
 
     public static int flush(MinecraftServer server, int maxRounds) {

@@ -505,6 +505,9 @@ public final class FarTerrainClient {
         drawMeshesWith(modelView, wide, true, !IrisCompat.active());
         if (IrisCompat.active()) {
             IrisLodCompat.drawTerrainLod(map, modelView, wide);
+            // Item 522：远景水改用光影包的 gbuffers_water 程序提交 —— 自绘 LOD 与原版水
+            // 同一套水程序、同一水面高度，波浪按世界坐标算所以接缝连续，不会被切碎。
+            IrisLodCompat.drawWaterLod(map, modelView, wide);
         }
     }
 
