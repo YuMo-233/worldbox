@@ -45,5 +45,5 @@ void main() {
     }
 
     // 色阶同样按「比海面亮、不过曝」定：目标 (95,150,215) 一档。
-    fragColor = vec4(tint * (0.75 + 0.35 * sprite.r), a);
+    fragColor = vec4(tint * (0.95 + 0.45 * sprite.r), a);
 }
