@@ -33,9 +33,9 @@ void main() {
         sprite = texture(Sampler0, (cell * 8.0 + texel + 0.5) / 16.0);
     }
 
-    // 原版水贴图本身是灰的（水色来自群系 tint）。直接用和海面同族的亮水色，明暗由精灵贴图调制；
-    // 第一版直接乘 vColor.rgb（远域深蓝）把水花压成深蓝墙，真图整幅亮度只有海面的 0.62。
-    vec3 tint = vec3(0.52, 0.66, 0.95);
+    // 色相/饱和度优先：水花/水幕块用与幕面同族的饱和水蓝（稍亮一档作泡沫感）。
+    // body 按 1/tint.b 封顶，蓝通道不裁到 1.0，避免被裁成灰白。
+    vec3 tint = vec3(0.36, 0.56, 0.80);
 
     // 水花 / 水幕块同样抬到近不透明：alpha 太低时背景把亮度吃掉，整幅会比海面暗。
     float a = sprite.a * clamp(vColor.a * 5.0, 0.0, 1.0);
@@ -44,6 +44,6 @@ void main() {
         discard;
     }
 
-    // 色阶同样按「比海面亮、不过曝」定：目标 (95,150,215) 一档。
-    fragColor = vec4(tint * (0.95 + 0.45 * sprite.r), a);
+    // body 封顶防裁蓝；sprite.r 调制明暗，保留像素颗粒。
+    fragColor = vec4(tint * min(1.10 + 0.35 * sprite.r, 1.0 / tint.b), a);
 }

@@ -163,8 +163,17 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     lc = float(luma(imgs["p-curtain.png"])[lr].mean())
     lo = float(luma(off)[lr].mean())
     bright_ratio = lc / max(lo, 1e-6)
-    check("水幕比海亮（原版亮水）", bright_ratio >= 1.2,
-          "幕面/海面平均亮度 %.1f/%.1f = %.2f（下限 1.20）" % (lc, lo, bright_ratio))
+    # 色相与亮度绑在同一条判据：幕面必须同时「比海亮」且「够蓝」。
+    # 只抬亮度会把高亮纹素裁到纯白、色调映射压掉饱和度，换来「更亮更灰」——
+    # 郁酱要的是原版水蓝，不是灰。海面 B/R 作色相基准，幕面 B/R 须达到其 60%。
+    cb = imgs["p-curtain.png"][lr]
+    ob = off[lr]
+    br_c = float(cb[..., 2].mean()) / max(float(cb[..., 0].mean()), 1e-6)
+    br_o = float(ob[..., 2].mean()) / max(float(ob[..., 0].mean()), 1e-6)
+    hue_ok = br_c >= 0.6 * br_o
+    check("水幕亮蓝（原版亮水：比海亮且够蓝）", bright_ratio >= 1.2 and hue_ok,
+          "幕面/海面亮度 %.1f/%.1f=%.2f（≥1.20）｜幕面 B/R=%.2f，海面 B/R=%.2f，幕面须 ≥%.2f（海面 60%%）"
+          % (lc, lo, bright_ratio, br_c, br_o, 0.6 * br_o))
 
     check("粒子区存在", n_reg >= 150,
           "只水幕/双开 差分像素=%d（≥150）" % n_reg)
@@ -381,8 +390,23 @@ def selftest(shot: Path, repo: Path):
             arr = np.asarray(Image.open(str(dst / name)).convert("RGB"), dtype=np.float64) * 0.45
             Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(dst / name)
         failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
-        ok = any("水幕比海亮（原版亮水）" == n for n in failed)
+        ok = any("水幕亮蓝（原版亮水：比海亮且够蓝）" == n for n in failed)
         res.append(("反例G 幕面压成深蓝墙", ok,
+                    "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
+
+    # 反例 H：把幕面去饱和（向灰拉）但保持亮度 → 「水幕亮蓝」必须因色相判红。
+    # 这条防的就是上一版「更亮更灰」：亮度还在、只是没了蓝调，必须被拦下。
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td)
+        copy_all(dst)
+        for name in ("p-curtain.png", "p-on.png"):
+            arr = np.asarray(Image.open(str(dst / name)).convert("RGB"), dtype=np.float64)
+            g = luma(arr)[..., None]
+            arr = arr * 0.15 + g * 0.85
+            Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(dst / name)
+        failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
+        ok = any("水幕亮蓝（原版亮水：比海亮且够蓝）" == n for n in failed)
+        res.append(("反例H 幕面去饱和成灰", ok,
                     "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     return res
