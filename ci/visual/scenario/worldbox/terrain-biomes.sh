@@ -44,6 +44,11 @@ check_in_sandbox
 
 echo "== 冻结世界（hud/panel 全关，俯瞰图之间不再动） =="
 srv '/gamemode spectator Dev'
+# 先结束选点阶段（setup go → RUNNING）：选点中 SetupClientState.selecting() 为 true，
+# PlacementOverlay 会铺满合法/非法网格并常驻底部提示条，污染俯瞰图（run 50959711336 实锤）。
+# go 会把 sim speed 置 1，所以必须写在下面那条 sim speed 0 之前。
+srv '/worldbox setup go'
+sleep 3
 srv '/worldbox sim speed 0'
 srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
 srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
@@ -58,15 +63,16 @@ srv '/execute as Dev run worldbox ui territory off'
 srv '/execute as Dev run worldbox ui armies off'
 sleep 12
 
-# 俯瞰机位：y=170 俯视 pitch=75。棋盘中心是 (512,512)（SandboxParams：棋盘占 [0,1024)，中心 size/2），
-# 旧脚本把 0 当棋盘中心，九个机位全落在棋盘角/盘外（run 50649837485 五张纯蓝实锤）。
-# 这里以 (512,512) 为原点取九点，±150 保证每点都在棋盘内且互相错开，能覆盖多块群系与水体。
+# 俯瞰机位：y=380 正俯 pitch=89（进 ORTHO 正交俯瞰档，和 three-cities 的 ORTHO 同款：
+# 俯仰 ≥78° 才进 ORTHO、投影权重才到 1）。旧机位 y=170 pitch=75 还在透视过渡带，
+# 斜视角下体素柱侧壁之间露出 1px 黑缝，九张 nonblack 只有 0.988~0.991（run 50959711336）。
+# 棋盘中心是 (512,512)（SandboxParams：棋盘占 [0,1024)，中心 size/2），以它为原点取九点。
 BOARD_C=512
 shoot_overhead() { # name x z
     # 位置参数统一用 $1/$2/$3：本脚本只有 set -u 没有 -e，函数里引用不存在的
     # $name 会直接 unbound variable 崩掉（run 50586690359 实测），别引入未定义变量。
-    echo "== $1：俯瞰 ($1 在 x=$2 z=$3，y=170 pitch=75) =="
-    tp "$2" 170 "$3" 0 75
+    echo "== $1：俯瞰 ($1 在 x=$2 z=$3，y=380 pitch=89) =="
+    tp "$2" 380 "$3" 0 89
     sleep 12
     # 落盘名必须带 .png：vb_shot 按传入名原样写，门禁按 ${name}.png 找图
     #   （run 50587640850 实锤：不带后缀九张全「缺图」RED）。three-cities.sh 同款惯例。
