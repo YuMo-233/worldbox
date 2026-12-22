@@ -130,24 +130,31 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     reg = region_mask(curtain, on)
     n_reg = int(reg.sum())
 
-    # ---- 像素水块状读感（Item 426 返工新增）：原版水纹素按屏幕像素格铺开，画面里应是成片的
-    # 同色小方块。平滑渐变里相邻像素几乎不会同色，像素水幕里同色块占比很高。 ----
-    def flat_run_ratio(img, mask):
+    # ---- 像素水块状读感（Item 426 返工新增，郁酱要求：画面必须读起来是像素水）----
+    # 度量：硬边率 = 区域里「与右邻或下邻差 >2」的像素占比。原版水纹素按屏幕像素格铺开 →
+    # 画面是硬边小方块，硬边率很高；平滑渐变几乎没有硬边。阈值按云端真实帧标定：
+    #   p-curtain=0.63 p-on=0.63（像素水，云端 2026-12-22 实测）
+    #   高斯模糊 3px=0.11 / 线性渐变=0.00 / 区域外背景=0.04（平滑对照）
+    # 英雄远景帧实测 0.33（格子被距离拉大到 4 格以上，硬边率天然变低），只做非黑判据、不参与本项。
+    def hard_edge_rate(img, mask):
         rgb = img.astype(np.int16)
-        same = np.all(rgb[:, 1:] == rgb[:, :-1], axis=2)
-        m = mask[:, 1:]
-        if not m.any():
+        dx = np.zeros(rgb.shape[:2], dtype=bool)
+        dy = np.zeros(rgb.shape[:2], dtype=bool)
+        dx[:, :-1] = np.abs(rgb[:, 1:] - rgb[:, :-1]).max(axis=2) > 2
+        dy[:-1, :] = np.abs(rgb[1:] - rgb[:-1]).max(axis=2) > 2
+        hard = mask & (dx | dy)
+        if not mask.any():
             return 0.0
-        return float(same[m].mean())
+        return float(hard.sum()) / float(mask.sum())
 
-    PIXEL_FLAT_MIN = 0.35
-    flat = {
-        "curtain": flat_run_ratio(imgs["p-curtain.png"], region_mask(off, imgs["p-curtain.png"])),
-        "on": flat_run_ratio(imgs["p-on.png"], region_mask(off, imgs["p-on.png"])),
+    PIXEL_EDGE_MIN = 0.25
+    edge = {
+        "curtain": hard_edge_rate(imgs["p-curtain.png"], region_mask(off, imgs["p-curtain.png"])),
+        "on": hard_edge_rate(imgs["p-on.png"], region_mask(off, imgs["p-on.png"])),
     }
-    check("像素水块状读感", all(v >= PIXEL_FLAT_MIN for v in flat.values()),
-          "同色相邻像素占比 %s（下限 %.2f）"
-          % (" ".join("%s=%.2f" % (k, v) for k, v in flat.items()), PIXEL_FLAT_MIN))
+    check("像素水块状读感", all(v >= PIXEL_EDGE_MIN for v in edge.values()),
+          "硬边率 %s（下限 %.2f；平滑渐变约 0.00-0.11）"
+          % (" ".join("%s=%.2f" % (k, v) for k, v in edge.items()), PIXEL_EDGE_MIN))
 
     check("粒子区存在", n_reg >= 150,
           "只水幕/双开 差分像素=%d（≥150）" % n_reg)
@@ -342,6 +349,18 @@ def selftest(shot: Path, repo: Path):
         failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
         ok = any("摩尔纹超高频占比" == n for n in failed)
         res.append(("反例E 注入高频竖丝", ok,
+                    "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
+
+    # 反例 F：把水幕帧糊成平滑渐变（模拟回到「一块平滑贴图」的老毛病）→ 像素水块状读感必须判红
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td)
+        copy_all(dst)
+        for name in ("p-curtain.png", "p-on.png"):
+            im = Image.open(str(dst / name)).convert("RGB").filter(ImageFilter.GaussianBlur(3))
+            im.save(dst / name)
+        failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
+        ok = any("像素水块状读感" == n for n in failed)
+        res.append(("反例F 水幕糊成平滑渐变", ok,
                     "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     return res
