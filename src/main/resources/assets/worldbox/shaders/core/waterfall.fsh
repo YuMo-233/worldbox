@@ -60,24 +60,30 @@ void main() {
     // （波长 2.6 / 1.3 / 0.65 格），每档按 fwidth(u) 换算屏幕跨度，落到 4~10px 以下就平滑淡出
     //（带限抗混叠），任何机位都不再出现 1~3px 的抖动条纹。
     float pxPerBlock = 1.0 / max(fwidth(u), 1e-4);
-    float wWide = smoothstep(4.0, 10.0, 2.60 * pxPerBlock);
-    float wMid  = smoothstep(4.0, 10.0, 1.30 * pxPerBlock);
-    float wFine = smoothstep(4.0, 10.0, 0.65 * pxPerBlock);
+    float wWide = smoothstep(3.0, 8.0, 2.60 * pxPerBlock);
+    float wMid  = smoothstep(3.0, 8.0, 1.30 * pxPerBlock);
+    float wFine = smoothstep(3.0, 8.0, 0.65 * pxPerBlock);
     float nWide = noise1((u + layerId * 7.3) / 2.60 + fall * 0.05);
     float nMid  = noise1((u - layerId * 3.7) / 1.30 - fall * 0.08);
     float nFine = noise1((u + layerId * 1.9) / 0.65 + fall * 0.10);
-    float bandSum = 0.50 * wWide + 0.30 * wMid + 0.20 * wFine;
-    float bandVal = (0.50 * wWide * nWide + 0.30 * wMid * nMid + 0.20 * wFine * nFine)
+    float bandSum = 0.34 * wWide + 0.33 * wMid + 0.33 * wFine;
+    float bandVal = (0.34 * wWide * nWide + 0.33 * wMid * nMid + 0.33 * wFine * nFine)
                     / max(bandSum, 1e-3);
     // 所有档都被像素足迹滤掉时（极远全景）退化成平滑水面，而不是发黑或无纹理。
-    float strand = mix(0.5, bandVal, clamp(bandSum / 0.50, 0.0, 1.0));
-    float streak = smoothstep(0.16, 0.84, strand);
+    float strand = mix(0.5, bandVal, clamp(bandSum / 0.34, 0.0, 1.0));
+    float streak = smoothstep(0.22, 0.78, strand);
 
     // 向下流动感：只调制丝的亮度、不移动丝位（丝位掺 t 会把竖丝洗成斜纹、列剖面全塌）。
-    float flowBright = 0.86 + 0.14 * sin(t * 6.5 - fall * 1.5 + layerId * 2.0);
+    float flowBright = 0.82 + 0.18 * sin(t * 6.5 - fall * 1.5 + layerId * 2.0);
     // 沿丝滑动的水团明暗（u 向 2.2 格、t 向 0.2 落差），给丝束分节、避免整齐立柱。
     float churn = vnoise(vec2((u + layerId * 11.0) * 0.45, t * 5.0 - fall * 1.25));
-    streak = clamp(streak * flowBright * (0.84 + 0.16 * churn), 0.0, 1.0);
+    streak = clamp(streak * flowBright * (0.74 + 0.26 * churn), 0.0, 1.0);
+    // 沿丝分节（t 向约 4 格一段的水团，随下落滑动）：竖丝被切成一段段往下滚，方向感更强；
+    // 同样按 fwidth(t) 的像素足迹淡出，极远机位不产生高频拍纹。
+    float pxPerBlockV = 1.0 / max(fwidth(t), 1e-4);
+    float segW = smoothstep(3.0, 8.0, 2.80 * pxPerBlockV);
+    float seg = vnoise(vec2((u + layerId * 5.0) * 0.45, t * 16.0 - fall * 2.2));
+    streak = clamp(streak * mix(1.0, 0.82 + 0.36 * seg, segW), 0.0, 1.0);
 
     // 水沫——肩口翻腾段（t 小的上半截）白色泡沫最重；这是「水翻过海面砸下来」的关键观感。
     float foamNoise = vnoise(vec2(u * 0.085 + layerId * 4.0, t * 5.5 - fall * 1.6));
