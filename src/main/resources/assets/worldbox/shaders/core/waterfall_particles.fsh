@@ -33,11 +33,15 @@ void main() {
         sprite = texture(Sampler0, (cell * 8.0 + texel + 0.5) / 16.0);
     }
 
+    // 原版像素水是亮水。vColor.rgb 是远域水体的深蓝，直接乘会把水花 / 水幕块压成深蓝（近景帧实测
+    // 整幅平均亮度只有海面的 0.62），这里按原版水色向亮水靠，明暗细节由精灵贴图自己给。
+    vec3 tint = mix(vColor.rgb, vec3(0.80, 0.88, 1.0), 0.90);
+
     float a = sprite.a * clamp(vColor.a, 0.0, 1.0);
     // 硬剪裁：低 alpha 整块丢掉，像素硬边、不会在边缘糊出一圈黑。
     if (a < 0.30) {
         discard;
     }
 
-    fragColor = vec4(vColor.rgb * sprite.rgb, a);
+    fragColor = vec4(tint * sprite.rgb, a);
 }
