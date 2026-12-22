@@ -7,8 +7,10 @@
      —— 服务端真的在棋盘外环带铺了原版海水方块，且环带宽就是拍板的 N=32 区块（512 格）；
   2. 日志有 `[worldbox-postfx] post chain 载入` 且至少有首帧与后续帧（n=1 与 n>=100）两条
      `frame n=` 行 —— PostFxLayer 的 PostChain 在光影下仍在每帧跑（后处理器保留）；
-  3. 三张图都能测到探针象限（Item 428 象限探针：Probe>1.5 只把左上 1/4 染洋红）：
-     magenta_frac 落在 [0.15, 0.40] —— 后处理 pass 真的写到了主帧上（不只是日志说跑过）；
+ 3. 三张图都能测到探针象限（Item 428 象限探针：Probe>1.5 只把左上 1/4 染洋红）：
+    magenta_frac 落在 [0.15, 0.40] —— 后处理 pass 真的写到了主帧上（不只是日志说跑过）；
+  3b. Item 522 返工：成品交付图（shots/deliver/iris-*.png，探针关着拍的）四张都要有，
+     magenta_frac < 0.01 —— 给郁酱过目的图里不许再有那块探针紫；
   4. iris-sea.png（站在棋盘外环带的上空俯视海面）：去掉探针洋红像素后，水面像素占比
      water_frac >= 0.25、水面亮度方差 sea_lum_std >= 2.0 —— 环带海水被原版/Iris 水体管线
      渲染出来了（没有水方块的旧对照帧这里只有 0.1278，判红）；
@@ -31,6 +33,7 @@ SEA_FRAC_MIN = 0.25
 SEA_LUM_STD_MIN = 2.0
 PROBE_FRAC_MIN = 0.15
 PROBE_FRAC_MAX = 0.40
+DELIVER_MAGENTA_MAX = 0.01
 RING_WIDTH_BLOCKS = 512
 RING_WIDTH_CHUNKS = 32
 
@@ -155,6 +158,28 @@ def main():
               % (name, m["magenta_frac"], PROBE_FRAC_MIN, PROBE_FRAC_MAX))
 
     sea = stats.get("iris-sea.png")
+
+    # Item 522：成品交付图（探针关掉后拍的，放 shots/deliver/）必须没有探针洋红。
+    deliver_stats = {}
+    deliver_dir = os.path.join(shot_dir, "deliver")
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png"):
+        path = os.path.join(deliver_dir, name)
+        exists = os.path.exists(path) and os.path.getsize(path) > 1000
+        check(exists, "成品交付图存在且非空：%s" % path)
+        if not exists:
+            continue
+        try:
+            with Image.open(path) as img:
+                d_arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+        except Exception as exc:  # noqa: BLE001
+            check(False, "成品交付图 %s 无法解码：%s" % (name, exc))
+            continue
+        dm = sea_metrics(d_arr)
+        deliver_stats[name] = dm
+        check(dm["magenta_frac"] < DELIVER_MAGENTA_MAX,
+              "%s 成品图无探针紫块：magenta_frac=%.4f (<%.2f)"
+              % (name, dm["magenta_frac"], DELIVER_MAGENTA_MAX))
+
     if sea is not None:
         check(sea["water_frac"] >= SEA_FRAC_MIN,
               "海面图量到被渲染的海水：water_frac=%.4f (>=%.2f) blue_mean=%.1f"
@@ -199,9 +224,11 @@ def main():
             "no_failure_markers": not bad_hits,
         },
         "shots": stats,
+        "deliver_shots": deliver_stats,
         "far_band": far_band,
         "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
                        "PROBE_FRAC_MIN": PROBE_FRAC_MIN, "PROBE_FRAC_MAX": PROBE_FRAC_MAX,
+                       "DELIVER_MAGENTA_MAX": DELIVER_MAGENTA_MAX,
                        "RING_WIDTH_BLOCKS": RING_WIDTH_BLOCKS, "RING_WIDTH_CHUNKS": RING_WIDTH_CHUNKS},
         "fails": fails,
     }
