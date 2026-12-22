@@ -1,0 +1,11 @@
+# 临时占位（Item 524）：修复的失败场景是 1024 档 GameTest，但 ci-scope 把
+# build 包改动（ArchigenxHouses/CityLayout）判为 scoped（只跑 512 档）。本文件让
+# 这次 diff 命中基础层（.github/workflows/ 前缀），使 Build & GameTest 正式门禁
+# 按 full 跑满 512+1024 两档，好亲验 1024 档看门狗不再判死。
+name: item524-gate-placeholder
+on: workflow_dispatch
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo placeholder

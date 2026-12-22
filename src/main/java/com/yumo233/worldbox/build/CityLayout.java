@@ -800,13 +800,22 @@ public final class CityLayout {
          * 宅基地表是固定的：外形只由 (seed, cityId, tier) 决定，跟人口无关。
          * 人口只决定「填前几个槽」，所以人口涨了只是后面几个槽开始盖房，已有的房子一寸不动。
          */
-       private void buildHouses(int wanted) {
-            List<CityPlan.Building> buildings = cityPlan.buildings();
-            int limit = Math.min(wanted, buildings.size());
-            for (int i = 0; i < limit; i++) {
-                placeHouse(buildings.get(i));
-            }
-        }
+              private void buildHouses(int wanted) {
+           List<CityPlan.Building> buildings = cityPlan.buildings();
+           int limit = Math.min(wanted, buildings.size());
+           // Item 524：整批要盖的房先在后台并行跑完 ONNX 推理（主线程 join 排空），
+           // 随后 placeHouse 逐栋命中 GENERATED 缓存；几何与逐栋串行完全一致。
+           if (limit > 0) {
+               int[] indices = new int[limit];
+               for (int i = 0; i < limit; i++) {
+                   indices[i] = buildings.get(i).index();
+               }
+               ArchigenxHouses.prewarm(tier, indices);
+           }
+           for (int i = 0; i < limit; i++) {
+               placeHouse(buildings.get(i));
+           }
+       }
 
         private void placeHouse(CityPlan.Building plot) {
             int minX = plot.minX();

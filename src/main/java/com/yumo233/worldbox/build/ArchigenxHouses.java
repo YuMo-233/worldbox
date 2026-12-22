@@ -5,6 +5,10 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +64,15 @@ public final class ArchigenxHouses {
     /** seed → blueprint。只跟种子有关，跨栋可缓存。 */
     private static final ConcurrentHashMap<Long, JsonArray> BLUEPRINTS = new ConcurrentHashMap<>();
 
+    /** Item 524：房屋几何并行预热用的后台线程池（守护线程，只做纯计算、不碰世界）。 */
+    private static final ExecutorService GEN_POOL = Executors.newFixedThreadPool(
+            Math.max(1, Math.min(Runtime.getRuntime().availableProcessors(), 8)),
+            r -> {
+                Thread t = new Thread(r, "worldbox-archigenx-gen");
+                t.setDaemon(true);
+                return t;
+            });
+
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
         return TEMPLATE_BY_TIER[t];
@@ -81,6 +94,67 @@ public final class ArchigenxHouses {
         return h;
     }
 
+    /**
+     * Item 524：把一批 (tier, index) 的房屋几何并行预热进 {@link #GENERATED} 缓存。
+     *
+     * <p>根因：1024 档 GameTest 一帧规划 32 栋房，{@code place()} 的
+     * {@code GENERATED.computeIfAbsent((tier,index,facadeWidth))} 每栋 index 递增必 miss，
+     * 单栋 ONNX 推理 2~4s，32 栋全在服务端主线程同步跑，单条 tick 超过看门狗 180s 判死。
+     * 这里在摆房之前把整批 index 丢到后台线程池并行推理，主线程 join 排空后 {@code place()}
+     * 全部命中缓存；几何与逐栋串行完全一致，产品外观/生成质量不变。</p>
+     *
+     * <p>ONNX 模型装载只在首次 {@code blueprint} 发生（约 4s、129MB，且非并发安全），
+     * 所以第一栋在调用线程同步生成先把 session 装好，其余栋才是对已装载 session 的并发推理
+     * （{@code OrtSession.run} 线程安全）。</p>
+     */
+    public static void prewarm(int tier, int[] indices) {
+        if (indices == null || indices.length == 0) {
+            return;
+        }
+        String templateId = templateId(tier);
+        int facadeWidth = primaryFacadeWidth(templateId);
+        List<Integer> missing = new ArrayList<>();
+        for (int index : indices) {
+            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth))) {
+                missing.add(index);
+            }
+        }
+        if (missing.isEmpty()) {
+            return;
+        }
+        // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
+        int first = missing.get(0);
+        GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth),
+                k -> generate(houseSeed(tier, first), templateId, tier));
+        if (missing.size() == 1) {
+            return;
+        }
+        List<Future<?>> futures = new ArrayList<>(missing.size() - 1);
+        for (int i = 1; i < missing.size(); i++) {
+            int index = missing.get(i);
+            long key = memoKey(tier, index, facadeWidth);
+            long seed = houseSeed(tier, index);
+            futures.add(GEN_POOL.submit(
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier))));
+        }
+        try {
+            for (Future<?> f : futures) {
+                f.get();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            for (Future<?> f : futures) {
+                f.cancel(true);
+            }
+            throw new IllegalStateException("[archigenx] 并行预热被中断", e);
+        } catch (ExecutionException e) {
+            for (Future<?> f : futures) {
+                f.cancel(true);
+            }
+            // generate() 自己会吞异常返回空列表；真冒出执行期异常就当场抛出，绝不留半热缓存当成功。
+            throw new IllegalStateException("[archigenx] 并行预热失败", e.getCause());
+        }
+    }
     private static JsonArray blueprint(long seed) {
         return BLUEPRINTS.computeIfAbsent(seed, s -> {
             try {
