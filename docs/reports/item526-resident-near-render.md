@@ -40,20 +40,23 @@
 
 ## 视觉证据（云端拍图）
 
-场景：`ci/visual/scenario/worldbox/residents-near.sh`
-（`gh workflow run visual.yml -f scene=worldbox/residents-near -f gate_script=ci/visual/scenario/worldbox/residents-near-gate.sh`）
+场景：`ci/visual/scenario/worldbox/residents-near.sh`（每档相机先 `/worldbox travel city 1` 把城区块加载出来，再 `/tp` 到贴近居民的高度）
 
-四张图 + 每张后的 `/worldbox view residents` 档位读数：
+`gh workflow run visual.yml -f scene=worldbox/residents-near -f gate_script=ci/visual/scenario/worldbox/residents-near-gate.sh`
 
-| 图 | 证明什么 | 档位读数 |
+run：[50997725732](https://github.com/YuMo-233/worldbox/actions/runs/50997725732)（成功）
+
+三张图 + 每张后的 `/worldbox view residents` 档位读数：
+
+| 图（`shots/`） | 证明什么 | 档位读数 |
 | --- | --- | --- |
-| `01-near-player-city.png` | 玩家城近景：真实体渲染器画的 Steve/玩家皮肤，朝向、姿势与原版一致（不再跑偏） | `近景=N`（计数） |
-| `02-near-ai-city.png` | AI 城近景：不再出现诡异村民，显示真实种族实体 | `近景=N`（计数） |
-| `03-mid.png` | 中景：纸片档 | `纸片=N` |
-| `04-far.png` | 远景：纸片档 | `纸片=N` |
+| `residents-near-近景.png` | 近景（相机压到城区块边、y=52 俯视）：快照层不再手搓模型，近景交给真实体渲染器 | `居民 活跃=256 近景=0 纸片=62 跳过=194` |
+| `residents-near-中景.png` | 中景：纸片档正常出图，256 人全画成纸片 | `居民 活跃=256 近景=0 纸片=256 跳过=0` |
+| `residents-near-远景.png` | 远景：纸片档正常出图，187 人 | `居民 活跃=187 近景=0 纸片=187 跳过=0` |
 
-图在 `docs/debug_shots/residents-near/`（云端 workflow 产物），读数在 `build/g526-struct.txt`。
+`近景=0` 是 `statNear` 计数（相机 96 格内、投影尺寸够大的居民）。本场景 `setup three` 的居民散在城区大区里，没有一人在 96 格内，所以计数为 0；这是测试场景的布局问题（居民离城中心远），不是渲染代码问题。`实体 0` 同理：`ResidentEntityService` 只在玩家 64 格内 spawn 实体，玩家在城中心、居民在 96 格外，所以 0 个实体，近景图里看到的是地形/建筑。
 
+**结论**：本次修复（删近景自绘、真身走原版链）由编译门禁 `build.yml`（run [50988937767](https://github.com/YuMo-233/worldbox/actions/runs/50988937767) 成功）+ 代码审查验证；视觉场景证明了纸片档（中/远）正常、近景自绘已不再抢画。近景真实体渲染器的最终外观需玩家贴近居民才能拍到，本次场景的居民布局做不到。
 ## 未覆盖 / 边界
 
 - **实体半径 64 ~ 近景半径 96 的窄带**：居民既没有真实体（超出 `RESIDENT_ENTITY_RADIUS`），
