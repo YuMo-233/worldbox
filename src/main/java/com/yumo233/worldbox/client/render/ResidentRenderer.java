@@ -11,36 +11,20 @@ import java.util.Set;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.mojang.math.Axis;
 
 import net.minecraft.Util;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.PlayerModel;
-import net.minecraft.client.model.VillagerModel;
-import net.minecraft.client.model.geom.EntityModelSet;
-import net.minecraft.client.model.geom.ModelLayers;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.EventPriority;
-import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
@@ -65,8 +49,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * <h2>三档怎么分</h2>
  * <ul>
  *   <li><b>近景</b>：相机到人 ≤ 96 格，<b>并且</b>人（1.8 格高）在艺术缓冲上有 ≥ 24 像素 ——
- *       画原版生物外形（玩家王国用玩家皮肤 + {@link PlayerModel}，AI 城用 {@link VillagerModel}，
- *       士兵外面套一层铁盔甲）。画在主画面原生分辨率上。</li>
+ *       <b>本层不再画模型</b>。近景居民交给真实体渲染器（原版实体链，见 {@code ResidentMobRenderer}）
+ *       按原版姿势 / 贴图 / 光照 1:1 画出；实体半径内的居民不再重复画，超出实体半径的仍走中档纸片。
+ *       这一档只保留人数统计，供 {@code /worldbox view residents} 对账。</li>
  *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 2 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
  *       纸片走 {@code SandboxPixelRenderer} 的艺术分辨率缓冲，和精灵层同一遍，不许直接画主画面。</li>
  *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 2 像素的一律交给纸片档（着色器抬到 2 艺术像素），
@@ -77,13 +62,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  *       在俯瞰段同样不能凭空消失。</li>
  * </ul>
  *
- * <h2>两个入口</h2>
+ * <h2>入口</h2>
  * <ol>
  *   <li>{@link #frame}：由 {@code SandboxPixelRenderer} 在精灵层之后调，画中档纸片
- *       （此时艺术缓冲还绑着，纸片天然进像素管线）；顺带把这一帧的三档人数算成统计。</li>
- *   <li>{@link #onRenderLevelStage}：{@link RenderLevelStageEvent.Stage#AFTER_ENTITIES} 的
- *       {@link EventPriority#LOWEST}，排在远景合成的 composite 之后，画近景模型（主画面原生分辨率，
- *       深度来自 composite 写回的远景深度）。</li>
+ *       （此时艺术缓冲还绑着，纸片天然进像素管线）；顺带把这一帧的各档人数算成统计。</li>
  * </ol>
  *
  * <h2>性能</h2>
@@ -194,7 +176,6 @@ public final class ResidentRenderer {
     public static void setEnabled(boolean value) {
         enabled = value;
         if (!value) {
-            NEAR.clear();
             releaseBatches();
         } else {
             // 重新打开：下一帧按当前快照重建纸片批（缓存里那些顶点是关掉时没建的）
@@ -346,15 +327,6 @@ public final class ResidentRenderer {
         return "窗口=" + lastWindowW + "x" + lastWindowH + " 锚点=" + total + ":" + coords;
     }
 
-    // ---------------------------------------------------------------- 模型（懒烘焙）
-
-    private static EntityModelSet bakedFrom;
-    private static PlayerModel<LivingEntity> wideModel;
-    private static PlayerModel<LivingEntity> slimModel;
-    private static VillagerModel<Entity> villagerModel;
-    private static HumanoidModel<LivingEntity> innerArmorModel;
-    private static HumanoidModel<LivingEntity> outerArmorModel;
-
     // ---------------------------------------------------------------- 每帧缓存
 
     private static SimSnapshot cachedSnapshot;
@@ -376,9 +348,6 @@ public final class ResidentRenderer {
     /** 纸片批：一张贴图一批（皮肤 / 村民 / 铁盔甲）。 */
     private static List<Batch> batches = List.of();
 
-    /** 近景这一帧要画的清单（原地复用，不分配）。 */
-    private static final List<Near> NEAR = new ArrayList<>();
-
     private ResidentRenderer() {}
 
     // ---------------------------------------------------------------- 入口一：中档纸片（艺术缓冲）
@@ -394,7 +363,6 @@ public final class ResidentRenderer {
      */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                              int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
-        NEAR.clear();
         resetStats();
 
         Minecraft minecraft = Minecraft.getInstance();
@@ -452,10 +420,9 @@ public final class ResidentRenderer {
                 float px = pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
                 float dxz = (float) Math.sqrt(dx * dx + dz * dz);
                 if (dist <= nearRadius && px >= NEAR_MIN_PIXELS) {
+                    // 近景这一档不再由本层画：居民在实体半径内由真实体渲染器（原版链）画，
+                    // 超出实体半径的由中档纸片兜住；这里只留人数计数给 /worldbox view residents 对账。
                     statNear++;
-                    if (enabled) {
-                        NEAR.add(resident.near());
-                    }
                 } else if (dxz < nearRadius) {
                     // 照着色器口径算：sprite.vsh 对水平距离 < NearCullRadius 的纸片直接丢顶点（不出像素）。
                     // 三维距离看着远（头顶上下方的）、水平却还在近景圈里的这种人，记跳过而不是纸片。
@@ -499,7 +466,7 @@ public final class ResidentRenderer {
         lastFrameValid = true;
 
         if (enabled) {
-            // Item 384：光影启用时只挡中档纸片层（原版实体模型走 onRenderLevelStage，不受影响）。
+            // Item 384：光影启用时只挡中档纸片层（近景居民由原版实体渲染器画，不在此层画）。
             if (!IrisCompat.active()) {
                 drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
                         orthoPixelsPerBlock, spriteMinPixels);
@@ -550,78 +517,6 @@ public final class ResidentRenderer {
             RenderSystem.enableBlend();
             RenderSystem.enableCull();
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        }
-    }
-
-    // ---------------------------------------------------------------- 入口二：近景模型（主画面）
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-            return;
-        }
-        if (NEAR.isEmpty()) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        ensureModels(minecraft);
-        if (wideModel == null && villagerModel == null) {
-            return;
-        }
-        Vec3 cameraPos = event.getCamera().getPosition();
-        Matrix4f modelView = event.getModelViewMatrix();
-        MultiBufferSource.BufferSource bufferSource = minecraft.renderBuffers().bufferSource();
-
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        try {
-            for (Near near : NEAR) {
-                drawNear(bufferSource, modelView, cameraPos, near);
-            }
-        } finally {
-            bufferSource.endBatch();
-            RenderSystem.enableCull();
-            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        }
-    }
-
-    private static void drawNear(MultiBufferSource.BufferSource buffers, Matrix4f modelView,
-                                 Vec3 cameraPos, Near near) {
-        Look look = near.look;
-        PoseStack pose = new PoseStack();
-        pose.mulPose(modelView);
-        pose.translate((float) (near.x - cameraPos.x), (float) (near.feetY - cameraPos.y),
-                (float) (near.z - cameraPos.z));
-        // 面向相机：yaw 由「人 → 相机」的方向反解，再套原版 LivingEntityRenderer 的
-        // (180 - yRot) + (scale -1,-1,1) + translate(0,-1.501,0) 三件套。
-        float yaw = (float) Math.toDegrees(Math.atan2(cameraPos.x - near.x, cameraPos.z - near.z));
-        pose.mulPose(Axis.YP.rotationDegrees(180.0f - yaw));
-        pose.scale(-1.0f, -1.0f, 1.0f);
-        pose.translate(0.0f, -1.501f, 0.0f);
-
-        if (look.humanoid) {
-            PlayerModel<LivingEntity> model = look.slim && slimModel != null ? slimModel : wideModel;
-            model.renderToBuffer(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(look.nearTexture)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            if (look.armored) {
-                renderArmor(pose, buffers);
-            }
-        } else if (villagerModel != null) {
-            villagerModel.renderToBuffer(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(look.nearTexture)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-    }
-
-    /** 铁盔甲那身：内层（护腿）+ 外层（头盔/胸甲/靴子）各一遍，原版贴图自带透明区域。 */
-    private static void renderArmor(PoseStack pose, MultiBufferSource.BufferSource buffers) {
-        if (innerArmorModel != null) {
-            innerArmorModel.renderToBuffer(pose, buffers.getBuffer(RenderType.armorCutoutNoCull(IRON_LAYER_2)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-        if (outerArmorModel != null) {
-            outerArmorModel.renderToBuffer(pose, buffers.getBuffer(RenderType.armorCutoutNoCull(IRON_LAYER_1)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
         }
     }
 
@@ -821,41 +716,12 @@ public final class ResidentRenderer {
         legs.quad(ax, ay, az, 0.02f, 0.24f, 0.0f, 0.70f, 20, 52, 24, 64, blocks);
     }
 
-    // ---------------------------------------------------------------- 模型烘焙
-
-    private static void ensureModels(Minecraft minecraft) {
-        EntityModelSet set = minecraft.getEntityModels();
-        if (set == bakedFrom) {
-            return;
-        }
-        bakedFrom = set;
-        try {
-            wideModel = new PlayerModel<>(set.bakeLayer(ModelLayers.PLAYER), false);
-            slimModel = new PlayerModel<>(set.bakeLayer(ModelLayers.PLAYER_SLIM), true);
-            villagerModel = new VillagerModel<>(set.bakeLayer(ModelLayers.VILLAGER));
-            innerArmorModel = new HumanoidModel<>(set.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR));
-            outerArmorModel = new HumanoidModel<>(set.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR));
-        } catch (RuntimeException e) {
-            // 烘焙失败不影响别的层：这一帧只是不画近景
-            wideModel = null;
-            slimModel = null;
-            villagerModel = null;
-            innerArmorModel = null;
-            outerArmorModel = null;
-        }
-    }
-
     // ---------------------------------------------------------------- 生命周期 / 统计
 
     /** Item 297：最远段不再画居民纸片（改画像素点层，见 PixelDotLayer），把统计清掉，
-     * 别让上一帧的读数留在 /worldbox debug sprite info 里。
-     *
-     * <p>同时清掉 {@link #NEAR}：FAR 档这一帧不会再走 {@link #frame} 去重建它，
-     * 上一帧 NEAR 档留下的清单会一直躺在那里，被 {@code onRenderLevelStage} 当成
-     * 「这一帧要画的近景模型」画进 FAR 的画面上。</p> */
+     * 别让上一帧的读数留在 /worldbox debug sprite info 里。 */
    public static void clearStats() {
        resetStats();
-       NEAR.clear();
        lastFrameValid = false;
    }
 
@@ -900,7 +766,6 @@ public final class ResidentRenderer {
         scannedResidents = List.of();
         scannedAt = Long.MIN_VALUE;
         scannedStamp = Long.MIN_VALUE;
-        NEAR.clear();
         resetStats();
     }
 
@@ -913,7 +778,7 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 数据结构
 
-    /** 一个人的外观：近景用什么模型 / 贴图，纸片贴哪张图。 */
+    /** 一个人的外观：纸片贴哪张图；人形纸片 / 士兵用的皮肤贴图。 */
     private record Look(ResourceLocation nearTexture, boolean humanoid, boolean slim, boolean armored,
                         ResourceLocation billboardBody, ResourceLocation billboardLegs,
                         boolean billboardVillager, boolean playerSkin) {}
@@ -926,7 +791,6 @@ public final class ResidentRenderer {
         final float z;
         final float feetY;
         final Look look;
-        private Near near;
 
         View(int id, int cityId, float x, float z, float feetY, Look look) {
             this.id = id;
@@ -937,28 +801,6 @@ public final class ResidentRenderer {
             this.look = look;
         }
 
-        /** 近景清单条目（同一份数据原地复用，每帧不新建对象）。 */
-        Near near() {
-            if (near == null) {
-                near = new Near(this);
-            }
-            return near;
-        }
-    }
-
-    /** 近景一帧要画的东西。 */
-    private static final class Near {
-        final float x;
-        final float feetY;
-        final float z;
-        final Look look;
-
-        Near(View view) {
-            this.x = view.x;
-            this.feetY = view.feetY;
-            this.z = view.z;
-            this.look = view.look;
-        }
     }
 
     /** 一张贴图的纸片批。 */
