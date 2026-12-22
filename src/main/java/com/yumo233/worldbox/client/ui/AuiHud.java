@@ -703,6 +703,13 @@ public final class AuiHud {
                 .executes(context -> setHudMotion(context.getSource(), !hudMotion))
                 .then(Commands.literal("on").executes(context -> setHudMotion(context.getSource(), true)))
                 .then(Commands.literal("off").executes(context -> setHudMotion(context.getSource(), false)));
+        // Item 415：视觉证据探针——把展开进度钉死在 mid(0.5)/full(1.0)，云端拍「展开中/收起中」
+        // 中间帧用；off / 无参解除。只在动效开启时生效，减少动效下 update() 先走 snap，探针被忽略。
+        LiteralArgumentBuilder<CommandSourceStack> motionhold = Commands.literal("motionhold")
+                .executes(context -> setProbeHold(context.getSource(), -1.0d))
+                .then(Commands.literal("mid").executes(context -> setProbeHold(context.getSource(), 0.5d)))
+                .then(Commands.literal("full").executes(context -> setProbeHold(context.getSource(), 1.0d)))
+                .then(Commands.literal("off").executes(context -> setProbeHold(context.getSource(), -1.0d)));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -713,13 +720,13 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion).then(motionhold))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion).build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).then(reveal).then(motion).then(motionhold).build());
         } else {
             if (ui.getChild("rects") == null) {
                 ui.addChild(rects.build());
@@ -735,6 +742,9 @@ public final class AuiHud {
             }
             if (ui.getChild("motion") == null) {
                 ui.addChild(motion.build());
+            }
+            if (ui.getChild("motionhold") == null) {
+                ui.addChild(motionhold.build());
             }
         }
         if (worldbox.getChild("godpanel") == null) {
@@ -824,6 +834,16 @@ public final class AuiHud {
                 document.body.getClassList().add("wb-reduce-motion");
             }
         }
+    }
+
+    /** {@code /worldbox ui motionhold mid|full|off}：Item 415 视觉证据探针，把展开进度钉死，
+     *  方便云端拍「展开中/收起中」中间帧。只在动效开启时生效；减少动效下 update() 先走 snap，
+     *  探针被忽略（正好证明 0ms 回退）。正常游玩没人调它，行为不变。 */
+    private static int setProbeHold(CommandSourceStack source, double progress) {
+        HudReveal.holdProbe(progress);
+        WorldBoxMod.LOGGER.info("[worldbox] MOTIONHOLD progress={}", progress);
+        source.sendSuccess(() -> Component.literal("展开进度探针：" + (progress < 0.0d ? "解除" : "钉在 " + progress)), false);
+        return 1;
     }
 
     /** 逐文档打印视口 + body + 各浮层根 + 各行的包围盒；单行 ASCII，方便脚本 grep。 */
