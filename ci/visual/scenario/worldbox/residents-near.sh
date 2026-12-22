@@ -9,7 +9,9 @@
 # 相机贴近城区拍近景，再拉到中景、远景各一张；每档打印 /worldbox view residents 的档位读数。
 # 期望：近景档 近景>0（居民在 96 格内），画面里是正常的真实体，而不是叠一层村民/PlayerModel。
 #
-# 用法：ci/visual/scenario/worldbox/residents-near.sh [输出目录]
+# 用法：ci/visual/scenario/worldbox/residents-near.sh [lang]
+# 注意：$1 是 visual.yml 传来的 lang（en_us|zh_cn），**不能当输出目录**——
+# 那样图会落到 <repo>/zh_cn/ 下、artifact 上传不到（2026-12-09 实踩，见 three-cities.sh 头注）。
 set -uo pipefail
 
 # [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
@@ -21,58 +23,84 @@ export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/residents-near}}"
+OUT="${VB_SHOT_DIR:-docs/debug_shots/residents-near}"
 mkdir -p "$OUT"
 STRUCT="${VB_OUT_DIR:-build}/residents-near-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
 : > "$STRUCT"
+LOG="${VB_RUN_LOG:-build/visual-client.log}"
 echo "== Item 526 居民近景场景：图写到 $OUT，读数写到 $STRUCT =="
+
+# 只读「命令之后新增」的日志行：先记当前行数，命令后只 tail 新增段，避免读到上一档的旧行。
+mark() { wc -l < "$LOG" 2>/dev/null || echo 0; }
+after() { local from="$1"; shift; tail -n "+$((from + 1))" "$LOG" 2>/dev/null | grep -a -- "$@"; }
 
 WORLD="${VB_WORLD_NAME:-visual-spike}"
 SEED="${VB_WORLD_SEED:-20261206}"
-stage_tag="residents-near"
 
-assert_scene "Item 526 近景=真实体"
+# 建世界 -> 进沙盘 -> 冻结（与 three-cities.sh 主流程同口径；setup three 需要沙盘里的 sim 已起）。
+echo "== 建世界（种子 $SEED，创造） =="
+VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+echo
+sleep 3
+echo "== 进沙盘维度 =="
+srv '/execute as @a run worldbox enter'
+sleep 5
+wait_in_sandbox || true
+check_in_sandbox
+echo "== 冻结世界（时间 / 天气 / 旁观） =="
+srv '/gamemode spectator Dev'
+srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+srv '/execute in worldbox:sandbox run time set 6000'
+srv '/execute in worldbox:sandbox run weather clear'
+
+# 三国开局：三座 AI 城（城里有名册居民）。
+m=$(mark)
 srv "/worldbox setup three $SEED"
-srv "/worldbox sim tick 40"
+srv '/worldbox sim tick 40'
+sleep 3
 
 # 解析 setup three 日志里的第一座城坐标：`... 3 城 城名#id(x,z) ...`。
-HIT=$(diag_lines "setup three 完成" | head -1)
+HIT=$(after "$m" 'setup three 完成' | head -1)
 COORD=$(printf "%s" "$HIT" | grep -oaE "\(-?[0-9]+,-?[0-9]+\)" | head -1)
 AI_X=${COORD#(}; AI_X=${AI_X%,*}
 AI_Z=${COORD#*,}; AI_Z=${AI_Z%)}
 if [ -z "${AI_X:-}" ] || [ -z "${AI_Z:-}" ]; then
-    echo "[526] 城坐标解析失败，日志行：$HIT" >&2
+    echo "[526] 城坐标解析失败，日志行：${HIT:-<无>}" >&2
     exit 1
 fi
 echo "[526] 第一座城坐标：($AI_X, $AI_Z)"
 
-# 相机：近景贴到城东南 20 格、抬到 105 格俯视城区；中景 80 格；远景 200 格。
-NEAR_X=$((AI_X + 20)); NEAR_Y=105; NEAR_Z=$((AI_Z + 20)); NEAR_YAW=135; NEAR_PITCH=35
-MID_X=$((AI_X + 80)); MID_Y=125; MID_Z=$((AI_Z + 80)); MID_YAW=135; MID_PITCH=28
-FAR_X=$((AI_X + 200)); FAR_Y=170; FAR_Z=$((AI_Z + 200)); FAR_YAW=135; FAR_PITCH=25
-
 # 确保快照层开着（默认 on，这里显式写一遍防上次会话残留 off）。
-srv "/worldbox view residents on"
+srv '/worldbox view residents on'
+sleep 2
 
-shot_tier() { # <档位名> <x> <y> <z> <yaw> <pitch>
-    local name="$1" x="$2" y="$3" z="$4" yaw="$5" pitch="$6"
-    tp "$x" "$y" "$z" "$yaw" "$pitch"
+shot_tier() { # <档位名> <dx> <dy> <dz> <yaw> <pitch>
+    local name="$1" dx="$2" dy="$3" dz="$4" yaw="$5" pitch="$6" m
+    tp "$((AI_X + dx))" "$dy" "$((AI_Z + dz))" "$yaw" "$pitch"
     wait_in_sandbox
-    cli "worldbox view residents"
-    sleep 1
+    sleep 3
+    m=$(mark)
+    cli '/worldbox view residents'
+    sleep 2
     printf "档位-%s\t" "$name" >> "$STRUCT"
-    diag_lines "[worldbox] 居民 " >> "$STRUCT"
-    shot "$name"
+    after "$m" '居民 活跃=' | head -1 >> "$STRUCT"
+    shot_valid "residents-near-$name.png"
 }
 
-shot_tier "近景" "$NEAR_X" "$NEAR_Y" "$NEAR_Z" "$NEAR_YAW" "$NEAR_PITCH"
-shot_tier "中景" "$MID_X" "$MID_Y" "$MID_Z" "$MID_YAW" "$MID_PITCH"
-shot_tier "远景" "$FAR_X" "$FAR_Y" "$FAR_Z" "$FAR_YAW" "$FAR_PITCH"
+# 三档机位：近景贴城 20 格俯视、中景 80 格、远景 200 格。
+shot_tier "近景" 20 105 20 135 35
+shot_tier "中景" 80 125 80 135 28
+shot_tier "远景" 200 170 200 135 25
 
 # 实体层读数：实体 N · 上限 C · 半径 R格 · 名册 M 人。
+m=$(mark)
+srv '/worldbox residents count'
+sleep 2
 printf "名册\t" >> "$STRUCT"
-diag_lines "residents count" >> "$STRUCT"
+after "$m" '实体 ' | head -1 >> "$STRUCT"
 
+dump_diag '  收尾'
 echo "== Item 526 场景完成：$(ls "$OUT"/*.png 2>/dev/null | wc -l) 张图 =="
-
