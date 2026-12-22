@@ -511,7 +511,9 @@ public class M6GameTest {
         String warPair = "";
         int cityCountAtWar = 0;
 
-        for (int step = 0; step < 300; step++) {
+        // Item 448 返工：建成区半径抬大后落点与外交节奏都变了（TENSION/WAR 整体后移 80~90 天），
+        // 300 天预算看不到出兵；抬到 480 天，判据本身不变（先 TENSION、再 WAR、再出兵）。
+        for (int step = 0; step < 480; step++) {
             sim.tick();
             int day = (int) sim.day();
             if (tensionDay < 0 || warDay < 0) {
@@ -556,11 +558,11 @@ public class M6GameTest {
                 armyStrength, cityCountAtWar, sim.cities().size());
 
         if (tensionDay <= 0) {
-            throw new AssertionError("M6b-1 " + PINNED_BOARD + " 盘 300 天内没有一对国家进过 TENSION（落点 "
+            throw new AssertionError("M6b-1 " + PINNED_BOARD + " 盘 480 天内没有一对国家进过 TENSION（落点 "
                     + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(actualPopulations) + "）");
         }
         if (warDay <= 0) {
-            throw new AssertionError("M6b-2 " + PINNED_BOARD + " 盘 300 天内没有一对国家进到 WAR（TENSION 第 "
+            throw new AssertionError("M6b-2 " + PINNED_BOARD + " 盘 480 天内没有一对国家进到 WAR（TENSION 第 "
                     + tensionDay + " 天 " + tensionPair + "）");
         }
         if (armyDay <= 0) {
@@ -664,15 +666,17 @@ public class M6GameTest {
     }
 
     /**
-     * 「如果被垫了平台，会露出马脚」的那一圈列：切比雪夫半径 24~28、8 个方向，
-     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占半径 23 一带）。
+     * 「如果被垫了平台，会露出马脚」的那一圈列：紧贴城墙外（wallRadius(2)+3 起共 5 圈）、8 个方向，
+     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占城墙外缘一带）。
      * tier2 没有平台，这一圈本来就该是纯原始地形。
      */
     private static List<int[]> platformRing(int cx, int cz, int boardSize) {
         List<CityPlots.FarmSlot> farms = CityPlots.farmSlots(2, cx, cz);
         int wallReach = CityPlots.wallRadius(2) + 2;
         List<int[]> out = new ArrayList<>();
-        for (int radius = 24; radius <= 28; radius++) {
+        // Item 448 返工：建成区半径从 10/16/42/62 抬到 36/41/66/82，原来写死的 24~28 圈整圈落在
+        // 城墙内，被 wallReach 扣光 → 抽查带 0 列。改成贴着城墙外缘取样，半径跟着 tier 走。
+        for (int radius = wallReach + 1; radius <= wallReach + 5; radius++) {
             for (int i = 0; i < 8; i++) {
                 double angle = 2 * Math.PI * i / 8;
                 int x = cx + (int) Math.round(Math.cos(angle) * radius);
@@ -777,7 +781,8 @@ public class M6GameTest {
     // ------------------------------------------------------------ 区块预热（与 #305 / CityPlateGameTest 同款）
 
     /**
-     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 32 格，
+     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 57 格
+     * （Item 448 返工把建成区半径抬到 36/41/66/82 之前是 32 格），
      * 而建造器落笔前会确认「本块 + 上下左右四邻区块」都生成好了，再多留一个区块（16 格）余量。
      * #305 给单城落点用的是 ±32，m6 三城带农田，放宽到 48。
      */

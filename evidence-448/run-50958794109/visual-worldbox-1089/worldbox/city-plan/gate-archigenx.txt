@@ -1,5 +1,0 @@
-Item 448 ArchiGenX 房屋视觉判据：4 条失败
-FAIL tier4 建城铺满：已铺 None/None
-FAIL tier4 路网显示率 0.000 ≥ 0.99
-FAIL tier4 围墙显示率 0.000 ≥ 0.99
-FAIL tier4 房屋显示率 0.000 ≥ 0.99
