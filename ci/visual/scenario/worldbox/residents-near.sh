@@ -96,10 +96,31 @@ shot_tier() { # <档位名> <dx> <dy> <dz> <yaw> <pitch>
 }
 
 # 三档机位：近景贴城 20 格俯视、中景 80 格、远景 200 格。
-# travel city 先把人送到城中心并把该区块加载出来（tp 到未加载区块会被拒），
+# travel city 把人送到城中心并把该区块加载出来（tp 到未加载区块会被拒），
 # 再把相机压到贴近居民的高度（地面 y≈42，相机 y=50 俯视，居民在 96 格近景半径内）。
-srv '/worldbox travel city 1'
-sleep 3
+# 注意：travel city 要玩家当执行者（源码里取 source.getPlayer()），控制台直发会被
+# 「这条指令要玩家来执行」静默挡掉——HTTP 照样回 ok:true 但 count=0，相机钉在出生点
+# （run 51010263542 实测）。所以用 execute as @a 包一层，发完用名牌诊断的相机 x/z 核对
+# 是否真的到了城中心，没到就用实测可靠的 tp 补送。
+srv '/execute as @a run worldbox travel city 1'
+sleep 4
+
+city_center_reached() {
+    # 相机 x/z 落在城中心 ±12 格内算到位；y 不核对（travel 的俯瞰落点高度随地形变）。
+    local cam cx cz dx dz
+    cam=$(diag_tail | sed -nE 's/.*相机 (-?[0-9]+)\/(-?[0-9]+)\/(-?[0-9]+).*/\1 \2 \3/p')
+    [ -n "$cam" ] || return 1
+    set -- $cam
+    cx=$1; cz=$3
+    dx=$(( cx > AI_X ? cx - AI_X : AI_X - cx ))
+    dz=$(( cz > AI_Z ? cz - AI_Z : AI_Z - cz ))
+    echo "  城中心核对：相机 x=$cx z=$cz（城 $AI_X,$AI_Z，容差 12）"
+    [ "$dx" -le 12 ] && [ "$dz" -le 12 ]
+}
+if ! city_center_reached; then
+    echo "  [526] travel city 没把人送到城中心，用 tp 补送（机位用近景同款 y=50）" >&2
+    tp "$AI_X" 50 "$AI_Z" 135 35
+fi
 
 # 近景拍前先等实体生成（run 50997725732 根因）：近景档读数 07:17:39，实体生成 07:17:55 才出现，
 # 近景图拍在实体存在之前，画面里一个居民都没有，证据等于空。这里轮询 /worldbox residents count，
