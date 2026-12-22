@@ -75,6 +75,7 @@ def main():
         ('city-plan-tier4-street.png', 0.35, 30.0, 60000),
         ('city-plan-tier1-house.png', 0.35, 30.0, 60000),
         ('city-plan-tier4-house.png', 0.35, 30.0, 60000),
+        ('city-plan-tier4-distant.png', 0.35, 30.0, 60000),
     ]
     for name, min_nonblack, min_lum, min_bytes in expect:
         s = shots.get(name) or {}

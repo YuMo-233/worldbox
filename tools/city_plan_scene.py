@@ -551,12 +551,13 @@ def main():
         return stats
 
     def house_cam(h):
-        # Item 448：按首栋房「门朝」摆近景机位——站在门所朝的街上看屋心（门朝 = 从房屋指向街道）
+        # Item 448：按首栋房「门朝」摆近景机位——门所朝方向后退、抬高到屋面上方看屋心（门朝 = 从房屋指向街道）。
+        # 3.2 格高时门口村民会把画面挡满，抬到 6.5 格、后退 w+5 格避开。
         vec = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
         dx, dz = vec[h['facing'].lower()]
         cx, cz = h['cx'] + 0.5, h['cz'] + 0.5
-        dist = h['w'] + 1.5
-        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + 3.2,
+        dist = h['w'] + 5.0
+        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + 6.5,
                'z': round(cz + dz * dist, 2)}
         ddx, ddz = cx - cam['x'], cz - cam['z']
         dy = h['floor_y'] + 2.2 - cam['y']
@@ -619,6 +620,11 @@ def main():
         if fh:
             hs = take('city-plan-%s-house.png' % tag, house_cam(fh))
             shots.append(hs)
+        if tag == 'tier4':
+            # Item 448：斜俯视远景，机位沿用 build-grow 已验收的 (海平面+30 高、后退 55 格、俯角 25°)
+            distant_cam = {'x': float(cx0), 'y': float(SEA_LEVEL) + 30.0,
+                           'z': float(cz0) - 55.0, 'yaw': 0.0, 'pitch': 25.0}
+            shots.append(take('city-plan-tier4-distant.png', distant_cam))
 
     pcmd('worldbox build status')
     time.sleep(1.2)
