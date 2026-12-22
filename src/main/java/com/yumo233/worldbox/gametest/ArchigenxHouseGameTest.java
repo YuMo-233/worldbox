@@ -142,8 +142,9 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(jungle.door().is(Blocks.JUNGLE_DOOR), "丛林模板门应为丛林木门，实=" + jungle.door());
         helper.assertTrue(!birch.wall().is(Blocks.JUNGLE_PLANKS), "白桦调色板不该混入丛林木");
         // 非群系模板（null）不覆盖木料：材质仍等于 of(tier)。
-        helper.assertTrue(CityMaterial.paletteForHouse(null, 3).wall().is(CityMaterial.of(3).wall()),
-                "null 模板应原样返回 tier 调色板");
+        helper.assertTrue(CityMaterial.paletteForHouse(null, 3).wall().equals(CityMaterial.of(3).wall()),
+                "null 模板应原样返回 tier 调色板，实=" + CityMaterial.paletteForHouse(null, 3).wall()
+                        + "，期望=" + CityMaterial.of(3).wall());
         helper.assertTrue(!BiomeHouseStyle.overridesWood("timber"), "timber 不该被当成群系木料模板");
 
         // 判据5b：真跑两栋群系模板房屋，木料族不串。
