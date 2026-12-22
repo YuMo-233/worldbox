@@ -161,12 +161,12 @@ public final class WaterfallParticles {
                 activeCount--;
             }
         }
-        emit();
+        emit(dt);
     }
 
     // ---- 发射 ----
 
-    private void emit() {
+    private void emit(float dt) {
         for (int k = 0; k < EMIT_SPLASH_PER_FRAME; k++) {
             spawnSplash();
         }
