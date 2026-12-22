@@ -764,6 +764,16 @@ public final class WorldBoxCommands {
         return sim;
     }
 
+    /**
+     * 真身（居民/野兽）都养在沙盒维度里。控制台直发指令时 {@code source.getLevel()} 是主世界，
+     * 照它查实体永远查不到——run 51018222817 实测：沙盒里 69 个居民实体在场、
+     * {@code /worldbox residents count} 读数恒 0。有沙盒维度就数沙盒，没有再退回来源维度。
+     */
+    private static ServerLevel entityLevel(CommandSourceStack source) {
+        ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
+        return sandbox != null ? sandbox : source.getLevel();
+    }
+
     /** {@code /worldbox sim info}：day / speed / 城数 / 军队数。 */
     private static int simInfo(CommandSourceStack source) {
         SimControl sim = sim(source);
@@ -875,7 +885,7 @@ public final class WorldBoxCommands {
         if (sim == null) {
             return 0;
         }
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         int entities = CreatureEntityService.creaturesIn(level).size();
         String text = String.format(Locale.ROOT,
                 "野兽 %d 头 · 上限 %d · 半径 %d格 · %s · id 1..%d · 真身 %d",
@@ -1008,7 +1018,7 @@ public final class WorldBoxCommands {
      * 每行一个 {@link AbstractResident#describe()}。</p>
      */
     private static int residentsList(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         List<AbstractResident> residents = ResidentEntityService.residentsIn(level);
         residents.sort(Comparator.comparingInt(AbstractResident::getResidentId));
         String head = "实体居民 " + residents.size() + " 人 · " + level.dimension().location();
@@ -1042,7 +1052,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox residents count}：实体数 / 上限 / 半径 / 名册总数（G211-9 的读数行）。 */
     private static int residentsCount(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         String text = ResidentEntityService.describeCount(level, SimHost.peek(source.getServer()));
         WorldBoxMod.LOGGER.info("[worldbox] residents count: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
@@ -1058,7 +1068,7 @@ public final class WorldBoxCommands {
      */
     private static int residentsInfo(CommandSourceStack source, int residentId) {
         MinecraftServer server = source.getServer();
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         if (level != null) {
             for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
                 if (resident.getResidentId() == residentId) {
