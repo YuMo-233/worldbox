@@ -43,5 +43,6 @@ void main() {
         discard;
     }
 
-    fragColor = vec4(tint * (0.55 + 1.8 * sprite.r), a);
+    // 系数压在不过曝范围内：高亮精灵一旦裁到纯白，整幅会被冲成灰白（实测 1.07 不达标就是这个）。
+    fragColor = vec4(tint * (0.55 + 0.6 * sprite.r) * 1.15, a);
 }
