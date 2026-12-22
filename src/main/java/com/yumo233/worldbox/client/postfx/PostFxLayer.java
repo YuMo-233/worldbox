@@ -112,7 +112,8 @@ public final class PostFxLayer {
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             frames++;
             if (frames == 1 || frames % 120 == 0) {
-                WorldBoxMod.LOGGER.info("[worldbox-postfx] frame n={} probe={} size={}x{}", frames, probeTint, target.width, target.height);
+                WorldBoxMod.LOGGER.info("[worldbox-postfx] frame n={} probe={} probeFlag={} size={}x{}",
+                        frames, probeTint || ViewFx.probe(), probeTint, target.width, target.height);
             }
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);

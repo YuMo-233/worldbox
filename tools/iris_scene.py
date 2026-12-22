@@ -5,6 +5,10 @@
 等 Iris 兼容状态行 → 沙盘俯瞰远景区 → 沙盘近景 LOD 覆盖区 → 拍两张图。
 图只落盘不回看；判据交给 iris_gate.py。
 
+Item 522 返工：每个机位拍两张——门禁数值图（探针开，判据要 magenta_frac）落 SHOT_DIR/iris-*.png，
+成品交付图（探针关，画面无紫块）落 SHOT_DIR/deliver/iris-*.png。探针全程用客户端指令
+/worldbox view probe on|off 逐帧开关，不再靠 prep 放标志文件。
+
 光影包（MakeUp-UltraFast-9.6b）由 prep-iris.sh 放进 shaderpacks/ 并写 iris.properties。
 这里只验证：Iris 报告光影在跑、worldbox 的 `[iris-compat]` 兼容分支真走到、两张图非黑。
 """
@@ -21,6 +25,8 @@ BASE = "http://127.0.0.1:%d" % PORT
 OUT = os.environ.get("VB_OUT_DIR", "build/cloud-iris")
 SHOT_DIR = os.environ.get("VB_SHOT_DIR", os.path.join(OUT, "shots"))
 LOG_PATH = os.environ.get("VB_RUN_LOG", "run/client.log")
+# Item 522：成品交付图（摘掉后处理探针）单独放一个子目录，门禁图仍留在 SHOT_DIR 根下。
+DELIVER_DIR = os.path.join(SHOT_DIR, "deliver")
 WORLD = os.environ.get("IRIS_WORLD", "iris-compat")
 SEED = int(os.environ.get("IRIS_SEED", "20261218"))
 WAIT_COMPAT_SECONDS = int(os.environ.get("IRIS_WAIT_COMPAT_SECONDS", "420"))
@@ -106,6 +112,38 @@ def shot_to(path):
     with open(path, "wb") as handle:
         handle.write(blob)
     return len(blob)
+
+
+def client_cmd(command):
+    """/worldbox view 是客户端指令（RegisterClientCommands），只能走 client.command 投递。"""
+    return http("/api/call", {"name": "client.command", "args": {"command": command}}, timeout=60)
+
+
+def log_count(needle):
+    try:
+        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read().count(needle)
+    except OSError:
+        return 0
+
+
+def set_probe(on):
+    """开关后处理探针（左上 1/4 染洋红），并用客户端回显确认指令真的落地，再等几帧。"""
+    marker = "[worldbox] view fx status"
+    before = log_count(marker)
+    cmd = "worldbox view probe %s" % ("on" if on else "off")
+    for _ in range(15):
+        try:
+            client_cmd(cmd)
+        except Exception as exc:  # noqa: BLE001
+            log("探针指令异常（%s）：%s", cmd, exc)
+        time.sleep(1.0)
+        if log_count(marker) > before:
+            time.sleep(1.5)
+            log("探针已%s", "打开" if on else "关闭")
+            return True
+    log("警告：探针指令没回显（%s），这一帧的探针状态可能没切过来", cmd)
+    return False
 
 
 def decode_png(path):
@@ -243,13 +281,32 @@ def main():
     if compat is None:
         log("警告：没等到 active=true，仍拍图留证（gate 会判红）")
 
-    shot_names = {}
-    tp(CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0)
-    time.sleep(20.0)
-    overview_path = os.path.join(SHOT_DIR, "iris-overview.png")
-    overview_bytes = shot_to(overview_path)
-    shot_names["overview"] = frame_stats(overview_path)
-    log("俯瞰图 %s（%d bytes）%s", overview_path, overview_bytes, shot_names["overview"])
+shot_names = {}
+deliver_paths = {}
+
+
+def take_pair(kind, tp_args, settle, label):
+    """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
+    tp(*tp_args)
+    time.sleep(settle)
+    set_probe(True)
+    gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
+    gate_bytes = shot_to(gate_path)
+    shot_names[kind] = frame_stats(gate_path)
+    log("%s门禁图 %s（%d bytes）%s", label, gate_path, gate_bytes, shot_names[kind])
+    set_probe(False)
+    deliver_path = os.path.join(DELIVER_DIR, "iris-%s.png" % kind)
+    deliver_bytes = shot_to(deliver_path)
+    shot_names["deliver-" + kind] = frame_stats(deliver_path)
+    deliver_paths[kind] = os.path.abspath(deliver_path)
+    log("%s成品图 %s（%d bytes）%s", label, deliver_path, deliver_bytes,
+        shot_names["deliver-" + kind])
+    return gate_path
+
+
+overview_path = take_pair("overview",
+                          (CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0),
+                          20.0, "俯瞰")
 
     # Item 384 Phase D：屏幕层领土日志留痕（gate 会认这行；控制帧预期缺席）。
     territory_line = wait_line_optional(re.compile(r"\[iris-territory\] screen=true[^\n]*"),
@@ -258,29 +315,14 @@ def main():
     wait_line_optional(re.compile(r"\[iris-compat\] terrain pass-through"),
                        45, "原版地形层放行留痕")
 
-    tp(CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0)
-    time.sleep(12.0)
-    near_path = os.path.join(SHOT_DIR, "iris-near.png")
-    near_bytes = shot_to(near_path)
-    shot_names["near"] = frame_stats(near_path)
-    log("近景图 %s（%d bytes）%s", near_path, near_bytes, shot_names["near"])
+near_path = take_pair("near", (CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0), 12.0, "近景")
 
     # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
-    tp(CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0)
-    time.sleep(14.0)
-    sea_path = os.path.join(SHOT_DIR, "iris-sea.png")
-    sea_bytes = shot_to(sea_path)
-    shot_names["sea"] = frame_stats(sea_path)
-    log("海面图 %s（%d bytes）%s", sea_path, sea_bytes, shot_names["sea"])
+sea_path = take_pair("sea", (CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0), 14.0, "海面")
 
     # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
     # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
-    tp(CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0)
-    time.sleep(14.0)
-    far_path = os.path.join(SHOT_DIR, "iris-far.png")
-    far_bytes = shot_to(far_path)
-    shot_names["far"] = frame_stats(far_path)
-    log("远海图 %s（%d bytes）%s", far_path, far_bytes, shot_names["far"])
+far_path = take_pair("far", (CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0), 14.0, "远海")
 
     log_text = read_tail()
     evidence = collect_evidence(log_text)
@@ -290,15 +332,15 @@ def main():
         "wait_compat_active": compat is not None,
         "territory_screen_seen": territory_line is not None,
         "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
-        "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
-                                                   "worldbox-postfx-probe.flag")),
-        "evidence": evidence,
-        "shot_paths": {"overview": os.path.abspath(overview_path),
-                       "near": os.path.abspath(near_path),
-                       "sea": os.path.abspath(sea_path),
-                       "far": os.path.abspath(far_path)},
-        "shots": shot_names,
-    }
+    "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
+    "worldbox-postfx-probe.flag")),
+    "evidence": evidence,
+    "shot_paths": {"overview": os.path.abspath(overview_path),
+    "near": os.path.abspath(near_path),
+    "sea": os.path.abspath(sea_path),
+    "far": os.path.abspath(far_path)},
+    "shots": shot_names,
+}
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(report, handle, ensure_ascii=False, indent=2)
