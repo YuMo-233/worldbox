@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 # 机位坐标（waterfall-particles.sh 里写死）：NEAR = 亮段近景机位（Item 426 打回后验证过，
 # 六帧非黑 ≥0.99）；HERO = Item 426 新增全景机位（z=-594 抬头 10.6°，肩口白沫到落点整条瀑布）。
