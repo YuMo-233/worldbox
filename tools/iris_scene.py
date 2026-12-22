@@ -281,32 +281,32 @@ def main():
     if compat is None:
         log("警告：没等到 active=true，仍拍图留证（gate 会判红）")
 
-shot_names = {}
-deliver_paths = {}
+    shot_names = {}
+    deliver_paths = {}
 
 
-def take_pair(kind, tp_args, settle, label):
-    """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
-    tp(*tp_args)
-    time.sleep(settle)
-    set_probe(True)
-    gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
-    gate_bytes = shot_to(gate_path)
-    shot_names[kind] = frame_stats(gate_path)
-    log("%s门禁图 %s（%d bytes）%s", label, gate_path, gate_bytes, shot_names[kind])
-    set_probe(False)
-    deliver_path = os.path.join(DELIVER_DIR, "iris-%s.png" % kind)
-    deliver_bytes = shot_to(deliver_path)
-    shot_names["deliver-" + kind] = frame_stats(deliver_path)
-    deliver_paths[kind] = os.path.abspath(deliver_path)
-    log("%s成品图 %s（%d bytes）%s", label, deliver_path, deliver_bytes,
-        shot_names["deliver-" + kind])
-    return gate_path
+    def take_pair(kind, tp_args, settle, label):
+        """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
+        tp(*tp_args)
+        time.sleep(settle)
+        set_probe(True)
+        gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
+        gate_bytes = shot_to(gate_path)
+        shot_names[kind] = frame_stats(gate_path)
+        log("%s门禁图 %s（%d bytes）%s", label, gate_path, gate_bytes, shot_names[kind])
+        set_probe(False)
+        deliver_path = os.path.join(DELIVER_DIR, "iris-%s.png" % kind)
+        deliver_bytes = shot_to(deliver_path)
+        shot_names["deliver-" + kind] = frame_stats(deliver_path)
+        deliver_paths[kind] = os.path.abspath(deliver_path)
+        log("%s成品图 %s（%d bytes）%s", label, deliver_path, deliver_bytes,
+            shot_names["deliver-" + kind])
+        return gate_path
 
 
-overview_path = take_pair("overview",
-                          (CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0),
-                          20.0, "俯瞰")
+    overview_path = take_pair("overview",
+                              (CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0),
+                              20.0, "俯瞰")
 
     # Item 384 Phase D：屏幕层领土日志留痕（gate 会认这行；控制帧预期缺席）。
     territory_line = wait_line_optional(re.compile(r"\[iris-territory\] screen=true[^\n]*"),
@@ -315,14 +315,14 @@ overview_path = take_pair("overview",
     wait_line_optional(re.compile(r"\[iris-compat\] terrain pass-through"),
                        45, "原版地形层放行留痕")
 
-near_path = take_pair("near", (CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0), 12.0, "近景")
+    near_path = take_pair("near", (CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0), 12.0, "近景")
 
     # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
-sea_path = take_pair("sea", (CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0), 14.0, "海面")
+    sea_path = take_pair("sea", (CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0), 14.0, "海面")
 
     # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
     # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
-far_path = take_pair("far", (CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0), 14.0, "远海")
+    far_path = take_pair("far", (CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0), 14.0, "远海")
 
     log_text = read_tail()
     evidence = collect_evidence(log_text)
