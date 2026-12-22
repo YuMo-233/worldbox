@@ -296,6 +296,11 @@ def main():
         """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
         tp(*tp_args)
         time.sleep(settle)
+        # 留痕实际机位（teleport 后的玩家位置/朝向）——下次拍图能核对「画面到底是从哪看的」，
+        # 判据只认画面，这句只用来事后复盘机位与画面对不对得上。
+        pose = pcmd("data get entity Dev Pos")
+        rot = pcmd("data get entity Dev Rotation")
+        log("%s机位实测 Pos=%s Rotation=%s", label, pose.get("result"), rot.get("result"))
         if not os.path.exists(PROBE_FLAG):
             set_probe(True)
         gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
@@ -339,15 +344,21 @@ def main():
     ocean_gen = wait_line_optional(re.compile(r"\[worldbox-ocean\] 环带海水已生成[^\n]*"),
                                    30, "环带海水生成留痕 [worldbox-ocean]")
 
-    # Item 522 返工：接缝机位——相机站到棋盘东缘（环带内沿）朝外看（东）：近处是原版水方块环带，
-    # 远处是渲染距离之外的 LOD 海面，两者在同一帧里衔接（接缝 = 原版水与 LOD 的过渡带）。
-    seam_path = take_pair("seam", (CENTER_X + 520.0, 110.0, CENTER_Z, 270.0, -14.0), 16.0, "接缝")
+    # Item 522 返工 v2：接缝机位。上一版站在棋盘东缘外 8 格、yaw 270、pitch -14，实测整张图是
+    # 棋盘草地＋雾（画面下半全是草、上半是发白天空），水面占比 0.037 —— 机位根本没对着海。
+    # 这一版挪到环带中央（1200 = 东缘外 176 格，z 512 在环带内），高度 86＝离水面（y=66）20 格，
+    # yaw 180 沿环带的 Z 方向平视、pitch 0（地平线正好落画面中线）：画面下半整片是水面，
+    # 近处 20-320 格是原版水方块，320 格外（渲染距离之外）是 LOD 海面，地平线附近那条 LOD 带
+    # 与近处原版水的衔接就是「接缝」。只取 0/180 这类沿环带的方向，不再用 270（实测对着棋盘）。
+    seam_path = take_pair("seam", (CENTER_X + 688.0, 86.0, CENTER_Z, 180.0, 0.0), 16.0, "接缝")
 
     # Item 522 返工：LOD 水体机位——站到世界域之外回头看向棋盘，画面中段全是 LOD 海面（不是只有天空）。
     lod_path = take_pair("lod", (CENTER_X + 1388.0, 250.0, CENTER_Z, 90.0, -16.0), 16.0, "LOD 水体")
 
-    # Item 522 返工：近景原版水机位——贴着棋盘东缘低头看环带里的原版水方块，确认是 1 格水方块。
-    watenear_path = take_pair("watenear", (CENTER_X + 520.0, 72.0, CENTER_Z + 180.0, 270.0, -55.0), 16.0, "近景原版水")
+    # Item 522 返工 v2：近景原版水机位。上一版 pitch -55、yaw 270，实测水面只占 0.18、大半是棋盘
+    # 地形和雾。这一版同样站到环带中央（1200,512），高度 78＝离水面 12 格，俯角 75 直看水面：
+    # 画面整片是水面，脚下 12 格外就是 1 格水方块的原版水（与海面图同款俯角，但更近、更低）。
+    watenear_path = take_pair("watenear", (CENTER_X + 688.0, 78.0, CENTER_Z, 0.0, 75.0), 16.0, "近景原版水")
 
     log_text = read_tail()
     evidence = collect_evidence(log_text)
