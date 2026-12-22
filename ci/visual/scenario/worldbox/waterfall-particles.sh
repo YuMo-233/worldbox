@@ -43,7 +43,7 @@ fx_enter_world "$WORLD" "$SEED"
 # 走 setup diplo：它把会话设为 THREE 模式并推一份 off 网格，选点框随之消失，但不铺任何方块，
 # 近景里不会透出城体（setup three 会建三座城，可能透过半透明幕面进入近景）。
 echo "== 清选点态（setup diplo，seed $SEED，不铺方块） =="
-srv '/worldbox setup diplo $SEED'
+srv "/worldbox setup diplo $SEED"   # 双引号：单引号会把 $SEED 变字面量，setup diplo 报「应为长整型」没执行，选点框留在画面上
 sleep 8
 wait_server_idle || true
 

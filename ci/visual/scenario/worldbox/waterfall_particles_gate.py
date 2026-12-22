@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Item 426 门禁：世界域边缘瀑布粒子层（落点水花/水雾/丝状水束）——
 「只水幕帧 vs 双开帧」的差分证明粒子可见、流动、关开关无残留，结构读数证明四类都在跑且池不越限，
-全景英雄机位帧直接证明落点水花/雾气可见，外加源码守卫与四条反例自检。"""
+全景英雄机位帧直接证明落点水花/雾气可见，外加源码守卫与五条反例自检。"""
 from __future__ import annotations
 
 import argparse
@@ -20,6 +20,13 @@ NEAR = (0.0, 16.0, -534.0, 0.0, -43.2)
 HERO = (512.0, 34.0, -594.0, 0.0, -10.6)
 HERO_NONBLACK_FLOOR = 0.85
 
+# Item 426 返工：摩尔纹（超高频混叠）判据。去均值 + Hanning 窗后做 2D FFT，
+# 统计径向归一化频率 r = sqrt(fx^2+fy^2)/0.5 >= MOIRE_R（波长 <= 4px）的能量占
+# 除 DC 外总能量的比例；旧竖丝三正弦 20/34/48 rad/block 时四帧实测 0.107~0.254。
+MOIRE_R = 0.5
+MOIRE_MAX = 0.08
+WATER_FRAMES = ["p-curtain.png", "p-on.png", "p-hero-curtain.png", "p-hero.png"]
+
 SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png",
         "p-hero-curtain.png", "p-hero.png", "p-off-end.png"]
 
@@ -35,6 +42,18 @@ def nonblack(img: np.ndarray) -> float:
 
 def region_mask(a: np.ndarray, b: np.ndarray, thr: float = 6.0) -> np.ndarray:
     return np.abs(b - a).max(axis=2) > thr
+
+
+def hf_energy_ratio(img: np.ndarray) -> float:
+    """超高频（波长 <= 4px）能量占比：摩尔纹 / 高频竖丝混叠的数值指纹。"""
+    y = luma(img)
+    h, w = y.shape
+    z = (y - y.mean()) * np.outer(np.hanning(h), np.hanning(w))
+    sp = np.abs(np.fft.fftshift(np.fft.fft2(z))) ** 2
+    fy = np.fft.fftshift(np.fft.fftfreq(h))[:, None]
+    fx = np.fft.fftshift(np.fft.fftfreq(w))[None, :]
+    r = np.sqrt(fx * fx + fy * fy) / 0.5
+    return float(sp[r >= MOIRE_R].sum() / max(sp[r > 0].sum(), 1e-9))
 
 
 def evaluate(shot: Path, repo: Path, verbose: bool = True):
@@ -69,6 +88,12 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("英雄帧非黑", all(v >= HERO_NONBLACK_FLOOR for v in hero_v),
           "最小=%.3f（下限 %.2f；落点区背景是盘外虚空）" % (min(hero_v), HERO_NONBLACK_FLOOR))
 
+    # ---- 摩尔纹判据：水幕帧的超高频（波长 <=4px）功率占比 ----
+    hf = {n: hf_energy_ratio(imgs[n]) for n in WATER_FRAMES}
+    check("摩尔纹超高频占比", all(v <= MOIRE_MAX for v in hf.values()),
+          "r>=%.1f 占比 %s（全部 <=%.2f）" % (MOIRE_R,
+              " ".join("%s=%.3f" % (n.replace(".png", ""), v) for n, v in hf.items()), MOIRE_MAX))
+
     readings = ""
     rf = shot / "fx-readings.txt"
     if rf.is_file():
@@ -87,16 +112,18 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
         if "瀑布粒子" in ln:
             mstruct = ln
     if mstruct:
-        m = re.search(r"splash=(\d+)\s+mist=(\d+)\s+streak=(\d+)\s+crest=(\d+)\s+active=(\d+)/(\d+)", mstruct)
+        m = re.search(r"splash=(\d+)\s+mist=(\d+)\s+streak=(\d+)\s+crest=(\d+)\s+sheet=(\d+)\s+layers=(\d+)\s+active=(\d+)/(\d+)", mstruct)
         if m:
-            splash, mist, streak, crest, active, cap = (int(x) for x in m.groups())
-            struct_ok = splash > 0 and mist > 0 and streak > 0 and crest > 0
-            struct_detail = "splash=%d mist=%d streak=%d crest=%d active=%d/%d" % (splash, mist, streak, crest, active, cap)
+            splash, mist, streak, crest, sheet, layers, active, cap = (int(x) for x in m.groups())
+            struct_ok = (splash > 0 and mist > 0 and streak > 0 and crest > 0
+                         and sheet > 0 and layers >= 2)
+            struct_detail = "splash=%d mist=%d streak=%d crest=%d sheet=%d layers=%d active=%d/%d" % (
+                splash, mist, streak, crest, sheet, layers, active, cap)
             cap_ok = cap == 2000 and active <= 2000
             cap_detail = "池上限=%d（硬上限 2000），活跃=%d（≤上限）" % (cap, active)
         else:
             struct_detail = "结构读数行格式不匹配：" + mstruct
-    check("结构读数四层齐全", struct_ok, struct_detail)
+    check("结构读数五类齐全（含多层水幕块）", struct_ok, struct_detail)
     check("粒子池硬上限", cap_ok, cap_detail)
 
     # ---- 视觉：只水幕 vs 双开 = 粒子层自己的像素 ----
@@ -206,6 +233,14 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("shader uniform 全部声明", not undeclared,
           "未声明：%s" % (",".join(undeclared) if undeclared else "无"))
 
+    # Item 426 返工：瀑布主体是多层翻滚水幕块（不再是贴图竖丝）
+    check("多层翻滚水幕块（源码）", "TYPE_SHEET" in wp and "SHEET_LAYERS" in wp and "angleAt" in wp,
+          "WaterfallParticles 有 TYPE_SHEET / 五层 / 翻滚角")
+    check("水幕块带渲染器自转", "particles.angleAt(i)" in wr,
+          "WaterfallParticlesRenderer 用 angleAt 旋转广告牌（风滚草式翻滚）")
+    check("底幕无竖丝纹理（源码）", "u * 0.040" in fsh and "u * 20.0" not in fsh and "u * 48.0" not in fsh,
+          "waterfall.fsh 底幕只剩低频起伏与低频白沫，高频竖丝已移除")
+
     return checks
 
 
@@ -250,7 +285,7 @@ def selftest(shot: Path, repo: Path):
         rf.write_text("\n".join(ln for ln in rf.read_text(encoding="utf-8").splitlines()
                                   if "瀑布粒子" not in ln) + "\n", encoding="utf-8")
         failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
-        ok = any("结构读数四层齐全" == n for n in failed)
+        ok = any("结构读数五类齐全" in n for n in failed)
         res.append(("反例C 结构读数缺失", ok, "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     # 反例 D：池超上限（结构读数改成 active=9999/9999）
@@ -269,6 +304,19 @@ def selftest(shot: Path, repo: Path):
             res.append(("反例D 池超上限", ok, "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
         else:
             res.append(("反例D 池超上限", False, "读数里没有 active= 行，自检无法构造"))
+
+    # 反例 E：往干净水幕帧注入 2px 周期高频竖丝（模拟摩尔纹）→ 摩尔纹判据必须判红
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td)
+        copy_all(dst)
+        arr = base["p-on.png"].copy()
+        xs = np.arange(arr.shape[1], dtype=np.float64)
+        arr = np.clip(arr + (18.0 * np.cos(xs * np.pi)).ravel()[None, :, None], 0, 255)  # 周期 2px 光栅
+        Image.fromarray(arr.astype(np.uint8)).save(dst / "p-on.png")
+        failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
+        ok = any("摩尔纹超高频占比" == n for n in failed)
+        res.append(("反例E 注入高频竖丝", ok,
+                    "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     return res
 

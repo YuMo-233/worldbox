@@ -68,6 +68,13 @@ public final class WaterfallParticlesRenderer {
         long now = System.nanoTime();
         float dt = lastNanos == 0L ? 1.0f / 60.0f : Math.min(0.1f, (now - lastNanos) / 1.0e9f);
         lastNanos = now;
+        // Item 426 返工：把镜头位置与水平朝向喂给粒子池 —— 多层翻滚水幕块只在正对镜头的边、镜头附近的 u 窗里发射。
+        float m00 = modelView.m00(), m01 = modelView.m01(), m02 = modelView.m02();
+        float m20 = modelView.m20(), m21 = modelView.m21(), m22 = modelView.m22();
+        float m30 = modelView.m30(), m31 = modelView.m31(), m32 = modelView.m32();
+        float camX = -(m00 * m30 + m01 * m31 + m02 * m32);
+        float camZ = -(m20 * m30 + m21 * m31 + m22 * m32);
+        particles.setCamera(camX, camZ, -m02, -m22);
         particles.update(dt);
         int n = particles.activeCount();
         if (n == 0) {
@@ -102,17 +109,28 @@ public final class WaterfallParticlesRenderer {
             byte t = particles.typeAt(i);
             int rgb = t == WaterfallParticles.TYPE_MIST ? 0xE8F0F8
                     : (t == WaterfallParticles.TYPE_SPLASH ? 0xFFF4E8
-                            : (t == WaterfallParticles.TYPE_CREST ? 0xFFFFFF : waterRgb));
+                            : (t == WaterfallParticles.TYPE_CREST ? 0xFFFFFF
+                                    : (t == WaterfallParticles.TYPE_SHEET ? 0xD8ECFF : waterRgb)));
             int color = (Math.max(0, Math.min(255, Math.round(alpha * 255.0f))) << 24) | rgb;
             // 四边形四角：c ± 右*hw ± 上*hh，顺序 v00, v10, v11, v01（和 FarGeometry 约定一致）。
+            // Item 426 返工：水幕块带翻滚角（风滚草式自转），把广告牌基向量绕视轴转 angle；其余类型 angle 恒 0。
+            float ang = particles.angleAt(i);
+            float cs = (float) Math.cos(ang);
+            float sn = (float) Math.sin(ang);
+            float rrx = rx * cs + ux * sn;
+            float rry = ry * cs + uy * sn;
+            float rrz = rz * cs + uz * sn;
+            float rux = ux * cs - rx * sn;
+            float ruy = uy * cs - ry * sn;
+            float ruz = uz * cs - rz * sn;
             putVertex(positions, colors, centers, hashes, quadVerts, v + 0, color,
-                    x - rx * hw - ux * hh, y - ry * hw - uy * hh, z - rz * hw - uz * hh, 0.0f, 0.0f, particles.seedAt(i));
+                    x - rrx * hw - rux * hh, y - rry * hw - ruy * hh, z - rrz * hw - ruz * hh, 0.0f, 0.0f, particles.seedAt(i));
             putVertex(positions, colors, centers, hashes, quadVerts, v + 1, color,
-                    x + rx * hw - ux * hh, y + ry * hw - uy * hh, z + rz * hw - uz * hh, 1.0f, 0.0f, particles.seedAt(i));
+                    x + rrx * hw - rux * hh, y + rry * hw - ruy * hh, z + rrz * hw - ruz * hh, 1.0f, 0.0f, particles.seedAt(i));
             putVertex(positions, colors, centers, hashes, quadVerts, v + 2, color,
-                    x + rx * hw + ux * hh, y + ry * hw + uy * hh, z + rz * hw + uz * hh, 1.0f, 1.0f, particles.seedAt(i));
+                    x + rrx * hw + rux * hh, y + rry * hw + ruy * hh, z + rrz * hw + ruz * hh, 1.0f, 1.0f, particles.seedAt(i));
             putVertex(positions, colors, centers, hashes, quadVerts, v + 3, color,
-                    x - rx * hw + ux * hh, y - ry * hw + uy * hh, z - rz * hw + uz * hh, 0.0f, 1.0f, particles.seedAt(i));
+                    x - rrx * hw + rux * hh, y - rry * hw + ruy * hh, z - rrz * hw + ruz * hh, 0.0f, 1.0f, particles.seedAt(i));
             quadVerts[v] = v;
             quadVerts[v + 1] = v + 1;
             quadVerts[v + 2] = v + 2;
@@ -165,11 +183,12 @@ public final class WaterfallParticlesRenderer {
             return;
         }
         lastLogNanos = now;
-        WorldBoxMod.LOGGER.info("[worldbox] 瀑布粒子：splash={} mist={} streak={} crest={} active={}/{}",
+        WorldBoxMod.LOGGER.info("[worldbox] 瀑布粒子：splash={} mist={} streak={} crest={} sheet={} layers={} active={}/{}",
                 particles.countOfType(WaterfallParticles.TYPE_SPLASH),
                 particles.countOfType(WaterfallParticles.TYPE_MIST),
                 particles.countOfType(WaterfallParticles.TYPE_STREAK),
                 particles.countOfType(WaterfallParticles.TYPE_CREST),
+                particles.countOfType(WaterfallParticles.TYPE_SHEET), WaterfallParticles.SHEET_LAYERS,
                 particles.activeCount(), WaterfallParticles.MAX_PARTICLES);
     }
 }
