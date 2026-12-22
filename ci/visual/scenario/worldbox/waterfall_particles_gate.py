@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Item 426 门禁：世界域边缘瀑布粒子层（落点水花/水雾/丝状水束）——
-「只水幕帧 vs 双开帧」的差分证明粒子可见、流动、关开关无残留，结构读数证明三层都在跑且池不越限，
-外加源码守卫与四条反例自检。"""
+「只水幕帧 vs 双开帧」的差分证明粒子可见、流动、关开关无残留，结构读数证明四类都在跑且池不越限，
+全景英雄机位帧直接证明落点水花/雾气可见，外加源码守卫与四条反例自检。"""
 from __future__ import annotations
 
 import argparse
@@ -14,10 +14,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-# 机位坐标（waterfall-particles.sh 里写死，一个：世界域北边外侧、盘底高度抬头近景，正对北边垂面与落点线）。
-NEAR = (0.0, 0.0, -534.0, 0.0, -46.3)
+# 机位坐标（waterfall-particles.sh 里写死）：NEAR = 亮段近景机位（Item 426 打回后验证过，
+# 六帧非黑 ≥0.99）；HERO = Item 426 新增全景机位（z=-594 抬头 10.6°，肩口白沫到落点整条瀑布）。
+NEAR = (0.0, 16.0, -534.0, 0.0, -43.2)
+HERO = (512.0, 34.0, -594.0, 0.0, -10.6)
+HERO_NONBLACK_FLOOR = 0.85
 
-SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png", "p-off-end.png"]
+SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png",
+        "p-hero-curtain.png", "p-hero.png", "p-off-end.png"]
 
 
 def load_rgb(path: Path) -> np.ndarray:
@@ -56,9 +60,14 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("尺寸一致", all(im.shape == off.shape for im in imgs.values()), "%dx%d" % (w, h))
     nb = {n: nonblack(im) for n, im in imgs.items()}
     # 阈值与 shot_valid 的 0.99 对齐（three-cities.sh:92）：取景对了的画面幕面占九成、
-    # 世界外虚空不露，六帧都在 0.99 以上；旧机位那种 0.75 的画面必须判红。
-    check("画面非黑", all(v >= 0.99 for v in nb.values()),
-          "最小=%.3f（%s）" % (min(nb.values()), min(nb, key=nb.get)))
+    # 世界外虚空不露，亮段六帧都在 0.99 以上；旧机位那种 0.75 的画面必须判红。
+    # 英雄帧例外：取景刻意包含落点区（背景是盘外虚空），非黑天然偏低，单独用实测下限。
+    band = [v for n, v in nb.items() if n not in ("p-hero-curtain.png", "p-hero.png")]
+    hero_v = [v for n, v in nb.items() if n in ("p-hero-curtain.png", "p-hero.png")]
+    check("亮段画面非黑", all(v >= 0.99 for v in band),
+          "最小=%.3f（%s）" % (min(band), min(nb, key=nb.get)))
+    check("英雄帧非黑", all(v >= HERO_NONBLACK_FLOOR for v in hero_v),
+          "最小=%.3f（下限 %.2f；落点区背景是盘外虚空）" % (min(hero_v), HERO_NONBLACK_FLOOR))
 
     readings = ""
     rf = shot / "fx-readings.txt"
@@ -70,7 +79,7 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("收尾读数关", bool(last_w) and "wpart=0" in last_w[-1],
           "最后一行含 wpart=0" if last_w and "wpart=0" in last_w[-1] else "缺收尾关读数")
 
-    # ---- 结构读数：三层粒子计数 + 池硬上限 ----
+    # ---- 结构读数：四类粒子计数 + 池硬上限 ----
     struct_ok, struct_detail = False, "没找到 瀑布粒子 结构读数行"
     cap_ok, cap_detail = False, ""
     mstruct = None
@@ -78,16 +87,16 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
         if "瀑布粒子" in ln:
             mstruct = ln
     if mstruct:
-        m = re.search(r"splash=(\d+)\s+mist=(\d+)\s+streak=(\d+)\s+active=(\d+)/(\d+)", mstruct)
+        m = re.search(r"splash=(\d+)\s+mist=(\d+)\s+streak=(\d+)\s+crest=(\d+)\s+active=(\d+)/(\d+)", mstruct)
         if m:
-            splash, mist, streak, active, cap = (int(x) for x in m.groups())
-            struct_ok = splash > 0 and mist > 0 and streak > 0
-            struct_detail = "splash=%d mist=%d streak=%d active=%d/%d" % (splash, mist, streak, active, cap)
+            splash, mist, streak, crest, active, cap = (int(x) for x in m.groups())
+            struct_ok = splash > 0 and mist > 0 and streak > 0 and crest > 0
+            struct_detail = "splash=%d mist=%d streak=%d crest=%d active=%d/%d" % (splash, mist, streak, crest, active, cap)
             cap_ok = cap == 2000 and active <= 2000
             cap_detail = "池上限=%d（硬上限 2000），活跃=%d（≤上限）" % (cap, active)
         else:
             struct_detail = "结构读数行格式不匹配：" + mstruct
-    check("结构读数三层齐全", struct_ok, struct_detail)
+    check("结构读数四层齐全", struct_ok, struct_detail)
     check("粒子池硬上限", cap_ok, cap_detail)
 
     # ---- 视觉：只水幕 vs 双开 = 粒子层自己的像素 ----
@@ -121,6 +130,21 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     else:
         check("粒子流动", False, "粒子区过小（%d px < 40），无法确认流动" % n_reg)
         check("粒子区提亮", False, "粒子区过小（%d px < 40）" % n_reg)
+
+    # ---- Item 426 全景英雄机位：整条瀑布，落点水花/雾气直接可见 ----
+    hero_c = imgs["p-hero-curtain.png"]
+    hero = imgs["p-hero.png"]
+    h_reg = region_mask(hero_c, hero)
+    n_h_reg = int(h_reg.sum())
+    check("英雄帧粒子区存在", n_h_reg >= 150,
+          "全景 只水幕/双开 差分像素=%d（≥150）" % n_h_reg)
+    if n_h_reg >= 40:
+        h_hl = luma(hero) - luma(hero_c)
+        n_h_bright = int(((h_hl[h_reg] >= 10.0)).sum())
+        check("英雄帧水花雾气提亮", n_h_bright >= 25,
+              "全景粒子区 双开相对只水幕 提亮≥10 的像素=%d（≥25）" % n_h_bright)
+    else:
+        check("英雄帧水花雾气提亮", False, "全景粒子区过小（%d px < 40）" % n_h_reg)
 
     # ---- 源码守卫 ----
     def src(rel):
@@ -226,7 +250,7 @@ def selftest(shot: Path, repo: Path):
         rf.write_text("\n".join(ln for ln in rf.read_text(encoding="utf-8").splitlines()
                                   if "瀑布粒子" not in ln) + "\n", encoding="utf-8")
         failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
-        ok = any("结构读数三层齐全" == n for n in failed)
+        ok = any("结构读数四层齐全" == n for n in failed)
         res.append(("反例C 结构读数缺失", ok, "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     # 反例 D：池超上限（结构读数改成 active=9999/9999）
