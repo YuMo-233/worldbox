@@ -131,10 +131,13 @@ def set_probe(on):
     """开关后处理探针（左上 1/4 染洋红），并用客户端回显确认指令真的落地，再等几帧。"""
     marker = "[worldbox] view fx status"
     before = log_count(marker)
-    cmd = "worldbox view probe %s" % ("on" if on else "off")
+    # 注意路径是 /worldbox view fx probe on|off；worldbox view probe 是 Item 220 的悬停探针子树。
+    cmd = "worldbox view fx probe %s" % ("on" if on else "off")
     for _ in range(15):
         try:
-            client_cmd(cmd)
+            resp = client_cmd(cmd)
+            if resp.get("ok") is not True:
+                log("探针指令回执异常（%s）：%s", cmd, resp)
         except Exception as exc:  # noqa: BLE001
             log("探针指令异常（%s）：%s", cmd, exc)
         time.sleep(1.0)
