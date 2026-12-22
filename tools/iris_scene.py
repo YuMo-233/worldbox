@@ -295,15 +295,9 @@ def main():
     def take_pair(kind, tp_args, settle, label):
         """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
         tp(*tp_args)
+        tp_resp = pcmd("tp @s %.2f %.2f %.2f %.1f %.1f" % tp_args)
+        log("%s机位 tp 请求=%s 回包=%s", label, "%.1f %.1f %.1f %.1f %.1f" % tp_args, str(tp_resp)[:160])
         time.sleep(settle)
-        # 留痕实际机位（teleport 后的玩家位置/朝向）——下次拍图能核对「画面到底是从哪看的」，
-        # 判据只认画面，这句只用来事后复盘机位与画面对不对得上。
-        pose = pcmd("data get entity Dev Pos")
-        rot = pcmd("data get entity Dev Rotation")
-        def _vec(resp):
-            m = re.search(r"\[[-\d.,\s]+\]", str(resp))
-            return m.group(0) if m else str(resp)[:120]
-        log("%s机位实测 Pos=%s Rotation=%s", label, _vec(pose), _vec(rot))
         if not os.path.exists(PROBE_FLAG):
             set_probe(True)
         gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
