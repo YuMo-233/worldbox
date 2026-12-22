@@ -33,9 +33,9 @@ void main() {
         sprite = texture(Sampler0, (cell * 8.0 + texel + 0.5) / 16.0);
     }
 
-    // 原版像素水是亮水。vColor.rgb 是远域水体的深蓝，直接乘会把水花 / 水幕块压成深蓝（近景帧实测
-    // 整幅平均亮度只有海面的 0.62），这里按原版水色向亮水靠，明暗细节由精灵贴图自己给。
-    vec3 tint = mix(vColor.rgb, vec3(0.80, 0.88, 1.0), 0.90);
+    // 原版水贴图本身是灰的（水色来自群系 tint）。直接用和海面同族的亮水色，明暗由精灵贴图调制；
+    // 第一版直接乘 vColor.rgb（远域深蓝）把水花压成深蓝墙，真图整幅亮度只有海面的 0.62。
+    vec3 tint = vec3(0.52, 0.66, 0.95);
 
     float a = sprite.a * clamp(vColor.a, 0.0, 1.0);
     // 硬剪裁：低 alpha 整块丢掉，像素硬边、不会在边缘糊出一圈黑。
@@ -43,5 +43,5 @@ void main() {
         discard;
     }
 
-    fragColor = vec4(tint * sprite.rgb, a);
+    fragColor = vec4(tint * (0.55 + 1.8 * sprite.r), a);
 }
