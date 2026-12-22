@@ -33,17 +33,16 @@ void main() {
         sprite = texture(Sampler0, (cell * 8.0 + texel + 0.5) / 16.0);
     }
 
-    // 色相/饱和度优先：水花/水幕块用与幕面同族的饱和水蓝（稍亮一档作泡沫感）。
-    // body 按 1/tint.b 封顶，蓝通道不裁到 1.0，避免被裁成灰白。
-    vec3 tint = vec3(0.36, 0.56, 0.80);
+    // 色相/饱和度优先：水花/水幕块用与幕面同族的低红水蓝（泡沫感靠稍高 body，不靠裁白）。
+    vec3 tint = vec3(0.32, 0.60, 0.92);
 
     // 水花 / 水幕块同样抬到近不透明：alpha 太低时背景把亮度吃掉，整幅会比海面暗。
-    float a = sprite.a * clamp(vColor.a * 5.0, 0.0, 1.0);
+    float a = sprite.a * clamp(vColor.a * 6.0, 0.0, 1.0);
     // 硬剪裁：低 alpha 整块丢掉，像素硬边、不会在边缘糊出一圈黑。
     if (a < 0.30) {
         discard;
     }
 
-    // body 封顶防裁蓝；sprite.r 调制明暗，保留像素颗粒。
-    fragColor = vec4(tint * min(1.10 + 0.35 * sprite.r, 1.0 / tint.b), a);
+    // body≥1.05 兜底；sprite.r 调制明暗保留像素颗粒，蓝通道高亮时裁到 1.0 仍是蓝。
+    fragColor = vec4(tint * (1.05 + 0.35 * sprite.r), a);
 }
