@@ -26,7 +26,8 @@ WORLD = os.environ.get('CITY_PLAN_WORLD', 'city-plan')
 SEED = int(os.environ.get('CITY_PLAN_SEED', '20261218'))
 CITY_POP_T1 = int(os.environ.get('CITY_PLAN_POP_T1', '40'))
 CITY_POP_T4 = int(os.environ.get('CITY_PLAN_POP_T4', '900'))
-WAIT_GROW = float(os.environ.get('CITY_PLAN_WAIT', '45'))
+# Item 448：tier4 城接入 ArchiGenX 后生成 32 栋要 ~80s、铺满再 ~30s，45s 等不到判据行。
+WAIT_GROW = float(os.environ.get('CITY_PLAN_WAIT', '240'))
 SEA_LEVEL = 66
 BOUND_MIN = 24
 BOUND_MAX = 1000
