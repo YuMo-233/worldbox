@@ -16,8 +16,12 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -653,6 +657,84 @@ public final class SandboxHeightmapSender {
         return new SendReport(prepared.size(), prepared.seaLevel(), prepared.rawBytes(),
                 prepared.compressed().length, prepared.partCount(), prepared.transferId(),
                 players.size(), 0L, prepared.encodeNanos());
+    }
+
+    // ---------------------------------------------------------------- 后台重发
+
+    /**
+     * 重发压缩用的后台线程：单线程、守护线程，跟城市地坪那条重发通道一个做法。
+     *
+     * <p>为什么要这条通道：捏地形后的重发原来在服务端线程上直接压缩（{@link #broadcast}），
+     * 1024 的图一遍 Deflater 就要几百毫秒；一条指令改几百列地形时（比如 GameTest 全盘扫描
+     * 找平地），重发会在同一个 tick 里堆几百次，服务端线程直接卡到看门狗判超时。</p>
+     */
+    private static final ExecutorService RESEND_WORKER = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "worldbox-sculpt-resend");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 有重发在等压缩：服务端线程置位，压缩任务排进队列后清掉。 */
+    private static final AtomicBoolean RESEND_PENDING = new AtomicBoolean();
+    /** 压缩任务在跑：单线程 worker 一次只干一件。 */
+    private static final AtomicBoolean RESEND_IN_FLIGHT = new AtomicBoolean();
+    /** 压好的最新结果，等服务端线程取走发送。 */
+    private static final AtomicReference<Prepared> RESEND_READY = new AtomicReference<>();
+
+    /**
+     * 仅服务端线程：把一次高度图重发交给后台，只压缩、不发送。
+     *
+     * <p>压缩结果等服务端线程在下一个 tick 用 {@link #flushResend} 取走发出。同一时刻最多
+     * 一个压缩任务在排队，压的始终是排队之后的最新装饰层：一个 tick 里堆多少次重发，客户端
+     * 最终拿到的都是最后一版的图，与逐个同步压缩的结果一致。</p>
+     */
+    public static void requestResend(ServerLevel sandbox) {
+        // 只置脏标：压缩由服务端 tick 的 flushResend 排进后台，不在指令路径上直接排任务——
+        // 一次指令能在同一个 tick 里堆几百次重发（1024 档 GameTest 实测 800+），直接排任务
+        // 会让后台线程跟服务端线程抢 CACHE_LOCK（整图重装饰都在锁里），每格处理反而慢一倍。
+        RESEND_PENDING.set(true);
+    }
+
+    private static void pumpResend(ServerLevel sandbox) {
+        if (!RESEND_PENDING.get() || !RESEND_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+        RESEND_PENDING.set(false);
+        RESEND_WORKER.execute(() -> {
+            try {
+                Prepared prepared = prepare(sandbox);
+                if (prepared != null) {
+                    RESEND_READY.set(prepared);
+                }
+            } catch (RuntimeException error) {
+                // 压缩失败只记日志、不原地重试（持久失败会变成每个 tick 刷屏）；下一次捏地形会再触发重发。
+                WorldBoxMod.LOGGER.warn("[worldbox] 高度图后台压缩失败，下个 tick 重试：{}", error.toString());
+            } finally {
+                RESEND_IN_FLIGHT.set(false);
+                if (RESEND_PENDING.get()) {
+                    pumpResend(sandbox);
+                }
+            }
+        });
+    }
+
+    /**
+     * 仅服务端线程：把后台压好的高度图发出去，还有重发在等就再排一次压缩。
+     *
+     * <p>服务端 tick 钩子调；没有压好的结果时什么都不做。发送内容与 {@link #broadcast}
+     * 一致：先高度图分片，再整张树位置表（Item 332 的顺序）。</p>
+     */
+    public static void flushResend(ServerLevel sandbox) {
+        if (sandbox == null) {
+            return;
+        }
+        Prepared prepared = RESEND_READY.getAndSet(null);
+        if (prepared != null) {
+            sendPrepared(sandbox, prepared);
+            for (ServerPlayer player : sandbox.players()) {
+                SandboxTreeIndex.sendAll(player);
+            }
+        }
+        pumpResend(sandbox);
     }
 
     /**
