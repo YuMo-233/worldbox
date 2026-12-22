@@ -59,16 +59,22 @@ public class ArchigenxHouseGameTest {
         return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, floor, sink);
     }
 
-    /** 占地（相对宅基地原点的 bbox 宽×深）。 */
+    /** 占地（相对宅基地原点、房屋主体部分的 bbox 宽×深，不含地基平面 y=0）。 */
     private static int[] bbox(Map<Long, BlockState> m) {
         int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (long key : m.keySet()) {
             BlockPos p = BlockPos.of(key);
+            if (p.getY() <= 0) {
+                continue; // 地基平面是整块 18×18，不随 seed/facadeWidth 变，排除后才是房屋主体占地
+            }
             minX = Math.min(minX, p.getX());
             maxX = Math.max(maxX, p.getX());
             minZ = Math.min(minZ, p.getZ());
             maxZ = Math.max(maxZ, p.getZ());
+        }
+        if (minX > maxX) {
+            return new int[] {0, 0};
         }
         return new int[] {maxX - minX + 1, maxZ - minZ + 1};
     }

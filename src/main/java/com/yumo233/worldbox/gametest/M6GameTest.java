@@ -217,7 +217,7 @@ public class M6GameTest {
         for (City city : cities) {
             int wallBlocks = countWallBlocks(sandbox, map, city, palette);
             int nonAir = 0;
-            for (int[] probe : probes(city)) {
+            for (int[] probe : probes(city, boardSize)) {
                 int x = probe[0];
                 int z = probe[1];
                 int top = solidTop(sandbox, map, x, z);
@@ -588,12 +588,19 @@ public class M6GameTest {
      * 扫一座城：建成区（{@link CityLayout#buildRadius}）内的格 + 外圈几个点。
      * 读不到方块高度就退到高度图读数上。
      */
-    private static List<int[]> probes(City city) {
+    private static List<int[]> probes(City city, int boardSize) {
         int half = CityLayout.buildRadius(city.tier) + 4;
         List<int[]> out = new ArrayList<>();
         for (int dz = -half; dz <= half; dz += 4) {
             for (int dx = -half; dx <= half; dx += 4) {
-                out.add(new int[]{city.x + dx, city.z + dz});
+                int x = city.x + dx;
+                int z = city.z + dz;
+                // tier2 半径抬到 44 后，探针半宽 48 会把靠近棋盘边缘的城推出 [0, boardSize)，
+                // 高度图 topSolidAt(z*size+x) 会越界（Index size*size）。出界探针直接跳过。
+                if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
+                    continue;
+                }
+                out.add(new int[]{x, z});
             }
         }
         return out;
