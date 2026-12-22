@@ -126,7 +126,9 @@ public class CityPlateGameTest {
 
         try {
             // 建城前的生成器高度：地坪的期望值就从它推出来。
-            SandboxHeightmap before = SandboxHeightmapSender.map(sandbox);
+            // 这里只用 top，覆盖色（焦黑/病斑）用不上，所以走免读世界的口径：1024 档全盘真读会在
+            // 主线程当场生成 4096 个区块，一次就吃掉 100 秒以上，看门狗 180 秒根本兜不住。
+            SandboxHeightmap before = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
 
             int[] spot = findFreeSpot(SimHost.control(server), params.size());
             int cityId = forceCity(server, spot[0], spot[1], 900);
@@ -180,7 +182,8 @@ public class CityPlateGameTest {
             CityPlateRefresher.markDirty();
             CityPlateRefresher.tick(sandbox);
 
-            SandboxHeightmap after = SandboxHeightmapSender.map(sandbox);
+            // 同上：断言只看 topSolidAt 与色号，两者在免读世界的口径下逐列相同。
+            SandboxHeightmap after = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
             int[][] delta = plan.platform().columnDelta();
             int len = delta.length;
             int originX = spot[0] - len / 2;
