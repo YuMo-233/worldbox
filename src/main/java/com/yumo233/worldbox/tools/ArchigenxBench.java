@@ -154,6 +154,34 @@ public final class ArchigenxBench {
             System.out.println("BENCH maxbbox template=" + e.getKey()
                     + " w=" + v[0] + " d=" + v[1] + " h=" + v[2]);
         }
+        // facade 宽度 → 足迹扫描（Item 448 返工：宅基地尺寸要按原生足迹定）
+        for (BuildingTemplate t : templates) {
+            for (int w : new int[] {3, 4, 5}) {
+                long t3 = System.nanoTime();
+                try {
+                    Generator.Params p2 = new Generator.Params(SEED_BASE, CELL, w);
+                    Assembly pl = Generator.plan(Generator.blueprint(SEED_BASE), p2, t);
+                    List<Assembly.McBlock> bs = pl == null ? null : pl.blocks();
+                    int n = bs == null ? 0 : bs.size();
+                    int mnX = Integer.MAX_VALUE, mnY = Integer.MAX_VALUE, mnZ = Integer.MAX_VALUE;
+                    int mxX = Integer.MIN_VALUE, mxY = Integer.MIN_VALUE, mxZ = Integer.MIN_VALUE;
+                    if (bs != null) {
+                        for (Assembly.McBlock b : bs) {
+                            mnX = Math.min(mnX, b.x); mxX = Math.max(mxX, b.x);
+                            mnY = Math.min(mnY, b.y); mxY = Math.max(mxY, b.y);
+                            mnZ = Math.min(mnZ, b.z); mxZ = Math.max(mxZ, b.z);
+                        }
+                    }
+                    long ms2 = (System.nanoTime() - t3) / 1_000_000L;
+                    System.out.println("BENCH sweep template=" + t.id + " facade=" + w + " blocks=" + n
+                            + " bbox=" + (n == 0 ? 0 : mxX - mnX + 1) + "x" + (n == 0 ? 0 : mxZ - mnZ + 1)
+                            + "x" + (n == 0 ? 0 : mxY - mnY + 1) + " ms=" + ms2);
+                } catch (Throwable th) {
+                    System.out.println("BENCH sweep template=" + t.id + " facade=" + w + " FAILED: " + th);
+                }
+            }
+        }
+        System.out.flush();
         System.out.println("BENCH RESULT PASS");
         System.out.flush();
     }
