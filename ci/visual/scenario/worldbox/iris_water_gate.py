@@ -37,6 +37,14 @@ DELIVER_MAGENTA_MAX = 0.01
 RING_WIDTH_BLOCKS = 512
 RING_WIDTH_CHUNKS = 32
 
+# Item 522 返工：接缝 / LOD 水体 / 近景原版水新判据。只新增，不改旧阈值（SEA_FRAC_MIN 等一字未动）。
+SEAM_NEAR_WATER_MIN = 0.15   # 接缝图下半幅：近处原版水方块环带
+SEAM_FAR_WATER_MIN = 0.02    # 接缝图中段：远处 LOD 海面（薄薄一条靠地平线，阈值放低只求「在场」）
+SEAM_WATER_FRAC_MIN = 0.25   # 接缝图整帧水面占比（原版+LOD 合起来）
+LOD_WATER_FRAC_MIN = 0.15    # LOD 水体图：LOD 海面像素占比（环带海面从世界域外斜看是条带，阈值留余量）
+WATENEAR_WATER_FRAC_MIN = 0.25  # 近景原版水图：水面占比
+WATENEAR_LUM_STD_MIN = 2.0   # 近景原版水图：水面有明暗变化
+
 
 def magenta_mask(arr):
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
@@ -60,6 +68,36 @@ def sea_metrics(arr):
         "blue_mean": round(float(b[water].mean()), 2) if wl.size else 0.0,
         "whole_mean_lum": round(float(lum.mean()), 2),
     }
+
+
+def region_water(arr, y0_frac, y1_frac):
+    """取纵向 [y0_frac, y1_frac) 的横条，返回去掉探针洋红后的水面像素占比与水面亮度方差。"""
+    h = arr.shape[0]
+    band = arr[int(h * y0_frac):int(h * y1_frac), :, :]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mag = magenta_mask(band)
+    water = (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0)
+    n = max(1.0, float(band.shape[0] * band.shape[1]) - float(mag.sum()))
+    wl = lum[water]
+    return {"water_frac": round(float(water.sum()) / n, 4),
+            "sea_lum_mean": round(float(wl.mean()), 2) if wl.size else 0.0,
+            "sea_lum_std": round(float(wl.std()), 2) if wl.size else 0.0,
+            "blue_mean": round(float(b[water].mean()), 2) if b[water].size else 0.0}
+
+
+def horizon_frac(arr):
+    """从下往上扫，返回最顶上一行水面像素的纵向位置（0=顶,1=底）；没有水返回 None。"""
+    h = arr.shape[0]
+    for yy in range(h - 1, -1, -1):
+        row = arr[yy]
+        r, g, b = row[:, 0], row[:, 1], row[:, 2]
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        mag = magenta_mask(row[None, :, :])
+        water = (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0)
+        if water.any():
+            return round(yy / float(h), 4)
+    return None
 
 
 def read_tail(path, nbytes=4_000_000):
@@ -139,7 +177,8 @@ def main():
 
     # 3/4. 截图：三张都要有探针象限；海面图要量到被渲染的水面像素。
     stats = {}
-    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png"):
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png",
+                 "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
         path = os.path.join(shot_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
         check(exists, "截图存在且非空：%s" % path)
@@ -162,7 +201,8 @@ def main():
     # Item 522：成品交付图（探针关掉后拍的，放 shots/deliver/）必须没有探针洋红。
     deliver_stats = {}
     deliver_dir = os.path.join(shot_dir, "deliver")
-    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png"):
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png",
+                 "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
         path = os.path.join(deliver_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
         check(exists, "成品交付图存在且非空：%s" % path)
@@ -187,6 +227,54 @@ def main():
         check(sea["sea_lum_std"] >= SEA_LUM_STD_MIN,
               "海面有明暗变化（不是纯色块）：sea_lum_std=%.2f (>=%.2f) sea_lum_mean=%.1f"
               % (sea["sea_lum_std"], SEA_LUM_STD_MIN, sea["sea_lum_mean"]))
+
+    # Item 522 返工：LOD 海面 draw 日志（证明 LOD 海面真的在画，而不只是代码里有这条路径）。
+    lod_draw = re.search(r"\[worldbox\] 光影下画远景海面 LOD[^\n]*", log_text)
+    check(lod_draw is not None,
+          "日志有 LOD 海面 draw 留痕：[worldbox] 光影下画远景海面 LOD：%s"
+          % (lod_draw.group(0).strip() if lod_draw else "无"))
+
+    seam = stats.get("iris-seam.png")
+    lod = stats.get("iris-lod.png")
+    watenear = stats.get("iris-watenear.png")
+    seam_regions = {}
+
+    # 接缝图：近处原版水（下半幅）与远处 LOD 海面（中段）都得有水面像素。
+    seam_path = os.path.join(shot_dir, "iris-seam.png")
+    if os.path.exists(seam_path):
+        try:
+            with Image.open(seam_path) as img:
+                s_arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+            near = region_water(s_arr, 0.60, 1.0)
+            far = region_water(s_arr, 0.25, 0.55)
+            seam_regions = {"near": near, "far": far, "horizon": horizon_frac(s_arr)}
+            check(sea_metrics(s_arr)["water_frac"] >= SEAM_WATER_FRAC_MIN,
+                  "接缝图整帧有水面（原版+LOD）：water_frac=%.4f (>=%.2f)"
+                  % (sea_metrics(s_arr)["water_frac"], SEAM_WATER_FRAC_MIN))
+            check(near["water_frac"] >= SEAM_NEAR_WATER_MIN,
+                  "接缝图下半幅量到近处原版水方块：water_frac=%.4f (>=%.2f)"
+                  % (near["water_frac"], SEAM_NEAR_WATER_MIN))
+            check(far["water_frac"] >= SEAM_FAR_WATER_MIN,
+                  "接缝图中段量到远处 LOD 海面：water_frac=%.4f (>=%.2f)"
+                  % (far["water_frac"], SEAM_FAR_WATER_MIN))
+        except Exception as exc:  # noqa: BLE001
+            check(False, "接缝图无法解码：%s" % exc)
+    else:
+        check(False, "接缝图不存在：%s" % seam_path)
+
+    # LOD 水体图：LOD 海面像素占比（证明 LOD 水面在画面里，不是只有天空）。
+    if lod is not None:
+        check(lod["water_frac"] >= LOD_WATER_FRAC_MIN,
+              "LOD 水体图量到 LOD 海面：water_frac=%.4f (>=%.2f) blue_mean=%.1f"
+              % (lod["water_frac"], LOD_WATER_FRAC_MIN, lod["blue_mean"]))
+    # 近景原版水图：水面占比 + 明暗变化（1 格水方块的水面）。
+    if watenear is not None:
+        check(watenear["water_frac"] >= WATENEAR_WATER_FRAC_MIN,
+              "近景原版水图量到水面：water_frac=%.4f (>=%.2f)"
+              % (watenear["water_frac"], WATENEAR_WATER_FRAC_MIN))
+        check(watenear["sea_lum_std"] >= WATENEAR_LUM_STD_MIN,
+              "近景原版水图水面有明暗变化：sea_lum_std=%.2f (>=%.2f)"
+              % (watenear["sea_lum_std"], WATENEAR_LUM_STD_MIN))
 
     # Item 428：远海图的地平线下方带 = 远景海面 LOD 区域，量它有没有被画出来。
     far_band = None
@@ -222,9 +310,12 @@ def main():
             "postfx_loaded": post_load is not None,
             "postfx_frames": frame_ns[-6:],
             "no_failure_markers": not bad_hits,
+            "lod_ocean_draw": lod_draw is not None,
+            "lod_ocean_draw_line": lod_draw.group(0).strip() if lod_draw else None,
         },
         "shots": stats,
         "deliver_shots": deliver_stats,
+        "seam_regions": seam_regions,
         "far_band": far_band,
         "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
                        "PROBE_FRAC_MIN": PROBE_FRAC_MIN, "PROBE_FRAC_MAX": PROBE_FRAC_MAX,

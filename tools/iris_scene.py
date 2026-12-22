@@ -205,7 +205,7 @@ def decode_png(path):
 def frame_stats(path):
     width, height, bpp, rows, nbytes = decode_png(path)
     step = max(1, height // 180)
-    total = nonblack = lum_sum = 0
+    total = nonblack = lum_sum = water = blue = 0
     colors = set()
     for y in range(0, height, step):
         line = rows[y]
@@ -218,8 +218,13 @@ def frame_stats(path):
                 nonblack += 1
             lum_sum += lum
             colors.add((r >> 4, g >> 4, b >> 4))
+            if b >= r + 12 and b >= g + 4 and b >= 50 and lum <= 150:
+                water += 1
+            if b >= r + 8:
+                blue += 1
     return {"width": width, "height": height, "non_black": round(nonblack / max(1, total), 4),
-            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes}
+            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes,
+            "water_frac": round(water / max(1, total), 4), "blue_frac": round(blue / max(1, total), 4)}
 
 
 def collect_evidence(text):
@@ -228,6 +233,7 @@ def collect_evidence(text):
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
         "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
         "ocean": [l for l in lines if "[worldbox-ocean]" in l][-20:],
+        "ocean_draw": [l for l in lines if "光影下画远景海面 LOD" in l][-20:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
@@ -327,6 +333,22 @@ def main():
     # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
     far_path = take_pair("far", (CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0), 14.0, "远海")
 
+    # Item 522 返工：LOD 海面 draw 调用留痕 + 环带生成留痕（gate 会认这两行，证明 LOD 水在画、环带水在生成）。
+    lod_draw = wait_line_optional(re.compile(r"\[worldbox\] 光影下画远景海面 LOD[^\n]*"),
+                                  30, "LOD 海面 draw 留痕 [worldbox]")
+    ocean_gen = wait_line_optional(re.compile(r"\[worldbox-ocean\] 环带海水已生成[^\n]*"),
+                                   30, "环带海水生成留痕 [worldbox-ocean]")
+
+    # Item 522 返工：接缝机位——相机站到棋盘东缘（环带内沿）朝外看（东）：近处是原版水方块环带，
+    # 远处是渲染距离之外的 LOD 海面，两者在同一帧里衔接（接缝 = 原版水与 LOD 的过渡带）。
+    seam_path = take_pair("seam", (CENTER_X + 520.0, 110.0, CENTER_Z, 270.0, -14.0), 16.0, "接缝")
+
+    # Item 522 返工：LOD 水体机位——站到世界域之外回头看向棋盘，画面中段全是 LOD 海面（不是只有天空）。
+    lod_path = take_pair("lod", (CENTER_X + 1388.0, 250.0, CENTER_Z, 90.0, -16.0), 16.0, "LOD 水体")
+
+    # Item 522 返工：近景原版水机位——贴着棋盘东缘低头看环带里的原版水方块，确认是 1 格水方块。
+    watenear_path = take_pair("watenear", (CENTER_X + 520.0, 72.0, CENTER_Z + 180.0, 270.0, -55.0), 16.0, "近景原版水")
+
     log_text = read_tail()
     evidence = collect_evidence(log_text)
     report = {
@@ -341,8 +363,15 @@ def main():
     "shot_paths": {"overview": os.path.abspath(overview_path),
     "near": os.path.abspath(near_path),
     "sea": os.path.abspath(sea_path),
-    "far": os.path.abspath(far_path)},
+    "far": os.path.abspath(far_path),
+    "seam": os.path.abspath(seam_path),
+    "lod": os.path.abspath(lod_path),
+    "watenear": os.path.abspath(watenear_path)},
     "shots": shot_names,
+    "lod_draw_seen": lod_draw is not None,
+    "lod_draw_line": (lod_draw.group(0).strip() if lod_draw else ""),
+    "ocean_gen_seen": ocean_gen is not None,
+    "ocean_gen_line": (ocean_gen.group(0).strip() if ocean_gen else ""),
 }
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
         with open(path, "w", encoding="utf-8") as handle:
