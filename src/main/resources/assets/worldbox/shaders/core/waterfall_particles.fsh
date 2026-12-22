@@ -37,12 +37,13 @@ void main() {
     // 第一版直接乘 vColor.rgb（远域深蓝）把水花压成深蓝墙，真图整幅亮度只有海面的 0.62。
     vec3 tint = vec3(0.52, 0.66, 0.95);
 
-    float a = sprite.a * clamp(vColor.a, 0.0, 1.0);
+    // 水花 / 水幕块同样抬到近不透明：alpha 太低时背景把亮度吃掉，整幅会比海面暗。
+    float a = sprite.a * clamp(vColor.a * 5.0, 0.0, 1.0);
     // 硬剪裁：低 alpha 整块丢掉，像素硬边、不会在边缘糊出一圈黑。
     if (a < 0.30) {
         discard;
     }
 
-    // 系数压在不过曝范围内：高亮精灵一旦裁到纯白，整幅会被冲成灰白（实测 1.07 不达标就是这个）。
-    fragColor = vec4(tint * (1.15 + 0.5 * sprite.r), a);
+    // 色阶同样按「比海面亮、不过曝」定：目标 (95,150,215) 一档。
+    fragColor = vec4(tint * (0.75 + 0.35 * sprite.r), a);
 }
