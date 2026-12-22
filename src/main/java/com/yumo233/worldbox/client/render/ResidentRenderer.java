@@ -23,8 +23,6 @@ import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.common.EventBusSubscriber;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
@@ -73,7 +71,6 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 纸片顶点只在<b>快照 / 高度图 / 皮肤分配</b>变化时重建，相机转动不重建（纸片朝向由顶点着色器按相机
  * yaw 现算，见 {@code sprite.vsh}）。
  */
-@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentRenderer {
 
     /** 近景半径（格）：和 ADR 0018 的活跃半径同一个数。 */
