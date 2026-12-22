@@ -20,6 +20,25 @@ NEAR = (0.0, 16.0, -534.0, 0.0, -43.2)
 HERO = (512.0, 34.0, -594.0, 0.0, -10.6)
 HERO_NONBLACK_FLOOR = 0.85
 
+# Item 426 返工（2026-12-22 打回「全是摩尔纹」）：摩尔纹＝超高频混叠，门禁必须直接量它。
+# 径向归一化频率 r = sqrt(fx²+fy²)/0.5（1.0 = Nyquist），r≥0.5 即波长 ≤4px 的频段；
+# 去均值 + Hanning 窗后算该频段功率占全频（除 DC）的比例。旧竖丝 20/34/48 rad/block 实测：
+# p-curtain=0.107 p-on=0.183 p-hero-curtain=0.233 p-hero=0.254；干净天空基线 p-off=0.034。
+MOIRE_R = 0.5
+MOIRE_MAX = 0.08
+WATER_FRAMES = ["p-curtain.png", "p-on.png", "p-hero-curtain.png", "p-hero.png"]
+
+
+def hf_energy_ratio(img: np.ndarray) -> float:
+    y = luma(img)
+    h, w = y.shape
+    z = (y - y.mean()) * np.outer(np.hanning(h), np.hanning(w))
+    sp = np.abs(np.fft.fftshift(np.fft.fft2(z))) ** 2
+    fy = np.fft.fftshift(np.fft.fftfreq(h))[:, None]
+    fx = np.fft.fftshift(np.fft.fftfreq(w))[None, :]
+    rad = np.sqrt(fx * fx + fy * fy) / 0.5
+    return float(sp[rad >= MOIRE_R].sum() / max(sp[rad > 0].sum(), 1e-9))
+
 SETS = ["p-off.png", "p-curtain.png", "p-on.png", "p-flow-a.png", "p-flow-b.png",
         "p-hero-curtain.png", "p-hero.png", "p-off-end.png"]
 
@@ -68,6 +87,12 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
           "最小=%.3f（%s）" % (min(band), min(nb, key=nb.get)))
     check("英雄帧非黑", all(v >= HERO_NONBLACK_FLOOR for v in hero_v),
           "最小=%.3f（下限 %.2f；落点区背景是盘外虚空）" % (min(hero_v), HERO_NONBLACK_FLOOR))
+
+    # ---- 摩尔纹判据：四张水幕帧的超高频（波长 ≤4px）功率占比必须压到阈值以下 ----
+    hf = {n: hf_energy_ratio(imgs[n]) for n in WATER_FRAMES}
+    check("摩尔纹超高频占比", all(v <= MOIRE_MAX for v in hf.values()),
+          "r≥%.1f 占比 %s（全部 ≤%.2f）"
+          % (MOIRE_R, " ".join("%s=%.3f" % (n[:-4], v) for n, v in hf.items()), MOIRE_MAX))
 
     readings = ""
     rf = shot / "fx-readings.txt"
@@ -206,6 +231,12 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     check("shader uniform 全部声明", not undeclared,
           "未声明：%s" % (",".join(undeclared) if undeclared else "无"))
 
+    fsh = sh / "waterfall.fsh"
+    fs = fsh.read_text(encoding="utf-8", errors="replace") if fsh.is_file() else ""
+    check("竖丝带限抗混叠（源码）",
+          "fwidth(u)" in fs and "u * 20.0" not in fs and "u * 34.0" not in fs and "u * 48.0" not in fs,
+          "waterfall.fsh 竖丝按 fwidth(u) 的像素足迹分档淡出，旧 20/34/48 rad/block 三正弦已移除")
+
     return checks
 
 
@@ -269,6 +300,18 @@ def selftest(shot: Path, repo: Path):
             res.append(("反例D 池超上限", ok, "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
         else:
             res.append(("反例D 池超上限", False, "读数里没有 active= 行，自检无法构造"))
+
+    # 反例 E：往干净水幕帧注入 2px 周期的高频竖丝光栅（±18）→ 摩尔纹判据必须判红
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td)
+        copy_all(dst)
+        arr = base["p-on.png"].copy()
+        grating = np.cos(np.arange(arr.shape[1], dtype=np.float64) * np.pi)[None, :, None] * 18.0
+        arr = np.clip(arr + grating, 0.0, 255.0)
+        Image.fromarray(arr.astype(np.uint8)).save(dst / "p-on.png")
+        failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
+        ok = any("摩尔纹超高频占比" == n for n in failed)
+        res.append(("反例E 注入高频竖丝", ok, "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     return res
 
