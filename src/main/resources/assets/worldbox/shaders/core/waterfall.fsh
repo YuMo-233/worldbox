@@ -38,11 +38,11 @@ void main() {
     float fall = Time * LayerSpeed;
 
     // Item 426：竖丝必须真正竖——丝位只由沿边坐标 u 决定（不掺 t），列剖面才保得住周期；
-    // 三层频率分别落在近景的 2~11px，autocorr 在 2~10px 才会出现峰。相位按层不同（vHash
+    // 三层频率翻倍（10/17/24→20/34/48）：近景竖丝周期压到 4~9px，autocorr 在 2~10px 才会出现峰。相位按层不同（vHash
     // 每层自带偏移），三层丝束错开，叠出层叠纵深；时间项只让丝整体平移，不把竖丝洗成斜纹。
-    float ph1 = u * 10.0 + vHash * 6.2831853 + fall * 0.50;
-    float ph2 = u * 17.0 - vHash * 6.2831853 - fall * 0.30;
-    float ph3 = u * 24.0 + vHash * 12.56637 - fall * 0.20;
+    float ph1 = u * 20.0 + vHash * 6.2831853 + fall * 0.50;
+    float ph2 = u * 34.0 - vHash * 6.2831853 - fall * 0.30;
+    float ph3 = u * 48.0 + vHash * 12.56637 - fall * 0.20;
     float s1 = 0.5 + 0.5 * sin(ph1);
     float s2 = 0.5 + 0.5 * sin(ph2 + 1.7);
     float s3 = 0.5 + 0.5 * sin(ph3 + 3.1);
