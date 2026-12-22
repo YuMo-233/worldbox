@@ -39,7 +39,7 @@ import com.yumo233.worldbox.sandbox.SetupSites;
  * <p>绿/红数据是服务端一次性推下来的 {@link SetupGridPayload}（每 8 格一格，byte[] 原因码），
  * 这里把每个采样格铺成一块贴地四边形：合法绿、非法红，相机看得见就看，看不见自然被剔除。
  * 悬停格用 {@link ScreenRay} 从鼠标反查地面，预览框边长 = 初始城建成区边长
- * （tier2 {@code BUILD_RADIUS=16} → 33×33）。底部提示文案直接来自 {@link SetupSites#hint}。</p>
+ * （tier2 {@code BUILD_RADIUS=41} → 83×83）。底部提示文案直接来自 {@link SetupSites#hint}。</p>
  *
  * <p><b>ADR 0021</b>：左键单击只把预览框钉到悬停格（{@link PlacementConfirm} 进预览态，
  * 之后幽灵营地跟着预览落点走、不跟鼠标），点「确定」按钮（{@link PlacementConfirmHud}）
@@ -58,7 +58,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
     private static final PlacementOverlay INSTANCE = new PlacementOverlay();
     private static final MeshUploader UPLOADER = new VanillaMeshUploader();
 
-    /** 初始城（tier2）建成区边长：2×BUILD_RADIUS+1（Item 448 返工后 tier2 BUILD_RADIUS=33）。 */
+    /** 初始城（tier2）建成区边长：2×BUILD_RADIUS+1（Item 448 返工后 tier2 BUILD_RADIUS=41）。 */
     public static final int PREVIEW_SIDE = CityPlots.buildRadius(2) * 2 + 1;
 
     private static final float LIFT = 0.06F;

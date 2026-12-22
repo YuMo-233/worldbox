@@ -121,7 +121,7 @@
 | 选点合不合法（水/坡/离城太近/出界） | `sandbox/SetupSites.classify`，栅格 `buildGrid` 每 8 格采样 |
 | 三座城怎么挑位置 | `sandbox/SetupSites.planTriangle`（最远点采样，种子决定，无随机数） |
 | 开局都干了什么 | `sandbox/SetupService.start / three / go / reset / placeTribe` |
-| 客户端高亮与提示 | `client/setup/PlacementOverlay`（贴地绿红格 + 33×33 预览框 + 底部文案） |
+| 客户端高亮与提示 | `client/setup/PlacementOverlay`（贴地绿红格 + 83×83 预览框 + 底部文案） |
 | 鼠标点到哪一格 | `client/setup/ScreenRay.pick`（屏幕 → 地面反投影） |
 | 谁能改时间/重置 | `host/HostGate.isHost`（纯判定）+ `host/HostCheck`（MC 适配）；两个包都别往 `command` 里塞，业务层要判房主就得反向 import 命令树（Item 235） |
 | 存档写了什么 | `net/SimStateRecord`（`dataVersion = 1`，带 `nextCityId/nextArmyId/nextPolityId`） |

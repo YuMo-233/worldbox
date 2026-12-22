@@ -28,7 +28,12 @@ public final class CityPlots {
     /** 每座城的宅基地槽位总数（按 tier）。 */
     public static final int[] HOUSE_CAP = {0, 6, 8, 20, 32};
     /** 建成区半径。Item 448 返工：按 18×18 宅基地 + 槽位容量重算（原 {10,16,42,62} 装不下原生房）。 */
-    public static final int[] BUILD_RADIUS = {0, 29, 33, 64, 82};
+    /**
+     * 建城半径：按 {@code HOUSE_CAP} 个 18×18 宅基地（含 1 格巷）在半径内能排满来定。
+     * 离线模拟（ringCell 顺序 + fit 裁剪逐格复刻）在 5 种种子下 6/8/20/32 个槽位全部排满，
+     * 留有余量；{@code CityPlotsTest} 断言排满 {@code HOUSE_CAP}，改动半径必须重跑。
+     */
+    public static final int[] BUILD_RADIUS = {0, 36, 41, 66, 82};
     /** 广场半宽。 */
     public static final int[] PLAZA_HALF = {0, 3, 3, 7, 9};
     /** 农田固定槽位数（按 tier）：tier1 没有田。 */

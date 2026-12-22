@@ -73,7 +73,9 @@
 实测原生足迹（`./gradlew archigenxBench` 的 BENCH bbox 行，32 种 seed × 5 模板）：
 **9~18 宽 × 9~17 深 × 9~18 高**，与 `facadeWidth` 基本无关（facade 4/5 输出逐块相同；
 facade 3 只有 default 模板提供）。故宅基地统一 `18×18`（`HOUSE_MIN = HOUSE_MAX = 18`），
-`BUILD_RADIUS = {0,29,33,64,82}` 按 `HOUSE_CAP` 容量重算，保证整栋 1:1 落房、零缩尺。
+`BUILD_RADIUS = {0,36,41,66,82}` 按 `HOUSE_CAP` 容量重算（用 ringCell/fit 算法离线模拟
+5 种种子全部排满 6/8/20/32 槽，`CityPlotsTest` 断言排满，改半径必红重跑），
+保证整栋 1:1 落房、零缩尺。
 
 ### 4.3 新增/修改模板的门禁
 

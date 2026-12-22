@@ -111,7 +111,7 @@ public final class SetupService {
         if (grid == null) {
             return fail("高度图没就绪，算不出落点（服务端还没准备好，稍后重试）");
         }
-        // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
+        // 城是 83×83 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
         int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
         int[][] sites = SetupSites.planTriangle(seed, grid, THREE_COUNT, sim.settleMinDistance(), margin);
         if (sites == null) {
@@ -181,7 +181,7 @@ public final class SetupService {
         if (grid == null) {
             return fail("高度图没就绪，算不出落点（服务端还没准备好，稍后重试）");
         }
-        // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
+        // 城是 83×83 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
         int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
         int[][] sites = SetupSites.planTriangle(seed, grid, DIPLO_COUNT, sim.settleMinDistance(), margin);
         if (sites == null) {
