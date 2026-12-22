@@ -264,8 +264,17 @@ public final class CityLayout {
 
     public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
                             int boardSize, int seaLevel, TerrainHeight terrain) {
+        return plan(seed, cityId, cityX, cityZ, tier, population, food, boardSize, seaLevel, terrain, null);
+    }
+
+    /**
+     * Item 528：同上，但用指定模板 id 盖房（群系模板）。
+     * houseTemplate 为 null 时走该 tier 的默认模板。
+     */
+    public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
+                            int boardSize, int seaLevel, TerrainHeight terrain, String houseTemplate) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
-                food, boardSize, seaLevel, terrain);
+                food, boardSize, seaLevel, terrain, houseTemplate);
         return builder.build();
     }
 
@@ -283,6 +292,9 @@ public final class CityLayout {
         final int seaLevel;
         final TerrainHeight terrain;
 
+        /** Item 528：房屋模板 id（群系模板）；null 表示走该 tier 的默认模板。 */
+        final String houseTemplate;
+
         final Map<Long, BlockState> blocks = new LinkedHashMap<>();
         final List<House> houses = new ArrayList<>();
         final List<WallRing> rings = new ArrayList<>();
@@ -298,7 +310,7 @@ public final class CityLayout {
         int towers;
 
         Builder(long seed, int cityId, int cx, int cz, int tier, int population, int food,
-                int boardSize, int seaLevel, TerrainHeight terrain) {
+                int boardSize, int seaLevel, TerrainHeight terrain, String houseTemplate) {
             this.seed = seed;
             this.cityId = cityId;
             this.cx = cx;
@@ -309,6 +321,7 @@ public final class CityLayout {
             this.boardSize = boardSize;
             this.seaLevel = seaLevel;
             this.terrain = terrain;
+            this.houseTemplate = houseTemplate;
         }
 
         Plan build() {
@@ -810,7 +823,7 @@ public final class CityLayout {
                for (int i = 0; i < limit; i++) {
                    indices[i] = buildings.get(i).index();
                }
-               ArchigenxHouses.prewarm(tier, indices);
+               ArchigenxHouses.prewarm(houseTemplateId(), tier, indices);
            }
            for (int i = 0; i < limit; i++) {
                placeHouse(buildings.get(i));
@@ -857,7 +870,8 @@ public final class CityLayout {
             int floor = house.floorY();
             int maxX = house.maxX();
             int maxZ = house.maxZ();
-            CityMaterial.Palette palette = CityMaterial.of(tier);
+            String templateId = houseTemplateId();
+            CityMaterial.Palette palette = CityMaterial.paletteForHouse(templateId, tier);
 
             // 地基柱：从原地坪填到 floor-1（沿用旧「不越雕塑列」既有实现）。
             for (int z = minZ; z <= maxZ; z++) {
@@ -869,7 +883,7 @@ public final class CityLayout {
             // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
             // 地板平面 + 生成体统一走 put，自带棋盘/雕塑列裁剪；门外台阶照旧。
             ArchigenxHouses.place(minX, minZ, size, floor, tier, seed, cityId,
-                    house.index(), palette.floorA(), this::put);
+                    house.index(), templateId, palette.floorA(), this::put);
             buildDoorSteps(house);
         }
 
@@ -893,6 +907,11 @@ public final class CityLayout {
                     }
                 }
             }
+        }
+
+        /** Item 528：本次盖房该用哪个模板；群系模板优先，否则用 tier 默认模板。 */
+        private String houseTemplateId() {
+            return houseTemplate != null ? houseTemplate : ArchigenxHouses.defaultTemplateId(tier);
         }
 
         private void buildDoorSteps(House house) {

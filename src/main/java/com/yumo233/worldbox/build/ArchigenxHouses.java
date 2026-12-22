@@ -36,6 +36,11 @@ import com.google.gson.JsonArray;
  * <p><b>区域材料因地制宜</b>：tier1 木棚（timber）、tier2 橡木（default）、tier3 砖（brick）、
  * tier4 花簇（azalea）。每栋用 (tier, index) 派生种子，保证同档不同栋、
  * 同参数可复现。</p>
+ *
+ * <p><b>群系模板（Item 528）</b>：城市所在群系是白桦林/丛林时，房屋改用 worldbox 侧新增的
+ * {@code birch}/{@code jungle} 模板（{@link BiomeHouseStyle}），调色板同时覆盖木料族
+ * （{@link CityMaterial#paletteForHouse(String, int)}）；其余群系维持 tier 默认模板。
+ * 缓存键与预热都带模板 id，同一档不同群系的几何互不串。</p>
  */
 public final class ArchigenxHouses {
 
@@ -74,15 +79,25 @@ public final class ArchigenxHouses {
                 return t;
             });
 
-    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。 */
-    private static final Set<Integer> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
+    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。Item 528：键改为「tier|模板id」。 */
+    private static final Set<String> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
 
-    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。 */
-    private static final ConcurrentHashMap<Integer, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
+    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。Item 528：键改为「tier|模板id」。 */
+    private static final ConcurrentHashMap<String, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
 
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
         return TEMPLATE_BY_TIER[t];
+    }
+
+    /** 该档的默认模板 id（无群系模板时用）。 */
+    public static String defaultTemplateId(int tier) {
+        return templateId(tier);
+    }
+
+    /** Item 528：预热/缓存键 = tier|模板id，群系模板与 tier 默认模板各算一份。 */
+    private static String prewarmKey(String templateId, int tier) {
+        return tier + "|" + templateId;
     }
 
     /** 种子只跟 (tier, index) 走：同一档内不同栋必然不同，跨城同 index 复用同一份几何（省 ONNX 开销）。 */
@@ -93,11 +108,12 @@ public final class ArchigenxHouses {
         return h;
     }
 
-    private static long memoKey(int tier, int index, int facadeWidth) {
+    private static long memoKey(int tier, int index, int facadeWidth, String templateId) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
         h = 31 * h + index;
         h = 31 * h + facadeWidth;
+        h = 31 * h + templateId.hashCode();
         return h;
     }
 
@@ -115,16 +131,21 @@ public final class ArchigenxHouses {
      * （{@code OrtSession.run} 线程安全）。</p>
      */
     public static void prewarm(int tier, int[] indices) {
+        prewarm(templateId(tier), tier, indices);
+    }
+
+    /** Item 528：同 {@link #prewarm(int, int[])}，但用指定模板 id（群系模板）。 */
+    public static void prewarm(String templateId, int tier, int[] indices) {
         if (indices == null || indices.length == 0) {
             return;
         }
         // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
-        awaitPending(tier);
-        String templateId = templateId(tier);
+        awaitPending(prewarmKey(templateId, tier));
+        String tid = templateId;
         int facadeWidth = primaryFacadeWidth(templateId);
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
-            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth))) {
+            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth, templateId))) {
                 missing.add(index);
             }
         }
@@ -133,18 +154,18 @@ public final class ArchigenxHouses {
         }
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
-        GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth),
-                k -> generate(houseSeed(tier, first), templateId, tier));
+        GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth, templateId),
+                k -> generate(houseSeed(tier, first), tid, tier));
         if (missing.size() == 1) {
             return;
         }
         List<Future<?>> futures = new ArrayList<>(missing.size() - 1);
         for (int i = 1; i < missing.size(); i++) {
             int index = missing.get(i);
-            long key = memoKey(tier, index, facadeWidth);
+            long mkey = memoKey(tier, index, facadeWidth, templateId);
             long seed = houseSeed(tier, index);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier))));
+                    () -> GENERATED.computeIfAbsent(mkey, k -> generate(seed, tid, tier))));
         }
         try {
             for (Future<?> f : futures) {
@@ -175,33 +196,39 @@ public final class ArchigenxHouses {
      * ONNX 的账。几何与逐栋串行完全一致（同一个 {@link #generate}、同一套缓存键），产品外观/生成质量不变。</p>
      */
     public static void prewarmAsync(int tier) {
+        prewarmAsync(templateId(tier), tier);
+    }
+
+    /** Item 528：同 {@link #prewarmAsync(int)}，但用指定模板 id（群系模板）。 */
+    public static void prewarmAsync(String templateId, int tier) {
         int t = Math.max(1, Math.min(4, tier));
-        if (!PREWARMED_TIERS.add(t)) {
+        String key = prewarmKey(templateId, t);
+        if (!PREWARMED_TIERS.add(key)) {
             return;
         }
         int cap = CityPlots.HOUSE_CAP[t];
         if (cap <= 0) {
             return;
         }
-        String templateId = templateId(t);
+        String tid = templateId;
         int facadeWidth = primaryFacadeWidth(templateId);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
-        GENERATED.computeIfAbsent(memoKey(t, 0, facadeWidth),
-                k -> generate(houseSeed(t, 0), templateId, t));
+        GENERATED.computeIfAbsent(memoKey(t, 0, facadeWidth, templateId),
+                k -> generate(houseSeed(t, 0), tid, t));
         List<Future<?>> futures = new ArrayList<>(cap);
         for (int index = 1; index < cap; index++) {
             int idx = index;
-            long key = memoKey(t, idx, facadeWidth);
+            long mkey = memoKey(t, idx, facadeWidth, templateId);
             long seed = houseSeed(t, idx);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t))));
+                    () -> GENERATED.computeIfAbsent(mkey, k -> generate(seed, tid, t))));
         }
-        PENDING_PREWARM.put(t, futures);
+        PENDING_PREWARM.put(key, futures);
     }
 
     /** Item 524：等这一档的后台预热跑完；失败/中断照样当场抛，绝不留半热缓存。 */
-    private static void awaitPending(int tier) {
-        List<Future<?>> pending = PENDING_PREWARM.remove(tier);
+    private static void awaitPending(String key) {
+        List<Future<?>> pending = PENDING_PREWARM.remove(key);
         if (pending == null) {
             return;
         }
@@ -242,12 +269,18 @@ public final class ArchigenxHouses {
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
-        String templateId = templateId(tier);
+        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId(tier), floor, sink);
+    }
+
+    /** Item 528：同 {@link #place(int,int,int,int,int,long,int,int,BlockState,BlockSink)}，但用指定模板 id。 */
+    public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                            int index, String templateId, BlockState floor, BlockSink sink) {
+        String tid = templateId;
         int facadeWidth = primaryFacadeWidth(templateId);
         long seed = houseSeed(tier, index);
-        long key = memoKey(tier, index, facadeWidth);
+        long key = memoKey(tier, index, facadeWidth, templateId);
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier));
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, tid, tier));
         if (gen == null) {
             gen = List.of();
         }
@@ -350,7 +383,7 @@ public final class ArchigenxHouses {
                 LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
                 return List.of();
             }
-            CityMaterial.Palette palette = CityMaterial.of(tier);
+            CityMaterial.Palette palette = CityMaterial.paletteForHouse(templateId, tier);
             List<GenBlock> out = new ArrayList<>(blocks.size());
             for (Assembly.McBlock b : blocks) {
                 BlockState state = null;

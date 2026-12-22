@@ -18,7 +18,8 @@ import com.google.gson.JsonParser;
 
 /**
  * Item 447 P3: worldbox 自带的模板库 —— 把 ArchiGenX 5 个模板（default / timber / brick /
- * azalea / sand + template-index.json）打进本仓库资源
+ * azalea / sand）+ Item 528 新增的群系模板（birch / jungle，worldbox 侧自有）
+ * 与 template-index.json 打进本仓库资源
  * （{@code src/main/resources/data/worldbox/archigenx-templates/}），运行时用
  * {@link BuildingTemplate} 的公开构造器装载。选「打包」而非「运行时依赖 ArchiGenX 自带模板库」
  * 的理由见 docs/adr/0029-archigenx-template-packaging.md。
@@ -26,7 +27,8 @@ import com.google.gson.JsonParser;
  * <p><b>与锁件 jar 的字节级一致是硬门禁</b>：锁件 jar（archigenx 1.7.0，fetch-archigenx.sh
  * 里 SHA-256 锁死）里的模板内容一旦变，CI 会先被 SHA-256 挡住；本副本与锁件的一致性由两条路
  * 把门：{@code tools/check_archigenx_templates.py}（静态、无 JVM，build job 逐字节比对 jar 内
- * 条目与打包副本）与本类装载时做的 schema 校验（GameTest 再逐份 JSON 深度比对）。</p>
+ * 条目与打包副本；Item 528 起锁件 5 份仍逐字节比对，worldbox 侧新增的群系模板单独做
+ * schema/装载校验，判据不放宽）与本类装载时做的 schema 校验（GameTest 再逐份 JSON 深度比对）。</p>
  *
  * <p>加载失败一律抛异常（fail fast）：模板库是硬依赖，缺一份都别想悄悄降级。</p>
  */
@@ -38,7 +40,7 @@ public final class WorldboxTemplates {
     /** template-index.json 的资源路径。 */
     public static final String INDEX_RESOURCE = RESOURCE_DIR + "template-index.json";
 
-    /** parts 必须存在的四个构件角色（实测 5 份模板全部齐备）。 */
+    /** parts 必须存在的四个构件角色（全部模板齐备；新增群系模板同样要齐）。 */
     private static final String[] PART_ROLES = {"pillar", "wall", "door", "facade"};
 
     private static final Map<String, JsonObject> DOCUMENTS = new LinkedHashMap<>();

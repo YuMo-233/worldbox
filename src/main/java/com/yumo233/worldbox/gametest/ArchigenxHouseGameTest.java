@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -18,6 +19,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.ArchigenxHouses;
+import com.yumo233.worldbox.build.BiomeHouseStyle;
+import com.yumo233.worldbox.build.CityMaterial;
 
 /**
  * Item 442 P2：ArchiGenX 房屋生成接入 worldbox 建筑管线的语义判据。
@@ -28,7 +31,9 @@ import com.yumo233.worldbox.build.ArchigenxHouses;
  * <li>判据1：同 tier 两栋（不同 seed）的方块位置集合必须不同（每栋不同）；</li>
  * <li>判据2：tier3 与 tier4 房屋的材料集合必须不同（区域材料因地制宜）；</li>
  * <li>判据3：房屋全部落在宅基地内、且在地坪之上（不越雕塑列/不越界）；</li>
- * <li>判据4：真跑链路产出非空、且至少有一块高于地坪（墙/顶真生成）。</li>
+ * <li>判据4：真跑链路产出非空、且至少有一块高于地坪（墙/顶真生成）；</li>
+ * <li>判据5（Item 528）：群系模板（birch/jungle）的木料族正确——调色板是白桦/丛林木，
+ *     真跑出来的房屋只含本群系木料、不混别的群系（视觉验收「群系木料可辨」的代码侧依据）。</li>
  * </ul>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -46,6 +51,12 @@ public class ArchigenxHouseGameTest {
     /** 用 sink 收集 (x,y,z) -> BlockState，返回生成方块数。 */
     private static int collect(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                               int index, Map<Long, BlockState> out) {
+        return collect(x0, z0, size, floorY, tier, layoutSeed, cityId, index, null, out);
+    }
+
+    /** Item 528：同上，但可指定模板 id（null = 走该 tier 默认模板）。 */
+    private static int collect(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                              int index, String templateId, Map<Long, BlockState> out) {
         ArchigenxHouses.BlockSink sink = (x, y, z, s) -> {
             if (s != null) {
                 // 记相对宅基地原点的坐标：同 tier 不同 seed 的几何对比不受落点影响。
@@ -53,7 +64,10 @@ public class ArchigenxHouseGameTest {
             }
         };
         BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
-        return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, floor, sink);
+        if (templateId == null) {
+            return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, floor, sink);
+        }
+        return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId, floor, sink);
     }
 
     /**
@@ -100,6 +114,65 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(!m3.equals(m4), "tier3 与 tier4 房屋的材料集合应不同（区域材料因地制宜）");
 
         log("PASS tier3 栋A " + nA + " 块 / 栋B " + nB + " 块；tier3 材料 " + m3.size() + " 种，tier4 材料 " + m4.size() + " 种");
+        helper.succeed();
+    }
+
+    /**
+     * Item 528：群系模板的木料族判据。
+     *
+     * <p>前段断言调色板本身（纯函数，不依赖生成）：白桦模板的墙/地板/柱/门/栅栏必须是白桦族，
+     * 丛林模板必须是丛林族，且非群系模板不覆盖木料。后段断言真跑出来的房屋：白桦房只含白桦木、
+     * 不含丛林木，丛林房反之。这两段就是视觉验收「近景能看出白桦林是白桦木、丛林是丛林木」的
+     * 代码侧依据（图由云端 visual 工作流拍，郁酱亲看）。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 3600, batch = "archigenxhouse")
+    public static void archigenx_biome_house_semantics(GameTestHelper helper) {
+        final int floorY = 140;
+
+        // 判据5a：群系模板调色板的木料族。
+        CityMaterial.Palette birch = CityMaterial.paletteForHouse(BiomeHouseStyle.BIRCH, 3);
+        CityMaterial.Palette jungle = CityMaterial.paletteForHouse(BiomeHouseStyle.JUNGLE, 3);
+        helper.assertTrue(birch.wall().is(Blocks.BIRCH_PLANKS), "白桦模板墙面应为白桦木板，实=" + birch.wall());
+        helper.assertTrue(birch.floorA().is(Blocks.BIRCH_PLANKS), "白桦模板地板应为白桦木板，实=" + birch.floorA());
+        helper.assertTrue(birch.post().is(Blocks.BIRCH_LOG), "白桦模板柱子应为白桦原木，实=" + birch.post());
+        helper.assertTrue(birch.door().is(Blocks.BIRCH_DOOR), "白桦模板门应为白桦木门，实=" + birch.door());
+        helper.assertTrue(birch.fence().is(Blocks.BIRCH_FENCE), "白桦模板栅栏应为白桦木栅栏，实=" + birch.fence());
+        helper.assertTrue(jungle.wall().is(Blocks.JUNGLE_PLANKS), "丛林模板墙面应为丛林木板，实=" + jungle.wall());
+        helper.assertTrue(jungle.post().is(Blocks.JUNGLE_LOG), "丛林模板柱子应为丛林原木，实=" + jungle.post());
+        helper.assertTrue(jungle.door().is(Blocks.JUNGLE_DOOR), "丛林模板门应为丛林木门，实=" + jungle.door());
+        helper.assertTrue(!birch.wall().is(Blocks.JUNGLE_PLANKS), "白桦调色板不该混入丛林木");
+        // 非群系模板（null）不覆盖木料：材质仍等于 of(tier)。
+        helper.assertTrue(CityMaterial.paletteForHouse(null, 3).wall().is(CityMaterial.of(3).wall()),
+                "null 模板应原样返回 tier 调色板");
+        helper.assertTrue(!BiomeHouseStyle.overridesWood("timber"), "timber 不该被当成群系木料模板");
+
+        // 判据5b：真跑两栋群系模板房屋，木料族不串。
+        Map<Long, BlockState> b = new LinkedHashMap<>();
+        Map<Long, BlockState> j = new LinkedHashMap<>();
+        int nBirch = collect(112, 112, 6, floorY, 3, 0x5280L, 1, 0, BiomeHouseStyle.BIRCH, b);
+        int nJungle = collect(144, 112, 6, floorY, 3, 0x5280L, 1, 0, BiomeHouseStyle.JUNGLE, j);
+        helper.assertTrue(nBirch > 0, "白桦群系模板应真产出方块（生成失败=硬依赖回退，CI 必红）");
+        helper.assertTrue(nJungle > 0, "丛林群系模板应真产出方块（生成失败=硬依赖回退，CI 必红）");
+
+        Set<Block> birchBlocks = new HashSet<>();
+        for (BlockState s : b.values()) {
+            birchBlocks.add(s.getBlock());
+        }
+        Set<Block> jungleBlocks = new HashSet<>();
+        for (BlockState s : j.values()) {
+            jungleBlocks.add(s.getBlock());
+        }
+        helper.assertTrue(birchBlocks.contains(Blocks.BIRCH_PLANKS),
+                "白桦房应含白桦木板（墙/地板/顶），实=" + birchBlocks);
+        helper.assertTrue(!birchBlocks.contains(Blocks.JUNGLE_PLANKS)
+                && !birchBlocks.contains(Blocks.JUNGLE_LOG), "白桦房不该混入丛林木，实=" + birchBlocks);
+        helper.assertTrue(jungleBlocks.contains(Blocks.JUNGLE_PLANKS),
+                "丛林房应含丛林木板（墙/地板/顶），实=" + jungleBlocks);
+        helper.assertTrue(!jungleBlocks.contains(Blocks.BIRCH_PLANKS)
+                && !jungleBlocks.contains(Blocks.BIRCH_LOG), "丛林房不该混入白桦木，实=" + jungleBlocks);
+
+        log("PASS 群系模板 白桦房 " + nBirch + " 块（材料 " + birchBlocks.size() + " 种）/ 丛林房 "
+                + nJungle + " 块（材料 " + jungleBlocks.size() + " 种）");
         helper.succeed();
     }
 }
