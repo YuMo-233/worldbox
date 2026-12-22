@@ -300,7 +300,10 @@ def main():
         # 判据只认画面，这句只用来事后复盘机位与画面对不对得上。
         pose = pcmd("data get entity Dev Pos")
         rot = pcmd("data get entity Dev Rotation")
-        log("%s机位实测 Pos=%s Rotation=%s", label, pose.get("result"), rot.get("result"))
+        def _vec(resp):
+            m = re.search(r"\[[-\d.,\s]+\]", str(resp))
+            return m.group(0) if m else str(resp)[:120]
+        log("%s机位实测 Pos=%s Rotation=%s", label, _vec(pose), _vec(rot))
         if not os.path.exists(PROBE_FLAG):
             set_probe(True)
         gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)

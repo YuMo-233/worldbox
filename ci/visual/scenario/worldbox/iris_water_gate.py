@@ -51,7 +51,8 @@ WATENEAR_LUM_STD_MIN = 2.0   # 近景原版水图：水面有明暗变化
 BLUE_SAT_MIN = 0.25        # 蓝色水体像素的最小蓝度 (b-r)/b
 BLUE_MEAN_MIN = 60.0       # 水面像素蓝通道均值下限（真水实测 107~137）
 BLUE_MEAN_MAX = 170.0      # 上限：实测真水 107~136（近景水面高光处单行可到 157），留余量给高光
-FAR_WATER_FRAC_MIN = 0.15  # 远海图（已挪进环带）：蓝色水体占比下限
+FAR_WATER_FRAC_MIN = 0.15  # 远海图（已挪进环带）：整帧蓝色水体占比下限
+FAR_LOWER_WATER_MIN = 0.25  # 远海图下半幅：蓝色水体占比（俯视机位的下半幅必须是真水，不能是上半天蓝）
 
 
 def water_mask(arr):
@@ -210,7 +211,7 @@ def main():
 
     # 3/4. 截图：三张都要有探针象限；海面图要量到被渲染的水面像素。
     stats = {}
-    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png",
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png",
                  "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
         path = os.path.join(shot_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
@@ -331,6 +332,22 @@ def main():
         check(watenear["sea_lum_std"] >= WATENEAR_LUM_STD_MIN,
               "近景原版水图水面有明暗变化：sea_lum_std=%.2f (>=%.2f)"
               % (watenear["sea_lum_std"], WATENEAR_LUM_STD_MIN))
+
+    # Item 522 返工 v3：far/lod 的「蓝水占比」再补一条下半幅下限——这两张图上半幅可能含天
+    # （天空在部分光影下偏蓝），下半幅朝水才是铁证：地平线以下必须有蓝色水体。
+    for name, key in (("iris-far.png", "far"), ("iris-lod.png", "lod")):
+        p = os.path.join(shot_dir, name)
+        if not os.path.exists(p):
+            continue
+        try:
+            with Image.open(p) as img:
+                a = np.asarray(img.convert("RGB"), dtype=np.float32)
+            rb = region_water(a, 0.55, 1.0)
+            check(rb["water_frac"] >= FAR_LOWER_WATER_MIN,
+                  "%s 下半幅有蓝色水体（地平线以下）：water_frac=%.4f (>=%.2f)"
+                  % (name, rb["water_frac"], FAR_LOWER_WATER_MIN))
+        except Exception as exc:  # noqa: BLE001
+            check(False, "%s 无法解码：%s" % (name, exc))
 
     # Item 522 返工 v3：远海机位已挪进环带（1288,100,512），地平线下方带 = 远景 LOD 海面
     # 区域，整帧有蓝色水体才算数——旧版停在域外拍雾、靠松判据蒙混的时代已结束。
