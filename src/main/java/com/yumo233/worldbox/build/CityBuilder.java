@@ -923,6 +923,9 @@ public final class CityBuilder {
     }
 
     private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
+        // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
+        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。
+        ArchigenxHouses.prewarmAsync(city.tier);
         int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
         int size = sim.size();

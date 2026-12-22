@@ -198,7 +198,9 @@ public class M5GameTest {
         int[] spot = findSculptSpot(sandbox, sim, params, 4);
         int x = spot[0];
         int z = spot[1];
-        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        // 这里只用得到 top（solidTop 会自己按列真读 ±16 格复核），覆盖色用不上。改走 523 的免读世界
+        // 取图：1024 档全盘真读要在主线程当场生成 4096 个区块，一次就是 90 秒，看门狗直接判死。
+        SandboxHeightmap map = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         int oldTop = solidTop(sandbox, map, x, z);
         long before = SculptService.resendSeq(server);
 
@@ -422,7 +424,9 @@ public class M5GameTest {
 
         SimControl sim = SimHost.control(server);
         int[] spot = findOpenSpot(sim, params);
-        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        // 这里只用得到 top（solidTop 会自己按列真读 ±16 格复核），覆盖色用不上。改走 523 的免读世界
+        // 取图：1024 档全盘真读要在主线程当场生成 4096 个区块，一次就是 90 秒，看门狗直接判死。
+        SandboxHeightmap map = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         int topBefore = solidTop(sandbox, map, spot[0], spot[1]);
         int citiesBefore = sim.cities().size();
         int armiesBefore = sim.armies().size();
@@ -496,7 +500,9 @@ public class M5GameTest {
      */
     private static int[] findSculptSpot(ServerLevel sandbox, SimControl sim, SandboxParams params,
                                         int radius) {
-        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        // 这里只用得到 top（solidTop 会自己按列真读 ±16 格复核），覆盖色用不上。改走 523 的免读世界
+        // 取图：1024 档全盘真读要在主线程当场生成 4096 个区块，一次就是 90 秒，看门狗直接判死。
+        SandboxHeightmap map = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         int minTop = GodTools.minSurfaceY();
         int maxTop = GodTools.maxSurfaceY();
         List<int[]> ranked = rankSpots(sim, params, radius);
