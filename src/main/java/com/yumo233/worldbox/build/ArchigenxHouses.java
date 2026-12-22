@@ -69,17 +69,22 @@ public final class ArchigenxHouses {
         return TEMPLATE_BY_TIER[t];
     }
 
-    /** 种子只跟 (tier, index) 走：同一档内不同栋必然不同，跨城同 index 复用同一份几何（省 ONNX 开销）。 */
-    private static long houseSeed(int tier, int index) {
+    /**
+     * Item 448 随机房屋：种子跟 (tier, cityId, index) 走。同档同群系用同一模板（风格/材料一致），
+     * 但每座城、每栋序都换 seed，保证「每栋肉眼可辨地不同」；不再跨城复用同一份几何。
+     */
+    private static long houseSeed(int tier, int cityId, int index) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
+        h = 31 * h + cityId;
         h = 31 * h + index;
         return h;
     }
 
-    private static long memoKey(int tier, int index, int facadeWidth) {
+    private static long memoKey(int tier, int cityId, int index, int facadeWidth) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
+        h = 31 * h + cityId;
         h = 31 * h + index;
         h = 31 * h + facadeWidth;
         return h;
@@ -105,11 +110,11 @@ public final class ArchigenxHouses {
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
         String templateId = templateId(tier);
-        int facadeWidth = primaryFacadeWidth(templateId);
-        long seed = houseSeed(tier, index);
-        long key = memoKey(tier, index, facadeWidth);
+        int facadeWidth = facadeWidthFor(templateId, tier, cityId, index);
+        long seed = houseSeed(tier, cityId, index);
+        long key = memoKey(tier, cityId, index, facadeWidth);
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier));
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier, facadeWidth));
         if (gen == null) {
             gen = List.of();
         }
@@ -173,14 +178,41 @@ public final class ArchigenxHouses {
      * 的某个键），否则 ArchiGenX 抛「X has no facade of width N」而返回空。这里按候选宽度逐个尝试，
      * 取第一个真出方块的；全部未命中才退化为「一块地基平面」。</p>
      */
-    private static List<GenBlock> generate(long seed, String templateId, int tier) {
-        for (int w : facadeCandidates(templateId)) {
-            List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
-            if (!out.isEmpty()) {
-                return out;
+    private static List<GenBlock> generate(long seed, String templateId, int tier, int preferredWidth) {
+        List<Integer> candidates = facadeCandidates(templateId);
+        // Item 448 随机房屋：先试按 (tier,cityId,index) 选定的立面宽度，让每栋的宽度也错开；
+        // 该宽度跑不动再退回其余候选，保证总能落房。
+        for (int w : candidates) {
+            if (w == preferredWidth) {
+                List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
+                if (!out.isEmpty()) {
+                    return out;
+                }
+            }
+        }
+        for (int w : candidates) {
+            if (w != preferredWidth) {
+                List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
+                if (!out.isEmpty()) {
+                    return out;
+                }
             }
         }
         return List.of();
+    }
+
+    /**
+     * Item 448 随机房屋：按 (tier, cityId, index) 从候选立面宽度里挑一个，作为这栋房的偏好宽度。
+     * 同模板（同群系风格）内不同栋会落到不同宽度，配合不同 seed 让每栋都不同。
+     */
+    private static int facadeWidthFor(String templateId, int tier, int cityId, int index) {
+        List<Integer> candidates = facadeCandidates(templateId);
+        long h = 0x9E3779B97F4A7C15L;
+        h = 31 * h + tier;
+        h = 31 * h + cityId;
+        h = 31 * h + index;
+        int pick = (int) ((h & 0x7fffffffL) % candidates.size());
+        return candidates.get(pick);
     }
 
     /** 候选立面宽度：模板自身 {@code width} 优先，再补 5/4/3（去重保序）。 */

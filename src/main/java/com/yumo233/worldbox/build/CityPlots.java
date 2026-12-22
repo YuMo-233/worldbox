@@ -25,15 +25,22 @@ public final class CityPlots {
      * 5-9 格小宅基地是缩尺压出来的毛坯观感，已废弃。 */
     public static final int[] HOUSE_MIN = {0, 18, 18, 18, 18};
     public static final int[] HOUSE_MAX = {0, 18, 18, 18, 18};
-    /** 每座城的宅基地槽位总数（按 tier）。 */
-    public static final int[] HOUSE_CAP = {0, 6, 8, 20, 32};
-    /** 建成区半径。Item 448 返工：按 18×18 宅基地 + 槽位容量重算（原 {10,16,42,62} 装不下原生房）。 */
     /**
-     * 建城半径：按 {@code HOUSE_CAP} 个 18×18 宅基地（含 1 格巷）在半径内能排满来定。
-     * 离线模拟（ringCell 顺序 + fit 裁剪逐格复刻）在 5 种种子下 6/8/20/32 个槽位全部排满，
-     * 留有余量；{@code CityPlotsTest} 断言排满 {@code HOUSE_CAP}，改动半径必须重跑。
+     * 每座城的宅基地槽位总数（按 tier）。生产排布器 CityPlanner 在对应 BUILD_RADIUS 下能确定排满。
+     * Item 448 返工：容量按生产 CityPlanner 实测重定（种子 0x51EDL，GameTest city_plan_lots_do_not_overlap
+     * 四档都恰好等于这些数）：tier1=4、tier2=6、tier3=12、tier4=14。旧值 {6,8,20,32} 是按已废弃的
+     * 离线 ringCell 模拟标定的，生产排布器在临街路网上根本排不满。tier2 半径受 M6-4 三城间距 ≥100
+     * 限制只能到 44，对应容量 6；tier1=4 是视觉门禁与 city_houses_grow 的 ≥3 栋下限之上的余量。
      */
-    public static final int[] BUILD_RADIUS = {0, 36, 41, 66, 82};
+    public static final int[] HOUSE_CAP = {0, 4, 6, 12, 14};
+    /**
+     * 建城半径：按 {@code HOUSE_CAP} 个 18×18 原生宅基地（含 1 格巷）在建成区内能确定排满来定。
+     * 生产排布器是 {@code CityPlanner}（临街宅基地 + 环/放射路 + WFC 补位），容量以 GameTest
+     * {@code city_plan_lots_do_not_overlap}（种子 0x51EDL，四档都等于 {@code HOUSE_CAP}）为准；
+     * tier2 半径 41→44 是为了让 tier2 容量 3 提到 6、把 HOUSE_CAP 拉回严格递增（tier1=4<tier2=6）。
+     * 旧半径与旧槽位容量都按废弃的离线 ringCell 模拟标定，与生产排布器对不上，已废弃。
+     */
+    public static final int[] BUILD_RADIUS = {0, 36, 44, 66, 82};
     /** 广场半宽。 */
     public static final int[] PLAZA_HALF = {0, 3, 3, 7, 9};
     /** 农田固定槽位数（按 tier）：tier1 没有田。 */
@@ -124,97 +131,6 @@ public final class CityPlots {
         int groundY(int x, int z);
     }
 
-    /**
-     * 生成固定宅基地表：只吃 {@code (seed, cityId, tier, 中心)}，和人口/粮食/地形都无关。
-     *
-     * <p>做法：从中心向外一圈圈撒候选点（每圈按极角顺时针），每个点先按 {@link SimRules#mix}
-     * 抽一个边长，放不下就试小一号，再不行就跳过这一点。宅基地之间留 1 格巷，
-     * 并且永远避开广场（含 1 格外扩）和王宫（含 1 格外扩）。</p>
-     */
-    public static List<PlotSpec> plots(long seed, int cityId, int tier, int cx, int cz) {
-        int t = clampTier(tier);
-        int cap = HOUSE_CAP[t];
-        int inner = innerRadius(t);
-        int minSide = HOUSE_MIN[t];
-        int maxSide = HOUSE_MAX[t];
-        int span = 2 * inner + 1;
-        boolean[] used = new boolean[span * span];
-
-        int plaza = PLAZA_HALF[t] + 1;
-        blockRect(used, span, inner, cx, cz, cx - plaza, cz - plaza, cx + plaza, cz + plaza);
-        int pw = palaceHalfWidth(t);
-        int pd = palaceHalfDepth(t);
-        if (pw > 0 && pd > 0) {
-            blockRect(used, span, inner, cx, cz, cx - pw - 1, cz - pd - 1, cx + pw + 1, cz + pd + 1);
-        }
-
-        List<PlotSpec> out = new ArrayList<>(cap);
-        int minRing = plaza + 1;
-        for (int ring = minRing; ring <= inner && out.size() < cap; ring++) {
-            int perimeter = 8 * ring;
-            for (int k = 0; k < perimeter && out.size() < cap; k++) {
-                int[] cell = ringCell(ring, k);
-                int x0 = cx + cell[0];
-                int z0 = cz + cell[1];
-                int index = out.size();
-                int spread = maxSide - minSide + 1;
-                int preferred = minSide + (int) Math.floorMod(SimRules.mix(seed, cityId, index, 0x5EED), spread);
-                int size = fit(used, span, inner, cx, cz, x0, z0, preferred, minSide, maxSide);
-                if (size <= 0) {
-                    continue;
-                }
-                int door = (int) Math.floorMod(SimRules.mix(seed, cityId, index, 0xD00D), 4);
-                out.add(new PlotSpec(index, x0, z0, size, door));
-                blockRect(used, span, inner, cx, cz, x0 - 1, z0 - 1, x0 + size, z0 + size);
-            }
-        }
-        return out;
-    }
-
-    /** 优先用 {@code preferred} 边长，放不下就从大往小试一遍。返回 0 表示这个点放不下。 */
-    private static int fit(boolean[] used, int span, int inner, int cx, int cz,
-                           int x0, int z0, int preferred, int minSide, int maxSide) {
-        if (fits(used, span, inner, cx, cz, x0, z0, preferred)) {
-            return preferred;
-        }
-        for (int s = maxSide; s >= minSide; s--) {
-            if (s != preferred && fits(used, span, inner, cx, cz, x0, z0, s)) {
-                return s;
-            }
-        }
-        return 0;
-    }
-
-    private static boolean fits(boolean[] used, int span, int inner, int cx, int cz, int x0, int z0, int size) {
-        if (!insideRing(x0 - cx, z0 - cz, inner) || !insideRing(x0 + size - 1 - cx, z0 + size - 1 - cz, inner)) {
-            return false;
-        }
-        for (int z = z0; z < z0 + size; z++) {
-            for (int x = x0; x < x0 + size; x++) {
-                if (used[(z - cz + inner) * span + (x - cx + inner)]) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private static boolean insideRing(int dx, int dz, int inner) {
-        return Math.abs(dx) <= inner && Math.abs(dz) <= inner;
-    }
-
-    private static void blockRect(boolean[] used, int span, int inner, int cx, int cz,
-                                  int minX, int minZ, int maxX, int maxZ) {
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int x = minX; x <= maxX; x++) {
-                int dx = x - cx;
-                int dz = z - cz;
-                if (dx >= -inner && dx <= inner && dz >= -inner && dz <= inner) {
-                    used[(dz + inner) * span + (dx + inner)] = true;
-                }
-            }
-        }
-    }
 
     /** 切比雪夫半径 {@code ring} 上第 {@code k} 个格子，从正北开始顺时针。 */
     private static int[] ringCell(int ring, int k) {
