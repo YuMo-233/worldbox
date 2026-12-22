@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -73,6 +74,12 @@ public final class ArchigenxHouses {
                 return t;
             });
 
+    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。 */
+    private static final Set<Integer> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
+
+    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。 */
+    private static final ConcurrentHashMap<Integer, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
+
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
         return TEMPLATE_BY_TIER[t];
@@ -111,6 +118,8 @@ public final class ArchigenxHouses {
         if (indices == null || indices.length == 0) {
             return;
         }
+        // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
+        awaitPending(tier);
         String templateId = templateId(tier);
         int facadeWidth = primaryFacadeWidth(templateId);
         List<Integer> missing = new ArrayList<>();
@@ -155,6 +164,65 @@ public final class ArchigenxHouses {
             throw new IllegalStateException("[archigenx] 并行预热失败", e.getCause());
         }
     }
+
+    /**
+     * Item 524：不阻塞地把一整档的房屋几何丢到后台预热（每档只起一次）。
+     *
+     * <p>根因：{@code CityLayout.plan} 在 {@code buildHouses} 之前要先采样地形、排宅基地（1024 档
+     * 实测一百多秒），而 ArchiGenX 的 {@code ColdStartInterface.generate} 自带全局锁、推理本身是串行的，
+     * 多开线程并不能加速。所以把这一档的前 {@code HOUSE_CAP} 栋丢到后台线程串行推理，主线程同时干
+     * 自己的地形活；等 buildHouses 再 {@link #prewarm} 收尾时推理早已进缓存，主线程那一 tick 不再付
+     * ONNX 的账。几何与逐栋串行完全一致（同一个 {@link #generate}、同一套缓存键），产品外观/生成质量不变。</p>
+     */
+    public static void prewarmAsync(int tier) {
+        int t = Math.max(1, Math.min(4, tier));
+        if (!PREWARMED_TIERS.add(t)) {
+            return;
+        }
+        int cap = CityPlots.HOUSE_CAP[t];
+        if (cap <= 0) {
+            return;
+        }
+        String templateId = templateId(t);
+        int facadeWidth = primaryFacadeWidth(templateId);
+        // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
+        GENERATED.computeIfAbsent(memoKey(t, 0, facadeWidth),
+                k -> generate(houseSeed(t, 0), templateId, t));
+        List<Future<?>> futures = new ArrayList<>(cap);
+        for (int index = 1; index < cap; index++) {
+            int idx = index;
+            long key = memoKey(t, idx, facadeWidth);
+            long seed = houseSeed(t, idx);
+            futures.add(GEN_POOL.submit(
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t))));
+        }
+        PENDING_PREWARM.put(t, futures);
+    }
+
+    /** Item 524：等这一档的后台预热跑完；失败/中断照样当场抛，绝不留半热缓存。 */
+    private static void awaitPending(int tier) {
+        List<Future<?>> pending = PENDING_PREWARM.remove(tier);
+        if (pending == null) {
+            return;
+        }
+        try {
+            for (Future<?> f : pending) {
+                f.get();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            for (Future<?> f : pending) {
+                f.cancel(true);
+            }
+            throw new IllegalStateException("[archigenx] 后台预热被中断", e);
+        } catch (ExecutionException e) {
+            for (Future<?> f : pending) {
+                f.cancel(true);
+            }
+            throw new IllegalStateException("[archigenx] 后台预热失败", e.getCause());
+        }
+    }
+
     private static JsonArray blueprint(long seed) {
         return BLUEPRINTS.computeIfAbsent(seed, s -> {
             try {
