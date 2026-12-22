@@ -160,7 +160,7 @@ public final class ArchigenxBench {
                 long t3 = System.nanoTime();
                 try {
                     Generator.Params p2 = new Generator.Params(SEED_BASE, CELL, w);
-                    Assembly pl = Generator.plan(Generator.blueprint(SEED_BASE), p2, t);
+                    Generator.Plan pl = Generator.plan(Generator.blueprint(SEED_BASE), p2, t);
                     List<Assembly.McBlock> bs = pl == null ? null : pl.blocks();
                     int n = bs == null ? 0 : bs.size();
                     int mnX = Integer.MAX_VALUE, mnY = Integer.MAX_VALUE, mnZ = Integer.MAX_VALUE;
