@@ -58,7 +58,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
     private static final PlacementOverlay INSTANCE = new PlacementOverlay();
     private static final MeshUploader UPLOADER = new VanillaMeshUploader();
 
-    /** 初始城（tier2）建成区边长：2×BUILD_RADIUS+1 = 33。 */
+    /** 初始城（tier2）建成区边长：2×BUILD_RADIUS+1（Item 448 返工后 tier2 BUILD_RADIUS=33）。 */
     public static final int PREVIEW_SIDE = CityPlots.buildRadius(2) * 2 + 1;
 
     private static final float LIFT = 0.06F;

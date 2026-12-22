@@ -48,26 +48,32 @@
 | tier | 模板 |
 | --- | --- |
 | 1 | timber |
-| 2 | timber |
-| 3 | default |
-| 4 | brick |
-| 5 | azalea |
+| 2 | default |
+| 3 | brick |
+| 4 | azalea |
 
-### 4.2 blockId → 调色板角色（`ArchigenxHouses.paletteState`）
+（下标 0 是占位；tier 会先夹到 1..4，所以实际只用到 1..4 四行。）
 
-几何照抄 ArchiGenX，材质归一到该 tier 的 `CityMaterial.Palette`（几何不变、材质归一）：
+### 4.2 材质口径（Item 448 返工：原生材质，不再归一）
 
-| 判据（按序） | 调色板角色 |
-| --- | --- |
-| `roof` 标记位为真 | `roofStair()` |
-| blockId 含 `log` / `pillar` | `post()` |
-| blockId 含 `leaf` | `roofFull()` |
-| blockId 含 `door` | `door()` |
-| blockId 含 `fence` | `fence()` |
-| blockId 含 `trapdoor` / `bars` / `glass` / `pane` | `window()` |
-| blockId 含 `stairs` / `slab` | `roofStair()` |
-| blockId 含 `end_rod` / `lectern` | `light()` |
-| 其余一律 | `wall()` |
+房屋体的几何与材质都照抄 ArchiGenX 原生输出：每格直接用 `Generator.previewState`
+的 `BlockState`（砖石/原木/玻璃等模板自身材质），**不再**逐格折算回
+`CityMaterial.Palette`——那套 paletteState 归一会把模板的材质语汇抹平，
+交付图退化成「自己造的毛坯房」（郁酱 2026-12-22 否决 448 证据图的原因）。
+
+`CityMaterial` 只做**区域材料参数**：地坪/地基/道路/围墙/王宫等平台方块仍走
+该 tier 的调色板；tier 间的房屋差异由模板选择（§4.1）体现。
+
+配套判据改动：
+- `M5GameTest.m5_settle_founds_city`：宅基地以外的城地块仍必须落在 tier 调色板内；
+  宅基地内的房屋格允许 ArchiGenX 原生材质。
+- `ArchigenxHouses.place`：整栋按原生尺寸落在宅基地内（不再 ceilDiv 等比缩放），
+  宅基地尺寸由 `CityPlots.HOUSE_MIN/HOUSE_MAX` 按原生足迹定。
+
+实测原生足迹（`./gradlew archigenxBench` 的 BENCH bbox 行，32 种 seed × 5 模板）：
+**9~18 宽 × 9~17 深 × 9~18 高**，与 `facadeWidth` 基本无关（facade 4/5 输出逐块相同；
+facade 3 只有 default 模板提供）。故宅基地统一 `18×18`（`HOUSE_MIN = HOUSE_MAX = 18`），
+`BUILD_RADIUS = {0,29,33,64,82}` 按 `HOUSE_CAP` 容量重算，保证整栋 1:1 落房、零缩尺。
 
 ### 4.3 新增/修改模板的门禁
 

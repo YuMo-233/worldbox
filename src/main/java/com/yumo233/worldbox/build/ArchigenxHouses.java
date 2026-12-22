@@ -219,7 +219,7 @@ public final class ArchigenxHouses {
             Generator.Plan plan = Generator.plan(bp, params, template);
             List<Assembly.McBlock> blocks = plan.blocks();
             if (blocks == null || blocks.isEmpty()) {
-                LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
+                LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 产出 0 块，换下一个候选立面宽度", seed, facadeWidth, templateId);
                 return List.of();
             }
             List<GenBlock> out = new ArrayList<>(blocks.size());
@@ -255,10 +255,16 @@ public final class ArchigenxHouses {
             return out;
         } catch (Throwable t) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.error("[archigenx] seed={} facadeWidth={} 模板={} 生成失败 ({} ms): {}", seed, facadeWidth,
-                    templateId, ms, t.toString());
+            LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 该立面宽度跑不动，换下一个候选（{} ms）: {}",
+                    seed, facadeWidth, templateId, ms, t.toString());
             return List.of();
         }
+    }
+
+    /** 所有候选立面宽度都没跑出方块：记 ERROR（这是真失败，CI/证据里必须看得见）。 */
+    private static List<GenBlock> generateEmpty(long seed, String templateId) {
+        LOGGER.error("[archigenx] seed={} 模板={} 全部候选立面宽度都产出 0 块，退地基平面", seed, templateId);
+        return List.of();
     }
 
 }

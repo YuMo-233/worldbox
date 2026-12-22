@@ -1,0 +1,12 @@
+== city-plan-tier1-baseline.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier1-baseline.png  854x480  unique=2640  nonblack=0.9990  brightness=80.68  meanRGB=(64.14,89.53,41.8)
+== city-plan-tier1-overview.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier1-overview.png  854x480  unique=5628  nonblack=0.9928  brightness=83.63  meanRGB=(71.74,91.0,45.6)
+== city-plan-tier1-street.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier1-street.png  854x480  unique=17703  nonblack=0.9474  brightness=79.69  meanRGB=(64.8,84.51,75.79)
+== city-plan-tier4-baseline.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier4-baseline.png  854x480  unique=6200  nonblack=0.9968  brightness=103.26  meanRGB=(74.5,108.67,134.32)
+== city-plan-tier4-overview.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier4-overview.png  854x480  unique=13231  nonblack=0.9992  brightness=118.19  meanRGB=(116.74,117.33,131.1)
+== city-plan-tier4-street.png
+/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/shots/city-plan-tier4-street.png  854x480  unique=20704  nonblack=0.9786  brightness=86.41  meanRGB=(78.96,88.69,85.77)

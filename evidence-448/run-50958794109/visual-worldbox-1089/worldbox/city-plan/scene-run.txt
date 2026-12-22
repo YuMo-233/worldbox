@@ -1,0 +1,24 @@
+[03:01:20] 等客户端就位…
+[03:01:20] 客户端就位：{'ok': True, 'mod': 'aiscaffold', 'version': '1.0.0', 'port': 25599, 'side': 'client', 'world': False, 'client': True, 'instance': 'Dev', 'functions': 30, 'lastRequestMs': 1797908480452, 'activityFile': '/home/runner/work/worldbox/worldbox/run/aiscaffold-activity.txt'}
+[03:01:22] 新建世界 city-plan seed=20261218
+[03:02:57] setup three 完成
+[03:02:57] 已有城 3 座，王国 #1
+[03:03:32] city-plan-tier1-baseline.png 第 1 次：120949 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9852, 'mean_lum': 75.98, 'color_buckets': 83, 'bytes': 120949, 'shape': {'built': 37213, 'bbox': [0, 28, 766, 367], 'fill': 0.1324, 'corner_mean': 0.0148, 'center_density': 0.3288}}
+[03:03:32] tier1 建城前底图已拍 @(590, 688)
+[03:03:34] tier1 落城成功：[03:03:33] [Server thread/INFO] [co.yu.wo.WorldBoxMod/]: [worldbox] sim city found: 建城成功：#4 霜谷堡5 国1 @590,688 人口40 等级1 粮200 幸福50 科技0 兵4 墙0 策扩张
+[03:04:02] tier1 铺设读数：{'city': 4, 'placed': 954, 'total': 954, 'age_ms': 10374, 'grid': 1.0, 'road': 1.0, 'wall': 0.999, 'house': 0.993, 'target_road': 1.0, 'target_wall': 1.0, 'target_house': 1.0}
+[03:04:04] tier1 #4 @(590, 688) 机位基准 y=82
+[03:04:17] city-plan-tier4-baseline.png 第 1 次：201740 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9894, 'mean_lum': 106.8, 'color_buckets': 200, 'bytes': 201740, 'shape': {'built': 51560, 'bbox': [0, 24, 854, 371], 'fill': 0.1627, 'corner_mean': 0.1609, 'center_density': 0.2583}}
+[03:04:17] tier4 建城前底图已拍 @(455, 922)
+[03:04:26] city-plan-tier4-baseline.png 第 1 次：191660 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9795, 'mean_lum': 106.57, 'color_buckets': 202, 'bytes': 191660, 'shape': {'built': 43070, 'bbox': [0, 92, 782, 303], 'fill': 0.1818, 'corner_mean': 0.102, 'center_density': 0.22}}
+[03:04:26] tier4 建城前底图已拍 @(390, 949)
+[03:04:34] city-plan-tier4-baseline.png 第 1 次：179821 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.983, 'mean_lum': 101.02, 'color_buckets': 180, 'bytes': 179821, 'shape': {'built': 30906, 'bbox': [0, 92, 615, 303], 'fill': 0.1659, 'corner_mean': 0.143, 'center_density': 0.1863}}
+[03:04:34] tier4 建城前底图已拍 @(320, 958)
+[03:04:34] tier4 落城成功：[03:04:34] [Server thread/INFO] [co.yu.wo.WorldBoxMod/]: [worldbox] sim city found: 建城成功：#5 绿野港6 国1 @320,958 人口900 等级4 粮4500 幸福50 科技0 兵90 墙3 策扩张
+[03:05:53] tier4 铺设读数：{}
+[03:05:54] tier4 #5 @(320, 958) 机位基准 y=66
+[03:06:01] city-plan-tier1-overview.png 第 1 次：144105 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9661, 'mean_lum': 79.63, 'color_buckets': 220, 'bytes': 144105, 'shape': {'built': 28473, 'bbox': [18, 24, 719, 371], 'fill': 0.1067, 'corner_mean': 0.0, 'center_density': 0.2297}}
+[03:06:07] city-plan-tier1-street.png 第 1 次：539306 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.8113, 'mean_lum': 77.32, 'color_buckets': 186, 'bytes': 539306, 'shape': {'built': 27816, 'bbox': [31, 142, 820, 239], 'fill': 0.1419, 'corner_mean': 0.0856, 'center_density': 0.4807}}
+[03:06:13] city-plan-tier4-overview.png 第 1 次：209708 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9822, 'mean_lum': 117.55, 'color_buckets': 306, 'bytes': 209708, 'shape': {'built': 103378, 'bbox': [0, 24, 769, 371], 'fill': 0.3623, 'corner_mean': 0.0969, 'center_density': 0.8753}}
+[03:06:19] city-plan-tier4-street.png 第 1 次：498041 字节 stats={'width': 854, 'height': 480, 'sampled': 68400, 'non_black': 0.9109, 'mean_lum': 84.72, 'color_buckets': 297, 'bytes': 498041, 'shape': {'built': 123016, 'bbox': [0, 30, 854, 365], 'fill': 0.3946, 'corner_mean': 0.2814, 'center_density': 0.5759}}
+[03:06:20] 四张图拍完，readings.json 已落档
