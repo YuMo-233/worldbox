@@ -129,6 +129,26 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
     # ---- 视觉：只水幕 vs 双开 = 粒子层自己的像素 ----
     reg = region_mask(curtain, on)
     n_reg = int(reg.sum())
+
+    # ---- 像素水块状读感（Item 426 返工新增）：原版水纹素按屏幕像素格铺开，画面里应是成片的
+    # 同色小方块。平滑渐变里相邻像素几乎不会同色，像素水幕里同色块占比很高。 ----
+    def flat_run_ratio(img, mask):
+        rgb = img.astype(np.int16)
+        same = np.all(rgb[:, 1:] == rgb[:, :-1], axis=2)
+        m = mask[:, 1:]
+        if not m.any():
+            return 0.0
+        return float(same[m].mean())
+
+    PIXEL_FLAT_MIN = 0.35
+    flat = {
+        "curtain": flat_run_ratio(imgs["p-curtain.png"], region_mask(off, imgs["p-curtain.png"])),
+        "on": flat_run_ratio(imgs["p-on.png"], region_mask(off, imgs["p-on.png"])),
+    }
+    check("像素水块状读感", all(v >= PIXEL_FLAT_MIN for v in flat.values()),
+          "同色相邻像素占比 %s（下限 %.2f）"
+          % (" ".join("%s=%.2f" % (k, v) for k, v in flat.items()), PIXEL_FLAT_MIN))
+
     check("粒子区存在", n_reg >= 150,
           "只水幕/双开 差分像素=%d（≥150）" % n_reg)
 
@@ -227,19 +247,25 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
             undeclared.append(name + " 缺")
             continue
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
-            mm = re.match(r"^uniform\s+\w+\s+(\w+)", ln)
-            if mm and mm.group(1) not in declared:
-                undeclared.append(mm.group(1))
+            mm = re.match(r"^uniform\s+(\w+)\s+(\w+)", ln)
+            # sampler2D 走 "samplers" 段声明（Item 426 返工：水幕开始采样原版水纹素）。
+            if mm and mm.group(1) != "sampler2D" and mm.group(2) not in declared:
+                undeclared.append(mm.group(2))
     check("shader uniform 全部声明", not undeclared,
           "未声明：%s" % (",".join(undeclared) if undeclared else "无"))
+
+    fsh = (sh / "waterfall.fsh").read_text(encoding="utf-8", errors="replace")
 
     # Item 426 返工：瀑布主体是多层翻滚水幕块（不再是贴图竖丝）
     check("多层翻滚水幕块（源码）", "TYPE_SHEET" in wp and "SHEET_LAYERS" in wp and "angleAt" in wp,
           "WaterfallParticles 有 TYPE_SHEET / 五层 / 翻滚角")
     check("水幕块带渲染器自转", "particles.angleAt(i)" in wr,
           "WaterfallParticlesRenderer 用 angleAt 旋转广告牌（风滚草式翻滚）")
-    check("底幕无竖丝纹理（源码）", "u * 0.040" in fsh and "u * 20.0" not in fsh and "u * 48.0" not in fsh,
-          "waterfall.fsh 底幕只剩低频起伏与低频白沫，高频竖丝已移除")
+    # Item 426 返工（像素水）：底幕改成直接采样原版水纹素 + 按屏幕像素格量化，
+    # 正弦 / 值噪声 / 菲涅尔这些平滑渐变全部移除（owner：要像素水，不要平滑贴图）。
+    check("底幕采样原版水纹素（源码）",
+          "texture(Sampler0" in fsh and "floor(" in fsh and "vnoise" not in fsh and "hash21" not in fsh,
+          "waterfall.fsh 用 Sampler0 原版水纹素 + floor 像素格，无值噪声/哈希渐变")
 
     return checks
 

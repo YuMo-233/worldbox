@@ -148,6 +148,9 @@ public final class WaterfallParticlesRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         MeshUploader.MeshHandle handle = null;
         try {
+            // Item 426 返工（像素水）：水花用 Minecraft 自带的水花精灵，水幕块用自带水纹素，都是 NEAREST + 硬边。
+            RenderSystem.setShaderTexture(0, PixelWaterTextures.splash());
+            RenderSystem.setShaderTexture(1, PixelWaterTextures.water());
             shader.safeGetUniform("Time").set((float) (System.nanoTime() / 1.0e9));
             var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
             shader.safeGetUniform("CameraPos").set((float) camera.x, (float) camera.y, (float) camera.z);

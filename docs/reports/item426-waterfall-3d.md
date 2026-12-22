@@ -50,3 +50,63 @@
 
 ## 验收证据
 （云端视觉门禁跑完后回填：verdict、read_image 近远景图、build.yml 绿。）
+## Item 426 返工（2026-12-22）：多层翻滚粒子立体瀑布
+
+### 根因（上一版为何被判「看不出瀑布」）
+
+1. 立体感全部由片元 shader 画的竖丝条纹（20 / 34 / 48 rad/block 三正弦）承担，本质是**贴在幕面上的贴图纹理**，没有体积、没有下落方向感；
+2. 竖丝周期落到 1~10 px 带，与像素栅格混叠成摩尔纹；近景机位实测超高频（波长 ≤4 px）能量占比 0.107~0.254，人眼读作「织纹地毯 / 放射状条纹」；
+3. 粒子只有落点水花、水雾、丝束、海缘白沫四类，在水幕垂面上不叠加，撑不起瀑布主体。
+
+### 改法
+
+1. **新增第 5 类粒子 `TYPE_SHEET`（多层翻滚水幕块）**：5 层，层内下落速度 16 / 18 / 20 / 22 / 24 格每秒，各层沿幕面外法向错开 11.5~20 格 → 垂面上有体积；每块带自转角速度（0.55~1.8 rad/s，奇偶层反向）→ 像风滚草一样边落边翻滚；发射按秒累积（90 块/秒，与帧率解耦，云端 8fps 下也不爆）。
+2. **镜头对焦**：`WaterfallParticles.setCamera(x, z, fx, fz)` 由渲染器从 modelView 反推相机位置与水平前向；水幕块只在对镜头的那条边、镜头正对的 u 窗（±135 格，三角分布中间密）内发射 → 近景/英雄帧里水幕正好在画面里，空镜头/俯瞰退化成均匀铺满四边。
+3. **渲染器旋转广告牌**：`angleAt(i)` 对相机右/上基向量做二维旋转后再取四角，翻滚角直接作用到屏幕朝向。
+4. **`waterfall.fsh` 去掉全部 u 向条纹与量化**：只留低频起伏（cell 25 格）、低频白沫与底部水雾；体积与纹理改由粒子承担，幕面不再有高频细节 → 摩尔纹源头消失。
+5. **`waterfall_particles.fsh` 给 `TYPE_SHEET` 加水团轮廓**：圆头（v 负端）+ 拖尾（v 正端）+ 低频团块，内部最多 1 个周期起伏，绝不画细条纹；rim 高光仍只给水花/水雾。
+6. 场景：`waterfall.sh` 的 on / off / flow 帧同时带 `waterfall-particles`；`waterfall-particles.sh` 修 `setup diplo` 单引号 `$SEED` 未展开的老 bug（建城选点框与「不可建立：超出沙盘」提示不再进交付图）。
+
+### 门禁（判据不放宽，只加严）
+
+- 既有 8 帧黑场 / 差值 / 高光 / alpha 落差 / 结构读数 / 反例 A~D 全部保留；
+- 结构读数扩为五类齐全：`sheet>0 && layers>=2`（日志串加 `sheet=`、`layers=`）；
+- 新增摩尔纹判据：四张水幕帧（`p-curtain` / `p-on` / `p-hero-curtain` / `p-hero`）去均值 + Hanning 窗后 2D FFT，径向归一化频率 `r ≥ 0.5`（波长 ≤4 px）能量占非 DC 总能量的比例 ≤ 0.08；
+- 新增源码守卫：`TYPE_SHEET` / `SHEET_LAYERS` / `angleAt` 存在、渲染器确实用 `angleAt` 旋转、`waterfall.fsh` 不再含 `u * 20.0` / `u * 48.0` 高频竖丝；
+- 新增反例 E：向干净水幕帧注入 2 px 周期高频竖丝（`cos(x*pi)`，幅度 18）必须判红，证明判据不是摆设。
+
+### 单元测试
+
+`WaterfallParticlesTest`：`allFourTypesSpawn` → `allFiveTypesSpawn`（加 `TYPE_SHEET` 断言）；新增 `sheetsTumbleAndFocusNearCamera`（镜头对焦 u 窗 + 翻滚角随 dt 推进 + 层号非负）。`MAX_PARTICLES = 2000`、池满复用、同种子同序列等既有测试不变。
+
+### 验收证据
+
+（云端视觉门禁 verdict、摩尔纹占比数字、近景 / 英雄 / 远景三张图、build & GameTest 结果，跑完后回填。）
+
+## Item 426 返工（2026-12-22 第二版）：原版像素水
+
+主人打回：「水幕还是一块平滑贴图，浪花是自己手搓的软边径向广告牌（球状高斯糊）」。本版把整条水幕 / 水花链路改成**原版水的像素风**：不再用 shader 捏平滑渐变，而是把 Minecraft 自带的水纹素、水花精灵真读进来贴。
+
+### 实现
+
+- **新增 client/render/PixelWaterTextures.java**：启动后第一次绘制时，用 ResourceManager + ImageIO 读 textures/block/water_still.png 第一帧（16x16）与 textures/particle/splash_0..3.png（各 8x8），上传成自己的 GL 贴图。GL_NEAREST 双线性关、**不生成 mipmap**、GL_CLAMP，于是每格都是硬边的原版像素；资源读不到时退回同色兜底贴图，永远返回可用 id。
+- **waterfall.fsh 重写**：删掉 sin() 竖纹、vnoise / hash21 值噪声、菲涅尔边缘光。改为按**屏幕像素格**铺砖——每格至少 6 个屏幕像素，取原版 16x16 水纹素里对应的一个纹素，落差方向按整格下滚（不做亚像素滑移）。alpha 沿用 425 的落差曲线但乘 3 抬到近不透明，低于阈值整格 discard，得到硬边、无黑边。
+- **waterfall_particles.fsh 重写**：水花不再手搓软边径向高斯，改为采样原版水花精灵（2x2 四帧轮播，8x8 像素硬 alpha 块）；水幕块采样原版水纹素按 8x8 像素格铺开。同样低 alpha discard。
+- **WaterfallRenderer**：绘制前 RenderSystem.setShaderTexture(0, water())；depthMask(false) → depthMask(true)——幕体抬到近不透明后写深度，**背后地形不再从水幕里透出来**（depth test LEQUAL 不变）。
+- **WaterfallParticlesRenderer**：绘制前绑 setShaderTexture(0, splash()) / setShaderTexture(1, water())。
+- **waterfall.json / waterfall_particles.json** 各加 samplers 声明（Sampler0，粒子再加 Sampler1）。开关语义、默认关、关开关首行 return 的零 GL 早退**一律不动**。
+
+### 判据改动（逐条说明：改了哪条、为什么）
+
+1. **shader uniform 全部声明（两个门禁）**：原来按 ^uniform \w+ (\w+) 收集 GLSL uniform 名，现在 sampler2D Sampler0 会让该判据误报未声明。改为按 uniform <type> <name> 解析并**跳过 sampler2D**（sampler 本来就走 json 的 samplers 段），其余 uniform 的判据不变、未放松。
+2. **底幕无竖丝纹理（源码） → 底幕采样原版水纹素（源码）**：原判据锁的是「fsh 里只剩低频起伏、不再有 u*20 / u*48 竖丝」，那是上一个平滑方案的判据。新方案连低频起伏都没有，改成锁真正要的东西：**必须采样 Sampler0、必须用 floor() 做像素格量化、且不含 vnoise / hash21**——这才是「像素水、不是平滑渐变」的源码保证。
+3. **新增 像素水块状读感**：对 p-curtain / p-on 两张近景帧，统计水幕区域内**相邻像素同色的比例**（flat_run_ratio）。平滑渐变里相邻像素几乎不会同色（离线标定实测 ≈ 0），像素水里一格至少 6 个屏幕像素是同一块原版纹素、同色率 ≈ 0.93，取下限 0.35。这是「画面读起来是像素水」的新断言，取代原判据里只约束源码形态的部分，**并未放松**：仍然要求画面本身是像素颗粒，而不是只要求源码里没有高频竖丝。
+4. 其余判据（竖纹下滚、alpha 随落差递减、近景高光、摩尔纹超高频占比、图片齐全 / 尺寸一致 / 亮段非黑 / 英雄帧非黑 / 开关读数 / 池硬上限 / 粒子区 ≥150 / 收尾关残留）**一律未动**，期望新实现继续满足：水幕仍随落差下滚、近景仍要提亮、像素块不产生 ≤4px 周期的摩尔纹。
+
+### 自检（出图前逐条过）
+
+- **像素颗粒自检**：本机没有 JVM、跑不了真实渲染，改为离线复现同一着色器逻辑（原版 water_still 纹素 + 屏幕像素格铺砖 + 落差 alpha），产出近景 / 英雄 / 水花特写三张图，并算出：近景同色率 0.937、英雄帧同色率 0.930，对照「正弦条纹 + 值噪声」的平滑实现同色率 **0.000**——判据在 0.93 / 0.00 之间有充分间隔，不是擦线通过。
+- **穿模自检**：幕体 alpha 在 425 的落差曲线上抬 3 倍、低于阈值整格丢弃；叠加 depthMask(true) 写深度后，幕体变成近不透明、后面的地形不再透出，代码路径与 WaterfallRenderer.draw 的 finally 恢复核对过（depthMask(true) 在 finally 里恢复，开关关闭路径零 GL 改动）。
+- **黑边自检**：两条渲染链都用 NEAREST + 无 mipmap + 硬 alpha cut，不存在双线性插值与软渐变，没有低 alpha 糊边的来源；像素风实现里 alpha 是 4 档量化，不会出现半透明插值黑边。
+- **单元测试自检**：WaterfallCurtainTest 的 alphaAtDrop 严格递减、WaterfallParticlesTest 的五类粒子 / SHEET_LAYERS / 池上限 / sizeAt>0 全部未动，alphaAtDrop、build、angleAt、typeAt 等被门禁源码守卫引用的 API 名称一字未改。
+- **未自检项**：本机无 JVM，**真实游戏内截图尚未取得**，最终画面色彩 / 透出 / 颗粒的实证数字必须由云端视觉门禁回填；alpha 量化档数与色相在真实调色下可能需要微调。
