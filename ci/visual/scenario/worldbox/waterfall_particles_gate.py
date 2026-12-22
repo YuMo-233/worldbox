@@ -156,6 +156,16 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
           "硬边率 %s（下限 %.2f；平滑渐变约 0.00-0.11）"
           % (" ".join("%s=%.2f" % (k, v) for k, v in edge.items()), PIXEL_EDGE_MIN))
 
+    # ---- 水幕必须是亮水（Item 426 返工新增的画风判据）----
+    # 原版像素水是亮蓝白，瀑布落在海面上必须比海更亮；幕面被压成深蓝墙就是画风崩了。
+    # 第一版真图实测幕面亮度 30.9 / 海面 107.3 = 0.29（判红），据此把幕面按原版水色提亮。
+    lr = region_mask(off, imgs["p-curtain.png"])
+    lc = float(luma(imgs["p-curtain.png"])[lr].mean())
+    lo = float(luma(off)[lr].mean())
+    bright_ratio = lc / max(lo, 1e-6)
+    check("水幕比海亮（原版亮水）", bright_ratio >= 1.2,
+          "幕面/海面平均亮度 %.1f/%.1f = %.2f（下限 1.20）" % (lc, lo, bright_ratio))
+
     check("粒子区存在", n_reg >= 150,
           "只水幕/双开 差分像素=%d（≥150）" % n_reg)
 
@@ -361,6 +371,18 @@ def selftest(shot: Path, repo: Path):
         failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
         ok = any("像素水块状读感" == n for n in failed)
         res.append(("反例F 水幕糊成平滑渐变", ok,
+                    "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
+
+    # 反例 G：把水幕整体压暗成深蓝墙（画风崩，海比瀑布亮）→ 「水幕比海亮」必须判红
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td)
+        copy_all(dst)
+        for name in ("p-curtain.png", "p-on.png"):
+            arr = np.asarray(Image.open(str(dst / name)).convert("RGB"), dtype=np.float64) * 0.45
+            Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(dst / name)
+        failed = [n for n, ok, _ in evaluate(dst, repo, verbose=False) if not ok]
+        ok = any("水幕比海亮（原版亮水）" == n for n in failed)
+        res.append(("反例G 幕面压成深蓝墙", ok,
                     "判红判据=" + (",".join(failed[:3]) or "（无，门禁没拦住）")))
 
     return res

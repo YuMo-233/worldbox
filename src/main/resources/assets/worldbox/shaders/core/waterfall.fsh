@@ -34,6 +34,14 @@ void main() {
     // 每列取两档明暗之一（保持像素感），避免整面像一块印出来的布。
     float shade = 0.92 + 0.08 * step(0.5, fract(vHash * 7.0));
 
+    // 原版像素水是亮水。vColor.rgb 是远域水体的深蓝，直接乘会把幕面压成一堵深蓝墙
+    // （云端真图第一版实测：幕面亮度 30.9，海面 107.3，比值 0.29，海比瀑布还亮）。
+    // 这里按原版水色向亮水靠，纹理明暗由 water 纹素保留。
+    vec3 tint = mix(vColor.rgb, vec3(0.86, 0.93, 1.0), 0.94);
+    // 幕顶一格加一条原版泡沫亮带：整格 step，不做渐变。
+    float crest = 1.0 - step(0.03, vFlow.y);
+    vec3 col = water * shade * tint + crest * vec3(0.16, 0.18, 0.20);
+
     // alpha：沿用 425 的落差曲线（vColor.a），乘 3 抬到近不透明 ——
     // 「后面的地形从瀑布里透出来」的根因就是幕面太透。抬起后整块丢掉低 alpha，
     // 得到硬边、无黑边（NEAREST + 硬剪裁，没有软渐变可糊）。
@@ -43,5 +51,5 @@ void main() {
     }
     a = floor(a * 4.0 + 0.5) / 4.0;
 
-    fragColor = vec4(water * shade * vColor.rgb, a);
+    fragColor = vec4(min(col, vec3(1.0)), a);
 }
