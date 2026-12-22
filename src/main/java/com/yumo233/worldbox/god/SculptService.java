@@ -337,7 +337,7 @@ public final class SculptService {
                     }
                     change.removed = removed;
                 }
-                state.overrides.put(columnKey(change.x, change.z), change.newTop);
+                putOverride(state, change.x, change.z, change.newTop);
             } else {
                 // 撤销：升过的清掉，降过的把当时挖掉的状态放回去。
                 if (change.newTop > change.oldTop) {
@@ -359,7 +359,7 @@ public final class SculptService {
                         blocksThisCall++;
                     }
                 }
-                state.overrides.put(columnKey(change.x, change.z), change.oldTop);
+                putOverride(state, change.x, change.z, change.oldTop);
             }
             state.queue.poll();
             columnsThisCall++;
@@ -414,7 +414,7 @@ public final class SculptService {
      * 灾害改了地形之后，把这一列的高度图补丁登记上（免得远处网格又把原始高度画回去）。
      */
     public static void recordColumnOverride(MinecraftServer server, int x, int z, int top) {
-        state(server).overrides.put(columnKey(x, z), top);
+        putOverride(state(server), x, z, top);
     }
 
     private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
@@ -460,10 +460,51 @@ public final class SculptService {
         return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
     }
 
+    /** 稠密覆盖表里「这一列没打过补丁」的记号：真实高度不可能取到这个值。 */
+    private static final int NO_OVERRIDE = Integer.MIN_VALUE;
+
+    /**
+     * 登记一列的高度图补丁：Map 与稠密表双写。
+     *
+     * <p>装饰层每列都要查一次覆盖，一次捏地形能在同一个 tick 里改几百列、叠出几十万条记录，
+     * HashMap 越查越慢（1024 档实测把每格处理从 ~64 ms 拖到 150 ms 以上）。稠密表按
+     * {@code x * size + z} 直取，O(1)；Map 保留兜底：棋盘尺寸换了、或稠密表还没建起来的场合
+     * 走 Map。建表时把 Map 里已有的记录全量灌进稠密表，保证稠密表是 Map 的超集——
+     * 之后写入都双写，查稠密表说「没有」就是真没有。</p>
+     */
+    private static void putOverride(State state, int x, int z, int top) {
+        state.overrides.put(columnKey(x, z), top);
+        int size = SandboxParams.get().size();
+        int[] dense = state.denseOverrides;
+        if (dense == null || dense.length != size * size) {
+            dense = new int[size * size];
+            java.util.Arrays.fill(dense, NO_OVERRIDE);
+            for (Map.Entry<Long, Integer> e : state.overrides.entrySet()) {
+                long key = e.getKey();
+                int dx = (int) (key >> 32);
+                int dz = (int) (key & 0xFFFFFFFFL);
+                if (dx >= 0 && dz >= 0 && dx < size && dz < size) {
+                    dense[dx * size + dz] = e.getValue();
+                }
+            }
+            state.denseOverrides = dense;
+        }
+        if (x >= 0 && z >= 0 && x < size && z < size) {
+            dense[x * size + z] = top;
+        }
+    }
+
     private static int overrideAt(ServerLevel level, int x, int z) {
         State state = level == null ? null : STATES.get(level.getServer());
         if (state == null) {
             return -1;
+        }
+        int size = SandboxParams.get().size();
+        int[] dense = state.denseOverrides;
+        if (dense != null && dense.length == size * size
+                && x >= 0 && z >= 0 && x < size && z < size) {
+            int top = dense[x * size + z];
+            return top == NO_OVERRIDE ? -1 : top;
         }
         Integer top = state.overrides.get(columnKey(x, z));
         return top == null ? -1 : top;
@@ -492,6 +533,8 @@ public final class SculptService {
         final Map<SculptPlan.Result, UndoEntry> entries = new IdentityHashMap<>();
         final ArrayDeque<Queued> queue = new ArrayDeque<>();
         final Map<Long, Integer> overrides = new HashMap<>();
+        /** overrides 的稠密加速表：{@code x * size + z} -> 高度，没登记是 {@link SculptService#NO_OVERRIDE}。见 {@link SculptService#putOverride}。 */
+        int[] denseOverrides;
         SculptPlan.Result lastPlan;
         SandboxHeightmap lastMap;
         long lastResendSeq;

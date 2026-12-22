@@ -688,8 +688,10 @@ public final class SandboxHeightmapSender {
      * 最终拿到的都是最后一版的图，与逐个同步压缩的结果一致。</p>
      */
     public static void requestResend(ServerLevel sandbox) {
+        // 只置脏标：压缩由服务端 tick 的 flushResend 排进后台，不在指令路径上直接排任务——
+        // 一次指令能在同一个 tick 里堆几百次重发（1024 档 GameTest 实测 800+），直接排任务
+        // 会让后台线程跟服务端线程抢 CACHE_LOCK（整图重装饰都在锁里），每格处理反而慢一倍。
         RESEND_PENDING.set(true);
-        pumpResend(sandbox);
     }
 
     private static void pumpResend(ServerLevel sandbox) {
