@@ -44,39 +44,56 @@ check_in_sandbox
 
 echo "== 冻结世界（hud/panel 全关，俯瞰图之间不再动） =="
 srv '/gamemode spectator Dev'
+# 先结束选点阶段（setup go → RUNNING）：选点中 SetupClientState.selecting() 为 true，
+# PlacementOverlay 会铺满合法/非法网格并常驻底部提示条，污染俯瞰图（run 50959711336 实锤）。
+# go 会把 sim speed 置 1，所以必须写在下面那条 sim speed 0 之前。
+srv '/worldbox setup go'
+sleep 3
+srv '/worldbox sim speed 0'
 srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
 srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
 srv '/execute in worldbox:sandbox run time set 6000'
 srv '/execute in worldbox:sandbox run weather clear'
-srv '/worldbox ui hud off'
-srv '/worldbox ui panel off'
-sleep 2
+# HUD/面板必须用 execute as Dev 关：控制台源只改到空玩家那份设置，Dev 自己的 HUD 不生效，
+# 旧图（run 50649837485）九张全带 HUD/面板，门禁照样 GREEN 但证据不能用（2026-12-22 复查实锤）。
+srv '/execute as Dev run worldbox ui hud off'
+srv '/execute as Dev run worldbox ui panel off'
+srv '/execute as Dev run worldbox ui labels off'
+srv '/execute as Dev run worldbox ui territory off'
+srv '/execute as Dev run worldbox ui armies off'
+sleep 12
 
-# 俯瞰机位：y=170 俯视 pitch=75。九个机位覆盖 ±256 窗口，尽量把群系贴片与水体拍全。
+# 俯瞰机位：y=380 正俯 pitch=89（进 ORTHO 正交俯瞰档，和 three-cities 的 ORTHO 同款：
+# 俯仰 ≥78° 才进 ORTHO、投影权重才到 1）。旧机位 y=170 pitch=75 还在透视过渡带，
+# 斜视角下体素柱侧壁之间露出 1px 黑缝，九张 nonblack 只有 0.988~0.991（run 50959711336）。
+# 棋盘中心是 (512,512)（SandboxParams：棋盘占 [0,1024)，中心 size/2），以它为原点取九点。
+BOARD_C=512
 shoot_overhead() { # name x z
     # 位置参数统一用 $1/$2/$3：本脚本只有 set -u 没有 -e，函数里引用不存在的
     # $name 会直接 unbound variable 崩掉（run 50586690359 实测），别引入未定义变量。
-    echo "== $1：俯瞰 ($1 在 x=$2 z=$3，y=170 pitch=75) =="
-    tp "$2" 170 "$3" 0 75
-    sleep 10
-    wait_plates_stable 60 || true
+    echo "== $1：俯瞰 ($1 在 x=$2 z=$3，y=380 pitch=89) =="
+    tp "$2" 380 "$3" 0 89
+    sleep 12
     # 落盘名必须带 .png：vb_shot 按传入名原样写，门禁按 ${name}.png 找图
     #   （run 50587640850 实锤：不带后缀九张全「缺图」RED）。three-cities.sh 同款惯例。
     shot_valid "$1.png"
     sleep 2
 }
 
-shoot_overhead biome-center 0 0
-shoot_overhead biome-ne 150 150
-shoot_overhead biome-nw -150 150
-shoot_overhead biome-se 150 -150
-shoot_overhead biome-sw -150 -150
-shoot_overhead biome-n 0 200
-shoot_overhead biome-s 0 -200
-shoot_overhead biome-e 200 0
-shoot_overhead biome-w -200 0
+shoot_overhead biome-center ${BOARD_C} ${BOARD_C}
+shoot_overhead biome-ne $((BOARD_C + 150)) $((BOARD_C + 150))
+shoot_overhead biome-nw $((BOARD_C - 150)) $((BOARD_C + 150))
+shoot_overhead biome-se $((BOARD_C + 150)) $((BOARD_C - 150))
+shoot_overhead biome-sw $((BOARD_C - 150)) $((BOARD_C - 150))
+shoot_overhead biome-n ${BOARD_C} $((BOARD_C + 200))
+shoot_overhead biome-s ${BOARD_C} $((BOARD_C - 200))
+shoot_overhead biome-e $((BOARD_C + 200)) ${BOARD_C}
+shoot_overhead biome-w $((BOARD_C - 200)) ${BOARD_C}
 
-# 收尾：浮层开回去，客户端留给通用层停
-srv '/worldbox ui hud on'
-srv '/worldbox ui panel on'
+# 收尾：浮层开回去（同样 execute as Dev），客户端留给通用层停
+srv '/execute as Dev run worldbox ui hud on'
+srv '/execute as Dev run worldbox ui panel on'
+srv '/execute as Dev run worldbox ui labels on'
+srv '/execute as Dev run worldbox ui territory on'
+srv '/execute as Dev run worldbox ui armies on'
 echo "== 地形群系俯瞰组拍完了，图在 $OUT ="
