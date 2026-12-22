@@ -127,26 +127,24 @@ def log_count(needle):
         return 0
 
 
+PROBE_FLAG = os.path.join(os.environ.get("VB_RUN_DIR", "run"), "worldbox-postfx-probe.flag")
+
+
 def set_probe(on):
-    """开关后处理探针（左上 1/4 染洋红），并用客户端回显确认指令真的落地，再等几帧。"""
-    marker = "[worldbox] view fx status"
-    before = log_count(marker)
-    # 注意路径是 /worldbox view fx probe on|off；worldbox view probe 是 Item 220 的悬停探针子树。
-    cmd = "worldbox view fx probe %s" % ("on" if on else "off")
-    for _ in range(15):
-        try:
-            resp = client_cmd(cmd)
-            if resp.get("ok") is not True:
-                log("探针指令回执异常（%s）：%s", cmd, resp)
-        except Exception as exc:  # noqa: BLE001
-            log("探针指令异常（%s）：%s", cmd, exc)
-        time.sleep(1.0)
-        if log_count(marker) > before:
-            time.sleep(1.5)
-            log("探针已%s", "打开" if on else "关闭")
-            return True
-    log("警告：探针指令没回显（%s），这一帧的探针状态可能没切过来", cmd)
-    return False
+    """开关后处理探针（左上 1/4 染洋红）：放上/删掉 run/worldbox-postfx-probe.flag，等两秒让渲染读到。"""
+    try:
+        if on:
+            os.makedirs(os.path.dirname(PROBE_FLAG), exist_ok=True)
+            open(PROBE_FLAG, "w").close()
+            log("探针已打开（%s）", PROBE_FLAG)
+        elif os.path.exists(PROBE_FLAG):
+            os.remove(PROBE_FLAG)
+            log("探针已关闭（%s）", PROBE_FLAG)
+    except OSError as exc:  # noqa: BLE001
+        log("警告：切探针失败（%s）：%s", PROBE_FLAG, exc)
+        return False
+    time.sleep(2.0)
+    return True
 
 
 def decode_png(path):
@@ -292,12 +290,14 @@ def main():
         """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
         tp(*tp_args)
         time.sleep(settle)
-        set_probe(True)
+        if not os.path.exists(PROBE_FLAG):
+            set_probe(True)
         gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
         gate_bytes = shot_to(gate_path)
         shot_names[kind] = frame_stats(gate_path)
         log("%s门禁图 %s（%d bytes）%s", label, gate_path, gate_bytes, shot_names[kind])
-        set_probe(False)
+        if os.path.exists(PROBE_FLAG):
+            set_probe(False)
         deliver_path = os.path.join(DELIVER_DIR, "iris-%s.png" % kind)
         deliver_bytes = shot_to(deliver_path)
         shot_names["deliver-" + kind] = frame_stats(deliver_path)
