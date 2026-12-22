@@ -39,7 +39,7 @@ void main() {
     // 这里直接用和海面同族的亮水色，纹理明暗由 water 纹素调制。
     vec3 tint = vec3(0.52, 0.66, 0.95);
     // 系数压在不过曝范围内：高亮纹素一旦裁到纯白，整面会被冲成灰白（真图第二版实测过）。
-    float body = (0.55 + 0.6 * water.r) * 1.15;
+    float body = 0.90 + 1.4 * water.r;
     // 幕顶一格加一条原版泡沫亮带：整格 step，不做渐变。
     float crest = 1.0 - step(0.03, vFlow.y);
     vec3 col = tint * body * shade + crest * vec3(0.10, 0.11, 0.12);
