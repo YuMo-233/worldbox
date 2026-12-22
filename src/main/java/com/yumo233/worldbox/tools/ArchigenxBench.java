@@ -105,9 +105,9 @@ public final class ArchigenxBench {
                     int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
                     int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
                     for (Assembly.McBlock b : plan.blocks()) {
-                        minX = Math.min(minX, b.x()); maxX = Math.max(maxX, b.x());
-                        minY = Math.min(minY, b.y()); maxY = Math.max(maxY, b.y());
-                        minZ = Math.min(minZ, b.z()); maxZ = Math.max(maxZ, b.z());
+                        minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x);
+                        minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y);
+                        minZ = Math.min(minZ, b.z); maxZ = Math.max(maxZ, b.z);
                     }
                     bw = maxX - minX + 1; bd = maxZ - minZ + 1; bh = maxY - minY + 1;
                 }

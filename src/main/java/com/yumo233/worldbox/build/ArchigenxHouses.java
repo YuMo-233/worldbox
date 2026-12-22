@@ -2,7 +2,6 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,12 +24,17 @@ import com.google.gson.JsonArray;
  * P2 的 GameTest 会直接断言真跑产出，失败在 CI 必红。</p>
  *
  * <p>坐标口径：ArchiGenX 吐出的 {@link Assembly.McBlock} 的 {@code x/y/z} 是相对锚点的整数格。
- * 这里把整栋的外接包围盒缩到 CityPlan 给的宅基地（size×size）里，再贴到地坪 {@code floorY} 上；
+ * Item 448 返工起整栋按原生尺寸落在 CityPlan 给的宅基地（size×size）内（宅基地按原生足迹定尺寸），贴到地坪 {@code floorY} 上；
  * 写方块统一走 {@link BlockSink}（CityLayout 的 {@code put}），棋盘/雕塑列边界裁剪天然生效。</p>
  *
  * <p><b>区域材料因地制宜</b>：tier1 木棚（timber）、tier2 橡木（default）、tier3 砖（brick）、
- * tier4 花簇（azalea）。每栋用 (tier, index) 派生种子，保证同档不同栋、
- * 同参数可复现。</p>
+ * tier4 花簇（azalea）——模板选择就是「区域材料参数」：同一 tier 的房屋共用同一套
+ * ArchiGenX 材质语汇，跨 tier 外观自然不同。每栋用 (tier, index) 派生种子，
+ * 保证同档不同栋、同参数可复现。</p>
+ *
+ * <p><b>Item 448 返工</b>：房屋体按 ArchiGenX 原生尺寸落房（不再整栋等比缩进小宅基地），
+ * 材质直接用 {@link Generator#previewState} 的原生产出（不再逐格折算回 CityMaterial 调色板）。
+ * {@link CityMaterial} 只继续当区域材料参数（地坪/地基等平台方块）。</p>
  */
 public final class ArchigenxHouses {
 
@@ -132,14 +136,24 @@ public final class ArchigenxHouses {
             int w = maxX - minX + 1;
             int d = maxZ - minZ + 1;
             int h = maxY - minY + 1;
-            int sx = Math.max(1, ceilDiv(w, size));
-            int sz = Math.max(1, ceilDiv(d, size));
-            int maxH = Math.max(4, size * 2);
-            int sy = Math.max(1, ceilDiv(h, maxH));
+            // Item 448 返工：原生尺寸落房，不再整栋等比缩放——缩放会把立面细节挤没，
+            // 交付图退化成「自己造的毛坯房」。宅基地尺寸由 CityPlots 按原生足迹定；
+            // 万一原生足迹放不下（防御路径，云端日志必出 WARN），才整数比收缩兜底，
+            // 保证「房屋方块不越宅基地」的既有判据不被破坏。
+            int sx = 1;
+            int sz = 1;
+            if (w > size || d > size) {
+                sx = Math.max(1, ceilDiv(w, size));
+                sz = Math.max(1, ceilDiv(d, size));
+                LOGGER.warn("[archigenx] seed={} bbox={}x{}x{} 放不进宅基地 {}x{} → 整数比收缩 {}/{}（宅基地应按原生足迹定尺寸，此路径不应出现）",
+                        seed, w, d, h, size, size, sx, sz);
+            }
+            int offX = sx == 1 ? (size - w) / 2 : 0;
+            int offZ = sz == 1 ? (size - d) / 2 : 0;
             for (GenBlock b : gen) {
-                int nx = x0 + (b.rx() - minX) / sx;
-                int ny = floorY + (b.ry() - minY) / sy;
-                int nz = z0 + (b.rz() - minZ) / sz;
+                int nx = x0 + offX + (b.rx() - minX) / sx;
+                int ny = floorY + (b.ry() - minY);
+                int nz = z0 + offZ + (b.rz() - minZ) / sz;
                 if (b.state() != null) {
                     sink.put(nx, ny, nz, b.state());
                 }
@@ -208,8 +222,9 @@ public final class ArchigenxHouses {
                 LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
                 return List.of();
             }
-            CityMaterial.Palette palette = CityMaterial.of(tier);
             List<GenBlock> out = new ArrayList<>(blocks.size());
+            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
             for (Assembly.McBlock b : blocks) {
                 BlockState state = null;
                 try {
@@ -220,14 +235,23 @@ public final class ArchigenxHouses {
                 if (state == null) {
                     continue;
                 }
-                // 区域材质归一：ArchiGenX 自产材质（砖石/原木/玻璃…）不在城材质族内，M5 的
-                // 「建筑方块必须落在 CityMaterial 调色板」判据会判红。几何仍由 ArchiGenX 真生成，
-                // 这里只把每格折算回该 tier 的城市材质（按结构角色：柱/门/窗/栏杆/瓦/墙）。
-                out.add(new GenBlock(b.x, b.y, b.z, paletteState(b.blockId, b.isRoof(), palette)));
+                // Item 448 返工：材质直接用 ArchiGenX 原生 previewState，不再逐格折算回
+                // CityMaterial 调色板——归一把模板自身的材质语汇抹平，交付图退化成
+                // 「自己造的毛坯房」。CityMaterial 只做区域材料参数（地坪/地基等平台方块），
+                // 房屋材质由 tier 模板 + blueprint 决定。
+                out.add(new GenBlock(b.x, b.y, b.z, state));
+                minX = Math.min(minX, b.x);
+                maxX = Math.max(maxX, b.x);
+                minY = Math.min(minY, b.y);
+                maxY = Math.max(maxY, b.y);
+                minZ = Math.min(minZ, b.z);
+                maxZ = Math.max(maxZ, b.z);
             }
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 ({} ms)", seed, facadeWidth,
-                    templateId, out.size(), ms);
+            LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 bbox={}x{}x{} ({} ms)", seed, facadeWidth,
+                    templateId, out.size(),
+                    out.isEmpty() ? 0 : maxX - minX + 1, out.isEmpty() ? 0 : maxZ - minZ + 1,
+                    out.isEmpty() ? 0 : maxY - minY + 1, ms);
             return out;
         } catch (Throwable t) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
@@ -237,39 +261,4 @@ public final class ArchigenxHouses {
         }
     }
 
-    /**
-     * 把 ArchiGenX 一格按结构角色折算回该 tier 的城市材质（{@link CityMaterial.Palette}）。
-     *
-     * <p>roof → 瓦；原木/柱 → post；树叶 → roofFull；门 → door；栅栏 → fence；
-     * 玻璃/玻璃板/铁栏杆/陷阱门 → window；楼梯/台阶 → 瓦；end_rod/讲台 → light；
-     * 其余砖石/木板/混凝土等一律墙面 wall。所有结果都落在调色板内，几何不变、材质归一。</p>
-     */
-    private static BlockState paletteState(String blockId, boolean roof, CityMaterial.Palette p) {
-        if (roof) {
-            return p.roofStair();
-        }
-        String id = blockId == null ? "" : blockId.toLowerCase(Locale.ROOT);
-        if (id.contains("log") || id.contains("pillar")) {
-            return p.post();
-        }
-        if (id.contains("leaf")) {
-            return p.roofFull();
-        }
-        if (id.contains("door")) {
-            return p.door();
-        }
-        if (id.contains("fence")) {
-            return p.fence();
-        }
-        if (id.contains("trapdoor") || id.contains("bars") || id.contains("glass") || id.contains("pane")) {
-            return p.window();
-        }
-        if (id.contains("stairs") || id.contains("slab")) {
-            return p.roofStair();
-        }
-        if (id.contains("end_rod") || id.contains("lectern")) {
-            return p.light();
-        }
-        return p.wall();
-    }
 }
