@@ -7,7 +7,8 @@
 #
 # 本场景用 /worldbox setup three 造三座 AI 城（城里有名册居民），从日志里解析第一座城的坐标，
 # 相机贴近城区拍近景，再拉到中景、远景各一张；每档打印 /worldbox view residents 的档位读数。
-# 期望：近景档 近景>0（居民在 96 格内），画面里是正常的真实体，而不是叠一层村民/PlayerModel。
+# 期望：近景必须等城里居民实体生成（实体>0）之后才拍，struct 记「近景拍摄时实体=N」作门禁硬判据；
+# 画面里是正常的真实体（原版实体渲染器画的），而不是叠一层村民/PlayerModel。
 #
 # 用法：ci/visual/scenario/worldbox/residents-near.sh [lang]
 # 注意：$1 是 visual.yml 传来的 lang（en_us|zh_cn），**不能当输出目录**——
@@ -78,11 +79,15 @@ srv '/worldbox view residents on'
 sleep 2
 
 shot_tier() { # <档位名> <dx> <dy> <dz> <yaw> <pitch>
-    local name="$1" dx="$2" dy="$3" dz="$4" yaw="$5" pitch="$6" m
+    local name="$1" dx="$2" dy="$3" dz="$4" yaw="$5" pitch="$6" m e
     tp "$((AI_X + dx))" "$dy" "$((AI_Z + dz))" "$yaw" "$pitch"
     wait_in_sandbox
     sleep 3
     m=$(mark)
+    srv '/worldbox residents count'
+    sleep 2
+    e=$(after "$m" 'residents count' | head -1 | grep -oaE '实体 [0-9]+' | head -1 | cut -d' ' -f2)
+    printf '%s拍摄时实体=%s\n' "$name" "${e:-0}" >> "$STRUCT"
     cli '/worldbox view residents'
     sleep 2
     printf "档位-%s\t" "$name" >> "$STRUCT"
@@ -95,6 +100,33 @@ shot_tier() { # <档位名> <dx> <dy> <dz> <yaw> <pitch>
 # 再把相机压到贴近居民的高度（地面 y≈42，相机 y=50 俯视，居民在 96 格近景半径内）。
 srv '/worldbox travel city 1'
 sleep 3
+
+# 近景拍前先等实体生成（run 50997725732 根因）：近景档读数 07:17:39，实体生成 07:17:55 才出现，
+# 近景图拍在实体存在之前，画面里一个居民都没有，证据等于空。这里轮询 /worldbox residents count，
+# 实体>0 才继续；超时（120 秒）把读到的实体数原样写进 struct 并明确报失败，不静默拍空图。
+# 等待期间玩家留在 travel city 落位的城中心，相机不动、不 tp。
+echo "== 等城区居民实体生成（近景拍摄前置）=="
+WAIT_END=$(( $(date +%s) + 120 ))
+ENT=0
+while :; do
+    wm=$(mark)
+    srv '/worldbox residents count'
+    sleep 2
+    ENT=$(after "$wm" 'residents count' | head -1 | grep -oaE '实体 [0-9]+' | head -1 | cut -d' ' -f2)
+    ENT=${ENT:-0}
+    LEFT=$(( WAIT_END - $(date +%s) ))
+    echo "[526] 实体读数=$ENT（距超时 ${LEFT}s，>0 才继续）"
+    [ "$ENT" -gt 0 ] && break
+    [ "$LEFT" -le 0 ] && break
+    sleep 5
+done
+if [ "$ENT" -le 0 ]; then
+    printf '近景等待超时\t实体 %s · 120 秒内实体未生成，拒拍空图，场景判失败\n' "$ENT" >> "$STRUCT"
+    echo "[526] ✗ 实体生成超时：120 秒后仍实体=$ENT，拒拍空图" >&2
+    exit 1
+fi
+echo "[526] 实体已生成：$ENT，开始拍近/中/远三档"
+
 shot_tier "近景" 8 50 8 135 35
 shot_tier "中景" 40 60 40 135 28
 shot_tier "远景" 100 90 100 135 25
