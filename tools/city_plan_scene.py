@@ -550,14 +550,21 @@ def main():
         stats['attempts'] = tries
         return stats
 
-    def house_cam(h):
-        # Item 448：按首栋房「门朝」摆近景机位——门所朝方向后退、抬高到屋面上方看屋心（门朝 = 从房屋指向街道）。
-        # 3.2 格高时门口村民会把画面挡满，抬到 6.5 格、后退 w+5 格避开。
+    def house_cam(h, kind='house'):
+        # Item 448：按首栋房「门朝」摆近景机位——门所朝方向后退、抬高看屋心（门朝 = 从房屋指向街道）。
+        # 3.2 格高时门口村民会把画面挡满；抬到 6.5 格又可能掉进树冠，故一轮拍三个候选：
+        #   house      低位斜视（后退 w+5 格、抬高 6.5 格）
+        #   house-high 高位斜视（后退 w+7 格、抬高 16 格，俯角按几何算）
+        #   house-top  正上方俯拍（抬高 26 格、pitch 90，避树冠最稳）
         vec = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
         dx, dz = vec[h['facing'].lower()]
         cx, cz = h['cx'] + 0.5, h['cz'] + 0.5
-        dist = h['w'] + 5.0
-        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + 6.5,
+        if kind == 'top':
+            return {'x': round(cx, 2), 'y': float(h['floor_y']) + 26.0,
+                    'z': round(cz, 2), 'yaw': 0.0, 'pitch': 90.0}
+        dist = (h['w'] + 5.0) if kind == 'house' else (h['w'] + 7.0)
+        lift = 6.5 if kind == 'house' else 16.0
+        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + lift,
                'z': round(cz + dz * dist, 2)}
         ddx, ddz = cx - cam['x'], cz - cam['z']
         dy = h['floor_y'] + 2.2 - cam['y']
@@ -618,8 +625,8 @@ def main():
         shots.append(st)
         fh = c.get('first_house')
         if fh:
-            hs = take('city-plan-%s-house.png' % tag, house_cam(fh))
-            shots.append(hs)
+            for kind, suffix in (('house', ''), ('high', '-high'), ('top', '-top')):
+                shots.append(take('city-plan-%s-house%s.png' % (tag, suffix), house_cam(fh, kind)))
         if tag == 'tier4':
             # Item 448：斜俯视远景，机位沿用 build-grow 已验收的 (海平面+30 高、后退 55 格、俯角 25°)
             distant_cam = {'x': float(cx0), 'y': float(SEA_LEVEL) + 30.0,
