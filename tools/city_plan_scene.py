@@ -40,6 +40,8 @@ THREE_LINE = re.compile(r'setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+
 FOUND_OK = re.compile(r'sim city found: .*?#(\d+)')
 CITY_LINE = re.compile(r'sim city: #(\d+) .*?@(-?\d+),(-?\d+)')
 INFO_HOUSE_Y = re.compile(r'首栋房 .*?地面 y=(-?\d+)')
+FIRST_HOUSE = re.compile(
+    r'首栋房 (\d+)×(\d+) 在 \((-?\d+),(-?\d+)\)，屋心 \((-?\d+),(-?\d+)\) 地面 y=(-?\d+)，门朝 (\w+)')
 
 
 def log(msg, *args):
@@ -548,6 +550,20 @@ def main():
         stats['attempts'] = tries
         return stats
 
+    def house_cam(h):
+        # Item 448：按首栋房「门朝」摆近景机位——站在门所朝的街上看屋心（门朝 = 从房屋指向街道）
+        vec = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
+        dx, dz = vec[h['facing'].lower()]
+        cx, cz = h['cx'] + 0.5, h['cz'] + 0.5
+        dist = h['w'] + 1.5
+        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + 3.2,
+               'z': round(cz + dz * dist, 2)}
+        ddx, ddz = cx - cam['x'], cz - cam['z']
+        dy = h['floor_y'] + 2.2 - cam['y']
+        cam['yaw'] = round(math.degrees(math.atan2(ddz, ddx)) - 90.0, 1)
+        cam['pitch'] = round(-math.degrees(math.atan2(dy, math.hypot(ddx, ddz))), 1)
+        return cam
+
     cities = []
     for tag, pop in (('tier1', CITY_POP_T1), ('tier4', CITY_POP_T4)):
         def _pre(cand, _tag=tag):
@@ -569,12 +585,21 @@ def main():
             if m:
                 base_y = int(m.group(1))
         log('%s #%d @%s 机位基准 y=%d', tag, cid, spot, base_y)
+        first_house = None
+        if info_line:
+            mf = FIRST_HOUSE.search(info_line)
+            if mf:
+                first_house = {'w': int(mf.group(1)), 'd': int(mf.group(2)),
+                               'min_x': int(mf.group(3)), 'min_z': int(mf.group(4)),
+                               'cx': int(mf.group(5)), 'cz': int(mf.group(6)),
+                               'floor_y': int(mf.group(7)), 'facing': mf.group(8)}
         cities.append({
             'tag': tag, 'pop': pop, 'city_id': cid, 'spot': list(spot),
             'found': line, 'base_y': base_y,
             'growth_final': final,
             'growth_final_line': latest_growth_line(cid),
             'build_info_line': info_line,
+            'first_house': first_house,
         })
 
     shots = []
@@ -590,6 +615,10 @@ def main():
         st = take('city-plan-%s-street.png' % tag, street_cam)
         shots.append(ov)
         shots.append(st)
+        fh = c.get('first_house')
+        if fh:
+            hs = take('city-plan-%s-house.png' % tag, house_cam(fh))
+            shots.append(hs)
 
     pcmd('worldbox build status')
     time.sleep(1.2)
@@ -608,7 +637,7 @@ def main():
     for target in (os.path.join(SHOT_DIR, 'readings.json'), os.path.join(OUT, 'readings.json')):
         with open(target, 'w', encoding='utf-8') as handle:
             json.dump(report, handle, ensure_ascii=False, indent=1)
-    log('四张图拍完，readings.json 已落档')
+    log('图拍完（%d 张），readings.json 已落档', len(shots))
     return 0
 
 

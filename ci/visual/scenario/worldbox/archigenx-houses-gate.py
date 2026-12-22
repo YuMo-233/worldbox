@@ -62,6 +62,10 @@ def main():
               '%s 临街房已盖 %d 栋 ≥ %d' % (tag, houses, 3 if tag == 'tier1' else 8))
         check(blocks >= (200 if tag == 'tier1' else 500),
               '%s 规划方块 %d ≥ %d' % (tag, blocks, 200 if tag == 'tier1' else 500))
+        fh = c.get('first_house') or {}
+        check(bool(fh), '%s build info 能解析出首栋房（近景机位来源）' % tag)
+        if fh:
+            print('%s first_house: %s' % (tag, json.dumps(fh, ensure_ascii=False)))
 
     shots = {s.get('file'): s for s in report.get('shots', [])}
     expect = [
@@ -69,6 +73,8 @@ def main():
         ('city-plan-tier1-street.png', 0.35, 30.0, 60000),
         ('city-plan-tier4-overview.png', 0.50, 55.0, 30000),
         ('city-plan-tier4-street.png', 0.35, 30.0, 60000),
+        ('city-plan-tier1-house.png', 0.35, 30.0, 60000),
+        ('city-plan-tier4-house.png', 0.35, 30.0, 60000),
     ]
     for name, min_nonblack, min_lum, min_bytes in expect:
         s = shots.get(name) or {}
