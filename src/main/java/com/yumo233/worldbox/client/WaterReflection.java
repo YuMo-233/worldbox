@@ -68,7 +68,9 @@ public final class WaterReflection {
         if (t == null) return;
         try {
             // 进函数前的帧缓冲 / 视口（像素画布路径绑的是 artTarget，不是 main，必须原样还回去）。
-            int prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+            // Iris 的 gbuffer 可能用分离的 DRAW/READ 绑定，分别抓分别还，别用合并的 GL_FRAMEBUFFER。
+            int prevDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int prevRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
             IntBuffer vp = BufferUtils.createIntBuffer(16);
             GL11.glGetIntegerv(GL11.GL_VIEWPORT, vp);
             int vx = vp.get(0);
@@ -89,8 +91,10 @@ public final class WaterReflection {
             boolean depthMaskWas = dm.get(0) != 0;
             float fogStartWas = RenderSystem.getShaderFogStart();
             float fogEndWas = RenderSystem.getShaderFogEnd();
-            t.bindWrite(true);
-            t.clear(Minecraft.ON_OSX);   // 每帧清成天空色，否则 RT 留旧帧/未初始化内容（采样出来发黑）
+            // 裸 GL 绑 RT + 清屏：绕开 RenderTarget.bindWrite/clear 在 Iris 下的拦截，避免误清主帧缓冲。
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, t.getFramebufferId());
+            GL11.glClearColor(0.55F, 0.70F, 0.95F, 1.0F);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
             GL11.glViewport(0, 0, t.width, t.height);
             RenderSystem.disableCull();   // 镜像翻面，关掉背面剔除
             RenderSystem.enableDepthTest();
@@ -119,7 +123,8 @@ public final class WaterReflection {
             if (cullWas) RenderSystem.enableCull(); else RenderSystem.disableCull();
             RenderSystem.setShaderFogStart(fogStartWas);
             RenderSystem.setShaderFogEnd(fogEndWas);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevRead);
             GL11.glViewport(vx, vy, vw, vh);
             if (blendWas) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
             if (logAt == 0L) {
