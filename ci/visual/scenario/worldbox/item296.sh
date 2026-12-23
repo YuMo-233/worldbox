@@ -127,6 +127,9 @@ note "== 2b. 造一条城事：定住时间，让第一座城挨一场袭城（�
 # 事件坐标就是城中心，日志里这才有一条「点得动」的城事。
 srv '/worldbox sim speed 0'
 srv '/worldbox sim creatures raid 1'
+# item 525：档位默认「要事」会把细碎 / 常规事件折成摘要行，item296 的 G2 要求日志每行都带城名；
+# 这里显式切「全部」，让日志读数与 525 之前逐字一致（门禁脚本不动）。
+cli '/worldbox probe296 tier all'
 sleep 2
 probe_until '/worldbox probe296 log' 'LOG' ' city=1 ' 5 2 \
   || note "  【警告】没等到袭城的日志行（城事可能没进前 12 条）"

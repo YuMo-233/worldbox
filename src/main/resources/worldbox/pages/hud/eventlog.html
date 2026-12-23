@@ -9,9 +9,16 @@
 <body class="wb-body">
     <div id="eventlog" class="wb-log">
         <!-- item 372：标题行整体是拖动把手（按住这里拖到任意位置，落盘记住） -->
-        <div class="wb-log-handle" id="log-handle"><span class="wb-log-grip">≡</span><div class="wb-log-title" id="log-title"><span class="wb-log-title-text" id="log-title-text"><translation>worldbox.log.title</translation></span><!-- item 296：两个过滤 chip，点一下只留这一类；亮灭由 EventLogPanel 挂 wb-on --><span class="wb-log-chip" id="chip-war"><translation>worldbox.log.filter_war</translation></span><span class="wb-log-chip" id="chip-mine"><translation>worldbox.log.filter_mine</translation></span></div></div>
+        <div class="wb-log-handle" id="log-handle"><span class="wb-log-grip">≡</span><div class="wb-log-title" id="log-title"><span class="wb-log-title-text" id="log-title-text"><translation>worldbox.log.title</translation></span><!-- item 296：两个过滤 chip，点一下只留这一类；亮灭由 EventLogPanel 挂 wb-on --><span class="wb-log-chip" id="chip-war"><translation>worldbox.log.filter_war</translation></span><span class="wb-log-chip" id="chip-mine"><translation>worldbox.log.filter_mine</translation></span><span class="wb-log-chip wb-log-tier" id="log-tier"><span id="log-tier-text"><translation>worldbox.log.tier_key</translation></span><span class="wb-log-caret">▾</span></span></div></div>
         <!-- item 413：展开按钮独立于拖动把手，点它不会开始拖日志；Java 只在有隐藏行时挂 wb-log-more -->
         <span id="log-more"></span>
+        <!-- Item 525：档位下拉菜单，绝对定位在面板内部（#eventlog overflow:hidden，超出面板框会被裁） -->
+        <div class="wb-log-tier-menu" id="log-tier-menu">
+            <div class="wb-log-tier-item" id="tier-item-0"><translation>worldbox.log.tier_key</translation></div>
+            <div class="wb-log-tier-item" id="tier-item-1"><translation>worldbox.log.tier_normal</translation></div>
+            <div class="wb-log-tier-item" id="tier-item-2"><translation>worldbox.log.tier_all</translation></div>
+            <div class="wb-log-tier-item wb-off" id="tier-item-3"><translation>worldbox.log.tier_adv</translation></div>
+        </div>
 
         <div class="wb-log-row" id="row-0">
             <span class="wb-log-day" id="day-0">--</span>

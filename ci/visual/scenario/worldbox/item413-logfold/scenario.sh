@@ -167,6 +167,10 @@ note "  options.txt guiScale=$(grep '^guiScale:' "$OPTS" | cut -d: -f2) lang=$(g
 start_client
 note "---- 段 B：进沙盘、造够 12 条事件 ----"
 enter_world
+# item 525：档位默认「要事」会把细碎 / 常规事件折成摘要行；本场景要的是 525 之前那种「12 条明细」，
+# 显式切「全部」，让 C1「visible=4 hidden=8」与门禁逐字一致（门禁脚本不动）。
+cli "/worldbox probe296 tier all"
+sleep 2
 if wait_box "#eventlog"; then note "  #eventlog 已在 DOM"; else note "  【失败】#eventlog 没出来"; fi
 ensure_events || note "  【失败】候选事件不足 12 条"
 sleep 2

@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>item-525 D</title><style>
+:root{--bg-base:#EFE7D6;--bg-surface:#F7F1E3;--bg-raised:#FDFAF2;--tx1:#2B2419;--tx2:#574B39;
+--ac1:#8A3E14;--mint:#D7F0E0;--mint-i:#14523C;--peach:#FFE0C7;--peach-i:#7A3A0F;
+--lemon:#FAF0BC;--lemon-i:#6B4E00;--lav:#E6DDF6;--lav-i:#4E3078;--sky:#D5E9FA;--sky-i:#17496F;
+--rim:0 0 0 1px rgba(43,36,25,.18);--sh:0 2px 6px rgba(43,36,25,.16), inset 0 1px 0 rgba(255,255,255,.55)}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Microsoft YaHei","Noto Sans SC",sans-serif;color:var(--tx1)}
+.map{position:relative;width:780px;height:640px;background:linear-gradient(155deg,#7f9469 0%,#a89f74 40%,#93a67f 70%,#6f8259 100%);overflow:hidden}
+.map:before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 26px),repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,transparent 1px 26px)}
+.log{position:absolute;left:36px;top:28px;width:430px}
+.handle{display:flex;align-items:center;gap:8px;background:var(--lemon);color:var(--lemon-i);border-radius:10px;padding:5px 10px;font-size:13px;font-weight:600;box-shadow:var(--rim),var(--sh);white-space:nowrap}
+.grip{font-size:12px;opacity:.75}
+.spacer{margin-left:auto}
+.row{background:var(--bg-raised);border-radius:12px;padding:6px 9px;margin-top:6px;font-size:13px;line-height:1.5;box-shadow:var(--rim),var(--sh)}
+.row.new{background:var(--lemon)}
+.day{color:var(--peach-i);font-size:12px;margin-right:6px}
+.where{color:var(--tx2);margin-right:6px}
+.txt{color:var(--tx1)}
+b{color:var(--ac1)}
+.fold{margin-top:6px;background:var(--lav);color:var(--lav-i);border-radius:10px;padding:5px 10px;font-size:12px;box-shadow:var(--rim),var(--sh);display:flex;align-items:center;gap:7px;min-height:28px}
+.fold .n{background:rgba(78,48,120,.16);border-radius:6px;padding:0 5px;font-weight:700}
+.fold .cta{margin-left:auto;font-weight:600}
+.gsel{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border-radius:6px;background:var(--bg-raised);color:var(--tx1);border:1px solid rgba(43,36,25,.22);font-size:12px;font-weight:600}
+.gsel .car{font-size:9px;opacity:.7}
+.menu{margin-top:6px;background:var(--bg-raised);border-radius:10px;padding:4px;box-shadow:var(--rim),var(--sh)}
+.mi{display:flex;align-items:center;gap:7px;height:32px;padding:0 9px;border-radius:6px;font-size:13px}
+.mi.sel{background:var(--bg-surface);font-weight:700}
+.mi .tick{width:14px;color:var(--ac1);font-weight:700}
+.mi .sub{margin-left:auto;font-size:11px;color:var(--tx2);font-weight:400}
+.mdiv{height:1px;background:rgba(43,36,25,.12);margin:4px 6px}
+.note{position:absolute;left:36px;bottom:14px;font-size:12px;color:rgba(253,250,242,.92);text-shadow:0 1px 3px rgba(0,0,0,.55);max-width:580px;line-height:1.6}
+</style></head><body><div class="map">
+<div class="log">
+<div class="handle"><span class="grip">≡</span><span>事件日志</span><span class="spacer"></span>
+  <span class="gsel">要事 <span class="car">▾</span></span></div>
+<div class="row new"><span class="day">第 128 天</span><span class="where">北岭</span><span class="txt">铁原王国 向 青禾自治领 <b>宣战</b></span></div>
+<div class="row"><span class="day">第 126 天</span><span class="where">河谷</span><span class="txt">一场大火（半径 9）：死 14 人</span></div>
+<div class="fold"><span>▸</span><span>第 120–125 天</span><span class="n">14 条</span><span>杂事</span><span class="cta">点开</span></div>
+<div class="row"><span class="day">第 118 天</span><span class="where">青禾</span><span class="txt">都城 青禾 <b>陷落</b>，新主 铁原王国</span></div>
+<div class="row"><span class="day">第 112 天</span><span class="where">南港</span><span class="txt">白鹿部 与 青禾自治领 <b>结盟</b></span></div>
+<div class="fold"><span>▸</span><span>第 100–111 天</span><span class="n">9 条</span><span>杂事</span><span class="cta">点开</span></div>
+<div class="row"><span class="day">第 96 天</span><span class="where">北岭</span><span class="txt">铁原王国 建起了城，归 铁原王国 所有</span></div>
+</div>
+<div class="note">推荐方案 · 外层：右上角<b>一个</b>粒度下拉（要事 / 常规 / 全部），默认「要事」。杂事折成一条淡紫摘要，点开就地摊平。玩家一眼看懂的只有这两件事。</div>
+</div></body></html>
