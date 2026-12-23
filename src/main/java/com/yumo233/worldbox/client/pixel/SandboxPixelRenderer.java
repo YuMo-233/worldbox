@@ -224,11 +224,9 @@ public final class SandboxPixelRenderer {
             FarSpriteRenderer.frame(event.getCamera(), modelView,
                     FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                     screenWidth, screenHeight, 1.0f);
-            // 居民：中档纸片走同一遍（这里 pixelScale = 1，口径退化成 1 设备像素 = 1 艺术像素），
-            // 近景模型的清单也在这里算好，等 AFTER_ENTITIES 的 LOWEST 阶段画主画面
-            ResidentRenderer.frame(event.getCamera(), modelView,
-                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
-                    screenWidth, screenHeight, 1.0f, 0.0f);
+            // 居民：本层只算三档统计（手搓纸片人形层已删，见 Item 526）。
+            // 近景由原版实体渲染器画，远处由 FAR 像素点层画。
+            ResidentRenderer.frame(screenWidth, screenHeight);
             return;
         }
 
@@ -376,10 +374,15 @@ public final class SandboxPixelRenderer {
                             FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                             artWidth, artHeight, artScale);
                 }
-                // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
-                ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
-                        artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
-                        worldLocked ? 1.0f : 0.0f);
+                // 居民：和精灵层同一个艺术分辨率口径算三档统计；人形 quad 已删（Item 526）。
+                ResidentRenderer.frame(artWidth, artHeight);
+                // 中景档的居民 = 纯图标点：复用 FAR 点层，一人一个画布像素方块（不再手填 UV / 手抄变换）。
+                // 近景半径内的人是真实体（原版模型），按近景半径跳过，点不盖人。
+                PixelDotLayer.Result icons = PixelDotLayer.render(
+                        worldLocked ? canvasView : modelView, residentProjection,
+                        worldLocked ? pixelsPerCell : artScale,
+                        event.getCamera().getPosition(), ResidentRenderer.nearRadiusBlocks());
+                ResidentRenderer.noteIconDots(icons.residentDots());
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
                 RenderSystem.setShaderFogEnd(fogEnd);
@@ -406,15 +409,15 @@ public final class SandboxPixelRenderer {
                 main.bindWrite(true);
             }
             ResidentRenderer.clearStats();
+            // 最远段的人形也是像素点层的图标点：回填读数，档位读数的「图标」位才是实数。
+            ResidentRenderer.noteIconDots(farDots.residentDots());
         } else {
             // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox debug sprite info 里
             // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
             // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
             FarSpriteRenderer.markTreeFrameSkipped();
-            ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
-                    artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
-                    worldLocked ? 1.0f : 0.0f);
+            ResidentRenderer.frame(artWidth, artHeight);
         }
 
         // ---- 海面：世界锁死画布装不下棋盘外的「回」字海环，直接画进主画面 ----

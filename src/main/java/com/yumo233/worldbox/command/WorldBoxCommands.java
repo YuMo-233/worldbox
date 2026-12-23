@@ -764,6 +764,32 @@ public final class WorldBoxCommands {
         return sim;
     }
 
+    /**
+     * 查真身该看哪个维度。
+     *
+     * <p>规则只有一条：<b>谁在问，就看谁所在的维度</b>。</p>
+     *
+     * <ul>
+     *   <li>来源带实体（玩家 / 测试里的假人）——用这个实体自己待的维度。玩家站在沙盒里读沙盒，
+     *       GameTest 在主世界（测试维度）里召唤的居民就按主世界数。</li>
+     *   <li>来源没有实体（控制台、命令方块、{@code /execute in ...} 以外的服务端直发）——它没有
+     *       「我在哪」这回事，{@code getLevel()} 只是服务端默认主世界；真身（居民/野兽）都养在
+     *       沙盒维度里，这时数沙盒。</li>
+     * </ul>
+     *
+     * <p>两条红灯都踩过：run 51018222817 时无脑用 {@code getLevel()}，控制台在沙盒里 69 个
+     * 实体在场却读 0；run 51022179011 反过来无脑取沙盒，GameTest 在主世界召唤的实体又读 0
+     * （{@code g211_zombie_resident_is_real_entity} / {@code g211_armor_slot_and_entity_cap}）。</p>
+     */
+    private static ServerLevel entityLevel(CommandSourceStack source) {
+        Entity executor = source.getEntity();
+        if (executor != null && executor.level() instanceof ServerLevel own) {
+            return own;
+        }
+        ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
+        return sandbox != null ? sandbox : source.getLevel();
+    }
+
     /** {@code /worldbox sim info}：day / speed / 城数 / 军队数。 */
     private static int simInfo(CommandSourceStack source) {
         SimControl sim = sim(source);
@@ -875,7 +901,7 @@ public final class WorldBoxCommands {
         if (sim == null) {
             return 0;
         }
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         int entities = CreatureEntityService.creaturesIn(level).size();
         String text = String.format(Locale.ROOT,
                 "野兽 %d 头 · 上限 %d · 半径 %d格 · %s · id 1..%d · 真身 %d",
@@ -1008,7 +1034,7 @@ public final class WorldBoxCommands {
      * 每行一个 {@link AbstractResident#describe()}。</p>
      */
     private static int residentsList(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         List<AbstractResident> residents = ResidentEntityService.residentsIn(level);
         residents.sort(Comparator.comparingInt(AbstractResident::getResidentId));
         String head = "实体居民 " + residents.size() + " 人 · " + level.dimension().location();
@@ -1042,7 +1068,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox residents count}：实体数 / 上限 / 半径 / 名册总数（G211-9 的读数行）。 */
     private static int residentsCount(CommandSourceStack source) {
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         String text = ResidentEntityService.describeCount(level, SimHost.peek(source.getServer()));
         WorldBoxMod.LOGGER.info("[worldbox] residents count: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
@@ -1058,7 +1084,7 @@ public final class WorldBoxCommands {
      */
     private static int residentsInfo(CommandSourceStack source, int residentId) {
         MinecraftServer server = source.getServer();
-        ServerLevel level = source.getLevel();
+        ServerLevel level = entityLevel(source);
         if (level != null) {
             for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
                 if (resident.getResidentId() == residentId) {

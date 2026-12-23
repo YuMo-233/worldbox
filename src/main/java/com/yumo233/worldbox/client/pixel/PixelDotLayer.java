@@ -16,6 +16,8 @@ import net.neoforged.api.distmarker.OnlyIn;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
+import net.minecraft.world.phys.Vec3;
+
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.MeshUploader;
@@ -58,6 +60,18 @@ public final class PixelDotLayer {
      * 把居民点和城市点画进当前绑定的缓冲（精灵画布）。必须在渲染线程、有 GL 上下文时调用。
      */
     public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell) {
+        return render(modelView, projection, pixelsPerCell, null, 0.0d);
+    }
+
+    /**
+     * 同上，但可以跳过「近景带里已经由真身渲染器画过的人」。
+     *
+     * <p>Item 526：中景档不再画人形 quad，居民退化成纯图标点，复用这一层。
+     * 近景半径内的人是真实体（原版模型 1:1），再画一个点只会盖在人身上，
+     * 所以传 eye + skipRadius 把人让给实体渲染器；eye 传 null 表示不跳过（FAR 档的老行为）。</p>
+     */
+    public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell,
+                                Vec3 eye, double skipRadius) {
         // Item 384：光影启用时像素点不画（会破坏 Iris 的合成 / 深度约定）。
         if (IrisCompat.active()) {
             return Result.EMPTY;
@@ -107,6 +121,13 @@ public final class PixelDotLayer {
         // 居民点：亮灰白；盖成一整块，免得一个人画出几个点。
         for (int i = 0; i < Math.min(rosterCount, residentCap); i++) {
             SimSnapshot.ResidentInfo r = residents.get(i);
+            if (eye != null && skipRadius > 0.0d) {
+                double dx = r.x() - eye.x;
+                double dz = r.z() - eye.z;
+                if (dx * dx + dz * dz < skipRadius * skipRadius) {
+                    continue; // 近景带：真实体渲染器画，点不盖人
+                }
+            }
             // 落点高度必须用**地形画出来的顶面**（renderedTopYAt），不能用高度图的 surfaceYAt：
             // 细层只在格原点采一次高度、整格铺平顶，粗层取整格最高——用 surfaceYAt 算出来的
             // 点会落在格内凸起的地皮下面，正交俯视下被地形整片挡掉，一个像素都出不来
@@ -130,6 +151,13 @@ public final class PixelDotLayer {
             }
             if (known.contains(resident.getResidentId())) {
                 continue;
+            }
+            if (eye != null && skipRadius > 0.0d) {
+                double dx = resident.getX() - eye.x;
+                double dz = resident.getZ() - eye.z;
+                if (dx * dx + dz * dz < skipRadius * skipRadius) {
+                    continue; // 近景带：真实体渲染器画，点不盖人
+                }
             }
             q = addQuad(positions, colors, quadVerts, q,
                     (float) resident.getX() + offset, (float) resident.getY() + 0.05F,
