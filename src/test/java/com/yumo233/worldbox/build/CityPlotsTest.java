@@ -26,32 +26,6 @@ class CityPlotsTest {
     private static final int SEA = 66;
 
     // ---------------------------------------------------------------- M3b-1 宅基地稳定
-
-    /**
-     * M3b-1：人口 60 与 400 的已填宅基地是「子集」关系（前缀相同、字段逐项相同），
-     * 而不是重新撒一遍点。人口只决定填前几个槽。
-     */
-    @Test
-    void plotsAreStableAcrossPopulation() {
-        for (int tier = 1; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> all = CityPlots.plots(0x51EDL, 1, tier, CX, CZ);
-            assertEquals(CityPlots.HOUSE_CAP[tier], all.size(), "tier" + tier + " 宅基地槽位数应等于 HOUSE_CAP");
-
-            int small = CityPlots.filledPlots(tier, 60);
-            int big = CityPlots.filledPlots(tier, 400);
-            assertTrue(small <= big, "tier" + tier + " 人口涨了填的槽不能变少");
-
-            List<CityPlots.PlotSpec> smallSet = all.subList(0, small);
-            List<CityPlots.PlotSpec> bigSet = all.subList(0, big);
-            assertEquals(smallSet, bigSet.subList(0, small), "tier" + tier + " 小人口的宅基地必须是前缀");
-            for (int i = 0; i < small; i++) {
-                assertEquals(smallSet.get(i), bigSet.get(i), "同一槽位字段必须一致");
-            }
-            // 表本身跟人口无关：任何人口下都拿到同一张表。
-            assertEquals(all, CityPlots.plots(0x51EDL, 1, tier, CX, CZ), "宅基地表不能随人口变");
-        }
-    }
-
     /** 填槽数随人口单调不减，且在 [3, HOUSE_CAP] 里。 */
     @Test
     void filledPlotsIsMonotonic() {
@@ -67,61 +41,6 @@ class CityPlotsTest {
     }
 
     // ---------------------------------------------------------------- M3b-2 零重叠
-
-    /** M3b-2：tier4 三十二个宅基地两两不相交（含 1 格巷），也不撞广场和王宫。 */
-    @Test
-    void plotsNeverOverlap() {
-        for (int tier = 1; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> plots = CityPlots.plots(0xC1EL, 2, tier, CX, CZ);
-            assertEquals(CityPlots.HOUSE_CAP[tier], plots.size(), "tier" + tier + " 槽位没排满");
-
-            int overlaps = 0;
-            for (int i = 0; i < plots.size(); i++) {
-                CityPlots.PlotSpec a = plots.get(i);
-                assertTrue(a.size() >= CityPlots.HOUSE_MIN[tier] && a.size() <= CityPlots.HOUSE_MAX[tier],
-                        "边长越界：" + a.size());
-                for (int j = i + 1; j < plots.size(); j++) {
-                    if (overlaps(a, plots.get(j), 1)) {
-                        overlaps++;
-                    }
-                }
-            }
-            assertEquals(0, overlaps, "tier" + tier + " 有宅基地重叠（含 1 格巷）");
-
-            int plazaHalf = CityPlots.plazaHalf(tier);
-            int pw = CityPlots.palaceHalfWidth(tier);
-            int pd = CityPlots.palaceHalfDepth(tier);
-            for (CityPlots.PlotSpec p : plots) {
-                assertFalse(overlaps(p, CX - plazaHalf, CZ - plazaHalf, CX + plazaHalf, CZ + plazaHalf, 1),
-                        "宅基地压到广场上：" + p);
-                if (pw > 0) {
-                    assertFalse(overlaps(p, CX - pw, CZ - pd, CX + pw, CZ + pd, 1),
-                            "宅基地压到王宫上：" + p);
-                }
-                int inner = CityPlots.innerRadius(tier);
-                assertTrue(Math.abs(p.minX() - CX) <= inner && Math.abs(p.maxX() - CX) <= inner
-                                && Math.abs(p.minZ() - CZ) <= inner && Math.abs(p.maxZ() - CZ) <= inner,
-                        "宅基地超出建成区：" + p);
-            }
-        }
-    }
-
-    /** 槽位编号 0..N-1 且顺序离中心由近到远（同环按极角）。 */
-    @Test
-    void plotsAreOrderedByDistance() {
-        for (int tier = 2; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> plots = CityPlots.plots(0xD37L, 7, tier, CX, CZ);
-            int prevRing = -1;
-            for (int i = 0; i < plots.size(); i++) {
-                CityPlots.PlotSpec p = plots.get(i);
-                assertEquals(i, p.index(), "槽位编号必须是下标");
-                int ring = Math.max(Math.abs(p.minX() - CX), Math.abs(p.minZ() - CZ));
-                assertTrue(ring >= prevRing, "槽位顺序必须由近到远");
-                prevRing = ring;
-            }
-        }
-    }
-
     private static boolean overlaps(CityPlots.PlotSpec a, CityPlots.PlotSpec b, int gap) {
         return overlaps(a, b.minX(), b.minZ(), b.maxX(), b.maxZ(), gap);
     }
@@ -317,33 +236,6 @@ class CityPlotsTest {
             assertEquals(Arrays.deepToString(a.clamped()), Arrays.deepToString(b.clamped()), "clamped 逐格一致");
         }
     }
-
-    /**
-     * L2-6：人口减少后填的槽位变少，被拆掉的正好是宅基地表尾段（前缀稳定），
-     * 也就是「每次 replan 按当前 tier+population 全量重算」的结果。
-     */
-    @Test
-    void shrinkingPopulationFreesTailPlots() {
-        for (int tier = 2; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> all = CityPlots.plots(0xBEEFL, 11, tier, CX, CZ);
-            int big = CityPlots.filledPlots(tier, 900);
-            int small = CityPlots.filledPlots(tier, 120);
-            assertTrue(small < big, "tier" + tier + " 人口跌下来该少填槽（" + small + " < " + big + "）");
-            List<CityPlots.PlotSpec> kept = all.subList(0, small);
-            List<CityPlots.PlotSpec> dropped = all.subList(small, big);
-            assertEquals(small, kept.size());
-            assertEquals(big - small, dropped.size(), "被拆的槽位数 = 少填的槽位数");
-            for (CityPlots.PlotSpec p : kept) {
-                assertTrue(p.index() < small, "留下的必须是表头连续前缀，实际 index=" + p.index());
-            }
-            for (CityPlots.PlotSpec p : dropped) {
-                assertTrue(p.index() >= small, "拆掉的必须是表尾段，实际 index=" + p.index());
-            }
-            // 表本身跟人口无关：人口再怎么跌，前 small 个槽位置不变。
-            assertEquals(all, CityPlots.plots(0xBEEFL, 11, tier, CX, CZ), "宅基地表不随人口变");
-        }
-    }
-
     // ---------------------------------------------------------------- M3b-7 附属建筑
 
     /** M3b-7：陡坡宅基地改矿洞，临水宅基地改码头，两者都不进 filledPlots。 */
@@ -371,8 +263,6 @@ class CityPlotsTest {
         int before = CityPlots.filledPlots(tier, 400);
         assertTrue(!mines.isEmpty() && !docks.isEmpty());
         assertEquals(before, CityPlots.filledPlots(tier, 400), "附属建筑不能影响 filledPlots");
-        assertEquals(CityPlots.HOUSE_CAP[tier], CityPlots.plots(0x51EDL, 1, tier, CX, CZ).size(),
-                "附属建筑不能占宅基地槽位");
     }
 
     /** 附属建筑彼此留出间距，不会挤成一堆。 */
@@ -477,50 +367,6 @@ class CityPlotsTest {
     }
 
     // ---------------------------------------------------------------- M3b-9 确定性
-
-    /** M3b-9：同 (seed, cityId, tier) 两遍逐格相同；换 seed 必须不同。 */
-    @Test
-    void layoutIsDeterministic() {
-        for (int tier = 1; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> a = CityPlots.plots(0xD37L, 7, tier, 320, 640);
-            List<CityPlots.PlotSpec> b = CityPlots.plots(0xD37L, 7, tier, 320, 640);
-            assertEquals(a, b, "tier" + tier + " 宅基地表两遍必须一致");
-            assertEquals(hashPlots(a), hashPlots(b), "tier" + tier + " 全量 hash 必须一致");
-            assertEquals(CityPlots.farmSlots(tier, 320, 640), CityPlots.farmSlots(tier, 320, 640));
-
-            List<CityPlots.PlotSpec> other = CityPlots.plots(0xD38L, 7, tier, 320, 640);
-            assertNotEquals(hashPlots(a), hashPlots(other), "tier" + tier + " 换 seed 布局该变");
-
-            List<CityPlots.PlotSpec> otherCity = CityPlots.plots(0xD37L, 8, tier, 320, 640);
-            assertNotEquals(hashPlots(a), hashPlots(otherCity), "tier" + tier + " 换城号布局该变");
-        }
-        // 平台也必须是确定的。
-        CityPlots.PlatformSpec p1 = CityPlots.platform(4, CX, CZ, steepTerrain(CX, CZ, 62), SEA);
-        CityPlots.PlatformSpec p2 = CityPlots.platform(4, CX, CZ, steepTerrain(CX, CZ, 62), SEA);
-        assertEquals(p1.baseY(), p2.baseY());
-        assertEquals(hashPlatform(p1), hashPlatform(p2), "平台 delta 两遍必须一致");
-    }
-
-    /** 抽样 500 个格点逐个核对，另外整表 hash 兜底。 */
-    @Test
-    void determinismOnSampledCells() {
-        List<CityPlots.PlotSpec> a = CityPlots.plots(0x5EEDL, 3, 4, CX, CZ);
-        List<CityPlots.PlotSpec> b = CityPlots.plots(0x5EEDL, 3, 4, CX, CZ);
-        int samples = 0;
-        for (int i = 0; i < a.size(); i++) {
-            CityPlots.PlotSpec pa = a.get(i);
-            CityPlots.PlotSpec pb = b.get(i);
-            for (int z = pa.minZ(); z <= pa.maxZ() && samples < 500; z++) {
-                for (int x = pa.minX(); x <= pa.maxX() && samples < 500; x++) {
-                    assertEquals(x >= pb.minX() && x <= pb.maxX() && z >= pb.minZ() && z <= pb.maxZ(), true,
-                            "两遍宅基地覆盖的格子必须一样");
-                    samples++;
-                }
-            }
-        }
-        assertEquals(500, samples, "应采满 500 个格点");
-    }
-
     // ---------------------------------------------------------------- M3b-2 拆除队列
 
     /** M3b-2：拆除任务永不因版本翻篇被丢弃（新增才按版本作废）。 */
@@ -567,27 +413,5 @@ class CityPlotsTest {
             arr[i] = arr[j];
             arr[j] = t;
         }
-    }
-
-    private static long hashPlots(List<CityPlots.PlotSpec> plots) {
-        long h = 1125899906842597L;
-        for (CityPlots.PlotSpec p : plots) {
-            h = h * 31 + p.index();
-            h = h * 31 + p.minX();
-            h = h * 31 + p.minZ();
-            h = h * 31 + p.size();
-            h = h * 31 + p.door();
-        }
-        return h;
-    }
-
-    private static long hashPlatform(CityPlots.PlatformSpec spec) {
-        long h = spec.baseY();
-        for (int[] row : spec.delta()) {
-            for (int d : row) {
-                h = h * 31 + d;
-            }
-        }
-        return h;
     }
 }

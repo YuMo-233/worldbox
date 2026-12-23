@@ -2,7 +2,6 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,6 +20,7 @@ import com.archigenx.gen.BuildingTemplate;
 import com.archigenx.gen.Generator;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 /**
  * Item 442 P2：用 ArchiGenX 房屋生成模组替掉 CityLayout 原来的「手摆墙/屋顶」房屋实现。
@@ -30,17 +30,17 @@ import com.google.gson.JsonArray;
  * P2 的 GameTest 会直接断言真跑产出，失败在 CI 必红。</p>
  *
  * <p>坐标口径：ArchiGenX 吐出的 {@link Assembly.McBlock} 的 {@code x/y/z} 是相对锚点的整数格。
- * 这里把整栋的外接包围盒缩到 CityPlan 给的宅基地（size×size）里，再贴到地坪 {@code floorY} 上；
+ * Item 448 返工起整栋按原生尺寸落在 CityPlan 给的宅基地（size×size）内（宅基地按原生足迹定尺寸），贴到地坪 {@code floorY} 上；
  * 写方块统一走 {@link BlockSink}（CityLayout 的 {@code put}），棋盘/雕塑列边界裁剪天然生效。</p>
  *
  * <p><b>区域材料因地制宜</b>：tier1 木棚（timber）、tier2 橡木（default）、tier3 砖（brick）、
- * tier4 花簇（azalea）。每栋用 (tier, index) 派生种子，保证同档不同栋、
- * 同参数可复现。</p>
+ * tier4 花簇（azalea）——模板选择就是「区域材料参数」：同一 tier 的房屋共用同一套
+ * ArchiGenX 材质语汇，跨 tier 外观自然不同。每栋用 (tier, index) 派生种子，
+ * 保证同档不同栋、同参数可复现。</p>
  *
- * <p><b>群系模板（Item 528）</b>：城市所在群系是白桦林/丛林时，房屋改用 worldbox 侧新增的
- * {@code birch}/{@code jungle} 模板（{@link BiomeHouseStyle}），调色板同时覆盖木料族
- * （{@link CityMaterial#paletteForHouse(String, int)}）；其余群系维持 tier 默认模板。
- * 缓存键与预热都带模板 id，同一档不同群系的几何互不串。</p>
+ * <p><b>Item 448 返工</b>：房屋体按 ArchiGenX 原生尺寸落房（不再整栋等比缩进小宅基地），
+ * 材质直接用 {@link Generator#previewState} 的原生产出（不再逐格折算回 CityMaterial 调色板）。
+ * {@link CityMaterial} 只继续当区域材料参数（地坪/地基等平台方块）。</p>
  */
 public final class ArchigenxHouses {
 
@@ -79,10 +79,10 @@ public final class ArchigenxHouses {
                 return t;
             });
 
-    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。Item 528：键改为「tier|模板id」。 */
+    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。Item 528：键加入模板 id，群系模板各自预热。 */
     private static final Set<String> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
 
-    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。Item 528：键改为「tier|模板id」。 */
+    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。Item 528：键加入模板 id。 */
     private static final ConcurrentHashMap<String, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
 
     private static String templateId(int tier) {
@@ -90,30 +90,33 @@ public final class ArchigenxHouses {
         return TEMPLATE_BY_TIER[t];
     }
 
-    /** 该档的默认模板 id（无群系模板时用）。 */
+    /**
+     * Item 528：该 tier 的默认（非群系）模板 id。群系模板由
+     * {@link BiomeHouseStyle#templateFor} 决定，其余地形回落到这里。
+     */
     public static String defaultTemplateId(int tier) {
         return templateId(tier);
     }
 
-    /** Item 528：预热/缓存键 = tier|模板id，群系模板与 tier 默认模板各算一份。 */
-    private static String prewarmKey(String templateId, int tier) {
-        return tier + "|" + templateId;
-    }
-
-    /** 种子只跟 (tier, index) 走：同一档内不同栋必然不同，跨城同 index 复用同一份几何（省 ONNX 开销）。 */
-    private static long houseSeed(int tier, int index) {
+    /**
+     * Item 448 随机房屋：种子跟 (tier, cityId, index) 走。同档同群系用同一模板（风格/材料一致），
+     * 但每座城、每栋序都换 seed，保证「每栋肉眼可辨地不同」；不再跨城复用同一份几何。
+     */
+    private static long houseSeed(int tier, int cityId, int index) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
+        h = 31 * h + cityId;
         h = 31 * h + index;
         return h;
     }
 
-    private static long memoKey(int tier, int index, int facadeWidth, String templateId) {
+    private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
+        h = 31 * h + cityId;
         h = 31 * h + index;
         h = 31 * h + facadeWidth;
-        h = 31 * h + templateId.hashCode();
+        h = 31 * h + (templateId == null ? 0 : templateId.hashCode());
         return h;
     }
 
@@ -130,22 +133,20 @@ public final class ArchigenxHouses {
      * 所以第一栋在调用线程同步生成先把 session 装好，其余栋才是对已装载 session 的并发推理
      * （{@code OrtSession.run} 线程安全）。</p>
      */
-    public static void prewarm(int tier, int[] indices) {
-        prewarm(templateId(tier), tier, indices);
+    public static void prewarm(int cityId, int tier, int[] indices) {
+        prewarm(templateId(tier), cityId, tier, indices);
     }
 
-    /** Item 528：同 {@link #prewarm(int, int[])}，但用指定模板 id（群系模板）。 */
-    public static void prewarm(String templateId, int tier, int[] indices) {
+    /** Item 528：同 {@link #prewarm(int, int, int[])}，但用指定模板 id（群系模板 birch/jungle 等）。 */
+    public static void prewarm(String templateId, int cityId, int tier, int[] indices) {
         if (indices == null || indices.length == 0) {
             return;
         }
         // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
-        awaitPending(prewarmKey(templateId, tier));
-        String tid = templateId;
-        int facadeWidth = primaryFacadeWidth(templateId);
+        awaitPending(prewarmKey(tier, cityId, templateId));
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
-            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth, templateId))) {
+            if (!GENERATED.containsKey(memoKey(tier, cityId, index, facadeWidthFor(templateId, tier, cityId, index), templateId))) {
                 missing.add(index);
             }
         }
@@ -154,18 +155,20 @@ public final class ArchigenxHouses {
         }
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
-        GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth, templateId),
-                k -> generate(houseSeed(tier, first), tid, tier));
+        int firstWidth = facadeWidthFor(templateId, tier, cityId, first);
+        GENERATED.computeIfAbsent(memoKey(tier, cityId, first, firstWidth, templateId),
+                k -> generate(houseSeed(tier, cityId, first), templateId, tier, firstWidth));
         if (missing.size() == 1) {
             return;
         }
         List<Future<?>> futures = new ArrayList<>(missing.size() - 1);
         for (int i = 1; i < missing.size(); i++) {
             int index = missing.get(i);
-            long mkey = memoKey(tier, index, facadeWidth, templateId);
-            long seed = houseSeed(tier, index);
+            int width = facadeWidthFor(templateId, tier, cityId, index);
+            long key = memoKey(tier, cityId, index, width, templateId);
+            long seed = houseSeed(tier, cityId, index);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(mkey, k -> generate(seed, tid, tier))));
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier, width))));
         }
         try {
             for (Future<?> f : futures) {
@@ -195,40 +198,46 @@ public final class ArchigenxHouses {
      * 自己的地形活；等 buildHouses 再 {@link #prewarm} 收尾时推理早已进缓存，主线程那一 tick 不再付
      * ONNX 的账。几何与逐栋串行完全一致（同一个 {@link #generate}、同一套缓存键），产品外观/生成质量不变。</p>
      */
-    public static void prewarmAsync(int tier) {
-        prewarmAsync(templateId(tier), tier);
+    public static void prewarmAsync(int cityId, int tier) {
+        prewarmAsync(templateId(tier), cityId, tier);
     }
 
-    /** Item 528：同 {@link #prewarmAsync(int)}，但用指定模板 id（群系模板）。 */
-    public static void prewarmAsync(String templateId, int tier) {
+    /** Item 528：同 {@link #prewarmAsync(int, int)}，但用指定模板 id（群系模板）。 */
+    public static void prewarmAsync(String templateId, int cityId, int tier) {
         int t = Math.max(1, Math.min(4, tier));
-        String key = prewarmKey(templateId, t);
-        if (!PREWARMED_TIERS.add(key)) {
+        String pwKey = prewarmKey(t, cityId, templateId);
+        if (!PREWARMED_TIERS.add(pwKey)) {
             return;
         }
         int cap = CityPlots.HOUSE_CAP[t];
         if (cap <= 0) {
             return;
         }
-        String tid = templateId;
-        int facadeWidth = primaryFacadeWidth(templateId);
+        String templateId = templateId(t);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
-        GENERATED.computeIfAbsent(memoKey(t, 0, facadeWidth, templateId),
-                k -> generate(houseSeed(t, 0), tid, t));
+        int firstWidth = facadeWidthFor(templateId, t, cityId, 0);
+        GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth, templateId),
+                k -> generate(houseSeed(t, cityId, 0), templateId, t, firstWidth));
         List<Future<?>> futures = new ArrayList<>(cap);
         for (int index = 1; index < cap; index++) {
             int idx = index;
-            long mkey = memoKey(t, idx, facadeWidth, templateId);
-            long seed = houseSeed(t, idx);
+            int width = facadeWidthFor(templateId, t, cityId, idx);
+            long key = memoKey(t, cityId, idx, width, templateId);
+            long seed = houseSeed(t, cityId, idx);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(mkey, k -> generate(seed, tid, t))));
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t, width))));
         }
-        PENDING_PREWARM.put(key, futures);
+        PENDING_PREWARM.put(pwKey, futures);
+    }
+
+    /** Item 524 预热账本键：(tier, cityId, 模板id) 组合，避免同城不同 id 或同档不同城/不同模板互踩。 */
+    private static String prewarmKey(int tier, int cityId, String templateId) {
+        return tier + "|" + cityId + "|" + (templateId == null ? "" : templateId);
     }
 
     /** Item 524：等这一档的后台预热跑完；失败/中断照样当场抛，绝不留半热缓存。 */
-    private static void awaitPending(String key) {
-        List<Future<?>> pending = PENDING_PREWARM.remove(key);
+    private static void awaitPending(String pwKey) {
+        List<Future<?>> pending = PENDING_PREWARM.remove(pwKey);
         if (pending == null) {
             return;
         }
@@ -269,24 +278,26 @@ public final class ArchigenxHouses {
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
-        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId(tier), floor, sink);
+        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, null, floor, sink);
     }
 
-    /** Item 528：同 {@link #place(int,int,int,int,int,long,int,int,BlockState,BlockSink)}，但用指定模板 id。 */
+    /**
+     * Item 528：同上一重载，但用指定模板 id（群系模板 birch/jungle 等）；传 {@code null} 走 tier 默认模板。
+     */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, String templateId, BlockState floor, BlockSink sink) {
-        String tid = templateId;
-        int facadeWidth = primaryFacadeWidth(templateId);
-        long seed = houseSeed(tier, index);
-        long key = memoKey(tier, index, facadeWidth, templateId);
+        String tid = templateId != null ? templateId : templateId(tier);
+        int facadeWidth = facadeWidthFor(tid, tier, cityId, index);
+        long seed = houseSeed(tier, cityId, index);
+        long key = memoKey(tier, cityId, index, facadeWidth, tid);
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, tid, tier));
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, tid, tier, facadeWidth));
         if (gen == null) {
             gen = List.of();
         }
         // Item 528：按城归属的房屋生成日志，供云端视觉门禁解析「同城每栋样式随机区分」。
         LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} → {} 块",
-                    cityId, index, tid, seed, facadeWidth, gen.size());
+                cityId, index, tid, seed, facadeWidth, gen.size());
 
         // 先铺地基平面：保证任意宅基地格（含房门格、中心格）在地坪层都有方块，
         // CityBuildGameTest 的「房屋中心/房门有方块」判据靠它兜底。
@@ -310,14 +321,24 @@ public final class ArchigenxHouses {
             int w = maxX - minX + 1;
             int d = maxZ - minZ + 1;
             int h = maxY - minY + 1;
-            int sx = Math.max(1, ceilDiv(w, size));
-            int sz = Math.max(1, ceilDiv(d, size));
-            int maxH = Math.max(4, size * 2);
-            int sy = Math.max(1, ceilDiv(h, maxH));
+            // Item 448 返工：原生尺寸落房，不再整栋等比缩放——缩放会把立面细节挤没，
+            // 交付图退化成「自己造的毛坯房」。宅基地尺寸由 CityPlots 按原生足迹定；
+            // 万一原生足迹放不下（防御路径，云端日志必出 WARN），才整数比收缩兜底，
+            // 保证「房屋方块不越宅基地」的既有判据不被破坏。
+            int sx = 1;
+            int sz = 1;
+            if (w > size || d > size) {
+                sx = Math.max(1, ceilDiv(w, size));
+                sz = Math.max(1, ceilDiv(d, size));
+                LOGGER.warn("[archigenx] seed={} bbox={}x{}x{} 放不进宅基地 {}x{} → 整数比收缩 {}/{}（宅基地应按原生足迹定尺寸，此路径不应出现）",
+                        seed, w, d, h, size, size, sx, sz);
+            }
+            int offX = sx == 1 ? (size - w) / 2 : 0;
+            int offZ = sz == 1 ? (size - d) / 2 : 0;
             for (GenBlock b : gen) {
-                int nx = x0 + (b.rx() - minX) / sx;
-                int ny = floorY + (b.ry() - minY) / sy;
-                int nz = z0 + (b.rz() - minZ) / sz;
+                int nx = x0 + offX + (b.rx() - minX) / sx;
+                int ny = floorY + (b.ry() - minY);
+                int nz = z0 + offZ + (b.rz() - minZ) / sz;
                 if (b.state() != null) {
                     sink.put(nx, ny, nz, b.state());
                 }
@@ -337,23 +358,64 @@ public final class ArchigenxHouses {
      * 的某个键），否则 ArchiGenX 抛「X has no facade of width N」而返回空。这里按候选宽度逐个尝试，
      * 取第一个真出方块的；全部未命中才退化为「一块地基平面」。</p>
      */
-    private static List<GenBlock> generate(long seed, String templateId, int tier) {
-        for (int w : facadeCandidates(templateId)) {
-            List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
-            if (!out.isEmpty()) {
-                return out;
+    private static List<GenBlock> generate(long seed, String templateId, int tier, int preferredWidth) {
+        List<Integer> candidates = facadeCandidates(templateId);
+        // Item 448 随机房屋：先试按 (tier,cityId,index) 选定的立面宽度，让每栋的宽度也错开；
+        // 该宽度跑不动再退回其余候选，保证总能落房。
+        for (int w : candidates) {
+            if (w == preferredWidth) {
+                List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
+                if (!out.isEmpty()) {
+                    return out;
+                }
+            }
+        }
+        for (int w : candidates) {
+            if (w != preferredWidth) {
+                List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
+                if (!out.isEmpty()) {
+                    return out;
+                }
             }
         }
         return List.of();
     }
 
-    /** 候选立面宽度：模板自身 {@code width} 优先，再补 5/4/3（去重保序）。 */
+    /**
+     * Item 448 随机房屋：按 (tier, cityId, index) 从候选立面宽度里挑一个，作为这栋房的偏好宽度。
+     * 同模板（同群系风格）内不同栋会落到不同宽度，配合不同 seed 让每栋都不同。
+     */
+    private static int facadeWidthFor(String templateId, int tier, int cityId, int index) {
+        List<Integer> candidates = facadeCandidates(templateId);
+        long h = 0x9E3779B97F4A7C15L;
+        h = 31 * h + tier;
+        h = 31 * h + cityId;
+        h = 31 * h + index;
+        int pick = (int) ((h & 0x7fffffffL) % candidates.size());
+        return candidates.get(pick);
+    }
+
+    /**
+     * 候选立面宽度：模板自身 {@code width} 优先，再补它声明的 {@code facadeVariants} 键（去重保序）。
+     * 其他宽度模板没有立面，硬试只会触发「has no facade of width N」异常并空转约 1 秒/次，
+     * 所以不再盲补 5/4/3。
+     */
     private static List<Integer> facadeCandidates(String templateId) {
         LinkedHashSet<Integer> set = new LinkedHashSet<>();
         set.add(primaryFacadeWidth(templateId));
-        set.add(5);
-        set.add(4);
-        set.add(3);
+        JsonObject doc = WorldboxTemplates.documentJson(templateId);
+        if (doc != null && doc.has("facadeVariants") && doc.get("facadeVariants").isJsonObject()) {
+            for (String key : doc.getAsJsonObject("facadeVariants").keySet()) {
+                try {
+                    int w = Integer.parseInt(key);
+                    if (w > 0) {
+                        set.add(w);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非数字键不是立面宽度，跳过
+                }
+            }
+        }
         return new ArrayList<>(set);
     }
 
@@ -383,11 +445,12 @@ public final class ArchigenxHouses {
             Generator.Plan plan = Generator.plan(bp, params, template);
             List<Assembly.McBlock> blocks = plan.blocks();
             if (blocks == null || blocks.isEmpty()) {
-                LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
+                LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 产出 0 块，换下一个候选立面宽度", seed, facadeWidth, templateId);
                 return List.of();
             }
-            CityMaterial.Palette palette = CityMaterial.paletteForHouse(templateId, tier);
             List<GenBlock> out = new ArrayList<>(blocks.size());
+            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
             for (Assembly.McBlock b : blocks) {
                 BlockState state = null;
                 try {
@@ -398,56 +461,36 @@ public final class ArchigenxHouses {
                 if (state == null) {
                     continue;
                 }
-                // 区域材质归一：ArchiGenX 自产材质（砖石/原木/玻璃…）不在城材质族内，M5 的
-                // 「建筑方块必须落在 CityMaterial 调色板」判据会判红。几何仍由 ArchiGenX 真生成，
-                // 这里只把每格折算回该 tier 的城市材质（按结构角色：柱/门/窗/栏杆/瓦/墙）。
-                out.add(new GenBlock(b.x, b.y, b.z, paletteState(b.blockId, b.isRoof(), palette)));
+                // Item 448 返工：材质直接用 ArchiGenX 原生 previewState，不再逐格折算回
+                // CityMaterial 调色板——归一把模板自身的材质语汇抹平，交付图退化成
+                // 「自己造的毛坯房」。CityMaterial 只做区域材料参数（地坪/地基等平台方块），
+                // 房屋材质由 tier 模板 + blueprint 决定。
+                out.add(new GenBlock(b.x, b.y, b.z, state));
+                minX = Math.min(minX, b.x);
+                maxX = Math.max(maxX, b.x);
+                minY = Math.min(minY, b.y);
+                maxY = Math.max(maxY, b.y);
+                minZ = Math.min(minZ, b.z);
+                maxZ = Math.max(maxZ, b.z);
             }
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 ({} ms)", seed, facadeWidth,
-                    templateId, out.size(), ms);
+            LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 bbox={}x{}x{} ({} ms)", seed, facadeWidth,
+                    templateId, out.size(),
+                    out.isEmpty() ? 0 : maxX - minX + 1, out.isEmpty() ? 0 : maxZ - minZ + 1,
+                    out.isEmpty() ? 0 : maxY - minY + 1, ms);
             return out;
         } catch (Throwable t) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.error("[archigenx] seed={} facadeWidth={} 模板={} 生成失败 ({} ms): {}", seed, facadeWidth,
-                    templateId, ms, t.toString());
+            LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 该立面宽度跑不动，换下一个候选（{} ms）: {}",
+                    seed, facadeWidth, templateId, ms, t.toString());
             return List.of();
         }
     }
 
-    /**
-     * 把 ArchiGenX 一格按结构角色折算回该 tier 的城市材质（{@link CityMaterial.Palette}）。
-     *
-     * <p>roof → 瓦；原木/柱 → post；树叶 → roofFull；门 → door；栅栏 → fence；
-     * 玻璃/玻璃板/铁栏杆/陷阱门 → window；楼梯/台阶 → 瓦；end_rod/讲台 → light；
-     * 其余砖石/木板/混凝土等一律墙面 wall。所有结果都落在调色板内，几何不变、材质归一。</p>
-     */
-    private static BlockState paletteState(String blockId, boolean roof, CityMaterial.Palette p) {
-        if (roof) {
-            return p.roofStair();
-        }
-        String id = blockId == null ? "" : blockId.toLowerCase(Locale.ROOT);
-        if (id.contains("log") || id.contains("pillar")) {
-            return p.post();
-        }
-        if (id.contains("leaf")) {
-            return p.roofFull();
-        }
-        if (id.contains("door")) {
-            return p.door();
-        }
-        if (id.contains("fence")) {
-            return p.fence();
-        }
-        if (id.contains("trapdoor") || id.contains("bars") || id.contains("glass") || id.contains("pane")) {
-            return p.window();
-        }
-        if (id.contains("stairs") || id.contains("slab")) {
-            return p.roofStair();
-        }
-        if (id.contains("end_rod") || id.contains("lectern")) {
-            return p.light();
-        }
-        return p.wall();
+    /** 所有候选立面宽度都没跑出方块：记 ERROR（这是真失败，CI/证据里必须看得见）。 */
+    private static List<GenBlock> generateEmpty(long seed, String templateId) {
+        LOGGER.error("[archigenx] seed={} 模板={} 全部候选立面宽度都产出 0 块，退地基平面", seed, templateId);
+        return List.of();
     }
+
 }

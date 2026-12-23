@@ -205,9 +205,10 @@ def evaluate(shot: Path, repo: Path, verbose: bool = True):
             undeclared.append(name + " 缺")
             continue
         for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
-            mm = re.match(r"^uniform\s+\w+\s+(\w+)", ln)
-            if mm and mm.group(1) not in declared:
-                undeclared.append(mm.group(1))
+            mm = re.match(r"^uniform\s+(\w+)\s+(\w+)", ln)
+            # sampler2D 走 "samplers" 段声明（Item 426 返工：水幕开始采样原版水纹素）。
+            if mm and mm.group(1) != "sampler2D" and mm.group(2) not in declared:
+                undeclared.append(mm.group(2))
     check("shader uniform 全部声明", not undeclared,
           "未声明：%s" % (",".join(undeclared) if undeclared else "无"))
 

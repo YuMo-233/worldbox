@@ -205,7 +205,7 @@ def decode_png(path):
 def frame_stats(path):
     width, height, bpp, rows, nbytes = decode_png(path)
     step = max(1, height // 180)
-    total = nonblack = lum_sum = 0
+    total = nonblack = lum_sum = water = blue = 0
     colors = set()
     for y in range(0, height, step):
         line = rows[y]
@@ -218,8 +218,13 @@ def frame_stats(path):
                 nonblack += 1
             lum_sum += lum
             colors.add((r >> 4, g >> 4, b >> 4))
+            if b >= r + 12 and b >= g + 4 and b >= 50 and lum <= 150:
+                water += 1
+            if b >= r + 8:
+                blue += 1
     return {"width": width, "height": height, "non_black": round(nonblack / max(1, total), 4),
-            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes}
+            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes,
+            "water_frac": round(water / max(1, total), 4), "blue_frac": round(blue / max(1, total), 4)}
 
 
 def collect_evidence(text):
@@ -228,6 +233,7 @@ def collect_evidence(text):
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
         "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
         "ocean": [l for l in lines if "[worldbox-ocean]" in l][-20:],
+        "ocean_draw": [l for l in lines if "光影下画远景海面 LOD" in l][-20:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
@@ -289,6 +295,8 @@ def main():
     def take_pair(kind, tp_args, settle, label):
         """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
         tp(*tp_args)
+        tp_resp = pcmd("tp @s %.2f %.2f %.2f %.1f %.1f" % tp_args)
+        log("%s机位 tp 请求=%s 回包=%s", label, "%.1f %.1f %.1f %.1f %.1f" % tp_args, str(tp_resp)[:160])
         time.sleep(settle)
         if not os.path.exists(PROBE_FLAG):
             set_probe(True)
@@ -323,9 +331,38 @@ def main():
     # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
     sea_path = take_pair("sea", (CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0), 14.0, "海面")
 
-    # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
-    # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
-    far_path = take_pair("far", (CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0), 14.0, "远海")
+    # Item 522 返工 v3：远海机位挪进环带。上一版站在世界域之外（x=2112 > 域最远 1536），那里一滴水
+    # 都没有，画面是纯灰白雾/天，旧判据 b>=r+12 把浅蓝雾当水才 PASS（郁酱亲眼看图确认的假阳性）。
+    # 这一版站到环带内（1288 = 东缘外 276 格，z 32 贴环带南缘、朝正北看 = 沿环带长轴看出去近 1000 格），
+    # 高度 100＝离水面（y=66）34 格，yaw 180、pitch 8 小俯角：地平线压在画面上方，中段是 LOD 海面
+    # （渲染距离 320 格外那条平的水带），下半幅整片是近处原版水。画面里必须有真水，不再停在域外拍雾。
+    far_path = take_pair("far", (CENTER_X + 776.0, 100.0, CENTER_Z - 480.0, 180.0, 8.0), 14.0, "远海")
+
+    # Item 522 返工：LOD 海面 draw 调用留痕 + 环带生成留痕（gate 会认这两行，证明 LOD 水在画、环带水在生成）。
+    lod_draw = wait_line_optional(re.compile(r"\[worldbox\] 光影下画远景海面 LOD[^\n]*"),
+                                  30, "LOD 海面 draw 留痕 [worldbox]")
+    ocean_gen = wait_line_optional(re.compile(r"\[worldbox-ocean\] 环带海水已生成[^\n]*"),
+                                   30, "环带海水生成留痕 [worldbox-ocean]")
+
+    # Item 522 返工 v2：接缝机位。上一版站在棋盘东缘外 8 格、yaw 270、pitch -14，实测整张图是
+    # 棋盘草地＋雾（画面下半全是草、上半是发白天空），水面占比 0.037 —— 机位根本没对着海。
+    # 这一版挪到环带中央（1200 = 东缘外 176 格，z 512 在环带内），高度 86＝离水面（y=66）20 格，
+    # yaw 180 沿环带的 Z 方向平视、pitch 0（地平线正好落画面中线）：画面下半整片是水面，
+    # 近处 20-320 格是原版水方块，320 格外（渲染距离之外）是 LOD 海面，地平线附近那条 LOD 带
+    # 与近处原版水的衔接就是「接缝」。只取 0/180 这类沿环带的方向，不再用 270（实测对着棋盘）。
+    seam_path = take_pair("seam", (CENTER_X + 688.0, 86.0, CENTER_Z, 180.0, 0.0), 16.0, "接缝")
+
+    # Item 522 返工 v3：LOD 水体机位同样挪进环带。上一版站在世界域之外（x=1900 > 1536）回头拍，
+    # 画面和远海图几乎同一张纯雾（逐像素平均差 0.16/255），旧判据把浅蓝雾当水，也是假阳性。
+    # 这一版站到环带内（1288,32，贴环带南缘朝正北看 = 沿环带长轴约 992 格），高度 150＝离水面 84 格，
+    # yaw 180、pitch 22：按几何 LOD 海面（320~992 格那条平水带）落在画面中段且最厚，下半幅是近处原版水，
+    # 上方一条天＋地平线附近薄雾带。这一张专门证明 LOD 海面在光影下被画出来了。
+    lod_path = take_pair("lod", (CENTER_X + 776.0, 150.0, CENTER_Z - 480.0, 180.0, 22.0), 16.0, "LOD 水体")
+
+    # Item 522 返工 v2：近景原版水机位。上一版 pitch -55、yaw 270，实测水面只占 0.18、大半是棋盘
+    # 地形和雾。这一版同样站到环带中央（1200,512），高度 78＝离水面 12 格，俯角 75 直看水面：
+    # 画面整片是水面，脚下 12 格外就是 1 格水方块的原版水（与海面图同款俯角，但更近、更低）。
+    watenear_path = take_pair("watenear", (CENTER_X + 688.0, 78.0, CENTER_Z, 0.0, 75.0), 16.0, "近景原版水")
 
     log_text = read_tail()
     evidence = collect_evidence(log_text)
@@ -341,8 +378,15 @@ def main():
     "shot_paths": {"overview": os.path.abspath(overview_path),
     "near": os.path.abspath(near_path),
     "sea": os.path.abspath(sea_path),
-    "far": os.path.abspath(far_path)},
+    "far": os.path.abspath(far_path),
+    "seam": os.path.abspath(seam_path),
+    "lod": os.path.abspath(lod_path),
+    "watenear": os.path.abspath(watenear_path)},
     "shots": shot_names,
+    "lod_draw_seen": lod_draw is not None,
+    "lod_draw_line": (lod_draw.group(0).strip() if lod_draw else ""),
+    "ocean_gen_seen": ocean_gen is not None,
+    "ocean_gen_line": (ocean_gen.group(0).strip() if ocean_gen else ""),
 }
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
         with open(path, "w", encoding="utf-8") as handle:

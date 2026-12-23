@@ -317,8 +317,19 @@ public class M5GameTest {
             throw new AssertionError("M5-5 城 #" + city.id + " 没有规划");
         }
 
-        // 门禁口径：取 plan 的键位集合，数其中的非空气方块 ≥ 100，且这些方块都属于该城 tier 的材质族。
+        // 门禁口径（Item 448 返工）：取 plan 的键位集合，数其中的非空气方块 ≥ 100；
+        // 宅基地整列（任意高度）允许 ArchiGenX 原生材质：房屋不再逐格折算回 CityMaterial 调色板，
+        // 而楼梯/屋檐/门廊这类附属结构会横向伸出墙身，按格锁高度会把它们误判成违规，故按「列」豁免；
+        // 宅基地以外的城地块（地坪/道路/围墙/王宫等）仍必须落在该城 tier 的材质族内。
         Set<Block> palette = paletteBlocks(CityMaterial.of(city.tier), city.tier);
+        Set<Long> houseColumns = new HashSet<>();
+        for (CityLayout.House house : finalPlan.houses()) {
+            for (int z = house.minZ(); z < house.minZ() + house.size(); z++) {
+                for (int x = house.minX(); x < house.minX() + house.size(); x++) {
+                    houseColumns.add(BlockPos.asLong(x, 0, z));
+                }
+            }
+        }
         int nonAir = 0;
         int notPalette = 0;
         BlockState mismatch = null;
@@ -329,7 +340,7 @@ public class M5GameTest {
                 continue;
             }
             nonAir++;
-            if (!palette.contains(now.getBlock())) {
+            if (!palette.contains(now.getBlock()) && !houseColumns.contains(BlockPos.asLong(pos.getX(), 0, pos.getZ()))) {
                 notPalette++;
                 if (mismatch == null) {
                     mismatch = now;
@@ -340,7 +351,7 @@ public class M5GameTest {
             throw new AssertionError("M5-5 plan 键位里只有 " + nonAir + " 格非空气方块，少于 100");
         }
         if (notPalette != 0) {
-            throw new AssertionError("M5-5 有 " + notPalette + " 格不是城材质族，例如 " + mismatch);
+            throw new AssertionError("M5-5 有 " + notPalette + " 格不是城材质族（且不在房屋宅基地内），例如 " + mismatch);
         }
         LOGGER.info("[worldbox-gametest] M5-5 铺完 {} 格，plan 键位非空气 {} 格", placed, nonAir);
         LOGGER.info("[worldbox-gametest] PASS m5_settle_founds_city");

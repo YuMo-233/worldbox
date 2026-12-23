@@ -823,7 +823,7 @@ public final class CityLayout {
                for (int i = 0; i < limit; i++) {
                    indices[i] = buildings.get(i).index();
                }
-               ArchigenxHouses.prewarm(houseTemplateId(), tier, indices);
+                ArchigenxHouses.prewarm(houseTemplateId(), cityId, tier, indices);
            }
            for (int i = 0; i < limit; i++) {
                placeHouse(buildings.get(i));

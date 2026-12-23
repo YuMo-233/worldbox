@@ -85,7 +85,7 @@ class WaterfallParticlesTest {
     }
 
     @Test
-    void allFourTypesSpawn() {
+    void allFiveTypesSpawn() {
         WaterfallParticles p = pool();
         for (int frame = 0; frame < 180; frame++) {
             p.update(DT);
@@ -94,6 +94,47 @@ class WaterfallParticlesTest {
         assertTrue(p.countOfType(WaterfallParticles.TYPE_MIST) > 0, "应有水雾");
         assertTrue(p.countOfType(WaterfallParticles.TYPE_STREAK) > 0, "应有丝状水束");
         assertTrue(p.countOfType(WaterfallParticles.TYPE_CREST) > 0, "应有海缘翻腾白沫");
+        assertTrue(p.countOfType(WaterfallParticles.TYPE_SHEET) > 0, "应有水幕块（多层翻滚立体瀑布主体）");
+    }
+
+    @Test
+    void sheetsTumbleAndFocusNearCamera() {
+        WaterfallParticles p = pool();
+        // 镜头正对北边、位于北边正上方偏外：水幕块应集中在镜头附近的那截北边幕面。
+        p.setCamera(512.0f, -455.0f, 0.0f, -1.0f);
+        for (int frame = 0; frame < 120; frame++) {
+            p.update(DT);
+        }
+        int sheets = 0;
+        boolean[] layers = new boolean[WaterfallParticles.SHEET_LAYERS];
+        double a0 = 0.0;
+        for (int i = 0; i < p.capacity(); i++) {
+            if (p.activeAt(i) && p.typeAt(i) == WaterfallParticles.TYPE_SHEET) {
+                sheets++;
+                layers[p.layerAt(i)] = true;
+                assertTrue(p.xAt(i) >= 512.0f - 141.0f && p.xAt(i) <= 1025.0f,
+                        "水幕块应集中在镜头附近的 u 窗内，实际 x=" + p.xAt(i));
+                a0 += p.angleAt(i);
+            }
+        }
+        assertTrue(sheets > 0, "应生成水幕块");
+        int seen = 0;
+        for (boolean b : layers) {
+            if (b) {
+                seen++;
+            }
+        }
+        assertTrue(seen >= 2, "至少两层水幕块同时在幕面上，实际层数=" + seen);
+        p.update(DT);
+        double a1 = 0.0;
+        int sheets1 = 0;
+        for (int i = 0; i < p.capacity(); i++) {
+            if (p.activeAt(i) && p.typeAt(i) == WaterfallParticles.TYPE_SHEET) {
+                sheets1++;
+                a1 += p.angleAt(i);
+            }
+        }
+        assertTrue(sheets1 > 0 && Math.abs(a1 - a0) > 1e-4, "水幕块应在翻滚（角度持续推进）");
     }
 
     @Test

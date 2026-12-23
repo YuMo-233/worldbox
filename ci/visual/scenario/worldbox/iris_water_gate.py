@@ -37,6 +37,43 @@ DELIVER_MAGENTA_MAX = 0.01
 RING_WIDTH_BLOCKS = 512
 RING_WIDTH_CHUNKS = 32
 
+# Item 522 返工：接缝 / LOD 水体 / 近景原版水新判据。只新增，不改旧阈值（SEA_FRAC_MIN 等一字未动）。
+SEAM_NEAR_WATER_MIN = 0.15   # 接缝图下半幅：近处原版水方块环带
+SEAM_FAR_WATER_MIN = 0.02    # 接缝图中段：远处 LOD 海面（薄薄一条靠地平线，阈值放低只求「在场」）
+SEAM_WATER_FRAC_MIN = 0.25   # 接缝图整帧水面占比（原版+LOD 合起来）
+LOD_WATER_FRAC_MIN = 0.15    # LOD 水体图：蓝色水体像素占比（机位已挪进环带拍真水，不再是域外雾）
+WATENEAR_WATER_FRAC_MIN = 0.25  # 近景原版水图：水面占比
+WATENEAR_LUM_STD_MIN = 2.0   # 近景原版水图：水面有明暗变化
+# Item 522 返工 v3（郁酱亲眼看图后）：浅蓝雾/天空不再算水。
+# 实测：域外雾/天 (135,145,155) 的蓝度 (b-r)/b=0.13，天空 (145,165,179)=0.19；
+# 真水（原版水方块与 LOD 海面）(59,101,124)=0.52、(84,111,142)=0.41、(88,119,144)=0.39。
+# 0.25 这条线把两者完全分开：雾/天像素 0 个算水，真水几乎全保留（实测 sea 0.6849→0.6847）。
+BLUE_SAT_MIN = 0.25        # 蓝色水体像素的最小蓝度 (b-r)/b
+BLUE_MEAN_MIN = 60.0       # 水面像素蓝通道均值下限（真水实测 107~137）
+BLUE_MEAN_MAX = 170.0      # 上限：实测真水 107~136（近景水面高光处单行可到 157），留余量给高光
+FAR_WATER_FRAC_MIN = 0.15  # 远海图（已挪进环带）：整帧蓝色水体占比下限
+FAR_LOWER_WATER_MIN = 0.25  # 远海图下半幅：蓝色水体占比（俯视机位的下半幅必须是真水，不能是上半天蓝）
+
+
+def water_mask(arr):
+    """水面像素：旧规则 + 蓝度下限。旧规则只要求 b>=r+12，把浅蓝雾/天也算成水（假阳性）。
+
+    新增 (b-r) >= BLUE_SAT_MIN*b：雾/天空蓝度 0.13~0.19 全部判红，真水蓝度 0.39~0.66 保留。
+    """
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mag = magenta_mask(arr)
+    return (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0) \
+        & ((b - r) >= BLUE_SAT_MIN * b)
+
+
+def loose_water_mask(arr):
+    """旧规则（不含蓝度下限）：只用来记录对比，不再作为判据。"""
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mag = magenta_mask(arr)
+    return (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0)
+
 
 def magenta_mask(arr):
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
@@ -44,22 +81,57 @@ def magenta_mask(arr):
 
 
 def sea_metrics(arr):
-    """whole 帧统计：探针洋红占比；去掉洋红后的水面像素占比与水面亮度方差。"""
+    """whole 帧统计：探针洋红占比；蓝色水体占比/蓝通道均值/亮度方差。"""
     r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
     mag = magenta_mask(arr)
-    water = (~mag) & (b >= r + 12.0) & (b >= g + 4.0) & (b >= 50.0) & (lum <= 150.0)
+    water = water_mask(arr)
+    loose = loose_water_mask(arr)
     total = float(arr.shape[0] * arr.shape[1])
     wl = lum[water]
     return {
         "magenta_frac": round(float(mag.sum()) / total, 4),
         "water_frac": round(float(water.sum()) / total, 4),
         "water_pixels": int(water.sum()),
+        "loose_water_frac": round(float(loose.sum()) / total, 4),
         "sea_lum_mean": round(float(wl.mean()), 2) if wl.size else 0.0,
         "sea_lum_std": round(float(wl.std()), 2) if wl.size else 0.0,
         "blue_mean": round(float(b[water].mean()), 2) if wl.size else 0.0,
+        "blue_frac": round(float(water.sum()) / total, 4),
         "whole_mean_lum": round(float(lum.mean()), 2),
     }
+
+
+def region_water(arr, y0_frac, y1_frac):
+    """取纵向 [y0_frac, y1_frac) 的横条，返回蓝色水体占比与水面亮度方差。"""
+    h = arr.shape[0]
+    band = arr[int(h * y0_frac):int(h * y1_frac), :, :]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mag = magenta_mask(band)
+    water = water_mask(band)
+    n = max(1.0, float(band.shape[0] * band.shape[1]) - float(mag.sum()))
+    wl = lum[water]
+    return {"water_frac": round(float(water.sum()) / n, 4),
+            "sea_lum_mean": round(float(wl.mean()), 2) if wl.size else 0.0,
+            "sea_lum_std": round(float(wl.std()), 2) if wl.size else 0.0,
+            "blue_mean": round(float(b[water].mean()), 2) if b[water].size else 0.0,
+            "blue_frac": round(float(water.sum()) / n, 4),
+            "water_pixels": int(water.sum())}
+
+
+def horizon_frac(arr):
+    """从下往上扫，返回最顶上一行水面像素的纵向位置（0=顶,1=底）；没有水返回 None。"""
+    h = arr.shape[0]
+    for yy in range(h - 1, -1, -1):
+        row = arr[yy]
+        r, g, b = row[:, 0], row[:, 1], row[:, 2]
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        mag = magenta_mask(row[None, :, :])
+        water = water_mask(row[None, :, :])
+        if water.any():
+            return round(yy / float(h), 4)
+    return None
 
 
 def read_tail(path, nbytes=4_000_000):
@@ -139,7 +211,8 @@ def main():
 
     # 3/4. 截图：三张都要有探针象限；海面图要量到被渲染的水面像素。
     stats = {}
-    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png"):
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png",
+                 "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
         path = os.path.join(shot_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
         check(exists, "截图存在且非空：%s" % path)
@@ -162,7 +235,8 @@ def main():
     # Item 522：成品交付图（探针关掉后拍的，放 shots/deliver/）必须没有探针洋红。
     deliver_stats = {}
     deliver_dir = os.path.join(shot_dir, "deliver")
-    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png"):
+    for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png",
+                 "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
         path = os.path.join(deliver_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
         check(exists, "成品交付图存在且非空：%s" % path)
@@ -182,13 +256,101 @@ def main():
 
     if sea is not None:
         check(sea["water_frac"] >= SEA_FRAC_MIN,
-              "海面图量到被渲染的海水：water_frac=%.4f (>=%.2f) blue_mean=%.1f"
-              % (sea["water_frac"], SEA_FRAC_MIN, sea["blue_mean"]))
+              "海面图量到被渲染的海水：water_frac=%.4f (>=%.2f) 松判据=%.4f"
+              % (sea["water_frac"], SEA_FRAC_MIN, sea["loose_water_frac"]))
+        check(BLUE_MEAN_MIN <= sea["blue_mean"] <= BLUE_MEAN_MAX,
+              "海面图水面蓝通道均值落在真水区间：blue_mean=%.1f (%.1f~%.1f)"
+              % (sea["blue_mean"], BLUE_MEAN_MIN, BLUE_MEAN_MAX))
         check(sea["sea_lum_std"] >= SEA_LUM_STD_MIN,
               "海面有明暗变化（不是纯色块）：sea_lum_std=%.2f (>=%.2f) sea_lum_mean=%.1f"
               % (sea["sea_lum_std"], SEA_LUM_STD_MIN, sea["sea_lum_mean"]))
 
-    # Item 428：远海图的地平线下方带 = 远景海面 LOD 区域，量它有没有被画出来。
+    # Item 522 返工：LOD 海面 draw 日志（证明 LOD 海面真的在画，而不只是代码里有这条路径）。
+    lod_draw = re.search(r"\[worldbox\] 光影下画远景海面 LOD[^\n]*", log_text)
+    check(lod_draw is not None,
+          "日志有 LOD 海面 draw 留痕：[worldbox] 光影下画远景海面 LOD：%s"
+          % (lod_draw.group(0).strip() if lod_draw else "无"))
+
+    seam = stats.get("iris-seam.png")
+    lod = stats.get("iris-lod.png")
+    watenear = stats.get("iris-watenear.png")
+    seam_regions = {}
+
+    # 接缝图：近处原版水（下半幅）与远处 LOD 海面（中段）都得有水面像素。
+    seam_path = os.path.join(shot_dir, "iris-seam.png")
+    if os.path.exists(seam_path):
+        try:
+            with Image.open(seam_path) as img:
+                s_arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+            near = region_water(s_arr, 0.60, 1.0)
+            far = region_water(s_arr, 0.25, 0.55)
+            seam_regions = {"near": near, "far": far, "horizon": horizon_frac(s_arr)}
+            check(sea_metrics(s_arr)["water_frac"] >= SEAM_WATER_FRAC_MIN,
+                  "接缝图整帧有水面（原版+LOD）：water_frac=%.4f (>=%.2f)"
+                  % (sea_metrics(s_arr)["water_frac"], SEAM_WATER_FRAC_MIN))
+            check(near["water_frac"] >= SEAM_NEAR_WATER_MIN,
+                  "接缝图下半幅量到近处原版水方块：water_frac=%.4f (>=%.2f)"
+                  % (near["water_frac"], SEAM_NEAR_WATER_MIN))
+            check(far["water_frac"] >= SEAM_FAR_WATER_MIN,
+                  "接缝图中段量到远处 LOD 海面：water_frac=%.4f (>=%.2f)"
+                  % (far["water_frac"], SEAM_FAR_WATER_MIN))
+            check(BLUE_MEAN_MIN <= sea_metrics(s_arr)["blue_mean"] <= BLUE_MEAN_MAX,
+                  "接缝图水面蓝通道均值落在真水区间：blue_mean=%.1f (%.1f~%.1f)"
+                  % (sea_metrics(s_arr)["blue_mean"], BLUE_MEAN_MIN, BLUE_MEAN_MAX))
+        except Exception as exc:  # noqa: BLE001
+            check(False, "接缝图无法解码：%s" % exc)
+    else:
+        check(False, "接缝图不存在：%s" % seam_path)
+
+    # LOD 水体图：LOD 海面像素占比（证明 LOD 水面在画面里，不是只有天空）。
+    if lod is not None:
+        check(lod["water_frac"] >= LOD_WATER_FRAC_MIN,
+              "LOD 水体图量到 LOD 海面：water_frac=%.4f (>=%.2f) blue_mean=%.1f"
+              % (lod["water_frac"], LOD_WATER_FRAC_MIN, lod["blue_mean"]))
+        check(BLUE_MEAN_MIN <= lod["blue_mean"] <= BLUE_MEAN_MAX,
+              "LOD 水体图水面蓝通道均值落在真水区间：blue_mean=%.1f (%.1f~%.1f)"
+              % (lod["blue_mean"], BLUE_MEAN_MIN, BLUE_MEAN_MAX))
+        check(lod["water_frac"] >= lod["loose_water_frac"] * 0.5,
+              "LOD 水体图不是浅蓝雾凑数：蓝水占比=%.4f 松判据=%.4f（比值>=0.5）"
+              % (lod["water_frac"], lod["loose_water_frac"]))
+    far = stats.get("iris-far.png")
+    if far is not None:
+        check(far["water_frac"] >= FAR_WATER_FRAC_MIN,
+              "远海图量到真水：water_frac=%.4f (>=%.2f) 松判据=%.4f blue_mean=%.1f"
+              % (far["water_frac"], FAR_WATER_FRAC_MIN, far["loose_water_frac"], far["blue_mean"]))
+        check(BLUE_MEAN_MIN <= far["blue_mean"] <= BLUE_MEAN_MAX,
+              "远海图水面蓝通道均值落在真水区间：blue_mean=%.1f (%.1f~%.1f)"
+              % (far["blue_mean"], BLUE_MEAN_MIN, BLUE_MEAN_MAX))
+        check(far["water_frac"] >= far["loose_water_frac"] * 0.5,
+              "远海图不是浅蓝雾凑数：蓝水占比=%.4f 松判据=%.4f（比值>=0.5）"
+              % (far["water_frac"], far["loose_water_frac"]))
+    # 近景原版水图：水面占比 + 明暗变化（1 格水方块的水面）。
+    if watenear is not None:
+        check(watenear["water_frac"] >= WATENEAR_WATER_FRAC_MIN,
+              "近景原版水图量到水面：water_frac=%.4f (>=%.2f)"
+              % (watenear["water_frac"], WATENEAR_WATER_FRAC_MIN))
+        check(watenear["sea_lum_std"] >= WATENEAR_LUM_STD_MIN,
+              "近景原版水图水面有明暗变化：sea_lum_std=%.2f (>=%.2f)"
+              % (watenear["sea_lum_std"], WATENEAR_LUM_STD_MIN))
+
+    # Item 522 返工 v3：far/lod 的「蓝水占比」再补一条下半幅下限——这两张图上半幅可能含天
+    # （天空在部分光影下偏蓝），下半幅朝水才是铁证：地平线以下必须有蓝色水体。
+    for name, key in (("iris-far.png", "far"), ("iris-lod.png", "lod")):
+        p = os.path.join(shot_dir, name)
+        if not os.path.exists(p):
+            continue
+        try:
+            with Image.open(p) as img:
+                a = np.asarray(img.convert("RGB"), dtype=np.float32)
+            rb = region_water(a, 0.55, 1.0)
+            check(rb["water_frac"] >= FAR_LOWER_WATER_MIN,
+                  "%s 下半幅有蓝色水体（地平线以下）：water_frac=%.4f (>=%.2f)"
+                  % (name, rb["water_frac"], FAR_LOWER_WATER_MIN))
+        except Exception as exc:  # noqa: BLE001
+            check(False, "%s 无法解码：%s" % (name, exc))
+
+    # Item 522 返工 v3：远海机位已挪进环带（1288,100,512），地平线下方带 = 远景 LOD 海面
+    # 区域，整帧有蓝色水体才算数——旧版停在域外拍雾、靠松判据蒙混的时代已结束。
     far_band = None
     far_path = os.path.join(shot_dir, "iris-far.png")
     if os.path.exists(far_path):
@@ -222,13 +384,24 @@ def main():
             "postfx_loaded": post_load is not None,
             "postfx_frames": frame_ns[-6:],
             "no_failure_markers": not bad_hits,
+            "lod_ocean_draw": lod_draw is not None,
+            "lod_ocean_draw_line": lod_draw.group(0).strip() if lod_draw else None,
         },
         "shots": stats,
         "deliver_shots": deliver_stats,
+        "seam_regions": seam_regions,
         "far_band": far_band,
-        "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
+       "thresholds": {"SEA_FRAC_MIN": SEA_FRAC_MIN, "SEA_LUM_STD_MIN": SEA_LUM_STD_MIN,
                        "PROBE_FRAC_MIN": PROBE_FRAC_MIN, "PROBE_FRAC_MAX": PROBE_FRAC_MAX,
                        "DELIVER_MAGENTA_MAX": DELIVER_MAGENTA_MAX,
+                       "BLUE_SAT_MIN": BLUE_SAT_MIN, "BLUE_MEAN_MIN": BLUE_MEAN_MIN,
+                       "BLUE_MEAN_MAX": BLUE_MEAN_MAX, "FAR_WATER_FRAC_MIN": FAR_WATER_FRAC_MIN,
+                       "SEAM_WATER_FRAC_MIN": SEAM_WATER_FRAC_MIN,
+                       "SEAM_NEAR_WATER_MIN": SEAM_NEAR_WATER_MIN,
+                       "SEAM_FAR_WATER_MIN": SEAM_FAR_WATER_MIN,
+                       "LOD_WATER_FRAC_MIN": LOD_WATER_FRAC_MIN,
+                       "WATENEAR_WATER_FRAC_MIN": WATENEAR_WATER_FRAC_MIN,
+                       "WATENEAR_LUM_STD_MIN": WATENEAR_LUM_STD_MIN,
                        "RING_WIDTH_BLOCKS": RING_WIDTH_BLOCKS, "RING_WIDTH_CHUNKS": RING_WIDTH_CHUNKS},
         "fails": fails,
     }
