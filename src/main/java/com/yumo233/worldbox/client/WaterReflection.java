@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -67,9 +68,9 @@ public final class WaterReflection {
         if (t == null) return;
         try {
             // 进函数前的帧缓冲 / 视口（像素画布路径绑的是 artTarget，不是 main，必须原样还回去）。
-            int prevFbo = GL11.glGetInteger(GL11.GL_FRAMEBUFFER_BINDING);
+            int prevFbo = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
             IntBuffer vp = BufferUtils.createIntBuffer(16);
-            GL11.glGetInteger(GL11.GL_VIEWPORT, vp);
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, vp);
             int vx = vp.get(0);
             int vy = vp.get(1);
             int vw = vp.get(2);
@@ -109,7 +110,7 @@ public final class WaterReflection {
             if (cullWas) RenderSystem.enableCull(); else RenderSystem.disableCull();
             RenderSystem.setShaderFogStart(fogStartWas);
             RenderSystem.setShaderFogEnd(fogEndWas);
-            GL11.glBindFramebuffer(GL11.GL_FRAMEBUFFER, prevFbo);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo);
             GL11.glViewport(vx, vy, vw, vh);
             if (logAt == 0L) {
                 logAt = System.nanoTime();
