@@ -20,6 +20,11 @@ public record EmperorCommand(String kind, List<String> args) {
     public static final String KIND_SET_CITY_POLICY = "set_city_policy";
     public static final String KIND_ORDER_ARMY = "order_army";
     public static final String KIND_SEND_MAIL = "send_mail";
+    /** Item 538：改名三件套 + 弃城（都不带条件，也不需要玩家确认闸门）。 */
+    public static final String KIND_RENAME_CITY = "rename_city";
+    public static final String KIND_RENAME_POLITY = "rename_polity";
+    public static final String KIND_SET_CAPITAL = "set_capital";
+    public static final String KIND_ABANDON_CITY = "abandon_city";
     public static final String CONFIRMED = "confirmed";
 
     public EmperorCommand {
@@ -45,6 +50,26 @@ public record EmperorCommand(String kind, List<String> args) {
         args.add(Integer.toString(targetCityId));
         addCondition(args, whenDay, whenTroops);
         return new EmperorCommand(KIND_ORDER_ARMY, args);
+    }
+
+    /** 城改名：{@code [城 id, 新名字]}。 */
+    public static EmperorCommand renameCity(int cityId, String name) {
+        return new EmperorCommand(KIND_RENAME_CITY, List.of(Integer.toString(cityId), name == null ? "" : name));
+    }
+
+    /** 国号改名：{@code [新国号]}。 */
+    public static EmperorCommand renamePolity(String name) {
+        return new EmperorCommand(KIND_RENAME_POLITY, List.of(name == null ? "" : name));
+    }
+
+    /** 迁都：{@code [都城 id]}。 */
+    public static EmperorCommand setCapital(int cityId) {
+        return new EmperorCommand(KIND_SET_CAPITAL, List.of(Integer.toString(cityId)));
+    }
+
+    /** 弃城：{@code [城 id]}。 */
+    public static EmperorCommand abandonCity(int cityId) {
+        return new EmperorCommand(KIND_ABANDON_CITY, List.of(Integer.toString(cityId)));
     }
 
     /** 发信：{@code [收件国 id, 信种, 正文]}。发信不带条件。 */
@@ -128,8 +153,33 @@ public record EmperorCommand(String kind, List<String> args) {
                     yield backend.orderArmy(Integer.parseInt(plain.get(0)),
                             Integer.parseInt(plain.get(1)), whenDay, whenTroops, confirmed);
                 }
+                case KIND_RENAME_CITY -> {
+                    if (plain.size() != 2) {
+                        yield AdvisorTools.Result.fail("改城名的参数不对");
+                    }
+                    yield backend.renameCity(Integer.parseInt(plain.get(0)), plain.get(1));
+                }
+                case KIND_RENAME_POLITY -> {
+                    if (plain.size() != 1) {
+                        yield AdvisorTools.Result.fail("改国号的参数不对");
+                    }
+                    yield backend.renamePolity(plain.get(0));
+                }
+                case KIND_SET_CAPITAL -> {
+                    if (plain.size() != 1) {
+                        yield AdvisorTools.Result.fail("迁都的参数不对");
+                    }
+                    yield backend.setCapital(Integer.parseInt(plain.get(0)));
+                }
+                case KIND_ABANDON_CITY -> {
+                    if (plain.size() != 1) {
+                        yield AdvisorTools.Result.fail("弃城的参数不对");
+                    }
+                    yield backend.abandonCity(Integer.parseInt(plain.get(0)));
+                }
                 case KIND_SEND_MAIL -> {
                     if (plain.size() != 3) {
+
                         yield AdvisorTools.Result.fail("发信的参数不对");
                     }
                     AdvisorMailKind mailKind = AdvisorMailKind.parse(plain.get(1));

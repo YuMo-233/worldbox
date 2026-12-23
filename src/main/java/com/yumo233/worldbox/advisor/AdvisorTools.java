@@ -32,6 +32,14 @@ public final class AdvisorTools {
     public static final String LIST_ALLIANCES = "list_alliances";
     /** AI 参谋自己动手建城（走服务端权限校验）。 */
     public static final String SETTLE = "settle";
+    /** Item 538：给城改名。 */
+    public static final String RENAME_CITY = "rename_city";
+    /** Item 538：改国号。 */
+    public static final String RENAME_POLITY = "rename_polity";
+    /** Item 538：迁都。 */
+    public static final String SET_CAPITAL = "set_capital";
+    /** Item 538：弃城。 */
+    public static final String ABANDON_CITY = "abandon_city";
 
     /** 每个工具回执最多多少字符。 */
     public static final int MAX_REPLY_CHARS = 200;
@@ -136,6 +144,26 @@ public final class AdvisorTools {
         default Result startPlan(String title, List<Plans.Step> steps) {
             return Result.fail("这个后端还不支持长线计划");
         }
+
+        /** Item 538：给自己的城改名。名字空 / 超长 / 带控制字符由服务端明确拒绝。 */
+        default Result renameCity(int cityId, String name) {
+            return Result.fail("这个后端还不支持给城改名（rename_city）");
+        }
+
+        /** Item 538：改自己的国号。 */
+        default Result renamePolity(String name) {
+            return Result.fail("这个后端还不支持改国号（rename_polity）");
+        }
+
+        /** Item 538：迁都到自己名下的某座城。 */
+        default Result setCapital(int cityId) {
+            return Result.fail("这个后端还不支持迁都（set_capital）");
+        }
+
+        /** Item 538：弃城（整座城连同人口 / 驻军一起消失，只剩最后一座城时会被拒）。 */
+        default Result abandonCity(int cityId) {
+            return Result.fail("这个后端还不支持弃城（abandon_city）");
+        }
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -151,7 +179,7 @@ public final class AdvisorTools {
 
     private AdvisorTools() {}
 
-    /** 九个工具，注册顺序就是模型看到的顺序。 */
+    /** 十三个工具，注册顺序就是模型看到的顺序。 */
     public static List<ApiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
@@ -297,7 +325,43 @@ public final class AdvisorTools {
                                 name = ne.getAsString();
                             }
                             relay(reply, backend.settle(x, z, name));
-                        }));
+                        }),
+                new SimpleTool(RENAME_CITY, "给城改名",
+                        "给自己的一座城改名，玩家马上能看到新城名（事件记录里也会留一条）。"
+                                + "cityId 用家底里每座城前面的 #号数字。名字不能为空、不能超过 16 字（中英文都按字数算），"
+                                + "超了 / 空了 / 带乱码会被明确拒绝并告诉你原因，不会静默失败。"
+                                + "名字非法时要照实把拒绝原因转告玩家，别说改好了。",
+                        "{\"type\":\"object\",\"properties\":{"
+                                + "\"cityId\":{\"type\":\"integer\",\"description\":\"要改名的城 id\"},"
+                                + "\"name\":{\"type\":\"string\",\"description\":\"新城名，1–16 字\"}},"
+                                + "\"required\":[\"cityId\",\"name\"]}",
+                        (args, reply) -> relay(reply, backend.renameCity(
+                                AdvisorToolArgs.requireId(args, "cityId", "要改名的城 id"),
+                                AdvisorToolArgs.optionalText(args, "name")))),
+                new SimpleTool(RENAME_POLITY, "改国号",
+                        "给自己的国家改国号，玩家马上能看到（事件记录里也会留一条）。名字最多 16 字。"
+                                + "不能为空、不能超过 16 字，非法会被明确拒绝并说明原因。",
+                        "{\"type\":\"object\",\"properties\":{"
+                                + "\"name\":{\"type\":\"string\",\"description\":\"新国号，1–16 字\"}},"
+                                + "\"required\":[\"name\"]}",
+                        (args, reply) -> relay(reply, backend.renamePolity(
+                                AdvisorToolArgs.optionalText(args, "name")))),
+                new SimpleTool(SET_CAPITAL, "迁都",
+                        "把自己的都城迁到名下另一座城。cityId 用家底里每座城前面的 #号数字，只能迁到自己的城。"
+                                + "迁完都城标记和事件记录都会更新。",
+                        "{\"type\":\"object\",\"properties\":{"
+                                + "\"cityId\":{\"type\":\"integer\",\"description\":\"新都城 id\"}},"
+                                + "\"required\":[\"cityId\"]}",
+                        (args, reply) -> relay(reply, backend.setCapital(
+                                AdvisorToolArgs.requireId(args, "cityId", "新都城 id")))),
+                new SimpleTool(ABANDON_CITY, "弃城",
+                        "放弃名下的一座城：城连同人口、驻军一起消失，领地收回。"
+                                + "只剩最后一座城时会被拒绝（那等于灭国）。这个动作撤不回，下之前要跟玩家说清楚。",
+                        "{\"type\":\"object\",\"properties\":{"
+                                + "\"cityId\":{\"type\":\"integer\",\"description\":\"要放弃的城 id\"}},"
+                                + "\"required\":[\"cityId\"]}",
+                        (args, reply) -> relay(reply, backend.abandonCity(
+                                AdvisorToolArgs.requireId(args, "cityId", "要放弃的城 id")))));
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */

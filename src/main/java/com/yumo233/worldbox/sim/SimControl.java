@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CityEdicts;
 import com.yumo233.worldbox.sim.internal.CityGrowth;
 import com.yumo233.worldbox.sim.internal.CreatureLedger;
 import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
@@ -381,6 +382,30 @@ public interface SimControl extends SimView {
     /** 给自己的联盟改名。行为与 {@link DiplomacyOffice#renameAlliance(int, String)} 一致。 */
     default MailResult renameAlliance(int polityId, String rawName) {
         DiplomacyOffice.Result result = diplomacy().renameAlliance(polityId, rawName);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 给自己的城改名。非法名（空 / 超长 / 控制字符）返回 ok=false 并带原因。行为与 {@code CityEdicts.renameCity} 一致。 */
+    default MailResult renameCity(int polityId, int cityId, String rawName) {
+        DiplomacyOffice.Result result = CityEdicts.renameCity((SandboxSim) this, polityId, cityId, rawName);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 给自己的国家改国号。非法名（空 / 超长 / 控制字符）返回 ok=false 并带原因。行为与 {@code CityEdicts.renamePolity} 一致。 */
+    default MailResult renamePolity(int polityId, String rawName) {
+        DiplomacyOffice.Result result = CityEdicts.renamePolity((SandboxSim) this, polityId, rawName);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 迁都：把自己的都城改到另一座自己的城。目标不是自己的城返回 ok=false。行为与 {@code CityEdicts.setCapital} 一致。 */
+    default MailResult setCapital(int polityId, int cityId) {
+        DiplomacyOffice.Result result = CityEdicts.setCapital((SandboxSim) this, polityId, cityId);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 弃城：整座城从沙盘上消失，相关引用一并清干净。只剩最后一座城时拒绝。行为与 {@code CityEdicts.abandonCity} 一致。 */
+    default MailResult abandonCity(int polityId, int cityId) {
+        DiplomacyOffice.Result result = CityEdicts.abandonCity((SandboxSim) this, polityId, cityId);
         return new MailResult(result.ok(), result.message());
     }
 

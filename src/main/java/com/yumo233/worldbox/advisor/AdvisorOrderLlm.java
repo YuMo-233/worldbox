@@ -105,7 +105,7 @@ public final class AdvisorOrderLlm implements LlmPort {
         sb.append("不要执行任何动作。\n");
         sb.append("只输出一个 JSON 对象，不要 markdown 代码块，字段：\n");
         sb.append("{\"action\":\"ATTACK|HOLD|MUSTER|EXPAND|DEFEND|DEVELOP|DECLARE_WAR|BETRAY|MAKE_PEACE|ALLY|THREAT|SCOUT|");
-        sb.append("WORLD_OVERVIEW|LIST_ALLIANCES|UNKNOWN\",");
+        sb.append("WORLD_OVERVIEW|LIST_ALLIANCES|RENAME_CITY|RENAME_POLITY|SET_CAPITAL|ABANDON_CITY|UNKNOWN\",");
         sb.append("\"targetRef\":\"玩家点名的城名或国名，没点名留空串\",");
         sb.append("\"direction\":\"东|东南|南|西南|西|西北|北|东北，玩家用方位指城才填，否则空串\",");
         sb.append("\"text\":\"发信/回信类动作的正文，没有就空串\",");
@@ -113,6 +113,11 @@ public final class AdvisorOrderLlm implements LlmPort {
         sb.append("规则：action 只准填上面列的词，听不懂填 UNKNOWN；不要输出任何 id；不要编城名国名；");
         sb.append("whenDay = 玩家说的「第几天以后」，whenTroops = 「兵到多少再动」，没提就是 0。\n");
         sb.append("「把这片地发展起来 / 把这一片经营起来」这种要整体发展一块地的，action 填 DEVELOP。\n");
+        sb.append("「把这片地发展起来 / 把这一片经营起来」这种要整体发展一块地的，action 填 DEVELOP。\n");
+        sb.append("「把这座城改名叫 X / 把城名改成 X」填 RENAME_CITY，targetRef 填城名、text 填新名字（1–16 字）。\n");
+        sb.append("「我们国家叫 X / 国号改成 X」填 RENAME_POLITY，text 填新国号（1–16 字）。\n");
+        sb.append("「把都迁到 X / 迁都到 X」填 SET_CAPITAL，targetRef 填新都城名。\n");
+        sb.append("「放弃 X 这座城 / 不要 X 城了」填 ABANDON_CITY，targetRef 填要放弃的城名（只剩最后一座城时会被拒绝）。\n");
         String ctx = context == null ? "" : context.trim();
         if (!ctx.isEmpty()) {
             if (ctx.length() > MAX_CONTEXT_CHARS) {

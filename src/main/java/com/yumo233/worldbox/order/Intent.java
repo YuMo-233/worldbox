@@ -24,6 +24,14 @@ public record Intent(Action action, String targetRef, String direction, String t
         LIST_ALLIANCES,
         /** 把圈好的地整体发展起来（建城 + 设扩张，交给长线计划）。 */
         DEVELOP,
+        /** Item 538：给一座城改名（新名字放在 {@code text}）。 */
+        RENAME_CITY,
+        /** Item 538：给国号改名（新名字放在 {@code text}）。 */
+        RENAME_POLITY,
+        /** Item 538：迁都到 {@code targetRef} 指的那座城。 */
+        SET_CAPITAL,
+        /** Item 538：放弃 {@code targetRef} 指的那座城。 */
+        ABANDON_CITY,
         UNKNOWN
     }
 
@@ -71,6 +79,26 @@ public record Intent(Action action, String targetRef, String direction, String t
 
     public static Intent develop() {
         return new Intent(Action.DEVELOP, "", "", "", 0, 0);
+    }
+
+    /** 城改名：{@code targetRef} 是要改的那座城，{@code text} 是新名字。 */
+    public static Intent renameCity(String targetRef, String newName) {
+        return new Intent(Action.RENAME_CITY, targetRef, "", newName, 0, 0);
+    }
+
+    /** 国号改名：{@code text} 是新国号。 */
+    public static Intent renamePolity(String newName) {
+        return new Intent(Action.RENAME_POLITY, "", "", newName, 0, 0);
+    }
+
+    /** 迁都：{@code targetRef} 是新都城。 */
+    public static Intent setCapital(String targetRef) {
+        return new Intent(Action.SET_CAPITAL, targetRef, "", "", 0, 0);
+    }
+
+    /** 弃城：{@code targetRef} 是要放弃的城。 */
+    public static Intent abandonCity(String targetRef) {
+        return new Intent(Action.ABANDON_CITY, targetRef, "", "", 0, 0);
     }
 
     public static Intent unknown() {

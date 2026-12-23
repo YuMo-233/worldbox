@@ -17,7 +17,15 @@ public record Order(Action action, Target target, int whenDay, int whenTroops) {
         SEND_MAIL("send_mail"),
         READ_MAIL("read_mail"),
         DRAFT_MAIL("draft_mail"),
-        LIST_ALLIANCES("list_alliances");
+        LIST_ALLIANCES("list_alliances"),
+        /** Item 538：给城改名。 */
+        RENAME_CITY("rename_city"),
+        /** Item 538：改国号。 */
+        RENAME_POLITY("rename_polity"),
+        /** Item 538：迁都。 */
+        SET_CAPITAL("set_capital"),
+        /** Item 538：弃城。 */
+        ABANDON_CITY("abandon_city");
 
         private final String tool;
 

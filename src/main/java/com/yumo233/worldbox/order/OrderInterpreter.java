@@ -110,6 +110,10 @@ public final class OrderInterpreter {
             case MAKE_PEACE, ALLY, THREAT -> mail(snapshot, selfPolityId, intent, aim);
             case SCOUT -> scout(snapshot, selfPolityId, intent, aim);
             case DEVELOP -> develop(snapshot, selfPolityId, intent, aim);
+            case RENAME_CITY -> renameCity(snapshot, selfPolityId, intent, aim);
+            case RENAME_POLITY -> renamePolity(snapshot, selfPolityId, intent);
+            case SET_CAPITAL -> setCapital(snapshot, selfPolityId, intent, aim);
+            case ABANDON_CITY -> abandonCity(snapshot, selfPolityId, intent, aim);
             case WORLD_OVERVIEW -> overview();
             case LIST_ALLIANCES -> alliances();
             default -> new OrderOutcome(OrderOutcome.Status.UNPARSED, "这句我没把握，没动手。", null, List.of(), List.of(), List.of());
@@ -510,6 +514,100 @@ public final class OrderInterpreter {
         }
         return new OrderOutcome(OrderOutcome.Status.DONE, text, tp,
                 List.of(new Order(Order.Action.QUERY_POLITY, tp, 0, 0)), List.of(), List.of());
+    }
+
+    // ------------------------------------------------------------------ Item 538：改名三件套 + 弃城
+
+    /** 城改名：玩家说「把这座城改名叫 XX」，新名字在 {@code intent.text()}。 */
+    private OrderOutcome renameCity(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
+        String name = intent.text() == null ? "" : intent.text().trim();
+        if (name.isEmpty()) {
+            return refused("没说要改成什么名字，臣不敢自己编一个。可以说「把这座城改名叫 XX」。", null);
+        }
+        Located loc = locateCity(snapshot, selfPolityId, intent, aim, true, true);
+        OrderOutcome early = early(snapshot, loc);
+        if (early != null) {
+            return early;
+        }
+        Target.City tc = (Target.City) loc.targets.get(0);
+        CityInfo city = snapshot.city(tc.cityId());
+        if (city == null) {
+            return refused("快照里没有这座城，我没动手。", tc);
+        }
+        EmperorCommand cmd = EmperorCommand.renameCity(city.id(), name);
+        List<Order> orders = List.of(new Order(Order.Action.RENAME_CITY, tc, 0, 0));
+        OrderOutcome bad = runAll(List.of(cmd), orders, tc);
+        if (bad != null) {
+            return bad;
+        }
+        return new OrderOutcome(OrderOutcome.Status.DONE,
+                "「" + city.name() + "」改名叫「" + name + "」了，名字当场就换，事件记录里也留了一条。",
+                tc, orders, List.of(cmd), List.of());
+    }
+
+    /** 国号改名：新国号在 {@code intent.text()}。 */
+    private OrderOutcome renamePolity(SimSnapshot snapshot, int selfPolityId, Intent intent) {
+        String name = intent.text() == null ? "" : intent.text().trim();
+        if (name.isEmpty()) {
+            return refused("没说要改成什么国号，臣不敢自己编一个。可以说「我的国家叫 XX」。", null);
+        }
+        String before = polityName(snapshot, selfPolityId);
+        Target.Polity tp = new Target.Polity(selfPolityId);
+        EmperorCommand cmd = EmperorCommand.renamePolity(name);
+        List<Order> orders = List.of(new Order(Order.Action.RENAME_POLITY, tp, 0, 0));
+        OrderOutcome bad = runAll(List.of(cmd), orders, tp);
+        if (bad != null) {
+            return bad;
+        }
+        return new OrderOutcome(OrderOutcome.Status.DONE,
+                "国号「" + before + "」改成「" + name + "」了，各国看到的都是新国号。",
+                tp, orders, List.of(cmd), List.of());
+    }
+
+    /** 迁都：把都城挪到自己名下另一座城。 */
+    private OrderOutcome setCapital(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
+        Located loc = locateCity(snapshot, selfPolityId, intent, aim, true, true);
+        OrderOutcome early = early(snapshot, loc);
+        if (early != null) {
+            return early;
+        }
+        Target.City tc = (Target.City) loc.targets.get(0);
+        CityInfo city = snapshot.city(tc.cityId());
+        if (city == null) {
+            return refused("快照里没有这座城，我没动手。", tc);
+        }
+        EmperorCommand cmd = EmperorCommand.setCapital(city.id());
+        List<Order> orders = List.of(new Order(Order.Action.SET_CAPITAL, tc, 0, 0));
+        OrderOutcome bad = runAll(List.of(cmd), orders, tc);
+        if (bad != null) {
+            return bad;
+        }
+        return new OrderOutcome(OrderOutcome.Status.DONE,
+                "都城迁到「" + city.name() + "」了，以后都城就是它。",
+                tc, orders, List.of(cmd), List.of());
+    }
+
+    /** 弃城：整座城放弃掉。撤不回，所以回报里必须说清楚。 */
+    private OrderOutcome abandonCity(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
+        Located loc = locateCity(snapshot, selfPolityId, intent, aim, true, true);
+        OrderOutcome early = early(snapshot, loc);
+        if (early != null) {
+            return early;
+        }
+        Target.City tc = (Target.City) loc.targets.get(0);
+        CityInfo city = snapshot.city(tc.cityId());
+        if (city == null) {
+            return refused("快照里没有这座城，我没动手。", tc);
+        }
+        EmperorCommand cmd = EmperorCommand.abandonCity(city.id());
+        List<Order> orders = List.of(new Order(Order.Action.ABANDON_CITY, tc, 0, 0));
+        OrderOutcome bad = runAll(List.of(cmd), orders, tc);
+        if (bad != null) {
+            return bad;
+        }
+        return new OrderOutcome(OrderOutcome.Status.DONE,
+                "「" + city.name() + "」已经放弃了，城没了、人口和驻军也一起没了 —— 这一步撤不回。",
+                tc, orders, List.of(cmd), List.of());
     }
 
     private OrderOutcome overview() {
@@ -1270,8 +1368,24 @@ public final class OrderInterpreter {
             specs.add(new PlanConfirm.Orders.Spec(cmd.kind(), cmd.args()));
         }
         PlanConfirm.stash(new PlanConfirm.Orders(specs, summary));
-        plans.submit(new PlanGate.PlanRequest(summary, steps, risk));
+        plans.submit(new PlanGate.PlanRequest(summary, numbered(steps), risk));
         return new OrderOutcome(OrderOutcome.Status.NEED_CONFIRM, message, target, orders, commands, List.of());
+    }
+
+    /**
+     * Item 538 P0-b：计划卡的每一步都带「第 X/Y 步」的序号，
+     * 玩家一眼看得到这张卡排到第几步、还剩几步，不用去猜步骤顺序。
+     */
+    private static List<String> numbered(List<String> steps) {
+        List<String> raw = steps == null ? List.of() : steps;
+        if (raw.isEmpty()) {
+            return raw;
+        }
+        List<String> out = new ArrayList<>(raw.size());
+        for (int i = 0; i < raw.size(); i++) {
+            out.add("第 " + (i + 1) + "/" + raw.size() + " 步：" + raw.get(i));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ ① 上下文 / ⑤ 回报

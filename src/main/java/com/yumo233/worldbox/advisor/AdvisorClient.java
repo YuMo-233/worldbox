@@ -521,6 +521,27 @@ public final class AdvisorClient {
         }
 
         @Override
+        public AdvisorTools.Result renameCity(int cityId, String name) {
+            return send(AiActionService.KIND_RENAME_CITY,
+                    List.of(Integer.toString(cityId), name == null ? "" : name));
+        }
+
+        @Override
+        public AdvisorTools.Result renamePolity(String name) {
+            return send(AiActionService.KIND_RENAME_POLITY, List.of(name == null ? "" : name));
+        }
+
+        @Override
+        public AdvisorTools.Result setCapital(int cityId) {
+            return send(AiActionService.KIND_SET_CAPITAL, List.of(Integer.toString(cityId)));
+        }
+
+        @Override
+        public AdvisorTools.Result abandonCity(int cityId) {
+            return send(AiActionService.KIND_ABANDON_CITY, List.of(Integer.toString(cityId)));
+        }
+
+        @Override
         public AdvisorTools.Result startPlan(String title, List<Plans.Step> steps) {
             return send(AiActionService.KIND_PLAN, Plans.encodePayload(title, steps));
         }

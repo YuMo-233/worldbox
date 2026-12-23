@@ -52,6 +52,15 @@ public final class AiActionService {
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
+    /** Item 538：给一座自己的城改名。 */
+    public static final String KIND_RENAME_CITY = "rename_city";
+    /** Item 538：给自己的国家改国号。 */
+    public static final String KIND_RENAME_POLITY = "rename_polity";
+    /** Item 538：迁都。 */
+    public static final String KIND_SET_CAPITAL = "set_capital";
+    /** Item 538：弃城。 */
+    public static final String KIND_ABANDON_CITY = "abandon_city";
+
     /** 计划已确认的标记（宣战 / 背叛、调兵、改城策都要）。 */
     public static final String CONFIRMED = "confirmed";
 
@@ -182,6 +191,11 @@ public final class AiActionService {
             case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
             case KIND_SETTLE -> settleAction(sim, selfPolityId, actionId, args);
             case KIND_PLAN -> planAction(sim, selfPolityId, playerId, actionId, args);
+            // Item 538：改名三件套 + 弃城。不碰世界大结构、不不可逆（弃城除外），故不纳入 Item 495 的确认闸门。
+            case KIND_RENAME_CITY -> renameCity(sim, selfPolityId, actionId, args);
+            case KIND_RENAME_POLITY -> renamePolity(sim, selfPolityId, actionId, args);
+            case KIND_SET_CAPITAL -> setCapital(sim, selfPolityId, actionId, args);
+            case KIND_ABANDON_CITY -> abandonCity(sim, selfPolityId, actionId, args);
             default -> fail(actionId, "不认识的动作：" + payload.kind());
         };
     }
@@ -237,6 +251,81 @@ public final class AiActionService {
         }
         Plans.Outcome outcome = Plans.start(sim, playerId, selfPolityId, start.title(), start.steps());
         return outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
+    }
+
+    // ---------------------------------------------------- Item 538：改名三件套 + 弃城
+
+    /** 城改名。名字非法（空 / 超长 / 控制字符）由 CityEdicts 明确拒绝，绝不静默。 */
+    private static AiActionResultPayload renameCity(SimControl sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args == null || args.size() < 2) {
+            return fail(actionId, "rename_city 要 cityId 和新名字两个参数");
+        }
+        Integer cityId = parseInt(args.get(0));
+        if (cityId == null || cityId <= 0) {
+            return fail(actionId, "cityId 不合法：" + args.get(0));
+        }
+        City city = sim.city(cityId);
+        if (city == null) {
+            return fail(actionId, "城 #" + cityId + " 不存在");
+        }
+        if (city.polityId != selfPolityId) {
+            return fail(actionId, "#" + cityId + " 不是你的城，改不了名");
+        }
+        SimControl.MailResult result = sim.renameCity(selfPolityId, cityId, args.get(1));
+        return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
+    }
+
+    /** 国号改名。参数只有一个：新国号。 */
+    private static AiActionResultPayload renamePolity(SimControl sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args == null || args.isEmpty()) {
+            return fail(actionId, "rename_polity 要给一个新国号");
+        }
+        SimControl.MailResult result = sim.renamePolity(selfPolityId, args.get(0));
+        return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
+    }
+
+    /** 迁都：参数一个 cityId，且必须是自己的城。 */
+    private static AiActionResultPayload setCapital(SimControl sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args == null || args.isEmpty()) {
+            return fail(actionId, "set_capital 要一个 cityId");
+        }
+        Integer cityId = parseInt(args.get(0));
+        if (cityId == null || cityId <= 0) {
+            return fail(actionId, "cityId 不合法：" + args.get(0));
+        }
+        City city = sim.city(cityId);
+        if (city == null) {
+            return fail(actionId, "城 #" + cityId + " 不存在，迁不了都");
+        }
+        if (city.polityId != selfPolityId) {
+            return fail(actionId, "#" + cityId + " 不是你的城，帝都搬不过去");
+        }
+        SimControl.MailResult result = sim.setCapital(selfPolityId, cityId);
+        return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
+    }
+
+    /** 弃城：整座城消失。只剩最后一座城时由 CityEdicts 明确拒绝。 */
+    private static AiActionResultPayload abandonCity(SimControl sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args == null || args.isEmpty()) {
+            return fail(actionId, "abandon_city 要一个 cityId");
+        }
+        Integer cityId = parseInt(args.get(0));
+        if (cityId == null || cityId <= 0) {
+            return fail(actionId, "cityId 不合法：" + args.get(0));
+        }
+        City city = sim.city(cityId);
+        if (city == null) {
+            return fail(actionId, "城 #" + cityId + " 不存在，弃不了");
+        }
+        if (city.polityId != selfPolityId) {
+            return fail(actionId, "#" + cityId + " 不是你的城，弃不了");
+        }
+        SimControl.MailResult result = sim.abandonCity(selfPolityId, cityId);
+        return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
     }
 
     /** 建城本身、以及含建城步骤的长线计划，都要求神权限。 */

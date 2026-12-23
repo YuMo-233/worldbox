@@ -69,7 +69,7 @@ class AdvisorToolSyncTest {
         assertTrue(sync.mounted());
 
         // 真看全局表：不是一个常量，是 8 个能按名找到的工具
-        assertEquals(9, YumoAiTools.snapshot().size(), "沙盘里该挂 9 个工具");
+        assertEquals(13, YumoAiTools.snapshot().size(), "沙盘里该挂 13 个工具");
         for (String name : TOOL_NAMES) {
             assertNotNull(YumoAiTools.find(name), "沙盘里缺工具：" + name);
         }
@@ -90,7 +90,7 @@ class AdvisorToolSyncTest {
     void losingTheSnapshotUnmountsEverything() {
         AdvisorToolSync sync = new AdvisorToolSync();
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink());
-        assertEquals(9, YumoAiTools.snapshot().size());
+        assertEquals(13, YumoAiTools.snapshot().size());
 
         assertFalse(AdvisorToolSync.shouldMount(null), "没有快照就不该挂");
         assertEquals(AdvisorToolSync.Change.UNMOUNTED,
@@ -108,7 +108,7 @@ class AdvisorToolSyncTest {
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink());
         assertEquals(AdvisorToolSync.Change.NONE,
                 sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink()));
-        assertEquals(9, YumoAiTools.snapshot().size());
+        assertEquals(13, YumoAiTools.snapshot().size());
     }
 
     /** 挂载 / 摘下的顺序与次数都对得上（sink 记账）。 */
@@ -132,9 +132,9 @@ class AdvisorToolSyncTest {
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), sink);
         sync.sync(false, () -> AdvisorTools.all(new QuietBackend()), sink);
 
-        assertEquals(18, calls.size(), "9 挂 + 9 摘，中间那次稳态不动作：" + calls);
+        assertEquals(26, calls.size(), "13 挂 + 13 摘，中间那次稳态不动作：" + calls);
         assertEquals("+" + AdvisorTools.QUERY_WORLD, calls.get(0));
-        assertEquals("-" + AdvisorTools.QUERY_WORLD, calls.get(9));
+        assertEquals("-" + AdvisorTools.QUERY_WORLD, calls.get(13));
     }
 
     /**
@@ -186,7 +186,9 @@ class AdvisorToolSyncTest {
     private static final List<String> TOOL_NAMES = List.of(
             AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY, AdvisorTools.SET_CITY_POLICY,
             AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL, AdvisorTools.READ_MAIL,
-            AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES, AdvisorTools.SETTLE);
+            AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES, AdvisorTools.SETTLE,
+            AdvisorTools.RENAME_CITY, AdvisorTools.RENAME_POLITY, AdvisorTools.SET_CAPITAL,
+            AdvisorTools.ABANDON_CITY);
 
     private static SimSnapshot snapshot(int phase) {
         List<PolityInfo> polities = List.of(new PolityInfo(1, "我方", 0xFFFF0000, 1, 1, 10),

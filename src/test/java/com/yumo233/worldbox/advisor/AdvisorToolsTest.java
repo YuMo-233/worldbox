@@ -23,7 +23,7 @@ import com.yumo233.yumoai.api.ApiToolReply;
 class AdvisorToolsTest {
 
     @Test
-    void nineToolsWithChineseDescriptionsAndValidSchema() {
+    void toolsWithChineseDescriptionsAndValidSchema() {
         List<ApiTool> tools = AdvisorTools.all(new FakeBackend());
         List<String> names = new ArrayList<>();
         for (ApiTool tool : tools) {
@@ -42,7 +42,8 @@ class AdvisorToolsTest {
         assertEquals(List.of(AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY,
                 AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
-                AdvisorTools.SETTLE), names);
+                AdvisorTools.SETTLE, AdvisorTools.RENAME_CITY, AdvisorTools.RENAME_POLITY,
+                AdvisorTools.SET_CAPITAL, AdvisorTools.ABANDON_CITY), names);
 
         // query_world 的 scope 要出现在 schema 与描述里，否则模型不知道能查世界
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);

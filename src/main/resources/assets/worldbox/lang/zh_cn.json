@@ -29,6 +29,10 @@
   "worldbox.log.area_selected": "圈定了一片地：(%s, %s) 到 (%s, %s)",
   "worldbox.log.plan_started": "定下长线计划「%s」：共 %s 步",
   "worldbox.log.plan_completed": "长线计划「%s」全部办完（%s 步）",
+  "worldbox.log.city_renamed": "城「%s」改名为「%s」",
+  "worldbox.log.polity_renamed": "国号「%s」改为「%s」",
+  "worldbox.log.capital_moved": "都城从「%s」迁到「%s」",
+  "worldbox.log.city_abandoned": "城「%s」（%s）被放弃，随城解散了 %s 支军队",
   "worldbox.log.capital_fall": "都城 %s 陷落，%s 举国震动（新主 %s）",
   "worldbox.log.environment_hazard": "%s 的 %s 被%s夺去生命",
 
