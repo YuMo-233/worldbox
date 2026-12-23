@@ -903,9 +903,9 @@ public class CityBuildGameTest {
                 tree.add(BlockPos.asLong(tx, ty + dy, tz));
             }
             BlockState log = Blocks.OAK_LOG.defaultBlockState();
-            // 先把这座城拆掉、账本清干净：建造器只在「城刚建好」那几帧扫一次树，
-            // 城还挂在账上的话，刚立起来的树没人再扫，永远留在城里。
-            CityBuilder.clearAll(server);
+            // 先把这座城拆掉、账本清干净（resetTracking 连植被扫描账本一起清）：建造器只在
+            // 「城刚建好」那几帧扫一次树并把区块锁进账本，账本不清的话刚立的树永远没人扫。
+            CityBuilder.resetTracking(server);
             for (long key : tree) {
                 sandbox.setBlock(BlockPos.of(key), log, 3);
             }
