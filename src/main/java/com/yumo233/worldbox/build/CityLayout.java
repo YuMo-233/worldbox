@@ -399,7 +399,10 @@ public final class CityLayout {
                             clear(x, y, z);
                         }
                     }
-                    put(x, top, z, spec.rampAt(x, z) ? slope : grassTop);
+                    // 缓坡上撒几撮草：整圈过渡带全是碎石会像一条施工便道，混点草才像被踩出来的坡。
+                    boolean rampColumn = spec.rampAt(x, z);
+                    BlockState surface = rampColumn && Math.floorMod(x * 31 + z * 17, 5) != 0 ? slope : grassTop;
+                    put(x, top, z, surface);
                 }
             }
             buildRetainingWalls(spec, topY, palette.retaining());
@@ -436,8 +439,9 @@ public final class CityLayout {
                             continue;
                         }
                         int nt = topY[nb[0]][nb[1]];
-                        if (t - nt <= 1) {
-                            // 只差一格是自然台阶（草方块侧面本来就是土），不用砌墙
+                        if (t - nt <= 2) {
+                            // 差一格是自然台阶，差两格是坡度限幅留下的一级缓坡（草块侧面本来就是土），
+                            // 都不砌墙；只有被 ±CAP 卡住、真的出现断崖的地方才立墙收边。
                             continue;
                         }
                         // 把落差面（nt 之上、t 之下）用挡土墙包起来，不给玩家看裸露的悬崖侧面

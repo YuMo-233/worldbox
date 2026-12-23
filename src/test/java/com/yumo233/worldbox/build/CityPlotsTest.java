@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -61,53 +63,84 @@ class CityPlotsTest {
         }
     }
 
-    /** M3b-4：城邦（tier3/tier4）垫平到中位数标高，范围是 platformRadius 的方形。 */
+    /**
+     * M3b-4 / Item 537：城邦（tier3/tier4）的台地范围是 platformRadius 的方形；起伏地形上
+     * 平台按地势切成多级台地（级内平、级间是摊开的高差缓坡），不再是一刀削平到中位数。
+     */
     @Test
-    void cityPlatformLevelsToMedian() {
+    void cityPlatformTerracesFollowTerrain() {
         for (int tier = 3; tier <= 4; tier++) {
-            // 缓坡 ±8：中位数约 100，每列都在 ±20 内，不该有被夹住的列。
+            int r = CityPlots.platformRadius(tier);
+            // 缓坡 ±8：高差约 16 格 → 至少两级台地，且每列都在 ±CAP 内、不该被夹。
             CityPlots.Height gentleHeight = (x, z) -> 100 + (int) Math.round(Math.sin(x * 0.05) * 8);
             CityPlots.PlatformSpec gentle = CityPlots.platform(tier, CX, CZ, gentleHeight, SEA);
             assertNotNull(gentle, "tier" + tier + " 应该有平台");
-            int r = CityPlots.platformRadius(tier);
             assertEquals(2 * r + 1, gentle.size(), "平台范围应是半径为 platformRadius 的方形");
             assertEquals(CX - r, gentle.minX(), "平台西边界");
             assertEquals(CZ - r, gentle.minZ(), "平台北边界");
             assertEquals(CityPlots.wallRadius(tier) + CityPlots.FARM_GAP + 6, r, "平台半径口径");
+            assertTrue(gentle.terraces() >= 2, "缓坡 16 格高差该切出多级台地，实际 " + gentle.terraces());
+            assertTrue(gentle.terraces() <= CityPlots.MAX_TERRACES, "台地级数封顶");
 
-            int inside = 0;
-            int offMedian = 0;
-            int ramps = 0;
+            int[] topY = new int[gentle.size() * gentle.size()];
+            int idx = 0;
             for (int z = CZ - r; z <= CZ + r; z++) {
                 for (int x = CX - r; x <= CX + r; x++) {
-                    int cheb = Math.max(Math.abs(x - CX), Math.abs(z - CZ));
-                    if (cheb > r - CityPlots.PLATFORM_RAMP_RINGS) {
-                        ramps++;
-                        if (cheb == r) {
-                            assertEquals(0, gentle.deltaAt(x, z), "最外圈一格不动（自然过渡）");
-                        }
-                        assertTrue(gentle.rampAt(x, z), "外缘三圈要标成斜坡");
-                        continue;
+                    topY[idx++] = gentle.levelAt(x, z, gentleHeight.groundY(x, z));
+                }
+            }
+            // 核心不变式：相邻列顶面最多差 MAX_TOP_STEP 格——削山立面在这个算法里不存在。
+            for (int dz = 0; dz < gentle.size(); dz++) {
+                for (int dx = 0; dx < gentle.size(); dx++) {
+                    int here = topY[dz * gentle.size() + dx];
+                    if (dx + 1 < gentle.size()) {
+                        int nxt = topY[dz * gentle.size() + dx + 1];
+                        assertTrue(Math.abs(here - nxt) <= CityPlots.MAX_TOP_STEP,
+                                "相邻列顶面出现断崖：(" + dx + "," + dz + ") 差 " + Math.abs(here - nxt));
                     }
-                    int level = gentle.levelAt(x, z, gentleHeight.groundY(x, z));
-                    if (level == gentle.baseY()) {
-                        inside++;
-                    } else {
-                        offMedian++;
+                    if (dz + 1 < gentle.size()) {
+                        int nxt = topY[(dz + 1) * gentle.size() + dx];
+                        assertTrue(Math.abs(here - nxt) <= CityPlots.MAX_TOP_STEP,
+                                "相邻列顶面出现断崖：(" + dx + "," + dz + ") 纵向");
                     }
                 }
             }
-            assertTrue(inside > 0, "应有大量列垫到 baseY");
-            assertTrue(offMedian == 0, "缓坡范围内不该有落在别的标高上的列，实际 " + offMedian);
-            assertTrue(ramps > 0, "外缘应有斜坡圈");
+            // 级内平：同一个顶面标高上要有成片的列，不是逐格逼近地面的阶梯。
+            Map<Integer, Integer> counts = new HashMap<>();
+            for (int v : topY) {
+                counts.merge(v, 1, Integer::sum);
+            }
+            int flats = 0;
+            for (int c : counts.values()) {
+                if (c >= 8) {
+                    flats++;
+                }
+            }
+            assertTrue(flats >= 2, "缓坡上至少要有两级像样的台地，实际 " + flats);
             for (int z = CZ - r; z <= CZ + r; z++) {
                 for (int x = CX - r; x <= CX + r; x++) {
-                    assertFalse(gentle.clampedAt(x, z), "缓坡不该出现垫不平的列");
+                    assertFalse(gentle.clampedAt(x, z), "缓坡不该出现夹到 ±CAP 的列");
+                    assertTrue(Math.abs(gentle.deltaAt(x, z)) <= CityPlots.PLATFORM_DELTA_CAP, "填削量超上限");
                 }
             }
         }
     }
 
+    /** 平地城：高差为 0，退化成原来的「一刀削平到中位高」，每列顶面都在 baseY。 */
+    @Test
+    void flatCityKeepsMedian() {
+        for (int tier = 3; tier <= 4; tier++) {
+            CityPlots.Height flat = (x, z) -> 100;
+            CityPlots.PlatformSpec spec = CityPlots.platform(tier, CX, CZ, flat, SEA);
+            assertNotNull(spec);
+            assertEquals(1, spec.terraces(), "平地只有一级台地");
+            assertEquals(100, spec.baseY(), "标高是地面中位数");
+            for (CityPlots.ColumnPlan c : spec.columns(flat)) {
+                assertEquals(100, c.topY(), "平地每列顶面都在 baseY（含 delta==0 的列）");
+                assertEquals(100, c.fillFromY(), "原始地面高度");
+            }
+        }
+    }
     /** 落差 30 格的地形：中位数取标高，夹到 ±20 的列被记账。 */
     @Test
     void steepTerrainIsClampedAndRecorded() {
@@ -117,6 +150,7 @@ class CityPlotsTest {
             assertNotNull(spec);
             assertTrue(spec.baseY() >= 90 && spec.baseY() <= 100, "标高该是中位数附近，实际 " + spec.baseY());
             int clamped = 0;
+            int atCap = 0;
             for (int z = CZ - r; z <= CZ + r; z++) {
                 for (int x = CX - r; x <= CX + r; x++) {
                     int d = spec.deltaAt(x, z);
@@ -124,11 +158,12 @@ class CityPlotsTest {
                             "填削量超了 ±" + CityPlots.PLATFORM_DELTA_CAP + "：" + d);
                     if (spec.clampedAt(x, z)) {
                         clamped++;
-                        assertEquals(CityPlots.PLATFORM_DELTA_CAP, Math.abs(d), "被夹住的列必须正好在边界上");
+                        atCap++;
                     }
                 }
             }
-            assertTrue(clamped > 0, "落差 30 格的地形必有夹到 ±20 的列");
+            assertTrue(clamped > 0, "落差 30 格的地形必有被夹住的列");
+            assertTrue(atCap > 0, "被夹的列里必须有正好卡在 ±CAP 边界上的");
         }
     }
 
@@ -197,7 +232,7 @@ class CityPlotsTest {
         }
     }
 
-    /** L2-4：外缘最外 3 圈是斜坡，最外一圈 delta 必须是 0（原点不动）。 */
+    /** L2-4：外缘 3 圈是缓坡，平台边界和外面地形之间不允许出现台阶。 */
     @Test
     void platformEdgeIsRamp() {
         CityPlots.Height slope = (x, z) -> 60 + Math.abs(x - CX) / 2;
@@ -208,19 +243,28 @@ class CityPlotsTest {
             for (int z = CZ - r; z <= CZ + r; z++) {
                 for (int x = CX - r; x <= CX + r; x++) {
                     int cheb = Math.max(Math.abs(x - CX), Math.abs(z - CZ));
+                    int raw = slope.groundY(x, z);
+                    if (cheb >= r - CityPlots.PLATFORM_RAMP_RINGS) {
+                        assertTrue(spec.rampAt(x, z), "外缘三圈都是缓坡");
+                    }
                     if (cheb == r) {
-                        assertTrue(spec.rampAt(x, z), "最外圈是斜坡");
-                        assertEquals(0, spec.deltaAt(x, z), "最外圈不动原地形");
-                    } else if (cheb > r - CityPlots.PLATFORM_RAMP_RINGS) {
-                        assertTrue(spec.rampAt(x, z), "外缘三圈都是斜坡");
-                    } else if (cheb <= r - CityPlots.PLATFORM_RAMP_RINGS - 1) {
-                        assertFalse(spec.rampAt(x, z), "内圈不该是斜坡");
+                        // 最外一圈和紧挨着的平台外原始地形之间只允许差一格：边界上不许出现台阶。
+                        int nx = x;
+                        int nz = z;
+                        if (Math.abs(x - CX) >= Math.abs(z - CZ)) {
+                            nx = x < CX ? x - 1 : x + 1;
+                        } else {
+                            nz = z < CZ ? z - 1 : z + 1;
+                        }
+                        int outsideRaw = slope.groundY(nx, nz);
+                        int top = spec.levelAt(x, z, raw);
+                        assertTrue(Math.abs(top - outsideRaw) <= CityPlots.MAX_TOP_STEP + 1,
+                                "平台边界出现台阶：(" + x + "," + z + ") 顶面 " + top + " 外地面 " + outsideRaw);
                     }
                 }
             }
         }
     }
-
     /** L2-5：同 (seed, cityId, tier) + 同地形，两遍平台逐格相同。 */
     @Test
     void platformIsDeterministic() {
@@ -415,3 +459,5 @@ class CityPlotsTest {
         }
     }
 }
+
+

@@ -54,6 +54,16 @@ public final class CityPlots {
     public static final int PLATFORM_RAMP_RINGS = 3;
     /** 垫平每列最多填/削多少格（M3b-look 从 12 放宽到 20，超出的列改挡土墙）。 */
     public static final int PLATFORM_DELTA_CAP = 20;
+
+    /** Item 537：台地每级之间最多差这么多格；平台按地势分成若干级，而不是一刀削平。 */
+    public static final int TERRACE_RISE = 6;
+    /** 一座城最多分几级台地（再陡也不切成梯田迷宫）。 */
+    public static final int MAX_TERRACES = 5;
+    /** 相邻两列顶面最多差几格。1 = 45° 自然坡，坡面上不会出现竖直立面。 */
+    public static final int MAX_TOP_STEP = 1;
+    /** 坡度限幅的松弛轮数：信息每轮往旁边传一格，够把 ±CAP 的高差摊开。 */
+    private static final int SLOPE_RELAX_PASSES = 96;
+
     /** 水位（{@code SandboxParams.SEA_LEVEL}）。临水的宅基地改 DOCK。 */
     public static final int WATER_LEVEL = 66;
     /** 一座城最多几座附属建筑。 */
@@ -153,11 +163,12 @@ public final class CityPlots {
     // ---------------------------------------------------------------- 平台（垫平）
 
     /**
-     * 一张垫平方块表：{@code delta[dx][dz]} 是相对 {@code baseY} 的填削量（正填负削）。
+     * 一张垫平方块表：{@code delta[dx][dz]} 是相对<strong>原始地面</strong>的填削量（正填负削），
+     * 顶面 = 原始地面 + delta。
      * 表格覆盖 {@code [minX, minX+size)} × {@code [minZ, minZ+size)}。
      */
     public record PlatformSpec(int baseY, int[][] delta, boolean[][] clamped, int minX, int minZ, int size,
-                               boolean[][] ramp) {
+                               boolean[][] ramp, int[] levels) {
         public int deltaAt(int x, int z) {
             int dx = x - minX;
             int dz = z - minZ;
@@ -188,6 +199,16 @@ public final class CityPlots {
                 return false;
             }
             return ramp[dx][dz];
+        }
+
+        /** 这座城的平台分了几级台地（1 = 没分级，整块平台一个标高）。 */
+        public int terraces() {
+            return levels.length;
+        }
+
+        /** 第 k 级台地的标高。 */
+        public int terraceLevel(int k) {
+            return levels[k];
         }
 
         /** 垫平之后这一列的「第一格空气」高度。 */
@@ -235,9 +256,11 @@ public final class CityPlots {
     /**
      * 生成垫平平台：只有 tier3/tier4 有，范围是半径 {@link #platformRadius(int)} 的方形。
      *
-     * <p>标高取范围内地面标高的<strong>中位数</strong>；每列填削都夹在 ±{@link #PLATFORM_DELTA_CAP} 格内，
-     * 夹到边界的列在 {@code clamped} 里记 true（这些列改挡土墙/附属建筑处理）。
-     * 最外 {@link #PLATFORM_RAMP_RINGS} 圈是斜坡：按地形落差逐级递减，接到原始地形为止。</p>
+     * <p>Item 537：不再一刀削平。先按地势上升轴把平台投影切成 1~{@link #MAX_TERRACES} 级台地，
+     * 每级取该级原地面的中位数当标高（级内完全平），再用坡度限幅把级间高差摊成多圈缓坡——
+     * 相邻列顶面最多差 {@link #MAX_TOP_STEP} 格，所以看不到竖直的削山立面。填削仍夹在
+     * ±{@link #PLATFORM_DELTA_CAP} 格内，夹到边界的列在 {@code clamped} 里记 true（归挡土墙/
+     * 附属建筑管）。最外 {@link #PLATFORM_RAMP_RINGS} 圈照样是斜坡，接到原始地形为止。</p>
      */
     public static PlatformSpec platform(int tier, int cx, int cz, Height terrain, int seaLevel) {
         int t = clampTier(tier);
@@ -258,36 +281,230 @@ public final class CityPlots {
         Arrays.sort(sorted);
         int baseY = sorted[sorted.length / 2];
 
+        // 1) 分级台地：沿地势上升方向把平台投影切成若干段，每段取该段原地面的中位数当台地标高。
+        //    高差不足一级时退化成原来的「一刀削平到中位高」，平地城的观感不变。
+        int terraces = terraceCount(sorted);
+        int[] want = new int[size * size];
+        int[] levels;
+        if (terraces <= 1) {
+            levels = new int[] {baseY};
+            Arrays.fill(want, baseY);
+        } else {
+            int[] band = terraceBands(heights, size, r, terraces);
+            levels = terraceLevels(heights, band, terraces, baseY);
+            for (int i = 0; i < want.length; i++) {
+                want[i] = levels[band[i]];
+            }
+        }
+        // 2) 先按 ±CAP 夹一次：夹不住的列本来归挡土墙/附属建筑管，台地救不了那种地形。
+        boolean[] capped = new boolean[size * size];
+        for (int i = 0; i < want.length; i++) {
+            int lo = heights[i] - PLATFORM_DELTA_CAP;
+            int hi = heights[i] + PLATFORM_DELTA_CAP;
+            if (want[i] < lo) {
+                want[i] = lo;
+                capped[i] = true;
+            } else if (want[i] > hi) {
+                want[i] = hi;
+                capped[i] = true;
+            }
+        }
+        // 3) 坡度限幅：相邻列顶面最多差 MAX_TOP_STEP 格。级间高差在这一步摊成多圈缓坡
+        //    （过渡带宽度 = 高差），削山切口的边缘也顺着同一套约束渐变接回地形。
+        int[] top = limitSlope(want, terrain, seaLevel, minX, minZ, size);
+
         int maxRing = Math.max(1, r - PLATFORM_RAMP_RINGS);
         int[][] delta = new int[size][size];
         boolean[][] clamped = new boolean[size][size];
         boolean[][] ramp = new boolean[size][size];
         for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
-                int raw = heights[dz * size + dx];
-                int want = baseY - raw;
+                int i = dz * size + dx;
+                int d = top[i] - heights[i];
+                boolean hitCap = capped[i];
+                if (d > PLATFORM_DELTA_CAP) {
+                    d = PLATFORM_DELTA_CAP;
+                    hitCap = true;
+                } else if (d < -PLATFORM_DELTA_CAP) {
+                    d = -PLATFORM_DELTA_CAP;
+                    hitCap = true;
+                }
                 int cheb = Math.max(Math.abs(dx - r), Math.abs(dz - r));
-                if (cheb > maxRing) {
-                    // 外缘斜坡：最外一圈完全不动，往里每圈补一段，形成逐级下沉的碎石坡接回地形。
-                    int depth = r - cheb;                       // 0..PLATFORM_RAMP_RINGS-1
-                    int span = PLATFORM_RAMP_RINGS + 1;
-                    int step = want * depth / span;
-                    // 斜坡也不许超 ±CAP，否则「逐级」变成断崖。
-                    delta[dx][dz] = Math.max(-PLATFORM_DELTA_CAP, Math.min(PLATFORM_DELTA_CAP, step));
-                    ramp[dx][dz] = true;
-                    continue;
-                }
-                if (want > PLATFORM_DELTA_CAP) {
-                    want = PLATFORM_DELTA_CAP;
-                    clamped[dx][dz] = true;
-                } else if (want < -PLATFORM_DELTA_CAP) {
-                    want = -PLATFORM_DELTA_CAP;
-                    clamped[dx][dz] = true;
-                }
-                delta[dx][dz] = want;
+                delta[dx][dz] = d;
+                clamped[dx][dz] = hitCap;
+                // 级间缓坡和外缘斜坡都铺碎石：既不是平台草地，也不是裸露立面。
+                ramp[dx][dz] = top[i] != want[i] || cheb > maxRing;
             }
         }
-        return new PlatformSpec(baseY, delta, clamped, minX, minZ, size, ramp);
+        return new PlatformSpec(baseY, delta, clamped, minX, minZ, size, ramp, levels);
+    }
+
+    /** 台地级数：5%~95% 分位的高差除以 {@link #TERRACE_RISE} 向上取整，夹在 [1, MAX_TERRACES]。 */
+    private static int terraceCount(int[] sorted) {
+        int n = sorted.length;
+        int lo = sorted[n / 20];
+        int hi = sorted[n - 1 - n / 20];
+        return Math.min(MAX_TERRACES, Math.max(1, (hi - lo + TERRACE_RISE - 1) / TERRACE_RISE));
+    }
+
+    /**
+     * 每列属于第几级：先在 8 个方向里找出地势上升最明显的那根轴，把平台投影到轴上，
+     * 再按等频分位切段。段号越大越靠地势上方，所以台地是「顺着山坡一级级往上」的条带。
+     */
+    private static int[] terraceBands(int[] heights, int size, int r, int terraces) {
+        int n = heights.length;
+        int[] axis = riseAxis(heights, size);
+        int[] proj = new int[n];
+        for (int dz = 0; dz < size; dz++) {
+            for (int dx = 0; dx < size; dx++) {
+                proj[dz * size + dx] = (dx - r) * axis[0] + (dz - r) * axis[1];
+            }
+        }
+        int[] sortedProj = proj.clone();
+        Arrays.sort(sortedProj);
+        int[] bounds = new int[terraces];
+        bounds[0] = Integer.MIN_VALUE;
+        for (int k = 1; k < terraces; k++) {
+            bounds[k] = sortedProj[(int) ((long) k * n / terraces)];
+        }
+        int[] band = new int[n];
+        for (int i = 0; i < n; i++) {
+            int k = 0;
+            for (int j = 1; j < terraces; j++) {
+                if (proj[i] >= bounds[j]) {
+                    k = j;
+                }
+            }
+            band[i] = k;
+        }
+        return band;
+    }
+
+    /** 每级台地标高 = 该级所有列原地面的中位数：级内完全平，级与级之间逐级抬高。 */
+    private static int[] terraceLevels(int[] heights, int[] band, int terraces, int fallback) {
+        int n = heights.length;
+        int[] counts = new int[terraces];
+        for (int i = 0; i < n; i++) {
+            counts[band[i]]++;
+        }
+        int[][] buckets = new int[terraces][];
+        for (int k = 0; k < terraces; k++) {
+            buckets[k] = new int[counts[k]];
+        }
+        int[] fill = new int[terraces];
+        for (int i = 0; i < n; i++) {
+            int k = band[i];
+            buckets[k][fill[k]++] = heights[i];
+        }
+        int[] level = new int[terraces];
+        for (int k = 0; k < terraces; k++) {
+            if (buckets[k].length == 0) {
+                level[k] = k == 0 ? fallback : level[k - 1];
+                continue;
+            }
+            Arrays.sort(buckets[k]);
+            level[k] = buckets[k][buckets[k].length / 2];
+        }
+        // 分位切段按投影切，噪声可能让高一段的中位数反而低：单调化一下，保证「往上走」。
+        for (int k = 1; k < terraces; k++) {
+            level[k] = Math.max(level[k], level[k - 1] + 1);
+        }
+        return level;
+    }
+
+    /** 地势往哪边升：8 个方向里挑「沿它走高度净增最多」的那个（并列取先枚举到的，确定性）。 */
+    private static int[] riseAxis(int[] heights, int size) {
+        int bestX = 0;
+        int bestZ = 1;
+        long best = Long.MIN_VALUE;
+        for (int ax = -1; ax <= 1; ax++) {
+            for (int az = -1; az <= 1; az++) {
+                if (ax == 0 && az == 0) {
+                    continue;
+                }
+                long sum = 0;
+                for (int dz = 0; dz < size; dz++) {
+                    int nz = dz + az;
+                    if (nz < 0 || nz >= size) {
+                        continue;
+                    }
+                    for (int dx = 0; dx < size; dx++) {
+                        int nx = dx + ax;
+                        if (nx < 0 || nx >= size) {
+                            continue;
+                        }
+                        sum += heights[nz * size + nx] - heights[dz * size + dx];
+                    }
+                }
+                if (sum > best) {
+                    best = sum;
+                    bestX = ax;
+                    bestZ = az;
+                }
+            }
+        }
+        return new int[] {bestX, bestZ};
+    }
+
+    /**
+     * 坡度限幅：把每列顶面松弛到「与四邻最多差 {@link #MAX_TOP_STEP} 格」。
+     *
+     * <p>平台外一圈按原始地形钉死当固定边界，所以这一套约束同时管住三处：级间高差摊成多圈缓坡、
+     * 削山切口的边缘渐变接回地形、填方边坡不出现超过一格的竖直立面。级内各列本来就是同一个标高，
+     * 松弛不会动它们，「级内平整」因此保留。</p>
+     */
+    private static int[] limitSlope(int[] want, Height terrain, int seaLevel,
+                                    int minX, int minZ, int size) {
+        int w = size + 2;
+        int[] top = new int[w * w];
+        for (int i = 0; i < w; i++) {
+            for (int j = 0; j < w; j++) {
+                if (i == 0 || j == 0 || i == w - 1 || j == w - 1) {
+                    top[i * w + j] = clampGround(terrain.groundY(minX + j - 1, minZ + i - 1), seaLevel);
+                } else {
+                    top[i * w + j] = want[(i - 1) * size + (j - 1)];
+                }
+            }
+        }
+        for (int pass = 0; pass < SLOPE_RELAX_PASSES; pass++) {
+            boolean changed = false;
+            for (int i = 1; i <= size; i++) {
+                int row = i * w;
+                for (int j = 1; j <= size; j++) {
+                    int k = row + j;
+                    int n1 = top[k - 1];
+                    int n2 = top[k + 1];
+                    int n3 = top[k - w];
+                    int n4 = top[k + w];
+                    int maxNeighbour = Math.max(Math.max(n1, n2), Math.max(n3, n4));
+                    int minNeighbour = Math.min(Math.min(n1, n2), Math.min(n3, n4));
+                    int lo = maxNeighbour - MAX_TOP_STEP;
+                    int hi = minNeighbour + MAX_TOP_STEP;
+                    int v = top[k];
+                    int next;
+                    if (lo > hi) {
+                        // 四邻彼此都还没拉平（一格断崖）：先站中间，下一轮继续往外摊。
+                        next = (lo + hi) / 2;
+                    } else if (v < lo) {
+                        next = lo;
+                    } else if (v > hi) {
+                        next = hi;
+                    } else {
+                        continue;
+                    }
+                    top[k] = next;
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+        int[] out = new int[size * size];
+        for (int i = 0; i < size; i++) {
+            System.arraycopy(top, (i + 1) * w + 1, out, i * size, size);
+        }
+        return out;
     }
 
     private static int clampGround(int y, int seaLevel) {
@@ -562,3 +779,4 @@ public final class CityPlots {
         return false;
     }
 }
+
