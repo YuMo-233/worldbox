@@ -434,8 +434,8 @@ public final class CityPlots {
                         sum += heights[nz * size + nx] - heights[dz * size + dx];
                     }
                 }
-                if (sum > best || (sum == best && isCardinal(ax, az) && !isCardinal(bestX, bestZ)) {
-                    // 并列时优先取正方向上的对角线也要避免：坡向走正轴，台地才是「顺着山坡横切」，
+                if (sum > best || (sum == best && isCardinal(ax, az) && !isCardinal(bestX, bestZ))) {
+                    // 并列时优先取正轴：坡向走正轴，台地才是顺着山坡横切，斜着的条带会让垂直方向也出现高差。
                     // 不然斜着的条带会让垂直方向也出现高差。
                     best = sum;
                     bestX = ax;
