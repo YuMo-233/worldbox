@@ -1,0 +1,55 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>worldbox item-525</title><style>
+:root{
+  --bg-base:#EFE7D6; --bg-surface:#F7F1E3; --bg-raised:#FDFAF2;
+  --tx1:#2B2419; --tx2:#574B39; --tx3:#8B7B63;
+  --ac1:#8A3E14;
+  --mint:#D7F0E0; --mint-i:#14523C;
+  --peach:#FFE0C7; --peach-i:#7A3A0F;
+  --lemon:#FAF0BC; --lemon-i:#6B4E00;
+  --lav:#E6DDF6; --lav-i:#4E3078;
+  --rim:0 0 0 1px rgba(43,36,25,.18);
+  --sh:0 2px 6px rgba(43,36,25,.16), inset 0 1px 0 rgba(255,255,255,.55);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Microsoft YaHei","Noto Sans SC",sans-serif;color:var(--tx1)}
+.map{position:relative;width:780px;height:600px;background:linear-gradient(155deg,#7f9469 0%,#a89f74 40%,#93a67f 70%,#6f8259 100%);overflow:hidden}
+.map:before{content:"";position:absolute;inset:0;background:
+ repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 26px),
+ repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,transparent 1px 26px);}
+.note{position:absolute;left:36px;bottom:16px;font-size:12px;color:rgba(253,250,242,.9);
+ text-shadow:0 1px 3px rgba(0,0,0,.55);max-width:560px;line-height:1.6}
+.log{position:absolute;left:36px;top:30px;width:430px}
+.handle{display:flex;align-items:center;gap:8px;background:var(--lemon);color:var(--lemon-i);
+ border-radius:10px;padding:6px 10px;font-size:13px;font-weight:600;box-shadow:var(--rim),var(--sh);white-space:nowrap}
+.grip{font-size:12px;opacity:.75}
+.spacer{margin-left:auto}
+.row{background:var(--bg-raised);border-radius:12px;padding:6px 9px;margin-top:6px;font-size:13px;
+ line-height:1.5;box-shadow:var(--rim),var(--sh)}
+.row.new{background:var(--lemon)}
+.day{color:var(--peach-i);font-size:12px;margin-right:6px}
+.where{color:var(--tx2);margin-right:6px}
+.txt{color:var(--tx1)}
+b{color:#8A3E14}
+.fold{margin-top:6px;background:var(--lav);color:var(--lav-i);border-radius:10px;padding:5px 10px;
+ font-size:12px;box-shadow:var(--rim),var(--sh);display:flex;align-items:center;gap:7px;min-height:28px}
+.fold .n{background:rgba(78,48,120,.16);border-radius:6px;padding:0 5px;font-weight:700}
+.fold .cta{margin-left:auto;font-weight:600}
+.btn{height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:6px;
+ background:var(--bg-raised);color:var(--tx1);border:1px solid rgba(43,36,25,.22);font-size:12px;font-weight:600}
+.btn.pri{background:var(--ac1);color:var(--bg-raised);border-color:var(--ac1)}
+.link{display:flex;align-items:center;gap:6px;margin-top:8px;padding:2px 4px;font-size:12px;
+ color:var(--lav-i);background:rgba(230,221,246,.72);border-radius:6px;box-shadow:var(--rim);min-height:24px}
+.link .right{margin-left:auto;font-weight:600}
+</style></head><body><div class="map">
+<div class="log">
+<div class="handle"><span class="grip">≡</span><span>事件日志</span></div>
+<div class="row new"><span class="day">第 128 天</span><span class="where">北岭</span><span class="txt">铁原王国 向 青禾自治领 <b>宣战</b></span></div>
+<div class="row"><span class="day">第 126 天</span><span class="where">河谷</span><span class="txt">一场大火（半径 9）：死 14 人</span></div>
+<div class="fold"><span>▸</span><span>第 120–125 天</span><span class="n">14 条</span><span>杂事</span><span class="cta">点开</span></div>
+<div class="row"><span class="day">第 118 天</span><span class="where">青禾</span><span class="txt">都城 青禾 <b>陷落</b>，新主 铁原王国</span></div>
+<div class="row"><span class="day">第 112 天</span><span class="where">南港</span><span class="txt">白鹿部 与 青禾自治领 <b>结盟</b></span></div>
+<div class="fold"><span>▸</span><span>第 100–111 天</span><span class="n">9 条</span><span>杂事</span><span class="cta">点开</span></div>
+<div class="row"><span class="day">第 96 天</span><span class="where">北岭</span><span class="txt">铁原王国 建起了城，归 铁原王国 所有</span></div>
+</div>
+<div class="note">方案 A · 折叠流 —— 标题行零按钮。杂事自动折成一条淡紫摘要，点一下摊平、再点收回。玩家不用学任何设置。</div>
+</div></body></html>

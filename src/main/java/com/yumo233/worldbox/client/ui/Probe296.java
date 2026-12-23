@@ -54,6 +54,13 @@ public final class Probe296 {
                                                     IntegerArgumentType.getInteger(context, "on") != 0);
                                             return 1;
                                         }))))
+                .then(Commands.literal("tier")
+                        .then(Commands.argument("preset", StringArgumentType.word())
+                                .executes(context -> {
+                                    tier(context.getSource(),
+                                            StringArgumentType.getString(context, "preset"));
+                                    return 1;
+                                })))
                 .then(Commands.literal("click")
                         .then(Commands.argument("row", IntegerArgumentType.integer())
                                 .executes(context -> {
@@ -83,6 +90,11 @@ public final class Probe296 {
                 }))
                 .then(Commands.literal("creatures").executes(context -> {
                     creatures(context.getSource());
+                    return 1;
+                }))
+                // Item 525：名字样式规则自检（固定样例，不吃世界种子的随机名字）
+                .then(Commands.literal("style").executes(context -> {
+                    style(context.getSource());
                     return 1;
                 }));
     }
@@ -160,12 +172,91 @@ public final class Probe296 {
                 + " more=" + (more == null ? 0 : 1)
                 + " more_w=" + oneDecimal(more == null ? -1 : more.width)
                 + " more_h=" + oneDecimal(more == null ? -1 : more.height));
+        // item 525：当前档位、折叠行、专名下划线
+        int shownRows = 0, foldedRows = 0;
+        for (int i = 0; i < EventLogPanel.ROWS; i++) {
+            if (EventLogPanel.rowFold(i)) {
+                foldedRows++;
+            } else if (!EventLogPanel.rowText(i).isEmpty()) {
+                shownRows++;
+            }
+        }
+        sim(source, "LOG-TIER preset=" + EventLogPanel.tierPresetName()
+                + " shown=" + shownRows
+                + " folded=" + foldedRows);
+        for (int i = 0; i < EventLogPanel.ROWS; i++) {
+            if (EventLogPanel.rowFold(i)) {
+                long[] range = EventLogPanel.foldRange(i);
+                sim(source, "LOG-FOLDROW index=" + i
+                        + " dayFrom=" + range[0]
+                        + " dayTo=" + range[1]
+                        + " count=" + range[2]
+                        + " text=" + EventLogPanel.rowText(i));
+            } else if (!EventLogPanel.rowText(i).isEmpty()) {
+                sim(source, "LOG-STYLE row=" + i
+                        + " text=" + EventLogPanel.rowText(i)
+                        + " quote=" + EventLogPanel.rowQuoteCount(i)
+                        + " underline=" + EventLogPanel.rowUnderlineCount(i)
+                        + " bold=" + EventLogPanel.rowBoldCount(i)
+                        + " names=" + EventLogPanel.rowNameInfo(i));
+            }
+        }
     }
 
     private static void filter(CommandSourceStack source, String which, boolean on) {
         EventLogPanel.setFilter(!"mine".equalsIgnoreCase(which), on);
         sim(source, "LOG-FILTER war=" + (EventLogPanel.filterWar() ? 1 : 0)
                 + " mine=" + (EventLogPanel.filterMine() ? 1 : 0));
+    }
+
+    /** 切一档（KEY / NORMAL / ALL），和点菜单同一条路；探针 / 场景脚本用它。 */
+    private static void tier(CommandSourceStack source, String preset) {
+        try {
+            EventLogPanel.setTierPreset(preset.toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            sim(source, "LOG-TIER ok=0 reason=unknown preset=" + preset);
+            return;
+        }
+        sim(source, "LOG-TIER ok=1 preset=" + EventLogPanel.tierPresetName());
+    }
+
+    /**
+     * Item 525：名字样式的规则自检 —— 拿两条固定样例（「青禾自治领」带通名「自治领」、
+     * 「铁原部」带通名「部」）走生产同一套 {@link EventRichText#runs}，把加粗段数、
+     * 下划线段数、「」对数与专名/通名切分一起打出来。样例写死是为了让门禁不吃
+     * 世界种子的随机名字，随机名字那条由 {@code log} 的 LOG-STYLE 行覆盖。
+     */
+    private static void style(CommandSourceStack source) {
+        String raw = "青禾自治领与铁原部交战";
+        java.util.List<String> names = java.util.List.of("青禾自治领", "铁原部");
+        java.util.List<EventRichText.Run> runs = EventRichText.runs(raw, names);
+        int bold = 0;
+        int underline = 0;
+        for (EventRichText.Run run : runs) {
+            if (run.bold()) {
+                bold++;
+            }
+            if (run.underline()) {
+                underline++;
+            }
+        }
+        String plain = EventRichText.plain(runs);
+        int quote = 0;
+        for (int i = 0; i < plain.length(); i++) {
+            if (plain.charAt(i) == EventRichText.OPEN) {
+                quote++;
+            }
+        }
+        StringBuilder nb = new StringBuilder();
+        for (String name : names) {
+            if (nb.length() > 0) {
+                nb.append(";");
+            }
+            nb.append(name).append(":").append(EntityNames.coreLength(name))
+                    .append(":").append(EntityNames.genericLength(name));
+        }
+        sim(source, "LOG-SYNTH raw=" + raw + " bold=" + bold + " underline=" + underline
+                + " quote=" + quote + " names=" + nb + " plain=" + plain);
     }
 
     /**

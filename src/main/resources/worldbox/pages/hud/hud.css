@@ -2804,3 +2804,57 @@ body.wb-era-4 {
     outline: 2px solid var(--wb-color-accent-primary);
     outline-offset: -2px;
 }
+
+/* ==================== Item 525：事件档位下拉 + 摘要行 ==================== */
+/* 档位按钮：复用 chip 外观（sky 底），只多一个小三角，点一下展开菜单。 */
+.wb-log-tier .wb-log-caret {
+    margin-left: 2px;
+    font-size: 8px;
+}
+/* 菜单：默认 display:none，Java 挂 wb-open 才展开。绝对定位在 #eventlog 里，贴着标题行下方摆，
+   宽度/高度都压在 176×106 的面板框内，免得被 #eventlog 的 overflow:hidden 裁掉。 */
+.wb-log-tier-menu {
+    display: none;
+    position: absolute;
+    top: 17px;
+    left: 6px;
+    z-index: 20;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    border-radius: 8px;
+    background-color: rgba(16, 20, 25, 0.96);
+    box-shadow: var(--wb-shadow-raised);
+}
+.wb-log-tier-menu.wb-open {
+    display: flex;
+}
+.wb-log-tier-item {
+    box-sizing: border-box;
+    min-height: 17px;
+    padding: 1px 8px;
+    border-radius: 6px;
+    font-size: var(--wb-font-xs);
+    color: var(--wb-color-text-primary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+/* 当前档：柠檬色底，和亮起的 chip 同一套语义。 */
+.wb-log-tier-item.wb-cur {
+    color: var(--wb-color-accent-lemon-ink);
+    background-color: var(--wb-color-accent-lemon);
+}
+/* 高级…：一期只占位，灰掉不给点。 */
+.wb-log-tier-item.wb-off {
+    color: var(--wb-color-text-tertiary);
+    cursor: default;
+}
+/* 摘要行：复用 row-N 槽位，底色换成淡紫，和羊皮纸事件气泡区分开；正文由 Java 写进 #text-i。 */
+.wb-log-row.wb-log-fold {
+    background-color: rgba(120, 96, 176, 0.30);
+    box-shadow: none;
+}
+.wb-log-row.wb-log-fold .wb-log-text {
+    color: #cbb8ee;
+}

@@ -9,6 +9,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
@@ -96,6 +99,39 @@ public final class EventLogPanel {
      * {@link #update} 每 tick 填，{@link #fitToPanel} 拿它算角标里的 N。
      */
     private static int candidateCount;
+    /** 事件日志落盘文件名（和位置、拖拽同一目录）。 */
+    private static final String TIER_FILE = "eventlog-tier.txt";
+    /** 档位状态（要事 / 常规 / 全部 + 高级…自定义）；面板侧持有，不侵入模拟侧。 */
+    private static EventFilterState tier = EventFilterState.fromText(null);
+    /** 档位状态是否已从文件恢复过。 */
+    private static boolean tierLoaded;
+    /** 档位下拉菜单是否展开。 */
+    private static boolean tierMenuOpen;
+    /** 点开的摘要段（键 = dayFrom:dayTo），一期点开后不再收起。 */
+    private static final Set<String> openFolds = new HashSet<>();
+    /** 每行是事件行还是摘要行：0 = 事件行，1 = 摘要行。 */
+    private static final int[] rowKind = new int[ROWS];
+    private static final long[] foldFrom = new long[ROWS];
+    private static final long[] foldTo = new long[ROWS];
+    private static final int[] foldCount = new int[ROWS];
+    private static final int[] rowUnderline = new int[ROWS];
+    private static int lastUnderlineCount;
+    /** Item 525：每行正文里加粗的段数（实体名整串加粗，含「」两侧的括号段）。 */
+    private static final int[] rowBold = new int[ROWS];
+    /** Item 525：每行正文里「」的对数。 */
+    private static final int[] rowQuote = new int[ROWS];
+    /** Item 525：每行命中的实体名，格式「名字:专名字数:通名字数」，多个用 ; 隔开，没命中 = none。 */
+    private static final String[] rowNames = new String[ROWS];
+    private static int lastBoldCount;
+    private static int lastQuoteCount;
+    private static String lastNameInfo = "none";
+    /** 行类型常量。 */
+    private static final int ROW_EVENT = 0;
+    private static final int ROW_FOLD = 1;
+    /** 候选事件（战争/我的国过滤后、最新在前），每 tick 重建。 */
+    private static final List<SimSnapshot.EventInfo> candidates = new ArrayList<>();
+    /** 实体名字典（城名 + 国名），正文包「」用。 */
+    private static final Set<String> entityNames = new LinkedHashSet<>();
     /** 「战争」过滤（Item 296）：只留打仗 / 被抢这类事件。 */
     private static boolean filterWar;
     /** 「我的国」过滤（Item 296）：只留牵到自己国家的事件。 */
@@ -287,9 +323,10 @@ public final class EventLogPanel {
             }
         }
 
-        // 最近的排在上面；清空水位线以下的不要
-        List<SimSnapshot.EventInfo> shown = new ArrayList<>(ROWS);
-        for (int i = all.size() - 1; i >= 0 && shown.size() < ROWS; i--) {
+        // Item 525：先按「战争 / 我的国」筛出候选（最新在前），再按档位决定哪条画成事件行、
+        // 哪条折进摘要行（摘要按天分段，同一天的事件必落进同一段，方案 D1）。
+        candidates.clear();
+        for (int i = all.size() - 1; i >= 0; i--) {
             SimSnapshot.EventInfo event = all.get(i);
             if (event.seq() <= clearedSeq) {
                 continue;
@@ -297,8 +334,35 @@ public final class EventLogPanel {
             if (!passesFilter(snapshot, event)) {
                 continue;
             }
-            shown.add(event);
+            candidates.add(event);
         }
+        // 实体名字典：快照里的国名 + 城名，正文里出现就包「」并给专名下划线（追加 2 / 追加 3）。
+        entityNames.clear();
+        for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
+            if (polity != null && polity.name() != null && EntityNames.hasGeneric(polity.name())) {
+                entityNames.add(polity.name());
+            }
+        }
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            if (city != null && city.name() != null && EntityNames.hasGeneric(city.name())) {
+                entityNames.add(city.name());
+            }
+        }
+        // 档位决定每条显不显示；点开的摘要段按「已显示」重排（一期点开后不再收起）。
+        boolean[] shownArr = new boolean[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            shownArr[i] = tier().accepts(candidates.get(i).eventKind());
+        }
+        if (!openFolds.isEmpty()) {
+            for (EventFoldPlan.Row row : EventFoldPlan.plan(itemsOf(candidates, shownArr))) {
+                if (row.isFold() && openFolds.contains(foldKey(row.dayFrom(), row.dayTo()))) {
+                    for (int j = row.index(); j < row.index() + row.count(); j++) {
+                        shownArr[j] = true;
+                    }
+                }
+            }
+        }
+        List<EventFoldPlan.Row> plan = EventFoldPlan.plan(itemsOf(candidates, shownArr));
 
         long refresh = doc.getRefreshGeneration();
         if (refresh != generation) {
@@ -307,37 +371,40 @@ public final class EventLogPanel {
             // DOM 重载 = 新白纸，缓存的「这行是哪座城」也必须作废，否则同文案不再重写
             java.util.Arrays.fill(rowWhere, null);
         }
-        // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
+        // 语言码 + 档位 + 点开段掺进抖键：换语言 / 切档 / 点开摘要时事件序号没变，
+        // 不加重画条件就会停在上一画面（item 175）。
         StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq)
-                .append('|').append(filterWar).append('/').append(filterMine).append('|');
-        for (SimSnapshot.EventInfo event : shown) {
+                .append('|').append(filterWar).append('/').append(filterMine)
+                .append('|').append(tier().preset().name()).append('/').append(tier().custom())
+                .append('|').append(openFolds.size()).append('|');
+        for (SimSnapshot.EventInfo event : candidates) {
             key.append(event.seq()).append(':').append(event.kind()).append('|');
         }
         if (!key.toString().equals(lastKey)) {
             lastKey = key.toString();
             setText(doc, "log-title-text", tr("worldbox.log.title"));
             syncChips();
+            syncTier();
             for (int i = 0; i < ROWS; i++) {
-                SimSnapshot.EventInfo event = i < shown.size() ? shown.get(i) : null;
-                shownRows[i] = event;
-                if (event == null) {
+                EventFoldPlan.Row row = i < plan.size() ? plan.get(i) : null;
+                if (row == null) {
+                    shownRows[i] = null;
+                    rowKind[i] = ROW_EVENT;
+                    foldFrom[i] = 0;
+                    foldTo[i] = 0;
+                    foldCount[i] = 0;
                     setTextRaw(doc, "day-" + i, "");
                     setRichText(doc, "text-" + i, "");
                     rowTexts[i] = "";
                     rowWhere[i] = "";
                     setTextRaw(doc, "where-" + i, "");
                     toggleRow(doc, "row-" + i, false);
+                    continue;
+                }
+                if (row.isFold()) {
+                    renderFoldRow(doc, i, row);
                 } else {
-                    String body = line(event);
-                    setTextRaw(doc, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
-                    setRichText(doc, "text-" + i, body);
-                    rowTexts[i] = body;
-                    String where = whereText(snapshot, event);
-                    if (!where.equals(rowWhere[i])) {
-                        rowWhere[i] = where;
-                        setTextRaw(doc, "where-" + i, where);
-                    }
-                    toggleRow(doc, "row-" + i, true);
+                    renderEventRow(doc, i, candidates.get(row.index()), snapshot);
                 }
             }
             rowHeightsDirty = true;
@@ -780,7 +847,7 @@ public final class EventLogPanel {
 
     /** 探针：第 {@code row} 行画的是哪条事件（没有返回 {@code null}）。 */
     public static SimSnapshot.EventInfo rowEvent(int row) {
-        return row < 0 || row >= ROWS ? null : shownRows[row];
+        return row < 0 || row >= ROWS || rowKind[row] == ROW_FOLD ? null : shownRows[row];
     }
 
     /** 探针：第 {@code row} 行的正文。 */
@@ -867,6 +934,23 @@ public final class EventLogPanel {
             setFilter(false, !filterMine);
             return true;
         }
+        // Item 525：档位按钮 → 展开/收起下拉；菜单项 → 切档；菜单开着点外面 → 收起。
+        if (inside(tierBox(), guiX, guiY)) {
+            tierMenuOpen = !tierMenuOpen;
+            syncTier();
+            return true;
+        }
+        if (tierMenuOpen) {
+            for (int k = 0; k < 3; k++) {
+                if (inside(tierItemBox(k), guiX, guiY)) {
+                    selectTier(k);
+                    return true;
+                }
+            }
+            tierMenuOpen = false;
+            syncTier();
+            return true;
+        }
         for (int i = 0; i < ROWS; i++) {
             if (!inside(rowBox(i), guiX, guiY)) {
                 continue;
@@ -935,6 +1019,10 @@ public final class EventLogPanel {
 
     /** 点第 {@code row} 行：飞到那条事件的城。返回有没有飞成。 */
     public static boolean clickRow(int row) {
+        if (row >= 0 && row < ROWS && rowKind[row] == ROW_FOLD) {
+            toggleFold(row);
+            return true;
+        }
         SimSnapshot snapshot = SimClientState.snapshot();
         SimSnapshot.EventInfo event = rowEvent(row);
         if (snapshot == null || event == null) {
@@ -946,6 +1034,303 @@ public final class EventLogPanel {
         }
         SandboxInputHandler.focusCity(city);
         return true;
+    }
+
+    // ---------------------------------------------------------------- Item 525：档位 / 摘要 / 实体名
+
+    /** 档位状态（首次用时从文件读，之后一直用内存这份）。 */
+    private static EventFilterState tier() {
+        if (!tierLoaded) {
+            tierLoaded = true;
+            tier = EventFilterState.fromText(readTierText());
+        }
+        return tier;
+    }
+
+    /** 摘要段的落盘键（键 = dayFrom:dayTo）。 */
+    private static String foldKey(long from, long to) {
+        return from + ":" + to;
+    }
+
+    /** 候选 + 显隐 → 折叠计划输入。 */
+    private static List<EventFoldPlan.Item> itemsOf(List<SimSnapshot.EventInfo> events, boolean[] shown) {
+        List<EventFoldPlan.Item> items = new ArrayList<>(events.size());
+        for (int i = 0; i < events.size(); i++) {
+            items.add(new EventFoldPlan.Item(events.get(i).day(), shown[i]));
+        }
+        return items;
+    }
+
+    /** 档位按钮上的字对应的语言键。 */
+    private static String tierLabelKey(EventTier.Preset preset) {
+        switch (preset) {
+            case NORMAL:
+                return "worldbox.log.tier_normal";
+            case ALL:
+                return "worldbox.log.tier_all";
+            default:
+                return "worldbox.log.tier_key";
+        }
+    }
+
+    /** 刷新档位按钮字 + 菜单展开态 + 菜单里哪一项是当前档。 */
+    private static void syncTier() {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        setTextRaw(doc, "log-tier-text", tr(tierLabelKey(tier().preset())));
+        Element menu = doc.getElementById("log-tier-menu");
+        if (menu != null) {
+            if (tierMenuOpen) {
+                menu.getClassList().add("wb-open");
+            } else {
+                menu.getClassList().remove("wb-open");
+            }
+        }
+        EventTier.Preset[] presets = EventTier.Preset.values();
+        for (int k = 0; k < presets.length; k++) {
+            Element item = doc.getElementById("tier-item-" + k);
+            if (item == null) {
+                continue;
+            }
+            setTextRaw(doc, "tier-item-" + k, tr(tierLabelKey(presets[k])));
+            if (presets[k] == tier().preset() && !tier().custom()) {
+                item.getClassList().add("wb-cur");
+            } else {
+                item.getClassList().remove("wb-cur");
+            }
+        }
+        // 「高级…」一期占位项不在 Preset 枚举里，单独写文案（灰掉不可点，见 hud.css .wb-off）。
+        Element adv = doc.getElementById("tier-item-3");
+        if (adv != null) {
+            setTextRaw(doc, "tier-item-3", tr("worldbox.log.tier_adv"));
+        }
+    }
+
+    /** 摘要行文案：「第 120–125 天 · 14 条杂事 · 点开」。 */
+    private static String foldSummary(EventFoldPlan.Row row) {
+        String days = row.dayFrom() == row.dayTo()
+                ? tr("worldbox.log.fold_day", row.dayFrom())
+                : tr("worldbox.log.fold_span", row.dayFrom(), row.dayTo());
+        return tr("worldbox.log.fold_summary", days, row.count());
+    }
+
+    /** 普通事件行：左「第几天」、中「在哪」、右正文（实体名包「」+ 专名下划线）。 */
+    private static void renderEventRow(Document document, int i, SimSnapshot.EventInfo event, SimSnapshot snapshot) {
+        shownRows[i] = event;
+        rowKind[i] = ROW_EVENT;
+        foldFrom[i] = 0;
+        foldTo[i] = 0;
+        foldCount[i] = 0;
+        String body = line(event);
+        setTextRaw(document, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
+        String plainText = writeEntityRichText(document, "text-" + i, body);
+        rowUnderline[i] = lastUnderlineCount;
+        rowBold[i] = lastBoldCount;
+        rowQuote[i] = lastQuoteCount;
+        rowNames[i] = lastNameInfo;
+        rowTexts[i] = plainText == null ? body : plainText;
+        String where = whereText(snapshot, event);
+        if (!where.equals(rowWhere[i])) {
+            rowWhere[i] = where;
+            setTextRaw(document, "where-" + i, where);
+        }
+        toggleRow(document, "row-" + i, true);
+    }
+
+    /**
+     * 摘要行：复用同一个 row-N 槽位，正文换成「第 X–Y 天 · N 条杂事 · 点开」，左右两列清空。
+     *
+     * <p>shownRows[i] 仍指向这段的第一条事件，fitToPanel 那几处「这行填了没」的判断
+     * 才继续把摘要行算进去；rowKind[i] = ROW_FOLD 让点击 / 探针走摘要分支。</p>
+     */
+    private static void renderFoldRow(Document document, int i, EventFoldPlan.Row row) {
+        shownRows[i] = candidates.get(row.index());
+        rowKind[i] = ROW_FOLD;
+        foldFrom[i] = row.dayFrom();
+        foldTo[i] = row.dayTo();
+        foldCount[i] = row.count();
+        rowUnderline[i] = 0;
+        rowBold[i] = 0;
+        rowQuote[i] = 0;
+        rowNames[i] = "none";
+        String body = foldSummary(row);
+        setTextRaw(document, "day-" + i, "");
+        setTextRaw(document, "where-" + i, "");
+        setRichText(document, "text-" + i, body);
+        rowTexts[i] = body;
+        rowWhere[i] = "";
+        toggleRow(document, "row-" + i, true);
+    }
+
+    /**
+     * 写正文，并把里面出现的实体名包成「」：整个名字加粗，只有专名加下划线。
+     * 返回拼好的纯文本（量行高用）；没有实体名命中时退回原来的纯色文本。
+     */
+    private static String writeEntityRichText(Document document, String id, String raw) {
+        lastUnderlineCount = 0;
+        lastBoldCount = 0;
+        lastQuoteCount = 0;
+        lastNameInfo = "none";
+        Element element = document.getElementById(id);
+        if (element == null) {
+            return null;
+        }
+        if (raw == null || raw.isEmpty()) {
+            element.setTextContent("");
+            return "";
+        }
+        List<EventRichText.Run> runs = EventRichText.runs(raw, entityNames);
+        for (EventRichText.Run run : runs) {
+            if (run.underline()) {
+                lastUnderlineCount++;
+            }
+            if (run.bold()) {
+                lastBoldCount++;
+            }
+        }
+        lastQuoteCount = countChar(EventRichText.plain(runs), EventRichText.OPEN);
+        lastNameInfo = nameInfo(raw);
+        if (runs.isEmpty()) {
+            element.setTextContent("");
+            return "";
+        }
+        String plain = EventRichText.plain(runs);
+        // 没有实体名命中（plain 与 § 剥离后的原文一致）→ 退回原来的纯色文本，省一次重建。
+        if (plain.equals(LogText.plain(raw))) {
+            setRichText(document, id, raw);
+            return plain;
+        }
+        element.setTextContent("");
+        for (EventRichText.Run run : runs) {
+            Element span = document.createElement("span");
+            Element appended = element.appendChild(span);
+            if (appended != null) {
+                span = appended;
+            }
+            StringBuilder style = new StringBuilder();
+            String color = LogText.cssColor(run.colorName());
+            if (!color.isEmpty()) {
+                style.append("color:").append(color).append(';');
+            }
+            if (run.bold()) {
+                style.append("font-weight:bold;");
+            }
+            if (run.underline()) {
+                style.append("text-decoration:underline;");
+            }
+            if (style.length() > 0) {
+                span.setAttribute("style", style.toString());
+            }
+            span.setTextContent(run.text());
+        }
+        return plain;
+    }
+
+    /** 点摘要行：把这段盖住的杂事逐条画出来（一期：点开后不再收起）。 */
+    private static void toggleFold(int row) {
+        if (row < 0 || row >= ROWS || rowKind[row] != ROW_FOLD) {
+            return;
+        }
+        openFolds.add(foldKey(foldFrom[row], foldTo[row]));
+        lastKey = "";
+    }
+
+    /** 选一档预设（0=要事 1=常规 2=全部）：一键复位，丢掉自定义，落盘记住。 */
+    private static void selectTier(int index) {
+        EventTier.Preset[] presets = EventTier.Preset.values();
+        if (index < 0 || index >= presets.length) {
+            return; // 「高级…」一期是灰色占位，点了不改档
+        }
+        tier().select(presets[index]);
+        openFolds.clear();
+        saveTierText();
+        lastKey = "";
+        tierMenuOpen = false;
+        syncTier();
+    }
+
+    /** 取一个元素的屏幕矩形，没有就返回 null。 */
+    private static Element.DOMRect rectOf(String id) {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element element = doc.getElementById(id);
+        return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /** 档位按钮的矩形。 */
+    private static Element.DOMRect tierBox() {
+        return rectOf("log-tier");
+    }
+
+    /** 第 k 个菜单项的矩形（k = 0..3）。 */
+    private static Element.DOMRect tierItemBox(int item) {
+        return rectOf("tier-item-" + item);
+    }
+
+    /** 读档位落盘。 */
+    private static String readTierText() {
+        try {
+            Path file = FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(TIER_FILE);
+            return Files.isRegularFile(file) ? Files.readString(file) : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** 写档位落盘。 */
+    private static void saveTierText() {
+        try {
+            Path file = FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(TIER_FILE);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, tier().toText());
+        } catch (IOException | RuntimeException e) {
+            // 落盘失败不影响这一次切档，下次重开回到默认档而已。
+        }
+    }
+
+    /** 探针：第 {@code row} 行是不是摘要行。 */
+    public static boolean rowFold(int row) {
+        return row >= 0 && row < ROWS && rowKind[row] == ROW_FOLD;
+    }
+
+    /** 探针：摘要行盖住的天区间与条数（{dayFrom, dayTo, count}）。 */
+    public static long[] foldRange(int row) {
+        return row >= 0 && row < ROWS ? new long[] {foldFrom[row], foldTo[row], foldCount[row]} : new long[3];
+    }
+
+    /** 探针：第 {@code row} 行正文里有几段加了专名下划线。 */
+    public static int rowUnderlineCount(int row) {
+        return row >= 0 && row < ROWS ? rowUnderline[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行正文里有几段加了粗。 */
+    public static int rowBoldCount(int row) {
+        return row >= 0 && row < ROWS ? rowBold[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行正文里有几对「」。 */
+    public static int rowQuoteCount(int row) {
+        return row >= 0 && row < ROWS ? rowQuote[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行命中的实体名，格式「名字:专名字数:通名字数」，多个用 ; 隔开。 */
+    public static String rowNameInfo(int row) {
+        return row >= 0 && row < ROWS ? rowNames[row] : "none";
+    }
+
+    /** 探针：当前档位名（KEY / NORMAL / ALL）。 */
+    public static String tierPresetName() {
+        return tier().preset().name();
+    }
+
+    /** 探针 / 调试：直接切一档（KEY / NORMAL / ALL），和点菜单同一条路。 */
+    public static void setTierPreset(String name) {
+        tier().select(EventTier.Preset.valueOf(name));
+        openFolds.clear();
+        saveTierText();
+        lastKey = "";
     }
 
     // ---------------------------------------------------------------- Item 372：拖动把手
@@ -1412,5 +1797,35 @@ public final class EventLogPanel {
 
     private static String tr(String key, Object... args) {
         return Component.translatable(key, args).getString();
+    }
+
+    /** 数一段文字里某个字符出现几次（「」成对与嵌套判定用）。 */
+    private static int countChar(String text, char c) {
+        int n = 0;
+        if (text != null) {
+            for (int i = 0; i < text.length(); i++) {
+                if (text.charAt(i) == c) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** 这一行里命中了哪些实体名，按「名字:专名字数:通名字数」拼成读数串（探针 / 门禁用）。 */
+    private static String nameInfo(String raw) {
+        Set<String> hits = EntityNames.collect(raw, entityNames);
+        if (hits.isEmpty()) {
+            return "none";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String name : hits) {
+            if (sb.length() > 0) {
+                sb.append(";");
+            }
+            sb.append(name).append(":").append(EntityNames.coreLength(name))
+                    .append(":").append(EntityNames.genericLength(name));
+        }
+        return sb.toString();
     }
 }
