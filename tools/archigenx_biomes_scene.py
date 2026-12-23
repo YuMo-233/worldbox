@@ -242,51 +242,43 @@ def take(name, cam, tries=3):
 
 
 def closeup_cams(fh, spot):
-    # 单个机位容易拍到暗处（树荫/山壁/背光），改为给出一组候选机位，逐张试拍取最亮。
+    # 单个机位容易拍到暗处或只拍到地面；给一组八方位×两档距离的高度的候选机位，
+    # 由 take_best 按「目标木料占比」挑最能把房屋立面拍进画面的一张。
     if fh:
         cx, cz, fy = fh["cx"], fh["cz"], fh["y"]
-        facing = (fh.get("door") or "").lower()
     else:
-        cx, cz, fy, facing = spot[0] + 4, spot[1] + 4, S.SEA_LEVEL, ""
+        cx, cz, fy = spot[0] + 4, spot[1] + 4, S.SEA_LEVEL
     cams = []
-    def push(dx, dz, yaw, d=8.0, h=3.0, pitch=16.0):
-        cams.append({"x": cx + 0.5 + dx, "y": fy + h, "z": cz + dz, "yaw": yaw, "pitch": pitch})
-    # 门朝向优先
-    if "south" in facing:
-        push(0.0, 8.0, 180.0, 8.0, 3.0, 16.0)
-    elif "north" in facing:
-        push(0.0, -8.0, 0.0, 8.0, 3.0, 16.0)
-    elif "east" in facing:
-        push(8.0, 0.0, 270.0, 8.0, 3.0, 16.0)
-    elif "west" in facing:
-        push(-8.0, 0.0, 90.0, 8.0, 3.0, 16.0)
-    # 四个正向 + 稍高机位兜底
-    push(0.0, 8.0, 180.0, 8.0, 3.0, 16.0)
-    push(0.0, -8.0, 0.0, 8.0, 3.0, 16.0)
-    push(8.0, 0.0, 270.0, 8.0, 3.0, 16.0)
-    push(-8.0, 0.0, 90.0, 8.0, 3.0, 16.0)
-    push(0.0, 10.0, 180.0, 10.0, 5.0, 20.0)
-    push(0.0, -10.0, 0.0, 10.0, 5.0, 20.0)
+    for d, h, pitch in ((8.0, 3.0, 16.0), (12.0, 5.0, 20.0), (16.0, 7.0, 24.0)):
+        for dx, dz, yaw in ((0.0, d, 180.0), (0.0, -d, 0.0), (d, 0.0, 270.0), (-d, 0.0, 90.0)):
+            cams.append({"x": cx + 0.5 + dx, "y": fy + h, "z": cz + dz, "yaw": yaw, "pitch": pitch})
     return cams
 
-def take_best(name, cams, tries=1):
+def take_best(name, cams, prefer=None, tries=1):
+    # prefer: 目标木料字段名（birch 用 light_wood、jungle 用 jungle_wood）。
+    # 选择口径：先过非黑门槛，再在同档里挑目标木料占比最高的一张——
+    # 只看亮度的话会选中「很亮但没拍到房屋立面」的机位（上一轮 birch 近景就是如此）。
     best = None
     best_part = None
+    best_score = None
     for i, cam in enumerate(cams):
         part = "cand-%d-%s" % (i, name)
         st = take(part, cam, tries=tries)
-        score = st.get("non_black", 0) if isinstance(st, dict) else 0
-        if best is None or score > best.get("non_black", 0):
+        nb = st.get("non_black", 0) or 0
+        wood = st.get("wood") or {}
+        wf = (wood.get(prefer, 0) or 0) if prefer else 0
+        score = (1000.0 if nb >= 0.35 else 0.0) + wf
+        if best_score is None or score > best_score:
             best = st
             best_part = part
-        if score >= 0.7:
+            best_score = score
+        if nb >= 0.35 and wf >= 0.02:
             break
     final = os.path.join(SHOT_DIR, name)
     if best_part and os.path.exists(os.path.join(SHOT_DIR, best_part)):
         shutil.copyfile(os.path.join(SHOT_DIR, best_part), final)
     if best is not None:
         best["file"] = name
-        best["camera"] = best.get("camera") or (cams[0] if cams else None)
         if os.path.exists(final):
             best["wood"] = wood_fractions(final)
     return best or {"error": "no-cam"}
@@ -355,7 +347,8 @@ def main():
                    "yaw": 180.0, "pitch": 20.0}
         close_cams = closeup_cams(fh, spot)
         pan = take("%s-panorama.png" % tag, pan_cam)
-        close = take_best("%s-closeup.png" % tag, close_cams)
+        prefer_wood = {"birch": "light_wood", "jungle": "jungle_wood"}.get(tag)
+        close = take_best("%s-closeup.png" % tag, close_cams, prefer=prefer_wood)
         growth_done = bool(final) and final.get("placed") == final.get("total") and final.get("total", 0) > 0
         readings["cities"].append({
             "tag": tag, "biome": biome_key, "city_id": cid, "spot": list(spot),
