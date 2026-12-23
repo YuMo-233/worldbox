@@ -27,7 +27,7 @@ POP = int(os.environ.get("VB_POP", "500"))          # tier3 区间 [200,800)
 GROW_WAIT = float(os.environ.get("VB_GROW_WAIT", "240"))
 FILL_HALF = 40                                       # 81x81x4(y64..67)=26244 < 32768 上限
 FILL_Y0, FILL_Y1 = 64, 67                            # 必须盖到 y=67（CityBuilder 在 seaLevel+1 采群系）
-MIN_CITY_GAP = 300                                   # 三座新城互相间距（settleMinDistance 默认 100，留余量）
+MIN_CITY_GAP = 200                                   # 四座新城互相间距（settleMinDistance 默认 100，留余量）
 # 建城成功时立刻抓的「群系模板」日志：成长日志会把这条挤出日志尾窗，必须当场读。
 FOUND_TEMPLATE = {}
 
@@ -36,10 +36,10 @@ FOUND_TEMPLATE = {}
 # A 组 = 同一群系不同阶段（plains-t1 人口 20 对 plains-t3 人口 500）
 # B 组 = 不同群系同阶段（plains/birch/jungle 三个 tier3 城）
 CITIES = [
-    ("plains-t1", "minecraft:plains", None, 20),
-    ("plains-t3", "minecraft:plains", None, 500),
-    ("birch-t3", "minecraft:birch_forest", "birch", 500),
-    ("jungle-t3", "minecraft:jungle", "jungle", 500),
+    ("t1-plains", "minecraft:plains", None, 20),
+    ("t3-plains", "minecraft:plains", None, 500),
+    ("t3-birch", "minecraft:birch_forest", "birch", 500),
+    ("t3-jungle", "minecraft:jungle", "jungle", 500),
 ]
 
 # 按城归属的三类日志（新增/既有）
