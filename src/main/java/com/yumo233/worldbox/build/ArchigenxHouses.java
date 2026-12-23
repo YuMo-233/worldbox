@@ -15,6 +15,7 @@ import com.archigenx.gen.BuildingTemplate;
 import com.archigenx.gen.Generator;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 /**
  * Item 442 P2：用 ArchiGenX 房屋生成模组替掉 CityLayout 原来的「手摆墙/屋顶」房屋实现。
@@ -215,13 +216,27 @@ public final class ArchigenxHouses {
         return candidates.get(pick);
     }
 
-    /** 候选立面宽度：模板自身 {@code width} 优先，再补 5/4/3（去重保序）。 */
+    /**
+     * 候选立面宽度：模板自身 {@code width} 优先，再补它声明的 {@code facadeVariants} 键（去重保序）。
+     * 其他宽度模板没有立面，硬试只会触发「has no facade of width N」异常并空转约 1 秒/次，
+     * 所以不再盲补 5/4/3。
+     */
     private static List<Integer> facadeCandidates(String templateId) {
         LinkedHashSet<Integer> set = new LinkedHashSet<>();
         set.add(primaryFacadeWidth(templateId));
-        set.add(5);
-        set.add(4);
-        set.add(3);
+        JsonObject doc = WorldboxTemplates.documentJson(templateId);
+        if (doc != null && doc.has("facadeVariants") && doc.get("facadeVariants").isJsonObject()) {
+            for (String key : doc.getAsJsonObject("facadeVariants").keySet()) {
+                try {
+                    int w = Integer.parseInt(key);
+                    if (w > 0) {
+                        set.add(w);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非数字键不是立面宽度，跳过
+                }
+            }
+        }
         return new ArrayList<>(set);
     }
 

@@ -683,9 +683,12 @@ public class M6GameTest {
         List<int[]> out = new ArrayList<>();
         // Item 448 返工：建成区半径从 10/16/42/62 抬到 36/41/66/82，原来写死的 24~28 圈整圈落在
         // 城墙内，被 wallReach 扣光 → 抽查带 0 列。改成贴着城墙外缘取样，半径跟着 tier 走。
+        // Item 448 续修：8 个方向下，靠棋盘边缘的城（@48,464）大半方向出界、剩下又被农田槽扣掉，
+        // 抽查带只剩 1 列。把方向加密到 32 个（仍覆盖紧贴城墙外的 5 圈），保证能抽到 ≥4 列。
+        final int directions = 32;
         for (int radius = wallReach + 1; radius <= wallReach + 5; radius++) {
-            for (int i = 0; i < 8; i++) {
-                double angle = 2 * Math.PI * i / 8;
+            for (int i = 0; i < directions; i++) {
+                double angle = 2 * Math.PI * i / directions;
                 int x = cx + (int) Math.round(Math.cos(angle) * radius);
                 int z = cz + (int) Math.round(Math.sin(angle) * radius);
                 if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
