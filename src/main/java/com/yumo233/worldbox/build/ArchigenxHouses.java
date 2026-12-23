@@ -284,6 +284,9 @@ public final class ArchigenxHouses {
         if (gen == null) {
             gen = List.of();
         }
+        // Item 528：按城归属的房屋生成日志，供云端视觉门禁解析「同城每栋样式随机区分」。
+        LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} → {} 块",
+                    cityId, index, tid, seed, facadeWidth, gen.size());
 
         // 先铺地基平面：保证任意宅基地格（含房门格、中心格）在地坪层都有方块，
         // CityBuildGameTest 的「房屋中心/房门有方块」判据靠它兜底。

@@ -1,4 +1,16 @@
+#!/usr/bin/env python3
+# Item 528 云端场景：白桦林 / 丛林 / 平原三群系城市，验证 ArchiGenX 群系模板 + 群系木料族。
+#
+# 链路（对齐已验证的 city_plan_scene.py）：
+#   /api/game/leave -> /api/game/create -> worldbox enter -> sim speed 0 -> spectator
+#   -> worldbox setup three（取王国号 + 锚城）
+#   -> 每个群系挑一个离锚城/彼此都够远的落点，先 forceload+fillbiome 铺群系
+#   -> sim city found（城市严格落在请求坐标）-> 等铺设完成 -> build info 取首栋房/方块数
+#   -> 每城拍全景 + 首栋近景，木料占比用同一套分类器算好写 readings.json。
+#
+# 群系木料可辨交给 archigenx-biomes-gate.py 做相对量比对。
 import json
+import math
 import os
 import re
 import sys
@@ -9,106 +21,141 @@ import city_plan_scene as S
 
 OUT = os.environ.get("VB_OUT_DIR", "build/cloud-archigenx-biomes")
 SHOT_DIR = os.path.join(OUT, "shots")
-SEED = int(os.environ.get("VB_SEED", "20260513"))
-GROW_WAIT = 120
+SEED = int(os.environ.get("VB_SEED", "20261206"))
+POP = int(os.environ.get("VB_POP", "500"))          # tier3 区间 [200,800)
+GROW_WAIT = float(os.environ.get("VB_GROW_WAIT", "240"))
+FILL_HALF = 40                                       # 81x81x4(y64..67)=26244 < 32768 上限
+FILL_Y0, FILL_Y1 = 64, 67                            # 必须盖到 y=67（CityBuilder 在 seaLevel+1 采群系）
+MIN_CITY_GAP = 300                                   # 三座新城互相间距（settleMinDistance 默认 100，留余量）
 
-REGION = 96
-REGION_Y = (65, 67)
-
-# (tag, biome key, region center x, z)
+# (tag, 群系 key, 期望模板)；plains 是对照组，不走群系模板
 REGIONS = [
-    ("birch", "minecraft:birch_forest", -96, 0),
-    ("plains", "minecraft:plains", 0, 0),
-    ("jungle", "minecraft:jungle", 96, 0),
+    ("birch", "minecraft:birch_forest", "birch"),
+    ("plains", "minecraft:plains", None),
+    ("jungle", "minecraft:jungle", "jungle"),
 ]
+
+# 按城归属的三类日志（新增/既有）
+PER_HOUSE = re.compile(r"\[archigenx\] 城#(\d+) 栋#(\d+) 模板=([a-z_]+) seed=(-?\d+) facadeWidth=(\d+) → (\d+) 块")
+BIOME_TPL = re.compile(r"城#(\d+) 群系模板=([a-z_]+)（tier (\d+)）")
+BUILD_BLOCKS = re.compile(r"build info: 城#(\d+) · tier(\d+) · 人口\d+ · 房 (\d+)/(\d+) 栋 .*?方块 (\d+)（越界丢弃")
+FIRST_HOUSE = re.compile(r"首栋房 (\d+)×(\d+) 在 \((-?\d+),(-?\d+)\)，屋心 \((-?\d+),(-?\d+)\) 地面 y=(-?\d+)，门朝 (\S+)")
 
 
 def wait_client(timeout=450):
-    log = S.log
     deadline = time.time() + timeout
-    log("等客户端就位…")
+    S.log("等客户端就位…")
     while time.time() < deadline:
         try:
-            if S.http("/status", timeout=3).get("state") in ("ready", "live"):
+            health = S.http("/api/health", timeout=15)
+            if health.get("client"):
                 return
         except Exception:
             pass
-        time.sleep(2.0)
-    raise SystemExit("客户端未就位")
+        time.sleep(4.0)
+    raise SystemExit("等不到客户端（/api/health client=true，450s）")
 
 
-def found_city_at(x, z, pop, tag):
-    log = S.log
+def apply_biome(x, z, biome_key):
+    """把落点周围铺成目标群系。城市严格落在 (x,z)，所以区域要盖住 (x,z) 且 y 覆盖 67。"""
+    x0, x1 = x - FILL_HALF, x + FILL_HALF
+    z0, z1 = z - FILL_HALF, z + FILL_HALF
+    vol = (x1 - x0 + 1) * (z1 - z0 + 1) * (FILL_Y1 - FILL_Y0 + 1)
+    if vol > 32768:
+        raise SystemExit("fillbiome 体积 %d 超上限 32768" % vol)
+    S.pcmd("execute in worldbox:sandbox run forceload add %d %d %d %d" % (x0, z0, x1, z1))
+    time.sleep(1.0)
+    S.pcmd("execute in worldbox:sandbox run fillbiome %d %d %d %d %d %d %s"
+           % (x0, FILL_Y0, z0, x1, FILL_Y1, z1, biome_key))
+    time.sleep(1.0)
+    S.pcmd("execute in worldbox:sandbox run forceload remove %d %d %d %d" % (x0, z0, x1, z1))
+    S.log("已铺群系 %s @(%d,%d) 体积=%d", biome_key, x, z, vol)
+
+
+def try_found(cand, polity, pop, tag):
     n0 = len(S.FOUND_OK.findall(S.read_tail()))
-    S.pcmd("worldbox sim city found %d %d 1 %d" % (x, z, pop))
-    deadline = time.time() + 2.0
+    S.pcmd("worldbox sim city found %d %d %d %d" % (cand[0], cand[1], polity, pop))
+    deadline = time.time() + 2.5
     while time.time() < deadline:
         fresh = [ln for ln in S.read_tail().splitlines()
                  if "sim city found: " in ln and S.FOUND_OK.search(ln)]
         if len(fresh) > n0:
             line = fresh[-1].strip()
             cid = int(S.FOUND_OK.search(line).group(1))
-            at = re.search("@(-?[0-9]+),(-?[0-9]+)", line)
-            spot = (int(at.group(1)), int(at.group(2))) if at else (x, z)
-            log("%s 落城成功：%s", tag, line)
+            at = re.search(r"@(-?\d+),(-?\d+)", line)
+            spot = (int(at.group(1)), int(at.group(2))) if at else cand
+            S.log("%s 落城成功：%s", tag, line)
             return cid, spot
         time.sleep(0.15)
-    raise SystemExit("%s 落城失败" % tag)
+    return None
+
+
+def found_with_biome(tag, biome_key, anchors, used, polity):
+    """按候选点顺序：铺群系 -> 建城；建成即返回，失败换下一个候选。"""
+    tried = 0
+    for cand in S.spot_candidates(anchors):
+        if any(math.hypot(cand[0] - x, cand[1] - z) < MIN_CITY_GAP for x, z in used):
+            continue
+        tried += 1
+        apply_biome(cand[0], cand[1], biome_key)
+        res = try_found(cand, polity, POP, tag)
+        if res:
+            return res
+        S.log("%s 候选 @(%d,%d) 建城被拒，换下一个", tag, cand[0], cand[1])
+    raise SystemExit("%s 建城失败（试遍候选点 %d 个）" % (tag, tried))
 
 
 def wait_growth(cid):
     deadline = time.time() + GROW_WAIT
+    final = None
     while time.time() < deadline:
         parsed = S.parse_reading(S.latest_growth_line(cid))
-        if parsed and parsed["placed"] > 0 and parsed["placed"] == parsed["total"]:
-            return True
-        time.sleep(0.5)
-    return False
+        if parsed and parsed["total"] > 0 and parsed["placed"] == parsed["total"] \
+                and parsed["house"] >= 0.99 and parsed["road"] >= 0.99 and parsed["wall"] >= 0.99:
+            final = parsed
+            break
+        time.sleep(0.6)
+    if final is None:
+        final = S.parse_reading(S.latest_growth_line(cid)) or {}
+    S.pcmd("worldbox sim speed 0")
+    return final
 
 
-def house_coords(cid):
+def build_info(cid):
+    """发 build info，解析整城方块数 + 首栋房坐标（中文日志）。"""
+    S.pcmd("worldbox build info %d" % cid)
+    time.sleep(1.2)
     tail = S.read_tail()
-    best = None
+    out = {"plan_blocks": None, "houses_placed": None, "houses_requested": None, "first_house": None, "tier": None}
     for ln in tail.splitlines():
-        if ("城#%d " % cid) in ln and "first house" in ln:
-            m = re.search(r"first house [0-9]+×[0-9]+ at (-?[0-9]+),(-?[0-9]+)", ln)
-            if m:
-                best = (int(m.group(1)), int(m.group(2)))
-    return best
-
-
-def log_lines(cid):
-    out = {"facade_widths": [], "templates": []}
-    for ln in S.read_tail().splitlines():
-        if "facadeWidth=" not in ln:
-            continue
-        m = re.search("facadeWidth=([0-9]+)", ln)
-        if not m:
-            continue
-        out["facade_widths"].append(int(m.group(1)))
-        t = re.search("模板=([a-z]+)", ln)
-        if t:
-            out["templates"].append(t.group(1))
+        m = BUILD_BLOCKS.search(ln)
+        if m and int(m.group(1)) == cid:
+            out["tier"] = int(m.group(2))
+            out["houses_placed"] = int(m.group(3))
+            out["houses_requested"] = int(m.group(4))
+            out["plan_blocks"] = int(m.group(5))
+        h = FIRST_HOUSE.search(ln)
+        if h:
+            out["first_house"] = {"minX": int(h.group(3)), "minZ": int(h.group(4)),
+                                  "cx": int(h.group(5)), "cz": int(h.group(6)),
+                                  "y": int(h.group(7)), "door": h.group(8)}
     return out
 
 
-def city_blocks(cid):
-    out = []
+def per_house(cid):
+    """按城归属的每栋生成记录：模板/seed/落块数。"""
+    rows = []
     for ln in S.read_tail().splitlines():
-        if ("城#%d " % cid) in ln and "→ " in ln and "facadeWidth=" in ln:
-            m = re.search("→ ([0-9]+) 块", ln)
-            if m:
-                out.append(int(m.group(1)))
-    return out
-
-
-def template_of(cid):
-    m = re.search("城#%d 群系模板=([a-z_]+)" % cid, S.read_tail())
-    return m.group(1) if m else None
+        m = PER_HOUSE.search(ln)
+        if m and int(m.group(1)) == cid:
+            rows.append({"index": int(m.group(2)), "template": m.group(3),
+                         "seed": int(m.group(4)), "facade_width": int(m.group(5)),
+                         "blocks": int(m.group(6))})
+    return rows
 
 
 def wood_fractions(path):
-    """近景木料占比：light_wood 白桦浅木（高亮度暖色），jungle_wood 丛林木红棕（中亮度暖色）。"""
+    """木料占比分类器：light_wood=白桦浅木（高亮度暖色），jungle_wood=丛林木红棕（中亮度高饱和暖色）。"""
     try:
         w, h, bpp, rows = S.load_png(path)
     except Exception:
@@ -122,24 +169,78 @@ def wood_fractions(path):
             r, g, b = row[i], row[i + 1], row[i + 2]
             total += 1
             lum = (r * 299 + g * 587 + b * 114) // 1000
-            mx = max(r, g, b)
-            mn = min(r, g, b)
-            sat = mx - mn
-            if lum >= 170 and (r - b) >= 18 and (r - b) <= 110 and (g - b) >= 10 and sat >= 25:
+            sat = max(r, g, b) - min(r, g, b)
+            if lum >= 165 and 20 <= (r - b) <= 100 and (g - b) >= 15 and sat >= 30 and abs(r - g) <= 40:
                 light += 1
-            elif 90 <= lum <= 170 and (r - b) >= 25 and (r - b) <= 140 and sat >= 35 and (r - g) >= 0:
+            elif 100 <= lum <= 165 and (r - b) >= 70 and (r - g) >= 40 and sat >= 60:
                 jungle += 1
     f = 1.0 / max(1, total)
     return {"sampled": total, "light_wood": round(light * f, 4), "jungle_wood": round(jungle * f, 4)}
+
+
+def take(name, cam, tries=3):
+    path = os.path.join(SHOT_DIR, name)
+    stats = {"error": "shot-failed"}
+    for attempt in range(tries):
+        S.pcmd("execute in worldbox:sandbox run time set 6000")
+        S.pcmd("execute in worldbox:sandbox run weather clear")
+        S.pcmd("worldbox ui hud off")
+        S.pcmd("worldbox ui panel off")
+        S.tp(cam["x"], cam["y"], cam["z"], cam["yaw"], cam["pitch"])
+        time.sleep(3.4)
+        try:
+            size = S.shot_to(path)
+        except Exception as exc:
+            S.log("%s 第 %d 次拍图失败：%s", name, attempt + 1, exc)
+            time.sleep(1.0)
+            continue
+        st = S.png_stats(path)
+        S.log("%s 第 %d 次：%d 字节 stats=%s", name, attempt + 1, size, st)
+        if size >= 30000 and st.get("non_black", 0) >= 0.35:
+            st["file"] = name
+            st["camera"] = cam
+            st["wood"] = wood_fractions(path)
+            return st
+    if os.path.exists(path):
+        st = S.png_stats(path)
+    else:
+        st = {"error": "no-file"}
+    st["file"] = name
+    st["camera"] = cam
+    st["wood"] = wood_fractions(path) if os.path.exists(path) else {"error": "no-png"}
+    return st
+
+
+def closeup_cam(fh, spot):
+    if fh:
+        cx, cz, fy = fh["cx"], fh["cz"], fh["y"]
+        facing = (fh.get("door") or "").lower()
+    else:
+        cx, cz, fy, facing = spot[0] + 4, spot[1] + 4, S.SEA_LEVEL, ""
+    d = 8.0
+    if "south" in facing:
+        return {"x": cx + 0.5, "y": fy + 3.0, "z": cz + d, "yaw": 180.0, "pitch": 16.0}
+    if "north" in facing:
+        return {"x": cx + 0.5, "y": fy + 3.0, "z": cz - d, "yaw": 0.0, "pitch": 16.0}
+    if "east" in facing:
+        return {"x": cx + d, "y": fy + 3.0, "z": cz + 0.5, "yaw": 90.0, "pitch": 16.0}
+    if "west" in facing:
+        return {"x": cx - d, "y": fy + 3.0, "z": cz + 0.5, "yaw": 270.0, "pitch": 16.0}
+    return {"x": cx + 0.5, "y": fy + 3.0, "z": cz + d, "yaw": 180.0, "pitch": 16.0}
+
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(SHOT_DIR, exist_ok=True)
     wait_client()
-    S.http("/api/sessions/current", raw=True,
-           body=json.dumps({"name": "archigenx-biomes", "seed": SEED, "gameMode": "sandbox",
-                             "gameRules": {"doDaylightCycle": False, "doWeatherCycle": False},
-                             "gamemode": "creative", "worldType": "normal"}), timeout=180)
+    try:
+        S.http("/api/game/leave", {}, timeout=60)
+        time.sleep(2)
+    except Exception:
+        pass
+    S.log("新建世界 seed=%d", SEED)
+    S.http("/api/game/create", {"name": "archigenx-biomes", "seed": str(SEED),
+                                "gamemode": "creative", "worldType": "normal"}, timeout=180)
     time.sleep(3)
     S.pcmd("worldbox enter")
     time.sleep(3)
@@ -152,44 +253,62 @@ def main():
     S.pcmd("worldbox ui labels on")
     S.pcmd("worldbox ui hud off")
     S.pcmd("worldbox ui panel off")
-    for tag, key, cx, cz in REGIONS:
-        S.pcmd("execute in worldbox:sandbox run fillbiome %d %d %d %d %d %d %s"
-               % (cx - 48, REGION_Y[0], cz - 48, cx + 48, REGION_Y[1], cz + 48, key))
     S.pcmd("worldbox setup three %d" % SEED)
-    S.wait_line(re.compile("setup three 完成"), 600, "setup three 完成")
+    S.wait_line(re.compile(r"setup three 完成"), 600, "setup three 完成")
     S.pcmd("worldbox sim speed 0")
-    readings = {"seed": SEED, "cities": []}
-    for tag, key, cx, cz in REGIONS:
-        cid, spot = found_city_at(cx, cz, 900, tag)
-        ok = wait_growth(cid)
-        S.log("城#%d 群系=%s 生长完成=%s", cid, tag, ok)
-        info = log_lines(cid)
-        tpl = template_of(cid)
-        hc = house_coords(cid)
-        shots = {}
-        y = S.SEA_LEVEL + 1
-        pan = os.path.join(SHOT_DIR, "%s-panorama.png" % tag)
-        S.tp(spot[0] + 8, y + 5, spot[1] + 30, 180, 6)
-        time.sleep(1.0)
-        S.shot_to(pan)
-        close = os.path.join(SHOT_DIR, "%s-closeup.png" % tag)
-        if hc:
-            S.tp(hc[0] + 4, y + 3, hc[1] + 8, 180, 10)
-        else:
-            S.tp(spot[0] + 4, y + 3, spot[1] + 8, 180, 10)
-        time.sleep(1.0)
-        S.shot_to(close)
-        shots["panorama"] = pan
-        shots["closeup"] = close
-        shots["stats_panorama"] = {"png": S.png_stats(pan), "wood": wood_fractions(pan)}
-        shots["stats_closeup"] = {"png": S.png_stats(close), "wood": wood_fractions(close)}
+    S.pcmd("execute in worldbox:sandbox run time set 6000")
+    S.pcmd("execute in worldbox:sandbox run weather clear")
+    tail = S.read_tail()
+    anchors = [(int(m.group(5)), int(m.group(6))) for m in S.THREE_LINE.finditer(tail)]
+    polity = 1
+    pol = re.search(r"setup three：王国 #(\d+)", tail)
+    if pol:
+        polity = int(pol.group(1))
+    for m in S.CITY_LINE.finditer(tail):
+        pt = (int(m.group(2)), int(m.group(3)))
+        if pt not in anchors:
+            anchors.append(pt)
+    S.log("已有城 %d 座，王国 #%d", len(anchors), polity)
+
+    readings = {"seed": SEED, "pop": POP, "cities": []}
+    used = []
+    for tag, biome_key, expected in REGIONS:
+        cid, spot = found_with_biome(tag, biome_key, anchors, used, polity)
+        used.append(spot)
+        final = wait_growth(cid)
+        S.log("城#%d 群系=%s 生长=%s", cid, tag, final)
+        info = build_info(cid)
+        houses = per_house(cid)
+        tpl_m = BIOME_TPL.search(S.read_tail())
+        template = None
+        for m in BIOME_TPL.finditer(S.read_tail()):
+            if int(m.group(1)) == cid:
+                template = m.group(2)
+        distinct_seeds = sorted(set(h["seed"] for h in houses))
+        distinct_blocks = sorted(set(h["blocks"] for h in houses))
+        templates_used = sorted(set(h["template"] for h in houses))
+        fh = info.get("first_house")
+        base_y = fh["y"] if fh else S.SEA_LEVEL
+        pan_cam = {"x": spot[0] + 0.5, "y": base_y + 26.0, "z": spot[1] + 55.0,
+                   "yaw": 180.0, "pitch": 20.0}
+        close_cam = closeup_cam(fh, spot)
+        pan = take("%s-panorama.png" % tag, pan_cam)
+        close = take("%s-closeup.png" % tag, close_cam)
+        growth_done = bool(final) and final.get("placed") == final.get("total") and final.get("total", 0) > 0
         readings["cities"].append({
-            "tag": tag, "biome": key, "city_id": cid, "spot": spot,
-            "template": tpl, "growth_done": ok,
-            "facade_widths": sorted(set(info["facade_widths"])),
-            "templates_used": sorted(set(info["templates"])),
-            "block_counts": sorted(set(city_blocks(cid))),
-            "first_house": hc, "shots": shots,
+            "tag": tag, "biome": biome_key, "city_id": cid, "spot": list(spot),
+            "tier": info.get("tier"), "template": template, "expected_template": expected,
+            "growth_done": growth_done, "growth": final,
+            "plan_blocks": info.get("plan_blocks"),
+            "houses_placed": info.get("houses_placed"),
+            "houses_requested": info.get("houses_requested"),
+            "arch_blocks": [h["blocks"] for h in houses],
+            "block_count": sum(h["blocks"] for h in houses),
+            "distinct_seeds": len(distinct_seeds),
+            "distinct_block_counts": len(distinct_blocks),
+            "templates_used": templates_used,
+            "first_house": fh,
+            "shots": {"panorama": pan, "closeup": close},
         })
     with open(os.path.join(OUT, "readings.json"), "w", encoding="utf-8") as f:
         json.dump(readings, f, ensure_ascii=False, indent=1)

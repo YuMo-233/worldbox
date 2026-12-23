@@ -93,6 +93,22 @@
 即：**锁件口径一点没松**（少 id、顺序变、字节变仍旧红），新增部分走独立校验分支。GameTest
 （`ArchigenxTemplatePackGameTest`）同步改成同一套判据，并新增群系映射断言（判据5）。
 
+### 6.1 云端视觉门禁判据（`archigenx-biomes-gate.py`）
+
+视觉门禁原计划要求「同城 facadeWidth >= 2 种」。落地时查实 `ArchigenxHouses.place` 恒用
+`primaryFacadeWidth(templateId)`（= 模板自身宽度：birch=4、jungle=5），同城所有房屋的 facadeWidth
+是**单一值**，物理上不可能出现 >=2 种（只有 `default` 模板带 `facadeVariants`）。按实际情况改判据：
+
+| 判据 | 原 | 现 |
+| --- | --- | --- |
+| 同城样式随机区分 | 每城 facadeWidth >= 2 种 | 每城 distinct seed >= 2 **且** distinct 落块数 >= 2 |
+
+理由：同城每栋的随机区分由 `houseSeed(tier, index)` 驱动（不同 index → 不同 seed → 不同生成几何），
+不是 facadeWidth；`ArchigenxHouseGameTest` 已断言该语义。为让门禁能按城归属解析 seed 与落块数，
+`ArchigenxHouses.place` 新增按城归属日志 `[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} → {} 块`。
+**未放宽**其他判据：模板=birch/jungle、落块 > 0、六图非黑 >= 0.35 / 色桶 >= 40、白桦城浅木占比 >
+丛林城、丛林城红棕木占比 > 白桦城，全部保留。
+
 ## 7. 引用来源
 
 - Scandinavian log cabin design principles（芬兰原木屋工业协会材料）/ corner joints：<https://www.scandinavianlogcabins.co.uk/design-principles>
