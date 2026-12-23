@@ -5,6 +5,8 @@ import java.util.List;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
 
+import com.yumo233.worldbox.plan.CityPlan;
+
 /**
  * Item 534：屋型库的<b>显式嵌套目录</b> —— 群系(外层) → 阶段/等级(内层) → 屋型。
  *
