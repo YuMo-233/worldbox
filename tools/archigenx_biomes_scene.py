@@ -56,20 +56,38 @@ def wait_client(timeout=450):
     raise SystemExit("等不到客户端（/api/health client=true，450s）")
 
 
+def biome_is(x, y, z, biome_id):
+    """原版 /execute if biome 回读：命中才真跑 run 后面的命令，ok=true 表示该点群系匹配。"""
+    tag = "biome_" + biome_id.split(":")[-1]
+    resp = S.pcmd("execute in worldbox:sandbox run execute if biome %d %d %d %s"
+                  " run worldbox far-tint probe %d %d 0 %s" % (x, y, z, biome_id, x, z, tag))
+    return isinstance(resp, dict) and bool(resp.get("ok"))
+
+
 def apply_biome(x, z, biome_key):
-    """把落点周围铺成目标群系。城市严格落在 (x,z)，所以区域要盖住 (x,z) 且 y 覆盖 67。"""
+    """把落点周围铺成目标群系并回读验证：forceload 加载区块 → fillbiome 盖到取样层 → 未落位则重试。
+
+    城市严格落在 (x,z)，所以区域要盖住 (x,z) 且 y 覆盖 67（CityBuilder 在 seaLevel+1=67 采群系）。
+    对未加载区块 fillbiome 会静默失败，故 forceload 后多睡几秒，并用 execute if biome 回读确认。"""
     x0, x1 = x - FILL_HALF, x + FILL_HALF
     z0, z1 = z - FILL_HALF, z + FILL_HALF
     vol = (x1 - x0 + 1) * (z1 - z0 + 1) * (FILL_Y1 - FILL_Y0 + 1)
     if vol > 32768:
         raise SystemExit("fillbiome 体积 %d 超上限 32768" % vol)
     S.pcmd("execute in worldbox:sandbox run forceload add %d %d %d %d" % (x0, z0, x1, z1))
-    time.sleep(1.0)
+    time.sleep(6.0)
     S.pcmd("execute in worldbox:sandbox run fillbiome %d %d %d %d %d %d %s"
            % (x0, FILL_Y0, z0, x1, FILL_Y1, z1, biome_key))
-    time.sleep(1.0)
-    S.pcmd("execute in worldbox:sandbox run forceload remove %d %d %d %d" % (x0, z0, x1, z1))
-    S.log("已铺群系 %s @(%d,%d) 体积=%d", biome_key, x, z, vol)
+    time.sleep(2.0)
+    ok = biome_is(x, FILL_Y1, z, biome_key)
+    if not ok:
+        S.log("fillbiome 未落位，重试")
+        S.pcmd("execute in worldbox:sandbox run fillbiome %d %d %d %d %d %d %s"
+               % (x0, FILL_Y0, z0, x1, FILL_Y1, z1, biome_key))
+        time.sleep(2.0)
+        ok = biome_is(x, FILL_Y1, z, biome_key)
+    S.log("已铺群系 %s @(%d,%d) 体积=%d 落位=%s", biome_key, x, z, vol, ok)
+    return ok
 
 
 def try_found(cand, polity, pop, tag):
@@ -91,13 +109,15 @@ def try_found(cand, polity, pop, tag):
 
 
 def found_with_biome(tag, biome_key, anchors, used, polity):
-    """按候选点顺序：铺群系 -> 建城；建成即返回，失败换下一个候选。"""
+    """按候选点顺序：铺群系并验证 -> 建城；群系未落位或建城被拒则换下一个候选。"""
     tried = 0
     for cand in S.spot_candidates(anchors):
         if any(math.hypot(cand[0] - x, cand[1] - z) < MIN_CITY_GAP for x, z in used):
             continue
         tried += 1
-        apply_biome(cand[0], cand[1], biome_key)
+        if not apply_biome(cand[0], cand[1], biome_key):
+            S.log("%s 候选 @(%d,%d) 群系未落位，换下一个", tag, cand[0], cand[1])
+            continue
         res = try_found(cand, polity, POP, tag)
         if res:
             return res
