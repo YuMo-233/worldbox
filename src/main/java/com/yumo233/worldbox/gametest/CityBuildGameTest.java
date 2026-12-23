@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -847,6 +848,59 @@ public class CityBuildGameTest {
      * <p>合成世界没有天然树，这里在城界内手动立一根原木柱（占的格子挑规划里空着的列，区块必须已经加载），
      * 建城跑完后断言一根不剩；再拆城，断言原木回到原处（账本按格记账才能还原）。</p>
      */
+    /**
+     * 在城界里找一列能立树的位置：逐圈扫平台方形的方环，要求区块在手上、且从地表往上 3 格
+     * 布局里都是空的。找不着返回 {@code null}。
+     *
+     * <p>{@code stats} 回填 {@code [候选列数, 补加载区块数, 规划占格拦下列数]}，失败时拿来定位。</p>
+     */
+    private static int[] firstFreeTreeColumn(ServerLevel sandbox, CityLayout.Plan plan,
+                                             int cityX, int cityZ, int radius, int[] stats) {
+        int[] found = null;
+        for (int ring = 2; ring < radius - 1 && found == null; ring++) {
+            // 上下两条边（含四角）：四角最先，沿用原来的取法。
+            for (int dx = -ring; dx <= ring && found == null; dx++) {
+                found = tryTreeColumn(sandbox, plan, cityX + dx, cityZ - ring, stats);
+                if (found != null) break;
+                found = tryTreeColumn(sandbox, plan, cityX + dx, cityZ + ring, stats);
+                if (found != null) break;
+            }
+            // 左右两条边（不含角，角已经扫过）。
+            for (int dz = -(ring - 1); dz <= ring - 1 && found == null; dz++) {
+                found = tryTreeColumn(sandbox, plan, cityX - ring, cityZ + dz, stats);
+                if (found != null) break;
+                found = tryTreeColumn(sandbox, plan, cityX + ring, cityZ + dz, stats);
+                if (found != null) break;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * 这一列能不能立树：区块在手上、且从地表往上 3 格布局里都是空的。返回 {x, z, 底格 y}。
+     *
+     * <p>区块没上线就同步加载（测试里可以这么干）：本用例在同一个服务端 tick 里搜列，建造器
+     * 这一 tick 才挂的预约票要等泵管线才兑现（见 {@link #pumpChunks}），而上一轮用例未必把这
+     * 片区块留在缓存里——靠残留加载状态就是「城界里找不到能立树的空列」这条假红的来源，
+     * #328 之后用例顺序一变就红。</p>
+     */
+    private static int[] tryTreeColumn(ServerLevel sandbox, CityLayout.Plan plan, int cx, int cz,
+                                      int[] stats) {
+        stats[0]++;
+        if (sandbox.getChunkSource().getChunkNow(cx >> 4, cz >> 4) == null) {
+            sandbox.getChunk(cx >> 4, cz >> 4, ChunkStatus.FULL, true);
+            stats[1]++;
+        }
+        int base = sandbox.getHeight(Heightmap.Types.WORLD_SURFACE, cx, cz) + 1;
+        for (int dy = 0; dy < 3; dy++) {
+            if (plan.at(cx, base + dy, cz) != null) {
+                stats[2]++;
+                return null;
+            }
+        }
+        return new int[]{cx, cz, base};
+    }
+
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_clears_trees_inside_and_restores_on_removal(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -868,36 +922,24 @@ public class CityBuildGameTest {
             CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
             helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
             int radius = CityPlots.platformRadius(plan.tier());
+            int[] stats = new int[3];
+            int[] hit = firstFreeTreeColumn(sandbox, plan, x, z, radius, stats);
+            // 扫描口径不变：城界内、区块在手、从地表往上 3 格布局里空着的列。
+            // 只是列候选从「每圈 4 个角」扩到「整圈方环」，并把没上线的区块自己拉起来，
+            // 不再依赖前一条用例有没有把这片区块留在缓存里。
             int tx = 0;
             int tz = 0;
             int ty = 0;
-            // 挑一列：区块已在手上、规划在这几格上空着（树既不会被城块顶掉，也不会顶掉城墙）。
-            for (int ring = 2; ring < radius - 1 && ty == 0; ring++) {
-                for (int sx = -1; sx <= 1 && ty == 0; sx += 2) {
-                    for (int sz = -1; sz <= 1 && ty == 0; sz += 2) {
-                        int cx = x + sx * ring;
-                        int cz = z + sz * ring;
-                        if (sandbox.getChunkSource().getChunkNow(cx >> 4, cz >> 4) == null) {
-                            continue;
-                        }
-                        int base = sandbox.getHeight(Heightmap.Types.WORLD_SURFACE, cx, cz) + 1;
-                        boolean free = true;
-                        for (int dy = 0; dy < 3; dy++) {
-                            if (plan.at(cx, base + dy, cz) != null) {
-                                free = false;
-                                break;
-                            }
-                        }
-                        if (!free) {
-                            continue;
-                        }
-                        tx = cx;
-                        tz = cz;
-                        ty = base;
-                    }
-                }
+            if (hit != null) {
+                tx = hit[0];
+                tz = hit[1];
+                ty = hit[2];
             }
-            helper.assertTrue(ty != 0, "城界里找不到能立树的空列");
+            if (ty == 0) {
+                LOGGER.info("[worldbox-gametest] 城#{} 平台半径 {}：候选 {} 列，补加载 {} 个区块，规划占格拦下 {} 列",
+                            cityId, radius, stats[0], stats[1], stats[2]);
+            }
+            helper.assertTrue(ty != 0, "城界里找不到能立树的空列（候选 " + stats[0] + " 列，补加载 " + stats[1] + " 个区块，规划占格拦下 " + stats[2] + " 列）");
             Set<Long> tree = new LinkedHashSet<>();
             for (int dy = 0; dy < 3; dy++) {
                 tree.add(BlockPos.asLong(tx, ty + dy, tz));
