@@ -359,6 +359,35 @@ def main():
     # 上方一条天＋地平线附近薄雾带。这一张专门证明 LOD 海面在光影下被画出来了。
     lod_path = take_pair("lod", (CENTER_X + 776.0, 150.0, CENTER_Z - 480.0, 180.0, 22.0), 16.0, "LOD 水体")
 
+    # Item 522 返工 v4：流动感证据帧。机位不动，隔 3 秒再拍一张同机位交付图：
+    # 水面 FBM 由 System.nanoTime 驱动，两帧水面区差异 > 0 才叫「会流动」；纯色平铺两帧完全相同。
+    time.sleep(3.0)
+    flow_path = os.path.join(DELIVER_DIR, "iris-lod-flow.png")
+    flow_bytes = shot_to(flow_path)
+    shot_names["deliver-lod-flow"] = frame_stats(flow_path)
+    deliver_paths["lod-flow"] = os.path.abspath(flow_path)
+    log("LOD 流动对照帧 %s（%d bytes）%s", flow_path, flow_bytes, shot_names["deliver-lod-flow"])
+
+    # Item 522 返工 v4：城市倒影机位。站到棋盘南缘外 776 格（z=1288，环带内），朝北正视棋盘：
+    # 画面下段是 320 格外的 LOD 海面（倒影 RT 按屏幕 UV 采样，城市镜像就落在这片水里），
+    # 上段是棋盘南缘的城市与地形 —— 城市与近处水面同框，一眼能看出水里有没有城市倒影。
+    # 关键几何：渲染距离 320 格内的水是原版水（走 Iris，不碰 far_voxel 着色器），只有更远的水才是
+    # LOD 海面、才会采样倒影 RT。所以相机必须站到环带外缘（z=CENTER_Z+988=1500，距棋盘边 476 格），
+    # 朝北看棋盘：画面下段 320~476 格那一条才是带城市倒影的 LOD 水，上段是棋盘与城市。
+    city_path = take_pair("city", (CENTER_X + 1000.0, 190.0, CENTER_Z + 1000.0, 135.0, 16.0), 16.0, "城市倒影")
+
+    # Item 522 返工 v4：城市倒影的 A/B 对照帧——同一机位把 LOD 水材质关掉再拍一张（交付图），
+    # 与 city 成品图的水面区逐像素相减：差显著才说明材质（含城市倒影）真的混进了水里。
+    off_path = os.path.join(DELIVER_DIR, "iris-city-off.png")
+    pcmd("/worldbox view fx lodwater off")
+    time.sleep(2.0)
+    off_bytes = shot_to(off_path)
+    shot_names["deliver-city-off"] = frame_stats(off_path)
+    deliver_paths["city-off"] = os.path.abspath(off_path)
+    log("城市倒影关材质对照帧 %s（%d bytes）%s", off_path, off_bytes, shot_names["deliver-city-off"])
+    pcmd("/worldbox view fx lodwater on")
+    time.sleep(1.0)
+
     # Item 522 返工 v2：近景原版水机位。上一版 pitch -55、yaw 270，实测水面只占 0.18、大半是棋盘
     # 地形和雾。这一版同样站到环带中央（1200,512），高度 78＝离水面 12 格，俯角 75 直看水面：
     # 画面整片是水面，脚下 12 格外就是 1 格水方块的原版水（与海面图同款俯角，但更近、更低）。

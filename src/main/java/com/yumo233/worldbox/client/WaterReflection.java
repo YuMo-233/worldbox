@@ -24,7 +24,7 @@ import java.nio.IntBuffer;
 public final class WaterReflection {
     private static final Logger LOGGER = LoggerFactory.getLogger(WaterReflection.class);
     /** 倒影 RT 分辨率（低分辨率换性能；够看出城市倒影的色块即可）。 */
-    private static final int RT_SIZE = 256;
+    private static final int RT_W = 512;
 
     private static RenderTarget target;
     private static int dummyTexture;
@@ -38,8 +38,18 @@ public final class WaterReflection {
     public static RenderTarget target() {
         if (target == null && !initFailed) {
             try {
-                target = new TextureTarget(RT_SIZE, RT_SIZE, true, Minecraft.ON_OSX);
+                com.mojang.blaze3d.platform.Window win = Minecraft.getInstance().getWindow();
+                int screenW = Math.max(1, win.getWidth());
+                int screenH = Math.max(1, win.getHeight());
+                int rtH = Math.max(64, Math.round((float) RT_W * (float) screenH / (float) screenW));
+                target = new TextureTarget(RT_W, rtH, true, Minecraft.ON_OSX);
                 target.setClearColor(0.55F, 0.70F, 0.95F, 1.0F);
+                // 倒影 RT 会被放大到全屏：默认 NEAREST 过滤会放大成 3~4px 的方块团（云端出图实测穿帮）。
+                // 改成 LINEAR 后倒影是柔和的色块轮廓，不再是硬方块。
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.getColorTextureId());
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
             } catch (Throwable t) {
                 initFailed = true;
                 LOGGER.warn("[worldbox] 倒影 RT 创建失败，城市倒影关闭：{}", t.toString());

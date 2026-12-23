@@ -120,40 +120,56 @@ void main() {
         }
         vec3 V = normalize(CameraPos - vWorld);
         if (LodWater > 0.5) {
-            // Item 522：LOD 水材质（永远在线）。FBM 程序法线 → 流动；Blinn-Phong → 亮高光；
-            // 菲涅尔天光反射（固定基色，不抄原版）；屏幕空间采样倒影 RT（法线扭曲）→ 城市倒影。
+            // Item 522：LOD 水材质（永远在线）。低频涌浪 + 两层 FBM 细节 → 有流动感；
+            // 简化 Blinn-Phong → 会动的亮高光；菲涅尔天光反射（固定基色，不抄原版）；
+            // 屏幕空间采样倒影 RT（法线扭曲）→ 城市倒影。末端做高亮压缩，防地平线掠射爆白。
             vec2 wp = vWorld.xz;
             float t = Time;
-            vec2 flow1 = vec2(t * 0.35, t * 0.22);
-            vec2 flow2 = vec2(-t * 0.28, t * 0.40);
+            vec2 flowA = vec2(t * 0.05, t * 0.037);
+            vec2 flowB = vec2(-t * 0.30, t * 0.42);
+            float es = 8.0;
+            float sw0 = fbm(wp * 0.021 + flowA);
+            float swx = fbm((wp + vec2(es, 0.0)) * 0.021 + flowA);
+            float swz = fbm((wp + vec2(0.0, es)) * 0.021 + flowA);
             float e = 0.6;
-            float n0 = fbm(wp * 0.16 + flow1);
-            float nx = fbm((wp + vec2(e, 0.0)) * 0.16 + flow1);
-            float nz = fbm((wp + vec2(0.0, e)) * 0.16 + flow1);
-            float m0 = fbm(wp * 0.37 + flow2);
-            float mx = fbm((wp + vec2(e, 0.0)) * 0.37 + flow2);
-            float mz = fbm((wp + vec2(0.0, e)) * 0.37 + flow2);
-            float gx = (nx - n0) / e * 0.62 + (mx - m0) / e * 0.38;
-            float gz = (nz - n0) / e * 0.62 + (mz - m0) / e * 0.38;
-            vec3 N = normalize(vec3(-gx * 0.9, 1.0, -gz * 0.9));
+            float n0 = fbm(wp * 0.11 + flowB);
+            float nx = fbm((wp + vec2(e, 0.0)) * 0.11 + flowB);
+            float nz = fbm((wp + vec2(0.0, e)) * 0.11 + flowB);
+            float m0 = fbm(wp * 0.26 + flowB * 1.3);
+            float mx = fbm((wp + vec2(e, 0.0)) * 0.26 + flowB * 1.3);
+            float mz = fbm((wp + vec2(0.0, e)) * 0.26 + flowB * 1.3);
+            // 低频涌浪权重最大（远处也看得见起伏），中高频细节只在小尺度加碎光。
+            float gx = (swx - sw0) / es * 3.4 + (nx - n0) / e * 0.11 * 0.55 + (mx - m0) / e * 0.11 * 0.45;
+            float gz = (swz - sw0) / es * 3.4 + (nz - n0) / e * 0.11 * 0.55 + (mz - m0) / e * 0.11 * 0.45;
+            vec3 N = normalize(vec3(-gx * 1.7, 1.0, -gz * 1.7));
             float ndv = clamp(dot(N, V), 0.0, 1.0);
-            float fres = 0.04 + 0.96 * pow(1.0 - ndv, 3.0);
+            float fres = 0.03 + 0.97 * pow(1.0 - ndv, 4.0);
             vec3 R = reflect(-V, N);
-            vec3 sky = mix(vec3(0.55, 0.70, 0.95), vec3(0.20, 0.42, 0.82), clamp(R.y, 0.0, 1.0));
+            vec3 sky = mix(vec3(0.50, 0.67, 0.93), vec3(0.16, 0.38, 0.78), clamp(R.y, 0.0, 1.0));
             vec3 L = normalize(vec3(0.18, 0.95, 0.12));
             vec3 H = normalize(L + V);
             float ndh = max(dot(N, H), 0.0);
-            float spec = pow(ndh, 90.0);
-            float specMask = smoothstep(0.30, 0.85, spec);
+            float spec = pow(ndh, 140.0);
+            float specMask = smoothstep(0.60, 0.97, spec);
             vec2 suv = gl_FragCoord.xy / max(ScreenSize, vec2(1.0));
-            vec2 distort = N.xz * 0.035;
+            vec2 distort = N.xz * 0.05;
             vec2 ruv = clamp(suv + distort, vec2(0.002), vec2(0.998));
             vec3 refl = texture(ReflectionTex, ruv).rgb;
-            // 倒影 RT 已清成天空色，refl 是亮天空 + 镜像地形；只做轻微提亮，
-            // 保持水面主体仍是蓝色（否则混进地形灰绿/白高光会被判据挂掉）。
-            color = mix(color, sky, clamp(fres * 0.40, 0.0, 0.30));
-            color = mix(color, refl, clamp(ReflectionStrength, 0.0, 1.0) * (0.22 + 0.40 * fres));
-            color += vec3(1.0, 0.96, 0.82) * specMask * 0.30;
+            // 倒影 RT 已清成天空色：把「比天空更亮」的分量压掉，只留城市/地形相对天空的暗结构，
+            // 否则近水面会被糊成低分辨率白方块团（云上门禁出图实测穿帮）。
+            float reflLum = dot(refl, vec3(0.299, 0.587, 0.114));
+            float skyLum = dot(sky, vec3(0.299, 0.587, 0.114));
+            vec3 reflTerr = mix(refl, refl * vec3(0.70, 0.80, 0.94), smoothstep(skyLum * 0.85, skyLum * 1.25, reflLum));
+            // 天光反射 + 城市倒影 + 高光，量都收敛，末端统一高亮压缩。
+            color = mix(color, sky, clamp(fres * 0.50, 0.0, 0.22));
+            color = mix(color, reflTerr, clamp(ReflectionStrength, 0.0, 1.0) * (0.10 + 0.28 * fres));
+            color += vec3(1.0, 0.96, 0.82) * specMask * 0.16;
+            // 高亮压缩：掠射角（地平线）天光/倒影/高光叠加易推到纯白硬带；
+            // 只在亮度超 0.75 后做 Reinhard 压缩，保住中低亮度水色与蓝度判据。
+            float lum0 = dot(color, vec3(0.299, 0.587, 0.114));
+            float hiK = smoothstep(0.75, 1.20, lum0);
+            color = mix(color, color / (1.0 + max(color - vec3(0.75), vec3(0.0))), hiK);
+            color = min(color, vec3(0.96));
         } else if (WaterRipple > 0.5) {
             // 两层滚动波纹（波长 24 / 9 格，振幅比 1 : 0.55，速度 0.6 / 1.1 格每秒）
             vec2 p = vWorld.xz;
