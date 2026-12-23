@@ -401,6 +401,127 @@ jobs:
           name: archigenx-api-notes
           path: docs/reports/item-442-p0-api-notes.md
 
+  # Item 529 落地：离线预烘焙（云端专用，本机一个 JVM 都不起）。
+  #   prebake-blueprints — 跑两遍 bakeArchigenxBlueprints 做确定性门禁（两次字节一致）+ 上传产物；
+  #   烘焙产物（bp-*.json + index.json）落 src/main/resources/data/worldbox/archigenx-blueprints/ 提交，
+  #   运行时 BlueprintStore 只读，零 ONNX 推理。
+  #   prebake-gate — 每次 push/PR 重烘焙并与仓库内提交的烘焙产物字节比对（不一致直接红）。
+  prebake-blueprints:
+    name: 离线烘焙预烘焙蓝图（两次一致性 + 上传）
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 修 gradlew 执行位
+        run: chmod +x gradlew
+
+      - name: 去掉本机专用的 org.gradle.java.home
+        run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 下载 yumoai 制品（build 已编译，复用）
+        uses: actions/download-artifact@v4
+        with:
+          name: yumoai-m2
+          path: ~/.m2/repository/com/yumo233/yumoai
+
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
+        run: bash scripts/fetch-archigenx.sh
+
+      - name: 烘焙第 1 遍 → build/bake-run1
+        run: |
+          set -o pipefail
+          ./gradlew bakeArchigenxBlueprints --console=plain -PbakeOutDir=$PWD/build/bake-run1 2>&1 | tee bake-run1.log
+
+      - name: 烘焙读数汇总（BAKE 行）
+        if: always()
+        run: grep -a "^BAKE" bake-run1.log | tail -80 || true
+
+      - name: 烘焙第 2 遍 → build/bake-run2（确定性门禁）
+        run: |
+          set -o pipefail
+          ./gradlew bakeArchigenxBlueprints --console=plain -PbakeOutDir=$PWD/build/bake-run2 2>&1 | tee bake-run2.log
+
+      - name: 确定性门禁：两次烘焙字节一致
+        run: diff -r build/bake-run1 build/bake-run2
+
+      - name: 上传烘焙产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: archigenx-blueprints
+          path: build/bake-run1/
+          retention-days: 7
+
+  prebake-gate:
+    name: 预烘焙门禁（仓库产物 vs 重烘焙字节）
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 修 gradlew 执行位
+        run: chmod +x gradlew
+
+      - name: 去掉本机专用的 org.gradle.java.home
+        run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 下载 yumoai 制品（build 已编译，复用）
+        uses: actions/download-artifact@v4
+        with:
+          name: yumoai-m2
+          path: ~/.m2/repository/com/yumo233/yumoai
+
+      - name: 缓存 ArchiGenX jar（234 MB，按脚本常量 hash 锁 key）
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: archigenx-jar-${{ runner.os }}-${{ hashFiles('scripts/fetch-archigenx.sh') }}
+          restore-keys: archigenx-jar-${{ runner.os }}-
+
+      - name: 下载 ArchiGenX 依赖 jar（含剥除 onnxruntime 重打包）
+        run: bash scripts/fetch-archigenx.sh
+
+      - name: 重烘焙到临时目录
+        run: |
+          set -o pipefail
+          ./gradlew bakeArchigenxBlueprints --console=plain -PbakeOutDir=$PWD/build/gate-run 2>&1 | tee gate-run.log
+
+      - name: 门禁：仓库内烘焙产物与重烘焙字节一致
+        run: |
+          RES=src/main/resources/data/worldbox/archigenx-blueprints
+          test -f "$RES/index.json" || { echo "预烘焙产物缺失：先跑 prebake-blueprints 作业、下载 artifact 提交后再 push"; exit 1; }
+          diff -r "$RES" build/gate-run
+          python3 scripts/verify_archigenx_blueprints.py "$RES"
+
   # Item 447 P3：ArchiGenX ONNX 冷启动 + 批量生成性能压测。云端专用（本机一个 JVM 都不许起）。
   # 固定参数钉在 ArchigenxBench（seed_base=20261221、n=32、cell=1.0、打包模板轮转、-Xmx4g）；
   # 读数 = CI 日志的 BENCH 行，artifact archigenx-bench 留档，报告逐字抄。

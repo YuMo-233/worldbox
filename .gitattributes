@@ -15,3 +15,7 @@ src/test/resources/*.txt text eol=lf
 # 锁件 jar 里的模板是 CRLF 换行；这些文件必须按二进制原样存取（-text），
 # 任何换行归一化都会让一致性门禁假红（Item 447 P3）。
 src/main/resources/data/worldbox/archigenx-templates/** -text
+
+# 529 预烘焙户型库逐字节比对（prebake-gate 用 diff -r 对重烘焙产物与仓库资源做字节门禁），
+# 换行归一化会让门禁假红，按二进制原样存取
+src/main/resources/data/worldbox/archigenx-blueprints/** -text

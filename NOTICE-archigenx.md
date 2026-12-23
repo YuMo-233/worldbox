@@ -1,13 +1,35 @@
-# NOTICE：ArchiGenX（WorldBox 的硬依赖）
+# NOTICE：ArchiGenX（Shaded 进 WorldBox 的 gen 核心）
 
-WorldBox（本仓库）在运行时硬依赖 **ArchiGenX** 的 AI 房屋生成模块（`neoforge.mods.toml`
-里 `type="required"`、版本锁 `[1.7.0,1.7.1)`）。本文件是分发时的许可声明与下载取证。
+WorldBox（本仓库）经 **Item 529 落地**把 ArchiGenX 的 AI 房屋生成核心（`com/archigenx/gen/**`）
+**shade 进发布 jar**，`neoforge.mods.toml` 不再声明 ArchiGenX 依赖（专用服务器免前置，
+客户端装原版 jar 时才需要）。运行时只读离线预烘焙的房屋蓝图（`Generator.blueprint` 的
+输出已固化为资源 JSON），**零 ONNX 推理**。本文件是分发时的许可声明与下载取证。
 
 ## 许可
 
 ArchiGenX 上游在其 `neoforge.mods.toml` 元数据里声明 **`license = "MIT"`**（作者 ArchiGenX，
 CurseForge 项目页 https://www.curseforge.com/minecraft/mc-mods/archigenx）。上游 jar 内未附带
 LICENSE 文本文件，本仓库以该元数据声明为许可依据。
+
+## 分发形态：gen 核心 Shaded + 离线预烘焙（Item 529）
+
+- **shade**：build.gradle 的 `tasks.named('jar')` 只从剥壳 jar 抽取 `com/archigenx/gen/**`
+  打进发布 jar（不整包 jarJar，避免原 mod 的 `META-INF/neoforge.mods.toml` 造成 modId 重复）。
+  开发/GameTest 运行期仍走 `localRuntime` 的剥壳 jar（`ArchigenxOnnxProbeGameTest` 直接调用
+  Generator 验证 ONNX 链路需要它），发行包则只含本 jar 内的 shaded 类。
+- **离线预烘焙**：`tools/ArchigenxBake.java`（`./gradlew bakeArchigenxBlueprints`，云端专用）
+  对 `BlueprintSeeds.all()`（容量取 `CityPlots.HOUSE_CAP`，单一事实源）逐 (tier,index) 跑
+  `Generator.blueprint`，Gson 确定性序列化落 `src/main/resources/data/worldbox/archigenx-blueprints/`，
+  运行时由 `BlueprintStore` 只读，缺失才回退在线 ONNX。确定性门禁：CI `prebake-blueprints`
+  两次烘焙字节一致，`prebake-gate` 仓库内产物与重烘焙逐字节比对 + `verify_archigenx_blueprints.py`
+  清单校验（sha256/字节数/JSON 非空）。
+
+### FQN 撞包风险（明确不 relocate）
+
+gen 包 56 个类、0 处 FML 依赖、纯 Java。**未做 FQN 重定位**：重定位需要 ASM 改写全部类引用，
+风险与维护成本高于收益。客户端同时装原版 ArchiGenX 时，`com.archigenx.gen.*` 出现两份
+class 定义，由 classloader 二选一，去重行为不可控——本仓库以「专用服务器不装原版、客户端
+装了原版也只取一份」的运行形态接受该风险，如实记录于此，**不做隐藏、不做规避承诺**。
 
 ## 分发形态：剥除重打包 jar
 

@@ -99,15 +99,14 @@ public final class ArchigenxHouses {
     }
 
     /**
-     * Item 448 随机房屋：种子跟 (tier, cityId, index) 走。同档同群系用同一模板（风格/材料一致），
-     * 但每座城、每栋序都换 seed，保证「每栋肉眼可辨地不同」；不再跨城复用同一份几何。
+     * Item 448 随机房屋：每栋序 (tier, index) 换一个 seed；
+     * Item 529 预烘焙：seed 必须命中以 (tier,index) 为键的烘焙库，故委托
+     * {@link BlueprintSeeds#seed(int, int)}（对房位上限取模兜底，与离线烘焙逐位一致）。
+     * cityId 不再进 seed——它改进运行时的确定性旋转/镜像变体（见 {@link #place}），
+     * 承担「同一栋序跨城不重样」，同时保持同城 replay 一致。
      */
     private static long houseSeed(int tier, int cityId, int index) {
-        long h = 0x9E3779B97F4A7C15L;
-        h = 31 * h + tier;
-        h = 31 * h + cityId;
-        h = 31 * h + index;
-        return h;
+        return BlueprintSeeds.seed(tier, index);
     }
 
     private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
@@ -258,7 +257,15 @@ public final class ArchigenxHouses {
         }
     }
 
+    /**
+     * Item 529：优先读 jar 内预烘焙蓝图（运行时零推理）；烘焙资源缺失才回退在线 ONNX
+     * （正常发行包不应走到，缺失路径只 WARN 一次、每栋房走缓存）。
+     */
     private static JsonArray blueprint(long seed) {
+        JsonArray baked = BlueprintStore.load(seed);
+        if (baked != null) {
+            return baked;
+        }
         return BLUEPRINTS.computeIfAbsent(seed, s -> {
             try {
                 return Generator.blueprint(s);
@@ -267,6 +274,43 @@ public final class ArchigenxHouses {
                 return null;
             }
         });
+    }
+
+    /**
+     * Item 529 变体：由 (cityId, index) 派生的确定性旋转/镜像（二面体群 8 变体）。
+     * 同城同栋永远同变体（replay 一致）；跨城同栋变体不同（整局不重复）。
+     */
+    private static long variantHash(int cityId, int index) {
+        long h = 0x9E3779B97F4A7C15L ^ (0x9E3779B97F4A7C15L * (long) cityId);
+        h = 0x9E3779B97F4A7C15L * (h ^ (0x9E3779B97F4A7C15L * (long) index));
+        h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+        h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+        return h ^ (h >>> 31);
+    }
+
+    /** 先镜像再绕原点旋转（Y 轴 0/90/180/270°），返回新列表，不改入参。 */
+    private static List<GenBlock> variant(List<GenBlock> gen, int cityId, int index) {
+        if (gen.isEmpty()) {
+            return gen;
+        }
+        long h = variantHash(cityId, index);
+        int rot = (int) Math.floorMod(h, 4L);
+        boolean mirror = ((h >>> 2) & 1L) != 0;
+        List<GenBlock> out = new ArrayList<>(gen.size());
+        for (GenBlock b : gen) {
+            int rx = mirror ? -b.rx() : b.rx();
+            int rz = b.rz();
+            int nx;
+            int nz;
+            switch (rot) {
+                case 1 -> { nx = rz; nz = -rx; }
+                case 2 -> { nx = -rx; nz = -rz; }
+                case 3 -> { nx = -rz; nz = rx; }
+                default -> { nx = rx; nz = rz; }
+            }
+            out.add(new GenBlock(nx, b.ry(), nz, b.state()));
+        }
+        return out;
     }
 
     /**
@@ -294,6 +338,9 @@ public final class ArchigenxHouses {
         if (gen == null) {
             gen = List.of();
         }
+        // Item 529：整局不重复——烘焙户型按 (cityId,index) 派生的确定性旋转/镜像变体落位，
+        // 同栋跨城视觉不同、同城 replay 一致（bbox 在下方重新计算，旋转安全）。
+        gen = variant(gen, cityId, index);
         // Item 528：按城归属的房屋生成日志，供云端视觉门禁解析「同城每栋样式随机区分」。
         LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} → {} 块",
                 cityId, index, tid, seed, facadeWidth, gen.size());
