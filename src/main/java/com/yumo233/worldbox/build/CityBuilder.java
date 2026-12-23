@@ -1148,8 +1148,15 @@ public final class CityBuilder {
                     continue;
                 }
                 int ground = rec.terrain.groundY(wx, wz);
-                // 树干根部就贴在地面那一层：往下扫到它为止，别把贴地那格漏掉（会留一截树桩）。
+                // 树干根部坐在「实际地表」上。平台可能切进山坡，实际地表会低于生成地形，
+                // 这时顶面又确实是树，就把下界跟着往下挪，别把树根留在城里（留一截树桩）。
                 int floor = Math.max(ground, top - VEGETATION_SCAN_HEIGHT);
+                if (top > ground) {
+                    BlockState atTop = chunk.getBlockState(pos.set(lx, top, lz));
+                    if (atTop.is(BlockTags.LOGS) || atTop.is(BlockTags.LEAVES)) {
+                        floor = Math.min(floor, top - VEGETATION_SCAN_HEIGHT);
+                    }
+                }
                 for (int y = top; y > floor; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {

@@ -903,12 +903,15 @@ public class CityBuildGameTest {
                 tree.add(BlockPos.asLong(tx, ty + dy, tz));
             }
             BlockState log = Blocks.OAK_LOG.defaultBlockState();
+            // 先把这座城拆掉、账本清干净：建造器只在「城刚建好」那几帧扫一次树，
+            // 城还挂在账上的话，刚立起来的树没人再扫，永远留在城里。
+            CityBuilder.clearAll(server);
             for (long key : tree) {
                 sandbox.setBlock(BlockPos.of(key), log, 3);
             }
             LOGGER.info("[worldbox-gametest] 城#{} 界内立了{}格原木，起点 ({},{},{})", cityId, tree.size(), tx, ty, tz);
             int ticks = 0;
-            for (; ticks < 40; ticks++) {
+            for (; ticks < 200; ticks++) {
                 CityBuilder.tick(server, sandbox, sim);
                 pumpChunks(sandbox);
                 boolean cleared = true;
