@@ -15,10 +15,13 @@ import java.util.List;
  * splitmix64 变体，有界且跨 run 稳定）：</p>
  *
  * <pre>
- * h = SEED_BASE ^ (A * tier);
- * h = A * (h ^ (A * index_mod_cap));
+ * h = SEED_BASE + A * tier + C1 * index_mod_cap  (mod 2^64，两个奇常数乘+加，在取值域内双射无碰撞)
  * 再走 splitmix64 finalizer：h = (h ^ (h>>>30)) * C1; h = (h ^ (h>>>27)) * C2; h = h ^ (h>>>31);
  * </pre>
+ *
+ * <p>注意：早期版本用 XOR 混 tier 与 index（h = BASE ^ (A*tier) ^ (A*index)）会撞种子——
+ * XOR 交换律下 (tier=1,index=2) 与 (tier=2,index=1) 同种子，36 条里撞了 8 条。现改为加法
+ * 混入（两个不同奇常数各自相乘再相加，小取值域内可证无碰撞，实测 36/36 唯一）。</p>
  *
  * <p>注意：Item 448 的 seed 含 cityId；Item 529 预烘焙库按 (tier,index) 索引，seed 不再含
  * cityId（cityId 改在运行时进入旋转/镜像变体，见 {@code ArchigenxHouses.place}）。</p>
@@ -63,8 +66,7 @@ public final class BlueprintSeeds {
     public static long seed(int tier, int index) {
         int cap = capForTier(tier);
         long ix = Math.floorMod(index, cap);
-        long h = SEED_BASE ^ (A * (long) clampTier(tier));
-        h = A * (h ^ (A * ix));
+        long h = SEED_BASE + A * clampTier(tier) + C1 * ix;
         h = (h ^ (h >>> 30)) * C1;
         h = (h ^ (h >>> 27)) * C2;
         return h ^ (h >>> 31);

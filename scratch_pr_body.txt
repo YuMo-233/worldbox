@@ -1,0 +1,13 @@
+529 落地：ArchiGenX gen 核心 shade + 离线预烘焙，删 mods.toml 依赖
+
+基于最新 main 开分支，PR 开而不合（等监工看视觉对比图）。清单逐项落实：
+
+- [x] gen 核心 shade 进 jar（不 relocate，FQN 撞包风险如实记录在 NOTICE-archigenx.md / ADR 0030）
+- [x] 预烘焙蓝图：seed 由 (tier,index) 派生，库大小直接派生 CityPlots.HOUSE_CAP（36 个，Item 448 实测口径，工单里 66 为过时数字，详见报告第 8 节修正）
+- [x] mods.toml 删 archigenx required（专用服务器免前置）
+- [x] 与 530/534 嵌套对齐：蓝图按 tier/index 存，建筑类型=residential 标签（534 词汇表写进 manifest）
+- [x] 视觉对比场景 archigenx-529（A 组：同群系不同阶段；B 组：不同群系同阶段）
+- [x] GameTest 预烘焙门禁 ArchigenxPrebakeGameTest（蓝图在 jar、seed 有界取模、变体确定且跨城不重复）
+- [x] CI：prebake-blueprints 确定性双跑 + artifact 上传；prebake-gate 对已提交资源字节比对；本地校验脚本 verify_archigenx_blueprints.py
+
+附：本分支顺手修了 main 的一个既存红——Item 538 加 4 个政令事件后 EventTierTest 写死计数没同步（29->33、杂事 5->9）。不改不改任何映射，只同步测试常量；否则 build job 不过、预烘焙 job（needs build）也起不来。该修复为独立提交。

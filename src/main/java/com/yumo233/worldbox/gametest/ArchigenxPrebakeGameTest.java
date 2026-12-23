@@ -32,7 +32,8 @@ import com.yumo233.worldbox.build.CityPlots;
  * <li>判据3：seed 有界——索引越界（&gt; 房位上限）取模后仍落回烘焙集合，不会触发在线回退；</li>
  * <li>判据4：同栋同城两次落位产出一致（replay 不漂）；</li>
  * <li>判据5：同栋跨城产出不同（确定性旋转/镜像变体，整局不重复）；</li>
- * <li>判据6：变体落位仍在宅基地内（18×18 旋转安全，不越界、不穿底）。</li>
+ * <li>判据6：变体落位仍在宅基地内（18×18 旋转安全，不越界、不穿底）；</li>
+ * <li>判据7：(tier,index) 到 seed 双射，烘焙集合内 seed 全不同（防换行撞种回归）。</li>
  * </ul>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -141,6 +142,19 @@ public class ArchigenxPrebakeGameTest {
             }
         }
         LOGGER.info("worldbox-gametest: variant_stays_in_plot OK");
+        helper.succeedIf(() -> {});
+    }
+
+    /** 判据7：(tier,index) 到 seed 是双射——36 个条目 seed 全不同（早期 XOR 混入撞过 8 条）。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "archigenxprebake")
+    public static void seeds_are_unique(GameTestHelper helper) {
+        Set<Long> seeds = new HashSet<>();
+        for (BlueprintSeeds.Entry e : BlueprintSeeds.all()) {
+            helper.assertTrue(seeds.add(e.seed()),
+                    "seed 撞车: tier=" + e.tier() + " index=" + e.index() + " seed=" + e.seed());
+        }
+        helper.assertTrue(seeds.size() == BlueprintSeeds.all().size(), "seed 数与条目数不一致");
+        LOGGER.info("worldbox-gametest: seeds unique n=" + seeds.size());
         helper.succeedIf(() -> {});
     }
 }
