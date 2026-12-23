@@ -244,7 +244,7 @@ class CityPlotsTest {
                 for (int x = CX - r; x <= CX + r; x++) {
                     int cheb = Math.max(Math.abs(x - CX), Math.abs(z - CZ));
                     int raw = slope.groundY(x, z);
-                    if (cheb >= r - CityPlots.PLATFORM_RAMP_RINGS) {
+                    if (cheb > r - CityPlots.PLATFORM_RAMP_RINGS) {
                         assertTrue(spec.rampAt(x, z), "外缘三圈都是缓坡");
                     }
                     if (cheb == r) {

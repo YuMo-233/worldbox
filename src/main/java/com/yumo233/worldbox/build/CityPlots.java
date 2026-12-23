@@ -61,8 +61,6 @@ public final class CityPlots {
     public static final int MAX_TERRACES = 5;
     /** 相邻两列顶面最多差几格。1 = 45° 自然坡，坡面上不会出现竖直立面。 */
     public static final int MAX_TOP_STEP = 1;
-    /** 坡度限幅的松弛轮数：信息每轮往旁边传一格，够把 ±CAP 的高差摊开。 */
-    private static final int SLOPE_RELAX_PASSES = 96;
 
     /** 水位（{@code SandboxParams.SEA_LEVEL}）。临水的宅基地改 DOCK。 */
     public static final int WATER_LEVEL = 66;
@@ -436,7 +434,9 @@ public final class CityPlots {
                         sum += heights[nz * size + nx] - heights[dz * size + dx];
                     }
                 }
-                if (sum > best) {
+                if (sum > best || (sum == best && isCardinal(ax, az) && !isCardinal(bestX, bestZ)) {
+                    // 并列时优先取正方向上的对角线也要避免：坡向走正轴，台地才是「顺着山坡横切」，
+                    // 不然斜着的条带会让垂直方向也出现高差。
                     best = sum;
                     bestX = ax;
                     bestZ = az;
@@ -446,67 +446,130 @@ public final class CityPlots {
         return new int[] {bestX, bestZ};
     }
 
+    /** 正轴方向（只有一个分量非零）：台地条带沿着正轴横切，斜向会让相邻列多出高差。 */
+    private static boolean isCardinal(int dx, int dz) {
+        return (dx == 0) != (dz == 0);
+    }
+
     /**
-     * 坡度限幅：把每列顶面松弛到「与四邻最多差 {@link #MAX_TOP_STEP} 格」。
-     *
-     * <p>平台外一圈按原始地形钉死当固定边界，所以这一套约束同时管住三处：级间高差摊成多圈缓坡、
-     * 削山切口的边缘渐变接回地形、填方边坡不出现超过一格的竖直立面。级内各列本来就是同一个标高，
-     * 松弛不会动它们，「级内平整」因此保留。</p>
+     * 坡度限幅：把台地跳变摊成坡、让平台边接回原始地形。
+     * <p>做法是两个曼哈顿距离包络，各用一遍正向 + 一遍反向扫描（见 {@link #envelopeLow}、
+     * {@link #envelopeHigh}），不迭代、无轮数参数：</p>
+     * <ul>
+     * <li>{@code low = max over 所有锚点 (v[c] - 曼哈顿距离)}——锚点 = 平台内每列的目标标高，
+     * 把每级台地向四周摊成坡，级间高差越大过渡带越宽，正是「多圈渐进削填」；</li>
+     * <li>{@code hi/lo} 由边界锚点（原始地形）做上/下包络，边界天然接得住地形。</li>
+     * </ul>
+     * <p>包络是相邻差不超过 {@link #MAX_TOP_STEP} 的函数，取 {@code clamp(low, lo, hi)} 之后
+     * 平台内相邻列高差天然不超过 {@link #MAX_TOP_STEP}，边界钉死故边沿不留台阶。</p>
+     * @param want 平台内每列的目标标高（size*size，行主序）
+     * @return 限幅后的每列顶面标高（size*size，行主序）
      */
-    private static int[] limitSlope(int[] want, Height terrain, int seaLevel,
-                                    int minX, int minZ, int size) {
+    private static int[] limitSlope(int[] want, Height terrain, int seaLevel, int minX, int minZ, int size) {
         int w = size + 2;
-        int[] top = new int[w * w];
+        int cells = w * w;
+        int[] grid = new int[cells];
+        int[] raw = new int[cells];
+        boolean[] border = new boolean[cells];
         for (int i = 0; i < w; i++) {
             for (int j = 0; j < w; j++) {
-                if (i == 0 || j == 0 || i == w - 1 || j == w - 1) {
-                    top[i * w + j] = clampGround(terrain.groundY(minX + j - 1, minZ + i - 1), seaLevel);
+                int k = i * w + j;
+                boolean edge = i == 0 || j == 0 || i == w - 1 || j == w - 1;
+                border[k] = edge;
+                if (edge) {
+                    // 边界：原始地形钉死，平台必须接回这里。
+                    raw[k] = clampGround(terrain.groundY(minX + j - 1, minZ + i - 1), seaLevel);
+                    grid[k] = raw[k];
                 } else {
-                    top[i * w + j] = want[(i - 1) * size + (j - 1)];
+                    grid[k] = want[(i - 1) * size + (j - 1)];
                 }
             }
         }
-        for (int pass = 0; pass < SLOPE_RELAX_PASSES; pass++) {
-            boolean changed = false;
-            for (int i = 1; i <= size; i++) {
-                int row = i * w;
-                for (int j = 1; j <= size; j++) {
-                    int k = row + j;
-                    int n1 = top[k - 1];
-                    int n2 = top[k + 1];
-                    int n3 = top[k - w];
-                    int n4 = top[k + w];
-                    int maxNeighbour = Math.max(Math.max(n1, n2), Math.max(n3, n4));
-                    int minNeighbour = Math.min(Math.min(n1, n2), Math.min(n3, n4));
-                    int lo = maxNeighbour - MAX_TOP_STEP;
-                    int hi = minNeighbour + MAX_TOP_STEP;
-                    int v = top[k];
-                    int next;
-                    if (lo > hi) {
-                        // 四邻彼此都还没拉平（一格断崖）：先站中间，下一轮继续往外摊。
-                        next = (lo + hi) / 2;
-                    } else if (v < lo) {
-                        next = lo;
-                    } else if (v > hi) {
-                        next = hi;
-                    } else {
-                        continue;
-                    }
-                    top[k] = next;
-                    changed = true;
-                }
-            }
-            if (!changed) {
-                break;
+        int[] low = envelopeLow(grid, w);
+        int[] hiSeed = new int[cells];
+        int[] loSeed = new int[cells];
+        Arrays.fill(hiSeed, Integer.MAX_VALUE / 4);
+        Arrays.fill(loSeed, Integer.MIN_VALUE / 4);
+        for (int k = 0; k < cells; k++) {
+            if (border[k]) {
+                hiSeed[k] = raw[k];
+                loSeed[k] = raw[k];
             }
         }
-        int[] out = new int[size * size];
+        int[] hi = envelopeHigh(hiSeed, w);
+        int[] lo = envelopeLow(loSeed, w);
+        int[] top = new int[size * size];
         for (int i = 0; i < size; i++) {
-            System.arraycopy(top, (i + 1) * w + 1, out, i * size, size);
+            for (int j = 0; j < size; j++) {
+                int k = (i + 1) * w + (j + 1);
+                int v = low[k];
+                if (v > hi[k]) {
+                    v = hi[k];
+                }
+                if (v < lo[k]) {
+                    v = lo[k];
+                }
+                top[i * size + j] = v;
+            }
+        }
+        return top;
+    }
+
+    /** 下包络：每格取所有锚点「值减去曼哈顿距离」的最大值，正扫 + 反扫两遍即为精确值。 */
+    private static int[] envelopeLow(int[] vals, int w) {
+        int[] out = vals.clone();
+        for (int i = 1; i < w - 1; i++) {
+            for (int j = 1; j < w - 1; j++) {
+                int k = i * w + j;
+                if (out[k - 1] - MAX_TOP_STEP > out[k]) {
+                    out[k] = out[k - 1] - 1;
+                }
+                if (out[k - w] - MAX_TOP_STEP > out[k]) {
+                    out[k] = out[k - w] - 1;
+                }
+            }
+        }
+        for (int i = w - 2; i >= 1; i--) {
+            for (int j = w - 2; j >= 1; j--) {
+                int k = i * w + j;
+                if (out[k + 1] - MAX_TOP_STEP > out[k]) {
+                    out[k] = out[k + 1] - 1;
+                }
+                if (out[k + w] - MAX_TOP_STEP > out[k]) {
+                    out[k] = out[k + w] - 1;
+                }
+            }
         }
         return out;
     }
 
+    /** 上包络：每格取所有锚点「值加上曼哈顿距离」的最小值，正扫 + 反扫两遍即为精确值。 */
+    private static int[] envelopeHigh(int[] vals, int w) {
+        int[] out = vals.clone();
+        for (int i = 1; i < w - 1; i++) {
+            for (int j = 1; j < w - 1; j++) {
+                int k = i * w + j;
+                if (out[k - 1] + MAX_TOP_STEP < out[k]) {
+                    out[k] = out[k - 1] + 1;
+                }
+                if (out[k - w] + MAX_TOP_STEP < out[k]) {
+                    out[k] = out[k - w] + 1;
+                }
+            }
+        }
+        for (int i = w - 2; i >= 1; i--) {
+            for (int j = w - 2; j >= 1; j--) {
+                int k = i * w + j;
+                if (out[k + 1] + MAX_TOP_STEP < out[k]) {
+                    out[k] = out[k + 1] + 1;
+                }
+                if (out[k + w] + MAX_TOP_STEP < out[k]) {
+                    out[k] = out[k + w] + 1;
+                }
+            }
+        }
+        return out;
+    }
     private static int clampGround(int y, int seaLevel) {
         int base = y <= 0 ? seaLevel : y;
         return Math.max(MIN_Y, Math.min(MAX_Y - 1, base));
