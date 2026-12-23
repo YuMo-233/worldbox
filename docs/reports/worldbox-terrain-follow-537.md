@@ -91,3 +91,21 @@
 - **城内树清除只在建城/重规划时发生**：植被扫描对每个区块只跑一次（`rec.vegetationChunks` 锁区），
   城建成后玩家再在城里种的树、或树苗长成的大树，不会被自动清除，也不会悬空（它们长在平台上，不靠削填）。
   要做周期性重扫得每 tick 重扫全部区块，perf-bench 有风险，本批不做。
+
+
+## 七、地形语义门禁（`tools/terrain537_terrain_gate.py`，本地 Python+numpy，无 JVM）
+
+对同一场景 `worldbox/three-cities`（seed 20261206）的逐帧出图跑本地判据，确认它能区分「分级台地」与「一刀削平/平顶」：
+
+- **分级台地（近景透视 `08-perspective-near-labels-off.png`）** → `TERRAIN_GATE=PASS`：
+  `ground_frac 0.7662, ground_mean 123.91, ground_std 86.60, peaks_sig 3, row_steps 13`。
+- **平顶/正交俯视对照（`02b-city-and-army-ortho-hudoff-labels-off.png`）** → `TERRAIN_GATE=FAIL`：
+  `ground_frac 0.9400, ground_mean 109.14, ground_std 62.29, peaks_sig 1, row_steps 5`。
+- 中段透视（`07-perspective-mid-labels-off.png`）也 PASS：`ground_std 89.63, peaks_sig 4, row_steps 11`。
+
+四条判据（阈值语义化）：`ground_frac>=0.30`（近景地面占比够大，排除天空主导帧）；
+`peaks_sig>=3`（地面带亮度分布至少 3 个显著峰＝台地/坡面层级多）；
+`ground_std>=30`（地面亮度标准差够大，明暗层次明显）；
+`row_steps>=2`（近景地面行平均台阶数≥2，有真实起伏而非一条直线）。
+关键区分量是 `peaks_sig`（3 vs 1）与 `ground_std`（86.60 vs 62.29）。
+原图：`assets/item537-terrain/terraced-near.png`（台地）、`assets/item537-terrain/flat-topdown-control.png`（平顶对照）。
