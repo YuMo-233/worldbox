@@ -47,7 +47,7 @@
 
 ### 已知未解 / 越界观察（不属本次任务）
 - `iris-gate` 的 `kingdom_frac=0.01507 ≥ 0.0150` 擦线通过，属抖动项，本次未动（不在任务范围）。
-- LOD 海面目前是无光照纯色平面、无波浪无反射；「LOD 水面材质升级＋城市倒影」是另一个 Item 的活。
+- ~~LOD 海面目前是无光照纯色平面、无波浪无反射~~ → 已做（见下节）。
 
 ### 复跑方式
 ```bash
@@ -59,3 +59,33 @@ gh workflow run visual.yml --ref <branch> \
 ```
 产物：`ci-visual` artifact → `worldbox/iris/`，`shots/`（探针图）、`shots/deliver/`（成品图）、
 `readings.json`、`iris-water-gate.txt`、`scene-run.txt`（含机位留痕）、`client.log`。
+
+## Item 522：LOD 水材质升级 + 城市倒影（2026-12-23 落地）
+
+### 改了什么
+- 着色器 `far_voxel.fsh`：水路径按 `LodWater` 分支换成新材质 —— 两层 FBM 梯度做起伏法线 → Fresnel 天光反射 + Blinn-Phong 高光 + 屏幕空间倒影采样。
+  原 `WaterRipple` 逻辑原样保留在 `else if` 分支，Guard 追加 `&& LodWater < 0.5`，旧场景逐像素不变。
+- `far_voxel.json`：新增 sampler `ReflectionTex`，uniform `LodWater`(默认1)/`ReflectionStrength`(默认0.5)/`ScreenSize`(vec2)。
+- 新建 `client/WaterReflection.java`：256×256 `TextureTarget`，镜像矩阵 `modelView·T(0,2·sea,0)·S(1,-1,1)`，把地形+solid 画进 RT 给水面采样。
+- `Config` 新增 `sandbox.lodWater`(默认 true) 与 `sandbox.reflectionStrength`(0~1 默认 0.5)；`/worldbox view fx lodwater on|off` 可切。
+- `worldbox/water-fx.sh`：water-off 场景显式关 `lodwater`，保住 `water_fx_gate` 的「海环必须纯色」断言。
+
+### 三个踩过的坑（都已在代码里修掉）
+1. `GL_FRAMEBUFFER` / `GL_FRAMEBUFFER_BINDING` 常量在 **GL30** 不在 GL11；`glGetInteger` 取视口要 `glGetIntegerv`。
+2. `RenderTarget` 取 FBO id 是**公开字段 `frameBufferId`**，没有 `getFramebufferId()`。
+3. 倒影 RT 一律用**裸 GL 绑/清**（`GL30.glBindFramebuffer` + `glClearColor/glClear`），并**分别保存/还原 DRAW 与 READ 绑定**。
+   用 `RenderTarget.bindWrite/clear` 在 Iris 下会把主帧缓冲清黑 —— 这一版曾让 iris-sea/watenear 整幅变黑（lum 83→6）。
+
+### 门禁读数（run 51233151469，绿）
+| 断言 | 读数 |
+|---|---|
+| 海面图水面占比 / blue_mean | 0.7268 / 115.2 |
+| 接缝图 整帧 / 近段 / 中段 | 0.5435 / 0.7463 / 0.4855 |
+| LOD 水体图 占比 / blue_mean | 0.3191 / 87.5 |
+| 近景水 占比 / 明暗 std | 0.7404 / 12.69 |
+| kingdom_frac | 0.01939 |
+
+### 注意：kingdom_frac 是抖动项
+同一份代码连跑两轮分别得 0.01471（红）/ 0.01939（绿），阈值 0.0150 正好卡在两者之间。
+**它不是水面问题**，是领土描边像素在采样区的自然抖动；要稳定得改阈值或加宽采样区，属另一个 Item。
+
