@@ -134,6 +134,16 @@ public class Config {
                     "Water ripple normal perturbation + sun glints (default off; requires MID quality or above).")
             .define("sandbox.waterRipple", false);
 
+    public static final ModConfigSpec.BooleanValue SANDBOX_LOD_WATER = BUILDER
+            .comment("LOD 水面材质（Item 522，默认开）：程序法线 + Blinn-Phong 高光 + 天光反射 + 城市倒影 RT，不再依赖水波纹开关。",
+                    "LOD water material (Item 522, default on): procedural normal + Blinn-Phong specular + sky reflection + city reflection RT.")
+            .define("sandbox.lodWater", true);
+
+    public static final ModConfigSpec.DoubleValue SANDBOX_REFLECTION_STRENGTH = BUILDER
+            .comment("城市倒影强度 0~1（Item 522，默认 0.5；调低或归零可关倒影省性能）。",
+                    "City reflection strength 0..1 (Item 522, default 0.5; lower or zero to disable reflection for performance).")
+            .defineInRange("sandbox.reflectionStrength", 0.5, 0.0, 1.0);
+
     public static final ModConfigSpec.BooleanValue SANDBOX_WATER_DEPTH = BUILDER
             .comment("水面深浅渐变（默认关；深度档在生成网格时写进水面顶点 alpha，着色器按档着色）。",
                     "Water depth shading (default off; depth tier is baked into water vertex alpha at mesh build time).")

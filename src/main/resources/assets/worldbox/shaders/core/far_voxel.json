@@ -1,7 +1,9 @@
 {
   "vertex": "worldbox:far_voxel",
   "fragment": "worldbox:far_voxel",
-  "samplers": [],
+  "samplers": [
+    { "name": "ReflectionTex" }
+  ],
   "uniforms": [
     { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
     { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
@@ -23,6 +25,9 @@
     { "name": "WaterDepth", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterFoam", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterParticles", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "WaterPadClip", "type": "float", "count": 2, "values": [0.0, 0.0] }
+    { "name": "WaterPadClip", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "LodWater", "type": "float", "count": 1, "values": [1.0] },
+    { "name": "ReflectionStrength", "type": "float", "count": 1, "values": [0.5] },
+    { "name": "ScreenSize", "type": "float", "count": 2, "values": [854.0, 480.0] }
   ]
 }

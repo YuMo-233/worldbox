@@ -40,6 +40,7 @@ public final class ViewFx {
     private static volatile int probeOverride = -1;
     private static volatile int waterfallOverride = -1;
     private static volatile int waterfallParticlesOverride = -1;
+    private static volatile int lodWaterOverride = -1;
 
     private ViewFx() {
     }
@@ -126,6 +127,11 @@ public final class ViewFx {
         waterfallParticlesOverride = on ? 1 : 0;
     }
 
+    /** Item 522：LOD 水面材质总开关（场景对照组用，默认看配置）。 */
+    public static void setLodWater(boolean on) {
+        lodWaterOverride = on ? 1 : 0;
+    }
+
     public static void resetOverrides() {
         parallaxOverride = Double.NaN;
         rippleOverride = -1;
@@ -146,6 +152,7 @@ public final class ViewFx {
         probeOverride = -1;
         waterfallOverride = -1;
         waterfallParticlesOverride = -1;
+        lodWaterOverride = -1;
     }
 
     public static double parallax() {
@@ -166,6 +173,17 @@ public final class ViewFx {
 
     public static boolean waterDepth() {
         return depthOverride >= 0 ? depthOverride == 1 : Config.SANDBOX_WATER_DEPTH.get();
+    }
+
+    /** Item 522：LOD 水面材质总开关（默认看配置，开）。 */
+    public static boolean lodWater() {
+        return lodWaterOverride >= 0 ? lodWaterOverride == 1 : Config.SANDBOX_LOD_WATER.get();
+    }
+
+    /** Item 522：城市倒影强度（0~1）。 */
+    public static double reflectionStrength() {
+        double v = Config.SANDBOX_REFLECTION_STRENGTH.get();
+        return clamp(v, 0.0, 1.0);
     }
 
     public static boolean waterFoam() {

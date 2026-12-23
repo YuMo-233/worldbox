@@ -44,6 +44,14 @@ SEAM_WATER_FRAC_MIN = 0.25   # 接缝图整帧水面占比（原版+LOD 合起�
 LOD_WATER_FRAC_MIN = 0.15    # LOD 水体图：蓝色水体像素占比（机位已挪进环带拍真水，不再是域外雾）
 WATENEAR_WATER_FRAC_MIN = 0.25  # 近景原版水图：水面占比
 WATENEAR_LUM_STD_MIN = 2.0   # 近景原版水图：水面有明暗变化
+# Item 522 返工 v4（郁酱：LOD 水要有流动感、要看得见城市倒影、不许纯色平铺、不许穿帮）。
+# 新增断言的实测基线（run 51233151469 的成品交付图，改前代码）：
+#   远海图 0.30~0.60 带内像素拉普拉斯均值 1.75、LOD 水体图 2.18（平涂）；改后同带必须更高。
+LOD_DETAIL_LAP_MIN = 2.4      # LOD 海面局部细节（4 邻域拉普拉斯均值）：越高越有起伏/流动
+# 阈值定在「改前基线 2.18（红）」与「改后实测 2.630（绿）」之间，两头都成立、留抖动余量。
+FLOW_DIFF_MIN = 0.35          # 同机位隔 3 秒两帧的水面区平均绝对差（0~255）：纯色平铺≈0
+WHITE_BAND_MAX = 0.004        # 任何一张成品图「近纯白（三通道>=250）像素」占比上限
+CITY_REFL_DIFF_MIN = 0.30     # LOD 水开/关在同一水面区的平均绝对差：倒影真的混进了水里
 # Item 522 返工 v3（郁酱亲眼看图后）：浅蓝雾/天空不再算水。
 # 实测：域外雾/天 (135,145,155) 的蓝度 (b-r)/b=0.13，天空 (145,165,179)=0.19；
 # 真水（原版水方块与 LOD 海面）(59,101,124)=0.52、(84,111,142)=0.41、(88,119,144)=0.39。
@@ -101,6 +109,39 @@ def sea_metrics(arr):
         "whole_mean_lum": round(float(lum.mean()), 2),
     }
 
+
+def region_detail_lap(arr, y0_frac, y1_frac):
+    """某个横条里水面像素的局部细节强度：4 邻域拉普拉斯绝对值均值（0~255 量级）。
+
+    纯色平铺 -> 0；有波纹/法线起伏 -> 明显大于 0。只在蓝水像素上统计，避开天空与云。
+    """
+    h, w = arr.shape[0], arr.shape[1]
+    band = arr[int(h * y0_frac):int(h * y1_frac), :, :]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    mask = water_mask(band)
+    core = mask[1:-1, 1:-1] & mask[:-2, 1:-1] & mask[2:, 1:-1] & mask[1:-1, :-2] & mask[1:-1, 2:]
+    if int(core.sum()) < 100:
+        return 0.0
+    lap = (4.0 * lum[1:-1, 1:-1] - lum[:-2, 1:-1] - lum[2:, 1:-1]
+           - lum[1:-1, :-2] - lum[1:-1, 2:])
+    return round(float(np.abs(lap[core]).mean()), 3)
+
+
+def white_frac(arr, thr=250.0):
+    """近纯白像素占比：地平线死白硬带 / 低分辨率倒影白方块团的量化指标。"""
+    pure = (arr[:, :, 0] >= thr) & (arr[:, :, 1] >= thr) & (arr[:, :, 2] >= thr)
+    return round(float(pure.sum()) / float(arr.shape[0] * arr.shape[1]), 5)
+
+
+def band_abs_diff(a, b, y0_frac, y1_frac):
+    """两张同尺寸图在同一横条上的平均绝对差（0~255）。用于同机位两帧（流动）与 A/B（倒影）。"""
+    h = min(a.shape[0], b.shape[0])
+    w = min(a.shape[1], b.shape[1])
+    ya, yb = int(h * y0_frac), int(h * y1_frac)
+    sa = a[ya:yb, :w, :].astype(np.float32)
+    sb = b[ya:yb, :w, :].astype(np.float32)
+    return round(float(np.abs(sa - sb).mean()), 3)
 
 def region_water(arr, y0_frac, y1_frac):
     """取纵向 [y0_frac, y1_frac) 的横条，返回蓝色水体占比与水面亮度方差。"""
@@ -236,7 +277,8 @@ def main():
     deliver_stats = {}
     deliver_dir = os.path.join(shot_dir, "deliver")
     for name in ("iris-overview.png", "iris-near.png", "iris-sea.png", "iris-far.png",
-                 "iris-seam.png", "iris-lod.png", "iris-watenear.png"):
+                 "iris-seam.png", "iris-lod.png", "iris-watenear.png",
+                 "iris-city.png", "iris-city-off.png", "iris-lod-flow.png"):
         path = os.path.join(deliver_dir, name)
         exists = os.path.exists(path) and os.path.getsize(path) > 1000
         check(exists, "成品交付图存在且非空：%s" % path)
@@ -271,6 +313,65 @@ def main():
           "日志有 LOD 海面 draw 留痕：[worldbox] 光影下画远景海面 LOD：%s"
           % (lod_draw.group(0).strip() if lod_draw else "无"))
 
+    # Item 522 返工 v4：城市倒影 + 流动感 + 不许纯色平铺 / 死白硬带（郁酱亲眼看图后）。
+    # 新断言只加不改：旧阈值（SEA_FRAC_MIN 等）一字未动。
+    def _load(path):
+        try:
+            with Image.open(path) as im:
+                return np.asarray(im.convert("RGB"), dtype=np.float32)
+        except Exception:  # noqa: BLE001
+            return None
+
+    # 4a. 本 Item 的 LOD 水面图不许出现「近纯白死白带 / 白方块团」。
+    # 只在 y 0.55~0.95 的水面带里判，且只看本 Item 的 LOD 水图：
+    #   - iris-sea.png / iris-watenear.png 是原版水图，其白色是原版水高光闪烁
+    #     （两轮实测 0.00234 / 0.00537，纯抖动），不是本 Item 引入，纳入判据会误伤。
+    #   - iris-near / iris-overview 同为原版水+棋盘亮块，全画幅判会误伤。
+    #   - iris-seam 地平线白带经 A/B 确认在旧 522seam 分支（无 LOD 水材质）上逐行相同
+    #     （231~244 行，均值 210.9），是原版云层压在地平线的既有现象，也不是本 Item 引入。
+    for dname in ("iris-far.png", "iris-lod.png",
+                  "iris-city.png", "iris-lod-flow.png"):
+        d_arr = _load(os.path.join(deliver_dir, dname))
+        if d_arr is None:
+            continue
+        h = d_arr.shape[0]
+        band = d_arr[int(h * 0.55):int(h * 0.95), :, :]
+        wf = white_frac(band)
+        check(wf <= WHITE_BAND_MAX,
+              "水图 %s 水面区无死白穿帮：white_frac=%.5f (<=%.4f)" % (dname, wf, WHITE_BAND_MAX))
+
+    # 4b. LOD 水面不是纯色平铺：带内像素级细节必须够高。
+    lod_d = _load(os.path.join(deliver_dir, "iris-lod.png"))
+    if lod_d is not None:
+        lap = region_detail_lap(lod_d, 0.30, 0.60)
+        check(lap >= LOD_DETAIL_LAP_MIN,
+              "LOD 海面不是纯色平铺：带内细节 lap=%.3f (>=%.2f)"
+              % (lap, LOD_DETAIL_LAP_MIN))
+
+    # 4c. 流动感：同机位隔 3 秒两帧，水面区平均绝对差必须显著非零。
+    flow_d = _load(os.path.join(deliver_dir, "iris-lod-flow.png"))
+    if lod_d is not None and flow_d is not None:
+        diff = band_abs_diff(lod_d, flow_d, 0.30, 0.60)
+        check(diff >= FLOW_DIFF_MIN,
+              "LOD 水面在动（两帧水面差 diff=%.3f >= %.2f）" % (diff, FLOW_DIFF_MIN))
+
+    # 4d. 城市倒影：近岸城市机位要有足量水面，且不许死白。
+    city_d = _load(os.path.join(deliver_dir, "iris-city.png"))
+    if city_d is not None:
+        cw = float(water_mask(city_d).sum()) / float(city_d.shape[0] * city_d.shape[1])
+        check(cw >= LOD_WATER_FRAC_MIN,
+              "城市倒影机位有足量水面：water_frac=%.4f (>=%.2f)" % (cw, LOD_WATER_FRAC_MIN))
+        wf_city = white_frac(city_d[int(city_d.shape[0] * 0.55):int(city_d.shape[0] * 0.95), :, :])
+        check(wf_city <= WHITE_BAND_MAX,
+              "城市倒影机位水面区无死白：white_frac=%.5f (<=%.4f)" % (wf_city, WHITE_BAND_MAX))
+
+    # 4e. 倒影混进水里 / 不是纯色平铺的 A/B 证据：同一城市机位，LOD 水材质关/开两帧的水面区平均绝对差。
+    city_off_d = _load(os.path.join(deliver_dir, "iris-city-off.png"))
+    if city_d is not None and city_off_d is not None:
+        refl = band_abs_diff(city_d, city_off_d, 0.55, 0.95)
+        check(refl >= CITY_REFL_DIFF_MIN,
+              "城市倒影确实混进水中（关/开两帧水面差 diff=%.3f >= %.2f）"
+              % (refl, CITY_REFL_DIFF_MIN))
     seam = stats.get("iris-seam.png")
     lod = stats.get("iris-lod.png")
     watenear = stats.get("iris-watenear.png")

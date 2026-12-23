@@ -75,6 +75,7 @@ fx_ui_hide
 
 echo "== 拍 water-off =="
 fx_apply off '/worldbox view fx parallax off' '/worldbox view fx quality mid' \
+    '/worldbox view fx lodwater off' \
     '/worldbox view fx water ripple off' '/worldbox view fx water depth off' '/worldbox view fx water foam off'
 sleep 12
 shot_valid water-off.png
