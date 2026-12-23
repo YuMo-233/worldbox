@@ -368,6 +368,62 @@ public final class CityPlanner {
             return true;
         }
 
+        /**
+         * WFC 补位：从一个确定的最小角 {@code (minX, minZ)} 起一栋 {@code size}×{@code size}
+         * 的房子，门朝最近的道路（不要求紧贴街道，只保证路网可达）。占地/巷子判据与
+         * {@link #placeBuilding(int, int, int, int)} 完全一致。
+         */
+        private boolean placeAtCorner(int minX, int minZ, int size) {
+            int maxX = minX + size - 1;
+            int maxZ = minZ + size - 1;
+            for (int z = minZ - 1; z <= maxZ + 1; z++) {
+                for (int x = minX - 1; x <= maxX + 1; x++) {
+                    boolean inside = x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+                    if (chebyshev(x - cx, z - cz) > spec.innerRadius()) {
+                        if (inside) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    long k = cellKey(x, z);
+                    if (inside) {
+                        if (roadKind.containsKey(k) || reserved.contains(k) || blocked.contains(k)) {
+                            return false;
+                        }
+                    } else if (blocked.contains(k) || reserved.contains(k)) {
+                        return false;
+                    }
+                }
+            }
+            for (int z = minZ - 1; z <= maxZ + 1; z++) {
+                for (int x = minX - 1; x <= maxX + 1; x++) {
+                    blocked.add(cellKey(x, z));
+                }
+            }
+            int midX = minX + (size - 1) / 2;
+            int midZ = minZ + (size - 1) / 2;
+            int facing = nearestRoadDir(midX, midZ);
+            if (facing < 0) {
+                facing = CityPlan.FACE_SOUTH;
+            }
+            int ax = switch (facing) {
+                case CityPlan.FACE_NORTH -> midX;
+                case CityPlan.FACE_EAST -> maxX;
+                case CityPlan.FACE_SOUTH -> midX;
+                default -> minX;
+            };
+            int az = switch (facing) {
+                case CityPlan.FACE_NORTH -> minZ;
+                case CityPlan.FACE_EAST -> midZ;
+                case CityPlan.FACE_SOUTH -> maxZ;
+                default -> midZ;
+            };
+            int index = buildings.size();
+            buildings.add(new CityPlan.Building(index, minX, minZ, size, facing, ax, az));
+            lots.add(new CityPlan.Lot(index, minX, minZ, size, size, facing, ax + DX[facing], az + DZ[facing]));
+            return true;
+        }
+
         // ------------------------------------------------------------ WFC 补位
 
         /** 四向最近道路所在方向（从该格指向路）；没有路返回 -1。 */
@@ -483,12 +539,15 @@ public final class CityPlanner {
                 int x = xs.get(i);
                 int z = zs.get(i);
                 int facing = nearestRoadDir(x, z);
-                if (facing < 0) {
-                    continue;
-                }
-                // 细则：从抽到的边长往下退，放不下就试小一号，直到最小边长
+                // 细则：从抽到的边长往下退，放不下就试小一号，直到最小边长。
+                // 先按临街宅基地的「门格」落；不临街（或门格方向排不进）就按最小角落，
+                // 让 WFC 真正能补位到街区内圈——否则 dense 规划永远补 0 栋。
                 for (int s = pickSize(x, z); s >= spec.minSide(); s--) {
-                    if (placeBuilding(x, z, facing, s)) {
+                    if (facing >= 0 && placeBuilding(x, z, facing, s)) {
+                        added++;
+                        break;
+                    }
+                    if (placeAtCorner(x, z, s)) {
                         added++;
                         break;
                     }

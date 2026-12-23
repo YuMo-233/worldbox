@@ -153,7 +153,7 @@ public final class SetupSites {
     }
 
     /**
-     * 同上，但落点离棋盘边至少 {@code margin} 格 —— 城是 33×33 见方的一大东西，
+     * 同上，但落点离棋盘边至少 {@code margin} 格 —— 城是 83×83 见方的一大东西，
      * 锚在棋盘边上会被切掉一半。占位朝向不定，所以四条边一起留。
      */
     public static int[][] planTriangle(long seed, Grid grid, int count, int settleMinDistance, int margin) {

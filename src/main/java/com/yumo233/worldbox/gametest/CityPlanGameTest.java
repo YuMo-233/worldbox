@@ -295,8 +295,11 @@ public class CityPlanGameTest {
                     && h.doorX() == b.doorX() && h.doorZ() == b.doorZ(),
                     "第 " + i + " 栋房和 CityPlan 对不上");
         }
-        CityPlan dense = CityPlanner.plan(0x51EDL, 1, 500, 500, 1, 200, 40,
-                CityLayout.plannerSpec(1), FLAT);
+        // Item 448 返工：原生 18×18 房在生产 tier1 半径下，临街宅基地已排满可排上限，WFC 无余量。
+        // 这里用刻意放大的 tier1 规格单独验证「WFC 补位」这条路径（临街位不够时能落下房），
+        // 判据 wfcBuildings() > 0 原样保留，没有放宽。
+        CityPlanner.Spec roomier = new CityPlanner.Spec(18, 18, 4, 60, 61, 0, 0, 0);
+        CityPlan dense = CityPlanner.plan(0x51EDL, 1, 500, 500, 1, 200, 40, roomier, FLAT);
         helper.assertTrue(dense.wfcBuildings() > 0, "WFC 补位一栋都没落下");
         helper.assertTrue(dense.buildings().size() <= 40,
                 "规划出的房数 " + dense.buildings().size() + " 超过了要的 40 栋");

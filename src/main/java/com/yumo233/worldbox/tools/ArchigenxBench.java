@@ -5,6 +5,7 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.archigenx.gen.Assembly;
 import com.archigenx.gen.BuildingTemplate;
 import com.archigenx.gen.Generator;
 import com.google.gson.JsonArray;
@@ -85,6 +86,7 @@ public final class ArchigenxBench {
         List<BuildingTemplate> templates = WorldboxTemplates.all();
         List<Long> perMs = new ArrayList<>(BATCH_N);
         List<Integer> perBlocks = new ArrayList<>(BATCH_N);
+        java.util.Map<String, int[]> maxBbox = new java.util.LinkedHashMap<>();
         for (int i = 0; i < BATCH_N; i++) {
             BuildingTemplate t = templates.get(i % templates.size());
             long seed = SEED_BASE + i;
@@ -98,8 +100,24 @@ public final class ArchigenxBench {
                 int blocks = plan.blocks() == null ? 0 : plan.blocks().size();
                 perMs.add(ms);
                 perBlocks.add(blocks);
+                int bw = 0, bd = 0, bh = 0;
+                if (plan.blocks() != null && !plan.blocks().isEmpty()) {
+                    int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                    int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                    for (Assembly.McBlock b : plan.blocks()) {
+                        minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x);
+                        minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y);
+                        minZ = Math.min(minZ, b.z); maxZ = Math.max(maxZ, b.z);
+                    }
+                    bw = maxX - minX + 1; bd = maxZ - minZ + 1; bh = maxY - minY + 1;
+                }
+                int[] prev = maxBbox.get(t.id);
+                if (prev == null || bw * bd * bh > prev[0] * prev[1] * prev[2]) {
+                    maxBbox.put(t.id, new int[] {bw, bd, bh});
+                }
                 System.out.println("BENCH house n=" + i + " seed=" + seed + " template=" + t.id
-                        + " facade=" + facadeWidth + " ms=" + ms + " blocks=" + blocks);
+                        + " facade=" + facadeWidth + " ms=" + ms + " blocks=" + blocks
+                        + " bbox=" + bw + "x" + bd + "x" + bh);
             } catch (Throwable th) {
                 fail("house n=" + i, th);
                 return;
@@ -131,6 +149,39 @@ public final class ArchigenxBench {
             System.out.println("BENCH RESULT FAIL: 有房屋生成 0 块，读数不可信");
             System.exit(1);
         }
+        for (java.util.Map.Entry<String, int[]> e : maxBbox.entrySet()) {
+            int[] v = e.getValue();
+            System.out.println("BENCH maxbbox template=" + e.getKey()
+                    + " w=" + v[0] + " d=" + v[1] + " h=" + v[2]);
+        }
+        // facade 宽度 → 足迹扫描（Item 448 返工：宅基地尺寸要按原生足迹定）
+        for (BuildingTemplate t : templates) {
+            for (int w : new int[] {3, 4, 5}) {
+                long t3 = System.nanoTime();
+                try {
+                    Generator.Params p2 = new Generator.Params(SEED_BASE, CELL, w);
+                    Generator.Plan pl = Generator.plan(Generator.blueprint(SEED_BASE), p2, t);
+                    List<Assembly.McBlock> bs = pl == null ? null : pl.blocks();
+                    int n = bs == null ? 0 : bs.size();
+                    int mnX = Integer.MAX_VALUE, mnY = Integer.MAX_VALUE, mnZ = Integer.MAX_VALUE;
+                    int mxX = Integer.MIN_VALUE, mxY = Integer.MIN_VALUE, mxZ = Integer.MIN_VALUE;
+                    if (bs != null) {
+                        for (Assembly.McBlock b : bs) {
+                            mnX = Math.min(mnX, b.x); mxX = Math.max(mxX, b.x);
+                            mnY = Math.min(mnY, b.y); mxY = Math.max(mxY, b.y);
+                            mnZ = Math.min(mnZ, b.z); mxZ = Math.max(mxZ, b.z);
+                        }
+                    }
+                    long ms2 = (System.nanoTime() - t3) / 1_000_000L;
+                    System.out.println("BENCH sweep template=" + t.id + " facade=" + w + " blocks=" + n
+                            + " bbox=" + (n == 0 ? 0 : mxX - mnX + 1) + "x" + (n == 0 ? 0 : mxZ - mnZ + 1)
+                            + "x" + (n == 0 ? 0 : mxY - mnY + 1) + " ms=" + ms2);
+                } catch (Throwable th) {
+                    System.out.println("BENCH sweep template=" + t.id + " facade=" + w + " FAILED: " + th);
+                }
+            }
+        }
+        System.out.flush();
         System.out.println("BENCH RESULT PASS");
         System.out.flush();
     }

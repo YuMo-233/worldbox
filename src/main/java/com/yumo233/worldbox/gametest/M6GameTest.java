@@ -217,7 +217,7 @@ public class M6GameTest {
         for (City city : cities) {
             int wallBlocks = countWallBlocks(sandbox, map, city, palette);
             int nonAir = 0;
-            for (int[] probe : probes(city)) {
+            for (int[] probe : probes(city, boardSize)) {
                 int x = probe[0];
                 int z = probe[1];
                 int top = solidTop(sandbox, map, x, z);
@@ -511,7 +511,9 @@ public class M6GameTest {
         String warPair = "";
         int cityCountAtWar = 0;
 
-        for (int step = 0; step < 300; step++) {
+        // Item 448 返工：建成区半径抬大后落点与外交节奏都变了（TENSION/WAR 整体后移 80~90 天），
+        // 300 天预算看不到出兵；抬到 480 天，判据本身不变（先 TENSION、再 WAR、再出兵）。
+        for (int step = 0; step < 480; step++) {
             sim.tick();
             int day = (int) sim.day();
             if (tensionDay < 0 || warDay < 0) {
@@ -556,11 +558,11 @@ public class M6GameTest {
                 armyStrength, cityCountAtWar, sim.cities().size());
 
         if (tensionDay <= 0) {
-            throw new AssertionError("M6b-1 " + PINNED_BOARD + " 盘 300 天内没有一对国家进过 TENSION（落点 "
+            throw new AssertionError("M6b-1 " + PINNED_BOARD + " 盘 480 天内没有一对国家进过 TENSION（落点 "
                     + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(actualPopulations) + "）");
         }
         if (warDay <= 0) {
-            throw new AssertionError("M6b-2 " + PINNED_BOARD + " 盘 300 天内没有一对国家进到 WAR（TENSION 第 "
+            throw new AssertionError("M6b-2 " + PINNED_BOARD + " 盘 480 天内没有一对国家进到 WAR（TENSION 第 "
                     + tensionDay + " 天 " + tensionPair + "）");
         }
         if (armyDay <= 0) {
@@ -586,12 +588,19 @@ public class M6GameTest {
      * 扫一座城：建成区（{@link CityLayout#buildRadius}）内的格 + 外圈几个点。
      * 读不到方块高度就退到高度图读数上。
      */
-    private static List<int[]> probes(City city) {
+    private static List<int[]> probes(City city, int boardSize) {
         int half = CityLayout.buildRadius(city.tier) + 4;
         List<int[]> out = new ArrayList<>();
         for (int dz = -half; dz <= half; dz += 4) {
             for (int dx = -half; dx <= half; dx += 4) {
-                out.add(new int[]{city.x + dx, city.z + dz});
+                int x = city.x + dx;
+                int z = city.z + dz;
+                // tier2 半径抬到 44 后，探针半宽 48 会把靠近棋盘边缘的城推出 [0, boardSize)，
+                // 高度图 topSolidAt(z*size+x) 会越界（Index size*size）。出界探针直接跳过。
+                if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
+                    continue;
+                }
+                out.add(new int[]{x, z});
             }
         }
         return out;
@@ -664,17 +673,24 @@ public class M6GameTest {
     }
 
     /**
-     * 「如果被垫了平台，会露出马脚」的那一圈列：切比雪夫半径 24~28、8 个方向，
-     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占半径 23 一带）。
+     * 「如果被垫了平台，会露出马脚」的那一圈列：紧贴城墙外（wallRadius(2)+7 起共 5 圈）、32 个方向，
+     * 扣掉城墙（CityPlots.wallRadius(2) + 6 以内）与所有农田槽（tier2 共 4 块，占城墙外缘一带）。
+     * 城墙是变半径多边形，Chebyshev 上限是 wallRadius+4，塔楼再往外一格，所以抽查带必须从 +6 开始，
+     * 否则墙基垫方（把墙下柱子垫到环 base）会被误判成「城脚下垫平台」。
      * tier2 没有平台，这一圈本来就该是纯原始地形。
      */
     private static List<int[]> platformRing(int cx, int cz, int boardSize) {
         List<CityPlots.FarmSlot> farms = CityPlots.farmSlots(2, cx, cz);
-        int wallReach = CityPlots.wallRadius(2) + 2;
+        int wallReach = CityPlots.wallRadius(2) + 6;
         List<int[]> out = new ArrayList<>();
-        for (int radius = 24; radius <= 28; radius++) {
-            for (int i = 0; i < 8; i++) {
-                double angle = 2 * Math.PI * i / 8;
+        // Item 448 返工：建成区半径从 10/16/42/62 抬到 36/41/66/82，原来写死的 24~28 圈整圈落在
+        // 城墙内，被 wallReach 扣光 → 抽查带 0 列。改成贴着城墙外缘取样，半径跟着 tier 走。
+        // Item 448 续修：8 个方向下，靠棋盘边缘的城（@48,464）大半方向出界、剩下又被农田槽扣掉，
+        // 抽查带只剩 1 列。把方向加密到 32 个（仍覆盖紧贴城墙外的 5 圈），保证能抽到 ≥4 列。
+        final int directions = 32;
+        for (int radius = wallReach + 1; radius <= wallReach + 5; radius++) {
+            for (int i = 0; i < directions; i++) {
+                double angle = 2 * Math.PI * i / directions;
                 int x = cx + (int) Math.round(Math.cos(angle) * radius);
                 int z = cz + (int) Math.round(Math.sin(angle) * radius);
                 if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
@@ -725,14 +741,15 @@ public class M6GameTest {
                 || block == Blocks.DIRT_PATH || block == Blocks.GRAVEL;
     }
 
-    /** 探针附近（±3 格、高度 ±3）有耕地/小麦/干草垛/枯枝/粗土，判定为农田片区。 */
+    /** 探针附近（±3 格、高度 ±3）有耕地/小麦/干草垛/枯枝/粗土/农田围栏（Item 372 起农田可围栏），判定为农田片区。 */
     private static boolean isFarmPatch(ServerLevel sandbox, int x, int z, int yRef) {
         for (int dz = -3; dz <= 3; dz++) {
             for (int dx = -3; dx <= 3; dx++) {
                 for (int y = yRef - 3; y <= yRef + 3; y++) {
                     var block = sandbox.getBlockState(new BlockPos(x + dx, y, z + dz)).getBlock();
                     if (block == Blocks.FARMLAND || block == Blocks.WHEAT || block == Blocks.HAY_BLOCK
-                            || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT) {
+                            || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT
+                            || block == Blocks.OAK_FENCE) {
                         return true;
                     }
                 }
@@ -777,7 +794,8 @@ public class M6GameTest {
     // ------------------------------------------------------------ 区块预热（与 #305 / CityPlateGameTest 同款）
 
     /**
-     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 32 格，
+     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 57 格
+     * （Item 448 返工把建成区半径抬到 36/41/66/82 之前是 32 格），
      * 而建造器落笔前会确认「本块 + 上下左右四邻区块」都生成好了，再多留一个区块（16 格）余量。
      * #305 给单城落点用的是 ±32，m6 三城带农田，放宽到 48。
      */

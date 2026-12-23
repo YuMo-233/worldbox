@@ -26,7 +26,8 @@ WORLD = os.environ.get('CITY_PLAN_WORLD', 'city-plan')
 SEED = int(os.environ.get('CITY_PLAN_SEED', '20261218'))
 CITY_POP_T1 = int(os.environ.get('CITY_PLAN_POP_T1', '40'))
 CITY_POP_T4 = int(os.environ.get('CITY_PLAN_POP_T4', '900'))
-WAIT_GROW = float(os.environ.get('CITY_PLAN_WAIT', '45'))
+# Item 448：tier4 城接入 ArchiGenX 后生成 32 栋要 ~80s、铺满再 ~30s，45s 等不到判据行。
+WAIT_GROW = float(os.environ.get('CITY_PLAN_WAIT', '240'))
 SEA_LEVEL = 66
 BOUND_MIN = 24
 BOUND_MAX = 1000
@@ -39,6 +40,8 @@ THREE_LINE = re.compile(r'setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+
 FOUND_OK = re.compile(r'sim city found: .*?#(\d+)')
 CITY_LINE = re.compile(r'sim city: #(\d+) .*?@(-?\d+),(-?\d+)')
 INFO_HOUSE_Y = re.compile(r'首栋房 .*?地面 y=(-?\d+)')
+FIRST_HOUSE = re.compile(
+    r'首栋房 (\d+)×(\d+) 在 \((-?\d+),(-?\d+)\)，屋心 \((-?\d+),(-?\d+)\) 地面 y=(-?\d+)，门朝 (\w+)')
 
 
 def log(msg, *args):
@@ -547,6 +550,28 @@ def main():
         stats['attempts'] = tries
         return stats
 
+    def house_cam(h, kind='house'):
+        # Item 448：按首栋房「门朝」摆近景机位——门所朝方向后退、抬高看屋心（门朝 = 从房屋指向街道）。
+        # 3.2 格高时门口村民会把画面挡满；抬到 6.5 格又可能掉进树冠，故一轮拍三个候选：
+        #   house      低位斜视（后退 w+5 格、抬高 6.5 格）
+        #   house-high 高位斜视（后退 w+7 格、抬高 16 格，俯角按几何算）
+        #   house-top  正上方俯拍（抬高 26 格、pitch 90，避树冠最稳）
+        vec = {'north': (0, -1), 'south': (0, 1), 'east': (1, 0), 'west': (-1, 0)}
+        dx, dz = vec[h['facing'].lower()]
+        cx, cz = h['cx'] + 0.5, h['cz'] + 0.5
+        if kind == 'top':
+            return {'x': round(cx, 2), 'y': float(h['floor_y']) + 26.0,
+                    'z': round(cz, 2), 'yaw': 0.0, 'pitch': 90.0}
+        dist = (h['w'] + 5.0) if kind == 'house' else (h['w'] + 7.0)
+        lift = 6.5 if kind == 'house' else 16.0
+        cam = {'x': round(cx + dx * dist, 2), 'y': float(h['floor_y']) + lift,
+               'z': round(cz + dz * dist, 2)}
+        ddx, ddz = cx - cam['x'], cz - cam['z']
+        dy = h['floor_y'] + 2.2 - cam['y']
+        cam['yaw'] = round(math.degrees(math.atan2(ddz, ddx)) - 90.0, 1)
+        cam['pitch'] = round(-math.degrees(math.atan2(dy, math.hypot(ddx, ddz))), 1)
+        return cam
+
     cities = []
     for tag, pop in (('tier1', CITY_POP_T1), ('tier4', CITY_POP_T4)):
         def _pre(cand, _tag=tag):
@@ -568,12 +593,21 @@ def main():
             if m:
                 base_y = int(m.group(1))
         log('%s #%d @%s 机位基准 y=%d', tag, cid, spot, base_y)
+        first_house = None
+        if info_line:
+            mf = FIRST_HOUSE.search(info_line)
+            if mf:
+                first_house = {'w': int(mf.group(1)), 'd': int(mf.group(2)),
+                               'min_x': int(mf.group(3)), 'min_z': int(mf.group(4)),
+                               'cx': int(mf.group(5)), 'cz': int(mf.group(6)),
+                               'floor_y': int(mf.group(7)), 'facing': mf.group(8)}
         cities.append({
             'tag': tag, 'pop': pop, 'city_id': cid, 'spot': list(spot),
             'found': line, 'base_y': base_y,
             'growth_final': final,
             'growth_final_line': latest_growth_line(cid),
             'build_info_line': info_line,
+            'first_house': first_house,
         })
 
     shots = []
@@ -589,6 +623,15 @@ def main():
         st = take('city-plan-%s-street.png' % tag, street_cam)
         shots.append(ov)
         shots.append(st)
+        fh = c.get('first_house')
+        if fh:
+            for kind, suffix in (('house', ''), ('high', '-high'), ('top', '-top')):
+                shots.append(take('city-plan-%s-house%s.png' % (tag, suffix), house_cam(fh, kind)))
+        if tag == 'tier4':
+            # Item 448：斜俯视远景，机位沿用 build-grow 已验收的 (海平面+30 高、后退 55 格、俯角 25°)
+            distant_cam = {'x': float(cx0), 'y': float(SEA_LEVEL) + 30.0,
+                           'z': float(cz0) - 55.0, 'yaw': 0.0, 'pitch': 25.0}
+            shots.append(take('city-plan-tier4-distant.png', distant_cam))
 
     pcmd('worldbox build status')
     time.sleep(1.2)
@@ -607,7 +650,7 @@ def main():
     for target in (os.path.join(SHOT_DIR, 'readings.json'), os.path.join(OUT, 'readings.json')):
         with open(target, 'w', encoding='utf-8') as handle:
             json.dump(report, handle, ensure_ascii=False, indent=1)
-    log('四张图拍完，readings.json 已落档')
+    log('图拍完（%d 张），readings.json 已落档', len(shots))
     return 0
 
 
