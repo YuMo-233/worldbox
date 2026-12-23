@@ -918,8 +918,9 @@ public final class FarSpriteRenderer {
                 houses.centered(wx, houseGroundY + lift, wz, blocks);
             }
             // Item 527 续：道路按账本真实 2×2 桶摆位（x/z 为桶西北角，图心落桶心，宽 2 格），
-            // y 用账本里规划时的地面高度，和 3D 道路方块同位；DOT 档整座城不建。
-            if (gc != null) {
+            // y 用账本里规划时的地面高度，和 3D 道路方块同位；只随主角城（PILE 档）画，
+            // 远景散房城的道路是长条，会污染俯瞰框选并虚高层级，散房档不建。
+            if (gc != null && view.lod() == CityLod.PILE) {
                 for (BuildGrowth.RoadCell rc : gc.roads()) {
                     switch (rc.kind()) {
                         case CityPlan.ROAD_MAIN -> roadsMain.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
