@@ -1095,23 +1095,15 @@ public final class CityBuilder {
      */
     private static void scanVegetation(ServerLevel level, State state, CityRecord rec) {
         CityLayout.Plan plan = rec.plan;
-        CityPlots.PlatformSpec spec = plan.platform();
-        int x0;
-        int z0;
-        int x1;
-        int z1;
-        if (spec != null) {
-            x0 = spec.minX() - VEGETATION_MARGIN;
-            z0 = spec.minZ() - VEGETATION_MARGIN;
-            x1 = spec.minX() + spec.size() - 1 + VEGETATION_MARGIN;
-            z1 = spec.minZ() + spec.size() - 1 + VEGETATION_MARGIN;
-        } else {
-            int radius = CityPlots.buildRadius(plan.tier()) + VEGETATION_MARGIN;
-            x0 = rec.centerX - radius;
-            z0 = rec.centerZ - radius;
-            x1 = rec.centerX + radius;
-            z1 = rec.centerZ + radius;
+        // 扫描范围以城中心为基准：平台是围着城中心生成的方形（tier3/4），低阶城没有平台、按建成区半径算。
+        int radius = CityPlots.platformRadius(plan.tier());
+        if (plan.platform() == null) {
+            radius = Math.max(radius, CityPlots.buildRadius(plan.tier()));
         }
+        int x0 = rec.centerX - radius - VEGETATION_MARGIN;
+        int z0 = rec.centerZ - radius - VEGETATION_MARGIN;
+        int x1 = rec.centerX + radius + VEGETATION_MARGIN;
+        int z1 = rec.centerZ + radius + VEGETATION_MARGIN;
         int cx0 = x0 >> 4;
         int cx1 = x1 >> 4;
         int cz0 = z0 >> 4;
