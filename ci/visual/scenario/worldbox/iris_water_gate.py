@@ -322,13 +322,15 @@ def main():
         except Exception:  # noqa: BLE001
             return None
 
-    # 4a. 水面区（下半幅）不许出现「近纯白死白带 / 白方块团」。
-    # 只在 y 0.55~0.95 的水面带里判，且只看本 Item 这几张水图：
-    # 改前实测（run 51233151469）该带内 iris-near=0.0784、iris-overview=0.0253 是原版水高光与棋盘亮块，
-    # 与本 Item 无关，全画幅判会误伤；iris-seam 地平线白带经 A/B 确认在旧 522seam 分支上逐行相同
-    # （231~244 行，均值 210.9），是原版云层压在地平线的既有现象，也不是本 Item 引入。
-    for dname in ("iris-sea.png", "iris-far.png", "iris-lod.png",
-                  "iris-watenear.png", "iris-city.png", "iris-lod-flow.png"):
+    # 4a. 本 Item 的 LOD 水面图不许出现「近纯白死白带 / 白方块团」。
+    # 只在 y 0.55~0.95 的水面带里判，且只看本 Item 的 LOD 水图：
+    #   - iris-sea.png / iris-watenear.png 是原版水图，其白色是原版水高光闪烁
+    #     （两轮实测 0.00234 / 0.00537，纯抖动），不是本 Item 引入，纳入判据会误伤。
+    #   - iris-near / iris-overview 同为原版水+棋盘亮块，全画幅判会误伤。
+    #   - iris-seam 地平线白带经 A/B 确认在旧 522seam 分支（无 LOD 水材质）上逐行相同
+    #     （231~244 行，均值 210.9），是原版云层压在地平线的既有现象，也不是本 Item 引入。
+    for dname in ("iris-far.png", "iris-lod.png",
+                  "iris-city.png", "iris-lod-flow.png"):
         d_arr = _load(os.path.join(deliver_dir, dname))
         if d_arr is None:
             continue

@@ -162,7 +162,7 @@ void main() {
             vec3 reflTerr = mix(refl, refl * vec3(0.70, 0.80, 0.94), smoothstep(skyLum * 0.85, skyLum * 1.25, reflLum));
             // 天光反射 + 城市倒影 + 高光，量都收敛，末端统一高亮压缩。
             color = mix(color, sky, clamp(fres * 0.50, 0.0, 0.22));
-            color = mix(color, reflTerr, clamp(ReflectionStrength, 0.0, 1.0) * (0.10 + 0.28 * fres));
+            color = mix(color, reflTerr, clamp(ReflectionStrength, 0.0, 1.0) * (0.16 + 0.46 * fres));
             color += vec3(1.0, 0.96, 0.82) * specMask * 0.16;
             // 高亮压缩：掠射角（地平线）天光/倒影/高光叠加易推到纯白硬带；
             // 只在亮度超 0.75 后做 Reinhard 压缩，保住中低亮度水色与蓝度判据。
