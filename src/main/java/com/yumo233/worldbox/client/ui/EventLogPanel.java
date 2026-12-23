@@ -1093,11 +1093,17 @@ public final class EventLogPanel {
             if (item == null) {
                 continue;
             }
+            setTextRaw(doc, "tier-item-" + k, tr(tierLabelKey(presets[k])));
             if (presets[k] == tier().preset() && !tier().custom()) {
                 item.getClassList().add("wb-cur");
             } else {
                 item.getClassList().remove("wb-cur");
             }
+        }
+        // 「高级…」一期占位项不在 Preset 枚举里，单独写文案（灰掉不可点，见 hud.css .wb-off）。
+        Element adv = doc.getElementById("tier-item-3");
+        if (adv != null) {
+            setTextRaw(doc, "tier-item-3", tr("worldbox.log.tier_adv"));
         }
     }
 

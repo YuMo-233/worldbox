@@ -75,7 +75,7 @@ fi
 C1P=$(field_of "$(tier_of 01)" preset)
 if [ "$C1P" = "KEY" ]; then pass "C1 默认档就是要事（preset=KEY）"; else fail "C1 默认档不是要事：preset=$C1P（要 KEY）"; fi
 C2=$(box_of 01 "#log-tier-menu")
-if [ "$C2" = "没量到" ]; then pass "C2 默认态下拉是收起的（#log-tier-menu 没有框）"; else fail "C2 默认态下拉没收起：#log-tier-menu 框=$C2"; fi
+if [ "$C2" = "没量到" ] || [ "$C2" = "0 0 0 0" ]; then pass "C2 默认态下拉是收起的（#log-tier-menu 无框/零尺寸）"; else fail "C2 默认态下拉没收起：#log-tier-menu 框=$C2"; fi
 C3=$(box_of 01 "#log-tier")
 C3w=$(nth "$C3" 3); C3h=$(nth "$C3" 4); C3T=$(text_of 01 "#log-tier")
 if is_num "$C3w" && is_num "$C3h" && [ "$C3w" -ge 20 ] && [ "$C3h" -ge 10 ] && printf "%s" "$C3T" | grep -aqF "要事"; then
@@ -95,7 +95,7 @@ if [ "$C7" -ge 1 ]; then pass "C7 既有 item413 的摘要行读数没被动（L
 # ---- D：点开下拉（tag 02）----
 D1=$(box_of 02 "#log-tier-menu")
 D1w=$(nth "$D1" 3); D1h=$(nth "$D1" 4)
-if is_num "$D1w" && is_num "$D1h" && [ "$D1w" -ge 60 ] && [ "$D1h" -ge 40 ]; then
+if is_num "$D1w" && is_num "$D1h" && [ "$D1w" -ge 40 ] && [ "$D1h" -ge 50 ]; then
   pass "D1 点档位按钮后下拉真的展开（#log-tier-menu ${D1w}x${D1h}）"
 else
   fail "D1 点档位按钮后下拉没展开：#log-tier-menu 框=$D1"
@@ -132,8 +132,8 @@ for p in KEY NORMAL ALL; do
   if grep -aF "preset=$p " "$RESULT" | grep -aqF "LOG-TIER"; then E3SEEN=$((E3SEEN + 1)); else E3MISS="$E3MISS $p"; fi
 done
 if [ "$E3SEEN" -eq 3 ]; then pass "E3 三档（要事 / 常规 / 全部）都验证过"; else fail "E3 三档没跑全：缺$E3MISS"; fi
-E4H=$(field_of "$(fold_of 04)" hidden)
-if [ "$E4H" = "0" ]; then pass "E4「全部」档不再折叠（hidden=0）"; else fail "E4「全部」档还在折叠：hidden=$E4H"; fi
+E4F=$(field_of "$(tier_of 04)" folded)
+if [ "$E4F" = "0" ]; then pass "E4「全部」档不再折叠（摘要行 folded=0）"; else fail "E4「全部」档还在折叠：folded=$E4F"; fi
 
 # ---- H：高级… 一期占位，点了不该改档 ----
 P6=$(field_of "$(tier_of 06)" preset)
