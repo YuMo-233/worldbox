@@ -374,8 +374,15 @@ public final class SandboxPixelRenderer {
                             FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                             artWidth, artHeight, artScale);
                 }
-                // 居民：和精灵层同一个艺术分辨率口径算三档统计；本层不再画人形（Item 526）。
+                // 居民：和精灵层同一个艺术分辨率口径算三档统计；人形 quad 已删（Item 526）。
                 ResidentRenderer.frame(artWidth, artHeight);
+                // 中景档的居民 = 纯图标点：复用 FAR 点层，一人一个画布像素方块（不再手填 UV / 手抄变换）。
+                // 近景半径内的人是真实体（原版模型），按近景半径跳过，点不盖人。
+                PixelDotLayer.Result icons = PixelDotLayer.render(
+                        worldLocked ? canvasView : modelView, residentProjection,
+                        worldLocked ? pixelsPerCell : artScale,
+                        event.getCamera().getPosition(), ResidentRenderer.nearRadiusBlocks());
+                ResidentRenderer.noteIconDots(icons.residentDots());
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
                 RenderSystem.setShaderFogEnd(fogEnd);
@@ -402,6 +409,8 @@ public final class SandboxPixelRenderer {
                 main.bindWrite(true);
             }
             ResidentRenderer.clearStats();
+            // 最远段的人形也是像素点层的图标点：回填读数，档位读数的「图标」位才是实数。
+            ResidentRenderer.noteIconDots(farDots.residentDots());
         } else {
             // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox debug sprite info 里

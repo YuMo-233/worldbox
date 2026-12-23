@@ -36,6 +36,18 @@ else
     echo "[526] ✓ 读数里有居民实体行（人由真实体渲染器画）"
 fi
 
+# 人形 quad 已删之后，人必须落在像素点层的图标点上（中 / 远 / 俯瞰各档「图标」位 >0）。
+ICON=$(printf '%s' "$RESSTAT" | grep -oaE '图标=[0-9]+' | head -1 | cut -d= -f2 || true)
+if [ -z "${ICON:-}" ]; then
+    echo "[526] ✗ 俯瞰读数里没有图标数：中远段的人形 / 图标都没画，读数不能说明问题" >&2
+    fail=1
+elif [ "$ICON" -le 0 ] 2>/dev/null; then
+    echo "[526] ✗ 俯瞰图标=0：人形 quad 删了却没接住，中远段画面没人" >&2
+    fail=1
+else
+    echo "[526] ✓ 俯瞰图标点=$ICON（人形 quad 已删，图标点接棒）"
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo "[526] 判据未通过" >&2
     exit 1

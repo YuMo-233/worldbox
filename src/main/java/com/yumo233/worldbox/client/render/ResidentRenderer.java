@@ -62,6 +62,10 @@ public final class ResidentRenderer {
     private static boolean lastFrameValid;
     /** 上一帧是不是俯瞰段（{@link #overviewDistributionLine()} 只在俯瞰段报数）。 */
     private static boolean lastFrameOverview;
+    /** 上一帧算出的近景半径（格）：图标点层用它把「已由真身渲染器画的人」让出来，别拿点盖人。 */
+    private static float lastNearRadius;
+    /** 本帧图标点数（中景 / 远景由像素点层画的人）—— 人形 quad 已删，这就是「纸片」的新形态。 */
+    private static int statIcon;
 
     /** 活跃集里玩家皮肤 / 默认皮肤的总数（快照变化时算一次，每帧抄进 stat 里）。 */
     private static int skinTotalPlayer;
@@ -100,11 +104,25 @@ public final class ResidentRenderer {
         return statDefaultSkin;
     }
 
+    /** 图标点层用：上一帧的近景半径（格），0 表示这一帧没算过。 */
+    public static float nearRadiusBlocks() {
+        return lastNearRadius;
+    }
+
+    /** 图标点层画完点之后回填，进 {@link #statsLine()} 的「图标」位。 */
+    public static void noteIconDots(int dots) {
+        statIcon += dots;
+    }
+
+    public static int iconCount() {
+        return statIcon;
+    }
+
     /** 一行对账用的话，字段和工单 §4 的顺序一致。 */
     public static String statsLine() {
         return String.format(java.util.Locale.ROOT,
-                "居民 活跃=%d 近景=%d 纸片=%d 跳过=%d 皮肤=玩家x%d/默认x%d",
-                statActive, statNear, statMid, statSkipped, statPlayerSkin, statDefaultSkin);
+                "居民 活跃=%d 近景=%d 纸片=%d 跳过=%d 皮肤=玩家x%d/默认x%d 图标=%d",
+                statActive, statNear, statMid, statSkipped, statPlayerSkin, statDefaultSkin, statIcon);
     }
 
     /**
@@ -193,6 +211,7 @@ public final class ResidentRenderer {
         // 近景半径：人缩到 NEAR_MIN_PIXELS 以下的距离；屏幕越高半径越大，和 96 格取小。
         float nearRadius = Math.min(NEAR_RADIUS,
                 pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, NEAR_MIN_PIXELS));
+        lastNearRadius = nearRadius;
         if (!overview) {
             for (View resident : views) {
                 float dx = (float) (resident.x - cameraPos.x);
@@ -270,6 +289,8 @@ public final class ResidentRenderer {
         statSkipped = 0;
         statPlayerSkin = 0;
         statDefaultSkin = 0;
+        statIcon = 0;
+        lastNearRadius = 0.0f;
         lastFrameValid = false;
         lastFrameOverview = false;
     }

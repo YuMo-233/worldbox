@@ -77,6 +77,22 @@ for TIER in 近景 中景 远景 特写; do
     fi
 done
 
+# 中 / 远档必须有点层图标：人形 quad 删了之后，中远段的人只能靠像素点层的图标点接上，
+# 图标=0 说明中远段没人，等于删干净了却没兜住。近景带里的人是真实体，点层按近景半径主动跳过，
+# 特写档相机又贴得很近，这两档图标可能为 0，都不作判据。
+for TIER in 中景 远景; do
+    ICON=$(grep -a "档位-$TIER" "$STRUCT" | grep -oaE "图标=[0-9]+" | head -1 | cut -d= -f2 || true)
+    if [ -z "${ICON:-}" ]; then
+        echo "[526] ✗ $TIER 档缺少图标读数" >&2
+        fail=1
+    elif [ "$ICON" -le 0 ] 2>/dev/null; then
+        echo "[526] ✗ $TIER 档图标=$ICON（应 >0）：中远段没有人形也没图标点" >&2
+        fail=1
+    else
+        echo "[526] ✓ $TIER 档图标=$ICON（人形已删，图标点接棒）"
+    fi
+done
+
 if [ "$fail" -ne 0 ]; then
     echo "[526] 判据未通过" >&2
     exit 1
