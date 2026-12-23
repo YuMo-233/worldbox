@@ -855,8 +855,10 @@ public class CityBuildGameTest {
         SimControl sim = SimHost.control(server);
         SimStateRecord simBefore = sim.currentState();
         CityBuilder.forceActive(server, true);
-        int x = params.centerBlockX() - cityOffset(params);
-        int z = params.centerBlockZ() + cityOffset(params);
+        // 用 findFreeSpot 找空地：别的用例会在同一沙盘里留城，固定坐标会撞「已经有城」。
+        int[] spot = findFreeSpot(sim, params.size());
+        int x = spot[0];
+        int z = spot[1];
         try {
             int cityId = forceCity(server, x, z, 250);
             CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
