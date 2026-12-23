@@ -917,16 +917,23 @@ public final class FarSpriteRenderer {
                 float blocks = Math.max(house.blocks(), floorBlocks);
                 houses.centered(wx, houseGroundY + lift, wz, blocks);
             }
-            // Item 527 续：道路按账本真实 2×2 桶摆位（x/z 为桶西北角，图心落桶心，宽 2 格），
-            // y 用账本里规划时的地面高度，和 3D 道路方块同位；只随主角城（PILE 档）画，
-            // 远景散房城的道路是长条，会污染俯瞰框选并虚高层级，散房档不建。
+            // Item 527 续：道路按账本真实 2×2 桶摆位（x/z 为桶西北角，图心落桶心，宽 2 格）。
+            // y 和房子同口径取「实际渲染顶面」，图标才贴着地形和 3D 道路；取不到才退回账本里的规划高度。
+            // 只随主角城（PILE 档）画：远景散房城的道路是长条，会污染俯瞰框选并虚高层级，散房档不建。
             if (gc != null && view.lod() == CityLod.PILE) {
                 for (BuildGrowth.RoadCell rc : gc.roads()) {
+                    float rx = rc.x() + 1.0f;
+                    float rz = rc.z() + 1.0f;
+                    int roadGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(rx), Mth.floor(rz));
+                    if (roadGroundY < 0) {
+                        roadGroundY = rc.y();
+                    }
+                    float ry = roadGroundY + lift;
                     switch (rc.kind()) {
-                        case CityPlan.ROAD_MAIN -> roadsMain.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
-                        case CityPlan.ROAD_RING -> roadsRing.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
-                        case CityPlan.ROAD_STREET -> roadsStreet.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
-                        default -> roadsAlley.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
+                        case CityPlan.ROAD_MAIN -> roadsMain.centered(rx, ry, rz, 2.0f);
+                        case CityPlan.ROAD_RING -> roadsRing.centered(rx, ry, rz, 2.0f);
+                        case CityPlan.ROAD_STREET -> roadsStreet.centered(rx, ry, rz, 2.0f);
+                        default -> roadsAlley.centered(rx, ry, rz, 2.0f);
                     }
                     roadCells++;
                 }
