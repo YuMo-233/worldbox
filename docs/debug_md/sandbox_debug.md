@@ -201,3 +201,13 @@
 - `/worldbox debug audio waterfall anchors` —— 列出四个锚点的世界坐标。
 - `/worldbox debug audio waterfall probe <x> <y> <z>` —— 用绝对世界坐标算衰减，不用移动玩家，也不会改变实际播放。以某个锚点为起点，只把 y 加 72，应读到 `dist=72.00 vol=0.707 cutoff=3162.3 mix=0.500`；加 128 应为 `reason=out-of-range`、`vol=0.000`。
 - `/worldbox debug audio waterfall none` —— 验证无锚点时的模型读数（`active=false reason=no-waterfall`、`vol=0.000`），不会关掉当前瀑布声。
+
+=== Item 525: 远景装饰层整图真读把服务端线程堵死（1024 档看门狗判死）
+
+现象：1024 档 game-test job 唯一红，看门狗 dump 报 Server thread 已一条 tick 卡 180+ 秒（已走完 tick 142611、距上一条 200589 ms、CityBuilder 队列 0 格）。
+
+真凶：m5_sculpt_resends_heightmap → SculptService.submit/finishForward/resend → SandboxHeightmapSender.map(readWorld=true) → decorate 一百万列，每条列 surfaceOverrideId 调 getBlockState；沙盘刚 resetTerrain（4096 区块全丢），getBlockState 在服务端线程同步等区块生成（ServerChunkCache.getChunk → managedBlock 等 worldgen 线程），一条 tick 卡死。512 档 64 区块同路径在阈值内跑完，故只有 1024 红。
+
+修法（SandboxHeightmapSender.readOverrideId）：getBlockState 前先用 getChunkSource().getChunkNow(cx,cz) 判区块是否已生成，没生成就不读、不标记算过、返回旧值（没算过就是 NONE），等区块加载后下一次取图再补。与 SimHost.hazardAt / SandboxTreeIndex / SandboxBiomeTints 同一套非阻塞口径。已加载区块的读数与 512 档完全不变，所以 512 档不受影响。
+
+证据：run 51006477486（main，1024 档 job 唯一红），看门狗 dump 行 76248 起，Server thread id=46 TIMED_WAITING 栈为 Unsafe.park → BlockableEventLoop.waitForTasks → ServerChunkCache$MainThreadExecutor.managedBlock → c2me_base instrumentAwaitChunk → ServerChunkCache.getChunk → Level.getChunk → getBlockState → SandboxHeightmapSender.surfaceOverrideId:424 → cachedOverrideId:457 → readOverrideId:462 → decorate:381 → SculptService.resend:399 → submit:135 → m5_sculpt_resends_heightmap:207。

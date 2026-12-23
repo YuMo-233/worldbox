@@ -37,6 +37,11 @@ public final class PostFxLayer {
     private static long frames;
     private static boolean probeTint;
 
+    /** Item 522：run/worldbox-postfx-probe.flag 是否存在——每帧重读，删掉下一帧探针就关。 */
+    private static boolean probeFlag(Minecraft mc) {
+        return new File(mc.gameDirectory, "worldbox-postfx-probe.flag").exists();
+    }
+
     /** Item 446 拆分单：像素化后处理的固定像素格大小（一个艺术像素 = 4×4 物理像素，与近段像素档同口径）。 */
     private static final float PIXEL_POST_SCALE = 4.0F;
     /** 像素后处理接入状态的上次值：只在翻转时打一条日志（开关/光影来回切时的证据行）。 */
@@ -95,7 +100,8 @@ public final class PostFxLayer {
             chain.setUniform("FxTime", (float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
             chain.setUniform("DustParticles", ViewFx.dustParticles() ? 1.0F : 0.0F);
             chain.setUniform("GodRays", ViewFx.godRays() ? 1.0F : 0.0F);
-            chain.setUniform("Probe", (probeTint || ViewFx.probe()) ? 2.0F : 0.0F);
+            // Item 522：探针标志每帧重读（删掉 flag 下一帧就关），成品交付图才不会带紫块。
+            chain.setUniform("Probe", (probeFlag(mc) || ViewFx.probe()) ? 2.0F : 0.0F);
             // Item 446 拆分单：像素化后处理。开关（client.pixelPostFx）开 且 光影在用 时，
             // 链的最后一遍把整屏压成像素格 —— 在光影处理完画面之后作为最后一步接入；
             // 其余情况（开关关 / 不开光影）这一遍逐像素直通，结果与改动前一致。
@@ -112,7 +118,8 @@ public final class PostFxLayer {
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             frames++;
             if (frames == 1 || frames % 120 == 0) {
-                WorldBoxMod.LOGGER.info("[worldbox-postfx] frame n={} probe={} size={}x{}", frames, probeTint, target.width, target.height);
+                WorldBoxMod.LOGGER.info("[worldbox-postfx] frame n={} probe={} probeFlag={} size={}x{}",
+                        frames, probeFlag(mc) || ViewFx.probe(), probeTint, target.width, target.height);
             }
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);

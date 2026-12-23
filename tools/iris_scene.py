@@ -5,6 +5,10 @@
 等 Iris 兼容状态行 → 沙盘俯瞰远景区 → 沙盘近景 LOD 覆盖区 → 拍两张图。
 图只落盘不回看；判据交给 iris_gate.py。
 
+Item 522 返工：每个机位拍两张——门禁数值图（探针开，判据要 magenta_frac）落 SHOT_DIR/iris-*.png，
+成品交付图（探针关，画面无紫块）落 SHOT_DIR/deliver/iris-*.png。探针全程用客户端指令
+/worldbox view probe on|off 逐帧开关，不再靠 prep 放标志文件。
+
 光影包（MakeUp-UltraFast-9.6b）由 prep-iris.sh 放进 shaderpacks/ 并写 iris.properties。
 这里只验证：Iris 报告光影在跑、worldbox 的 `[iris-compat]` 兼容分支真走到、两张图非黑。
 """
@@ -21,6 +25,8 @@ BASE = "http://127.0.0.1:%d" % PORT
 OUT = os.environ.get("VB_OUT_DIR", "build/cloud-iris")
 SHOT_DIR = os.environ.get("VB_SHOT_DIR", os.path.join(OUT, "shots"))
 LOG_PATH = os.environ.get("VB_RUN_LOG", "run/client.log")
+# Item 522：成品交付图（摘掉后处理探针）单独放一个子目录，门禁图仍留在 SHOT_DIR 根下。
+DELIVER_DIR = os.path.join(SHOT_DIR, "deliver")
 WORLD = os.environ.get("IRIS_WORLD", "iris-compat")
 SEED = int(os.environ.get("IRIS_SEED", "20261218"))
 WAIT_COMPAT_SECONDS = int(os.environ.get("IRIS_WAIT_COMPAT_SECONDS", "420"))
@@ -108,6 +114,39 @@ def shot_to(path):
     return len(blob)
 
 
+def client_cmd(command):
+    """/worldbox view 是客户端指令（RegisterClientCommands），只能走 client.command 投递。"""
+    return http("/api/call", {"name": "client.command", "args": {"command": command}}, timeout=60)
+
+
+def log_count(needle):
+    try:
+        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read().count(needle)
+    except OSError:
+        return 0
+
+
+PROBE_FLAG = os.path.join(os.environ.get("VB_RUN_DIR", "run"), "worldbox-postfx-probe.flag")
+
+
+def set_probe(on):
+    """开关后处理探针（左上 1/4 染洋红）：放上/删掉 run/worldbox-postfx-probe.flag，等两秒让渲染读到。"""
+    try:
+        if on:
+            os.makedirs(os.path.dirname(PROBE_FLAG), exist_ok=True)
+            open(PROBE_FLAG, "w").close()
+            log("探针已打开（%s）", PROBE_FLAG)
+        elif os.path.exists(PROBE_FLAG):
+            os.remove(PROBE_FLAG)
+            log("探针已关闭（%s）", PROBE_FLAG)
+    except OSError as exc:  # noqa: BLE001
+        log("警告：切探针失败（%s）：%s", PROBE_FLAG, exc)
+        return False
+    time.sleep(2.0)
+    return True
+
+
 def decode_png(path):
     data = open(path, "rb").read()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -166,7 +205,7 @@ def decode_png(path):
 def frame_stats(path):
     width, height, bpp, rows, nbytes = decode_png(path)
     step = max(1, height // 180)
-    total = nonblack = lum_sum = 0
+    total = nonblack = lum_sum = water = blue = 0
     colors = set()
     for y in range(0, height, step):
         line = rows[y]
@@ -179,8 +218,13 @@ def frame_stats(path):
                 nonblack += 1
             lum_sum += lum
             colors.add((r >> 4, g >> 4, b >> 4))
+            if b >= r + 12 and b >= g + 4 and b >= 50 and lum <= 150:
+                water += 1
+            if b >= r + 8:
+                blue += 1
     return {"width": width, "height": height, "non_black": round(nonblack / max(1, total), 4),
-            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes}
+            "mean_lum": round(lum_sum / max(1, total), 2), "color_buckets": len(colors), "bytes": nbytes,
+            "water_frac": round(water / max(1, total), 4), "blue_frac": round(blue / max(1, total), 4)}
 
 
 def collect_evidence(text):
@@ -189,6 +233,7 @@ def collect_evidence(text):
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
         "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
         "ocean": [l for l in lines if "[worldbox-ocean]" in l][-20:],
+        "ocean_draw": [l for l in lines if "光影下画远景海面 LOD" in l][-20:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
@@ -244,12 +289,35 @@ def main():
         log("警告：没等到 active=true，仍拍图留证（gate 会判红）")
 
     shot_names = {}
-    tp(CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0)
-    time.sleep(20.0)
-    overview_path = os.path.join(SHOT_DIR, "iris-overview.png")
-    overview_bytes = shot_to(overview_path)
-    shot_names["overview"] = frame_stats(overview_path)
-    log("俯瞰图 %s（%d bytes）%s", overview_path, overview_bytes, shot_names["overview"])
+    deliver_paths = {}
+
+
+    def take_pair(kind, tp_args, settle, label):
+        """Item 522：同一机位拍两张——探针开 → 门禁图；探针关 → 成品交付图（画面干净）。"""
+        tp(*tp_args)
+        tp_resp = pcmd("tp @s %.2f %.2f %.2f %.1f %.1f" % tp_args)
+        log("%s机位 tp 请求=%s 回包=%s", label, "%.1f %.1f %.1f %.1f %.1f" % tp_args, str(tp_resp)[:160])
+        time.sleep(settle)
+        if not os.path.exists(PROBE_FLAG):
+            set_probe(True)
+        gate_path = os.path.join(SHOT_DIR, "iris-%s.png" % kind)
+        gate_bytes = shot_to(gate_path)
+        shot_names[kind] = frame_stats(gate_path)
+        log("%s门禁图 %s（%d bytes）%s", label, gate_path, gate_bytes, shot_names[kind])
+        if os.path.exists(PROBE_FLAG):
+            set_probe(False)
+        deliver_path = os.path.join(DELIVER_DIR, "iris-%s.png" % kind)
+        deliver_bytes = shot_to(deliver_path)
+        shot_names["deliver-" + kind] = frame_stats(deliver_path)
+        deliver_paths[kind] = os.path.abspath(deliver_path)
+        log("%s成品图 %s（%d bytes）%s", label, deliver_path, deliver_bytes,
+            shot_names["deliver-" + kind])
+        return gate_path
+
+
+    overview_path = take_pair("overview",
+                              (CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0),
+                              20.0, "俯瞰")
 
     # Item 384 Phase D：屏幕层领土日志留痕（gate 会认这行；控制帧预期缺席）。
     territory_line = wait_line_optional(re.compile(r"\[iris-territory\] screen=true[^\n]*"),
@@ -258,29 +326,43 @@ def main():
     wait_line_optional(re.compile(r"\[iris-compat\] terrain pass-through"),
                        45, "原版地形层放行留痕")
 
-    tp(CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0)
-    time.sleep(12.0)
-    near_path = os.path.join(SHOT_DIR, "iris-near.png")
-    near_bytes = shot_to(near_path)
-    shot_names["near"] = frame_stats(near_path)
-    log("近景图 %s（%d bytes）%s", near_path, near_bytes, shot_names["near"])
+    near_path = take_pair("near", (CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0), 12.0, "近景")
 
     # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
-    tp(CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0)
-    time.sleep(14.0)
-    sea_path = os.path.join(SHOT_DIR, "iris-sea.png")
-    sea_bytes = shot_to(sea_path)
-    shot_names["sea"] = frame_stats(sea_path)
-    log("海面图 %s（%d bytes）%s", sea_path, sea_bytes, shot_names["sea"])
+    sea_path = take_pair("sea", (CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0), 14.0, "海面")
 
-    # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
-    # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
-    tp(CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0)
-    time.sleep(14.0)
-    far_path = os.path.join(SHOT_DIR, "iris-far.png")
-    far_bytes = shot_to(far_path)
-    shot_names["far"] = frame_stats(far_path)
-    log("远海图 %s（%d bytes）%s", far_path, far_bytes, shot_names["far"])
+    # Item 522 返工 v3：远海机位挪进环带。上一版站在世界域之外（x=2112 > 域最远 1536），那里一滴水
+    # 都没有，画面是纯灰白雾/天，旧判据 b>=r+12 把浅蓝雾当水才 PASS（郁酱亲眼看图确认的假阳性）。
+    # 这一版站到环带内（1288 = 东缘外 276 格，z 32 贴环带南缘、朝正北看 = 沿环带长轴看出去近 1000 格），
+    # 高度 100＝离水面（y=66）34 格，yaw 180、pitch 8 小俯角：地平线压在画面上方，中段是 LOD 海面
+    # （渲染距离 320 格外那条平的水带），下半幅整片是近处原版水。画面里必须有真水，不再停在域外拍雾。
+    far_path = take_pair("far", (CENTER_X + 776.0, 100.0, CENTER_Z - 480.0, 180.0, 8.0), 14.0, "远海")
+
+    # Item 522 返工：LOD 海面 draw 调用留痕 + 环带生成留痕（gate 会认这两行，证明 LOD 水在画、环带水在生成）。
+    lod_draw = wait_line_optional(re.compile(r"\[worldbox\] 光影下画远景海面 LOD[^\n]*"),
+                                  30, "LOD 海面 draw 留痕 [worldbox]")
+    ocean_gen = wait_line_optional(re.compile(r"\[worldbox-ocean\] 环带海水已生成[^\n]*"),
+                                   30, "环带海水生成留痕 [worldbox-ocean]")
+
+    # Item 522 返工 v2：接缝机位。上一版站在棋盘东缘外 8 格、yaw 270、pitch -14，实测整张图是
+    # 棋盘草地＋雾（画面下半全是草、上半是发白天空），水面占比 0.037 —— 机位根本没对着海。
+    # 这一版挪到环带中央（1200 = 东缘外 176 格，z 512 在环带内），高度 86＝离水面（y=66）20 格，
+    # yaw 180 沿环带的 Z 方向平视、pitch 0（地平线正好落画面中线）：画面下半整片是水面，
+    # 近处 20-320 格是原版水方块，320 格外（渲染距离之外）是 LOD 海面，地平线附近那条 LOD 带
+    # 与近处原版水的衔接就是「接缝」。只取 0/180 这类沿环带的方向，不再用 270（实测对着棋盘）。
+    seam_path = take_pair("seam", (CENTER_X + 688.0, 86.0, CENTER_Z, 180.0, 0.0), 16.0, "接缝")
+
+    # Item 522 返工 v3：LOD 水体机位同样挪进环带。上一版站在世界域之外（x=1900 > 1536）回头拍，
+    # 画面和远海图几乎同一张纯雾（逐像素平均差 0.16/255），旧判据把浅蓝雾当水，也是假阳性。
+    # 这一版站到环带内（1288,32，贴环带南缘朝正北看 = 沿环带长轴约 992 格），高度 150＝离水面 84 格，
+    # yaw 180、pitch 22：按几何 LOD 海面（320~992 格那条平水带）落在画面中段且最厚，下半幅是近处原版水，
+    # 上方一条天＋地平线附近薄雾带。这一张专门证明 LOD 海面在光影下被画出来了。
+    lod_path = take_pair("lod", (CENTER_X + 776.0, 150.0, CENTER_Z - 480.0, 180.0, 22.0), 16.0, "LOD 水体")
+
+    # Item 522 返工 v2：近景原版水机位。上一版 pitch -55、yaw 270，实测水面只占 0.18、大半是棋盘
+    # 地形和雾。这一版同样站到环带中央（1200,512），高度 78＝离水面 12 格，俯角 75 直看水面：
+    # 画面整片是水面，脚下 12 格外就是 1 格水方块的原版水（与海面图同款俯角，但更近、更低）。
+    watenear_path = take_pair("watenear", (CENTER_X + 688.0, 78.0, CENTER_Z, 0.0, 75.0), 16.0, "近景原版水")
 
     log_text = read_tail()
     evidence = collect_evidence(log_text)
@@ -290,15 +372,22 @@ def main():
         "wait_compat_active": compat is not None,
         "territory_screen_seen": territory_line is not None,
         "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
-        "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
-                                                   "worldbox-postfx-probe.flag")),
-        "evidence": evidence,
-        "shot_paths": {"overview": os.path.abspath(overview_path),
-                       "near": os.path.abspath(near_path),
-                       "sea": os.path.abspath(sea_path),
-                       "far": os.path.abspath(far_path)},
-        "shots": shot_names,
-    }
+    "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
+    "worldbox-postfx-probe.flag")),
+    "evidence": evidence,
+    "shot_paths": {"overview": os.path.abspath(overview_path),
+    "near": os.path.abspath(near_path),
+    "sea": os.path.abspath(sea_path),
+    "far": os.path.abspath(far_path),
+    "seam": os.path.abspath(seam_path),
+    "lod": os.path.abspath(lod_path),
+    "watenear": os.path.abspath(watenear_path)},
+    "shots": shot_names,
+    "lod_draw_seen": lod_draw is not None,
+    "lod_draw_line": (lod_draw.group(0).strip() if lod_draw else ""),
+    "ocean_gen_seen": ocean_gen is not None,
+    "ocean_gen_line": (ocean_gen.group(0).strip() if ocean_gen else ""),
+}
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(report, handle, ensure_ascii=False, indent=2)

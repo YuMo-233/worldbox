@@ -457,14 +457,35 @@ public final class SandboxHeightmapSender {
         return readOverrideId(sandbox, index, x, topY, z);
     }
 
-    /** 真读一格方块，顺手记进缓存。<b>只许服务端线程调</b>（非服务端线程读区块会把两边一起堵死，理由见 {@code decorate}）。 */
+    /**
+     * 真读一格方块，顺手记进缓存。<b>只许服务端线程调</b>（非服务端线程读区块会把两边一起堵死，理由见 {@code decorate}）。
+     *
+     * <p><b>绝不阻塞</b>：这一列所在的区块还没生成时，这里连一格方块都不读。理由是
+     * {@code getBlockState} 会在服务端线程上同步等区块生成（{@code ServerChunkCache.getChunk →
+     * managedBlock}），而「整盘取图」一跑就是整块棋盘的列：1024 档 4096 个区块，沙盘刚重建时
+     * 一个都没上来，一条 tick 就能把服务端线程堵到看门狗判死（CI run 51006477486 的原文栈：
+     * {@code M5GameTest.m5_sculpt_resends_heightmap → SculptService.resend → SandboxHeightmapSender.map →
+     * decorate → surfaceOverrideId → Level.getBlockState → ServerChunkCache.getChunk}）。
+     * 所以这里只认 {@code getChunkNow} 已经拿得到的区块（跟 {@code SimHost.hazardAt}、
+     * {@code SandboxTreeIndex}、{@code SandboxBiomeTints} 同一套非阻塞口径）：区块没上来就这一列
+     * 照记「没算过」、抄缓存旧值（没算过就是 NONE），等区块加载后下一次取图 / 增量刷新再补。</p>
+     */
     private static byte readOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
+        if (sandbox.getChunkSource().getChunkNow(x >> 4, z >> 4) == null) {
+            return cachedOverrideValue(index);
+        }
         byte id = (byte) surfaceOverrideId(sandbox, x, topY, z);
         if (overrideComputed != null && index >= 0 && index < overrideComputed.length) {
             overrideIds[index] = id;
             overrideComputed[index] = true;
         }
         return id;
+    }
+
+    /** 缓存里这一列的旧值（没算过就是 {@link VoxelSurfaceOverride#NONE}）。区块没生成时的兜底读数。 */
+    private static byte cachedOverrideValue(int index) {
+        return overrideIds != null && index >= 0 && index < overrideIds.length
+                ? overrideIds[index] : VoxelSurfaceOverride.NONE;
     }
 
     /**

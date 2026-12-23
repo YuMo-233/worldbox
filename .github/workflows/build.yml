@@ -16,6 +16,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      # 手动触发时的测试范围：
+      #   auto = 照常交给 scripts/ci-scope.py 判定（默认，口径不变）；
+      #   full = 强制 512 + 1024 两档都跑，跳过判定。留给「判定把改动裁成 scoped、
+      #          可这片代码只有 1024 档才跑得出问题」的场合——Item 525 的远景高度图整盘真读就是：
+      #          改的是 far/，判定脚本按「far/ 没有对应单测包」裁成 scoped（只跑 512），
+      #          而 512 档压根压不到「整盘一百万列逐列真读」那条链。手动强制不省判据、不跳用例，
+      #          只是不让档位判定的启发式把最重的那一档挡在门外。
+      scope:
+        description: "测试范围：auto=按 ci-scope 判定，full=强制 512+1024"
+        type: choice
+        options: [auto, full]
+        default: auto
 
 # 手动触发（workflow_dispatch）的 run 不参与取消：
 #   - 它的 group 带 run_id 后缀，每次手动触发都是独立分组，既不会取消别人，也不会被别人取消；
@@ -194,6 +207,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.scope }}" = "full" ]; then
+            # 手动强制 full（见 workflow_dispatch.inputs.scope 注释）：不走判定，直接两档。
+            # tests 留空（判定脚本只把它当说明用，见下方打印「本轮 CI 口径」）。
+            {
+              echo "scope=full"
+              echo "sandboxes=[512,1024]"
+              echo "tests="
+              echo "note=手动触发强制 full（inputs.scope=full），跳过 ci-scope 判定。"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             # PR：对比目标分支。merge ref 上没有远端跟踪 ref，先显式 fetch 出来。
             BASE_REF="${{ github.base_ref }}"
