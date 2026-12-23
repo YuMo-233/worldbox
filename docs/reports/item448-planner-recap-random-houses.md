@@ -83,3 +83,15 @@ GameTest（生产 `CityPlanner`）兜底，不再有「死代码口径」。`Cit
 - 本机不起 JVM，验证全走云端 workflow：push → 512 game-test + visual → 数值自检。
 - 离线模拟器 `tools/sim_cityplanner.py`（`CityPlanner` 逐格 Python 复刻）已核对四档容量
   `{4,6,12,14}`、WFC 补位 5 栋，与生产 Java 行为一致。
+
+## 本轮续修（M6-4 抽查带 + 合并签名）
+
+- **M6-4 平台抽查带外移**：城墙是变半径多边形，Chebyshev 上限 `wallRadius+4`（tier2 = 49），塔楼再往外一格（+5）。
+  原抽查带从 `wallRadius+2+1 = 48` 起，整段压在城墙环上：墙基把柱子垫到环 base 再垒 2 格墙，
+  城 #1 探针 (328,298) 量到「建城前 76 建城后 82」，被误判成垫平台。抽查带改为 `wallRadius+6` 起
+  （52..56 共 5 圈、32 方向），三城候选点 60/45/30，远超 ≥4 阈值；阈值与 moved==0 判据未动。
+- **农田剔除补围栏**：`isFarmPatch` 增认 `OAK_FENCE`（Item 372 起农田可围栏，围栏下也垫土）。
+- **合并 main 后签名对齐**：Item 524 的 `prewarm/prewarmAsync` 预热调用旧 3 参签名，与本分支
+  随机房屋改造后的 4 参 `houseSeed/memoKey/generate` 在 merge ref 上语义冲突（文本无冲突、编译炸）。
+  `prewarm(cityId, tier, indices)`、`prewarmAsync(cityId, tier)` 一路把 cityId 传进缓存键，
+  预热键与 `place()` 键一致，不会退化成主线程同步生成。

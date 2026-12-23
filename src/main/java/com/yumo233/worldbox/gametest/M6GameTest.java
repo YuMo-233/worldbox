@@ -673,13 +673,15 @@ public class M6GameTest {
     }
 
     /**
-     * 「如果被垫了平台，会露出马脚」的那一圈列：紧贴城墙外（wallRadius(2)+3 起共 5 圈）、8 个方向，
-     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占城墙外缘一带）。
+     * 「如果被垫了平台，会露出马脚」的那一圈列：紧贴城墙外（wallRadius(2)+7 起共 5 圈）、32 个方向，
+     * 扣掉城墙（CityPlots.wallRadius(2) + 6 以内）与所有农田槽（tier2 共 4 块，占城墙外缘一带）。
+     * 城墙是变半径多边形，Chebyshev 上限是 wallRadius+4，塔楼再往外一格，所以抽查带必须从 +6 开始，
+     * 否则墙基垫方（把墙下柱子垫到环 base）会被误判成「城脚下垫平台」。
      * tier2 没有平台，这一圈本来就该是纯原始地形。
      */
     private static List<int[]> platformRing(int cx, int cz, int boardSize) {
         List<CityPlots.FarmSlot> farms = CityPlots.farmSlots(2, cx, cz);
-        int wallReach = CityPlots.wallRadius(2) + 2;
+        int wallReach = CityPlots.wallRadius(2) + 6;
         List<int[]> out = new ArrayList<>();
         // Item 448 返工：建成区半径从 10/16/42/62 抬到 36/41/66/82，原来写死的 24~28 圈整圈落在
         // 城墙内，被 wallReach 扣光 → 抽查带 0 列。改成贴着城墙外缘取样，半径跟着 tier 走。
@@ -739,14 +741,15 @@ public class M6GameTest {
                 || block == Blocks.DIRT_PATH || block == Blocks.GRAVEL;
     }
 
-    /** 探针附近（±3 格、高度 ±3）有耕地/小麦/干草垛/枯枝/粗土，判定为农田片区。 */
+    /** 探针附近（±3 格、高度 ±3）有耕地/小麦/干草垛/枯枝/粗土/农田围栏（Item 372 起农田可围栏），判定为农田片区。 */
     private static boolean isFarmPatch(ServerLevel sandbox, int x, int z, int yRef) {
         for (int dz = -3; dz <= 3; dz++) {
             for (int dx = -3; dx <= 3; dx++) {
                 for (int y = yRef - 3; y <= yRef + 3; y++) {
                     var block = sandbox.getBlockState(new BlockPos(x + dx, y, z + dz)).getBlock();
                     if (block == Blocks.FARMLAND || block == Blocks.WHEAT || block == Blocks.HAY_BLOCK
-                            || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT) {
+                            || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT
+                            || block == Blocks.OAK_FENCE) {
                         return true;
                     }
                 }

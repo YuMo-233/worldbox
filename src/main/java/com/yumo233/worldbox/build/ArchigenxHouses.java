@@ -80,10 +80,10 @@ public final class ArchigenxHouses {
             });
 
     /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。 */
-    private static final Set<Integer> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
 
     /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。 */
-    private static final ConcurrentHashMap<Integer, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
 
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
@@ -124,17 +124,16 @@ public final class ArchigenxHouses {
      * 所以第一栋在调用线程同步生成先把 session 装好，其余栋才是对已装载 session 的并发推理
      * （{@code OrtSession.run} 线程安全）。</p>
      */
-    public static void prewarm(int tier, int[] indices) {
+    public static void prewarm(int cityId, int tier, int[] indices) {
         if (indices == null || indices.length == 0) {
             return;
         }
         // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
-        awaitPending(tier);
+        awaitPending(prewarmKey(tier, cityId));
         String templateId = templateId(tier);
-        int facadeWidth = primaryFacadeWidth(templateId);
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
-            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth))) {
+            if (!GENERATED.containsKey(memoKey(tier, cityId, index, facadeWidthFor(templateId, tier, cityId, index)))) {
                 missing.add(index);
             }
         }
@@ -143,18 +142,20 @@ public final class ArchigenxHouses {
         }
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
-        GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth),
-                k -> generate(houseSeed(tier, first), templateId, tier));
+        int firstWidth = facadeWidthFor(templateId, tier, cityId, first);
+        GENERATED.computeIfAbsent(memoKey(tier, cityId, first, firstWidth),
+                k -> generate(houseSeed(tier, cityId, first), templateId, tier, firstWidth));
         if (missing.size() == 1) {
             return;
         }
         List<Future<?>> futures = new ArrayList<>(missing.size() - 1);
         for (int i = 1; i < missing.size(); i++) {
             int index = missing.get(i);
-            long key = memoKey(tier, index, facadeWidth);
-            long seed = houseSeed(tier, index);
+            int width = facadeWidthFor(templateId, tier, cityId, index);
+            long key = memoKey(tier, cityId, index, width);
+            long seed = houseSeed(tier, cityId, index);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier))));
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier, width))));
         }
         try {
             for (Future<?> f : futures) {
@@ -184,9 +185,10 @@ public final class ArchigenxHouses {
      * 自己的地形活；等 buildHouses 再 {@link #prewarm} 收尾时推理早已进缓存，主线程那一 tick 不再付
      * ONNX 的账。几何与逐栋串行完全一致（同一个 {@link #generate}、同一套缓存键），产品外观/生成质量不变。</p>
      */
-    public static void prewarmAsync(int tier) {
+    public static void prewarmAsync(int cityId, int tier) {
         int t = Math.max(1, Math.min(4, tier));
-        if (!PREWARMED_TIERS.add(t)) {
+        long pwKey = prewarmKey(t, cityId);
+        if (!PREWARMED_TIERS.add(pwKey)) {
             return;
         }
         int cap = CityPlots.HOUSE_CAP[t];
@@ -194,24 +196,30 @@ public final class ArchigenxHouses {
             return;
         }
         String templateId = templateId(t);
-        int facadeWidth = primaryFacadeWidth(templateId);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
-        GENERATED.computeIfAbsent(memoKey(t, 0, facadeWidth),
-                k -> generate(houseSeed(t, 0), templateId, t));
+        int firstWidth = facadeWidthFor(templateId, t, cityId, 0);
+        GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth),
+                k -> generate(houseSeed(t, cityId, 0), templateId, t, firstWidth));
         List<Future<?>> futures = new ArrayList<>(cap);
         for (int index = 1; index < cap; index++) {
             int idx = index;
-            long key = memoKey(t, idx, facadeWidth);
-            long seed = houseSeed(t, idx);
+            int width = facadeWidthFor(templateId, t, cityId, idx);
+            long key = memoKey(t, cityId, idx, width);
+            long seed = houseSeed(t, cityId, idx);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t))));
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t, width))));
         }
-        PENDING_PREWARM.put(t, futures);
+        PENDING_PREWARM.put(pwKey, futures);
+    }
+
+    /** Item 524 预热账本键：(tier, cityId) 组合，避免同城不同 id 或同档不同城互踩。 */
+    private static long prewarmKey(int tier, int cityId) {
+        return ((long) tier << 32) | (cityId & 0xFFFFFFFFL);
     }
 
     /** Item 524：等这一档的后台预热跑完；失败/中断照样当场抛，绝不留半热缓存。 */
-    private static void awaitPending(int tier) {
-        List<Future<?>> pending = PENDING_PREWARM.remove(tier);
+    private static void awaitPending(long pwKey) {
+        List<Future<?>> pending = PENDING_PREWARM.remove(pwKey);
         if (pending == null) {
             return;
         }
