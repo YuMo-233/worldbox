@@ -42,7 +42,7 @@ class EventTierTest {
     @Test
     void allShowsEverything() {
         for (SimEventKind kind : SimEventKind.values()) {
-            assertTrue(EventTier.Preset.ALL.shows(kind), kind);
+            assertTrue(EventTier.Preset.ALL.shows(kind), kind + " 应该出现在全部档");
         }
     }
 
