@@ -452,6 +452,16 @@ public final class SimRules {
     public static final int MAX_ALLIANCE_NAME_CHARS = 24;
 
     /**
+     * 城名最大长度（字符，不是字节）。政令级改名（Item 538）用它卡上限：
+     * 存盘按字节 128 截（{@code SimStateRecord.MAX_NAME_BYTES}），16 个汉字 = 48 字节，
+     * 离上限还很远，读档不会因为改名而读不出来。
+     */
+    public static final int MAX_CITY_NAME_CHARS = 16;
+
+    /** 国号最大长度（字符，不是字节）。同样按 16 字卡上限，理由见 {@link #MAX_CITY_NAME_CHARS}。 */
+    public static final int MAX_POLITY_NAME_CHARS = 16;
+
+    /**
      * 要求附庸时的兵力门槛：对方总兵力必须 &le; 自己总兵力的这个倍数。
      * 取 0.5 对应工单「对方总兵力 ≤ 自己总兵力的 50%」。
      */

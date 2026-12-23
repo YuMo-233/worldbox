@@ -82,6 +82,15 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     /** Item 493：虫灾。 */
     public static final String KEY_DISASTER_SWARM = "worldbox.log.disaster_swarm";
 
+    /** Item 538：改名城，params 依次是旧名、新名。 */
+    public static final String KEY_CITY_RENAMED = "worldbox.log.city_renamed";
+    /** Item 538：改国号，params 依次是旧国号、新国号。 */
+    public static final String KEY_POLITY_RENAMED = "worldbox.log.polity_renamed";
+    /** Item 538：迁都，params 依次是旧都城名、新都城名。 */
+    public static final String KEY_CAPITAL_MOVED = "worldbox.log.capital_moved";
+    /** Item 538：弃城，params 依次是弃掉的城名。 */
+    public static final String KEY_CITY_ABANDONED = "worldbox.log.city_abandoned";
+
     private static final Object[] NO_PARAMS = new Object[0];
 
     public SimEvent {
@@ -122,6 +131,10 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case DISASTER_DROUGHT -> KEY_DISASTER_DROUGHT;
             case DISASTER_FLOOD -> KEY_DISASTER_FLOOD;
             case DISASTER_SWARM -> KEY_DISASTER_SWARM;
+            case CITY_RENAMED -> KEY_CITY_RENAMED;
+            case POLITY_RENAMED -> KEY_POLITY_RENAMED;
+            case CAPITAL_MOVED -> KEY_CAPITAL_MOVED;
+            case CITY_ABANDONED -> KEY_CITY_ABANDONED;
         };
     }
 

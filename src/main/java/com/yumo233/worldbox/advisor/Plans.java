@@ -50,12 +50,17 @@ public final class Plans {
 
     private record Undo(int cityId, CityPolicy previous) {}
 
+    /** Item 538：调兵的可撤销记录 —— 记下令之前这支军队的目标城，撤销时原样调回去。 */
+    private record UndoArmy(int armyId, int previousTargetCityId) {}
+
     private static final class Plan {
         final UUID playerId;
         final int polityId;
         final String title;
         final List<Step> steps;
         final List<Undo> undo = new ArrayList<>();
+        /** 调兵撤销记录，跟 {@link #undo} 分开：城策和调兵回退方式不一样。 */
+        final List<UndoArmy> undoArmy = new ArrayList<>();
         int next;
         long lastDay;
         int lastCityId;
@@ -136,6 +141,9 @@ public final class Plans {
             Step step = new Step(raw.kind(), resolve(raw.args(), plan.lastCityId), raw.label());
             if (AiActionService.KIND_SET_CITY_POLICY.equals(step.kind())) {
                 recordUndo(sim, plan, step);
+            } else if (AiActionService.KIND_ORDER_ARMY.equals(step.kind())) {
+                // Item 538：调兵也记一笔可撤销的（记下军令前的目标城，撤销时原样调回去）。
+                recordUndoArmy(sim, plan, step);
             }
             Outcome outcome;
             try {
@@ -196,6 +204,25 @@ public final class Plans {
                 plan.undo.add(new Undo(id, city.policy));
             }
         }
+    }
+
+    /**
+     * Item 538：给调兵记撤销底账。参数是 {@code (armyId, targetCityId)}，目标城 id 可能为 0（原地驻守）；
+     * 记的是**下令之前**这支军队实际的目标城，所以军队已经不在了就什么都不记（撤不回也就不必假装能撤回）。
+     */
+    private static void recordUndoArmy(SimControl sim, Plan plan, Step step) {
+        if (step.args().size() < 2) {
+            return;
+        }
+        Integer armyId = parseInt(step.args().get(0));
+        if (armyId == null || armyId <= 0) {
+            return;
+        }
+        com.yumo233.worldbox.sim.Army army = sim.army(armyId);
+        if (army == null) {
+            return;
+        }
+        plan.undoArmy.add(new UndoArmy(armyId, army.targetCityId));
     }
 
     private static Integer parseInt(String raw) {
@@ -259,18 +286,36 @@ public final class Plans {
                 }
             }
         }
+        // Item 538：调兵类的撤销 = 把军队原样调回军令前的目标城（真回退，不是装样子）。
+        int recalled = 0;
+        int recallFailed = 0;
+        if (sim != null) {
+            for (int i = plan.undoArmy.size() - 1; i >= 0; i--) {
+                UndoArmy u = plan.undoArmy.get(i);
+                try {
+                    sim.orderArmy(u.armyId, u.previousTargetCityId);
+                    recalled++;
+                } catch (RuntimeException e) {
+                    recallFailed++;
+                }
+            }
+        }
         int left = Math.max(0, plan.steps.size() - plan.next);
         StringBuilder sb = new StringBuilder("已撤销长线计划「").append(plan.title).append("」：剩下的 ")
                 .append(left).append(" 步不做了");
         if (restored > 0) {
             sb.append("，把 ").append(restored).append(" 座城的城策改回原样");
         }
-        if (failed > 0) {
-            sb.append("，另有 ").append(failed).append(" 座城没改回");
+        if (recalled > 0) {
+            sb.append("，把 ").append(recalled).append(" 支在外面的军队调回原地");
         }
-        int irreversible = plan.next - restored;
+        if (failed > 0 || recallFailed > 0) {
+            sb.append("，").append(failed + recallFailed).append(" 件没改回");
+        }
+        // 撤不回的步：建城/发信/改名这类改世界的动作（含调兵里已经解散的那几支），明说，不假装撤了。
+        int irreversible = plan.next - restored - recalled - recallFailed;
         if (irreversible > 0) {
-            sb.append("；已经办成的 ").append(irreversible).append(" 步（建城/调兵等）撤不回，保持现状");
+            sb.append("；已经办成的 ").append(irreversible).append(" 步（建城/发信/改名等）撤不回，保持现状");
         }
         sb.append("。");
         return sb.toString();

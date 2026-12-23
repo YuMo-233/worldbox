@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.net.CommandReceiptPayload;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,6 +30,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * 把 {@link SandboxSim} 挂到一个 {@link MinecraftServer} 上。契约 §「SimHost」定稿。
@@ -382,6 +385,11 @@ public final class SimHost {
             if (server != null && server.getPlayerList() != null) {
                 server.getPlayerList().broadcastSystemMessage(
                         net.minecraft.network.chat.Component.literal(line), false);
+                // Item 538 P0-b：沙盘维度里原版聊天是藏起来的，公告同时推一遍左下角 HUD，
+                // 改名 / 迁都 / 弃城这种「玩家当场就该看见」的事才算真的看见了。
+                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                    pushHudNotice(player, line);
+                }
             }
         }
     }
@@ -513,7 +521,32 @@ public final class SimHost {
                     : server.getPlayerList().getPlayer(notice.playerId());
             if (player != null) {
                 player.sendSystemMessage(net.minecraft.network.chat.Component.literal(notice.message()));
+                // Item 538 P0-b：沙盘维度里原版聊天是藏起来的，光发 systemMessage 玩家看不见；
+                // 同一句再走一遍命令回执通道（左下角 HUD，画在最上层），
+                // 条件待办（when_day / when_troops 到点执行）与计划进度才算真的到人眼前，而不只是躺在日志里。
+                pushHudNotice(player, notice.message());
             }
+        }
+    }
+
+    /**
+     * Item 538 P0-b：把一句待办 / 计划进度推到玩家左下角的 HUD 上（跟命令回执同一条通道）。
+     *
+     * <p>只在通道确实注册好、玩家确实连着的时候发；没发出去只记一行日志，
+     * 绝不因为 HUD 推不出去就把模拟本身拖住。</p>
+     */
+    private static void pushHudNotice(ServerPlayer player, String message) {
+        if (player == null || message == null || message.isBlank()) {
+            return;
+        }
+        try {
+            if (!NetworkRegistry.hasChannel(
+                    player.connection, CommandReceiptPayload.TYPE.id())) {
+                return;
+            }
+            PacketDistributor.sendToPlayer(player, new CommandReceiptPayload("待办 " + message, true));
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] pending order HUD push failed", e);
         }
     }
 

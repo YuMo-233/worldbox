@@ -69,5 +69,13 @@ public enum SimEventKind {
     /** Item 493：涝灾。params 依次是半径、死亡人数、冲毁城墙段数。 */
     DISASTER_FLOOD,
     /** Item 493：虫灾。params 依次是半径、死亡人数、落地蝗群只数。 */
-    DISASTER_SWARM
+    DISASTER_SWARM,
+    /** 政令级（Item 538）：改名城。params 依次是旧名、新名。 */
+    CITY_RENAMED,
+    /** 政令级（Item 538）：改国号。params 依次是旧国号、新国号。 */
+    POLITY_RENAMED,
+    /** 政令级（Item 538）：迁都。params 依次是旧都城名、新都城名。 */
+    CAPITAL_MOVED,
+    /** 政令级（Item 538）：弃城。params 依次是弃掉的城名。 */
+    CITY_ABANDONED
 }

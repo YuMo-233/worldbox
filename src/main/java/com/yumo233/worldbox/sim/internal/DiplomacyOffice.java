@@ -1071,7 +1071,8 @@ public final class DiplomacyOffice {
 
     // ---------------------------------------------------------------- 公告
 
-    private void announce(String line) {
+    /** 往公告队列里塞一条（item 538：改名 / 迁都 / 弃城的播报也走这里）。 */
+    void announce(String line) {
         announcements.add(line);
     }
 
