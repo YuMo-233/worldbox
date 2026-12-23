@@ -25,6 +25,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -840,4 +841,110 @@ public class CityBuildGameTest {
         }
     }
 
+    /**
+     * Item 537-C：城界里的树整棵清掉、并记进账本；拆城时原样还回去。
+     *
+     * <p>合成世界没有天然树，这里在城界内手动立一根原木柱（占的格子挑规划里空着的列，区块必须已经加载），
+     * 建城跑完后断言一根不剩；再拆城，断言原木回到原处（账本按格记账才能还原）。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void city_clears_trees_inside_and_restores_on_removal(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        CityBuilder.setPersistenceEnabled(false);
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        SimControl sim = SimHost.control(server);
+        SimStateRecord simBefore = sim.currentState();
+        // 先把前面用例留下的城还原、账本清空：别人清过的树格 owner 还挂着，本用例会被当成「归别的城」跳过。
+        CityBuilder.clearAll(server);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        // 用 findFreeSpot 找空地：别的用例会在同一沙盘里留城，固定坐标会撞「已经有城」。
+        int[] spot = findFreeSpot(sim, params.size());
+        int x = spot[0];
+        int z = spot[1];
+        try {
+            int cityId = forceCity(server, x, z, 250);
+            CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
+            helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
+            int radius = CityPlots.platformRadius(plan.tier());
+            int tx = 0;
+            int tz = 0;
+            int ty = 0;
+            // 挑一列：区块已在手上、规划在这几格上空着（树既不会被城块顶掉，也不会顶掉城墙）。
+            for (int ring = 2; ring < radius - 1 && ty == 0; ring++) {
+                for (int sx = -1; sx <= 1 && ty == 0; sx += 2) {
+                    for (int sz = -1; sz <= 1 && ty == 0; sz += 2) {
+                        int cx = x + sx * ring;
+                        int cz = z + sz * ring;
+                        if (sandbox.getChunkSource().getChunkNow(cx >> 4, cz >> 4) == null) {
+                            continue;
+                        }
+                        int base = sandbox.getHeight(Heightmap.Types.WORLD_SURFACE, cx, cz) + 1;
+                        boolean free = true;
+                        for (int dy = 0; dy < 3; dy++) {
+                            if (plan.at(cx, base + dy, cz) != null) {
+                                free = false;
+                                break;
+                            }
+                        }
+                        if (!free) {
+                            continue;
+                        }
+                        tx = cx;
+                        tz = cz;
+                        ty = base;
+                    }
+                }
+            }
+            helper.assertTrue(ty != 0, "城界里找不到能立树的空列");
+            Set<Long> tree = new LinkedHashSet<>();
+            for (int dy = 0; dy < 3; dy++) {
+                tree.add(BlockPos.asLong(tx, ty + dy, tz));
+            }
+            BlockState log = Blocks.OAK_LOG.defaultBlockState();
+            // 先把这座城拆掉、账本清干净：建造器只在「城刚建好」那几帧扫一次树，
+            // 城还挂在账上的话，刚立起来的树没人再扫，永远留在城里。
+            CityBuilder.clearAll(server);
+            for (long key : tree) {
+                sandbox.setBlock(BlockPos.of(key), log, 3);
+            }
+            LOGGER.info("[worldbox-gametest] 城#{} 界内立了{}格原木，起点 ({},{},{})", cityId, tree.size(), tx, ty, tz);
+            int ticks = 0;
+            for (; ticks < 200; ticks++) {
+                CityBuilder.tick(server, sandbox, sim);
+                pumpChunks(sandbox);
+                boolean cleared = true;
+                for (long key : tree) {
+                    if (!sandbox.getBlockState(BlockPos.of(key)).isAir()) {
+                        cleared = false;
+                        break;
+                    }
+                }
+                if (cleared) {
+                    break;
+                }
+            }
+            for (long key : tree) {
+                BlockPos pos = BlockPos.of(key);
+                helper.assertTrue(sandbox.getBlockState(pos).isAir(),
+                        "城界里的树没清干净：" + pos + " 还是 " + sandbox.getBlockState(pos));
+            }
+            LOGGER.info("[worldbox-gametest] 城内树已清除，用了{}帧", ticks);
+            CityBuilder.clearAll(server);
+            int restored = 0;
+            for (long key : tree) {
+                if (sandbox.getBlockState(BlockPos.of(key)).equals(log)) {
+                    restored++;
+                }
+            }
+            helper.assertTrue(restored == tree.size(),
+                    "拆城后树没还原：还原 " + restored + "/" + tree.size() + " 格");
+            LOGGER.info("[worldbox-gametest] PASS {}", "city_clears_trees_inside_and_restores_on_removal");
+            helper.succeed();
+        } finally {
+            CityBuilder.clearAll(server);
+            sim.restoreState(simBefore);
+        }
+    }
 }

@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +30,7 @@ import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -42,6 +44,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -884,6 +887,14 @@ public final class CityBuilder {
                 state.dirty = true;
             }
         }
+        // 城内树清除：平台/建成区里的树必须整棵清掉并记账，否则平台一削它们就悬空。
+        for (Integer id : alive) {
+            CityRecord rec = state.cities.get(id);
+            if (rec == null || rec.plan == null || rec.version == 0) {
+                continue;
+            }
+            scanVegetation(sandbox, state, rec);
+        }
         List<Integer> gone = new ArrayList<>();
         for (Integer id : state.cities.keySet()) {
             if (!alive.contains(id)) {
@@ -930,7 +941,7 @@ public final class CityBuilder {
             houseTemplate = ArchigenxHouses.defaultTemplateId(city.tier);
         }
         // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
-        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。        ArchigenxHouses.prewarmAsync(houseTemplate, city.id, city.tier);
+        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。        ArchigenxHouses.prewarmAsync(houseTemplate, city.id, city.tier);
 
         LOGGER.info("[worldbox] 城#{} 群系模板={}（tier {}）", city.id, houseTemplate, city.tier);
         int half = CityLayout.wallRadius(city.tier) + 12;
@@ -977,6 +988,9 @@ public final class CityBuilder {
         rec.version++;
         long version = rec.version;
         Map<Long, BlockState> target = plan.blocks();
+        // 版本翻过号了：上一轮排过、还没落笔的清植被单子按新版本重排一遍，
+        // 否则会被 drain 的「版本不匹配」丢掉，树就留在平台上。
+        requeueVegetation(state, rec, version, target);
 
         // 用基本类型数组而不是 List<Long>：tier4 一次就是 6 万条，装箱 + 归并排序能占到
         // 重规划耗时的不小一块（实测 12 ms → 5 ms）。
@@ -984,6 +998,10 @@ public final class CityBuilder {
         int removalCount = 0;
         for (long pos : rec.placed.keySet()) {
             if (!target.containsKey(pos)) {
+                if (rec.vegetation.contains(pos)) {
+                    // 这格是这座城自己清掉的树：重规划不许把它还回去，否则每改一次布局树就复活一次。
+                    continue;
+                }
                 removals[removalCount++] = pos;
             }
         }
@@ -1036,6 +1054,129 @@ public final class CityBuilder {
         if (skippedOwner > 0) {
             LOGGER.info("[worldbox] 城#{} 的布局有 {} 格压在别的城头上（那些格子让给先铺的那座城），本次共规划 {} 格",
                     rec.cityId, skippedOwner, target.size());
+        }
+    }
+
+    /** 每 tick 每座城最多扫几个区块的树：扫完一座城的外圈只要几个 tick。 */
+    private static final int VEGETATION_CHUNKS_PER_TICK = 6;
+    /** 树离地面往上最多扫这么多格：超过这个高度的方块当建筑，不当树。 */
+    private static final int VEGETATION_SCAN_HEIGHT = 24;
+    /** 平台/建成区往外再多扫几格：树冠是斜着长出去的，边界不能贴着建筑边缘。 */
+    private static final int VEGETATION_MARGIN = 2;
+
+    /**
+     * 版本翻过号之后重排清植被的单子：上一版本排过、还没落笔的 AIR 会被 drain 按版本丢掉，
+     * 不重排的话这些树就永远留在平台上。计划方块优先（那些格子按规划走，不清）。
+     */
+    private static void requeueVegetation(State state, CityRecord rec, long version,
+                                          Map<Long, BlockState> target) {
+        if (rec.vegetation.isEmpty()) {
+            return;
+        }
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (Long pos : rec.vegetation) {
+            if (target.containsKey(pos) || rec.placed.get(pos) == air) {
+                continue;
+            }
+            Integer owner = state.owner.get(pos);
+            if (owner != null && owner != rec.cityId) {
+                continue;
+            }
+            state.queue.addLast(new Change(pos, air, flagsFor(air), rec.cityId, version, true));
+        }
+    }
+
+    /**
+     * 扫掉城市范围里的树：树干、树叶一格一格清，按和计划方块同一个通道进账（original 记原方块、
+     * placed 记空气），所以拆城时整棵树能原样长回来，重规划也不会让树复活。
+     *
+     * <p>每 tick 每座城只扫固定个数的区块，区块还没上线就跳过（不自己 getChunk 抢配额），
+     * 下个 tick 接着扫，扫过的区块不再重复扫。</p>
+     */
+    private static void scanVegetation(ServerLevel level, State state, CityRecord rec) {
+        CityLayout.Plan plan = rec.plan;
+        // 扫描范围以城中心为基准：平台是围着城中心生成的方形（tier3/4），低阶城没有平台、按建成区半径算。
+        int radius = CityPlots.platformRadius(plan.tier());
+        if (plan.platform() == null) {
+            radius = Math.max(radius, CityPlots.buildRadius(plan.tier()));
+        }
+        int x0 = rec.centerX - radius - VEGETATION_MARGIN;
+        int z0 = rec.centerZ - radius - VEGETATION_MARGIN;
+        int x1 = rec.centerX + radius + VEGETATION_MARGIN;
+        int z1 = rec.centerZ + radius + VEGETATION_MARGIN;
+        int cx0 = x0 >> 4;
+        int cx1 = x1 >> 4;
+        int cz0 = z0 >> 4;
+        int cz1 = z1 >> 4;
+        int budget = VEGETATION_CHUNKS_PER_TICK;
+        for (int cz = cz0; cz <= cz1 && budget > 0; cz++) {
+            for (int cx = cx0; cx <= cx1 && budget > 0; cx++) {
+                long key = ChunkPos.asLong(cx, cz);
+                if (rec.vegetationChunks.contains(key)) {
+                    continue;
+                }
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    continue;   // 区块没上线：下个 tick 再扫，不自己造区块
+                }
+                budget--;
+                rec.vegetationChunks.add(key);
+                clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
+            }
+        }
+    }
+
+    /** 扫一个已上线区块：逐列从顶往下找树，命中的一格一格清掉（计入植被清单）。 */
+    private static void clearVegetationChunk(ServerLevel level, State state, CityRecord rec, LevelChunk chunk,
+                                             int x0, int z0, int x1, int z1) {
+        int baseX = chunk.getPos().getMinBlockX();
+        int baseZ = chunk.getPos().getMinBlockZ();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int lz = 0; lz < 16; lz++) {
+            int wz = baseZ + lz;
+            if (wz < z0 || wz > z1) {
+                continue;
+            }
+            for (int lx = 0; lx < 16; lx++) {
+                int wx = baseX + lx;
+                if (wx < x0 || wx > x1) {
+                    continue;
+                }
+                int top = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, lx, lz);
+                if (top <= 0) {
+                    continue;
+                }
+                int ground = rec.terrain.groundY(wx, wz);
+                // 树干根部坐在「实际地表」上。平台可能切进山坡，实际地表会低于生成地形，
+                // 这时顶面又确实是树，就把下界跟着往下挪，别把树根留在城里（留一截树桩）。
+                int floor = Math.max(ground, top - VEGETATION_SCAN_HEIGHT);
+                if (top > ground) {
+                    BlockState atTop = chunk.getBlockState(pos.set(lx, top, lz));
+                    if (atTop.is(BlockTags.LOGS) || atTop.is(BlockTags.LEAVES)) {
+                        floor = Math.min(floor, top - VEGETATION_SCAN_HEIGHT);
+                    }
+                }
+                for (int y = top; y > floor; y--) {
+                    BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
+                    if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
+                        continue;
+                    }
+                    long key = BlockPos.asLong(wx, y, wz);
+                    if (rec.plan != null && rec.plan.at(wx, y, wz) != null) {
+                        // 这格本来就是规划方块（可能是长在平台上的建筑），不清。
+                        continue;
+                    }
+                    if (!rec.vegetation.add(key)) {
+                        continue;   // 已经清过了
+                    }
+                    Integer owner = state.owner.get(key);
+                    if (owner != null && owner != rec.cityId) {
+                        continue;   // 已经归别的城了
+                    }
+                    state.queue.addLast(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
+                }
+            }
         }
     }
 
@@ -1561,6 +1702,10 @@ public final class CityBuilder {
         final Map<Long, BlockState> original = new HashMap<>();
         CachedTerrain terrain;
         CityLayout.Plan plan;
+        /** 这座城自己清掉的植被格：重规划不许把这些格子还回去（否则树会复活），拆城时照这个名单还原。 */
+        final Set<Long> vegetation = new LinkedHashSet<>();
+        /** 已经扫过的区块（清过的树不会再扫一遍）。 */
+        final Set<Long> vegetationChunks = new LinkedHashSet<>();
         int centerX;
         int centerZ;
         long fingerprint = Long.MIN_VALUE;
