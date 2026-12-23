@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import time
 
@@ -270,14 +271,25 @@ def closeup_cams(fh, spot):
 
 def take_best(name, cams, tries=1):
     best = None
-    for cam in cams:
-        st = take(name, cam, tries=tries)
+    best_part = None
+    for i, cam in enumerate(cams):
+        part = "cand-%d-%s" % (i, name)
+        st = take(part, cam, tries=tries)
         score = st.get("non_black", 0) if isinstance(st, dict) else 0
         if best is None or score > best.get("non_black", 0):
             best = st
+            best_part = part
         if score >= 0.7:
             break
-    return best
+    final = os.path.join(SHOT_DIR, name)
+    if best_part and os.path.exists(os.path.join(SHOT_DIR, best_part)):
+        shutil.copyfile(os.path.join(SHOT_DIR, best_part), final)
+    if best is not None:
+        best["file"] = name
+        best["camera"] = best.get("camera") or (cams[0] if cams else None)
+        if os.path.exists(final):
+            best["wood"] = wood_fractions(final)
+    return best or {"error": "no-cam"}
 
 def main():
     os.makedirs(OUT, exist_ok=True)
