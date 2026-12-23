@@ -27,6 +27,8 @@ GROW_WAIT = float(os.environ.get("VB_GROW_WAIT", "240"))
 FILL_HALF = 40                                       # 81x81x4(y64..67)=26244 < 32768 上限
 FILL_Y0, FILL_Y1 = 64, 67                            # 必须盖到 y=67（CityBuilder 在 seaLevel+1 采群系）
 MIN_CITY_GAP = 300                                   # 三座新城互相间距（settleMinDistance 默认 100，留余量）
+# 建城成功时立刻抓的「群系模板」日志：成长日志会把这条挤出日志尾窗，必须当场读。
+FOUND_TEMPLATE = {}
 
 # (tag, 群系 key, 期望模板)；plains 是对照组，不走群系模板
 REGIONS = [
@@ -120,6 +122,13 @@ def found_with_biome(tag, biome_key, anchors, used, polity):
             continue
         res = try_found(cand, polity, POP, tag)
         if res:
+            cid0 = res[0]
+            tpl0 = None
+            for m in BIOME_TPL.finditer(S.read_tail()):
+                if int(m.group(1)) == cid0:
+                    tpl0 = m.group(2)
+            FOUND_TEMPLATE[cid0] = tpl0
+            S.log("%s 落城即刻群系模板=%s", tag, tpl0)
             return res
         S.log("%s 候选 @(%d,%d) 建城被拒，换下一个", tag, cand[0], cand[1])
     raise SystemExit("%s 建城失败（试遍候选点 %d 个）" % (tag, tried))
@@ -231,23 +240,44 @@ def take(name, cam, tries=3):
     return st
 
 
-def closeup_cam(fh, spot):
+def closeup_cams(fh, spot):
+    # 单个机位容易拍到暗处（树荫/山壁/背光），改为给出一组候选机位，逐张试拍取最亮。
     if fh:
         cx, cz, fy = fh["cx"], fh["cz"], fh["y"]
         facing = (fh.get("door") or "").lower()
     else:
         cx, cz, fy, facing = spot[0] + 4, spot[1] + 4, S.SEA_LEVEL, ""
-    d = 8.0
+    cams = []
+    def push(dx, dz, yaw, d=8.0, h=3.0, pitch=16.0):
+        cams.append({"x": cx + 0.5 + dx, "y": fy + h, "z": cz + dz, "yaw": yaw, "pitch": pitch})
+    # 门朝向优先
     if "south" in facing:
-        return {"x": cx + 0.5, "y": fy + 3.0, "z": cz + d, "yaw": 180.0, "pitch": 16.0}
-    if "north" in facing:
-        return {"x": cx + 0.5, "y": fy + 3.0, "z": cz - d, "yaw": 0.0, "pitch": 16.0}
-    if "east" in facing:
-        return {"x": cx + d, "y": fy + 3.0, "z": cz + 0.5, "yaw": 90.0, "pitch": 16.0}
-    if "west" in facing:
-        return {"x": cx - d, "y": fy + 3.0, "z": cz + 0.5, "yaw": 270.0, "pitch": 16.0}
-    return {"x": cx + 0.5, "y": fy + 3.0, "z": cz + d, "yaw": 180.0, "pitch": 16.0}
+        push(0.0, 8.0, 180.0, 8.0, 3.0, 16.0)
+    elif "north" in facing:
+        push(0.0, -8.0, 0.0, 8.0, 3.0, 16.0)
+    elif "east" in facing:
+        push(8.0, 0.0, 270.0, 8.0, 3.0, 16.0)
+    elif "west" in facing:
+        push(-8.0, 0.0, 90.0, 8.0, 3.0, 16.0)
+    # 四个正向 + 稍高机位兜底
+    push(0.0, 8.0, 180.0, 8.0, 3.0, 16.0)
+    push(0.0, -8.0, 0.0, 8.0, 3.0, 16.0)
+    push(8.0, 0.0, 270.0, 8.0, 3.0, 16.0)
+    push(-8.0, 0.0, 90.0, 8.0, 3.0, 16.0)
+    push(0.0, 10.0, 180.0, 10.0, 5.0, 20.0)
+    push(0.0, -10.0, 0.0, 10.0, 5.0, 20.0)
+    return cams
 
+def take_best(name, cams, tries=1):
+    best = None
+    for cam in cams:
+        st = take(name, cam, tries=tries)
+        score = st.get("non_black", 0) if isinstance(st, dict) else 0
+        if best is None or score > best.get("non_black", 0):
+            best = st
+        if score >= 0.7:
+            break
+    return best
 
 def main():
     os.makedirs(OUT, exist_ok=True)
@@ -299,11 +329,11 @@ def main():
         S.log("城#%d 群系=%s 生长=%s", cid, tag, final)
         info = build_info(cid)
         houses = per_house(cid)
-        tpl_m = BIOME_TPL.search(S.read_tail())
-        template = None
-        for m in BIOME_TPL.finditer(S.read_tail()):
-            if int(m.group(1)) == cid:
-                template = m.group(2)
+        template = FOUND_TEMPLATE.get(cid)
+        if template is None:
+            for m in BIOME_TPL.finditer(S.read_tail()):
+                if int(m.group(1)) == cid:
+                    template = m.group(2)
         distinct_seeds = sorted(set(h["seed"] for h in houses))
         distinct_blocks = sorted(set(h["blocks"] for h in houses))
         templates_used = sorted(set(h["template"] for h in houses))
@@ -311,9 +341,9 @@ def main():
         base_y = fh["y"] if fh else S.SEA_LEVEL
         pan_cam = {"x": spot[0] + 0.5, "y": base_y + 26.0, "z": spot[1] + 55.0,
                    "yaw": 180.0, "pitch": 20.0}
-        close_cam = closeup_cam(fh, spot)
+        close_cams = closeup_cams(fh, spot)
         pan = take("%s-panorama.png" % tag, pan_cam)
-        close = take("%s-closeup.png" % tag, close_cam)
+        close = take_best("%s-closeup.png" % tag, close_cams)
         growth_done = bool(final) and final.get("placed") == final.get("total") and final.get("total", 0) > 0
         readings["cities"].append({
             "tag": tag, "biome": biome_key, "city_id": cid, "spot": list(spot),
