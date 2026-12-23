@@ -167,19 +167,25 @@ public class PlanFlowGameTest {
         check(sim.army(army).targetCityId == enemyCity,
                 "军令前该指向敌城，实际 " + sim.army(army).targetCityId);
 
-        List<Plans.Step> two = List.of(
+        List<Plans.Step> three = List.of(
+                new Plans.Step(AiActionService.KIND_RENAME_CITY,
+                        List.of(Integer.toString(home), "新王城"), "给王城改名（撤不回）"),
                 new Plans.Step(AdvisorTools.ORDER_ARMY, List.of(Integer.toString(army), "0"), "原地驻守"),
                 new Plans.Step(AdvisorTools.ORDER_ARMY,
                         List.of(Integer.toString(army), Integer.toString(enemyCity)), "再回敌城"));
-        check(Plans.start(sim, PLAYER, me, "调兵两步", two).ok(), "计划要记上");
+        check(Plans.start(sim, PLAYER, me, "改名调兵三步", three).ok(), "计划要记上");
         String day1 = tick(sim);
-        check(day1.contains("第 1/2 步"), "调兵步要带步数回执：" + day1);
+        check(day1.contains("第 1/3 步"), "每一步都要带步数回执：" + day1);
+        String day2 = tick(sim);
+        check(day2.contains("第 2/3 步"), "每一步都要带步数回执：" + day2);
         check(sim.army(army).targetCityId == 0,
-                "第 1 步该让军队原地驻守（目标 0），实际 " + sim.army(army).targetCityId);
+                "第 2 步该让军队原地驻守（目标 0），实际 " + sim.army(army).targetCityId);
 
         String undone = Plans.undo(sim, PLAYER);
         check(undone.contains("调回原地"), "撤销要说明把军队调回原地：" + undone);
         check(undone.contains("撤不回"), "撤不回的步要明说，不装样子：" + undone);
+        check(sim.city(home).name.equals("新王城"),
+                "撤不回的改名不许假回退，改名要留着：" + sim.city(home).name);
         check(sim.army(army).targetCityId == enemyCity,
                 "撤销后该原样调回军令前的目标城（" + enemyCity + "），实际 " + sim.army(army).targetCityId);
         tick(sim);
