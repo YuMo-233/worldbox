@@ -14,7 +14,7 @@ import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.Test;
 
-/** G52 精灵资产：三个 PNG 存在、尺寸正确、alpha 有非零像素；G57 采样参数 blur/mipmap = false。 */
+/** G52 精灵资产：每张 PNG（城堡 / 房子 / 树与 Item 527 的四个道路条带）存在、尺寸正确、alpha 有非零像素；G57 采样参数 blur/mipmap = false。 */
 class SpriteAssetTest {
 
     @Test

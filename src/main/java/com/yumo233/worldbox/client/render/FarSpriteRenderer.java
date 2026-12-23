@@ -51,6 +51,7 @@ import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.TreeSitesInbox;
+import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 
@@ -117,6 +118,12 @@ public final class FarSpriteRenderer {
     // 远景城现在统一是「一堆小房子」。贴图文件留着（工单里城堡精灵还在，将来城墙做细化时会用到）。
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
     private static final SpriteBatch TREES = new SpriteBatch("树", SpriteAssets.TREE);
+    // Item 527 续：道路条带四批（主街 / 街巷 / 环城 / 房巷），与房子同一趟账本重建，
+    // 位置直接取账本里的 2×2 桶坐标，和 3D 道路天然对齐；层级分材质，俯视图里路网读得出主次。
+    private static final SpriteBatch ROADS_MAIN = new SpriteBatch("主路", SpriteAssets.ROAD_MAIN);
+    private static final SpriteBatch ROADS_STREET = new SpriteBatch("街巷", SpriteAssets.ROAD_STREET);
+    private static final SpriteBatch ROADS_RING = new SpriteBatch("环城", SpriteAssets.ROAD_RING);
+    private static final SpriteBatch ROADS_ALLEY = new SpriteBatch("房巷", SpriteAssets.ROAD_ALLEY);
 
     /**
      * DOT 档的点批：树点和城点各一批（两批的「多大就交给图标」判据不一样）。
@@ -157,6 +164,9 @@ public final class FarSpriteRenderer {
     private static int lastPileQuads;
     private static int lastPileCities;
     private static int lastHouseQuads;
+    /** Item 527 续：上一次道路批重建后的四边形数与账本桶数（门禁用它数「画出来的路」）。 */
+    private static int lastRoadQuads;
+    private static int lastRoadCells;
     private static int lastTreeDots;
     private static int lastCityDots;
 
@@ -295,6 +305,10 @@ public final class FarSpriteRenderer {
     public static void reset() {
         HOUSES.release();
         TREES.release();
+        ROADS_MAIN.release();
+        ROADS_STREET.release();
+        ROADS_RING.release();
+        ROADS_ALLEY.release();
         TREE_DOTS.release();
         CITY_DOTS.release();
         SHEEP_DOTS.release();
@@ -425,7 +439,8 @@ public final class FarSpriteRenderer {
         updateCreatureDots();
 
         if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0
-                && SHEEP_DOTS.count == 0 && WOLF_DOTS.count == 0) {
+                && SHEEP_DOTS.count == 0 && WOLF_DOTS.count == 0
+                && ROADS_MAIN.quads == 0 && ROADS_STREET.quads == 0 && ROADS_RING.quads == 0 && ROADS_ALLEY.quads == 0) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
@@ -444,6 +459,8 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteTreeQuads = TREES.quads;
         FarDebugStats.spritePileQuads = lastPileQuads;
         FarDebugStats.spriteHouseQuads = lastHouseQuads;
+        FarDebugStats.spriteRoadQuads = lastRoadQuads;
+        FarDebugStats.spriteRoadCells = lastRoadCells;
         FarDebugStats.spriteTreeDots = TREE_DOTS.count;
         FarDebugStats.spriteCityDots = CITY_DOTS.count;
         FarDebugStats.spriteCityCount = LOD_BY_CITY.size();
@@ -850,6 +867,12 @@ public final class FarSpriteRenderer {
 
         // 2) 重建：PILE 画「一坨小房子」（3–5 栋摊在城心），SCATTER 照旧撒房子，DOT 一栋不建
         Builder houses = new Builder();
+        // Item 527 续：道路条带批（主 / 街 / 环 / 巷各一批，层级不同图）
+        Builder roadsMain = new Builder();
+        Builder roadsStreet = new Builder();
+        Builder roadsRing = new Builder();
+        Builder roadsAlley = new Builder();
+        int roadCells = 0;
         int pileCities = 0;
         int pileHouses = 0;
         int pileQuads = 0;
@@ -894,6 +917,19 @@ public final class FarSpriteRenderer {
                 float blocks = Math.max(house.blocks(), floorBlocks);
                 houses.centered(wx, houseGroundY + lift, wz, blocks);
             }
+            // Item 527 续：道路按账本真实 2×2 桶摆位（x/z 为桶西北角，图心落桶心，宽 2 格），
+            // y 用账本里规划时的地面高度，和 3D 道路方块同位；DOT 档整座城不建。
+            if (gc != null) {
+                for (BuildGrowth.RoadCell rc : gc.roads()) {
+                    switch (rc.kind()) {
+                        case CityPlan.ROAD_MAIN -> roadsMain.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
+                        case CityPlan.ROAD_RING -> roadsRing.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
+                        case CityPlan.ROAD_STREET -> roadsStreet.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
+                        default -> roadsAlley.centered(rc.x() + 1.0f, rc.y() + lift, rc.z() + 1.0f, 2.0f);
+                    }
+                    roadCells++;
+                }
+            }
             if (view.lod() == CityLod.PILE) {
                 pileCities++;
                 pileHouses += placements.size();
@@ -904,13 +940,19 @@ public final class FarSpriteRenderer {
         }
         int houseQuads = houses.quads - pileQuads;
         HOUSES.upload(houses);
+        ROADS_MAIN.upload(roadsMain);
+        ROADS_STREET.upload(roadsStreet);
+        ROADS_RING.upload(roadsRing);
+        ROADS_ALLEY.upload(roadsAlley);
+        lastRoadQuads = roadsMain.quads + roadsStreet.quads + roadsRing.quads + roadsAlley.quads;
+        lastRoadCells = roadCells;
         lastPileQuads = pileQuads;
         lastPileCities = pileCities;
         lastHouseQuads = houseQuads;
         FarDebugStats.spriteRebuilds++;
-        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（点 {} 座 / 小房子堆 {} 座 / {} 栋 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
+        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（点 {} 座 / 小房子堆 {} 座 / {} 栋 / {} 个四边形；散房 {} 座 / {} 个四边形；道路 {} 桶 / {} 个四边形）{}",
                 views.size(), views.size() - pileCities - scatterCities, pileCities, pileHouses,
-                pileQuads, scatterCities, houseQuads,
+                pileQuads, scatterCities, houseQuads, roadCells, lastRoadQuads,
                 lastLodNote.isEmpty() ? "" : "｜" + lastLodNote);
         lastLodNote = "";
     }
@@ -1046,6 +1088,11 @@ public final class FarSpriteRenderer {
             TREES.draw(modelView, projection, shader);
             shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));
             HOUSES.draw(modelView, projection, shader);
+            // Item 527 续：道路条带跟着房子同一档显隐（阈值已设好），画在房子之后。
+            ROADS_MAIN.draw(modelView, projection, shader);
+            ROADS_STREET.draw(modelView, projection, shader);
+            ROADS_RING.draw(modelView, projection, shader);
+            ROADS_ALLEY.draw(modelView, projection, shader);
         } finally {
             int glErrorAfter = GL11.glGetError();
             if (noDepth) {

@@ -22,6 +22,7 @@ import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
+import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -409,6 +410,8 @@ public final class CityBuilder {
         int[] roadX;
         int[] roadZ;
         int[] roadY;
+        /** Item 527 续：对应道路桶的路段层级（与 CityPlan 同口径），供远视图沙盘道路图标。 */
+        int[] roadKind;
 
         static GrowthGeometry build(CityRecord rec, CityLayout.Plan plan) {
             GrowthGeometry g = new GrowthGeometry();
@@ -456,6 +459,12 @@ public final class CityBuilder {
 
             List<Long> roadBlocks = new ArrayList<>();
             Map<Long, Long> roadBuckets = new LinkedHashMap<>();
+            // Item 527 续：规划道路格（带层级）映射，用于给 2×2 道路桶定层级
+            Map<Long, Integer> planRoadKind = new HashMap<>();
+            for (CityPlan.RoadCell c : plan.cityPlan().roads()) {
+                planRoadKind.put(((long) c.x() << 32) | (c.z() & 0xffffffffL), c.kind());
+            }
+            Map<Long, Integer> roadKindBuckets = new LinkedHashMap<>();
             for (Map.Entry<Long, BlockState> e : plan.blocks().entrySet()) {
                 long key = e.getKey();
                 int x = BlockPos.getX(key);
@@ -495,6 +504,7 @@ public final class CityBuilder {
                 Long prev = roadBuckets.get(bucket);
                 if (prev == null || y > BlockPos.getY(prev)) {
                     roadBuckets.put(bucket, key);
+                    roadKindBuckets.putIfAbsent(bucket, roadBucketKind(x >> 1, z >> 1, planRoadKind));
                 }
             }
 
@@ -541,13 +551,46 @@ public final class CityBuilder {
             g.roadX = new int[showCells];
             g.roadZ = new int[showCells];
             g.roadY = new int[showCells];
+            g.roadKind = new int[showCells];
             for (int i = 0; i < showCells; i++) {
                 long pos = cells.get(i);
                 g.roadX[i] = BlockPos.getX(pos) & ~1;
                 g.roadZ[i] = BlockPos.getZ(pos) & ~1;
                 g.roadY[i] = BlockPos.getY(pos);
+                // 匹配不到规划道路的桶（房巷 / 广场 / 农场补块）记 -1，沙盒按巷色画
+                g.roadKind[i] = roadKindBuckets.getOrDefault(
+                        (((long) (BlockPos.getX(pos) >> 1)) << 32) ^ ((BlockPos.getZ(pos) >> 1) & 0xffffffffL),
+                        -1);
             }
             return g;
+        }
+
+        /**
+         * Item 527 续：2×2 道路桶的路段层级——桶内四格在规划道路里的层级取多数，
+         * 无匹配（房巷/广场补块等）按街处理。与 CityLayout 铺面口径一致。
+         */
+        private static int roadBucketKind(int bx, int bz, Map<Long, Integer> planRoadKind) {
+            int[] counts = new int[3];
+            int best = CityPlan.ROAD_STREET;
+            int bestCount = 0;
+            long[] corners = {
+                    (((long) bx) << 32) | (bz & 0xffffffffL),
+                    (((long) (bx + 1)) << 32) | (bz & 0xffffffffL),
+                    (((long) bx) << 32) | ((bz + 1) & 0xffffffffL),
+                    (((long) (bx + 1)) << 32) | ((bz + 1) & 0xffffffffL),
+            };
+            for (long corner : corners) {
+                Integer kind = planRoadKind.get(corner);
+                if (kind == null || kind < 0 || kind >= counts.length) {
+                    continue;
+                }
+                counts[kind]++;
+                if (counts[kind] > bestCount) {
+                    best = kind;
+                    bestCount = counts[kind];
+                }
+            }
+            return bestCount > 0 ? best : -1;
         }
 
         BuildGrowth.City snapshot(int cityId, CityRecord rec, CityLayout.Plan plan) {
@@ -599,7 +642,7 @@ public final class CityBuilder {
             }
             List<BuildGrowth.RoadCell> roads = new ArrayList<>(roadX.length);
             for (int i = 0; i < roadX.length; i++) {
-                roads.add(new BuildGrowth.RoadCell(roadX[i], roadZ[i], roadY[i]));
+                roads.add(new BuildGrowth.RoadCell(roadX[i], roadZ[i], roadY[i], roadKind[i]));
             }
             int placed = rec.placed.size();
             int total = plan.blockCount() - Math.max(0, rec.overlapped);

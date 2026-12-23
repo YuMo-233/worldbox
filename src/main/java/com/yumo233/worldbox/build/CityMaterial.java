@@ -34,7 +34,7 @@ public final class CityMaterial {
     private static final BlockState OAK_LOG_Y = Blocks.OAK_LOG.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
 
-    /** tier1 原始部落：橡木木板棚屋 + 原木柱 + 干草坡顶 + 土路，暖色木/草/土黄。 */
+    /** tier1 原始部落：橡木木板棚屋 + 原木柱 + 干草坡顶，暖色木/草/土黄；路面四级分色（砾石主路 / 石径街巷 / 粗土环城 / 土巷）。 */
     public static final Palette TIER1 = new Palette(
             Blocks.DIRT.defaultBlockState(),
             Blocks.OAK_PLANKS.defaultBlockState(),
@@ -44,7 +44,7 @@ public final class CityMaterial {
             OAK_LOG_Y,
             Blocks.GRAVEL.defaultBlockState(),
             Blocks.DIRT_PATH.defaultBlockState(),
-            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.COARSE_DIRT.defaultBlockState(),
             Blocks.DIRT.defaultBlockState(),
             Blocks.COARSE_DIRT.defaultBlockState(),
             Blocks.HAY_BLOCK.defaultBlockState(),
