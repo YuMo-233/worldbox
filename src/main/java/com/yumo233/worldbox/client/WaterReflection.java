@@ -92,7 +92,7 @@ public final class WaterReflection {
             float fogStartWas = RenderSystem.getShaderFogStart();
             float fogEndWas = RenderSystem.getShaderFogEnd();
             // 裸 GL 绑 RT + 清屏：绕开 RenderTarget.bindWrite/clear 在 Iris 下的拦截，避免误清主帧缓冲。
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, t.getFramebufferId());
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, t.frameBufferId);
             GL11.glClearColor(0.55F, 0.70F, 0.95F, 1.0F);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
             GL11.glViewport(0, 0, t.width, t.height);
