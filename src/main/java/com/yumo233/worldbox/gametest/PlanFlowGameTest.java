@@ -149,6 +149,46 @@ public class PlanFlowGameTest {
         helper.succeed();
     }
 
+    /** Item 538：长线计划里的调兵步能真撤销 —— 把那支军队原样调回军令前的目标城，不装样子。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "planflow")
+    public static void undo_recalls_army_to_previous_target(GameTestHelper helper) {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+        Plans.clear();
+        PendingOrders.clear();
+        int me = sim.foundPolity("我", 0xFFFF6600);
+        sim.setPlayerPolity(me);
+        sim.bindPlayerPolity(PLAYER.toString(), me);
+        int home = sim.foundCityForce(me, 30, 30, 300, "王城");
+        int enemy = sim.foundPolity("敌", 0xFF0066FF);
+        int enemyCity = sim.foundCityForce(enemy, 200, 30, 300, "敌城");
+        int army = sim.spawnArmy(home, 30);
+        check(sim.army(army) != null, "spawnArmy 该给出军队");
+        sim.orderArmy(army, enemyCity);
+        check(sim.army(army).targetCityId == enemyCity,
+                "军令前该指向敌城，实际 " + sim.army(army).targetCityId);
+
+        List<Plans.Step> two = List.of(
+                new Plans.Step(AdvisorTools.ORDER_ARMY, List.of(Integer.toString(army), "0"), "原地驻守"),
+                new Plans.Step(AdvisorTools.ORDER_ARMY,
+                        List.of(Integer.toString(army), Integer.toString(enemyCity)), "再回敌城"));
+        check(Plans.start(sim, PLAYER, me, "调兵两步", two).ok(), "计划要记上");
+        String day1 = tick(sim);
+        check(day1.contains("第 1/2 步"), "调兵步要带步数回执：" + day1);
+        check(sim.army(army).targetCityId == 0,
+                "第 1 步该让军队原地驻守（目标 0），实际 " + sim.army(army).targetCityId);
+
+        String undone = Plans.undo(sim, PLAYER);
+        check(undone.contains("调回原地"), "撤销要说明把军队调回原地：" + undone);
+        check(undone.contains("撤不回"), "撤不回的步要明说，不装样子：" + undone);
+        check(sim.army(army).targetCityId == enemyCity,
+                "撤销后该原样调回军令前的目标城（" + enemyCity + "），实际 " + sim.army(army).targetCityId);
+        tick(sim);
+        check(sim.army(army).targetCityId == enemyCity, "撤销后剩下的调兵步不许再执行");
+        Plans.clear();
+        pass("undo_recalls_army_to_previous_target");
+        helper.succeed();
+    }
+
     /** Item 403 Phase 5：圈地写进史官事件（坐标归一）并解锁 land_surveyor。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "planflow")
     public static void area_selection_records_event_and_unlocks_achievement(GameTestHelper helper) {
