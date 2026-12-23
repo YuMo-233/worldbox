@@ -2,6 +2,8 @@
 
 // 远景体素的片元：顶点色原样输出（不接光照、不接雾——雾会把颜色往雾色混，量化就认错基色）。
 // 只有盘外海面在极远处按距离做抖动淡出，让海慢慢化进天空，不留一条硬边。
+// Item 522：LOD 海面 / 湖面走一套「永远在线」的水材质（程序法线 + Blinn-Phong 高光 + 天光反射 + 城市倒影 RT），
+//   不再依赖 ViewFx 的水波纹开关；水面要亮、随视角/相机移动能看出流动感。基色仍用顶点色（固定色，不抄原版 biomeColors）。
 in vec4 vColor;
 in vec3 vWorld;
 in float vOcean;
@@ -22,6 +24,10 @@ uniform float WaterRipple;
 uniform float WaterDepth;
 uniform float WaterFoam;
 uniform float WaterParticles;   // Item 384 Phase C：浪缘水花（默认 0）
+uniform float LodWater;         // Item 522：LOD 水材质总开关（默认开）
+uniform float ReflectionStrength; // Item 522：城市倒影强度（0~1）
+uniform vec2 ScreenSize;        // Item 522：主帧缓冲物理像素尺寸（倒影 UV 归一化用）
+uniform sampler2D ReflectionTex; // Item 522：城市倒影 RT（镜像地形渲出来的）
 
 out vec4 fragColor;
 
@@ -35,6 +41,35 @@ vec3 cellHash(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
+
+// Item 522：程序噪声（Hoskins hash，无 sin）。世界坐标锚定 → 流动感随相机移动不变。
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 3; i++) {
+        v += amp * vnoise(p);
+        p = p * 2.03 + vec2(17.3, 9.1);
+        amp *= 0.5;
+    }
+    return v;
 }
 
 void main() {
@@ -52,9 +87,11 @@ void main() {
             }
         }
     }
-    // Item 384 Phase A：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
+    // Item 384 Phase C：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
     // Item 384 Phase C：早退条件要带上 WaterParticles，否则关着浪缘水花也会掉进慢路径。
-    if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5 && WaterParticles < 0.5) {
+    // Item 522：LodWater 开了就不早退（要走水材质慢路径）。
+    if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5
+            && WaterParticles < 0.5 && LodWater < 0.5) {
         fragColor = vec4(vColor.rgb, 1.0);
         return;
     }
@@ -82,7 +119,40 @@ void main() {
             color *= shade;
         }
         vec3 V = normalize(CameraPos - vWorld);
-        if (WaterRipple > 0.5) {
+        if (LodWater > 0.5) {
+            // Item 522：LOD 水材质（永远在线）。FBM 程序法线 → 流动；Blinn-Phong → 亮高光；
+            // 菲涅尔天光反射（固定基色，不抄原版）；屏幕空间采样倒影 RT（法线扭曲）→ 城市倒影。
+            vec2 wp = vWorld.xz;
+            float t = Time;
+            vec2 flow1 = vec2(t * 0.35, t * 0.22);
+            vec2 flow2 = vec2(-t * 0.28, t * 0.40);
+            float e = 0.6;
+            float n0 = fbm(wp * 0.16 + flow1);
+            float nx = fbm((wp + vec2(e, 0.0)) * 0.16 + flow1);
+            float nz = fbm((wp + vec2(0.0, e)) * 0.16 + flow1);
+            float m0 = fbm(wp * 0.37 + flow2);
+            float mx = fbm((wp + vec2(e, 0.0)) * 0.37 + flow2);
+            float mz = fbm((wp + vec2(0.0, e)) * 0.37 + flow2);
+            float gx = (nx - n0) / e * 0.62 + (mx - m0) / e * 0.38;
+            float gz = (nz - n0) / e * 0.62 + (mz - m0) / e * 0.38;
+            vec3 N = normalize(vec3(-gx * 0.9, 1.0, -gz * 0.9));
+            float ndv = clamp(dot(N, V), 0.0, 1.0);
+            float fres = 0.04 + 0.96 * pow(1.0 - ndv, 3.0);
+            vec3 R = reflect(-V, N);
+            vec3 sky = mix(vec3(0.55, 0.70, 0.95), vec3(0.20, 0.42, 0.82), clamp(R.y, 0.0, 1.0));
+            vec3 L = normalize(vec3(0.18, 0.95, 0.12));
+            vec3 H = normalize(L + V);
+            float ndh = max(dot(N, H), 0.0);
+            float spec = pow(ndh, 90.0);
+            float specMask = smoothstep(0.30, 0.85, spec);
+            vec2 suv = gl_FragCoord.xy / max(ScreenSize, vec2(1.0));
+            vec2 distort = N.xz * 0.035;
+            vec2 ruv = clamp(suv + distort, vec2(0.002), vec2(0.998));
+            vec3 refl = texture(ReflectionTex, ruv).rgb;
+            color = mix(color, sky, clamp(fres * 0.55, 0.0, 0.45));
+            color = mix(color, refl, clamp(ReflectionStrength, 0.0, 1.0) * (0.35 + 0.65 * fres));
+            color += vec3(1.0, 0.96, 0.82) * specMask * 0.55;
+        } else if (WaterRipple > 0.5) {
             // 两层滚动波纹（波长 24 / 9 格，振幅比 1 : 0.55，速度 0.6 / 1.1 格每秒）
             vec2 p = vWorld.xz;
             float ph1 = p.x * 0.2618 + p.y * 0.19 + Time * 0.6 * 0.2618;
@@ -126,3 +196,4 @@ void main() {
     }
     fragColor = vec4(color, 1.0);
 }
+

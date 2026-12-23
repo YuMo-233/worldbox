@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -605,7 +606,15 @@ public final class FarTerrainClient {
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
             MeshUploader.MeshHandle oceanToDraw = IrisCompat.active() ? irisOceanHandle : oceanHandle;
+            // Item 522：城市倒影 RT。把镜像地形渲进 RT（含城市），水面按屏幕 UV 采样。
+            if (withOcean && ViewFx.lodWater()) {
+                WaterReflection.render(modelView, wide, handles, solidHandle, shader, UPLOADER, (float) seaLevel());
+            }
             if (withOcean && oceanToDraw != null) {
+                if (ViewFx.lodWater()) {
+                    // 水面块按屏幕 UV 采倒影 RT：ReflectionTex 是着色器第 0 号采样器，直接把纹理挂上去。
+                    shader.setSampler("ReflectionTex", WaterReflection.textureId());
+                }
                 if (IrisCompat.active() && irisDrawLogAt == 0L) {
                     irisDrawLogAt = System.nanoTime();
                     LOGGER.info("[worldbox] 光影下画远景海面 LOD：面数={} 水面 y={} 原版水体顶面 y={} 高度差={}",
@@ -674,6 +683,13 @@ public final class FarTerrainClient {
         shader.safeGetUniform("WaterParticles").set(ViewFx.waterParticles() ? 1.0f : 0.0f);
         // Item 422：近景水格屏幕外扩量（裁剪空间每边像素数）。非近景档传 0，着色器此步恒等。
         shader.safeGetUniform("WaterPadClip").set(waterPadX, waterPadY);
+        // Item 522：LOD 水材质总开关 / 城市倒影强度 / 倒影 RT 尺寸（着色器按屏幕 UV 采样）。
+        shader.safeGetUniform("LodWater").set(ViewFx.lodWater() ? 1.0f : 0.0f);
+        shader.safeGetUniform("ReflectionStrength").set((float) ViewFx.reflectionStrength());
+        RenderTarget mainRt = minecraft.getMainRenderTarget();
+        if (mainRt != null) {
+            shader.safeGetUniform("ScreenSize").set((float) mainRt.width, (float) mainRt.height);
+        }
     }
 
     /**

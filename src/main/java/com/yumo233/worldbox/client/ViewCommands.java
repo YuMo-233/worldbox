@@ -181,6 +181,10 @@ public final class ViewCommands {
                                 .then(Commands.literal("foam")
                                         .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "foam", true)))
                                         .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "foam", false)))))
+                        // Item 522：LOD 水面材质总开关（对照组拍「关水材质」用，默认开）。
+                        .then(Commands.literal("lodwater")
+                                .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "lodwater", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "lodwater", false))))
                         .then(Commands.literal("quality")
                                 .then(Commands.literal("low").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_LOW)))
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
@@ -1072,6 +1076,7 @@ public final class ViewCommands {
             case "ripple" -> ViewFx.setRipple(on);
             case "depth" -> ViewFx.setDepth(on);
             case "foam" -> ViewFx.setFoam(on);
+            case "lodwater" -> ViewFx.setLodWater(on);
             case "waterfall" -> ViewFx.setWaterfall(on);
             case "waterfall-particles" -> ViewFx.setWaterfallParticles(on);
             default -> {
