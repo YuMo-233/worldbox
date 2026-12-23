@@ -110,6 +110,10 @@ public final class CityPlanner {
         private final ArrayList<CityPlan.Building> buildings = new ArrayList<>();
         private final ArrayList<CityPlan.WallCell> wallLoop = new ArrayList<>();
         private int wfcBuildings;
+
+        /** Item 533：相邻宅基地之间留的空地格数（巷子贴在这段空地里）；摆不满 housesWanted 就退一档重试。 */
+        private int houseGap = 1;
+        private static final int[] GAP_CHAIN = {3, 2, 1};
         private final ArrayList<CityPlan.WallVertex> wallVertices = new ArrayList<>();
         private final ArrayList<CityPlan.FarmZone> farms = new ArrayList<>();
         private final ArrayList<CityPlan.Zone> zones = new ArrayList<>();
@@ -137,9 +141,21 @@ public final class CityPlanner {
             buildRoads();
             buildWallLoop();
             placeFarms();
-            placeFrontage();
-            if (buildings.size() < housesWanted) {
-                wfcBuildings = wfcFill();
+            // Item 533：间距从宽到窄试（3→2→1），哪一档能摆满 housesWanted 就停在哪档；
+            // 最窄档等于改动前的行为，房数永远不缺、城不会空。
+            for (int gap : GAP_CHAIN) {
+                houseGap = gap;
+                buildings.clear();
+                lots.clear();
+                blocked.clear();
+                wfcBuildings = 0;
+                placeFrontage();
+                if (buildings.size() < housesWanted) {
+                    wfcBuildings = wfcFill();
+                }
+                if (buildings.size() >= housesWanted) {
+                    break;
+                }
             }
             collectZones();
             sampleTerrain();
@@ -338,8 +354,8 @@ public final class CityPlanner {
             }
             int maxX = minX + size - 1;
             int maxZ = minZ + size - 1;
-            for (int z = minZ - 1; z <= maxZ + 1; z++) {
-                for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int z = minZ - houseGap; z <= maxZ + houseGap; z++) {
+                for (int x = minX - houseGap; x <= maxX + houseGap; x++) {
                     boolean inside = x >= minX && x <= maxX && z >= minZ && z <= maxZ;
                     if (chebyshev(x - cx, z - cz) > spec.innerRadius()) {
                         if (inside) {
@@ -357,8 +373,8 @@ public final class CityPlanner {
                     }
                 }
             }
-            for (int z = minZ - 1; z <= maxZ + 1; z++) {
-                for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int z = minZ - houseGap; z <= maxZ + houseGap; z++) {
+                for (int x = minX - houseGap; x <= maxX + houseGap; x++) {
                     blocked.add(cellKey(x, z));
                 }
             }
@@ -376,8 +392,8 @@ public final class CityPlanner {
         private boolean placeAtCorner(int minX, int minZ, int size) {
             int maxX = minX + size - 1;
             int maxZ = minZ + size - 1;
-            for (int z = minZ - 1; z <= maxZ + 1; z++) {
-                for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int z = minZ - houseGap; z <= maxZ + houseGap; z++) {
+                for (int x = minX - houseGap; x <= maxX + houseGap; x++) {
                     boolean inside = x >= minX && x <= maxX && z >= minZ && z <= maxZ;
                     if (chebyshev(x - cx, z - cz) > spec.innerRadius()) {
                         if (inside) {
@@ -395,8 +411,8 @@ public final class CityPlanner {
                     }
                 }
             }
-            for (int z = minZ - 1; z <= maxZ + 1; z++) {
-                for (int x = minX - 1; x <= maxX + 1; x++) {
+            for (int z = minZ - houseGap; z <= maxZ + houseGap; z++) {
+                for (int x = minX - houseGap; x <= maxX + houseGap; x++) {
                     blocked.add(cellKey(x, z));
                 }
             }

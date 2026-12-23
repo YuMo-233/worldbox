@@ -20,10 +20,12 @@ public final class CityMaterial {
      *
      * <p>M3b-look 追加五个地面/宫殿字段：{@code groundTop} 是平台顶面盖的草，{@code retaining} 是挡土墙，
      * {@code slope} 是外缘斜坡碎石，{@code palaceWall}/{@code palaceAccent} 是宫殿主体与点缀。</p>
+     *
+     * <p>Item 533 追加 {@code alley}：房周 1 格巷用土路色，与砾石主路错开，俯视图里主路才读得成连续线。</p>
      */
     public record Palette(BlockState foundation, BlockState floorA, BlockState floorB,
                           BlockState wall, BlockState wallAccent, BlockState post,
-                          BlockState road, BlockState plazaAccent,
+                          BlockState road, BlockState alley, BlockState plazaAccent,
                           BlockState roofFull, BlockState roofStair,
                           BlockState door, BlockState window, BlockState fence, BlockState light,
                           BlockState groundTop, BlockState retaining, BlockState slope,
@@ -40,6 +42,7 @@ public final class CityMaterial {
             Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.STRIPPED_OAK_LOG.defaultBlockState(),
             OAK_LOG_Y,
+            Blocks.GRAVEL.defaultBlockState(),
             Blocks.DIRT_PATH.defaultBlockState(),
             Blocks.COARSE_DIRT.defaultBlockState(),
             Blocks.HAY_BLOCK.defaultBlockState(),
@@ -63,6 +66,7 @@ public final class CityMaterial {
             Blocks.STRIPPED_OAK_LOG.defaultBlockState(),
             OAK_LOG_Y,
             Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
             Blocks.COBBLESTONE.defaultBlockState(),
             Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.OAK_STAIRS.defaultBlockState(),
@@ -84,7 +88,8 @@ public final class CityMaterial {
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.CHISELED_STONE_BRICKS.defaultBlockState(),
             OAK_LOG_Y,
-            Blocks.STONE_BRICKS.defaultBlockState(),
+            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
             Blocks.CHISELED_STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICK_STAIRS.defaultBlockState(),
@@ -106,7 +111,8 @@ public final class CityMaterial {
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.QUARTZ_BLOCK.defaultBlockState(),
             Blocks.QUARTZ_PILLAR.defaultBlockState(),
-            Blocks.SMOOTH_STONE.defaultBlockState(),
+            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
             Blocks.QUARTZ_BLOCK.defaultBlockState(),
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICK_STAIRS.defaultBlockState(),
