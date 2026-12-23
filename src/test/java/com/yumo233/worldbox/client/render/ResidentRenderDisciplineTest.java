@@ -78,12 +78,22 @@ class ResidentRenderDisciplineTest {
     @Test
     void renderChainHasNoHandRolledGeometry() throws IOException {
         for (String rel : RENDER_SOURCES) {
-            String src = source(rel);
+            String src = stripComments(source(rel));
             for (Pattern bad : FORBIDDEN) {
                 assertFalse(bad.matcher(src).find(),
                         rel + " 出现手搓痕迹 " + bad.pattern() + "：几何 / 变换 / UV 只能由原版负责");
             }
         }
+    }
+
+    /**
+     * 去掉注释后再扫：判据只管「会跑的代码」，注释里解释「这里不许出现 texOffs」不该被误判。
+     *
+     * <p>（2026-12-23 实踩：新写的渲染器注释里写了 texOffs 三个字，判据当场把自己的注释判成手搓。）</p>
+     */
+    private static String stripComments(String source) {
+        String withoutBlocks = source.replaceAll("(?s)/\\*.*?\\*/", " ");
+        return withoutBlocks.replaceAll("(?m)//[^\n]*", " ");
     }
 
     /** 三件事都在：选层、给贴图、注册。 */
