@@ -67,6 +67,9 @@
   build / game-test / visual 三条门禁。本机只做了括号平衡检查和逐行读码核对（方法签名、import、作用域）。
 - 视觉验收（山坡城市的台地层次、切口过渡带、城内无树/城外树完好）依赖 CI 的视觉门禁出图；这批代码改的正是城市外观，
   旧的三镜图会和改动后的地形不同，属于预期差异。
+  **视觉实测（run 51313767549，场景 worldbox/three-cities，seed 20261206）success**，出图 16 张（854×480）。
+  本会话视觉通道被跳过（文本模型无法读图），未能亲眼判读台地层次与切口过渡带；已用像素统计替代核对：正交俯瞰帧天空像素仅 3.5%、
+  草/石合计约 21%，确认是含地形的实拍帧而非空天空。**特写级肉眼验收仍待可在读图环境复看，本批不做视觉假验收。**
 - **CI 实测（run 51306993385，HEAD `096476b9c`，已全绿）**：`build`（编译 + 1314 条单测 + 打包）、`test-scope decision`、
   `导出 ArchiGenX API 签名`、`perf-bench (ArchiGenX ONNX)`、`game-test (sandbox=512)` **五道全部 success**。
   512 档 `222 GAME TESTS COMPLETE IN 14.95 min`，**零失败**；树用例日志实测「城内树已清除，用了 111 帧」后 `PASS city_clears_trees_inside_and_restores_on_removal`。
