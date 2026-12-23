@@ -213,7 +213,6 @@ public final class ArchigenxHouses {
         if (cap <= 0) {
             return;
         }
-        String templateId = templateId(t);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int firstWidth = facadeWidthFor(templateId, t, cityId, 0);
         GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth, templateId),
