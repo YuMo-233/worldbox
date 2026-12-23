@@ -923,11 +923,17 @@ public final class CityBuilder {
     }
 
     private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
-        // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
-        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。
-        ArchigenxHouses.prewarmAsync(city.id, city.tier);
-        int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
+        // Item 528：按城市所在地的群系挑房屋模板（白桦林/丛林用自己的模板，其余群系走 tier 默认）。
+        String houseTemplate = BiomeHouseStyle.templateFor(level.getBiome(new BlockPos(city.x, seaLevel + 1, city.z)));
+        if (houseTemplate == null) {
+            houseTemplate = ArchigenxHouses.defaultTemplateId(city.tier);
+        }
+        // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
+        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。        ArchigenxHouses.prewarmAsync(houseTemplate, city.id, city.tier);
+
+        LOGGER.info("[worldbox] 城#{} 群系模板={}（tier {}）", city.id, houseTemplate, city.tier);
+        int half = CityLayout.wallRadius(city.tier) + 12;
         int size = sim.size();
         SandboxHeightmap map = heightmap(level, sim, seaLevel);
         if (rec.terrain == null) {
@@ -938,7 +944,7 @@ public final class CityBuilder {
         rec.centerX = city.x;
         rec.centerZ = city.z;
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population, city.food,
-                size, seaLevel, rec.terrain);
+                size, seaLevel, rec.terrain, houseTemplate);
     }
 
     /**

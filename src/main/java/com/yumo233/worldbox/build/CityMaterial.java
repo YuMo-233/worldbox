@@ -122,6 +122,14 @@ public final class CityMaterial {
 
     private CityMaterial() {}
 
+    /** Item 528：白桦原木柱（axis=y），供群系房屋调色板复用。 */
+    private static final BlockState BIRCH_LOG_Y = Blocks.BIRCH_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+
+    /** Item 528：丛林原木柱（axis=y），供群系房屋调色板复用。 */
+    private static final BlockState JUNGLE_LOG_Y = Blocks.JUNGLE_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+
     public static Palette of(int tier) {
         return switch (CityLayout.clampTier(tier)) {
             case 1 -> TIER1;
@@ -129,5 +137,67 @@ public final class CityMaterial {
             case 3 -> TIER3;
             default -> TIER4;
         };
+    }
+
+    /**
+     * Item 528：按房屋模板 id 派生调色板。
+     *
+     * <p>模板 id 为 {@link BiomeHouseStyle#BIRCH}/{@link BiomeHouseStyle#JUNGLE}（或调用方以后加的新群系模板）时，
+     * 在 {@link #of(int)} 的 tier 调色板基础上覆盖全部木料族字段：墙面/地板/墙柱换成本群系木种，
+     * 角柱用本群系原木，门窗栅栏用本群系木种，屋顶用本群系楼梯；其余（地基/道路/广场点缀/窗玻璃/照明/地面/宫殿）
+     * 保持 tier 调色板不动。其余模板 id（含 null）原样返回 tier 调色板。</p>
+     */
+    public static Palette paletteForHouse(String templateId, int tier) {
+        Palette base = of(tier);
+        if (templateId == null) {
+            return base;
+        }
+        switch (templateId) {
+            case BiomeHouseStyle.BIRCH -> {
+                return new Palette(base.foundation(),
+                        Blocks.BIRCH_PLANKS.defaultBlockState(),
+                        Blocks.BIRCH_PLANKS.defaultBlockState(),
+                        Blocks.BIRCH_PLANKS.defaultBlockState(),
+                        Blocks.STRIPPED_BIRCH_LOG.defaultBlockState(),
+                        BIRCH_LOG_Y,
+                        base.road(),
+                        base.plazaAccent(),
+                        Blocks.BIRCH_PLANKS.defaultBlockState(),
+                        Blocks.BIRCH_STAIRS.defaultBlockState(),
+                        Blocks.BIRCH_DOOR.defaultBlockState(),
+                        base.window(),
+                        Blocks.BIRCH_FENCE.defaultBlockState(),
+                        base.light(),
+                        base.groundTop(),
+                        base.retaining(),
+                        base.slope(),
+                        base.palaceWall(),
+                        base.palaceAccent());
+            }
+            case BiomeHouseStyle.JUNGLE -> {
+                return new Palette(base.foundation(),
+                        Blocks.JUNGLE_PLANKS.defaultBlockState(),
+                        Blocks.JUNGLE_PLANKS.defaultBlockState(),
+                        Blocks.JUNGLE_PLANKS.defaultBlockState(),
+                        Blocks.STRIPPED_JUNGLE_LOG.defaultBlockState(),
+                        JUNGLE_LOG_Y,
+                        base.road(),
+                        base.plazaAccent(),
+                        Blocks.JUNGLE_PLANKS.defaultBlockState(),
+                        Blocks.JUNGLE_STAIRS.defaultBlockState(),
+                        Blocks.JUNGLE_DOOR.defaultBlockState(),
+                        base.window(),
+                        Blocks.JUNGLE_FENCE.defaultBlockState(),
+                        base.light(),
+                        base.groundTop(),
+                        base.retaining(),
+                        base.slope(),
+                        base.palaceWall(),
+                        base.palaceAccent());
+            }
+            default -> {
+                return base;
+            }
+        }
     }
 }

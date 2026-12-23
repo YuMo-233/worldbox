@@ -79,15 +79,23 @@ public final class ArchigenxHouses {
                 return t;
             });
 
-    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。 */
-    private static final Set<Long> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
+    /** Item 524：每档只起一次后台预热，避免重复跑同一批推理。Item 528：键加入模板 id，群系模板各自预热。 */
+    private static final Set<String> PREWARMED_TIERS = ConcurrentHashMap.newKeySet();
 
-    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。 */
-    private static final ConcurrentHashMap<Long, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
+    /** Item 524：后台预热的 future，buildHouses 收尾时 join 排空。Item 528：键加入模板 id。 */
+    private static final ConcurrentHashMap<String, List<Future<?>>> PENDING_PREWARM = new ConcurrentHashMap<>();
 
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
         return TEMPLATE_BY_TIER[t];
+    }
+
+    /**
+     * Item 528：该 tier 的默认（非群系）模板 id。群系模板由
+     * {@link BiomeHouseStyle#templateFor} 决定，其余地形回落到这里。
+     */
+    public static String defaultTemplateId(int tier) {
+        return templateId(tier);
     }
 
     /**
@@ -102,12 +110,13 @@ public final class ArchigenxHouses {
         return h;
     }
 
-    private static long memoKey(int tier, int cityId, int index, int facadeWidth) {
+    private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
         h = 31 * h + cityId;
         h = 31 * h + index;
         h = 31 * h + facadeWidth;
+        h = 31 * h + (templateId == null ? 0 : templateId.hashCode());
         return h;
     }
 
@@ -125,15 +134,19 @@ public final class ArchigenxHouses {
      * （{@code OrtSession.run} 线程安全）。</p>
      */
     public static void prewarm(int cityId, int tier, int[] indices) {
+        prewarm(templateId(tier), cityId, tier, indices);
+    }
+
+    /** Item 528：同 {@link #prewarm(int, int, int[])}，但用指定模板 id（群系模板 birch/jungle 等）。 */
+    public static void prewarm(String templateId, int cityId, int tier, int[] indices) {
         if (indices == null || indices.length == 0) {
             return;
         }
         // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
-        awaitPending(prewarmKey(tier, cityId));
-        String templateId = templateId(tier);
+        awaitPending(prewarmKey(tier, cityId, templateId));
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
-            if (!GENERATED.containsKey(memoKey(tier, cityId, index, facadeWidthFor(templateId, tier, cityId, index)))) {
+            if (!GENERATED.containsKey(memoKey(tier, cityId, index, facadeWidthFor(templateId, tier, cityId, index), templateId))) {
                 missing.add(index);
             }
         }
@@ -143,7 +156,7 @@ public final class ArchigenxHouses {
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
         int firstWidth = facadeWidthFor(templateId, tier, cityId, first);
-        GENERATED.computeIfAbsent(memoKey(tier, cityId, first, firstWidth),
+        GENERATED.computeIfAbsent(memoKey(tier, cityId, first, firstWidth, templateId),
                 k -> generate(houseSeed(tier, cityId, first), templateId, tier, firstWidth));
         if (missing.size() == 1) {
             return;
@@ -152,7 +165,7 @@ public final class ArchigenxHouses {
         for (int i = 1; i < missing.size(); i++) {
             int index = missing.get(i);
             int width = facadeWidthFor(templateId, tier, cityId, index);
-            long key = memoKey(tier, cityId, index, width);
+            long key = memoKey(tier, cityId, index, width, templateId);
             long seed = houseSeed(tier, cityId, index);
             futures.add(GEN_POOL.submit(
                     () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier, width))));
@@ -186,8 +199,13 @@ public final class ArchigenxHouses {
      * ONNX 的账。几何与逐栋串行完全一致（同一个 {@link #generate}、同一套缓存键），产品外观/生成质量不变。</p>
      */
     public static void prewarmAsync(int cityId, int tier) {
+        prewarmAsync(templateId(tier), cityId, tier);
+    }
+
+    /** Item 528：同 {@link #prewarmAsync(int, int)}，但用指定模板 id（群系模板）。 */
+    public static void prewarmAsync(String templateId, int cityId, int tier) {
         int t = Math.max(1, Math.min(4, tier));
-        long pwKey = prewarmKey(t, cityId);
+        String pwKey = prewarmKey(t, cityId, templateId);
         if (!PREWARMED_TIERS.add(pwKey)) {
             return;
         }
@@ -195,16 +213,15 @@ public final class ArchigenxHouses {
         if (cap <= 0) {
             return;
         }
-        String templateId = templateId(t);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int firstWidth = facadeWidthFor(templateId, t, cityId, 0);
-        GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth),
+        GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth, templateId),
                 k -> generate(houseSeed(t, cityId, 0), templateId, t, firstWidth));
         List<Future<?>> futures = new ArrayList<>(cap);
         for (int index = 1; index < cap; index++) {
             int idx = index;
             int width = facadeWidthFor(templateId, t, cityId, idx);
-            long key = memoKey(t, cityId, idx, width);
+            long key = memoKey(t, cityId, idx, width, templateId);
             long seed = houseSeed(t, cityId, idx);
             futures.add(GEN_POOL.submit(
                     () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, t, width))));
@@ -212,13 +229,13 @@ public final class ArchigenxHouses {
         PENDING_PREWARM.put(pwKey, futures);
     }
 
-    /** Item 524 预热账本键：(tier, cityId) 组合，避免同城不同 id 或同档不同城互踩。 */
-    private static long prewarmKey(int tier, int cityId) {
-        return ((long) tier << 32) | (cityId & 0xFFFFFFFFL);
+    /** Item 524 预热账本键：(tier, cityId, 模板id) 组合，避免同城不同 id 或同档不同城/不同模板互踩。 */
+    private static String prewarmKey(int tier, int cityId, String templateId) {
+        return tier + "|" + cityId + "|" + (templateId == null ? "" : templateId);
     }
 
     /** Item 524：等这一档的后台预热跑完；失败/中断照样当场抛，绝不留半热缓存。 */
-    private static void awaitPending(long pwKey) {
+    private static void awaitPending(String pwKey) {
         List<Future<?>> pending = PENDING_PREWARM.remove(pwKey);
         if (pending == null) {
             return;
@@ -260,15 +277,26 @@ public final class ArchigenxHouses {
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
-        String templateId = templateId(tier);
-        int facadeWidth = facadeWidthFor(templateId, tier, cityId, index);
-        long seed = houseSeed(tier, cityId, index);
-        long key = memoKey(tier, cityId, index, facadeWidth);
+        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, null, floor, sink);
+    }
 
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier, facadeWidth));
+    /**
+     * Item 528：同上一重载，但用指定模板 id（群系模板 birch/jungle 等）；传 {@code null} 走 tier 默认模板。
+     */
+    public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                            int index, String templateId, BlockState floor, BlockSink sink) {
+        String tid = templateId != null ? templateId : templateId(tier);
+        int facadeWidth = facadeWidthFor(tid, tier, cityId, index);
+        long seed = houseSeed(tier, cityId, index);
+        long key = memoKey(tier, cityId, index, facadeWidth, tid);
+
+        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, tid, tier, facadeWidth));
         if (gen == null) {
             gen = List.of();
         }
+        // Item 528：按城归属的房屋生成日志，供云端视觉门禁解析「同城每栋样式随机区分」。
+        LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} → {} 块",
+                cityId, index, tid, seed, facadeWidth, gen.size());
 
         // 先铺地基平面：保证任意宅基地格（含房门格、中心格）在地坪层都有方块，
         // CityBuildGameTest 的「房屋中心/房门有方块」判据靠它兜底。
