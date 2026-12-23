@@ -747,6 +747,10 @@ public class M5GameTest {
         blocks.add(palette.wallAccent().getBlock());
         blocks.add(palette.post().getBlock());
         blocks.add(palette.road().getBlock());
+        // Item 527：路网按层级分面（主街/次街/环城/巷），这几样都在调色板里，门禁也要认。
+        blocks.add(palette.street().getBlock());
+        blocks.add(palette.ring().getBlock());
+        blocks.add(palette.alley().getBlock());
         blocks.add(palette.plazaAccent().getBlock());
         blocks.add(palette.roofFull().getBlock());
         blocks.add(palette.roofStair().getBlock());

@@ -1070,8 +1070,15 @@ public final class CityLayout {
        private void buildRoads() {
             // 路网全部来自 CityPlan：主十字（宽 3）+ 45° 斜向放射街 + 环城路；
             // tier1 也有主十字与支路，roadAt 仍按 roadReach 裁到城内。
+            CityMaterial.Palette roadPalette = CityMaterial.of(tier);
             for (CityPlan.RoadCell cell : cityPlan.roads()) {
-                roadAt(cell.x(), cell.z());
+                // Item 527：按路段层级换面，俯瞰图里主街/次街/环城一眼可读。
+                BlockState roadState = switch (cell.kind()) {
+                    case CityPlan.ROAD_MAIN -> roadPalette.road();
+                    case CityPlan.ROAD_RING -> roadPalette.ring();
+                    default -> roadPalette.street();
+                };
+                roadAt(cell.x(), cell.z(), roadState);
             }
             // Item 533：规划路格正上方的树冠会遮路，铺完路清掉路格上方的原木/树叶，主路才连续可读。
             for (CityPlan.RoadCell cell : cityPlan.roads()) {

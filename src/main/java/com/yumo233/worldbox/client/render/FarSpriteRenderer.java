@@ -36,6 +36,7 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -820,8 +821,17 @@ public final class FarSpriteRenderer {
     private static void updateCities(List<CityView> views) {
         float lift = lift();
 
-        // 1) 这一套城 + 各自画法 + 高度图版本 → 一个 long；没变就不重建
+        // 1) 这一套城 + 各自画法 + 高度图版本 + 房屋账本 → 一个 long；没变就不重建
+        BuildGrowth.Report growth = BuildGrowthClient.report();
+        long growthRev = growth == null ? 0L : growth.revision();
+        Map<Integer, BuildGrowth.City> growthByCity = new HashMap<>();
+        if (growth != null) {
+            for (BuildGrowth.City gcity : growth.cities()) {
+                growthByCity.put(gcity.cityId(), gcity);
+            }
+        }
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + views.size());
+        stamp = SpriteMath.mix64(stamp ^ (growthRev * 0xC2B2AE3D27D4EB4FL));
         for (CityView view : views) {
             SimSnapshot.CityInfo city = view.city();
             stamp = SpriteMath.mix64(stamp
@@ -855,9 +865,23 @@ public final class FarSpriteRenderer {
             float floorBlocks = view.floorBlocks();
             // 小房子堆的落点已经是世界坐标（半径和间距都按当前房子宽度算好了，见 SpriteMath#pileHouses），
             // 散房仍是「疆域内的相对落点」，两者都不再额外缩放。
-            List<HousePlacement> placements = view.lod() == CityLod.PILE
-                    ? SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks)
-                    : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
+            // 有真实铺块账本就照真实房屋画（Item 527：标了房子那里就是那栋房子），
+            // 没有（首帧 / 沙盘外 / 账本为空）才退到程序撒点。
+            BuildGrowth.City gc = growthByCity.get(city.id());
+            List<HousePlacement> placements;
+            if (gc != null && !gc.houses().isEmpty()) {
+                placements = new ArrayList<>(gc.houses().size());
+                for (BuildGrowth.House h : gc.houses()) {
+                    float hx = h.minX() + h.size() / 2.0f;
+                    float hz = h.minZ() + h.size() / 2.0f;
+                    placements.add(new HousePlacement(hx - cx, hz - cz,
+                            (int) Math.max(h.size(), floorBlocks)));
+                }
+            } else {
+                placements = view.lod() == CityLod.PILE
+                        ? SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks)
+                        : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
+            }
             int before = houses.quads;
             for (HousePlacement house : placements) {
                 float wx = cx + house.dx();
