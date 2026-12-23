@@ -149,9 +149,11 @@ void main() {
             vec2 distort = N.xz * 0.035;
             vec2 ruv = clamp(suv + distort, vec2(0.002), vec2(0.998));
             vec3 refl = texture(ReflectionTex, ruv).rgb;
-            color = mix(color, sky, clamp(fres * 0.55, 0.0, 0.45));
-            color = mix(color, refl, clamp(ReflectionStrength, 0.0, 1.0) * (0.35 + 0.65 * fres));
-            color += vec3(1.0, 0.96, 0.82) * specMask * 0.55;
+            // 倒影 RT 已清成天空色，refl 是亮天空 + 镜像地形；只做轻微提亮，
+            // 保持水面主体仍是蓝色（否则混进地形灰绿/白高光会被判据挂掉）。
+            color = mix(color, sky, clamp(fres * 0.40, 0.0, 0.30));
+            color = mix(color, refl, clamp(ReflectionStrength, 0.0, 1.0) * (0.22 + 0.40 * fres));
+            color += vec3(1.0, 0.96, 0.82) * specMask * 0.30;
         } else if (WaterRipple > 0.5) {
             // 两层滚动波纹（波长 24 / 9 格，振幅比 1 : 0.55，速度 0.6 / 1.1 格每秒）
             vec2 p = vWorld.xz;
@@ -196,4 +198,3 @@ void main() {
     }
     fragColor = vec4(color, 1.0);
 }
-

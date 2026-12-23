@@ -82,9 +82,15 @@ public final class WaterReflection {
                     .scale(1.0F, -1.0F, 1.0F);
 
             boolean cullWas = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+            boolean blendWas = GL11.glIsEnabled(GL11.GL_BLEND);
+            boolean depthTestWas = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            IntBuffer dm = BufferUtils.createIntBuffer(16);
+            GL11.glGetIntegerv(GL30.GL_DEPTH_WRITEMASK, dm);
+            boolean depthMaskWas = dm.get(0) != 0;
             float fogStartWas = RenderSystem.getShaderFogStart();
             float fogEndWas = RenderSystem.getShaderFogEnd();
             t.bindWrite(true);
+            t.clear(Minecraft.ON_OSX);   // 每帧清成天空色，否则 RT 留旧帧/未初始化内容（采样出来发黑）
             GL11.glViewport(0, 0, t.width, t.height);
             RenderSystem.disableCull();   // 镜像翻面，关掉背面剔除
             RenderSystem.enableDepthTest();
@@ -107,11 +113,15 @@ public final class WaterReflection {
                 uploader.draw(solidHandle, mirror, wide, shader);
             }
 
+            RenderSystem.disableBlend();
+            if (depthMaskWas) RenderSystem.depthMask(true); else RenderSystem.depthMask(false);
+            if (depthTestWas) RenderSystem.enableDepthTest(); else RenderSystem.disableDepthTest();
             if (cullWas) RenderSystem.enableCull(); else RenderSystem.disableCull();
             RenderSystem.setShaderFogStart(fogStartWas);
             RenderSystem.setShaderFogEnd(fogEndWas);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, prevFbo);
             GL11.glViewport(vx, vy, vw, vh);
+            if (blendWas) RenderSystem.enableBlend(); else RenderSystem.disableBlend();
             if (logAt == 0L) {
                 logAt = System.nanoTime();
                 LOGGER.info("[worldbox] Item 522：城市倒影 RT 已渲染 {}x{}（镜像地形 {} 块 + 实心）",
