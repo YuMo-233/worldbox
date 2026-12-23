@@ -42,13 +42,13 @@ class ToolRegistryTest {
     }
 
     @Test
-    void allNineToolsRoundTripThroughTheGlobalRegistry() {
+    void allToolsRoundTripThroughTheGlobalRegistry() {
         YumoAiTools.clear();
         List<ApiTool> tools = AdvisorTools.all(new QuietBackend());
         for (ApiTool tool : tools) {
             YumoAiTools.register(tool);
         }
-        assertEquals(9, YumoAiTools.snapshot().size(), "九个工具都要进快照");
+        assertEquals(13, YumoAiTools.snapshot().size(), "十三个工具都要进快照");
         for (ApiTool tool : tools) {
             assertNotNull(YumoAiTools.find(tool.name()), "注册后要能按名字找回：" + tool.name());
         }

@@ -105,7 +105,7 @@ class CityEdictsTest {
         int a = cityIdNamed(sim, "甲城");
         int b = cityIdNamed(sim, "乙城");
         sim.setCapital(polity, a);
-        int army = sim.spawnArmy(a, 50);
+        int army = sim.spawnArmy(a, 1);
         int beforeCities = sim.cities().size();
 
         assertTrue(sim.abandonCity(polity, a).ok(), "两座城里弃一座必须成");
