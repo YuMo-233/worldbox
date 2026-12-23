@@ -37,7 +37,8 @@ class EntityNamesTest {
     @Test
     void trailingDigitIgnored() {
         assertEquals(2, EntityNames.coreLength("青石城3"));
-        assertEquals(2, EntityNames.genericLength("青石城3"));
+        // 数字剥掉后只剩通名「城」一个字，数字本身不算通名
+        assertEquals(1, EntityNames.genericLength("青石城3"));
     }
 
     /** 生成器出的城名/国名都能被认成有通名（表覆盖生成器词表）。 */
