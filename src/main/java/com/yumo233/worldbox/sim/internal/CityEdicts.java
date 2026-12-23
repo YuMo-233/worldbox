@@ -17,13 +17,13 @@ import com.yumo233.worldbox.sim.SimRules;
  * {@code Polity.capitalCityId}），不新增存盘字段，所以旧存档照常能读；名字长度卡在 16 个字以内，
  * 远低于存盘 128 字节的上限。</p>
  */
-final class CityEdicts {
+public final class CityEdicts {
 
     private CityEdicts() {
     }
 
     /** 给一座自己的城改名。 */
-    static DiplomacyOffice.Result renameCity(SandboxSim sim, int polityId, int cityId, String rawName) {
+    public static DiplomacyOffice.Result renameCity(SandboxSim sim, int polityId, int cityId, String rawName) {
         City city = sim.state.cities.get(cityId);
         if (city == null) {
             return DiplomacyOffice.Result.fail("没有这座城（# " + cityId + "），先看看它在不在");
@@ -48,7 +48,7 @@ final class CityEdicts {
     }
 
     /** 给自己的国家改国号。 */
-    static DiplomacyOffice.Result renamePolity(SandboxSim sim, int polityId, String rawName) {
+    public static DiplomacyOffice.Result renamePolity(SandboxSim sim, int polityId, String rawName) {
         Polity polity = sim.state.polities.get(polityId);
         if (polity == null) {
             return DiplomacyOffice.Result.fail("没有这个国家（# " + polityId + "），改不了国号");
@@ -70,7 +70,7 @@ final class CityEdicts {
     }
 
     /** 迁都：把自己的都城改到另一座自己的城。 */
-    static DiplomacyOffice.Result setCapital(SandboxSim sim, int polityId, int cityId) {
+    public static DiplomacyOffice.Result setCapital(SandboxSim sim, int polityId, int cityId) {
         Polity polity = sim.state.polities.get(polityId);
         if (polity == null) {
             return DiplomacyOffice.Result.fail("没有这个国家（# " + polityId + "），迁不了都");
@@ -101,7 +101,7 @@ final class CityEdicts {
      * 成长队列、王国 cityIds、首都回退、指向这座城的军队与急报全部一起收干净，不留悬空引用。
      * 最后一座城不许弃（那叫灭国，走灭国流程）。</p>
      */
-    static DiplomacyOffice.Result abandonCity(SandboxSim sim, int polityId, int cityId) {
+    public static DiplomacyOffice.Result abandonCity(SandboxSim sim, int polityId, int cityId) {
         City city = sim.state.cities.get(cityId);
         if (city == null) {
             return DiplomacyOffice.Result.fail("没有这座城（# " + cityId + "），先看看它在不在");

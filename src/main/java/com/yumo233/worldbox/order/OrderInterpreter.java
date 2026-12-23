@@ -111,7 +111,7 @@ public final class OrderInterpreter {
             case SCOUT -> scout(snapshot, selfPolityId, intent, aim);
             case DEVELOP -> develop(snapshot, selfPolityId, intent, aim);
             case RENAME_CITY -> renameCity(snapshot, selfPolityId, intent, aim);
-            case RENAME_POLITY -> renamePolity(intent);
+            case RENAME_POLITY -> renamePolity(snapshot, selfPolityId, intent);
             case SET_CAPITAL -> setCapital(snapshot, selfPolityId, intent, aim);
             case ABANDON_CITY -> abandonCity(snapshot, selfPolityId, intent, aim);
             case WORLD_OVERVIEW -> overview();
