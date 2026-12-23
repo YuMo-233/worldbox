@@ -765,11 +765,27 @@ public final class WorldBoxCommands {
     }
 
     /**
-     * 真身（居民/野兽）都养在沙盒维度里。控制台直发指令时 {@code source.getLevel()} 是主世界，
-     * 照它查实体永远查不到——run 51018222817 实测：沙盒里 69 个居民实体在场、
-     * {@code /worldbox residents count} 读数恒 0。有沙盒维度就数沙盒，没有再退回来源维度。
+     * 查真身该看哪个维度。
+     *
+     * <p>规则只有一条：<b>谁在问，就看谁所在的维度</b>。</p>
+     *
+     * <ul>
+     *   <li>来源带实体（玩家 / 测试里的假人）——用这个实体自己待的维度。玩家站在沙盒里读沙盒，
+     *       GameTest 在主世界（测试维度）里召唤的居民就按主世界数。</li>
+     *   <li>来源没有实体（控制台、命令方块、{@code /execute in ...} 以外的服务端直发）——它没有
+     *       「我在哪」这回事，{@code getLevel()} 只是服务端默认主世界；真身（居民/野兽）都养在
+     *       沙盒维度里，这时数沙盒。</li>
+     * </ul>
+     *
+     * <p>两条红灯都踩过：run 51018222817 时无脑用 {@code getLevel()}，控制台在沙盒里 69 个
+     * 实体在场却读 0；run 51022179011 反过来无脑取沙盒，GameTest 在主世界召唤的实体又读 0
+     * （{@code g211_zombie_resident_is_real_entity} / {@code g211_armor_slot_and_entity_cap}）。</p>
      */
     private static ServerLevel entityLevel(CommandSourceStack source) {
+        Entity executor = source.getEntity();
+        if (executor != null && executor.level() instanceof ServerLevel own) {
+            return own;
+        }
         ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
         return sandbox != null ? sandbox : source.getLevel();
     }

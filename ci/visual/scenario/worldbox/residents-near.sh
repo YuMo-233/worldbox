@@ -150,7 +150,62 @@ if [ "$ENT" -le 0 ]; then
     echo "[526] ✗ 实体生成超时：120 秒后仍实体=$ENT，拒拍空图" >&2
     exit 1
 fi
-echo "[526] 实体已生成：$ENT，开始拍近/中/远三档"
+echo "[526] 实体已生成：$ENT，先拍特写档（真实体渲染器近景证据），再拍近/中/远三档"
+
+# ---- 特写档：把相机推进居民实体的近景半径内，取「近景由真实体渲染器 1:1 画」的直接证据 ----
+# 近景半径 = min(96 格, 艺术像素焦距 × 1.8 / 24 px)，由艺术缓冲分辨率决定（854×480、
+# 像素档 1 时约 25 格，像素档 4 时约 5.6 格）。原三档的城边机位离居民 11 格以上，再叠上
+# 相机 8 格高度差，三维距离超过近景半径，于是三档读数全是「跳过 / 纸片」、近景档 = 0：
+# 近景档人数一个都不落在实体半径内，纸片也不被剔除，画面里就没有真实体的像素。
+# 特写档直接读 residents list 里第一位居民的脚下坐标，相机放到 +3/+2 格、平视略俯：
+# 距离 ~4 格必然落进近景半径（px 远大于 24 艺术像素），纸片档按「水平距离 < 近景半径」剔除，
+# 画面里出现的人全部由 ResidentMobRenderer 经原版 LivingEntityRenderer 链画出来。
+# 先冻住模拟（speed 0）：居民不再走动，相机到位后拍的还是读数时那一位。
+srv '/worldbox sim speed 0'
+sleep 3
+m=$(mark)
+srv '/worldbox residents list'
+sleep 2
+REP=$(after "$m" 'resident entity' | head -1)
+if [ -z "${REP:-}" ]; then
+    printf '特写档\t未读到居民实体坐标，拒拍空图，场景判失败\n' >> "$STRUCT"
+    echo "[526] ✗ 特写档：residents list 没有居民实体行，拒拍空图" >&2
+    exit 1
+fi
+RCOORD=$(printf "%s" "$REP" | grep -oaE '@-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?' | head -1)
+RX=$(printf "%s" "$RCOORD" | tr -d '@' | cut -d, -f1)
+RY=$(printf "%s" "$RCOORD" | tr -d '@' | cut -d, -f2)
+RZ=$(printf "%s" "$RCOORD" | tr -d '@' | cut -d, -f3)
+CX=$(awk -v x="$RX" 'BEGIN{printf "%d", x+3}')
+CY=$(awk -v y="$RY" 'BEGIN{printf "%d", y+2}')
+CZ=$(awk -v z="$RZ" 'BEGIN{printf "%d", z+3}')
+echo "[526] 特写机位：居民 ($RX, $RY, $RZ) → 相机 ($CX, $CY, $CZ)，yaw135 pitch-8"
+tp "$CX" "$CY" "$CZ" 135 -8
+wait_in_sandbox
+sleep 3
+m=$(mark)
+srv '/worldbox residents count'
+sleep 2
+CE=$(after "$m" 'residents count' | head -1 | grep -oaE '实体 [0-9]+' | head -1 | cut -d' ' -f2)
+CE=${CE:-0}
+printf '特写拍摄时实体=%s\n' "$CE" >> "$STRUCT"
+if [ "$CE" -le 0 ]; then
+    printf '特写档\t实体 %s，拒拍空图，场景判失败\n' "$CE" >> "$STRUCT"
+    echo "[526] ✗ 特写档：相机到位后实体=0，拒拍空图" >&2
+    exit 1
+fi
+cli '/worldbox view residents'
+sleep 2
+printf '档位-特写\t' >> "$STRUCT"
+after "$m" '居民 活跃=' | head -1 >> "$STRUCT"
+NEAR=$(after "$m" '居民 活跃=' | head -1 | grep -oaE '近景=[0-9]+' | head -1 | cut -d= -f2)
+if [ "${NEAR:-0}" -le 0 ] 2>/dev/null; then
+    printf '特写档\t近景档人数为 0，近景没落进实体半径，拒拍，场景判失败\n' >> "$STRUCT"
+    echo "[526] ✗ 特写档：近景档人数=${NEAR:-?}（应 >0），相机没落进近景半径，拒拍" >&2
+    exit 1
+fi
+echo "[526] 特写档：拍摄时实体=$CE，近景档人数=$NEAR（真实体渲染器接管）"
+shot_valid "residents-near-特写.png"
 
 shot_tier "近景" 8 50 8 135 35
 shot_tier "中景" 40 60 40 135 28
