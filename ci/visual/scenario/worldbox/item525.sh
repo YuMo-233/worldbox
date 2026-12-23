@@ -3,12 +3,12 @@
 # 判据脚本：ci/visual/scenario/worldbox/item525-gate.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "${VB_LIB_DIR:-$HERE/../../../}/lib.sh"
+. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/item525}"
 BUILD_DIR="${VB_OUT_DIR:-build}"
 RESULT="$BUILD_DIR/item525-readings.txt"
-AUI_PY="$HERE/../../../aui_dom.py"
-CROP_PY="$HERE/../../../crop_png.py"
+AUI_PY="$HERE/../../aui_dom.py"
+CROP_PY="$HERE/../../crop_png.py"
 SEED="${SEED_ARG:-20261206}"
 CLIENT_LANG="${LANG_ARG:-zh_cn}"
 WORLD="item525"
@@ -36,7 +36,7 @@ probe525(){ # <tag>：收命令之后新打出的 [probe296] 行，直到看见 
   if [ -z "$PROBE_NEW" ]; then note "  probe $tag 无新读数"; return 1; fi
   while IFS= read -r line; do
     [ -z "$line" ] && continue
-    clean=$(printf "%s" "$line" | sed "s/.*probe296 ")
+    clean=$(printf "%s" "$line" | sed 's/^.*\[probe296\] //')
     note "  probe $tag $clean"
   done <<< "$PROBE_NEW"
 }
@@ -98,7 +98,7 @@ stop_game(){
   for i in $(seq 1 30); do curl -s --max-time 2 "$VB_BASE/api/health" >/dev/null 2>&1 || return 0; sleep 1; done
 }
 start_client(){
-  bash "${VB_LIB_DIR:-$HERE/../../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
+  bash "${VB_LIB_DIR:-$HERE/../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
   vb_wait_client || note "  【失败】客户端健康检查没通过"
   sleep 20
 }
@@ -111,17 +111,16 @@ shot(){
 crop(){ # <输入> <输出> <x> <y> <w> <h> <scale>
   python3 "$CROP_PY" --in "$OUT/$1" --out "$OUT/$2" --rect "$3,$4,$5,$6" --scale "$7" --filter smooth 2>/dev/null || true
 }
-ensure_events(){ # 候选 >=14 条且至少一行带实体名，才够拍「要事 + 摘要行 + 名字样式」
-  local k tag line v h total named
+ensure_events(){ # 要事档下：有要事行、有折叠摘要行、有带实体名的行，才够拍默认态 + 名字样式
+  local k tag line shown folded named
   for k in $(seq 1 8); do
     tag="cand$k"
     probe525 "$tag"
-    line=$(fold_of "$tag")
-    v=$(field_of "$line" visible); h=$(field_of "$line" hidden)
-    total=$(( ${v:-0} + ${h:-0} ))
+    line=$(tier_of "$tag")
+    shown=$(field_of "$line" shown); folded=$(field_of "$line" folded)
     named=$(style_lines "$tag" | grep -avF "names=none" | wc -l)
-    note "  候选事件 visible=${v:-0} hidden=${h:-0} total=$total 带名字行=$named（第 $k 轮）"
-    if [ "$total" -ge 14 ] && [ "$named" -ge 1 ]; then return 0; fi
+    note "  候选事件 shown=${shown:-0} folded=${folded:-0} 带名字行=$named（第 $k 轮）"
+    if [ "${shown:-0}" -ge 3 ] && [ "${folded:-0}" -ge 1 ] && [ "$named" -ge 1 ]; then return 0; fi
     srv "/worldbox sim tick 2"
     srv "/worldbox sim creatures raid 1"
     sleep 2
@@ -160,8 +159,9 @@ note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2) lang=$(g
 start_client
 note "---- 段 B：进沙盘、造够事件 ----"
 enter_world
+if [ ! -f "$AUI_PY" ]; then note "  【失败】aui_dom.py 找不到：$AUI_PY"; fi
 if wait_box "#eventlog"; then note "  #eventlog 已在 DOM"; else note "  【失败】#eventlog 没出来"; fi
-ensure_events || note "  【失败】候选事件不足 14 条或没有带名字的日志行"
+ensure_events || note "  【失败】候选事件不足（要事行/摘要行/带名字行没凑齐）"
 sleep 2
 note "---- 段 C：默认档 = 要事（杂事折成摘要行，菜单默认收起） ----"
 probe525 01 || true
@@ -223,7 +223,7 @@ cli "/worldbox probe296 style"
 sleep 2
 SYN=$(log_text | grep -aF "[probe296] LOG-SYNTH " | tail -1)
 if [ -n "$SYN" ]; then
-  note "  probe 05-synth $(printf "%s" "$SYN" | sed "s/.*probe296 /")"
+  note "  probe 05-synth $(printf "%s" "$SYN" | sed 's/^.*\[probe296\] //')"
 else
   note "  【失败】probe296 style 没打出 LOG-SYNTH"
 fi
