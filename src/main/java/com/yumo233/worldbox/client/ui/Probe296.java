@@ -91,6 +91,11 @@ public final class Probe296 {
                 .then(Commands.literal("creatures").executes(context -> {
                     creatures(context.getSource());
                     return 1;
+                }))
+                // Item 525：名字样式规则自检（固定样例，不吃世界种子的随机名字）
+                .then(Commands.literal("style").executes(context -> {
+                    style(context.getSource());
+                    return 1;
                 }));
     }
 
@@ -190,8 +195,10 @@ public final class Probe296 {
             } else if (!EventLogPanel.rowText(i).isEmpty()) {
                 sim(source, "LOG-STYLE row=" + i
                         + " text=" + EventLogPanel.rowText(i)
-                        + " quoted=" + (EventLogPanel.rowText(i).contains(String.valueOf(0x300C)) ? 1 : 0)
-                        + " underline=" + EventLogPanel.rowUnderlineCount(i));
+                        + " quote=" + EventLogPanel.rowQuoteCount(i)
+                        + " underline=" + EventLogPanel.rowUnderlineCount(i)
+                        + " bold=" + EventLogPanel.rowBoldCount(i)
+                        + " names=" + EventLogPanel.rowNameInfo(i));
             }
         }
     }
@@ -211,6 +218,45 @@ public final class Probe296 {
             return;
         }
         sim(source, "LOG-TIER ok=1 preset=" + EventLogPanel.tierPresetName());
+    }
+
+    /**
+     * Item 525：名字样式的规则自检 —— 拿两条固定样例（「青禾自治领」带通名「自治领」、
+     * 「铁原部」带通名「部」）走生产同一套 {@link EventRichText#runs}，把加粗段数、
+     * 下划线段数、「」对数与专名/通名切分一起打出来。样例写死是为了让门禁不吃
+     * 世界种子的随机名字，随机名字那条由 {@code log} 的 LOG-STYLE 行覆盖。
+     */
+    private static void style(CommandSourceStack source) {
+        String raw = "青禾自治领与铁原部交战";
+        java.util.List<String> names = java.util.List.of("青禾自治领", "铁原部");
+        java.util.List<EventRichText.Run> runs = EventRichText.runs(raw, names);
+        int bold = 0;
+        int underline = 0;
+        for (EventRichText.Run run : runs) {
+            if (run.bold()) {
+                bold++;
+            }
+            if (run.underline()) {
+                underline++;
+            }
+        }
+        String plain = EventRichText.plain(runs);
+        int quote = 0;
+        for (int i = 0; i < plain.length(); i++) {
+            if (plain.charAt(i) == EventRichText.OPEN) {
+                quote++;
+            }
+        }
+        StringBuilder nb = new StringBuilder();
+        for (String name : names) {
+            if (nb.length() > 0) {
+                nb.append(";");
+            }
+            nb.append(name).append(":").append(EntityNames.coreLength(name))
+                    .append(":").append(EntityNames.genericLength(name));
+        }
+        sim(source, "LOG-SYNTH raw=" + raw + " bold=" + bold + " underline=" + underline
+                + " quote=" + quote + " names=" + nb + " plain=" + plain);
     }
 
     /**

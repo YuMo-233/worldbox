@@ -84,6 +84,11 @@ public final class EntityNames {
         return name == null ? "" : name.substring(coreLength(name));
     }
 
+    /** 这个名字是不是「纯专名」（没有通名后缀）—— 整串都划下划线的那种。 */
+    public static boolean isCore(String name) {
+        return genericLength(name) == 0;
+    }
+
     /** 这个字符串像不像一个实体名（至少两个字且以通名结尾）—— 给「哪些参数算名字」用。 */
     public static boolean hasGeneric(String name) {
         return genericLength(name) > 0;

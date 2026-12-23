@@ -62,9 +62,10 @@ class EventRichTextTest {
     @Test
     void noDoubleNesting() {
         List<EventRichText.Run> runs = EventRichText.runs("「白鹿部」", List.of("白鹿部"));
-        assertEquals(2, texts(runs).stream().filter(s -> s.equals("「")).count());
-        assertEquals(2, texts(runs).stream().filter(s -> s.equals("「")).count());
-        assertEquals(2, texts(runs).stream().filter(s -> s.equals("」")).count());
+        // 正文里本来就有括号：只保留原有的一对，不重复套 → 左右各 1 个
+        assertEquals(1, texts(runs).stream().filter(s -> s.equals("「")).count());
+        assertEquals(1, texts(runs).stream().filter(s -> s.equals("」")).count());
+        assertEquals(texts(runs).indexOf("「") >= 0, texts(runs).indexOf("」") >= 0);
     }
 
     /** 不在词典里的名字 → 整串当专名，加粗加下划线（兜底）。 */

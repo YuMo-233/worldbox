@@ -24,13 +24,14 @@ class EventFoldPlanTest {
                 item(120, false),
                 item(120, false)));
         List<EventFoldPlan.Row> rows = EventFoldPlan.plan(items);
+        // 行序和 items 一致：显示的那条事件先出，它后面的同天杂事折成一条摘要
         assertEquals(2, rows.size());
-        EventFoldPlan.Row fold = rows.get(0);
+        assertFalse(rows.get(0).isFold());
+        EventFoldPlan.Row fold = rows.get(1);
         assertTrue(fold.isFold());
         assertEquals(2, fold.count());
         assertEquals(120, fold.dayFrom());
         assertEquals(120, fold.dayTo());
-        assertFalse(rows.get(1).isFold());
     }
 
     /** 连续被折的事件跨了几天 → 一条摘要，天数取 min–max。 */
@@ -42,8 +43,10 @@ class EventFoldPlanTest {
                 item(124, false),
                 item(120, false)));
         List<EventFoldPlan.Row> rows = EventFoldPlan.plan(items);
+        // 第 0 行是显示的那条事件，摘要行在它后面
         assertEquals(2, rows.size());
-        EventFoldPlan.Row fold = rows.get(0);
+        assertFalse(rows.get(0).isFold());
+        EventFoldPlan.Row fold = rows.get(1);
         assertTrue(fold.isFold());
         assertEquals(3, fold.count());
         assertEquals(120, fold.dayFrom());

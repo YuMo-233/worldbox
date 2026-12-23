@@ -116,6 +116,15 @@ public final class EventLogPanel {
     private static final int[] foldCount = new int[ROWS];
     private static final int[] rowUnderline = new int[ROWS];
     private static int lastUnderlineCount;
+    /** Item 525：每行正文里加粗的段数（实体名整串加粗，含「」两侧的括号段）。 */
+    private static final int[] rowBold = new int[ROWS];
+    /** Item 525：每行正文里「」的对数。 */
+    private static final int[] rowQuote = new int[ROWS];
+    /** Item 525：每行命中的实体名，格式「名字:专名字数:通名字数」，多个用 ; 隔开，没命中 = none。 */
+    private static final String[] rowNames = new String[ROWS];
+    private static int lastBoldCount;
+    private static int lastQuoteCount;
+    private static String lastNameInfo = "none";
     /** 行类型常量。 */
     private static final int ROW_EVENT = 0;
     private static final int ROW_FOLD = 1;
@@ -1111,6 +1120,9 @@ public final class EventLogPanel {
         setTextRaw(document, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
         String plainText = writeEntityRichText(document, "text-" + i, body);
         rowUnderline[i] = lastUnderlineCount;
+        rowBold[i] = lastBoldCount;
+        rowQuote[i] = lastQuoteCount;
+        rowNames[i] = lastNameInfo;
         rowTexts[i] = plainText == null ? body : plainText;
         String where = whereText(snapshot, event);
         if (!where.equals(rowWhere[i])) {
@@ -1133,6 +1145,9 @@ public final class EventLogPanel {
         foldTo[i] = row.dayTo();
         foldCount[i] = row.count();
         rowUnderline[i] = 0;
+        rowBold[i] = 0;
+        rowQuote[i] = 0;
+        rowNames[i] = "none";
         String body = foldSummary(row);
         setTextRaw(document, "day-" + i, "");
         setTextRaw(document, "where-" + i, "");
@@ -1148,6 +1163,9 @@ public final class EventLogPanel {
      */
     private static String writeEntityRichText(Document document, String id, String raw) {
         lastUnderlineCount = 0;
+        lastBoldCount = 0;
+        lastQuoteCount = 0;
+        lastNameInfo = "none";
         Element element = document.getElementById(id);
         if (element == null) {
             return null;
@@ -1161,7 +1179,12 @@ public final class EventLogPanel {
             if (run.underline()) {
                 lastUnderlineCount++;
             }
+            if (run.bold()) {
+                lastBoldCount++;
+            }
         }
+        lastQuoteCount = countChar(EventRichText.plain(runs), EventRichText.OPEN);
+        lastNameInfo = nameInfo(raw);
         if (runs.isEmpty()) {
             element.setTextContent("");
             return "";
@@ -1274,6 +1297,21 @@ public final class EventLogPanel {
     /** 探针：第 {@code row} 行正文里有几段加了专名下划线。 */
     public static int rowUnderlineCount(int row) {
         return row >= 0 && row < ROWS ? rowUnderline[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行正文里有几段加了粗。 */
+    public static int rowBoldCount(int row) {
+        return row >= 0 && row < ROWS ? rowBold[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行正文里有几对「」。 */
+    public static int rowQuoteCount(int row) {
+        return row >= 0 && row < ROWS ? rowQuote[row] : 0;
+    }
+
+    /** 探针：第 {@code row} 行命中的实体名，格式「名字:专名字数:通名字数」，多个用 ; 隔开。 */
+    public static String rowNameInfo(int row) {
+        return row >= 0 && row < ROWS ? rowNames[row] : "none";
     }
 
     /** 探针：当前档位名（KEY / NORMAL / ALL）。 */
@@ -1753,5 +1791,35 @@ public final class EventLogPanel {
 
     private static String tr(String key, Object... args) {
         return Component.translatable(key, args).getString();
+    }
+
+    /** 数一段文字里某个字符出现几次（「」成对与嵌套判定用）。 */
+    private static int countChar(String text, char c) {
+        int n = 0;
+        if (text != null) {
+            for (int i = 0; i < text.length(); i++) {
+                if (text.charAt(i) == c) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /** 这一行里命中了哪些实体名，按「名字:专名字数:通名字数」拼成读数串（探针 / 门禁用）。 */
+    private static String nameInfo(String raw) {
+        Set<String> hits = EntityNames.collect(raw, entityNames);
+        if (hits.isEmpty()) {
+            return "none";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String name : hits) {
+            if (sb.length() > 0) {
+                sb.append(";");
+            }
+            sb.append(name).append(":").append(EntityNames.coreLength(name))
+                    .append(":").append(EntityNames.genericLength(name));
+        }
+        return sb.toString();
     }
 }
