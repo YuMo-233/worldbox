@@ -26,12 +26,19 @@ public final class WaterfallParticles {
     public static final byte TYPE_MIST = 1;
     public static final byte TYPE_STREAK = 2;
     public static final byte TYPE_CREST = 3;
+    /** 多层翻滚水幕块（Item 426 返工）：像风滚草一样翻滚的立体水团，五层错开叠出瀑布体积。 */
+    public static final byte TYPE_SHEET = 4;
 
     /** 每帧发射预算（写死常量）：四类合计每帧最多 26 个，不动态放大。 */
     public static final int EMIT_SPLASH_PER_FRAME = 6;
     public static final int EMIT_MIST_PER_FRAME = 8;
     public static final int EMIT_STREAK_PER_FRAME = 8;
     public static final int EMIT_CREST_PER_FRAME = 4;
+
+    /** 多层翻滚水幕块：层数 / 每秒发射数（按 dt 累积，帧率高低不改变密度）/ 每层各自的下坠速度（格/秒）。 */
+    public static final int SHEET_LAYERS = 5;
+    public static final float SHEET_RATE_PER_SEC = 90.0f;
+    private static final float[] SHEET_SPEED = new float[] {16.0f, 18.0f, 20.0f, 22.0f, 24.0f};
 
     /** 水花 / 白沫 / 水束的重力加速度（格/秒²）。 */
     private static final float GRAVITY = 14.0f;
@@ -49,6 +56,12 @@ public final class WaterfallParticles {
     private static final float STREAK_W = 0.3f;
     private static final float STREAK_H = 2.6f;
     private static final float CREST_SIZE = 0.6f;
+    /** 水幕块尺寸（格）：比水雾更立体的翻转水团，再乘每粒子随机缩放 0.7~1.4。 */
+    private static final float SHEET_W = 5.4f;
+    private static final float SHEET_H = 8.2f;
+    private static final float BASE_SHEET = 0.85f;
+    /** 镜头附近 u 窗半宽（格）：水幕块只在这段窗口里发射，把粒子预算花在看得见的那截幕面。 */
+    private static final float SHEET_WINDOW = 90.0f;
 
     private final byte[] type = new byte[MAX_PARTICLES];
     private final float[] px = new float[MAX_PARTICLES];
@@ -61,6 +74,10 @@ public final class WaterfallParticles {
     private final float[] maxLife = new float[MAX_PARTICLES];
     private final float[] alphaBase = new float[MAX_PARTICLES];
     private final float[] scale = new float[MAX_PARTICLES];
+    /** 水幕块的翻滚角（弧度）与角速度；层号用于相位错开。 */
+    private final float[] angle = new float[MAX_PARTICLES];
+    private final float[] spin = new float[MAX_PARTICLES];
+    private final byte[] layer = new byte[MAX_PARTICLES];
     /** 片元着色器用的种子：整数部分是类型、小数部分是每粒子随机值。 */
     private final float[] seed = new float[MAX_PARTICLES];
     /** 生成序号：池满时按它挑最老的粒子复用。 */
@@ -77,6 +94,11 @@ public final class WaterfallParticles {
     private float lo;
     private float hi;
 
+    /** 镜头位置与水平朝向（渲染器每帧喂）：水幕块只在镜头正对的边、镜头附近的 u 窗内发射。 */
+    private float camX, camZ, camFx, camFz;
+    private boolean hasCam;
+    private float sheetAccum;
+
     /** 换世界 / 换尺寸时调：重算幕顶 / 落点高度与世界域边界，并清空粒子池。 */
     public void configure(int seaLevel, int boardSize) {
         this.topY = WaterfallCurtain.topY(seaLevel);
@@ -88,6 +110,8 @@ public final class WaterfallParticles {
         nextStamp = 1;
         cursor = 0;
         rngState = 0x5EED1234L;
+        hasCam = false;
+        sheetAccum = 0.0f;
     }
 
     /** 池容量（恒等于硬上限，永不增长 —— 单测钉住这条）。 */
@@ -116,6 +140,9 @@ public final class WaterfallParticles {
             py[i] += vy[i] * dt;
             pz[i] += vz[i] * dt;
             life[i] -= dt;
+            if (t == TYPE_SHEET) {
+                angle[i] += spin[i] * dt; // 翻滚：像风滚草一样边落边转
+            }
             boolean dead = life[i] <= 0.0f;
             if (!dead && t == TYPE_SPLASH && py[i] <= landingY - 0.5f) {
                 dead = true; // 水花落回落点以下：入水消亡
@@ -126,17 +153,20 @@ public final class WaterfallParticles {
             if (!dead && t == TYPE_STREAK && py[i] <= landingY) {
                 dead = true; // 水束落到落点：消亡
             }
+            if (!dead && t == TYPE_SHEET && py[i] <= landingY + 0.3f) {
+                dead = true; // 水幕块砸到落点：化入水花
+            }
             if (dead) {
                 active[i] = false;
                 activeCount--;
             }
         }
-        emit();
+        emit(dt);
     }
 
     // ---- 发射 ----
 
-    private void emit() {
+    private void emit(float dt) {
         for (int k = 0; k < EMIT_SPLASH_PER_FRAME; k++) {
             spawnSplash();
         }
@@ -148,6 +178,18 @@ public final class WaterfallParticles {
         }
         for (int k = 0; k < EMIT_CREST_PER_FRAME; k++) {
             spawnCrest();
+        }
+        // Item 426 返工：多层翻滚水幕块按 dt 累积发射 —— 每秒固定 SHEET_RATE_PER_SEC 个，
+        // 帧率高低不改变稳态密度（旧四类按帧发，60fps 打满池子后会把水幕块挤掉）。
+        sheetAccum += SHEET_RATE_PER_SEC * dt;
+        int nSheet = 0;
+        while (sheetAccum >= 1.0f && nSheet < 16) {
+            spawnSheet();
+            sheetAccum -= 1.0f;
+            nSheet++;
+        }
+        if (sheetAccum > 16.0f) {
+            sheetAccum = 0.0f;
         }
     }
 
@@ -235,6 +277,68 @@ public final class WaterfallParticles {
     }
 
     /** 肩口弧面上、外扩 o 处的竖直落差：四分之一圆弧 o = R·sinθ、d = R·(1-cosθ) 的反解。 */
+    /** 渲染器每帧喂镜头位置与水平朝向（单位向量）：水幕块据此选正对镜头的边与 u 窗。 */
+    public void setCamera(float x, float z, float fx, float fz) {
+        this.camX = x;
+        this.camZ = z;
+        this.camFx = fx;
+        this.camFz = fz;
+        this.hasCam = true;
+    }
+
+    /** 镜头正对哪条边：外法线点乘镜头朝向最大者；镜头朝下 / 朝后时返回 -1（退回全边均匀）。 */
+    private int frontEdge() {
+        float n0 = -camFz; // 北边（-z）
+        float n1 = camFz;  // 南边（+z）
+        float n2 = -camFx; // 西边（-x）
+        float n3 = camFx;  // 东边（+x）
+        float best = n0;
+        int edge = 0;
+        if (n1 > best) { best = n1; edge = 1; }
+        if (n2 > best) { best = n2; edge = 2; }
+        if (n3 > best) { best = n3; edge = 3; }
+        return best > 0.05f ? edge : -1;
+    }
+
+    /**
+     * 多层翻滚水幕块（Item 426 返工的核心）：像风滚草一样在屏幕里翻滚的大块水团。
+     * 五层各自一条下坠速度（16~24 格/秒）、各自翻滚方向与相位（层号奇偶反向、速度随层号加大），
+     * 沿肩口外扩 11.5~20 格错开排成有厚度的幕面体积；在镜头正对的边、镜头附近的 u 窗里发射。
+     */
+    private void spawnSheet() {
+        int L = rndInt(SHEET_LAYERS);
+        int edge = rndInt(4);
+        float u = lo + rnd() * (hi - lo);
+        if (hasCam) {
+            int fe = frontEdge();
+            if (fe >= 0) {
+                edge = fe;
+                float center = (fe <= 1) ? camX : camZ;
+                center = Math.max(lo + 4.0f, Math.min(hi - 4.0f, center));
+                float g = (rnd() + rnd() + rnd() - 1.5f) * 2.0f; // 近似三角分布，约 ±90 格
+                u = Math.max(lo, Math.min(hi, center + g * SHEET_WINDOW * 0.5f));
+            }
+        }
+        float o = WaterfallCurtain.SHOULDER_RADIUS - 0.5f + L * 1.75f + rnd() * 1.1f;
+        float d0 = WaterfallCurtain.SHOULDER_RADIUS + rnd() * 2.5f;
+        float[] p = WaterfallCurtain.position(edge, lo, hi, u, o);
+        float[] n = WaterfallCurtain.edgeOutward(edge);
+        float[] tg = WaterfallCurtain.edgeTangent(edge);
+        float speed = SHEET_SPEED[L] * (0.92f + rnd() * 0.16f);
+        float lateral = (rnd() - 0.5f) * 1.2f;
+        float outward = 0.25f + rnd() * 0.75f;
+        float lifeSec = (WaterfallCurtain.DROP_DEPTH - d0) / speed;
+        float dir = (L % 2 == 0) ? 1.0f : -1.0f;
+        int i = slot();
+        activate(i, TYPE_SHEET,
+                p[0] + tg[0] * lateral, topY - d0, p[1] + tg[1] * lateral,
+                n[0] * outward + tg[0] * lateral * 0.5f, -speed, n[1] * outward + tg[1] * lateral * 0.5f,
+                lifeSec, BASE_SHEET, 0.7f + rnd() * 0.7f);
+        layer[i] = (byte) L;
+        angle[i] = rnd() * 6.2831853f;
+        spin[i] = dir * (0.55f + 0.22f * L + rnd() * 0.35f);
+    }
+
     private static float shoulderDropAt(float o) {
         float r = WaterfallCurtain.SHOULDER_RADIUS;
         float c = (float) Math.sqrt(Math.max(0.0, 1.0 - (o / r) * (o / r)));
@@ -330,6 +434,21 @@ public final class WaterfallParticles {
         return stamps[i];
     }
 
+    /** 水幕块的屏幕内翻滚角（弧度）。 */
+    public float angleAt(int i) {
+        return angle[i];
+    }
+
+    /** 水幕块的翻滚角速度（弧度/秒）。 */
+    public float spinAt(int i) {
+        return spin[i];
+    }
+
+    /** 水幕块所在层（0..SHEET_LAYERS-1）；非水幕块为 0。 */
+    public int layerAt(int i) {
+        return layer[i];
+    }
+
     public float sizeWAt(int i) {
         if (type[i] == TYPE_SPLASH) {
             return SPLASH_SIZE * scale[i];
@@ -339,6 +458,9 @@ public final class WaterfallParticles {
         }
         if (type[i] == TYPE_CREST) {
             return CREST_SIZE * scale[i];
+        }
+        if (type[i] == TYPE_SHEET) {
+            return SHEET_W * scale[i];
         }
         return STREAK_W * scale[i];
     }
@@ -352,6 +474,9 @@ public final class WaterfallParticles {
         }
         if (type[i] == TYPE_CREST) {
             return CREST_SIZE * scale[i];
+        }
+        if (type[i] == TYPE_SHEET) {
+            return SHEET_H * scale[i];
         }
         return STREAK_H * scale[i];
     }

@@ -24,7 +24,8 @@ import com.yumo233.worldbox.far.WaterfallCurtain;
  *
  * <p>画在主帧缓冲、不进艺术缓冲：艺术缓冲的合成着色器会把 alpha &lt; 0.5 的像素整片丢弃，
  * 而水幕坠底 alpha 只有 0.06，进艺术缓冲会被掐掉。合成之后主帧的深度是合成后的场景深度，
- * 水幕按 LEQUAL 叠在场景上，depthMask(false) 不写深度。</p>
+ * 水幕按 LEQUAL 叠在场景上，并写深度（depthMask(true)）——幕体在 shader 里抬到近不透明，
+ * 后面的地形不再从水幕里透出来。</p>
  */
 public final class WaterfallRenderer {
 
@@ -83,10 +84,12 @@ public final class WaterfallRenderer {
         RenderSystem.defaultBlendFunc();
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        RenderSystem.depthMask(false);
+        RenderSystem.depthMask(true);
         RenderSystem.disableCull();
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         try {
+            // Item 426 返工（像素水）：水幕采样 Minecraft 自带的水纹素，NEAREST 采样、按屏幕像素格铺砖。
+            RenderSystem.setShaderTexture(0, PixelWaterTextures.water());
             shader.safeGetUniform("BoardSize").set(maskSize);
             shader.safeGetUniform("ShoulderRadius").set(WaterfallCurtain.SHOULDER_RADIUS);
             shader.safeGetUniform("DropDepth").set(WaterfallCurtain.DROP_DEPTH);
