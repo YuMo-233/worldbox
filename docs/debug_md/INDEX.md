@@ -25,6 +25,8 @@
 | AI 对话小窗 / yumoai 核心模组（独立项目 `D:\app\yumoai`） | `D:\app\yumoai\docs\debug_md\yumoai_debug.md` | 已建（2026-12-04 实测采样）：面板 / 设置页 / 指令 / 引擎判定已写；整轮对话链路未验 |
 | AI 脚手架模组（mc-ai-scaffold，独立项目 `D:\app\mc-ai-scaffold`） | `D:\app\mc-ai-scaffold\docs\debug_md\aiscaffold_debug.md` | 已建（2026-12-04 实测采样）：讲「怎么测它自己」；通道用法看本文档 `common_debug.md` §1.1 |
 
+| 视觉取证 · 环带水体机位 / 判据（Item 522） | `item522-iris-water-cameras.md` | 域外雾假阳性复盘、相机约定、7 图机位与读数 |
+
 ## 跟其他文档的关系
 
 - `GATES.md` = 验收命令（跑什么、期望什么）。调试地图 = 怎么进去、点什么、哪里会踩坑。两边内容不许重复。
