@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 门禁：Item 526 居民近景场景。硬判据：近景拍摄时实体数>0（证明近景拍在实体存在时）、
-# 中/远档纸片>0（纸片档正常出图）。
+# 门禁：Item 526 居民近景场景。硬判据：近景 / 特写拍摄时实体数>0（拍在实体存在时）、
+# 特写档近景人数>0（相机落进近景半径，画面里的人由真实体渲染器画）、
+# 四档纸片读数全为 0（手搓纸片人形层已删，本层不再画任何人形）。
 # 不校验像素（模型朝向 / 村民外形由人眼看图确认，见 PR 描述）。
 set -euo pipefail
 OUT_DIR="${VB_OUT_DIR:-build}"
@@ -61,14 +62,20 @@ else
     echo "[526] ✓ 特写档近景人数=$TNEAR（>0，相机已落进近景半径）"
 fi
 
-# 中/远档必须真画出纸片居民（纸片=N，N > 0），证明快照层纸片档在正常出图。
-PAPER=$(grep -a "档位-中景" "$STRUCT" | grep -oaE "纸片=[0-9]+" | head -1 | cut -d= -f2 || true)
-if [ -z "${PAPER:-}" ] || [ "${PAPER:-0}" -le 0 ] 2>/dev/null; then
-    echo "[526] ✗ 中景档纸片人数为 0：纸片渲染没出图" >&2
-    fail=1
-else
-    echo "[526] ✓ 中景档纸片人数=$PAPER（>0，纸片档正常）"
-fi
+# Item 526：手搓纸片人形层已彻底删除，快照层不再画任何人形（纸片=0 恒成立）。
+# 三个透视档的「纸片」读数必须全是 0——非 0 说明还有人形 quad 在画，等于旧渲染器没删干净。
+for TIER in 近景 中景 远景 特写; do
+    PAPER=$(grep -a "档位-$TIER" "$STRUCT" | grep -oaE "纸片=[0-9]+" | head -1 | cut -d= -f2 || true)
+    if [ -z "${PAPER:-}" ]; then
+        echo "[526] ✗ $TIER 档缺少纸片读数" >&2
+        fail=1
+    elif [ "$PAPER" -ne 0 ] 2>/dev/null; then
+        echo "[526] ✗ $TIER 档纸片=$PAPER（应为 0）：手搓人形层还在画" >&2
+        fail=1
+    else
+        echo "[526] ✓ $TIER 档纸片=0（本层不画人形，由真实体 / 像素点层接管）"
+    fi
+done
 
 if [ "$fail" -ne 0 ]; then
     echo "[526] 判据未通过" >&2

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# G211 纸片档门禁场景：俯瞰段「同一批人显示成用皮肤渲染的纸片」。
+# G211 纸片档门禁场景：俯瞰段居民。Item 526 起手搓纸片人形层（ResidentRenderer + sprite.vsh 的
+# quad 纸片）已彻底删除：俯瞰段的人只由 FAR 像素点层 PixelDotLayer 画点、近处由真实体渲染器画，
+# 本场景保留下来拍俯瞰全景 + 读 /worldbox view residents 的对账行，判据改为「纸片=0 且名册/实体在场」。
 #
 # 为什么单开一个场景而不并进 residents.sh：
 #   residents.sh 的机位是 799 121 807 俯仰 10°（透视近景档），它取证的是实体外观；
-#   俯瞰段（progress=1、正交、真方块层隐藏）的居民是另一条渲染路径
-#   —— ResidentRenderer + sprite.vsh，数据 = SimSnapshot 名册 ∪ 相机附近居民实体，
-#   俯瞰段把 MinSpritePixels 打开把纸片放大到看得见。机位、要读的状态行、断言全都不一样。
+#   俯瞰段（progress=1、正交、真方块层隐藏）要读的是另一套档位读数与机位。
 #
 # 几何（为什么人悬在 y=130）：
 #   ① 俯瞰段要求相机离海平面 > 120 格（ViewState），本场景相机 y=190（海平面 66，相对 124）。
@@ -15,7 +15,7 @@
 #   ③ 正交俯视（pitch 90）下屏幕位置只由 XZ 决定，纸片锚点用实体 y，悬空不影响投影；
 #      实体加 Invisible:1b，关帧里连真身都没有，差分只有纸片。
 #
-# 判据：ci/visual/scenario/worldbox/residents-paper-gate.sh -> residents_paper_gate.py
+# 判据：ci/visual/scenario/worldbox/residents-paper-gate.sh（纸片=0 + 名册/实体在场）
 set -uo pipefail
 
 # [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
