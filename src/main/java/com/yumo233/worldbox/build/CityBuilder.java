@@ -1148,7 +1148,8 @@ public final class CityBuilder {
                     continue;
                 }
                 int ground = rec.terrain.groundY(wx, wz);
-                int floor = Math.max(ground + 1, top - VEGETATION_SCAN_HEIGHT);
+                // 树干根部就贴在地面那一层：往下扫到它为止，别把贴地那格漏掉（会留一截树桩）。
+                int floor = Math.max(ground, top - VEGETATION_SCAN_HEIGHT);
                 for (int y = top; y > floor; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {

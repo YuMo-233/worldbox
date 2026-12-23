@@ -850,10 +850,14 @@ public class CityBuildGameTest {
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_clears_trees_inside_and_restores_on_removal(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        CityBuilder.setPersistenceEnabled(false);
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
         SimControl sim = SimHost.control(server);
         SimStateRecord simBefore = sim.currentState();
+        // 先把前面用例留下的城还原、账本清空：别人清过的树格 owner 还挂着，本用例会被当成「归别的城」跳过。
+        CityBuilder.clearAll(server);
+        CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
         // 用 findFreeSpot 找空地：别的用例会在同一沙盘里留城，固定坐标会撞「已经有城」。
         int[] spot = findFreeSpot(sim, params.size());
