@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 门禁：Item 526 居民近景场景。硬判据：近景 / 特写拍摄时实体数>0（拍在实体存在时）、
 # 特写档近景人数>0（相机落进近景半径，画面里的人由真实体渲染器画）、
-# 四档纸片读数全为 0（手搓纸片人形层已删，本层不再画任何人形）。
-# 不校验像素（模型朝向 / 村民外形由人眼看图确认，见 PR 描述）。
+# 四档纸片读数全为 0（手搓纸片人形层已删，本层不再画任何人形）、
+# 中 / 远档图标点>0（人形删了以后靠点层接棒）、特写图手臂上下段语义对（肩=袖色、前臂=肉色）。
+# 像素判据只做语义分类（见 residents-arm-gate.py），不校验 UV 数值 / 几何（调研报告明令不许动 UV）。
 set -euo pipefail
 OUT_DIR="${VB_OUT_DIR:-build}"
 STRUCT="$OUT_DIR/residents-near-struct.txt"
@@ -92,6 +93,26 @@ for TIER in 中景 远景; do
         echo "[526] ✓ $TIER 档图标=$ICON（人形已删，图标点接棒）"
     fi
 done
+
+# 526 返工：手臂上下段语义判据（肩=袖色、前臂=肉色）。判据是逐像素的语义结果——竖向相邻对里
+# 「袖色在上、肉色在下」必须占优，不是「UV 位置」这类几何断言（调研报告明令不许动 UV）。
+# 图是 residents-near.sh 特写档拍的；找不到图就判失败，不静默跳过。
+SHOT=""
+for CAND in "$OUT_DIR/shots/residents-near-特写.png" "$OUT_DIR/residents-near-特写.png"; do
+    if [ -f "$CAND" ]; then SHOT="$CAND"; break; fi
+done
+if [ -z "${SHOT:-}" ]; then
+    SHOT=$(find "$OUT_DIR" -name 'residents-near-特写.png' -print 2>/dev/null | head -1 || true)
+fi
+if [ -z "${SHOT:-}" ]; then
+    echo "[526] ✗ 找不到特写图 residents-near-特写.png（$OUT_DIR 下没有），手臂语义判据没法跑" >&2
+    fail=1
+else
+    echo "[526] 手臂语义判据用图：$SHOT"
+    if ! python3 "$(dirname "$0")/residents-arm-gate.py" "$SHOT"; then
+        fail=1
+    fi
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo "[526] 判据未通过" >&2

@@ -31,9 +31,20 @@ public final class ResidentSkin {
     /** 一个居民该用什么皮肤；{@code real=false} 表示还没拿到真皮肤，现在是默认皮。 */
     public record Skin(String uuid, ResourceLocation texture, boolean real, boolean slim) {}
 
-    /** 兜底皮肤：{@code DefaultPlayerSkin.getDefaultTexture()}（离线 / 未缓存 / UUID 坏了都走这）。 */
+    /**
+     * 兜底皮肤：{@code DefaultPlayerSkin.getDefaultTexture()}（离线 / 未缓存 / UUID 坏了都走这）。
+     *
+     * <p>体形跟贴图走：默认皮是细臂就报细臂、是粗臂就报粗臂——贴图与几何必须同一套配对，
+     * 配错手臂会取到相邻像素（526 返工根因之一）。判定只看贴图路径里的 {@code /slim/}，不写 UV 数值。</p>
+     */
     public static Skin fallback(String uuidText) {
-        return new Skin(uuidText, DefaultPlayerSkin.getDefaultTexture(), false, false);
+        ResourceLocation texture = DefaultPlayerSkin.getDefaultTexture();
+        return new Skin(uuidText, texture, false, isSlimPath(texture));
+    }
+
+    /** 贴图路径带 {@code /slim/} 即细臂（Alex）布局；原版粗 / 细两套默认皮都在，按路径判最稳。 */
+    private static boolean isSlimPath(ResourceLocation texture) {
+        return texture.getPath().contains("/slim/");
     }
 
     /**
