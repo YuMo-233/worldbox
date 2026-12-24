@@ -13,12 +13,16 @@ import com.yumo233.worldbox.sim.SimEventKind;
 
 class EventTierTest {
 
-    /** 三档预设要显示的类别数：18 / 24 / 29，写死防回归（断言 a/b/c 的基础）。 */
+    /** 三档预设要显示的类别数：18 / 24 / 33，写死防回归（断言 a/b/c 的基础）。
+     *  33 = 29（item 525 三档表原口径）+ 4（item 538 #328 追加的政令级事件：
+     *  改名城 / 改国号 / 迁都 / 弃城，见 SimEventKind 末尾四项）。
+     *  这 4 类没进 EventTier 的两张档位表，按既有口径落细碎：
+     *  KEY 18 / NORMAL 24 / ALL 33 都是算出来的，这里写死防回归。 */
     @Test
     void presetCounts() {
         assertEquals(18, EventTier.Preset.KEY.shownKinds());
         assertEquals(24, EventTier.Preset.NORMAL.shownKinds());
-        assertEquals(29, EventTier.Preset.ALL.shownKinds());
+        assertEquals(33, EventTier.Preset.ALL.shownKinds());
     }
 
     /** 要事档：杂事（细碎）一律不显示（断言 a 的一半）。 */
@@ -38,7 +42,7 @@ class EventTierTest {
         assertFalse(EventTier.Preset.NORMAL.shows(SimEventKind.CREATURE_SPAWNED));
     }
 
-    /** 全部档：29 类都显示（断言 b）。 */
+    /** 全部档：33 类都显示（断言 b）。 */
     @Test
     void allShowsEverything() {
         for (SimEventKind kind : SimEventKind.values()) {
@@ -55,9 +59,11 @@ class EventTierTest {
         assertEquals(EventTier.TRIVIAL, EventTier.of(null));
     }
 
-    /** 档位表里 18 + 6 = 24 是常规档，余下 5 是杂事（防表漏写）。 */
+    /** 档位表里 18 + 6 = 24 是常规档，余下 9 是杂事（防表漏写）。
+     *  杂事 9 = 原有 5（野兽出现 / 死亡、圈地、定计、成事）+
+     *  item 538 追加的政令级 4 类（默认落细碎，见 presetCounts 注释）。 */
     @Test
-    void tierTableSumsTo29() {
+    void tierTableSumsTo33() {
         int key = 0, normal = 0, trivial = 0;
         for (SimEventKind kind : SimEventKind.values()) {
             EventTier tier = EventTier.of(kind);
@@ -67,7 +73,7 @@ class EventTierTest {
         }
         assertEquals(18, key);
         assertEquals(6, normal);
-        assertEquals(5, trivial);
-        assertEquals(29, key + normal + trivial);
+        assertEquals(9, trivial);
+        assertEquals(33, key + normal + trivial);
     }
 }
