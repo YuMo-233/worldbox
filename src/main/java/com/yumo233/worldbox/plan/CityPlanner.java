@@ -295,7 +295,7 @@ public final class CityPlanner {
                     } else {
                         cost += 6; // 直角转中等代价
                     }
-                    cost += n < cur ? 2 : 1; // 向内偏置
+                    cost += n < cur ? 1 : 2; // 向内偏置：向内比原地绕便宜（反过来则山地上大道只绕圈不进城，路格暴涨把 18×18 宅基地挤没）
                     long j = mix(seed, cityId, ((long) x << 21) ^ ((long) (z + 1) << 9) ^ ((long) s << 3) ^ (0x1151L * (dir + 1)), d);
                     cost += (int) Math.floorMod(j, 5L);
                     if (cost < bestCost) {
@@ -543,10 +543,11 @@ private void addCurvedRing(int baseR, int kind) {
                     }
                 }
             }
+            HashSet<Integer> bridged = new HashSet<>();
             for (Long c : cells) {
                 Integer id = comp.get(c);
-                if (id == null || id == mainId) {
-                    continue;
+                if (id == null || id == mainId || !bridged.add(id)) {
+                    continue; // 每个孤立分量只挖一条通路，避免逐格回溯把整条连接带铺成路
                 }
                 int cur = nodeOf(c, x0, z0, w);
                 while (cur >= 0) {
