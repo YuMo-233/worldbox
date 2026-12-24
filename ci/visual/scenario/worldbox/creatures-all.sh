@@ -124,32 +124,33 @@ count_near_r() { # <实体 id> <半径> → 0..N
 # 相机处（以及再往上 2 格）必须是空气，靠「条件成立才跑会打日志的指令」判，不读命令输出。
 entity_shot() {
     local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
-    local key="${name//-/_}" pitch R n found air1 air2
-    pitch=$("$PY" -c "import math;print('%.1f'%math.degrees(math.atan2($up+1.62-$aim_up,$back)))")
-    # 锚定要重试：首帧常踩在「玩家刚被 tp 到高空、还在下落/实体尚未进入视距」的空档上（548 云端实测 sheep 首试落空）。
-    # 判据不看命令回包（tp 无输出），只看「相机 10 格内数得到这台会画的真身」，数到就停。
-    local tries=0 hit=0
+    local key="${name//-/_}" pitch R n found air1 air2 uup
+    # 锚定与空中校验一起重试：首帧常踩在「玩家刚被 tp 到高空、还在下落/实体尚未进入视距」的空档上（548 云端实测 sheep、boar 首试落空）。
+    # 只数到真身不够，相机脚下必须是空气才能拍清 —— 不满足就整轮重来，最多 3 次。
+    # boar 那次 air1=0 是相机脚下一格压进了实心方块，同一坐标重试必然还是实心，
+    # 所以每重试一轮就把机位整体抬高 0.9 格、pitch 按新高度重算，才可能真正越过地形。
+    local tries=0 hit=0 air1=0 air2=0 found=""
     while [ "$tries" -lt 3 ]; do
+        uup=$("$PY" -c "print('%.2f'%($up + $tries * 0.9))")
+        pitch=$("$PY" -c "import math;print('%.1f'%math.degrees(math.atan2($uup+1.62-$aim_up,$back)))")
         vb_server_cmd "/execute as @a[limit=1] at @s at @e[type=worldbox:$id,distance=..64,limit=1,sort=nearest] run tp @s ~ ~ ~" >/dev/null 2>&1
         sleep 2
-        vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 $pitch" >/dev/null 2>&1
+        vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$uup ~ 90 $pitch" >/dev/null 2>&1
         sleep 3
         hit=$(count_near_r "$id" 10)
-        [ "${hit:-0}" -ge 1 ] && break
+        air1=0
+        log_mark
+        vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~ ~ air run worldbox sim creatures" >/dev/null 2>&1
+        if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air1=1; fi
+        air2=0
+        log_mark
+        vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~2 ~ air run worldbox sim creatures" >/dev/null 2>&1
+        if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air2=1; fi
+        note "${key}_anchor id=$id back=$back up=$uup pitch=$pitch air=$air1/$air2 near10=${hit:-0}"
+        if [ "${hit:-0}" -ge 1 ] && [ "$air1" = 1 ] && [ "$air2" = 1 ]; then break; fi
         tries=$((tries+1))
         note "${key}_anchor_retry $tries near10=${hit:-0}"
     done
-    sleep 3
-    air1=0
-    log_mark
-    vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~ ~ air run worldbox sim creatures" >/dev/null 2>&1
-    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air1=1; fi
-    air2=0
-    log_mark
-    vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~2 ~ air run worldbox sim creatures" >/dev/null 2>&1
-    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air2=1; fi
-    note "${key}_anchor id=$id back=$back up=$up pitch=$pitch air=$air1/$air2"
-    found=""
     for R in 2 3 4 5 6 7 8 9 10; do
         n=$(count_near_r "$id" "$R")
         if [ "${n:-0}" -ge 1 ]; then found=$R; break; fi

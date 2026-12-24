@@ -51,10 +51,10 @@ check_shot() {
     local on="${VB_SHOT_DIR}/$name-on.png" dup="${VB_SHOT_DIR}/$name-on-dup.png" off="${VB_SHOT_DIR}/$name-off.png"
     local f p nb nb_dup nb_off d noise cu cv ctr fr dist near
 
-    for f in on dup off; do
-        p="${VB_SHOT_DIR}/$name-$f.png"
-        if [ ! -f "$p" ]; then fail "缺图 $name-$f.png"; return; fi
-        if [ "$(stat -c%s "$p" 2>/dev/null || echo 0)" -lt 1000 ]; then fail "$name-$f.png 太小（不是一张图）"; return; fi
+    for f in "$on" "$dup" "$off"; do
+        p="$f"
+        if [ ! -f "$p" ]; then fail "缺图 $(basename "$p")"; return; fi
+        if [ "$(stat -c%s "$p" 2>/dev/null || echo 0)" -lt 1000 ]; then fail "$(basename "$p") 太小（不是一张图）"; return; fi
     done
 
     nb=$(nonblack "$on")
