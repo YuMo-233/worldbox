@@ -1212,13 +1212,15 @@ public final class CityBuilder {
                 if (wx < x0 || wx > x1) {
                     continue;
                 }
-                // 扫描上下界都按「规划时的缓存地形」来定，不读区块高度图：
-                // 测试里用 setBlock 立树、已加载区块的高度图可能没跟着更新，
-                // 以 chunk.getHeight 为准会把扫描范围停在旧地表上，够不到新立的树。
-                // 树根就坐在缓存地表上，所以下界这一格也要扫到。
+                // 上下界同时参考「实时区块地表 WORLD_SURFACE」和「规划缓存地形」，取更宽窗口：
+                // 测试用 setBlock 立树、且城市建造会改地表，缓存地形可能和实际落点差几格；
+                // 只按缓存地形定界会把坐在实际地表上的树根（窗下界以下）漏掉。
+                // 上界取两者较高值、下界取两者较低值再下探一格扫描高度，树落在哪个地表都被覆盖。
                 int ground = rec.terrain.groundY(wx, wz);
-                int top = Math.min(ground + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
-                for (int y = top; y >= ground; y--) {
+                int surf = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                int top = Math.min(Math.max(surf - 1, ground), CityLayout.MAX_Y - 1);
+                int floor = Math.max(0, Math.min(ground, surf - 1) - VEGETATION_SCAN_HEIGHT);
+                for (int y = top; y > floor; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
                         continue;
