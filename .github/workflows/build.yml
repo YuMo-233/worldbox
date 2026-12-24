@@ -29,6 +29,10 @@ on:
         type: choice
         options: [auto, full]
         default: auto
+      gametest_filter:
+        description: "GameTest 定向过滤正则（空=用 ci-scope 判定结果）。如 CityBuild|CityPlan 或 hash%4==0"
+        type: string
+        default: ''
 
 # 手动触发（workflow_dispatch）的 run 不参与取消：
 #   - 它的 group 带 run_id 后缀，每次手动触发都是独立分组，既不会取消别人，也不会被别人取消；
@@ -193,6 +197,7 @@ jobs:
       sandboxes: ${{ steps.scope.outputs.sandboxes }}
       tests: ${{ steps.scope.outputs.tests }}
       note: ${{ steps.scope.outputs.note }}
+      gametest_filter: ${{ steps.scope.outputs.gametest_filter }}
     steps:
       - name: Checkout worldbox
         uses: actions/checkout@v4
@@ -214,6 +219,7 @@ jobs:
               echo "scope=full"
               echo "sandboxes=[512,1024]"
               echo "tests="
+              echo "gametest_filter="
               echo "note=手动触发强制 full（inputs.scope=full），跳过 ci-scope 判定。"
             } >> "$GITHUB_OUTPUT"
             exit 0
@@ -278,6 +284,7 @@ jobs:
           echo "sandboxes = ${{ needs.ci-scope.outputs.sandboxes }}"
           echo "tests     = ${{ needs.ci-scope.outputs.tests }}"
           echo "note      = ${{ needs.ci-scope.outputs.note }}"
+          echo "gametest_filter = ${{ needs.ci-scope.outputs.gametest_filter }}"
 
       - name: Setup JDK 21
         uses: actions/setup-java@v4
@@ -342,6 +349,8 @@ jobs:
           # Item 476 第二步：矩阵档位改由 ci-scope 动态给出后，include 已移除，
           # 堆与步骤帽改为按 matrix.sandbox 直接取值，判据不变（1024 抬堆、512 维持 4 GB）。
           _JAVA_OPTIONS: ${{ matrix.sandbox == 1024 && '-Xmx10g -XX:MaxDirectMemorySize=2g' || env.GAMETEST_JAVA_OPTIONS }}
+          # Item 686：定向过滤。显式传 inputs.gametest_filter 优先，否则用 ci-scope 判定出的相关性正则；都为空则不传，全量不变。
+          GAMETEST_FILTER: ${{ inputs.gametest_filter || needs.ci-scope.outputs.gametest_filter }}
         timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 25 }}
         run: |
           set -o pipefail
@@ -354,7 +363,12 @@ jobs:
           ) &
           WATCHDOG=$!
           trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
-          ./gradlew runGameTestServer -Dsandbox.size=${{ matrix.sandbox }} --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
+          # Item 686：有过滤值才加 -Dgametest.filter；空数组展开为空，不传即全量。
+          FILTER_ARGS=()
+          if [ -n "${GAMETEST_FILTER:-}" ]; then
+            FILTER_ARGS=("-Dgametest.filter=${GAMETEST_FILTER}")
+          fi
+          ./gradlew runGameTestServer -Dsandbox.size=${{ matrix.sandbox }} "${FILTER_ARGS[@]}" --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
 
       - name: GameTest 结果 ${{ matrix.sandbox }}
         if: always()
