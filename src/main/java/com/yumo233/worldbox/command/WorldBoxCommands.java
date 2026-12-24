@@ -35,9 +35,12 @@ import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.net.HelpPayload;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.entity.AbstractResident;
@@ -697,6 +700,17 @@ public final class WorldBoxCommands {
      * （{@link DebugCommands}），帮助正文里不出现它们。</p>
      */
     private static int help(CommandSourceStack source) {
+        // Item 651：沙盘里的帮助不能走回执通道——回执只留最后 3 行、6.8 秒后自己淡掉，
+        // 39 行玩家永远读不完（判据见 CommandReceiptLines）。改成服务端把完整文本经
+        // HelpPayload 发给客户端，开一个常驻滚动面板；Esc 才关，想读多久读多久。
+        // 通道没协商上（GameTest 假玩家、或老客户端）就退回逐行 sendSuccess，行为不变。
+        ServerPlayer player = source.getPlayer();
+        if (player != null
+                && SandboxDimension.isSandbox(player.level())
+                && NetworkRegistry.hasChannel(player.connection, HelpPayload.TYPE.id())) {
+            PacketDistributor.sendToPlayer(player, new HelpPayload(CommandHelp.text()));
+            return CommandHelp.LINES.size();
+        }
         for (String line : CommandHelp.LINES) {
             source.sendSuccess(() -> Component.literal(line), false);
         }
