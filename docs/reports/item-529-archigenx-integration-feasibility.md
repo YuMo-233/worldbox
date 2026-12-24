@@ -211,3 +211,40 @@ side="BOTH"
 9. **验证**：新增 `ArchigenxPrebakeGameTest`（烘焙资源在 jar 内可加载、seed 与清单一致、变体确定性且跨城不重复、
    变体不出方格）；视觉场景 `ci/visual/scenario/worldbox/archigenx-529.sh` + gate 产出两组对比图
    （同群系不同阶段 / 不同群系同阶段）。
+## 9. 「生成核心完全内置、此后不再依赖」的核验证据（2026-12-24）
+
+郁酱原话：「把那个模组的生成核心完全内置至我们的模组，此后不需要再依赖它」。逐条证据如下，全部可在仓库内复核：
+
+### 9.1 运行期不依赖 ArchiGenX 模组本体
+
+- `src/main/templates/META-INF/neoforge.mods.toml` 已无任何 `[[dependencies.*]]` 指向 archigenx
+  （`grep -n archigenx` 只剩一行 provenance 注释）。专用服务器不需要安装 ArchiGenX，客户端也不需要。
+- 运行期引用的 `com.archigenx.gen.*` 类全部来自本仓库发布 jar（9.2），不来自外部 mod。
+
+### 9.2 生成核心确实「内置」而非跨依赖
+
+- `build.gradle` 的 `jar` 任务（Item 529 段）：`from(provider { zipTree(archigenxStrippedJar) })`
+  只 `include 'com/archigenx/gen/**'`，并 `exclude '**/*.onnx'`——56 个 gen 核心类编进发布 jar，
+  模型文件不进包。不是 jarJar（不复制原 mod 的 mods.toml，无重复 modId），也不是运行时去找外部 jar。
+- 预烘焙蓝图同样在 jar 内：`src/main/resources/data/worldbox/archigenx-blueprints/`（36 份 bp + index.json），
+  由 `BlueprintStore` 经 classpath 资源读取，不依赖磁盘或外部目录。
+
+### 9.3 运行期零 ONNX 推理（ONNX 只在 CI 构建期）
+
+- `ArchigenxHouses.blueprint(seed)`：先 `BlueprintStore.load(seed)` 命中即返回（读 9.2 的 JSON）；
+  只有缺失才回退 `Generator.blueprint(s)`。发行包 36/36 全烘焙，回退路径在发行包中不可达，
+  且即使被触发也只会 `LOGGER.error` 后返回 null（不崩游戏）。
+- 运行期其余 gen 调用只有 `Generator.Params` / `Generator.plan` / `Generator.previewState`——
+  纯 CPU 几何计算，不触 ONNX（`grep -n 'Generator\.' ArchigenxHouses.java`：blueprint 仅一处，在回退分支）。
+- onnxruntime 只挂在 `benchOnnxRuntime` 配置上，仅 `bakeArchigenxBlueprints` 与 `archigenxBench` 两个
+  JavaExec 任务使用（CI 构建期）；`jar` 任务不包含它。剥壳 jar 已由 `scripts/repack_archigenx.py`
+  断言剔除 `ai/onnxruntime/` 全部条目。
+- 开发/GameTest 的 `localRuntime files(archigenxStrippedJar)` 只进 `run` 任务的运行类路径，
+  不进发布 jar；`ArchigenxOnnxProbeGameTest` 是游戏内探针，只在 CI 的 game-test 档跑。
+
+### 9.4 结论
+
+生成核心（gen 类 + 模板 + 烘焙蓝图）全部内置在本仓库发布 jar 内；运行期不需要 ArchiGenX 模组、
+不需要 onnxruntime、不做任何推理。ONNX 仅出现在 CI 构建期的烘焙/基准任务中。满足郁酱「完全内置、
+此后不再依赖」的要求。
+

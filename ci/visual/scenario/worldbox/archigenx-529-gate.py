@@ -79,13 +79,16 @@ def main():
     if cities["t3-jungle"]["template"] != "jungle":
         fail("组B 丛林城未走 jungle 模板：%s" % cities["t3-jungle"]["template"])
 
-    # 木料分类器：白桦近景浅木占比 > 丛林木占比；丛林城反之（辅助确认换皮）。
-    birch_w = (cities["t3-birch"]["shots"]["closeup"].get("wood") or {})
-    jungle_w = (cities["t3-jungle"]["shots"]["closeup"].get("wood") or {})
-    if birch_w.get("light_wood", 0) <= birch_w.get("jungle_wood", 0):
-        fail("白桦城近景浅木占比不占优：%s" % birch_w)
-    if jungle_w.get("jungle_wood", 0) <= jungle_w.get("light_wood", 0):
-        fail("丛林城近景丛林木占比不占优：%s" % jungle_w)
+    # 木料分类器（辅助确认换皮）：同一场景内白桦城与丛林城互相比——白桦城浅木占比高于
+    # 丛林城、丛林城红棕木占比高于白桦城（全景与近景各判一次）。口径与 528
+    # archigenx-biomes-gate 一致：相对量、跨城比较，不依赖绝对色值阈值。
+    for kind in ("panorama", "closeup"):
+        bw = (cities["t3-birch"]["shots"].get(kind, {}) or {}).get("wood") or {}
+        jw = (cities["t3-jungle"]["shots"].get(kind, {}) or {}).get("wood") or {}
+        if float(bw.get("light_wood", 0)) <= float(jw.get("light_wood", 0)):
+            fail("白桦城浅木占比未高于丛林城（%s）：%s <= %s" % (kind, bw, jw))
+        if float(jw.get("jungle_wood", 0)) <= float(bw.get("jungle_wood", 0)):
+            fail("丛林城红棕木占比未高于白桦城（%s）：%s <= %s" % (kind, jw, bw))
 
     ok("组A：plains tier1(%d 栋) vs tier3(%d 栋) 阶段差异成立" % (
         a1["houses_placed"], a3["houses_placed"]))
