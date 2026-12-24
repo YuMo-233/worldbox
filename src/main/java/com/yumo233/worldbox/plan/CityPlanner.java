@@ -350,7 +350,7 @@ public final class CityPlanner {
             for (int k = 0; k < samples; k++) {
                 double ang = 2.0 * Math.PI * k / samples;
                 long h = mix(seed, cityId, k, 0x521ED1AL);
-                int wobble = (int) Math.floorMod(h, 5L) - 2;
+                int wobble = (int) Math.floorMod(h, 3L) - 1;
                 int r = baseR + wobble;
                 int x = cx + (int) Math.round(Math.cos(ang) * r);
                 int z = cz + (int) Math.round(Math.sin(ang) * r);
@@ -453,7 +453,7 @@ public final class CityPlanner {
                         }
                         int cost = stepCost(x, z, nx, nz);
                         cost += d == heading ? 0 : 4; // 航向惯性
-                        cost += chebyshev(nx - cx, nz - cz) <= cur ? 2 : 0; // 偏好向外生长
+                        cost += chebyshev(nx - cx, nz - cz) > cur ? 0 : 6; // 强偏好向外：支巷尽快离开锚点斜向外长，不沿切向游走切碎住宅块
                         long j = mix(seed, cityId, ((long) x << 21) ^ ((long) (z + 1) << 9) ^ ((long) s << 3) ^ (0x5C1DL * (depth + 1)), d);
                         cost += (int) Math.floorMod(j, 5L);
                         if (cost < bestCost) {
