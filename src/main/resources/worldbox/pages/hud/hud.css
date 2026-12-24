@@ -384,7 +384,9 @@ body.wb-body {
     height: 106px;
     display: flex;
     flex-direction: column;
-    gap: 0;
+    /* Item 544：气泡行之间给 2px 竖向节奏（原来 0，气泡贴在一起）；
+       行高由 EventLogPanel 每 tick 实测收行，行数自适应，不会溢出。 */
+    gap: 2px;
     padding: 3px 5px 3px 5px;
     background: rgba(9, 12, 20, 0.74);
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -470,6 +472,8 @@ body.wb-body {
     white-space: nowrap;
     margin-right: 4px;
     flex: 0 0 auto;
+    /* Item 544 排版：天数列钉死最小宽，各行正文起点纵向对齐（原来按内容宽，三列参差）。 */
+    min-width: 26px;
 }
 
  .wb-log-where {
@@ -478,7 +482,8 @@ body.wb-body {
 
 .wb-log-text {
     font-size: 9px;
-    line-height: 1.22;
+    /* Item 544：行高 1.22→1.3（design-language §3 单行紧凑档）。 */
+    line-height: 1.3;
     color: #eef3fa;
     white-space: nowrap;
     flex: 0 1 auto;
@@ -808,9 +813,23 @@ body.wb-body {
 @media (min-height: 300px) and (max-height: 459px) {
     /* 逻辑高 412~459：1536×864@2 → 768×432 */
     .wb-setup {
-        width: 620px;
-        margin-left: -310px;
-        max-height: 404px;
+        /* Item 544 布局治理：404 高在 432 逻辑高里占 94%，收到 380（88%）；
+           宽 620→580（768 逻辑宽里 81%→76%）。 */
+        width: 580px;
+        margin-left: -290px;
+        max-height: 380px;
+    }
+}
+
+/* Item 544 布局治理：逻辑高 460~559 原来直接落进 720×440 放大档——
+   2560×1440@3（853×480）占 84%×92%、1920×1080@2（960×540）占 75%×81%，
+   就是「3x 挡满屏」的主抱怨区。收成 580×380：853×480 占 68%×79%、
+   960×540 占 60%×70%、854×480@1 占 68%×79%。内容超高时面板自身滚动（overflow-y:auto）。 */
+@media (min-height: 460px) and (max-height: 559px) {
+    .wb-setup {
+        width: 580px;
+        margin-left: -290px;
+        max-height: 380px;
     }
 }
 
@@ -2522,7 +2541,8 @@ body.wb-era-4 {
 
 /* 每条事件：一枚羊皮纸圆角气泡，无外框、无描边，悬浮靠投影 */
 .wb-log-row {
-    padding: 1px 5px;
+    /* Item 544：气泡内边距 1px→2px 竖向、5px→6px 横向，行与行不再贴边。 */
+    padding: 2px 6px;
     border: none;
     border-radius: 12px;
     background-color: var(--wb-color-bg-raised);
@@ -2857,4 +2877,42 @@ body.wb-era-4 {
 }
 .wb-log-row.wb-log-fold .wb-log-text {
     color: #cbb8ee;
+}
+
+/* ==================== Item 544：控件五态反馈（交互层，不改皮肤/配色） ====================
+   痛点：.wb-btn / .wb-preset / .wb-btn-mini 没有 hover / 按下 / 焦点反馈（排查报告 §3.4）。
+   约束：AUI 1.3.2 不保证伪类（见 .wb-god-focus 注释），所以走双轨——伪类规则 + Java 类钩子
+   （.wb-hover / .wb-press / .wb-focus，照 .wb-god-focus 的成熟做法由 Java 挂摘），哪轨生效哪轨算数。
+   不新增色值：hover / 按下用同层明度变化（design-language A2「同色不同透明度」的明度等价），
+   焦点环复用已登记的 --wb-focus-ring 与 accent-primary（与 .wb-god-focus 同款）。 */
+.wb-btn:hover,
+.wb-preset:hover,
+.wb-btn-mini:hover,
+.wb-btn.wb-hover,
+.wb-preset.wb-hover {
+    filter: brightness(1.18);
+    cursor: pointer;
+}
+
+.wb-btn:active,
+.wb-preset:active,
+.wb-btn-mini:active,
+.wb-btn.wb-press,
+.wb-preset.wb-press {
+    filter: brightness(0.85);
+    transform: translateY(1px);
+}
+
+.wb-btn.wb-focus,
+.wb-preset.wb-focus,
+.wb-btn-mini.wb-focus {
+    outline: var(--wb-focus-ring);
+    outline-offset: 1px;
+}
+
+/* 禁用态：置灰类只改观感、不给 pointer 光标——点了没反应的东西不该看着能点（与 .wb-preset-disabled 口径一致）。 */
+.wb-btn-off,
+.wb-preset-disabled {
+    cursor: default;
+    filter: none;
 }
