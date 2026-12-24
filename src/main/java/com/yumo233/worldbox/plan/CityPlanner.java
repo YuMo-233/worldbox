@@ -337,55 +337,56 @@ public final class CityPlanner {
         }
 
         /**
-         * Item 541 L2 环城路：不再是方环。沿角度取样，半径带 ±2 格种子摆动；
-         * 每个取样点在局部 ±2 格带内吸附到「与上一点高差最小」的半径（贴等高线），
-         * 相邻取样点用 4 连通折线连成闭环，环路随顺地形弯曲。
-         */
-        private void addCurvedRing(int baseR, int kind) {
-            final int samples = 64;
-            int[] px = new int[samples];
-            int[] pz = new int[samples];
-            int prevX = -1;
-            int prevY = 0;
-            for (int k = 0; k < samples; k++) {
-                double ang = 2.0 * Math.PI * k / samples;
-                long h = mix(seed, cityId, k, 0x521ED1AL);
-                int wobble = (int) Math.floorMod(h, 3L) - 1;
-                int r = baseR + wobble;
-                int x = cx + (int) Math.round(Math.cos(ang) * r);
-                int z = cz + (int) Math.round(Math.sin(ang) * r);
-                if (prevX >= 0) {
-                    int bestX = x;
-                    int bestZ = z;
-                    int bestR = r;
-                    int bestDh = Math.abs(groundAt(x, z) - prevY);
-                    for (int dr = -2; dr <= 2; dr++) {
-                        int rr = r + dr;
-                        if (rr < spec.plazaHalf() + 2 || rr > outer) {
-                            continue;
-                        }
-                        int xx = cx + (int) Math.round(Math.cos(ang) * rr);
-                        int zz = cz + (int) Math.round(Math.sin(ang) * rr);
-                        int dh = Math.abs(groundAt(xx, zz) - prevY);
-                        if (dh < bestDh || (dh == bestDh && Math.abs(rr - baseR) < Math.abs(bestR - baseR))) {
-                            bestDh = dh;
-                            bestR = rr;
-                            bestX = xx;
-                            bestZ = zz;
-                        }
-                    }
-                    x = bestX;
-                    z = bestZ;
+ * Item 541 L2 环城路：沿方边界逐段取样，每段在 baseR±2 带内挑「与上一段端点高差最小」的半径；
+ * 平地上逐段都选基准半径，四边即正方环（给临街宅基地留出完整带）；
+ * 真实地形上逐段贴等高线，环随地形起伏。
+ */
+private void addCurvedRing(int baseR, int kind) {
+    final int per = 16;
+    final int R = baseR;
+    int[][] corners = {{cx - R, cz - R}, {cx + R, cz - R}, {cx + R, cz + R}, {cx - R, cz + R}};
+    for (int c = 0; c < 4; c++) {
+        int ax = corners[c][0], az = corners[c][1];
+        int bx = corners[(c + 1) % 4][0], bz = corners[(c + 1) % 4][1];
+        int px = ax, pz = az;
+        int prevG = groundAt(px, pz);
+        for (int i = 1; i <= per; i++) {
+            int nx = ax + (int) Math.round((bx - ax) * (double) i / per);
+            int nz = az + (int) Math.round((bz - az) * (double) i / per);
+            int bestR = R;
+            int bestDh = Integer.MAX_VALUE;
+            for (int d = -2; d <= 2; d++) {
+                int rr = R + d;
+                if (rr < spec.plazaHalf() + 2 || rr > outer) {
+                    continue;
                 }
-                px[k] = x;
-                pz[k] = z;
-                prevX = x;
-                prevY = groundAt(x, z);
+                int qx = px, qz = pz;
+                if (ax == bx) {
+                    qx = ax + (cx - ax) * (rr - R) / Math.max(1, R);
+                } else {
+                    qz = az + (cz - az) * (rr - R) / Math.max(1, R);
+                }
+                int dh = Math.abs(groundAt(qx, qz) - prevG);
+                if (dh < bestDh || (dh == bestDh && Math.abs(d) < Math.abs(bestR - R))) {
+                    bestDh = dh;
+                    bestR = rr;
+                }
             }
-            for (int k = 0; k < samples; k++) {
-                carveLine(px[k], pz[k], px[(k + 1) % samples], pz[(k + 1) % samples], kind);
+            if (ax == bx) {
+                nx = ax + (cx - ax) * (bestR - R) / Math.max(1, R);
+            } else {
+                nz = az + (cz - az) * (bestR - R) / Math.max(1, R);
             }
+            carveLine(px, pz, nx, nz, kind);
+            px = nx;
+            pz = nz;
+            prevG = groundAt(px, pz);
         }
+    }
+}
+
+
+
 
         /**
          * Item 541 L3 支巷（dendritic）：自大道锚点出发，按航向惯性＋地形阻抗＋种子抖动向外生长；
@@ -861,7 +862,16 @@ public final class CityPlanner {
                 }
                 int x = xs.get(i);
                 int z = zs.get(i);
-                int facing = nearestRoadDir(x, z);
+                // 临街修复：优先选门格 4 邻本身就有路的朝向，保证门格临街（否则退到最近路朝向）。
+                int facing = -1;
+                for (int d = 0; d < 4 && facing < 0; d++) {
+                    if (roadKind.containsKey(cellKey(x + DX[d], z + DZ[d]))) {
+                        facing = d;
+                    }
+                }
+                if (facing < 0) {
+                    facing = nearestRoadDir(x, z);
+                }
                 // 细则：从抽到的边长往下退，放不下就试小一号，直到最小边长。
                 // 先按临街宅基地的「门格」落；不临街（或门格方向排不进）就按最小角落，
                 // 让 WFC 真正能补位到街区内圈——否则 dense 规划永远补 0 栋。
