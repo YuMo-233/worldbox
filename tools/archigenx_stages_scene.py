@@ -159,7 +159,7 @@ def build_info(cid):
             out["tier"] = int(m.group(2))
             out["houses_placed"] = int(m.group(3))
             out["houses_requested"] = int(m.group(4))
-            out["block_count"] = int(m.group(6))
+            out["block_count"] = int(m.group(5))  # BUILD_BLOCKS 第 5 组=方块数（原 group(6) 越界，云端 scene 步骤 IndexError）
         h = FIRST_HOUSE.search(ln)
         if h:
             out["first_house"] = {"minX": int(h.group(3)), "minZ": int(h.group(4)),
