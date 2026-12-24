@@ -515,5 +515,7 @@
   "worldbox.hud.order.llm_engine_unavailable": "The model is off or the engine is unavailable, so this order never reached the model. Try again later, or issue a manual order.",
   "worldbox.hud.order.llm_unanswered": "The model is online but did not understand this order or produced no actionable intent. Try rephrasing it.",
 
+  "worldbox.hud.help.scroll_hint": "Scroll with the wheel to read - Esc to close",
+
   "worldbox.subtitle.waterfall": "Waterfall"
 }
