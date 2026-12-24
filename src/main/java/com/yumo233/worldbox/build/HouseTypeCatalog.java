@@ -160,18 +160,22 @@ public final class HouseTypeCatalog {
     /**
      * 宅基地序号 → 建筑类型（建城路径的唯一事实源，纯函数、可断言）。
      *
-     * <p>每座城固定给最靠前的几个宅基地派非住宅类型：0=市政(地标)、1/2=餐饮、3/4=生活，其余全是住宅。
-     * tier1 只有 4 块宅基地也能凑齐 4 种类型（一眼看出不同户型的最小证据）；tier4 14 块里住宅仍占多数，
-     * 城的面貌不被奇观建筑占满。</p>
+     * <p>每座城固定给靠前的几个宅基地派非住宅类型：1=市政(地标)、2/3=餐饮、4/5=生活，其余全是住宅。
+     * 首栋宅基地(0)保持住宅群系/阶段模板：云端近景的木料判据要拍第一栋房，
+     * 换成市政砖楼会让丛林城的近景木料占比塌掉。前 6 块已含 4 种类型（一眼看出不同户型的最小证据）；
+     * tier4 14 块里住宅仍占多数，城的面貌不被奇观建筑占满。</p>
      */
     public static BuildingType buildingTypeForPlot(int index) {
-        if (index <= 0) {
+        if (index == 0) {
+            return BuildingType.RESIDENTIAL;
+        }
+        if (index == 1) {
             return BuildingType.CIVIC;
         }
-        if (index <= 2) {
+        if (index <= 3) {
             return BuildingType.DINING;
         }
-        if (index <= 4) {
+        if (index <= 5) {
             return BuildingType.LIVING;
         }
         return BuildingType.RESIDENTIAL;

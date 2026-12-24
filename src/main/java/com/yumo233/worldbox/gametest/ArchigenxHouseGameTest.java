@@ -149,14 +149,22 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(!tCiv.equals(tLiv), "市政与生活模板必须不同");
         helper.assertTrue(HouseTypeCatalog.seedSalt(types[1]) != HouseTypeCatalog.seedSalt(types[0]),
                 "市政种子盐必须异于住宅");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.CIVIC,
-                "宅基地 0 → 市政");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.DINING,
-                "宅基地 1 → 餐饮");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(3) == HouseTypeCatalog.BuildingType.LIVING,
-                "宅基地 3 → 生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
+                "宅基地 0 → 住宅（云端近景拍首栋房，木料判据认群系模板）");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.CIVIC,
+                "宅基地 1 → 市政");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(2) == HouseTypeCatalog.BuildingType.DINING,
+                "宅基地 2 → 餐饮");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(4) == HouseTypeCatalog.BuildingType.LIVING,
+                "宅基地 4 → 生活");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(9) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
                 "宅基地 9 → 住宅");
+        // 前 6 块宅基地必须凑齐 4 种类型（最小可辨证据）。
+        java.util.Set<HouseTypeCatalog.BuildingType> firstSix = new java.util.HashSet<>();
+        for (int i = 0; i <= 5; i++) {
+            firstSix.add(HouseTypeCatalog.buildingTypeForPlot(i));
+        }
+        helper.assertTrue(firstSix.size() == 4, "前 6 块宅基地应覆盖 4 种类型：实际" + firstSix.size());
         // 两两不同：方块集合。
         for (int i = 0; i < maps.size(); i++) {
             for (int j = i + 1; j < maps.size(); j++) {
@@ -220,12 +228,13 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue("azalea".equals(HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.CIVIC, "brick")),
                 "tier3 市政档应退到备选 azalea");
         // 类型 → 宅基地的映射：每城最靠前的几块宅基地被派给非住宅类型，其余全住宅。
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.CIVIC, "0=市政");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.DINING, "1=餐饮");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "0=住宅");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.CIVIC, "1=市政");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(2) == HouseTypeCatalog.BuildingType.DINING, "2=餐饮");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(3) == HouseTypeCatalog.BuildingType.LIVING, "3=生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(3) == HouseTypeCatalog.BuildingType.DINING, "3=餐饮");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(4) == HouseTypeCatalog.BuildingType.LIVING, "4=生活");
-        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(5) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "5=住宅");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(5) == HouseTypeCatalog.BuildingType.LIVING, "5=生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(6) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "6=住宅");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(20) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "20=住宅");
         helper.succeed();
     }
