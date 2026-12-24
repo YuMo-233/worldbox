@@ -311,31 +311,24 @@ public final class ArchigenxHouses {
     }
 
     /**
-     * Item 540：把基准 Plan 旋转到门口（entrance）朝向 {@code targetFacing}。
+     * Item 540：把基准 Plan 旋转到「门口（entranceIndex 那块门）正对临街道路」。
      *
-     * <p>门方块的 FACING 是「朝屋内」的内法向（模板里门在 z=0、墙体向 -Z 延伸，门 FACING=north），
-     * 要让门的外法向正对街道，目标条件就是「门 FACING == 道路反方向」，此时门落在临街那面墙上。
-     * 旋转用生成器自带的 {@link PlanRotation#rotateClockwise}（state-aware：门/楼梯/方块的 state
-     * 一起转），每次重读门 FACING 比对，不依赖「顺时针=北→东」的约定。门 FACING 读不到时退回
-     * 「门口相对 footprint 最近边」的立面启发式兜底。</p>
+     * <p>门口方块的 {@code DoorBlock.FACING} 是「朝外」的法向——模板里门在 footprint 的临街边上、
+     * 门廊在 FACING 一侧（如门 FACING=north、门廊在 -Z/北），FACING 指向街道。所以目标条件就是
+     * 「门 FACING == 道路方向」，直接比对即可；此时门落在临街那面墙上。旋转用生成器自带的
+     * {@link PlanRotation#rotateClockwise}（state-aware：门/楼梯/方块的 state 一起转），每次重读门
+     * FACING 比对，不依赖「顺时针=北→东」的约定。门 FACING 读不到时退回「门口相对 footprint 最近边」
+     * 的立面启发式兜底（facadeDir 已是道路方向口径，与这里一致）。</p>
      */
     private static Generator.Plan orientTo(Generator.Plan plan, int targetFacing) {
         if (plan == null) {
             return null;
         }
-        Direction want = FACE_DIR[targetFacing & 3].getOpposite();
-        // 诊断：打印入口下标、门口方块 kind/坐标、各旋转下 doorFacing/facadeDir，便于定位「转了几步」。
-        Assembly.McBlock eb = doorOf(plan);
-        LOGGER.info("[540ORIENT] target={} want={} entranceIndex={} doorKind={} doorPos=({},{},{})",
-                targetFacing, want, plan.entranceIndex(),
-                eb == null ? "null" : String.valueOf(eb.kind),
-                eb == null ? -1 : eb.x, eb == null ? -1 : eb.y, eb == null ? -1 : eb.z);
+        Direction want = FACE_DIR[targetFacing & 3];
         Generator.Plan p = plan;
         for (int i = 0; i < 4; i++) {
             Direction df = doorFacing(p);
-            LOGGER.info("[540ORIENT] rot={} doorFacing={} facadeDir={}", i, df, facadeDir(p));
             if (df != null && df == want) {
-                LOGGER.info("[540ORIENT] PICK rot={} via doorFacing={}", i, df);
                 return p;
             }
             p = PlanRotation.rotateClockwise(p);
@@ -343,16 +336,14 @@ public final class ArchigenxHouses {
         p = plan;
         for (int i = 0; i < 4; i++) {
             if (facadeDir(p) == (targetFacing & 3)) {
-                LOGGER.info("[540ORIENT] PICK rot={} via facadeDir={}", i, facadeDir(p));
                 return p;
             }
             p = PlanRotation.rotateClockwise(p);
         }
-        LOGGER.info("[540ORIENT] NO PICK return base");
         return p; // 4 次已是恒等；走到这里说明检测不到门，由测试兜底报警。
     }
 
-    /** Item 540：读门口方块的 FACING（门轴朝向，指屋内）；读不到返回 null，交给立面启发式兜底。 */
+        /** Item 540：读门口方块的 FACING（门轴朝向，指屋内）；读不到返回 null，交给立面启发式兜底。 */
     private static Direction doorFacing(Generator.Plan plan) {
         Assembly.McBlock door = doorOf(plan);
         if (door == null) {
@@ -527,6 +518,66 @@ public final class ArchigenxHouses {
             }
         }
         return gen.size();
+    }
+
+    /**
+     * Item 540：返回「朝向对齐后」主入口门口方块的绝对世界坐标 {@code {x,y,z}}，与 {@link #place}
+     * 同一套 seed/facing/偏移逻辑，供 GameTest 精确核验主门是否朝路。{@code orientTo} 比对与这里取的是
+     * 同一块门（{@code doorOf(plan) == blocks[entranceIndex]}），所以这里读到的即被对齐到道路方向的法向。
+     * 因 {@link #previewPlan} 会跳过 previewState 失败的块（索引与 {@code blocks()} 不一一对应），
+     * 这里按「入口块坐标」在生成列表里定位，而非直接用下标。生成失败返回 {@code null}。
+     */
+    public static int[] entranceDoorWorldPos(int x0, int z0, int size, int floorY, int tier, long layoutSeed,
+                                             int cityId, int index, String templateId, int facing) {
+        String tid = templateId != null ? templateId : templateId(tier);
+        int facadeWidth = facadeWidthFor(tid, tier, cityId, index);
+        long seed = houseSeed(tier, cityId, index);
+        long key = memoKey(tier, cityId, index, facadeWidth, tid);
+        Generator.Plan base = GENERATED.computeIfAbsent(key, k -> generatePlan(seed, tid, tier, facadeWidth));
+        if (base == null) {
+            return null;
+        }
+        Generator.Plan oriented = orientTo(base, facing);
+        List<GenBlock> gen = previewPlan(oriented);
+        Assembly.McBlock eb = doorOf(oriented);
+        if (eb == null || gen.isEmpty()) {
+            return null;
+        }
+        // 按入口块坐标在生成列表里定位（坐标一一对应，避开 previewPlan 的跳过导致的下标错位）。
+        GenBlock door = null;
+        for (GenBlock b : gen) {
+            if (b.rx() == eb.x && b.ry() == eb.y && b.rz() == eb.z) {
+                door = b;
+                break;
+            }
+        }
+        if (door == null) {
+            return null;
+        }
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (GenBlock b : gen) {
+            if (b.rx() < minX) minX = b.rx();
+            if (b.rx() > maxX) maxX = b.rx();
+            if (b.ry() < minY) minY = b.ry();
+            if (b.ry() > maxY) maxY = b.ry();
+            if (b.rz() < minZ) minZ = b.rz();
+            if (b.rz() > maxZ) maxZ = b.rz();
+        }
+        int w = maxX - minX + 1;
+        int d = maxZ - minZ + 1;
+        int sx = 1;
+        int sz = 1;
+        if (w > size || d > size) {
+            sx = Math.max(1, ceilDiv(w, size));
+            sz = Math.max(1, ceilDiv(d, size));
+        }
+        int offX = sx == 1 ? (size - w) / 2 : 0;
+        int offZ = sz == 1 ? (size - d) / 2 : 0;
+        int nx = x0 + offX + (door.rx() - minX) / sx;
+        int ny = floorY + (door.ry() - minY);
+        int nz = z0 + offZ + (door.rz() - minZ) / sz;
+        return new int[]{nx, ny, nz};
     }
 
     private static int ceilDiv(int a, int b) {
