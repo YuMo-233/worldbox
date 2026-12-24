@@ -20,6 +20,31 @@ PR #327 把整城垫成一个连续平面，近景仍像大操场，地形起伏
 `ci/visual/scenario/worldbox/terrain537-gate.sh` 对 `08-perspective-near-labels-off.png` 做地形语义门禁（`peaks_sig >= 3`、`ground_std >= 30`、`row_steps >= 2`、`ground_frac >= 0.30`），并要求纯平控制图判 FAIL 作为反例。具体指标见运行日志与 Item 537 评论，不在此固化。
 
 ## 验证
-- 云端 Build & GameTest（sandbox=512）全绿（run 51473061793）。
-- 云端 Visual（three-cities 场景 + terrain537-gate）见运行日志与近景图。
-- PR #338 开而不合，近景图贴到 Item 537 评论，监工看图后合并。
+
+全在云端 CI 跑（本机不起 JVM）。PR #338 head `9b5a3f23d`，base 已 rebase 到 `bcc82ff19`。
+
+### 绿的部分
+
+- **build / javap / perf-bench / game-test(sandbox=512)**：run `51485463494`（手动强制 full 档）全绿。`build` 跑 `./gradlew build` 含单测，CityPlotsTest 通过；512 档 27 条 GameTest（含 CityBuildGameTest 立树/清树、M5 捏地形）全过。
+- **Visual + 地形语义门禁**：run `51485469159`（three-cities 场景）success，`terrain537-gate` 对近景帧 `08-perspective-near-labels-off.png` 判 **PASS**：`ground_std=86.31`（阈 ≥30）、`peaks_sig=4`（≥3）、`row_steps=13`（≥2）、`ground_frac=0.769`（≥0.30）；纯平控制图判 FAIL 作反例。
+
+### 近景图 → 证明点（监工看图核验）
+
+| 图 | 证明 |
+| --- | --- |
+| `08-perspective-near-labels-off.png`（门禁帧） | 城平台贴着自然地形起伏：地面亮度 std 86（自然丘陵，不是一块平操场）；4 个显著亮度峰、间距不等 = 多处自然岗地，不是等距台地级；13 道行阶是自然等高线，不是硬分级台地 + 挡墙的整齐条带。 |
+| `09-perspective-groundlevel-*.png` | 贴地近景：房屋/平台随坡度错落，地面连续起伏，没有被一刀削平。 |
+| `07-perspective-mid*.png` | 中景：城整体坐在起伏地形上，边界接回原地形，无突兀台地棱线。 |
+| `01/02-city-and-army-*` | 全景：城与 armies 落在同一自然地形上，地形未被整平。 |
+
+判据对应：`ground_std` 高 → 没削平；`peaks_sig` 多处且不等距 → 没做硬分级台地；`row_steps` 为自然等高 → 城顺着真实地形。
+
+### 未绿 / 既有问题（不在本次地形改动范围）
+
+- **game-test(sandbox=1024)**：run `51485463494` 该档红 2 条，均与 CityPlots 地形改动无关：
+  - `m5_sculpt_resends_heightmap`：走 `far/SandboxHeightmapSender` + `SculptService`，1024 档高度图中心列 off-by-1（map=75 / 实方块=76），不碰 CityPlots。
+  - `city_clears_trees_inside_and_restores_on_removal`：CityBuilder 清树，**main 512（`bcc82ff19`，无本改动）同样红**（run `51472466723`，位置 x=386,z=387），是既有时序/位置相关红。
+- 本改动只碰 `build/CityPlots.java`（有单测包），ci-scope 常规判 **scoped（只跑 512）**；1024 是手动强制 full 才跑出来，上述两条属 1024 档既有问题。
+- **注意**：main 头 `bcc82ff19` 的 512 run（`51472466723`）本身红在 `city_clears_trees`，与「main 已绿」的前提不符，需监工知悉。
+
+- PR #338 开而不合，近景图贴 Item 537，监工看图后定夺。
