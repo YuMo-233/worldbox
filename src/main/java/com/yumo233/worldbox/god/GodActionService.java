@@ -106,15 +106,28 @@ public final class GodActionService {
     /** 不带落点、只带笔刷档的入口（点-less 的能力；落点仍取视线）。 */
     public static Result apply(ServerPlayer player, String actionId, BlockPos point,
                               int radius, int amount) {
-        return apply(player, actionId, point, GodBrush.requested(radius, amount));
+        return apply(player, actionId, point, GodBrush.requested(radius, amount), ElementKind.DEFAULT);
+    }
+
+    /** 不带落点 + 带元素的入口（{@link com.yumo233.worldbox.net.GodActionNetwork} 的点-less 分支）。 */
+    public static Result apply(ServerPlayer player, String actionId, BlockPos point,
+                              int radius, int amount, String elementId) {
+        return apply(player, actionId, point, GodBrush.requested(radius, amount),
+                ElementKind.requested(elementId));
     }
 
     private static Result apply(ServerPlayer player, String actionId, BlockPos point, GodBrush brush) {
+        return apply(player, actionId, point, brush, ElementKind.DEFAULT);
+    }
+
+    /** 协议值入口的收口：先认动作、再认元素，认不出各回一行（不抛异常）。 */
+    private static Result apply(ServerPlayer player, String actionId, BlockPos point, GodBrush brush,
+                               ElementKind element) {
         GodActionKind kind = GodActionKind.fromId(actionId);
         if (kind == null) {
             return fail("不认识的上帝动作：" + actionId);
         }
-        return apply(player, kind, point, brush);
+        return apply(player, kind, point, brush, element);
     }
 
     /**

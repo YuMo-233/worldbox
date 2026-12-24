@@ -251,7 +251,7 @@ public class ElementPaintGameTest {
                 if (dx * dx + dz * dz > 16) {
                     continue;
                 }
-                if (sandbox.getBlockState(new BlockPos(spot[0] + dx, base, spot[1] + dz)).is(expected)) {
+                if (sandbox.getBlockState(new BlockPos(spot[0] + dx, base, spot[1] + dz)).is(expected.getBlock())) {
                     count++;
                 }
             }
