@@ -31,7 +31,9 @@ import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -978,15 +980,23 @@ public final class CityBuilder {
 
     private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
         int seaLevel = SandboxParams.get().seaLevel();
-        // Item 528：按城市所在地的群系挑房屋模板（白桦林/丛林用自己的模板，其余群系走 tier 默认）。
-        String houseTemplate = BiomeHouseStyle.templateFor(level.getBiome(new BlockPos(city.x, seaLevel + 1, city.z)));
+        // Item 530：按城市所在群系的标签挑风格桶、再定模板。群系是外层（定风格/材料/屋顶），
+        // tier 是内层（定规模/蓝图种子池）。标签查询走 c: 命名空间，模组加 tag 自动纳入。
+        Holder<Biome> cityBiome = level.getBiome(new BlockPos(city.x, seaLevel + 1, city.z));
+        BiomeTagProfile profile = CityBiomeTags.of(cityBiome, level.registryAccess());
+        String houseTemplate = profile.bucket().templateFor(city.tier);
         if (houseTemplate == null) {
             houseTemplate = ArchigenxHouses.defaultTemplateId(city.tier);
         }
         // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
-        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。        ArchigenxHouses.prewarmAsync(houseTemplate, city.id, city.tier);
+        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。
+        ArchigenxHouses.prewarmAsync(houseTemplate, city.id, city.tier);
 
-        LOGGER.info("[worldbox] 城#{} 群系模板={}（tier {}）", city.id, houseTemplate, city.tier);
+        String tagLine = profile.tags().isEmpty() ? "<none>"
+                : profile.tags().stream().map(BiomeTagProfile.Tag::name).collect(java.util.stream.Collectors.joining(","));
+        // 保留 528 场景脚本可解析的「群系模板=X（tier N）」前缀，530 的分桶信息追加在后，不破坏既有读数链路。
+        LOGGER.info("[worldbox] 城#{} 群系模板={}（tier {}）分桶={}（tags={}）",
+                city.id, houseTemplate, city.tier, profile.bucket().id(), tagLine);
         int half = CityLayout.wallRadius(city.tier) + 12;
         int size = sim.size();
         SandboxHeightmap map = heightmap(level, sim, seaLevel);
