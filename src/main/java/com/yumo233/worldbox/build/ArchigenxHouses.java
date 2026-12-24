@@ -324,10 +324,18 @@ public final class ArchigenxHouses {
             return null;
         }
         Direction want = FACE_DIR[targetFacing & 3].getOpposite();
+        // 诊断：打印入口下标、门口方块 kind/坐标、各旋转下 doorFacing/facadeDir，便于定位「转了几步」。
+        Assembly.McBlock eb = doorOf(plan);
+        LOGGER.info("[540ORIENT] target={} want={} entranceIndex={} doorKind={} doorPos=({},{},{})",
+                targetFacing, want, plan.entranceIndex(),
+                eb == null ? "null" : String.valueOf(eb.kind),
+                eb == null ? -1 : eb.x, eb == null ? -1 : eb.y, eb == null ? -1 : eb.z);
         Generator.Plan p = plan;
         for (int i = 0; i < 4; i++) {
             Direction df = doorFacing(p);
+            LOGGER.info("[540ORIENT] rot={} doorFacing={} facadeDir={}", i, df, facadeDir(p));
             if (df != null && df == want) {
+                LOGGER.info("[540ORIENT] PICK rot={} via doorFacing={}", i, df);
                 return p;
             }
             p = PlanRotation.rotateClockwise(p);
@@ -335,10 +343,12 @@ public final class ArchigenxHouses {
         p = plan;
         for (int i = 0; i < 4; i++) {
             if (facadeDir(p) == (targetFacing & 3)) {
+                LOGGER.info("[540ORIENT] PICK rot={} via facadeDir={}", i, facadeDir(p));
                 return p;
             }
             p = PlanRotation.rotateClockwise(p);
         }
+        LOGGER.info("[540ORIENT] NO PICK return base");
         return p; // 4 次已是恒等；走到这里说明检测不到门，由测试兜底报警。
     }
 
