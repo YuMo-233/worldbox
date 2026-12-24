@@ -428,7 +428,7 @@ public final class CityPlanner {
                     first = false;
                     // 低阶街长到一定距离后分出一条子街（每条街至多分叉一次）
                     if (!forked && depth == 0 && s >= 5 && s < steps - 3
-                            && Math.floorMod(mix(seed, cityId, x, z + 0x5C1B13L, s), 10L) == 0) {
+                            && Math.floorMod(mix(seed, cityId, (long) x * 4 + z + (long) s * 7, 0x5C1B13L), 10L) == 0) {
                         forked = true;
                         work.add(new int[] {x, z, (heading + 1) & 3, steps - s - 1, depth + 1, 1});
                         work.add(new int[] {x, z, (heading + 3) & 3, steps - s - 1, depth + 1, 1});
