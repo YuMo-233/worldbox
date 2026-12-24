@@ -486,6 +486,11 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     sleep 1
     # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
     # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
+    # 冻结期间是否「每 tick 补生成」取决于冻结点的 tickCount 是不是 20 的倍数：是则扫描
+    # 每 tick 都跑，挪走的人会被立刻补回；不是则整个冻结期间一次都不跑，挪走就留得住。
+    # 实测旧写法解冻 sleep 2（=40 tick ≡ 0 mod 20）相位恒等于冻结点，重试 4 次全落回原相位，
+    # 居民一次都没清空。改成解冻 sleep 1.5（=30 tick ≡ 10 mod 20），相位必然偏移，
+    # 再冻一次就落到「不补生成」的相位，挪走即确定性留得住。
     local t=0 c
     while [ "$t" -lt 5 ]; do
         srv '/execute in worldbox:sandbox run execute as @e[type=worldbox:human_resident] at @s run tp @s ~200 ~ ~'
@@ -494,11 +499,8 @@ humans_pair() { # <名字> <back> <up> <aim_up>
         [ "${c:-1}" -eq 0 ] && break
         t=$((t+1))
         note "${name//-/_}_off_retry $t near=$c"
-        # 冻结点撞上 20 的倍数时，冻结期间扫描每 tick 都跑，挪走的人会被立刻补回来。
-        # 这时解冻 2 秒让 tickCount 走过一个不确定的相位，再冻一次重试 —— 相位换了，
-        # 每次约 19/20 的概率落地在「不补生成」的相位上。
         srv '/tick unfreeze'
-        sleep 2
+        sleep 1.5
         srv '/tick freeze'
         sleep 1
     done

@@ -41,15 +41,20 @@ fail() { verdict="RED：$1"; echo "【$verdict】" | tee -a "$OUT_TXT"; }
 gt() { python3 -c "import sys; sys.exit(0 if float('$1') > float('$2') else 1)"; }
 ge() { python3 -c "import sys; sys.exit(0 if float('$1') >= float('$2') else 1)"; }
 le() { python3 -c "import sys; sys.exit(0 if float('$1') <= float('$2') else 1)"; }
-# 掩膜统计（占比 / 质心 / 中央占比），一个键一个值
-mget() { python3 "$MASK_PY" "$1" "$2" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['$3'])" 2>/dev/null; }
+# 掩膜统计（占比 / 质心），一个键一个值。
+# 统计口径：差分阈值 25 + 中央 70% 框 —— 全画面差分会被前景动画（云动 / 草动 / HUD）
+# 摊薄，实测「在/不在」对同机位噪声底的区分度只有约 1.4 倍；收到中央框后升到 7 倍以上，
+# 这才是「真身确实画在画面正中」的硬证据（548 云端 8 张图实测复核）。
+MASK_THR=25
+MASK_WIN=0.15,0.80,0.15,0.85
+mget() { python3 "$MASK_PY" "$1" "$2" --thr "$MASK_THR" --window "$MASK_WIN" 2>/dev/null | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['$3'])" 2>/dev/null; }
 
 # 一张近景的全部判据：<名字> <near键> <距离上限>
 check_shot() {
     local name=$1 nearkey=$2 maxdist=$3
     local key="${name//-/_}"
     local on="${VB_SHOT_DIR}/$name-on.png" dup="${VB_SHOT_DIR}/$name-on-dup.png" off="${VB_SHOT_DIR}/$name-off.png"
-    local f p nb nb_dup nb_off d noise cu cv ctr fr dist near
+    local f p nb nb_dup nb_off d noise cu cv fr dist near
 
     for f in "$on" "$dup" "$off"; do
         p="$f"
@@ -64,20 +69,18 @@ check_shot() {
     nb_off=$(nonblack "$off")
     [ "$nb_off" = 0 ] || gt "$nb_off" 0.99 || fail "$name-off 不是有效帧（非黑 $nb_off）"
 
-    d=$(mget "$on" "$off" frac)
-    noise=$(mget "$on" "$dup" frac)
+    d=$(mget "$on" "$off" frac_w)
+    noise=$(mget "$on" "$dup" frac_w)
     if [ -z "$d" ]; then fail "$name 掩膜统计读不到（$on / $off）"; return; fi
-    ge "$d" 0.02 || { fail "$name 真身没进画面：在/不在差分 $d < 0.02"; return; }
+    ge "$d" 0.02 || { fail "$name 真身没进画面：中央框差分 $d < 0.02"; return; }
     { [ -z "$noise" ] || ge "$d" "$(python3 -c "print(3 * max(float('$noise'), 0.001))")"; } \
         || fail "$name 差分压不过噪声底（$d vs $noise x 3）"
 
-    cu=$(mget "$on" "$off" cu)
-    cv=$(mget "$on" "$off" cv)
-    ctr=$(mget "$on" "$off" center_frac)
+    cu=$(mget "$on" "$off" cu_w)
+    cv=$(mget "$on" "$off" cv_w)
     if [ -z "$cu" ]; then fail "$name 掩膜质心读不到"; return; fi
-    { python3 -c "import sys; sys.exit(0 if abs(float('$cu') - 0.5) <= 0.30 and abs(float('$cv') - 0.5) <= 0.30 else 1)"; } \
+    { python3 -c "import sys; sys.exit(0 if abs(float('$cu') - 0.5) <= 0.25 and abs(float('$cv') - 0.5) <= 0.25 else 1)"; } \
         || fail "$name 真身不在画面中央（质心 u=$cu v=$cv）"
-    ge "$ctr" 0.25 || fail "$name 真身落在中央区太少（$ctr < 0.25）"
 
     fr=$(get "${key}_frustum")
     case "$fr" in
@@ -91,7 +94,7 @@ check_shot() {
     if [ -z "$near" ]; then fail "读不到 $name 的实体数（$nearkey 为空）"; return; fi
     ge "$near" 1 || fail "$name 64 格内实体数 $near < 1"
 
-    echo "[OK] $name 非黑 $nb 差分 $d（噪声 $noise）质心($cu,$cv) 中央占比 $ctr 距离 $dist 实体 $near" | tee -a "$OUT_TXT"
+    echo "[OK] $name 非黑 $nb 中央差分 $d（噪声 $noise）质心($cu,$cv) 距离 $dist 实体 $near" | tee -a "$OUT_TXT"
 }
 
 for SP in sheep wolf bandit locust rat boar; do
