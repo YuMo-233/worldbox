@@ -155,7 +155,7 @@ class CreatureRenderDisciplineTest {
         assertFalse(layers.isEmpty(), "没从生物表里读到任何模型层，判据自身失效");
         String renderer = source(RENDER_SOURCES.get(0));
         for (String layer : layers) {
-            assertTrue(renderer.contains("\\\"" + layer + "\\\""),
+            assertTrue(renderer.contains("\"" + layer + "\""),
                     "生物表用了层 " + layer + "，渲染器却没有对应构建分支");
         }
     }
