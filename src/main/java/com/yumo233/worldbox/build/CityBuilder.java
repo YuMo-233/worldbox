@@ -1224,18 +1224,9 @@ public final class CityBuilder {
                     if (owner != null && owner != rec.cityId) {
                         continue;   // 已经归别的城了
                     }
-                    // 扫到就当场清，不走队列：队列里排着城规划的十几万条，按时间预算
-                    // 慢吞吞推进，大范围（1024 档）下这棵树可能拖过清树帧上限还留着。
-                    // 区块此刻已上线（getChunkNow 拿到的），直接落笔最稳；记账照旧，拆城能还原。
-                    if (!level.setBlock(pos.set(lx, y, lz), air, flagsFor(air))) {
-                        continue;   // 落笔失败（极少）：下一 tick 扫到还会重试
-                    }
-                    rec.original.putIfAbsent(key, state0);
-                    rec.placed.put(key, air);
-                    state.owner.put(key, rec.cityId);
-                    state.dirty = true;
-                    // 地表少了棵树，城占地高度图要跟着重发（和 drain 落笔后同口径）。
-                    CityPlateRefresher.markDirty();
+                    // 走队列统一落笔：drain 会用 chunkReady 检查本块和四邻块是否都生成到
+                    // FULL，没就绪就挂票据预约、下 tick 再落笔，绝不自己 getChunk 同步等它。
+                    state.queue.addLast(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
                 }
             }
         }
