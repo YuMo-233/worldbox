@@ -486,13 +486,20 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
     # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
     local t=0 c
-    while [ "$t" -lt 4 ]; do
+    while [ "$t" -lt 5 ]; do
         srv '/execute in worldbox:sandbox run execute as @e[type=worldbox:human_resident] at @s run tp @s ~200 ~ ~'
         sleep 1
         c=$(count_near human_resident)
         [ "${c:-1}" -eq 0 ] && break
         t=$((t+1))
         note "${name//-/_}_off_retry $t near=$c"
+        # 冻结点撞上 20 的倍数时，冻结期间扫描每 tick 都跑，挪走的人会被立刻补回来。
+        # 这时解冻 2 秒让 tickCount 走过一个不确定的相位，再冻一次重试 —— 相位换了，
+        # 每次约 19/20 的概率落地在「不补生成」的相位上。
+        srv '/tick unfreeze'
+        sleep 2
+        srv '/tick freeze'
+        sleep 1
     done
     raw_shot "$name-off"
     note "${name//-/_}_off_count $(count_near human_resident)"
