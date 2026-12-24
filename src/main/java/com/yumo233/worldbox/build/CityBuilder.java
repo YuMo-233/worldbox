@@ -97,11 +97,6 @@ public final class CityBuilder {
     /** 每 tick 最多重新规划几座城（布局是纯计算，但高度采样可能读区块，限一下峰值）。 */
     public static final int MAX_REPLANS_PER_TICK = 2;
     private static final int MAX_QUEUE = 400_000;
-    /** 诊断用：探针只打一次，避免日志撑爆（定位完删掉）。 */
-    private static final java.util.HashSet<String> PROBE_DONE = new java.util.HashSet<>();
-    private static boolean probeOnce(String tag) {
-        return PROBE_DONE.add(tag);
-    }
     private static final int SAVE_PERIOD_TICKS = 1200;
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -941,11 +936,6 @@ public final class CityBuilder {
         for (Integer id : alive) {
             CityRecord rec = state.cities.get(id);
             if (rec == null || rec.plan == null || rec.version == 0) {
-                if (probeOnce("noscan:" + id)) {
-                    LOGGER.info("[树探针] 城#{} 没进扫树：rec={} plan={} version={}", id, rec == null,
-                            rec == null ? "-" : (rec.plan == null ? "null" : "ok"),
-                            rec == null ? 0 : rec.version);
-                }
                 continue;
             }
             scanVegetation(sandbox, state, rec);
@@ -1174,9 +1164,6 @@ public final class CityBuilder {
         int cz0 = z0 >> 4;
         int cz1 = z1 >> 4;
         int budget = VEGETATION_CHUNKS_PER_TICK;
-        if (probeOnce("firstSweep:" + rec.cityId)) {
-            LOGGER.info("[树探针] 城#{} 第一次进扫块 窗口 x{}..{} z{}..{}", rec.cityId, x0, x1, z0, z1);
-        }
         // 逐列从左上角按区块行序扫（与 main 同序）：扫到树就当场清（见 clearVegetationChunk），
         // 因此树的清除只取决于「被扫到」这一帧、不再排在规划队列里等排空。城心边的树在
         // 行序里大约排到半圈之后被扫到，仍在清树帧上限内；改回行序是为了和 main 已通过的
@@ -1195,10 +1182,6 @@ public final class CityBuilder {
                 rec.vegetationChunks.add(key);
                 clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
             }
-        }
-        int totalChunks = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
-        if (rec.vegetationChunks.size() >= totalChunks && probeOnce("sweepDone:" + rec.cityId)) {
-            LOGGER.info("[树探针] 城#{} 全窗口扫完 {} 块", rec.cityId, totalChunks);
         }
     }
 
@@ -1236,28 +1219,15 @@ public final class CityBuilder {
                         continue;
                     }
                     long key = BlockPos.asLong(wx, y, wz);
-                    if (probeOnce("find:" + rec.cityId + ":" + key)) {
-                        LOGGER.info("[树探针] 城#{} 发现树 {} owner={} 队列{} 版本{}", rec.cityId, wx, y, wz,
-                                state.owner.get(key), state.queue.size(), rec.version);
-                    }
                     if (rec.plan != null && rec.plan.at(wx, y, wz) != null) {
                         // 这格本来就是规划方块（可能是长在平台上的建筑），不清。
-                        if (probeOnce("skipplan:" + rec.cityId + ":" + key)) {
-                            LOGGER.info("[树探针] 城#{} 树{} 是规划方块 跳过", rec.cityId, wx, y, wz);
-                        }
                         continue;
                     }
                     if (!rec.vegetation.add(key)) {
-                        if (probeOnce("seen:" + rec.cityId + ":" + key)) {
-                            LOGGER.info("[树探针] 城#{} 树{} 已记过 跳过", rec.cityId, wx, y, wz);
-                        }
                         continue;   // 已经清过了
                     }
                     Integer owner = state.owner.get(key);
                     if (owner != null && owner != rec.cityId) {
-                        if (probeOnce("owner:" + rec.cityId + ":" + key)) {
-                            LOGGER.info("[树探针] 城#{} 树{} 归别人 跳过", rec.cityId, wx, y, wz);
-                        }
                         continue;   // 已经归别的城了
                     }
                     // 走队列统一落笔：drain 会用 chunkReady 检查本块和四邻块是否都生成到
@@ -1557,14 +1527,15 @@ public final class CityBuilder {
             // 光更新也会顺着边界往邻块传播，邻块没生成同样会在 setBlock 里同步生成，所以邻块要一起看。
             int writeCx = BlockPos.getX(change.pos) >> 4;
             int writeCz = BlockPos.getZ(change.pos) >> 4;
-            if (!chunkReady(level, writeCx, writeCz)) {
-                if (change.state.isAir()) {
-                    if (probeOnce("airDefer:" + change.pos)) {
-                        LOGGER.info("[树探针] 落笔 {},{},{} 区块{},{} 未就绪 挂起",
-                                BlockPos.getX(change.pos), BlockPos.getY(change.pos), BlockPos.getZ(change.pos),
-                                writeCx, writeCz);
-                    }
-                }
+            // 清树（把树格置空气）是「扫到了就必须清掉」的收尾活：只要本块已经生成就当场落笔。
+            // 四邻没就位时 setBlock 里的光更新会同步补一块（实测 60~174 ms），宁可偶尔慢一帧，
+            // 也不能把「扫到了却永远挂在队列里」变成固定结局 —— 1024 档实测就卡死在这一步：
+            // 城界内的树扫出来了、也排队了，四邻块却迟迟不齐，200 帧里一次都没落成笔。
+            boolean writeReady = chunkReady(level, writeCx, writeCz);
+            if (!writeReady && change.state.isAir() && rec != null && rec.vegetation.contains(change.pos)) {
+                writeReady = level.getChunkSource().getChunkNow(writeCx, writeCz) != null;
+            }
+            if (!writeReady) {
                     if (deferred == null) {
                         deferred = new ArrayList<>();
                         requested = new HashSet<>(MAX_CHUNK_REQUESTS_PER_TICK * 2);
@@ -1601,11 +1572,6 @@ public final class CityBuilder {
                 rec.original.putIfAbsent(change.pos, actual);
                 rec.placed.put(change.pos, change.state);
                 state.owner.put(change.pos, change.cityId);
-                if (change.state.isAir()) {
-                    if (probeOnce("airApply:" + change.pos)) {
-                        LOGGER.info("[树探针] 落笔 {} 置空气 OK", pos);
-                    }
-                }
                 applied++;
                 state.dirty = true;
             } else {
