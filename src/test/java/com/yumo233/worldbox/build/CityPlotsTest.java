@@ -64,32 +64,51 @@ class CityPlotsTest {
     }
 
     /**
-     * M3b-4 / Item 537：城邦（tier3/tier4）的台地范围是 platformRadius 的方形；起伏地形上
-     * 平台按地势切成多级台地（级内平、级间是摊开的高差缓坡），不再是一刀削平到中位数。
+     * M3b-4 / Item 537 续做：城邦（tier3/tier4）的垫平范围是 platformRadius 的方形；
+     * 城顺应真实自然地形，不做硬分级台地，也不一刀削平。
+     *
+     * <p>缓坡 ±8 的相邻列高差 ≤1，属于自然可走的坡度：平台应原样保留原始起伏，
+     * 每列填削为 0（不削峰、不填谷），顶面就是原地面。</p>
      */
     @Test
-    void cityPlatformTerracesFollowTerrain() {
+    void cityPlatformFollowsNaturalTerrain() {
         for (int tier = 3; tier <= 4; tier++) {
             int r = CityPlots.platformRadius(tier);
-            // 缓坡 ±8：高差约 16 格 → 至少两级台地，且每列都在 ±CAP 内、不该被夹。
+            // 缓坡 ±8：相邻列高差 ≤1，属于自然可走的地形，平台不该动它。
             CityPlots.Height gentleHeight = (x, z) -> 100 + (int) Math.round(Math.sin(x * 0.05) * 8);
+
             CityPlots.PlatformSpec gentle = CityPlots.platform(tier, CX, CZ, gentleHeight, SEA);
             assertNotNull(gentle, "tier" + tier + " 应该有平台");
             assertEquals(2 * r + 1, gentle.size(), "平台范围应是半径为 platformRadius 的方形");
             assertEquals(CX - r, gentle.minX(), "平台西边界");
             assertEquals(CZ - r, gentle.minZ(), "平台北边界");
             assertEquals(CityPlots.wallRadius(tier) + CityPlots.FARM_GAP + 6, r, "平台半径口径");
-            assertTrue(gentle.terraces() >= 2, "缓坡 16 格高差该切出多级台地，实际 " + gentle.terraces());
-            assertTrue(gentle.terraces() <= CityPlots.MAX_TERRACES, "台地级数封顶");
+            assertEquals(1, gentle.terraces(), "自然贴合地形后不再硬分级台地");
 
             int[] topY = new int[gentle.size() * gentle.size()];
             int idx = 0;
+            int rawMin = Integer.MAX_VALUE;
+            int rawMax = Integer.MIN_VALUE;
             for (int z = CZ - r; z <= CZ + r; z++) {
                 for (int x = CX - r; x <= CX + r; x++) {
-                    topY[idx++] = gentle.levelAt(x, z, gentleHeight.groundY(x, z));
+                    int raw = gentleHeight.groundY(x, z);
+                    topY[idx++] = gentle.levelAt(x, z, raw);
+                    rawMin = Math.min(rawMin, raw);
+                    rawMax = Math.max(rawMax, raw);
                 }
             }
-            // 核心不变式：相邻列顶面最多差 MAX_TOP_STEP 格——削山立面在这个算法里不存在。
+            // 核心不变式 1：自然起伏原样保留——顶面 = 原地面，逐列零削填。
+            for (int dz = 0; dz < gentle.size(); dz++) {
+                for (int dx = 0; dx < gentle.size(); dx++) {
+                    int x = CX - r + dx;
+                    int z = CZ - r + dz;
+                    int raw = gentleHeight.groundY(x, z);
+                    assertEquals(raw, gentle.levelAt(x, z, raw), "缓坡不该削填：(" + dx + "," + dz + ")");
+                    assertEquals(0, gentle.deltaAt(x, z), "缓坡填削量应为 0");
+                    assertFalse(gentle.clampedAt(x, z), "缓坡不该出现夹到 ±CAP 的列");
+                }
+            }
+            // 核心不变式 2：相邻列顶面最多差 MAX_TOP_STEP 格——削山立面在这个算法里不存在。
             for (int dz = 0; dz < gentle.size(); dz++) {
                 for (int dx = 0; dx < gentle.size(); dx++) {
                     int here = topY[dz * gentle.size() + dx];
@@ -105,28 +124,20 @@ class CityPlotsTest {
                     }
                 }
             }
-            // 级内平：同一个顶面标高上要有成片的列，不是逐格逼近地面的阶梯。
-            Map<Integer, Integer> counts = new HashMap<>();
+            // 核心不变式 3：平台没有把起伏压成平操场——顶面高度范围必须与原地面一致。
+            int topMin = Integer.MAX_VALUE;
+            int topMax = Integer.MIN_VALUE;
             for (int v : topY) {
-                counts.merge(v, 1, Integer::sum);
+                topMin = Math.min(topMin, v);
+                topMax = Math.max(topMax, v);
             }
-            int flats = 0;
-            for (int c : counts.values()) {
-                if (c >= 8) {
-                    flats++;
-                }
-            }
-            assertTrue(flats >= 2, "缓坡上至少要有两级像样的台地，实际 " + flats);
-            for (int z = CZ - r; z <= CZ + r; z++) {
-                for (int x = CX - r; x <= CX + r; x++) {
-                    assertFalse(gentle.clampedAt(x, z), "缓坡不该出现夹到 ±CAP 的列");
-                    assertTrue(Math.abs(gentle.deltaAt(x, z)) <= CityPlots.PLATFORM_DELTA_CAP, "填削量超上限");
-                }
-            }
+            assertEquals(rawMin, topMin, "平台削掉了原始地面的低点");
+            assertEquals(rawMax, topMax, "平台削掉了原始地面的高点");
+            assertTrue(rawMax > rawMin, "缓坡本身要有起伏，实际 " + rawMin + ".." + rawMax);
         }
     }
 
-    /** 平地城：高差为 0，退化成原来的「一刀削平到中位高」，每列顶面都在 baseY。 */
+    /** 平地城：高差为 0，平台原样保持原地面，每列顶面都在 baseY。 */
     @Test
     void flatCityKeepsMedian() {
         for (int tier = 3; tier <= 4; tier++) {
@@ -141,7 +152,7 @@ class CityPlotsTest {
             }
         }
     }
-    /** 落差 30 格的地形：中位数取标高，夹到 ±20 的列被记账。 */
+    /** 落差 30 格的地形：坡度限幅与 ±CAP 都要生效，被夹的列记账。 */
     @Test
     void steepTerrainIsClampedAndRecorded() {
         for (int tier = 3; tier <= 4; tier++) {
