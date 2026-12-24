@@ -211,3 +211,12 @@
 修法（SandboxHeightmapSender.readOverrideId）：getBlockState 前先用 getChunkSource().getChunkNow(cx,cz) 判区块是否已生成，没生成就不读、不标记算过、返回旧值（没算过就是 NONE），等区块加载后下一次取图再补。与 SimHost.hazardAt / SandboxTreeIndex / SandboxBiomeTints 同一套非阻塞口径。已加载区块的读数与 512 档完全不变，所以 512 档不受影响。
 
 证据：run 51006477486（main，1024 档 job 唯一红），看门狗 dump 行 76248 起，Server thread id=46 TIMED_WAITING 栈为 Unsafe.park → BlockableEventLoop.waitForTasks → ServerChunkCache$MainThreadExecutor.managedBlock → c2me_base instrumentAwaitChunk → ServerChunkCache.getChunk → Level.getChunk → getBlockState → SandboxHeightmapSender.surfaceOverrideId:424 → cachedOverrideId:457 → readOverrideId:462 → decorate:381 → SculptService.resend:399 → submit:135 → m5_sculpt_resends_heightmap:207。
+
+=== Item 542: 1024 档 game-test tick 看门狗卡死复核（结论：523/524 已修，云端无复发）===
+
+复核口径：在 main（4f080cdc0，含 Item 523 c5e36f420「重发压缩挪后台线程」与 Item 524 54b5cb355「readOverrideId 先 getChunkNow 再读方块」）上重跑全档 CI（scope=full），逐 job 看 1024 档是否还出「看门狗触发」。
+
+云端取证（截至复核时）：最近 11 份 1024 档 job 日志（51448880394 / 51455965629 / 51459789204 / 51463027368 / 51475691659 / 51485463494 / 51491941047 / 51509479584 / 51514631584 / 51518933103 / 51544554453）里「看门狗触发」零命中，每份都跑满 230+ 条测试后以「N required tests failed」收尾；看门狗本身已挂上（每份日志都有「tick 看门狗已挂上：单条 tick 超过 180 秒没走完就判失败并退出」），只是没再咬人。唯一红点是 city_clears_trees_inside_and_restores_on_removal（Item 546 名下，542 不动它）。build.yml 里「8 分钟还没结束，抓线程栈」是 1024 档每次必发的 CI 侧诊断（1024 全量本来就超 8 分钟），不是看门狗；其线程 dump 里 Server thread 在 ChunkMap.save → PalettedContainer.pack 上 RUNNABLE（cpu 271s / elapsed 436s），是正在跑而不是卡死。
+
+全档复核 run 51560049192（scope=full，分支 YuMo-233/542fix，基于 main 4f080cdc0）：读数见 docs/reports/item542-watchdog-recheck.md。
+
