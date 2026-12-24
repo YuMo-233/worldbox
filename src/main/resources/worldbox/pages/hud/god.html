@@ -29,11 +29,12 @@
      里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
-        <!-- 控制行（Item 386）：四个分类 tab，点一下主视图只留这一片的能力格。 -->
+        <!-- 控制行（Item 386）：分类 tab（Item 684 起五个：地形 / 文明 / 灾害 / 元素 / 视角），点一下主视图只留这一片的能力格。 -->
         <div id="god-cats" class="wb-god-cats">
             <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
             <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
             <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
+            <div id="god-cat-element" class="wb-god-cat"><translation>worldbox.god.group.element</translation></div>
             <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
             <!-- Item 409：固定钮。文字在「钉住 / 已钉」之间切换（不只靠颜色），键盘聚焦时加 2px 焦点环。 -->
             <div id="god-pin" class="wb-god-cat wb-god-pin"><translation>worldbox.god.pin.off</translation></div>
@@ -56,6 +57,8 @@
                 <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
                 <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
                 <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
+                <!-- Item 684：元素画笔。元素行在次级层里选（水 / 岩浆 / 沙 / 冰 / 毒）。 -->
+                <div id="god-cell-element-paint" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-element-paint-ico" class="wb-god-ico" src="/worldbox/icons/god-element-paint.png" alt=""></div>
                 <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
                 <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
             </div>
@@ -99,6 +102,15 @@
                 <div id="god-brush-a-4" class="wb-god-btn wb-god-brush-btn">4</div>
                 <div id="god-brush-a-8" class="wb-god-btn wb-god-brush-btn">8</div>
                 <div id="god-brush-a-16" class="wb-god-btn wb-god-brush-btn">16</div>
+            </div>
+            <!-- Item 684：元素行（次级层）。点一下换元素，下一笔元素画笔才生效；选中态与半径 / 强度同口径。 -->
+            <div id="god-brush-element" class="wb-god-brush-row">
+                <div id="god-brush-label-element" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.element</translation></div>
+                <div id="god-brush-e-water" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.element.water</translation></div>
+                <div id="god-brush-e-lava" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.element.lava</translation></div>
+                <div id="god-brush-e-sand" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.element.sand</translation></div>
+                <div id="god-brush-e-ice" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.element.ice</translation></div>
+                <div id="god-brush-e-poison" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.element.poison</translation></div>
             </div>
             <div id="god-brush-custom-row" class="wb-god-brush-row">
                 <div id="god-brush-custom" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.brush.custom</translation></div>

@@ -21,14 +21,15 @@ import org.junit.jupiter.api.Test;
  * 上帝面板的能力清单（{@link GodActionKind}）：协议值稳定、按钮 id 唯一、分类覆盖完整。
  *
  * <p>为什么这些要钉死：{@link GodActionKind#id()} 是发到线上的协议值，改了旧客户端就会
- * 点错按钮；{@link GodActionKind#htmlId()} 必须和 {@code god.html} 里的 12 个静态按钮对得上，
+ * 点错按钮；{@link GodActionKind#htmlId()} 必须和 {@code god.html} 里的 13 个静态按钮对得上，
  * 对不上就是「按钮在屏上、点下去没反应」这种最难查的坏法。纯枚举，不起游戏。
  */
 @DisplayName("上帝面板：能力清单与按钮 id")
 class GodActionKindTest {
 
     /**
-     * 面板必须能点到的 12 个能力（主人定的口径第四条：捏地形 / 建城 / 下令 / 三灾 / 旁观）。
+     * 面板必须能点到的 13 个能力（主人定的口径第四条：捏地形 / 建城 / 下令 / 三灾 / 旁观；
+     * 再加 Item 684 的元素画笔）。
      *
      * <p>写成字面量而不是引用枚举，是为了「有人悄悄改协议值」时当场红。</p>
      */
@@ -36,6 +37,7 @@ class GodActionKindTest {
             "sculpt.raise", "sculpt.lower", "sculpt.flatten", "sculpt.undo",
             "settle", "order.expand", "order.attack",
             "disaster.fire", "disaster.plague", "disaster.quake",
+            "element.paint",
             "view.god_on", "view.god_off");
 
     /** 这些按钮要先选中一座城才有意义（其余不看选中态）。 */
@@ -84,7 +86,7 @@ class GodActionKindTest {
     }
 
     @Test
-    @DisplayName("四个分类都有内容，且每个能力只属于一个分类")
+    @DisplayName("每个分类都有内容，且每个能力只属于一个分类")
     void groupsAreComplete() {
         Map<GodActionKind.Group, Integer> counts = new HashMap<>();
         for (GodActionKind kind : GodActionKind.values()) {
@@ -97,10 +99,11 @@ class GodActionKindTest {
             assertTrue(counts.getOrDefault(group, 0) > 0, "分类 " + group + " 一个能力都没有");
             assertFalse(group.htmlSuffix().isBlank(), "分类缺少页面 id 后缀：" + group);
         }
-        // 页面里的分类 tab 就是这四个后缀，改了要跟着改 god.html
-        assertEquals(List.of("terrain", "civ", "disaster", "view"),
+        // 页面里的分类 tab 就是这几个后缀，改了要跟着改 god.html
+        assertEquals(List.of("terrain", "civ", "disaster", "element", "view"),
                 List.of(GodActionKind.Group.TERRAIN.htmlSuffix(), GodActionKind.Group.CIV.htmlSuffix(),
-                        GodActionKind.Group.DISASTER.htmlSuffix(), GodActionKind.Group.VIEW.htmlSuffix()));
+                        GodActionKind.Group.DISASTER.htmlSuffix(), GodActionKind.Group.ELEMENT.htmlSuffix(),
+                        GodActionKind.Group.VIEW.htmlSuffix()));
     }
 
     @Test

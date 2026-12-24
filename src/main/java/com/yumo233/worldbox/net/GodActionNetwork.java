@@ -46,9 +46,9 @@ public final class GodActionNetwork {
             // 笔刷一路带到服务层再由 GodBrush 收口，这里不做任何「信任客户端」的裁剪。
             GodActionService.Result result = payload.hasPoint()
                     ? GodActionService.apply(player, payload.action(), payload.x(), payload.z(),
-                            payload.radius(), payload.amount())
+                            payload.radius(), payload.amount(), payload.element())
                     : GodActionService.apply(player, payload.action(), null,
-                            payload.radius(), payload.amount());
+                            payload.radius(), payload.amount(), payload.element());
             PacketDistributor.sendToPlayer(player, new GodActionResultPayload(result.message(), result.ok()));
         });
     }

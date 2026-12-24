@@ -1246,8 +1246,8 @@ body.form-hidden #selpanel {
 }
 
 /* ==================== 上帝面板（god.html，Item 200 第三块） ==================== */
-/* 尺寸：报告 §8.2 的密度口径，缩到我们的内容量（12 个能力 / 4 类，一页装得下）：
-     tab  4 个 × 40×12，间隔 4px（英文标签最长 Disaster，30px 会截断，所以给到 40）
+/* 尺寸：报告 §8.2 的密度口径，缩到我们的内容量（Item 684 起 13 个能力 / 5 类，一页装得下）：
+     tab  5 个 × 30×24，间隔 2px（英文标签最长 Disaster，30px 会截断，面上靠 tab 的 title 补全）
      按钮 每个 40×18，间隔 4px，一行 4 格 = 40*4 + 4*3 = 172
      回话 一行 9px
    宽 = 172 + 内边距 2*5 + 描边 2*1 = 184。
@@ -1349,7 +1349,10 @@ body.form-hidden #selpanel {
 .wb-god-cats {
     display: flex;
     flex-direction: row;
-    /* Item 409：加固定钮后 5 个控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px。 */
+    /* Item 409：加固定钮后 5 个控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px。
+       Item 684：再补一个「元素」tab 就是 5 tab + 固定钮 6 个控件，一行给不下时换行兜底，
+       宁可变两行也不许把固定钮顶出面板右缘。 */
+    flex-wrap: wrap;
     gap: 2px;
     /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
        宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
@@ -1363,9 +1366,11 @@ body.form-hidden #selpanel {
 .wb-god-cat {
     box-sizing: border-box;
     /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位，内边距收到 4，
-       两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
-    min-width: 36px;
-    padding: 0 var(--wb-space-1);
+       两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。
+       Item 684：tab 从 4 个加到 5 个（+ 固定钮 = 6 个控件），36 → 30、内边距 4 → 2：
+       两个 13px 汉字占 26 + 4 = 30，正好还放得下，5 个 tab 加固定钮也才 190，挤不进就换行。 */
+    min-width: 30px;
+    padding: 0 2px;
     height: 24px;
     display: flex;
     align-items: center;

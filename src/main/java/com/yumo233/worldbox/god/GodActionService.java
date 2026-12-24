@@ -92,6 +92,17 @@ public final class GodActionService {
                 GodBrush.requested(radius, amount));
     }
 
+    /**
+     * 瞄准态 + 笔刷档 + 元素的入口（{@link com.yumo233.worldbox.net.GodActionNetwork} 走这个）：
+     * 元素画笔（{@link GodActionKind#ELEMENT_PAINT}）把面板选的元素 id 一起带上来，
+     * 其他能力收到也忽略。
+     */
+    public static Result apply(ServerPlayer player, String actionId, int blockX, int blockZ,
+                              int radius, int amount, String elementId) {
+        return apply(player, actionId, new BlockPos(blockX, 0, blockZ),
+                GodBrush.requested(radius, amount), ElementKind.requested(elementId));
+    }
+
     /** 不带落点、只带笔刷档的入口（点-less 的能力；落点仍取视线）。 */
     public static Result apply(ServerPlayer player, String actionId, BlockPos point,
                               int radius, int amount) {
@@ -128,6 +139,12 @@ public final class GodActionService {
      * 带笔刷档的入口（GameTest / 单测直接调这个，不用编包）；{@code brush == null} 当默认档。
      */
     public static Result apply(ServerPlayer player, GodActionKind kind, BlockPos point, GodBrush brush) {
+        return apply(player, kind, point, brush, ElementKind.DEFAULT);
+    }
+
+    /** 带笔刷档 + 元素的入口（元素画笔用）；{@code brush == null} 当默认档。 */
+    private static Result apply(ServerPlayer player, GodActionKind kind, BlockPos point, GodBrush brush,
+                                ElementKind element) {
         if (player == null) {
             return fail("这条动作要玩家来点");
         }
@@ -153,6 +170,7 @@ public final class GodActionService {
             case DISASTER_QUAKE -> disaster(source, player, DisasterKind.QUAKE, target);
             case VIEW_GOD_ON -> view(source, true);
             case VIEW_GOD_OFF -> view(source, false);
+            case ELEMENT_PAINT -> paintElement(source, target, brush, element);
         };
         // 3D 快捷栏的「最近用过」在这里记：面板按钮与快捷栏格子都走这一个入口，
         // 所以两条路记出来的顺序天然一致。只记**真执行成功**的（点了个没选城的「扩张」不算用过）。
@@ -254,6 +272,16 @@ public final class GodActionService {
         BlockPos pos = target.pos();
         DisasterService.Result result = DisasterService.start(source, kind, pos.getX(), pos.getZ(),
                 DisasterService.defaultRadius(kind), DisasterService.defaultStrength(kind));
+        return new Result(result.ok(), result.message());
+    }
+
+    /** 元素画笔：目标落点 + 面板选的元素，交给 {@link ElementService} 画到地表。 */
+    private static Result paintElement(CommandSourceStack source, Target target, GodBrush brush,
+                                         ElementKind element) {
+        BlockPos pos = target.pos();
+        GodBrush used = brush == null ? GodBrush.DEFAULT : brush;
+        ElementService.Result result = ElementService.paint(source, element, pos.getX(), pos.getZ(),
+                used.radius(), used.amount());
         return new Result(result.ok(), result.message());
     }
 

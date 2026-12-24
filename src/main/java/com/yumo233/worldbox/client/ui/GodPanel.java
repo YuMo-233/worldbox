@@ -25,6 +25,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
+import com.yumo233.worldbox.god.ElementKind;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodBrush;
 import com.yumo233.worldbox.god.GodRecents;
@@ -83,6 +84,8 @@ public final class GodPanel {
      */
     private static int brushRadius = GodBrush.RADIUS_DEFAULT;
     private static int brushAmount = GodBrush.AMOUNT_DEFAULT;
+    /** Item 684：元素画笔选的元素（面板本地状态，默认水；画下一笔时随动作包发给服务端）。 */
+    private static ElementKind brushElement = ElementKind.DEFAULT;
     /** 上一次打「笔刷」读数用的指纹，变了才打（云端判据读 {@code [god-brush]} 那一行）。 */
     private static String brushDump = "";
 
@@ -841,16 +844,24 @@ public final class GodPanel {
             setLayerSelected(brushAmountId(amount), brushAmount == amount);
         }
         setLayerSelected(BRUSH_CUSTOM_ID, brushRadius <= 0 && brushAmount <= 0);
-        String dump = brushRadius + "|" + brushAmount;
+        // Item 684：元素行跟着笔刷档一起刷选中色，判据同样读这一行（含 element）。
+        for (ElementKind kind : ElementKind.values()) {
+            if (kind == ElementKind.DEFAULT) {
+                continue;
+            }
+            setLayerSelected(elementId(kind), kind == brushElement);
+        }
+        String dump = brushRadius + "|" + brushAmount + "|" + brushElement.id();
         if (dump.equals(brushDump)) {
             return;
         }
         brushDump = dump;
         // 这一行同时回答两个问题：面板上亮的是哪一档、这一档真正会发出去的是多少
         GodBrush sent = GodBrush.requested(brushRadius, brushAmount);
-        WorldBoxMod.LOGGER.info("[worldbox] [god-brush] radius={} amount={} custom={} 发送半径={} 发送强度={}",
+        WorldBoxMod.LOGGER.info("[worldbox] [god-brush] radius={} amount={} element={} custom={} 发送半径={} 发送强度={}",
                 brushRadius <= 0 ? "自定义" : String.valueOf(brushRadius),
                 brushAmount <= 0 ? "自定义" : String.valueOf(brushAmount),
+                brushElement.id(),
                 brushRadius <= 0 && brushAmount <= 0 ? 1 : 0,
                 sent.radius(), sent.amount());
     }
@@ -872,6 +883,21 @@ public final class GodPanel {
         messageOk = true;
     }
 
+    /** Item 684：元素行。切换元素是面板本地状态，下一笔元素画笔才生效；点当前已选的等于没点。 */
+    private static void selectElement(ElementKind kind) {
+        if (kind == null || brushElement == kind) {
+            return;
+        }
+        brushElement = kind;
+        message = "元素：" + kind.label();
+        messageOk = true;
+    }
+
+    /** 元素按钮页面 id：{@code god-brush-e-water}（元素行 / 命中框 / 点击分发同一套命名）。 */
+    private static String elementId(ElementKind kind) {
+        return "god-brush-e-" + kind.id();
+    }
+
     /** {@code god-brush-r-24} 尾巴上的数 → 24；认不出来给 0（当成没选，什么都不改）。 */
     private static int brushValue(String text) {
         try {
@@ -889,6 +915,11 @@ public final class GodPanel {
     /** 面板当前选的强度档（同上）。 */
     public static int brushAmount() {
         return brushAmount;
+    }
+
+    /** 面板当前选的元素（{@link GodAim} 发元素画笔动作包时带上它）。 */
+    public static ElementKind brushElement() {
+        return brushElement;
     }
 
     /** 发一个界面开关到服务端（显示设置栏的按钮点一下走这里）；值以服务端下一份快照为准。 */
@@ -1184,6 +1215,12 @@ public final class GodPanel {
                     addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
                 }
                 addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
+                for (ElementKind kind : ElementKind.values()) {
+                    if (kind == ElementKind.DEFAULT) {
+                        continue;
+                    }
+                    addBox(elementId(kind), doc.getElementById(elementId(kind)), dx, dy);
+                }
             }
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
@@ -1824,6 +1861,10 @@ public final class GodPanel {
             }
             return;
         }
+            if (id.startsWith("god-brush-e-")) {
+                selectElement(ElementKind.fromId(id.substring("god-brush-e-".length())));
+                return;
+            }
         GodActionKind kind;
         if (id.startsWith("god-slot-")) {
             // 快捷栏格子：查这一格上排的是哪一种能力
