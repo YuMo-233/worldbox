@@ -21,10 +21,15 @@ import net.neoforged.neoforge.client.event.EntityRenderersEvent;
  * {@link EntityRenderersEvent.RegisterRenderers} 里遍历 {@link CreatureProfiles#ALL} 批量注册——
  * 加物种只改表，不会出现「新野兽召唤出来是隐形的」。</p>
  *
- * <p><b>模型层的选择完全来自表里的 {@code modelLayer} 字面量</b>：</p>
+ * <p><b>模型层的选择完全来自表里的 {@code modelLayer} 字面量</b>，且<b>层与贴图必须
+     * 同源配对</b>（Item 548）：层的 UV 布局是按它自己的贴图定的，跨物种混贴就是镂空 / 缺体块。
+     * 配对表由 {@code CreatureRenderDisciplineTest} 读源码钉死：</p>
  * <ul>
  *   <li>{@code sheep} / {@code wolf} → 原版 {@link QuadrupedModel} 套原版烘焙层
  *       （{@link ModelLayers#SHEEP} / {@link ModelLayers#WOLF}），四条腿的走路动画是原版四足那一套；</li>
+ *   <li>{@code rabbit} / {@code pig} → 同样是原版四足层（{@link ModelLayers#RABBIT} /
+ *       {@link ModelLayers#PIG}），配各自的原版贴图，不再挂狼层；
+ *   <li>{@code chicken} → 原版鸡层 {@link ModelLayers#CHICKEN} + 鸡贴图，蝁虫用；
  *   <li>{@code player} → 原版人形链 {@link ModelLayers#PLAYER}（宽臂），和居民同一条渲染链。</li>
  * </ul>
  *
@@ -58,18 +63,36 @@ public final class CreatureEntityRenderers {
         }
     }
 
-    /** 按表里的模型层名字挑模型；未知名字落回四足（和 {@link CreatureProfiles#byKey} 的降级一致）。 */
+    /**
+     * 按表里的模型层名字挑模型；未知层名字启动即炸（548 返工：不再静默落回羊模型——那正是「羊层配错皮」的重演路径）。
+     *
+     * <p><b>表里每个模型层字面量都必须在这里有一条对应的分支</b>（Item 548，
+     * {@code CreatureRenderDisciplineTest} 读源码核对这条对账）：只改表不加分支，
+     * 新物种就会落成羊的模型、贴自己的皮，重演「羊层配鸡皮」的镂空。</p>
+     */
     private static EntityModel<CreatureEntity> buildModel(
             EntityRendererProvider.Context context, CreatureProfiles profile) {
         return switch (profile.modelLayer()) {
+            case "sheep" -> new CreatureQuadrupedModel(
+                    context.bakeLayer(ModelLayers.SHEEP), false,
+                    BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE,
+                    BODY_Y_OFFSET);
             case "player" -> new HumanoidModel<CreatureEntity>(context.bakeLayer(ModelLayers.PLAYER));
             case "wolf" -> new CreatureQuadrupedModel(
                     context.bakeLayer(ModelLayers.WOLF), false,
                     BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE, 0);
-            default -> new CreatureQuadrupedModel(
-                    context.bakeLayer(ModelLayers.SHEEP), false,
+            case "rabbit" -> new CreatureQuadrupedModel(
+                    context.bakeLayer(ModelLayers.RABBIT), false,
+                    BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE, 0);
+            case "pig" -> new CreatureQuadrupedModel(
+                    context.bakeLayer(ModelLayers.PIG), false,
                     BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE,
                     BODY_Y_OFFSET);
+            case "chicken" -> new CreatureChickenModel(context.bakeLayer(ModelLayers.CHICKEN));
+            // 548 返工：生物表只许用配对表里的原版层，未知层宁可启动即炸，
+            // 不许悄悄落回羊模型再配错贴图（那正是镂空/缺体块的重演路径）。
+            default -> throw new IllegalArgumentException(
+                    "Unknown creature modelLayer: " + profile.modelLayer());
         };
     }
 }

@@ -28,8 +28,12 @@ import net.minecraft.resources.ResourceLocation;
  * @param width        碰撞箱宽
  * @param height       碰撞箱高
  * @param trackingRange 客户端追踪距离（区块）
- * @param modelLayer   原版模型层名称（{@code sheep} / {@code wolf} / {@code player}）
- * @param texture      原版实体贴图
+ * @param modelLayer   原版模型层名称（{@code sheep} / {@code wolf} / {@code chicken} /
+ *                     {@code rabbit} / {@code pig} / {@code player}）
+ * @param texture      原版实体贴图。<b>必须与 {@code modelLayer} 同源配对</b>（Item 548）：
+ *                     每个模型层的 UV 布局是按它自己的那张贴图定的，跨物种混贴（羊层配鸡皮）
+ *                     会采到对方贴图的透明像素，画面就是镂空 / 缺体块。配对表由
+ *                     {@code CreatureRenderDisciplineTest} 钉死，改任何一边都会红。
  */
 public record CreatureProfiles(
         String key,
@@ -87,7 +91,8 @@ public record CreatureProfiles(
             "player",
             ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"));
 
-    /** 蝗虫：复用四足模型层，贴原版鸡的贴图（小节肢）。 */
+    /** 蝗虫：原版鸡模型层 + 原版鸡贴图（Item 548：模型层与贴图必须同源配对，
+     *  以前是「羊的层贴鸡的皮」，UV 布局对不上，鸡皮里羊模型的 UV 落点全是透明像素 → 镂空/缺体块）。 */
     public static final CreatureProfiles LOCUST = new CreatureProfiles(
             CreatureSpecies.LOCUST.key(),
             CreatureSpecies.LOCUST.entityId(),
@@ -97,10 +102,10 @@ public record CreatureProfiles(
             0.5F,
             0.5F,
             8,
-            "sheep",
+            "chicken",
             ResourceLocation.withDefaultNamespace("textures/entity/chicken/chicken.png"));
 
-    /** 鼠：复用四足模型层，贴原版兔的贴图（棕色小兽）。 */
+    /** 鼠：原版兔模型层 + 原版兔贴图（Item 548 同源配对：以前是「狼的层贴兔的皮」，兔皮的 UV 布局对不上狼模型 → 镂空/缺体块）。 */
     public static final CreatureProfiles RAT = new CreatureProfiles(
             CreatureSpecies.RAT.key(),
             CreatureSpecies.RAT.entityId(),
@@ -110,10 +115,10 @@ public record CreatureProfiles(
             0.5F,
             0.4F,
             8,
-            "wolf",
+            "rabbit",
             ResourceLocation.withDefaultNamespace("textures/entity/rabbit/rabbit.png"));
 
-    /** 野猪：复用四足模型层，贴原版猪的贴图（粉红壮实）。 */
+    /** 野猪：原版猪模型层 + 原版猪贴图（Item 548 同源配对：以前是「狼的层贴猪的皮」，猪皮的 UV 布局对不上狼模型 → 镂空/缺体块）。 */
     public static final CreatureProfiles BOAR = new CreatureProfiles(
             CreatureSpecies.BOAR.key(),
             CreatureSpecies.BOAR.entityId(),
@@ -123,7 +128,7 @@ public record CreatureProfiles(
             0.9F,
             0.9F,
             10,
-            "wolf",
+            "pig",
             ResourceLocation.withDefaultNamespace("textures/entity/pig/pig.png"));
 
     /** 表本体。 */
