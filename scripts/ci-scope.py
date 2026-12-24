@@ -261,11 +261,30 @@ def map_scoped_gametest(files, graph=None, fqn_set=None):
     return classes, notes
 
 
+def _gametest_method_names(class_simple):
+    """从 GameTest 类简单名提取它的 @GameTest 方法名（即 testName() 的值）。
+
+    worldbox 的 GameTest 全类 @PrefixGameTestTemplate(false)，且 GameTestRegistry 里
+    testName() 只取「方法名小写」，不含类名。所以定向过滤必须按方法名匹配，按类名
+    拼正则会一条都匹配不到（0 条 → GameTestFilter 直接抛异常防假绿）。"""
+    path = os.path.join(MAIN_SRC, "gametest", class_simple + ".java")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    names = []
+    for m in re.finditer(r"@GameTest\b", src):
+        mm = re.search(r"\bvoid\s+(\w+)\s*\(", src[m.end():])
+        if mm:
+            names.append(mm.group(1).lower())
+    return names
+
+
 def classify(files, base, head, sha):
     """返回 (scope, selectors, sandboxes, note, gametest_filter)。
     scope ∈ {exempt, full, scoped}。
     sandboxes：exempt=[]（game-test 空矩阵跳过）、full=[512,1024]、scoped=[512]。
-    gametest_filter：只有 scoped 态才可能非空（相关性 GameTest 类拼成的正则）；
+    gametest_filter：只有 scoped 态才可能非空（相关性 GameTest 的 @GameTest 方法名拼成的正则）；
     其余态为空串 = 不过滤、全量跑。"""
     if not files:
         return "exempt", [], [], "无改动文件（空 diff），GameTest 跳过，只出包。", ""
@@ -294,9 +313,19 @@ def classify(files, base, head, sha):
         gametest_filter = ""
         note = "按改动包映射 unit test 子集；GameTest 无法可靠收窄，按全量跑 512 档。"
     else:
-        gametest_filter = "|".join(gametest_classes)
-        note = ("按改动包映射 unit test 子集；GameTest 定向只跑 %d 个相关类（%s）。"
-                % (len(gametest_classes), gametest_filter))
+        methods = []
+        for cls in gametest_classes:
+            methods.extend(_gametest_method_names(cls))
+        if not methods:
+            # 相关类解析不出用例名（理论上不该发生）：保守按全量跑，绝不空过滤假绿。
+            gametest_filter = ""
+            note = ("按改动包映射 unit test 子集；GameTest 相关类 %d 个但解析不到用例名，"
+                    "按全量跑 512 档（安全兜底）。" % len(gametest_classes))
+        else:
+            uniq = sorted(set(methods))
+            gametest_filter = "|".join(uniq)
+            note = ("按改动包映射 unit test 子集；GameTest 定向只跑 %d 个相关类、%d 条用例（%s）。"
+                    % (len(gametest_classes), len(uniq), gametest_filter))
     if notes:
         note += " " + " ".join(notes)
     return "scoped", selectors, [512], note, gametest_filter
