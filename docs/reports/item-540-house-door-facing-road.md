@@ -9,14 +9,15 @@ ArchiGenX 生成的房屋此前按种子随机旋转 + 镜像（坐标级变体�
 - `ArchigenxHouses.place()` 新增 `facing` 入参：在 Plan 层用 `PlanRotation.rotateClockwise()` 把门口旋转到指定方向。
 - 该旋转是 state-aware 的：门 / 楼梯 / 方块朝向（含 `DoorBlock.FACING`）随位置一起转，不是只挪坐标。
 - 删除了坐标级随机变体；外观 variety 由种子与模板提供，不再靠乱转。
-- 立面方向不按「最近边」猜，而是读门口方块自己的 `DoorBlock.FACING`：占地 bbox 里的外凸/台基会带偏最近边，曾把朝南的门读成朝西、整栋多转 90°。
+- 门口的 `DoorBlock.FACING` 是**朝屋内**的内法向（模板里门在 z=0、墙体向 -Z 延伸，门 FACING=north），所以要门的外法向正对街道，目标条件是「**门 FACING == 道路反方向**」，此时门落在临街那面墙上。
+- 立面方向不按「最近边」猜：占地 bbox 里的外凸/台基与门口所在角会带偏最近边，曾把朝南的门读成朝西、整栋多转 90°。门 FACING 读不到（previewState 不可用）时才退回「门口最近边」的兜底。
 - `CityLayout.buildHouse()` 把 `house.doorFacing()` 换算成方向索引（北 0 / 东 1 / 南 2 / 西 3）传进去。
 - 无临街上下文的调用方（测试、预烘焙）走 `defaultFacing()`，保持确定性回放。
 
 ## 验收
 
 - GameTest `archigenx_door_faces_road`：tier 1–4 × facing 0–3 共 16 组，断言每个门块的朝向轴与道路轴一致，且至少一个门落在房屋主体朝路的那一半（防止整体反转）。
-- 视觉判据见下方机位：门口一侧应正对街道，台阶接上门。
+- 视觉判据：门口一侧应正对街道，台阶接上门。
 
 ## 相关文件
 
