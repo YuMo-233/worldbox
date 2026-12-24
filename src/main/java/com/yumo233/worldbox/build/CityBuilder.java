@@ -1135,7 +1135,9 @@ public final class CityBuilder {
             if (owner != null && owner != rec.cityId) {
                 continue;
             }
-            state.queue.addLast(new Change(pos, air, flagsFor(air), rec.cityId, version, true));
+            // 和扫树时一样插到队首：这一格是「城里已经清掉、还没落笔」的树，排在规划
+            // 队列尾巴上会被积压的规划方块饿死（见 clearVegetationChunk 的注释）。
+            state.queue.addFirst(new Change(pos, air, flagsFor(air), rec.cityId, version, true));
         }
     }
 
@@ -1205,7 +1207,11 @@ public final class CityBuilder {
                 // 会漏掉高出窗口顶的树冠（1024 档实测树顶越界 1 格永远扫不到）。
                 // 窗口取「缓存地表」与「实时地表」的并集，两种口径下的树都能覆盖。
                 int surface = level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, wz);
-                int bottom = Math.min(ground, surface);
+                // 上下各留 VEGETATION_SCAN_HEIGHT。上边盖树冠；下边盖「城把高地整平成平台、
+                // 树长在削低后的地面上」：缓存地表是生成器原始地形，整平后比实时地面高，
+                // 只拿它当窗口底会把树根整段挡在窗外。1024 档 (94,67,94) 就是这么漏的——
+                // 缓存地表 68、树根 67，三格原木永远扫不到；512 档那块地没被整平，所以只在 1024 红。
+                int bottom = Math.max(Math.min(ground, surface) - VEGETATION_SCAN_HEIGHT, CityLayout.MIN_Y);
                 int top = Math.min(Math.max(ground, surface) + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
                 for (int y = top; y >= bottom; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
@@ -1226,7 +1232,12 @@ public final class CityBuilder {
                     }
                     // 走队列统一落笔：drain 会用 chunkReady 检查本块和四邻块是否都生成到
                     // FULL，没就绪就挂票据预约、下 tick 再落笔，绝不自己 getChunk 同步等它。
-                    state.queue.addLast(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
+                    // 插到队首而不是队尾：队列里压着整片待铺/待拆的规划方块（1024 档实测
+                    // 14 万条、drain 每 tick 只消化一百多格），排到队尾要几千 tick 才轮到，
+                    // 而这条用例只给 200 tick——512 档队列条目大多被版本判废（丢掉很便宜），
+                    // 57 帧就轮到队尾的树；1024 档条目是真的要落笔，200 tick 只够走两万多条，
+                    // 树根永远留在城里。清树是「已扫到、必须当场清」的活，给它队首优先级。
+                    state.queue.addFirst(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
                 }
             }
         }
