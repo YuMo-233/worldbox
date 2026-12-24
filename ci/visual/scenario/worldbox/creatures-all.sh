@@ -118,11 +118,21 @@ count_near_r() { # <实体 id> <半径> → 0..N
 entity_shot() {
     local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
     local key="${name//-/_}" pitch R n found air1 air2
-    vb_server_cmd "/execute as @a[limit=1] at @s at @e[type=worldbox:$id,distance=..64,limit=1,sort=nearest] run tp @s ~ ~ ~" >/dev/null 2>&1
-    sleep 2
     pitch=$("$PY" -c "import math;print('%.1f'%math.degrees(math.atan2($up+1.62-$aim_up,$back)))")
-    vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 -$pitch" >/dev/null 2>&1
-    sleep 6
+    # 锚定要重试：首帧常踩在「玩家刚被 tp 到高空、还在下落/实体尚未进入视距」的空档上（548 云端实测 sheep 首试落空）。
+    # 判据不看命令回包（tp 无输出），只看「相机 10 格内数得到这台会画的真身」，数到就停。
+    local tries=0 hit=0
+    while [ "$tries" -lt 3 ]; do
+        vb_server_cmd "/execute as @a[limit=1] at @s at @e[type=worldbox:$id,distance=..64,limit=1,sort=nearest] run tp @s ~ ~ ~" >/dev/null 2>&1
+        sleep 2
+        vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 -$pitch" >/dev/null 2>&1
+        sleep 3
+        hit=$(count_near_r "$id" 10)
+        [ "${hit:-0}" -ge 1 ] && break
+        tries=$((tries+1))
+        note "${key}_anchor_retry $tries near10=${hit:-0}"
+    done
+    sleep 3
     air1=0
     log_mark
     vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~ ~ air run worldbox sim creatures" >/dev/null 2>&1
