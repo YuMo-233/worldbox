@@ -31,7 +31,8 @@ def check(ok, text):
 
 
 def shots_ok(city, tag):
-    for kind in ("panorama", "closeup"):
+    # Item 534 返工：types 为多类型同框近景，同样必须非黑（证明市政/餐饮/生活/住宅都拍到了）。
+    for kind in ("panorama", "closeup", "types"):
         st = (city.get("shots") or {}).get(kind) or {}
         check(st.get("non_black", 0) >= 0.35,
               "%s %s 非黑像素>=0.35，实际=%s" % (tag, kind, st.get("non_black")))
