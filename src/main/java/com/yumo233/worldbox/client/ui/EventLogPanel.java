@@ -1328,6 +1328,10 @@ public final class EventLogPanel {
             return;
         }
         adv.getClassList().add("wb-open");
+        setTextRaw(doc, "log-adv-title", tr("worldbox.log.adv_title"));
+        setTextRaw(doc, "log-adv-desc", tr("worldbox.log.adv_desc"));
+        setTextRaw(doc, "log-adv-hint", tr("worldbox.log.adv_hint"));
+        setTextRaw(doc, "log-adv-restore", tr("worldbox.log.adv_restore"));
         Element groups = doc.getElementById("log-adv-groups");
         if (groups == null) {
             return;
