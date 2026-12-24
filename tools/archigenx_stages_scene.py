@@ -358,7 +358,7 @@ def main():
             "arch_blocks": [h["blocks"] for h in houses],
             "templates_used": sorted(set(h["template"] for h in houses)),
             "first_house": fh,
-            "shots": {"panorama": pan, "closeup": close},
+            "shots": {"panorama": pan, "closeup": close, "types": types},
         })
         S.log("%s: tier=%s tpl=%s 房%s/%s 块=%s", tag, info.get("tier"), template,
               info.get("houses_placed"), info.get("houses_requested"),
