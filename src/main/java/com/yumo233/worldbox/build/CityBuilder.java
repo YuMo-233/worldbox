@@ -1161,36 +1161,24 @@ public final class CityBuilder {
         int cx1 = x1 >> 4;
         int cz0 = z0 >> 4;
         int cz1 = z1 >> 4;
-        int cxC = rec.centerX >> 4;
-        int czC = rec.centerZ >> 4;
-        // 以城心所在区块为原点、一圈一圈由内向外扫：城心附近的树最先被清。
-        // 不按角起行序扫——那会把城心区块排到半圈之后，大范围（1024 档）下逼近
-        // 清树帧上限，城心边上的树拖到超时都没被扫到。
-        int maxDist = Math.max(Math.max(Math.abs(cx0 - cxC), Math.abs(cx1 - cxC)),
-                Math.max(Math.abs(cz0 - czC), Math.abs(cz1 - czC)));
         int budget = VEGETATION_CHUNKS_PER_TICK;
-        for (int dist = 0; dist <= maxDist && budget > 0; dist++) {
-            int loCz = Math.max(cz0, czC - dist);
-            int hiCz = Math.min(cz1, czC + dist);
-            int loCx = Math.max(cx0, cxC - dist);
-            int hiCx = Math.min(cx1, cxC + dist);
-            for (int cz = loCz; cz <= hiCz && budget > 0; cz++) {
-                for (int cx = loCx; cx <= hiCx && budget > 0; cx++) {
-                    if (Math.max(Math.abs(cx - cxC), Math.abs(cz - czC)) != dist) {
-                        continue;   // 只处理当前这一圈的区块，内圈上一轮已扫
-                    }
-                    long key = ChunkPos.asLong(cx, cz);
-                    if (rec.vegetationChunks.contains(key)) {
-                        continue;
-                    }
-                    LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                    if (chunk == null) {
-                        continue;   // 区块没上线：下个 tick 再扫，不自己造区块
-                    }
-                    budget--;
-                    rec.vegetationChunks.add(key);
-                    clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
+        // 逐列从左上角按区块行序扫（与 main 同序）：扫到树就当场清（见 clearVegetationChunk），
+        // 因此树的清除只取决于「被扫到」这一帧、不再排在规划队列里等排空。城心边的树在
+        // 行序里大约排到半圈之后被扫到，仍在清树帧上限内；改回行序是为了和 main 已通过的
+        // 口径一致，避免城心向外扫在 1024 大范围下反而多绕。
+        for (int cx = cx0; cx <= cx1 && budget > 0; cx++) {
+            for (int cz = cz0; cz <= cz1 && budget > 0; cz++) {
+                long key = ChunkPos.asLong(cx, cz);
+                if (rec.vegetationChunks.contains(key)) {
+                    continue;
                 }
+                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    continue;   // 区块没上线：下个 tick 再扫，不自己造区块
+                }
+                budget--;
+                rec.vegetationChunks.add(key);
+                clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
             }
         }
     }
@@ -1212,11 +1200,14 @@ public final class CityBuilder {
                 if (wx < x0 || wx > x1) {
                     continue;
                 }
-                // 扫描上下界都按「规划时的缓存地形」来定，不读区块高度图：
-                // 树根坐在缓存地表上，下界这一格也要扫到。
                 int ground = rec.terrain.groundY(wx, wz);
-                int top = Math.min(ground + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
-                for (int y = top; y >= ground; y--) {
+                // 缓存地形是烘焙地表，可能低于实时地表：树长在实时地表上，只按缓存地表起窗
+                // 会漏掉高出窗口顶的树冠（1024 档实测树顶越界 1 格永远扫不到）。
+                // 窗口取「缓存地表」与「实时地表」的并集，两种口径下的树都能覆盖。
+                int surface = level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, wz);
+                int bottom = Math.min(ground, surface);
+                int top = Math.min(Math.max(ground, surface) + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
+                for (int y = top; y >= bottom; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
                         continue;
