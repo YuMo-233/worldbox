@@ -446,12 +446,18 @@ for SP in sheep wolf bandit locust rat boar; do
     sleep 3
     entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
-    sleep 3
+    # 先冻住再拍 dup：野猪这类大个子会在 3 秒里自己走动，on/dup 差分量的不是噪声底而是「它挪了位」，
+    # 实测把野猪噪声底抬到 0.0208（diff 只有 0.0318，区分度掉到 1.5 倍）。冻住后 on/dup 只剩客户端
+    # 异步动画的差，才是真噪声底，野猪的 0.0318 才和信号拉开。
+    srv '/tick freeze'
+    sleep 1
     raw_shot "creature-${SP}-close-on-dup"
     srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
     sleep 2
     raw_shot "creature-${SP}-close-off"
     note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
+    # 解冻：下一轮 spawn 需要世界正常跑（sim tick 1 才刷得动新真身）。
+    srv '/tick unfreeze'
 done
 
 note "creatures_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
