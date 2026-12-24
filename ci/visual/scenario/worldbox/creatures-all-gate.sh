@@ -82,7 +82,7 @@ check_shot() {
     { python3 -c "import sys; sys.exit(0 if abs(float('$cu') - 0.5) <= 0.25 and abs(float('$cv') - 0.5) <= 0.25 else 1)"; } \
         || fail "$name 真身不在画面中央（质心 u=$cu v=$cv）"
 
-    fr=$(get "${key}_frustum")
+    fr=$(get "${key}_on_frustum")
     case "$fr" in
         yes*) : ;;
         *) fail "$name 相机视锥读数缺失（$fr）"; return ;;

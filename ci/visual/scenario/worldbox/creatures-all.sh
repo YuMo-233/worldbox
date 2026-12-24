@@ -480,9 +480,12 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     local name="$1" back="$2" up="$3" aim="$4"
     entity_shot "$name-on" human_resident "$back" "$up" "$aim"
     note "${name//-/_}_near $(count_near human_resident)"
-    sleep 3
-    raw_shot "$name-on-dup"
+    # 先冻住再拍 dup：居民这 3 秒会自己走开，on/dup 差分量的就不是噪声底而是「居民挪了位」，
+    # 实测把噪声底抬到 0.087，跟「在/不在」的信号（0.15）区分不开。冻结后 on/dup 只剩客户端
+    # 异步动画（云、草）的差，那才是真噪声底，「在/不在」的区分度立刻拉开。
     srv '/tick freeze'
+    sleep 1
+    raw_shot "$name-on-dup"
     sleep 1
     # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
     # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
