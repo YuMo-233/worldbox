@@ -20,10 +20,12 @@ public final class CityMaterial {
      *
      * <p>M3b-look 追加五个地面/宫殿字段：{@code groundTop} 是平台顶面盖的草，{@code retaining} 是挡土墙，
      * {@code slope} 是外缘斜坡碎石，{@code palaceWall}/{@code palaceAccent} 是宫殿主体与点缀。</p>
+     *
+     * <p>Item 533 追加 {@code alley}：房周 1 格巷用土路色，与砾石主路错开，俯视图里主路才读得成连续线。</p>
      */
     public record Palette(BlockState foundation, BlockState floorA, BlockState floorB,
                           BlockState wall, BlockState wallAccent, BlockState post,
-                          BlockState road, BlockState plazaAccent,
+                          BlockState road, BlockState street, BlockState ring, BlockState alley, BlockState plazaAccent,
                           BlockState roofFull, BlockState roofStair,
                           BlockState door, BlockState window, BlockState fence, BlockState light,
                           BlockState groundTop, BlockState retaining, BlockState slope,
@@ -32,7 +34,7 @@ public final class CityMaterial {
     private static final BlockState OAK_LOG_Y = Blocks.OAK_LOG.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
 
-    /** tier1 原始部落：橡木木板棚屋 + 原木柱 + 干草坡顶 + 土路，暖色木/草/土黄。 */
+    /** tier1 原始部落：橡木木板棚屋 + 原木柱 + 干草坡顶，暖色木/草/土黄；路面四级分色（砾石主路 / 石径街巷 / 粗土环城 / 土巷）。 */
     public static final Palette TIER1 = new Palette(
             Blocks.DIRT.defaultBlockState(),
             Blocks.OAK_PLANKS.defaultBlockState(),
@@ -40,7 +42,10 @@ public final class CityMaterial {
             Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.STRIPPED_OAK_LOG.defaultBlockState(),
             OAK_LOG_Y,
+            Blocks.GRAVEL.defaultBlockState(),
             Blocks.DIRT_PATH.defaultBlockState(),
+            Blocks.COARSE_DIRT.defaultBlockState(),
+            Blocks.DIRT.defaultBlockState(),
             Blocks.COARSE_DIRT.defaultBlockState(),
             Blocks.HAY_BLOCK.defaultBlockState(),
             Blocks.OAK_STAIRS.defaultBlockState(),
@@ -62,7 +67,10 @@ public final class CityMaterial {
             Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.STRIPPED_OAK_LOG.defaultBlockState(),
             OAK_LOG_Y,
+            Blocks.COBBLESTONE.defaultBlockState(),
             Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
+            Blocks.DIRT.defaultBlockState(),
             Blocks.COBBLESTONE.defaultBlockState(),
             Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.OAK_STAIRS.defaultBlockState(),
@@ -84,7 +92,10 @@ public final class CityMaterial {
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.CHISELED_STONE_BRICKS.defaultBlockState(),
             OAK_LOG_Y,
-            Blocks.STONE_BRICKS.defaultBlockState(),
+            Blocks.SMOOTH_STONE.defaultBlockState(),
+            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
+            Blocks.DIRT.defaultBlockState(),
             Blocks.CHISELED_STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICK_STAIRS.defaultBlockState(),
@@ -107,6 +118,9 @@ public final class CityMaterial {
             Blocks.QUARTZ_BLOCK.defaultBlockState(),
             Blocks.QUARTZ_PILLAR.defaultBlockState(),
             Blocks.SMOOTH_STONE.defaultBlockState(),
+            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.DIRT_PATH.defaultBlockState(),
+            Blocks.DIRT.defaultBlockState(),
             Blocks.QUARTZ_BLOCK.defaultBlockState(),
             Blocks.STONE_BRICKS.defaultBlockState(),
             Blocks.STONE_BRICK_STAIRS.defaultBlockState(),
@@ -161,6 +175,9 @@ public final class CityMaterial {
                         Blocks.STRIPPED_BIRCH_LOG.defaultBlockState(),
                         BIRCH_LOG_Y,
                         base.road(),
+                        base.street(),
+                        base.ring(),
+                        base.alley(),
                         base.plazaAccent(),
                         Blocks.BIRCH_PLANKS.defaultBlockState(),
                         Blocks.BIRCH_STAIRS.defaultBlockState(),
@@ -182,6 +199,9 @@ public final class CityMaterial {
                         Blocks.STRIPPED_JUNGLE_LOG.defaultBlockState(),
                         JUNGLE_LOG_Y,
                         base.road(),
+                        base.street(),
+                        base.ring(),
+                        base.alley(),
                         base.plazaAccent(),
                         Blocks.JUNGLE_PLANKS.defaultBlockState(),
                         Blocks.JUNGLE_STAIRS.defaultBlockState(),

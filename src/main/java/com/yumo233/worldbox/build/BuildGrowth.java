@@ -18,14 +18,20 @@ import java.util.List;
 public final class BuildGrowth {
     public static final int MAX_BYTES = 1 << 20;
     private static final int MAGIC = 0x42475257;
-    private static final int VERSION = 1;
+    /** 2：RoadCell 增加 kind 字段（服务端→客户端同步包，两侧同 jar；旧存档解码直接作废走降级）。 */
+    private static final int VERSION = 2;
 
     public record House(int minX, int minZ, int size, int floorY, int height, int total, int placed) {}
 
     public record Ring(int radius, int baseY, int height, int total, int placed) {}
 
-    /** 2×2 道路地块（x,z 为西北角方块坐标，y 是规划时的地面高度）。 */
-    public record RoadCell(int x, int z, int y) {}
+    /**
+     * 2×2 道路地块（x,z 为西北角方块坐标，y 是规划时的地面高度）。
+     *
+     * <p>Item 527 续：{@code kind} 记路段层级（与 {@link com.yumo233.worldbox.plan.CityPlan.RoadCell}
+     * 同口径），远视图沙盘图标按层级分材质画道路条带，不用另行反推。</p>
+     */
+    public record RoadCell(int x, int z, int y, int kind) {}
 
     public record City(int cityId, int centerX, int centerZ, int tier, int buildRadius,
                        int total, int placed,
@@ -100,6 +106,7 @@ public final class BuildGrowth {
                     out.writeInt(r.x());
                     out.writeInt(r.z());
                     out.writeInt(r.y());
+                    out.writeByte(r.kind());
                 }
             }
         } catch (IOException e) {
@@ -156,7 +163,8 @@ public final class BuildGrowth {
                 int roadCount = in.readInt();
                 List<RoadCell> roads = new ArrayList<>(Math.max(0, Math.min(roadCount, 4096)));
                 for (int i = 0; i < roadCount; i++) {
-                    roads.add(new RoadCell(in.readInt(), in.readInt(), in.readInt()));
+                    roads.add(new RoadCell(in.readInt(), in.readInt(), in.readInt(),
+                            in.readUnsignedByte()));
                 }
                 cities.add(new City(cityId, centerX, centerZ, tier, buildRadius, total, placed,
                         roadTotal, roadPlaced, wallTotal, wallPlaced, houseTotal, housePlaced,

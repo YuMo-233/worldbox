@@ -16,7 +16,15 @@ public enum SpriteAssets {
     /** 房子图标：16×16 像素，城里画单个图标时 10 格宽。 */
     HOUSE("house", 16, 10.0f),
     /** 树图标：16×16 像素，世界里 4~6 格（由 {@link SpriteMath#treeBlocks} 定）。 */
-    TREE("tree", 16, 4.0f);
+    TREE("tree", 16, 4.0f),
+    /**
+     * Item 527 续：道路条带图标（16×16），远视图沙盘按路段层级分材质画，
+     * 与 3D 道路同一份账本坐标，条带宽默认 2 格。
+     */
+    ROAD_MAIN("road_main", 16, 2.0f),
+    ROAD_STREET("road_street", 16, 2.0f),
+    ROAD_RING("road_ring", 16, 2.0f),
+    ROAD_ALLEY("road_alley", 16, 2.0f);
 
     /** 贴图不许模糊放大。 */
     public static final boolean BLUR = false;

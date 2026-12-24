@@ -331,12 +331,16 @@ def shape_stats(path, baseline=None):
                 maxx = x
             if y < miny:
                 miny = y
-    # 去掉零散噪点：草色渐变、远处树影、云影之类的个位数像素差会在整帧乱撒，
-    # 不滤的话 tier1 的 bbox 会被几十个散点撑到整帧宽（690 px），包围盒比较就失去意义。
-    # 只保留面积 ≥ 200 px 的连通片：实测 tier1 主片 20801 px、tier4 主片 128196 px，
-    # 次大的碎块 ≤ 224 px，200 是两者之间的干净分界。
+    # 只量「城市本体的连通道路/建筑格」的 bbox，不被远景噪声污染：
+    # 俯视俯瞰里城市是一块连通的人工方块（房子经路网连成一整片），而雾边界的
+    # 远处精灵是城外 69~93 格的灰色细条（实测 ≤ 300 px），两者不相连、各自成片。
+    # 取面积最大的连通片作城市本体，其 bbox 才反映真实城宽；若把所有 ≥200px 片取并集，
+    # 那些雾边界细条会把 tier1 的 bbox 撑到整帧宽（641 px），让 tier4≥2×tier1 的
+    # 城市体量对比变成噪声反推的几何巧合（假红）。实测 tier1 主片 20801 px、
+    # tier4 主片 128196 px，次大的雾边界碎块 ≤ 300 px，最大片稳定就是城市。
     seen = bytearray(width * height)
     keep = bytearray(width * height)
+    largest = []
     for start in range(width * height):
         if not mask[start] or seen[start]:
             continue
@@ -360,9 +364,11 @@ def shape_stats(path, baseline=None):
             if py + 1 < height and mask[p + width] and not seen[p + width]:
                 seen[p + width] = 1
                 comp.append(p + width)
-        if len(comp) >= 200:
-            for p in comp:
-                keep[p] = 1
+        if len(comp) >= 200 and len(comp) > len(largest):
+            largest = comp
+    # 只把最大连通片（城市本体）标进 keep；雾边界细条、散房城残影不再计入 bbox。
+    for p in largest:
+        keep[p] = 1
     count = 0
     minx, miny, maxx, maxy = width, height, -1, -1
     for y in range(height):

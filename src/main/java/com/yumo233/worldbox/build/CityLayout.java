@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
@@ -357,7 +358,7 @@ public final class CityLayout {
          *   <li>半径是 {@link CityPlots#platformRadius(int)}（把城墙和农田都包进来），不再只是 BUILD_RADIUS；</li>
          *   <li>{@code d == 0} 的列也铺顶面，避免「填出来的石砖 + 原始草地」补丁布；</li>
          *   <li>填方体同色不分层（删掉了原来每三夹一块深板岩的横条）；</li>
-         *   <li>顶面一律盖草，主路/广场/房巷由后面的建造步骤盖石；</li>
+         *   <li>顶面一律盖草，主路砾石/广场平滑石/房巷土路由后面的建造步骤盖面（Item 533 错开材质）；</li>
          *   <li>±{@link CityPlots#PLATFORM_DELTA_CAP} 之外卡住的列，落差面立挡土墙；</li>
          *   <li>水底下的列照常填到平台顶（堤岸直立）。</li>
          * </ul>
@@ -565,7 +566,7 @@ public final class CityLayout {
                     buildFoundationColumn(x, z, floor);
                     boolean accent = Math.floorMod(x + z, 5) == 0;
                     CityMaterial.Palette palette = CityMaterial.of(tier);
-                    BlockState state = accent ? palette.plazaAccent() : palette.road();
+                    BlockState state = accent ? palette.plazaAccent() : palette.floorB();
                     put(x, floor, z, state);
                 }
             }
@@ -1069,8 +1070,25 @@ public final class CityLayout {
        private void buildRoads() {
             // 路网全部来自 CityPlan：主十字（宽 3）+ 45° 斜向放射街 + 环城路；
             // tier1 也有主十字与支路，roadAt 仍按 roadReach 裁到城内。
+            CityMaterial.Palette roadPalette = CityMaterial.of(tier);
             for (CityPlan.RoadCell cell : cityPlan.roads()) {
-                roadAt(cell.x(), cell.z());
+                // Item 527：按路段层级换面，俯瞰图里主街/次街/环城一眼可读。
+                BlockState roadState = switch (cell.kind()) {
+                    case CityPlan.ROAD_MAIN -> roadPalette.road();
+                    case CityPlan.ROAD_RING -> roadPalette.ring();
+                    default -> roadPalette.street();
+                };
+                roadAt(cell.x(), cell.z(), roadState);
+            }
+            // Item 533：规划路格正上方的树冠会遮路，铺完路清掉路格上方的原木/树叶，主路才连续可读。
+            for (CityPlan.RoadCell cell : cityPlan.roads()) {
+                int y0 = ground(cell.x(), cell.z()) + 1;
+                for (int y = y0; y < Math.min(MAX_Y, y0 + 10); y++) {
+                    BlockState above = blocks.get(BlockPos.asLong(cell.x(), y, cell.z()));
+                    if (above != null && (above.is(BlockTags.LOGS) || above.is(BlockTags.LEAVES))) {
+                        clear(cell.x(), y, cell.z());
+                    }
+                }
             }
             int inner = innerRadius(tier);
             if (tier >= 3) {
@@ -1089,20 +1107,26 @@ public final class CityLayout {
                     }
                 }
             }
-            // 房屋四周 1 格巷
+            // 房屋四周 1 格巷（Item 533：土路色，和砾石主路错开）
+            BlockState alley = CityMaterial.of(tier).alley();
             for (House house : houses) {
                 for (int x = house.minX() - 1; x <= house.maxX() + 1; x++) {
-                    roadAt(x, house.minZ() - 1);
-                    roadAt(x, house.maxZ() + 1);
+                    roadAt(x, house.minZ() - 1, alley);
+                    roadAt(x, house.maxZ() + 1, alley);
                 }
                 for (int z = house.minZ(); z <= house.maxZ(); z++) {
-                    roadAt(house.minX() - 1, z);
-                    roadAt(house.maxX() + 1, z);
+                    roadAt(house.minX() - 1, z, alley);
+                    roadAt(house.maxX() + 1, z, alley);
                 }
             }
         }
 
         private void roadAt(int x, int z) {
+            roadAt(x, z, CityMaterial.of(tier).road());
+        }
+
+        /** 指定铺面的 roadAt：主路走 road，房巷走 alley，判据完全一致。 */
+        private void roadAt(int x, int z, BlockState state) {
             if (!inBoard(x, z)) {
                 return;
             }
@@ -1125,7 +1149,7 @@ public final class CityLayout {
             if (existing != null && existing != palette.groundTop() && existing != palette.slope()) {
                 return;
             }
-            put(x, y, z, palette.road());
+            put(x, y, z, state);
         }
 
         // ------------------------------------------------------------ 城墙

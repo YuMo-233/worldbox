@@ -56,6 +56,23 @@ public class CityPlanGameTest {
         return set;
     }
 
+    /** Item 533：有城墙的 tier，主十字四个端点必须落到城墙半径（城门线）上，不能停在内城半径。 */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void city_plan_main_roads_reach_gate(GameTestHelper helper) {
+        for (int tier = 2; tier <= 4; tier++) {
+            CityPlan plan = plan(tier, 200);
+            Set<Long> roads = roadSet(plan);
+            int wr = CityPlots.wallRadius(tier);
+            int[][] dirs = {{wr, 0}, {-wr, 0}, {0, wr}, {0, -wr}};
+            for (int[] d : dirs) {
+                helper.assertTrue(roads.contains(key(500 + d[0], 500 + d[1])),
+                        "tier" + tier + " 主十字没通到城墙门向 " + d[0] + "," + d[1]);
+            }
+            LOGGER.info("[worldbox-gametest] 主十字通城墙 tier{}：门向半径 {}", tier, wr);
+        }
+        helper.succeed();
+    }
+
     /** 曼哈顿半径 {@code r} 内有没有道路格。 */
     private static boolean roadWithin(int x, int z, int r, Set<Long> roads) {
         for (int dx = -r; dx <= r; dx++) {
