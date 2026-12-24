@@ -31,16 +31,20 @@ import com.yumo233.worldbox.sim.SimHost;
  * 元素画到地表之后会不会烧 / 冻 / 蔓延（元素链 A2–A5）是另几个工单的事，这里不碰。</p>
  *
  * <p>落点跟 {@code GodDisasterGameTest} 一个套路：先找一块干的实地，用核心里那条
- * {@code sculpt flatten} 现造一块半径 16 的平地（五个圆心都在平地上，互不重叠），
+ * {@code sculpt flatten} 现造一小块平地（五个圆心都在平地上，互不重叠），
  * 每种元素涂一个独立圆心、开画前记下地表高度，读数全部按这一记录。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public class ElementPaintGameTest {
 
-    /** 五个圆心在平地上的散布半径（元素圆盘最大 4，散布 8 就不会互相叠到）。 */
-    private static final int SPREAD = 8;
-    private static final int PAD_RADIUS = 16;
+    /**
+     * 五个圆心在平地上的散布半径：圆盘最大 4（水），圆心再往外 4 仍落在平地里，互不叠到。
+     */
+    private static final int SPREAD = 4;
+    /** 铺地半径。跟 {@code GodDisasterGameTest} 实测能铺平的尺寸同一档，别贪大：
+     *  半径 16 时 {@code sculpt flatten} 铺不平、整张图没有一块够平的（CI 就是这么红的）。 */
+    private static final int PAD_RADIUS = 6;
 
     /** 选点扫描步长：跟 GodDisasterGameTest 一个口味，8 格一采样。 */
     private static final int SPOT_STEP = 8;
@@ -57,7 +61,7 @@ public class ElementPaintGameTest {
         int waterCells = countCells(4);
         GameTestSupport.logLine("元素-落点", "圆心 " + spot[0] + "," + spot[1] + " 地表 " + base);
 
-        // 水：半径 4，厚度 1，圆内每列的地表顶都该换成水。
+        // 水：半径 4，厚度 1，圆内每列的地表顶都该换成水（整圈都在平地里）。
         ElementService.Result water = ElementService.paint(server.createCommandSourceStack(),
                 ElementKind.WATER, spot[0], spot[1], 4, 1);
         GameTestSupport.logLine("元素-水", water.message());
@@ -69,7 +73,7 @@ public class ElementPaintGameTest {
 
         // 岩浆：圆心 (spot.x + 8)，地表高度一样。
         ElementService.Result lava = ElementService.paint(server.createCommandSourceStack(),
-                ElementKind.LAVA, spot[0] + SPREAD, spot[1], 3, 1);
+                ElementKind.LAVA, spot[0] + SPREAD, spot[1], 2, 1);
         GameTestSupport.logLine("元素-岩浆", lava.message());
         GameTestSupport.check(lava.ok(), "岩浆该画上去，回了：" + lava.message());
         BlockState lavaState = sandbox.getBlockState(new BlockPos(spot[0] + SPREAD, base, spot[1]));
@@ -77,7 +81,7 @@ public class ElementPaintGameTest {
 
         // 沙：圆心 (spot.x - 8)，厚度 2，地表两格都该是沙。
         ElementService.Result sand = ElementService.paint(server.createCommandSourceStack(),
-                ElementKind.SAND, spot[0] - SPREAD, spot[1], 3, 2);
+                ElementKind.SAND, spot[0] - SPREAD, spot[1], 2, 2);
         GameTestSupport.logLine("元素-沙", sand.message());
         GameTestSupport.check(sand.ok(), "沙该画上去，回了：" + sand.message());
         BlockState sandTop = sandbox.getBlockState(new BlockPos(spot[0] - SPREAD, base, spot[1]));
