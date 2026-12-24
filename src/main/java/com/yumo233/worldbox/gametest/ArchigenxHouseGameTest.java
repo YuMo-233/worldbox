@@ -190,6 +190,7 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(boxes[1][2] > boxes[0][2], "市政高度(" + boxes[1][2] + ")应高于住宅(" + boxes[0][2] + ")");
         helper.assertTrue(boxes[2][2] > boxes[0][2], "餐饮高度(" + boxes[2][2] + ")应高于住宅(" + boxes[0][2] + ")");
         helper.assertTrue(boxes[3][2] > boxes[0][2], "生活高度(" + boxes[3][2] + ")应高于住宅(" + boxes[0][2] + ")");
+        helper.succeed();
     }
 
     /** Item 534：类型档 → 模板 的目录断言（纯函数，不落世界）。 */
@@ -226,6 +227,7 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(4) == HouseTypeCatalog.BuildingType.LIVING, "4=生活");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(5) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "5=住宅");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(20) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "20=住宅");
+        helper.succeed();
     }
 
     /** 占地（相对宅基地原点、房屋主体部分的 bbox 宽×深，不含地基平面 y=0）。 */
