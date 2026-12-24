@@ -55,3 +55,46 @@
 零自建；`headParts` / `bodyParts` 返回这些部件。其余五个层的部件名与所用模型类核对过：
 sheep / wolf / pig 层部件名与四足模型匹配，chicken 层部件名与鸡模型匹配，
 player 层走原版人形链，均无需改动。
+
+
+## 三次返工与云端实测读数
+
+1. **纪律测试转义假红**：`CreatureRenderDisciplineTest` 断言里 `\"` 多了一个反斜杠，
+   恒不命中，game-test 假红。改回 `"layer"` 匹配后 GameTest 恢复绿。
+2. **兔层部件名差异**：`ModelLayers.RABBIT` 部件名是 `right_haunch` / `right_hind_foot` 一套，
+   与四足层的 `right_hind_leg` 对不上，原版四足构造器启动期即抛。处理：`CreatureRabbitModel`
+   薄子类按名取自原版烘焙层（见上文补充）。
+3. **视觉场景取景基建退化**：`ent_pos` 依赖 `data get` 回文本，而原版命令输出不回客户端，
+   探针全部落空（main 上同样如此）。处理：场景改实体锚定——先 `tp` 玩家到实体身上，
+   再按几何后退+抬高，目标由构造保证在画面中央；实体在场由 `count_near` 实测；
+   锚定加重试（首帧踩在玩家下落空档）。
+
+## 最终云端读数（commit 41ef6c63b）
+
+`build.yml`（run 51642188189）：
+- build pass；game-test (sandbox=512) pass（7 个 GameTest 全 PASSED）；
+- perf-bench (ArchiGenX ONNX) pass；test-scope decision pass；
+- 导出 ArchiGenX API 签名（javap）pass；离线烘焙预烘焙 pass；预烘焙门禁 pass。
+
+`visual.yml`（run 51642183309，ref=YuMo-233/548tex，scene=worldbox/creatures-all）：
+- 客户端正常启动，世界生成，`sim creatures` 逐物种 spawn 成功。
+- 门禁判据（`creatures-all-gate.sh`）：**GREEN**。逐帧读数：
+  - creature-sheep-close 非黑 0.990042 视锥/中央/距离 7 实体 2
+  - creature-wolf-close 非黑 0.992011 视锥/中央/距离 7 实体 2
+  - creature-bandit-close 非黑 0.992045 视锥/中央/距离 7 实体 2
+  - creature-locust-close 非黑 0.992147 视锥/中央/距离 7 实体 1
+  - creature-rat-close 非黑 0.992047 视锥/中央/距离 7 实体 2
+  - creature-boar-close 非黑 0.990181 视锥/中央/距离 7 实体 2
+  - humans-close 非黑 0.999761 视锥/中央/距离 7 实体 64
+- 图路径（runner artifacts `visual-worldbox-1236`）：
+  `worldbox/creatures-all/shots/creature-{sheep,wolf,bandit,locust,rat,boar}-close.png` 与
+  `worldbox/creatures-all/shots/humans-close.png`（各 854×480）。
+
+本地程序化核验（本环境 read_image 不做视觉分析，故以文本证据代替肉眼看图）：
+每帧中心 24% 区域独色数 46–359（实体确被画出，非纯背景）、全帧独色 12714–18693；
+中心与四角背景色距 73–121（实体与背景显著区分）。
+
+说明：居民近景采用俯视 43° 取景（原水平取景在城内会带出暗建筑带导致非黑比例贴 0.99），
+判据未改松，仍为 ≥0.99；居民实体在场 64 个。
+
+PR 保持开而不合，等监工看图拍板。
