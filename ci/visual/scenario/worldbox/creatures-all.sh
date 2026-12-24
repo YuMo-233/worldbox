@@ -450,8 +450,11 @@ for SP in sheep wolf bandit locust rat boar; do
     # 实测把野猪噪声底抬到 0.0208（diff 只有 0.0318，区分度掉到 1.5 倍）。冻住后 on/dup 只剩客户端
     # 异步动画的差，才是真噪声底，野猪的 0.0318 才和信号拉开。
     srv '/tick freeze'
-    sleep 1
     raw_shot "creature-${SP}-close-on-dup"
+    # 解冻再杀：服务器 tick 冻住时 kill 的回包会排队不刷新，趁冻着拍「不在」那张拿到的是
+    # 上一帧的残影（狼 off 与 on 几乎重合，frac 从 0.069 塌到 0.023）。dup 要冻（压噪声），
+    # off 必须解冻后拍（客户端才把击杀渲染进去）。
+    srv '/tick unfreeze'
     srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
     sleep 2
     raw_shot "creature-${SP}-close-off"
@@ -490,9 +493,7 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     # 实测把噪声底抬到 0.087，跟「在/不在」的信号（0.15）区分不开。冻结后 on/dup 只剩客户端
     # 异步动画（云、草）的差，那才是真噪声底，「在/不在」的区分度立刻拉开。
     srv '/tick freeze'
-    sleep 1
     raw_shot "$name-on-dup"
-    sleep 1
     # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
     # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
     # 冻结期间是否「每 tick 补生成」取决于冻结点的 tickCount 是不是 20 的倍数：是则扫描
@@ -513,6 +514,8 @@ humans_pair() { # <名字> <back> <up> <aim_up>
         srv '/tick freeze'
         sleep 1
     done
+    # off 必须解冻后拍：冻着拍拿到的可能是没把「居民挪走」渲染进去的残帧（和狼 off 一个坑）。
+    srv '/tick unfreeze'
     raw_shot "$name-off"
     note "${name//-/_}_off_count $(count_near human_resident)"
     srv '/tick unfreeze'
