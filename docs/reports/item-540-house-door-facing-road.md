@@ -19,6 +19,15 @@ ArchiGenX 生成的房屋此前按种子随机旋转 + 镜像（坐标级变体�
 - GameTest `archigenx_door_faces_road`：tier 1–4 × facing 0–3 共 16 组。主入口门用生成器的 `entranceIndex` 定位——新增 `ArchigenxHouses.entranceDoorWorldPos()` 返回其绝对世界坐标——断言该门 `DoorBlock.FACING` 正对道路方向、且落在临街半区。房屋含内部门（朝向任意），不再用「离临街墙最近的门」猜主门：多门房屋会误选成内部门，造成假红/假绿。
 - 视觉判据：门口一侧应正对街道，台阶接上门。
 
+## 模板差异：入口不一定是门方块
+
+- `timber` / `default` 等模板的 `door` 部件是真正的 `DoorBlock`，`DoorBlock.FACING` 可直接读。
+- `brick` 模板的入口是 `polished_diorite_stairs`（`StairBlock`），整栋没有 `DoorBlock`。
+  这时 `orientTo` 自动退到 `facadeDir()`（按入口块相对 footprint 的边缘反推立面朝向），
+  依然是 state-aware 的：旋转会把入口块一起搬到对应边上。
+- 因此 GameTest 不再要求「一定存在 DoorBlock」：只有入口块确实是门时才校验 `DoorBlock.FACING`，
+  否则只校验「入口块落在临街半区」。
+
 ## 相关文件
 
 - `src/main/java/com/yumo233/worldbox/build/ArchigenxHouses.java`
