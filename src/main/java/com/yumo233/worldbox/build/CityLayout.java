@@ -887,8 +887,18 @@ public final class CityLayout {
 
             // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
             // 地板平面 + 生成体统一走 put，自带棋盘/雕塑列裁剪；门外台阶照旧。
+            // Item 540：把临街道路的方向索引（house.doorFacing 在 HORIZONTAL 里的位置，北0/东1/南2/西3）
+            // 传给 ArchigenxHouses.place，房屋门口会旋转到该方向，绝不再背对道路。
+            int roadFacing = 0;
+            Direction doorDir = house.doorFacing();
+            for (int i = 0; i < HORIZONTAL.length; i++) {
+                if (HORIZONTAL[i] == doorDir) {
+                    roadFacing = i;
+                    break;
+                }
+            }
             ArchigenxHouses.place(minX, minZ, size, floor, tier, seed, cityId,
-                    house.index(), templateId, palette.floorA(), this::put);
+                    house.index(), templateId, roadFacing, palette.floorA(), this::put);
             buildDoorSteps(house);
         }
 
