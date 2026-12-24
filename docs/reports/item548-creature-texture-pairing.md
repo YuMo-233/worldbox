@@ -224,4 +224,49 @@ gate=`ci/visual/scenario/worldbox/creatures-all-gate.sh`）——**判决 GREEN*
 - 本环境不做视觉判定，「无镂空/无缺体块」由郁酱亲眼看图贴票；
   以上读数是「真身确实画进画面中央且被干净移除」的像素级硬证据。
 
-PR #343 **保持开而不合**，等郁酱看图贴票。
+## 第七轮：冻住再拍 on/dup（把实体自身动画从噪声底里摘掉）
+
+### 1. 症状与定位
+548tex 在 rebase 到 main（含 546 修复，commit `9f2fd1b1f`）后，visual `51672277525` 判决 RED：
+`creature-boar-close` 中央差分 0.031069 压不过噪声底 0.014125（只有 2.2×，判据要 3×），
+`humans-close` 0.129757 / 0.051185（2.5×）。
+逐张差分定位：噪声的包围盒**正好落在实体自身区域内**（不是云、也不是草），
+说明 on/dup 之间差分里混进了「真身挪了位」。旧写法是 `entity_shot`（on）拍完才 `/tick freeze` 拍 dup，
+on→冻之间约 1 秒服务端仍在跑，真身自己走了一段、还换了摆腿相位，dup 拿到的是冻结后的新位/新相位，
+on 拿到的是 1 秒前的位置/相位，两者自然对不上。
+
+### 2. 改法（判据一字未动）
+把 `/tick freeze` 提到 `entity_shot`（on）**之前**，冻结后 `sleep 2` 让客户端把插值收敛到冻结位，
+再拍 on 与 dup——两张落在同一帧世界状态，差分只剩客户端异步动画（云、草），即真噪声底；
+off 仍解冻后拍（dup 要冻、off 必须解冻的旧坑不变）。生物循环与居民 `humans_pair` 一致。
+
+### 3. 云端读数（全绿）
+**visual run 51677485777**（commit `cf9995247`，scene=`worldbox/creatures-all`，
+gate=`ci/visual/scenario/worldbox/creatures-all-gate.sh`）——**判决 GREEN**：
+
+| 目标 | 非黑 | 中央差分 | 噪声底 | 窗口质心 | 距离 | 实体数 |
+|---|---|---|---|---|---|---|
+| sheep-close | 0.994443 | 0.036631 | 0.0 | (0.518,0.4439) | 5 | 2 |
+| wolf-close | 0.994306 | 0.023241 | 0.0 | (0.5029,0.4381) | 5 | 2 |
+| bandit-close | 0.993811 | 0.033458 | 0.0 | (0.5419,0.4054) | 5 | 2 |
+| locust-close | 0.991352 | 0.035192 | 0.0 | (0.5614,0.3452) | 3 | 2 |
+| rat-close | 0.991389 | 0.077938 | 0.0 | (0.4235,0.4563) | 3 | 2 |
+| boar-close | 0.992857 | 0.027885 | 0.0 | (0.5167,0.4476) | 5 | 2 |
+| humans-wide | 0.992323 | 0.081272 | 0.0 | (0.3692,0.6953) | 5 | 64 |
+| humans-close | 0.993265 | 0.105345 | 0.0 | (0.6077,0.3717) | 7 | 64 |
+
+8/8 全 `[OK]`，7 张近景（6 物种 + humans-close）非空、居中、与背景显著区分；
+差分全部 ≥3×噪声（噪声底压到 0.0）。
+
+**build run 51676815265**（commit `cf9995247`）——**SUCCESS**；game-test(sandbox=512) 里
+`[worldbox-gametest] PASS city_clears_trees_inside_and_restores_on_removal`，
+`CreatureRenderDisciplineTest` 4 项（renderChainKeepsTheThreeAllowedJobs /
+modelLayerAndTextureAreAlwaysVanillaPaired / rendererCoversEveryLayerTheProfilesUse /
+renderChainHasNoHandRolledGeometry）全部 PASSED。
+
+### 4. 证据口径（重申）
+判据全部收紧、未放松：差分阈值 25、统计收进中央 70%×70% 框、噪声倍率 3×、质心容差 0.25、
+距离上限不变（生物 8 / 居民 7）、非黑 ≥0.99、视锥必须 yes。本环境不做视觉判定，
+「无镂空/无缺体块」由郁酱亲眼看图贴票。
+
+PR #343 按「CI 全绿直接合」合入 main。
