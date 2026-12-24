@@ -286,6 +286,7 @@ public class ArchigenxHouseGameTest {
                 boolean ns = facing == 0 || facing == 2; // 北/南：道路轴 = Z
                 int doors = 0;
                 int onRoadHalf = 0;
+                StringBuilder diag = new StringBuilder();
                 for (Map.Entry<Long, BlockState> e : m.entrySet()) {
                     BlockState st = e.getValue();
                     if (!(st.getBlock() instanceof DoorBlock)) {
@@ -295,8 +296,9 @@ public class ArchigenxHouseGameTest {
                     doors++;
                     Direction df = st.getValue(DoorBlock.FACING);
                     boolean dfNs = df == Direction.NORTH || df == Direction.SOUTH;
-                    helper.assertTrue(dfNs == ns,
-                            "tier" + tier + " facing=" + facing + " 门朝向轴应与道路轴一致（门 FACING=" + df + "）");
+                    if (dfNs != ns && diag.length() == 0) {
+                        diag.append("门 FACING=").append(df).append(" @(").append(p.getX()).append(",").append(p.getZ()).append(")");
+                    }
                     boolean onHalf = switch (facing) {
                         case 0 -> p.getZ() < cz;
                         case 1 -> p.getX() > cx;
@@ -308,9 +310,14 @@ public class ArchigenxHouseGameTest {
                     }
                 }
                 helper.assertTrue(doors > 0, "tier" + tier + " facing=" + facing + " 应至少有一块门（DoorBlock）");
+                helper.assertTrue(diag.length() == 0,
+                        "tier" + tier + " facing=" + facing + " 门朝向轴应与道路轴一致（" + diag + "；门共 " + doors
+                                + " 块，onRoadHalf=" + onRoadHalf + "，bbox=[" + minX + "," + maxX + "," + minZ + ","
+                                + maxZ + "，cx=" + cx + ",cz=" + cz + "）");
                 helper.assertTrue(onRoadHalf > 0,
                         "tier" + tier + " facing=" + facing + " 门应在临街侧（实测门 " + doors + " 块，" + onRoadHalf
-                                + " 块在临街半区）");
+                                + " 块在临街半区；bbox=[" + minX + "," + maxX + "," + minZ + "," + maxZ + "，cx="
+                                + cx + ",cz=" + cz + "）");
                 checked++;
             }
         }

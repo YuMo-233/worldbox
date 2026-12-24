@@ -288,6 +288,9 @@ public final class ArchigenxHouses {
     private static final int FACE_SOUTH = 2;
     private static final int FACE_WEST = 3;
 
+    /** {@code facing} 方向索引 → Direction（与 {@code CityLayout.HORIZONTAL} 同序：0北/1东/2南/3西）。 */
+    private static final Direction[] FACE_DIR = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+
     /**
      * Item 529 变体哈希：由 (cityId, index) 派生的确定性哈希（replay 一致、跨城不重样）。
      */
@@ -310,18 +313,28 @@ public final class ArchigenxHouses {
     /**
      * Item 540：把基准 Plan 旋转到门口（entrance）朝向 {@code targetFacing}。
      *
-     * <p>旧实现只转坐标不转 state，门/楼梯的 FACING 不跟着转；这里用生成器自带的
-     * {@link PlanRotation#rotateClockwise} 在 Plan 层旋转，门/楼梯/方块的 state 一起转，
-     * 再 previewState。旋转方向约定未知时用「最多 4 次顺时针、每次重算立面朝向」的搜索兜底，
-     * 不依赖「顺时针=北→东」的假设。</p>
+     * <p>门方块的 FACING 是「朝屋内」的内法向（模板里门在 z=0、墙体向 -Z 延伸，门 FACING=north），
+     * 要让门的外法向正对街道，目标条件就是「门 FACING == 道路反方向」，此时门落在临街那面墙上。
+     * 旋转用生成器自带的 {@link PlanRotation#rotateClockwise}（state-aware：门/楼梯/方块的 state
+     * 一起转），每次重读门 FACING 比对，不依赖「顺时针=北→东」的约定。门 FACING 读不到时退回
+     * 「门口相对 footprint 最近边」的立面启发式兜底。</p>
      */
     private static Generator.Plan orientTo(Generator.Plan plan, int targetFacing) {
         if (plan == null) {
             return null;
         }
+        Direction want = FACE_DIR[targetFacing & 3].getOpposite();
         Generator.Plan p = plan;
         for (int i = 0; i < 4; i++) {
-            if (facadeDir(p) == targetFacing) {
+            Direction df = doorFacing(p);
+            if (df != null && df == want) {
+                return p;
+            }
+            p = PlanRotation.rotateClockwise(p);
+        }
+        p = plan;
+        for (int i = 0; i < 4; i++) {
+            if (facadeDir(p) == (targetFacing & 3)) {
                 return p;
             }
             p = PlanRotation.rotateClockwise(p);
@@ -329,8 +342,25 @@ public final class ArchigenxHouses {
         return p; // 4 次已是恒等；走到这里说明检测不到门，由测试兜底报警。
     }
 
+    /** Item 540：读门口方块的 FACING（门轴朝向，指屋内）；读不到返回 null，交给立面启发式兜底。 */
+    private static Direction doorFacing(Generator.Plan plan) {
+        Assembly.McBlock door = doorOf(plan);
+        if (door == null) {
+            return null;
+        }
+        try {
+            BlockState st = Generator.previewState(door);
+            if (st != null && st.getBlock() instanceof DoorBlock) {
+                return st.getValue(DoorBlock.FACING);
+            }
+        } catch (RuntimeException ignored) {
+            // previewState 不可用就交给立面启发式兜底
+        }
+        return null;
+    }
+
     /**
-     * Item 540：从 Plan 的 entrance 方块相对 footprint 的边缘位置反推基准立面朝向。
+     * Item 540：兜底用——门 FACING 读不到时，从 entrance 方块相对 footprint 的边缘位置反推立面朝向。
      * 门在 footprint 的哪条边上，立面就朝哪边（门在 minZ 边 → 立面朝北）；检测不到门时保守返回南。
      */
     private static int facadeDir(Generator.Plan plan) {
@@ -349,20 +379,6 @@ public final class ArchigenxHouses {
         Assembly.McBlock door = doorOf(plan);
         if (door == null) {
             return FACE_SOUTH;
-        }
-        // 首选门方块自身的 FACING：与渲染口径一致，不会被占地 bbox 里的外凸/台基带偏
-        // （只按最近边推断时，tier1 朝南的门被读成朝西，整栋多转 90°，门就侧对了路）。
-        try {
-            BlockState st = Generator.previewState(door);
-            if (st != null && st.getBlock() instanceof DoorBlock) {
-                Direction d = st.getValue(DoorBlock.FACING);
-                if (d == Direction.NORTH) return FACE_NORTH;
-                if (d == Direction.EAST) return FACE_EAST;
-                if (d == Direction.SOUTH) return FACE_SOUTH;
-                if (d == Direction.WEST) return FACE_WEST;
-            }
-        } catch (RuntimeException ignored) {
-            // 预览不可用就退回占地启发式
         }
         int dN = door.z - minZ;
         int dS = maxZ - door.z;
