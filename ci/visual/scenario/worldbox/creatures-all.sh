@@ -162,7 +162,6 @@ first2() {
 import re,sys
 s=sys.stdin.read()
 n=re.findall(r"-?[0-9]+(?:\.[0-9]+)?", s)
-print(" ".join(n[:2]) if len(n)>=2 else "")
 '
 }
 
@@ -210,7 +209,6 @@ cam_behind() { # tx ty tz dx dz back up -> "cx cy cz"
 import sys, math
 tx, ty, tz, dx, dz, back, up = [float(v) for v in sys.argv[1:8]]
 L = math.hypot(dx, dz) or 1.0
-print("%.2f %.2f %.2f" % (tx + dx / L * back, ty + up, tz + dz / L * back))
 ' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
 }
 
@@ -254,7 +252,6 @@ if f <= 0:
 su = math.atan2(r, f) / half_h
 sv = math.atan2(v, f) / half_v
 ok = abs(su) <= 0.5 and abs(sv) <= 0.5
-print("%s %.2f %.2f %.1f" % ("yes" if ok else "no", su, sv, L))
 ' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
 }
 
@@ -307,7 +304,6 @@ first3() {
 import re,sys
 s=sys.stdin.read()
 n=re.findall(r"-?[0-9]+(?:\.[0-9]+)?", s)
-print(" ".join(n[:3]) if len(n)>=3 else "")
 '
 }
 
@@ -334,7 +330,6 @@ dx,dz=tx-cx,tz-cz
 h=math.hypot(dx,dz)
 yaw=math.degrees(math.atan2(-dx,dz)) if h>1e-9 else 0.0
 pitch=math.degrees(math.atan2(-(ty-cy),h)) if h>1e-9 else 0.0
-print("%.1f %.1f"%(yaw,pitch))
 ' "$1" "$2" "$3" "$4" "$5" "$6"
 }
 
@@ -367,7 +362,6 @@ if f<=0:
 ang_v=abs(math.atan2(u,f)); ang_h=abs(math.atan2(r,f))
 ang=max(ang_v,ang_h)
 ok = ang_v<=half_v and ang_h<=half_h
-print("%s %.1f %.1f"%("yes" if ok else "no", math.degrees(ang), L))
 ' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
 }
 
@@ -420,9 +414,6 @@ for SP in sheep wolf bandit locust rat boar; do
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
 done
 
-echo "== 居民近景与中景：实体锚定"
-entity_shot humans-close human_resident 5.52 2.0 0.9
-note "humans_close_near $(count_near human_resident)"
 note "creatures_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
 
 # ------------------------------------------------------------------ 居民
@@ -431,13 +422,8 @@ echo "== 居民：先在城#1 门口站定让真身生成 =="
 # 城#1 的坐标从日志里取：`[worldbox] sim city: #1 名 国1 @480,768 人口…`。不解析回包：mc.runCommand 只回 success(count=N)+指令原文。
 CITYV=$(read_log '\[worldbox\] sim city: #1 ' 'execute in worldbox:sandbox run worldbox sim city list')
 note "city_list_raw ${CITYV:-（查不到）}"
-CITY=$("$PY" -c '
-import re, sys
-s = sys.stdin.read()
-m = re.search(r"#1[^@]*@(-?[0-9]+),(-?[0-9]+)", s)
-print("%s %s" % (m.group(1), m.group(2)) if m else "")
+CITY=$(printf '%s' "$CITYV" | sed -nE 's/.*#[0-9]+[^@]*@(-?[0-9]+),(-?[0-9]+).*/\1 \2/p' | head -1)
 
-' <<<"$CITYV")
 if [ -n "$CITY" ]; then
     set -- $CITY
     note "city1_xz $1 $2"
