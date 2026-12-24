@@ -1080,6 +1080,9 @@ public final class CityLayout {
                 };
                 roadAt(cell.x(), cell.z(), roadState);
             }
+            // Item 541：相邻路格高差 |ΔY|≥2 处，在高的一侧铺台阶块（朝下坡方向），
+            // 避免两级竖直硬坎；平地路网不会命中。
+            addRoadStairs(roadPalette);
             // Item 533：规划路格正上方的树冠会遮路，铺完路清掉路格上方的原木/树叶，主路才连续可读。
             for (CityPlan.RoadCell cell : cityPlan.roads()) {
                 int y0 = ground(cell.x(), cell.z()) + 1;
@@ -1150,6 +1153,41 @@ public final class CityLayout {
                 return;
             }
             put(x, y, z, state);
+        }
+
+        /**
+         * Item 541 台阶块：相邻规划路格地表高差 ≥2 时，在高的一侧路面上放一个
+         * 朝下坡方向的台阶块。路网规划已尽量贴等高线，此节通常无命中，是陡坡城的兜底。
+         */
+        private void addRoadStairs(CityMaterial.Palette palette) {
+            HashSet<Long> planned = new HashSet<>();
+            for (CityPlan.RoadCell cell : cityPlan.roads()) {
+                planned.add(BlockPos.asLong(cell.x(), 0, cell.z()));
+            }
+            int[] dx = {1, -1, 0, 0};
+            int[] dz = {0, 0, 1, -1};
+            Direction[] facing = {Direction.EAST, Direction.WEST, Direction.SOUTH, Direction.NORTH};
+            for (CityPlan.RoadCell cell : cityPlan.roads()) {
+                int x = cell.x();
+                int z = cell.z();
+                if (!inBoard(x, z) || houseCells.contains(BlockPos.asLong(x, 0, z))) {
+                    continue;
+                }
+                int y = ground(x, z);
+                for (int d = 0; d < 4; d++) {
+                    int nx = x + dx[d];
+                    int nz = z + dz[d];
+                    if (!planned.contains(BlockPos.asLong(nx, 0, nz))) {
+                        continue;
+                    }
+                    if (ground(nx, nz) >= y - 1) {
+                        continue; // 只在「本格比邻格高 ≥2」时铺，避免两侧重复
+                    }
+                    put(x, y + 1, z, palette.roofStair()
+                            .setValue(StairBlock.FACING, facing[d])
+                            .setValue(StairBlock.HALF, Half.BOTTOM));
+                }
+            }
         }
 
         // ------------------------------------------------------------ 城墙
