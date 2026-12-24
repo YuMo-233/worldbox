@@ -343,6 +343,9 @@ def main():
         pan = take("%s_pan.png" % tag, pan_cam, tries=2)
         prefer = "light_wood" if exp_tpl == "birch" else "jungle_wood"
         close = take_best("%s_close.png" % tag, closeup_cams(fh, spot), prefer=prefer)
+        # Item 534：多类型同框——同一城里的市政/餐饮/生活/住宅一起入镜，供门禁核「类型可辨」。
+        types = take_best("%s_types.png" % tag, closeup_cams(fh, spot), prefer=prefer)
+        S.log("%s types 近景：%s", tag, types.get("file"))
         growth_done = bool(final) and final.get("house", 0) >= 0.99
         readings.append({
             "tag": tag, "city_id": cid, "biome": biome_key, "pop": pop,
@@ -355,7 +358,7 @@ def main():
             "arch_blocks": [h["blocks"] for h in houses],
             "templates_used": sorted(set(h["template"] for h in houses)),
             "first_house": fh,
-            "shots": {"panorama": pan, "closeup": close},
+            "shots": {"panorama": pan, "closeup": close, "types": types},
         })
         S.log("%s: tier=%s tpl=%s 房%s/%s 块=%s", tag, info.get("tier"), template,
               info.get("houses_placed"), info.get("houses_requested"),

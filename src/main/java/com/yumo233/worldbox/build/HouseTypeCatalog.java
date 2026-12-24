@@ -36,9 +36,18 @@ import com.yumo233.worldbox.plan.CityPlan;
  * 单体屋型尺寸锁定在该模板原生足迹；单体尺寸随阶段变化只发生在「无专属模板、走 tier 默认模板」的路径
  * (此时模板本身随 tier 换,风格也随之变)。本目录忠实反映该事实，不为制造「尺寸也变」而手搓任何模板/屋型。</p>
  *
- * <p>建筑类型(住宅/市政/餐饮/生活)是屋型的<b>属性标签</b>(见 {@link BuildingType})，按城市分区
- * {@link CityPlan#ZONE_*} 归类，<b>不另起独立维度、不手搓独立建筑</b>。住宅由 AI 屋型生成；
- * 市政/生活类在分区层用既有 CityMaterial 调色板建造，餐饮/招牌走分区装饰。</p>
+ * <h2>Item 534 返工：建筑类型升级为几何维度（仍然全部由 AI 引擎生成）</h2>
+ *
+ * <p><b>返工根因(郁酱 2026-12-24 原话)</b>：「不是说好的不重合吗？我怎么感觉你这画面中的建筑全是同一个户型呢」。
+ * 旧实现里 {@link BuildingType} 只是标签——AI 引擎按 {@code (tier,index)} 出户型，类型不参与生成，
+ * 于是一城之内不同类型建筑的几何完全一样。本条作废：类型现在<b>真的</b>参与生成。</p>
+ *
+ * <p><b>为什么只能这样参与</b>：ArchiGenX 的 {@code Generator} 只有三个可调量——
+ * {@code blueprint(long seed)}（户型/房间布局）、{@code BuildingTemplate}（材料/屋顶/立面宽高）、
+ * {@code Params(seed, cell, facadeWidth)}（立面宽度）；没有任何「建筑类型/房间数/足迹」参数，
+ * 也不允许手搓模板（郁酱原话「不要让工人自己手搓任何建筑文件」）。所以类型的几何区分 =
+ * 把这三样<b>已有的</b> AI 参数按类型配档（见 {@link GenerativeProfile}），由 {@code ArchigenxHouses}
+ * 真正喂给引擎。没有新增任何建筑文件。</p>
  */
 public final class HouseTypeCatalog {
 
@@ -47,7 +56,9 @@ public final class HouseTypeCatalog {
     /**
      * 建筑类型 —— 屋型的属性标签(郁酱:「建筑类型作为屋型的属性标签,不另起独立维度」)。
      *
-     * <p>AI 引擎按 {@code (tier,index)} 产户型、本身不分类型；类型是分区语义的归类，不是几何维度。</p>
+     * <p>Item 534 返工：类型已进入几何——每种类型在 {@link #profileFor} 里带一套 AI 生成参数
+ * （模板/种子盐/立面宽度取序），由 {@code ArchigenxHouses} 真正喂给 AI 引擎。分区语义（{@code buildingTypeForZone}）
+ * 仍保留用于标签/装饰，但几何不再只靠它。</p>
      */
     public enum BuildingType {
         /** 住宅：AI 屋型(Generator.blueprint)逐栋生成的民居。 */
@@ -69,6 +80,105 @@ public final class HouseTypeCatalog {
         public String label() {
             return label;
         }
+    }
+
+    /** 立面宽度取序：同一模板的宽度候选里怎么挑（Generator 的 facadeWidth 入参）。 */
+    public enum FacadeWidthRank {
+        /** 沿用旧的按 (tier,cityId,index) 哈希挑选——住宅档保持 Item 448 的既有行为。 */
+        HASHED,
+        /** 取最窄的候选（不抢街面）。 */
+        NARROW,
+        /** 取中间的候选。 */
+        MEDIUM,
+        /** 取最宽的候选（市政要横展面）。 */
+        WIDE
+    }
+
+    /**
+     * 建筑类型的 AI 生成参数档 —— 这是「类型参与几何」的唯一通道。
+     *
+     * @param type         类型
+     * @param templateId   该类型固定的 ArchiGenX 模板 id（{@code null} = 沿用群系/阶段模板，即住宅）
+     * @param altTemplateId 与住宅档模板撞车时的备选（不新增模板，只是换用既有 7 份里的另一份）
+     * @param seedSalt     种子盐：在已烘焙房位集合内平移，得到不同户型（见 {@link BlueprintSeeds#seedFor}）
+     * @param facadeRank   立面宽度取序
+     */
+    public record GenerativeProfile(BuildingType type, String templateId, String altTemplateId,
+                                    int seedSalt, FacadeWidthRank facadeRank) {}
+
+    /** 四种类型的 AI 参数档（模板取自既有 7 份：brick 5×11 最高、azalea 5×7、sand 4×7、timber 4×5）。 */
+    private static final GenerativeProfile[] PROFILES = {
+        // 住宅：群系/阶段模板（Item 528 口径不变），基准种子，HASHED 立面
+        new GenerativeProfile(BuildingType.RESIDENTIAL, null, null, 0, FacadeWidthRank.HASHED),
+        // 市政：brick（5×11，最高的地标体量），种子 +3，最宽立面
+        new GenerativeProfile(BuildingType.CIVIC, "brick", "azalea", 3, FacadeWidthRank.WIDE),
+        // 餐饮：sand（4×7，中等体量），种子 +2，最宽立面
+        new GenerativeProfile(BuildingType.DINING, "sand", "jungle", 2, FacadeWidthRank.WIDE),
+        // 生活：timber（4×5，基础小体量），种子 +1，中间立面
+        new GenerativeProfile(BuildingType.LIVING, "timber", "birch", 1, FacadeWidthRank.MEDIUM),
+    };
+
+    /** 取某类型的 AI 参数档；{@code null} 按住宅处理。 */
+    public static GenerativeProfile profileFor(BuildingType type) {
+        BuildingType t = type == null ? BuildingType.RESIDENTIAL : type;
+        for (GenerativeProfile p : PROFILES) {
+            if (p.type() == t) {
+                return p;
+            }
+        }
+        return PROFILES[0];
+    }
+
+    /** 种子盐（给 {@link BlueprintSeeds#seedFor}）。 */
+    public static int seedSalt(BuildingType type) {
+        return profileFor(type).seedSalt();
+    }
+
+    /** 该类型的模板 id；{@code null} 表示沿用群系/阶段模板（住宅）。 */
+    public static String typeTemplateId(BuildingType type) {
+        return profileFor(type).templateId();
+    }
+
+    /**
+     * 本次盖房实际用的模板：类型档有固定模板就用它（市政/餐饮/生活），
+     * 住宅（{@code null}）走既有「群系模板优先，否则 tier 默认」的 {@link #templateFor(ResourceKey, int)}。
+     * <p>若类型档模板与住宅档模板撞车（tier1 住宅=timber、tier3 住宅=brick），退到该类型的备选模板，
+     * 保证同城里不同类型之间外观可辨——不新增模板、不手搓 JSON。</p>
+     */
+    public static String templateFor(BuildingType type, String fallbackTemplateId) {
+        GenerativeProfile p = profileFor(type);
+        String tid = p.templateId();
+        if (tid == null) {
+            return fallbackTemplateId;
+        }
+        if (fallbackTemplateId != null && tid.equals(fallbackTemplateId)) {
+            tid = p.altTemplateId();
+        }
+        return tid;
+    }
+
+    /**
+     * 宅基地序号 → 建筑类型（建城路径的唯一事实源，纯函数、可断言）。
+     *
+     * <p>每座城固定给靠前的几个宅基地派非住宅类型：1=市政(地标)、2/3=餐饮、4/5=生活，其余全是住宅。
+     * 首栋宅基地(0)保持住宅群系/阶段模板：云端近景的木料判据要拍第一栋房，
+     * 换成市政砖楼会让丛林城的近景木料占比塌掉。前 6 块已含 4 种类型（一眼看出不同户型的最小证据）；
+     * tier4 14 块里住宅仍占多数，城的面貌不被奇观建筑占满。</p>
+     */
+    public static BuildingType buildingTypeForPlot(int index) {
+        if (index == 0) {
+            return BuildingType.RESIDENTIAL;
+        }
+        if (index == 1) {
+            return BuildingType.CIVIC;
+        }
+        if (index <= 3) {
+            return BuildingType.DINING;
+        }
+        if (index <= 5) {
+            return BuildingType.LIVING;
+        }
+        return BuildingType.RESIDENTIAL;
     }
 
     /** 目录里的一个屋型格：(群系外层 key, 阶段内层 key, 选用模板 id, 建筑类型标签)。 */
