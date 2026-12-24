@@ -1161,20 +1161,36 @@ public final class CityBuilder {
         int cx1 = x1 >> 4;
         int cz0 = z0 >> 4;
         int cz1 = z1 >> 4;
+        int cxC = rec.centerX >> 4;
+        int czC = rec.centerZ >> 4;
+        // 以城心所在区块为原点、一圈一圈由内向外扫：城心附近的树最先被清。
+        // 不按角起行序扫——那会把城心区块排到半圈之后，大范围（1024 档）下逼近
+        // 清树帧上限，城心边上的树拖到超时都没被扫到。
+        int maxDist = Math.max(Math.max(Math.abs(cx0 - cxC), Math.abs(cx1 - cxC)),
+                Math.max(Math.abs(cz0 - czC), Math.abs(cz1 - czC)));
         int budget = VEGETATION_CHUNKS_PER_TICK;
-        for (int cz = cz0; cz <= cz1 && budget > 0; cz++) {
-            for (int cx = cx0; cx <= cx1 && budget > 0; cx++) {
-                long key = ChunkPos.asLong(cx, cz);
-                if (rec.vegetationChunks.contains(key)) {
-                    continue;
+        for (int dist = 0; dist <= maxDist && budget > 0; dist++) {
+            int loCz = Math.max(cz0, czC - dist);
+            int hiCz = Math.min(cz1, czC + dist);
+            int loCx = Math.max(cx0, cxC - dist);
+            int hiCx = Math.min(cx1, cxC + dist);
+            for (int cz = loCz; cz <= hiCz && budget > 0; cz++) {
+                for (int cx = loCx; cx <= hiCx && budget > 0; cx++) {
+                    if (Math.max(Math.abs(cx - cxC), Math.abs(cz - czC)) != dist) {
+                        continue;   // 只处理当前这一圈的区块，内圈上一轮已扫
+                    }
+                    long key = ChunkPos.asLong(cx, cz);
+                    if (rec.vegetationChunks.contains(key)) {
+                        continue;
+                    }
+                    LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+                    if (chunk == null) {
+                        continue;   // 区块没上线：下个 tick 再扫，不自己造区块
+                    }
+                    budget--;
+                    rec.vegetationChunks.add(key);
+                    clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
                 }
-                LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
-                if (chunk == null) {
-                    continue;   // 区块没上线：下个 tick 再扫，不自己造区块
-                }
-                budget--;
-                rec.vegetationChunks.add(key);
-                clearVegetationChunk(level, state, rec, chunk, x0, z0, x1, z1);
             }
         }
     }
