@@ -1,12 +1,9 @@
 package com.yumo233.worldbox.god;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -58,12 +55,15 @@ class ElementKindTest {
     @Test
     @DisplayName("枚举顺序稳定：元素行渲染 / 命中框都按 values() 走，不许偷偷加档")
     void valuesAreStable() {
-        List<ElementKind> kinds = List.of(ElementKind.values());
-        assertEquals(5, kinds.size());
-        assertEquals(List.of(ElementKind.WATER, ElementKind.LAVA, ElementKind.SAND,
-                ElementKind.ICE, ElementKind.POISON), kinds);
-        assertTrue(kinds.contains(ElementKind.DEFAULT));
-        assertFalse(kinds.contains(null));
+        ElementKind[] kinds = ElementKind.values();
+        assertEquals(5, kinds.length);
+        assertEquals("water", kinds[0].id());
+        assertEquals("lava", kinds[1].id());
+        assertEquals("sand", kinds[2].id());
+        assertEquals("ice", kinds[3].id());
+        assertEquals("poison", kinds[4].id());
+        // DEFAULT 是普通静态字段（Java 枚举不支持别名常量），不进 values()，但必须就是水。
+        assertSame(kinds[0], ElementKind.DEFAULT);
     }
 
 }
