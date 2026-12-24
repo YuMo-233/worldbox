@@ -21,6 +21,11 @@ RUN_DIR="${VB_RUN_DIR:-$BUILD_DIR/run}"
 OPTS="$RUN_DIR/options.txt"
 mkdir -p "$OUT" "$BUILD_DIR"
 : >"$RESULT"
+
+note(){ echo "$*" | tee -a "$RESULT"; }
+cli(){ local r; r=$(vb_cmd "$*" 2>&1); note "  > $* => $r"; }
+srv(){ local r; r=$(vb_server_cmd "$*" 2>&1); note "  > $* => $r"; }
+
 set_fml_window() {
   local w="$1" h="$2" cfg="$RUN_DIR/config/fml.toml"
   mkdir -p "$RUN_DIR/config"
