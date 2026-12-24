@@ -25,6 +25,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.LogClearPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -136,6 +137,11 @@ public final class EventLogPanel {
     private static boolean filterWar;
     /** 「我的国」过滤（Item 296）：只留牵到自己国家的事件。 */
     private static boolean filterMine;
+    /** Item 552（D3）：高级设置浮层开没开。 */
+    private static boolean advOpen;
+    /** Item 552（D3）：高级浮层里的类 chip 与类别一一对应（命中判定用）。 */
+    private static final List<SimEventKind> advChipKinds = new ArrayList<>();
+    private static final List<Element> advChipEls = new ArrayList<>();
     /** 每行左侧那句「在哪 / 谁跟谁」上次写进 DOM 的样子，没变就不重写。 */
     private static final String[] rowWhere = new String[ROWS];
     /**
@@ -668,28 +674,8 @@ public final class EventLogPanel {
         syncChips();
     }
 
-    /** chip 的文字与亮灭（只在有文档时写）。 */
+    /** Item 552：标题行不再放过滤 chip（只留档位胶囊）；chip DOM 已撤，这里不再刷。 */
     private static void syncChips() {
-        if (doc == null || !doc.isActive()) {
-            return;
-        }
-        setTextRaw(doc, "chip-war", tr("worldbox.log.filter_war"));
-        setTextRaw(doc, "chip-mine", tr("worldbox.log.filter_mine"));
-        toggleChip(doc, "chip-war", filterWar);
-        toggleChip(doc, "chip-mine", filterMine);
-    }
-
-    private static void toggleChip(Document document, String id, boolean on) {
-        Element chip = document.getElementById(id);
-        if (chip == null) {
-            return;
-        }
-        boolean lit = chip.getClassList().contains("wb-on");
-        if (on && !lit) {
-            chip.getClassList().add("wb-on");
-        } else if (!on && lit) {
-            chip.getClassList().remove("wb-on");
-        }
     }
 
     /** 当前两个过滤放不放这条事件过去。 */
@@ -926,22 +912,47 @@ public final class EventLogPanel {
             expand();
             return true;
         }
-        if (inside(chipBox(true), guiX, guiY)) {
-            setFilter(true, !filterWar);
-            return true;
-        }
-        if (inside(chipBox(false), guiX, guiY)) {
-            setFilter(false, !filterMine);
-            return true;
-        }
-        // Item 525：档位按钮 → 展开/收起下拉；菜单项 → 切档；菜单开着点外面 → 收起。
+        // Item 552：档位按钮 → 展开/收起下拉；菜单项 → 切档/开高级浮层；菜单开着点外面 → 收起。
         if (inside(tierBox(), guiX, guiY)) {
+            advOpen = false;
             tierMenuOpen = !tierMenuOpen;
             syncTier();
             return true;
         }
+        // Item 552（D3）：高级浮层开着时，先吃它的点击（还原默认 / 类 chip / 点外面收起）。
+        if (advOpen) {
+            if (inside(tierItemBox(3), guiX, guiY)) {
+                tierMenuOpen = false;
+                advOpen = false;
+                syncTier();
+                return true;
+            }
+            if (inside(advRestoreBox(), guiX, guiY)) {
+                tier().select(tier().preset());
+                saveTierText();
+                lastKey = "";
+                syncTier();
+                return true;
+            }
+            for (SimEventKind kind : SimEventKind.values()) {
+                if (inside(advChipBox(kind), guiX, guiY)) {
+                    Set<SimEventKind> next = tier().visible();
+                    if (!next.remove(kind)) {
+                        next.add(kind);
+                    }
+                    tier().customize(next);
+                    saveTierText();
+                    lastKey = "";
+                    syncTier();
+                    return true;
+                }
+            }
+            advOpen = false;
+            syncTier();
+            return true;
+        }
         if (tierMenuOpen) {
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; k < 4; k++) {
                 if (inside(tierItemBox(k), guiX, guiY)) {
                     selectTier(k);
                     return true;
@@ -1093,18 +1104,31 @@ public final class EventLogPanel {
             if (item == null) {
                 continue;
             }
-            setTextRaw(doc, "tier-item-" + k, tr(tierLabelKey(presets[k])));
-            if (presets[k] == tier().preset() && !tier().custom()) {
+            boolean cur = presets[k] == tier().preset() && !tier().custom();
+            if (cur) {
                 item.getClassList().add("wb-cur");
             } else {
                 item.getClassList().remove("wb-cur");
             }
+            setTextRaw(doc, "tier-tick-" + k, cur ? "✓" : "");
+            setTextRaw(doc, "tier-name-" + k, tr(tierLabelKey(presets[k])));
+            setTextRaw(doc, "tier-sub-" + k, tr("worldbox.log.tier_sub", presets[k].shownKinds()));
         }
-        // 「高级…」一期占位项不在 Preset 枚举里，单独写文案（灰掉不可点，见 hud.css .wb-off）。
+        // Item 552（D2/D3）：高级…不再是灰占位，可点开浮层；副标签「逐类调整」。
         Element adv = doc.getElementById("tier-item-3");
         if (adv != null) {
-            setTextRaw(doc, "tier-item-3", tr("worldbox.log.tier_adv"));
+            adv.getClassList().remove("wb-off");
+            if (tier().custom()) {
+                adv.getClassList().add("wb-cur");
+            } else {
+                adv.getClassList().remove("wb-cur");
+            }
         }
+        setTextRaw(doc, "tier-name-3", tr("worldbox.log.tier_adv"));
+        setTextRaw(doc, "tier-sub-3", tr("worldbox.log.tier_adv_sub"));
+        setTextRaw(doc, "tier-tick-3", "");
+        // 浮层开着时跟着刷一遍 chip 点亮态；关着时顺手收起。
+        syncAdv();
     }
 
     /** 摘要行文案：「第 120–125 天 · 14 条杂事 · 点开」。 */
@@ -1135,6 +1159,10 @@ public final class EventLogPanel {
             rowWhere[i] = where;
             setTextRaw(document, "where-" + i, where);
         }
+        Element evRowEl = document.getElementById("row-" + i);
+        if (evRowEl != null) {
+            evRowEl.getClassList().remove("wb-log-fold");
+        }
         toggleRow(document, "row-" + i, true);
     }
 
@@ -1147,6 +1175,10 @@ public final class EventLogPanel {
     private static void renderFoldRow(Document document, int i, EventFoldPlan.Row row) {
         shownRows[i] = candidates.get(row.index());
         rowKind[i] = ROW_FOLD;
+        Element foldRowEl = document.getElementById("row-" + i);
+        if (foldRowEl != null) {
+            foldRowEl.getClassList().add("wb-log-fold");
+        }
         foldFrom[i] = row.dayFrom();
         foldTo[i] = row.dayTo();
         foldCount[i] = row.count();
@@ -1157,7 +1189,19 @@ public final class EventLogPanel {
         String body = foldSummary(row);
         setTextRaw(document, "day-" + i, "");
         setTextRaw(document, "where-" + i, "");
-        setRichText(document, "text-" + i, body);
+        // Item 552（D1）：折叠摘要条结构化 —— ▸ 天数区间 [计数徽] 杂事 … 点开（cta 右对齐）。
+        Element textEl = document.getElementById("text-" + i);
+        if (textEl != null) {
+            textEl.setTextContent("");
+            appendFoldSpan(document, textEl, "wb-fold-caret", "▸");
+            String days = row.dayFrom() == row.dayTo()
+                    ? tr("worldbox.log.fold_day", row.dayFrom())
+                    : tr("worldbox.log.fold_span", row.dayFrom(), row.dayTo());
+            appendFoldSpan(document, textEl, "wb-fold-range", days);
+            appendFoldSpan(document, textEl, "wb-fold-count", String.valueOf(row.count()));
+            appendFoldSpan(document, textEl, "wb-fold-label", tr("worldbox.log.tier_trivial"));
+            appendFoldSpan(document, textEl, "wb-fold-cta", tr("worldbox.log.fold_cta"));
+        }
         rowTexts[i] = body;
         rowWhere[i] = "";
         toggleRow(document, "row-" + i, true);
@@ -1236,18 +1280,103 @@ public final class EventLogPanel {
         lastKey = "";
     }
 
-    /** 选一档预设（0=要事 1=常规 2=全部）：一键复位，丢掉自定义，落盘记住。 */
+    /** 选一档预设（0=要事 1=常规 2=全部）：一键复位，丢掉自定义，落盘记住。3=「高级…」开高级设置浮层。 */
     private static void selectTier(int index) {
+        tierMenuOpen = false;
+        // Item 552（D3）：点「高级…」开高级设置浮层（不改档位），浮层盖在菜单位上。
+        if (index == 3) {
+            advOpen = true;
+            syncTier();
+            return;
+        }
         EventTier.Preset[] presets = EventTier.Preset.values();
         if (index < 0 || index >= presets.length) {
-            return; // 「高级…」一期是灰色占位，点了不改档
+            return;
         }
+        advOpen = false;
         tier().select(presets[index]);
         openFolds.clear();
         saveTierText();
         lastKey = "";
-        tierMenuOpen = false;
         syncTier();
+    }
+
+    /** Item 552（D1）：往父元素里追加一个带类名的 span。 */
+    private static void appendFoldSpan(Document document, Element parent, String className, String text) {
+        Element span = document.createElement("span");
+        Element appended = parent.appendChild(span);
+        if (appended == null) {
+            return;
+        }
+        appended.getClassList().add(className);
+        appended.setTextContent(text);
+    }
+
+    /** Item 552（D3）：建/刷高级设置浮层（按档分组的类 chips），并切显隐。 */
+    private static void syncAdv() {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        Element adv = doc.getElementById("log-adv");
+        if (adv == null) {
+            return;
+        }
+        advChipKinds.clear();
+        advChipEls.clear();
+        if (!advOpen) {
+            adv.getClassList().remove("wb-open");
+            return;
+        }
+        adv.getClassList().add("wb-open");
+        Element groups = doc.getElementById("log-adv-groups");
+        if (groups == null) {
+            return;
+        }
+        groups.setTextContent("");
+        Set<SimEventKind> visible = tier().visible();
+        String[] labels = {
+            tr("worldbox.log.tier_key"), tr("worldbox.log.tier_normal"), tr("worldbox.log.tier_trivial")
+        };
+        EventTier[] tiers = { EventTier.KEY, EventTier.NORMAL, EventTier.TRIVIAL };
+        for (int g = 0; g < labels.length; g++) {
+            Element title = doc.createElement("div");
+            Element appendedTitle = groups.appendChild(title);
+            if (appendedTitle != null) {
+                appendedTitle.getClassList().add("wb-log-adv-group");
+                appendedTitle.setTextContent(labels[g]);
+            }
+            for (SimEventKind kind : SimEventKind.values()) {
+                if (EventTier.of(kind) != tiers[g]) {
+                    continue;
+                }
+                Element chip = doc.createElement("span");
+                Element appendedChip = groups.appendChild(chip);
+                if (appendedChip == null) {
+                    continue;
+                }
+                appendedChip.getClassList().add("wb-log-adv-chip");
+                appendedChip.getClassList().add(visible.contains(kind) ? "wb-on" : "wb-off");
+                appendedChip.setTextContent(tr("worldbox.log.kind." + kind.name()));
+                advChipKinds.add(kind);
+                advChipEls.add(appendedChip);
+            }
+        }
+    }
+
+    /** Item 552（D3）：高级浮层「还原默认」按钮的矩形。 */
+    private static Element.DOMRect advRestoreBox() {
+        return rectOf("log-adv-restore");
+    }
+
+    /** Item 552（D3）：高级浮层某一类 chip 的矩形。 */
+    private static Element.DOMRect advChipBox(SimEventKind kind) {
+        for (int i = 0; i < advChipKinds.size(); i++) {
+            if (advChipKinds.get(i) == kind) {
+                Element el = advChipEls.get(i);
+                return el == null ? null : el.getBoundingClientRect();
+            }
+        }
+        return null;
     }
 
     /** 取一个元素的屏幕矩形，没有就返回 null。 */

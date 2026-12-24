@@ -2474,6 +2474,9 @@ body.wb-era-4 {
     border: none;
     box-shadow: none;
     backdrop-filter: blur(2px);
+    /* Item 552（D1）：事件行之间留 1px 间距，让每枚羊皮纸胶囊分得开。
+       只加这一档——26d8d5a9f 证明 2px 行距会把小视口档可读行数压到 1 行，行数预算是硬判据。 */
+    gap: 1px;
     mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 7%, rgba(255, 255, 255, 1) 78%, rgba(255, 255, 255, 0) 100%);
 }
 
@@ -2837,8 +2840,9 @@ body.wb-era-4 {
     margin-left: 2px;
     font-size: 8px;
 }
-/* 菜单：默认 display:none，Java 挂 wb-open 才展开。绝对定位在 #eventlog 里，贴着标题行下方摆，
-   宽度/高度都压在 176×106 的面板框内，免得被 #eventlog 的 overflow:hidden 裁掉。 */
+/* Item 552（D2）：菜单默认 display:none，Java 挂 wb-open 才展开。绝对定位在 #eventlog 里，贴着
+   标题行下方摆，宽度/高度都压在面板框内，免得被 #eventlog 的 overflow:hidden 裁掉。
+   背景改羊皮纸 bg-raised + 1px 边框（设计稿 §6 下拉 default 行），不引入新色值。 */
 .wb-log-tier-menu {
     display: none;
     position: absolute;
@@ -2847,42 +2851,162 @@ body.wb-era-4 {
     z-index: 20;
     flex-direction: column;
     box-sizing: border-box;
-    padding: 2px;
-    border: 1px solid rgba(255, 255, 255, 0.20);
-    border-radius: 8px;
-    background-color: rgba(16, 20, 25, 0.96);
-    box-shadow: var(--wb-shadow-raised);
+    padding: 4px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 10px;
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
 }
 .wb-log-tier-menu.wb-open {
     display: flex;
 }
 .wb-log-tier-item {
     box-sizing: border-box;
-    min-height: 17px;
-    padding: 1px 8px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 20px;
+    padding: 0 9px;
     border-radius: 6px;
     font-size: var(--wb-font-xs);
     color: var(--wb-color-text-primary);
     white-space: nowrap;
     cursor: pointer;
 }
+/* Item 552（D2）：当前档的 ✓ 勾选放左侧；右侧短副标签告知该档多显示多少类，margin-left:auto 靠右。 */
+.wb-log-tier-tick {
+    width: 14px;
+    flex: 0 0 auto;
+    font-weight: 700;
+    color: var(--wb-color-accent-lemon-ink);
+}
+.wb-log-tier-sub {
+    margin-left: auto;
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+}
+.wb-log-tier-div {
+    height: 1px;
+    margin: 4px 6px;
+    background-color: rgba(43, 36, 25, 0.12);
+}
 /* 当前档：柠檬色底，和亮起的 chip 同一套语义。 */
 .wb-log-tier-item.wb-cur {
     color: var(--wb-color-accent-lemon-ink);
     background-color: var(--wb-color-accent-lemon);
 }
-/* 高级…：一期只占位，灰掉不给点。 */
+/* 一期占位规则保留，但 Item 552（D3）起「高级…」是可点开浮层，Java 不再给它挂 wb-off。 */
 .wb-log-tier-item.wb-off {
     color: var(--wb-color-text-tertiary);
     cursor: default;
 }
-/* 摘要行：复用 row-N 槽位，底色换成淡紫，和羊皮纸事件气泡区分开；正文由 Java 写进 #text-i。 */
+/* Item 552（D1）：摘要行复用 row-N 槽位，底色换成淡紫，和羊皮纸事件气泡区分开；
+   正文由 Java 按 ▸ 天数区间 计数徽 杂事 点开 结构写进 #text-i。 */
 .wb-log-row.wb-log-fold {
     background-color: rgba(120, 96, 176, 0.30);
     box-shadow: none;
 }
 .wb-log-row.wb-log-fold .wb-log-text {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     color: #cbb8ee;
+}
+.wb-log-fold .wb-fold-caret {
+    color: #4E3078;
+    font-weight: 700;
+}
+.wb-log-fold .wb-fold-range {
+    color: var(--wb-color-accent-peach-ink);
+}
+.wb-log-fold .wb-fold-count {
+    padding: 0 5px;
+    border-radius: 6px;
+    background-color: rgba(78, 48, 120, 0.16);
+    color: #4E3078;
+    font-weight: 700;
+}
+.wb-log-fold .wb-fold-label {
+    color: #4E3078;
+}
+.wb-log-fold .wb-fold-cta {
+    margin-left: auto;
+    color: #4E3078;
+    font-weight: 700;
+}
+
+/* Item 552（D3）：高级设置浮层。羊皮纸白底圆角，标题 + 说明 + 还原默认，分组 chips 多选。
+   绝对定位在 #eventlog 内，超出面板框可滚动（overflow-y），免得被 overflow:hidden 裁掉内容。 */
+.wb-log-adv {
+    display: none;
+    position: absolute;
+    top: 17px;
+    left: 6px;
+    right: 6px;
+    z-index: 21;
+    box-sizing: border-box;
+    padding: 10px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 14px;
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    overflow-y: auto;
+}
+.wb-log-adv.wb-open {
+    display: block;
+}
+.wb-log-adv-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.wb-log-adv-title {
+    font-size: var(--wb-font-xs);
+    font-weight: 700;
+    color: var(--wb-color-text-primary);
+}
+.wb-log-adv-desc {
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+}
+.wb-log-adv-restore {
+    margin-left: auto;
+    font-size: 0.82em;
+    color: var(--wb-color-accent-sky-ink);
+    cursor: pointer;
+}
+.wb-log-adv-hint {
+    font-size: 0.82em;
+    color: var(--wb-color-text-tertiary);
+    margin-bottom: 8px;
+}
+.wb-log-adv-group-title {
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+    margin: 6px 0 4px;
+}
+.wb-log-adv-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+.wb-log-adv-chip {
+    box-sizing: border-box;
+    padding: 1px 6px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 6px;
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+    cursor: pointer;
+}
+.wb-log-adv-chip.wb-on {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
 }
 
 /* ==================== Item 544：控件五态反馈（交互层，不改皮肤/配色） ====================
