@@ -294,6 +294,22 @@ dependencies {
     localRuntime files(archigenxStrippedJar)
 
     // ---------------------------------------------------------------------------
+    // Item 529 方案A：把 ArchiGenX 的 gen 核心类 shade 进 worldbox jar。
+    //
+    // 实现方式：从剥壳 jar 里只抽 com/archigenx/gen/** 打进发布 jar，不整包 jarJar
+    //（整包嵌进去会带上原 mod 的 META-INF/neoforge.mods.toml，modId 重复直接起不来）。
+    // 明确不 relocate：gen 包 56 个类、0 处 FML 依赖、纯 Java，重定位 FQN 需要 ASM 改写
+    // 全部类引用，风险与维护成本高于收益；FQN 撞包风险（客户端同时装原版 ArchiGenX 时
+    // 类被 classloader 二选一、去重行为不可控）已如实记录在 NOTICE-archigenx.md。
+    tasks.named('jar') {
+        from(provider { zipTree(archigenxStrippedJar) }) {
+            include 'com/archigenx/gen/**'
+            // 模型文件不进 jar：运行时已零 ONNX 推理，纯占体积
+            exclude '**/*.onnx'
+        }
+    }
+
+    // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。
     //
     // 这条路的性质：
@@ -440,6 +456,23 @@ tasks.register('archigenxBench', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath + configurations.benchOnnxRuntime
     mainClass = 'com.yumo233.worldbox.tools.ArchigenxBench'
     // 129 MB 模型 + onnxruntime 会话：显式钉堆，别让 runner 规格变化影响读数。
+    jvmArgs '-Xmx4g'
+}
+
+// Item 529：离线预烘焙。在云端跑 ./gradlew bakeArchigenxBlueprints（与 archigenxBench 同链路，
+// 纯 JavaExec 无 FML，onnxruntime 走 benchOnnxRuntime），把 Generator.blueprint 对全部
+// (tier,index) 户型的输出写成资源 JSON。本机一个 JVM 都不许起，别在本地跑这条。
+// 输出目录默认 build/archigenx-blueprints；-PbakeOutDir=<路径> 可改写（CI 两次跑不同目录做
+// 确定性 diff，以及 gate job 重烘焙后与仓库内产物比对）。CI 日志认工具的 BAKE 行。
+tasks.register('bakeArchigenxBlueprints', JavaExec) {
+    group = 'verification'
+    description = 'Offline bake of ArchiGenX house blueprints into resource JSON (Item 529, CI only)'
+    classpath = sourceSets.main.runtimeClasspath + configurations.benchOnnxRuntime
+    mainClass = 'com.yumo233.worldbox.tools.ArchigenxBake'
+    if (project.hasProperty('bakeOutDir')) {
+        args project.property('bakeOutDir')
+    }
+    // 模型 + onnxruntime：与压测任务同口径钉堆。
     jvmArgs '-Xmx4g'
 }
 

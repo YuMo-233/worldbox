@@ -104,17 +104,9 @@ config="${mod_id}.mixins.json"
     ordering="AFTER"
     side="CLIENT"
 
-# ArchiGenX：AI 房屋生成模组（Item 442）。P0 作为硬依赖接入；P3（Item 447）把版本锁收紧：
-# versionRange 用 [1.7.0,1.7.1)——jar 自报版本是字面量 "1.7.0-release"，Maven/NeoForge 的
-# ComparableVersion 把 release（及 ga/final）当「等同无后缀」，所以 1.7.0-release == 1.7.0，
-# 上下界都能过。上界 1.7.1 把可用版本钉死在 1.7.0：升版必须走 fetch-archigenx.sh 的
-# URL + SHA-256 + SIZE 三锁重新验证（独立工单），不许悄悄换件。
-[[dependencies.${mod_id}]]
-    modId="archigenx"
-    type="required"
-    versionRange="[1.7.0,1.7.1)"
-    ordering="AFTER"
-    side="BOTH"
+# ArchiGenX（Item 442 接入）：Item 529 落地后不再声明依赖——gen 核心类已 shade 进 worldbox jar，
+# 运行时只读离线预烘焙蓝图（零 ONNX 推理），专用服务器无需装 ArchiGenX，客户端也只需原版 jar。
+# 撞包风险与 provenance 见根目录 NOTICE-archigenx.md；升版/重烘焙流程见 docs/reports/item-529-archigenx-integration-feasibility.md。
 
 # Features are specific properties of the game environment, that you may want to declare you require. This example declares
 # that your mod requires GL version 3.2 or higher. Other features will be added. They are side aware so declaring this won't
