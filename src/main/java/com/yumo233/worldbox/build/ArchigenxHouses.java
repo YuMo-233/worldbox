@@ -352,7 +352,7 @@ public final class ArchigenxHouses {
                 continue;
             }
             final long fKey = key;
-            final long fSeed = houseSeedTyped(indices[i], salt);
+            final long fSeed = houseSeedTyped(tier, indices[i], salt);
             futures.add(GEN_POOL.submit(() -> {
                 try {
                     GENERATED.computeIfAbsent(fKey, k -> generate(fSeed, tid, tier, width));
