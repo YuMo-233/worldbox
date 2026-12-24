@@ -1143,21 +1143,13 @@ public final class CityBuilder {
                 if (wx < x0 || wx > x1) {
                     continue;
                 }
-                int top = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, lx, lz);
-                if (top <= 0) {
-                    continue;
-                }
+                // 扫描上下界都按「规划时的缓存地形」来定，不读区块高度图：
+                // 测试里用 setBlock 立树、已加载区块的高度图可能没跟着更新，
+                // 以 chunk.getHeight 为准会把扫描范围停在旧地表上，够不到新立的树。
+                // 树根就坐在缓存地表上，所以下界这一格也要扫到。
                 int ground = rec.terrain.groundY(wx, wz);
-                // 树干根部坐在「实际地表」上。平台可能切进山坡，实际地表会低于生成地形，
-                // 这时顶面又确实是树，就把下界跟着往下挪，别把树根留在城里（留一截树桩）。
-                int floor = Math.max(ground, top - VEGETATION_SCAN_HEIGHT);
-                if (top > ground) {
-                    BlockState atTop = chunk.getBlockState(pos.set(lx, top, lz));
-                    if (atTop.is(BlockTags.LOGS) || atTop.is(BlockTags.LEAVES)) {
-                        floor = Math.min(floor, top - VEGETATION_SCAN_HEIGHT);
-                    }
-                }
-                for (int y = top; y > floor; y--) {
+                int top = Math.min(ground + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
+                for (int y = top; y >= ground; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
                         continue;
