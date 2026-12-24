@@ -52,7 +52,8 @@ class CreatureRenderDisciplineTest {
             "src/main/java/com/yumo233/worldbox/client/render/CreatureEntityRenderers.java",
             "src/main/java/com/yumo233/worldbox/client/render/CreatureMobRenderer.java",
             "src/main/java/com/yumo233/worldbox/client/render/CreatureQuadrupedModel.java",
-            "src/main/java/com/yumo233/worldbox/client/render/CreatureChickenModel.java"
+            "src/main/java/com/yumo233/worldbox/client/render/CreatureChickenModel.java",
+            "src/main/java/com/yumo233/worldbox/client/render/CreatureRabbitModel.java"
     );
 
     /**

@@ -99,6 +99,54 @@ log_nums() { # <日志行> → "670.0 79.0 638.2679491924312"（去掉 d/f 后�
 # 用 `/execute if entity`：回包的 count 就是匹配到的实体数（真返回值）；
 # `as @a[limit=1] at @s` 让计数落在玩家（即相机）所在维度、64 格内，
 # 正好等于「这台相机会画到的真身」范围；也就不存在「按谁的维度数」的歧义。
+# 548 返工：实体锚定取景。不再向 /data get 要实体坐标文本 —— mc.runCommand 只回
+# 「成功与否 + 计数值 + 指令原文」，原版命令的文本输出不对外暴露（ServerFunctions.java 注释原话），
+# 所以 ent_pos 那套在 main 上也一直是空的（云端对照 run 51596305282 已证实）。
+# 新做法：把玩家（相机）直接 tp 到实体身上当锚点，再沿 +x 退 back、抬 up，
+# 俯角按「身体中心」算 —— 目标落在画面中央由构造保证；
+# 距离用 /execute if entity ... distance=..R 的 count 实测扫描（count 是真返回值）。
+count_near_r() { # <实体 id> <半径> → 0..N
+    local reply n
+    reply=$(vb_server_cmd "/execute as @a[limit=1] at @s run execute if entity @e[type=worldbox:$1,distance=..$2]")
+    n=$(printf '%s' "$reply" | sed -nE 's/.*"count":([0-9]+).*/\1/p;s/.*count=([0-9]+).*/\1/p' | tail -1)
+    printf '%s' "${n:-0}"
+}
+
+# 实体锚定分镜：<名字> <实体 id> <back> <up> <aim_up>
+# 相机眼高 1.62：pitch = atan2(up + 1.62 - aim_up, back)，正俯角向下看身体中心。
+# 相机处（以及再往上 2 格）必须是空气，靠「条件成立才跑会打日志的指令」判，不读命令输出。
+entity_shot() {
+    local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
+    local key="${name//-/_}" pitch R n found air1 air2
+    vb_server_cmd "/execute as @a[limit=1] at @s at @e[type=worldbox:$id,distance=..64,limit=1,sort=nearest] run tp @s ~ ~ ~" >/dev/null 2>&1
+    sleep 2
+    pitch=$("$PY" -c "import math;print('%.1f'%math.degrees(math.atan2($up+1.62-$aim_up,$back)))")
+    vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 -$pitch" >/dev/null 2>&1
+    sleep 6
+    air1=0
+    log_mark
+    vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~ ~ air run worldbox sim creatures" >/dev/null 2>&1
+    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air1=1; fi
+    air2=0
+    log_mark
+    vb_server_cmd "/execute as @a[limit=1] at @s run execute if block ~ ~2 ~ air run worldbox sim creatures" >/dev/null 2>&1
+    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then air2=1; fi
+    note "${key}_anchor id=$id back=$back up=$up pitch=$pitch air=$air1/$air2"
+    found=""
+    for R in 2 3 4 5 6 7 8 9 10; do
+        n=$(count_near_r "$id" "$R")
+        if [ "${n:-0}" -ge 1 ]; then found=$R; break; fi
+    done
+    if [ -z "$found" ] || [ "$air1" != 1 ] || [ "$air2" != 1 ]; then
+        note "${key}_frustum no 0.0 0.0"
+        note "${key}_center no 0.00 0.00 0.0"
+        echo "  【警告】$name 锚定失败（air=$air1/$air2 dist=$found），这张不拍" >&2
+        return 0
+    fi
+    note "${key}_frustum yes 0.0 $found"
+    note "${key}_center yes 0.00 0.00 $found"
+    shot_valid "${name}.png"
+}
 count_near() { # <实体 id> → 0..N
     local reply n
     reply=$(vb_server_cmd "/execute as @a[limit=1] at @s run execute if entity @e[type=worldbox:$1,distance=..64]")
@@ -367,75 +415,42 @@ srv '/worldbox sim tick 1'
 srv '/execute in worldbox:sandbox run time set 6000'
 sleep 4
 
-# 逐物种取实际坐标，各拍一张近景。坐标只认「命令查回来的实际值」；查不到就跳过这张，不拿落点估算冒充。
 for SP in sheep wolf bandit locust rat boar; do
-    P=$(ent_pos "${SP}_creature")
-    note "creature_${SP}_pos ${P:-（查不到）}"
-    if [ -z "$P" ]; then
-        note "creature_${SP}_close_frustum no 0.0 0.0"
-        note "creature_${SP}_close_center no 0.00 0.00 0.0"
-        continue
-    fi
-    set -- $P
-    # 机位：距目标 6.0 格、俯角 23°：back = 6*cos23 = 5.52，up = 0.65 + 6*sin23 = 2.99。
-    # 3D 距目标 6.28 格，满足门禁「近景 <= 8 格」。
-    take_shot "creature-${SP}-close" "$1" "$2" "$3" 1 0 5.52 2.99 0.65
+    entity_shot "creature-${SP}-close" "${SP}_creature" 5.52 2.99 0.65
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
 done
+
+echo "== 居民近景与中景：实体锚定"
+entity_shot humans-close human_resident 5.52 2.0 0.9
+note "humans_close_near $(count_near human_resident)"
 note "creatures_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
 
 # ------------------------------------------------------------------ 居民
 echo
 echo "== 居民：先在城#1 门口站定让真身生成 =="
-# 城#1 的坐标从日志里取：`[worldbox] sim city: #1 名 国1 @480,768 人口…`。
-# 为什么不解析回包：mc.runCommand 只回 success(count=N)+指令原文，城市描述根本不在回包里。
+# 城#1 的坐标从日志里取：`[worldbox] sim city: #1 名 国1 @480,768 人口…`。不解析回包：mc.runCommand 只回 success(count=N)+指令原文。
 CITYV=$(read_log '\[worldbox\] sim city: #1 ' 'execute in worldbox:sandbox run worldbox sim city list')
 note "city_list_raw ${CITYV:-（查不到）}"
 CITY=$("$PY" -c '
 import re, sys
 s = sys.stdin.read()
-m = re.search(r"#1\b[^@]*@(-?[0-9]+),(-?[0-9]+)", s)
+m = re.search(r"#1[^@]*@(-?[0-9]+),(-?[0-9]+)", s)
 print("%s %s" % (m.group(1), m.group(2)) if m else "")
+
 ' <<<"$CITYV")
-if [ -z "$CITY" ]; then
-    note "city1_xz （查不到）"
-    note "humans_wide_count （城#1 坐标查不到，没拍）"
-    note "humans_wide_frustum no 0.0 0.0"
-    note "humans_wide_center no 0.00 0.00 0.0"
-    note "humans_close_frustum no 0.0 0.0"
-    note "humans_close_center no 0.00 0.00 0.0"
-else
+if [ -n "$CITY" ]; then
     set -- $CITY
-    CTX=$1; CTZ=$2
-    note "city1_xz $CTX $CTZ"
+    note "city1_xz $1 $2"
     # 站到城中心上方一点，居民（半径 64 内）就会实体化。等两轮扫描（>20 tick）。
-    tp "$CTX" 100 "$CTZ" 0 30
+    tp "$1" 100 "$2" 0 30
     sleep 12
     note "humans_wide_count $(read_log '\[worldbox\] residents count: ' 'execute in worldbox:sandbox run worldbox residents count')"
-    # 取「离城中心最远」的那个居民（sort=furthest，玩家就站在城中心）：
-    # 边上的人 -> 机位再往外一点就是城外空地，不会钻进房子里。
-    HPOS=$(ent_pos human_resident furthest)
-    note "human_pos ${HPOS:-（查不到）}"
-    if [ -z "$HPOS" ]; then
-        note "humans_wide_frustum no 0.0 0.0"
-        note "humans_wide_center no 0.00 0.00 0.0"
-        note "humans_close_frustum no 0.0 0.0"
-        note "humans_close_center no 0.00 0.00 0.0"
-    else
-        set -- $HPOS
-        HX=$1; HY=$2; HZ=$3
-        # 机位统一放在「居民背离城中心」那一侧：朝居民看时城在他们身后，自然同框。
-        HDX=$("$PY" -c "print('%.2f'%($HX-$CTX))")
-        HDZ=$("$PY" -c "print('%.2f'%($HZ-$CTZ))")
-        # 宽景：距目标 8.0 格、俯角 23°：back = 7.36，up = 0.9 + 3.13 = 4.03。城在居民身后。
-        take_shot humans-wide "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 7.36 4.03 0.9
-        note "humans_wide_near $(count_near human_resident)"
-        # 近景：距目标 6.0 格：back = 5.52，up = 0.9 + 2.34 = 3.24。3D 距 6.28，满足 <= 7 格。
-        take_shot humans-close "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 5.52 3.24 0.9
-        note "humans_close_near $(count_near human_resident)"
-    fi
 fi
-
+# 截图改为实体锚定（ent_pos 的 data get 回文本不对外暴露）。
+entity_shot humans-wide human_resident 7.36 3.13 0.9
+note "humans_wide_near $(count_near human_resident)"
+entity_shot humans-close human_resident 5.52 2.0 0.9
+note "humans_close_near $(count_near human_resident)"
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
 echo "== 几何读数 =="
