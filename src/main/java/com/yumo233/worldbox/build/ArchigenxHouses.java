@@ -110,8 +110,8 @@ public final class ArchigenxHouses {
     }
 
     /** Item 534：类型种子。住宅盐 0 ⇒ 与 houseSeed 同值；其它类型平移到同 tier 的另几个已烘焙房位。 */
-    private static long houseSeedTyped(int index, int typeSalt) {
-        return BlueprintSeeds.seedFor(BLUEPRINT_TIER, index, typeSalt);
+    private static long houseSeedTyped(int tier, int index, int typeSalt) {
+        return BlueprintSeeds.seedFor(tier, index, typeSalt);
     }
 
     private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
@@ -393,7 +393,7 @@ public final class ArchigenxHouses {
         String tid = HouseTypeCatalog.templateFor(profile.type(), templateId != null ? templateId : templateId(tier));
         int salt = profile.seedSalt();
         int facadeWidth = facadeWidthFor(tid, tier, cityId, index, profile.facadeRank());
-        long seed = houseSeedTyped(index, salt);
+        long seed = houseSeedTyped(tier, index, salt);
         long key = typedKey(tier, cityId, index, facadeWidth, tid, salt);
 
         List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, tid, tier, facadeWidth));

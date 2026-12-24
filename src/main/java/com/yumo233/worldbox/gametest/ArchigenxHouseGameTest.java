@@ -24,6 +24,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.BiomeHouseStyle;
 import com.yumo233.worldbox.build.CityMaterial;
+import com.yumo233.worldbox.build.HouseTypeCatalog;
 
 /**
  * Item 442 P2：ArchiGenX 房屋生成接入 worldbox 建筑管线的语义判据。
