@@ -71,38 +71,43 @@ public class ElementPaintGameTest {
         int wet = countAt(sandbox, spot, base, ElementKind.WATER);
         GameTestSupport.check(wet == waterCells, "圆内该全是水，实际 " + wet + "/" + waterCells + " 列");
 
-        // 岩浆：圆心 (spot.x + 8)，地表高度一样。
+        // 岩浆：圆心 (spot.x + 8)。这一列可能已经站在上一轮水的圆盘里，
+        // 所以先按本列自己的地表顶来读，别复用水的 base。
+        int lavaBase = topAt(sandbox, spot[0] + SPREAD, spot[1]);
         ElementService.Result lava = ElementService.paint(server.createCommandSourceStack(),
                 ElementKind.LAVA, spot[0] + SPREAD, spot[1], 2, 1);
         GameTestSupport.logLine("元素-岩浆", lava.message());
         GameTestSupport.check(lava.ok(), "岩浆该画上去，回了：" + lava.message());
-        BlockState lavaState = sandbox.getBlockState(new BlockPos(spot[0] + SPREAD, base, spot[1]));
+        BlockState lavaState = sandbox.getBlockState(new BlockPos(spot[0] + SPREAD, lavaBase, spot[1]));
         GameTestSupport.check(lavaState.is(Blocks.LAVA), "岩浆圆心该是岩浆，实际：" + lavaState);
 
         // 沙：圆心 (spot.x - 8)，厚度 2，地表两格都该是沙。
+        int sandBase = topAt(sandbox, spot[0] - SPREAD, spot[1]);
         ElementService.Result sand = ElementService.paint(server.createCommandSourceStack(),
                 ElementKind.SAND, spot[0] - SPREAD, spot[1], 2, 2);
         GameTestSupport.logLine("元素-沙", sand.message());
         GameTestSupport.check(sand.ok(), "沙该画上去，回了：" + sand.message());
-        BlockState sandTop = sandbox.getBlockState(new BlockPos(spot[0] - SPREAD, base, spot[1]));
-        BlockState sandAbove = sandbox.getBlockState(new BlockPos(spot[0] - SPREAD, base + 1, spot[1]));
+        BlockState sandTop = sandbox.getBlockState(new BlockPos(spot[0] - SPREAD, sandBase, spot[1]));
+        BlockState sandAbove = sandbox.getBlockState(new BlockPos(spot[0] - SPREAD, sandBase + 1, spot[1]));
         GameTestSupport.check(sandTop.is(Blocks.SAND), "沙的底层该是沙，实际：" + sandTop);
         GameTestSupport.check(sandAbove.is(Blocks.SAND), "沙厚度 2，上层也该是沙，实际：" + sandAbove);
 
         // 冰：圆心 (spot.z + 8)，地表该是冰。
+        int iceBase = topAt(sandbox, spot[0], spot[1] + SPREAD);
         ElementService.Result ice = ElementService.paint(server.createCommandSourceStack(),
                 ElementKind.ICE, spot[0], spot[1] + SPREAD, 2, 1);
         GameTestSupport.logLine("元素-冰", ice.message());
         GameTestSupport.check(ice.ok(), "冰该画上去，回了：" + ice.message());
-        BlockState iceState = sandbox.getBlockState(new BlockPos(spot[0], base, spot[1] + SPREAD));
+        BlockState iceState = sandbox.getBlockState(new BlockPos(spot[0], iceBase, spot[1] + SPREAD));
         GameTestSupport.check(iceState.is(Blocks.ICE), "冰圆心该是冰，实际：" + iceState);
 
         // 毒：圆心 (spot.z - 8)，地表该是毒的替代方块（黏液块，见 ElementService 的映射口径）。
+        int poisonBase = topAt(sandbox, spot[0], spot[1] - SPREAD);
         ElementService.Result poison = ElementService.paint(server.createCommandSourceStack(),
                 ElementKind.POISON, spot[0], spot[1] - SPREAD, 2, 1);
         GameTestSupport.logLine("元素-毒", poison.message());
         GameTestSupport.check(poison.ok(), "毒该画上去，回了：" + poison.message());
-        BlockState poisonState = sandbox.getBlockState(new BlockPos(spot[0], base, spot[1] - SPREAD));
+        BlockState poisonState = sandbox.getBlockState(new BlockPos(spot[0], poisonBase, spot[1] - SPREAD));
         GameTestSupport.check(poisonState.is(Blocks.SLIME_BLOCK),
                 "毒圆心该是黏液块，实际：" + poisonState);
 
