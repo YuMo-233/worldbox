@@ -1,0 +1,24 @@
+# Item 540 · 房屋门口对齐临街道路
+
+## 问题
+
+ArchiGenX 生成的房屋此前按种子随机旋转 + 镜像（坐标级变体），门口方向与临街道路无关，经常门背对道路。
+
+## 修法
+
+- `ArchigenxHouses.place()` 新增 `facing` 入参：在 Plan 层用 `PlanRotation.rotateClockwise()` 把门口旋转到指定方向。
+- 该旋转是 state-aware 的：门 / 楼梯 / 方块朝向（含 `DoorBlock.FACING`）随位置一起转，不是只挪坐标。
+- 删除了坐标级随机变体；外观 variety 由种子与模板提供，不再靠乱转。
+- `CityLayout.buildHouse()` 把 `house.doorFacing()` 换算成方向索引（北 0 / 东 1 / 南 2 / 西 3）传进去。
+- 无临街上下文的调用方（测试、预烘焙）走 `defaultFacing()`，保持确定性回放。
+
+## 验收
+
+- GameTest `archigenx_door_faces_road`：tier 1–4 × facing 0–3 共 16 组，断言每个门块的朝向轴与道路轴一致，且至少一个门落在房屋主体朝路的那一半（防止整体反转）。
+- 视觉判据见下方机位：门口一侧应正对街道，台阶接上门。
+
+## 相关文件
+
+- `src/main/java/com/yumo233/worldbox/build/ArchigenxHouses.java`
+- `src/main/java/com/yumo233/worldbox/build/CityLayout.java`
+- `src/main/java/com/yumo233/worldbox/gametest/ArchigenxHouseGameTest.java`
