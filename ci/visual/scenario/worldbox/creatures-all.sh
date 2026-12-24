@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
 # worldbox 专属场景：真身（六物种 / 人）的<b>近景</b>（Item 548 的验收图）。
 #
-# 与 Item 211 场景（creatures-bodies）的关系：判据框架完全一致（几何关系，不是像素差分），
-# 差别是物种范围：这里把六个生物物种各拍一张近景（含 548 修复的蝗虫 / 鼠 / 野猪），
-# 居民部分沿用原场景。贴图本身有没有镂空 / 缺体块是渲染正确性（靠代码同源配对 + 纪律测试保证），
-# 判据负责把「每只都进了画面、机位够近、没拍到黑帧」钉死。
+# 判据框架（Item 548 返工后的收紧版）：每个目标拍三张同机位的图，A/B 差分出「真身掩膜」：
+#   <name>-on.png      真身在（A）
+#   <name>-on-dup.png  隔 3 秒连拍（量噪声底，画面应基本一致）
+#   <name>-off.png     把该目标从画面里移除（B）
+# 三张之间相机一步都不动，所以 A 与 B 的差分像素就是这批真身实际落在屏幕上的投影；
+# 差分质心落在画面中央、且差异像素够多，才是「真身确实被渲染进视锥正中」的像素级证据。
+# 旧门禁只查非黑比例与世界距离，天空加云照样过，证明不了这件事（监工打回过一次）。
 #
 # 要证明的：
-#   ① 野兽真身的身体在世界里画得出来、朝向跟着走的方向 —— 宽景（≥3 只 + 城同框）+ 近景；
-#   ② 居民真身的身体画得出来、朝向不是原来那个永久冻住的随机角 —— 宽景 + 近景。
+#   ① 六物种（sheep/wolf/bandit/locust/rat/boar）各自的近景：贴图与模型层同源配对后
+#      身体画得出来、没镂空洞、没缺体块（548 修的就是这件事）；
+#   ② 居民宽景 + 近景：居民真身画得出来、朝向跟着走的方向。
 #
-# 四张图，机位每次按「刚查到的实体坐标」算，不靠人手试：
-#   beasts-wide.png    野兽宽景：数只羊 + 城同框，看得出它们在地面上
-#   beasts-close.png   野兽近景：约 5 格，看得清体形与朝向
-#   humans-wide.png    居民宽景：城门口一群人 + 城同框
-#   humans-close.png   居民近景：约 4 格，看得清体形与朝向
+# 移除手法（两类目标不同，别混）：
+#   野兽：生物真身只在模拟层 tick 时生成（`sim tick`），服务端 tick 不补生成，
+#         所以直接 `kill @e[type=worldbox:<物种>_creature]`，确定性，不用冻世界；
+#   居民：居民真身由服务端 tick 每 20 tick 扫一次补生成，杀了会立刻被补回来，
+#         所以先 `/tick freeze` 冻住服务端，再把居民整体挪到相机背后（yaw 90 朝 -X，
+#         +200X 就在玩家背后），实测归零才拍 B，最后 `/tick unfreeze` 还原。
 #
-# 判据在 creatures-bodies-gate.sh。**本脚本不看图**，只把「相机在哪、目标在哪、
-# 目标在不在视锥里」算出来落盘给判据 —— 判据判的是几何关系，不是像素差分。
+# 判据在 creatures-all-gate.sh（配 entity_mask.py 算差分掩膜）。**本脚本不看图**，
+# 只负责把相机摆好、把 A/dup/B 三张拍下来、把几何读数落盘。
 #
-# 用法：ci/visual/scenario/worldbox/creatures-bodies.sh [输出目录]
+# 用法：visual.yml 的 scene=worldbox/creatures-all [输出目录]
 set -uo pipefail
 
 # [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
@@ -114,6 +119,8 @@ count_near_r() { # <实体 id> <半径> → 0..N
 
 # 实体锚定分镜：<名字> <实体 id> <back> <up> <aim_up>
 # 相机眼高 1.62：pitch = atan2(up + 1.62 - aim_up, back)，正俯角向下看身体中心。
+#（Minecraft 的 pitch **正值才是向下看**：三轮返工前这里写成 tp ... 90 -$pitch，
+# 相机于是朝天，六张近景拍出来一屏天空加云 —— 改回 90 $pitch。）
 # 相机处（以及再往上 2 格）必须是空气，靠「条件成立才跑会打日志的指令」判，不读命令输出。
 entity_shot() {
     local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
@@ -125,7 +132,7 @@ entity_shot() {
     while [ "$tries" -lt 3 ]; do
         vb_server_cmd "/execute as @a[limit=1] at @s at @e[type=worldbox:$id,distance=..64,limit=1,sort=nearest] run tp @s ~ ~ ~" >/dev/null 2>&1
         sleep 2
-        vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 -$pitch" >/dev/null 2>&1
+        vb_server_cmd "/execute as @a[limit=1] at @s run tp @s ~$back ~$up ~ 90 $pitch" >/dev/null 2>&1
         sleep 3
         hit=$(count_near_r "$id" 10)
         [ "${hit:-0}" -ge 1 ] && break
@@ -209,6 +216,11 @@ air_at() { # <x> <y> <z>
     srv "/execute in worldbox:sandbox unless block $x $y $z minecraft:air run worldbox sim creatures" >/dev/null 2>&1
     if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then printf 0; return 0; fi
     printf ''
+}
+
+# 只拍一张、相机一步都不动：A/B 差分的「连拍」与「不在」两张专用。
+raw_shot() { # <名字>
+    shot_valid "${1}.png"
 }
 
 # 机位：从目标沿 (dx,dz) 方向后退 back 格、抬高 up 格，朝目标看。
@@ -409,19 +421,36 @@ srv '/worldbox ui panel off'
 echo
 echo "== 野兽：逐物种近景 =="
 # 先把玩家迁到羊群落点上空，让区块与实体流式加载。
-# 在落点上把六个物种各放 2 只（显式坐标，成群半径 2 格）。
 tp 671 100 640 90 30
 sleep 10
-for SP in sheep wolf bandit locust rat boar; do
-    srv "/worldbox sim creatures spawn $SP 2 671 640"
-done
-srv '/worldbox sim tick 1'
 srv '/execute in worldbox:sandbox run time set 6000'
 sleep 4
 
+# 每个物种一台戏，三张同机位：A=真身在 / dup=隔 3 秒连拍（量噪声底）/ B=杀光该物种。
+# 三张之间相机一步都不动（raw_shot 不 tp），所以差分只反映「这批真身画不画在画面里」；
+# 差分质心落在画面中央，才是「真身被渲染进视锥正中」的像素级证据（旧门禁证明不了这件事）。
+# 机位按体形给：小个子（蝗虫 / 鼠）贴近拍，不然在画面里只占一条缝。
 for SP in sheep wolf bandit locust rat boar; do
-    entity_shot "creature-${SP}-close" "${SP}_creature" 5.52 2.99 0.65
+    case $SP in
+        sheep)  BACK=4.0; UP=2.4; AIM=0.65 ;;
+        wolf)   BACK=4.0; UP=2.2; AIM=0.60 ;;
+        bandit) BACK=4.0; UP=2.6; AIM=1.00 ;;
+        locust) BACK=2.5; UP=1.4; AIM=0.35 ;;
+        rat)    BACK=2.0; UP=1.0; AIM=0.20 ;;
+        boar)   BACK=3.0; UP=1.8; AIM=0.50 ;;
+    esac
+    srv "/worldbox sim creatures spawn $SP 2 671 640"
+    sleep 1
+    srv '/worldbox sim tick 1'
+    sleep 3
+    entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
+    sleep 3
+    raw_shot "creature-${SP}-close-on-dup"
+    srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
+    sleep 2
+    raw_shot "creature-${SP}-close-off"
+    note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
 done
 
 note "creatures_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
@@ -443,10 +472,36 @@ if [ -n "$CITY" ]; then
     note "humans_wide_count $(read_log '\[worldbox\] residents count: ' 'execute in worldbox:sandbox run worldbox residents count')"
 fi
 # 截图改为实体锚定（ent_pos 的 data get 回文本不对外暴露）。
-entity_shot humans-wide human_resident 7.0 5.0 0.9
-note "humans_wide_near $(count_near human_resident)"
-entity_shot humans-close human_resident 5.0 4.0 0.9
-note "humans_close_near $(count_near human_resident)"
+# 居民和野兽不同：每 20 tick（1 秒）一次扫描就补生成，杀了 / 移走马上被补回来，
+# 所以「不在」那张不能靠杀。改用 /tick freeze 停掉服务端 tick（补生成是服务端 tick 事件），
+# 再把居民整体挪到画面外 200 格，拍完立刻解冻 —— 相机全程不动，差分只反映这批居民。
+humans_pair() { # <名字> <back> <up> <aim_up>
+    local name="$1" back="$2" up="$3" aim="$4"
+    entity_shot "$name-on" human_resident "$back" "$up" "$aim"
+    note "${name//-/_}_near $(count_near human_resident)"
+    sleep 3
+    raw_shot "$name-on-dup"
+    srv '/tick freeze'
+    sleep 1
+    # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
+    # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
+    local t=0 c
+    while [ "$t" -lt 4 ]; do
+        srv '/execute in worldbox:sandbox run execute as @e[type=worldbox:human_resident] at @s run tp @s ~200 ~ ~'
+        sleep 1
+        c=$(count_near human_resident)
+        [ "${c:-1}" -eq 0 ] && break
+        t=$((t+1))
+        note "${name//-/_}_off_retry $t near=$c"
+    done
+    raw_shot "$name-off"
+    note "${name//-/_}_off_count $(count_near human_resident)"
+    srv '/tick unfreeze'
+    sleep 4
+}
+
+humans_pair humans-wide 6.0 4.2 0.9
+humans_pair humans-close 5.0 4.0 0.9
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
 echo "== 几何读数 =="
