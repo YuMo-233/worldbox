@@ -433,9 +433,9 @@ if [ -n "$CITY" ]; then
     note "humans_wide_count $(read_log '\[worldbox\] residents count: ' 'execute in worldbox:sandbox run worldbox residents count')"
 fi
 # 截图改为实体锚定（ent_pos 的 data get 回文本不对外暴露）。
-entity_shot humans-wide human_resident 7.36 3.13 0.9
+entity_shot humans-wide human_resident 7.0 5.0 0.9
 note "humans_wide_near $(count_near human_resident)"
-entity_shot humans-close human_resident 5.52 2.0 0.9
+entity_shot humans-close human_resident 5.0 4.0 0.9
 note "humans_close_near $(count_near human_resident)"
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
