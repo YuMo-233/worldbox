@@ -6,8 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.yumo233.worldbox.order.PlanGate;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.plan.AiPlan;
 
 /**
  * 生产用的计划卡通道：把一句话下令的大动作真的交成一张会弹的计划卡。
@@ -24,12 +24,12 @@ public final class YumoaiPlanGate implements PlanGate {
 
     @Override
     public void submit(PlanRequest request) {
-        AiPlan plan = new AiPlan();
+        ApiPlan plan = new ApiPlan();
         plan.summary = request.summary();
         plan.risk = request.risk();
         plan.steps = new ArrayList<>();
         for (String step : request.steps()) {
-            plan.steps.add(new AiPlan.Step(step, step));
+            plan.steps.add(new ApiPlan.Step(step, step));
         }
         YumoAiTools.Outcome outcome = YumoAiTools.submitPlan(plan.toJson());
         if (!outcome.ok) {

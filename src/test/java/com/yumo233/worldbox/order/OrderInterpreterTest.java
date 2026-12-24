@@ -15,8 +15,8 @@ import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
 import com.yumo233.worldbox.advisor.PlanConfirm;
 import com.yumo233.worldbox.advisor.YumoaiPlanGate;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
@@ -530,7 +530,7 @@ class OrderInterpreterTest {
         // 并且暂存同步落下，玩家点「就这么干」后能按这份参数执行。
         PlanConfirm.stash(null);
         YumoAiTools.setPlanListener(plan -> { });
-        List<AiPlan> cards = new ArrayList<>();
+        List<ApiPlan> cards = new ArrayList<>();
         YumoAiTools.setPlanCardListener(cards::add);
         try {
             FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));

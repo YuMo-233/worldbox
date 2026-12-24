@@ -10,8 +10,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.order.PlanGate;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.plan.AiPlan;
 
 /**
  * Item 677：一句话下令的大动作必须真的交出一张会弹的计划卡。
@@ -22,7 +22,7 @@ import com.yumo233.yumoai.plan.AiPlan;
  */
 class YumoaiPlanGateTest {
 
-    private final List<AiPlan> cards = new ArrayList<>();
+    private final List<ApiPlan> cards = new ArrayList<>();
 
     @AfterEach
     void tearDown() {
@@ -41,7 +41,7 @@ class YumoaiPlanGateTest {
                 "动用军队，开打后收不回"));
 
         assertEquals(1, cards.size(), "大动作必须交出一张计划卡，而不是只 stash");
-        AiPlan card = cards.get(0);
+        ApiPlan card = cards.get(0);
         assertEquals("攻打「东南城」", card.summary, "卡片标题要是玩家看得懂的一句话");
         assertEquals(1, card.steps.size(), "步骤要原样带到卡片上");
         assertEquals("第 1/1 步：给第 7 军下令攻打「东南城」", card.steps.get(0).title);
