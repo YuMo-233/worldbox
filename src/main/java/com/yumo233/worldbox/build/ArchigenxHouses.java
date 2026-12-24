@@ -13,6 +13,8 @@ import java.util.concurrent.Future;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import com.archigenx.gen.Assembly;
@@ -344,24 +346,23 @@ public final class ArchigenxHouses {
             if (b.z < minZ) minZ = b.z;
             if (b.z > maxZ) maxZ = b.z;
         }
-        // 优先信生成器给的 entrance 下标：它指向门口方块本身，不必再按 kind 复核
-        // （kind 串不在我们的契约里，硬比 Assembly.DOOR 反而可能误判）。entrance 越界才退到扫 DOOR 方块。
-        Assembly.McBlock door = null;
-        int ei = plan.entranceIndex();
-        if (ei >= 0 && ei < blocks.size()) {
-            door = blocks.get(ei);
-        }
-        if (door == null) {
-            door = null;
-            for (Assembly.McBlock b : blocks) {
-                if (Assembly.DOOR.equals(b.kind)) {
-                    door = b;
-                    break;
-                }
-            }
-        }
+        Assembly.McBlock door = doorOf(plan);
         if (door == null) {
             return FACE_SOUTH;
+        }
+        // 首选门方块自身的 FACING：与渲染口径一致，不会被占地 bbox 里的外凸/台基带偏
+        // （只按最近边推断时，tier1 朝南的门被读成朝西，整栋多转 90°，门就侧对了路）。
+        try {
+            BlockState st = Generator.previewState(door);
+            if (st != null && st.getBlock() instanceof DoorBlock) {
+                Direction d = st.getValue(DoorBlock.FACING);
+                if (d == Direction.NORTH) return FACE_NORTH;
+                if (d == Direction.EAST) return FACE_EAST;
+                if (d == Direction.SOUTH) return FACE_SOUTH;
+                if (d == Direction.WEST) return FACE_WEST;
+            }
+        } catch (RuntimeException ignored) {
+            // 预览不可用就退回占地启发式
         }
         int dN = door.z - minZ;
         int dS = maxZ - door.z;
@@ -372,6 +373,27 @@ public final class ArchigenxHouses {
         if (nearest == dS) return FACE_SOUTH;
         if (nearest == dW) return FACE_WEST;
         return FACE_EAST;
+    }
+
+    /**
+     * Item 540：取 Plan 里的门口方块。优先信生成器给的 entrance 下标（它指向门口方块本身，
+     * 不必按 kind 复核，kind 串不在我们的契约里）；越界才退到扫 {@link Assembly#DOOR} 方块。
+     */
+    private static Assembly.McBlock doorOf(Generator.Plan plan) {
+        List<Assembly.McBlock> blocks = plan.blocks();
+        if (blocks == null || blocks.isEmpty()) {
+            return null;
+        }
+        int ei = plan.entranceIndex();
+        if (ei >= 0 && ei < blocks.size()) {
+            return blocks.get(ei);
+        }
+        for (Assembly.McBlock b : blocks) {
+            if (Assembly.DOOR.equals(b.kind)) {
+                return b;
+            }
+        }
+        return null;
     }
 
     /** Item 540：把（已朝向对齐的）Plan previewState 成相对锚点的方块列表，state 在该步一次性定格。 */

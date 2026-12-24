@@ -9,6 +9,7 @@ ArchiGenX 生成的房屋此前按种子随机旋转 + 镜像（坐标级变体�
 - `ArchigenxHouses.place()` 新增 `facing` 入参：在 Plan 层用 `PlanRotation.rotateClockwise()` 把门口旋转到指定方向。
 - 该旋转是 state-aware 的：门 / 楼梯 / 方块朝向（含 `DoorBlock.FACING`）随位置一起转，不是只挪坐标。
 - 删除了坐标级随机变体；外观 variety 由种子与模板提供，不再靠乱转。
+- 立面方向不按「最近边」猜，而是读门口方块自己的 `DoorBlock.FACING`：占地 bbox 里的外凸/台基会带偏最近边，曾把朝南的门读成朝西、整栋多转 90°。
 - `CityLayout.buildHouse()` 把 `house.doorFacing()` 换算成方向索引（北 0 / 东 1 / 南 2 / 西 3）传进去。
 - 无临街上下文的调用方（测试、预烘焙）走 `defaultFacing()`，保持确定性回放。
 
