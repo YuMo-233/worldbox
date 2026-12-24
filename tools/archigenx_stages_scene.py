@@ -25,6 +25,9 @@ OUT = os.environ.get("VB_OUT_DIR", "build/cloud-archigenx-stages")
 SHOT_DIR = os.path.join(OUT, "shots")
 SEED = int(os.environ.get("VB_SEED", "20261224"))
 GROW_WAIT = float(os.environ.get("VB_GROW_WAIT", "180"))
+# build info 命令在服务器忙（ house 生成排队）或刚落城还没排上建造时会迟吐/拒答日志行，
+# 单次读 tail 会漏；给一个重试预算，读到该城行为止（命令只读，重发无副作用）。
+BUILD_INFO_WAIT = float(os.environ.get("VB_BUILD_INFO_WAIT", "150"))
 FILL_HALF = 40
 FILL_Y0, FILL_Y1 = 64, 67
 MIN_CITY_GAP = 300
@@ -148,23 +151,28 @@ def wait_growth(cid):
 
 
 def build_info(cid):
-    S.pcmd("worldbox build info %d" % cid)
-    time.sleep(1.2)
-    tail = S.read_tail()
     out = {"plan_blocks": None, "houses_placed": None, "houses_requested": None,
            "first_house": None, "tier": None, "block_count": None}
-    for ln in tail.splitlines():
-        m = BUILD_BLOCKS.search(ln)
-        if m and int(m.group(1)) == cid:
-            out["tier"] = int(m.group(2))
-            out["houses_placed"] = int(m.group(3))
-            out["houses_requested"] = int(m.group(4))
-            out["block_count"] = int(m.group(5))  # BUILD_BLOCKS 第 5 组=方块数（原 group(6) 越界，云端 scene 步骤 IndexError）
-        h = FIRST_HOUSE.search(ln)
-        if h:
-            out["first_house"] = {"minX": int(h.group(3)), "minZ": int(h.group(4)),
-                                  "cx": int(h.group(5)), "cz": int(h.group(6)),
-                                  "y": int(h.group(7)), "door": h.group(8)}
+    deadline = time.time() + BUILD_INFO_WAIT
+    while time.time() < deadline:
+        try:
+            S.pcmd("worldbox build info %d" % cid)
+        except Exception:
+            pass  # 单次命令失败不算数，预算内重试
+        time.sleep(1.2)
+        for ln in S.read_tail().splitlines():
+            m = BUILD_BLOCKS.search(ln)
+            if m and int(m.group(1)) == cid:
+                out["tier"] = int(m.group(2))
+                out["houses_placed"] = int(m.group(3))
+                out["houses_requested"] = int(m.group(4))
+                out["block_count"] = int(m.group(5))  # BUILD_BLOCKS 第 5 组=方块数（原 group(6) 越界，云端 scene 步骤 IndexError）
+                h = FIRST_HOUSE.search(ln)
+                if h:
+                    out["first_house"] = {"minX": int(h.group(3)), "minZ": int(h.group(4)),
+                                          "cx": int(h.group(5)), "cz": int(h.group(6)),
+                                          "y": int(h.group(7)), "door": h.group(8)}
+                return out
     return out
 
 
