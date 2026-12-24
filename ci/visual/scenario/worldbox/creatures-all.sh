@@ -371,6 +371,8 @@ sleep 4
 for SP in sheep wolf bandit locust rat boar; do
     P=$(ent_pos "${SP}_creature")
     note "creature_${SP}_pos ${P:-（查不到）}"
+    # 诊断：ent_pos 查不到时把命令的原始回包记下来（定位是命令失败还是日志解析问题，548 排查）
+    note "creature_${SP}_probe $(vb_server_cmd "execute as @a[limit=1] at @s run data get entity @e[type=worldbox:${SP}_creature,distance=..64,limit=1,sort=nearest] Pos" 2>&1 | head -c 500)"
     if [ -z "$P" ]; then
         note "creature_${SP}_close_frustum no 0.0 0.0"
         note "creature_${SP}_close_center no 0.00 0.00 0.0"
