@@ -1212,15 +1212,11 @@ public final class CityBuilder {
                 if (wx < x0 || wx > x1) {
                     continue;
                 }
-                // 上下界同时参考「实时区块地表 WORLD_SURFACE」和「规划缓存地形」，取更宽窗口：
-                // 测试用 setBlock 立树、且城市建造会改地表，缓存地形可能和实际落点差几格；
-                // 只按缓存地形定界会把坐在实际地表上的树根（窗下界以下）漏掉。
-                // 上界取两者较高值、下界取两者较低值再下探一格扫描高度，树落在哪个地表都被覆盖。
+                // 扫描上下界都按「规划时的缓存地形」来定，不读区块高度图：
+                // 树根坐在缓存地表上，下界这一格也要扫到。
                 int ground = rec.terrain.groundY(wx, wz);
-                int surf = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
-                int top = Math.min(Math.max(surf - 1, ground), CityLayout.MAX_Y - 1);
-                int floor = Math.max(0, Math.min(ground, surf - 1) - VEGETATION_SCAN_HEIGHT);
-                for (int y = top; y > floor; y--) {
+                int top = Math.min(ground + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
+                for (int y = top; y >= ground; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
                         continue;
@@ -1237,7 +1233,18 @@ public final class CityBuilder {
                     if (owner != null && owner != rec.cityId) {
                         continue;   // 已经归别的城了
                     }
-                    state.queue.addLast(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
+                    // 扫到就当场清，不走队列：队列里排着城规划的十几万条，按时间预算
+                    // 慢吞吞推进，大范围（1024 档）下这棵树可能拖过清树帧上限还留着。
+                    // 区块此刻已上线（getChunkNow 拿到的），直接落笔最稳；记账照旧，拆城能还原。
+                    if (!level.setBlock(pos.set(lx, y, lz), air, flagsFor(air))) {
+                        continue;   // 落笔失败（极少）：下一 tick 扫到还会重试
+                    }
+                    rec.original.putIfAbsent(key, state0);
+                    rec.placed.put(key, air);
+                    state.owner.put(key, rec.cityId);
+                    state.dirty = true;
+                    // 地表少了棵树，城占地高度图要跟着重发（和 drain 落笔后同口径）。
+                    CityPlateRefresher.markDirty();
                 }
             }
         }
