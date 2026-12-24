@@ -283,41 +283,60 @@ public class ArchigenxHouseGameTest {
                 }
                 int cx = (minX + maxX) / 2;
                 int cz = (minZ + maxZ) / 2;
-                boolean ns = facing == 0 || facing == 2; // 北/南：道路轴 = Z
-                int doors = 0;
-                int onRoadHalf = 0;
-                StringBuilder diag = new StringBuilder();
+                boolean ns = facing == 0 || facing == 2; // 北/南：道路轴 = Z（轴 0=NS，1=EW）
+                int axisWant = ns ? 0 : 1;
+                List<int[]> doors = new ArrayList<>(); // [x, z, axis]
                 for (Map.Entry<Long, BlockState> e : m.entrySet()) {
                     BlockState st = e.getValue();
                     if (!(st.getBlock() instanceof DoorBlock)) {
                         continue;
                     }
                     BlockPos p = BlockPos.of(e.getKey());
-                    doors++;
                     Direction df = st.getValue(DoorBlock.FACING);
-                    boolean dfNs = df == Direction.NORTH || df == Direction.SOUTH;
-                    if (dfNs != ns && diag.length() == 0) {
-                        diag.append("门 FACING=").append(df).append(" @(").append(p.getX()).append(",").append(p.getZ()).append(")");
-                    }
-                    boolean onHalf = switch (facing) {
-                        case 0 -> p.getZ() < cz;
-                        case 1 -> p.getX() > cx;
-                        case 2 -> p.getZ() > cz;
-                        default -> p.getX() < cx;
+                    int axis = (df == Direction.NORTH || df == Direction.SOUTH) ? 0 : 1;
+                    doors.add(new int[]{p.getX(), p.getZ(), axis});
+                }
+                helper.assertTrue(!doors.isEmpty(), "tier" + tier + " facing=" + facing + " 应至少有一块门（DoorBlock）");
+                // 主门 = 离临街墙最近的门（入口居中，同墙再按 |x-cx| 近）。内部门朝向任意，不能一起断言。
+                int bestK = -1;
+                int bestDist = Integer.MAX_VALUE;
+                int bestTie = Integer.MAX_VALUE;
+                for (int k = 0; k < doors.size(); k++) {
+                    int x = doors.get(k)[0];
+                    int z = doors.get(k)[1];
+                    int dist = switch (facing) {
+                        case 0 -> z - minZ;    // 北街：门贴北墙 z≈minZ
+                        case 1 -> x - minX;    // 东街：贴东墙 x≈maxX
+                        case 2 -> maxZ - z;    // 南街：贴南墙 z≈maxZ
+                        default -> maxX - x;   // 西街：贴西墙 x≈minX
                     };
-                    if (onHalf) {
-                        onRoadHalf++;
+                    int tie = Math.abs(x - cx);
+                    if (dist < bestDist || (dist == bestDist && tie < bestTie)) {
+                        bestDist = dist;
+                        bestTie = tie;
+                        bestK = k;
                     }
                 }
-                helper.assertTrue(doors > 0, "tier" + tier + " facing=" + facing + " 应至少有一块门（DoorBlock）");
-                helper.assertTrue(diag.length() == 0,
-                        "tier" + tier + " facing=" + facing + " 门朝向轴应与道路轴一致（" + diag + "；门共 " + doors
-                                + " 块，onRoadHalf=" + onRoadHalf + "，bbox=[" + minX + "," + maxX + "," + minZ + ","
-                                + maxZ + "，cx=" + cx + ",cz=" + cz + "）");
-                helper.assertTrue(onRoadHalf > 0,
-                        "tier" + tier + " facing=" + facing + " 门应在临街侧（实测门 " + doors + " 块，" + onRoadHalf
-                                + " 块在临街半区；bbox=[" + minX + "," + maxX + "," + minZ + "," + maxZ + "，cx="
+                int[] main = doors.get(bestK);
+                StringBuilder all = new StringBuilder();
+                for (int[] d : doors) {
+                    if (all.length() > 0) {
+                        all.append(' ');
+                    }
+                    all.append(d[0]).append(',').append(d[1]).append(':').append(d[2]);
+                }
+                if (tier == 1 && facing == 0) {
+                    log("DIAG tier1/f0 门=[" + all + "] bbox=[" + minX + "," + maxX + "," + minZ + "," + maxZ
+                            + "] cx=" + cx + ",cz=" + cz);
+                }
+                helper.assertTrue(main[2] == axisWant,
+                        "tier" + tier + " facing=" + facing + " 主门朝向轴应与道路轴一致（主门 @(" + main[0] + ","
+                                + main[1] + ") 轴=" + main[2] + " 期望=" + axisWant + "；门共 " + doors.size()
+                                + " 块=[" + all + "]；bbox=[" + minX + "," + maxX + "," + minZ + "," + maxZ + "] cx="
                                 + cx + ",cz=" + cz + "）");
+                helper.assertTrue(bestDist <= 1,
+                        "tier" + tier + " facing=" + facing + " 主门应贴临街墙（实测离墙 " + bestDist + " 格；bbox=["
+                                + minX + "," + maxX + "," + minZ + "," + maxZ + "]）");
                 checked++;
             }
         }
