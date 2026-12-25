@@ -242,7 +242,25 @@ public class SandboxTerrainBiomeGameTest {
             boolean hasPlains = kinds.containsKey(Biomes.PLAINS);
             boolean hasForest = kinds.containsKey(Biomes.FOREST);
             boolean hasDesert = kinds.containsKey(Biomes.DESERT);
-            if (ratio >= LAND_RATIO_MIN && hasPlains && hasForest && hasDesert) {
+            if (ratio < LAND_RATIO_MIN || !hasPlains || !hasForest || !hasDesert) {
+                continue;
+            }
+            // 水体列下限的群系代理：±96 窗口里 ocean/river 列数，与门禁水体计数同窗口同步长。
+            int waterLike = 0;
+            for (int z = -DETAIL_HALF; z < DETAIL_HALF; z += DETAIL_STRIDE) {
+                for (int x = -DETAIL_HALF; x < DETAIL_HALF; x += DETAIL_STRIDE) {
+                    var holder = biomeSource.getNoiseBiome(
+                            QuartPos.fromBlock(x),
+                            QuartPos.fromBlock(BIOME_SAMPLE_Y),
+                            QuartPos.fromBlock(z),
+                            sampler);
+                    var key = holder.unwrapKey().orElse(null);
+                    if (key != null && !isLand(key)) {
+                        waterLike++;
+                    }
+                }
+            }
+            if (waterLike >= WATER_COLUMN_MIN) {
                 return new LandSeed(candidate, ratio);
             }
         }
