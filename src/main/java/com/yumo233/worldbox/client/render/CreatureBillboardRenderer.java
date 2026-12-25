@@ -7,8 +7,8 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import org.joml.Matrix4f;
 
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -26,9 +26,10 @@ import net.minecraft.resources.ResourceLocation;
  * 无论相机绕多少度，这块 sprite 在屏幕上都是正的、不被投影压扁。</p>
  *
  * <p><b>贴图与亮度</b>：贴图是 64×64 的 emoji PNG（带 alpha，透明处直接裁掉），走
- * {@link RenderType#entityCutoutNoCull}（不剔除、不做深度偏移），光照一律
- * {@link LightTexture#FULL_BRIGHT}——emoji 本色要看得清，云端像素门禁也靠「渲染像素 ≈ 源
- * PNG 像素」做强判据。顶点 UV 与四边形一一对应，emoji 在屏幕上不镜像、不倒置。</p>
+ * {@link RenderType#entityCutoutNoCull}（不剔除、不做深度偏移），光照取实体所在世界的
+ * 光照坐标（{@link #getPackedLightCoords}）——和羊 / 狼 / 强盗这些 3D 模型同一套明暗，
+ * 白天就是本色，云端像素门禁靠「渲染像素 ≈ 源 PNG 像素」做强判据。顶点 UV 与四边形一一
+ * 对应，emoji 在屏幕上不镜像、不倒置。</p>
  *
  * <p><b>不碰几何</b>：这里没有模型层、没有自建 UV 数值、没有手搭体块——几何就是四边形本身，
  * 与 {@code CreatureRenderDisciplineTest} 守的「几何只能由原版模型层给」是两拨物种，各守各的
@@ -72,6 +73,9 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
         Matrix4f matrix = poseStack.last().pose();
         VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(this.getTextureLocation(entity)));
         int argb = 0xFFFFFFFF;
+        // 全亮：billboard sprite 要始终显示贴图本色，不随实体所在世界光的明暗变化。
+        // 之前用 getPackedLightCoords（实体位置的世界光），手搭 quad 取出的 lightmap 偏暗，
+        // emoji 被压成近黑剪影；FULL_BRIGHT（blockLight=15/skyLight=15）绕开那条路。
         int light = LightTexture.FULL_BRIGHT;
 
         // 四个角按「左上 → 右上 → 右下 → 左下」顺序铺，UV 与角一一对应：
