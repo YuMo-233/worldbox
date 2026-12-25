@@ -68,6 +68,10 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
     @Override
     public void render(CreatureEntity entity, float entityYaw, float partialTick,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        // Item 548：画面门禁的 off 帧——翻客户端「不画生物」开关时直接跳过，模拟状态一动不动。
+        if (CreatureRenderSuppression.hideCreatures()) {
+            return;
+        }
         float side = Math.max(this.profile.width(), this.profile.height()) * SPRITE_SCALE;
         float half = side / 2.0F;
         if (!this.loggedFirstRender) {

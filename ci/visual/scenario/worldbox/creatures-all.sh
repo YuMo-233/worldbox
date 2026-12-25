@@ -454,14 +454,17 @@ for SP in sheep wolf bandit locust rat boar; do
     entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
     raw_shot "creature-${SP}-close-on-dup"
-    # 解冻再杀：服务器 tick 冻住时 kill 的回包会排队不刷新，趁冻着拍「不在」那张拿到的是
-    # 上一帧的残影（狼 off 与 on 几乎重合，frac 从 0.069 塌到 0.023）。dup 要冻（压噪声），
-    # off 必须解冻后拍（客户端才把击杀渲染进去）。
-    srv '/tick unfreeze'
-    srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
+    # Item 548：off 帧改用客户端渲染开关，不再杀实体。
+    # 旧法（kill @e[type=...]）对 sandbox 模拟层实体无效：readout 实测每个物种 off_count 恒=2，
+    # 冻世界停 tick 不停模拟层，kill / tp 都动不了这批实体，on≈off，差分退化成噪声（rat 实测 0.0）。
+    # 新法：翻 /worldbox probe296 rendercreatures 0（只影响客户端渲染，模拟状态一动不动），
+    # 同机位再拍一张——相机 / 世界 / 实体全没变，差分才是真·渲染差分。拍完立刻翻回 1。
+    cli '/worldbox probe296 rendercreatures 0'
     sleep 2
     raw_shot "creature-${SP}-close-off"
     note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
+    cli '/worldbox probe296 rendercreatures 1'
+    sleep 1
     # 解冻：下一轮 spawn 需要世界正常跑（sim tick 1 才刷得动新真身）。
     srv '/tick unfreeze'
 done
@@ -498,30 +501,14 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     entity_shot "$name-on" human_resident "$back" "$up" "$aim"
     note "${name//-/_}_near $(count_near human_resident)"
     raw_shot "$name-on-dup"
-    # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
-    # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
-    # 冻结期间是否「每 tick 补生成」取决于冻结点的 tickCount 是不是 20 的倍数：是则扫描
-    # 每 tick 都跑，挪走的人会被立刻补回；不是则整个冻结期间一次都不跑，挪走就留得住。
-    # 实测旧写法解冻 sleep 2（=40 tick ≡ 0 mod 20）相位恒等于冻结点，重试 4 次全落回原相位，
-    # 居民一次都没清空。改成解冻 sleep 1.5（=30 tick ≡ 10 mod 20），相位必然偏移，
-    # 再冻一次就落到「不补生成」的相位，挪走即确定性留得住。
-    local t=0 c
-    while [ "$t" -lt 5 ]; do
-        srv '/execute in worldbox:sandbox run execute as @e[type=worldbox:human_resident] at @s run tp @s ~200 ~ ~'
-        sleep 1
-        c=$(count_near human_resident)
-        [ "${c:-1}" -eq 0 ] && break
-        t=$((t+1))
-        note "${name//-/_}_off_retry $t near=$c"
-        srv '/tick unfreeze'
-        sleep 1.5
-        srv '/tick freeze'
-        sleep 1
-    done
-    # off 必须解冻后拍：冻着拍拿到的可能是没把「居民挪走」渲染进去的残帧（和狼 off 一个坑）。
-    srv '/tick unfreeze'
+    # Item 548：off 帧改用客户端渲染开关（同野兽）。旧法把居民整体 tp 到 +200X 再数归零，
+    # 但模拟层每 20 tick 补生成会把居民放回原位（readout 实测 off_count 恒=64，重试 5 次
+    # 一次都没清空）。新法只翻渲染开关：模拟状态一动不动，同机位差分才是真·渲染差分。
+    cli '/worldbox probe296 rendercreatures 0'
+    sleep 2
     raw_shot "$name-off"
     note "${name//-/_}_off_count $(count_near human_resident)"
+    cli '/worldbox probe296 rendercreatures 1'
     srv '/tick unfreeze'
     sleep 4
 }

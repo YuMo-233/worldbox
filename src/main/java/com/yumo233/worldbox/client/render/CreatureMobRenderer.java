@@ -3,7 +3,9 @@ package com.yumo233.worldbox.client.render;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.entity.CreatureProfiles;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.resources.ResourceLocation;
@@ -35,5 +37,21 @@ public class CreatureMobRenderer extends MobRenderer<CreatureEntity, EntityModel
     @Override
     public ResourceLocation getTextureLocation(CreatureEntity entity) {
         return this.profile.texture();
+    }
+
+    /**
+     * Item 548：画面门禁 off 帧——客户端「不画生物」开关打开时直接跳过，模拟状态一动不动。
+     *
+     * <p>门禁拿同机位「有 / 无生物」两张图做差分，证明真身画进了画面；旧法靠服务端挪走 /
+     * 杀掉实体，对 sandbox 模拟层实体不生效（{@code /tp}、{@code kill} 都动不了），
+     * 差分退化成噪声。这里改成纯客户端跳绘制。</p>
+     */
+    @Override
+    public void render(CreatureEntity entity, float entityYaw, float partialTick,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        if (CreatureRenderSuppression.hideCreatures()) {
+            return;
+        }
+        super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight);
     }
 }
