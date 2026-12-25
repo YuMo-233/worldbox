@@ -12,8 +12,14 @@
 它就是掩膜里最大的一块 emoji 色区域。
 
 用法：billboard_check.py <on.png> <off.png> <ref.png> [--thr 25] [--mag-max 0.02]
-                    [--color-max 45] [--aspect-max 0.30] [--color-near 100] [--min-px 128]
+                   [--color-max 45] [--aspect-max 0.30] [--color-near 100] [--min-px 128]
+                    [--color-near 100] [--min-px 128] [--anchor u,v]
 退出码 0 = 全绿；1 = 红（原因会打印出来）。
+
+--anchor u,v：实体投影在屏幕上的归一化偏移（0 = 画面正中，口径与场景脚本的
+creature_*_close_center 读数一致）。给了它，紧簇搜索窗就钉在实体投影附近
+（横向 ±0.10 宽、纵向脚底向上 0.30 高到向下 0.05 高），把草地 / 泥土 / 游荡
+生物的撞色干扰整个排除在外 —— 这是收紧，不是放宽。不给则退回 --window 全窗。
 """
 import argparse
 import sys
@@ -106,6 +112,8 @@ def main(argv):
                     help="像素 RGB 与 emoji 均值的欧氏距离上限，超出不算 sprite 本体")
     ap.add_argument("--min-px", type=int, default=150,
                     help="紧簇最少像素数，低于它判 sprite 没画出来")
+    ap.add_argument("--anchor", type=str, default=None,
+                     help="实体投影屏幕偏移 u,v（0=正中），用来把搜索窗钉在实体附近")
     args = ap.parse_args(argv)
 
     args.window = tuple(float(v) for v in args.window.split(","))
@@ -127,8 +135,18 @@ def main(argv):
     full = np.abs(a - b).max(axis=2) > args.thr
     # 只看中央框：与 creatures-all-gate.sh 的 MASK_WIN 同一口径。
     h_full, w_full = full.shape
-    x0, x1 = int(w_full * args.window[0]), int(w_full * args.window[1])
-    y0, y1 = int(h_full * args.window[2]), int(h_full * args.window[3])
+    # 紧簇搜索窗：给了实体投影锚点就钉在它附近（收紧），否则退回中央全窗。
+    if args.anchor is not None:
+        au, av = (float(v) for v in args.anchor.split(","))
+        ax = w_full / 2.0 + au * w_full
+        ay = h_full / 2.0 + av * h_full
+        x0 = int(max(0, ax - 0.10 * w_full)); x1 = int(min(w_full, ax + 0.10 * w_full))
+        y0 = int(max(0, ay - 0.30 * h_full)); y1 = int(min(h_full, ay + 0.05 * h_full))
+        win_desc = "anchor(%.0f,%.0f)->%d,%d,%d,%d" % (ax, ay, x0, x1, y0, y1)
+    else:
+        x0, x1 = int(w_full * args.window[0]), int(w_full * args.window[1])
+        y0, y1 = int(h_full * args.window[2]), int(h_full * args.window[3])
+        win_desc = "window"
     mask = np.zeros_like(full)
     mask[y0:y1, x0:x1] = full[y0:y1, x0:x1]
     total = int(mask.sum())
@@ -157,10 +175,10 @@ def main(argv):
     aspect_err = abs(aspect - ref["aspect"]) / max(ref["aspect"], 1e-6)
 
     print("tight=%d mask=%d mean=(%.1f,%.1f,%.1f) ref_mean=(%.1f,%.1f,%.1f) color_dist=%.1f(<=%.1f) "
-          "magenta=%.4f(<=%.3f) bbox=%dx%d aspect=%.3f ref_aspect=%.3f aspect_err=%.3f(<=%.2f)"
+          "magenta=%.4f(<=%.3f) bbox=%dx%d aspect=%.3f ref_aspect=%.3f aspect_err=%.3f(<=%.2f) win=%s"
           % (n, total, mean[0], mean[1], mean[2], ref["mean"][0], ref["mean"][1], ref["mean"][2],
              dist, args.color_max, mag, args.mag_max, w, h, aspect, ref["aspect"], aspect_err,
-             args.aspect_max))
+             args.aspect_max, win_desc))
 
     reasons = []
     if mag > args.mag_max:

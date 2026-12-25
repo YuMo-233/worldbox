@@ -7,6 +7,7 @@ import com.yumo233.worldbox.entity.CreatureProfiles;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.LightTexture;
@@ -86,13 +87,18 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
         // 之前用 getPackedLightCoords（实体位置的世界光），手搭 quad 取出的 lightmap 偏暗，
         // emoji 被压成近黑剪影；FULL_BRIGHT（blockLight=15/skyLight=15）绕开那条路。
         int light = LightTexture.FULL_BRIGHT;
+        // 法线必须与实体着色器拿到的光向对齐。实体切面着色器的 Normal 是**未经 pose 变换**的
+        // 顶点属性，而 Light0/Light1 是渲染系统按相机朝向旋转过的光向；固定写 (0,1,0) 时两个
+        // 点积为负，mix_light 只剩 0.4 环境光，emoji 被压暗。法线也按相机朝向旋转后两点积
+        // 都变正，亮度恢复贴图本色。
+        Vector3f normal = new Vector3f(0.0F, 1.0F, 0.0F).rotate(this.entityRenderDispatcher.cameraOrientation());
 
         // 四个角按「左上 → 右上 → 右下 → 左下」顺序铺，UV 与角一一对应：
         // 本地 +y 是相机的上方（屏幕向上），UV v=0 是贴图顶部 → emoji 正立、不镜像。
-        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
-        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
-        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
-        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
+        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
+        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
+        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
 
         poseStack.popPose();
     }
