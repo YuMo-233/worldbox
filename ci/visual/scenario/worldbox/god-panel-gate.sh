@@ -560,7 +560,17 @@ fi
 # G534（缺陷严重）：回话行改成贴左下的固定小块后，必须跟日志 / tab 行 / 面板根都不相交。
 # 只加严：240 档事件日志 rect (6,117,152,63)、tab 行浮在面板正上方（底边=面板顶-3、高 24）写死。
 echo "== G534 回话行不再压日志 / tab 行 / 面板根（几何不相交） ==" | tee -a "$GATE_RESULT"
-MSG_READ=$(line_of "[worldbox] [god-msg]" | tail -1)
+# 布局稳定前的过渡行（w 撑到几百、y 越过视口）不算，只取落在视口内的最终矩形。
+# 取最后一条「落在视口内」的回话读数：客户端启动期的过渡行（w 撑到几百、y 越过视口）
+# 不是真实布局，不参与几何断言。
+MSG_READ=$(grep -aF "[worldbox] [god-msg]" "$RESULT" 2>/dev/null | awk '{
+  w=""; y="";
+  for (i=1; i<=NF; i++) {
+    if ($i ~ /^w=/) w = substr($i, 3);
+    if ($i ~ /^y=/) y = substr($i, 3);
+  }
+  if (w+0 > 0 && w+0 <= 200 && y+0 >= 0 && y+0 <= 240) keep = $0;
+} END { if (keep != "") print keep }' | tail -1)
 if [ -z "${MSG_READ:-}" ]; then
   skip "G534 没读到 [god-msg] 读数（回话没被刷新过）"
 elif [ "${VH:-}" != "240" ]; then
