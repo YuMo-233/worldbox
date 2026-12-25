@@ -20,7 +20,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.util.math.QuarPos;
+import net.minecraft.core.QuartPos;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -208,7 +208,7 @@ public class SandboxTerrainBiomeGameTest {
         var biomeSource = SandboxBiomeSources.create(server.registryAccess());
         var settings = server.registryAccess()
                 .registryOrThrow(Registries.NOISE_SETTINGS)
-                .getHolder(SandboxDimension.ID);
+                .getHolder(SandboxDimension.ID).orElse(null);
         if (settings == null) {
             throw new IllegalStateException("沙盘噪声设置没注册出来，无法选种子");
         }
