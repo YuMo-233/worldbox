@@ -76,6 +76,13 @@ public class GodDisasterGameTest {
     /** 选点扫描步长：跟 M5GameTest 一个口味，8 格一采样。 */
     private static final int SPOT_STEP = 8;
 
+    /** 铺平地的落点最多试几个：找不到就报错，不在一条 tick 里扫完整张沙拉。 */
+    private static final int MAX_PAD_ATTEMPTS = 64;
+
+    /** 排空地形队列的轮数上限：每轮吃一点时间预算，轮数够下一块半径 10 的圆就能排空。 */
+    private static final int PAD_DRAIN_ROUNDS = 8192;
+
+
     // ---------------------------------------------------------------- 火
 
     /** G498：火点得着、烧掉木料会重发高度图、烧完自己归零。 */
@@ -544,11 +551,16 @@ public class GodDisasterGameTest {
     }
 
     /**
-     * 现造一块半径 {@code radius} 的平地：找一片干的实地，用核心里那条 {@code sculpt flatten}
-     * 把中心列的高度铺满一圈，再按真实方块复核。
+     * 现造一块半径 {@code radius} 的平地：挑一片干的实地，用核心里那条 {@code sculpt flatten}
+     * 把中心列的高度铺满一圈，再复核。
      *
      * <p>512 / 1024 的沙盘是起伏海岸，找不到现成的半径 8 平地；地震的中心列读数又依赖
      * 「这块地原本是平的」，所以只能自己铺。走 {@link SculptService} 就是走产品那条路。</p>
+     *
+     * <p><b>每个落点都必须把队列排空再复核</b>：早先是「提交一个点、只 flush 一轮、读高度图
+     * 判定、不成就换下一个点」，排队没排空的列会一直留在队列里，扫得越久积得越多，server
+     * 线程最终在一条 tick 里卡住（实测 180 秒被 tick 看门狗强杀）。现在每次只捏一个落点、
+     * 排空队列、重新读一次高度图再判定，不成就换下一个，队列不会再跨落点累积。</p>
      */
     private static int[] flatPad(ServerLevel sandbox, SandboxHeightmap map, int radius) {
         int size = SandboxParams.get().size();
@@ -556,8 +568,12 @@ public class GodDisasterGameTest {
         int maxTop = GodTools.maxSurfaceY();
         int margin = radius + 4;
         MinecraftServer server = sandbox.getServer();
+        int attempts = 0;
         for (int z = margin; z < size - margin; z += SPOT_STEP) {
             for (int x = margin; x < size - margin; x += SPOT_STEP) {
+                if (attempts++ >= MAX_PAD_ATTEMPTS) {
+                    break;
+                }
                 int base = map.topSolidAt(x, z);
                 if (base < minTop + 12 || base > maxTop - 12) {
                     continue;
@@ -570,10 +586,15 @@ public class GodDisasterGameTest {
                 if (!submission.ok()) {
                     continue;
                 }
-                for (int i = 0; i < 64 && SculptService.pending(server) > 0; i++) {
+                // 排空再复核：读高度图是异步重发的，没排空就判会读到铺之前的那一版。
+                for (int i = 0; i < PAD_DRAIN_ROUNDS && SculptService.pending(server) > 0; i++) {
                     SculptService.flush(server, 1);
                 }
-                if (flatEnough(sandbox, SandboxHeightmapSender.map(sandbox), x, z, radius, minTop, maxTop)) {
+                if (SculptService.pending(server) > 0) {
+                    throw new AssertionError("平地没铺完，还剩 " + SculptService.pending(server) + " 列");
+                }
+                // 排空后用入参那份高度图判定：flatten 的目标高度取自这份图，复核也读这份图，两边才对得上。
+                if (flatEnough(sandbox, map, x, z, radius, minTop, maxTop)) {
                     return new int[] {x, z};
                 }
             }
@@ -581,6 +602,12 @@ public class GodDisasterGameTest {
         throw new AssertionError("造不出半径 " + radius + " 的平地，size=" + size);
     }
 
+    /**
+     * 按高度图复核正中那块圆盘：地面同高、干、头顶没挡、头顶整列没有实心方块。
+     *
+     * <p>口径与判定标准保持原样（还是高度图那一套），只把「读高度图」的时机挪到队列排空之后 ——
+     * 高度图是异步重发的，队列没排空就读会读到铺之前的那一版，好落点会被判成不行。</p>
+     */
     private static boolean flatEnough(ServerLevel sandbox, SandboxHeightmap map, int cx, int cz,
                                       int radius, int minTop, int maxTop) {
         int base = map.topSolidAt(cx, cz);
@@ -600,13 +627,9 @@ public class GodDisasterGameTest {
                 if (!state.isSolid() || state.liquid()) {
                     return false;
                 }
-               // 火要铺得上、地震要往上抬：圆里得是干地面，且头顶没挡。
-               if (!sandbox.getBlockState(pos.above()).isAir()) {
-                   return false;
-               }
-
-                // 头顶整列都不能有实心方块：树冠 / 草木 / 柱类会顶在高度图（密度零点）之上，
-                // 地震是按高度图抬地，头顶多出来的实心块会让抬升读数偏小（本轮回归就是树冠顶在高度图上 4 格）。
+                if (!sandbox.getBlockState(pos.above()).isAir()) {
+                    return false;
+                }
                 for (int y = base + 1; y < sandbox.getMaxBuildHeight(); y++) {
                     if (sandbox.getBlockState(new BlockPos(cx + dx, y, cz + dz)).isSolid()) {
                         return false;
