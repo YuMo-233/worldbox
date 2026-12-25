@@ -1036,6 +1036,11 @@ public final class GodPanel {
             return;
         }
         String text = message.isEmpty() ? "-" : message;
+        // 缺陷严重（视觉挑刺）：回话块固定 104 宽、最多两行（CSS max-height:45 兜底），
+        // Java 侧先截短，长句到 CSS 被裁成半截字也比两行塞不下难看。16 字 = 两行 8 字。
+        if (text.length() > 16) {
+            text = text.substring(0, 15) + "…";
+        }
         if (!text.equals(msg.getTextContent())) {
             msg.setTextContent(text);
         }
@@ -1049,11 +1054,15 @@ public final class GodPanel {
         Element.DOMRect rect = msg.getBoundingClientRect();
         double width = rect == null ? 0.0d : rect.width;
         double height = rect == null ? 0.0d : rect.height;
+        double left = rect == null ? 0.0d : rect.x;
+        double top = rect == null ? 0.0d : rect.y;
+        // Item 295：内容 / 好坏 / 真实宽高每变一次打一行读数 —— 云端门禁 V1 读这一行判
+        // 「失败后有一行字且没被截成一条」，不读像素（图只存盘）。x/y 追加在末尾，旧读法照旧。
         String key = text + "|" + messageOk + "|" + width + "x" + height;
         if (!key.equals(msgDump)) {
             msgDump = key;
-            LOGGER.info("[worldbox] [god-msg] text={} bad={} w={} h={}", text.replace(' ', '_'),
-                    messageOk ? 0 : 1, fmt(width), fmt(height));
+            LOGGER.info("[worldbox] [god-msg] text={} bad={} w={} h={} x={} y={}", text.replace(' ', '_'),
+                    messageOk ? 0 : 1, fmt(width), fmt(height), fmt(left), fmt(top));
         }
     }
 

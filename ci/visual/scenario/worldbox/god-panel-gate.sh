@@ -557,6 +557,34 @@ else
   bad "G533 点「同盟」后图层没切（读数：${E_LAYER:-空}）"
 fi
 
+# G534（缺陷严重）：回话行改成贴左下的固定小块后，必须跟日志 / tab 行 / 面板根都不相交。
+# 只加严：240 档事件日志 rect (6,117,152,63)、tab 行浮在面板正上方（底边=面板顶-3、高 24）写死。
+echo "== G534 回话行不再压日志 / tab 行 / 面板根（几何不相交） ==" | tee -a "$GATE_RESULT"
+MSG_READ=$(line_of "[worldbox] [god-msg]" | tail -1)
+if [ -z "${MSG_READ:-}" ]; then
+  skip "G534 没读到 [god-msg] 读数（回话没被刷新过）"
+elif [ "${VH:-}" != "240" ]; then
+  skip "G534 视口不是 240 档（VH=${VH:-空}），日志 rect 不写死、跳过"
+else
+  MSG_X=$(printf '%s' "$MSG_READ" | sed -n 's/.*x=\([-0-9.]*\).*/\1/p' | tail -1)
+  MSG_Y=$(printf '%s' "$MSG_READ" | sed -n 's/.*y=\([-0-9.]*\).*/\1/p' | tail -1)
+  MSG_W=$(printf '%s' "$MSG_READ" | sed -n 's/.*w=\([-0-9.]*\).*/\1/p' | tail -1)
+  MSG_H=$(printf '%s' "$MSG_READ" | sed -n 's/.*h=\([-0-9.]*\).*/\1/p' | tail -1)
+  MSG_TEXT=$(printf '%s' "$MSG_READ" | sed -n 's/.*text=\([^ ]*\).*/\1/p' | tail -1)
+  MSG_R=$(awk -v x="${MSG_X:-0}" -v w="${MSG_W:-0}" 'BEGIN{printf "%.1f", x+w}')
+  MSG_B=$(awk -v y="${MSG_Y:-0}" -v h="${MSG_H:-0}" 'BEGIN{printf "%.1f", y+h}')
+  HIT_LOG=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" 'BEGIN{print (a<158 && b>6 && c<180 && d>117)?1:0}')
+  TAB_T=$(awk -v py="${PY:-0}" 'BEGIN{printf "%.1f", py-27}')
+  TAB_B=$(awk -v py="${PY:-0}" 'BEGIN{printf "%.1f", py-3}')
+  HIT_TAB=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" -v tl="${PX:-0}" -v tr="${PRIGHT:-0}" -v t="${TAB_T:-0}" -v u="${TAB_B:-0}" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
+  HIT_PANEL=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" -v tl="${PX:-0}" -v tr="${PRIGHT:-0}" -v t="${PY:-0}" -v u="${PBOTTOM:-0}" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
+  if [ "${HIT_LOG:-1}" = "0" ] && [ "${HIT_TAB:-1}" = "0" ] && [ "${HIT_PANEL:-1}" = "0" ] && [ "${MSG_W:-0}" != "0.0" ] && [ "${MSG_H:-0}" != "0.0" ]; then
+    ok "G534 回话行 (${MSG_X:-?},${MSG_Y:-?},${MSG_W:-?}×${MSG_H:-?}) 与日志 / tab 行 / 面板根都不相交（text=${MSG_TEXT:-空}）"
+  else
+    bad "G534 回话行压到 HUD 元素（日志相交=${HIT_LOG:-?} tab 相交=${HIT_TAB:-?} 面板相交=${HIT_PANEL:-?} 尺寸=${MSG_W:-?}×${MSG_H:-?}）"
+  fi
+fi
+
 
 
 {

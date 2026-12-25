@@ -1620,15 +1620,24 @@ body.form-hidden #selpanel {
    这是面板唯一回执通道） */
 .wb-god-msg {
     box-sizing: border-box;
-    /* Item 386：回话行浮在面板正上方（不占面板高度），整句仍按内容折行可见。 */
-    position: absolute;
-    left: 2px;
-    right: 2px;
-    bottom: 100%;
-    margin-bottom: 3px;
+    /* 缺陷严重（视觉挑刺）：回话行原来浮在面板正上方（bottom:100%），多行一折就压在
+       左上角事件日志与分类 tab 行上，两层字叠着读不清。改成贴左下的固定小块：
+       不透明底 + 固定宽 104（面板左边缘 115.5 / tab 行 120.5 都在它右边之外）
+       + 硬上限两行 45（两行字 39 + 内边距 4 + 描边 2），内容由 Java 截短，
+       几何上不再碰日志（底 180 以下）/ tab（120.5 以右）/ 面板根（115.5 以右）。 */
+    position: fixed;
+    left: 6px;
+    bottom: 4px;
+    width: 104px;
+    max-height: 45px;
+    overflow: hidden;
+    padding: 2px 4px;
     font-size: var(--wb-font-body);
     line-height: var(--wb-lh-body);
     color: var(--wb-color-text-secondary);
+    background: rgba(9, 12, 20, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--wb-radius-sm);
     white-space: normal;
     overflow-wrap: anywhere;
 }
@@ -1912,8 +1921,6 @@ body.form-hidden #selpanel {
 /* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
 .wb-god-detail .wb-god-msg {
     min-width: 0;
-    /* 分类 tab 条浮在面板上方占 24 + 4 缝，回话行再往上让一档，别压在 tab 上。 */
-    margin-bottom: 31px;
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
