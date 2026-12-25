@@ -83,6 +83,9 @@ dom_text(){ local tag="$1" sel="$2" out
 dom_class(){ local tag="$1" sel="$2" out
   out=$(python3 "$AUI_PY" attrs "$sel" 2>/dev/null | sed -n "s/^class=//p" | head -1)
   note "  $tag class $sel ${out:-没读到}"; }
+dom_css(){ local tag="$1" sel="$2" prop="$3" out
+  out=$(python3 "$AUI_PY" css "$sel" 2>/dev/null | grep -aoE "${prop}: [^;]+" | head -1)
+  note "  $tag 样式 $sel $prop ${out:-没读到}"; }
 dom_count(){ local tag="$1" sel="$2" out n
   out=$(python3 "$AUI_PY" textall "$sel" 2>/dev/null)
   n=$(printf "%s" "$out" | grep -c . || true)
@@ -160,6 +163,13 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   sleep 2
   probe525 "$tag-def" || true
   dom_box "$tag-def" "#eventlog"
+  dom_class "$tag-def" "#eventlog"
+  dom_css "$tag-def" "#log-title-text" "font-size"
+  dom_css "$tag-def" "#day-0" "font-size"
+  dom_css "$tag-def" ".wb-log-row" "padding"
+  dom_css "$tag-def" ".wb-log-row" "border-radius"
+  dom_css "$tag-def" ".wb-log-more" "min-height"
+  dom_css "$tag-def" ".wb-log-text" "line-height"
   dom_text "$tag-def" "#log-tier"
   shot "$tag-default.png"
   read -r EX EY EW EH <<<"$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null | head -1 || echo 0 0 0 0)"

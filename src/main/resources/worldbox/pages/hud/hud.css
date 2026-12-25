@@ -437,7 +437,7 @@ body.wb-body {
     background-image: var(--wb-paper-fiber);
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
     color: var(--wb-color-accent-lemon-ink);
-    font-size: var(--wb-font-xs);
+    font-size: 12px;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
@@ -481,8 +481,8 @@ body.wb-body {
  }
 
 .wb-log-text {
-    font-size: 9px;
-    line-height: 1.22;
+    font-size: 13px;
+    line-height: 1.3;
     color: #eef3fa;
     white-space: nowrap;
     flex: 0 1 auto;
@@ -2582,6 +2582,60 @@ body.wb-era-4 {
     font-size: var(--wb-font-body);
 }
 
+/* ==================== Item 552：事件日志按面板可用宽高分两档排版 ====================
+紧凑档（Java 按实测盒宽高给 #eventlog 挂 .wb-log-compact，宽 < 160 或高 < 80）只收紧几何：
+字号仍守设计语言 §3 的正文下限 13px（标题 / 天数 / 正文），缩放落在行高、内边距、胶囊高度 /
+圆角与间距上，全部不大于常规档，且圆角仍 ≤ §4 的 14px。常规档保持上面的默认值不动。 */
+.wb-log-compact {
+    gap: 0;
+    padding: 2px 3px;
+}
+.wb-log-compact .wb-log-title {
+    line-height: 1.12;
+    margin-bottom: 0;
+}
+.wb-log-compact .wb-log-text {
+    line-height: 1.12;
+}
+.wb-log-compact .wb-log-row {
+    padding: 0 3px;
+    border-radius: 10px;
+}
+.wb-log-compact .wb-log-day {
+    min-width: 22px;
+    margin-right: 3px;
+}
+.wb-log-compact .wb-log-more {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0 3px;
+    border-radius: 8px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-tier-menu {
+    top: 15px;
+    padding: 3px;
+    border-radius: 8px;
+}
+.wb-log-compact .wb-log-tier-item {
+    min-height: 18px;
+    gap: 5px;
+    padding: 0 7px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-adv {
+    top: 15px;
+    padding: 7px;
+    border-radius: 10px;
+}
+.wb-log-compact .wb-log-adv-chip {
+    padding: 0 5px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-fold .wb-fold-count {
+    padding: 0 4px;
+}
+
 /* 标题行两个过滤 chip：天蓝=未点亮，薄荷=点亮 */
 .wb-log-chip {
     border: 1px solid var(--wb-color-accent-sky-ink);
@@ -2869,7 +2923,7 @@ body.wb-era-4 {
     min-height: 20px;
     padding: 0 9px;
     border-radius: 6px;
-    font-size: var(--wb-font-xs);
+    font-size: 12px;
     color: var(--wb-color-text-primary);
     white-space: nowrap;
     cursor: pointer;
@@ -2999,7 +3053,7 @@ body.wb-era-4 {
     padding: 1px 6px;
     border: 1px solid var(--wb-color-text-tertiary);
     border-radius: 6px;
-    font-size: 0.82em;
+    font-size: 12px;
     color: var(--wb-color-text-secondary);
     cursor: pointer;
 }

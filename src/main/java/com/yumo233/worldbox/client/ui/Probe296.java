@@ -141,6 +141,11 @@ public final class Probe296 {
         sim(source, "LOG-FILTER war=" + (EventLogPanel.filterWar() ? 1 : 0)
                 + " mine=" + (EventLogPanel.filterMine() ? 1 : 0)
                 + " rows=" + EventLogPanel.ROWS);
+        // Item 552：排版档位、逻辑视口与面板滚动量，门禁据此判自适应 / 不溢出 / 不裁切。
+        sim(source, "LOG-SCALE tier=" + EventLogPanel.scaleTier() + " " + EventLogPanel.logBox());
+        double[] view = EventLogPanel.viewPort();
+        sim(source, "LOG-VIEWPORT w=" + oneDecimal(view[0]) + " h=" + oneDecimal(view[1]));
+        sim(source, "LOG-CLIP " + EventLogPanel.logClip());
         for (int i = 0; i < EventLogPanel.ROWS; i++) {
             SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
             if (event == null) {

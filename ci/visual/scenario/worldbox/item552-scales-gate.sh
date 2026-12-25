@@ -16,6 +16,13 @@ probe_line(){ grep -aF "  probe $1 LOG-TIER " "$RESULT" | tail -1; }
 dom_text(){ grep -aF "  $1 文本 $2 " "$RESULT" | tail -1 | sed "s/^  $1 文本 $2 //"; }
 dom_class(){ grep -aF "  $1 class $2 " "$RESULT" | tail -1 | sed "s/^  $1 class $2 //"; }
 dom_count(){ grep -aF "  $1 计数 $2 " "$RESULT" | tail -1 | sed "s/^  $1 计数 $2 //"; }
+dom_box(){ grep -aF "  $1 框 $2 " "$RESULT" | tail -1 | sed -E "s/^  $1 框 $2 //"; }
+dom_css(){ grep -aF "  $1 样式 $2 $3 " "$RESULT" | tail -1 | sed "s/^  $1 样式 $2 $3 //"; }
+num_of(){ printf "%s" "$1" | grep -aoE "[0-9]+" | head -1; }
+pad_x(){ printf "%s" "$1" | tr ' ' '\n' | sed -n '2p' | grep -aoE "[0-9]+" | head -1; }
+scale_line(){ grep -aF "  probe $1 LOG-SCALE " "$RESULT" | tail -1; }
+view_line(){ grep -aF "  probe $1 LOG-VIEWPORT " "$RESULT" | tail -1; }
+clip_line(){ grep -aF "  probe $1 LOG-CLIP " "$RESULT" | tail -1; }
 has_box(){ grep -aqF "  $1 框 $2 " "$RESULT" && ! grep -aqF "  $1 框 $2 没量到" "$RESULT"; }
 shot_bytes(){ grep -aF "  shot $SHOT_DIR/$1 " "$RESULT" | tail -1 | sed -E "s/.*bytes=([0-9]+).*/\1/"; }
 for t in tier-2 tier-3 tier-auto; do
@@ -38,6 +45,46 @@ for t in tier-2 tier-3 tier-auto; do
   # 还原默认按钮文本不为空（不是原始 key）
   rst=$(dom_text "$t-adv" "#log-adv-restore")
   if printf "%s" "$rst" | grep -aqE "还原默认|Restore" && ! printf "%s" "$rst" | grep -aqF "worldbox."; then ok "$t" "还原默认文案=$rst"; else bad "$t" "还原默认文案异常=${rst:-空}"; fi
+  # Item 552 收紧：档位 class、排版读数、面板不溢出、内容不裁切
+  cls_ev=$(dom_class "$t-def" "#eventlog")
+  if [ "$t" = tier-2 ]; then
+    if printf "%s" "$cls_ev" | grep -aqF "wb-log-regular"; then ok "$t" "常规档挂 wb-log-regular（$cls_ev）"; else bad "$t" "常规档应挂 wb-log-regular，实际=${cls_ev:-无}"; fi
+  else
+    if printf "%s" "$cls_ev" | grep -aqF "wb-log-compact"; then ok "$t" "紧凑档挂 wb-log-compact（$cls_ev）"; else bad "$t" "紧凑档应挂 wb-log-compact，实际=${cls_ev:-无}"; fi
+  fi
+  tier=$(field_of "$(scale_line "$t-def")" tier)
+  if [ "$t" = tier-2 ]; then
+    if [ "$tier" = regular ]; then ok "$t" "探针档位=常规"; else bad "$t" "探针档位应为常规，实际=${tier:-无}"; fi
+  else
+    if [ "$tier" = compact ]; then ok "$t" "探针档位=紧凑"; else bad "$t" "探针档位应为紧凑，实际=${tier:-无}"; fi
+  fi
+  t_fs=$(dom_css "$t-def" "#log-title-text" "font-size")
+  d_fs=$(dom_css "$t-def" "#day-0" "font-size")
+  tn=$(num_of "$t_fs"); dn=$(num_of "$d_fs")
+  if [ -n "$tn" ] && [ "$tn" -ge 13 ] 2>/dev/null; then ok "$t" "标题字号=$t_fs（≥13）"; else bad "$t" "标题字号应≥13，实际=${t_fs:-无}"; fi
+  if [ -n "$dn" ] && [ "$dn" -ge 13 ] 2>/dev/null; then ok "$t" "天数字号=$d_fs（≥13）"; else bad "$t" "天数字号应≥13，实际=${d_fs:-无}"; fi
+  if [ "$t" = tier-2 ]; then
+    mp=$(dom_css "$t-def" ".wb-log-more" "min-height"); mpn=$(num_of "$mp")
+    if [ -n "$mpn" ] && [ "$mpn" -ge 24 ] 2>/dev/null; then ok "$t" "常规胶囊高=$mp（≥24）"; else bad "$t" "常规胶囊高应≥24，实际=${mp:-无}"; fi
+    rp=$(dom_css "$t-def" ".wb-log-row" "padding"); rpx=$(pad_x "$rp")
+    if [ -n "$rpx" ] && [ "$rpx" -ge 4 ] 2>/dev/null; then ok "$t" "常规行内边距=$rp（横向≥4）"; else bad "$t" "常规行内边距横向应≥4，实际=${rp:-无}"; fi
+  else
+    mp=$(dom_css "$t-def" ".wb-log-more" "min-height"); mpn=$(num_of "$mp")
+    if [ -n "$mpn" ] && [ "$mpn" -le 20 ] 2>/dev/null; then ok "$t" "紧凑胶囊高=$mp（≤20）"; else bad "$t" "紧凑胶囊高应≤20，实际=${mp:-无}"; fi
+    rp=$(dom_css "$t-def" ".wb-log-row" "padding"); rpx=$(pad_x "$rp")
+    if [ -n "$rpx" ] && [ "$rpx" -le 3 ] 2>/dev/null; then ok "$t" "紧凑行内边距=$rp（横向≤3）"; else bad "$t" "紧凑行内边距横向应≤3，实际=${rp:-无}"; fi
+    rd=$(dom_css "$t-def" ".wb-log-row" "border-radius"); rdn=$(num_of "$rd")
+    if [ -n "$rdn" ] && [ "$rdn" -le 14 ] 2>/dev/null; then ok "$t" "紧凑圆角=$rd（≤14）"; else bad "$t" "紧凑圆角应≤14，实际=${rd:-无}"; fi
+  fi
+  box=$(dom_box "$t-def" "#eventlog"); read -r bx by bw bh <<<"$box"
+  vw=$(num_of "$(field_of "$(view_line "$t-def")" w)"); vh=$(num_of "$(field_of "$(view_line "$t-def")" h)")
+  if [ -n "$bx" ] && [ -n "$bw" ] && [ -n "$vw" ] && [ "$bx" -ge 0 ] && [ "$by" -ge 0 ] && [ "$((bx + bw))" -le "$vw" ] && [ "$((by + bh))" -le "$vh" ] 2>/dev/null; then
+    ok "$t" "面板盒在视口内（$box / 视口 ${vw}x${vh}）"
+  else
+    bad "$t" "面板盒溢出或读数缺失（box=$box 视口=${vw}x${vh}）"
+  fi
+  clip=$(clip_line "$t-def"); sc=$(field_of "$clip" scroll); cl=$(field_of "$clip" client)
+  if [ -n "$sc" ] && [ -n "$cl" ] && [ "$(num_of "$sc")" -le "$(num_of "$cl")" ] 2>/dev/null; then ok "$t" "内容不裁切（$clip）"; else bad "$t" "内容可能被裁切（$clip）"; fi
   # ⑥ 两张 PNG 非空
   for png in "$t-default.png" "$t-adv.png"; do
     b=$(shot_bytes "$png")

@@ -93,6 +93,9 @@ public final class EventLogPanel {
     private static double appliedPaddingTop = Double.NaN;
     private static int appliedRowCount = -1;
 
+    /** Item 552：上一次挂到 #eventlog 上的排版档位 class（去抖，避免每 tick 改类）。 */
+    private static String appliedScaleClass = "";
+
     /** 上一次写进 DOM 的 "+N" 角标条数（-1 = 还没写过），只在变化时写 DOM。 */
     private static int appliedHiddenCount = -1;
     /**
@@ -219,6 +222,38 @@ public final class EventLogPanel {
         return root == null ? null : root.getBoundingClientRect();
     }
 
+    /** 探针（Item 552）：逻辑视口宽高。 */
+    public static double[] viewPort() {
+        return viewport();
+    }
+
+    /** 探针（Item 552）：当前排版档位名。 */
+    public static String scaleTier() {
+        return EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? "compact" : "regular";
+    }
+
+    /** 探针（Item 552）：面板盒宽高。 */
+    public static String logBox() {
+        Element.DOMRect r = rootBox();
+        return r == null ? "w=- h=-" : "w=" + clipValue(r.width) + " h=" + clipValue(r.height);
+    }
+
+    /** 探针（Item 552）：面板滚动量，判内容不裁切（scroll ≤ client）。 */
+    public static String logClip() {
+        if (doc == null || !doc.isActive()) {
+            return "scroll=-1 client=-1";
+        }
+        Element root = doc.getElementById("eventlog");
+        if (root == null) {
+            return "scroll=-1 client=-1";
+        }
+        return "scroll=" + clipValue(root.scrollHeight) + " client=" + clipValue(root.getClientHeight());
+    }
+
+    private static String clipValue(double v) {
+        return v < 0 ? "-1" : String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
     /** 只清本地面板：水位线推到见过的最大序号，服务端日志不动。 */
     public static void clearLocal() {
         clearedSeq = highestSeenSeq;
@@ -242,6 +277,7 @@ public final class EventLogPanel {
         }
         doc = null;
         attached = false;
+        appliedScaleClass = "";
         dragging = false;
         resizing = false;
         expandPending = false;
@@ -289,6 +325,7 @@ public final class EventLogPanel {
             }
             return false;
         }
+        appliedScaleClass = "";
         lastKey = "";
         generation = -1L;
         java.util.Arrays.fill(rowWhere, null);
@@ -502,6 +539,18 @@ public final class EventLogPanel {
         Element.DOMRect logRect = log.getBoundingClientRect();
         if (logRect.width <= 0.5 || logRect.height <= 0.5) {
             return;
+        }
+        // Item 552：按实测面板盒宽高判排版档，给 #eventlog 挂档位 class，排版交给 hud.css 的两档规则。
+        // 档位变化时行高要重测，否则下一轮仍按旧档量的行高收行。
+        String scaleClass = EventLogScale.classOf(logRect.width, logRect.height);
+        if (!scaleClass.equals(appliedScaleClass)) {
+            if (!appliedScaleClass.isEmpty()) {
+                log.getClassList().remove(appliedScaleClass);
+            }
+            log.getClassList().add(scaleClass);
+            appliedScaleClass = scaleClass;
+            rowHeightsDirty = true;
+            rowFitPending = true;
         }
         Element.DOMRect titleRect = title.getBoundingClientRect();
         double logTop = logRect.y;
