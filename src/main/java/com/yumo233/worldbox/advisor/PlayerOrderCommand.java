@@ -133,7 +133,10 @@ public final class PlayerOrderCommand {
                         new AdvisorOrderLlm(AdvisorOrderLlm.PARSE_TIMEOUT_MILLIS,
                                 AdvisorOrderLlm.POLISH_TIMEOUT_MILLIS,
                                 PlayerOrderCommand::runOnClientThread),
-                        AdvisorClient.orderBackend());
+                        AdvisorClient.orderBackend(),
+                        // Item 677：命令行这条大动作路也必须走真的计划卡通道，
+                        // 不能只 stash 不弹卡，让玩家去等一张永远不出现的卡。
+                        new YumoaiPlanGate());
             }
             return interpreter;
         }

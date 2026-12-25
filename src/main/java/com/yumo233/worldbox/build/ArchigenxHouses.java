@@ -115,6 +115,11 @@ public final class ArchigenxHouses {
         return BlueprintSeeds.seed(tier, index);
     }
 
+    /** Item 534：类型种子。住宅盐 0 ⇒ 与 houseSeed 同值；其它类型平移到同 tier 的另几个已烘焙房位。 */
+    private static long houseSeedTyped(int tier, int index, int typeSalt) {
+        return BlueprintSeeds.seedFor(tier, index, typeSalt);
+    }
+
     private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
@@ -123,6 +128,14 @@ public final class ArchigenxHouses {
         h = 31 * h + facadeWidth;
         h = 31 * h + (templateId == null ? 0 : templateId.hashCode());
         return h;
+    }
+
+    /**
+     * Item 534：带类型盐的缓存键。住宅盐为 0，退回旧键 ⇒ 既有预热命中不变；其它类型才混入盐。
+     */
+    private static long typedKey(int tier, int cityId, int index, int facadeWidth, String templateId, int seedSalt) {
+        long base = memoKey(tier, cityId, index, facadeWidth, templateId);
+        return seedSalt == 0 ? base : base * 0x100000001B3L + seedSalt;
     }
 
     /**
@@ -343,7 +356,7 @@ public final class ArchigenxHouses {
         return p; // 4 次已是恒等；走到这里说明检测不到门，由测试兜底报警。
     }
 
-        /** Item 540：读门口方块的 FACING（门轴朝向，指屋内）；读不到返回 null，交给立面启发式兜底。 */
+        /** Item 540：读门口方块的 FACING（朝外法向，指街道）；读不到返回 null，交给立面启发式兜底。 */
     private static Direction doorFacing(Generator.Plan plan) {
         Assembly.McBlock door = doorOf(plan);
         if (door == null) {
@@ -438,6 +451,43 @@ public final class ArchigenxHouses {
      *
      * @return 生成出的方块数（不含地基平面）。
      */
+    /**
+     * Item 534 返工：按建筑类型批量预热（后台池并行 + 全批 join）。
+     * 住宅档盐 0、模板走 {@code templateId(tier)}，缓存键与既有 {@link #prewarm} 一致 ⇒ 共享同一批
+     * 已烘焙户型；市政/餐饮/生活用各自模板 + 种子盐，命中各自烘焙槽位，都不新增烘焙。
+     */
+    public static void prewarmTypes(int cityId, int tier, int[] indices, HouseTypeCatalog.BuildingType[] types) {
+        List<Future<?>> futures = new ArrayList<>();
+        for (int i = 0; i < indices.length; i++) {
+            HouseTypeCatalog.BuildingType type = types[i];
+            if (type == null || type == HouseTypeCatalog.BuildingType.RESIDENTIAL) {
+                continue;
+            }
+            String tid = HouseTypeCatalog.templateFor(type, templateId(tier));
+            int width = facadeWidthFor(tid, tier, cityId, indices[i], HouseTypeCatalog.profileFor(type).facadeRank());
+            int salt = HouseTypeCatalog.seedSalt(type);
+            long key = typedKey(tier, cityId, indices[i], width, tid, salt);
+            if (GENERATED.containsKey(key)) {
+                continue;
+            }
+            final long fKey = key;
+            final long fSeed = houseSeedTyped(tier, indices[i], salt);
+            futures.add(GEN_POOL.submit(() -> {
+                try {
+                    GENERATED.computeIfAbsent(fKey, k -> generatePlan(fSeed, tid, tier, width));
+                } catch (Throwable ex) {
+                    // 预热失败不致命：place() 会退回同步生成并 WARN。
+                }
+            }));
+        }
+        for (Future<?> f : futures) {
+            try {
+                f.get();
+            } catch (Exception ignore) {
+            }
+        }
+    }
+
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
         return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, null,
@@ -455,22 +505,45 @@ public final class ArchigenxHouses {
     }
 
     /**
+     * Item 534：带建筑类型、无道路上下文的落房。朝向用 {@link #defaultFacing(int, int)} 的确定性兜底。
+     */
+    public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                            int index, HouseTypeCatalog.BuildingType buildingType, String templateId,
+                            BlockState floor, BlockSink sink) {
+        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, buildingType, templateId,
+                defaultFacing(cityId, index), floor, sink);
+    }
+
+    /**
      * Item 540：带临街朝向的主实现。{@code facing} 指向临街道路（门口法向必须指向它，北0/东1/南2/西3），
      * 由 {@code CityLayout.buildHouse} 传入 {@code house.doorFacing()} 的方向索引。房屋门口会旋转到该方向。
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, String templateId, int facing, BlockState floor, BlockSink sink) {
-        String tid = templateId != null ? templateId : templateId(tier);
-        int facadeWidth = facadeWidthFor(tid, tier, cityId, index);
-        long seed = houseSeed(tier, cityId, index);
-        long key = memoKey(tier, cityId, index, facadeWidth, tid);
+        return place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, HouseTypeCatalog.BuildingType.RESIDENTIAL,
+                templateId, facing, floor, sink);
+    }
+
+    /**
+     * Item 534 返工 + Item 540：带建筑类型与临街朝向的落房。类型 → 模板/种子盐/立面宽度 在此生效，
+     * 仍然只调 {@code Generator.blueprint/plan}；朝向走 Plan 层 state-aware 旋转，门口正对临街道路。
+     */
+    public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                            int index, HouseTypeCatalog.BuildingType buildingType, String templateId, int facing,
+                            BlockState floor, BlockSink sink) {
+        HouseTypeCatalog.GenerativeProfile profile = HouseTypeCatalog.profileFor(buildingType);
+        String tid = HouseTypeCatalog.templateFor(profile.type(), templateId != null ? templateId : templateId(tier));
+        int salt = profile.seedSalt();
+        int facadeWidth = facadeWidthFor(tid, tier, cityId, index, profile.facadeRank());
+        long seed = houseSeedTyped(tier, index, salt);
+        long key = typedKey(tier, cityId, index, facadeWidth, tid, salt);
 
         // Item 540：取基准 Plan（未朝向对齐），按临街 facing 做 Plan 层 state-aware 旋转，再 previewState。
         Generator.Plan base = GENERATED.computeIfAbsent(key, k -> generatePlan(seed, tid, tier, facadeWidth));
         List<GenBlock> gen = base != null ? previewPlan(orientTo(base, facing)) : List.of();
         // Item 528：按城归属的房屋生成日志，供云端视觉门禁解析「同城每栋样式随机区分」与「门口朝路」。
-        LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} facing={} → {} 块",
-                cityId, index, tid, seed, facadeWidth, facing, gen.size());
+        LOGGER.info("[archigenx] 城#{} 栋#{} 模板={} seed={} facadeWidth={} facing={} → {} 块 type={}",
+                cityId, index, tid, seed, facadeWidth, facing, gen.size(), profile.type().name());
 
         // 先铺地基平面：保证任意宅基地格（含房门格、中心格）在地坪层都有方块，
         // CityBuildGameTest 的「房屋中心/房门有方块」判据靠它兜底。
@@ -628,6 +701,26 @@ public final class ArchigenxHouses {
         h = 31 * h + index;
         int pick = (int) ((h & 0x7fffffffL) % candidates.size());
         return candidates.get(pick);
+    }
+
+    /**
+     * Item 534：带类型的立面宽度取序。{@link HouseTypeCatalog.FacadeWidthRank#HASHED} 走旧哈希（住宅行为不变），
+     * NARROW/MEDIUM/WIDE 直接取候选序列的窄/中/宽。
+     */
+    private static int facadeWidthFor(String templateId, int tier, int cityId, int index,
+                                      HouseTypeCatalog.FacadeWidthRank rank) {
+        List<Integer> candidates = facadeCandidates(templateId);
+        if (rank == HouseTypeCatalog.FacadeWidthRank.HASHED || rank == null) {
+            return facadeWidthFor(templateId, tier, cityId, index);
+        }
+        int size = candidates.size();
+        if (rank == HouseTypeCatalog.FacadeWidthRank.NARROW) {
+            return candidates.get(0);
+        }
+        if (rank == HouseTypeCatalog.FacadeWidthRank.WIDE) {
+            return candidates.get(size - 1);
+        }
+        return candidates.get(size / 2);
     }
 
     /**

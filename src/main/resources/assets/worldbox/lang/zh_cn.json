@@ -518,5 +518,7 @@
   "worldbox.hud.order.llm_engine_unavailable": "模型没开或引擎不可用，这句还没问到模型。稍后再试，或先按规则手动下令。",
   "worldbox.hud.order.llm_unanswered": "模型在线，但这句没听懂或没生成出可执行的意图。可以换句说法再试。",
 
+  "worldbox.hud.help.scroll_hint": "滚轮滚动阅读，Esc 关闭",
+
   "worldbox.subtitle.waterfall": "瀑布"
 }

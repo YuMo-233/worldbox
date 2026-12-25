@@ -26,6 +26,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.BiomeHouseStyle;
 import com.yumo233.worldbox.build.CityMaterial;
+import com.yumo233.worldbox.build.HouseTypeCatalog;
 
 /**
  * Item 442 P2：ArchiGenX 房屋生成接入 worldbox 建筑管线的语义判据。
@@ -70,6 +71,18 @@ public class ArchigenxHouseGameTest {
         return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId, floor, sink);
     }
 
+    /** Item 534：同 collect，但指定建筑类型（走 ArchigenxHouses 的类型档解析）。 */
+    private static int collectType(int x0, int z0, int floorY, int tier, long layoutSeed, int cityId,
+                                   int index, HouseTypeCatalog.BuildingType type, Map<Long, BlockState> out) {
+        ArchigenxHouses.BlockSink sink = (x, y, z, st) -> {
+            if (st != null) {
+                out.put(BlockPos.asLong(x - x0, y - floorY, z - z0), st);
+            }
+        };
+        BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
+        return ArchigenxHouses.place(x0, z0, 18, floorY, tier, layoutSeed, cityId, index, type, null, floor, sink);
+    }
+
     /** Item 540：带临街朝向的收集，用于「门口朝路」判据。 */
     private static int collectFacing(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                                      int index, String templateId, int facing, Map<Long, BlockState> out) {
@@ -80,6 +93,164 @@ public class ArchigenxHouseGameTest {
         };
         BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
         return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId, facing, floor, sink);
+    }
+
+    /** Item 534：主体三轴占用盒（含高度）。 */
+    private static int[] box3(Map<Long, BlockState> m) {
+        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        for (long key : m.keySet()) {
+            BlockPos p = BlockPos.of(key);
+            if (p.getY() <= 0) {
+                continue;
+            }
+            minX = Math.min(minX, p.getX());
+            maxX = Math.max(maxX, p.getX());
+            minZ = Math.min(minZ, p.getZ());
+            maxZ = Math.max(maxZ, p.getZ());
+            minY = Math.min(minY, p.getY());
+            maxY = Math.max(maxY, p.getY());
+        }
+        if (minX > maxX) {
+            return new int[] {0, 0, 0};
+        }
+        return new int[] {maxX - minX + 1, maxZ - minZ + 1, maxY - minY + 1};
+    }
+
+    /** 方块集合指纹（排序后拼接），用于「不同类型必须几何不同」的硬判据。 */
+    private static String sig(Map<Long, BlockState> m) {
+        StringBuilder sb = new StringBuilder();
+        java.util.List<Long> keys = new java.util.ArrayList<>(m.keySet());
+        java.util.Collections.sort(keys);
+        for (long k : keys) {
+            sb.append(k).append(":").append(m.get(k)).append(";");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Item 534 返工硬判据：建筑类型真进了几何。同一 (tier=2, cityId, 房位) 下四种类型各落一栋——
+     * 它们必须<b>方块集合、主体占地三轴、材料集合</b>两两不同，且市政体量（砖 5×11）高于住宅
+     * （default 3×4）。判据只加不松：不删任何既有断言。
+     */
+    @GameTest(template = "empty", timeoutTicks = 3600, batch = "archigenxhouse")
+    public static void archigenx_building_types_differ_by_form(GameTestHelper helper) {
+        // tier2 住宅档模板=default(3×4)，与市政 brick(5×11)/餐饮 sand(4×7)/生活 timber(4×5) 全不同，
+        // 四种类型天然可辨；tier1/tier3 有模板撞车时 HouseTypeCatalog 会退到备选模板。
+        HouseTypeCatalog.BuildingType[] types = {
+                HouseTypeCatalog.BuildingType.RESIDENTIAL,
+                HouseTypeCatalog.BuildingType.CIVIC,
+                HouseTypeCatalog.BuildingType.DINING,
+                HouseTypeCatalog.BuildingType.LIVING};
+        String[] names = {"住宅", "市政", "餐饮", "生活"};
+        java.util.List<Map<Long, BlockState>> maps = new java.util.ArrayList<>();
+        int[] spots = {0, 40, 80, 120};
+        for (int i = 0; i < types.length; i++) {
+            Map<Long, BlockState> m = new LinkedHashMap<>();
+            collectType(spots[i], 0, 100, 2, 0x534L, 9, 6, types[i], m);
+            helper.assertTrue(!m.isEmpty(), names[i] + "应真产出方块");
+            helper.assertTrue(m.size() > 10, names[i] + "户型应成规模：实际" + m.size());
+            maps.add(m);
+        }
+        // 目录层：类型 → AI 参数档彼此必须不同（几何维度的唯一来源）。
+        String tRes = HouseTypeCatalog.templateFor(types[0], null);
+        String tCiv = HouseTypeCatalog.templateFor(types[1], tRes);
+        String tDin = HouseTypeCatalog.templateFor(types[2], tRes);
+        String tLiv = HouseTypeCatalog.templateFor(types[3], tRes);
+        helper.assertTrue(!tCiv.equals(tRes), "市政模板必须异于住宅档：" + tCiv + " vs " + tRes);
+        helper.assertTrue(!tDin.equals(tRes), "餐饮模板必须异于住宅档：" + tDin + " vs " + tRes);
+        helper.assertTrue(!tLiv.equals(tRes), "生活模板必须异于住宅档：" + tLiv + " vs " + tRes);
+        helper.assertTrue(!tCiv.equals(tLiv), "市政与生活模板必须不同");
+        helper.assertTrue(HouseTypeCatalog.seedSalt(types[1]) != HouseTypeCatalog.seedSalt(types[0]),
+                "市政种子盐必须异于住宅");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
+                "宅基地 0 → 住宅（云端近景拍首栋房，木料判据认群系模板）");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.CIVIC,
+                "宅基地 1 → 市政");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(2) == HouseTypeCatalog.BuildingType.DINING,
+                "宅基地 2 → 餐饮");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(4) == HouseTypeCatalog.BuildingType.LIVING,
+                "宅基地 4 → 生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(9) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
+                "宅基地 9 → 住宅");
+        // 前 6 块宅基地必须凑齐 4 种类型（最小可辨证据）。
+        java.util.Set<HouseTypeCatalog.BuildingType> firstSix = new java.util.HashSet<>();
+        for (int i = 0; i <= 5; i++) {
+            firstSix.add(HouseTypeCatalog.buildingTypeForPlot(i));
+        }
+        helper.assertTrue(firstSix.size() == 4, "前 6 块宅基地应覆盖 4 种类型：实际" + firstSix.size());
+        // 两两不同：方块集合。
+        for (int i = 0; i < maps.size(); i++) {
+            for (int j = i + 1; j < maps.size(); j++) {
+                helper.assertTrue(!sig(maps.get(i)).equals(sig(maps.get(j))),
+                        names[i] + "与" + names[j] + "的方块集合必须不同");
+            }
+        }
+        // 两两不同：主体三轴占用盒（宽,深,高）。
+        int[][] boxes = new int[4][];
+        for (int i = 0; i < maps.size(); i++) {
+            boxes[i] = box3(maps.get(i));
+        }
+        for (int i = 0; i < boxes.length; i++) {
+            for (int j = i + 1; j < boxes.length; j++) {
+                helper.assertTrue(boxes[i][0] != boxes[j][0] || boxes[i][1] != boxes[j][1]
+                        || boxes[i][2] != boxes[j][2], names[i] + "与" + names[j] + "的占地三轴必须不同");
+            }
+        }
+        // 材料集合不同（模板不同 ⇒ 木料语汇/屋顶材质不同）。
+        java.util.Set<BlockState> mats = new java.util.HashSet<>();
+        for (int i = 0; i < maps.size(); i++) {
+            mats.clear();
+            mats.addAll(maps.get(i).values());
+            helper.assertTrue(mats.size() > 3, names[i] + "材料集合应成规模：实际" + mats.size());
+            for (int j = i + 1; j < maps.size(); j++) {
+                java.util.Set<BlockState> other = new java.util.HashSet<>(maps.get(j).values());
+                helper.assertTrue(!mats.equals(other), names[i] + "与" + names[j] + "的材料集合必须不同");
+            }
+        }
+        // 体量关系：模板高度决定层数（brick 11 > sand 7 > timber 5 > default 4）。
+        helper.assertTrue(boxes[1][2] > boxes[0][2], "市政高度(" + boxes[1][2] + ")应高于住宅(" + boxes[0][2] + ")");
+        helper.assertTrue(boxes[2][2] > boxes[0][2], "餐饮高度(" + boxes[2][2] + ")应高于住宅(" + boxes[0][2] + ")");
+        helper.assertTrue(boxes[3][2] > boxes[0][2], "生活高度(" + boxes[3][2] + ")应高于住宅(" + boxes[0][2] + ")");
+        helper.succeed();
+    }
+
+    /** Item 534：类型档 → 模板 的目录断言（纯函数，不落世界）。 */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "archigenxhouse")
+    public static void house_type_catalog_profiles_are_distinct(GameTestHelper helper) {
+        String tRes = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.RESIDENTIAL, null);
+        String tCiv = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.CIVIC, tRes);
+        String tDin = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.DINING, tRes);
+        String tLiv = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.LIVING, tRes);
+        // 四个类型四套 AI 参数档（模板 + 种子盐 + 立面取序），这是「类型参与几何」的唯一通道。
+        helper.assertTrue(!tCiv.equals(tRes), "市政模板异于住宅档");
+        helper.assertTrue(!tDin.equals(tRes), "餐饮模板异于住宅档");
+        helper.assertTrue(!tLiv.equals(tRes), "生活模板异于住宅档");
+        helper.assertTrue(!tCiv.equals(tDin) && !tCiv.equals(tLiv) && !tDin.equals(tLiv),
+                "三种非住宅模板彼此不同");
+        helper.assertTrue(HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.CIVIC)
+                != HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.RESIDENTIAL), "市政种子盐异于住宅");
+        helper.assertTrue(HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.DINING)
+                != HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.LIVING), "餐饮与生活种子盐不同");
+        helper.assertTrue(HouseTypeCatalog.profileFor(HouseTypeCatalog.BuildingType.CIVIC).facadeRank()
+                != HouseTypeCatalog.profileFor(HouseTypeCatalog.BuildingType.LIVING).facadeRank(),
+                "市政与生活的立面取序不同");
+        // tier1 住宅档=timber，与生活档撞车 → 应退到备选模板（不新增模板、不手搓 JSON）。
+        helper.assertTrue("birch".equals(HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.LIVING, "timber")),
+                "tier1 生活档应退到备选 birch");
+        // tier3 住宅档=brick，与市政撞车 → 应退到备选 azalea。
+        helper.assertTrue("azalea".equals(HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.CIVIC, "brick")),
+                "tier3 市政档应退到备选 azalea");
+        // 类型 → 宅基地的映射：每城最靠前的几块宅基地被派给非住宅类型，其余全住宅。
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "0=住宅");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.CIVIC, "1=市政");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(2) == HouseTypeCatalog.BuildingType.DINING, "2=餐饮");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(3) == HouseTypeCatalog.BuildingType.DINING, "3=餐饮");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(4) == HouseTypeCatalog.BuildingType.LIVING, "4=生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(5) == HouseTypeCatalog.BuildingType.LIVING, "5=生活");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(6) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "6=住宅");
+        helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(20) == HouseTypeCatalog.BuildingType.RESIDENTIAL, "20=住宅");
+        helper.succeed();
     }
 
     /** 占地（相对宅基地原点、房屋主体部分的 bbox 宽×深，不含地基平面 y=0）。 */
@@ -283,8 +454,6 @@ public class ArchigenxHouseGameTest {
                 }
                 int cx = (minX + maxX) / 2;
                 int cz = (minZ + maxZ) / 2;
-                boolean ns = facing == 0 || facing == 2; // 北/南：道路轴 = Z（轴 0=NS，1=EW）
-                int axisWant = ns ? 0 : 1;
                 List<int[]> doors = new ArrayList<>(); // [x, z, axis]
                 for (Map.Entry<Long, BlockState> e : m.entrySet()) {
                     BlockState st = e.getValue();
@@ -338,7 +507,7 @@ public class ArchigenxHouseGameTest {
                     default -> rx <= cx;
                 };
                 helper.assertTrue(onRoadSide, "tier" + tier + " facing=" + facing + " 主门应落在临街半区（门 @("
-                        + ep[0] + "," + ep[1] + "," + ep[2] + ")；bbox=[" + minX + "," + maxX + "," + minZ + ","
+                        + ep[0] + "," + ep[1] + "," + ep[2] + "）；bbox=[" + minX + "," + maxX + "," + minZ + ","
                         + maxZ + "] cx=" + cx + ",cz=" + cz + "）");
                 checked++;
             }
