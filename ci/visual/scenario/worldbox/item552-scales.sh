@@ -196,14 +196,19 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   # 底色不该有上下差异；一旦下半截被渐隐，下条会露出背后的游戏画面，两段均值就拉开。
   read -r AX AY AW AH <<<"$(python3 "$AUI_PY" borderbox "#log-adv" 2>/dev/null | head -1 || echo 0 0 0 0)"
   if [ "${AW:-0}" -gt 12 ] 2>/dev/null && [ "${AH:-0}" -gt 20 ] 2>/dev/null; then
-    PY1=$((AY + AH * 20 / 100)); PY2=$((AY + AH * 88 / 100)); PH=6
+    # borderbox 给 GUI 坐标，crop_png --rect 要设备像素：按档位 guiScale 放大。
+    SC=${g:-0}
+    [ "$SC" -gt 0 ] 2>/dev/null || { case "$w" in 85[0-9]*) SC=2;; *) SC=3;; esac; }
+    [ "$SC" -gt 0 ] 2>/dev/null || SC=2
+    DX=$((AX * SC)); DY=$((AY * SC)); DW=$((AW * SC)); DH=$((AH * SC)); BW=$((3 * SC)); BH=$((6 * SC))
+    PY1=$((DY + DH * 18 / 100)); PY2=$((DY + DH * 84 / 100))
     python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-top-$tag.png" \
-      --rect "$((AX + 2)),$PY1,3,$PH" >/dev/null 2>&1 || true
+      --rect "$((DX + 2 * SC)),$PY1,$BW,$BH" >/dev/null 2>&1 || true
     python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-bot-$tag.png" \
-      --rect "$((AX + 2)),$PY2,3,$PH" >/dev/null 2>&1 || true
+      --rect "$((DX + 2 * SC)),$PY2,$BW,$BH" >/dev/null 2>&1 || true
     PT=$(python3 "$STATS_PY" "$BUILD_DIR/.px-top-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
     PB=$(python3 "$STATS_PY" "$BUILD_DIR/.px-bot-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
-    note "  probe $tag-adv LOG-ADV-PIXEL top=${PT:-n} bottom=${PB:-n}"
+    note "  probe $tag-adv LOG-ADV-PIXEL guiScale=$SC box=${AX},${AY},${AW},${AH} top=${PT:-n} bottom=${PB:-n}"
   else
     note "  probe $tag-adv LOG-ADV-PIXEL top=n bottom=n"
   fi

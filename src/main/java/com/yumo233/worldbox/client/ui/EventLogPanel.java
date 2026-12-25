@@ -454,6 +454,21 @@ public final class EventLogPanel {
         adv.getStyle().setProperty("top", String.format(java.util.Locale.ROOT, "%.0fpx", advTop));
         adv.getStyle().setProperty("width", String.format(java.util.Locale.ROOT, "%.0fpx", advWidth));
         adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
+        // Item 552：AUI 只在面板自己的盒子内绘制子树，面板不长高，浮层下半截就画不出来。
+        // 打开期间把面板高度撑到刚好包住浮层（不超出视口），关掉时还原。
+        if (panel != null && panelRect != null) {
+            if (Double.isNaN(advPanelPrevHeight)) {
+                advPanelPrevHeight = panelRect.height;
+            }
+            double need = (advTop - top) + height + 6;
+            double cap = view[1] - top - 2;
+            if (need > cap && cap > 40) {
+                need = cap;
+            }
+            if (need > panelRect.height + 0.5) {
+                panel.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", need));
+            }
+        }
     }
 
     /** 单个元素在视口里的框，取不到给 null。 */
@@ -1599,12 +1614,23 @@ public final class EventLogPanel {
         Element panel = doc.getElementById("eventlog");
         if (!advOpen) {
             adv.getClassList().remove("wb-open");
+            if (panel != null && !Double.isNaN(advPanelPrevHeight)) {
+                panel.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", advPanelPrevHeight));
+                advPanelPrevHeight = Double.NaN;
+            }
+            adv.getClassList().remove(EventLogScale.COMPACT_CLASS);
             if (panel != null) {
                 panel.getClassList().remove("wb-adv-open");
             }
             return;
         }
         adv.getClassList().add("wb-open");
+        // Item 552：浮层已挪到 body 层，脱离 .wb-log 的祖先选择器；
+        // 把面板的档位 class 同步给浮层自己，紧凑档的浮层排版才继续生效。
+        if (panel != null && EventLogScale.COMPACT_CLASS != null
+                && panel.getClassList().contains(EventLogScale.COMPACT_CLASS)) {
+            adv.getClassList().add(EventLogScale.COMPACT_CLASS);
+        }
         // Item 552：面板不再裁切，浮层高度按视口算到贴底，chip 才有可视区（不再靠压扁按钮吸收溢出）。
         if (panel != null) {
             panel.getClassList().add("wb-adv-open");
@@ -1782,6 +1808,8 @@ public final class EventLogPanel {
     private static double resizeAvail = Double.MAX_VALUE;
     /** 上一次写进 inline style 的面板高度；值没变就不重复写。 */
     private static double appliedHeight = Double.NaN;
+    /** Item 552：开高级浮层前的面板高度（关掉时还原用）。 */
+    private static double advPanelPrevHeight = Double.NaN;
 
     /** 按住日志顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
     public static boolean beginDrag(double guiX, double guiY) {

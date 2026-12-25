@@ -2667,6 +2667,50 @@ body.wb-era-4 {
     padding: 0 4px;
 }
 
+/* Item 552：浮层已移到 body 层级（脱离 .wb-log 的 mask 与 overflow 裁切），
+   祖先选择器 .wb-log-compact .wb-log-adv-* 不再命中，
+   这里按浮层自带 wb-log-compact class 镜像一份同样的值。 */
+.wb-log-adv.wb-log-compact {
+    /* Item 552：紧凑档浮层贴着面板顶，竖向留白收窄，把高度让给标题/副标题/按钮；
+       装不下的分类 chip 交给 overflow-y 滚动，不再靠压扁按钮吸收溢出。 */
+    top: 12px;
+    left: 4px;
+    /* 镜像规则：right 交给 Java 的 inline width，这里不写，免得 top+right+width 打架 */
+    padding: 5px;
+    border-radius: 10px;
+}
+.wb-log-adv.wb-log-compact-head {
+    gap: 1px;
+    margin-bottom: 2px;
+}
+.wb-log-adv.wb-log-compact-title {
+    font-size: var(--wb-font-sm);
+    line-height: 1.15;
+}
+.wb-log-adv.wb-log-compact-desc {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+.wb-log-adv.wb-log-compact-restore {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+/* Item 552：紧凑档（逻辑视口最小，如 427x240）浮层里提示语太奢侈 —— 藏掉它，
+   把省下的 ~16px 留给分类 chip，保证至少两行 chip 真的看得到（判据 ≥4）。
+   常规档保留提示语。 */
+.wb-log-adv.wb-log-compact-hint {
+    display: none;
+}
+.wb-log-adv.wb-log-compact-group-title {
+    font-size: var(--wb-font-xs);
+    margin: 4px 0 2px;
+}
+.wb-log-adv.wb-log-compact-chip {
+    padding: 0 5px;
+    font-size: 11px;
+}
+
+
 /* 标题行两个过滤 chip：天蓝=未点亮，薄荷=点亮 */
 .wb-log-chip {
     border: 1px solid var(--wb-color-accent-sky-ink);
