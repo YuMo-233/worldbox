@@ -20,6 +20,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.core.QuartPos;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -28,6 +29,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.worldgen.SandboxBiomeSources;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
@@ -71,6 +73,10 @@ public class SandboxTerrainBiomeGameTest {
     /** 水体 / 洞穴采样窗口（半边长）与步长：比群系窗口小，复用同一批已加载区块。 */
     private static final int DETAIL_HALF = 96;
     private static final int DETAIL_STRIDE = 4;
+
+    /** 求地表高度的两个探针 y：沙盘 final_density 在 [0,160] 上对 y 严格仿射，两点即可解出零点。 */
+    private static final int PROBE_Y0 = 64;
+    private static final int PROBE_Y1 = 96;
 
     /** 群系种类数下限（平原/森林/沙漠 三种必须全出现）。 */
     private static final int BIOME_KIND_MIN = 3;
@@ -216,7 +222,8 @@ public class SandboxTerrainBiomeGameTest {
             long candidate = PINNED_SEED + k * SEED_STEP;
             var generator = new SandboxChunkGenerator(biomeSource, settings);
             generator.setGameSeed(candidate, server.registryAccess());
-            var sampler = generator.randomState(null).sampler();
+            var randomState = generator.randomState(null);
+            var sampler = randomState.sampler();
             Map<ResourceKey<Biome>, Integer> kinds = new HashMap<>();
             int land = 0;
             int total = 0;
@@ -245,22 +252,22 @@ public class SandboxTerrainBiomeGameTest {
             if (ratio < LAND_RATIO_MIN || !hasPlains || !hasForest || !hasDesert) {
                 continue;
             }
-            // 水体列下限的群系代理：±96 窗口里 ocean/river 列数，与门禁水体计数同窗口同步长。
-            int waterLike = 0;
+            // 水体列下限：沙盘地形高度只由自定义高度噪声决定、与群系无关，按密度零交叉算地表高度。
+            var density = randomState.router().finalDensity();
+            int water = 0;
             for (int z = -DETAIL_HALF; z < DETAIL_HALF; z += DETAIL_STRIDE) {
                 for (int x = -DETAIL_HALF; x < DETAIL_HALF; x += DETAIL_STRIDE) {
-                    var holder = biomeSource.getNoiseBiome(
-                            QuartPos.fromBlock(x),
-                            QuartPos.fromBlock(BIOME_SAMPLE_Y),
-                            QuartPos.fromBlock(z),
-                            sampler);
-                    var key = holder.unwrapKey().orElse(null);
-                    if (key != null && !isLand(key)) {
-                        waterLike++;
+                    double d0 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y0, z));
+                    double d1 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y1, z));
+                    if (d1 != d0) {
+                        double yStar = PROBE_Y0 - d0 * (PROBE_Y1 - PROBE_Y0) / (d1 - d0);
+                        if (yStar < SandboxParams.SEA_LEVEL) {
+                            water++;
+                        }
                     }
                 }
             }
-            if (waterLike >= WATER_COLUMN_MIN) {
+            if (water >= WATER_COLUMN_MIN) {
                 return new LandSeed(candidate, ratio);
             }
         }
