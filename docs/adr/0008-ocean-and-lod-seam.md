@@ -38,7 +38,7 @@
 
 海面在世界域边界结束；远处海面仍按距离用网点稀疏化、淡出到天空。
 
-**近景段（真方块可见）整圈海都铺原版水方块，不再依赖光影包**（Item 705，2026-12-27 修订）：集成服务端无条件在棋盘外环带区块填原版海水（环带宽取棋盘边长的一半，至少一个区块；最底一层基岩，水方块铺到 y=65，水面 y=66），自绘 `OceanPlane` 在渲染距离之内整块挖掉（见 §二 同款网点口径），露出原版水；往外才露出 LOD 自绘海环，铺到天边。俯瞰段/沙盘档（真方块已藏）自绘 LOD 水照画，水面铺满。这条路径受原版区块渲染距离限制，不承诺海铺到天边（那是 LOD 自绘水的活）。
+**近景段盘内湖一律原版水方块（Item 705，2026-12-27 修订）**：棋盘内的水本来就是原版 `NoiseBasedChunkGenerator` 生成的真水，自绘 LOD 湖面在渲染距离之内整块挖掉（`LakeCarveStart=radius*0.90 / LakeCarveEnd=radius*1.25`，屏幕抖动淡入，条件为 `!shouldHideRealBlocks()`），露出原版水；往外才露出 LOD 自绘水。**盘外海洋环带仍只在光影路径铺原版水方块**：环带位于棋盘之外，而「棋盘外是虚空」被四条 GameTest 钉死（`sandbox_outside_board_is_void`、`city_border_does_not_leave_board`、`lava_fill_with_tnt_should_not_leak_outside_board`、`over_limit_outside_leak_should_be_cleaned_without_stall`）；无光影时环带没有原版水可露，挖掉自绘 `OceanPlane` 只会漏天，故保持原条件（`OceanInnerStart/End` 仅在 `IrisCompat.active()` 时置位）。俯瞰段/沙盘档（真方块已藏）自绘 LOD 水照画，水面铺满。
 
 ### 二、远景与真方块的接缝：远景高度不变，只在视距边啃成毛边
 

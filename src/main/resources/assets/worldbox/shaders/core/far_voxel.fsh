@@ -13,6 +13,9 @@ in float vOcean;
 // 触发条件由 FarTerrainClient.applyFarUniforms 决定：光影开启，或近景真方块可见。
 uniform float OceanInnerStart;
 uniform float OceanInnerEnd;
+// Item 705：盘内湖 LOD 水格的挖除带（相机水平距离，格）。<= 0 表示不挖，逐像素与旧着色器一致。
+uniform float LakeCarveStart;
+uniform float LakeCarveEnd;
 
 uniform vec2 CameraXZ;
 uniform float OceanFadeStart;
@@ -92,13 +95,13 @@ void main() {
     // 默认开关关闭时只走 color = vColor.rgb 原样直出，旧场景逐像素不变。
     float alphaByte = floor(vColor.a * 255.0 + 0.5);
     bool lakeWater = !ocean && alphaByte < 250.0;
-    // Item 705：盘内湖在近景段是原版水方块，渲染距离之内整块挖掉（和盘外海环同口径，
-    // 用 OceanInnerStart/End + 同一抖动），往外才露出 LOD 自绘水，避免和原版水 z-fight。
+    // Item 705：盘内湖在近景段是原版水方块，渲染距离之内整块挖掉（和盘外海环同一套抖动，
+    // 但用独立的 LakeCarveStart/End），往外才露出 LOD 自绘水，避免和原版水 z-fight。
     // 这段必须排在下面的效果早退之前：水效果全关时近景湖更不能自绘，不然就是 z-fight。
-    // OceanInnerEnd <= 0（俯瞰/沙盘档不挖）时这段是空操作，老行为不变。
-    if (lakeWater && OceanInnerEnd > 0.0) {
+    // LakeCarveEnd <= 0（俯瞰/沙盘档不挖）时这段是空操作，老行为不变。
+    if (lakeWater && LakeCarveEnd > 0.0) {
         float dl = length(vWorld.xz - CameraXZ);
-        float kl = (dl - OceanInnerStart) / max(OceanInnerEnd - OceanInnerStart, 1.0);
+        float kl = (dl - LakeCarveStart) / max(LakeCarveEnd - LakeCarveStart, 1.0);
         if (kl < dither(gl_FragCoord.xy + 17.0)) {
             discard;
         }

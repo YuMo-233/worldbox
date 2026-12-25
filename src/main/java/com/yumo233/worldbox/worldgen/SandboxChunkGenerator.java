@@ -30,6 +30,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.OceanGenGate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.minecraft.server.level.ServerLevel;
@@ -167,7 +168,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
 
     /**
      * 在海洋环带区块里填原版海水：水面 y = {@link SandboxParams#SEA_LEVEL}（水方块到 y=65），
-     * 最底一层基岩兜底，其余全水。环带无条件生成（Item 705）。
+     * 最底一层基岩兜底，其余全水。只在光影包在用时走到（见 {@link OceanGenGate}）。
      */
     private static void fillOceanBand(ChunkAccess chunk) {
         int minY = chunk.getMinBuildHeight();
@@ -199,9 +200,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState, StructureManager structureManager, ChunkAccess chunk) {
         if (outsideBoard(chunk)) {
-            // Item 705：棋盘外海洋环带无条件铺原版海水。近景段由渲染层把 LOD 自绘水挖掉，
-            // 露出的就是这里的原版水方块；光影开启时行为不变。
-            if (chunkTouchesOceanBand(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
+            // Item 428：光影开启时，棋盘外海洋环带铺原版海水（近处的海面交给 Iris 的水体管线）。
+            if (OceanGenGate.shadersActive()
+                    && chunkTouchesOceanBand(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
                 fillOceanBand(chunk);
             }
             return CompletableFuture.completedFuture(chunk);
@@ -494,8 +495,8 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
         if (outsideBoard(x, z)) {
-            // Item 705：环带里是海，高度查询按水面（海平面）作答，跟原版海一致。
-            if (inOceanBand(x, z)) {
+            // Item 428：环带里是海，高度查询按水面（海平面）作答，跟原版海一致。
+            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
                 return SandboxParams.SEA_LEVEL;
             }
             return level.getMinBuildHeight();
@@ -506,7 +507,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
         if (outsideBoard(x, z)) {
-            if (inOceanBand(x, z)) {
+            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
                 int minY = height.getMinBuildHeight();
                 int top = Math.min(Math.max(SandboxParams.SEA_LEVEL, minY + 1), height.getMaxBuildHeight());
                 BlockState[] states = new BlockState[top - minY];

@@ -105,8 +105,8 @@ public final class IrisCompat {
         boolean prevInUse = shaderPackInUse;
         irisLoaded = loaded;
         shaderPackInUse = inUse;
-        // Item 428/705：环带海水已改为无条件生成（见 SandboxChunkGenerator）。这个开关留着
-        // 只服务光影近景的 LOD 挖除路径（FarTerrainClient），不再管生成。
+        // Item 428/705：这个开关只服务光影近景的 LOD 挖除路径（FarTerrainClient），不再管
+        // 环带生成——无光影时环带没有原版水可露，生成侧仍按原条件走。
         OceanGenGate.setShadersActive(inUse);
         if (!stateLogged || loaded != prevLoaded || inUse != prevInUse) {
             stateLogged = true;

@@ -655,14 +655,10 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
-        // Item 705：近景段（真方块可见、还没俯瞰锁死）盘外海环与盘内湖都是原版水方块，
-        // 渲染距离之内的自绘 LOD 水整块挖掉（海按距离挖、湖同口径挖），往外才露出 LOD；
-        // 挖掉的边界按屏幕抖动淡入，接缝藏进淡入带。俯瞰/世界锁死沙盘（真方块已藏）
-        // 不挖，LOD 水照画——water-fx 门禁的中远段读数不受影响。
-        // 注意：世界锁死像素档也走 shouldHideRealBlocks()=true（俯瞰已锁死、真方块藏尽），
-        // 所以这里不需要额外判 band。
-        boolean carveNear = !view.shouldHideRealBlocks();
-        if (IrisCompat.active() || carveNear) {
+        // 盘外海环：只服务光影路径。海环在无光影时不生成原版水方块（棋盘外保持虚空，
+        // 外面四条「棋盘外是虚空」的门禁钉着这条），挖了只会把海挖穿漏天。
+        // 光影开启时行为不变：渲染距离之内挖掉，让原版水方块露出来。
+        if (IrisCompat.active()) {
             shader.safeGetUniform("OceanInnerStart").set(radius * 0.90f);
             shader.safeGetUniform("OceanInnerEnd").set(radius * 1.25f);
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
@@ -673,6 +669,14 @@ public final class FarTerrainClient {
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
             shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         }
+        // Item 705：盘内湖的 LOD 水格在近景段（真方块可见）要让位给原版水方块——棋盘内
+        // 一律有原版 minecraft:water，渲染距离之内整块挖掉、按屏幕抖动淡入，往外才露出
+        // LOD 自绘水。俯瞰/世界锁死沙盘档（shouldHideRealBlocks()=true，真方块已藏尽）
+        // 不挖，LOD 水照画——water-fx 门禁的中远段读数不受影响。
+        // 注意：世界锁死像素档同样走 shouldHideRealBlocks()=true，所以这里不需要额外判 band。
+        boolean nearView = !view.shouldHideRealBlocks();
+        shader.safeGetUniform("LakeCarveStart").set(nearView ? radius * 0.90f : 0.0f);
+        shader.safeGetUniform("LakeCarveEnd").set(nearView ? radius * 1.25f : 0.0f);
         // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
         shader.safeGetUniform("ViewParallax").set(view.progress() > 0.5f ? (float) ViewFx.parallax() : 0.0f);
         shader.safeGetUniform("SeaLevel").set((float) seaLevel());

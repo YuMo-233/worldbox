@@ -229,11 +229,11 @@
 
 === Item 705: 水渲染分层——近景原版水方块，只有远景 LOD 自绘水 ===
 
-规则（ADR 0008 §一 修订版）：近景段（真方块可见、未俯瞰锁死）盘外海洋环带和盘内湖一律是原版水方块，环带区块服务端无条件生成（不再等光影包）；自绘 LOD 水在渲染距离之内整块挖掉（海环和湖面同口径，边界按屏幕抖动淡入）。俯瞰段 / 沙盘档（真方块藏尽、世界锁死）自绘 LOD 水照画——water-fx 门禁的中远段读数（波纹/泡沫/深度/水花）走的就是这条路，判据没动。
+规则（ADR 0008 §一 修订版）：近景段（真方块可见、未俯瞰锁死）盘内湖一律是原版水方块——自绘 LOD 湖面在渲染距离之内按距离抖动挖掉（`LakeCarveStart/End`，`0.90R`→`1.25R`）。盘外海洋环带仍只在光影路径铺原版水方块（`OceanInnerStart/End` 仅 `IrisCompat.active()` 时置位）：环带在棋盘之外，无光影时没有原版水可露，挖了会漏天。俯瞰段 / 沙盘档（真方块藏尽、世界锁死）自绘 LOD 水照画——water-fx 门禁的中远段读数（波纹/泡沫/深度/水花）走的就是这条路，判据没动。
 
 调试口径：
-- 近景拍湖面/海面：应看到原版水材质（有方块纹理、能看清水下地形轮廓），不该出现 LOD 自绘水那种平涂色带 + 波纹/泡沫效果；LOD 水只在天际线外的远海出现。
+- 近景拍湖面：应看到原版水材质（有方块纹理、能看清水下地形轮廓），不该出现 LOD 自绘水那种平涂色带 + 波纹/泡沫效果；LOD 水只在天际线外的远海出现。
 - 俯瞰（看板视角）：整盘海面回到自绘 LOD 水，水花/泡沫效果按 ViewFx 开关正常出。
 - 排障入口：`/worldbox debug sprite info` 看 far mesh 读数；近景水格屏幕外扩（water-pad）日志在 `[water-pad]` 行。
-- 非光影俯瞰档环带也会多生成原版水方块：被半透明层裁掉看不见，属预期，不是 bug。
+- 盘外海环若改成真实地形会撞四条「棋盘外是虚空」门禁（`sandbox_outside_board_is_void`、`city_border_does_not_leave_board`、`lava_fill_with_tnt_should_not_leak_outside_board`、`over_limit_outside_leak_should_be_cleaned_without_stall`），本轮已回退生成侧改动，取舍见 `docs/reports/item705-near-view-water.md` §六。
 
