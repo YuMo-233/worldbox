@@ -3023,12 +3023,17 @@ body.wb-era-4 {
 
 /* Item 552（D3）：高级设置浮层。羊皮纸白底圆角，标题 + 说明 + 还原默认，分组 chips 多选。
    绝对定位在 #eventlog 内，超出面板框可滚动（overflow-y），免得被 overflow:hidden 裁掉内容。 */
+/* Item 552（D3 返工，第三次）：浮层已移到 #eventlog 外面（eventlog.html 里挪到 body 层级），
+   并用 position: fixed —— 这样它彻底不在 .wb-log 的 mask 与 overflow 之下，
+   上一版「只摘 mask」实测没用：像素带扫显示 y=40..280 白底 248、y=320 起掉到 39/53/102
+   （游戏画面），说明裁它的是面板自己的框，不是 mask。定位仍由 Java 按面板 rect 写 inline，
+   这里的 top/left 只是模板里的初值。 */
 .wb-log-adv {
     display: none;
-    position: absolute;
-    top: 17px;
-    left: 6px;
-    right: 6px;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: auto;
     /* Item 552：高度改由 Java 按视口算后写进 inline style，这里不再用 bottom 约束（避免 top+bottom+height 三重约束打架）。 */
     z-index: 21;
     box-sizing: border-box;
@@ -3045,11 +3050,8 @@ body.wb-era-4 {
     display: block;
 }
 /* Item 552：浮层打开时面板不再裁切，浮层才能长到视口底部把 chip 露出来（高度由 Java 按视口算）。 */
-/* Item 552（D3 返工）：浮层是 #eventlog 的子元素，而 .wb-log 上有 mask-image 渐隐
-   （78% 以下淡到 0 alpha）。浮层打开时面板 height 只有 105~280px，浮层往下长到 413px，
-   超出面板高的部分会被这层 mask 直接渐隐成透明——DOM 几何是绿的、像素全没了。
-   所以浮层打开时把容器 mask 整个摘掉：默认态的「外围渐隐」照旧，打开态是弹窗语义，
-   要的是内容完整可读，不需要渐隐。浮层自己带 overflow-y:auto，滚动由它负责。 */
+/* Item 552（D3 返工）：打开态只做两件事——① 面板不再裁（浮层已挪到面板外，这条是保险）；
+   ② mask 摘掉（面板自身的默认态渐隐不该糊到浮层落点上）。面板高度不动，默认态排版照旧。 */
 .wb-log.wb-adv-open {
     overflow-x: visible;
     overflow-y: visible;

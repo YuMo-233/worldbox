@@ -201,8 +201,8 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
       --rect "$((AX + 2)),$PY1,3,$PH" >/dev/null 2>&1 || true
     python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-bot-$tag.png" \
       --rect "$((AX + 2)),$PY2,3,$PH" >/dev/null 2>&1 || true
-    PT=$(python3 "$STATS_PY" "$BUILD_DIR/.px-top-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9]+,[0-9]+,[0-9]+\)" | head -1 | tr -dc "0-9,")
-    PB=$(python3 "$STATS_PY" "$BUILD_DIR/.px-bot-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9]+,[0-9]+,[0-9]+\)" | head -1 | tr -dc "0-9,")
+    PT=$(python3 "$STATS_PY" "$BUILD_DIR/.px-top-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
+    PB=$(python3 "$STATS_PY" "$BUILD_DIR/.px-bot-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
     note "  probe $tag-adv LOG-ADV-PIXEL top=${PT:-n} bottom=${PB:-n}"
   else
     note "  probe $tag-adv LOG-ADV-PIXEL top=n bottom=n"

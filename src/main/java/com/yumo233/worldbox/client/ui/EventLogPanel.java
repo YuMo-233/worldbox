@@ -417,6 +417,45 @@ public final class EventLogPanel {
         adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
     }
 
+    /**
+     * Item 552（D3 返工）：浮层已挪到 #eventlog 外面（body 层级）+ position:fixed，
+     * 定位基准是「视口」而不是面板了，所以 left/top 直接按视口写绝对 px：
+     * 左边对齐面板左边缘、宽度照抄面板宽，顶边从面板顶下方 17/12px 起，
+     * 高度到视口底部 -6，上限仍是 280px。
+     */
+    private static void fitAdvGeometry(Element adv, Element panel) {
+        if (adv == null) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[1] <= 0) {
+            return;
+        }
+        Element.DOMRect panelRect = panel == null ? null : panel.getBoundingClientRect();
+        double left = panelRect == null ? 6 : panelRect.x;
+        double top = panelRect == null ? 0 : panelRect.y;
+        double advTop = top + (EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 12 : 17);
+        double advWidth = panelRect == null ? 0 : panelRect.width;
+        double bottom = view[1] - 6;
+        double height = bottom - advTop;
+        // 上限 280px：再大就盖掉半个 HUD，超出内容交给 overflow-y 滚动。
+        if (height > 280) {
+            height = 280;
+        }
+        double min = EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 60 : 80;
+        if (height < min) {
+            height = min;
+        }
+        // 宽度兜一个下限，避免面板宽度读成 0 时浮层压成一条。
+        if (advWidth < 120) {
+            advWidth = 120;
+        }
+        adv.getStyle().setProperty("left", pxOf(left));
+        adv.getStyle().setProperty("top", pxOf(advTop));
+        adv.getStyle().setProperty("width", pxOf(advWidth));
+        adv.getStyle().setProperty("height", pxOf(height));
+    }
+
     /** 单个元素在视口里的框，取不到给 null。 */
     private static Element.DOMRect boxOf(Element element) {
         if (element == null) {
@@ -1570,7 +1609,7 @@ public final class EventLogPanel {
         if (panel != null) {
             panel.getClassList().add("wb-adv-open");
         }
-        fitAdvHeight(adv, panel);
+        fitAdvGeometry(adv, panel);
         setTextRaw(doc, "log-adv-title", tr("worldbox.log.adv_title"));
         setTextRaw(doc, "log-adv-desc", tr("worldbox.log.adv_desc"));
         setTextRaw(doc, "log-adv-hint", tr("worldbox.log.adv_hint"));

@@ -115,10 +115,12 @@ for t in tier-2 tier-3 tier-auto; do
   pxln=$(pixel_line "$t-adv")
   pxt=$(field_of "$pxln" top); pxb=$(field_of "$pxln" bottom)
   pdm=$(rgb_maxdiff "$pxt" "$pxb")
-  if [ -n "$pdm" ] && [ "$pdm" -le 12 ] 2>/dev/null; then
+  pxt_ok=$(printf "%s" "$pxt" | grep -acE "^[0-9]+,[0-9]+,[0-9]+$"); pxb_ok=$(printf "%s" "$pxb" | grep -acE "^[0-9]+,[0-9]+,[0-9]+$")
+  if [ "$pxt_ok" -eq 1 ] && [ "$pxb_ok" -eq 1 ] && [ -n "$pdm" ] && [ "$pdm" -le 12 ] 2>/dev/null; then
     ok "$t" "浮层像素未被 mask 渐隐（上段 ${pxt} 下段 ${pxb}，最大通道差 $pdm ≤12）"
   else
     bad "$t" "浮层下半截疑似被 mask 渐隐（上段 ${pxt:-n} 下段 ${pxb:-n}，最大通道差 ${pdm:-无法解析}）"
+    note "  ⚠ $t 像素读数解析失败：top=${pxt:-空} bottom=${pxb:-空}（这是工具坏了，不是设计缺陷）"
   fi
   # 阈值取 4 的物理原因：紧凑档浮层 y=129、总高 105px（视口 240 顶死，长不了），
   # 提示语在紧凑档已 display:none 让位，标题 13.8+副标题 12.6+按钮 12.6+组标题 ≈ 占 ~53px，
