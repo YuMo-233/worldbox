@@ -1337,7 +1337,9 @@ body.form-hidden #selpanel {
     /* Item 351：12 → 24px。这几个按钮（图层 / 名牌 / HUD / 折叠）都是可点的，
        24 是点击下限；字号 8 → 13 正文下限。 */
     min-width: 32px;
-    padding: 0 var(--wb-space-2);
+    /* 缺陷7：基类左右内边距 8 → 2，让「设置」在两种状态都固定 32 宽
+       （详情态原本覆盖成 2 才 32，主面板态按 8 撑到 44，尺寸随状态抽动）。 */
+    padding: 0 2px;
     height: 24px;
     display: flex;
     align-items: center;
@@ -1464,6 +1466,11 @@ body.form-hidden #selpanel {
 .wb-god-tools .wb-god-btn {
     /* 缺陷7：工具钮统一 32（原 28，随状态变）。 */
     min-width: 32px;
+}
+/* 缺陷7：折叠钮固定 24×24（原 28/24 随状态变）。ID 选择器压过工具行 min-width。 */
+#god-collapse {
+    min-width: 24px;
+    padding: 0 1px;
 }
 
 /* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
