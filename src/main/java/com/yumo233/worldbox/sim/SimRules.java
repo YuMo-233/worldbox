@@ -1102,7 +1102,7 @@ public final class SimRules {
     // ---------------------------------------------------------------- Item 493 天灾自动调度 / 新物种
 
     /** 天灾自动调度默认开关：让灾害随季节 / 概率自己来（落地仍走 {@code god/DisasterService}）。 */
-    public static final boolean DISASTER_AUTO_ENABLED = true;
+    public static final boolean DISASTER_AUTO_ENABLED = false;
     /** 第几天开始可能自动来灾。 */
     public static final long DISASTER_AUTO_MIN_DAY = 20L;
     /** 多久抽一次签（天）。 */
