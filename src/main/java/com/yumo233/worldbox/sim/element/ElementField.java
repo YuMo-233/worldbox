@@ -77,7 +77,7 @@ public final class ElementField {
         int idx = 0;
         for (int z = 0; z < this.height; z++) {
             for (int x = 0; x < this.width; x++, idx++) {
-                Element from = this.cells[idx];
+                Element from = next[idx];
                 if (from == Element.NONE) {
                     continue;
                 }
@@ -89,7 +89,7 @@ public final class ElementField {
                     if (!inBounds(nx, nz)) {
                         continue;
                     }
-                    Element to = this.cells[nz * this.width + nx];
+                    Element to = next[nz * this.width + nx];
                     var outcomes = ElementReactionTable.react(from, to);
                     if (outcomes.isEmpty()) {
                         continue;

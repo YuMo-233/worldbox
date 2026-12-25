@@ -27,7 +27,15 @@ public final class ElementReactionTable {
         return ((long) lo << 32) | (hi & 0xFFFFFFFFL);
     }
 
-    private static void put(Element a, Element b, List<ElementReaction> outcomes) {
+   private static void put(Element a, Element b, List<ElementReaction> outcomes) {
+        // 统一把结果按 (小 ordinal, 大 ordinal) 存；查表时再按 from/to 方向摆正。
+        if (a.ordinal() > b.ordinal()) {
+            List<ElementReaction> swapped = outcomes.stream()
+                    .map(o -> new ElementReaction(o.neighbor(), o.self(), o.weight()))
+                    .toList();
+            TABLE.put(key(a, b), swapped);
+            return;
+        }
         TABLE.put(key(a, b), outcomes);
     }
 

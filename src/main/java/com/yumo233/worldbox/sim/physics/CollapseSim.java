@@ -35,7 +35,7 @@ public final class CollapseSim {
         int changed = 0;
         for (int pass = 0; pass < maxPasses; pass++) {
             boolean moved = false;
-            int[][] next = new int[w][h];
+            int[][] next = new int[h][w];
             for (int z = 0; z < h; z++) {
                 for (int x = 0; x < w; x++) {
                     next[z][x] = heights[z][x];
@@ -67,7 +67,9 @@ public final class CollapseSim {
                     }
                 }
             }
-            heights = next;
+            for (int z = 0; z < h; z++) {
+                System.arraycopy(next[z], 0, heights[z], 0, w);
+            }
             if (!moved) {
                 break;
             }
