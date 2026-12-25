@@ -2625,9 +2625,38 @@ body.wb-era-4 {
     font-size: 11px;
 }
 .wb-log-compact .wb-log-adv {
-    top: 15px;
-    padding: 7px;
+    /* Item 552：紧凑档浮层贴着面板顶，竖向留白收窄，把高度让给标题/副标题/按钮；
+       装不下的分类 chip 交给 overflow-y 滚动，不再靠压扁按钮吸收溢出。 */
+    top: 12px;
+    left: 4px;
+    right: 4px;
+    padding: 5px;
     border-radius: 10px;
+}
+.wb-log-compact .wb-log-adv-head {
+    gap: 1px;
+    margin-bottom: 2px;
+}
+.wb-log-compact .wb-log-adv-title {
+    font-size: var(--wb-font-sm);
+    line-height: 1.15;
+}
+.wb-log-compact .wb-log-adv-desc {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+.wb-log-compact .wb-log-adv-restore {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+.wb-log-compact .wb-log-adv-hint {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+    margin-bottom: 4px;
+}
+.wb-log-compact .wb-log-adv-group-title {
+    font-size: var(--wb-font-xs);
+    margin: 4px 0 2px;
 }
 .wb-log-compact .wb-log-adv-chip {
     padding: 0 5px;
@@ -2999,7 +3028,7 @@ body.wb-era-4 {
     top: 17px;
     left: 6px;
     right: 6px;
-    bottom: 6px;
+    /* Item 552：高度改由 Java 按视口算后写进 inline style，这里不再用 bottom 约束（避免 top+bottom+height 三重约束打架）。 */
     z-index: 21;
     box-sizing: border-box;
     padding: 10px;
@@ -3013,6 +3042,11 @@ body.wb-era-4 {
 }
 .wb-log-adv.wb-open {
     display: block;
+}
+/* Item 552：浮层打开时面板不再裁切，浮层才能长到视口底部把 chip 露出来（高度由 Java 按视口算）。 */
+.wb-log.wb-adv-open {
+    overflow-x: visible;
+    overflow-y: visible;
 }
 .wb-log-adv-head {
     display: flex;
@@ -3037,10 +3071,13 @@ body.wb-era-4 {
 .wb-log-adv-restore {
     margin-top: 2px;
     align-self: flex-start;
+    /* Item 552：窄浮层里别把按钮压成竖排 —— 给足最小宽度并禁止收缩。 */
+    min-width: 48px;
+    flex: 0 0 auto;
+    flex-shrink: 0;
     font-size: var(--wb-font-sm);
     color: var(--wb-color-accent-sky-ink);
     white-space: nowrap;
-    flex: 0 0 auto;
 }
 .wb-log-adv-hint {
     font-size: var(--wb-font-sm);

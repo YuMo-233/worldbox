@@ -24,6 +24,12 @@ scale_line(){ grep -aF "  probe $1 LOG-SCALE " "$RESULT" | tail -1; }
 view_line(){ grep -aF "  probe $1 LOG-VIEWPORT " "$RESULT" | tail -1; }
 clip_line(){ grep -aF "  probe $1 LOG-CLIP " "$RESULT" | tail -1; }
 adv_line(){ grep -aF "  probe $1 LOG-ADV " "$RESULT" | tail -1; }
+chips_line(){ grep -aF "  probe $1 LOG-ADV-CHIPS " "$RESULT" | tail -1; }
+fit_line(){ grep -aF "  probe $1 LOG-FIT " "$RESULT" | tail -1; }
+# 从 "x,y,w,h" 里取第 N 个逗号分量（1..4）
+rect_f(){ printf "%s" "$1" | cut -d, -f"$2"; }
+# 一位小数取整，便于 bash 整数比较
+dec(){ printf "%s" "$1" | cut -d. -f1; }
 # 矩形 a(x y w h) 与 b 是否水平/垂直相交：读 LOG-ADV 的 8 个框字段做几何判据
 field_num(){ local line="$1" key="$2" rest; rest="${line#*${key}=}"; [ "$rest" = "$line" ] && { printf ''; return; }; printf "%s" "${rest%% *}"; }
 has_box(){ grep -aqF "  $1 框 $2 " "$RESULT" && ! grep -aqF "  $1 框 $2 没量到" "$RESULT"; }
@@ -49,26 +55,48 @@ for t in tier-2 tier-3 tier-auto; do
   rst=$(dom_text "$t-adv" "#log-adv-restore")
   if printf "%s" "$rst" | grep -aqE "还原默认|Restore" && ! printf "%s" "$rst" | grep -aqF "worldbox."; then ok "$t" "还原默认文案=$rst"; else bad "$t" "还原默认文案异常=${rst:-空}"; fi
 
-  # Item 552 收紧：高级浮层几何（标题/副标题/还原按钮各占独立行不重叠，按钮不被裁，浮层内容可滚不裁切）
+  # Item 552 收紧：高级浮层几何 —— 标题/副标题/按钮各占独立行不重叠、按钮不被压变形、
+  # 三者横向不越出浮层、浮层可滚、可见 chip 达到下限。
   advln=$(adv_line "$t-adv")
   rect_of(){ local key="$1" rest; rest="${advln#*${key}=}"; [ "$rest" = "$advln" ] && { printf 'n'; return; }; printf "%s" "${rest%% *}"; }
   ax=$(field_of "$advln" "open")
   at=$(rect_of title); ad=$(rect_of desc); ar=$(rect_of restore); av=$(rect_of adv)
   if [ "$ax" = 1 ]; then ok "$t" "高级浮层已打开（open=1）"; else bad "$t" "高级浮层未打开（${advln:-无读数}）"; fi
-  avh=$(field_of "$av" 4)
-  if [ -n "$avh" ] && [ "$avh" -gt 0 ] 2>/dev/null; then ok "$t" "浮层有高度（$avh）"; else bad "$t" "浮层没高度=${avh:-无}"; fi
-  # 标题与副标题垂直不重叠：副标题顶 ≥ 标题底
-  tbot=$(( $(field_of "$at" 2) + $(field_of "$at" 4) )); dtop=$(field_of "$ad" 2)
-  if [ -n "$tbot" ] && [ -n "$dtop" ] && [ "$dtop" -ge "$tbot" ] 2>/dev/null; then ok "$t" "标题与副标题不叠（底$tbot≤顶$dtop）"; else bad "$t" "标题与副标题可能重叠（标题底=$tbot 副顶=$dtop）"; fi
-  # 还原按钮与副标题不重叠：按钮顶 ≥ 副标题底
-  dbot=$(( $(field_of "$ad" 2) + $(field_of "$ad" 4) )); rtop=$(field_of "$ar" 2)
-  if [ -n "$dbot" ] && [ -n "$rtop" ] && [ "$rtop" -ge "$dbot" ] 2>/dev/null; then ok "$t" "按钮与副标题不叠（底$dbot≤顶$rtop）"; else bad "$t" "按钮与副标题可能重叠（副底=$dbot 钮顶=$rtop）"; fi
-  # 还原按钮不被浮层裁掉：按钮底 ≤ 浮层底
-  avbot=$(( $(field_of "$av" 2) + $(field_of "$av" 4) )); rbot=$(( $(field_of "$ar" 2) + $(field_of "$ar" 4) ))
-  if [ -n "$rbot" ] && [ -n "$avbot" ] && [ "$rbot" -le "$avbot" ] 2>/dev/null; then ok "$t" "还原按钮不被裁（钮底$rbot≤浮底$avbot）"; else bad "$t" "还原按钮可能被裁（钮底=$rbot 浮底=$avbot）"; fi
-  # 浮层内容可滚动：scrollHeight > clientHeight（33 个 chip 超出可视区，靠 overflow 滚动而非裁切）
+  if [ "$at" = n ] || [ "$ad" = n ] || [ "$ar" = n ] || [ "$av" = n ]; then
+    bad "$t" "浮层内部框读数缺失（标题=$at 副=$ad 钮=$ar 浮=$av）"
+  else
+    avx=$(dec "$(rect_f "$av" 1)"); avw=$(dec "$(rect_f "$av" 3)"); avh=$(dec "$(rect_f "$av" 4)")
+    avx=${avx:-0}; avw=${avw:-0}; avh=${avh:-0}
+    lx=$avx; rx=$((avx + avw))
+    if [ "$avw" -gt 0 ] && [ "$avh" -gt 0 ] 2>/dev/null; then ok "$t" "浮层有框（${avw}x${avh}）"; else bad "$t" "浮层没框（${av}）"; fi
+    # 标题与副标题垂直不重叠：副标题顶 ≥ 标题底
+    tbot=$(( $(dec "$(rect_f "$at" 2)") + $(dec "$(rect_f "$at" 4)") )); dtop=$(dec "$(rect_f "$ad" 2)")
+    if [ "$dtop" -ge "$tbot" ] 2>/dev/null; then ok "$t" "标题与副标题不叠（底$tbot≤顶$dtop）"; else bad "$t" "标题与副标题可能重叠（标题底=$tbot 副顶=$dtop）"; fi
+    # 副标题与还原按钮垂直不重叠：按钮顶 ≥ 副标题底
+    dbot=$(( $(dec "$(rect_f "$ad" 2)") + $(dec "$(rect_f "$ad" 4)") )); rtop=$(dec "$(rect_f "$ar" 2)")
+    if [ "$rtop" -ge "$dbot" ] 2>/dev/null; then ok "$t" "按钮与副标题不叠（底$dbot≤顶$rtop）"; else bad "$t" "按钮与副标题可能重叠（副底=$dbot 钮顶=$rtop）"; fi
+    # 还原按钮不被压变形：宽 ≥48、高 ≤30（四个字竖排会显著变高）
+    rw=$(dec "$(rect_f "$ar" 3)"); rh=$(dec "$(rect_f "$ar" 4)")
+    if [ "$rw" -ge 48 ] 2>/dev/null; then ok "$t" "还原按钮宽=$rw（≥48，未被压窄）"; else bad "$t" "还原按钮被压窄（宽=${rw:-无}）"; fi
+    if [ "$rh" -le 30 ] 2>/dev/null; then ok "$t" "还原按钮高=$rh（≤30，未竖排堆叠）"; else bad "$t" "还原按钮被压成竖排（高=${rh:-无}）"; fi
+    # 标题/副标题/按钮横向都不越出浮层可视框
+    for pair in "标题:$at" "副标题:$ad" "按钮:$ar"; do
+      nm="${pair%%:*}"; r="${pair#*:}"
+      ex=$(dec "$(rect_f "$r" 1)"); ew=$(dec "$(rect_f "$r" 3)")
+      if [ "$ex" -ge "$((lx - 1))" ] && [ "$((ex + ew))" -le "$((rx + 1))" ] 2>/dev/null; then
+        ok "$t" "$nm 横向在浮层内（$ex..$((ex + ew)) / 浮层 $lx..$rx）"
+      else
+        bad "$t" "$nm 横向越出浮层（$ex..$((ex + ew)) / 浮层 $lx..$rx）"
+      fi
+    done
+  fi
+  # 浮层可滚：scrollHeight > clientHeight（33 个 chip 超出部分靠 overflow 滚动，而非被裁）
   asc=$(field_of "$advln" clip); avsc=$(printf '%s' "$asc" | cut -d/ -f1); avcl=$(printf '%s' "$asc" | cut -d/ -f2)
   if [ -n "$avsc" ] && [ -n "$avcl" ] && [ "$avsc" -gt "$avcl" ] 2>/dev/null; then ok "$t" "浮层内容可滚（scroll$avsc>client$avcl）"; else bad "$t" "浮层内容无滚动量（scroll=$avsc client=$avcl）"; fi
+  # chip 至少 6 个有可视框、总数 ≥33（33 类一一对应）
+  chln=$(chips_line "$t-adv"); cshown=$(field_of "$chln" shown); ctotal=$(field_of "$chln" total)
+  if [ "${cshown:-0}" -ge 6 ] 2>/dev/null; then ok "$t" "浮层可见 chip=$cshown（≥6）"; else bad "$t" "浮层可见 chip 太少（shown=${cshown:-无}）"; fi
+  if [ "${ctotal:-0}" -ge 33 ] 2>/dev/null; then ok "$t" "浮层 chip 总数=$ctotal（≥33）"; else bad "$t" "浮层 chip 总数不足（total=${ctotal:-无}）"; fi
   # Item 552 收紧：档位 class、排版读数、面板不溢出、内容不裁切
   cls_ev=$(dom_class "$t-def" "#eventlog")
   if [ "$t" = tier-2 ]; then
@@ -108,7 +136,10 @@ for t in tier-2 tier-3 tier-auto; do
     bad "$t" "面板盒溢出或读数缺失（box=$box 视口=${vw}x${vh}）"
   fi
   clip=$(clip_line "$t-def"); sc=$(field_of "$clip" scroll); cl=$(field_of "$clip" client)
-  if [ -n "$sc" ] && [ -n "$cl" ] && [ "$(num_of "$sc")" -le "$(num_of "$cl")" ] 2>/dev/null; then ok "$t" "内容不裁切（$clip）"; else bad "$t" "内容可能被裁切（$clip）"; fi
+  if [ -n "$sc" ] && [ -n "$cl" ] && [ "$(dec "$sc")" -le "$(dec "$cl")" ] 2>/dev/null; then ok "$t" "内容不溢出不裁切（$clip）"; else bad "$t" "内容可能被裁切（$clip）"; fi
+  # 几何口径补一刀：最低可见行底不许越过面板底（直接比真实框，堵掉 scroll/client 的 border+padding 2~3px 口子）
+  fitln=$(fit_line "$t-def"); fslack=$(field_of "$fitln" slack); frows=$(field_of "$fitln" rows)
+  if [ -n "$fslack" ] && [ "$(dec "$fslack")" -ge 0 ] 2>/dev/null; then ok "$t" "可见行都在面板内（slack=$fslack，行数=$frows）"; else bad "$t" "有可见行越过面板底（slack=${fslack:-无}，行数=${frows:-无}）"; fi
   # ⑥ 两张 PNG 非空
   for png in "$t-default.png" "$t-adv.png"; do
     b=$(shot_bytes "$png")

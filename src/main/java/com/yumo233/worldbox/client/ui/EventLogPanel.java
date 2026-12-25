@@ -279,6 +279,101 @@ public final class EventLogPanel {
                 + " clip=" + (adv == null ? "-1" : clipValue(adv.scrollHeight) + "/" + clipValue(adv.getClientHeight()));
     }
 
+    /**
+     * 探针（Item 552）：高级浮层里「落在浮层可视框内」的分类 chip 个数 / 总数。
+     * chip 被挤到浮层外面（含被 overflow 裁掉）时 shown 会小于 total，门禁据此判「chip 真的看得到」。
+     */
+    public static String logAdvChips() {
+        if (doc == null || !doc.isActive()) {
+            return "shown=-1 total=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        Element.DOMRect a = boxOf(adv);
+        if (a == null) {
+            return "shown=-1 total=-1";
+        }
+        double ar = a.x + a.width;
+        double ab = a.y + a.height;
+        int shown = 0;
+        int total = 0;
+        for (Element chip : doc.getElementsByClassName("wb-log-adv-chip")) {
+            Element.DOMRect c = chip == null ? null : chip.getBoundingClientRect();
+            if (c == null || c.width <= 0.5d || c.height <= 0.5d) {
+                continue;
+            }
+            total++;
+            if (c.x >= a.x - 0.5d && c.y >= a.y - 0.5d
+                    && c.x + c.width <= ar + 0.5d && c.y + c.height <= ab + 0.5d) {
+                shown++;
+            }
+        }
+        return "shown=" + shown + " total=" + total;
+    }
+
+    /**
+     * 探针（Item 552）：几何口径的「不裁切」 —— 所有可见行（高>0.5）的底边都不许越过面板底边。
+     * 直接比真实框，不依赖 scrollHeight/clientHeight 的 border/padding 口径，堵掉 2~3px 的口子。
+     * 返回 slack=面板底 - 最低可见行底（≥0 才算不裁切）、rows=可见行数。
+     */
+    public static String logFit() {
+        if (doc == null || !doc.isActive()) {
+            return "slack=-1 rows=-1";
+        }
+        Element root = doc.getElementById("eventlog");
+        Element.DOMRect panel = root == null ? null : root.getBoundingClientRect();
+        if (panel == null) {
+            return "slack=-1 rows=-1";
+        }
+        double panelBottom = panel.y + panel.height;
+        double lastBottom = Double.NaN;
+        int rows = 0;
+        for (int i = 0; i < ROWS; i++) {
+            Element row = doc.getElementById("row-" + i);
+            Element.DOMRect r = row == null ? null : row.getBoundingClientRect();
+            if (r == null || r.width <= 0.5d || r.height <= 0.5d) {
+                continue;
+            }
+            rows++;
+            double bottom = r.y + r.height;
+            if (Double.isNaN(lastBottom) || bottom > lastBottom) {
+                lastBottom = bottom;
+            }
+        }
+        if (rows == 0 || Double.isNaN(lastBottom)) {
+            return "slack=-1 rows=-1";
+        }
+        return "slack=" + clipValue(panelBottom - lastBottom) + " rows=" + rows;
+    }
+
+    /**
+     * Item 552：把高级浮层高度钉到「视口底部 - 浮层顶 - 余量」，并给它一个最小高度。
+     * 面板已临时放开裁切（.wb-adv-open），所以浮层能长到视口底部；chip 超出部分由 overflow-y 滚动。
+     * 高度用 px 写死（AUI 的 max-height 只吃裸长度，min/calc 不可靠）。
+     */
+    private static void fitAdvHeight(Element adv, Element panel) {
+        if (adv == null) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[1] <= 0) {
+            return;
+        }
+        Element.DOMRect panelRect = panel == null ? null : panel.getBoundingClientRect();
+        double top = panelRect == null ? 0 : panelRect.y;
+        double advTop = top + (EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 12 : 17);
+        double bottom = view[1] - 6;
+        double height = bottom - advTop;
+        // 上限 280px：再大就盖掉半个 HUD，超出内容交给 overflow-y 滚动。
+        if (height > 280) {
+            height = 280;
+        }
+        double min = EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 60 : 80;
+        if (height < min) {
+            height = min;
+        }
+        adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
+    }
+
     /** 单个元素在视口里的框，取不到给 null。 */
     private static Element.DOMRect boxOf(Element element) {
         if (element == null) {
@@ -1419,11 +1514,20 @@ public final class EventLogPanel {
         }
         advChipKinds.clear();
         advChipEls.clear();
+        Element panel = doc.getElementById("eventlog");
         if (!advOpen) {
             adv.getClassList().remove("wb-open");
+            if (panel != null) {
+                panel.getClassList().remove("wb-adv-open");
+            }
             return;
         }
         adv.getClassList().add("wb-open");
+        // Item 552：面板不再裁切，浮层高度按视口算到贴底，chip 才有可视区（不再靠压扁按钮吸收溢出）。
+        if (panel != null) {
+            panel.getClassList().add("wb-adv-open");
+        }
+        fitAdvHeight(adv, panel);
         setTextRaw(doc, "log-adv-title", tr("worldbox.log.adv_title"));
         setTextRaw(doc, "log-adv-desc", tr("worldbox.log.adv_desc"));
         setTextRaw(doc, "log-adv-hint", tr("worldbox.log.adv_hint"));
