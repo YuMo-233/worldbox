@@ -223,9 +223,9 @@ public class SandboxTerrainBiomeGameTest {
             for (int z = -HALF_WINDOW; z < HALF_WINDOW; z += BIOME_STRIDE) {
                 for (int x = -HALF_WINDOW; x < HALF_WINDOW; x += BIOME_STRIDE) {
                     var holder = biomeSource.getNoiseBiome(
-                            QuarPos.fromBlock(x),
-                            QuarPos.fromBlock(BIOME_SAMPLE_Y),
-                            QuarPos.fromBlock(z),
+                            QuartPos.fromBlock(x),
+                            QuartPos.fromBlock(BIOME_SAMPLE_Y),
+                            QuartPos.fromBlock(z),
                             sampler);
                     var key = holder.unwrapKey().orElse(null);
                     if (key == null) {
