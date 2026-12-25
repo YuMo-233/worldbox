@@ -1125,7 +1125,9 @@ public final class CityBuilder {
             if (owner != null && owner != rec.cityId) {
                 continue;
             }
-            state.queue.addLast(new Change(pos, air, flagsFor(air), rec.cityId, version, true));
+            // 和扫树时一样插到队首：这一格是「城里已经清掉、还没落笔」的树，排在规划
+            // 队列尾巴上会被积压的规划方块饿死（见 clearVegetationChunk 的注释）。
+            state.queue.addFirst(new Change(pos, air, flagsFor(air), rec.cityId, version, true));
         }
     }
 
@@ -1152,8 +1154,12 @@ public final class CityBuilder {
         int cz0 = z0 >> 4;
         int cz1 = z1 >> 4;
         int budget = VEGETATION_CHUNKS_PER_TICK;
-        for (int cz = cz0; cz <= cz1 && budget > 0; cz++) {
-            for (int cx = cx0; cx <= cx1 && budget > 0; cx++) {
+        // 逐列从左上角按区块行序扫（与 main 同序）：扫到树就当场清（见 clearVegetationChunk），
+        // 因此树的清除只取决于「被扫到」这一帧、不再排在规划队列里等排空。城心边的树在
+        // 行序里大约排到半圈之后被扫到，仍在清树帧上限内；改回行序是为了和 main 已通过的
+        // 口径一致，避免城心向外扫在 1024 大范围下反而多绕。
+        for (int cx = cx0; cx <= cx1 && budget > 0; cx++) {
+            for (int cz = cz0; cz <= cz1 && budget > 0; cz++) {
                 long key = ChunkPos.asLong(cx, cz);
                 if (rec.vegetationChunks.contains(key)) {
                     continue;
@@ -1186,13 +1192,18 @@ public final class CityBuilder {
                 if (wx < x0 || wx > x1) {
                     continue;
                 }
-                // 扫描上下界都按「规划时的缓存地形」来定，不读区块高度图：
-                // 测试里用 setBlock 立树、已加载区块的高度图可能没跟着更新，
-                // 以 chunk.getHeight 为准会把扫描范围停在旧地表上，够不到新立的树。
-                // 树根就坐在缓存地表上，所以下界这一格也要扫到。
                 int ground = rec.terrain.groundY(wx, wz);
-                int top = Math.min(ground + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
-                for (int y = top; y >= ground; y--) {
+                // 缓存地形是烘焙地表，可能低于实时地表：树长在实时地表上，只按缓存地表起窗
+                // 会漏掉高出窗口顶的树冠（1024 档实测树顶越界 1 格永远扫不到）。
+                // 窗口取「缓存地表」与「实时地表」的并集，两种口径下的树都能覆盖。
+                int surface = level.getHeight(Heightmap.Types.WORLD_SURFACE, wx, wz);
+                // 上下各留 VEGETATION_SCAN_HEIGHT。上边盖树冠；下边盖「城把高地整平成平台、
+                // 树长在削低后的地面上」：缓存地表是生成器原始地形，整平后比实时地面高，
+                // 只拿它当窗口底会把树根整段挡在窗外。1024 档 (94,67,94) 就是这么漏的——
+                // 缓存地表 68、树根 67，三格原木永远扫不到；512 档那块地没被整平，所以只在 1024 红。
+                int bottom = Math.max(Math.min(ground, surface) - VEGETATION_SCAN_HEIGHT, CityLayout.MIN_Y);
+                int top = Math.min(Math.max(ground, surface) + VEGETATION_SCAN_HEIGHT, CityLayout.MAX_Y - 1);
+                for (int y = top; y >= bottom; y--) {
                     BlockState state0 = chunk.getBlockState(pos.set(lx, y, lz));
                     if (!state0.is(BlockTags.LOGS) && !state0.is(BlockTags.LEAVES)) {
                         continue;
@@ -1209,7 +1220,14 @@ public final class CityBuilder {
                     if (owner != null && owner != rec.cityId) {
                         continue;   // 已经归别的城了
                     }
-                    state.queue.addLast(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
+                    // 走队列统一落笔：drain 会用 chunkReady 检查本块和四邻块是否都生成到
+                    // FULL，没就绪就挂票据预约、下 tick 再落笔，绝不自己 getChunk 同步等它。
+                    // 插到队首而不是队尾：队列里压着整片待铺/待拆的规划方块（1024 档实测
+                    // 14 万条、drain 每 tick 只消化一百多格），排到队尾要几千 tick 才轮到，
+                    // 而这条用例只给 200 tick——512 档队列条目大多被版本判废（丢掉很便宜），
+                    // 57 帧就轮到队尾的树；1024 档条目是真的要落笔，200 tick 只够走两万多条，
+                    // 树根永远留在城里。清树是「已扫到、必须当场清」的活，给它队首优先级。
+                    state.queue.addFirst(new Change(key, air, flagsFor(air), rec.cityId, rec.version, true));
                 }
             }
         }
@@ -1499,7 +1517,15 @@ public final class CityBuilder {
             // 光更新也会顺着边界往邻块传播，邻块没生成同样会在 setBlock 里同步生成，所以邻块要一起看。
             int writeCx = BlockPos.getX(change.pos) >> 4;
             int writeCz = BlockPos.getZ(change.pos) >> 4;
-            if (!chunkReady(level, writeCx, writeCz)) {
+            // 清树（把树格置空气）是「扫到了就必须清掉」的收尾活：只要本块已经生成就当场落笔。
+            // 四邻没就位时 setBlock 里的光更新会同步补一块（实测 60~174 ms），宁可偶尔慢一帧，
+            // 也不能把「扫到了却永远挂在队列里」变成固定结局 —— 1024 档实测就卡死在这一步：
+            // 城界内的树扫出来了、也排队了，四邻块却迟迟不齐，200 帧里一次都没落成笔。
+            boolean writeReady = chunkReady(level, writeCx, writeCz);
+            if (!writeReady && change.state.isAir() && rec != null && rec.vegetation.contains(change.pos)) {
+                writeReady = level.getChunkSource().getChunkNow(writeCx, writeCz) != null;
+            }
+            if (!writeReady) {
                     if (deferred == null) {
                         deferred = new ArrayList<>();
                         requested = new HashSet<>(MAX_CHUNK_REQUESTS_PER_TICK * 2);
