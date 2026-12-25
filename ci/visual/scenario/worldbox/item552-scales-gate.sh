@@ -94,7 +94,10 @@ for t in tier-2 tier-3 tier-auto; do
   # 浮层可滚：scrollHeight > clientHeight（33 个 chip 超出部分靠 overflow 滚动，而非被裁）
   asc=$(field_of "$advln" clip); avsc=$(dec "$(printf '%s' "$asc" | cut -d/ -f1)"); avcl=$(dec "$(printf '%s' "$asc" | cut -d/ -f2)")
   if [ -n "$avsc" ] && [ -n "$avcl" ] && [ "$avsc" -gt "$avcl" ] 2>/dev/null; then ok "$t" "浮层内容可滚（scroll$avsc>client$avcl）"; else bad "$t" "浮层内容无滚动量（scroll=$avsc client=$avcl）"; fi
-  # chip 至少 4 个真看得见（竖向露出 ≥8px 才算，半露的底行算），总数 ≥33（33 类一一对应）
+  # 阈值取 4 的物理原因：紧凑档浮层顶到面板顶（y=129），标题 13.8+副标题 12.6+按钮 12.6+提示一行 ≈
+  # 已占掉 ~76px，浮层总高 105px，剩下给 chip 的只有 ~29px ≈ 两个半行；
+  # 滚动容器本来就只露得出这么多，阈值 4 对应「至少两行 chip 真的看得到」。
+  # 33 类的「全可达」由下方 LOG-ADV-LAST（滚到底末 chip 露出≥8px）单独保证，不靠这个数。
   chln=$(chips_line "$t-adv"); cshown=$(field_of "$chln" shown); ctotal=$(field_of "$chln" total)
   if [ "${cshown:-0}" -ge 4 ] 2>/dev/null; then ok "$t" "浮层可见 chip=$cshown（≥4）"; else bad "$t" "浮层可见 chip 太少（shown=${cshown:-无}）"; fi
   if [ "${ctotal:-0}" -ge 33 ] 2>/dev/null; then ok "$t" "浮层 chip 总数=$ctotal（≥33）"; else bad "$t" "浮层 chip 总数不足（total=${ctotal:-无}）"; fi
