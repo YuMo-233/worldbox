@@ -166,7 +166,7 @@ public final class CityMaterial {
     private static final BlockState OLDGROWTH_LOG_Y = Blocks.SPRUCE_LOG.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
     /** Item 687：蘑菇空岛（红色巨型菌，用绯红菌柄）。 */
-    private static final BlockState MUSHROOM_LOG_Y = Blocks.NETHER_STEM.defaultBlockState()
+    private static final BlockState MUSHROOM_LOG_Y = Blocks.CRIMSON_STEM.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
 
     public static Palette of(int tier) {
@@ -241,28 +241,28 @@ public final class CityMaterial {
                         base.palaceAccent());
             }
             // Item 687 全量叠加：新群系专属调色板分支。
-            case BiomeHouseStyle.PLAINS -> wood(base, Blocks.OAK_PLANKS.defaultBlockState(), PLAINS_LOG_Y,
+            case BiomeHouseStyle.PLAINS -> wood(base, Blocks.OAK_PLANKS.defaultBlockState(), Blocks.STRIPPED_OAK_LOG.defaultBlockState(), PLAINS_LOG_Y,
                     Blocks.OAK_STAIRS.defaultBlockState(), Blocks.OAK_DOOR.defaultBlockState(),
                     Blocks.OAK_FENCE.defaultBlockState());
-            case BiomeHouseStyle.FOREST -> wood(base, Blocks.OAK_PLANKS.defaultBlockState(), FOREST_LOG_Y,
+            case BiomeHouseStyle.FOREST -> wood(base, Blocks.OAK_PLANKS.defaultBlockState(), Blocks.STRIPPED_OAK_LOG.defaultBlockState(), FOREST_LOG_Y,
                     Blocks.OAK_STAIRS.defaultBlockState(), Blocks.OAK_DOOR.defaultBlockState(),
                     Blocks.OAK_FENCE.defaultBlockState());
-            case BiomeHouseStyle.TAIGA -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), TAIGA_LOG_Y,
+            case BiomeHouseStyle.TAIGA -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), TAIGA_LOG_Y,
                     Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
                     Blocks.SPRUCE_FENCE.defaultBlockState());
-            case BiomeHouseStyle.SNOWY -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), SNOWY_LOG_Y,
+            case BiomeHouseStyle.SNOWY -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), SNOWY_LOG_Y,
                     Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
                     Blocks.SPRUCE_FENCE.defaultBlockState());
-            case BiomeHouseStyle.SWAMP -> wood(base, Blocks.MANGROVE_PLANKS.defaultBlockState(), SWAMP_LOG_Y,
+            case BiomeHouseStyle.SWAMP -> wood(base, Blocks.MANGROVE_PLANKS.defaultBlockState(), Blocks.STRIPPED_MANGROVE_LOG.defaultBlockState(), SWAMP_LOG_Y,
                     Blocks.MANGROVE_STAIRS.defaultBlockState(), Blocks.MANGROVE_DOOR.defaultBlockState(),
                     Blocks.MANGROVE_FENCE.defaultBlockState());
-            case BiomeHouseStyle.CHERRY -> wood(base, Blocks.CHERRY_PLANKS.defaultBlockState(), CHERRY_LOG_Y,
+            case BiomeHouseStyle.CHERRY -> wood(base, Blocks.CHERRY_PLANKS.defaultBlockState(), Blocks.STRIPPED_CHERRY_LOG.defaultBlockState(), CHERRY_LOG_Y,
                     Blocks.CHERRY_STAIRS.defaultBlockState(), Blocks.CHERRY_DOOR.defaultBlockState(),
                     Blocks.CHERRY_FENCE.defaultBlockState());
-            case BiomeHouseStyle.OLDGROWTH -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), OLDGROWTH_LOG_Y,
+            case BiomeHouseStyle.OLDGROWTH -> wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), OLDGROWTH_LOG_Y,
                     Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
                     Blocks.SPRUCE_FENCE.defaultBlockState());
-            case BiomeHouseStyle.MUSHROOM -> wood(base, Blocks.CRIMSON_PLANKS.defaultBlockState(), MUSHROOM_LOG_Y,
+            case BiomeHouseStyle.MUSHROOM -> wood(base, Blocks.CRIMSON_PLANKS.defaultBlockState(), Blocks.STRIPPED_CRIMSON_STEM.defaultBlockState(), MUSHROOM_LOG_Y,
                     Blocks.CRIMSON_STAIRS.defaultBlockState(), Blocks.CRIMSON_DOOR.defaultBlockState(),
                     Blocks.CRIMSON_FENCE.defaultBlockState());
             // 沙漠/恶地/河/滩：不做木族覆盖（沙漠用砂岩系、恶地用陶瓦系、河/滩沿用 tier 调色板），
@@ -277,10 +277,11 @@ public final class CityMaterial {
      * Item 687：群系木族调色板工厂——墙面/地板/墙柱换本群系木种，角柱用本群系原木（axis=y），
      * 楼梯/门/栅栏用本群系木种；其余字段保持 tier 调色板。
      */
-    private static Palette wood(Palette base, BlockState plank, BlockState logY,
+    private static Palette wood(Palette base, BlockState plank, BlockState strippedLog, BlockState logY,
                                 BlockState stair, BlockState door, BlockState fence) {
         return new Palette(base.foundation(),
                 plank, plank, plank,
+                strippedLog,
                 logY,
                 base.road(),
                 base.street(),
