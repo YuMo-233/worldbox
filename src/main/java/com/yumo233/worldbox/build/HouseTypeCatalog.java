@@ -100,7 +100,7 @@ public final class HouseTypeCatalog {
      * @param type         类型
      * @param templateId   该类型固定的 ArchiGenX 模板 id（{@code null} = 沿用群系/阶段模板，即住宅）
      * @param altTemplateId 与住宅档模板撞车时的备选（不新增模板，只是换用既有 7 份里的另一份）
-     * @param seedSalt     种子盐：在已烘焙房位集合内平移，得到不同户型（见 {@link BlueprintSeeds#seedFor}）
+     * @param seedSalt     种子盐（Item 687 起仅保留取值，退出种子派生路径，见 {@link BlueprintSeeds#seedFull}；原语义见 {@link BlueprintSeeds#seedFor}）
      * @param facadeRank   立面宽度取序
      */
     public record GenerativeProfile(BuildingType type, String templateId, String altTemplateId,
@@ -129,7 +129,13 @@ public final class HouseTypeCatalog {
         return PROFILES[0];
     }
 
-    /** 种子盐（给 {@link BlueprintSeeds#seedFor}）。 */
+    /**
+     * 种子盐（给 {@link BlueprintSeeds#seedFor}）。
+     *
+     * <p>Item 687 起种子派生改走 {@link BlueprintSeeds#seedFull}（用 typeOrdinal 参与，不经盐平移），
+     * 此盐值退出种子派生路径、仅保留取值以维持 {@code ArchigenxHouseGameTest} 对「非住宅类型盐≠住宅盐」
+     * 的既有断言。取值与语义（住宅0/市政3/餐饮2/生活1）一字未改，不删不改松。</p>
+     */
     public static int seedSalt(BuildingType type) {
         return profileFor(type).seedSalt();
     }
