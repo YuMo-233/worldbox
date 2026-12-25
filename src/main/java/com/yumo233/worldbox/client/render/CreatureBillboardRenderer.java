@@ -28,10 +28,11 @@ import net.minecraft.resources.ResourceLocation;
  * 无论相机绕多少度，这块 sprite 在屏幕上都是正的、不被投影压扁。</p>
  *
  * <p><b>贴图与亮度</b>：贴图是 64×64 的 emoji PNG（带 alpha，透明处直接裁掉），走
- * {@link RenderType#entityCutoutNoCull}（不剔除、不做深度偏移），光照取实体所在世界的
- * 光照坐标（{@link #getPackedLightCoords}）——和羊 / 狼 / 强盗这些 3D 模型同一套明暗，
- * 白天就是本色，云端像素门禁靠「渲染像素 ≈ 源 PNG 像素」做强判据。顶点 UV 与四边形一一
- * 对应，emoji 在屏幕上不镜像、不倒置。</p>
+ * {@link RenderType#entityShadow} 的<b>无光照</b>路径——原版 entityCutoutNoCull 着色器把颜色
+ * 连乘 lightmap × overlay × 法线定向光三层，billboard 手搭 quad 的 overlay/lightmap 取到暗像素
+ * 把 emoji 乘成近黑剪影；entityShadow 着色器只算「贴图 × 顶点色」，贴图本色直接上屏、不被任何
+ * 光照 / overlay 压暗。云端像素门禁靠「渲染像素 ≈ 源 PNG 像素」做强判据。顶点 UV 与四边形
+ * 一一对应，emoji 在屏幕上不镜像、不倒置。</p>
  *
  * <p><b>不碰几何</b>：这里没有模型层、没有自建 UV 数值、没有手搭体块——几何就是四边形本身，
  * 与 {@code CreatureRenderDisciplineTest} 守的「几何只能由原版模型层给」是两拨物种，各守各的
@@ -89,12 +90,18 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
         poseStack.mulPose(this.entityRenderDispatcher.cameraOrientation());
 
         Matrix4f matrix = poseStack.last().pose();
-        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(this.getTextureLocation(entity)));
+        // Item 548 压黑修复：换 entityShadow 的无光照路径。原版 entityCutoutNoCull 着色器
+        // 把颜色连乘三层——minecraft_mix_light(法线,顶点色) × lightMapColor(UV2) × overlayColor(UV1)；
+        // billboard 写的 setUv1(0,10) 取到 overlay 贴图的暗像素，sprite 被乘成近黑剪影。
+        // entityShadow 用同一套 NEW_ENTITY 顶点格式，但着色器完全不读 lightmap / overlay / 法线，
+        // 颜色 = 贴图 × 顶点色(argb=0xFFFFFFFF)，贴图本色直接上屏。顶点写入照旧，多余的
+        // setNormal/setUv1/setUv2/setLight 对无光照着色器是空属性，不会报错、也不参与着色。
+        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityShadow(this.getTextureLocation(entity)));
         int argb = 0xFFFFFFFF;
         // 全亮：billboard sprite 要始终显示贴图本色，不随实体所在世界光的明暗变化。
         // 之前用 getPackedLightCoords（实体位置的世界光），手搭 quad 取出的 lightmap 偏暗，
         // emoji 被压成近黑剪影；FULL_BRIGHT（blockLight=15/skyLight=15）绕开那条路。
-        int light = LightTexture.FULL_BRIGHT;
+        int light = LightTexture.FULL_BRIGHT; // 无光照路径下不参与着色，保留仅为顶点格式完整
         // 法线必须与实体着色器拿到的光向对齐。实体切面着色器的 Normal 是**未经 pose 变换**的
         // 顶点属性，而 Light0/Light1 是渲染系统按相机朝向旋转过的光向；固定写 (0,1,0) 时两个
         // 点积为负，mix_light 只剩 0.4 环境光，emoji 被压暗。法线也按相机朝向旋转后两点积
