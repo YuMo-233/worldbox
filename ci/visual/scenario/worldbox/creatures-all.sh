@@ -454,16 +454,25 @@ for SP in sheep wolf bandit locust rat boar; do
     entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
     raw_shot "creature-${SP}-close-on-dup"
-    # 解冻再杀：服务器 tick 冻住时 kill 的回包会排队不刷新，趁冻着拍「不在」那张拿到的是
-    # 上一帧的残影（狼 off 与 on 几乎重合，frac 从 0.069 塌到 0.023）。dup 要冻（压噪声），
-    # off 必须解冻后拍（客户端才把击杀渲染进去）。
-    srv '/tick unfreeze'
-    srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
-    sleep 2
+    # off 必须在「和 on 完全相同的冻结世界状态」下拍。旧写法先 /tick unfreeze 再 kill，
+    # 解冻后草地摇曳在 on→off 之间挪了相位，差分掩膜被草整个铺满（云端实测 locust 的
+    # mask 覆盖整窗 123x168，紧簇 44x62 量到的是树影/草，不是 sprite）——三物种的
+    # 颜色/aspect 判据全被这层草噪声带偏。改成像 humans_pair 那样：冻着把真身整体挪到
+    # 相机背后（+200X 就在玩家背后），实测 count_near 归零后原地拍 off，草相位与 on 一致。
+    ct=0 cc=0
+    while [ "$ct" -lt 5 ]; do
+        srv "/execute in worldbox:sandbox run execute as @e[type=worldbox:${SP}_creature] at @s run tp @s ~200 ~ ~"
+        sleep 1
+        cc=$(count_near "${SP}_creature")
+        [ "${cc:-1}" -eq 0 ] && break
+        ct=$((ct+1))
+        note "creature_${SP}_off_retry $ct near=$cc"
+    done
     raw_shot "creature-${SP}-close-off"
     note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
-    # 解冻：下一轮 spawn 需要世界正常跑（sim tick 1 才刷得动新真身）。
+    # 挪走的真身留着也无妨：下一轮 spawn 前统一清场，且它已在视锥外。
     srv '/tick unfreeze'
+    srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
 done
 
 note "creatures_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
