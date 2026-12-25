@@ -101,6 +101,21 @@ fx_apply on '/worldbox view fx water ripple on'
 sleep 12
 shot_valid water-on.png
 
+# Item 705：近景段（3D、真方块可见）自绘 LOD 水在渲染距离内被整块挖掉，露出的必须是原版
+# minecraft:water 方块。这里故意把 LodWater 开满 + 水效果全开：近景若还看见平涂色带或
+# 波纹/泡沫，就说明挖除没生效。两张图只作证据，不进 water_fx_gate.py 的判据（判据不放宽）。
+echo "== 近景：原版水方块（盘内湖 / 盘外海环）=="
+fx_apply near '/worldbox view fx lodwater on' '/worldbox view fx water depth on' \
+    '/worldbox view fx water ripple on' '/worldbox view fx water foam on'
+# 盘内浅水盆 (796,632) 水面 y=66：相机吊到 y=74，朝北（yaw 180）俯角 22°。
+tp 796 74 700 180 22
+sleep 16
+shot_valid water-near-lake.png
+# 盘边边界盆 (0,512) 贴着棋盘左边界：相机站在 x=60 朝西（yaw 90）俯角 20°，画面左侧就是盘外海环。
+tp 60 74 512 90 20
+sleep 16
+shot_valid water-near-sea.png
+
 fx_ui_show
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
