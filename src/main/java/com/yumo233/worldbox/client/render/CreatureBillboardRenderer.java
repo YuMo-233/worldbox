@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.render;
 
+import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.entity.CreatureProfiles;
 
@@ -43,6 +44,9 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
     /** 本物种的贴图，由 {@link #getTextureLocation} 直接回给调用方。 */
     private final CreatureProfiles profile;
 
+    /** 诊断：首次进入 render() 打一条日志，确认 billboard 渲染器真的被调用（云端 visual 取证用）。 */
+    private boolean loggedFirstRender = false;
+
     public CreatureBillboardRenderer(EntityRendererProvider.Context context, CreatureProfiles profile) {
         super(context);
         this.profile = profile;
@@ -65,6 +69,11 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
         float side = Math.max(this.profile.width(), this.profile.height()) * SPRITE_SCALE;
         float half = side / 2.0F;
+        if (!this.loggedFirstRender) {
+            this.loggedFirstRender = true;
+            WorldBoxMod.LOGGER.info("[item548-bb] billboard render() first call: texture={} side={} half={} packedLight={}",
+                this.getTextureLocation(entity), side, half, packedLight);
+        }
 
         poseStack.pushPose();
         poseStack.translate(0.0F, half, 0.0F);

@@ -102,9 +102,9 @@ def main(argv):
     ap.add_argument("--mag-max", type=float, default=0.02)
     ap.add_argument("--color-max", type=float, default=45.0)
     ap.add_argument("--aspect-max", type=float, default=0.30)
-    ap.add_argument("--color-near", type=float, default=100.0,
+    ap.add_argument("--color-near", type=float, default=45.0,
                     help="像素 RGB 与 emoji 均值的欧氏距离上限，超出不算 sprite 本体")
-    ap.add_argument("--min-px", type=int, default=128,
+    ap.add_argument("--min-px", type=int, default=150,
                     help="紧簇最少像素数，低于它判 sprite 没画出来")
     args = ap.parse_args(argv)
 
