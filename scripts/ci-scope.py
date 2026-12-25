@@ -25,6 +25,13 @@ GameTest 定向过滤（Item 686）：
   改到公共基础层时退回全量，绝不漏跑导致假绿。unit test（src/test，JUnit）仍走
   Gradle --tests 的包/类过滤，选择子只喂给 unit test。
 
+GameTest 分片提速（Item 686）：
+  默认（最快路径）= 没有定向过滤（即全量集）时，按 batchName 把全量切成 N 片并行跑，
+  每片传 -Dgametest.filter=batch%N==i，各片并集恒等于全量，不撕裂任何批次、不弱化
+  任何 @GameTest，判据与门禁一字不改。显式传 --gametest-shards 1（或 0）才是单 job
+  全量串行（旧行为）。有定向过滤（scoped 相关性 / 显式正则）时只跑少量用例，不再切分，
+  避免徒增每 job 的固定开销。N 由 --gametest-shards 控制，默认 8。
+
 用法：
   python3 scripts/ci-scope.py --base origin/main --head HEAD
   python3 scripts/ci-scope.py --base origin/main --head HEAD --github-output
@@ -74,6 +81,10 @@ GAMETEST_PKG = "gametest"
 
 # Item 686：GameTest 类的 FQN 前缀，用来把反向依赖闭包里命中的类筛成「要跑的 GameTest 类」。
 GAMETEST_FQN_PREFIX = "com.yumo233.worldbox.gametest."
+
+# Item 686 提速：默认分片数。默认（最快路径）= 全量按 batch 分片并行，分片并集 = 全量；
+# 显式传 --gametest-shards 1（或 0）才退化为单 job 全量（旧行为）。
+DEFAULT_GAMETEST_SHARDS = 8
 
 
 def git(*args):
@@ -331,17 +342,36 @@ def classify(files, base, head, sha):
     return "scoped", selectors, [512], note, gametest_filter
 
 
+def plan_gametest_shards(gametest_filter, shards_input):
+    """Item 686 提速：决定 GameTest 跑几个分片。
+
+    默认（最快路径）：没有定向过滤（全量集）时按 batch 分片并行，分片并集 = 全量；
+    显式输入 shards=1（或 0）才退化为单 job 全量串行。
+    有定向过滤（scoped 相关性 / 显式正则）时只跑少量用例，再切分只会徒增每 job 的
+    固定开销，固定单 job。返回 (n, ids)，ids = [0..n-1]。"""
+    try:
+        n = int(shards_input)
+    except (TypeError, ValueError):
+        n = DEFAULT_GAMETEST_SHARDS
+    if gametest_filter or n < 2:
+        n = 1
+    return n, list(range(n))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Item 476 第二步：CI 测试范围判定")
     ap.add_argument("--base", required=True, help="基线 ref，如 origin/main")
     ap.add_argument("--head", default="HEAD", help="待判定 ref，默认 HEAD")
     ap.add_argument("--github-output", action="store_true",
                     help="把 scope/sandboxes/tests/note 写进 $GITHUB_OUTPUT 供后续 job 用")
+    ap.add_argument("--gametest-shards", default="",
+                    help="GameTest 分片数（默认 8=最快并行路径；1/0=单 job 全量）")
     args = ap.parse_args()
 
     files = changed_files(args.base, args.head)
     sha = head_sha(args.head)
     scope, selectors, sandboxes, note, gametest_filter = classify(files, args.base, args.head, sha)
+    shard_n, shard_ids = plan_gametest_shards(gametest_filter, args.gametest_shards)
 
     print("== Item 476 第二步：CI 测试范围判定 ==")
     print("base=%s head=%s sha=%s" % (args.base, args.head, sha))
@@ -352,6 +382,7 @@ def main():
     print("sandboxes=%s" % json.dumps(sandboxes))
     print("unit-test 选择子：%s" % ("、".join(selectors) if selectors else "（无）"))
     print("gametest 定向过滤：%s" % (gametest_filter if gametest_filter else "（无，全量）"))
+    print("gametest 分片：%d 片 %s" % (shard_n, json.dumps(shard_ids)))
     print("note=%s" % note)
 
     if args.github_output:
@@ -363,6 +394,8 @@ def main():
             fh.write("sandboxes=%s\n" % json.dumps(sandboxes))
             fh.write("tests=%s\n" % ",".join(selectors))
             fh.write("gametest_filter=%s\n" % gametest_filter)
+            fh.write("gametest_shards=%d\n" % shard_n)
+            fh.write("gametest_shard_ids=%s\n" % json.dumps(shard_ids))
             fh.write("note=%s\n" % note.replace("\n", " "))
         print("已写入 $GITHUB_OUTPUT：%s" % out_path)
 
