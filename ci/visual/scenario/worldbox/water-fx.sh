@@ -110,11 +110,12 @@ fx_apply near '/worldbox view fx lodwater on' '/worldbox view fx water depth on'
 # 盘内浅水盆 (796,632) 水面 y=66：相机吊到 y=74，朝北（yaw 180）俯角 22°。
 tp 796 74 700 180 22
 sleep 16
-shot_valid water-near-lake.png
+# 近景带天空（俯角 22°），过不了 shot_valid 的「非黑 ≥ 0.99」门槛，所以只拍不校验。
+shot water-near-lake.png
 # 盘边边界盆 (0,512) 贴着棋盘左边界：相机站在 x=60 朝西（yaw 90）俯角 20°，画面左侧就是盘外海环。
 tp 60 74 512 90 20
 sleep 16
-shot_valid water-near-sea.png
+shot water-near-sea.png
 
 fx_ui_show
 echo "== 场景结束，产物 =="

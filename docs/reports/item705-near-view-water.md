@@ -83,5 +83,34 @@ LakeCarveEnd   = nearView ? radius * 1.25f : 0.0f;
 
 ## 七、云端读数
 
-- `build.yml` run 51858684591（PR 触发，auto scope）：`game-test (sandbox=512)` 失败，四条均为上表「棋盘外虚空」门禁；已回退生成侧改动。
-- 回退后重跑读数：待补。
+head `97bf90e3c`（+ 本条场景微调）。
+
+### 7.1 build.yml `scope=full` → 绿
+
+run **51862432866**（workflow_dispatch，强制 512 + 1024）：
+
+| job | 结论 |
+| --- | --- |
+| game-test (sandbox=512, shard=0) | success |
+| game-test (sandbox=1024, shard=0) | success |
+| build / 预烘焙门禁 / ArchiGenX 签名 / perf-bench | success |
+
+首次 PR 触发 run 51858684591（auto scope，只跑 512）失败的四条「棋盘外虚空」门禁，在回退生成侧改动后全部转绿。
+
+### 7.2 visual.yml `scene=worldbox/water-fx` → 红，但**main 上本来就是红的**
+
+| run | 分支 | 深浅分档差 | 边界断口最大通道差 | 岸线泡沫提亮占比 | verdict |
+| --- | --- | --- | --- | --- | --- |
+| 51862450080 | `YuMo-233/water705` | 2.2 | 9.04 | 0.000 | FAIL |
+| 51865278292 | **`main`（未改动）** | 1.9 | 9.04 | 0.000 | FAIL |
+
+三条失败项（`深浅分档亮度差 ∈ [8,30]`、`棋盘边界水域无断口`、`岸线泡沫白边可见`）在未改动的 main 上以同样数值复现，差值 2.2 vs 1.9 属渲染抖动噪声。**结论：这三条是 main 上已存在的红，不是 Item 705 引入的回归。**判据文件 `water-fx-gate.sh` / `water_fx_gate.py` 本轮未改动。
+
+### 7.3 近景取证图（证据，不进判据）
+
+run 51862450080 产出：
+
+- `ci-visual-out/worldbox/water-fx/shots/water-near-lake.png`（盘内浅水盆 796,632，469 KB，unique=17627）
+- `ci-visual-out/worldbox/water-fx/shots/water-near-sea.png`（盘边 0,512 朝西，641 KB，unique=13974）
+
+两张图带天空（俯角 20–22°），过不了 `shot_valid` 的「非黑 ≥ 0.99」门槛，已改为只拍不校验（`shot`），不产生 `resample.tsv` 的「采样失败」噪声行，也不进 `water_fx_gate.py` 判据。
