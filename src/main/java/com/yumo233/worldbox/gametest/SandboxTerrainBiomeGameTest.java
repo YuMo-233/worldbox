@@ -10,7 +10,6 @@ import org.slf4j.LoggerFactory;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceKey;
@@ -20,18 +19,12 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.DensityFunction;
-import net.minecraft.core.QuartPos;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
-import com.yumo233.worldbox.sandbox.SandboxParams;
-import com.yumo233.worldbox.worldgen.SandboxBiomeSources;
-import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
  * 门禁 G179（Item 446）：沙盘地形是多群系贴片，只留 平原/森林/沙漠 三种，贴片半径约原版 1/5，
@@ -47,19 +40,7 @@ import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 @PrefixGameTestTemplate(false)
 public class SandboxTerrainBiomeGameTest {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest-terrain446");
-
-    /** 基准种子：确定性换种从这里开始按固定步长派生候选，读数跨轮次可复现。 */
-    private static final long PINNED_SEED = 44620261210L;
-
-    /** 确定性派生步长（大质数，避免与地形噪声周期共振）。 */
-    private static final long SEED_STEP = 1000000007L;
-
-    /** 换种最大尝试次数，防死循环。 */
-    private static final int SEED_MAX_ROLL = 32;
-
-    /** 开局陆地占比下限：非 ocean/river 类群系面积占比 ≥ 1/2，否则重 roll 下一个种子。 */
-    private static final double LAND_RATIO_MIN = 0.5;
+   private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest-terrain446");
 
     /** 扫描窗口：世界原点 ±256（世界域以 0 为中心，棋盘中心就是世界 0）。 */
     private static final int HALF_WINDOW = 256;
@@ -73,10 +54,6 @@ public class SandboxTerrainBiomeGameTest {
     /** 水体 / 洞穴采样窗口（半边长）与步长：比群系窗口小，复用同一批已加载区块。 */
     private static final int DETAIL_HALF = 96;
     private static final int DETAIL_STRIDE = 4;
-
-    /** 求地表高度的两个探针 y：沙盘 final_density 在 [0,160] 上对 y 严格仿射，两点即可解出零点。 */
-    private static final int PROBE_Y0 = 64;
-    private static final int PROBE_Y1 = 96;
 
     /** 群系种类数下限（平原/森林/沙漠 三种必须全出现）。 */
     private static final int BIOME_KIND_MIN = 3;
@@ -94,7 +71,7 @@ public class SandboxTerrainBiomeGameTest {
     public void sandboxTerrainBiomes(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         // 确定性换种：基准种子按固定步长派生，陆地占比 <1/2 或缺平原/森林/沙漠就重 roll。
-        LandSeed roll = pickLandSeed(server);
+        SandboxLandSeed.LandSeed roll = SandboxLandSeed.pick(server);
         LOGGER.info("[worldbox-gametest] 有效种子={} 陆地占比={}", roll.seed(), roll.landRatio());
         // 用挑好的种子重建一轮：地形/群系/水体全部来自同一份可复现的生成结果。
         SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, roll.seed());
@@ -200,84 +177,4 @@ public class SandboxTerrainBiomeGameTest {
         return holder.unwrapKey().orElse(null);
     }
 
-    /** 换种结果：确定性选出的有效种子，以及它的原点窗口陆地占比。 */
-    private record LandSeed(long seed, double landRatio) {}
-
-    /**
-     * 从基准种子开始按固定步长确定性派生候选，挑出陆地占比达标、且含平原/森林/沙漠的种子。
-     *
-     * <p>不重建整层：直接用原版群系源 + 按种子建的 {@link net.minecraft.world.level.levelgen.RandomState}
-     * 采样原点 ±256 窗口，和门禁的采样口径一致。陆地占比低于 {@link #LAND_RATIO_MIN} 就重 roll
-     * 下一个种子（确定性派生，不用随机数，跑多少次结果都一样）。</p>
-     */
-    private static LandSeed pickLandSeed(MinecraftServer server) {
-        var biomeSource = SandboxBiomeSources.create(server.registryAccess());
-        var settings = server.registryAccess()
-                .registryOrThrow(Registries.NOISE_SETTINGS)
-                .getHolder(SandboxDimension.ID).orElse(null);
-        if (settings == null) {
-            throw new IllegalStateException("沙盘噪声设置没注册出来，无法选种子");
-        }
-        for (int k = 0; k < SEED_MAX_ROLL; k++) {
-            long candidate = PINNED_SEED + k * SEED_STEP;
-            var generator = new SandboxChunkGenerator(biomeSource, settings);
-            generator.setGameSeed(candidate, server.registryAccess());
-            var randomState = generator.randomState(null);
-            var sampler = randomState.sampler();
-            Map<ResourceKey<Biome>, Integer> kinds = new HashMap<>();
-            int land = 0;
-            int total = 0;
-            for (int z = -HALF_WINDOW; z < HALF_WINDOW; z += BIOME_STRIDE) {
-                for (int x = -HALF_WINDOW; x < HALF_WINDOW; x += BIOME_STRIDE) {
-                    var holder = biomeSource.getNoiseBiome(
-                            QuartPos.fromBlock(x),
-                            QuartPos.fromBlock(BIOME_SAMPLE_Y),
-                            QuartPos.fromBlock(z),
-                            sampler);
-                    var key = holder.unwrapKey().orElse(null);
-                    if (key == null) {
-                        continue;
-                    }
-                    kinds.merge(key, 1, Integer::sum);
-                    total++;
-                    if (isLand(key)) {
-                        land++;
-                    }
-                }
-            }
-            double ratio = total == 0 ? 0.0 : (double) land / total;
-            boolean hasPlains = kinds.containsKey(Biomes.PLAINS);
-            boolean hasForest = kinds.containsKey(Biomes.FOREST);
-            boolean hasDesert = kinds.containsKey(Biomes.DESERT);
-            if (ratio < LAND_RATIO_MIN || !hasPlains || !hasForest || !hasDesert) {
-                continue;
-            }
-            // 水体列下限：沙盘地形高度只由自定义高度噪声决定、与群系无关，按密度零交叉算地表高度。
-            var density = randomState.router().finalDensity();
-            int water = 0;
-            for (int z = -DETAIL_HALF; z < DETAIL_HALF; z += DETAIL_STRIDE) {
-                for (int x = -DETAIL_HALF; x < DETAIL_HALF; x += DETAIL_STRIDE) {
-                    double d0 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y0, z));
-                    double d1 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y1, z));
-                    if (d1 != d0) {
-                        double yStar = PROBE_Y0 - d0 * (PROBE_Y1 - PROBE_Y0) / (d1 - d0);
-                        if (yStar < SandboxParams.SEA_LEVEL) {
-                            water++;
-                        }
-                    }
-                }
-            }
-            if (water >= WATER_COLUMN_MIN) {
-                return new LandSeed(candidate, ratio);
-            }
-        }
-        throw new IllegalStateException(
-                "找不到陆地占比≥" + LAND_RATIO_MIN + "且含平原/森林/沙漠的种子（尝试 " + SEED_MAX_ROLL + " 次）");
-    }
-
-    /** 陆地群系：路径里不含 ocean、也不是 river。 */
-    private static boolean isLand(ResourceKey<Biome> key) {
-        String path = key.location().getPath();
-        return !path.contains("ocean") && !path.equals("river");
-    }
 }
