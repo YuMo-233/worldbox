@@ -655,9 +655,14 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
-        if (IrisCompat.active()) {
-            // 光影下近景是原版水方块，只加载到区块渲染距离为止：LOD 海环在渲染距离之内整块挖掉，
-            // 从那儿往外才是 LOD；挖掉的边界上按屏幕抖动淡入，接缝藏进淡入带。
+        // Item 705：近景段（真方块可见、还没俯瞰锁死）盘外海环与盘内湖都是原版水方块，
+        // 渲染距离之内的自绘 LOD 水整块挖掉（海按距离挖、湖同口径挖），往外才露出 LOD；
+        // 挖掉的边界按屏幕抖动淡入，接缝藏进淡入带。俯瞰/世界锁死沙盘（真方块已藏）
+        // 不挖，LOD 水照画——water-fx 门禁的中远段读数不受影响。
+        // 注意：世界锁死像素档也走 shouldHideRealBlocks()=true（俯瞰已锁死、真方块藏尽），
+        // 所以这里不需要额外判 band。
+        boolean carveNear = !view.shouldHideRealBlocks();
+        if (IrisCompat.active() || carveNear) {
             shader.safeGetUniform("OceanInnerStart").set(radius * 0.90f);
             shader.safeGetUniform("OceanInnerEnd").set(radius * 1.25f);
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);

@@ -166,7 +166,7 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 - 底锥/侧裙仍可保留（被水面挡住看不见），不再为了遮虚空把海面压到 `lowest - 184`。
 - 门禁 `gametest/FarMeshGameTest.java` 里 `terrain.voidPlane().quadCount() > 0` 那条改成断言**海面存在且 y = seaLevel - 0.5**。
 
-**Iris 光影包启用时**：不画 `OceanPlane`。集成服务端的 `SandboxChunkGenerator` 在新生成的棋盘外环带区块铺原版海水；环带宽为棋盘边长的一半（至少一个区块，默认 512 格 = 32 区块）。最底一层为基岩，水方块铺到 y=65（水面 y=66）。海水走原版区块渲染，由 Iris 光影包着色，可见范围受区块渲染距离限制。切换光影不会重写已生成的区块。
+**近景段一律原版水方块（Item 705，2026-12-27 修订）**：集成服务端的 `SandboxChunkGenerator` 在新生成的棋盘外环带区块**无条件**铺原版海水（不再依赖 Iris；环带宽为棋盘边长的一半，至少一个区块，默认 512 格 = 32 区块；最底一层基岩，水方块铺到 y=65，水面 y=66）。渲染层把 `OceanPlane` 环带与盘内湖面在渲染距离之内整块挖掉（`OceanInnerStart=radius*0.90 / OceanInnerEnd=radius*1.25`，同套屏幕抖动淡入；挖除条件 = 光影启用或近景真方块可见，`FarTerrainClient.applyFarUniforms`），露出原版水；往外才露出 LOD 自绘海环，铺到天边。俯瞰段 / 沙盘档（真方块藏尽、`shouldHideRealBlocks()` 为真）不挖，LOD 水照画。切换光影不会重写已生成的区块。
 
 ### 3.10 接缝：远景高度不变，只在视距边啃成毛边
 
@@ -221,7 +221,7 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 | G33 | 确定性 | 同高度图连建两次，顶点缓冲逐字节相同（`Arrays.equals`） |
 | G34 | 性能与预算 | 报告写数字：1024 盘 V=4 的四边形/顶点数、建网格 ms、每帧 `drawMeshes` ms；顶点数 ≤ 100 万 |
 | G35 | 不回退 | G1–G24 全绿（M1 8 条 GameTest + M2 8 条单测 + M3 15 条 GameTest + Ink 像素风）；`./gradlew build` 出 jar，`META-INF/jarjar/` 计数 0 |
-| G36 | 盘外是海 | 单测/GameTest：`voidPlane` 已不存在（源码里 grep 不到 `VOID_COLOR` / `buildVoidPlane`）；海面顶点 y 全等于 `seaLevel - 0.5`，颜色全为 `VoxelBaseColors.WATER`；湖面仍为 `seaLevel - 0.125` 且同色 |
+| G36 | 盘外是海 | 单测/GameTest：`voidPlane` 已不存在（源码里 grep 不到 `VOID_COLOR` / `buildVoidPlane`）；海面顶点 y 全等于 `seaLevel - 0.5`，颜色全为 `VoxelBaseColors.WATER`；湖面仍为 `seaLevel - 0.125` 且同色。Item 705 后另测：近景环带区块生成原版水方块（`SandboxChunkGenerator` 无条件），非光影俯瞰档环带区块也生成（被半透明层裁掉，属预期） |
 | G37 | 海跟着相机 | 把相机 x/z 各平移 10000 格，海面平面中心始终等于相机水平位置（误差 < 1 格）；从任何机位截图里海都盖到画面边缘，看不到海的边 |
 | G38 | 接缝是毛边不是刀切 | 截图 `lod-seam-1.png`（贴视距线平视）、`lod-seam-2.png`（斜俯近视距线）、`lod-seam-3.png`（视距 4 对照）：过渡带内远景呈随机麻点、逐级稀疏，**没有 ≥ 8 像素的直线硬边**；来回移动相机 20 秒同一格啃不啃不翻转（调试打印计数为 0） |
 | G39 | 过渡带实心不漏风 | 视距 8，相机沿直线快速飞过过渡带，录 10 秒截图序列：**任何一帧都没有透出天空的洞**（每帧像素采样，天空色在过渡带区域的占比 = 0） |
