@@ -450,10 +450,10 @@ public final class EventLogPanel {
         if (advWidth < 120) {
             advWidth = 120;
         }
-        adv.getStyle().setProperty("left", pxOf(left));
-        adv.getStyle().setProperty("top", pxOf(advTop));
-        adv.getStyle().setProperty("width", pxOf(advWidth));
-        adv.getStyle().setProperty("height", pxOf(height));
+        adv.getStyle().setProperty("left", String.format(java.util.Locale.ROOT, "%.0fpx", left));
+        adv.getStyle().setProperty("top", String.format(java.util.Locale.ROOT, "%.0fpx", advTop));
+        adv.getStyle().setProperty("width", String.format(java.util.Locale.ROOT, "%.0fpx", advWidth));
+        adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
     }
 
     /** 单个元素在视口里的框，取不到给 null。 */
