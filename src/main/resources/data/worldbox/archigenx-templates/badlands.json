@@ -139,9 +139,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ]
     ],
     "door": [
@@ -197,9 +195,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ]
     ],
     "facade": [
@@ -291,9 +287,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ],
       [
         1,
@@ -383,9 +377,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ],
       [
         2,
@@ -475,9 +467,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ],
       [
         3,
@@ -567,9 +557,7 @@
         5,
         0,
         "acacia_planks",
-        {
-          "axis": "x"
-        }
+        {}
       ]
     ]
   },
