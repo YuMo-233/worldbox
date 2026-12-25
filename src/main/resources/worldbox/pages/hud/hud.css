@@ -1272,8 +1272,8 @@ body.form-hidden #selpanel {
 }
 
 /* ==================== 上帝面板（god.html，Item 200 第三块） ==================== */
-/* 尺寸：报告 §8.2 的密度口径，缩到我们的内容量（12 个能力 / 4 类，一页装得下）：
-     tab  4 个 × 40×12，间隔 4px（英文标签最长 Disaster，30px 会截断，所以给到 40）
+/* 尺寸：报告 §8.2 的密度口径，缩到我们的内容量（15 个能力 / 5 类，一页装得下）：
+     tab  5 个 × 30×24，间隔 1px（英文标签最长 Disaster/Storm，30px 正好放下）
      按钮 每个 40×18，间隔 4px，一行 4 格 = 40*4 + 4*3 = 172
      回话 一行 9px
    宽 = 172 + 内边距 2*5 + 描边 2*1 = 184。
@@ -1371,12 +1371,13 @@ body.form-hidden #selpanel {
     padding: 0 1px;
 }
 
-/* 分类一行：4 个 tab，当前那一个描边变金色 */
+/* 分类一行：5 个 tab，当前那一个描边变金色 */
 .wb-god-cats {
     display: flex;
     flex-direction: row;
-    /* Item 409：加固定钮后 5 个控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px。 */
-    gap: 2px;
+    /* Item 409：加固定钮后控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px；Item 694：
+       第 5 个分类（气象）进来后 5 tab + 固定钮要再挤一档，缝收到 1px，一行仍放得下。 */
+    gap: 1px;
     /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
        宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
        让 tab 条出流后根矩形只剩能力格 + 工具那一行：28 + 上下内边距 4 + 边框 2 = 34px（占比 0.14）。 */
@@ -1388,10 +1389,11 @@ body.form-hidden #selpanel {
 
 .wb-god-cat {
     box-sizing: border-box;
-    /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位，内边距收到 4，
-       两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
-    min-width: 36px;
-    padding: 0 var(--wb-space-1);
+    /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位；
+       Item 694：第 5 个分类（气象）进来后 5 个 tab + 固定钮挤进 196 面板，tab 收到 30px、
+       内边距收到 1px，两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
+    min-width: 30px;
+    padding: 0 1px;
     height: 24px;
     display: flex;
     align-items: center;
@@ -1862,13 +1864,15 @@ body.form-hidden #selpanel {
     padding: 0 2px;
 }
 
-/* 分类 tab 的 44px 最小宽 × 4 + 间距 = 188，比 178 内容宽多 10px；降到 40px 正好 172。 */
+/* Item 694：第 5 个分类（气象）进来后 5 个 tab + 固定钮要挤进 196 面板宽。
+    tab 收到 30px（两字中文 26 + 内边距 2 + 描边 2 = 30 正好放下），缝收到 1px，一行放得下；
+    分组判据没动，只是分组多了一个。 */
 .wb-god-detail .wb-god-cat {
-    min-width: 34px;
-    padding: 0 2px;
+    min-width: 30px;
+    padding: 0 1px;
 }
 .wb-god-detail .wb-god-pin {
-    min-width: 28px;
+    min-width: 26px;
     padding: 0 2px;
 }
 

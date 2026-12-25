@@ -17,23 +17,24 @@
      不再把显示设置栏、笔刷档位、快捷栏竖着摞高、把屏幕中间挡掉。显示设置与笔刷档位收进
      **次级层**（点「设置」翻开），没上帝权限时这一层就是主内容、一直显示。
 
-     能力格画的是**图标不是文字**（Item 245）：图源是 assets 里那 12 张 72×72 高清 Twemoji，
+     能力格画的是**图标不是文字**（Item 245）：图源是 assets 里那 15 张 72×72 高清 Twemoji，
      HudResources 释放到 /worldbox/icons/ 供 <img> 取用；文件名由 GodActionKind#iconName() 生成，
      一一对应关系由单测钉死。名字不写在格子里，改成悬停时显示（#god-tip），3D 段按数字键
      换能力时在快捷栏上方显示 2 秒（#god-name）—— 格子里塞不下中文，图标反而一眼认得出。
 
-     按钮是静态行池（12 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
+     按钮是静态行池（15 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
      用不到的按钮由 GodPanel 挂 wb-hidden，不删节点；切换分类 tab 只改显隐、不重建 DOM。
 
      #god-tip 故意放在 #god **外面**：面板是 flex column + gap，position:fixed 的子项在标准 CSS
      里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
-        <!-- 控制行（Item 386）：四个分类 tab，点一下主视图只留这一片的能力格。 -->
+        <!-- 控制行（Item 386）：五个分类 tab，点一下主视图只留这一片的能力格。 -->
         <div id="god-cats" class="wb-god-cats">
             <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
             <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
             <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
+            <div id="god-cat-calamity" class="wb-god-cat"><translation>worldbox.god.group.calamity</translation></div>
             <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
             <!-- Item 409：固定钮。文字在「钉住 / 已钉」之间切换（不只靠颜色），键盘聚焦时加 2px 焦点环。 -->
             <div id="god-pin" class="wb-god-cat wb-god-pin"><translation>worldbox.god.pin.off</translation></div>
@@ -56,6 +57,9 @@
                 <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
                 <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
                 <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
+                <div id="god-cell-disaster-drought" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-drought-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-drought.png" alt=""></div>
+                <div id="god-cell-disaster-flood" class="wb-god-cell wb-god-cell-water wb-hidden"><img id="god-cell-disaster-flood-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-flood.png" alt=""></div>
+                <div id="god-cell-disaster-swarm" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-swarm-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-swarm.png" alt=""></div>
                 <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
                 <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
             </div>
