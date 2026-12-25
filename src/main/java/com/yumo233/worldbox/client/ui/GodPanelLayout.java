@@ -156,7 +156,9 @@ public final class GodPanelLayout {
         if (above >= EDGE) {
             return new Box(x, above, panelWidth, panelHeight);
         }
+        // 缺陷3：背包放不下时不再回落到视口居中（会瞬移 101 逻辑像素），改底锚定到快捷栏底带，
+        // 与 place() 同口径（底边留白 BOTTOM_INSET），开背包面板落点跟普通落点一致。
         return new Box(Math.max(EDGE, (viewportWidth - panelWidth) / 2.0),
-                Math.max(EDGE, (viewportHeight - panelHeight) / 2.0), panelWidth, panelHeight);
+                Math.max(EDGE, viewportHeight - BOTTOM_INSET - panelHeight), panelWidth, panelHeight);
     }
 }

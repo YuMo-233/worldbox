@@ -1294,6 +1294,9 @@ body.form-hidden #selpanel {
     position: fixed;
     left: 6px;
     bottom: 6px;
+    /* 缺陷6：面板宽度固定 196，不再随分类内容在 196↔270 间抽动（切 tab 左移 37）。 */
+    width: 196px;
+    max-width: 196px;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -1373,18 +1376,20 @@ body.form-hidden #selpanel {
 
 /* 分类一行：5 个 tab，当前那一个描边变金色 */
 .wb-god-cats {
+    box-sizing: border-box;
     display: flex;
     flex-direction: row;
-    /* Item 409：加固定钮后控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px；Item 694：
-       第 5 个分类（气象）进来后 5 tab + 固定钮要再挤一档，缝收到 1px，一行仍放得下。 */
-    gap: 1px;
+    /* 缺陷1/9：6 格均分整行 + 4px 净隙（原 5×1px 缝贴死、命中区串格）；右缘对称（右缘也锁到面板内框 192）。 */
+    gap: 4px;
+    right: 4px;
     /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
        宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
        让 tab 条出流后根矩形只剩能力格 + 工具那一行：28 + 上下内边距 4 + 边框 2 = 34px（占比 0.14）。 */
     position: absolute;
     left: 4px;
     bottom: 100%;
-    margin-bottom: 2px;
+    /* 缺陷2：tab 行与内容面板留 4px 缝（原 2px，贴死）。 */
+    margin-bottom: 4px;
 }
 
 .wb-god-cat {
@@ -1392,7 +1397,9 @@ body.form-hidden #selpanel {
     /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位；
        Item 694：第 5 个分类（气象）进来后 5 个 tab + 固定钮挤进 196 面板，tab 收到 30px、
        内边距收到 1px，两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
-    min-width: 30px;
+    /* 缺陷1：tab 格均分（原固定 30px，右缘不对称）。 */
+    flex: 1 1 0;
+    min-width: 0;
     padding: 0 1px;
     height: 24px;
     display: flex;
@@ -1419,8 +1426,10 @@ body.form-hidden #selpanel {
 
 /* Item 409：固定钮（文字按钮，≥24×24 点击目标；状态靠文案「钉住/已钉」区分，不只靠颜色）。 */
 .wb-god-pin {
-    min-width: 28px;
-    padding: 0 2px;
+    /* 缺陷1/9：固定钮与 tab 同宽均分（原固定 28px，右缘不对称）。 */
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 1px;
 }
 .wb-god-pin.wb-on {
     color: var(--wb-color-accent-success);
@@ -1453,7 +1462,8 @@ body.form-hidden #selpanel {
     flex: 0 0 auto;
 }
 .wb-god-tools .wb-god-btn {
-    min-width: 28px;
+    /* 缺陷7：工具钮统一 32（原 28，随状态变）。 */
+    min-width: 32px;
 }
 
 /* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
@@ -1798,6 +1808,9 @@ body.form-hidden #selpanel {
     left: 0;
     top: 0;
     box-sizing: border-box;
+    /* 缺陷9：悬停名条不再固定 190 宽，按内容自适应、封顶 120。 */
+    width: auto;
+    max-width: 120px;
     /* Item 351：悬停名 9 → 13px，黑底 → 不透明 raised（面板外单独一层，也得读得清）。 */
     padding: var(--wb-space-1) var(--wb-space-2);
     font-size: var(--wb-font-body);
@@ -1861,6 +1874,9 @@ body.form-hidden #selpanel {
 /* 图层三钮（王国色 / 联盟 / 战争）原来各带 8px 左右内边距，加起来 205 宽；196 面板里会挤成
    两行把面板高度顶出 240 视口。收紧内边距 + 间距后一行放得下。 */
 .wb-god-detail .wb-god-btn {
+    /* 缺陷7：详情态按钮统一 32×24（原靠 padding 收、宽度随内容变）。 */
+    min-width: 32px;
+    height: 24px;
     padding: 0 2px;
 }
 
@@ -1868,24 +1884,29 @@ body.form-hidden #selpanel {
     tab 收到 30px（两字中文 26 + 内边距 2 + 描边 2 = 30 正好放下），缝收到 1px，一行放得下；
     分组判据没动，只是分组多了一个。 */
 .wb-god-detail .wb-god-cat {
-    min-width: 30px;
+    /* 缺陷1：详情态同样均分（原固定 30px 覆盖，右缘不对称）。 */
+    flex: 1 1 0;
+    min-width: 0;
     padding: 0 1px;
 }
 .wb-god-detail .wb-god-pin {
-    min-width: 26px;
-    padding: 0 2px;
+    /* 缺陷1：详情态固定钮同样均分（原固定 26px 覆盖）。 */
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 1px;
 }
 
 /* 详情面板里工具钮收紧到图标下限，让「设置」二字和折叠 ▾ 挤回一行。 */
 .wb-god-detail .wb-god-tools .wb-god-btn {
-    min-width: 24px;
+    /* 缺陷7：详情态工具钮统一 32（原 24，随状态变）。 */
+    min-width: 32px;
 }
 
 /* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
 .wb-god-detail .wb-god-msg {
     min-width: 0;
-    /* 分类 tab 条浮在面板上方占 24 + 2，回话行再往上让一档，别压在 tab 上。 */
-    margin-bottom: 29px;
+    /* 分类 tab 条浮在面板上方占 24 + 4 缝，回话行再往上让一档，别压在 tab 上。 */
+    margin-bottom: 31px;
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。

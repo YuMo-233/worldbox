@@ -145,7 +145,7 @@ class GodPanelLayoutTest {
     }
 
     @Test
-    @DisplayName("Item 363：视口小到四面都放不下时回落到视口内居中，但不越界")
+    @DisplayName("Item 363：视口小到四面都放不下时回落到视口内底锚定（与主面板同一条底带），但不越界")
     void inventoryPanelFallsBackInsideViewport() {
         Box inv = GodPanelLayout.inventory(VW, VH);
         Box placed = GodPanelLayout.placeBeside(VW, VH, PW, PH, inv);
