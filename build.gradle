@@ -201,6 +201,13 @@ neoForge {
             if (sandboxSize.isPresent()) {
                 systemProperty 'sandbox.size', sandboxSize.get()
             }
+            // Item 686：GameTest 定向过滤。CI 在 scoped 态用 -Dgametest.filter=<正则/分片> 透传，
+            // 游戏侧 GameTestRegistryMixin 读这个系统属性裁剪 getAllTestFunctions() 的返回；
+            // 不传（默认全量）时无过滤，一个用例都不动。写法同 sandbox.size，保持 Configuration Cache 感知。
+            def gametestFilter = providers.systemProperty('gametest.filter')
+            if (gametestFilter.isPresent()) {
+                systemProperty 'gametest.filter', gametestFilter.get()
+            }
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
             // "SCAN": For mods scan.

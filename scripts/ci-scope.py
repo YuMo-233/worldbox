@@ -14,15 +14,23 @@
   4. 时间优先，稳定性兜底。
      -> 判不准、查不到、gh 不可用，一律往保守方向降（能多跑就多跑）。
 
-GameTest 能不能按批次/类名过滤（已核 NeoForge 21.1 字节码，别假装支持）：
-  headless 的 runGameTestServer 走 net.minecraft.server.Main，
-  它直接 GameTestRegistry.getAllTestFunctions() 把整个命名空间的用例全量
-  交给 GameTestServer.create(...)，中途没有任何按 batch/类名裁剪的口子；
-  唯一的过滤是 GameTestHooks 读的 neoforge.enabledGameTestNamespaces
-  （命名空间级，worldbox 全部用例同在一个命名空间，切不动）。
-  所以 scoped 态对 GameTest 无法跑「映射子集」，只能降级：砍掉更重的 1024 档、
-  只跑 512 档，并在 note 里明说是降级。unit test（src/test，JUnit）才支持
-  Gradle --tests 的包/类过滤，选择子只喂给 unit test，不喂给 GameTest。
+GameTest 定向过滤（Item 686）：
+  headless 的 runGameTestServer 走 net.minecraft.server.Main，它直接
+  GameTestRegistry.getAllTestFunctions() 把整个命名空间的用例全量交给
+  GameTestServer.create(...)，原生没有按 batch/类名裁剪的口子。项目用一条 mixin
+  （GameTestRegistryMixin，注入 getAllTestFunctions 的 RETURN）补上这个口子：
+  传 -Dgametest.filter=<正则/hash%N==i> 才裁剪，不传时原样返回、全量不变。
+  所以 scoped 态现在能把「改动文件 -> 相关 GameTest 类」映射成正则，只跑相关性用例；
+  映射用 import 反向依赖闭包（偏宽：传递依赖也算），映射为空 / 改到 gametest 自身 /
+  改到公共基础层时退回全量，绝不漏跑导致假绿。unit test（src/test，JUnit）仍走
+  Gradle --tests 的包/类过滤，选择子只喂给 unit test。
+
+GameTest 分片提速（Item 686）：
+  默认（最快路径）= 没有定向过滤（即全量集）时，按 batchName 把全量切成 N 片并行跑，
+  每片传 -Dgametest.filter=batch%N==i，各片并集恒等于全量，不撕裂任何批次、不弱化
+  任何 @GameTest，判据与门禁一字不改。显式传 --gametest-shards 1（或 0）才是单 job
+  全量串行（旧行为）。有定向过滤（scoped 相关性 / 显式正则）时只跑少量用例，不再切分，
+  避免徒增每 job 的固定开销。N 由 --gametest-shards 控制，默认 1（单 job；8 分片另开后续项）。
 
 用法：
   python3 scripts/ci-scope.py --base origin/main --head HEAD
@@ -70,6 +78,13 @@ TEST_SRC = "src/test/java/com/yumo233/worldbox/"
 
 # GameTest 用例所在包：它无法 headless 过滤，命中它只影响说明，不影响可裁剪性。
 GAMETEST_PKG = "gametest"
+
+# Item 686：GameTest 类的 FQN 前缀，用来把反向依赖闭包里命中的类筛成「要跑的 GameTest 类」。
+GAMETEST_FQN_PREFIX = "com.yumo233.worldbox.gametest."
+
+# Item 686：scoped 定向过滤是默认路径（GameTestFilter 只跑相关用例），全量兜底走单 job；
+# 8 分片提速另开后续项，本 PR 不带。
+DEFAULT_GAMETEST_SHARDS = 1
 
 
 def git(*args):
@@ -145,7 +160,7 @@ def map_scoped_tests(files):
         rel = f[len(MAIN_SRC):]
         module = module_of(rel)
         if module == GAMETEST_PKG:
-            notes.append("改动命中 gametest 包：GameTest 无 headless 子集过滤，无法裁剪，按降级规则跑 512 档。")
+            # GameTest 自身改动由 map_scoped_gametest 统一处理（按全量跑），这里不重复出说明。
             continue
         # 口径 1 按模块划范围：取顶层模块包（改 sim/foo 就跑整个 sim 的套件），
         # 不按最深包过度收窄；根目录文件没有模块归属，映射成全量单测选择子。
@@ -164,33 +179,183 @@ def map_scoped_tests(files):
     return selectors, notes
 
 
+# ---- Item 686：改动文件 -> 相关 GameTest 类的映射 ----
+
+# 只认本项目的 import（普通 import 与 static import 都算），用于建反向依赖图。
+IMPORT_RE = re.compile(r"^import\s+(?:static\s+)?(com\.yumo233\.worldbox\.[A-Za-z0-9_$.]+)\s*;")
+
+
+def _fqn_of(rel):
+    """相对 MAIN_SRC 的路径 -> FQN：gametest/Foo.java -> com.yumo233.worldbox.gametest.Foo。"""
+    return "com.yumo233.worldbox." + rel[:-5].replace(os.sep, ".").replace("/", ".")
+
+
+def _collect_import_graph():
+    """扫一遍 src/main/java 下的 .java，返回 importer_fqn -> set(imported_fqn)。
+    只保留确实存在的 worldbox 类（不存在/内部类的 import 不进图，避免噪声边）。
+    这是一张「谁 import 了谁」的有向图；反向走一遍就是「谁传递地依赖我」。"""
+    fqn_set = set()
+    paths = []
+    for dirpath, _dirnames, filenames in os.walk(MAIN_SRC):
+        for fn in filenames:
+            if not fn.endswith(".java"):
+                continue
+            full = os.path.join(dirpath, fn)
+            fqn = _fqn_of(os.path.relpath(full, MAIN_SRC))
+            fqn_set.add(fqn)
+            paths.append((full, fqn))
+    graph = {}
+    for full, fqn in paths:
+        imported = set()
+        try:
+            with open(full, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = IMPORT_RE.match(line)
+                    if m and m.group(1) in fqn_set:
+                        imported.add(m.group(1))
+        except OSError:
+            continue
+        if imported:
+            graph[fqn] = imported
+    return graph, fqn_set
+
+
+def map_scoped_gametest(files, graph=None, fqn_set=None):
+    """口径 1 的 GameTest 层：把改动文件映射到「可能受影响的 GameTest 类」。
+    用 import 反向依赖闭包（偏宽：只要某类传递地 import 了改动类就算受影响），
+    映射宁可多带几条也不能漏跑。返回 (class_names, notes)；
+    class_names=None 表示无法可靠收窄、按全量跑。"""
+    notes = []
+    changed_fqns = []
+    for f in files:
+        f = f.replace(os.sep, "/")
+        if not f.startswith(MAIN_SRC) or not f.endswith(".java"):
+            continue
+        fqn = _fqn_of(f[len(MAIN_SRC):])
+        if fqn.startswith(GAMETEST_FQN_PREFIX):
+            notes.append("改动命中 gametest 包（%s）：GameTest 自身改动无法可靠收窄，按全量跑。"
+                         % fqn.rsplit(".", 1)[1])
+            return None, notes
+        changed_fqns.append(fqn)
+    if not changed_fqns:
+        return None, notes
+    if graph is None:
+        graph, fqn_set = _collect_import_graph()
+    # 反向图：imported -> {importers}。
+    reverse = {}
+    for importer, imported_set in graph.items():
+        for imp in imported_set:
+            reverse.setdefault(imp, set()).add(importer)
+    # 从改动类出发沿反向边 BFS：拿到所有「传递地 import 了改动类」的类。
+    reached = set()
+    stack = list(changed_fqns)
+    while stack:
+        cur = stack.pop()
+        for dep in reverse.get(cur, ()):
+            if dep not in reached:
+                reached.add(dep)
+                stack.append(dep)
+    classes = sorted(
+        fqn.rsplit(".", 1)[1]
+        for fqn in reached
+        if fqn.startswith(GAMETEST_FQN_PREFIX)
+    )
+    if not classes:
+        notes.append("改动类没有 GameTest 传递依赖它，无法证明影响面，按全量跑（避免假绿）。")
+        return None, notes
+    if fqn_set is not None:
+        total = len([fqn for fqn in fqn_set if fqn.startswith(GAMETEST_FQN_PREFIX)])
+        if total and len(classes) >= max(1, total // 2):
+            notes.append("相关类覆盖 %d/%d（超过半数），收窄收益小且易漏，按全量跑。"
+                         % (len(classes), total))
+            return None, notes
+    return classes, notes
+
+
+def _gametest_method_names(class_simple):
+    """从 GameTest 类简单名提取它的 @GameTest 方法名（即 testName() 的值）。
+
+    worldbox 的 GameTest 全类 @PrefixGameTestTemplate(false)，且 GameTestRegistry 里
+    testName() 只取「方法名小写」，不含类名。所以定向过滤必须按方法名匹配，按类名
+    拼正则会一条都匹配不到（0 条 → GameTestFilter 直接抛异常防假绿）。"""
+    path = os.path.join(MAIN_SRC, "gametest", class_simple + ".java")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    names = []
+    for m in re.finditer(r"@GameTest\b", src):
+        mm = re.search(r"\bvoid\s+(\w+)\s*\(", src[m.end():])
+        if mm:
+            names.append(mm.group(1).lower())
+    return names
+
+
 def classify(files, base, head, sha):
-    """返回 (scope, selectors, sandboxes, note)。scope ∈ {exempt, full, scoped}。
-    sandboxes：exempt=[]（game-test 空矩阵跳过）、full=[512,1024]、scoped=[512]（降级）。"""
+    """返回 (scope, selectors, sandboxes, note, gametest_filter)。
+    scope ∈ {exempt, full, scoped}。
+    sandboxes：exempt=[]（game-test 空矩阵跳过）、full=[512,1024]、scoped=[512]。
+    gametest_filter：只有 scoped 态才可能非空（相关性 GameTest 的 @GameTest 方法名拼成的正则）；
+    其余态为空串 = 不过滤、全量跑。"""
     if not files:
-        return "exempt", [], [], "无改动文件（空 diff），GameTest 跳过，只出包。"
+        return "exempt", [], [], "无改动文件（空 diff），GameTest 跳过，只出包。", ""
 
     # 口径 3：version-only 候选，还要核同提交上一轮 CI 绿。
     if all(f in VERSION_FILES for f in files):
         if all(is_version_only(f, base, head) for f in files):
             if prev_ci_green(sha):
                 return ("exempt", [], [],
-                        "只改版本号且同提交最近一次 build.yml 为绿，本轮不跑测试只出包。")
+                        "只改版本号且同提交最近一次 build.yml 为绿，本轮不跑测试只出包。", "")
             return ("full", [], [512, 1024],
-                    "只改版本号，但同提交查不到绿的 build.yml run，保守起见降级 full（口径 4 稳定性兜底）。")
+                    "只改版本号，但同提交查不到绿的 build.yml run，保守起见降级 full（口径 4 稳定性兜底）。", "")
 
-    # 口径 2：公共基础层无条件 full。
+    # 口径 2：公共基础层无条件 full（全量，不做 GameTest 收窄）。
     base_hits = [f for f in files if is_base_layer(f)]
     if base_hits:
         return ("full", [], [512, 1024],
-                "命中公共基础层（%s），无条件连跑依赖它的所有套件。" % "、".join(base_hits[:5]))
+                "命中公共基础层（%s），无条件连跑依赖它的所有套件。" % "、".join(base_hits[:5]), "")
 
-    # 口径 1：其余按包映射单测子集；GameTest 无子集过滤，降级只跑 512。
+    # 口径 1：其余按包映射单测子集；GameTest 按 import 反向依赖闭包映射相关性用例。
     selectors, notes = map_scoped_tests(files)
-    note = "按改动包映射 unit test 子集；GameTest 无 headless 子集过滤，降级只跑 512 档。"
+    graph, fqn_set = _collect_import_graph()
+    gametest_classes, gt_notes = map_scoped_gametest(files, graph, fqn_set)
+    notes.extend(gt_notes)
+    if gametest_classes is None:
+        gametest_filter = ""
+        note = "按改动包映射 unit test 子集；GameTest 无法可靠收窄，按全量跑 512 档。"
+    else:
+        methods = []
+        for cls in gametest_classes:
+            methods.extend(_gametest_method_names(cls))
+        if not methods:
+            # 相关类解析不出用例名（理论上不该发生）：保守按全量跑，绝不空过滤假绿。
+            gametest_filter = ""
+            note = ("按改动包映射 unit test 子集；GameTest 相关类 %d 个但解析不到用例名，"
+                    "按全量跑 512 档（安全兜底）。" % len(gametest_classes))
+        else:
+            uniq = sorted(set(methods))
+            gametest_filter = "|".join(uniq)
+            note = ("按改动包映射 unit test 子集；GameTest 定向只跑 %d 个相关类、%d 条用例（%s）。"
+                    % (len(gametest_classes), len(uniq), gametest_filter))
     if notes:
         note += " " + " ".join(notes)
-    return "scoped", selectors, [512], note
+    return "scoped", selectors, [512], note, gametest_filter
+
+
+def plan_gametest_shards(gametest_filter, shards_input):
+    """Item 686 提速：决定 GameTest 跑几个分片。
+
+    默认（最快路径）：没有定向过滤（全量集）时按 batch 分片并行，分片并集 = 全量；
+    显式输入 shards=1（或 0）才退化为单 job 全量串行。
+    有定向过滤（scoped 相关性 / 显式正则）时只跑少量用例，再切分只会徒增每 job 的
+    固定开销，固定单 job。返回 (n, ids)，ids = [0..n-1]。"""
+    try:
+        n = int(shards_input)
+    except (TypeError, ValueError):
+        n = DEFAULT_GAMETEST_SHARDS
+    if gametest_filter or n < 2:
+        n = 1
+    return n, list(range(n))
 
 
 def main():
@@ -199,11 +364,14 @@ def main():
     ap.add_argument("--head", default="HEAD", help="待判定 ref，默认 HEAD")
     ap.add_argument("--github-output", action="store_true",
                     help="把 scope/sandboxes/tests/note 写进 $GITHUB_OUTPUT 供后续 job 用")
+    ap.add_argument("--gametest-shards", default="",
+                    help="GameTest 分片数（默认 1=单 job；scoped 定向过滤是默认提速路径）")
     args = ap.parse_args()
 
     files = changed_files(args.base, args.head)
     sha = head_sha(args.head)
-    scope, selectors, sandboxes, note = classify(files, args.base, args.head, sha)
+    scope, selectors, sandboxes, note, gametest_filter = classify(files, args.base, args.head, sha)
+    shard_n, shard_ids = plan_gametest_shards(gametest_filter, args.gametest_shards)
 
     print("== Item 476 第二步：CI 测试范围判定 ==")
     print("base=%s head=%s sha=%s" % (args.base, args.head, sha))
@@ -213,6 +381,8 @@ def main():
     print("scope=%s" % scope)
     print("sandboxes=%s" % json.dumps(sandboxes))
     print("unit-test 选择子：%s" % ("、".join(selectors) if selectors else "（无）"))
+    print("gametest 定向过滤：%s" % (gametest_filter if gametest_filter else "（无，全量）"))
+    print("gametest 分片：%d 片 %s" % (shard_n, json.dumps(shard_ids)))
     print("note=%s" % note)
 
     if args.github_output:
@@ -223,6 +393,9 @@ def main():
             fh.write("scope=%s\n" % scope)
             fh.write("sandboxes=%s\n" % json.dumps(sandboxes))
             fh.write("tests=%s\n" % ",".join(selectors))
+            fh.write("gametest_filter=%s\n" % gametest_filter)
+            fh.write("gametest_shards=%d\n" % shard_n)
+            fh.write("gametest_shard_ids=%s\n" % json.dumps(shard_ids))
             fh.write("note=%s\n" % note.replace("\n", " "))
         print("已写入 $GITHUB_OUTPUT：%s" % out_path)
 

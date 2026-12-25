@@ -29,6 +29,14 @@ on:
         type: choice
         options: [auto, full]
         default: auto
+      gametest_filter:
+        description: "GameTest 定向过滤正则（空=用 ci-scope 判定结果）。如 CityBuild|CityPlan 或 hash%4==0"
+        type: string
+        default: ''
+      gametest_shards:
+        description: "GameTest 分片数（默认 1=单 job；scoped 定向过滤是默认提速路径，8 分片另开后续项）"
+        type: number
+        default: 1
 
 # 手动触发（workflow_dispatch）的 run 不参与取消：
 #   - 它的 group 带 run_id 后缀，每次手动触发都是独立分组，既不会取消别人，也不会被别人取消；
@@ -193,6 +201,9 @@ jobs:
       sandboxes: ${{ steps.scope.outputs.sandboxes }}
       tests: ${{ steps.scope.outputs.tests }}
       note: ${{ steps.scope.outputs.note }}
+      gametest_filter: ${{ steps.scope.outputs.gametest_filter }}
+      gametest_shards: ${{ steps.scope.outputs.gametest_shards }}
+      gametest_shard_ids: ${{ steps.scope.outputs.gametest_shard_ids }}
     steps:
       - name: Checkout worldbox
         uses: actions/checkout@v4
@@ -210,10 +221,21 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.scope }}" = "full" ]; then
             # 手动强制 full（见 workflow_dispatch.inputs.scope 注释）：不走判定，直接两档。
             # tests 留空（判定脚本只把它当说明用，见下方打印「本轮 CI 口径」）。
+            # Item 686：分片按 inputs.gametest_shards 走（默认 1 片；8 分片另开后续项）。
+            SHARD_N="${{ inputs.gametest_shards }}"
+            if [ -z "$SHARD_N" ]; then SHARD_N=1; fi
+            if [ "$SHARD_N" -le 1 ]; then
+              SHARD_IDS='[0]'
+            else
+              SHARD_IDS=$(python3 -c "import json;print(json.dumps(list(range($SHARD_N))))")
+            fi
             {
               echo "scope=full"
               echo "sandboxes=[512,1024]"
               echo "tests="
+              echo "gametest_filter="
+              echo "gametest_shards=$SHARD_N"
+              echo "gametest_shard_ids=$SHARD_IDS"
               echo "note=手动触发强制 full（inputs.scope=full），跳过 ci-scope 判定。"
             } >> "$GITHUB_OUTPUT"
             exit 0
@@ -222,17 +244,17 @@ jobs:
             # PR：对比目标分支。merge ref 上没有远端跟踪 ref，先显式 fetch 出来。
             BASE_REF="${{ github.base_ref }}"
             git fetch --no-tags --prune origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-            python3 scripts/ci-scope.py --base "origin/${BASE_REF}" --head HEAD --github-output
+            python3 scripts/ci-scope.py --base "origin/${BASE_REF}" --head HEAD --github-output --gametest-shards "${{ inputs.gametest_shards }}"
           elif [ -n "${{ github.event.before }}" ] && ! printf '%s' "${{ github.event.before }}" | grep -q '^0*$'; then
             # push：对比推送前的旧 tip（fetch-depth 0 已把它的历史拉全，sha 可直接用）。
-            python3 scripts/ci-scope.py --base "${{ github.event.before }}" --head HEAD --github-output
+            python3 scripts/ci-scope.py --base "${{ github.event.before }}" --head HEAD --github-output --gametest-shards "${{ inputs.gametest_shards }}"
           else
             # 手动触发等拿不到 before 的场景：退化成只看最近一个提交。
-            python3 scripts/ci-scope.py --base HEAD~1 --head HEAD --github-output
+            python3 scripts/ci-scope.py --base HEAD~1 --head HEAD --github-output --gametest-shards "${{ inputs.gametest_shards }}"
           fi
 
   game-test:
-    name: game-test (sandbox=${{ matrix.sandbox }})
+    name: game-test (sandbox=${{ matrix.sandbox }}, shard=${{ matrix.shard }})
     # Item 476 第二步：矩阵档位由 ci-scope 的三态判定给出，见脚本与下方矩阵注释。
     needs: [build, ci-scope]
     # Item 476 第二步：exempt 态 ci-scope 输出空数组 sandboxes=[]，而 GitHub 把空矩阵
@@ -263,6 +285,9 @@ jobs:
         #          即「不跑任何测试，只出包」。
         # 原 include 里的 java_opts / step_timeout 改为 GameTest 步骤内按 matrix.sandbox 取值。
         sandbox: ${{ fromJson(needs.ci-scope.outputs.sandboxes) }}
+        # Item 686：shard 维度由 ci-scope 的分片规划给出（默认 1 片，
+        # 分片并集=全量；显式 gametest_shards=1 或 scoped 定向过滤时退化为 [0] 单 job）。
+        shard: ${{ fromJson(needs.ci-scope.outputs.gametest_shard_ids) }}
     timeout-minutes: 90
     steps:
       - name: Checkout worldbox
@@ -278,6 +303,9 @@ jobs:
           echo "sandboxes = ${{ needs.ci-scope.outputs.sandboxes }}"
           echo "tests     = ${{ needs.ci-scope.outputs.tests }}"
           echo "note      = ${{ needs.ci-scope.outputs.note }}"
+          echo "gametest_filter = ${{ needs.ci-scope.outputs.gametest_filter }}"
+          echo "gametest_shards = ${{ needs.ci-scope.outputs.gametest_shards }}"
+          echo "gametest_shard_ids = ${{ needs.ci-scope.outputs.gametest_shard_ids }}"
 
       - name: Setup JDK 21
         uses: actions/setup-java@v4
@@ -342,6 +370,10 @@ jobs:
           # Item 476 第二步：矩阵档位改由 ci-scope 动态给出后，include 已移除，
           # 堆与步骤帽改为按 matrix.sandbox 直接取值，判据不变（1024 抬堆、512 维持 4 GB）。
           _JAVA_OPTIONS: ${{ matrix.sandbox == 1024 && '-Xmx10g -XX:MaxDirectMemorySize=2g' || env.GAMETEST_JAVA_OPTIONS }}
+          # Item 686：定向过滤。显式传 inputs.gametest_filter 优先，否则用 ci-scope 判定出的相关性正则；都为空则不传，全量不变。
+          GAMETEST_FILTER: ${{ inputs.gametest_filter || needs.ci-scope.outputs.gametest_filter }}
+          # Item 686：分片数（由 ci-scope 规划：默认 1=单 job；8 分片另开后续项）。
+          GAMETEST_SHARDS: ${{ needs.ci-scope.outputs.gametest_shards }}
         timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 25 }}
         run: |
           set -o pipefail
@@ -354,13 +386,20 @@ jobs:
           ) &
           WATCHDOG=$!
           trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
-          ./gradlew runGameTestServer -Dsandbox.size=${{ matrix.sandbox }} --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
+          # Item 686：有过滤值才加 -Dgametest.filter；空数组展开为空，不传即全量。
+          FILTER_ARGS=()
+          if [ -n "${GAMETEST_FILTER:-}" ]; then
+            FILTER_ARGS=("-Dgametest.filter=${GAMETEST_FILTER}")
+          elif [ "${GAMETEST_SHARDS:-1}" -gt 1 ]; then
+            FILTER_ARGS=("-Dgametest.filter=batch%${GAMETEST_SHARDS}==${{ matrix.shard }}")
+          fi
+          ./gradlew runGameTestServer -Dsandbox.size=${{ matrix.sandbox }} "${FILTER_ARGS[@]}" --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}-shard${{ matrix.shard }}.log"
 
       - name: GameTest 结果 ${{ matrix.sandbox }}
         if: always()
         run: |
-          LOG="$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
-          echo "===== sandbox.size=${{ matrix.sandbox }} ====="
+          LOG="$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}-shard${{ matrix.shard }}.log"
+          echo "===== sandbox.size=${{ matrix.sandbox }}, shard=${{ matrix.shard }} ====="
           echo "PASS 行数：$(grep -ac '] PASS ' "$LOG" || true)"
           grep -aE "GAME TESTS COMPLETE|required tests passed|] FAIL " "$LOG" | sed -E 's/^\[[^]]*\] //' || true
 
