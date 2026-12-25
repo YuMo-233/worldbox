@@ -2,7 +2,7 @@
 # Item 525（世界面板事件颗粒度筛选）画面判据：只读 item525-readings.txt（场景落下）+ 静态 DOM 结构，不读像素。
 # 判什么：
 #   1) 默认档 = 要事，杂事折成摘要行，默认只露一个档位下拉；
-#   2) 点开下拉有 4 项，前三项是可点的三档，「高级…」是灰的占位项；
+#   2) 点开下拉有 4 项，前三项是可点的三档，「高级…」是功能项、点它打开高级设置浮层（有分类 chips 与还原默认）；
 #   3) 三档切换真的换了档，「全部」档不再折叠；
 #   4) 名字加粗、名字用「」括起、下划线只标专名（固定样例自检 + 真实日志行两条路都验）。
 # 判据只认读数不认像素；任何一条不满足就 FAIL_N>0，verdict 一律 FAIL。
@@ -31,6 +31,7 @@ style_lines(){ grep -aF "  probe $1 LOG-STYLE " "$RESULT"; }
 box_of(){ grep -aF "  $1 框 $2 " "$RESULT" | tail -1 | sed "s/^  $1 框 $2 //"; }
 text_of(){ grep -aF "  $1 文本 $2 " "$RESULT" | tail -1 | sed "s/^  $1 文本 $2 //"; }
 class_of(){ grep -aF "  $1 class $2 " "$RESULT" | tail -1 | sed "s/^  $1 class $2 //"; }
+ch_of(){ grep -aF "  $1 计数 $2 " "$RESULT" | tail -1 | sed "s/^  $1 计数 $2 //"; }
 nth(){ printf "%s" "$1" | cut -d" " -f"$2"; }
 is_num(){ case "$1" in ""|*[!0-9]*) return 1;; *) return 0;; esac; }
 
@@ -113,11 +114,15 @@ if printf "%s" "$D3A" | grep -aqF "要事" && printf "%s" "$D3B" | grep -aqF "�
 else
   fail "D3 下拉前三项文案不对（$D3A / $D3B / $D3C）"
 fi
-D4T=$(text_of 02 "#tier-item-3"); D4C=$(class_of 02 "#tier-item-3")
-if printf "%s" "$D4T" | grep -aqF "高级" && printf "%s" "$D4C" | grep -aqF "wb-off"; then
-  pass "D4 「高级…」是灰的占位项（文本=$D4T class=$D4C）"
+# ---- D4：高级… 是功能项，点它打开 D3 高级设置浮层（可点开、有分类 chips、有还原默认）----
+D4T=$(text_of 02 "#tier-item-3")
+D4ADV=$(class_of 06 "#log-adv")
+D4RES=$(text_of 06 "#log-adv-restore")
+D4CHIP=$(ch_of 06 ".wb-log-adv-chip")
+if printf "%s" "$D4T" | grep -aqF "高级" && printf "%s" "$D4ADV" | grep -aqF "wb-open" && printf "%s" "$D4RES" | grep -aqE "还原默认|Restore" && [ "${D4CHIP:-0}" -ge 1 ]; then
+  pass "D4 点「高级…」打开 D3 高级浮层（项=$D4T 浮层=${D4ADV} chips=${D4CHIP} 还原默认=${D4RES}）"
 else
-  fail "D4 「高级…」不是灰的占位项：文本=$D4T class=$D4C"
+  fail "D4 高级浮层没落实：项=$D4T 浮层 class=$D4ADV 还原默认=$D4RES chips=$D4CHIP"
 fi
 
 # ---- E：三档切换真的换了档（tag 03 常规 / tag 04 全部）----

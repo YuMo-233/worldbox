@@ -63,7 +63,14 @@ dom_text(){
 dom_class(){
   local tag="$1" sel="$2" out
   out=$(python3 "$AUI_PY" attrs "$sel" 2>/dev/null | sed -n "s/^class=//p" | head -1)
-  note "  $tag class $sel ${out:-没读到}"
+    note "  $tag class $sel ${out:-没读到}"
+}
+# Item 552（D3）：数一个选择器命中几个元素（每命中一行文本）
+dom_count(){
+    local tag="$1" sel="$2" out n
+    out=$(python3 "$AUI_PY" textall "$sel" 2>/dev/null)
+    n=$(printf "%s" "$out" | grep -c . || true)
+    note "  $tag 计数 $sel $n"
 }
 box_center(){
   local r
@@ -233,6 +240,11 @@ sleep 1
 tap_sel 06 "#tier-item-3" || true
 sleep 1
 probe525 06 || true
-shot "06-advanced-placeholder.png"
+# Item 552（D3）：点「高级…」后应打开高级设置浮层——量浮层类名、还原默认、分类 chips，再出图
+dom_class 06 "#log-adv"
+dom_text 06 "#log-adv-restore"
+dom_box 06 "#log-adv-restore"
+dom_count 06 ".wb-log-adv-chip"
+shot "06-advanced-overlay.png"
 note "==== 场景结束 ===="
 exit 0

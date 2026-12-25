@@ -53,3 +53,13 @@ body.ore-theme {
     --ore-green: #2F6B3A; /* --wb-color-accent-success */
     --ore-green-shadow: #2F5D50; /* --wb-color-accent-secondary */
 }
+
+/* ==================== Item 544：输入框可读性（交互层，不改皮肤） ====================
+   yumoai chat.css 没给输入框定义文字色/光标色，AUI 默认深色底深色字——
+   「输入框深色底、黑字/深色光标看不见」的根因就在这。这里补浅色文字与可见光标；
+   色值取本文件已有的 --ya-* 映射（surface = #F7F1E3），不新增色值。
+   本文件在 yumoai 自带 chat.css 之后加载，同特异性后加载者赢。 */
+#ya-input {
+    color: var(--ya-surface);       /* 浅色正文：深底上读得清 */
+    caret-color: var(--ya-surface); /* 光标同浅色，深底可见 */
+}
