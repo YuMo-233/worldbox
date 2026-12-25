@@ -15,7 +15,7 @@ public final class ElementField {
 
     private final int width;
     private final int height;
-    private final Element[] cells;
+    private Element[] cells;
 
     public ElementField(int width, int height) {
         if (width <= 0 || height <= 0) {
