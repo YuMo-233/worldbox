@@ -208,7 +208,7 @@ echo "SEL_LINE2=$SEL_LINE2" >>"$READINGS"
 PANEL_SEL=$(client_log | grep -a '上帝面板 .* 选中格=' | tail -1 | sed 's/^.*worldbox] //')
 note "  面板选中读数：${PANEL_SEL:-没读到}"
 echo "PANEL_SEL=$PANEL_SEL" >>"$READINGS"
-CELLS_LOG=$(client_log | grep -a -oE '\[god-cells\] count=12 icons=12' | tail -1)
+CELLS_LOG=$(client_log | grep -a -oE '\[god-cells\] count=15 icons=15' | tail -1)
 note "  行池读数：${CELLS_LOG:-没读到}"
 echo "CELLS_LOG=$CELLS_LOG" >>"$READINGS"
 

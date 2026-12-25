@@ -996,7 +996,7 @@ C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* i
 # 灾害能力 id 从面板自报的快捷栏里挑；优先 fire —— G511b 要「点着 N 格」，别的灾害回执里没这个数。
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.fire$')
 # 快捷栏里没有 fire 时（LRU 只有 9 格，轮几轮就把它挤掉了），直接点灾害分类里的放火格：
-# 分类切到 DISASTER 后 12 个能力格全在 DOM 里，fire 一定有一格，不必等它排队进快捷栏。
+# 分类切到 DISASTER 后 15 个能力格全在 DOM 里，fire 一定有一格，不必等它排队进快捷栏。
 if [ -z "${C_ABILITY:-}" ] && [ -n "$(rect_of "wb-god-cell:god-cell-disaster-fire" 2>/dev/null)" ]; then
   C_ABILITY="disaster.fire"
 fi
@@ -1145,7 +1145,7 @@ shot "god-panel-hotbar"
 
 # ══════════════════ Item 245：图案格 / 悬停名 / 数字键名字条 / E 详情面板
 # 这一段全部只读「产品自己打的日志行」，不读像素；四组读数与 GATES 里那四条一一对应：
-#   [god-cells] count=12 icons=12 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
+#   [god-cells] count=15 icons=15 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
 #   [god-panel] open source=inventory screen=true paused=false / mouse=graboff grabbed=false / close / mouse=regrab
 echo "== 断言 E：俯瞰段悬停能力格，报出它的名字 =="
 # 悬停靠 `/worldbox view godhover <x> <y>` 注入：Xvfb 里真鼠标是冻的，靠它永远悬停不上。

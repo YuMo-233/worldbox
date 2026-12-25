@@ -18,7 +18,7 @@
 #   G518 左键点同一格才执行：回执 ok=true，且回执里的能力就是该格自报的那一个
 #   G519 快捷栏槽位固定（Item 261）：用完之后整排顺序不变，用过的能力仍在原来那一格
 #   G520 快捷栏那张证据图在且不是黑帧
-#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
+#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=15 icons=15）
 #   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
 #   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
 #   G524 E 键开出原版背包、详细面板挂在背包上：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open source=inventory/screen/paused/mouse）
@@ -357,10 +357,10 @@ echo "== G521 能力格全部换成 Twemoji 图标且都真加载了 ==" | tee -
 CELLS_LINE=$(line_of "G 段图标加载读数：" | sed 's/.*图标加载读数：//')
 CELLS_COUNT=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
 CELLS_ICONS=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*icons=\([0-9]*\).*/\1/p')
-if [ "${CELLS_COUNT:-0}" -eq 12 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 12 ] 2>/dev/null; then
-  ok "G521 12 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
+if [ "${CELLS_COUNT:-0}" -eq 15 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 15 ] 2>/dev/null; then
+  ok "G521 15 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
 else
-  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=12 icons=12）"
+  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=15 icons=15）"
 fi
 
 echo "== G522 俯瞰段悬停能力格报出本地化名字（不是回落到 id） ==" | tee -a "$GATE_RESULT"
