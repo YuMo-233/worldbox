@@ -30,7 +30,7 @@ GameTest 分片提速（Item 686）：
   每片传 -Dgametest.filter=batch%N==i，各片并集恒等于全量，不撕裂任何批次、不弱化
   任何 @GameTest，判据与门禁一字不改。显式传 --gametest-shards 1（或 0）才是单 job
   全量串行（旧行为）。有定向过滤（scoped 相关性 / 显式正则）时只跑少量用例，不再切分，
-  避免徒增每 job 的固定开销。N 由 --gametest-shards 控制，默认 8。
+  避免徒增每 job 的固定开销。N 由 --gametest-shards 控制，默认 1（单 job；8 分片另开后续项）。
 
 用法：
   python3 scripts/ci-scope.py --base origin/main --head HEAD
@@ -365,7 +365,7 @@ def main():
     ap.add_argument("--github-output", action="store_true",
                     help="把 scope/sandboxes/tests/note 写进 $GITHUB_OUTPUT 供后续 job 用")
     ap.add_argument("--gametest-shards", default="",
-                    help="GameTest 分片数（默认 8=最快并行路径；1/0=单 job 全量）")
+                    help="GameTest 分片数（默认 1=单 job；scoped 定向过滤是默认提速路径）")
     args = ap.parse_args()
 
     files = changed_files(args.base, args.head)
