@@ -2649,13 +2649,11 @@ body.wb-era-4 {
     font-size: var(--wb-font-xs);
     line-height: 1.15;
 }
+/* Item 552：紧凑档（逻辑视口最小，如 427x240）浮层里提示语太奢侈 —— 藏掉它，
+   把省下的 ~16px 留给分类 chip，保证至少两行 chip 真的看得到（判据 ≥4）。
+   常规档保留提示语。 */
 .wb-log-compact .wb-log-adv-hint {
-    font-size: var(--wb-font-xs);
-    line-height: 1.15;
-    margin-bottom: 4px;
-    /* Item 552：紧凑档把提示压成一行，省下的竖向空间留给分类 chip。 */
-    white-space: nowrap;
-    overflow: hidden;
+    display: none;
 }
 .wb-log-compact .wb-log-adv-group-title {
     font-size: var(--wb-font-xs);
