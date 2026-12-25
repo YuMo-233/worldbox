@@ -62,6 +62,11 @@ public final class BlueprintSeeds {
     /**
      * 由 (tier, index) 派生烘焙种子。index 先对房位上限取模兜底：
      * 索引越界时仍落在烘焙集合内，不会触发在线 ONNX 回退。
+     *
+     * <p>Item 530：种子只由 (tier, index) 派生，建筑类型不进种子——同城内宅基地序号互异、
+     * 每 tier 房数不超过房位上限，故每栋 seed 必唯一（530 视觉门禁判据）。
+     * 534 的「类型盐平移房位」会与住宅房位撞车（tier1 cap=4 时四种类型全平移到槽 0），已作废；
+     * 类型的几何通道 = 模板 + 立面宽度取序（见 {@link HouseTypeCatalog}），不新增烘焙。</p>
      */
     public static long seed(int tier, int index) {
         int cap = capForTier(tier);
@@ -70,19 +75,6 @@ public final class BlueprintSeeds {
         h = (h ^ (h >>> 30)) * C1;
         h = (h ^ (h >>> 27)) * C2;
         return h ^ (h >>> 31);
-    }
-
-    /**
-     * Item 534 返工：建筑类型参与的种子派生 —— 在<b>已有烘焙集合内</b>按类型盐平移房位。
-     *
-     * <p>ArchiGenX 的 {@code Generator.blueprint(long seed)} 只有一个入口（没有类型/房间数/足迹参数），
-     * 所以「不同类型不同户型」只能喂不同的种子。这里不新增烘焙：{@code index + typeSalt} 对房位上限
-     * 取模后仍是同一批已烘焙户型，不会触发在线 ONNX 回退。tier1 cap 最小为 4，四种盐 0..3 对 cap
-     * 取模两两不同 ⇒ 同城同房位的四种类型必得四个不同户型；同一类型下 index 互异 ⇒ 同类型不撞户型。</p>
-     */
-    public static long seedFor(int tier, int index, int typeSalt) {
-        int cap = capForTier(tier);
-        return seed(tier, Math.floorMod(index + typeSalt, cap));
     }
 
     /** 全部烘焙户型条目（tier 升序、index 升序，确定性顺序）。 */

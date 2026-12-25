@@ -110,14 +110,26 @@ public final class ArchigenxHouses {
      * {@link BlueprintSeeds#seed(int, int)}（对房位上限取模兜底，与离线烘焙逐位一致）。
      * cityId 不再进 seed——它只参与基准朝向的确定性朝向选择（见 {@link #defaultFacing}），
      * 承担「同一栋序跨城不重样」，同时保持同城 replay 一致。Item 540 起朝向真正对齐临街道路。
+     *
+     * <p>Item 530：建筑类型不进种子——同城宅基地序号互异、每 tier 房数不超过烘焙房位上限，
+     * 故同 tier 每栋 seed 必唯一（530 视觉门禁「每栋 seed 唯一」判据）。534 的「类型盐平移房位」
+     * 会让市政/餐饮/生活与住宅房位撞车（tier1 cap=4 时四种类型全平移到槽 0），已作废；
+     * 类型的几何通道 = 模板 + 立面宽度取序（见 {@link HouseTypeCatalog.GenerativeProfile}），
+     * 两者都进 {@link #GENERATED} 缓存键，类型楼依然各长各的。</p>
      */
     private static long houseSeed(int tier, int cityId, int index) {
         return BlueprintSeeds.seed(tier, index);
     }
 
-    /** Item 534：类型种子。住宅盐 0 ⇒ 与 houseSeed 同值；其它类型平移到同 tier 的另几个已烘焙房位。 */
-    private static long houseSeedTyped(int tier, int index, int typeSalt) {
-        return BlueprintSeeds.seedFor(tier, index, typeSalt);
+    /**
+     * Item 530：一栋建筑的有效种子（「每栋 seed 唯一」判据的入口）。种子只由 (tier, index) 决定，
+     * 建筑类型不进种子：同城内宅基地序号互异、每 tier 房数不超过烘焙房位上限，故每栋 seed 必唯一。
+     * 类型楼复用自身序号的烘焙房位（534 的类型盐平移会与住宅房位撞车，已作废）；类型的几何区分
+     * 由模板 + 立面宽度取序承担，两者都进 {@link #GENERATED} 缓存键。{@code type} 只为调用方
+     * 保留类型语境（日志/判据），不参与种子派生。
+     */
+    public static long buildingSeed(int tier, int index, HouseTypeCatalog.BuildingType type) {
+        return BlueprintSeeds.seed(tier, index);
     }
 
     private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
@@ -128,14 +140,6 @@ public final class ArchigenxHouses {
         h = 31 * h + facadeWidth;
         h = 31 * h + (templateId == null ? 0 : templateId.hashCode());
         return h;
-    }
-
-    /**
-     * Item 534：带类型盐的缓存键。住宅盐为 0，退回旧键 ⇒ 既有预热命中不变；其它类型才混入盐。
-     */
-    private static long typedKey(int tier, int cityId, int index, int facadeWidth, String templateId, int seedSalt) {
-        long base = memoKey(tier, cityId, index, facadeWidth, templateId);
-        return seedSalt == 0 ? base : base * 0x100000001B3L + seedSalt;
     }
 
     /**
@@ -453,8 +457,9 @@ public final class ArchigenxHouses {
      */
     /**
      * Item 534 返工：按建筑类型批量预热（后台池并行 + 全批 join）。
-     * 住宅档盐 0、模板走 {@code templateId(tier)}，缓存键与既有 {@link #prewarm} 一致 ⇒ 共享同一批
-     * 已烘焙户型；市政/餐饮/生活用各自模板 + 种子盐，命中各自烘焙槽位，都不新增烘焙。
+     * 住宅档模板走 {@code templateId(tier)}，缓存键与既有 {@link #prewarm} 一致 ⇒ 共享同一批
+     * 已烘焙户型；市政/餐饮/生活用各自模板，不新增烘焙。Item 530：种子只由 (tier,index) 决定
+     * （类型不进种子），缓存键由模板 + 立面宽度区分。
      */
     public static void prewarmTypes(int cityId, int tier, int[] indices, HouseTypeCatalog.BuildingType[] types) {
         List<Future<?>> futures = new ArrayList<>();
@@ -465,13 +470,12 @@ public final class ArchigenxHouses {
             }
             String tid = HouseTypeCatalog.templateFor(type, templateId(tier));
             int width = facadeWidthFor(tid, tier, cityId, indices[i], HouseTypeCatalog.profileFor(type).facadeRank());
-            int salt = HouseTypeCatalog.seedSalt(type);
-            long key = typedKey(tier, cityId, indices[i], width, tid, salt);
+            long key = memoKey(tier, cityId, indices[i], width, tid);
             if (GENERATED.containsKey(key)) {
                 continue;
             }
             final long fKey = key;
-            final long fSeed = houseSeedTyped(tier, indices[i], salt);
+            final long fSeed = buildingSeed(tier, indices[i], type);
             futures.add(GEN_POOL.submit(() -> {
                 try {
                     GENERATED.computeIfAbsent(fKey, k -> generatePlan(fSeed, tid, tier, width));
@@ -525,18 +529,18 @@ public final class ArchigenxHouses {
     }
 
     /**
-     * Item 534 返工 + Item 540：带建筑类型与临街朝向的落房。类型 → 模板/种子盐/立面宽度 在此生效，
+     * Item 534 返工 + Item 540：带建筑类型与临街朝向的落房。类型 → 模板/立面宽度 在此生效，
      * 仍然只调 {@code Generator.blueprint/plan}；朝向走 Plan 层 state-aware 旋转，门口正对临街道路。
+     * Item 530：种子只由 (tier,index) 决定，同 tier 每栋 seed 唯一；类型 → 模板/立面宽度 在此生效。
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, HouseTypeCatalog.BuildingType buildingType, String templateId, int facing,
                             BlockState floor, BlockSink sink) {
         HouseTypeCatalog.GenerativeProfile profile = HouseTypeCatalog.profileFor(buildingType);
         String tid = HouseTypeCatalog.templateFor(profile.type(), templateId != null ? templateId : templateId(tier));
-        int salt = profile.seedSalt();
         int facadeWidth = facadeWidthFor(tid, tier, cityId, index, profile.facadeRank());
-        long seed = houseSeedTyped(tier, index, salt);
-        long key = typedKey(tier, cityId, index, facadeWidth, tid, salt);
+        long seed = buildingSeed(tier, index, profile.type());
+        long key = memoKey(tier, cityId, index, facadeWidth, tid);
 
         // Item 540：取基准 Plan（未朝向对齐），按临街 facing 做 Plan 层 state-aware 旋转，再 previewState。
         Generator.Plan base = GENERATED.computeIfAbsent(key, k -> generatePlan(seed, tid, tier, facadeWidth));
