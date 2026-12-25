@@ -350,7 +350,8 @@ public class ArchigenxHouseGameTest {
     }
 
     /**
-     * Item 448 随机房屋：同 tier、同群系（同一模板）的多栋，seed/facadeWidth 按 (cityId, index) 区分，
+     * Item 448 随机房屋：同 tier、同群系（同一模板）的多栋，seed 按 (tier, index) 区分，
+     * facadeWidth 按 (cityId, index) 区分，
      * 断言「每栋方块集合不同」且「占地不同」——不是把同一份几何平移到另一个宅基地。
      */
     @GameTest(template = "empty", timeoutTicks = 3600, batch = "archigenxhouse")
