@@ -131,15 +131,8 @@
         0,
         "jungle_log",
         {
-          "axis": "y"
+          "axis": "x"
         }
-      ],
-      [
-        0,
-        5,
-        0,
-        "jungle_planks",
-        {}
       ]
     ],
     "door": [

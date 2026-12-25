@@ -131,15 +131,8 @@
         0,
         "oak_log",
         {
-          "axis": "y"
+          "axis": "x"
         }
-      ],
-      [
-        0,
-        5,
-        0,
-        "oak_planks",
-        {}
       ]
     ],
     "door": [
