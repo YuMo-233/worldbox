@@ -314,6 +314,42 @@ public final class EventLogPanel {
     }
 
     /**
+     * 探针（Item 552）：把高级浮层滚到底，看最后那个 chip 是不是真的露出来（露出≥8px 算可见）。
+     * 这条才是「33 类一一对应且可达」的真判据 —— 只证明能滚不够，得证明末尾那个也够得着、
+     * 不是被 overflow 吃掉。滚完留在底部（截图正是滚到底的样子，跟判据一致）。
+     * last=最后一个 chip 滚到底后落在可视框内的竖向露出量（px，0 表示够不着）。
+     */
+    public static String logAdvLastChip() {
+        if (doc == null || !doc.isActive()) {
+            return "last=-1 total=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        if (adv == null) {
+            return "last=-1 total=-1";
+        }
+        double limit = Math.max(0.0d, adv.scrollHeight - adv.getClientHeight());
+        adv.setScrollTop(limit);
+        adv.scrollTop = limit;
+        double ar = adv.x + adv.width;
+        double ab = adv.y + adv.height;
+        double last = -1.0d;
+        int total = 0;
+        for (Element chip : doc.getElementsByClassName("wb-log-adv-chip")) {
+            Element.DOMRect c = chip == null ? null : chip.getBoundingClientRect();
+            if (c == null || c.width <= 0.5d || c.height <= 0.5d) {
+                continue;
+            }
+            total++;
+            last = c.y + c.height;
+        }
+        if (last < 0) {
+            return "last=-1 total=" + total;
+        }
+        double visBottom = Math.min(last, ab);
+        return "last=" + clipValue(Math.max(0.0d, visBottom - adv.y)) + " total=" + total;
+    }
+
+    /**
      * 探针（Item 552）：几何口径的「不裁切」 —— 所有可见行（高>0.5）的底边都不许越过面板底边。
      * 直接比真实框，不依赖 scrollHeight/clientHeight 的 border/padding 口径，堵掉 2~3px 的口子。
      * 返回 slack=面板底 - 最低可见行底（≥0 才算不裁切）、rows=可见行数。

@@ -26,6 +26,7 @@ clip_line(){ grep -aF "  probe $1 LOG-CLIP " "$RESULT" | tail -1; }
 adv_line(){ grep -aF "  probe $1 LOG-ADV " "$RESULT" | tail -1; }
 chips_line(){ grep -aF "  probe $1 LOG-ADV-CHIPS " "$RESULT" | tail -1; }
 fit_line(){ grep -aF "  probe $1 LOG-FIT " "$RESULT" | tail -1; }
+last_chip_line(){ grep -aF "  probe $1 LOG-ADV-LAST " "$RESULT" | tail -1; }
 # 从 "x,y,w,h" 里取第 N 个逗号分量（1..4）
 rect_f(){ printf "%s" "$1" | cut -d, -f"$2"; }
 # 一位小数取整，便于 bash 整数比较
@@ -97,6 +98,10 @@ for t in tier-2 tier-3 tier-auto; do
   chln=$(chips_line "$t-adv"); cshown=$(field_of "$chln" shown); ctotal=$(field_of "$chln" total)
   if [ "${cshown:-0}" -ge 4 ] 2>/dev/null; then ok "$t" "浮层可见 chip=$cshown（≥4）"; else bad "$t" "浮层可见 chip 太少（shown=${cshown:-无}）"; fi
   if [ "${ctotal:-0}" -ge 33 ] 2>/dev/null; then ok "$t" "浮层 chip 总数=$ctotal（≥33）"; else bad "$t" "浮层 chip 总数不足（total=${ctotal:-无}）"; fi
+  # 滚到底后最后一个 chip 必须露出来（≥8px）——「33 类一一对应且可达」的真判据。
+  lastln=$(last_chip_line "$t-adv"); lastvis=$(field_of "$lastln" last); lasttot=$(field_of "$lastln" total)
+  if [ -n "$lastvis" ] && [ "$(dec "$lastvis")" -ge 8 ] 2>/dev/null; then ok "$t" "滚到底后末 chip 露出=$lastvis（≥8，33 类全可达）"; else bad "$t" "滚到底后末 chip 够不着（last=${lastvis:-无}）"; fi
+  if [ "${lasttot:-0}" -ge 33 ] 2>/dev/null; then ok "$t" "末 chip 所在 chip 数=$lasttot（≥33）"; else bad "$t" "末 chip 所在 chip 数不足（total=${lasttot:-无}）"; fi
   # Item 552 收紧：档位 class、排版读数、面板不溢出、内容不裁切
   cls_ev=$(dom_class "$t-def" "#eventlog")
   if [ "$t" = tier-2 ]; then

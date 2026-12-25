@@ -152,6 +152,8 @@ public final class Probe296 {
         // Item 552：浮层里真正可见的 chip 个数，以及几何口径的「最低可见行底 ≤ 面板底」，堵掉 scroll 口径的 2~3px 口子。
         sim(source, "LOG-ADV-CHIPS " + EventLogPanel.logAdvChips());
         sim(source, "LOG-FIT " + EventLogPanel.logFit());
+        // Item 552：滚到底后最后一个 chip 的可见露出量，证「33 类全可达、不被 overflow 吃掉」。
+        sim(source, "LOG-ADV-LAST " + EventLogPanel.logAdvLastChip());
         for (int i = 0; i < EventLogPanel.ROWS; i++) {
             SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
             if (event == null) {
