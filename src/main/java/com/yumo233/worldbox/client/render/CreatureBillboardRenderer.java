@@ -44,7 +44,7 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
     // 在稀疏像素上挑不出整块 sprite，紧簇碎成一团细高条（locust/rat 宽高比对不上源字形、
     // boar 紧簇不到 150px）。放大后彩色像素变密，块过滤才能圈出整块 sprite（宽高比趋近
     // 方形、像素数够）。只影响这三个 billboard 物种，5 个 3D 模型物种不走这里。
-    private static final float SPRITE_SCALE = 2.4F;
+    private static final float SPRITE_SCALE = 1.5F;
 
     /** 本物种的贴图，由 {@link #getTextureLocation} 直接回给调用方。 */
     private final CreatureProfiles profile;
