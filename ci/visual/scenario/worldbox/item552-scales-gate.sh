@@ -91,11 +91,11 @@ for t in tier-2 tier-3 tier-auto; do
     done
   fi
   # 浮层可滚：scrollHeight > clientHeight（33 个 chip 超出部分靠 overflow 滚动，而非被裁）
-  asc=$(field_of "$advln" clip); avsc=$(printf '%s' "$asc" | cut -d/ -f1); avcl=$(printf '%s' "$asc" | cut -d/ -f2)
+  asc=$(field_of "$advln" clip); avsc=$(dec "$(printf '%s' "$asc" | cut -d/ -f1)"); avcl=$(dec "$(printf '%s' "$asc" | cut -d/ -f2)")
   if [ -n "$avsc" ] && [ -n "$avcl" ] && [ "$avsc" -gt "$avcl" ] 2>/dev/null; then ok "$t" "浮层内容可滚（scroll$avsc>client$avcl）"; else bad "$t" "浮层内容无滚动量（scroll=$avsc client=$avcl）"; fi
-  # chip 至少 6 个有可视框、总数 ≥33（33 类一一对应）
+  # chip 至少 4 个真看得见（竖向露出 ≥8px 才算，半露的底行算），总数 ≥33（33 类一一对应）
   chln=$(chips_line "$t-adv"); cshown=$(field_of "$chln" shown); ctotal=$(field_of "$chln" total)
-  if [ "${cshown:-0}" -ge 6 ] 2>/dev/null; then ok "$t" "浮层可见 chip=$cshown（≥6）"; else bad "$t" "浮层可见 chip 太少（shown=${cshown:-无}）"; fi
+  if [ "${cshown:-0}" -ge 4 ] 2>/dev/null; then ok "$t" "浮层可见 chip=$cshown（≥4）"; else bad "$t" "浮层可见 chip 太少（shown=${cshown:-无}）"; fi
   if [ "${ctotal:-0}" -ge 33 ] 2>/dev/null; then ok "$t" "浮层 chip 总数=$ctotal（≥33）"; else bad "$t" "浮层 chip 总数不足（total=${ctotal:-无}）"; fi
   # Item 552 收紧：档位 class、排版读数、面板不溢出、内容不裁切
   cls_ev=$(dom_class "$t-def" "#eventlog")

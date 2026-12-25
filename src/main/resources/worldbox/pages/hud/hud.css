@@ -2653,6 +2653,9 @@ body.wb-era-4 {
     font-size: var(--wb-font-xs);
     line-height: 1.15;
     margin-bottom: 4px;
+    /* Item 552：紧凑档把提示压成一行，省下的竖向空间留给分类 chip。 */
+    white-space: nowrap;
+    overflow: hidden;
 }
 .wb-log-compact .wb-log-adv-group-title {
     font-size: var(--wb-font-xs);

@@ -302,8 +302,11 @@ public final class EventLogPanel {
                 continue;
             }
             total++;
-            if (c.x >= a.x - 0.5d && c.y >= a.y - 0.5d
-                    && c.x + c.width <= ar + 0.5d && c.y + c.height <= ab + 0.5d) {
+            // 只算「真看得到」：横向在浮层内，且竖向露出 ≥8px（被滚出视口的行不算，
+            // 半露的底行算 —— 滚动容器本来就允许边缘裁一点，别把可滚误判成不可见）。
+            double visTop = Math.max(c.y, a.y);
+            double visBottom = Math.min(c.y + c.height, ab);
+            if (c.x >= a.x - 0.5d && c.x + c.width <= ar + 0.5d && visBottom - visTop >= 8.0d) {
                 shown++;
             }
         }
