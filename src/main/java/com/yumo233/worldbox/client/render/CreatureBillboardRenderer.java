@@ -76,10 +76,10 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
 
         // 四个角按「左上 → 右上 → 右下 → 左下」顺序铺，UV 与角一一对应：
         // 本地 +y 是相机的上方（屏幕向上），UV v=0 是贴图顶部 → emoji 正立、不镜像。
-        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setLight(light);
-        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setLight(light);
-        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setLight(light);
-        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setLight(light);
+        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setUv1(0, 0).setUv2(0, 0).setNormal(0.0F, 1.0F, 0.0F).setLight(light);
 
         poseStack.popPose();
     }
