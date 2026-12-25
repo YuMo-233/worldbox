@@ -25,6 +25,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.worldgen.SandboxLandSeed;
 
 /**
  * 门禁 G179（Item 446）：沙盘地形是多群系贴片，只留 平原/森林/沙漠 三种，贴片半径约原版 1/5，
