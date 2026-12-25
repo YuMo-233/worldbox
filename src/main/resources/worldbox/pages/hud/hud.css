@@ -2599,6 +2599,7 @@ body.wb-era-4 {
 }
 .wb-log-compact .wb-log-row {
     padding: 0 3px;
+    border: none;
     border-radius: 10px;
 }
 .wb-log-compact .wb-log-day {
