@@ -39,7 +39,7 @@ REGIONS = [
 ]
 
 # 按城归属的三类日志（新增/既有）
-PER_HOUSE = re.compile(r"\[archigenx\] 城#(\d+) 栋#(\d+) 模板=([a-z_]+) seed=(-?\d+) facadeWidth=(\d+) → (\d+) 块")
+PER_HOUSE = re.compile(r"\[archigenx\] 城#(\d+) 栋#(\d+) 模板=([a-z_]+) seed=(-?\d+) facadeWidth=(\d+)(?: facing=\S+)? → (\d+) 块(?: type=\S+)?")
 BIOME_TPL = re.compile(r"城#(\d+) 群系模板=([a-z_]+)（tier (\d+)）")
 BUILD_BLOCKS = re.compile(r"build info: 城#(\d+) · tier(\d+) · 人口\d+ · 房 (\d+)/(\d+) 栋 .*?方块 (\d+)（越界丢弃")
 FIRST_HOUSE = re.compile(r"首栋房 (\d+)×(\d+) 在 \((-?\d+),(-?\d+)\)，屋心 \((-?\d+),(-?\d+)\) 地面 y=(-?\d+)，门朝 (\S+)")
