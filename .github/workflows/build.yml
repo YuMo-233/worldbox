@@ -34,7 +34,7 @@ on:
         type: string
         default: ''
       gametest_shards:
-        description: "GameTest 分片数（默认 8=最快路径：全量按 batch 分 8 片并行，分片并集=全量）；显式填 1=单 job 串行全量"
+        description: "GameTest 分片数（默认 1=单 job；scoped 定向过滤是默认提速路径，8 分片另开后续项）"
         type: number
         default: 1
 
@@ -221,7 +221,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.scope }}" = "full" ]; then
             # 手动强制 full（见 workflow_dispatch.inputs.scope 注释）：不走判定，直接两档。
             # tests 留空（判定脚本只把它当说明用，见下方打印「本轮 CI 口径」）。
-            # Item 686 提速：分片同样按 inputs.gametest_shards 走（默认 8 片=最快并行路径）。
+            # Item 686：分片按 inputs.gametest_shards 走（默认 1 片；8 分片另开后续项）。
             SHARD_N="${{ inputs.gametest_shards }}"
             if [ -z "$SHARD_N" ]; then SHARD_N=1; fi
             if [ "$SHARD_N" -le 1 ]; then
@@ -285,7 +285,7 @@ jobs:
         #          即「不跑任何测试，只出包」。
         # 原 include 里的 java_opts / step_timeout 改为 GameTest 步骤内按 matrix.sandbox 取值。
         sandbox: ${{ fromJson(needs.ci-scope.outputs.sandboxes) }}
-        # Item 686 提速：shard 维度由 ci-scope 的分片规划给出（默认 8 片=最快并行路径，
+        # Item 686：shard 维度由 ci-scope 的分片规划给出（默认 1 片，
         # 分片并集=全量；显式 gametest_shards=1 或 scoped 定向过滤时退化为 [0] 单 job）。
         shard: ${{ fromJson(needs.ci-scope.outputs.gametest_shard_ids) }}
     timeout-minutes: 90
@@ -372,7 +372,7 @@ jobs:
           _JAVA_OPTIONS: ${{ matrix.sandbox == 1024 && '-Xmx10g -XX:MaxDirectMemorySize=2g' || env.GAMETEST_JAVA_OPTIONS }}
           # Item 686：定向过滤。显式传 inputs.gametest_filter 优先，否则用 ci-scope 判定出的相关性正则；都为空则不传，全量不变。
           GAMETEST_FILTER: ${{ inputs.gametest_filter || needs.ci-scope.outputs.gametest_filter }}
-          # Item 686：分片数（由 ci-scope 规划：默认 8=最快并行路径、分片并集=全量；1=单 job 全量）。
+          # Item 686：分片数（由 ci-scope 规划：默认 1=单 job；8 分片另开后续项）。
           GAMETEST_SHARDS: ${{ needs.ci-scope.outputs.gametest_shards }}
         timeout-minutes: ${{ matrix.sandbox == 1024 && 60 || 25 }}
         run: |

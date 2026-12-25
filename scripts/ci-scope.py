@@ -82,9 +82,9 @@ GAMETEST_PKG = "gametest"
 # Item 686：GameTest 类的 FQN 前缀，用来把反向依赖闭包里命中的类筛成「要跑的 GameTest 类」。
 GAMETEST_FQN_PREFIX = "com.yumo233.worldbox.gametest."
 
-# Item 686 提速：默认分片数。默认（最快路径）= 全量按 batch 分片并行，分片并集 = 全量；
-# 显式传 --gametest-shards 1（或 0）才退化为单 job 全量（旧行为）。
-DEFAULT_GAMETEST_SHARDS = 8
+# Item 686：scoped 定向过滤是默认路径（GameTestFilter 只跑相关用例），全量兜底走单 job；
+# 8 分片提速另开后续项，本 PR 不带。
+DEFAULT_GAMETEST_SHARDS = 1
 
 
 def git(*args):
