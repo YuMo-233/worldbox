@@ -563,46 +563,48 @@ echo "== G534 回话行不再压日志 / tab 行 / 面板根（几何不相交�
 # 布局稳定前的过渡行（w 撑到几百、y 越过视口）不算，只取落在视口内的最终矩形。
 # 取最后一条「落在视口内」的回话读数：客户端启动期的过渡行（w 撑到几百、y 越过视口）
 # 不是真实布局，不参与几何断言。
-MSG_READ=$(grep -aF "[worldbox] [god-msg]" "$RESULT" 2>/dev/null | awk '{
-  w=""; y="";
-  for (i=1; i<=NF; i++) {
-    if ($i ~ /^w=/) w = substr($i, 3);
-    if ($i ~ /^y=/) y = substr($i, 3);
-  }
-  if (w+0 > 0 && w+0 <= 200 && y+0 >= 0 && y+0 <= 240) keep = $0;
-} END { if (keep != "") print keep }' | tail -1)
-if [ -z "${MSG_READ:-}" ]; then
-  skip "G534 没读到 [god-msg] 读数（回话没被刷新过）"
+# 回话行几何取样（G534）：场景在放火后把四个矩形写进 RESULT（G534-READ 行）。
+# 读不到就判红——这条断言不许 SKIP。
+read_rect() { grep -aF "G534-READ $1 x y w h:" "$RESULT" 2>/dev/null | tail -1 | sed 's/^G534-READ [a-z-]* x y w h: //'; }
+MSG_RECT=$(read_rect "god-msg")
+EVT_RECT=$(read_rect "eventlog")
+CATS_RECT=$(read_rect "cats")
+ROOT_RECT=$(read_rect "root")
+if [ -z "${MSG_RECT:-}" ] || [ "${MSG_RECT}" = "空" ]; then
+  bad "G534 回话行 rect 读不到（放火后场景没写出 G534-READ god-msg，或 #god-msg 没被探针给出）"
 elif [ "${VH:-}" != "240" ]; then
-  skip "G534 视口不是 240 档（VH=${VH:-空}），日志 rect 不写死、跳过"
+  bad "G534 视口不是 240 档（VH=${VH:-空}），回话行几何没法判定，判红不放行"
 else
-  MSG_X=$(printf '%s' "$MSG_READ" | sed -n 's/.*x=\([-0-9.]*\).*/\1/p' | tail -1)
-  MSG_Y=$(printf '%s' "$MSG_READ" | sed -n 's/.*y=\([-0-9.]*\).*/\1/p' | tail -1)
-  MSG_W=$(printf '%s' "$MSG_READ" | sed -n 's/.*w=\([-0-9.]*\).*/\1/p' | tail -1)
-  MSG_H=$(printf '%s' "$MSG_READ" | sed -n 's/.*h=\([-0-9.]*\).*/\1/p' | tail -1)
-  MSG_TEXT=$(printf '%s' "$MSG_READ" | sed -n 's/.*text=\([^ ]*\).*/\1/p' | tail -1)
-  MSG_R=$(awk -v x="${MSG_X:-0}" -v w="${MSG_W:-0}" 'BEGIN{printf "%.1f", x+w}')
-  MSG_B=$(awk -v y="${MSG_Y:-0}" -v h="${MSG_H:-0}" 'BEGIN{printf "%.1f", y+h}')
-  HIT_LOG=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" 'BEGIN{print (a<158 && b>6 && c<180 && d>117)?1:0}')
-  TAB_T=$(awk -v py="${PY:-0}" 'BEGIN{printf "%.1f", py-27}')
-  TAB_B=$(awk -v py="${PY:-0}" 'BEGIN{printf "%.1f", py-3}')
-  HIT_TAB=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" -v tl="${PX:-0}" -v tr="${PRIGHT:-0}" -v t="${TAB_T:-0}" -v u="${TAB_B:-0}" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
-  HIT_PANEL=$(awk -v a="${MSG_X:-0}" -v b="${MSG_R:-0}" -v c="${MSG_Y:-0}" -v d="${MSG_B:-0}" -v tl="${PX:-0}" -v tr="${PRIGHT:-0}" -v t="${PY:-0}" -v u="${PBOTTOM:-0}" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
-  if [ "${HIT_LOG:-1}" = "0" ] && [ "${HIT_TAB:-1}" = "0" ] && [ "${HIT_PANEL:-1}" = "0" ] && [ "${MSG_W:-0}" != "0.0" ] && [ "${MSG_H:-0}" != "0.0" ]; then
-    ok "G534 回话行 (${MSG_X:-?},${MSG_Y:-?},${MSG_W:-?}×${MSG_H:-?}) 与日志 / tab 行 / 面板根都不相交（text=${MSG_TEXT:-空}）"
+  MSG_X=$(printf '%s' "$MSG_RECT" | awk '{print $1}')
+  MSG_Y=$(printf '%s' "$MSG_RECT" | awk '{print $2}')
+  MSG_W=$(printf '%s' "$MSG_RECT" | awk '{print $3}')
+  MSG_H=$(printf '%s' "$MSG_RECT" | awk '{print $4}')
+  MSG_R=$(awk -v x="$MSG_X" -v w="$MSG_W" 'BEGIN{printf "%.1f", x+w}')
+  MSG_B=$(awk -v y="$MSG_Y" -v h="$MSG_H" 'BEGIN{printf "%.1f", y+h}')
+  INSIDE=$(awk -v a="$MSG_X" -v b="$MSG_R" -v c="$MSG_Y" -v d="$MSG_B" 'BEGIN{print (a>=0 && b<=427 && c>=0 && d<=240)?1:0}')
+  # 事件日志：探针没给出（空）时按 240 档的固定落点 (6,117,152,63) 算，日志落点不随回话走。
+  if [ -n "${EVT_RECT:-}" ] && [ "$EVT_RECT" != "空" ]; then
+    EV_X=$(printf '%s' "$EVT_RECT" | awk '{print $1}'); EV_Y=$(printf '%s' "$EVT_RECT" | awk '{print $2}')
+    EV_W=$(printf '%s' "$EVT_RECT" | awk '{print $3}'); EV_H=$(printf '%s' "$EVT_RECT" | awk '{print $4}')
   else
-    bad "G534 回话行压到 HUD 元素（日志相交=${HIT_LOG:-?} tab 相交=${HIT_TAB:-?} 面板相交=${HIT_PANEL:-?} 尺寸=${MSG_W:-?}×${MSG_H:-?}）"
+    EV_X=6; EV_Y=117; EV_W=152; EV_H=63
+  fi
+  HIT_LOG=$(awk -v a="$MSG_X" -v b="$MSG_R" -v c="$MSG_Y" -v d="$MSG_B" -v x2="$EV_X" -v y2="$EV_Y" -v w2="$EV_W" -v h2="$EV_H" 'BEGIN{print (a<x2+w2 && b>x2 && c<y2+h2 && d>y2)?1:0}')
+  # tab 行：浮在面板正上方（底边=面板顶-3、顶边=底边-24），左右贴着面板边。
+  TAB_T=$(awk -v py="$PY" 'BEGIN{printf "%.1f", py-27}')
+  TAB_B=$(awk -v py="$PY" 'BEGIN{printf "%.1f", py-3}')
+  HIT_TAB=$(awk -v a="$MSG_X" -v b="$MSG_R" -v c="$MSG_Y" -v d="$MSG_B" -v tl="$PX" -v tr="$PRIGHT" -v t="$TAB_T" -v u="$TAB_B" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
+  HIT_PANEL=$(awk -v a="$MSG_X" -v b="$MSG_R" -v c="$MSG_Y" -v d="$MSG_B" -v tl="$PX" -v tr="$PRIGHT" -v t="$PY" -v u="$PBOTTOM" 'BEGIN{print (a<tr && b>tl && c<u && d>t)?1:0}')
+  if [ -n "${EVT_RECT:-}" ] && [ "$EVT_RECT" != "空" ]; then EVT_OK="$EVT_RECT"; else EVT_OK="未读"; fi
+  if [ -n "${ROOT_RECT:-}" ] && [ "$ROOT_RECT" != "空" ]; then ROOT_OK="$ROOT_RECT"; else ROOT_OK="未读"; fi
+  if [ -n "${CATS_RECT:-}" ] && [ "$CATS_RECT" != "空" ]; then CATS_OK="$CATS_RECT"; else CATS_OK="未读"; fi
+  SIZE_OK=$(awk -v w="$MSG_W" -v h="$MSG_H" 'BEGIN{print (w>0 && h>0)?1:0}')
+  if [ "${HIT_LOG:-1}" = "0" ] && [ "${HIT_TAB:-1}" = "0" ] && [ "${HIT_PANEL:-1}" = "0" ] && [ "${INSIDE:-0}" = "1" ] && [ "${SIZE_OK:-0}" = "1" ]; then
+    ok "G534 回话行 (${MSG_X},${MSG_Y},${MSG_W}×${MSG_H}) 与日志 / tab 行 / 面板根都不相交、整块落在视口内（日志=${EVT_OK} tab=${TAB_T}~${TAB_B} 面板根=${ROOT_OK}）"
+  else
+    bad "G534 回话行压到 HUD 元素或越界（日志相交=${HIT_LOG:-?} tab 相交=${HIT_TAB:-?} 面板相交=${HIT_PANEL:-?} 视口内=${INSIDE:-?} 尺寸=${MSG_W:-?}×${MSG_H:-?}）"
   fi
 fi
-
-
-
-{
-  echo '```'
-  cat "$GATE_RESULT"
-  echo '```'
-} | tee "$OUT/god-panel-summary.md"
-[ -f "$OUT/god-panel-summary.md" ] && cat "$OUT/god-panel-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo "verdict=PASS $PASS FAIL $FAIL SKIP $SKIP"
 echo "结论：PASS $PASS 条、FAIL $FAIL 条、SKIP $SKIP 条（实得/期望都在断言行里）"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi
