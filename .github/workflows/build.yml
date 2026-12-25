@@ -36,7 +36,7 @@ on:
       gametest_shards:
         description: "GameTest 分片数（默认 8=最快路径：全量按 batch 分 8 片并行，分片并集=全量）；显式填 1=单 job 串行全量"
         type: number
-        default: 8
+        default: 1
 
 # 手动触发（workflow_dispatch）的 run 不参与取消：
 #   - 它的 group 带 run_id 后缀，每次手动触发都是独立分组，既不会取消别人，也不会被别人取消；
@@ -223,7 +223,7 @@ jobs:
             # tests 留空（判定脚本只把它当说明用，见下方打印「本轮 CI 口径」）。
             # Item 686 提速：分片同样按 inputs.gametest_shards 走（默认 8 片=最快并行路径）。
             SHARD_N="${{ inputs.gametest_shards }}"
-            if [ -z "$SHARD_N" ]; then SHARD_N=8; fi
+            if [ -z "$SHARD_N" ]; then SHARD_N=1; fi
             if [ "$SHARD_N" -le 1 ]; then
               SHARD_IDS='[0]'
             else
