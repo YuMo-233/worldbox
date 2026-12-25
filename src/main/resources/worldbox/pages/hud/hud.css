@@ -2999,6 +2999,7 @@ body.wb-era-4 {
     top: 17px;
     left: 6px;
     right: 6px;
+    bottom: 6px;
     z-index: 21;
     box-sizing: border-box;
     padding: 10px;
@@ -3008,38 +3009,47 @@ body.wb-era-4 {
     background-image: var(--wb-paper-fiber);
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
     overflow-y: auto;
+    overflow-x: hidden;
 }
 .wb-log-adv.wb-open {
     display: block;
 }
 .wb-log-adv-head {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
     margin-bottom: 4px;
 }
 .wb-log-adv-title {
-    font-size: var(--wb-font-xs);
+    font-size: var(--wb-font-body);
     font-weight: 700;
     color: var(--wb-color-text-primary);
+    white-space: nowrap;
+    flex: 0 0 auto;
 }
 .wb-log-adv-desc {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-secondary);
+    white-space: normal;
+    flex: 0 0 auto;
 }
 .wb-log-adv-restore {
-    margin-left: auto;
-    font-size: 0.82em;
+    margin-top: 2px;
+    align-self: flex-start;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-accent-sky-ink);
-    cursor: pointer;
+    white-space: nowrap;
+    flex: 0 0 auto;
 }
 .wb-log-adv-hint {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-tertiary);
     margin-bottom: 8px;
+    white-space: normal;
 }
 .wb-log-adv-group-title {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-secondary);
     margin: 6px 0 4px;
 }

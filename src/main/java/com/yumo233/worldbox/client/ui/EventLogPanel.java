@@ -250,6 +250,53 @@ public final class EventLogPanel {
         return "scroll=" + clipValue(root.scrollHeight) + " client=" + clipValue(root.getClientHeight());
     }
 
+    /**
+     * 探针（Item 552）：高级浮层几何 —— 标题 / 副标题 / 还原按钮 / 提示各报自己的框，
+     * 外加浮层自身滚动量，门禁据此判「标题与副标题不相交、按钮不压字、内容可滚不被裁」。
+     * 框全按视口坐标（与 LOG-SCALE 的 #eventlog 同口径），不在场的一律给 -1。
+     */
+    public static String logAdvGeometry() {
+        if (doc == null || !doc.isActive()) {
+            return "open=-1 adv=-1 title=-1 desc=-1 restore=-1 hint=-1 clip=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        Element title = doc.getElementById("log-adv-title");
+        Element desc = doc.getElementById("log-adv-desc");
+        Element restore = doc.getElementById("log-adv-restore");
+        Element hint = doc.getElementById("log-adv-hint");
+        Element.DOMRect a = boxOf(adv);
+        Element.DOMRect t = boxOf(title);
+        Element.DOMRect d = boxOf(desc);
+        Element.DOMRect r = boxOf(restore);
+        Element.DOMRect h = boxOf(hint);
+        boolean open = adv != null && adv.getClassList().contains("wb-open");
+        return "open=" + (open ? 1 : 0)
+                + " adv=" + rectLine(a)
+                + " title=" + rectLine(t)
+                + " desc=" + rectLine(d)
+                + " restore=" + rectLine(r)
+                + " hint=" + rectLine(h)
+                + " clip=" + (adv == null ? "-1" : clipValue(adv.scrollHeight) + "/" + clipValue(adv.getClientHeight()));
+    }
+
+    /** 单个元素在视口里的框，取不到给 null。 */
+    private static Element.DOMRect boxOf(Element element) {
+        if (element == null) {
+            return null;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        return rect == null || rect.width <= 0.5d || rect.height <= 0.5d ? null : rect;
+    }
+
+    /** 框打成一格 "x,y,w,h"，取不到给 "n"。 */
+    private static String rectLine(Element.DOMRect rect) {
+        if (rect == null) {
+            return "n";
+        }
+        return clipValue(rect.x) + "," + clipValue(rect.y) + ","
+                + clipValue(rect.width) + "," + clipValue(rect.height);
+    }
+
     private static String clipValue(double v) {
         return v < 0 ? "-1" : String.format(java.util.Locale.ROOT, "%.1f", v);
     }

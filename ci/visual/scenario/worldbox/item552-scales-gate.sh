@@ -23,6 +23,9 @@ pad_x(){ local v; v=$(printf "%s" "$1" | grep -aoE "padding: *[^;]+" | sed -E "s
 scale_line(){ grep -aF "  probe $1 LOG-SCALE " "$RESULT" | tail -1; }
 view_line(){ grep -aF "  probe $1 LOG-VIEWPORT " "$RESULT" | tail -1; }
 clip_line(){ grep -aF "  probe $1 LOG-CLIP " "$RESULT" | tail -1; }
+adv_line(){ grep -aF "  probe $1 LOG-ADV " "$RESULT" | tail -1; }
+# 矩形 a(x y w h) 与 b 是否水平/垂直相交：读 LOG-ADV 的 8 个框字段做几何判据
+field_num(){ local line="$1" key="$2" rest; rest="${line#*${key}=}"; [ "$rest" = "$line" ] && { printf ''; return; }; printf "%s" "${rest%% *}"; }
 has_box(){ grep -aqF "  $1 框 $2 " "$RESULT" && ! grep -aqF "  $1 框 $2 没量到" "$RESULT"; }
 shot_bytes(){ grep -aF "  shot $SHOT_DIR/$1 " "$RESULT" | tail -1 | sed -E "s/.*bytes=([0-9]+).*/\1/"; }
 for t in tier-2 tier-3 tier-auto; do
@@ -45,6 +48,27 @@ for t in tier-2 tier-3 tier-auto; do
   # 还原默认按钮文本不为空（不是原始 key）
   rst=$(dom_text "$t-adv" "#log-adv-restore")
   if printf "%s" "$rst" | grep -aqE "还原默认|Restore" && ! printf "%s" "$rst" | grep -aqF "worldbox."; then ok "$t" "还原默认文案=$rst"; else bad "$t" "还原默认文案异常=${rst:-空}"; fi
+
+  # Item 552 收紧：高级浮层几何（标题/副标题/还原按钮各占独立行不重叠，按钮不被裁，浮层内容可滚不裁切）
+  advln=$(adv_line "$t-adv")
+  rect_of(){ local key="$1" rest; rest="${advln#*${key}=}"; [ "$rest" = "$advln" ] && { printf 'n'; return; }; printf "%s" "${rest%% *}"; }
+  ax=$(field_of "$advln" "open")
+  at=$(rect_of title); ad=$(rect_of desc); ar=$(rect_of restore); av=$(rect_of adv)
+  if [ "$ax" = 1 ]; then ok "$t" "高级浮层已打开（open=1）"; else bad "$t" "高级浮层未打开（${advln:-无读数}）"; fi
+  avh=$(field_of "$av" 4)
+  if [ -n "$avh" ] && [ "$avh" -gt 0 ] 2>/dev/null; then ok "$t" "浮层有高度（$avh）"; else bad "$t" "浮层没高度=${avh:-无}"; fi
+  # 标题与副标题垂直不重叠：副标题顶 ≥ 标题底
+  tbot=$(( $(field_of "$at" 2) + $(field_of "$at" 4) )); dtop=$(field_of "$ad" 2)
+  if [ -n "$tbot" ] && [ -n "$dtop" ] && [ "$dtop" -ge "$tbot" ] 2>/dev/null; then ok "$t" "标题与副标题不叠（底$tbot≤顶$dtop）"; else bad "$t" "标题与副标题可能重叠（标题底=$tbot 副顶=$dtop）"; fi
+  # 还原按钮与副标题不重叠：按钮顶 ≥ 副标题底
+  dbot=$(( $(field_of "$ad" 2) + $(field_of "$ad" 4) )); rtop=$(field_of "$ar" 2)
+  if [ -n "$dbot" ] && [ -n "$rtop" ] && [ "$rtop" -ge "$dbot" ] 2>/dev/null; then ok "$t" "按钮与副标题不叠（底$dbot≤顶$rtop）"; else bad "$t" "按钮与副标题可能重叠（副底=$dbot 钮顶=$rtop）"; fi
+  # 还原按钮不被浮层裁掉：按钮底 ≤ 浮层底
+  avbot=$(( $(field_of "$av" 2) + $(field_of "$av" 4) )); rbot=$(( $(field_of "$ar" 2) + $(field_of "$ar" 4) ))
+  if [ -n "$rbot" ] && [ -n "$avbot" ] && [ "$rbot" -le "$avbot" ] 2>/dev/null; then ok "$t" "还原按钮不被裁（钮底$rbot≤浮底$avbot）"; else bad "$t" "还原按钮可能被裁（钮底=$rbot 浮底=$avbot）"; fi
+  # 浮层内容可滚动：scrollHeight > clientHeight（33 个 chip 超出可视区，靠 overflow 滚动而非裁切）
+  asc=$(field_of "$advln" clip); avsc=$(printf '%s' "$asc" | cut -d/ -f1); avcl=$(printf '%s' "$asc" | cut -d/ -f2)
+  if [ -n "$avsc" ] && [ -n "$avcl" ] && [ "$avsc" -gt "$avcl" ] 2>/dev/null; then ok "$t" "浮层内容可滚（scroll$avsc>client$avcl）"; else bad "$t" "浮层内容无滚动量（scroll=$avsc client=$avcl）"; fi
   # Item 552 收紧：档位 class、排版读数、面板不溢出、内容不裁切
   cls_ev=$(dom_class "$t-def" "#eventlog")
   if [ "$t" = tier-2 ]; then

@@ -186,6 +186,7 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   dom_text "$tag-adv" "#log-adv-restore"
   dom_box "$tag-adv" "#log-adv-restore"
   dom_count "$tag-adv" ".wb-log-adv-chip"
+  probe525 "$tag-adv" || true
   shot "$tag-adv.png"
 }
 note "==== Item 552：事件日志三档缩放布局实拍（2x / 3x / 自动） ===="

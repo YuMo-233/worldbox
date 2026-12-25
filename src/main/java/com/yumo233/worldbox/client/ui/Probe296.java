@@ -146,6 +146,9 @@ public final class Probe296 {
         double[] view = EventLogPanel.viewPort();
         sim(source, "LOG-VIEWPORT w=" + oneDecimal(view[0]) + " h=" + oneDecimal(view[1]));
         sim(source, "LOG-CLIP " + EventLogPanel.logClip());
+        // Item 552：高级浮层几何（标题 / 副标题 / 还原按钮 / 提示各自的框）与浮层自身滚动量，
+        // 门禁据此判标题与副标题不相交、按钮不压字、浮层内容可滚而不被裁。
+        sim(source, "LOG-ADV " + EventLogPanel.logAdvGeometry());
         for (int i = 0; i < EventLogPanel.ROWS; i++) {
             SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
             if (event == null) {
