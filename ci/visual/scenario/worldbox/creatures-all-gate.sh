@@ -112,9 +112,12 @@ for SP in locust rat boar; do
     ref="${EMOJI_DIR}/${SP}.png"
     if [ ! -f "$ref" ]; then fail "emoji 源图不在打包目录：$ref"; continue; fi
     # 把实体投影的屏幕坐标接进来：紧簇搜索窗钉在实体附近，排除草地/泥土撞色（收紧）。
-    # 读数行形如 "creature_${SP}_close_center yes 0.00 0.00 3"：第 2 字段是 yes 才用锚点。
+    # 读数键名由场景脚本 entity_shot 产出（key 里带 _on）：
+    #   "creature_${SP}_close_on_center yes 0.00 0.00 3"：第 2 字段是 yes 才用锚点。
+    # 先取带 _on 的实际键名，取不到再回退旧键名，防止键名不匹配时静默落成空锚点。
     anchor_arg=""
-    cen=$(get "creature_${SP}_close_center")
+    cen=$(get "creature_${SP}_close_on_center")
+    if [ -z "$cen" ]; then cen=$(get "creature_${SP}_close_center"); fi
     if [ -n "$cen" ]; then
         set -- $cen
         if [ "$1" = yes ] && [ -n "${2:-}" ] && [ -n "${3:-}" ]; then
