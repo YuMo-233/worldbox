@@ -35,6 +35,13 @@
 - 边界外是虚空，边缘 1 格石砖镶边；踩出边界应掉入虚空（待核实是否按预期处理）。
 - 上帝相机下不能操作游戏本身（鼠标只控视角）——这是设计约束，不是 bug。
 
+### 3.0 帮助面板通道（Item 651 / B2 相关）
+
+- `/worldbox help` 不再走回执队列（回执只留最后 3 行、6.8 秒淡出，判据见 `CommandReceiptLines`）。
+- 服务端在沙盘且通道已协商时发 `HelpPayload`（`playToClient`，VERSION="1"，编解码仿 `CommandReceiptPayload`）；客户端 `HelpNetwork.handleHelp` 用 `enqueueWork` 调 `HelpPanel.open`。
+- `HelpPanel` 是纯 vanilla `Screen`（非 ApricityUI）：滚轮滚动（四参数 `mouseScrolled`，来自 `GuiEventListener` 默认实现）、`isPauseScreen()` 返回 false（沙盘服务器不停）、Esc 关闭，滚动偏移经 `HelpPanelLayout.clampScroll` 夹紧、读区用 `enableScissor` 裁剪、正文 ≤39 行时内容高 429px。
+- 通道缺失（GameTest 假玩家、老客户端）退回逐行 `sendSuccess`，行为与返回值与之前一致，GameTest 钉的是这条回落路径的**全文输出**。
+
 ### 3.1 俯瞰倾角与像素档（Item 423 / 437）
 
 - 俯瞰锁定后默认叠加倾角（`sandbox.overviewTiltPitch=15` / `overviewTiltYaw=-10`）：相机读数应为 `俯仰75° 偏航170°`；两项都改 0 后热重载，应回到 `俯仰90° 偏航180°`。

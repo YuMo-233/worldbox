@@ -72,6 +72,19 @@ public final class BlueprintSeeds {
         return h ^ (h >>> 31);
     }
 
+    /**
+     * Item 534 返工：建筑类型参与的种子派生 —— 在<b>已有烘焙集合内</b>按类型盐平移房位。
+     *
+     * <p>ArchiGenX 的 {@code Generator.blueprint(long seed)} 只有一个入口（没有类型/房间数/足迹参数），
+     * 所以「不同类型不同户型」只能喂不同的种子。这里不新增烘焙：{@code index + typeSalt} 对房位上限
+     * 取模后仍是同一批已烘焙户型，不会触发在线 ONNX 回退。tier1 cap 最小为 4，四种盐 0..3 对 cap
+     * 取模两两不同 ⇒ 同城同房位的四种类型必得四个不同户型；同一类型下 index 互异 ⇒ 同类型不撞户型。</p>
+     */
+    public static long seedFor(int tier, int index, int typeSalt) {
+        int cap = capForTier(tier);
+        return seed(tier, Math.floorMod(index + typeSalt, cap));
+    }
+
     /** 全部烘焙户型条目（tier 升序、index 升序，确定性顺序）。 */
     public static List<Entry> all() {
         List<Entry> out = new ArrayList<>();

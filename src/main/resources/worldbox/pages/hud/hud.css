@@ -384,6 +384,8 @@ body.wb-body {
     height: 106px;
     display: flex;
     flex-direction: column;
+    /* Item 544 回退：2px 行距会把小视口档（152×63）的可读行数压到 1 行，
+       行数预算是硬判据，竖向节奏等预算放宽再加。 */
     gap: 0;
     padding: 3px 5px 3px 5px;
     background: rgba(9, 12, 20, 0.74);
@@ -470,6 +472,8 @@ body.wb-body {
     white-space: nowrap;
     margin-right: 4px;
     flex: 0 0 auto;
+    /* Item 544 排版：天数列钉死最小宽，各行正文起点纵向对齐（原来按内容宽，三列参差）。 */
+    min-width: 26px;
 }
 
  .wb-log-where {
@@ -805,12 +809,26 @@ body.wb-body {
     }
 }
 
-@media (min-height: 300px) and (max-height: 459px) {
+@media (min-height: 412px) and (max-height: 459px) {
     /* 逻辑高 412~459：1536×864@2 → 768×432 */
     .wb-setup {
-        width: 620px;
-        margin-left: -310px;
-        max-height: 404px;
+        /* Item 544 布局治理：404 高在 432 逻辑高里占 94%，收到 380（88%）；
+           宽 620→580（768 逻辑宽里 81%→76%）。 */
+        width: 580px;
+        margin-left: -290px;
+        max-height: 380px;
+    }
+}
+
+/* Item 544 布局治理：逻辑高 460~559 原来直接落进 720×440 放大档——
+   2560×1440@3（853×480）占 84%×92%、1920×1080@2（960×540）占 75%×81%，
+   就是「3x 挡满屏」的主抱怨区。收成 580×380：853×480 占 68%×79%、
+   960×540 占 60%×70%、854×480@1 占 68%×79%。内容超高时面板自身滚动（overflow-y:auto）。 */
+@media (min-height: 460px) and (max-height: 559px) {
+    .wb-setup {
+        width: 580px;
+        margin-left: -290px;
+        max-height: 380px;
     }
 }
 
@@ -866,7 +884,13 @@ body.wb-body {
     flex-direction: row;
     flex-wrap: wrap;
     gap: 3px;
-    flex: 0 0 auto;
+    /* Item 544：卡片区改成面板内唯一滚动区（flex:1 + overflow-y:auto）——
+       原来整个面板一起滚，内容超高时「展开高级设置」按钮被顶出面板底，
+       三档缩放实拍都裁掉它（setup-panel-fit 判据红）。钉住按钮、只滚卡片，
+       面板多矮按钮都看得见。min-height:0 是 flex 子项允许缩到比内容矮的开关。 */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
 }
 
 /* .wb-cards 的 display:flex 在文件里比 .wb-hidden 晚，必须补一条同特指度的隐藏规则 */
@@ -971,6 +995,8 @@ body.wb-body {
 .wb-setup .wb-adv-toggle {
     width: auto;
     align-self: flex-start;
+    /* Item 544：按钮钉在面板底部不参与压缩（配合卡片区内滚）。 */
+    flex: 0 0 auto;
     height: 14px;
     padding: 0 6px;
     font-size: 9px;
@@ -2453,6 +2479,9 @@ body.wb-era-4 {
     border: none;
     box-shadow: none;
     backdrop-filter: blur(2px);
+    /* Item 552（D1）：事件行之间留 1px 间距，让每枚羊皮纸胶囊分得开。
+       只加这一档——26d8d5a9f 证明 2px 行距会把小视口档可读行数压到 1 行，行数预算是硬判据。 */
+    gap: 1px;
     mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 7%, rgba(255, 255, 255, 1) 78%, rgba(255, 255, 255, 0) 100%);
 }
 
@@ -2816,8 +2845,9 @@ body.wb-era-4 {
     margin-left: 2px;
     font-size: 8px;
 }
-/* 菜单：默认 display:none，Java 挂 wb-open 才展开。绝对定位在 #eventlog 里，贴着标题行下方摆，
-   宽度/高度都压在 176×106 的面板框内，免得被 #eventlog 的 overflow:hidden 裁掉。 */
+/* Item 552（D2）：菜单默认 display:none，Java 挂 wb-open 才展开。绝对定位在 #eventlog 里，贴着
+   标题行下方摆，宽度/高度都压在面板框内，免得被 #eventlog 的 overflow:hidden 裁掉。
+   背景改羊皮纸 bg-raised + 1px 边框（设计稿 §6 下拉 default 行），不引入新色值。 */
 .wb-log-tier-menu {
     display: none;
     position: absolute;
@@ -2826,40 +2856,198 @@ body.wb-era-4 {
     z-index: 20;
     flex-direction: column;
     box-sizing: border-box;
-    padding: 2px;
-    border: 1px solid rgba(255, 255, 255, 0.20);
-    border-radius: 8px;
-    background-color: rgba(16, 20, 25, 0.96);
-    box-shadow: var(--wb-shadow-raised);
+    padding: 4px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 10px;
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
 }
 .wb-log-tier-menu.wb-open {
     display: flex;
 }
 .wb-log-tier-item {
     box-sizing: border-box;
-    min-height: 17px;
-    padding: 1px 8px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 20px;
+    padding: 0 9px;
     border-radius: 6px;
     font-size: var(--wb-font-xs);
     color: var(--wb-color-text-primary);
     white-space: nowrap;
     cursor: pointer;
 }
+/* Item 552（D2）：当前档的 ✓ 勾选放左侧；右侧短副标签告知该档多显示多少类，margin-left:auto 靠右。 */
+.wb-log-tier-tick {
+    width: 14px;
+    flex: 0 0 auto;
+    font-weight: 700;
+    color: var(--wb-color-accent-lemon-ink);
+}
+.wb-log-tier-sub {
+    margin-left: auto;
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+}
+.wb-log-tier-div {
+    height: 1px;
+    margin: 4px 6px;
+    background-color: rgba(43, 36, 25, 0.12);
+}
 /* 当前档：柠檬色底，和亮起的 chip 同一套语义。 */
 .wb-log-tier-item.wb-cur {
     color: var(--wb-color-accent-lemon-ink);
     background-color: var(--wb-color-accent-lemon);
 }
-/* 高级…：一期只占位，灰掉不给点。 */
+/* 一期占位规则保留，但 Item 552（D3）起「高级…」是可点开浮层，Java 不再给它挂 wb-off。 */
 .wb-log-tier-item.wb-off {
     color: var(--wb-color-text-tertiary);
     cursor: default;
 }
-/* 摘要行：复用 row-N 槽位，底色换成淡紫，和羊皮纸事件气泡区分开；正文由 Java 写进 #text-i。 */
+/* Item 552（D1）：摘要行复用 row-N 槽位，底色换成淡紫，和羊皮纸事件气泡区分开；
+   正文由 Java 按 ▸ 天数区间 计数徽 杂事 点开 结构写进 #text-i。 */
 .wb-log-row.wb-log-fold {
     background-color: rgba(120, 96, 176, 0.30);
     box-shadow: none;
 }
 .wb-log-row.wb-log-fold .wb-log-text {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     color: #cbb8ee;
+}
+.wb-log-fold .wb-fold-caret {
+    color: #4E3078;
+    font-weight: 700;
+}
+.wb-log-fold .wb-fold-range {
+    color: var(--wb-color-accent-peach-ink);
+}
+.wb-log-fold .wb-fold-count {
+    padding: 0 5px;
+    border-radius: 6px;
+    background-color: rgba(78, 48, 120, 0.16);
+    color: #4E3078;
+    font-weight: 700;
+}
+.wb-log-fold .wb-fold-label {
+    color: #4E3078;
+}
+.wb-log-fold .wb-fold-cta {
+    margin-left: auto;
+    color: #4E3078;
+    font-weight: 700;
+}
+
+/* Item 552（D3）：高级设置浮层。羊皮纸白底圆角，标题 + 说明 + 还原默认，分组 chips 多选。
+   绝对定位在 #eventlog 内，超出面板框可滚动（overflow-y），免得被 overflow:hidden 裁掉内容。 */
+.wb-log-adv {
+    display: none;
+    position: absolute;
+    top: 17px;
+    left: 6px;
+    right: 6px;
+    z-index: 21;
+    box-sizing: border-box;
+    padding: 10px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 14px;
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    overflow-y: auto;
+}
+.wb-log-adv.wb-open {
+    display: block;
+}
+.wb-log-adv-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.wb-log-adv-title {
+    font-size: var(--wb-font-xs);
+    font-weight: 700;
+    color: var(--wb-color-text-primary);
+}
+.wb-log-adv-desc {
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+}
+.wb-log-adv-restore {
+    margin-left: auto;
+    font-size: 0.82em;
+    color: var(--wb-color-accent-sky-ink);
+    cursor: pointer;
+}
+.wb-log-adv-hint {
+    font-size: 0.82em;
+    color: var(--wb-color-text-tertiary);
+    margin-bottom: 8px;
+}
+.wb-log-adv-group-title {
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+    margin: 6px 0 4px;
+}
+.wb-log-adv-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+.wb-log-adv-chip {
+    box-sizing: border-box;
+    padding: 1px 6px;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 6px;
+    font-size: 0.82em;
+    color: var(--wb-color-text-secondary);
+    cursor: pointer;
+}
+.wb-log-adv-chip.wb-on {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
+}
+
+/* ==================== Item 544：控件五态反馈（交互层，不改皮肤/配色） ====================
+   痛点：.wb-btn / .wb-preset / .wb-btn-mini 没有 hover / 按下 / 焦点反馈（排查报告 §3.4）。
+   约束：AUI 1.3.2 不保证伪类（见 .wb-god-focus 注释），所以走双轨——伪类规则 + Java 类钩子
+   （.wb-hover / .wb-press / .wb-focus，照 .wb-god-focus 的成熟做法由 Java 挂摘），哪轨生效哪轨算数。
+   不新增色值：hover / 按下用同层明度变化（design-language A2「同色不同透明度」的明度等价），
+   焦点环复用已登记的 --wb-focus-ring 与 accent-primary（与 .wb-god-focus 同款）。 */
+.wb-btn:hover,
+.wb-preset:hover,
+.wb-btn-mini:hover,
+.wb-btn.wb-hover,
+.wb-preset.wb-hover {
+    filter: brightness(1.18);
+    cursor: pointer;
+}
+
+.wb-btn:active,
+.wb-preset:active,
+.wb-btn-mini:active,
+.wb-btn.wb-press,
+.wb-preset.wb-press {
+    filter: brightness(0.85);
+    transform: translateY(1px);
+}
+
+.wb-btn.wb-focus,
+.wb-preset.wb-focus,
+.wb-btn-mini.wb-focus {
+    outline: var(--wb-focus-ring);
+    outline-offset: 1px;
+}
+
+/* 禁用态：置灰类只改观感、不给 pointer 光标——点了没反应的东西不该看着能点（与 .wb-preset-disabled 口径一致）。 */
+.wb-btn-off,
+.wb-preset-disabled {
+    cursor: default;
+    filter: none;
 }

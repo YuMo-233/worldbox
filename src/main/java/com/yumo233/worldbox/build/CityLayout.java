@@ -824,11 +824,14 @@ public final class CityLayout {
            // Item 524：整批要盖的房先在后台并行跑完 ONNX 推理（主线程 join 排空），
            // 随后 placeHouse 逐栋命中 GENERATED 缓存；几何与逐栋串行完全一致。
            if (limit > 0) {
-               int[] indices = new int[limit];
+               int[] indices = new int[limit]; HouseTypeCatalog.BuildingType[] types = new HouseTypeCatalog.BuildingType[limit];
                for (int i = 0; i < limit; i++) {
-                   indices[i] = buildings.get(i).index();
+                   indices[i] = buildings.get(i).index(); types[i] = HouseTypeCatalog.buildingTypeForPlot(indices[i]);
                }
                 ArchigenxHouses.prewarm(houseTemplateId(), cityId, tier, indices);
+                // Item 534 返工：市政/餐饮/生活走各自模板 + 种子盐，单独并行预热，
+                // 免得它们在主线程逐栋付 2~4s 的 ONNX 推理账。住宅档与上面 prewarm 命中同一批已烘焙户型。
+                ArchigenxHouses.prewarmTypes(cityId, tier, indices, types);
            }
            for (int i = 0; i < limit; i++) {
                placeHouse(buildings.get(i));
@@ -875,7 +878,12 @@ public final class CityLayout {
             int floor = house.floorY();
             int maxX = house.maxX();
             int maxZ = house.maxZ();
-            String templateId = houseTemplateId();
+            // Item 534 返工：建筑类型参与生成——市政/餐饮/生活用自己的模板（种子盐在 ArchigenxHouses.place 内生效），
+            // 住宅仍走「群系模板优先，否则 tier 默认」的既有口径。这里只把已解析模板交给调色板，
+            // 落房仍传未解析的 fallback，保证类型档只解析一次。
+            HouseTypeCatalog.BuildingType buildingType = HouseTypeCatalog.buildingTypeForPlot(house.index());
+            String fallbackTemplateId = houseTemplateId();
+            String templateId = HouseTypeCatalog.templateFor(buildingType, fallbackTemplateId);
             CityMaterial.Palette palette = CityMaterial.paletteForHouse(templateId, tier);
 
             // 地基柱：从原地坪填到 floor-1（沿用旧「不越雕塑列」既有实现）。
@@ -887,8 +895,18 @@ public final class CityLayout {
 
             // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
             // 地板平面 + 生成体统一走 put，自带棋盘/雕塑列裁剪；门外台阶照旧。
+            // Item 540：把临街道路的方向索引（house.doorFacing 在 HORIZONTAL 里的位置，北0/东1/南2/西3）
+            // 传给 ArchigenxHouses.place，房屋门口会旋转到该方向，绝不再背对道路。
+            int roadFacing = 0;
+            Direction doorDir = house.doorFacing();
+            for (int i = 0; i < HORIZONTAL.length; i++) {
+                if (HORIZONTAL[i] == doorDir) {
+                    roadFacing = i;
+                    break;
+                }
+            }
             ArchigenxHouses.place(minX, minZ, size, floor, tier, seed, cityId,
-                    house.index(), templateId, palette.floorA(), this::put);
+                    house.index(), buildingType, fallbackTemplateId, roadFacing, palette.floorA(), this::put);
             buildDoorSteps(house);
         }
 
