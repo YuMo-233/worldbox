@@ -6,15 +6,20 @@ import com.yumo233.worldbox.entity.CreatureProfiles;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import org.joml.Matrix4f;
-import org.joml.Vector3f;
 
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.resources.ResourceLocation;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 没有原版模型的物种用的<b>表情平面贴图（emoji billboard）</b>渲染器。
@@ -27,12 +32,13 @@ import net.minecraft.resources.ResourceLocation;
  * 相机局部坐标系到世界坐标系的旋转；先按它 {@code mulPose}，平面的法线就正好指向相机，
  * 无论相机绕多少度，这块 sprite 在屏幕上都是正的、不被投影压扁。</p>
  *
- * <p><b>贴图与亮度</b>：贴图是 64×64 的 emoji PNG（带 alpha，透明处直接裁掉），走
- * {@link RenderType#entityShadow} 的<b>无光照</b>路径——原版 entityCutoutNoCull 着色器把颜色
- * 连乘 lightmap × overlay × 法线定向光三层，billboard 手搭 quad 的 overlay/lightmap 取到暗像素
- * 把 emoji 乘成近黑剪影；entityShadow 着色器只算「贴图 × 顶点色」，贴图本色直接上屏、不被任何
- * 光照 / overlay 压暗。云端像素门禁靠「渲染像素 ≈ 源 PNG 像素」做强判据。顶点 UV 与四边形
- * 一一对应，emoji 在屏幕上不镜像、不倒置。</p>
+ * <p><b>贴图与亮度</b>：贴图是 64×64 的 emoji PNG（带 alpha），走<b>无光照</b>路径——
+ * 原版 entityCutoutNoCull 着色器有一行 {@code mix(overlayColor.rgb, color.rgb, overlayColor.a)}，
+ * 手搭 quad 写的 {@code setUv1(0,10)} 取到 overlay 的透明黑像素（rgb=0,a=0），t=0 直接选出黑，
+ * 把 emoji 压成近黑剪影；外加 lightmap 与法线定向光两层乘法。这里改用 name-tag 同款配方
+ * （{@code RENDERTYPE_TEXT_SHADER} + {@code NO_CULL} + {@code FULL_BRIGHT} lightmap），
+ * 只有「贴图 × 顶点色 × 全亮 lightmap」一次乘法，emoji 本色直接上屏。云端像素门禁靠
+ * 「渲染像素 ≈ 源 PNG 像素」做强判据。顶点 UV 与四边形一一对应，emoji 不镜像、不倒置。</p>
  *
  * <p><b>不碰几何</b>：这里没有模型层、没有自建 UV 数值、没有手搭体块——几何就是四边形本身，
  * 与 {@code CreatureRenderDisciplineTest} 守的「几何只能由原版模型层给」是两拨物种，各守各的
@@ -53,9 +59,46 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
     /** 诊断：首次进入 render() 打一条日志，确认 billboard 渲染器真的被调用（云端 visual 取证用）。 */
     private boolean loggedFirstRender = false;
 
+    /**
+     * 无光照 billboard 渲染类型缓存（每张 emoji 贴图一个）。
+     *
+     * <p>Item 548 压黑修复：不用原版 {@code entityCutoutNoCull}——它的着色器有一行
+     * {@code color.rgb = mix(overlayColor.rgb, color.rgb, overlayColor.a)}，而手搭 quad 写的
+     * {@code setUv1(0,10)} 取到的 overlay 像素是<b>透明黑</b>（rgb=0, a=0），{@code mix} 的 t=0
+     * 直接选出 overlayColor.rgb=黑 → 整块 sprite 压成近黑剪影。这条路径另有 lightmap 和法线定向光
+     * 两层乘法，叠在一起更黑。</p>
+     *
+     * <p>改用本仓库 name-tag 已经在用的、<b>验证过</b>的无光照配方：
+     * {@code RENDERTYPE_TEXT_SHADER} + {@code POSITION_COLOR_TEX_LIGHTMAP} + {@code NO_CULL}。
+     * 该着色器没有 overlay 混合、没有 {@code minecraft_mix_light}，只算
+     * {@code 贴图 × 顶点色 × lightmap}；顶点 light 写 {@link LightTexture#FULL_BRIGHT}，
+     * lightmap 采样落在全亮白点，乘出来就是贴图本色。</p>
+     */
+    private static final Map<ResourceLocation, RenderType> UNLIT_BILLBOARD_TYPES = new ConcurrentHashMap<>();
+
     public CreatureBillboardRenderer(EntityRendererProvider.Context context, CreatureProfiles profile) {
         super(context);
         this.profile = profile;
+    }
+
+    /** 取本贴图对应的无光照 billboard 渲染类型（缓存，避免每帧新建）。 */
+    private static RenderType unlitBillboard(ResourceLocation texture) {
+        return UNLIT_BILLBOARD_TYPES.computeIfAbsent(texture, key -> RenderType.create(
+                "worldbox_creature_billboard_unlit",
+                DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                VertexFormat.Mode.QUADS,
+                1536,
+                false,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RenderStateShard.RENDERTYPE_TEXT_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .setDepthTestState(RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .createCompositeState(false)));
     }
 
     /** 贴图直接用表里那张本模组 emoji 贴图，不按状态 / 阵营换。 */
@@ -90,30 +133,20 @@ public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
         poseStack.mulPose(this.entityRenderDispatcher.cameraOrientation());
 
         Matrix4f matrix = poseStack.last().pose();
-        // Item 548 压黑修复：换 entityShadow 的无光照路径。原版 entityCutoutNoCull 着色器
-        // 把颜色连乘三层——minecraft_mix_light(法线,顶点色) × lightMapColor(UV2) × overlayColor(UV1)；
-        // billboard 写的 setUv1(0,10) 取到 overlay 贴图的暗像素，sprite 被乘成近黑剪影。
-        // entityShadow 用同一套 NEW_ENTITY 顶点格式，但着色器完全不读 lightmap / overlay / 法线，
-        // 颜色 = 贴图 × 顶点色(argb=0xFFFFFFFF)，贴图本色直接上屏。顶点写入照旧，多余的
-        // setNormal/setUv1/setUv2/setLight 对无光照着色器是空属性，不会报错、也不参与着色。
-        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityShadow(this.getTextureLocation(entity)));
+        // Item 548 压黑修复：无光照路径，贴图本色直接上屏（见 unlitBillboard 的注释）。
+        VertexConsumer consumer = bufferSource.getBuffer(unlitBillboard(this.getTextureLocation(entity)));
         int argb = 0xFFFFFFFF;
-        // 全亮：billboard sprite 要始终显示贴图本色，不随实体所在世界光的明暗变化。
-        // 之前用 getPackedLightCoords（实体位置的世界光），手搭 quad 取出的 lightmap 偏暗，
-        // emoji 被压成近黑剪影；FULL_BRIGHT（blockLight=15/skyLight=15）绕开那条路。
-        int light = LightTexture.FULL_BRIGHT; // 无光照路径下不参与着色，保留仅为顶点格式完整
-        // 法线必须与实体着色器拿到的光向对齐。实体切面着色器的 Normal 是**未经 pose 变换**的
-        // 顶点属性，而 Light0/Light1 是渲染系统按相机朝向旋转过的光向；固定写 (0,1,0) 时两个
-        // 点积为负，mix_light 只剩 0.4 环境光，emoji 被压暗。法线也按相机朝向旋转后两点积
-        // 都变正，亮度恢复贴图本色。
-        Vector3f normal = new Vector3f(0.0F, 1.0F, 0.0F).rotate(this.entityRenderDispatcher.cameraOrientation());
+        // 全亮：lightmap 采样落在全亮白点，乘出来保持贴图本色。
+        // POSITION_COLOR_TEX_LIGHTMAP 只有 position / color / uv0 / lightmap 四个元素，
+        // 不能写 setUv1 / setNormal（格式里没有，会抛异常）。
+        int light = LightTexture.FULL_BRIGHT;
 
         // 四个角按「左上 → 右上 → 右下 → 左下」顺序铺，UV 与角一一对应：
         // 本地 +y 是相机的上方（屏幕向上），UV v=0 是贴图顶部 → emoji 正立、不镜像。
-        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
-        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
-        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
-        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setUv1(0, 10).setUv2(0, 0).setNormal(normal.x(), normal.y(), normal.z()).setLight(light);
+        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setLight(light);
+        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setLight(light);
 
         poseStack.popPose();
     }

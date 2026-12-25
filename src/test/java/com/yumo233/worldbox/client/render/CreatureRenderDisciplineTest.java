@@ -238,8 +238,10 @@ class CreatureRenderDisciplineTest {
         String billboardCode = stripComments(billboard);
         assertTrue(billboardCode.contains("cameraOrientation"),
                 "billboard 渲染器必须按相机朝向旋转（cameraOrientation），否则 sprite 不会永远朝玩家");
-        assertTrue(billboardCode.contains("RenderType.entityCutoutNoCull"),
-                "billboard 渲染器必须走 entityCutoutNoCull 贴图渲染类型");
+        // Item 548 压黑修复：billboard 改走自建的无光照 RenderType（RenderType.create 造，
+        // 由 billboard 渲染器自己缓存）。口径不变——仍然是「贴图渲染类型、不碰模型层」。
+        assertTrue(billboardCode.contains("RenderType.create") || billboardCode.contains("RenderType.entityCutoutNoCull"),
+                "billboard 渲染器必须走贴图渲染类型（自建 RenderType.create 或 entityCutoutNoCull）");
         assertTrue(billboardCode.contains("getTextureLocation"),
                 "billboard 渲染器必须回表里的 emoji 贴图");
         for (Pattern bad : BILLBOARD_FORBIDDEN) {
