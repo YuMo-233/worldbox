@@ -1622,13 +1622,17 @@ body.form-hidden #selpanel {
     box-sizing: border-box;
     /* 缺陷严重（视觉挑刺）：回话行原来浮在面板正上方（bottom:100%），多行一折就压在
        左上角事件日志与分类 tab 行上，两层字叠着读不清。改成贴左下的固定小块：
-       不透明底 + 固定宽 104（面板左边缘 115.5 / tab 行 120.5 都在它右边之外）
-       + 硬上限两行 45（两行字 39 + 内边距 4 + 描边 2），内容由 Java 截短，
-       几何上不再碰日志（底 180 以下）/ tab（120.5 以右）/ 面板根（115.5 以右）。 */
+       不透明底 + 固定宽 108（面板左边缘 115.5 / tab 行 120.5 都在它右边之外，
+       右缘 114 仍留 1.5 安全余量）+ 硬上限两行 45（两行字 39 + 内边距 4 + 描边 2），
+       内容由 Java 截到 15 字保留坐标，几何上不再碰日志（底 180 以下）/
+       tab（120.5 以右）/ 面板根（115.5 以右）。
+       z-index 3 保证 detail / settings-only 态下不会被面板根背景盖住（视觉挑刺：
+       这两态曾只露出回话行一条边）。 */
     position: fixed;
+    z-index: 3;
     left: 6px;
     bottom: 4px;
-    width: 104px;
+    width: 108px;
     max-height: 45px;
     overflow: hidden;
     padding: 2px 4px;
@@ -1639,7 +1643,7 @@ body.form-hidden #selpanel {
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: var(--wb-radius-sm);
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
 }
 
 /* 失败提醒（Java 挂 wb-bad，复用本文件里那条 !important 的红色） */
