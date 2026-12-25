@@ -1,0 +1,86 @@
+package com.yumo233.worldbox.client.render;
+
+import com.yumo233.worldbox.entity.CreatureEntity;
+import com.yumo233.worldbox.entity.CreatureProfiles;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import org.joml.Matrix4f;
+
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.resources.ResourceLocation;
+
+/**
+ * 没有原版模型的物种用的<b>表情平面贴图（emoji billboard）</b>渲染器。
+ *
+ * <p>Item 548 第二轮：原版没有对应模型的生物（蝗虫 / 鼠 / 野猪）不再硬套一个不相干的原版
+ * 模型层（第一轮就是这么干成「羊层配鸡皮 → 镂空 / 缺体块」的），改成永远朝向玩家的平面
+ * sprite，贴本模组自己的 emoji 贴图（🦗 / 🐀 / 🐗）。</p>
+ *
+ * <p><b>朝向玩家</b>：把整块四边形先按相机朝向旋转。{@code cameraOrientation()} 给的是
+ * 相机局部坐标系到世界坐标系的旋转；先按它 {@code mulPose}，平面的法线就正好指向相机，
+ * 无论相机绕多少度，这块 sprite 在屏幕上都是正的、不被投影压扁。</p>
+ *
+ * <p><b>贴图与亮度</b>：贴图是 64×64 的 emoji PNG（带 alpha，透明处直接裁掉），走
+ * {@link RenderType#entityCutoutNoCull}（不剔除、不做深度偏移），光照一律
+ * {@link LightTexture#FULL_BRIGHT}——emoji 本色要看得清，云端像素门禁也靠「渲染像素 ≈ 源
+ * PNG 像素」做强判据。顶点 UV 与四边形一一对应，emoji 在屏幕上不镜像、不倒置。</p>
+ *
+ * <p><b>不碰几何</b>：这里没有模型层、没有自建 UV 数值、没有手搭体块——几何就是四边形本身，
+ * 与 {@code CreatureRenderDisciplineTest} 守的「几何只能由原版模型层给」是两拨物种，各守各的
+ * 口径（见同包下的 billboard 纪律测试）。</p>
+ */
+public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
+
+    /** sprites 边长 = 体形的最大边（宽 / 高）× 这个倍率，保证小个子生物在画面里也看得清。 */
+    private static final float SPRITE_SCALE = 1.5F;
+
+    /** 本物种的贴图，由 {@link #getTextureLocation} 直接回给调用方。 */
+    private final CreatureProfiles profile;
+
+    public CreatureBillboardRenderer(EntityRendererProvider.Context context, CreatureProfiles profile) {
+        super(context);
+        this.profile = profile;
+    }
+
+    /** 贴图直接用表里那张本模组 emoji 贴图，不按状态 / 阵营换。 */
+    @Override
+    public ResourceLocation getTextureLocation(CreatureEntity entity) {
+        return this.profile.texture();
+    }
+
+    /**
+     * 画一块正对相机的正方形 emoji。
+     *
+     * <p>坐标原点是实体脚底（{@link EntityRenderer} 的惯例），所以先沿 +y 抬半个边长，
+     * 让 sprite 的下沿正好落在脚底，再按相机朝向旋转。</p>
+     */
+    @Override
+    public void render(CreatureEntity entity, float entityYaw, float partialTick,
+                       PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
+        float side = Math.max(this.profile.width(), this.profile.height()) * SPRITE_SCALE;
+        float half = side / 2.0F;
+
+        poseStack.pushPose();
+        poseStack.translate(0.0F, half, 0.0F);
+        poseStack.mulPose(this.entityRenderDispatcher.cameraOrientation());
+
+        Matrix4f matrix = poseStack.last().pose();
+        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutoutNoCull(this.getTextureLocation(entity)));
+        int argb = 0xFFFFFFFF;
+        int light = LightTexture.FULL_BRIGHT;
+
+        // 四个角按「左上 → 右上 → 右下 → 左下」顺序铺，UV 与角一一对应：
+        // 本地 +y 是相机的上方（屏幕向上），UV v=0 是贴图顶部 → emoji 正立、不镜像。
+        consumer.addVertex(matrix, -half, half, 0.0F).setColor(argb).setUv(0.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, half, 0.0F).setColor(argb).setUv(1.0F, 0.0F).setLight(light);
+        consumer.addVertex(matrix, half, -half, 0.0F).setColor(argb).setUv(1.0F, 1.0F).setLight(light);
+        consumer.addVertex(matrix, -half, -half, 0.0F).setColor(argb).setUv(0.0F, 1.0F).setLight(light);
+
+        poseStack.popPose();
+    }
+}

@@ -100,6 +100,24 @@ check_shot() {
 for SP in sheep wolf bandit locust rat boar; do
     check_shot "creature-${SP}-close" "creature_${SP}_close_near" 8
 done
+
+
+# ---- billboard 档（Item 548）：LOCUST / RAT / BOAR 没有原版模型，贴的是 emoji billboard。
+# 郁酱实测反馈过紫黑棋盘（贴图没加载的症状），所以这一档比近景档更硬：掩膜区的颜色、
+# 宽高比必须跟所提交的 emoji 源图对得上，紫黑棋盘单独判。阈值都在 billboard_check.py 里，
+# 判红了能把实测读数打出来照着调。
+BILLBOARD_PY="ci/visual/scenario/worldbox/billboard_check.py"
+EMOJI_DIR="src/main/resources/assets/worldbox/textures/entity/creature"
+for SP in locust rat boar; do
+    ref="${EMOJI_DIR}/${SP}.png"
+    if [ ! -f "$ref" ]; then fail "emoji 源图不在打包目录：$ref"; continue; fi
+    line=$(python3 "$BILLBOARD_PY" "${VB_SHOT_DIR}/creature-${SP}-close-on.png" "${VB_SHOT_DIR}/creature-${SP}-close-off.png" "$ref" 2>&1)
+    echo "$line" | tee -a "$OUT_TXT"
+    case "$line" in
+        *GREEN*) : ;;
+        *) fail "$SP billboard 判据红：$line" ;;
+    esac
+done
 check_shot "humans-wide" "humans_wide_near" 8
 check_shot "humans-close" "humans_close_near" 7
 
