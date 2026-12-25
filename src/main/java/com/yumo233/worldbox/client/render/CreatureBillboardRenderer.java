@@ -40,7 +40,11 @@ import net.minecraft.resources.ResourceLocation;
 public class CreatureBillboardRenderer extends EntityRenderer<CreatureEntity> {
 
     /** sprites 边长 = 体形的最大边（宽 / 高）× 这个倍率，保证小个子生物在画面里也看得清。 */
-    private static final float SPRITE_SCALE = 1.5F;
+    // Item 548：平面 sprite 放大倍率。1.5 太小——emoji 彩色像素稀疏，画面门禁的 8x8 块密度过滤
+    // 在稀疏像素上挑不出整块 sprite，紧簇碎成一团细高条（locust/rat 宽高比对不上源字形、
+    // boar 紧簇不到 150px）。放大后彩色像素变密，块过滤才能圈出整块 sprite（宽高比趋近
+    // 方形、像素数够）。只影响这三个 billboard 物种，5 个 3D 模型物种不走这里。
+    private static final float SPRITE_SCALE = 2.4F;
 
     /** 本物种的贴图，由 {@link #getTextureLocation} 直接回给调用方。 */
     private final CreatureProfiles profile;
