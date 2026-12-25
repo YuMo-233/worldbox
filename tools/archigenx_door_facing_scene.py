@@ -29,18 +29,22 @@ VEC = {"north": (0, -1), "south": (0, 1), "east": (1, 0), "west": (-1, 0)}
 
 
 def door_road_cams(fh):
-    # 门朝 = 从房屋指向街道的方向；道路在该侧。相机放到该侧（路上方）回看房屋正面，
-    # 前景是路面、中景是带门的正墙。给几个高低/侧偏候选，挑最实的一张。
+    # 门朝 = 从房屋指向街道的方向；道路在该侧。机位从门面（门所在那面墙）往外退 back 格，
+    # 保证房屋正面与它临的那条路同框（退少了会贴墙、路面在画面外）。
+    # 瞄准门面偏上（门高），前景是路面、中景是带门正墙；给几个高低/侧偏候选挑最实的一张。
     d = VEC.get(fh["facing"].lower(), VEC["north"])
     dx, dz = d
     px, pz = -dz, dx
     cx, cz, fy = fh["cx"] + 0.5, fh["cz"] + 0.5, fh["floor_y"]
-    tx, ty, tz = cx + dx * 2.0, fy + 2.0, cz + dz * 2.0
+    half = fh["w"] / 2.0
+    fx = cx + dx * half
+    fz = cz + dz * half
+    tx, ty, tz = fx, fy + 2.5, fz
     cams = []
-    for back, height, lat in ((10.0, 6.0, 0.0), (14.0, 10.0, 0.0),
-                              (14.0, 10.0, 7.0), (18.0, 14.0, 0.0)):
-        camx = cx + dx * back + px * lat
-        camz = cz + dz * back + pz * lat
+    for back, height, lat in ((15.0, 10.0, 0.0), (18.0, 13.0, 0.0),
+                              (17.0, 12.0, 8.0), (22.0, 16.0, 0.0)):
+        camx = fx + dx * back + px * lat
+        camz = fz + dz * back + pz * lat
         camy = fy + height
         ddx, ddz = tx - camx, tz - camz
         dy = ty - camy
