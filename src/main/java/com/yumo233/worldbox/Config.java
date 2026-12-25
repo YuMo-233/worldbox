@@ -180,14 +180,14 @@ public class Config {
             .define("sandbox.atmosHaze", false);
 
     public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_CLOUD_SHADOW = BUILDER
-            .comment("云影：sandbox_post.fsh 量化之后按地图 uv 叠世界锁云影（默认关；需要 MID 及以上）。",
-                    "Cloud shadow applied after quantization in sandbox_post.fsh (default off; needs MID+).")
-            .define("sandbox.atmosCloudShadow", false);
+            .comment("云影：sandbox_post.fsh 量化之后按地图 uv 叠世界锁云影（默认开；需要 MID 及以上）。",
+                    "Cloud shadow applied after quantization in sandbox_post.fsh (default on; needs MID+).")
+            .define("sandbox.atmosCloudShadow", true);
 
     public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_TIME_TINT = BUILDER
-            .comment("晨昏色调：sandbox_fx.fsh 按世界时间做昼/暮/夜三段插值（默认关，回到旧固定暖调）。",
-                    "Time-of-day tint: three-segment day/dusk/night interpolation (default off, old warm tint).")
-            .define("sandbox.atmosTimeTint", false);
+            .comment("晨昏色调：sandbox_fx.fsh 按世界时间做昼/暮/夜三段插值（默认开）。",
+                    "Time-of-day tint: three-segment day/dusk/night interpolation (default on).")
+            .define("sandbox.atmosTimeTint", true);
 
     public static final ModConfigSpec.BooleanValue SANDBOX_POST_TONEMAP = BUILDER
             .comment("tonemap：sandbox_fx.fsh 只对高光段做软压缩 x/(x+k)（默认关，保留硬边）。",
