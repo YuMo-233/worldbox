@@ -330,8 +330,12 @@ public final class EventLogPanel {
         double limit = Math.max(0.0d, adv.scrollHeight - adv.getClientHeight());
         adv.setScrollTop(limit);
         adv.scrollTop = limit;
-        double ar = adv.x + adv.width;
-        double ab = adv.y + adv.height;
+        Element.DOMRect r = adv.getBoundingClientRect();
+        if (r == null) {
+            return "last=-1 total=0";
+        }
+        double ar = r.x + r.width;
+        double ab = r.y + r.height;
         double last = -1.0d;
         int total = 0;
         for (Element chip : doc.getElementsByClassName("wb-log-adv-chip")) {
@@ -346,7 +350,7 @@ public final class EventLogPanel {
             return "last=-1 total=" + total;
         }
         double visBottom = Math.min(last, ab);
-        return "last=" + clipValue(Math.max(0.0d, visBottom - adv.y)) + " total=" + total;
+        return "last=" + clipValue(Math.max(0.0d, visBottom - r.y)) + " total=" + total;
     }
 
     /**
