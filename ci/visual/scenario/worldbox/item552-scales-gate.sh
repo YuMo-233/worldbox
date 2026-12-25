@@ -19,7 +19,7 @@ dom_count(){ grep -aF "  $1 计数 $2 " "$RESULT" | tail -1 | sed "s/^  $1 计�
 dom_box(){ grep -aF "  $1 框 $2 " "$RESULT" | tail -1 | sed -E "s/^  $1 框 $2 //"; }
 dom_css(){ grep -aF "  $1 样式 $2 $3 " "$RESULT" | tail -1 | sed "s/^  $1 样式 $2 $3 //"; }
 num_of(){ printf "%s" "$1" | grep -aoE "[0-9]+" | head -1; }
-pad_x(){ printf "%s" "$1" | tr ' ' '\n' | sed -n '2p' | grep -aoE "[0-9]+" | head -1; }
+pad_x(){ local v; v=$(printf "%s" "$1" | grep -aoE "padding: *[^;]+" | sed -E "s/^padding: *//" | tr -s ' ' '\n' | grep -aoE "[0-9]+"); printf "%s" "$v" | awk '{a[NR]=$1} END{ if (NR>=2) print a[2]; else if (NR==1) print a[1]; else print "" }'; }
 scale_line(){ grep -aF "  probe $1 LOG-SCALE " "$RESULT" | tail -1; }
 view_line(){ grep -aF "  probe $1 LOG-VIEWPORT " "$RESULT" | tail -1; }
 clip_line(){ grep -aF "  probe $1 LOG-CLIP " "$RESULT" | tail -1; }
