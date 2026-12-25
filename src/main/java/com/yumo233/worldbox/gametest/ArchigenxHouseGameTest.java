@@ -12,10 +12,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -79,6 +81,18 @@ public class ArchigenxHouseGameTest {
         };
         BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
         return ArchigenxHouses.place(x0, z0, 18, floorY, tier, layoutSeed, cityId, index, type, null, floor, sink);
+    }
+
+    /** Item 540：带临街朝向的收集，用于「门口朝路」判据。 */
+    private static int collectFacing(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
+                                     int index, String templateId, int facing, Map<Long, BlockState> out) {
+        ArchigenxHouses.BlockSink sink = (x, y, z, st) -> {
+            if (st != null) {
+                out.put(BlockPos.asLong(x - x0, y - floorY, z - z0), st);
+            }
+        };
+        BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
+        return ArchigenxHouses.place(x0, z0, size, floorY, tier, layoutSeed, cityId, index, templateId, facing, floor, sink);
     }
 
     /** Item 534：主体三轴占用盒（含高度）。 */
@@ -412,6 +426,93 @@ public class ArchigenxHouseGameTest {
 
         log("PASS 群系模板 白桦房 " + nBirch + " 块（材料 " + birchBlocks.size() + " 种）/ 丛林房 "
                 + nJungle + " 块（材料 " + jungleBlocks.size() + " 种）");
+        helper.succeed();
+    }
+
+    /**
+     * Item 540：门口必须朝临街道路。对每个 tier × 每个临街朝向摆一栋房，断言门块在
+     * 「该朝向侧」的房屋主体半区，且门的 FACING 轴与道路轴一致（不背对、不侧对）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 7200, batch = "archigenxhouse")
+    public static void archigenx_door_faces_road(GameTestHelper helper) {
+        final int floorY = 100;
+        int checked = 0;
+        for (int tier = 1; tier <= 4; tier++) {
+            for (int facing = 0; facing < 4; facing++) {
+                Map<Long, BlockState> m = new LinkedHashMap<>();
+                collectFacing(200 + tier * 40, 200 + facing * 40, 18, floorY, tier, 0x5400L + tier, 7, 0, null, facing, m);
+                helper.assertTrue(!m.isEmpty(), "tier" + tier + " facing=" + facing + " 应真产出方块");
+                int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+                int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+                for (long key : m.keySet()) {
+                    BlockPos p = BlockPos.of(key);
+                    if (p.getY() <= 0) {
+                        continue;
+                    }
+                    minX = Math.min(minX, p.getX()); maxX = Math.max(maxX, p.getX());
+                    minZ = Math.min(minZ, p.getZ()); maxZ = Math.max(maxZ, p.getZ());
+                }
+                int cx = (minX + maxX) / 2;
+                int cz = (minZ + maxZ) / 2;
+                List<int[]> doors = new ArrayList<>(); // [x, z, axis]
+                for (Map.Entry<Long, BlockState> e : m.entrySet()) {
+                    BlockState st = e.getValue();
+                    if (!(st.getBlock() instanceof DoorBlock)) {
+                        continue;
+                    }
+                    BlockPos p = BlockPos.of(e.getKey());
+                    Direction df = st.getValue(DoorBlock.FACING);
+                    int axis = (df == Direction.NORTH || df == Direction.SOUTH) ? 0 : 1;
+                    doors.add(new int[]{p.getX(), p.getZ(), axis});
+                }
+                // 部分模板（如砖房）入口用楼梯而非门方块，不能要求一定有 DoorBlock；仅作诊断记录。
+                // Item 540：主入口门 = 生成器 entranceIndex 那块门（orientTo 就是把它转到朝路）。
+                // 不再用「离临街墙最近的门」猜——多门房屋会误选内部门，造成假红/假绿。
+                StringBuilder all = new StringBuilder();
+                for (int[] d : doors) {
+                    if (all.length() > 0) {
+                        all.append(' ');
+                    }
+                    all.append(d[0]).append(',').append(d[1]).append(':').append(d[2]);
+                }
+                int[] ep = ArchigenxHouses.entranceDoorWorldPos(200 + tier * 40, 200 + facing * 40, 18, floorY,
+                        tier, 0x5400L + tier, 7, 0, null, facing);
+                helper.assertTrue(ep != null, "tier" + tier + " facing=" + facing + " 应能定位主入口门口方块；门共 "
+                        + doors.size() + " 块=[" + all + "]");
+                // m 用「相对宅基地坐标」作键（collectFacing：x-x0, y-floorY, z-z0），ep 是绝对坐标，先换算。
+                int rx = ep[0] - (200 + tier * 40);
+                int ry = ep[1] - floorY;
+                int rz = ep[2] - (200 + facing * 40);
+                BlockState est = m.get(BlockPos.asLong(rx, ry, rz));
+                helper.assertTrue(est != null, "tier" + tier + " facing=" + facing + " 入口门应已放置 @(" + ep[0] + ","
+                        + ep[1] + "," + ep[2] + ")；门共 " + doors.size() + " 块=[" + all + "]");
+                if (est.getBlock() instanceof DoorBlock) {
+                    Direction eDir = est.getValue(DoorBlock.FACING);
+                    Direction roadDir = switch (facing) {
+                        case 0 -> Direction.NORTH;
+                        case 1 -> Direction.EAST;
+                        case 2 -> Direction.SOUTH;
+                        default -> Direction.WEST;
+                    };
+                    // 门 FACING 是「朝外」法向（模板门廊在 FACING 侧），主门应正对街道。
+                    helper.assertTrue(eDir == roadDir,
+                            "tier" + tier + " facing=" + facing + " 主门应正对街道 " + roadDir + "，实=" + eDir
+                                    + " @(" + ep[0] + "," + ep[1] + "," + ep[2] + ")；门共 " + doors.size()
+                                    + " 块=[" + all + "]；bbox=[" + minX + "," + maxX + "," + minZ + "," + maxZ + "]");
+                }
+                boolean onRoadSide = switch (facing) {
+                    case 0 -> rz <= cz;
+                    case 1 -> rx >= cx;
+                    case 2 -> rz >= cz;
+                    default -> rx <= cx;
+                };
+                helper.assertTrue(onRoadSide, "tier" + tier + " facing=" + facing + " 主门应落在临街半区（门 @("
+                        + ep[0] + "," + ep[1] + "," + ep[2] + "）；bbox=[" + minX + "," + maxX + "," + minZ + ","
+                        + maxZ + "] cx=" + cx + ",cz=" + cz + "）");
+                checked++;
+            }
+        }
+        log("PASS 门朝路：tier1-4 × facing 0-3 共 " + checked + " 栋，门块在临街侧且门朝向轴与道路轴一致");
         helper.succeed();
     }
 }
