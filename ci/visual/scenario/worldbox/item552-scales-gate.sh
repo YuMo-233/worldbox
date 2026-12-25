@@ -27,6 +27,20 @@ adv_line(){ grep -aF "  probe $1 LOG-ADV " "$RESULT" | tail -1; }
 chips_line(){ grep -aF "  probe $1 LOG-ADV-CHIPS " "$RESULT" | tail -1; }
 fit_line(){ grep -aF "  probe $1 LOG-FIT " "$RESULT" | tail -1; }
 last_chip_line(){ grep -aF "  probe $1 LOG-ADV-LAST " "$RESULT" | tail -1; }
+pixel_line(){ grep -aF "  probe $1 LOG-ADV-PIXEL " "$RESULT" | tail -1; }
+# 两个 "r,g,b" 串的三通道最大绝对差；解析不出数字时返回空串（判据会因此 FAIL，不放水）
+rgb_maxdiff(){
+  local a="$1" b="$2" ar ag ab br bg bb d m v
+  IFS=, read -r ar ag ab <<<"$a"; IFS=, read -r br bg bb <<<"$b"
+  for v in "$ar" "$ag" "$ab" "$br" "$bg" "$bb"; do
+    case "$v" in ""|*[!0-9]*) return 0;; esac
+  done
+  m=0
+  for v in "$ar:$br" "$ag:$bg" "$ab:$bb"; do
+    d=$(( ${v%%:*} - ${v##*:} )); [ "$d" -lt 0 ] && d=$(( 0 - d )); [ "$d" -gt "$m" ] && m="$d"
+  done
+  printf "%s" "$m"
+}
 # 从 "x,y,w,h" 里取第 N 个逗号分量（1..4）
 rect_f(){ printf "%s" "$1" | cut -d, -f"$2"; }
 # 一位小数取整，便于 bash 整数比较
@@ -94,6 +108,18 @@ for t in tier-2 tier-3 tier-auto; do
   # 浮层可滚：scrollHeight > clientHeight（33 个 chip 超出部分靠 overflow 滚动，而非被裁）
   asc=$(field_of "$advln" clip); avsc=$(dec "$(printf '%s' "$asc" | cut -d/ -f1)"); avcl=$(dec "$(printf '%s' "$asc" | cut -d/ -f2)")
   if [ -n "$avsc" ] && [ -n "$avcl" ] && [ "$avsc" -gt "$avcl" ] 2>/dev/null; then ok "$t" "浮层内容可滚（scroll$avsc>client$avcl）"; else bad "$t" "浮层内容无滚动量（scroll=$avsc client=$avcl）"; fi
+  # 像素判据（D3 返工）：DOM 几何全绿但像素透明的坑。.wb-log 上有 mask-image 渐隐，
+  # 浮层是它的子元素，超出 78% 面板高的部分会被淡成 0 alpha——上一版 chips shown=18 是 PASS，
+  # 图上却一个都看不见。这里取浮层左侧内边距里两段纯底色竖条（上 20% / 下 88%，都不压字），
+  # 底色不该有上下差异；下半截一旦被渐隐，下条会露出背后的游戏画面，均值就拉开。
+  pxln=$(pixel_line "$t-adv")
+  pxt=$(field_of "$pxln" top); pxb=$(field_of "$pxln" bottom)
+  pdm=$(rgb_maxdiff "$pxt" "$pxb")
+  if [ -n "$pdm" ] && [ "$pdm" -le 12 ] 2>/dev/null; then
+    ok "$t" "浮层像素未被 mask 渐隐（上段 ${pxt} 下段 ${pxb}，最大通道差 $pdm ≤12）"
+  else
+    bad "$t" "浮层下半截疑似被 mask 渐隐（上段 ${pxt:-n} 下段 ${pxb:-n}，最大通道差 ${pdm:-无法解析}）"
+  fi
   # 阈值取 4 的物理原因：紧凑档浮层 y=129、总高 105px（视口 240 顶死，长不了），
   # 提示语在紧凑档已 display:none 让位，标题 13.8+副标题 12.6+按钮 12.6+组标题 ≈ 占 ~53px，
   # 剩 ~42px 给 chip ≈ 两整行（每行 2 个），滚动容器本来就只露得出这么两行，

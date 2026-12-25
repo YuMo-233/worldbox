@@ -14,6 +14,7 @@ BUILD_DIR="${VB_OUT_DIR:-build}"
 RESULT="$BUILD_DIR/item552-scales-readings.txt"
 AUI_PY="$HERE/../../aui_dom.py"
 CROP_PY="$HERE/../../crop_png.py"
+STATS_PY="$HERE/../../png_stats.py"
 SEED="${SEED_ARG:-20261206}"
 CLIENT_LANG="${LANG_ARG:-zh_cn}"
 WORLD="item552"
@@ -188,6 +189,24 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   dom_count "$tag-adv" ".wb-log-adv-chip"
   probe525 "$tag-adv" || true
   shot "$tag-adv.png"
+  # Item 552（D3 返工）：像素级验证浮层下半截没被容器 mask 渐隐掉。
+  # 上一版踩的坑：.wb-log 上有 mask-image（78% 以下淡到 0 alpha），浮层是它的子元素，
+  # DOM 几何全绿（chips shown=18、last=280 都 PASS），但像素上下半截全透明、chips 一个看不见。
+  # 办法：在浮层左侧内边距里取两段纯底色竖条（上 20% / 下 88%，都不压字），
+  # 底色不该有上下差异；一旦下半截被渐隐，下条会露出背后的游戏画面，两段均值就拉开。
+  read -r AX AY AW AH <<<"$(python3 "$AUI_PY" borderbox "#log-adv" 2>/dev/null | head -1 || echo 0 0 0 0)"
+  if [ "${AW:-0}" -gt 12 ] 2>/dev/null && [ "${AH:-0}" -gt 20 ] 2>/dev/null; then
+    PY1=$((AY + AH * 20 / 100)); PY2=$((AY + AH * 88 / 100)); PH=6
+    python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-top-$tag.png" \
+      --rect "$((AX + 2)),$PY1,3,$PH" >/dev/null 2>&1 || true
+    python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-bot-$tag.png" \
+      --rect "$((AX + 2)),$PY2,3,$PH" >/dev/null 2>&1 || true
+    PT=$(python3 "$STATS_PY" "$BUILD_DIR/.px-top-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9]+,[0-9]+,[0-9]+\)" | head -1 | tr -dc "0-9,")
+    PB=$(python3 "$STATS_PY" "$BUILD_DIR/.px-bot-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9]+,[0-9]+,[0-9]+\)" | head -1 | tr -dc "0-9,")
+    note "  probe $tag-adv LOG-ADV-PIXEL top=${PT:-n} bottom=${PB:-n}"
+  else
+    note "  probe $tag-adv LOG-ADV-PIXEL top=n bottom=n"
+  fi
 }
 note "==== Item 552：事件日志三档缩放布局实拍（2x / 3x / 自动） ===="
 run_tier tier-2 2 1536 864

@@ -3045,9 +3045,17 @@ body.wb-era-4 {
     display: block;
 }
 /* Item 552：浮层打开时面板不再裁切，浮层才能长到视口底部把 chip 露出来（高度由 Java 按视口算）。 */
+/* Item 552（D3 返工）：浮层是 #eventlog 的子元素，而 .wb-log 上有 mask-image 渐隐
+   （78% 以下淡到 0 alpha）。浮层打开时面板 height 只有 105~280px，浮层往下长到 413px，
+   超出面板高的部分会被这层 mask 直接渐隐成透明——DOM 几何是绿的、像素全没了。
+   所以浮层打开时把容器 mask 整个摘掉：默认态的「外围渐隐」照旧，打开态是弹窗语义，
+   要的是内容完整可读，不需要渐隐。浮层自己带 overflow-y:auto，滚动由它负责。 */
 .wb-log.wb-adv-open {
     overflow-x: visible;
     overflow-y: visible;
+    /* 不用 none：AUI 的 mask 只吃 linear-gradient，写成「全程不透明」的同一语法最稳，
+       效果等价于摘掉渐隐，但不会踩解析分支。 */
+    mask-image: linear-gradient(180deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 1) 100%);
 }
 .wb-log-adv-head {
     display: flex;
