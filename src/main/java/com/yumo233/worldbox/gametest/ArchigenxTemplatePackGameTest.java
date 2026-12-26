@@ -44,8 +44,8 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  *     {@code data/archigenx/templates/<id>.json} 深度相等——打包不许偏离锁件；extras 不做此项
  *     （它们是 worldbox 侧自有模板，锁件里没有对应物）；</li>
  * <li>判据4：每份打包模板真跑生成出块（blueprint + plan，blocks > 0），含 extras；</li>
- * <li>判据5（Item 528）：群系 → 模板映射正确（白桦林/老白桦林=birch，丛林/稀疏丛林=jungle，
- *     平原=null），且映射出的模板在打包库里真能装载。</li>
+ * <li>判据5（Item 528，Item 687 反转平原项）：群系 → 模板映射正确（白桦林/老白桦林=birch，
+ *     丛林/稀疏丛林=jungle，平原=plains 专属模板不回落），且映射出的模板在打包库里真能装载。</li>
  * </ul>
  *
  * <p>CI 日志抓结论：grep "ArchigenxTemplatePack"。</p>
@@ -209,8 +209,8 @@ public class ArchigenxTemplatePackGameTest {
                 "丛林应映射 jungle，实=" + BiomeHouseStyle.templateFor(Biomes.JUNGLE));
         helper.assertTrue("jungle".equals(BiomeHouseStyle.templateFor(Biomes.SPARSE_JUNGLE)),
                 "稀疏丛林应映射 jungle，实=" + BiomeHouseStyle.templateFor(Biomes.SPARSE_JUNGLE));
-        helper.assertTrue(BiomeHouseStyle.templateFor(Biomes.PLAINS) == null,
-                "平原不该有群系模板（走 tier 默认），实=" + BiomeHouseStyle.templateFor(Biomes.PLAINS));
+        helper.assertTrue("plains".equals(BiomeHouseStyle.templateFor(Biomes.PLAINS)),
+                "平原应有群系专属模板 plains（Item 687 全群系覆盖，不回落 tier 默认），实=" + BiomeHouseStyle.templateFor(Biomes.PLAINS));
         helper.assertTrue(WorldboxTemplates.byId(BiomeHouseStyle.templateFor(Biomes.BIRCH_FOREST)) != null,
                 "birch 模板装载失败");
         helper.assertTrue(WorldboxTemplates.byId(BiomeHouseStyle.templateFor(Biomes.JUNGLE)) != null,

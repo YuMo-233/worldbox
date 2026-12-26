@@ -22,7 +22,7 @@ import com.yumo233.worldbox.build.HouseTypeCatalog.Scale;
 import com.yumo233.worldbox.plan.CityPlan;
 
 /**
- * Item 534 判据：屋型库嵌套结构(群系外层 → 阶段内层 → 屋型)成立,且与建城路径同一份事实。
+ * Item 534 判据（Item 687 全群系覆盖扩展）：屋型库嵌套结构(群系外层 → 阶段内层 → 屋型)成立,且与建城路径同一份事实。
  *
  * <p>全是纯映射断言,不碰世界、不跑 ONNX(屋型生成由 {@link ArchigenxTemplatePackGameTest} 逐份钉死)。
  * 覆盖郁酱 2026-12-23 嵌套口径与验收图要证明的两点:
@@ -30,9 +30,9 @@ import com.yumo233.worldbox.plan.CityPlan;
  *   <li>判据1(阶段变体在群系内)：有专属模板的群系(birch/jungle)跨 tier <b>模板不变</b>——
  *       风格(材料/屋顶/木料)不变,只有阶段在变;</li>
  *   <li>判据2(群系变体)：同 tier 下 birch 与 jungle 模板<b>不同</b>——群系决定风格;</li>
- *   <li>判据3(回落一致)：无专属模板的群系(plains)回落 {@link ArchigenxHouses#defaultTemplateId},
+ *   <li>判据3(群系全覆盖,Item 687 反转)：每个群系均有专属模板,plains 不再回落 {@link ArchigenxHouses#defaultTemplateId},
  *       与 {@link BiomeHouseStyle} 映射不漂移;</li>
- *   <li>判据4(模板合法)：嵌套查得的模板 id 都在 528 既有 7 份之内,不手搓新模板;</li>
+ *   <li>判据4(模板合法)：嵌套查得的模板 id 都在打包库 19 份之内,不手搓新模板;</li>
  *   <li>判据5(阶段定规模)：聚落规模(房数/宅基地档/城半径)随 tier 单调变大;</li>
  *   <li>判据6(建筑类型属性标签)：分区 → 建筑类型映射完整、无空标签、不另起维度。</li>
  * </ul>
@@ -45,9 +45,11 @@ public class HouseTypeCatalogGameTest {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
 
-    /** Item 528 既有 7 份模板;534 不手搓新模板,嵌套查得的 id 必须落在这个集合里。 */
+    /** Item 528 既有 7 份 + Item 687 新增 12 份,共 19 份打包模板;嵌套查得的 id 必须落在这个集合里。 */
     private static final Set<String> KNOWN_TEMPLATES = new HashSet<>(
-            Arrays.asList("azalea", "birch", "brick", "default", "jungle", "sand", "timber"));
+            Arrays.asList("azalea", "badlands", "beach", "birch", "brick", "cherry", "default",
+                    "desert", "forest", "jungle", "mushroom", "oldgrowth", "plains", "river", "sand",
+                    "snowy", "swamp", "taiga", "timber"));
 
     private static void log(String line) {
         System.out.println("[HouseTypeCatalog] " + line);
@@ -74,26 +76,25 @@ public class HouseTypeCatalogGameTest {
         }
         log("判据2 通过:同 tier 下 birch/jungle 模板不同(群系变体)");
 
-        // 判据3:无专属模板的群系回落 tier 默认模板,与 BiomeHouseStyle 一致。
+        // 判据3(Item 687 反转):所有群系均有专属模板,不回落 tier 默认,与 BiomeHouseStyle 一致。
         for (int t : HouseTypeCatalog.tiers()) {
             String p = HouseTypeCatalog.templateFor(Biomes.PLAINS, t);
-            String fallback = ArchigenxHouses.defaultTemplateId(t);
-            helper.assertTrue(p.equals(fallback), "plains@tier" + t + " 回落 tier 默认模板,实=" + p);
+            helper.assertTrue("plains".equals(p), "plains@tier" + t + " 返回群系专属模板 plains(不回落 tier 默认),实=" + p);
             String biomeDirect = BiomeHouseStyle.templateFor(Biomes.PLAINS);
-            helper.assertTrue(biomeDirect == null, "plains 无群系专属模板(BiomeHouseStyle 返回 null)");
+            helper.assertTrue("plains".equals(biomeDirect), "plains 有群系专属模板(BiomeHouseStyle 返回 plains),实=" + biomeDirect);
         }
-        log("判据3 通过:无专属模板群系回落 tier 默认,映射不漂移");
+        log("判据3 通过:群系均有专属模板,plains 不再回落 tier 默认,映射不漂移");
 
-        // 判据4:查得的模板都在既有 7 份内,不手搓。
+        // 判据4:查得的模板都在打包库 19 份内,不手搓。
         for (int t : HouseTypeCatalog.tiers()) {
             helper.assertTrue(KNOWN_TEMPLATES.contains(HouseTypeCatalog.templateFor(Biomes.BIRCH_FOREST, t)),
-                    "birch@tier" + t + " 模板合法(在既有7份内)");
+                    "birch@tier" + t + " 模板合法(在打包库19份内)");
             helper.assertTrue(KNOWN_TEMPLATES.contains(HouseTypeCatalog.templateFor(Biomes.JUNGLE, t)),
-                    "jungle@tier" + t + " 模板合法(在既有7份内)");
+                    "jungle@tier" + t + " 模板合法(在打包库19份内)");
             helper.assertTrue(KNOWN_TEMPLATES.contains(HouseTypeCatalog.templateFor(Biomes.PLAINS, t)),
-                    "plains@tier" + t + " 模板合法(在既有7份内)");
+                    "plains@tier" + t + " 模板合法(在打包库19份内)");
         }
-        log("判据4 通过:嵌套查得的模板 id 全部落在 Item 528 既有 7 份内");
+        log("判据4 通过:嵌套查得的模板 id 全部落在打包库 19 份内");
 
         helper.succeed();
     }
