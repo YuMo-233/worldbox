@@ -1075,12 +1075,17 @@ else
 fi
 shot "god-panel-element"
 # 特写：按五个元素按钮的外接框裁，证明元素行就在面板里且不被别的 UI 压住。
-E_BBOX=$(rect_lines | grep -aoE "el=wb-god-btn:god-brush-e-[a-z]+ +[0-9]+ [0-9]+ [0-9]+ [0-9]+" | grep -aoE "[0-9]+ [0-9]+ [0-9]+ [0-9]+" | awk 'BEGIN{min_x=1e9;min_y=1e9;max_x=-1;max_y=-1}{x=$1;y=$2;x2=$3;y2=$4;if(x<min_x)min_x=x;if(y<min_y)min_y=y;if(x2>max_x)max_x=x2;if(y2>max_y)max_y=y2}END{if(max_x<0)exit 1;printf "%d %d %d %d\n", min_x, min_y, max_x - min_x, max_y - min_y}')
+E_RECTS=$(for e in water lava sand ice poison; do rect_of "wb-god-btn:god-brush-e-$e" 2>/dev/null || true; done)
+E_BBOX=$(echo "$E_RECTS" | awk 'NF>=4 && $3+0>0 && $4+0>0 {x=$1+0;y=$2+0;w=$3+0;h=$4+0;x2=x+w;y2=y+h;if(n++==0){min_x=x;min_y=y;max_x=x2;max_y=y2}else{if(x<min_x)min_x=x;if(y<min_y)min_y=y;if(x2>max_x)max_x=x2;if(y2>max_y)max_y=y2}}END{if(n==0)exit 1;print min_x, min_y, max_x-min_x, max_y-min_y}')
 if [ -n "${E_BBOX:-}" ]; then
   crop_closeup god-panel-element-brush-row "$OUT/god-panel-element.png" "$(gui_scale)" $E_BBOX || note "  【提示】元素行特写没裁出来（上面整图仍然在）"
 fi
 # 点一下元素按钮，面板自报 [god-brush] 读数与选中高亮（不落块）。
 E_BRUSH_MARK=$(client_log | wc -l)
+# 水本来就是默认选中项，指纹没变 GodPanel 就不会再打 [god-brush] 读数（它只在指纹变化时打）。
+# 所以先点岩浆把指纹改掉，再点回水，这样最后一行必然是 element=water。
+tap_elem "god-brush-e-lava" "岩浆元素按钮（先把指纹改掉）"
+sleep 1
 tap_elem "god-brush-e-water" "水元素按钮"
 E_BRUSH_LINE=$(client_log | tail -n +$((E_BRUSH_MARK + 1)) | grep -a "\[god-brush\]" | tail -1 | sed "s/^.*\[worldbox\] //")
 note "  画笔段笔刷读数：${E_BRUSH_LINE:-（没打新行）}"
