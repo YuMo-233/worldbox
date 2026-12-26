@@ -89,6 +89,9 @@ public final class SandboxLandSeed {
      */
     private static final int BOARD_MAX_Y = 95;
 
+    // 全盘高峰余量：密度探针只算地形零点，不含树冠装饰；relief 门禁用真实方块，实测差约 9，留 12 格。
+    private static final int BOARD_PEAK_MARGIN = 12;
+
     /** 全盘高度抽样步长（方块）：512² 全盘按 8 步长是 4 万列，够抓住高山。 */
     private static final int BOARD_STRIDE = 8;
 
@@ -184,7 +187,7 @@ public final class SandboxLandSeed {
             }
             // 3) 全盘地表高度：不能有无山高过 y=95（relief 门禁用 WORLD_SURFACE 量全盘）。
             int boardMax = scanBoardMaxY(randomState.router().finalDensity());
-            if (boardMax > BOARD_MAX_Y) {
+            if (boardMax > BOARD_MAX_Y - BOARD_PEAK_MARGIN) {
                 rejectedPeak++;
                 continue;
             }
