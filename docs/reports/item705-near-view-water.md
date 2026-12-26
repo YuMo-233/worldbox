@@ -5,7 +5,7 @@
 ## 一、结论
 
 1. **盘内湖（近景）**：自绘 LOD 水格在渲染距离之内整块挖掉，露出的就是原版 `minecraft:water` 方块（棋盘内一直是原版 `NoiseBasedChunkGenerator` 生成的真水）。这条已落地。
-2. **盘外海洋环带（近景）：未落地，被门禁挡住，已上报待决策。** 让环带无条件铺原版海水会直接撞碎四条「棋盘外必须是虚空」的硬门禁（见 §六），需要协调/郁酱拍板后才能做。本轮保持环带生成的原有条件不变。
+2. **盘外海洋环带（近景）：已落地，按郁酱 2026-12-25 拍板执行。** 原话「**B 改底线规矩，外海变真水方块**」：环带区块无条件铺原版 `minecraft:water`（最底一层基岩，水方块铺到 y=65，水面 y=66），`OceanInnerStart/End` 在近景与光影下都挖，露出真方块海。原来钉着「棋盘外是虚空」的四条门禁同步改成新口径「棋盘外 = 海洋环带（水）+ 外圈虚空」，只新增「环带内是水」的断言，泄漏类断言仍是「除环带海水之外 0 格」（逐条对照见 §六）。
 3. **只有远景 LOD / 沙盘档自绘水面**：俯瞰段、世界锁死沙盘档（`shouldHideRealBlocks()` 为真）不挖，自绘 LOD 水照画，铺到天边。
 4. **水效果只服务远景 LOD 水**：`WaterRipple/WaterDepth/WaterFoam/WaterParticles` 的慢路径只在自绘水片元上跑；近景段的自绘水片元已被挖除段整片 `discard`，露出的原版水方块不经过这条路径，效果不会套到近景水面。
 5. **接缝不漏天/不露黑**：挖除带用屏幕抖动淡入（`LakeCarveStart=0.90R` → `LakeCarveEnd=1.25R`，R = 区块渲染距离对应的格数），近景真水覆盖 `0..R`，LOD 水从 `0.90R` 起淡入接上，中间没有缝。
@@ -15,9 +15,11 @@
 `FarTerrainClient.applyFarUniforms` 里两套互不干扰的挖除带：
 
 ```java
-// 盘外海环：只服务光影路径（无光影时海环没有原版水方块，挖了会漏天）
-if (IrisCompat.active()) { OceanInnerStart = radius * 0.90f; OceanInnerEnd = radius * 1.25f; }
-else                     { OceanInnerStart = 0.0f;            OceanInnerEnd = 0.0f;            }
+// 盘外海环：环带现在无条件有原版水方块（郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」）
+// 近景（真方块可见）与光影下都要挖，露出真方块海；俯瞰/沙盘档（真方块藏尽）不挖。
+boolean nearView = !view.shouldHideRealBlocks();
+if (IrisCompat.active() || nearView) { OceanInnerStart = radius * 0.90f; OceanInnerEnd = radius * 1.25f; }
+else                                  { OceanInnerStart = 0.0f;            OceanInnerEnd = 0.0f;            }
 
 // 盘内湖：近景段（真方块可见）挖掉，让位给棋盘内一定存在的原版水方块
 boolean nearView = !view.shouldHideRealBlocks();
@@ -61,25 +63,30 @@ LakeCarveEnd   = nearView ? radius * 1.25f : 0.0f;
 - `FarMeshGameTest`（G13–G15）未改动：海面 4 个四边形、`ocean.hasCells()`、`hash < 0.0`、`WATER_DROP == 0.125`、`waterQuads() > 0`、`WATER_COLOR == VoxelBaseColors.WATER`、黑像素比 ≤ 0.02 全部原样。本次只动渲染层挖除带，几何构建未变。
 - `ci/visual/scenario/worldbox/water-fx.sh` 的门禁读数段与 `water_fx_gate.py` 未改动：机位 `vhh=320`、俯视（`pitch 90`）整盘锁定画布，属于「真方块藏尽」档，挖除为关，波纹/泡沫/深度/水花的读数照旧能取到。新增的近景两张图只作证据，不进判据。
 - `ci/gametest/worldbox-far-mesh.sh` 的 512 / 1024 `scope=full` 未改动。
+- **口径变更（非放宽）**：四条「棋盘外是虚空」门禁改成「棋盘外 = 海洋环带（水）+ 外圈虚空」，口径出处是郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」。每条门禁只**新增**「环带内是水 / 环带外仍虚空 / 清扫不得误伤外海」的断言，原有断言（越界 0 格、泄漏 0 格、服务端不卡、镶边完好）一条没删、阈值一个没降，逐条对照见 §六。
 - 没有删除或跳过任何测试。
 
-## 六、盘外海环为什么没做（撞门禁，待决策）
+## 六、盘外海环：已按决策「B 改底线规矩，外海变真水方块」落地（原「待决策」一节）
 
-让 `SandboxChunkGenerator` 无条件在棋盘外铺原版海水，会同时撞碎四条钉着「棋盘外必须是虚空」的硬门禁：
+原拟定的两条路，郁酱 2026-12-25 拍板选 **B：让环带成为真实地形**，原话「B 改底线规矩，外海变真水方块」。这不是「放宽判据」，是产品口径变更——**棋盘外 = 海洋环带（水）+ 外圈虚空**。
 
-| 门禁 | 失败现象（实测） |
-| --- | --- |
-| `sandbox_outside_board_is_void` | 棋盘外 `(-32, 64, 0)` 变成 `minecraft:water` |
-| `city_border_does_not_leave_board` | 扫描到 200850 格棋盘外方块 |
-| `lava_fill_with_tnt_should_not_leak_outside_board` | 贴边攒了 408 格泄漏方块 |
-| `over_limit_outside_leak_should_be_cleaned_without_stall` | 周期清扫清不完，还剩 192 格 |
+先决矛盾（修改前实测，供留档）：`inOceanBand()` 的环带在棋盘**之外**（`[-ring, size+ring)` 减掉棋盘），而 `sandbox_outside_board_is_void` 直接断言 `(-32,64,0)`、`(-1,64,0)`、`(0,64,-16)` 必须是空气；`fillOceanBand()` 从 `minY+1` 铺到 `SEA_LEVEL-1`，两件事物理上不能同时成立。四条门禁的修改前实测：
 
-根因：`inOceanBand()` 的环带在棋盘**之外**（`[-ring, size+ring)` 减掉棋盘），而 `sandbox_outside_board_is_void` 直接断言 `(-32,64,0)`、`(-1,64,0)`、`(0,64,-16)` 必须是空气；`fillOceanBand()` 又会从 `minY+1` 铺到 `SEA_LEVEL-1`，两件事物理上不能同时成立。
+| 门禁 | 修改前实测（现象） | 修改后判据（只增不删） |
+| --- | --- | --- |
+| `sandbox_outside_board_is_void` | `(-32,64,0)` 变成水，判「有方块」 | 三个探针改断言**环带内是原版水**；新增断言**水面 `SEA_LEVEL+1` 处是空气**、**环带之外 `x=-(ring+16)` 是虚空**；棋盘内 `(0,0)` 地表高度反证断言原样保留 |
+| `city_border_does_not_leave_board` | 扫描到 200850 格棋盘外方块 | 仍扫同一范围、仍断言 `outside == 0` / `outOfBounds == 0` / `clippedBlocks() > 0`；**只**把环带内水面以下的原版水与最底层基岩（地形，不是城市写出去的）排除在计数外 |
+| `lava_fill_with_tnt_should_not_leak_outside_board` | 贴边攒了 408 格 | 泄漏计数跳过环带海水，`leaked == 0` 不变；新增**反证：TNT 乱炸后环带水仍在**（不能被炸没） |
+| `over_limit_outside_leak_should_be_cleaned_without_stall` | 周期清扫清不完，还剩 192 格 | `left == 0` 不变（同样跳过环带海水）；新增**反证：清扫不许误伤外海**。顺带定位到 192 格的真正根因：周期清扫每 tick 只有 256 格预算，原来把预算全花在清环带海水上，永远清不完那 800 格外泄——`SandboxHygiene` 改为跳过环带水面以下的水与基岩后，预算才回到泄漏本身 |
 
-这不是「放宽判据」能解决的——它改的是「棋盘浮在虚空里」这条底座不变量。两条路需要拍板：
+同一条口径下的连带改动：
 
-1. **保持环带虚空**（当前实现）：近景海环只能继续自绘 LOD，满足不了郁酱「外面那圈海也用原版水方块」的字面要求。
-2. **让环带成为真实地形**：同步修订上述四条门禁（属于产品口径变更，不是放宽），环带原版水 + 近景挖除一并落地。
+- `SandboxHygiene`（周期清扫与 `clearOutsideBand`）：环带水面以下的原版水与基岩是地形，不再当泄漏清掉，只清岩浆、被施工/爆炸推出去的实体方块、水面之上的溢流。
+- `FarTerrainClient.applyFarUniforms`：`OceanInnerStart/End` 的挖除条件由 `IrisCompat.active()` 放宽为 `IrisCompat.active() || !shouldHideRealBlocks()`（环带现在本来就有真水，近景要把它露出来）；盘内湖的 `LakeCarve*` 条件未动，俯瞰/沙盘档仍不挖。
+- `oceanRingWidth()` / `inOceanBand()` 改为 `public`，四条门禁与清扫共用同一份环带几何，不再各写一遍 `size / 2`。
+- `OceanGenGate` 已无读者，保留类与同步调用（不动时序），javadoc 标注停用。
+
+未受影响的门禁：`leaked_lava_and_water_outside_board_should_be_cleaned_periodically` 的扫描范围在 `SEA_LEVEL+10` 上下，本来就够不着环带水面，判据与读数无需改动（本轮仍绿）。
 
 ## 七、云端读数
 

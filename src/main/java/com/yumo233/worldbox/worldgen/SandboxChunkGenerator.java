@@ -30,7 +30,6 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.yumo233.worldbox.sandbox.SandboxParams;
-import com.yumo233.worldbox.sandbox.OceanGenGate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.minecraft.server.level.ServerLevel;
@@ -125,7 +124,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         return CODEC;
     }
 
-    /** 这个区块是不是落在棋盘外（棋盘外一律虚空）。 */
+    /** 这个区块是不是落在棋盘外（棋盘外在海洋环带里是水，环带之外才是虚空）。 */
     private static boolean outsideBoard(ChunkAccess chunk) {
         return !SandboxParams.get().containsChunk(chunk.getPos().x, chunk.getPos().z);
     }
@@ -142,7 +141,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
      * 世界域外沿正好是 {@code center + size}（{@code oceanRingWidth() = size / 2}），两边自动对齐，
      * 不需要再改这里。</p>
      */
-    static int oceanRingWidth() {
+    public static int oceanRingWidth() {
         return Math.max(SandboxParams.CHUNK_SIZE, SandboxParams.get().size() / 2);
     }
 
@@ -157,7 +156,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     }
 
     /** 方块坐标是否落在海洋环带里（棋盘外、世界域内）。 */
-    static boolean inOceanBand(int blockX, int blockZ) {
+    public static boolean inOceanBand(int blockX, int blockZ) {
         if (SandboxParams.get().containsBlock(blockX, blockZ)) {
             return false;
         }
@@ -168,7 +167,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
 
     /**
      * 在海洋环带区块里填原版海水：水面 y = {@link SandboxParams#SEA_LEVEL}（水方块到 y=65），
-     * 最底一层基岩兜底，其余全水。只在光影包在用时走到（见 {@link OceanGenGate}）。
+     * 最底一层基岩兜底，其余全水。无条件走到（郁酱 2026-12-25 拍板：外海变真水方块）。
      */
     private static void fillOceanBand(ChunkAccess chunk) {
         int minY = chunk.getMinBuildHeight();
@@ -200,9 +199,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState, StructureManager structureManager, ChunkAccess chunk) {
         if (outsideBoard(chunk)) {
-            // Item 428：光影开启时，棋盘外海洋环带铺原版海水（近处的海面交给 Iris 的水体管线）。
-            if (OceanGenGate.shadersActive()
-                    && chunkTouchesOceanBand(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
+            // 郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」：棋盘外海洋环带无条件铺原版海水，
+            // 不再等光影包——近景（3D 视角）整片海面就是真水方块，只有更远的沙盘层才由 LOD 自绘。
+            if (chunkTouchesOceanBand(chunk.getPos().getMinBlockX(), chunk.getPos().getMinBlockZ())) {
                 fillOceanBand(chunk);
             }
             return CompletableFuture.completedFuture(chunk);
@@ -495,8 +494,8 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState random) {
         if (outsideBoard(x, z)) {
-            // Item 428：环带里是海，高度查询按水面（海平面）作答，跟原版海一致。
-            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
+            // 环带里是海，高度查询按水面（海平面）作答，跟原版海一致（Item 705：环带无条件生成）。
+            if (inOceanBand(x, z)) {
                 return SandboxParams.SEA_LEVEL;
             }
             return level.getMinBuildHeight();
@@ -507,7 +506,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     @Override
     public NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState random) {
         if (outsideBoard(x, z)) {
-            if (OceanGenGate.shadersActive() && inOceanBand(x, z)) {
+            if (inOceanBand(x, z)) {
                 int minY = height.getMinBuildHeight();
                 int top = Math.min(Math.max(SandboxParams.SEA_LEVEL, minY + 1), height.getMaxBuildHeight());
                 BlockState[] states = new BlockState[top - minY];
