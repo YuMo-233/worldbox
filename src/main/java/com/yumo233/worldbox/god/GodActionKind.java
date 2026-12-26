@@ -50,6 +50,12 @@ public enum GodActionKind {
     DISASTER_PLAGUE("disaster.plague", Group.DISASTER, false),
     /** 地震（{@code /worldbox disaster quake}）。 */
     DISASTER_QUAKE("disaster.quake", Group.DISASTER, false),
+    /** 旱灾（{@code /worldbox disaster drought}）。 */
+    DISASTER_DROUGHT("disaster.drought", Group.CALAMITY, false),
+    /** 涝灾（{@code /worldbox disaster flood}）。 */
+    DISASTER_FLOOD("disaster.flood", Group.CALAMITY, false),
+    /** 虫灾（{@code /worldbox disaster swarm}）。 */
+    DISASTER_SWARM("disaster.swarm", Group.CALAMITY, false),
 
     // ---- 旁观视角（{@code /worldbox god on|off}，见 WorldBoxCommands） ----
     /** 切旁观者模式（自由飞）。 */
@@ -57,11 +63,12 @@ public enum GodActionKind {
     /** 退出旁观，回创造模式并落回地面。 */
     VIEW_GOD_OFF("view.god_off", Group.VIEW, false);
 
-    /** 面板上的分类（报告 §8.2 的左侧分类条；我们只有 4 类，落成一行 tab）。 */
+    /** 面板上的分类（报告 §8.2 的左侧分类条；Item 702 起 5 类，落成一行 tab）。 */
     public enum Group {
         TERRAIN("terrain"),
         CIV("civ"),
         DISASTER("disaster"),
+        CALAMITY("calamity"),
         VIEW("view");
 
         private final String htmlSuffix;
@@ -180,6 +187,15 @@ public enum GodActionKind {
         }
         if (kind == DisasterKind.PLAGUE) {
             return DISASTER_PLAGUE;
+        }
+        if (kind == DisasterKind.DROUGHT) {
+            return DISASTER_DROUGHT;
+        }
+        if (kind == DisasterKind.FLOOD) {
+            return DISASTER_FLOOD;
+        }
+        if (kind == DisasterKind.SWARM) {
+            return DISASTER_SWARM;
         }
         return DISASTER_QUAKE;
     }
