@@ -3,7 +3,7 @@
 #
 #   G534 扁下去：面板根矩形高度 / 文档视口高度 ≤ 20%（调研 §8.1 方案 B 的口径）
 #   G535 标签页分区只改显隐、不重建 DOM：切分类后面板根矩形与切换前完全一致 +
-#        分类确实切过去（rectDebug 分类=DISASTER）+ [god-cells] count=12 行池仍在
+#        分类确实切过去（rectDebug 分类=DISASTER）+ [god-cells] count=15 行池仍在
 #   G536 能力格命中正常：点「放火」格后有 [god-select] 回执（changed=1）+ 面板选中读数 选中能力=…
 #   G537 选中态描边在：面板 选中格=8（wb-god-cell-on 挂在点过的那格上，rectDebug 自报）
 #   G538 次级层仍可达：点工具行「设置」后，图层三选一 3 条 + 名牌/HUD 开关 2 条 + 笔刷档位
@@ -69,9 +69,9 @@ else
 fi
 CELLS_LOG="$(field_of CELLS_LOG | sed 's/^ //')"
 if [ -n "${CELLS_LOG:-}" ]; then
-  ok "G535c 12 个能力格的行池还在（$CELLS_LOG），切换只挂 wb-hidden 不删节点"
+  ok "G535c 15 个能力格的行池还在（$CELLS_LOG），切换只挂 wb-hidden 不删节点"
 else
-  bad "G535c 没读到 [god-cells] count=12 icons=12（行池被重建了？）"
+  bad "G535c 没读到 [god-cells] count=15 icons=15（行池被重建了？）"
 fi
 
 echo "== G536 能力格命中正常 ==" | tee -a "$GATE_RESULT"

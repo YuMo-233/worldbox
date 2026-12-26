@@ -996,7 +996,7 @@ C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* i
 # 灾害能力 id 从面板自报的快捷栏里挑；优先 fire —— G511b 要「点着 N 格」，别的灾害回执里没这个数。
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.fire$')
 # 快捷栏里没有 fire 时（LRU 只有 9 格，轮几轮就把它挤掉了），直接点灾害分类里的放火格：
-# 分类切到 DISASTER 后 12 个能力格全在 DOM 里，fire 一定有一格，不必等它排队进快捷栏。
+# 分类切到 DISASTER 后 15 个能力格全在 DOM 里，fire 一定有一格，不必等它排队进快捷栏。
 if [ -z "${C_ABILITY:-}" ] && [ -n "$(rect_of "wb-god-cell:god-cell-disaster-fire" 2>/dev/null)" ]; then
   C_ABILITY="disaster.fire"
 fi
@@ -1027,6 +1027,26 @@ else
   note "FAIL C 点着的格数不是正数（实得 ${FIRE_N:-空}）"
 fi
 shot "god-panel-fire"
+# ── 回话行（#god-msg）几何取样：G534 用它断言回话行不压事件日志 / tab 行 / 面板根。
+#    放火后回话行刚刷出来、rect 是稳定值；这里把它的矩形和对照矩形一起写进 RESULT，
+#    判据脚本读不到就必须判红（不许 SKIP）。
+if probe_rects; then
+  MSG_RECT=$(rect_of "#god-msg" 2>/dev/null || true)
+  EVT_RECT=$(rect_of "#eventlog" 2>/dev/null || true)
+  CATS_RECT=$(rect_of "wb-god-cat:god-cat-terrain" 2>/dev/null || true)
+  ROOT_RECT=$(rect_of "#god" 2>/dev/null || true)
+else
+  MSG_RECT=""; EVT_RECT=""; CATS_RECT=""; ROOT_RECT="";
+fi
+note "G534-READ god-msg x y w h: ${MSG_RECT:-空}"
+note "G534-READ eventlog x y w h: ${EVT_RECT:-空}"
+note "G534-READ cats x y w h: ${CATS_RECT:-空}"
+note "G534-READ root x y w h: ${ROOT_RECT:-空}"
+if [ -n "${MSG_RECT:-}" ]; then
+  note "G534-PASS 回话行 rect 读到：$MSG_RECT"
+else
+  note "G534-FAIL 回话行 rect 读不到（探针没给出 #god-msg）"
+fi
 
 echo "== 断言 D：3D（近景）段的 9 格快捷栏 =="
 # 近景段：只该画 9 格快捷栏（分类 tab 与全部按钮都不画），数字键 1~9 只选中、左键点同一格才执行。
@@ -1145,7 +1165,7 @@ shot "god-panel-hotbar"
 
 # ══════════════════ Item 245：图案格 / 悬停名 / 数字键名字条 / E 详情面板
 # 这一段全部只读「产品自己打的日志行」，不读像素；四组读数与 GATES 里那四条一一对应：
-#   [god-cells] count=12 icons=12 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
+#   [god-cells] count=15 icons=15 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
 #   [god-panel] open source=inventory screen=true paused=false / mouse=graboff grabbed=false / close / mouse=regrab
 echo "== 断言 E：俯瞰段悬停能力格，报出它的名字 =="
 # 悬停靠 `/worldbox view godhover <x> <y>` 注入：Xvfb 里真鼠标是冻的，靠它永远悬停不上。

@@ -90,3 +90,5 @@ evidence-*/
 ### 视觉验收临时产物（下载的 PNG/日志，不入库）
 .art*/
 .t8*/
+
+.tmp_visual/

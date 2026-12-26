@@ -151,6 +151,9 @@ public final class GodActionService {
             case DISASTER_FIRE -> disaster(source, player, DisasterKind.FIRE, target);
             case DISASTER_PLAGUE -> disaster(source, player, DisasterKind.PLAGUE, target);
             case DISASTER_QUAKE -> disaster(source, player, DisasterKind.QUAKE, target);
+            case DISASTER_DROUGHT -> disaster(source, player, DisasterKind.DROUGHT, target);
+            case DISASTER_FLOOD -> disaster(source, player, DisasterKind.FLOOD, target);
+            case DISASTER_SWARM -> disaster(source, player, DisasterKind.SWARM, target);
             case VIEW_GOD_ON -> view(source, true);
             case VIEW_GOD_OFF -> view(source, false);
         };

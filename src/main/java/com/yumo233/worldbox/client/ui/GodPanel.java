@@ -57,7 +57,7 @@ import com.yumo233.yumoai.api.AuiPaths;
  * {@code #god-msg} —— 玩家唯一能看到的「点下去发生了什么」。</p>
  *
  * <p><b>布局</b>：见 {@code god.html} 与 hud.css 的 {@code .wb-god} 段（报告 §8.2 的密度
- * 口径，缩到我们的 12 个能力 / 4 分类）。<b>落点</b>不写死在 CSS 里 —— 走
+ * 口径，缩到我们的 15 个能力 / 5 分类）。<b>落点</b>不写死在 CSS 里 —— 走
  * {@link GodPanelLayout}：落在原版快捷栏那条底带，撞上 yumoai 的 LLM 聊天 HUD 面板时顺移，
  * 两条（「在快捷栏位置」「不压聊天面板」）要同时成立只能按运行时读到的真矩形算。</p>
  */
@@ -122,7 +122,7 @@ public final class GodPanel {
     private static boolean currentLabels;
     /** 上一次打日志的「当前图层」指纹，变了才重打（面板点图层按钮时靠它出一行读数）。 */
     private static String layerDump = "";
-    /** 上一次打日志的「12 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
+    /** 上一次打日志的「15 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
     private static String cellsDump = "";
     /** 当前悬停在哪一个能力格上（空串 = 没悬停）；只在变的时候打一行 {@code [god-hover]}。 */
     private static String hoverId = "";
@@ -363,7 +363,7 @@ public final class GodPanel {
     /**
      * 能力在上帝面板静态行池里的下标（1 起；认不出来返回 0）。
      *
-     * <p>行池就是 {@link GodActionKind#values()} 的顺序，与 {@code god.html} 里 12 个
+     * <p>行池就是 {@link GodActionKind#values()} 的顺序，与 {@code god.html} 里 15 个
      * {@code .wb-god-cell} 的 DOM 顺序一致（放火 = 第 8 格）。近景段的「选中格」仍走
      * {@link #slotOf}（快捷栏槽位号），两段口径不同，读数按视角段分。</p>
      */
@@ -548,9 +548,15 @@ public final class GodPanel {
             placed = GodPanelLayout.placeBeside(viewportWidth, viewportHeight, rect.width, rect.height,
                     GodPanelLayout.inventory(viewportWidth, viewportHeight));
         }
+        if (GodPanelPauseOverlay.isPauseScreen()) {
+            // ④：暂停菜单居中，底部的面板会压住它的按钮；挪到左上，设置栏与命中框随行（G532 保留）
+            placed = GodPanelLayout.pause(viewportWidth, viewportHeight, placed.w(), placed.h());
+        }
         // 先记下落点：命中框（cacheBoxes）与悬停都要按这个位置平移，不能等 inline 样式生效
         lastPlaced = placed;
-        String key = (isInventoryOverlay(Minecraft.getInstance()) ? "i" : "n") + viewportWidth + "x" + viewportHeight
+        String key = (isInventoryOverlay(Minecraft.getInstance()) ? "i" : "n")
+                + (GodPanelPauseOverlay.isPauseScreen() ? "p" : "")
+                + viewportWidth + "x" + viewportHeight
                 + "|" + rect.width + "x" + rect.height + "|" + boxText(llm, 'f');
         // 落点本身也要进 key：视口和聊天面板没变、面板却因为别的原因换了个位置（比如详情开关
         // 让高度变了）时，光比「视口+尺寸」会认为「没变」而跳过写样式，面板就留在旧位置。
@@ -565,7 +571,8 @@ public final class GodPanel {
         hoverId = "";
         setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
         double drawBottom = viewportHeight - placed.bottom();
-        if (godActions && fullPanel() && !isInventoryOverlay(Minecraft.getInstance())) {
+        if (godActions && fullPanel() && !isInventoryOverlay(Minecraft.getInstance())
+                && !GodPanelPauseOverlay.isPauseScreen()) {
             drawBottom = GodDock.bottomOffset(drawBottom, dockProgress, placed.h());
         }
         setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", drawBottom));
@@ -681,7 +688,7 @@ public final class GodPanel {
         refreshSettings(snapshot);
         applyPlacement(root);
         cacheBoxes(full, godActions);
-        // 图标是否真加载每 tick 复查（不放在 cacheBoxes 里）：详情面板刚开的那一帧 12 张图可能还没解出来，
+        // 图标是否真加载每 tick 复查（不放在 cacheBoxes 里）：详情面板刚开的那一帧 15 张图可能还没解出来，
         // 只在命中框变了那一次打，会把 icons 读数钉死在 0，门禁就再没有变绿的机会。
         if (full) {
             logCellIcons();
@@ -1035,7 +1042,16 @@ public final class GodPanel {
         if (msg == null) {
             return;
         }
-        String text = message.isEmpty() ? "-" : message;
+        // ⑦：无消息时整块隐藏 —— 不再在左下挂一个空黑圆角块 / 占位符（settings-only 态尤其扎眼）。
+        if (message.isEmpty()) {
+            msg.getClassList().add("wb-hidden");
+        } else {
+            msg.getClassList().remove("wb-hidden");
+        }
+        // ⑥：不再按固定字数截断。关键坐标（火 / 虫灾的圆心、落点 (X,Z)）都在句首，
+        // AUI 不支持多行省略号（见 hud.css 文件尾说明），交给 CSS 两行 max-height 干净截断：
+        // 内容区 39px 正好两行，第三行整行被裁、裁不出半字，坐标恒在头两行内可见。
+        String text = message;
         if (!text.equals(msg.getTextContent())) {
             msg.setTextContent(text);
         }
@@ -1049,11 +1065,15 @@ public final class GodPanel {
         Element.DOMRect rect = msg.getBoundingClientRect();
         double width = rect == null ? 0.0d : rect.width;
         double height = rect == null ? 0.0d : rect.height;
+        double left = rect == null ? 0.0d : rect.x;
+        double top = rect == null ? 0.0d : rect.y;
+        // Item 295：内容 / 好坏 / 真实宽高每变一次打一行读数 —— 云端门禁 V1 读这一行判
+        // 「失败后有一行字且没被截成一条」，不读像素（图只存盘）。x/y 追加在末尾，旧读法照旧。
         String key = text + "|" + messageOk + "|" + width + "x" + height;
         if (!key.equals(msgDump)) {
             msgDump = key;
-            LOGGER.info("[worldbox] [god-msg] text={} bad={} w={} h={}", text.replace(' ', '_'),
-                    messageOk ? 0 : 1, fmt(width), fmt(height));
+            LOGGER.info("[worldbox] [god-msg] text={} bad={} w={} h={} x={} y={}", text.replace(' ', '_'),
+                    messageOk ? 0 : 1, fmt(width), fmt(height), fmt(left), fmt(top));
         }
     }
 
@@ -1328,11 +1348,11 @@ public final class GodPanel {
     }
 
     /**
-     * 12 个能力格的高清图标是否真的加载出来了（{@code [god-cells] count=12 icons=12}）。
+     * 15 个能力格的高清图标是否真的加载出来了（{@code [god-cells] count=15 icons=15}）。
      *
      * <p>判据是 {@code Img#getNaturalWidth() > 0}：只有文件真的解出纹理、宽度才不是 0。
      * 图标没打进 jar / {@code HudResources} 名字表没同步 / 页面路径写错，都会在这里变成
-     * {@code icons<12}，而不是默默画一片空白。</p>
+     * {@code icons<15}，而不是默默画一片空白。</p>
      */
     private static void logCellIcons() {
         int count = 0;

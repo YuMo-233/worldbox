@@ -43,7 +43,7 @@ public enum GodActionKind {
     /** 给选中的城下令打最近的别国城（{@code /worldbox order attack}）。 */
     ORDER_ATTACK("order.attack", Group.CIV, true),
 
-    // ---- 三灾（工单 B 已合并的三灾，见 DisasterService） ----
+    // ---- 灾害·地动类（工单 B 已合并的三灾，见 DisasterService） ----
     /** 放火（{@code /worldbox disaster fire}）。 */
     DISASTER_FIRE("disaster.fire", Group.DISASTER, false),
     /** 播瘟疫（{@code /worldbox disaster plague}）。 */
@@ -51,17 +51,31 @@ public enum GodActionKind {
     /** 地震（{@code /worldbox disaster quake}）。 */
     DISASTER_QUAKE("disaster.quake", Group.DISASTER, false),
 
+    // ---- 灾害·气象类（Item 694 补齐剩下的三灾，见 DisasterService） ----
+    /** 旱灾（{@code /worldbox disaster drought}）。 */
+    DISASTER_DROUGHT("disaster.drought", Group.CALAMITY, false),
+    /** 洪灾（{@code /worldbox disaster flood}）。 */
+    DISASTER_FLOOD("disaster.flood", Group.CALAMITY, false),
+    /** 虫灾（{@code /worldbox disaster swarm}）。 */
+    DISASTER_SWARM("disaster.swarm", Group.CALAMITY, false),
+
     // ---- 旁观视角（{@code /worldbox god on|off}，见 WorldBoxCommands） ----
     /** 切旁观者模式（自由飞）。 */
     VIEW_GOD_ON("view.god_on", Group.VIEW, false),
     /** 退出旁观，回创造模式并落回地面。 */
     VIEW_GOD_OFF("view.god_off", Group.VIEW, false);
 
-    /** 面板上的分类（报告 §8.2 的左侧分类条；我们只有 4 类，落成一行 tab）。 */
+    /**
+     * 面板上的分类（报告 §8.2 的左侧分类条，落成一行 tab）。
+     *
+     * <p>Item 694：灾害分两类（地动 / 气象），每类 ≤ 4 个，保证一行装得下。</p>
+     */
     public enum Group {
         TERRAIN("terrain"),
         CIV("civ"),
         DISASTER("disaster"),
+        /** 气象类灾害：旱 / 涝 / 虫（与 DISASTER 地动类分开，各 ≤ 4 个）。 */
+        CALAMITY("calamity"),
         VIEW("view");
 
         private final String htmlSuffix;
@@ -181,7 +195,16 @@ public enum GodActionKind {
         if (kind == DisasterKind.PLAGUE) {
             return DISASTER_PLAGUE;
         }
-        return DISASTER_QUAKE;
+        if (kind == DisasterKind.QUAKE) {
+            return DISASTER_QUAKE;
+        }
+        if (kind == DisasterKind.DROUGHT) {
+            return DISASTER_DROUGHT;
+        }
+        if (kind == DisasterKind.FLOOD) {
+            return DISASTER_FLOOD;
+        }
+        return DISASTER_SWARM;
     }
 
     /** 属于哪一类（决定点哪个 tab 才看得见）。 */

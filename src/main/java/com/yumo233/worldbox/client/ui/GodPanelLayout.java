@@ -156,7 +156,20 @@ public final class GodPanelLayout {
         if (above >= EDGE) {
             return new Box(x, above, panelWidth, panelHeight);
         }
-        return new Box(Math.max(EDGE, (viewportWidth - panelWidth) / 2.0),
-                Math.max(EDGE, (viewportHeight - panelHeight) / 2.0), panelWidth, panelHeight);
+        // ⑤：背包态四周都塞不下时落到视口左上（四周留 EDGE），避开居中的背包网格 ——
+        // 原回落到底带会正好压住背包底部三行格子（挑刺 ⑤）。面板仍开着、命中框随行，G524 挂靠不变。
+        // 分类 tab 条是浮在根上方的绝对定位元素（24 高 + 4 间隙），根若贴顶（EDGE）它会整行滑出
+        // 视口被裁、点击也落空（背包场景要点「灾害」tab 切能力组），所以根顶留出这 28px。
+        return new Box(EDGE, EDGE + 28.0, panelWidth, panelHeight);
+    }
+
+    /**
+     * 暂停菜单时的上帝面板落点：原版暂停菜单居中，底带上的面板会压住它的按钮，
+     * 所以暂停时把面板挪到视口左上（四周留 {@link #EDGE}），设置栏与命中框一起平移，
+     * 不再压暂停按钮，也不丢失设置栏的可点性。
+     */
+    public static Box pause(int viewportWidth, int viewportHeight,
+                            double panelWidth, double panelHeight) {
+        return new Box(EDGE, EDGE, panelWidth, panelHeight);
     }
 }

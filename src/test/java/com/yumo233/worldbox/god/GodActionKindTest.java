@@ -28,14 +28,17 @@ import org.junit.jupiter.api.Test;
 class GodActionKindTest {
 
     /**
-     * 面板必须能点到的 12 个能力（主人定的口径第四条：捏地形 / 建城 / 下令 / 三灾 / 旁观）。
+     * 面板必须能点到的 15 个能力（捏地形 / 建城 / 下令 / 六灾 / 旁观）。
      *
      * <p>写成字面量而不是引用枚举，是为了「有人悄悄改协议值」时当场红。</p>
+     *
+     * <p>Item 694：补齐旱 / 涝 / 虫三灾（原来只有火 / 瘟疫 / 地震）。</p>
      */
     private static final List<String> EXPECTED_IDS = List.of(
             "sculpt.raise", "sculpt.lower", "sculpt.flatten", "sculpt.undo",
             "settle", "order.expand", "order.attack",
             "disaster.fire", "disaster.plague", "disaster.quake",
+            "disaster.drought", "disaster.flood", "disaster.swarm",
             "view.god_on", "view.god_off");
 
     /** 这些按钮要先选中一座城才有意义（其余不看选中态）。 */
@@ -74,7 +77,7 @@ class GodActionKindTest {
             assertTrue(htmlId.startsWith("god-cell-"), "按钮 id 前缀不对：" + htmlId);
             assertEquals(kind.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-'),
                     htmlId.substring("god-cell-".length()),
-                    "按钮 id 必须由常量名推出来（页面里 12 个按钮是静态写死的行池）");
+                    "按钮 id 必须由常量名推出来（页面里 15 个按钮是静态写死的行池）");
             assertNull(byId.put(htmlId, kind), "按钮 id 撞了：" + htmlId);
         }
         // 抽查两个跨了"点"和"杠"的，防止有人把 id() 和 htmlId() 混用
@@ -84,7 +87,7 @@ class GodActionKindTest {
     }
 
     @Test
-    @DisplayName("四个分类都有内容，且每个能力只属于一个分类")
+    @DisplayName("五个分类都有内容，且每个能力只属于一个分类")
     void groupsAreComplete() {
         Map<GodActionKind.Group, Integer> counts = new HashMap<>();
         for (GodActionKind kind : GodActionKind.values()) {
@@ -97,10 +100,12 @@ class GodActionKindTest {
             assertTrue(counts.getOrDefault(group, 0) > 0, "分类 " + group + " 一个能力都没有");
             assertFalse(group.htmlSuffix().isBlank(), "分类缺少页面 id 后缀：" + group);
         }
-        // 页面里的分类 tab 就是这四个后缀，改了要跟着改 god.html
-        assertEquals(List.of("terrain", "civ", "disaster", "view"),
+        // 页面里的分类 tab 就是这五个后缀，改了要跟着改 god.html
+        // Item 694：新增第 5 个分类 calamity（气象类灾害），只加名字、没动别的。
+        assertEquals(List.of("terrain", "civ", "disaster", "calamity", "view"),
                 List.of(GodActionKind.Group.TERRAIN.htmlSuffix(), GodActionKind.Group.CIV.htmlSuffix(),
-                        GodActionKind.Group.DISASTER.htmlSuffix(), GodActionKind.Group.VIEW.htmlSuffix()));
+                        GodActionKind.Group.DISASTER.htmlSuffix(), GodActionKind.Group.CALAMITY.htmlSuffix(),
+                        GodActionKind.Group.VIEW.htmlSuffix()));
     }
 
     @Test

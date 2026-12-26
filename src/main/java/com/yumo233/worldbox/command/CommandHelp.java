@@ -30,7 +30,7 @@ public final class CommandHelp {
             "/worldbox settle <名字> — 在落点放一座移民城",
             "/worldbox settle for <政体ID> <名字> — 放进指定政体",
             "/worldbox order expand|attack <城号> — 让城扩张分城 / 出兵打城",
-            "/worldbox disaster fire|plague|quake [半径] [强度] — 放天灾",
+            "/worldbox disaster fire|plague|quake|drought|flood|swarm [半径] [强度] — 放天灾",
             "",
             "时间：",
             "/worldbox speed <0|1|2|4|8> — 模拟速度档",
