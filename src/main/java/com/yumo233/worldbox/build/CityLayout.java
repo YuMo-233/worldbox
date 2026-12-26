@@ -829,8 +829,9 @@ public final class CityLayout {
                    indices[i] = buildings.get(i).index(); types[i] = HouseTypeCatalog.buildingTypeForPlot(indices[i]);
                }
                 ArchigenxHouses.prewarm(houseTemplateId(), cityId, tier, indices);
-                // Item 534 返工：市政/餐饮/生活走各自模板 + 种子盐，单独并行预热，
-                // 免得它们在主线程逐栋付 2~4s 的 ONNX 推理账。住宅档与上面 prewarm 命中同一批已烘焙户型。
+                // Item 534 返工：市政/餐饮/生活走各自模板，单独并行预热（Item 530：种子只由 (tier,index)
+                // 决定，同 tier 每栋 seed 唯一），免得它们在主线程逐栋付 2~4s 的 ONNX 推理账。
+                // 住宅档与上面 prewarm 命中同一批已烘焙户型。
                 ArchigenxHouses.prewarmTypes(cityId, tier, indices, types);
            }
            for (int i = 0; i < limit; i++) {
