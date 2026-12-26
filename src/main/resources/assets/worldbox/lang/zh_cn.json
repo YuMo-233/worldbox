@@ -505,7 +505,7 @@
   "worldbox.log.adv_title": "高级设置",
   "worldbox.log.adv_desc": "按需细调 · 影响所有档位",
   "worldbox.log.adv_restore": "还原默认",
-  "worldbox.log.adv_hint": "「要事」档已经替你选好。不懂就关掉这页。",
+  "worldbox.log.adv_hint": "「要事」档替你选好。不懂就关掉这页。",
   "worldbox.log.fold_cta": "点开",
   "worldbox.log.fold_label": "杂事",
   "worldbox.log.kind.CITY_FOUNDED": "建城",

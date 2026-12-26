@@ -501,7 +501,7 @@
   "worldbox.log.adv_title": "Advanced settings",
   "worldbox.log.adv_desc": "Tune per kind · affects all tiers",
   "worldbox.log.adv_restore": "Restore defaults",
-  "worldbox.log.adv_hint": "\"Major\" is already picked; if unsure, close this page.",
+  "worldbox.log.adv_hint": "\"Major\" is picked for you. If unsure, close this page.",
   "worldbox.log.fold_cta": "open",
   "worldbox.log.fold_label": "minor events",
   "worldbox.log.kind.CITY_FOUNDED": "City founded",
