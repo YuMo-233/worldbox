@@ -158,7 +158,9 @@ public final class GodPanelLayout {
         }
         // ⑤：背包态四周都塞不下时落到视口左上（四周留 EDGE），避开居中的背包网格 ——
         // 原回落到底带会正好压住背包底部三行格子（挑刺 ⑤）。面板仍开着、命中框随行，G524 挂靠不变。
-        return new Box(EDGE, EDGE, panelWidth, panelHeight);
+        // 分类 tab 条是浮在根上方的绝对定位元素（24 高 + 4 间隙），根若贴顶（EDGE）它会整行滑出
+        // 视口被裁、点击也落空（背包场景要点「灾害」tab 切能力组），所以根顶留出这 28px。
+        return new Box(EDGE, EDGE + 28.0, panelWidth, panelHeight);
     }
 
     /**
