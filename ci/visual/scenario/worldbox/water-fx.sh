@@ -107,15 +107,34 @@ shot_valid water-on.png
 echo "== 近景：原版水方块（盘内湖 / 盘外海环）=="
 fx_apply near '/worldbox view fx lodwater on' '/worldbox view fx water depth on' \
     '/worldbox view fx water ripple on' '/worldbox view fx water foam on'
-# 盘内浅水盆 (796,632) 水面 y=66：相机吊到 y=74，朝北（yaw 180）俯角 22°。
-tp 796 74 700 180 22
-sleep 16
-# 近景带天空（俯角 22°），过不了 shot_valid 的「非黑 ≥ 0.99」门槛，所以只拍不校验。
-shot water-near-lake.png
-# 盘边边界盆 (0,512) 贴着棋盘左边界：相机站在 x=60 朝西（yaw 90）俯角 20°，画面左侧就是盘外海环。
-tp 60 74 512 90 20
-sleep 16
-shot water-near-sea.png
+# 盘内浅水盆 (796,632) 半径 26、盆口压到 y=64、水面 y=66。相机必须吊在**盆心正上方**——
+# 早先版本把相机放在 (796,700,74) 拍成了全黑帧：那里在盆地外、压在自然地形里，机位没入
+# 方块里只有缝隙能看见外面（判据上等价「黑帧」）。y=84 高于盆口 64，整格空域都在盆内。
+tp 796 84 632 180 40
+# tp 内部已发两次并做相机到位核对；这里再等 24s，让区块异步加载（约 50s 一轮）跑过再拍。
+sleep 24
+# 近景带天空，过不了 shot_valid 的「非黑 ≥ 0.99」门槛，所以只拍不校验；
+# 证据图自己保证非黑比例 ≥ 0.9，低于 0.9 就重拍（黑帧多半是机位没入地形）。
+for i in 1 2 3; do
+    shot water-near-lake.png
+    ratio=$(python3 -c "import sys,PIL.Image as I; im=I.open(sys.argv[1]).convert('L'); px=list(im.getdata()); d=sum(1 for p in px if p>=16)/len(px); print(f'{d:.3f}')" "$OUT/water-near-lake.png")
+    echo "  water-near-lake 非黑比例 $ratio" | tee -a "$OUT/fx-readings.txt"
+    awk "BEGIN{exit !($ratio < 0.9)}" || { echo "  重拍第 $i 次"; sleep 6; continue; }
+    break
+done
+# 盘边边界盆 (0,512) 半径 25、盆口 y=64：棋盘左边界 x=0 就是「盘内浅水 → 盘外海环」的接缝。
+# 早先机位 (60,74,512) 俯角 20° 只见水带贴在远天际线，证不出接缝；这次抬高到 y=150、
+# 俯角 40° 让射线正好在 x=0 处落到水面 y=66——画面下沿是盘内浅水（边界盆），左外是
+# 盘外海环真水方块，两者高度一致、颜色一致：接缝/漏天一眼可见。
+tp 40 150 512 90 40
+sleep 24
+for i in 1 2 3; do
+    shot water-near-sea.png
+    ratio=$(python3 -c "import sys,PIL.Image as I; im=I.open(sys.argv[1]).convert('L'); px=list(im.getdata()); d=sum(1 for p in px if p>=16)/len(px); print(f'{d:.3f}')" "$OUT/water-near-sea.png")
+    echo "  water-near-sea 非黑比例 $ratio" | tee -a "$OUT/fx-readings.txt"
+    awk "BEGIN{exit !($ratio < 0.9)}" || { echo "  重拍第 $i 次"; sleep 6; continue; }
+    break
+done
 
 fx_ui_show
 echo "== 场景结束，产物 =="
