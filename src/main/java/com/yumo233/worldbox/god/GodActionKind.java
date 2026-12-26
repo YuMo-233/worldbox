@@ -51,18 +51,22 @@ public enum GodActionKind {
     /** 地震（{@code /worldbox disaster quake}）。 */
     DISASTER_QUAKE("disaster.quake", Group.DISASTER, false),
 
+    // ---- 元素画笔（Item 684：上帝面板补元素入口，见 ElementService） ----
+    /** 元素画笔：选水 / 岩浆 / 沙 / 冰 / 毒，涂到光标落点的圆盘地表上。 */
+    ELEMENT_PAINT("element.paint", Group.ELEMENT, false),
     // ---- 旁观视角（{@code /worldbox god on|off}，见 WorldBoxCommands） ----
     /** 切旁观者模式（自由飞）。 */
     VIEW_GOD_ON("view.god_on", Group.VIEW, false),
     /** 退出旁观，回创造模式并落回地面。 */
     VIEW_GOD_OFF("view.god_off", Group.VIEW, false);
 
-    /** 面板上的分类（报告 §8.2 的左侧分类条；我们只有 4 类，落成一行 tab）。 */
+    /** 面板上的分类（报告 §8.2 的左侧分类条；Item 684 起 5 类，落成一行 tab）。 */
     public enum Group {
         TERRAIN("terrain"),
         CIV("civ"),
         DISASTER("disaster"),
-        VIEW("view");
+        VIEW("view"),
+        ELEMENT("element");
 
         private final String htmlSuffix;
 

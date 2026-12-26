@@ -18,7 +18,7 @@
 #   G518 左键点同一格才执行：回执 ok=true，且回执里的能力就是该格自报的那一个
 #   G519 快捷栏槽位固定（Item 261）：用完之后整排顺序不变，用过的能力仍在原来那一格
 #   G520 快捷栏那张证据图在且不是黑帧
-#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
+#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=13 icons=13）
 #   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
 #   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
 #   G524 E 键开出原版背包、详细面板挂在背包上：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open source=inventory/screen/paused/mouse）
@@ -357,10 +357,10 @@ echo "== G521 能力格全部换成 Twemoji 图标且都真加载了 ==" | tee -
 CELLS_LINE=$(line_of "G 段图标加载读数：" | sed 's/.*图标加载读数：//')
 CELLS_COUNT=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
 CELLS_ICONS=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*icons=\([0-9]*\).*/\1/p')
-if [ "${CELLS_COUNT:-0}" -eq 12 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 12 ] 2>/dev/null; then
-  ok "G521 12 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
+if [ "${CELLS_COUNT:-0}" -eq 13 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 13 ] 2>/dev/null; then
+  ok "G521 13 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
 else
-  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=12 icons=12）"
+  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=13 icons=13）"
 fi
 
 echo "== G522 俯瞰段悬停能力格报出本地化名字（不是回落到 id） ==" | tee -a "$GATE_RESULT"
@@ -559,6 +559,77 @@ fi
 
 
 
+echo "== G534 元素画笔入口：分类 tab「元素」切得动（Item 684） ==" | tee -a "$GATE_RESULT"
+E_CAT=$(line_of "画笔段元素 tab 命中框：")
+if printf '%s' "$E_CAT" | grep -q 'el=wb-god-cat:god-cat-element'; then
+  ok "G534 元素分类 tab 有命中框（$E_CAT）"
+else
+  bad "G534 元素分类 tab 没读到命中框（$E_CAT）"
+fi
+if line_of "分类已切到 ELEMENT（第" | grep -aq ELEMENT; then
+  ok "G534 分组日志自报分类=ELEMENT（wait_god_category 等到了）"
+else
+  bad "G534 分组日志没自报 ELEMENT（wait_god_category 没等到）"
+fi
+
+echo "== G535 元素画笔能力格 god-cell-element-paint 有命中框 ==" | tee -a "$GATE_RESULT"
+E_CELL=$(line_of "PASS E 元素画笔能力格有命中框")
+if printf '%s' "$E_CELL" | grep -q 'PASS'; then
+  ok "G535 元素画笔能力格有命中框（探针 el=wb-god-cell:god-cell-element-paint）"
+elif line_of "FAIL E 元素画笔能力格没读到命中框" | grep -aq FAIL; then
+  bad "G535 元素画笔能力格没读到命中框（探针查不到 wb-god-cell:god-cell-element-paint）"
+else
+  bad "G535 场景没打元素画笔能力格的成败行（读不到）"
+fi
+
+echo "== G536 五个元素按钮命中框齐全（水/岩浆/沙/冰/毒） ==" | tee -a "$GATE_RESULT"
+E_N=$(line_of "画笔段元素按钮命中框条数=" | grep -oE '条数=[0-9]+' | grep -oE '[0-9]+')
+E_LIST=$(line_of "画笔段元素按钮命中框条数=" | grep -aoE "元素=[^）]*" | head -1)
+if [ "${E_N:-0}" = "5" ]; then
+  ok "G536 五个元素按钮命中框齐全（$E_LIST）"
+else
+  bad "G536 元素按钮命中框不是 5 条（实得 ${E_N:-空}，期望 5；$E_LIST）"
+fi
+
+echo "== G537 元素按钮点得动：面板自报 element=water ==" | tee -a "$GATE_RESULT"
+if line_of "PASS E 元素按钮点得动，面板自报 element=water" | grep -aq 'PASS'; then
+  ok "G537 元素按钮点得动，面板 [god-brush] 自报 element=water"
+elif line_of "FAIL E 元素按钮点了没报 element=water" | grep -aq FAIL; then
+  bad "G537 元素按钮点了没报 element=water"
+else
+  bad "G537 场景没打元素按钮点选的成败行（读不到）"
+fi
+
+echo "== G538 元素画笔在世界上落块：服务端回执 ok=true ==" | tee -a "$GATE_RESULT"
+E_OK=$(line_of "画笔段元素画笔回执：")
+if printf '%s' "$E_OK" | grep -aq 'god panel element.paint' && printf '%s' "$E_OK" | grep -aq 'ok=true'; then
+  ok "G538 元素画笔在世界落块成功（服务端回执含 god panel element.paint 且 ok=true）"
+else
+  bad "G538 元素画笔没拿到 ok=true 回执（可能落点没打到地面；回执=${E_OK:-空}）"
+fi
+
+echo "== G539 元素画笔证据图在且不是黑帧 ==" | tee -a "$GATE_RESULT"
+for shot in god-panel-element.png; do
+  f="$SHOT_DIR/$shot"
+  if [ ! -f "$f" ]; then
+    bad "G539 图文件缺（$shot）"
+    continue
+  fi
+  row=$(awk -v n="$shot" '$0 == "== " n { getline; print; exit }' "$OUT/png-stats.txt" 2>/dev/null)
+  unique=$(printf '%s' "$row" | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(printf '%s' "$row" | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
+    ok "G539 元素段证据图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
+  else
+    bad "G539 元素段证据图像黑帧（unique=${unique:-空} nonblack=${nonblack:-空}）"
+  fi
+done
+E_CLOSEUP="$SHOT_DIR/closeup-god-panel-element-brush-row.png"
+if [ -f "$E_CLOSEUP" ]; then
+  ok "G539 元素行特写在（closeup-god-panel-element-brush-row.png，$(wc -c <"$E_CLOSEUP") 字节）"
+else
+  bad "G539 元素行特写缺（closeup-god-panel-element-brush-row.png）"
+fi
 {
   echo '```'
   cat "$GATE_RESULT"

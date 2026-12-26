@@ -102,13 +102,15 @@ public final class HudResources {
             VERSION_FILE);
 
     /** AUI 页面里用到的图标名（图源是 assets 里的同一批 PNG）。 */
-    private static final List<String> ICON_NAMES = List.of(
+    static final List<String> ICON_NAMES = List.of(
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
             "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
             // Item 245：上帝面板 12 个能力图标（GodActionKind#iconName 生成同样的名字）
             "god-sculpt-raise", "god-sculpt-lower", "god-sculpt-flatten", "god-sculpt-undo",
             "god-settle", "god-order-expand", "god-order-attack", "god-disaster-fire",
-            "god-disaster-plague", "god-disaster-quake", "god-view-god-on", "god-view-god-off");
+            "god-disaster-plague", "god-disaster-quake", "god-view-god-on", "god-view-god-off",
+            // Item 684: 元素画笔能力格图标（GodActionKind.ELEMENT_PAINT#iconName）
+            "god-element-paint");
 
     /** 种族数据（相对 {@code apricity/worldbox/races/}）。 */
     private static final List<String> RACE_FILES = List.of("human.json", "zombie.json", "skeleton.json",

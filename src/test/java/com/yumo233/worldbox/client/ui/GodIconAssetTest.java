@@ -106,6 +106,20 @@ class GodIconAssetTest {
         }
     }
 
+    /**
+     * Item 684：能力格用的每个图标都必须列进 {@link HudResources#ICON_NAMES}，不然资源不会解包到
+     * {@code apricity/worldbox/icons/}，AUI 侧就报「未找到图片资源」，格子里是空白。
+     */
+    @Test
+    @DisplayName("每个能力图标都进了 HudResources 的解包清单")
+    void everyIconIsInExtractionList() {
+        for (GodActionKind kind : GodActionKind.values()) {
+            String name = kind.iconName();
+            assertTrue(HudResources.ICON_NAMES.contains(name),
+                    kind + " 的图标 " + name + " 不在 HudResources.ICON_NAMES 里，白格子不会解包");
+        }
+    }
+
     @Test
     @DisplayName("图标样式不许像素化（像素化只属于地图精灵）")
     void iconCssIsNeverPixelated() throws IOException {
