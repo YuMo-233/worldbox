@@ -93,6 +93,9 @@ public final class EventLogPanel {
     private static double appliedPaddingTop = Double.NaN;
     private static int appliedRowCount = -1;
 
+    /** Item 552：上一次挂到 #eventlog 上的排版档位 class（去抖，避免每 tick 改类）。 */
+    private static String appliedScaleClass = "";
+
     /** 上一次写进 DOM 的 "+N" 角标条数（-1 = 还没写过），只在变化时写 DOM。 */
     private static int appliedHiddenCount = -1;
     /**
@@ -219,6 +222,277 @@ public final class EventLogPanel {
         return root == null ? null : root.getBoundingClientRect();
     }
 
+    /** 探针（Item 552）：逻辑视口宽高。 */
+    public static double[] viewPort() {
+        return viewport();
+    }
+
+    /** 探针（Item 552）：当前排版档位名。 */
+    public static String scaleTier() {
+        return EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? "compact" : "regular";
+    }
+
+    /** 探针（Item 552）：面板盒宽高。 */
+    public static String logBox() {
+        Element.DOMRect r = rootBox();
+        return r == null ? "w=- h=-" : "w=" + clipValue(r.width) + " h=" + clipValue(r.height);
+    }
+
+    /** 探针（Item 552）：面板滚动量，判内容不裁切（scroll ≤ client）。 */
+    public static String logClip() {
+        if (doc == null || !doc.isActive()) {
+            return "scroll=-1 client=-1";
+        }
+        Element root = doc.getElementById("eventlog");
+        if (root == null) {
+            return "scroll=-1 client=-1";
+        }
+        return "scroll=" + clipValue(root.scrollHeight) + " client=" + clipValue(root.getClientHeight());
+    }
+
+    /**
+     * 探针（Item 552）：高级浮层几何 —— 标题 / 副标题 / 还原按钮 / 提示各报自己的框，
+     * 外加浮层自身滚动量，门禁据此判「标题与副标题不相交、按钮不压字、内容可滚不被裁」。
+     * 框全按视口坐标（与 LOG-SCALE 的 #eventlog 同口径），不在场的一律给 -1。
+     */
+    public static String logAdvGeometry() {
+        if (doc == null || !doc.isActive()) {
+            return "open=-1 adv=-1 title=-1 desc=-1 restore=-1 hint=-1 clip=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        Element title = doc.getElementById("log-adv-title");
+        Element desc = doc.getElementById("log-adv-desc");
+        Element restore = doc.getElementById("log-adv-restore");
+        Element hint = doc.getElementById("log-adv-hint");
+        Element.DOMRect a = boxOf(adv);
+        Element.DOMRect t = boxOf(title);
+        Element.DOMRect d = boxOf(desc);
+        Element.DOMRect r = boxOf(restore);
+        Element.DOMRect h = boxOf(hint);
+        boolean open = adv != null && adv.getClassList().contains("wb-open");
+        return "open=" + (open ? 1 : 0)
+                + " adv=" + rectLine(a)
+                + " title=" + rectLine(t)
+                + " desc=" + rectLine(d)
+                + " restore=" + rectLine(r)
+                + " hint=" + rectLine(h)
+                + " clip=" + (adv == null ? "-1" : clipValue(adv.scrollHeight) + "/" + clipValue(adv.getClientHeight()));
+    }
+
+    /**
+     * 探针（Item 552）：高级浮层里「落在浮层可视框内」的分类 chip 个数 / 总数。
+     * chip 被挤到浮层外面（含被 overflow 裁掉）时 shown 会小于 total，门禁据此判「chip 真的看得到」。
+     */
+    public static String logAdvChips() {
+        if (doc == null || !doc.isActive()) {
+            return "shown=-1 total=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        Element.DOMRect a = boxOf(adv);
+        if (a == null) {
+            return "shown=-1 total=-1";
+        }
+        double ar = a.x + a.width;
+        double ab = a.y + a.height;
+        int shown = 0;
+        int total = 0;
+        for (Element chip : doc.getElementsByClassName("wb-log-adv-chip")) {
+            Element.DOMRect c = chip == null ? null : chip.getBoundingClientRect();
+            if (c == null || c.width <= 0.5d || c.height <= 0.5d) {
+                continue;
+            }
+            total++;
+            // 只算「真看得到」：横向在浮层内，且竖向露出 ≥8px（被滚出视口的行不算，
+            // 半露的底行算 —— 滚动容器本来就允许边缘裁一点，别把可滚误判成不可见）。
+            double visTop = Math.max(c.y, a.y);
+            double visBottom = Math.min(c.y + c.height, ab);
+            if (c.x >= a.x - 0.5d && c.x + c.width <= ar + 0.5d && visBottom - visTop >= 8.0d) {
+                shown++;
+            }
+        }
+        return "shown=" + shown + " total=" + total;
+    }
+
+    /**
+     * 探针（Item 552）：把高级浮层滚到底，看最后那个 chip 是不是真的露出来（露出≥8px 算可见）。
+     * 这条才是「33 类一一对应且可达」的真判据 —— 只证明能滚不够，得证明末尾那个也够得着、
+     * 不是被 overflow 吃掉。滚完留在底部（截图正是滚到底的样子，跟判据一致）。
+     * last=最后一个 chip 滚到底后落在可视框内的竖向露出量（px，0 表示够不着）。
+     */
+    public static String logAdvLastChip() {
+        if (doc == null || !doc.isActive()) {
+            return "last=-1 total=-1";
+        }
+        Element adv = doc.getElementById("log-adv");
+        if (adv == null) {
+            return "last=-1 total=-1";
+        }
+        double limit = Math.max(0.0d, adv.scrollHeight - adv.getClientHeight());
+        adv.setScrollTop(limit);
+        adv.scrollTop = limit;
+        Element.DOMRect r = adv.getBoundingClientRect();
+        if (r == null) {
+            return "last=-1 total=0";
+        }
+        double ar = r.x + r.width;
+        double ab = r.y + r.height;
+        double last = -1.0d;
+        int total = 0;
+        for (Element chip : doc.getElementsByClassName("wb-log-adv-chip")) {
+            Element.DOMRect c = chip == null ? null : chip.getBoundingClientRect();
+            if (c == null || c.width <= 0.5d || c.height <= 0.5d) {
+                continue;
+            }
+            total++;
+            last = c.y + c.height;
+        }
+        if (last < 0) {
+            return "last=-1 total=" + total;
+        }
+        double visBottom = Math.min(last, ab);
+        return "last=" + clipValue(Math.max(0.0d, visBottom - r.y)) + " total=" + total;
+    }
+
+    /**
+     * 探针（Item 552）：几何口径的「不裁切」 —— 所有可见行（高>0.5）的底边都不许越过面板底边。
+     * 直接比真实框，不依赖 scrollHeight/clientHeight 的 border/padding 口径，堵掉 2~3px 的口子。
+     * 返回 slack=面板底 - 最低可见行底（≥0 才算不裁切）、rows=可见行数。
+     */
+    public static String logFit() {
+        if (doc == null || !doc.isActive()) {
+            return "slack=-1 rows=-1";
+        }
+        Element root = doc.getElementById("eventlog");
+        Element.DOMRect panel = root == null ? null : root.getBoundingClientRect();
+        if (panel == null) {
+            return "slack=-1 rows=-1";
+        }
+        double panelBottom = panel.y + panel.height;
+        double lastBottom = Double.NaN;
+        int rows = 0;
+        for (int i = 0; i < ROWS; i++) {
+            Element row = doc.getElementById("row-" + i);
+            Element.DOMRect r = row == null ? null : row.getBoundingClientRect();
+            if (r == null || r.width <= 0.5d || r.height <= 0.5d) {
+                continue;
+            }
+            rows++;
+            double bottom = r.y + r.height;
+            if (Double.isNaN(lastBottom) || bottom > lastBottom) {
+                lastBottom = bottom;
+            }
+        }
+        if (rows == 0 || Double.isNaN(lastBottom)) {
+            return "slack=-1 rows=-1";
+        }
+        return "slack=" + clipValue(panelBottom - lastBottom) + " rows=" + rows;
+    }
+
+    /**
+     * Item 552：把高级浮层高度钉到「视口底部 - 浮层顶 - 余量」，并给它一个最小高度。
+     * 面板已临时放开裁切（.wb-adv-open），所以浮层能长到视口底部；chip 超出部分由 overflow-y 滚动。
+     * 高度用 px 写死（AUI 的 max-height 只吃裸长度，min/calc 不可靠）。
+     */
+    private static void fitAdvHeight(Element adv, Element panel) {
+        if (adv == null) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[1] <= 0) {
+            return;
+        }
+        Element.DOMRect panelRect = panel == null ? null : panel.getBoundingClientRect();
+        double top = panelRect == null ? 0 : panelRect.y;
+        double advTop = top + (EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 12 : 17);
+        double bottom = view[1] - 6;
+        double height = bottom - advTop;
+        // 上限 280px：再大就盖掉半个 HUD，超出内容交给 overflow-y 滚动。
+        if (height > 280) {
+            height = 280;
+        }
+        double min = EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 60 : 80;
+        if (height < min) {
+            height = min;
+        }
+        adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
+    }
+
+    /**
+     * Item 552（D3 返工）：浮层已挪到 #eventlog 外面（body 层级）+ position:fixed，
+     * 定位基准是「视口」而不是面板了，所以 left/top 直接按视口写绝对 px：
+     * 左边对齐面板左边缘、宽度照抄面板宽，顶边从面板顶下方 17/12px 起，
+     * 高度到视口底部 -6，上限仍是 280px。
+     */
+    private static void fitAdvGeometry(Element adv, Element panel) {
+        if (adv == null) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[1] <= 0) {
+            return;
+        }
+        Element.DOMRect panelRect = panel == null ? null : panel.getBoundingClientRect();
+        double left = panelRect == null ? 6 : panelRect.x;
+        double top = panelRect == null ? 0 : panelRect.y;
+        double advTop = top + (EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 12 : 17);
+        double advWidth = panelRect == null ? 0 : panelRect.width;
+        double bottom = view[1] - 6;
+        double height = bottom - advTop;
+        // 上限 280px：再大就盖掉半个 HUD，超出内容交给 overflow-y 滚动。
+        if (height > 280) {
+            height = 280;
+        }
+        double min = EventLogScale.COMPACT_CLASS.equals(appliedScaleClass) ? 60 : 80;
+        if (height < min) {
+            height = min;
+        }
+        // 宽度兜一个下限，避免面板宽度读成 0 时浮层压成一条。
+        if (advWidth < 120) {
+            advWidth = 120;
+        }
+        adv.getStyle().setProperty("left", String.format(java.util.Locale.ROOT, "%.0fpx", left));
+        adv.getStyle().setProperty("top", String.format(java.util.Locale.ROOT, "%.0fpx", advTop));
+        adv.getStyle().setProperty("width", String.format(java.util.Locale.ROOT, "%.0fpx", advWidth));
+        adv.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", height));
+        // Item 552：AUI 只在面板自己的盒子内绘制子树，面板不长高，浮层下半截就画不出来。
+        // 打开期间把面板高度撑到刚好包住浮层（不超出视口），关掉时还原。
+        if (panel != null && panelRect != null) {
+            if (Double.isNaN(advPanelPrevHeight)) {
+                advPanelPrevHeight = panelRect.height;
+            }
+            double need = (advTop - top) + height + 6;
+            double cap = view[1] - top - 2;
+            if (need > cap && cap > 40) {
+                need = cap;
+            }
+            if (need > panelRect.height + 0.5) {
+                panel.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", need));
+            }
+        }
+    }
+
+    /** 单个元素在视口里的框，取不到给 null。 */
+    private static Element.DOMRect boxOf(Element element) {
+        if (element == null) {
+            return null;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        return rect == null || rect.width <= 0.5d || rect.height <= 0.5d ? null : rect;
+    }
+
+    /** 框打成一格 "x,y,w,h"，取不到给 "n"。 */
+    private static String rectLine(Element.DOMRect rect) {
+        if (rect == null) {
+            return "n";
+        }
+        return clipValue(rect.x) + "," + clipValue(rect.y) + ","
+                + clipValue(rect.width) + "," + clipValue(rect.height);
+    }
+
+    private static String clipValue(double v) {
+        return v < 0 ? "-1" : String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
     /** 只清本地面板：水位线推到见过的最大序号，服务端日志不动。 */
     public static void clearLocal() {
         clearedSeq = highestSeenSeq;
@@ -242,6 +516,7 @@ public final class EventLogPanel {
         }
         doc = null;
         attached = false;
+        appliedScaleClass = "";
         dragging = false;
         resizing = false;
         expandPending = false;
@@ -289,6 +564,7 @@ public final class EventLogPanel {
             }
             return false;
         }
+        appliedScaleClass = "";
         lastKey = "";
         generation = -1L;
         java.util.Arrays.fill(rowWhere, null);
@@ -502,6 +778,18 @@ public final class EventLogPanel {
         Element.DOMRect logRect = log.getBoundingClientRect();
         if (logRect.width <= 0.5 || logRect.height <= 0.5) {
             return;
+        }
+        // Item 552：按实测面板盒宽高判排版档，给 #eventlog 挂档位 class，排版交给 hud.css 的两档规则。
+        // 档位变化时行高要重测，否则下一轮仍按旧档量的行高收行。
+        String scaleClass = EventLogScale.classOf(logRect.width, logRect.height);
+        if (!scaleClass.equals(appliedScaleClass)) {
+            if (!appliedScaleClass.isEmpty()) {
+                log.getClassList().remove(appliedScaleClass);
+            }
+            log.getClassList().add(scaleClass);
+            appliedScaleClass = scaleClass;
+            rowHeightsDirty = true;
+            rowFitPending = true;
         }
         Element.DOMRect titleRect = title.getBoundingClientRect();
         double logTop = logRect.y;
@@ -1323,11 +1611,42 @@ public final class EventLogPanel {
         }
         advChipKinds.clear();
         advChipEls.clear();
+        Element panel = doc.getElementById("eventlog");
         if (!advOpen) {
             adv.getClassList().remove("wb-open");
+            if (panel != null && !Double.isNaN(advPanelPrevHeight)) {
+                panel.getStyle().setProperty("height", String.format(java.util.Locale.ROOT, "%.0fpx", advPanelPrevHeight));
+                advPanelPrevHeight = Double.NaN;
+            }
+            adv.getClassList().remove(EventLogScale.COMPACT_CLASS);
+            if (panel != null) {
+                panel.getClassList().remove("wb-adv-open");
+            }
+            // Item 552 返工：关闭浮层，解除文档抬层，恢复默认文档层序。
+            if (doc.body != null) {
+                doc.body.getStyle().removeProperty("transform");
+            }
             return;
         }
         adv.getClassList().add("wb-open");
+        // Item 552 返工：高级浮层是模态浮层，打开时把整个事件日志文档抬到最上层——
+        // body 加 translateZ 建立堆叠上下文，避免浮层下半截被下方 god 面板盖住。
+        // AUI 的 fixed 定位按视口算（viewportContainingBlockSize 忽略 transform），
+        // 纯 Z 变换不改变布局与裁切（affectsXY=false），静态门禁只禁 transform: scale。
+        if (doc.body != null) {
+            doc.body.getStyle().setProperty("transform", "translateZ(1px)");
+        }
+        // Item 552：浮层已挪到 body 层，脱离 .wb-log 的祖先选择器；
+        // 把面板的档位 class 同步给浮层自己，紧凑档的浮层排版才继续生效。
+        if (panel != null && EventLogScale.COMPACT_CLASS != null
+                && panel.getClassList().contains(EventLogScale.COMPACT_CLASS)) {
+            adv.getClassList().add(EventLogScale.COMPACT_CLASS);
+        }
+        // Item 552：面板不再裁切，浮层高度按视口算到贴底，chip 才有可视区（不再靠压扁按钮吸收溢出）。
+        if (panel != null) {
+            panel.getClassList().add("wb-adv-open");
+        }
+        fitAdvGeometry(adv, panel);
         setTextRaw(doc, "log-adv-title", tr("worldbox.log.adv_title"));
         setTextRaw(doc, "log-adv-desc", tr("worldbox.log.adv_desc"));
         setTextRaw(doc, "log-adv-hint", tr("worldbox.log.adv_hint"));
@@ -1346,15 +1665,22 @@ public final class EventLogPanel {
             Element title = doc.createElement("div");
             Element appendedTitle = groups.appendChild(title);
             if (appendedTitle != null) {
-                appendedTitle.getClassList().add("wb-log-adv-group");
+                // Item 552 返工：标题必须用块级分组标题类（wb-log-adv-group-title），
+                // 旧版误加 wb-log-adv-group（display:flex），标题文本被拆成 flex item
+                // 与首个 chip 同行，造成「常规」压在「破城」上的叠字。
+                appendedTitle.getClassList().add("wb-log-adv-group-title");
                 appendedTitle.setTextContent(labels[g]);
             }
+            // 这一档的 chip 放进独立的 flex 容器，标题与 chip 分属不同层，不再叠字。
+            Element row = doc.createElement("div");
+            Element appendedRow = groups.appendChild(row);
+            appendedRow.getClassList().add("wb-log-adv-group");
             for (SimEventKind kind : SimEventKind.values()) {
                 if (EventTier.of(kind) != tiers[g]) {
                     continue;
                 }
                 Element chip = doc.createElement("span");
-                Element appendedChip = groups.appendChild(chip);
+                Element appendedChip = appendedRow.appendChild(chip);
                 if (appendedChip == null) {
                     continue;
                 }
@@ -1500,6 +1826,8 @@ public final class EventLogPanel {
     private static double resizeAvail = Double.MAX_VALUE;
     /** 上一次写进 inline style 的面板高度；值没变就不重复写。 */
     private static double appliedHeight = Double.NaN;
+    /** Item 552：开高级浮层前的面板高度（关掉时还原用）。 */
+    private static double advPanelPrevHeight = Double.NaN;
 
     /** 按住日志顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
     public static boolean beginDrag(double guiX, double guiY) {

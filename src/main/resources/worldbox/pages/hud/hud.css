@@ -437,7 +437,7 @@ body.wb-body {
     background-image: var(--wb-paper-fiber);
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
     color: var(--wb-color-accent-lemon-ink);
-    font-size: var(--wb-font-xs);
+    font-size: 12px;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
@@ -481,8 +481,8 @@ body.wb-body {
  }
 
 .wb-log-text {
-    font-size: 9px;
-    line-height: 1.22;
+    font-size: 13px;
+    line-height: 1.3;
     color: #eef3fa;
     white-space: nowrap;
     flex: 0 1 auto;
@@ -2582,6 +2582,135 @@ body.wb-era-4 {
     font-size: var(--wb-font-body);
 }
 
+/* ==================== Item 552：事件日志按面板可用宽高分两档排版 ====================
+紧凑档（Java 按实测盒宽高给 #eventlog 挂 .wb-log-compact，宽 < 160 或高 < 80）只收紧几何：
+字号仍守设计语言 §3 的正文下限 13px（标题 / 天数 / 正文），缩放落在行高、内边距、胶囊高度 /
+圆角与间距上，全部不大于常规档，且圆角仍 ≤ §4 的 14px。常规档保持上面的默认值不动。 */
+.wb-log-compact {
+    gap: 0;
+    padding: 2px 3px;
+}
+.wb-log-compact .wb-log-title {
+    line-height: 1.12;
+    margin-bottom: 0;
+}
+.wb-log-compact .wb-log-text {
+    line-height: 1.12;
+}
+.wb-log-compact .wb-log-row {
+    padding: 0 3px;
+    border: none;
+    border-radius: 10px;
+}
+.wb-log-compact .wb-log-day {
+    min-width: 22px;
+    margin-right: 3px;
+}
+.wb-log-compact .wb-log-more {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0 3px;
+    border-radius: 8px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-tier-menu {
+    top: 15px;
+    padding: 3px;
+    border-radius: 8px;
+}
+.wb-log-compact .wb-log-tier-item {
+    min-height: 18px;
+    gap: 5px;
+    padding: 0 7px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-adv {
+    /* Item 552：紧凑档浮层贴着面板顶，竖向留白收窄，把高度让给标题/副标题/按钮；
+       装不下的分类 chip 交给 overflow-y 滚动，不再靠压扁按钮吸收溢出。 */
+    top: 12px;
+    left: 4px;
+    right: 4px;
+    padding: 5px;
+    border-radius: 10px;
+}
+.wb-log-compact .wb-log-adv-head {
+    gap: 1px;
+    margin-bottom: 2px;
+}
+.wb-log-compact .wb-log-adv-title {
+    font-size: var(--wb-font-sm);
+    line-height: 1.15;
+}
+.wb-log-compact .wb-log-adv-desc {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+.wb-log-compact .wb-log-adv-restore {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+/* Item 552：紧凑档（逻辑视口最小，如 427x240）浮层里提示语太奢侈 —— 藏掉它，
+   把省下的 ~16px 留给分类 chip，保证至少两行 chip 真的看得到（判据 ≥4）。
+   常规档保留提示语。 */
+.wb-log-compact .wb-log-adv-hint {
+    display: none;
+}
+.wb-log-compact .wb-log-adv-group-title {
+    font-size: var(--wb-font-xs);
+    margin: 4px 0 2px;
+}
+.wb-log-compact .wb-log-adv-chip {
+    padding: 0 5px;
+    font-size: 11px;
+}
+.wb-log-compact .wb-log-fold .wb-fold-count {
+    padding: 0 4px;
+}
+
+/* Item 552：浮层已移到 body 层级（脱离 .wb-log 的 mask 与 overflow 裁切），
+   祖先选择器 .wb-log-compact .wb-log-adv-* 不再命中，
+   这里按浮层自带 wb-log-compact class 镜像一份同样的值。 */
+.wb-log-adv.wb-log-compact {
+    /* Item 552：紧凑档浮层贴着面板顶，竖向留白收窄，把高度让给标题/副标题/按钮；
+       装不下的分类 chip 交给 overflow-y 滚动，不再靠压扁按钮吸收溢出。 */
+    top: 12px;
+    left: 4px;
+    /* 镜像规则：right 交给 Java 的 inline width，这里不写，免得 top+right+width 打架 */
+    padding: 5px;
+    border-radius: 10px;
+}
+.wb-log-adv.wb-log-compact-head {
+    gap: 1px;
+    margin-bottom: 2px;
+}
+.wb-log-adv.wb-log-compact-title {
+    font-size: var(--wb-font-sm);
+    line-height: 1.15;
+}
+.wb-log-adv.wb-log-compact-desc {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+.wb-log-adv.wb-log-compact-restore {
+    font-size: var(--wb-font-xs);
+    line-height: 1.15;
+}
+/* Item 552：紧凑档（逻辑视口最小，如 427x240）浮层里提示语太奢侈 —— 藏掉它，
+   把省下的 ~16px 留给分类 chip，保证至少两行 chip 真的看得到（判据 ≥4）。
+   常规档保留提示语。 */
+.wb-log-adv.wb-log-compact-hint {
+    display: none;
+}
+.wb-log-adv.wb-log-compact-group-title {
+    font-size: var(--wb-font-xs);
+    margin: 4px 0 2px;
+}
+.wb-log-adv.wb-log-compact-chip {
+    padding: 0 5px;
+    font-size: 11px;
+}
+
+
 /* 标题行两个过滤 chip：天蓝=未点亮，薄荷=点亮 */
 .wb-log-chip {
     border: 1px solid var(--wb-color-accent-sky-ink);
@@ -2869,7 +2998,7 @@ body.wb-era-4 {
     min-height: 20px;
     padding: 0 9px;
     border-radius: 6px;
-    font-size: var(--wb-font-xs);
+    font-size: 12px;
     color: var(--wb-color-text-primary);
     white-space: nowrap;
     cursor: pointer;
@@ -2938,12 +3067,18 @@ body.wb-era-4 {
 
 /* Item 552（D3）：高级设置浮层。羊皮纸白底圆角，标题 + 说明 + 还原默认，分组 chips 多选。
    绝对定位在 #eventlog 内，超出面板框可滚动（overflow-y），免得被 overflow:hidden 裁掉内容。 */
+/* Item 552（D3 返工，第三次）：浮层已移到 #eventlog 外面（eventlog.html 里挪到 body 层级），
+   并用 position: fixed —— 这样它彻底不在 .wb-log 的 mask 与 overflow 之下，
+   上一版「只摘 mask」实测没用：像素带扫显示 y=40..280 白底 248、y=320 起掉到 39/53/102
+   （游戏画面），说明裁它的是面板自己的框，不是 mask。定位仍由 Java 按面板 rect 写 inline，
+   这里的 top/left 只是模板里的初值。 */
 .wb-log-adv {
     display: none;
-    position: absolute;
-    top: 17px;
-    left: 6px;
-    right: 6px;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: auto;
+    /* Item 552：高度改由 Java 按视口算后写进 inline style，这里不再用 bottom 约束（避免 top+bottom+height 三重约束打架）。 */
     z-index: 21;
     box-sizing: border-box;
     padding: 10px;
@@ -2953,38 +3088,60 @@ body.wb-era-4 {
     background-image: var(--wb-paper-fiber);
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
     overflow-y: auto;
+    overflow-x: hidden;
 }
 .wb-log-adv.wb-open {
     display: block;
 }
+/* Item 552：浮层打开时面板不再裁切，浮层才能长到视口底部把 chip 露出来（高度由 Java 按视口算）。 */
+/* Item 552（D3 返工）：打开态只做两件事——① 面板不再裁（浮层已挪到面板外，这条是保险）；
+   ② mask 摘掉（面板自身的默认态渐隐不该糊到浮层落点上）。面板高度不动，默认态排版照旧。 */
+.wb-log.wb-adv-open {
+    overflow-x: visible;
+    overflow-y: visible;
+    /* 不用 none：AUI 的 mask 只吃 linear-gradient，写成「全程不透明」的同一语法最稳，
+       效果等价于摘掉渐隐，但不会踩解析分支。 */
+    mask-image: linear-gradient(180deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 1) 100%);
+}
 .wb-log-adv-head {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
     margin-bottom: 4px;
 }
 .wb-log-adv-title {
-    font-size: var(--wb-font-xs);
+    font-size: var(--wb-font-body);
     font-weight: 700;
     color: var(--wb-color-text-primary);
+    white-space: nowrap;
+    flex: 0 0 auto;
 }
 .wb-log-adv-desc {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-secondary);
+    white-space: normal;
+    flex: 0 0 auto;
 }
 .wb-log-adv-restore {
-    margin-left: auto;
-    font-size: 0.82em;
+    margin-top: 2px;
+    align-self: flex-start;
+    /* Item 552：窄浮层里别把按钮压成竖排 —— 给足最小宽度并禁止收缩。 */
+    min-width: 48px;
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-accent-sky-ink);
-    cursor: pointer;
+    white-space: nowrap;
 }
 .wb-log-adv-hint {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-tertiary);
     margin-bottom: 8px;
+    white-space: normal;
 }
 .wb-log-adv-group-title {
-    font-size: 0.82em;
+    font-size: var(--wb-font-sm);
     color: var(--wb-color-text-secondary);
     margin: 6px 0 4px;
 }
@@ -2999,7 +3156,7 @@ body.wb-era-4 {
     padding: 1px 6px;
     border: 1px solid var(--wb-color-text-tertiary);
     border-radius: 6px;
-    font-size: 0.82em;
+    font-size: 12px;
     color: var(--wb-color-text-secondary);
     cursor: pointer;
 }

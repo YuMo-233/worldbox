@@ -14,6 +14,7 @@ BUILD_DIR="${VB_OUT_DIR:-build}"
 RESULT="$BUILD_DIR/item552-scales-readings.txt"
 AUI_PY="$HERE/../../aui_dom.py"
 CROP_PY="$HERE/../../crop_png.py"
+STATS_PY="$HERE/../../png_stats.py"
 SEED="${SEED_ARG:-20261206}"
 CLIENT_LANG="${LANG_ARG:-zh_cn}"
 WORLD="item552"
@@ -83,6 +84,9 @@ dom_text(){ local tag="$1" sel="$2" out
 dom_class(){ local tag="$1" sel="$2" out
   out=$(python3 "$AUI_PY" attrs "$sel" 2>/dev/null | sed -n "s/^class=//p" | head -1)
   note "  $tag class $sel ${out:-没读到}"; }
+dom_css(){ local tag="$1" sel="$2" prop="$3" out
+  out=$(python3 "$AUI_PY" css "$sel" 2>/dev/null | grep -aoE "${prop}: [^;]+" | head -1)
+  note "  $tag 样式 $sel $prop ${out:-没读到}"; }
 dom_count(){ local tag="$1" sel="$2" out n
   out=$(python3 "$AUI_PY" textall "$sel" 2>/dev/null)
   n=$(printf "%s" "$out" | grep -c . || true)
@@ -160,6 +164,13 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   sleep 2
   probe525 "$tag-def" || true
   dom_box "$tag-def" "#eventlog"
+  dom_class "$tag-def" "#eventlog"
+  dom_css "$tag-def" "#log-title-text" "font-size"
+  dom_css "$tag-def" "#day-0" "font-size"
+  dom_css "$tag-def" ".wb-log-row" "padding"
+  dom_css "$tag-def" ".wb-log-row" "border-radius"
+  dom_css "$tag-def" ".wb-log-more" "min-height"
+  dom_css "$tag-def" ".wb-log-text" "line-height"
   dom_text "$tag-def" "#log-tier"
   shot "$tag-default.png"
   read -r EX EY EW EH <<<"$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null | head -1 || echo 0 0 0 0)"
@@ -176,7 +187,31 @@ run_tier(){ # <tag> <guiScale> <winW> <winH>
   dom_text "$tag-adv" "#log-adv-restore"
   dom_box "$tag-adv" "#log-adv-restore"
   dom_count "$tag-adv" ".wb-log-adv-chip"
+  probe525 "$tag-adv" || true
   shot "$tag-adv.png"
+  # Item 552（D3 返工）：像素级验证浮层下半截没被容器 mask 渐隐掉。
+  # 上一版踩的坑：.wb-log 上有 mask-image（78% 以下淡到 0 alpha），浮层是它的子元素，
+  # DOM 几何全绿（chips shown=18、last=280 都 PASS），但像素上下半截全透明、chips 一个看不见。
+  # 办法：在浮层左侧内边距里取两段纯底色竖条（上 20% / 下 88%，都不压字），
+  # 底色不该有上下差异；一旦下半截被渐隐，下条会露出背后的游戏画面，两段均值就拉开。
+  read -r AX AY AW AH <<<"$(python3 "$AUI_PY" borderbox "#log-adv" 2>/dev/null | head -1 || echo 0 0 0 0)"
+  if [ "${AW:-0}" -gt 12 ] 2>/dev/null && [ "${AH:-0}" -gt 20 ] 2>/dev/null; then
+    # borderbox 给 GUI 坐标，crop_png --rect 要设备像素：按档位 guiScale 放大。
+    SC=${g:-0}
+    [ "$SC" -gt 0 ] 2>/dev/null || { case "$w" in 85[0-9]*) SC=2;; *) SC=3;; esac; }
+    [ "$SC" -gt 0 ] 2>/dev/null || SC=2
+    DX=$((AX * SC)); DY=$((AY * SC)); DW=$((AW * SC)); DH=$((AH * SC)); BW=$((3 * SC)); BH=$((6 * SC))
+    PY1=$((DY + DH * 18 / 100)); PY2=$((DY + DH * 84 / 100))
+    python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-top-$tag.png" \
+      --rect "$((DX + 2 * SC)),$PY1,$BW,$BH" >/dev/null 2>&1 || true
+    python3 "$CROP_PY" --in "$OUT/$tag-adv.png" --out "$BUILD_DIR/.px-bot-$tag.png" \
+      --rect "$((DX + 2 * SC)),$PY2,$BW,$BH" >/dev/null 2>&1 || true
+    PT=$(python3 "$STATS_PY" "$BUILD_DIR/.px-top-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
+    PB=$(python3 "$STATS_PY" "$BUILD_DIR/.px-bot-$tag.png" 2>/dev/null | grep -aoE "meanRGB=\([0-9.]+,[0-9.]+,[0-9.]+\)" | head -1 | tr -dc "0-9,." | sed -E "s/\.[0-9]+//g")
+    note "  probe $tag-adv LOG-ADV-PIXEL guiScale=$SC box=${AX},${AY},${AW},${AH} top=${PT:-n} bottom=${PB:-n}"
+  else
+    note "  probe $tag-adv LOG-ADV-PIXEL top=n bottom=n"
+  fi
 }
 note "==== Item 552：事件日志三档缩放布局实拍（2x / 3x / 自动） ===="
 run_tier tier-2 2 1536 864
