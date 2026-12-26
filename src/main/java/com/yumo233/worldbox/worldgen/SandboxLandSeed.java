@@ -83,6 +83,18 @@ public final class SandboxLandSeed {
     /** 水体列数下限：与 g179 门禁的 WATER_COLUMN_MIN 同口径（地表零点低于海平面的列算有水）。 */
     private static final int WATER_COLUMN_MIN = 5;
 
+    /**
+     * 全盘地表高度上限：relief 门禁用 WORLD_SURFACE 量全盘，要求无山高过 y=95。
+     * 选种阶段用粗步长抽样验全盘，避免挑中的种子在 relief 那一关翻车。
+     */
+    private static final int BOARD_MAX_Y = 95;
+
+    /** 全盘高度抽样步长（方块）：512² 全盘按 8 步长是 4 万列，够抓住高山。 */
+    private static final int BOARD_STRIDE = 8;
+
+    /** 全盘高度抽样半径：沙盘棋盘半边长（size/2），覆盖 512 与 1024 两档。 */
+    private static final int BOARD_HALF = 512;
+
     /** 挑选结果按 JVM 缓存：确定性选种，同一次进程里挑一次就够，34 个用例共享。 */
     private static volatile LandSeed cached;
 
@@ -107,6 +119,7 @@ public final class SandboxLandSeed {
         int rejectedWater = 0;
         int rejectedLand = 0;
         int rejectedRun = 0;
+        int rejectedPeak = 0;
         for (int k = 0; k < SEED_MAX_ROLL; k++) {
             long candidate = SEED_BASE + k * SEED_STEP;
             var generator = new SandboxChunkGenerator(biomeSource, settings);
@@ -169,10 +182,16 @@ public final class SandboxLandSeed {
                 rejectedRun++;
                 continue;
             }
+            // 3) 全盘地表高度：不能有无山高过 y=95（relief 门禁用 WORLD_SURFACE 量全盘）。
+            int boardMax = scanBoardMaxY(randomState.router().finalDensity());
+            if (boardMax > BOARD_MAX_Y) {
+                rejectedPeak++;
+                continue;
+            }
             LandSeed result = new LandSeed(candidate, ratio, water);
             cached = result;
-            LOGGER.info("[worldbox-gametest] 选中种子={} 陆地占比={} 水体列={} p90={}（候选轮次 {}，被水体拒 {}，被陆地拒 {}，被贴片拒 {}）",
-                    candidate, ratio, water, p90, k, rejectedWater, rejectedLand, rejectedRun);
+            LOGGER.info("[worldbox-gametest] 选中种子={} 陆地占比={} 水体列={} p90={} 全盘最高={}（候选轮次 {}，被水体拒 {}，被陆地拒 {}，被贴片拒 {}，被高峰拒 {}）",
+                    candidate, ratio, water, p90, boardMax, k, rejectedWater, rejectedLand, rejectedRun, rejectedPeak);
             return result;
         }
         throw new IllegalStateException("找不到同时满足陆地占比≥" + LAND_RATIO_MIN
@@ -212,6 +231,47 @@ public final class SandboxLandSeed {
         }
         runsOut.sort(Integer::compareTo);
         return runsOut.get((int) (runsOut.size() * 0.9));
+    }
+
+    /**
+     * 全盘地表最高点的粗抽样：对每列用密度二分求 yStar（地表零点），取最大。
+     *
+     * <p>沙盘 final_density 对 y 单调递减（高度梯度主导），二分可靠；只按 BOARD_STRIDE 抽样，
+     * 512² 全盘是 4 万列，够抓住高山又不拖慢选种。relief 门禁用 WORLD_SURFACE 量全盘，
+     * 这里只是提前把「全盘无山高过 95」的种子挑出来。</p>
+     */
+    private static int scanBoardMaxY(DensityFunction density) {
+        int max = 0;
+        for (int z = -BOARD_HALF; z <= BOARD_HALF; z += BOARD_STRIDE) {
+            for (int x = -BOARD_HALF; x <= BOARD_HALF; x += BOARD_STRIDE) {
+                int y = columnSurfaceY(density, x, z);
+                if (y > max) {
+                    max = y;
+                }
+            }
+        }
+        return max;
+    }
+
+    /** 二分求一列的地表零点 y（密度从 + 变 - 的分界）；找不到（全空）返回 -1。 */
+    private static int columnSurfaceY(DensityFunction density, int x, int z) {
+        int lo = 0;
+        int hi = 160;
+        if (density.compute(new DensityFunction.SinglePointContext(x, lo, z)) < 0.0) {
+            return -1;
+        }
+        if (density.compute(new DensityFunction.SinglePointContext(x, hi, z)) >= 0.0) {
+            return hi;
+        }
+        while (lo + 1 < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (density.compute(new DensityFunction.SinglePointContext(x, mid, z)) >= 0.0) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
     }
 
     /** 陆地群系：路径里不含 ocean、也不是 river。 */
