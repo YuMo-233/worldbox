@@ -277,6 +277,14 @@ god_hitbox() { # id -> "cx cy"（屏幕坐标）
       awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" \
         'BEGIN { printf "%d %d\n", int(x + w/2 + 0.5), int(y + h/2 + 0.5) }'
       ;;
+    god-brush-*|god-settings-toggle|god-collapse|god-pin|god-btn-*)
+      # Item 684：元素按钮 / 设置开关都是 wb-god-btn，探针里 el=wb-god-btn:<id>，跟能力格同一套路。
+      local r
+      r=$(rect_of "wb-god-btn:$1") || return 1
+      set -- $r
+      awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" \
+        'BEGIN { printf "%d %d\n", int(x + w/2 + 0.5), int(y + h/2 + 0.5) }'
+      ;;
     *) return 1 ;;
   esac
 }
@@ -1027,6 +1035,74 @@ else
   note "FAIL C 点着的格数不是正数（实得 ${FIRE_N:-空}）"
 fi
 shot "god-panel-fire"
+
+echo "== 断言 E：上帝面板补的元素画笔入口（Item 684） =="
+# 这一段只探针/拍照，不落块：证据来自 RECT 命中框、面板 [god-brush] 读数与元素画笔回执行，
+# 不再比像素。元素画笔入口分三层，逐层验收：
+#   1) 分类 tab「元素」→ 分组日志自报 分类=ELEMENT（wait_god_category 只认大写）；
+#   2) 能力格 god-cell-element-paint → 探针 el=wb-god-cell:god-cell-element-paint 有命中框；
+#   3) 次级层里的五个元素按钮 → 点设置开关翻开次级层（GodPanel 里 settingsShown 闸），
+#      探针里 el=wb-god-btn:god-brush-e-<元素> 五条全在（水/岩浆/沙/冰/毒，DEFAULT == WATER）。
+E_MARK=$(client_log | wc -l)
+cli "/worldbox view force overview" >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq "视角段=OVERVIEW" && break
+  sleep 1
+done
+wait_panel_ready E
+tap_elem "god-cat-element" "元素 tab"
+wait_god_category ELEMENT 20 || note "  【提示】分类没等到 ELEMENT（下面只按探针与回执行判断）"
+if probe_rects; then
+  note "  画笔段元素 tab 命中框：$(rect_lines | grep -aoE "el=wb-god-cat:god-cat-element[^ ]*" | sort -u | tr "\n" " ")"
+fi
+E_CELL_RECT=$(rect_of "wb-god-cell:god-cell-element-paint" 2>/dev/null || true)
+if [ -n "${E_CELL_RECT:-}" ]; then
+  note "PASS E 元素画笔能力格有命中框（$E_CELL_RECT）"
+else
+  note "FAIL E 元素画笔能力格没读到命中框（探针里查不到 wb-god-cell:god-cell-element-paint）"
+fi
+# 次级层合上时元素行不收命中框（GodPanel.cacheBoxes 的 settingsShown 闸），先翻开放框再拍特写。
+tap_elem "god-settings-toggle" "设置开关（翻开笔刷次级层）"
+sleep 2
+probe_rects || note "  【提示】画笔段翻次级层后探针没拿到快照"
+E_ELEMENTS=$(rect_lines | grep -aoE "el=wb-god-btn:god-brush-e-[a-z]+" | sed "s/^el=wb-god-btn://;s/^god-brush-e-//" | sort -u | tr "\n" " " | sed "s/ $//")
+E_ELEMENT_N=$(printf "%s" "${E_ELEMENTS:-}" | grep -aoE "[a-z]+" | wc -l | tr -d " ")
+note "  画笔段元素按钮命中框条数=$E_ELEMENT_N（元素=$E_ELEMENTS）"
+if [ "$E_ELEMENT_N" = "5" ]; then
+  note "PASS E 五个元素按钮命中框齐全（$E_ELEMENTS）"
+else
+  note "FAIL E 元素按钮命中框不是 5 条（实得 ${E_ELEMENT_N:-0} 条：$E_ELEMENTS）"
+fi
+shot "god-panel-element"
+# 特写：按五个元素按钮的外接框裁，证明元素行就在面板里且不被别的 UI 压住。
+E_BBOX=$(rect_lines | grep -aoE "el=wb-god-btn:god-brush-e-[a-z]+ +[0-9]+ [0-9]+ [0-9]+ [0-9]+" | grep -aoE "[0-9]+ [0-9]+ [0-9]+ [0-9]+" | awk 'BEGIN{min_x=1e9;min_y=1e9;max_x=-1;max_y=-1}{x=$1;y=$2;x2=$3;y2=$4;if(x<min_x)min_x=x;if(y<min_y)min_y=y;if(x2>max_x)max_x=x2;if(y2>max_y)max_y=y2}END{if(max_x<0)exit 1;printf "%d %d %d %d\n", min_x, min_y, max_x - min_x, max_y - min_y}')
+if [ -n "${E_BBOX:-}" ]; then
+  crop_closeup god-panel-element-brush-row "$OUT/god-panel-element.png" "$(gui_scale)" $E_BBOX || note "  【提示】元素行特写没裁出来（上面整图仍然在）"
+fi
+# 点一下元素按钮，面板自报 [god-brush] 读数与选中高亮（不落块）。
+E_BRUSH_MARK=$(client_log | wc -l)
+tap_elem "god-brush-e-water" "水元素按钮"
+E_BRUSH_LINE=$(client_log | tail -n +$((E_BRUSH_MARK + 1)) | grep -a "\[god-brush\]" | tail -1 | sed "s/^.*\[worldbox\] //")
+note "  画笔段笔刷读数：${E_BRUSH_LINE:-（没打新行）}"
+if printf "%s" "${E_BRUSH_LINE:-}" | grep -q "element=water"; then
+  note "PASS E 元素按钮点得动，面板自报 element=water"
+else
+  note "FAIL E 元素按钮点了没报 element=water（实得：$E_BRUSH_LINE）"
+fi
+# 元素画笔落点：点能力格武装瞄准 → 点世界 → 服务端 [worldbox] god panel 元素 … 回执（只在要确认时出现，ELEMENT_PAINT 非 confirm，应直接有 ok=）。
+E_ARM_MARK=$(client_log | wc -l)
+# tap_elem 点完能力格会自动按 aim_land_if_armed 在世界里左键落点（ELEMENT_PAINT 非 confirm，不需要点确认条）。
+tap_elem "god-cell-element-paint" "元素画笔能力格（武装瞄准 + 世界落点）"
+sleep 2
+E_OK=$(any_log | grep -a "god panel element.paint" | tail -5)
+note "  画笔段元素画笔回执：${E_OK:-（没有 ok=true 的回执）}"
+if printf "%s" "$E_OK" | grep -aq "ok=true"; then
+  note "PASS E 元素画笔在世界上落了块（服务端回执 ok=true）"
+else
+  note "FAIL E 元素画笔没拿到 ok=true 回执"
+fi
+shot "god-panel-element-after"
+# 判据汇总：由 gate 从下面这些 note 行里读数（只加判据，不改既有判据）。
 
 echo "== 断言 D：3D（近景）段的 9 格快捷栏 =="
 # 近景段：只该画 9 格快捷栏（分类 tab 与全部按钮都不画），数字键 1~9 只选中、左键点同一格才执行。
