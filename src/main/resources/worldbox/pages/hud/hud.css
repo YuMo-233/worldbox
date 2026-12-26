@@ -1503,11 +1503,18 @@ body.form-hidden #selpanel {
     padding: 0 2px;
 }
 
-/* 能力一行：每个 28×28，一格一个短标签 */
+/* 能力一行：每个 28×28，一格一个短标签。
+   缺陷14：原来格子行是普通 flex（3 格约 84px），外层 .wb-god-main 用 space-between
+   把格子压左、工具钮压右，中间留一大片空白。改成占满剩余宽度 + 格间均分，
+   空白被摊进格间，图标行不再左侧挤一团、右侧空一大块。 */
 .wb-god-grid {
     display: flex;
     flex-direction: row;
     gap: 2px;
+    /* 占满 .wb-god-main 里除工具钮外的剩余宽度，格子按 space-evenly 均分，右侧不再留空。 */
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: space-evenly;
 }
 
 /* Item 261：「撤销」与「铲平」之间的空档 —— 原来两格只隔 4px（.wb-god-grid 的 gap），
