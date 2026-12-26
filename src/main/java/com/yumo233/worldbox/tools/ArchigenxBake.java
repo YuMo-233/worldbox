@@ -16,23 +16,24 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import com.yumo233.worldbox.build.BlueprintSeeds;
+import com.yumo233.worldbox.build.HouseTypeCatalog;
 
 /**
- * Item 529 预烘焙工具（云端专用，仿 {@link ArchigenxBench} 的 JavaExec 链路，本机不起 JVM 别跑）：
- * 离线用 {@code Generator.blueprint} 把 {@link BlueprintSeeds#all()} 覆盖的全部 (tier,index)
- * 户型烘成资源 JSON，打进 jar 后运行时只读、零 ONNX 推理。
+ * Item 687 预烘焙工具（云端专用，仿 {@link ArchigenxBench} 的 JavaExec 链路，本机不起 JVM 别跑）：
+ * 离线用 {@code Generator.blueprint} 把 {@link BlueprintSeeds#allFull()} 覆盖的全矩阵
+ * (group 群系组 × tier × typeOrdinal 建筑类型 × index) 各自独立户型烘成资源 JSON，
+ * 打进 jar 后运行时只读、零 ONNX 推理。
  *
  * <p>输出（outDir，默认 {@code build/archigenx-blueprints}）：</p>
  * <ul>
  *   <li>{@code bp-<seed>.json}——每户型的蓝图 JSON 数组（Gson 序列化，确定性，两次跑字节一致）；</li>
  *   <li>{@code index.json}——烘焙清单：schema / seed 公式 / 各 tier 容量 / 每条目的
- *       tier、index、seed、文件路径、sha256、字节数、块数、buildingType 标签。
+ *       group、tier、typeOrdinal、index、seed、文件路径、sha256、字节数、块数、buildingType 标签。
  *       清单确定性排序、无时间戳，是确定性门禁的基准。</li>
  * </ul>
  *
- * <p>buildingType 标签对齐 Item 534 类型目录：AI 引擎按 (tier,index) 产户型、不分建筑类型，
- * 烘焙出的屋型一律是住宅（residential）；市政/餐饮/生活类是分区语义（分区层建造），
- * 不进本烘焙库。</p>
+ * <p>buildingType 标签对齐 Item 534/687 类型目录：每条目按自身 typeOrdinal 打标签
+ * （0=residential、1=civic、2=dining、3=living），四类各自独立烘焙、种子不共用。</p>
  *
  * <p>任何户型生成失败、蓝图为空、或输出无法写出：打 BAKE FAIL 并退出码 1，CI 直接红。
  * CI 日志认 BAKE 行；门禁另有「两次烘焙字节一致」与「仓库内产物与重烘焙字节一致」两道。</p>
@@ -47,14 +48,16 @@ public final class ArchigenxBake {
     private static final String SUFFIX = ".json";
     private static final String INDEX_NAME = "index.json";
 
-    /** 屋型建筑类型标签（对齐 Item 534 HouseTypeCatalog.BuildingType 词汇表）。 */
-    private static final String BUILDING_TYPE_RESIDENTIAL = "residential";
+    /** 建筑类型名（typeOrdinal → 小写名），对齐 HouseTypeCatalog.BuildingType 词汇表。 */
+    private static String buildingTypeName(int typeOrdinal) {
+        return HouseTypeCatalog.BuildingType.values()[typeOrdinal].name().toLowerCase(java.util.Locale.ROOT);
+    }
 
     private ArchigenxBake() {}
 
     public static void main(String[] args) {
         Path outDir = Path.of(args.length > 0 ? args[0] : "build/archigenx-blueprints");
-        System.out.println("BAKE start: out=" + outDir + " entries=" + BlueprintSeeds.count());
+        System.out.println("BAKE start: out=" + outDir + " entries=" + BlueprintSeeds.countFull());
         System.out.flush();
 
         // 纯 JavaExec 里没有 FML 的 mod 加载期。blueprint(seed) 是纯 ONNX，不读 MC registry，
@@ -80,7 +83,7 @@ public final class ArchigenxBake {
         List<JsonObject> entries = new ArrayList<>();
         long totalBytes = 0;
         long tAll = System.nanoTime();
-        for (BlueprintSeeds.Entry e : BlueprintSeeds.all()) {
+        for (BlueprintSeeds.FullEntry e : BlueprintSeeds.allFull()) {
             long t0 = System.nanoTime();
             try {
                 JsonArray bp = Generator.blueprint(e.seed());
@@ -96,17 +99,20 @@ public final class ArchigenxBake {
                 totalBytes += bytes.length;
 
                 JsonObject entry = new JsonObject();
+                entry.addProperty("group", e.group());
                 entry.addProperty("tier", e.tier());
+                entry.addProperty("typeOrdinal", e.typeOrdinal());
                 entry.addProperty("index", e.index());
                 entry.addProperty("seed", e.seed());
                 entry.addProperty("file", RESOURCE_SUBDIR + "/" + file.getFileName().toString());
                 entry.addProperty("sha256", sha256Hex(bytes));
                 entry.addProperty("bytes", bytes.length);
                 entry.addProperty("blocks", bp.size());
-                entry.addProperty("buildingType", BUILDING_TYPE_RESIDENTIAL);
+                entry.addProperty("buildingType", buildingTypeName(e.typeOrdinal()));
                 entries.add(entry);
 
-                System.out.println("BAKE tier=" + e.tier() + " index=" + e.index() + " seed=" + e.seed()
+                System.out.println("BAKE group=" + e.group() + " tier=" + e.tier() + " type=" + e.typeOrdinal()
+                        + " index=" + e.index() + " seed=" + e.seed()
                         + " blocks=" + bp.size() + " bytes=" + bytes.length
                         + " ms=" + (System.nanoTime() - t0) / 1_000_000L);
             } catch (Throwable th) {
@@ -119,13 +125,14 @@ public final class ArchigenxBake {
             System.out.flush();
         }
 
-        // index.json：确定性排序（按 all() 的 tier/index 升序）+ 无时间戳，保证两次烘焙字节一致。
+        // index.json：确定性排序（按 allFull() 插入序：可达通道→连续性通道→覆盖填充）+ 无时间戳，保证两次烘焙字节一致。
         JsonObject index = new JsonObject();
-        index.addProperty("schema", 1);
-        index.addProperty("item", "529");
+        index.addProperty("schema", 2);
+        index.addProperty("item", "687");
         index.addProperty("seedBase", BlueprintSeeds.SEED_BASE);
         index.addProperty("seedFormula",
-                "splitmix64(SEED_BASE ^ (A*tier), A*index_mod_cap)，A=0x9E3779B97F4A7C15，见 BlueprintSeeds.seed");
+                "splitmix64(SEED_BASE + A*(group*4+tier) + C1*(typeOrdinal*16+index_mod_cap))，A=0x9E3779B97F4A7C15，C1=0xBF58476D1CE4E5B9，见 BlueprintSeeds.seedFull");
+        index.addProperty("groupCount", BlueprintSeeds.GROUP_COUNT);
         index.addProperty("capSource", "CityPlots.HOUSE_CAP");
         JsonObject caps = new JsonObject();
         for (int tier = BlueprintSeeds.MIN_TIER; tier <= BlueprintSeeds.MAX_TIER; tier++) {
@@ -134,7 +141,7 @@ public final class ArchigenxBake {
         index.add("cap", caps);
         index.addProperty("total", entries.size());
         index.addProperty("buildingTypeNote",
-                "AI 屋型均为 residential；civic/dining/living 为分区层语义（对齐 Item 534 类型目录），不进烘焙库");
+                "Item 687 全矩阵：group(群系组)×tier×typeOrdinal(0住宅/1市政/2餐饮/3生活)×index 各自独立烘焙，buildingType 为该条目建筑类型标签");
         JsonArray arr = new JsonArray();
         for (JsonObject entry : entries) {
             arr.add(entry);

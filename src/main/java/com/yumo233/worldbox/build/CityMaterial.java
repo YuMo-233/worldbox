@@ -144,6 +144,31 @@ public final class CityMaterial {
     private static final BlockState JUNGLE_LOG_Y = Blocks.JUNGLE_LOG.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
 
+    /** Item 687：平原（橡木）原木柱（axis=y）。 */
+    private static final BlockState PLAINS_LOG_Y = Blocks.OAK_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：森林（橡木）原木柱（axis=y）。 */
+    private static final BlockState FOREST_LOG_Y = Blocks.OAK_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：针叶林（云杉）原木柱（axis=y）。 */
+    private static final BlockState TAIGA_LOG_Y = Blocks.SPRUCE_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：雪原（云杉）原木柱（axis=y）。 */
+    private static final BlockState SNOWY_LOG_Y = Blocks.SPRUCE_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：沼泽（红树木）原木柱（axis=y）。 */
+    private static final BlockState SWAMP_LOG_Y = Blocks.MANGROVE_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：樱花林（樱花木）原木柱（axis=y）。 */
+    private static final BlockState CHERRY_LOG_Y = Blocks.CHERRY_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：大型针叶林（云杉）原木柱（axis=y）。 */
+    private static final BlockState OLDGROWTH_LOG_Y = Blocks.SPRUCE_LOG.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    /** Item 687：蘑菇空岛（红色巨型菌，用绯红菌柄）。 */
+    private static final BlockState MUSHROOM_LOG_Y = Blocks.CRIMSON_STEM.defaultBlockState()
+            .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+
     public static Palette of(int tier) {
         return switch (CityLayout.clampTier(tier)) {
             case 1 -> TIER1;
@@ -156,7 +181,7 @@ public final class CityMaterial {
     /**
      * Item 528：按房屋模板 id 派生调色板。
      *
-     * <p>模板 id 为 {@link BiomeHouseStyle#BIRCH}/{@link BiomeHouseStyle#JUNGLE}（或调用方以后加的新群系模板）时，
+     * <p>模板 id 为群系专属模板（birch/jungle 及 Item 687 新增群系）时，
      * 在 {@link #of(int)} 的 tier 调色板基础上覆盖全部木料族字段：墙面/地板/墙柱换成本群系木种，
      * 角柱用本群系原木，门窗栅栏用本群系木种，屋顶用本群系楼梯；其余（地基/道路/广场点缀/窗玻璃/照明/地面/宫殿）
      * 保持 tier 调色板不动。其余模板 id（含 null）原样返回 tier 调色板。</p>
@@ -215,9 +240,64 @@ public final class CityMaterial {
                         base.palaceWall(),
                         base.palaceAccent());
             }
+            // Item 687 全量叠加：新群系专属调色板分支。
+            case BiomeHouseStyle.PLAINS -> { return wood(base, Blocks.OAK_PLANKS.defaultBlockState(), Blocks.STRIPPED_OAK_LOG.defaultBlockState(), PLAINS_LOG_Y,
+                    Blocks.OAK_STAIRS.defaultBlockState(), Blocks.OAK_DOOR.defaultBlockState(),
+                    Blocks.OAK_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.FOREST -> { return wood(base, Blocks.OAK_PLANKS.defaultBlockState(), Blocks.STRIPPED_OAK_LOG.defaultBlockState(), FOREST_LOG_Y,
+                    Blocks.OAK_STAIRS.defaultBlockState(), Blocks.OAK_DOOR.defaultBlockState(),
+                    Blocks.OAK_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.TAIGA -> { return wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), TAIGA_LOG_Y,
+                    Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
+                    Blocks.SPRUCE_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.SNOWY -> { return wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), SNOWY_LOG_Y,
+                    Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
+                    Blocks.SPRUCE_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.SWAMP -> { return wood(base, Blocks.MANGROVE_PLANKS.defaultBlockState(), Blocks.STRIPPED_MANGROVE_LOG.defaultBlockState(), SWAMP_LOG_Y,
+                    Blocks.MANGROVE_STAIRS.defaultBlockState(), Blocks.MANGROVE_DOOR.defaultBlockState(),
+                    Blocks.MANGROVE_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.CHERRY -> { return wood(base, Blocks.CHERRY_PLANKS.defaultBlockState(), Blocks.STRIPPED_CHERRY_LOG.defaultBlockState(), CHERRY_LOG_Y,
+                    Blocks.CHERRY_STAIRS.defaultBlockState(), Blocks.CHERRY_DOOR.defaultBlockState(),
+                    Blocks.CHERRY_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.OLDGROWTH -> { return wood(base, Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState(), OLDGROWTH_LOG_Y,
+                    Blocks.SPRUCE_STAIRS.defaultBlockState(), Blocks.SPRUCE_DOOR.defaultBlockState(),
+                    Blocks.SPRUCE_FENCE.defaultBlockState()); }
+            case BiomeHouseStyle.MUSHROOM -> { return wood(base, Blocks.CRIMSON_PLANKS.defaultBlockState(), Blocks.STRIPPED_CRIMSON_STEM.defaultBlockState(), MUSHROOM_LOG_Y,
+                    Blocks.CRIMSON_STAIRS.defaultBlockState(), Blocks.CRIMSON_DOOR.defaultBlockState(),
+                    Blocks.CRIMSON_FENCE.defaultBlockState()); }
+            // 沙漠/恶地/河/滩：不做木族覆盖（沙漠用砂岩系、恶地用陶瓦系、河/滩沿用 tier 调色板），
+            // 风格差异已由各自烘焙模板（desert/badlands/river/beach.json）的屋顶/立面材料体现。
             default -> {
                 return base;
             }
         }
+    }
+
+    /**
+     * Item 687：群系木族调色板工厂——墙面/地板/墙柱换本群系木种，角柱用本群系原木（axis=y），
+     * 楼梯/门/栅栏用本群系木种；其余字段保持 tier 调色板。
+     */
+    private static Palette wood(Palette base, BlockState plank, BlockState strippedLog, BlockState logY,
+                                BlockState stair, BlockState door, BlockState fence) {
+        return new Palette(base.foundation(),
+                plank, plank, plank,
+                strippedLog,
+                logY,
+                base.road(),
+                base.street(),
+                base.ring(),
+                base.alley(),
+                base.plazaAccent(),
+                plank,
+                stair,
+                door,
+                base.window(),
+                fence,
+                base.light(),
+                base.groundTop(),
+                base.retaining(),
+                base.slope(),
+                base.palaceWall(),
+                base.palaceAccent());
     }
 }
