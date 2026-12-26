@@ -49,7 +49,7 @@ public class CreatureMobRenderer extends MobRenderer<CreatureEntity, EntityModel
     @Override
     public void render(CreatureEntity entity, float entityYaw, float partialTick,
                        PoseStack poseStack, MultiBufferSource bufferSource, int packedLight) {
-        if (CreatureRenderSuppression.hideCreatures()) {
+        if (CreatureRenderSuppression.shouldHide(entity)) {
             return;
         }
         super.render(entity, entityYaw, partialTick, poseStack, bufferSource, packedLight);

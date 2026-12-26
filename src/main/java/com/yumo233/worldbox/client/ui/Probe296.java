@@ -102,6 +102,14 @@ public final class Probe296 {
                                             IntegerArgumentType.getInteger(context, "on") != 0);
                                     return 1;
                                 })))
+                // Item 548 场景隔离：按实体类型 id 隐藏（逗号分隔；空串 = 清空）。门禁 on 帧只留目标物种。
+                .then(Commands.literal("renderhide")
+                        .then(Commands.argument("ids", StringArgumentType.greedyString())
+                                .executes(context -> {
+                                    renderHide(context.getSource(),
+                                            StringArgumentType.getString(context, "ids"));
+                                    return 1;
+                                })))
                 // Item 525：名字样式规则自检（固定样例，不吃世界种子的随机名字）
                 .then(Commands.literal("style").executes(context -> {
                     style(context.getSource());
@@ -400,5 +408,23 @@ public final class Probe296 {
     private static void renderCreatures(CommandSourceStack source, boolean render) {
         CreatureRenderSuppression.setHideCreatures(!render);
         sim(source, "RENDER-CREATURES hide=" + (render ? 0 : 1));
+    }
+
+    /**
+     * Item 548 场景隔离：整组替换「按类型 id 隐藏」的集合。ids 用逗号分隔、空串表示清空。
+     * 场景脚本拍某物种前把其余物种 + 居民翻进隐藏集合，on 帧就只剩目标那一团。
+     */
+    private static void renderHide(CommandSourceStack source, String ids) {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        if (!ids.trim().equalsIgnoreCase("none")) {
+            for (String part : ids.split(",")) {
+                String s = part.trim();
+                if (!s.isEmpty()) {
+                    list.add(s);
+                }
+            }
+        }
+        CreatureRenderSuppression.setHiddenTypes(list);
+        sim(source, "RENDER-HIDE " + (list.isEmpty() ? "-" : String.join(",", list)));
     }
 }

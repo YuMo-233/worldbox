@@ -111,7 +111,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
     public void render(AbstractResident entity, float entityYaw, float partialTicks, PoseStack poseStack,
             MultiBufferSource bufferSource, int packedLight) {
         // Item 548：画面门禁 off 帧——客户端「不画生物」开关打开时跳过，模拟状态一动不动。
-        if (CreatureRenderSuppression.hideCreatures()) {
+        if (CreatureRenderSuppression.shouldHide(entity)) {
             return;
         }
         ResidentMobRenderer target = this.slimTwin != null && ResidentSkin.skin(entity.getOwnerUuid()).slim()

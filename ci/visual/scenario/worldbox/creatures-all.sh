@@ -451,6 +451,17 @@ for SP in sheep wolf bandit locust rat boar; do
     # 收敛到冻结位，再拍 on，两张才落在同一帧世界状态上。
     srv '/tick freeze'
     sleep 2
+    # Item 548 场景隔离：on 帧只留目标物种。sandbox 模拟层实体 /kill /tp 都动不了，
+    # 只能在渲染层按类型 id 隐藏「其余物种 + 居民」，否则紧簇会被旁边的狼 / 居民污染，
+    # 宽高比量到的是狼的包围盒（locust/rat 红就是这条）。off 帧仍用全局开关，差分=目标。
+    OTHERS=""
+    for OTHER in sheep wolf bandit locust rat boar; do
+        [ "$OTHER" = "$SP" ] && continue
+        OTHERS="${OTHERS:+$OTHERS,}worldbox:${OTHER}_creature"
+    done
+    OTHERS="$OTHERS,worldbox:human_resident"
+    cli "/worldbox probe296 renderhide $OTHERS"
+    sleep 1
     entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
     raw_shot "creature-${SP}-close-on-dup"
@@ -464,6 +475,8 @@ for SP in sheep wolf bandit locust rat boar; do
     raw_shot "creature-${SP}-close-off"
     note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
     cli '/worldbox probe296 rendercreatures 1'
+    # 清掉按物种隐藏：下一轮自己会重设，但这里清干净避免污染其它镜头（居民 / 收尾）。
+    cli '/worldbox probe296 renderhide none'
     sleep 1
     # 解冻：下一轮 spawn 需要世界正常跑（sim tick 1 才刷得动新真身）。
     srv '/tick unfreeze'
