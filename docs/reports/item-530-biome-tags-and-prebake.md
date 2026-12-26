@@ -133,3 +133,11 @@
 - 视觉（run 51459822504）：`shot / visual-shot` 绿，产物 `visual-worldbox-1191`；门禁输出 `[OK] 530 判据过：A 轴模板=['birch','jungle','sand']（互不相同） B 轴模板=['birch','birch']（一致）`。
 - 场景修正：`tools/archigenx_tiers_scene.py` 补 `__main__` 入口、王国正则 `\d+`；`archigenx-tiers-gate.sh` 的 readings 路径改随 `VB_OUT_DIR`。
 
+## 10. 续验收口记录（2026-12-26 云端，head 6f3170f33）
+
+- 基线：rebase 到真实 main `9c33489e2`（含 546 清树修复 #358、686 提速、694），并入 PR #352（345 seed 修复 `35c3a4905`）与 main 最新；零冲突，530 交付物 13 文件齐全。
+- Build & GameTest（run `51866241808`）：build / javap / test-scope / 离线烘焙 / prebake-gate / perf-bench 全绿；**game-test 512 与 1024 两档全绿**（含 `[BiomeStyleBucket]` 全部 PASS、546 的 `city_clears_trees`/`city_clear_restores_original_blocks` 均 PASS）。1024 首跑 `m5_sculpt_resends_heightmap` 单例 flaky，重跑（本 run）转绿。
+- 视觉（run `51865648597`，gate=`archigenx-tiers-gate.sh`）：**门禁 PASS**，`distinct_seeds == houses_placed` 五城全等（12/12、12/12、12/12、4/4、14/14），A 轴 `assert_diff_biome_distinct=true`、B 轴 `assert_same_biome_template_stable=true`，产物 `visual-worldbox-1304`。
+- 判据状态：门禁脚本（`archigenx-tiers-gate.py/.sh`、`archigenx-tiers.sh`）一字未改；仅把 `tools/archigenx_biomes_scene.py` 的 `PER_HOUSE` 解析正则跟进 345 日志格式（新增 `facing=`/`type=`），属数据管道修正，非判据放宽。
+- 亲眼验收：`birch-t3`/`jungle-t3`/`desert-t3` 三套群系材料（白桦/丛林木/沙岩）视觉可辨，`birch-t2`/`birch-t4` 同白桦不同规模；无浮空、无缺贴图、无黑屏。
+
