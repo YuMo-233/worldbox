@@ -845,10 +845,9 @@ public final class GodPanel {
         }
         setLayerSelected(BRUSH_CUSTOM_ID, brushRadius <= 0 && brushAmount <= 0);
         // Item 684：元素行跟着笔刷档一起刷选中色，判据同样读这一行（含 element）。
+        // Item 684：DEFAULT 就是 WATER（枚举不支持别名常量，见 ElementKind.DEFAULT），
+        // 所以这里不能按 DEFAULT 跳过，否则水按钮既没有命中框也没有选中态，玩家点不到水。
         for (ElementKind kind : ElementKind.values()) {
-            if (kind == ElementKind.DEFAULT) {
-                continue;
-            }
             setLayerSelected(elementId(kind), kind == brushElement);
         }
         String dump = brushRadius + "|" + brushAmount + "|" + brushElement.id();
@@ -1215,10 +1214,8 @@ public final class GodPanel {
                     addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
                 }
                 addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
+                // 同上：五个元素一个都不能跳（DEFAULT == WATER）。
                 for (ElementKind kind : ElementKind.values()) {
-                    if (kind == ElementKind.DEFAULT) {
-                        continue;
-                    }
                     addBox(elementId(kind), doc.getElementById(elementId(kind)), dx, dy);
                 }
             }
