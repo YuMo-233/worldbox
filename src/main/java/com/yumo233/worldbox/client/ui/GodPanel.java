@@ -1035,12 +1035,16 @@ public final class GodPanel {
         if (msg == null) {
             return;
         }
-        String text = message.isEmpty() ? "-" : message;
-        // 缺陷严重（视觉挑刺）：回话块固定 104 宽、最多两行（CSS max-height:45 兜底），
-        // Java 侧先截短，长句到 CSS 被裁成半截字也比两行塞不下难看。16 字 = 两行 8 字。
-        if (text.length() > 16) {
-            text = text.substring(0, 15) + "…";
+        // ⑦：无消息时整块隐藏 —— 不再在左下挂一个空黑圆角块 / 占位符（settings-only 态尤其扎眼）。
+        if (message.isEmpty()) {
+            msg.getClassList().add("wb-hidden");
+        } else {
+            msg.getClassList().remove("wb-hidden");
         }
+        // ⑥：不再按固定字数截断。关键坐标（火 / 虫灾的圆心、落点 (X,Z)）都在句首，
+        // AUI 不支持多行省略号（见 hud.css 文件尾说明），交给 CSS 两行 max-height 干净截断：
+        // 内容区 39px 正好两行，第三行整行被裁、裁不出半字，坐标恒在头两行内可见。
+        String text = message;
         if (!text.equals(msg.getTextContent())) {
             msg.setTextContent(text);
         }
