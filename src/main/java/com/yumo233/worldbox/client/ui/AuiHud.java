@@ -190,6 +190,8 @@ public final class AuiHud {
 
     /** 控制条 / 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshControlBoxes()}。 */
     private static final java.util.List<SetupHitTest.Box> CONTROL_BOXES = new java.util.ArrayList<>();
+    /** Item 709：整条控制条的包围盒 {x,y,w,h}，用来把按钮之间那几像素的缝隙也吃掉（null = 没量到）。 */
+    private static volatile double[] ctlRowRect;
     /** Item 412：「速度 ▾」展开态（默认收起，5 档在 #ctl-speed-menu 里挂 wb-hidden）。 */
     private static volatile boolean ctlSpeedOpen;
     /** Item 412：说明行当前是否露出（idle 时不占位）。 */
@@ -245,6 +247,9 @@ public final class AuiHud {
             statusKey = "";
             // 新文档里 #ctl-hint 与 #ctl-speed-menu 都是页面默认的收起态，本侧状态跟着归零再重新对账。
             hintVisible = false;
+            // Item 709：5 档菜单是页面默认收起的，只归零提示行是不够的 —— DOM 被藏了但状态还挂在展开上，
+            // 重建后第一次点「速度 ▾」就什么都不动（死点击），所以这里必须一起归零。
+            ctlSpeedOpen = false;
             // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
             lastHintText = "";
             resetReveal();
@@ -265,9 +270,12 @@ public final class AuiHud {
         applyStatusEra(snapshot);
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         // Item 412：「速度 ▾」按钮上的当前档文本跟着 speed 走（收起时也能一眼看到当前档）。
-        String speedLabel = HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
+        // Item 709：箭头要跟着开合态变，一直是「▾」看不出这档菜单开着还是关着。
+        String speedLabel = HudText.tr(ctlSpeedOpen ? "worldbox.hud.ctl.menu.open" : "worldbox.hud.ctl.menu",
+                speedControlLabel(snapshot.speed()));
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
-                + countdown + "|" + phase + "|" + duration + "|" + speedLabel;
+                + countdown + "|" + phase + "|" + duration + "|" + speedLabel
+                + "|" + (ctlSpeedOpen ? "open" : "closed");
         if (!key.equals(statusKey)) {
             statusKey = key;
             setText(statusDoc, "phase", phase);
@@ -948,8 +956,16 @@ public final class AuiHud {
     private static void refreshControlBoxes() {
         CONTROL_BOXES.clear();
         if (statusDoc == null) {
+            ctlRowRect = null;
             return;
         }
+        // Item 709：整条控制条的包围盒也要量一份 —— 按钮之间的缝隙不该漏到世界上去。
+        // 缝隙只有 2px，手一抖点进去就直接去选城了，这是主人说的「手感很恶心」里最扎手的一条。
+        Element row = statusDoc.getElementById("ctl");
+        Element.DOMRect rowRect = row == null ? null : row.getBoundingClientRect();
+        ctlRowRect = rowRect == null || rowRect.width <= 0 || rowRect.height <= 0
+                ? null
+                : new double[] {rowRect.x, rowRect.y, rowRect.width, rowRect.height};
         for (String id : CONTROL_IDS) {
             Element element = statusDoc.getElementById(id);
             if (element == null || element.getClassList().contains("wb-hidden")) {
@@ -1477,7 +1493,14 @@ public final class AuiHud {
         }
         String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
         if (id == null) {
-            return false;
+            // Item 709：没打在按钮上、但整条控制条那块地方就算命中 —— 按钮之间只剩 2px 缝，
+            // 手抖点到缝里就直接漏到世界（顺手选中城市），这一下必须吃掉、什么也别干。
+            // 整条不在控制条上时才交还原版，别把控制条以外也全吞了。
+            double[] row = ctlRowRect;
+            boolean inRow = row != null
+                    && guiX >= row[0] && guiX < row[0] + row[2]
+                    && guiY >= row[1] && guiY < row[1] + row[3];
+            return inRow;
         }
         if (ControlBar.MENU_TOGGLE.equals(id)) {
             // Item 412：「速度 ▾」只切换 5 档的展开 / 收起，不推任何指令；展开后 5 档命中仍走 ControlBar.command。

@@ -125,7 +125,12 @@ public final class GodLanding {
         if (kind == null) {
             return COLOR_SHAPE;
         }
-        return GodConfirm.needsConfirm(kind) ? COLOR_DANGER : COLOR_SHAPE;
+        // Item 710：破坏类确认条整条删掉，配色只是「这一类动作看着更扎眼」的视觉信号，
+        // 与「要不要确认」无关，所以在这里就地定集合（确认条已随 Item 710 删除）。
+        return switch (kind) {
+            case DISASTER_FIRE, DISASTER_PLAGUE, DISASTER_QUAKE, SETTLE, ORDER_ATTACK -> COLOR_DANGER;
+            default -> COLOR_SHAPE;
+        };
     }
 
     private static void logOnce(String key, String line) {

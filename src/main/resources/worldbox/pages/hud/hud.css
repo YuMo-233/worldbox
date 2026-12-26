@@ -2087,7 +2087,9 @@ body.wb-small-view .wb-god-legend {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: var(--wb-space-1);
+    /* Item 709：间距从 4px 收到 2px —— 4px 的缝手一抖点进去就漏到世界（顺手选中城市）。
+       这里不再用 --wb-space-1（全局档，别的行也在用），只在控制条这一条上压紧。 */
+    gap: 2px;
     pointer-events: none;
 }
 
@@ -2098,7 +2100,9 @@ body.wb-small-view .wb-god-legend {
     justify-content: center;
     /* 真人的鼠标要瞄得住：格子 30×20（旧版 21×12，注入坐标能打中、手点很难）。 */
     /* Item 351：20 → 24px（原高低于点击下限）；字号 11 → 14 键值档。 */
-    min-width: 32px;
+    /* Item 709：宽从 32 加到 36，让文字短的「暂停」档和「8×」档宽一致，免得相邻格子忽宽忽窄。
+       高不能动：24px 是为了让底边落在 50（事件日志顶边），加高会压到日志。 */
+    min-width: 36px;
     height: 24px;
     padding: 0 var(--wb-space-2);
     font-size: var(--wb-font-key);
@@ -2147,7 +2151,8 @@ body.wb-small-view .wb-god-legend {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: var(--wb-space-1);
+    /* Item 709：跟外层控制条同一口径，5 档之间留 2px 而不是 4px（缝里点空漏世界）。 */
+    gap: 2px;
 }
 
 .wb-ctl-menu.wb-hidden {
