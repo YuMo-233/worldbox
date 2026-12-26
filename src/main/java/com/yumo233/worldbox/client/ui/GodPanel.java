@@ -548,9 +548,15 @@ public final class GodPanel {
             placed = GodPanelLayout.placeBeside(viewportWidth, viewportHeight, rect.width, rect.height,
                     GodPanelLayout.inventory(viewportWidth, viewportHeight));
         }
+        if (GodPanelPauseOverlay.isPauseScreen()) {
+            // ④：暂停菜单居中，底部的面板会压住它的按钮；挪到左上，设置栏与命中框随行（G532 保留）
+            placed = GodPanelLayout.pause(viewportWidth, viewportHeight, placed.w(), placed.h());
+        }
         // 先记下落点：命中框（cacheBoxes）与悬停都要按这个位置平移，不能等 inline 样式生效
         lastPlaced = placed;
-        String key = (isInventoryOverlay(Minecraft.getInstance()) ? "i" : "n") + viewportWidth + "x" + viewportHeight
+        String key = (isInventoryOverlay(Minecraft.getInstance()) ? "i" : "n")
+                + (GodPanelPauseOverlay.isPauseScreen() ? "p" : "")
+                + viewportWidth + "x" + viewportHeight
                 + "|" + rect.width + "x" + rect.height + "|" + boxText(llm, 'f');
         // 落点本身也要进 key：视口和聊天面板没变、面板却因为别的原因换了个位置（比如详情开关
         // 让高度变了）时，光比「视口+尺寸」会认为「没变」而跳过写样式，面板就留在旧位置。
@@ -565,7 +571,8 @@ public final class GodPanel {
         hoverId = "";
         setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
         double drawBottom = viewportHeight - placed.bottom();
-        if (godActions && fullPanel() && !isInventoryOverlay(Minecraft.getInstance())) {
+        if (godActions && fullPanel() && !isInventoryOverlay(Minecraft.getInstance())
+                && !GodPanelPauseOverlay.isPauseScreen()) {
             drawBottom = GodDock.bottomOffset(drawBottom, dockProgress, placed.h());
         }
         setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", drawBottom));

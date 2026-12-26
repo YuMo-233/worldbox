@@ -24,8 +24,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 直接把同一份文档画上去：绘制入口用 {@link Base#drawOverlayDocument}，它自己负责
  * 文档上下文、视口缩放与裁剪，跟 AUI 自己合成时走同一条路。</p>
  *
- * <p>落点不变：面板 CSS 是 position:fixed; left:6px; bottom:6px，暂停菜单的按钮在屏幕中间，
- * 两者不重叠，所以不用平移。</p>
+ * <p>落点会平移：普通状态面板在底部居中，正好压住居中的暂停菜单按钮，所以暂停时
+ * {@link GodPanel#applyPlacement} 把面板挪到视口左上，设置栏与命中框一起走，
+ * 既避开暂停按钮、又保留设置栏的可点性（门禁 G532 的 5 个命中框随行）。</p>
  *
  * <p>点一下跟游戏里是同一条路：命中框与 GodPanel#tap 完全同一套，命中就把这一下吃掉
  * （不取消的话原版暂停菜单会同时响应）。</p>
@@ -35,7 +36,12 @@ public final class GodPanelPauseOverlay {
     private static boolean drawn;
     private static boolean logged;
 
-    private GodPanelPauseOverlay() {}
+   private GodPanelPauseOverlay() {}
+
+    /** 当前是否在原版暂停界面（暂停时上帝面板要挪开，见 GodPanel#applyPlacement）。 */
+    public static boolean isPauseScreen() {
+        return Minecraft.getInstance().screen instanceof PauseScreen;
+    }
 
     /** 原版暂停界面画完之后补画上帝面板文档（Esc 暂停菜单）。 */
     @SubscribeEvent

@@ -156,9 +156,18 @@ public final class GodPanelLayout {
         if (above >= EDGE) {
             return new Box(x, above, panelWidth, panelHeight);
         }
-        // 缺陷3：背包放不下时不再回落到视口居中（会瞬移 101 逻辑像素），改底锚定到快捷栏底带，
-        // 与 place() 同口径（底边留白 BOTTOM_INSET），开背包面板落点跟普通落点一致。
-        return new Box(Math.max(EDGE, (viewportWidth - panelWidth) / 2.0),
-                Math.max(EDGE, viewportHeight - BOTTOM_INSET - panelHeight), panelWidth, panelHeight);
+        // ⑤：背包态四周都塞不下时落到视口左上（四周留 EDGE），避开居中的背包网格 ——
+        // 原回落到底带会正好压住背包底部三行格子（挑刺 ⑤）。面板仍开着、命中框随行，G524 挂靠不变。
+        return new Box(EDGE, EDGE, panelWidth, panelHeight);
+    }
+
+    /**
+     * 暂停菜单时的上帝面板落点：原版暂停菜单居中，底带上的面板会压住它的按钮，
+     * 所以暂停时把面板挪到视口左上（四周留 {@link #EDGE}），设置栏与命中框一起平移，
+     * 不再压暂停按钮，也不丢失设置栏的可点性。
+     */
+    public static Box pause(int viewportWidth, int viewportHeight,
+                            double panelWidth, double panelHeight) {
+        return new Box(EDGE, EDGE, panelWidth, panelHeight);
     }
 }
