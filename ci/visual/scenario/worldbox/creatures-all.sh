@@ -122,6 +122,13 @@ count_near_r() { # <实体 id> <半径> → 0..N
 #（Minecraft 的 pitch **正值才是向下看**：三轮返工前这里写成 tp ... 90 -$pitch，
 # 相机于是朝天，六张近景拍出来一屏天空加云 —— 改回 90 $pitch。）
 # 相机处（以及再往上 2 格）必须是空气，靠「条件成立才跑会打日志的指令」判，不读命令输出。
+# 清掉取景范围内的草/植被：fill 用 #minecraft:replaceable 只替换草、花、树苗这类可替换
+# 方块，地面（草块/泥土）不在标签里，实体脚下不受影响。sprite 是 billboard 平面，前景草丛
+# 会遮住它，把 on/off 差分吃掉；清草是场景侧手段，渲染、阈值、几何都不碰。
+clear_veg() {
+    local id="$1"
+    srv "/execute in worldbox:sandbox at @e[type=worldbox:$id,limit=1,sort=nearest] run fill ~-8 ~-1 ~-8 ~8 ~4 ~8 air replace #minecraft:replaceable" >/dev/null 2>&1
+}
 entity_shot() {
     local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
     local key="${name//-/_}" pitch R n found air1 air2 uup
@@ -437,11 +444,11 @@ for SP in sheep wolf bandit locust rat boar; do
         # Item 548 场景隔离后画面里只剩目标本身：体格小的目标在原机位只占中央框不足 0.02，
         # 够不到「真身进画面」的硬判据。只拉近机位让目标占满中央（渲染/阈值都不碰，
         # on/off 差分仍只有目标那一团）。
-        wolf)   BACK=1.8; UP=2.2; AIM=0.60 ;;
+        wolf)   BACK=1.4; UP=1.8; AIM=0.60 ;;
         bandit) BACK=4.0; UP=2.6; AIM=1.00 ;;
-        locust) BACK=0.6; UP=1.4; AIM=0.35 ;;
-        rat)    BACK=0.7; UP=1.0; AIM=0.20 ;;
-        boar)   BACK=3.0; UP=1.8; AIM=0.50 ;;
+        locust) BACK=0.25; UP=0.45; AIM=0.35 ;;
+        rat)    BACK=0.4; UP=0.5; AIM=0.20 ;;
+        boar)   BACK=2.2; UP=1.4; AIM=0.50 ;;
     esac
     srv "/worldbox sim creatures spawn $SP 2 671 640"
     sleep 1
@@ -454,6 +461,9 @@ for SP in sheep wolf bandit locust rat boar; do
     # 收敛到冻结位，再拍 on，两张才落在同一帧世界状态上。
     srv '/tick freeze'
     sleep 2
+    # 清掉目标周围取景范围内的植被，让 billboard sprite 不被草丛遮挡。
+    clear_veg "${SP}_creature"
+    sleep 1
     # Item 548 场景隔离：on 帧只留目标物种。sandbox 模拟层实体 /kill /tp 都动不了，
     # 只能在渲染层按类型 id 隐藏「其余物种 + 居民」，否则紧簇会被旁边的狼 / 居民污染，
     # 宽高比量到的是狼的包围盒（locust/rat 红就是这条）。off 帧仍用全局开关，差分=目标。
