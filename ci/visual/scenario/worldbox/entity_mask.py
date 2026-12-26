@@ -101,6 +101,16 @@ def main():
                             round(float(ys.mean()) / h, 4)],
                'center_frac': round(inside / float(total), 4),
                'bbox': [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
+    # 掩膜区像素的均值 RGB 与「紫黑棋盘」占比：贴图缺失 / 坏图时 MC 渲染成紫黑棋盘，
+    # 均值会漂到高 R 高 B 低 G，这两项把它单独判出来（emoji billboard 门禁用）。
+    if total:
+        px = a[mask]
+        out['mean_a'] = [round(float(v), 1) for v in px.mean(axis=0)]
+        mag = (px[..., 0] > 200) & (px[..., 1] < 80) & (px[..., 2] > 200)
+        out['magenta_frac'] = round(float(mag.mean()), 5)
+    else:
+        out['mean_a'] = [0.0, 0.0, 0.0]
+        out['magenta_frac'] = 0.0
     if window is not None:
         out.update(window_stats(mask, window))
     print(json.dumps(out))

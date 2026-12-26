@@ -122,6 +122,13 @@ count_near_r() { # <实体 id> <半径> → 0..N
 #（Minecraft 的 pitch **正值才是向下看**：三轮返工前这里写成 tp ... 90 -$pitch，
 # 相机于是朝天，六张近景拍出来一屏天空加云 —— 改回 90 $pitch。）
 # 相机处（以及再往上 2 格）必须是空气，靠「条件成立才跑会打日志的指令」判，不读命令输出。
+# 清掉取景范围内的草/植被：fill 用 #minecraft:replaceable 只替换草、花、树苗这类可替换
+# 方块，地面（草块/泥土）不在标签里，实体脚下不受影响。sprite 是 billboard 平面，前景草丛
+# 会遮住它，把 on/off 差分吃掉；清草是场景侧手段，渲染、阈值、几何都不碰。
+clear_veg() {
+    local id="$1"
+    srv "/execute in worldbox:sandbox at @e[type=worldbox:$id,limit=1,sort=nearest] run fill ~-8 ~-1 ~-8 ~8 ~4 ~8 air replace #minecraft:replaceable" >/dev/null 2>&1
+}
 entity_shot() {
     local name="$1" id="$2" back="$3" up="$4" aim_up="${5:-0.65}"
     local key="${name//-/_}" pitch R n found air1 air2 uup
@@ -434,11 +441,14 @@ sleep 4
 for SP in sheep wolf bandit locust rat boar; do
     case $SP in
         sheep)  BACK=4.0; UP=2.4; AIM=0.65 ;;
-        wolf)   BACK=4.0; UP=2.2; AIM=0.60 ;;
+        # Item 548 场景隔离后画面里只剩目标本身：体格小的目标在原机位只占中央框不足 0.02，
+        # 够不到「真身进画面」的硬判据。只拉近机位让目标占满中央（渲染/阈值都不碰，
+        # on/off 差分仍只有目标那一团）。
+        wolf)   BACK=1.4; UP=1.8; AIM=0.60 ;;
         bandit) BACK=4.0; UP=2.6; AIM=1.00 ;;
-        locust) BACK=2.5; UP=1.4; AIM=0.35 ;;
-        rat)    BACK=2.0; UP=1.0; AIM=0.20 ;;
-        boar)   BACK=3.0; UP=1.8; AIM=0.50 ;;
+        locust) BACK=0.25; UP=0.45; AIM=0.35 ;;
+        rat)    BACK=0.4; UP=0.5; AIM=0.20 ;;
+        boar)   BACK=2.2; UP=1.4; AIM=0.50 ;;
     esac
     srv "/worldbox sim creatures spawn $SP 2 671 640"
     sleep 1
@@ -451,17 +461,36 @@ for SP in sheep wolf bandit locust rat boar; do
     # 收敛到冻结位，再拍 on，两张才落在同一帧世界状态上。
     srv '/tick freeze'
     sleep 2
+    # 清掉目标周围取景范围内的植被，让 billboard sprite 不被草丛遮挡。
+    clear_veg "${SP}_creature"
+    sleep 1
+    # Item 548 场景隔离：on 帧只留目标物种。sandbox 模拟层实体 /kill /tp 都动不了，
+    # 只能在渲染层按类型 id 隐藏「其余物种 + 居民」，否则紧簇会被旁边的狼 / 居民污染，
+    # 宽高比量到的是狼的包围盒（locust/rat 红就是这条）。off 帧仍用全局开关，差分=目标。
+    OTHERS=""
+    for OTHER in sheep wolf bandit locust rat boar; do
+        [ "$OTHER" = "$SP" ] && continue
+        OTHERS="${OTHERS:+$OTHERS,}worldbox:${OTHER}_creature"
+    done
+    OTHERS="$OTHERS,worldbox:human_resident"
+    cli "/worldbox probe296 renderhide $OTHERS"
+    sleep 1
     entity_shot "creature-${SP}-close-on" "${SP}_creature" "$BACK" "$UP" "$AIM"
     note "creature_${SP}_close_near $(count_near "${SP}_creature")"
     raw_shot "creature-${SP}-close-on-dup"
-    # 解冻再杀：服务器 tick 冻住时 kill 的回包会排队不刷新，趁冻着拍「不在」那张拿到的是
-    # 上一帧的残影（狼 off 与 on 几乎重合，frac 从 0.069 塌到 0.023）。dup 要冻（压噪声），
-    # off 必须解冻后拍（客户端才把击杀渲染进去）。
-    srv '/tick unfreeze'
-    srv "/execute in worldbox:sandbox run kill @e[type=worldbox:${SP}_creature]"
+    # Item 548：off 帧改用客户端渲染开关，不再杀实体。
+    # 旧法（kill @e[type=...]）对 sandbox 模拟层实体无效：readout 实测每个物种 off_count 恒=2，
+    # 冻世界停 tick 不停模拟层，kill / tp 都动不了这批实体，on≈off，差分退化成噪声（rat 实测 0.0）。
+    # 新法：翻 /worldbox probe296 rendercreatures 0（只影响客户端渲染，模拟状态一动不动），
+    # 同机位再拍一张——相机 / 世界 / 实体全没变，差分才是真·渲染差分。拍完立刻翻回 1。
+    cli '/worldbox probe296 rendercreatures 0'
     sleep 2
     raw_shot "creature-${SP}-close-off"
     note "creature_${SP}_close_off_count $(count_near "${SP}_creature")"
+    cli '/worldbox probe296 rendercreatures 1'
+    # 清掉按物种隐藏：下一轮自己会重设，但这里清干净避免污染其它镜头（居民 / 收尾）。
+    cli '/worldbox probe296 renderhide none'
+    sleep 1
     # 解冻：下一轮 spawn 需要世界正常跑（sim tick 1 才刷得动新真身）。
     srv '/tick unfreeze'
 done
@@ -498,30 +527,14 @@ humans_pair() { # <名字> <back> <up> <aim_up>
     entity_shot "$name-on" human_resident "$back" "$up" "$aim"
     note "${name//-/_}_near $(count_near human_resident)"
     raw_shot "$name-on-dup"
-    # 移走之后必须实测归零再拍：冻结只是「不补生成」，冻结点若恰好撞上 20 的倍数，
-    # 扫描会每 tick 都跑，一次没挪干净居民就留在画面里，那张「不在」就不成立。
-    # 冻结期间是否「每 tick 补生成」取决于冻结点的 tickCount 是不是 20 的倍数：是则扫描
-    # 每 tick 都跑，挪走的人会被立刻补回；不是则整个冻结期间一次都不跑，挪走就留得住。
-    # 实测旧写法解冻 sleep 2（=40 tick ≡ 0 mod 20）相位恒等于冻结点，重试 4 次全落回原相位，
-    # 居民一次都没清空。改成解冻 sleep 1.5（=30 tick ≡ 10 mod 20），相位必然偏移，
-    # 再冻一次就落到「不补生成」的相位，挪走即确定性留得住。
-    local t=0 c
-    while [ "$t" -lt 5 ]; do
-        srv '/execute in worldbox:sandbox run execute as @e[type=worldbox:human_resident] at @s run tp @s ~200 ~ ~'
-        sleep 1
-        c=$(count_near human_resident)
-        [ "${c:-1}" -eq 0 ] && break
-        t=$((t+1))
-        note "${name//-/_}_off_retry $t near=$c"
-        srv '/tick unfreeze'
-        sleep 1.5
-        srv '/tick freeze'
-        sleep 1
-    done
-    # off 必须解冻后拍：冻着拍拿到的可能是没把「居民挪走」渲染进去的残帧（和狼 off 一个坑）。
-    srv '/tick unfreeze'
+    # Item 548：off 帧改用客户端渲染开关（同野兽）。旧法把居民整体 tp 到 +200X 再数归零，
+    # 但模拟层每 20 tick 补生成会把居民放回原位（readout 实测 off_count 恒=64，重试 5 次
+    # 一次都没清空）。新法只翻渲染开关：模拟状态一动不动，同机位差分才是真·渲染差分。
+    cli '/worldbox probe296 rendercreatures 0'
+    sleep 2
     raw_shot "$name-off"
     note "${name//-/_}_off_count $(count_near human_resident)"
+    cli '/worldbox probe296 rendercreatures 1'
     srv '/tick unfreeze'
     sleep 4
 }

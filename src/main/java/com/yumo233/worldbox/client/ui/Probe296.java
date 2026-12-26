@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 
 import com.yumo233.worldbox.client.pixel.CreaturePixelLayer;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.client.render.CreatureRenderSuppression;
 
 /**
  * item 296 的读数探针：{@code /worldbox probe296 <panel|select|log|filter|click|camera>}。
@@ -92,6 +93,23 @@ public final class Probe296 {
                     creatures(context.getSource());
                     return 1;
                 }))
+                // Item 548：画面门禁 off 帧开关。0 = 不画生物/居民（只影响客户端渲染，模拟状态
+                // 一动不动），1 = 正常画。同机位「有 / 无」两张图做差，才是真·渲染差分。
+                .then(Commands.literal("rendercreatures")
+                        .then(Commands.argument("on", IntegerArgumentType.integer())
+                                .executes(context -> {
+                                    renderCreatures(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "on") != 0);
+                                    return 1;
+                                })))
+                // Item 548 场景隔离：按实体类型 id 隐藏（逗号分隔；空串 = 清空）。门禁 on 帧只留目标物种。
+                .then(Commands.literal("renderhide")
+                        .then(Commands.argument("ids", StringArgumentType.greedyString())
+                                .executes(context -> {
+                                    renderHide(context.getSource(),
+                                            StringArgumentType.getString(context, "ids"));
+                                    return 1;
+                                })))
                 // Item 525：名字样式规则自检（固定样例，不吃世界种子的随机名字）
                 .then(Commands.literal("style").executes(context -> {
                     style(context.getSource());
@@ -381,5 +399,32 @@ public final class Probe296 {
 
     private static void sim(CommandSourceStack source, String line) {
         source.sendSuccess(() -> Component.literal("[probe296] " + line), false);
+    }
+
+    /**
+     * Item 548：翻客户端「不画生物」渲染开关。只改渲染，不改模拟状态 —— 生物 / 居民实体照常
+     * tick、照常在世界里，只是这一帧渲染时跳过。门禁靠它拍 off 帧（{@code 0}），拍完翻回 {@code 1}。
+     */
+    private static void renderCreatures(CommandSourceStack source, boolean render) {
+        CreatureRenderSuppression.setHideCreatures(!render);
+        sim(source, "RENDER-CREATURES hide=" + (render ? 0 : 1));
+    }
+
+    /**
+     * Item 548 场景隔离：整组替换「按类型 id 隐藏」的集合。ids 用逗号分隔、空串表示清空。
+     * 场景脚本拍某物种前把其余物种 + 居民翻进隐藏集合，on 帧就只剩目标那一团。
+     */
+    private static void renderHide(CommandSourceStack source, String ids) {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        if (!ids.trim().equalsIgnoreCase("none")) {
+            for (String part : ids.split(",")) {
+                String s = part.trim();
+                if (!s.isEmpty()) {
+                    list.add(s);
+                }
+            }
+        }
+        CreatureRenderSuppression.setHiddenTypes(list);
+        sim(source, "RENDER-HIDE " + (list.isEmpty() ? "-" : String.join(",", list)));
     }
 }
