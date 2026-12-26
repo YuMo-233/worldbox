@@ -168,7 +168,7 @@ public class ArchigenxHouseGameTest {
         int cap2 = BlueprintSeeds.capForTier(2);
         Set<Long> seeds2 = new HashSet<>();
         for (int ix = 0; ix < cap2; ix++) {
-            seeds2.add(ArchigenxHouses.buildingSeed(2, ix, HouseTypeCatalog.buildingTypeForPlot(ix)));
+            seeds2.add(BlueprintSeeds.seedFull(0, 2, HouseTypeCatalog.buildingTypeForPlot(ix).ordinal(), ix));
         }
         helper.assertTrue(seeds2.size() == cap2, "tier2 每栋 seed 必唯一：实际" + seeds2.size() + "/" + cap2);
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
@@ -243,7 +243,7 @@ public class ArchigenxHouseGameTest {
             int cap = BlueprintSeeds.capForTier(tier);
             Set<Long> seeds = new HashSet<>();
             for (int ix = 0; ix < cap; ix++) {
-                seeds.add(ArchigenxHouses.buildingSeed(tier, ix, HouseTypeCatalog.buildingTypeForPlot(ix)));
+                seeds.add(BlueprintSeeds.seedFull(0, tier, HouseTypeCatalog.buildingTypeForPlot(ix).ordinal(), ix));
             }
             helper.assertTrue(seeds.size() == cap, "tier" + tier + " 每栋 seed 必唯一：实际" + seeds.size() + "/" + cap);
         }

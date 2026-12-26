@@ -111,30 +111,56 @@ public final class ArchigenxHouses {
      * cityId 不再进 seed——它只参与基准朝向的确定性朝向选择（见 {@link #defaultFacing}），
      * 承担「同一栋序跨城不重样」，同时保持同城 replay 一致。Item 540 起朝向真正对齐临街道路。
      *
-     * <p>Item 530：建筑类型不进种子——同城宅基地序号互异、每 tier 房数不超过烘焙房位上限，
-     * 故同 tier 每栋 seed 必唯一（530 视觉门禁「每栋 seed 唯一」判据）。534 的「类型盐平移房位」
-     * 会让市政/餐饮/生活与住宅房位撞车（tier1 cap=4 时四种类型全平移到槽 0），已作废；
-     * 类型的几何通道 = 模板 + 立面宽度取序（见 {@link HouseTypeCatalog.GenerativeProfile}），
-     * 两者都进 {@link #GENERATED} 缓存键，类型楼依然各长各的。</p>
+     * <p>Item 687 全量叠加：住宅（typeOrdinal=0）走全矩阵种子 {@link #houseSeedFull}，
+     * 与旧 {@link BlueprintSeeds#seed(int, int)} 在 default 组逐位一致（连续性）。</p>
      */
     private static long houseSeed(int tier, int cityId, int index) {
-        return BlueprintSeeds.seed(tier, index);
+        return houseSeedFull(0, tier, HouseTypeCatalog.BuildingType.RESIDENTIAL, index);
+    }
+
+    /** Item 534：类型种子（legacy 盐口径，已不再进 seed 派生，仅保留兼容）。 */
+    private static long houseSeedTyped(int tier, int index, int typeSalt) {
+        return BlueprintSeeds.seedFor(tier, index, typeSalt);
     }
 
     /**
-     * Item 530：一栋建筑的有效种子（「每栋 seed 唯一」判据的入口）。种子只由 (tier, index) 决定，
-     * 建筑类型不进种子：同城内宅基地序号互异、每 tier 房数不超过烘焙房位上限，故每栋 seed 必唯一。
-     * 类型楼复用自身序号的烘焙房位（534 的类型盐平移会与住宅房位撞车，已作废）；类型的几何区分
-     * 由模板 + 立面宽度取序承担，两者都进 {@link #GENERATED} 缓存键。{@code type} 只为调用方
-     * 保留类型语境（日志/判据），不参与种子派生。
+     * Item 687 全量叠加：全矩阵种子。由 (群系组, tier, 建筑类型, 房位索引) 派生，
+     * 委托 {@link BlueprintSeeds#seedFull(int, int, int, int)}；模板 id → 群系组见
+     * {@link BiomeHouseStyle#groupForTemplate(String)}。
      */
-    public static long buildingSeed(int tier, int index, HouseTypeCatalog.BuildingType type) {
-        return BlueprintSeeds.seed(tier, index);
+    private static long houseSeedFull(int group, int tier, HouseTypeCatalog.BuildingType type, int index) {
+        return BlueprintSeeds.seedFull(group, tier, type == null ? 0 : type.ordinal(), index);
     }
 
     private static long memoKey(int tier, int cityId, int index, int facadeWidth, String templateId) {
         long h = 0x9E3779B97F4A7C15L;
         h = 31 * h + tier;
+        h = 31 * h + cityId;
+        h = 31 * h + index;
+        h = 31 * h + facadeWidth;
+        h = 31 * h + (templateId == null ? 0 : templateId.hashCode());
+        return h;
+    }
+
+    /**
+     * Item 534：带类型盐的缓存键（legacy）。Item 687 起 seed 已含类型/群系维度，
+     * 此键仅作兼容保留；真实缓存分键走 {@link #fullKey}。
+     */
+    private static long typedKey(int tier, int cityId, int index, int facadeWidth, String templateId, int seedSalt) {
+        long base = memoKey(tier, cityId, index, facadeWidth, templateId);
+        return seedSalt == 0 ? base : base * 0x100000001B3L + seedSalt;
+    }
+
+    /**
+     * Item 687 全量叠加：全矩阵缓存键。混入群系组、建筑类型序号、模板 id 哈希与房位，
+     * 保证不同群系组/不同类型的同 (tier,cityId,index) 不互踩。
+     */
+    private static long fullKey(int group, int tier, int typeOrdinal, int cityId, int index,
+                                int facadeWidth, String templateId) {
+        long h = 0x9E3779B97F4A7C15L;
+        h = 31 * h + BlueprintSeeds.clampGroup(group);
+        h = 31 * h + BlueprintSeeds.clampTier(tier);
+        h = 31 * h + BlueprintSeeds.clampType(typeOrdinal);
         h = 31 * h + cityId;
         h = 31 * h + index;
         h = 31 * h + facadeWidth;
@@ -166,9 +192,12 @@ public final class ArchigenxHouses {
         }
         // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
         awaitPending(prewarmKey(tier, cityId, templateId));
+        // Item 687：住宅（typeOrdinal=0）预热键与 place() 的全矩阵键一致，保证预热命中。
+        int group = BiomeHouseStyle.groupForTemplate(templateId);
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
-            if (!GENERATED.containsKey(memoKey(tier, cityId, index, facadeWidthFor(templateId, tier, cityId, index), templateId))) {
+            if (!GENERATED.containsKey(fullKey(group, tier, 0, cityId, index,
+                    facadeWidthFor(templateId, tier, cityId, index), templateId))) {
                 missing.add(index);
             }
         }
@@ -178,8 +207,9 @@ public final class ArchigenxHouses {
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
         int firstWidth = facadeWidthFor(templateId, tier, cityId, first);
-        GENERATED.computeIfAbsent(memoKey(tier, cityId, first, firstWidth, templateId),
-                k -> generatePlan(houseSeed(tier, cityId, first), templateId, tier, firstWidth));
+        GENERATED.computeIfAbsent(fullKey(group, tier, 0, cityId, first, firstWidth, templateId),
+                k -> generatePlan(houseSeedFull(group, tier, HouseTypeCatalog.BuildingType.RESIDENTIAL, first),
+                        templateId, tier, firstWidth));
         if (missing.size() == 1) {
             return;
         }
@@ -187,8 +217,8 @@ public final class ArchigenxHouses {
         for (int i = 1; i < missing.size(); i++) {
             int index = missing.get(i);
             int width = facadeWidthFor(templateId, tier, cityId, index);
-            long key = memoKey(tier, cityId, index, width, templateId);
-            long seed = houseSeed(tier, cityId, index);
+            long key = fullKey(group, tier, 0, cityId, index, width, templateId);
+            long seed = houseSeedFull(group, tier, HouseTypeCatalog.BuildingType.RESIDENTIAL, index);
             futures.add(GEN_POOL.submit(
                     () -> GENERATED.computeIfAbsent(key, k -> generatePlan(seed, templateId, tier, width))));
         }
@@ -235,16 +265,19 @@ public final class ArchigenxHouses {
         if (cap <= 0) {
             return;
         }
+        // Item 687：住宅（typeOrdinal=0）异步预热键与 place() 的全矩阵键一致。
+        int group = BiomeHouseStyle.groupForTemplate(templateId);
         // 第一栋在调用线程同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int firstWidth = facadeWidthFor(templateId, t, cityId, 0);
-        GENERATED.computeIfAbsent(memoKey(t, cityId, 0, firstWidth, templateId),
-                k -> generatePlan(houseSeed(t, cityId, 0), templateId, t, firstWidth));
+        GENERATED.computeIfAbsent(fullKey(group, t, 0, cityId, 0, firstWidth, templateId),
+                k -> generatePlan(houseSeedFull(group, t, HouseTypeCatalog.BuildingType.RESIDENTIAL, 0),
+                        templateId, t, firstWidth));
         List<Future<?>> futures = new ArrayList<>(cap);
         for (int index = 1; index < cap; index++) {
             int idx = index;
             int width = facadeWidthFor(templateId, t, cityId, idx);
-            long key = memoKey(t, cityId, idx, width, templateId);
-            long seed = houseSeed(t, cityId, idx);
+            long key = fullKey(group, t, 0, cityId, idx, width, templateId);
+            long seed = houseSeedFull(group, t, HouseTypeCatalog.BuildingType.RESIDENTIAL, idx);
             futures.add(GEN_POOL.submit(
                     () -> GENERATED.computeIfAbsent(key, k -> generatePlan(seed, templateId, t, width))));
         }
@@ -457,25 +490,32 @@ public final class ArchigenxHouses {
      */
     /**
      * Item 534 返工：按建筑类型批量预热（后台池并行 + 全批 join）。
-     * 住宅档模板走 {@code templateId(tier)}，缓存键与既有 {@link #prewarm} 一致 ⇒ 共享同一批
-     * 已烘焙户型；市政/餐饮/生活用各自模板，不新增烘焙。Item 530：种子只由 (tier,index) 决定
-     * （类型不进种子），缓存键由模板 + 立面宽度区分。
+     * 住宅档盐 0、模板走 {@code templateId(tier)}，缓存键与既有 {@link #prewarm} 一致 ⇒ 共享同一批
+     * 已烘焙户型；市政/餐饮/生活用各自模板 + 种子盐，命中各自烘焙槽位，都不新增烘焙。
      */
     public static void prewarmTypes(int cityId, int tier, int[] indices, HouseTypeCatalog.BuildingType[] types) {
+        prewarmTypes(templateId(tier), cityId, tier, indices, types);
+    }
+
+    /** Item 687：同 {@link #prewarmTypes(int, int, int[], HouseTypeCatalog.BuildingType[])}，但用指定模板 id（群系模板）。 */
+    public static void prewarmTypes(String templateId, int cityId, int tier, int[] indices,
+                                    HouseTypeCatalog.BuildingType[] types) {
+        int group = BiomeHouseStyle.groupForTemplate(templateId);
         List<Future<?>> futures = new ArrayList<>();
         for (int i = 0; i < indices.length; i++) {
             HouseTypeCatalog.BuildingType type = types[i];
             if (type == null || type == HouseTypeCatalog.BuildingType.RESIDENTIAL) {
                 continue;
             }
-            String tid = HouseTypeCatalog.templateFor(type, templateId(tier));
+            String tid = HouseTypeCatalog.templateFor(type, templateId);
             int width = facadeWidthFor(tid, tier, cityId, indices[i], HouseTypeCatalog.profileFor(type).facadeRank());
-            long key = memoKey(tier, cityId, indices[i], width, tid);
+            // Item 687：全矩阵键与 seed（群系组 + 类型序号），不再用 legacy 盐。
+            long key = fullKey(group, tier, type.ordinal(), cityId, indices[i], width, tid);
             if (GENERATED.containsKey(key)) {
                 continue;
             }
             final long fKey = key;
-            final long fSeed = buildingSeed(tier, indices[i], type);
+            final long fSeed = houseSeedFull(group, tier, type, indices[i]);
             futures.add(GEN_POOL.submit(() -> {
                 try {
                     GENERATED.computeIfAbsent(fKey, k -> generatePlan(fSeed, tid, tier, width));
@@ -529,9 +569,8 @@ public final class ArchigenxHouses {
     }
 
     /**
-     * Item 534 返工 + Item 540：带建筑类型与临街朝向的落房。类型 → 模板/立面宽度 在此生效，
+     * Item 534 返工 + Item 540：带建筑类型与临街朝向的落房。类型 → 模板/种子盐/立面宽度 在此生效，
      * 仍然只调 {@code Generator.blueprint/plan}；朝向走 Plan 层 state-aware 旋转，门口正对临街道路。
-     * Item 530：种子只由 (tier,index) 决定，同 tier 每栋 seed 唯一；类型 → 模板/立面宽度 在此生效。
      */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, HouseTypeCatalog.BuildingType buildingType, String templateId, int facing,
@@ -539,8 +578,12 @@ public final class ArchigenxHouses {
         HouseTypeCatalog.GenerativeProfile profile = HouseTypeCatalog.profileFor(buildingType);
         String tid = HouseTypeCatalog.templateFor(profile.type(), templateId != null ? templateId : templateId(tier));
         int facadeWidth = facadeWidthFor(tid, tier, cityId, index, profile.facadeRank());
-        long seed = buildingSeed(tier, index, profile.type());
-        long key = memoKey(tier, cityId, index, facadeWidth, tid);
+        // Item 687 全量叠加：seed 与缓存键都带 (群系组, tier, 类型, 房位) 全矩阵维度。
+        // 群系组必须由传入的群系模板（外层，定风格）反查，不能用 tid：tid 是类型模板（内层，定规模），
+        // 会覆盖群系模板，导致群系身份在 seed 维度丢失。
+        int group = BiomeHouseStyle.groupForTemplate(templateId != null ? templateId : templateId(tier));
+        long seed = houseSeedFull(group, tier, profile.type(), index);
+        long key = fullKey(group, tier, profile.type().ordinal(), cityId, index, facadeWidth, tid);
 
         // Item 540：取基准 Plan（未朝向对齐），按临街 facing 做 Plan 层 state-aware 旋转，再 previewState。
         Generator.Plan base = GENERATED.computeIfAbsent(key, k -> generatePlan(seed, tid, tier, facadeWidth));
@@ -608,8 +651,10 @@ public final class ArchigenxHouses {
                                              int cityId, int index, String templateId, int facing) {
         String tid = templateId != null ? templateId : templateId(tier);
         int facadeWidth = facadeWidthFor(tid, tier, cityId, index);
-        long seed = houseSeed(tier, cityId, index);
-        long key = memoKey(tier, cityId, index, facadeWidth, tid);
+        // Item 687：住宅（typeOrdinal=0）全矩阵键与 seed，与 place() 预热/落房键一致。
+        int group = BiomeHouseStyle.groupForTemplate(tid);
+        long seed = houseSeedFull(group, tier, HouseTypeCatalog.BuildingType.RESIDENTIAL, index);
+        long key = fullKey(group, tier, 0, cityId, index, facadeWidth, tid);
         Generator.Plan base = GENERATED.computeIfAbsent(key, k -> generatePlan(seed, tid, tier, facadeWidth));
         if (base == null) {
             return null;

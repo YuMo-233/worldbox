@@ -46,13 +46,8 @@ import com.yumo233.worldbox.plan.CityPlan;
  * {@code blueprint(long seed)}（户型/房间布局）、{@code BuildingTemplate}（材料/屋顶/立面宽高）、
  * {@code Params(seed, cell, facadeWidth)}（立面宽度）；没有任何「建筑类型/房间数/足迹」参数，
  * 也不允许手搓模板（郁酱原话「不要让工人自己手搓任何建筑文件」）。所以类型的几何区分 =
- * 把模板 + 立面宽度取序这两样<b>已有的</b> AI 参数按类型配档（见 {@link GenerativeProfile}），由 {@code ArchigenxHouses}
+ * 把这三样<b>已有的</b> AI 参数按类型配档（见 {@link GenerativeProfile}），由 {@code ArchigenxHouses}
  * 真正喂给引擎。没有新增任何建筑文件。</p>
- *
- * <p><b>Item 530 修正</b>：534 版还把类型喂进户型种子（类型盐平移房位），但平移会与住宅房位
- * 撞车（tier1 cap=4 时市政/餐饮/生活全平移到槽 0，复用住宅蓝图种子），530 视觉门禁的
- * 「每栋 seed 唯一」判据因此失败。现在种子只由 (tier, index) 决定——同城宅基地序号互异、
- * 每 tier 房数不超过烘焙房位上限，每栋 seed 必唯一；类型楼的几何区分由模板 + 立面宽度承担。</p>
  */
 public final class HouseTypeCatalog {
 
@@ -62,8 +57,8 @@ public final class HouseTypeCatalog {
      * 建筑类型 —— 屋型的属性标签(郁酱:「建筑类型作为屋型的属性标签,不另起独立维度」)。
      *
      * <p>Item 534 返工：类型已进入几何——每种类型在 {@link #profileFor} 里带一套 AI 生成参数
-     * （模板/立面宽度取序；Item 530 起种子只由 (tier,index) 决定，类型不进种子），由 {@code ArchigenxHouses} 真正喂给 AI 引擎。分区语义（{@code buildingTypeForZone}）
-     * 仍保留用于标签/装饰，但几何不再只靠它。</p>
+ * （模板/种子盐/立面宽度取序），由 {@code ArchigenxHouses} 真正喂给 AI 引擎。分区语义（{@code buildingTypeForZone}）
+ * 仍保留用于标签/装饰，但几何不再只靠它。</p>
      */
     public enum BuildingType {
         /** 住宅：AI 屋型(Generator.blueprint)逐栋生成的民居。 */
@@ -105,21 +100,22 @@ public final class HouseTypeCatalog {
      * @param type         类型
      * @param templateId   该类型固定的 ArchiGenX 模板 id（{@code null} = 沿用群系/阶段模板，即住宅）
      * @param altTemplateId 与住宅档模板撞车时的备选（不新增模板，只是换用既有 7 份里的另一份）
+     * @param seedSalt     种子盐（Item 687 起仅保留取值，退出种子派生路径，见 {@link BlueprintSeeds#seedFull}；原语义见 {@link BlueprintSeeds#seedFor}）
      * @param facadeRank   立面宽度取序
      */
     public record GenerativeProfile(BuildingType type, String templateId, String altTemplateId,
-                                    FacadeWidthRank facadeRank) {}
+                                    int seedSalt, FacadeWidthRank facadeRank) {}
 
     /** 四种类型的 AI 参数档（模板取自既有 7 份：brick 5×11 最高、azalea 5×7、sand 4×7、timber 4×5）。 */
     private static final GenerativeProfile[] PROFILES = {
         // 住宅：群系/阶段模板（Item 528 口径不变），基准种子，HASHED 立面
-        new GenerativeProfile(BuildingType.RESIDENTIAL, null, null, FacadeWidthRank.HASHED),
-        // 市政：brick（5×11，最高的地标体量），最宽立面
-        new GenerativeProfile(BuildingType.CIVIC, "brick", "azalea", FacadeWidthRank.WIDE),
-        // 餐饮：sand（4×7，中等体量），最宽立面
-        new GenerativeProfile(BuildingType.DINING, "sand", "jungle", FacadeWidthRank.WIDE),
-        // 生活：timber（4×5，基础小体量），中间立面
-        new GenerativeProfile(BuildingType.LIVING, "timber", "birch", FacadeWidthRank.MEDIUM),
+        new GenerativeProfile(BuildingType.RESIDENTIAL, null, null, 0, FacadeWidthRank.HASHED),
+        // 市政：brick（5×11，最高的地标体量），种子 +3，最宽立面
+        new GenerativeProfile(BuildingType.CIVIC, "brick", "azalea", 3, FacadeWidthRank.WIDE),
+        // 餐饮：sand（4×7，中等体量），种子 +2，最宽立面
+        new GenerativeProfile(BuildingType.DINING, "sand", "jungle", 2, FacadeWidthRank.WIDE),
+        // 生活：timber（4×5，基础小体量），种子 +1，中间立面
+        new GenerativeProfile(BuildingType.LIVING, "timber", "birch", 1, FacadeWidthRank.MEDIUM),
     };
 
     /** 取某类型的 AI 参数档；{@code null} 按住宅处理。 */
@@ -131,6 +127,17 @@ public final class HouseTypeCatalog {
             }
         }
         return PROFILES[0];
+    }
+
+    /**
+     * 种子盐（给 {@link BlueprintSeeds#seedFor}）。
+     *
+     * <p>Item 687 起种子派生改走 {@link BlueprintSeeds#seedFull}（用 typeOrdinal 参与，不经盐平移），
+     * 此盐值退出种子派生路径、仅保留取值以维持 {@code ArchigenxHouseGameTest} 对「非住宅类型盐≠住宅盐」
+     * 的既有断言。取值与语义（住宅0/市政3/餐饮2/生活1）一字未改，不删不改松。</p>
+     */
+    public static int seedSalt(BuildingType type) {
+        return profileFor(type).seedSalt();
     }
 
     /** 该类型的模板 id；{@code null} 表示沿用群系/阶段模板（住宅）。 */

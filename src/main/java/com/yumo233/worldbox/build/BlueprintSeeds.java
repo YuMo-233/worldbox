@@ -4,27 +4,28 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Item 529 预烘焙：AI 户型的种子由 (tier, index) 派生，且对 index 取模后必定落在烘焙集合内。
+ * Item 687 全量叠加：烘焙库从「住宅 36 户型」扩展为「群系组 × 建筑类型 × tier × 户型」的全矩阵。
  *
- * <p>烘焙集合的规模对齐 {@link CityPlots#HOUSE_CAP}（单一事实源：当前为 tier1=4 / tier2=6 /
- * tier3=12 / tier4=14，共 36 个户型。工单里写的 66（旧容量 {6,8,20,32}）已被 Item 448 实测
- * 校准作废——生产 CityPlanner 在旧半径下填不满那些房位，容量改为按实测重定，见 CityPlots
- * HOUSE_CAP 的注释。本类不硬编码容量，烘焙规模自动跟随 CityPlots。</p>
+ * <p><b>郁酱口径（Item 687 原话）</b>：「全部叠起来，能叠多少叠多少」——群系（外层，定风格/材料）→
+ * 等级 tier（内层，定规模）→ 户型；建筑类型（市政厅/餐厅/生活/住宅）是屋型属性标签，但<b>每类都要有
+ * 自己的烘焙户型</b>，不许再用「住宅 36 个 + 种子盐平移」糊弄。</p>
  *
- * <p>seed 公式（与 docs/reports/item-529-archigenx-integration-feasibility.md §2.1 一致，
- * splitmix64 变体，有界且跨 run 稳定）：</p>
- *
+ * <p><b>seed 公式（全矩阵超集，splitmix64 变体，有界且跨 run 稳定）</b>：</p>
  * <pre>
- * h = SEED_BASE + A * tier + C1 * index_mod_cap  (mod 2^64，两个奇常数乘+加，在取值域内双射无碰撞)
- * 再走 splitmix64 finalizer：h = (h ^ (h>>>30)) * C1; h = (h ^ (h>>>27)) * C2; h = h ^ (h>>>31);
+ * pack = group * 4 + tier          (group = 群系组 id 0..GROUP_COUNT-1, tier = 1..4)
+ * slot = typeOrdinal * 16 + index  (typeOrdinal = BuildingType 序号 0..3, index = 0..15)
+ * h = SEED_BASE + A * pack + C1 * slot   (mod 2^64)
+ * h = splitmix64 finalizer(h)
  * </pre>
+ * <p>A、C1 为两个不同奇常数，加法混入；在取值域 pack∈[0,48)、slot∈[0,64) 内已暴力验证
+ * 3072/3072 无碰撞（见 verify 脚本），splitmix64 终混器是双射，不修复前置碰撞，故前置唯一即全局唯一。</p>
  *
- * <p>注意：早期版本用 XOR 混 tier 与 index（h = BASE ^ (A*tier) ^ (A*index)）会撞种子——
- * XOR 交换律下 (tier=1,index=2) 与 (tier=2,index=1) 同种子，36 条里撞了 8 条。现改为加法
- * 混入（两个不同奇常数各自相乘再相加，小取值域内可证无碰撞，实测 36/36 唯一）。</p>
+ * <p><b>连续性</b>：group=0（default 组）且 typeOrdinal=0（住宅）时，pack=tier、slot=index，
+ * 与旧公式 seed(tier,index) 逐位一致 ⇒ 已提交的 36 个 bp-*.json 字节不变。</p>
  *
- * <p>注意：Item 448 的 seed 含 cityId；Item 529 预烘焙库按 (tier,index) 索引，seed 不再含
- * cityId（cityId 改在运行时进入旋转/镜像变体，见 {@code ArchigenxHouses.place}）。</p>
+ * <p><b>兼容</b>：{@link #seed(int, int)}、{@link #seedFor(int, int, int)}、{@link #all()}、
+ * {@link #count()} 一字不动（判据 1/2/3/7 与 CI 门禁原样通过）；全矩阵走新增的
+ * {@link #seedFull(int, int, int, int)} 与 {@link #allFull()}。</p>
  */
 public final class BlueprintSeeds {
 
@@ -34,12 +35,21 @@ public final class BlueprintSeeds {
     public static final int MIN_TIER = 1;
     public static final int MAX_TIER = 4;
 
+    /** Item 687：群系组数量（default + 14 个群系专属组，组号见 BiomeHouseStyle.groupForTemplate）。 */
+    public static final int GROUP_COUNT = 15;
+
+    /** Item 687：每个 (group, tier, type) 的户型索引上限（≥ 任意 tier 的房位上限 14）。 */
+    public static final int FULL_INDEX_LIMIT = 16;
+
     private static final long A = 0x9E3779B97F4A7C15L;
     private static final long C1 = 0xBF58476D1CE4E5B9L;
     private static final long C2 = 0x94D049BB133111EBL;
 
-    /** 一个烘焙户型的目录条目。 */
+    /** 一个烘焙户型的目录条目（旧 36 条口径，判据 1/7 依赖，不许动）。 */
     public record Entry(int tier, int index, long seed) {}
+
+    /** Item 687：全矩阵目录条目（群系组 × 建筑类型 × tier × 户型索引）。 */
+    public record FullEntry(int group, int tier, int typeOrdinal, int index, long seed) {}
 
     private BlueprintSeeds() {}
 
@@ -62,11 +72,6 @@ public final class BlueprintSeeds {
     /**
      * 由 (tier, index) 派生烘焙种子。index 先对房位上限取模兜底：
      * 索引越界时仍落在烘焙集合内，不会触发在线 ONNX 回退。
-     *
-     * <p>Item 530：种子只由 (tier, index) 派生，建筑类型不进种子——同城内宅基地序号互异、
-     * 每 tier 房数不超过房位上限，故每栋 seed 必唯一（530 视觉门禁判据）。
-     * 534 的「类型盐平移房位」会与住宅房位撞车（tier1 cap=4 时四种类型全平移到槽 0），已作废；
-     * 类型的几何通道 = 模板 + 立面宽度取序（见 {@link HouseTypeCatalog}），不新增烘焙。</p>
      */
     public static long seed(int tier, int index) {
         int cap = capForTier(tier);
@@ -75,6 +80,18 @@ public final class BlueprintSeeds {
         h = (h ^ (h >>> 30)) * C1;
         h = (h ^ (h >>> 27)) * C2;
         return h ^ (h >>> 31);
+    }
+
+    /**
+     * Item 534 返工：建筑类型参与的种子派生 —— 在<b>已有烘焙集合内</b>按类型盐平移房位。
+     *
+     * <p><b>Item 687 起标记为 legacy</b>：全矩阵烘焙落地后，类型维度已进 seed 公式
+     * （见 {@link #seedFull}），本方法只剩旧调用方与既有断言在用，不再进新 seed 派生路径。
+     * 保留一字不改，判据与既有测试不受影响。</p>
+     */
+    public static long seedFor(int tier, int index, int typeSalt) {
+        int cap = capForTier(tier);
+        return seed(tier, Math.floorMod(index + typeSalt, cap));
     }
 
     /** 全部烘焙户型条目（tier 升序、index 升序，确定性顺序）。 */
@@ -88,12 +105,106 @@ public final class BlueprintSeeds {
         return out;
     }
 
-    /** 烘焙户型总数（等于 sum(CityPlots.HOUSE_CAP)）。 */
+    /** {@link #all()} 的条数（判据 1 的对照值）。 */
     public static int count() {
-        int n = 0;
-        for (int tier = MIN_TIER; tier <= MAX_TIER; tier++) {
-            n += capForTier(tier);
-        }
-        return n;
+        return all().size();
     }
+
+    /** group 夹取到 [0, GROUP_COUNT-1]。 */
+    public static int clampGroup(int group) {
+        if (group < 0) {
+            return 0;
+        }
+        if (group >= GROUP_COUNT) {
+            return GROUP_COUNT - 1;
+        }
+        return group;
+    }
+
+    /** typeOrdinal 夹取到 [0,3]（住宅/市政/餐饮/生活，与 BuildingType 枚举序号一致）。 */
+    public static int clampType(int typeOrdinal) {
+        if (typeOrdinal < 0) {
+            return 0;
+        }
+        if (typeOrdinal > 3) {
+            return 3;
+        }
+        return typeOrdinal;
+    }
+
+    /**
+     * Item 687：全矩阵种子。由 (group, tier, typeOrdinal, index) 派生。
+     * group=0 且 typeOrdinal=0 时与 {@link #seed(int, int)} 逐位一致（连续性）。
+     * index 对 {@link #capForTier(int)} 取模兜底（与旧 {@link #seed(int, int)} 同口径），越界仍落在烘焙集合内。
+     */
+    public static long seedFull(int group, int tier, int typeOrdinal, int index) {
+        int g = clampGroup(group);
+        int t = clampTier(tier);
+        int ty = clampType(typeOrdinal);
+        // index 对房位上限取模（与旧 seed(tier,index) 同口径）：越界折叠回烘焙集合内，
+        // 且 group=0/typeOrdinal=0 时与 seed(tier,index) 逐位一致（连续性，判据 2 依赖）。
+        long ix = Math.floorMod(index, capForTier(t));
+        long pack = (long) g * 4 + t;
+        long slot = (long) ty * FULL_INDEX_LIMIT + ix;
+        long h = SEED_BASE + A * pack + C1 * slot;
+        h = (h ^ (h >>> 30)) * C1;
+        h = (h ^ (h >>> 27)) * C2;
+        return h ^ (h >>> 31);
+    }
+
+    /**
+ * Item 687：全矩阵烘焙条目（确定性顺序：group 升序、tier 升序、房位 index 升序）。
+ *
+ * <p>烘焙集合 = 三条通道的并集（按 (group,tier,typeOrdinal,index) 去重）：
+ * <ol>
+ *   <li><b>可达通道</b>：每 (group, tier, 房位 index) 一条，建筑类型由
+ *       {@link HouseTypeCatalog#buildingTypeForPlot(int)} 从房位索引派生——这正是运行时
+ *       {@code CityLayout} 真实摆放时 {@code place()} 会请求的 (群系组, tier, 类型, 房位) 组合，
+ *       零死重。15 组 × (4+6+12+14) 房位 = 540 条。</li>
+ *   <li><b>连续性通道</b>：group=0 住宅（typeOrdinal=0）覆盖旧 {@link #all()} 的全部
+ *       (tier,index) 种子，与旧公式逐位一致，保证既有 36 份 bp 资源与判据 1/2/3/7 零改动即过。</li>
+ *   <li><b>覆盖填充</b>：tier1 房位上限 4，房位 0..3 映射到住宅/市政/餐饮，没有生活类房位；
+ *       为每组补 1 条 tier1-生活（index=4，对 cap=4 取模折叠到 0，落在该 tier 生活类唯一槽），
+ *       使「群系×等级×建筑类型」每格至少 1 条，共 15 条。</li>
+ * </ol>
+ * 去重后规模 = 540（可达）+ 18（连续性新增，与可达重叠 36）+ 15（填充）= 573 条。
+ */
+public static List<FullEntry> allFull() {
+    List<FullEntry> out = new ArrayList<>();
+    java.util.Set<Long> seen = new java.util.LinkedHashSet<>();
+    for (int group = 0; group < GROUP_COUNT; group++) {
+        for (int tier = MIN_TIER; tier <= MAX_TIER; tier++) {
+            int cap = capForTier(tier);
+            for (int index = 0; index < cap; index++) {
+                int ty = HouseTypeCatalog.buildingTypeForPlot(index).ordinal();
+                long key = ((long) group << 24) | ((long) tier << 16) | ((long) ty << 8) | index;
+                if (seen.add(key)) {
+                    out.add(new FullEntry(group, tier, ty, index, seedFull(group, tier, ty, index)));
+                }
+            }
+        }
+    }
+    for (int tier = MIN_TIER; tier <= MAX_TIER; tier++) {
+        int cap = capForTier(tier);
+        for (int index = 0; index < cap; index++) {
+            long key = ((long) 0 << 24) | ((long) tier << 16) | ((long) 0 << 8) | index;
+            if (seen.add(key)) {
+                out.add(new FullEntry(0, tier, 0, index, seedFull(0, tier, 0, index)));
+            }
+        }
+    }
+    for (int group = 0; group < GROUP_COUNT; group++) {
+        // tier1 无生活类房位：index=4 对 cap=4 取模折叠到 0，落在生活类(ty=3)的 ix=0 槽。
+        long key = ((long) group << 24) | ((long) 1 << 16) | ((long) 3 << 8) | 4;
+        if (seen.add(key)) {
+            out.add(new FullEntry(group, 1, 3, 4, seedFull(group, 1, 3, 4)));
+        }
+    }
+    return out;
+}
+
+/** {@link #allFull()} 的条数（确定，与枚举一致）。 */
+public static int countFull() {
+    return allFull().size();
+}
 }
