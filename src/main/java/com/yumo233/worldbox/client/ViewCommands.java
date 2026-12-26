@@ -280,7 +280,19 @@ public final class ViewCommands {
                                                         .executes(context -> aimTap(context.getSource(),
                                                                 IntegerArgumentType.getInteger(context, "button"),
                                                                 IntegerArgumentType.getInteger(context, "x"),
-                                                                IntegerArgumentType.getInteger(context, "y"))))))))
+                                                                IntegerArgumentType.getInteger(context, "y")))))))
+                        // Item 708：长按取证口。云端只有左键入口，「按住不放」只能走真产品逻辑
+                        // 的两个入口（GodAim.press / release），中间等一会儿再 release 就是长按。
+                        .then(Commands.literal("hold")
+                                .then(Commands.argument("x", IntegerArgumentType.integer())
+                                        .then(Commands.argument("y", IntegerArgumentType.integer())
+                                                .then(Commands.argument("ms", IntegerArgumentType.integer(0))
+                                                        .executes(context -> aimHold(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "y"),
+                                                                IntegerArgumentType.getInteger(context, "ms")))))))
+                        .then(Commands.literal("release")
+                                .executes(context -> aimRelease(context.getSource()))))
                 // Item 295：把一次左键（GUI 坐标）投给上帝面板 —— 云端注入的坐标到不了 AUI 的监听器，
                 // 而门禁要验「近景点失败出不出回话」，只能走真人左键调的那个函数（GodPanel.tap）。
                 .then(Commands.literal("godtap")
@@ -656,6 +668,35 @@ public final class ViewCommands {
         }
         boolean taken = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugTapButton(button, x, y);
         String line = "瞄准态 短按 button=" + button + " 点=" + x + "," + y + " 被接管=" + taken;
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * Item 708：{@code /worldbox view aim hold <x> <y> <ms>} —— 模拟一次<b>按住</b>：
+     * 落第一下，{@code ms} 毫秒后松手。云端没有真鼠标，长按只能这样测；它进的就是真人
+     * 鼠标按下的<b>同一个</b> {@link com.yumo233.worldbox.client.ui.GodAim#press} 分支，
+     * 松开走 {@link com.yumo233.worldbox.client.ui.GodAim#release}，中间那 {@code ms} 毫秒
+     * 渲染帧会各自问一次「要不要再落」，正好把判定里的阈值 / 节流都跑出来。
+     */
+    private static int aimHold(CommandSourceStack source, int x, int y, int ms) {
+        Minecraft minecraft = Minecraft.getInstance();
+        boolean taken = com.yumo233.worldbox.client.ui.GodAim.press(minecraft, x, y, 0);
+        // 不在这里睡：命令跑在主线程上，睡满这一对命令间隔的工夫渲染帧会停，判定就测不到了。
+        // 调用方（门禁脚本）要按住多久，自己 sleep 之后调 {@code aim release} 收尾。
+        String line = "瞄准态 按下 点=" + x + "," + y + " 按住=" + ms + "ms 被接管=" + taken
+                + " 按住中=" + com.yumo233.worldbox.client.ui.GodAim.holding();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** Item 708：{@code /worldbox view aim release} —— 松手（长按取证收尾用）。 */
+    private static int aimRelease(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        boolean held = com.yumo233.worldbox.client.ui.GodAim.release(minecraft, -1, -1, 0);
+        String line = "瞄准态 松开 被接管=" + held + " 次数=" + com.yumo233.worldbox.client.ui.GodAim.fires();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

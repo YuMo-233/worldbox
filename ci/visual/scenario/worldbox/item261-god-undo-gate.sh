@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# Item 261 门禁：破坏类二次确认（V1/V2）、俯瞰段落点指示（V3）、9 格热键位置固定（V4）、
+# Item 261 门禁：破坏类点一下直接生效（V1/V2）、俯瞰段落点指示（V3）、9 格热键位置固定（V4）、
 # 「撤销」与「铲平」的间距（V5）。
 #
 # 只读场景脚本（item261-god-undo.sh）落下的东西，不自己拍图、不改判据：
-#   $VB_OUT_DIR/item261-evidence.txt  过程记录（回执条数 / 确认条矩形 / 槽位映射 / 间距）
-#   $VB_OUT_DIR/item261-client.log    客户端日志切片（确认条 + 落点指示 + 槽位映射的全部行）
+#   $VB_OUT_DIR/item261-evidence.txt  过程记录（回执条数 / 确认行计数 / 槽位映射 / 间距）
+#   $VB_OUT_DIR/item261-client.log    客户端日志切片（两次点击区间的落点指示 + 槽位映射的全部行）
 #   $VB_OUT_DIR/item261-landing.log   落点指示行与 picktest 交叉对账行
 #
 # 五条判据都断语义结果，不断几何像素：
-#   V1 第一次点世界只出确认条（无双确认不动世界）：有「确认 请求」+ 确认条矩形，
-#      且这一次点击区间内「已发」= 0、服务端回执条数不变；点「确认」之后才「已发」+ 回执 +1。
-#   V2 点「取消」后世界状态不变：取消区间内「已发」= 0，回执条数与取消前相同。
+#   V1 破坏类点一下就生效、不弹确认：第一次点世界区间内「已发」≥1、没有任何「确认」行、
+#      服务端回执条数 +1。
+#   V2 再点一次同样直接生效：区间内「已发」≥1、无「确认」行、回执再 +1（无确认条也就没有取消键）。
 #   V3 落点指示对准 pick() 的目标格：指示行有格子与屏幕坐标，且把「指示画在屏幕哪」
 #      再喂给一条独立的光标射线（/worldbox view picktest），打到的地面格与指示格
 #      每一轴相差 <= 1 格（一个方块宽）。
 #   V4 连用三个不同能力后，9 格热键里各能力位置与初始一致（读「槽位映射=」全部逐位相等）。
 #   V5 「撤销」与「铲平」的水平净距 >= 40px（读 RECT 探针量到的真实矩形，不读 CSS 常量）。
+
 set +e
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -55,43 +56,36 @@ if [ ! -f "$EVI" ] || [ ! -f "$CLI" ]; then
   exit 1
 fi
 
-##### V1 第一次点击只出确认条，点确认才执行 ############################
-echo "== V1 破坏类第一次点世界不执行、点确认才执行 ==" | tee -a "$GATE_RESULT"
-REQ_LINE=$(cli_last "确认 请求")
-BAR_LINE=$(cli_last "确认 待确认")
-if [ -n "$REQ_LINE" ]; then ok "V1a 第一次点击挂起了确认：$(printf "%s" "$REQ_LINE" | sed "s/^.*\[worldbox\] //")"
-else bad "V1a 客户端没有「确认 请求」行 —— 第一次点击就直接执行了（破坏类没二次确认）"; fi
-if [ -n "$BAR_LINE" ] && printf "%s" "$BAR_LINE" | grep -q "条rect=("; then
-  ok "V1b 确认条画出来了：$(printf "%s" "$BAR_LINE" | grep -oE "条rect=\([0-9.,-]+\)")"
-else bad "V1b 没有确认条的矩形读数（条没画出来，或画了但没报版面）"; fi
+##### V1 点一下世界直接生效，不弹确认 #####################################
+echo "== V1 破坏类点一下就生效（不弹确认条）==" | tee -a "$GATE_RESULT"
 FIRED1=$(num_of "$(item ITEM261_FIRED_AFTER_FIRST)")
+CONF1=$(num_of "$(item ITEM261_CONFIRM_LINES1)")
 RB=$(num_of "$(item ITEM261_RECEIPT_BEFORE)")
 RA1=$(num_of "$(item ITEM261_RECEIPT_AFTER_FIRST)")
-if [ "${FIRED1:-x}" = "0" ]; then ok "V1c 第一次点击区间内「已发」= 0（世界没被改）"
-else bad "V1c 第一次点击就发了动作包（已发行=${FIRED1:-读不到}），确认形同虚设"; fi
-if [ -n "$RB" ] && [ "$RB" = "$RA1" ]; then ok "V1d 服务端回执条数没变（${RB} → ${RA1}）"
-else bad "V1d 第一次点击后服务端回执变了（${RB:-读不到} → ${RA1:-读不到}）—— 动作落到服务端了"; fi
-EXEC_LINE=$(cli_last "确认 执行")
-RAC=$(num_of "$(item ITEM261_RECEIPT_AFTER_CONFIRM)")
-if [ -n "$EXEC_LINE" ] && [ -n "$(cli_last "已发")" ]; then
-  ok "V1e 点确认后才有「已发」：$(printf "%s" "$(cli_last "已发")" | sed "s/^.*\[worldbox\] //")"
-else bad "V1e 点确认后没有「已发」—— 确认之后也没执行"; fi
-if [ -n "$RA1" ] && [ -n "$RAC" ] && [ "$RAC" -gt "$RA1" ]; then
-  ok "V1f 确认后服务端回执 +1（${RA1} → ${RAC}），效果真落地了"
-else bad "V1f 确认后服务端回执没增加（${RA1:-读不到} → ${RAC:-读不到}）"; fi
+if [ "${FIRED1:-x}" != "x" ] && [ "$FIRED1" -ge 1 ] 2>/dev/null; then
+  ok "V1a 第一次点世界直接发出动作（已发行=$FIRED1，点一下就放）"
+else bad "V1a 第一次点世界后「已发」= ${FIRED1:-读不到} —— 点一下没放"; fi
+if [ "${CONF1:-x}" = "0" ]; then ok "V1b 第一次点击区间内没有任何「确认」行（上帝面板确认条已删）"
+else bad "V1b 第一次点击区间内仍有「确认」行 ${CONF1:-读不到} 条 —— 确认条没删干净"; fi
+if [ -n "$RB" ] && [ -n "$RA1" ] && [ "$RA1" -gt "$RB" ] 2>/dev/null; then
+  ok "V1c 服务端回执条数增加（${RB} → ${RA1}），动作真落地了"
+else bad "V1c 服务端回执没增加（${RB:-读不到} → ${RA1:-读不到}）—— 动作没到服务端"; fi
 
-##### V2 点取消不执行 ##################################################
+##### V2 再点一次同样直接生效 ##############################################
 echo "" | tee -a "$GATE_RESULT"
-echo "== V2 点取消后世界状态不变 ==" | tee -a "$GATE_RESULT"
-CANCEL_LINE=$(cli_last "确认 取消")
-FIRED2=$(num_of "$(item ITEM261_FIRED_AFTER_CANCEL)")
-RC=$(num_of "$(item ITEM261_RECEIPT_AFTER_CANCEL)")
-if [ -n "$CANCEL_LINE" ]; then ok "V2a 点取消命中：$(printf "%s" "$CANCEL_LINE" | sed "s/^.*\[worldbox\] //")"
-else bad "V2a 取消没生效（客户端没有「确认 取消」行）—— 点取消也执行了"; fi
-if [ "${FIRED2:-x}" = "0" ]; then ok "V2b 取消区间内「已发」= 0"
-else bad "V2b 取消后仍发了动作包（已发行=${FIRED2:-读不到}）"; fi
-if [ -n "$RAC" ] && [ "$RC" = "$RAC" ]; then ok "V2c 服务端回执没变（${RAC} → ${RC}），取消没改世界"
-else bad "V2c 取消后服务端回执变了（${RAC:-读不到} → ${RC:-读不到}）"; fi
+echo "== V2 再点一次世界：还是点一下就放，不弹确认 ==" | tee -a "$GATE_RESULT"
+FIRED2=$(num_of "$(item ITEM261_FIRED_AFTER_SECOND)")
+CONF2=$(num_of "$(item ITEM261_CONFIRM_LINES2)")
+RS=$(num_of "$(item ITEM261_RECEIPT_AFTER_SECOND)")
+if [ "${FIRED2:-x}" != "x" ] && [ "$FIRED2" -ge 1 ] 2>/dev/null; then
+  ok "V2a 第二次点世界直接发出动作（已发行=$FIRED2）"
+else bad "V2a 第二次点世界后「已发」= ${FIRED2:-读不到} —— 点一下没放"; fi
+if [ "${CONF2:-x}" = "0" ]; then ok "V2b 第二次点击区间内没有任何「确认」行（无确认条、也无取消键）"
+else bad "V2b 第二次点击区间内仍有「确认」行 ${CONF2:-读不到} 条"; fi
+if [ -n "$RA1" ] && [ -n "$RS" ] && [ "$RS" -gt "$RA1" ] 2>/dev/null; then
+  ok "V2c 服务端回执再 +1（${RA1} → ${RS}）"
+else bad "V2c 服务端回执没有再增加（${RA1:-读不到} → ${RS:-读不到}）"; fi
+
 
 ##### V3 俯瞰段落点指示对准 pick() 的目标格 ############################
 echo "" | tee -a "$GATE_RESULT"

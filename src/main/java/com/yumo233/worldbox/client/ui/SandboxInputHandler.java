@@ -70,6 +70,14 @@ public final class SandboxInputHandler {
     /** 这一轮手势是调试命令打进来的，别让帧轮询拿真鼠标位置去掺和。 */
     private static boolean simulated;
 
+    /**
+     * Item 708：瞄准态正在按住世界（左键按下之后、松手之前）。
+     *
+     * <p>不能复用 {@link #pressedButton}：那是俯瞰段手势的私有状态，近景段整段不接管时它一直是
+     * {@code null}，而瞄准态在两段都要工作。所以单开一个位，跟手势互不影响。</p>
+     */
+    private static boolean aimHold;
+
     private SandboxInputHandler() {}
 
     // ------------------------------------------------------------------ 事件
@@ -138,9 +146,18 @@ public final class SandboxInputHandler {
                         minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
                 double aimGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                         minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-                if (GodAim.tap(minecraft, aimGuiX, aimGuiY,
-                        event.getButton() == InputConstants.MOUSE_BUTTON_LEFT ? 0 : 1)) {
-                    // 这一下被瞄准态吃掉：别顺手再去点城 / 取消放置预览
+                int aimButton = event.getButton() == InputConstants.MOUSE_BUTTON_LEFT ? 0 : 1;
+                if (aimButton == 0) {
+                    // Item 708：左键按「按下」处理，不再按完就算一次短按 —— 按住不放要能连续作用。
+                    // 落第一下在按下这一刻就发生（想单击的一下还是一下），按住的那部分由渲染帧推进。
+                    // 右键照旧一下就算（它的语义是取消瞄准，没有「按住」可言）。
+                    if (GodAim.press(minecraft, aimGuiX, aimGuiY, aimButton)) {
+                        aimHold = true;
+                        // 这一下被瞄准态吃掉：别顺手再去点城 / 取消放置预览
+                        event.setCanceled(true);
+                        return;
+                    }
+                } else if (GodAim.tap(minecraft, aimGuiX, aimGuiY, aimButton)) {
                     event.setCanceled(true);
                     return;
                 }
@@ -192,12 +209,28 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
+            // Item 708：瞄准态按住的那一下在这里收口。必须排在下面「pressedButton == null 就 return」
+            // 之前 —— 近景段（3D）手势状态机整段不接管，pressedButton 一直是 null，照原来的顺序
+            // 松手事件根本到不了瞄准层，长按就只能一直连发、永远不会停。
+            if (aimHold && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
+                aimHold = false;
+                GodAim.release(minecraft,
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()),
+                        0);
+                reset();
+                event.setCanceled(true);
+                return;
+            }
             if (pressedButton == null || pressedButton != event.getButton()) {
                 return;
             }
             finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
             return;
         }
+        aimHold = false;
         reset();
     }
 
@@ -644,6 +677,15 @@ public final class SandboxInputHandler {
         double wy = guiY * minecraft.getWindow().getScreenHeight()
                 / (double) minecraft.getWindow().getGuiScaledHeight();
         reset();
+        // Item 708：瞄准态的短按要在**两段**都能投进去。近景（3D）段手势状态机整段不接管，
+        // 原来的闸门在这里直接把注入挡掉，3D 里云端脚本一点火就是「未接管」——跟真人鼠标
+        // 按下一样，在闸门前先问瞄准态，命中就走 {GodAim.tap}（按下 + 立刻松开），没命中再走手势。
+        if (GodAim.active()) {
+            boolean taken = GodAim.tap(minecraft, guiX, guiY, button);
+            LOGGER.info("[worldbox] 短按注入 button={} 点=({},{}) 瞄准态接管={}",
+                    button, guiX, guiY, taken);
+            return taken;
+        }
         if (!gestureAllowed(minecraft)) {
             LOGGER.info("[worldbox] 短按注入 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));
             return false;
