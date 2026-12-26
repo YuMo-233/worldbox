@@ -92,8 +92,8 @@ public final class SandboxLandSeed {
     /** 全盘高度抽样步长（方块）：512² 全盘按 8 步长是 4 万列，够抓住高山。 */
     private static final int BOARD_STRIDE = 8;
 
-    /** 全盘高度抽样半径：沙盘棋盘半边长（size/2），覆盖 512 与 1024 两档。 */
-    private static final int BOARD_HALF = 512;
+    /** 全盘高度抽样边长：沙盘棋盘是 (0,0) 到 (size,size)，1024 档覆盖到 1024 即两档都够。 */
+    private static final int BOARD_SIZE = 1024;
 
     /** 挑选结果按 JVM 缓存：确定性选种，同一次进程里挑一次就够，34 个用例共享。 */
     private static volatile LandSeed cached;
@@ -242,8 +242,8 @@ public final class SandboxLandSeed {
      */
     private static int scanBoardMaxY(DensityFunction density) {
         int max = 0;
-        for (int z = -BOARD_HALF; z <= BOARD_HALF; z += BOARD_STRIDE) {
-            for (int x = -BOARD_HALF; x <= BOARD_HALF; x += BOARD_STRIDE) {
+        for (int z = 0; z <= BOARD_SIZE; z += BOARD_STRIDE) {
+            for (int x = 0; x <= BOARD_SIZE; x += BOARD_STRIDE) {
                 int y = columnSurfaceY(density, x, z);
                 if (y > max) {
                     max = y;
