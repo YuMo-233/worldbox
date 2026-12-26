@@ -280,7 +280,7 @@ public final class ViewCommands {
                                                         .executes(context -> aimTap(context.getSource(),
                                                                 IntegerArgumentType.getInteger(context, "button"),
                                                                 IntegerArgumentType.getInteger(context, "x"),
-                                                                IntegerArgumentType.getInteger(context, "y")))))
+                                                                IntegerArgumentType.getInteger(context, "y")))))))
                         // Item 708：长按取证口。云端只有左键入口，「按住不放」只能走真产品逻辑
                         // 的两个入口（GodAim.press / release），中间等一会儿再 release 就是长按。
                         .then(Commands.literal("hold")
@@ -292,7 +292,7 @@ public final class ViewCommands {
                                                                 IntegerArgumentType.getInteger(context, "y"),
                                                                 IntegerArgumentType.getInteger(context, "ms")))))))
                         .then(Commands.literal("release")
-                                .executes(context -> aimRelease(context.getSource())))))
+                                .executes(context -> aimRelease(context.getSource()))))
                 // Item 295：把一次左键（GUI 坐标）投给上帝面板 —— 云端注入的坐标到不了 AUI 的监听器，
                 // 而门禁要验「近景点失败出不出回话」，只能走真人左键调的那个函数（GodPanel.tap）。
                 .then(Commands.literal("godtap")
