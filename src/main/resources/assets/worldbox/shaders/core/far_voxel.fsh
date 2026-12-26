@@ -8,10 +8,14 @@ in vec4 vColor;
 in vec3 vWorld;
 in float vOcean;
 
-// Item 428：光影下海面只当远景 LOD —— 区块渲染距离以内整块挖掉（真水方块在那儿），
-// 往外按屏幕抖动淡入；OceanInnerEnd <= 0 表示不挖（非光影的老行为，逐像素不变）。
+// Item 428/705：海面（及近景段的盘内湖）只当远景 LOD —— 区块渲染距离以内整块挖掉
+// （真水方块在那儿），往外按屏幕抖动淡入；OceanInnerEnd <= 0 表示不挖（俯瞰/沙盘档，逐像素不变）。
+// 触发条件由 FarTerrainClient.applyFarUniforms 决定：光影开启，或近景真方块可见。
 uniform float OceanInnerStart;
 uniform float OceanInnerEnd;
+// Item 705：盘内湖 LOD 水格的挖除带（相机水平距离，格）。<= 0 表示不挖，逐像素与旧着色器一致。
+uniform float LakeCarveStart;
+uniform float LakeCarveEnd;
 
 uniform vec2 CameraXZ;
 uniform float OceanFadeStart;
@@ -87,18 +91,31 @@ void main() {
             }
         }
     }
+    // 水面顶点 alpha 编码（Item 384 Phase A）：144 + 档位*32 + 岸线 16；陆地 alpha = 255。
+    // 默认开关关闭时只走 color = vColor.rgb 原样直出，旧场景逐像素不变。
+    float alphaByte = floor(vColor.a * 255.0 + 0.5);
+    bool lakeWater = !ocean && alphaByte < 250.0;
+    // Item 705：盘内湖在近景段是原版水方块，渲染距离之内整块挖掉（和盘外海环同一套抖动，
+    // 但用独立的 LakeCarveStart/End），往外才露出 LOD 自绘水，避免和原版水 z-fight。
+    // 这段必须排在下面的效果早退之前：水效果全关时近景湖更不能自绘，不然就是 z-fight。
+    // LakeCarveEnd <= 0（俯瞰/沙盘档不挖）时这段是空操作，老行为不变。
+    if (lakeWater && LakeCarveEnd > 0.0) {
+        float dl = length(vWorld.xz - CameraXZ);
+        float kl = (dl - LakeCarveStart) / max(LakeCarveEnd - LakeCarveStart, 1.0);
+        if (kl < dither(gl_FragCoord.xy + 17.0)) {
+            discard;
+        }
+    }
     // Item 384 Phase C：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
     // Item 384 Phase C：早退条件要带上 WaterParticles，否则关着浪缘水花也会掉进慢路径。
     // Item 522：LodWater 开了就不早退（要走水材质慢路径）。
+    // Item 705：水效果只服务远景 LOD 自绘水；近景段盘内湖/盘外海已被上面的挖除段整片丢掉，
+    // 露出的原版水方块不经过这条慢路径，效果不会套到近景水面上。
     if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5
             && WaterParticles < 0.5 && LodWater < 0.5) {
         fragColor = vec4(vColor.rgb, 1.0);
         return;
     }
-    // 水面顶点 alpha 编码（Item 384 Phase A）：144 + 档位*32 + 岸线 16；陆地 alpha = 255。
-    // 默认开关关闭时只走 color = vColor.rgb 原样直出，旧场景逐像素不变。
-    float alphaByte = floor(vColor.a * 255.0 + 0.5);
-    bool lakeWater = !ocean && alphaByte < 250.0;
     vec3 color = vColor.rgb;
     if (ocean || lakeWater) {
         float tier = 0.0;

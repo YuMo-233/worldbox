@@ -35,6 +35,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
  * 城市建造器（M3）的 NeoForge GameTest（{@code ./gradlew runGameTestServer}）。
@@ -574,7 +575,24 @@ public class CityBuildGameTest {
         return same;
     }
 
-    /** M3-6：棋盘角落的城，边界截断，绝不往棋盘外写方块。 */
+    /**
+     * 这一格是不是棋盘外海洋环带原本就有的合法地形（环带内的原版水 + 最底一层基岩）。
+     *
+     * <p>郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」：棋盘外不再是整片虚空，
+     * 环带内本来就长着海水，门禁要数的是「除环带海水之外还多出多少方块」。</p>
+     */
+    private static boolean isRingOceanBlock(ServerLevel level, BlockPos pos) {
+        if (pos.getY() >= SandboxParams.SEA_LEVEL) {
+            return false;
+        }
+        if (!SandboxChunkGenerator.inOceanBand(pos.getX(), pos.getZ())) {
+            return false;
+        }
+        BlockState st = level.getBlockState(pos);
+        return st.is(Blocks.WATER) || st.is(Blocks.BEDROCK);
+    }
+
+    /** M3-6：棋盘角落的城，边界截断，绝不往棋盘外写方块（环带海水是地形，不算写出棋盘）。 */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_border_does_not_leave_board(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -615,6 +633,10 @@ public class CityBuildGameTest {
                 for (int y = CityLayout.MIN_Y; y <= CityLayout.MAX_Y; y++) {
                     mp.set(dx, y, z);
                     BlockState st = sandbox.getBlockState(mp);
+                    if (isRingOceanBlock(sandbox, mp)) {
+                        // 环带海水是棋盘外原本就有的地形，不算城市写出去（郁酱 2026-12-25 拍板：外海变真水方块）。
+                        continue;
+                    }
                     if (!st.isAir()) {
                         outside++;
                         outsideKinds.merge(String.valueOf(st.getBlock()), 1, Integer::sum);
@@ -631,6 +653,10 @@ public class CityBuildGameTest {
                 for (int y = CityLayout.MIN_Y; y <= CityLayout.MAX_Y; y++) {
                     mp.set(x, y, dz);
                     BlockState st = sandbox.getBlockState(mp);
+                    if (isRingOceanBlock(sandbox, mp)) {
+                        // 环带海水是棋盘外原本就有的地形，不算城市写出去（郁酱 2026-12-25 拍板：外海变真水方块）。
+                        continue;
+                    }
                     if (!st.isAir()) {
                         outside++;
                         outsideKinds.merge(String.valueOf(st.getBlock()), 1, Integer::sum);
@@ -642,8 +668,10 @@ public class CityBuildGameTest {
                 }
             }
         }
-        LOGGER.info("[worldbox-gametest] 棋盘外扫描带非空{}格（应为 0），种类: {}", outside, outsideKinds);
-        helper.assertTrue(outside == 0, "城市往棋盘外写了 " + outside + " 个方块");
+        LOGGER.info("[worldbox-gametest] 棋盘外扫描带除环带海水外仍有 {} 格（应为 0），种类: {}", outside, outsideKinds);
+        // 口径：棋盘外 = 海洋环带（水）+ 外圈虚空。环带内的水不算「城市写出去」，
+        // 其余任何方块（施工残块、岩浆、水溢出水面）仍然算泄漏，数量必须为 0。
+        helper.assertTrue(outside == 0, "城市往棋盘外写了 " + outside + " 个方块（环带海水除外）");
         LOGGER.info("[worldbox-gametest] PASS {}", "city_border_does_not_leave_board");
         helper.succeed();
     }

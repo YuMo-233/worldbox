@@ -105,7 +105,8 @@ public final class IrisCompat {
         boolean prevInUse = shaderPackInUse;
         irisLoaded = loaded;
         shaderPackInUse = inUse;
-        // Item 428：光影开启时棋盘外海洋环带改由原版水体生成（见 OceanGenGate）。
+        // Item 428/705：这个开关只服务光影近景的 LOD 挖除路径（FarTerrainClient），不再管
+        // 环带生成——无光影时环带没有原版水可露，生成侧仍按原条件走。
         OceanGenGate.setShadersActive(inUse);
         if (!stateLogged || loaded != prevLoaded || inUse != prevInUse) {
             stateLogged = true;

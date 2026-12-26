@@ -11,6 +11,8 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -114,6 +116,24 @@ public final class SandboxHygiene {
         return new int[] { x, z };
     }
 
+    /**
+     * 这一格是不是棋盘外海洋环带本身的合法地形（水面以下的原版水 + 最底一层基岩）。
+     *
+     * <p>郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」之后，棋盘外那一圈不是虚空而是真海，
+     * 清扫必须留着它，只清漏出来的杂块（岩浆、被施工/爆炸推出去的实体方块、水面之上的溢流）。</p>
+     */
+    private static boolean isRingOceanTerrain(net.minecraft.world.level.block.state.BlockState state,
+                                              int x, int y, int z) {
+        if (y >= SandboxParams.SEA_LEVEL) {
+            return false;
+        }
+        if (!SandboxChunkGenerator.inOceanBand(x, z)) {
+            return false;
+        }
+        return state.is(net.minecraft.world.level.block.Blocks.WATER)
+                || state.is(net.minecraft.world.level.block.Blocks.BEDROCK);
+    }
+
     /** 清一列（最多 {@code max} 格）；没加载的区块不碰，空 section 直接跳过。 */
     private static int clearColumn(ServerLevel level, int x, int z, int max) {
         if (max <= 0) {
@@ -140,6 +160,10 @@ public final class SandboxHygiene {
                     continue;
                 }
                 pos.set(x, y, z);
+                if (isRingOceanTerrain(level.getBlockState(pos), x, y, z)) {
+                    // 环带海水是地形本身，不是漏出来的东西（郁酱 2026-12-25 拍板：外海变真水方块）。
+                    continue;
+                }
                 if (!level.getBlockState(pos).isAir()) {
                     level.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
                     cleared++;
@@ -180,6 +204,10 @@ public final class SandboxHygiene {
                 for (int y = minY; y < maxY; y++) {
                     BlockPos pos = new BlockPos(x, y, z);
                     net.minecraft.world.level.block.state.BlockState state = sandbox.getBlockState(pos);
+                    if (isRingOceanTerrain(state, x, y, z)) {
+                        // 环带海水是地形本身，不是漏出来的东西（郁酱 2026-12-25 拍板：外海变真水方块）。
+                        continue;
+                    }
                     if (!state.isAir()) {
                         if (firstSample.isEmpty()) {
                             firstSample = "首个 (" + x + "," + y + "," + z + ")=" + state;

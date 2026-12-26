@@ -35,6 +35,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
  * Item 434 破坏性操作容错：TNT 乱炸 / 岩浆铺满不炸穿棋盘镶边、不漏出棋盘、爆炸改方块走账本。
@@ -138,7 +139,7 @@ public class Item434DestructiveGameTest {
                 }
             }
         }
-        int beforeSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
+        int beforeSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3, false);
         // 直接用原版爆炸（同样走 ExplosionEvent.Detonate 这条拦截路径），
         // 半径 6 炸得动石砖台子，也炸得到 x=0 的石砖镶边，所以能真正验证「镶边被拦下」。
         sandbox.explode(null, 2.5, platformY + 0.5, z0 + 0.5, 6.0F, false, Level.ExplosionInteraction.BLOCK);
@@ -146,7 +147,7 @@ public class Item434DestructiveGameTest {
         // 等两 tick 让爆炸改的方块先入账（ServerTickEvent.Post 才刷账本），再断言并清理；
         // 立刻 cleanup 会把尚未入账的 pending 改动留到下一 tick，污染后面的用例。
         helper.runAfterDelay(5, () -> {
-            int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3);
+            int afterSolid = countNonAir(sandbox, 1, 6, platformY - 1, platformY + 1, z0 - 3, z0 + 3, false);
             try {
                 GameTestSupport.check(afterSolid < beforeSolid,
                         "爆炸没炸到石台（" + beforeSolid + " -> " + afterSolid + "），这条测不出镶边有没有被炸穿");
@@ -261,6 +262,10 @@ public class Item434DestructiveGameTest {
 
     /**
      * 434：超量外泄（800 格 > 单 tick 清理上限）也要在若干 tick 内清完，而且不能把服务端拖垮。
+     *
+     * <p>口径变更（郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」）：棋盘外那一圈现在是
+     * 合法的原版海水地形。泄漏计数跳过环带内的水/基岩，但清完 800 格泄漏之后还要反证环带
+     * 海水自己没被清掉（清扫不得误伤外海地形），以及环带之外仍是虚空。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 1600, batch = "item434_overload")
     public static void over_limit_outside_leak_should_be_cleaned_without_stall(GameTestHelper helper) {
@@ -284,9 +289,15 @@ public class Item434DestructiveGameTest {
         GameTestSupport.logLine("超量外泄", "棋盘外放了 " + placedFinal + " 格");
         helper.runAfterDelay(360, () -> {
             try {
-                int left = countNonAir(sandbox, -4, -1, y - 1, y + 2, z0, z0 + 99);
+                // 环带海水是合法地形，不计为泄漏（郁酱 2026-12-25 拍板：外海变真水方块）。
+                int left = countNonAir(sandbox, -4, -1, y - 1, y + 2, z0, z0 + 99, true);
                 GameTestSupport.check(left == 0,
                         "超量外泄（" + placedFinal + " 格）没被周期清扫清完，还剩 " + left + " 格");
+                // 反证：清扫没有把外海地形误伤掉（郁酱 2026-12-25 拍板：外海变真水方块）。
+                BlockState ringBlock = sandbox.getBlockState(new BlockPos(-32, SandboxParams.SEA_LEVEL - 2, z0));
+                GameTestSupport.check(ringBlock.is(Blocks.WATER),
+                        "超量外泄清理把外海也清掉了：-32," + (SandboxParams.SEA_LEVEL - 2) + "," + z0
+                                + " 应为水，实际 " + ringBlock);
                 GameTestSupport.check(SimHost.control(server) != null, "超量外泄清理后服务端挂了");
                 GameTestSupport.logLine("超量外泄", "360 tick 内清完且服务端存活");
                 unforceRange(sandbox, -1, -1, z0 >> 4, (z0 + 99) >> 4);
@@ -302,6 +313,9 @@ public class Item434DestructiveGameTest {
 
     /**
      * 434：岩浆铺满 + TNT 贴边乱炸 —— 服务端不崩不卡，镶边完好，棋盘外贴边一格泄漏都不许攒。
+     *
+     * <p>口径变更（郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」）：泄漏计数跳过环带内
+     * 的原版海水，但结论不变——除环带海水之外，棋盘外不许攒任何泄漏方块。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "item434_lava_tnt")
     public static void lava_fill_with_tnt_should_not_leak_outside_board(GameTestHelper helper) {
@@ -351,9 +365,15 @@ public class Item434DestructiveGameTest {
         helper.runAfterDelay(320, () -> {
             try {
                 GameTestSupport.check(SimHost.control(server) != null, "岩浆铺满 + TNT 乱炸后模拟核心没了");
-                int leaked = countNonAir(sandbox, -4, -1, topYFixed - 10, topYFixed + 10, z0 - 8, z0 + 8);
+                // 环带海水是合法地形，不计为泄漏（郁酱 2026-12-25 拍板：外海变真水方块）。
+                int leaked = countNonAir(sandbox, -4, -1, topYFixed - 10, topYFixed + 10, z0 - 8, z0 + 8, true);
                 GameTestSupport.check(leaked == 0,
-                        "棋盘外贴边攒了 " + leaked + " 格泄漏方块（岩浆/水漏出棋盘）");
+                        "棋盘外贴边攒了 " + leaked + " 格泄漏方块（岩浆/水漏出棋盘，环带海水除外）");
+                // 反证：TNT 乱炸之后外海地形不能被炸掉（郁酱 2026-12-25 拍板：外海变真水方块）。
+                BlockState ringBlock = sandbox.getBlockState(new BlockPos(-32, SandboxParams.SEA_LEVEL - 2, z0));
+                GameTestSupport.check(ringBlock.is(Blocks.WATER),
+                        "岩浆/TNT 把外海炸没了：-32," + (SandboxParams.SEA_LEVEL - 2) + "," + z0
+                                + " 应为水，实际 " + ringBlock);
                 assertRimTopsUnchanged(sandbox, 0, z0 - 4, z0 + 4, rimTops);
                 GameTestSupport.logLine("岩浆+TNT", "棋盘外泄漏 0 格，镶边完好");
                 unforceRange(sandbox, 0, 0, zc0, zc1);
@@ -476,13 +496,27 @@ public class Item434DestructiveGameTest {
         return sandbox.getMinBuildHeight() - 1;
     }
 
-    private static int countNonAir(ServerLevel sandbox, int x0, int x1, int y0, int y1, int z0, int z1) {
+    /**
+     * 数棋盘外扫描带里「泄漏的方块」。
+     *
+     * <p>郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」后，棋盘外海洋环带是合法的原版水方块，
+     * 所以 {@code ignoreRingOcean} 为真时跳过环带内的原版水与最底一层基岩：判据断言的仍然是
+     * 「除环带水体外，棋盘外没有任何泄漏」，岩浆、施工方块这些不该有的东西照样计入。
+     */
+    private static int countNonAir(ServerLevel sandbox, int x0, int x1, int y0, int y1, int z0, int z1,
+                                   boolean ignoreRingOcean) {
         int count = 0;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int x = x0; x <= x1; x++) {
             for (int z = z0; z <= z1; z++) {
                 for (int y = y0; y <= y1; y++) {
-                    if (!sandbox.getBlockState(pos.set(x, y, z)).isAir()) {
+                    BlockState st = sandbox.getBlockState(pos.set(x, y, z));
+                    if (ignoreRingOcean
+                            && SandboxChunkGenerator.inOceanBand(x, z)
+                            && (st.is(Blocks.WATER) || st.is(Blocks.BEDROCK))) {
+                        continue;
+                    }
+                    if (!st.isAir()) {
                         count++;
                     }
                 }

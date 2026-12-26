@@ -655,9 +655,12 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
-        if (IrisCompat.active()) {
-            // 光影下近景是原版水方块，只加载到区块渲染距离为止：LOD 海环在渲染距离之内整块挖掉，
-            // 从那儿往外才是 LOD；挖掉的边界上按屏幕抖动淡入，接缝藏进淡入带。
+        // 盘外海环：环带本身现在无条件铺原版海水（郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」），
+        // 所以近景（3D、真方块可见）渲染距离之内要把 LOD 自绘海面挖掉，让原版水方块露出来；
+        // 光影开启时同样挖（行为不变）。俯瞰/世界锁死沙盘档（shouldHideRealBlocks()=true）
+        // 不挖，LOD 海画出来——远景/沙盘层才用自绘水面。
+        boolean nearView = !view.shouldHideRealBlocks();
+        if (IrisCompat.active() || nearView) {
             shader.safeGetUniform("OceanInnerStart").set(radius * 0.90f);
             shader.safeGetUniform("OceanInnerEnd").set(radius * 1.25f);
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
@@ -668,6 +671,12 @@ public final class FarTerrainClient {
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
             shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         }
+        // Item 705：盘内湖的 LOD 水格在近景段（真方块可见）要让位给原版水方块——棋盘内
+        // 一律有原版 minecraft:water，渲染距离之内整块挖掉、按屏幕抖动淡入，往外才露出
+        // LOD 自绘水。俯瞰/世界锁死沙盘档（shouldHideRealBlocks()=true，真方块已藏尽）
+        // 不挖，LOD 水照画——water-fx 门禁的中远段读数不受影响。
+        shader.safeGetUniform("LakeCarveStart").set(nearView ? radius * 0.90f : 0.0f);
+        shader.safeGetUniform("LakeCarveEnd").set(nearView ? radius * 1.25f : 0.0f);
         // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
         shader.safeGetUniform("ViewParallax").set(view.progress() > 0.5f ? (float) ViewFx.parallax() : 0.0f);
         shader.safeGetUniform("SeaLevel").set((float) seaLevel());

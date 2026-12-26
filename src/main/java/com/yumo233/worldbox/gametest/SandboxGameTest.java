@@ -26,6 +26,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
  * 沙盘的 NeoForge GameTest（{@code ./gradlew runGameTestServer}）。
@@ -190,14 +191,22 @@ public class SandboxGameTest {
             return;
         }
 
-        // 棋盘外 x=-32，y=64 必须是空气。
-        assertAir(helper, sandbox, new BlockPos(-32, SandboxParams.SEA_LEVEL - 2, 0), "棋盘外 x=-32");
+        // 郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」：棋盘外不再是整片虚空，
+        // 环带（棋盘外扩 oceanRingWidth 格）内必须是原版海水，环带之外才恢复虚空。
+        assertRingWater(helper, sandbox, new BlockPos(-32, SandboxParams.SEA_LEVEL - 2, 0), "环带内 x=-32");
 
-        // 贴着边界外 x=-1 也必须是虚空（镶边只圈棋盘内部）。
-        assertAir(helper, sandbox, new BlockPos(-1, SandboxParams.SEA_LEVEL - 2, 0), "棋盘边界外 x=-1");
+        // 贴着棋盘边界外的 x=-1 仍在环带内，必须是水（镶边只圈棋盘内部，水不受影响）。
+        assertRingWater(helper, sandbox, new BlockPos(-1, SandboxParams.SEA_LEVEL - 2, 0), "环带贴边 x=-1");
 
-        // z=-16 同样是虚空。
-        assertAir(helper, sandbox, new BlockPos(0, SandboxParams.SEA_LEVEL - 2, -16), "棋盘外 z=-16");
+        // z=-16 同样在环带内，必须是水。
+        assertRingWater(helper, sandbox, new BlockPos(0, SandboxParams.SEA_LEVEL - 2, -16), "环带内 z=-16");
+
+        // 水面之上必须是空气：环带只铺到 SEA_LEVEL-1，不许越界抬高海面。
+        assertAir(helper, sandbox, new BlockPos(-32, SandboxParams.SEA_LEVEL + 1, 0), "环带水面上 x=-32");
+
+        // 环带之外（超出 oceanRingWidth 格）必须仍然是虚空，产品口径只改到环带为止。
+        int ring = SandboxChunkGenerator.oceanRingWidth();
+        assertAir(helper, sandbox, new BlockPos(-ring - 16, SandboxParams.SEA_LEVEL - 2, 0), "环带外 x=-" + (ring + 16));
 
         // 反证：棋盘内部 (0,0) 这一列不能是整条空气，否则是「整张图没生成」而不是「外面是虚空」。
         LevelChunk insideChunk = sampleChunk(sandbox, 0, 0);
@@ -210,6 +219,17 @@ public class SandboxGameTest {
 
         LOGGER.info("[worldbox-gametest] PASS {}", "sandbox_outside_board_is_void");
         helper.succeed();
+    }
+
+    /** 海洋环带内必须是原版水方块（郁酱 2026-12-25 拍板「B 改底线规矩，外海变真水方块」）。 */
+    private static void assertRingWater(GameTestHelper helper, ServerLevel level, BlockPos pos, String what) {
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir()) {
+            helper.fail(what + " " + pos.toShortString() + " 是空气：环带内应该是原版水方块");
+        } else {
+            helper.assertTrue(state.is(Blocks.WATER),
+                    what + " " + pos.toShortString() + " 不是原版水方块，而是 " + state);
+        }
     }
 
     private static void assertAir(GameTestHelper helper, ServerLevel level, BlockPos pos, String what) {
