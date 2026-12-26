@@ -29,6 +29,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 
 import com.yumo233.worldbox.build.CityPlateOverlay;
+import com.yumo233.worldbox.worldgen.SandboxLandSeed;
 import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
@@ -103,7 +104,10 @@ public final class SandboxLevelFixture {
         // 前置：按世界种子重建，别沿用 builtSeed。自动开局那几轮会把对局种子换成随机值，
         // builtSeed 于是成了「上一轮的随机地形」，后面每个用例拿到的「干净地形」各不相同，
         // 造平地/建城/高度图判据随轮次漂。世界种子才是「刚生成的状态」。
-        SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
+        // Item 690：群系源换成原版全量气候（删掉 KEEP 过滤）后，随机世界种子有可能把原点窗口
+        // 落成海洋，m5 捏地形、city_border、relief 等对「开局是陆地」有硬假设的用例会整批崩。
+        // 改用确定性陆地种子（与 g179 门禁共用同一份选种结果），世界种子的随机性不再传导到判据。
+        SandboxLevels.rebuild(server, SandboxLandSeed.pick(server).seed());
         SculptService.reset(server);
         // 前置：注册是全局单例，别的用例把雕塑覆盖换成空实现后不会自己还原
         // （EnterHeightmapGameTest 就换过），这里把它接回去，免得雕塑改过的地形在高度图上读不到。

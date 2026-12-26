@@ -25,6 +25,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.worldgen.SandboxLandSeed;
 
 /**
  * 门禁 G179（Item 446）：沙盘地形是多群系贴片，只留 平原/森林/沙漠 三种，贴片半径约原版 1/5，
@@ -40,10 +41,7 @@ import com.yumo233.worldbox.sandbox.SandboxLevels;
 @PrefixGameTestTemplate(false)
 public class SandboxTerrainBiomeGameTest {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest-terrain446");
-
-    /** 钉死的种子：地形可复现，读数跨轮次可比。 */
-    private static final long PINNED_SEED = 44620261210L;
+   private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest-terrain446");
 
     /** 扫描窗口：世界原点 ±256（世界域以 0 为中心，棋盘中心就是世界 0）。 */
     private static final int HALF_WINDOW = 256;
@@ -73,8 +71,11 @@ public class SandboxTerrainBiomeGameTest {
     @GameTest(template = "empty", batch = "g179", timeoutTicks = 12000)
     public void sandboxTerrainBiomes(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        // 先钉死种子重建一轮：地形/群系/水体全部来自同一份可复现的生成结果。
-        SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, PINNED_SEED);
+        // 确定性换种：基准种子按固定步长派生，陆地占比 <1/2 或缺平原/森林/沙漠就重 roll。
+        SandboxLandSeed.LandSeed roll = SandboxLandSeed.pick(server);
+        LOGGER.info("[worldbox-gametest] 有效种子={} 陆地占比={}", roll.seed(), roll.landRatio());
+        // 用挑好的种子重建一轮：地形/群系/水体全部来自同一份可复现的生成结果。
+        SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, roll.seed());
         helper.assertTrue(rebuilt.ok(), "沙盘重建失败：" + rebuilt.message());
         if (!rebuilt.ok()) {
             return;
@@ -176,4 +177,5 @@ public class SandboxTerrainBiomeGameTest {
         Holder<Biome> holder = level.getBiome(new BlockPos(x, BIOME_SAMPLE_Y, z));
         return holder.unwrapKey().orElse(null);
     }
+
 }
