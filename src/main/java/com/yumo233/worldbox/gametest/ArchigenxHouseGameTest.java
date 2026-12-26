@@ -25,6 +25,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.BiomeHouseStyle;
+import com.yumo233.worldbox.build.BlueprintSeeds;
 import com.yumo233.worldbox.build.CityMaterial;
 import com.yumo233.worldbox.build.HouseTypeCatalog;
 
@@ -132,6 +133,8 @@ public class ArchigenxHouseGameTest {
      * Item 534 返工硬判据：建筑类型真进了几何。同一 (tier=2, cityId, 房位) 下四种类型各落一栋——
      * 它们必须<b>方块集合、主体占地三轴、材料集合</b>两两不同，且市政体量（砖 5×11）高于住宅
      * （default 3×4）。判据只加不松：不删任何既有断言。
+     * Item 530 修正：种子只由 (tier,index) 决定，四类型在同房位共用同一户型种子，几何区分由
+     * 模板 + 立面宽度承担；种子盐断言替换为「同 tier 每栋 seed 唯一」判据（更严）。
      */
     @GameTest(template = "empty", timeoutTicks = 3600, batch = "archigenxhouse")
     public static void archigenx_building_types_differ_by_form(GameTestHelper helper) {
@@ -161,8 +164,13 @@ public class ArchigenxHouseGameTest {
         helper.assertTrue(!tDin.equals(tRes), "餐饮模板必须异于住宅档：" + tDin + " vs " + tRes);
         helper.assertTrue(!tLiv.equals(tRes), "生活模板必须异于住宅档：" + tLiv + " vs " + tRes);
         helper.assertTrue(!tCiv.equals(tLiv), "市政与生活模板必须不同");
-        helper.assertTrue(HouseTypeCatalog.seedSalt(types[1]) != HouseTypeCatalog.seedSalt(types[0]),
-                "市政种子盐必须异于住宅");
+        // Item 530：类型不进种子，但同 tier 每栋 seed 必唯一——类型楼不得复用住宅房位 seed。
+        int cap2 = BlueprintSeeds.capForTier(2);
+        Set<Long> seeds2 = new HashSet<>();
+        for (int ix = 0; ix < cap2; ix++) {
+            seeds2.add(BlueprintSeeds.seedFull(0, 2, HouseTypeCatalog.buildingTypeForPlot(ix).ordinal(), ix));
+        }
+        helper.assertTrue(seeds2.size() == cap2, "tier2 每栋 seed 必唯一：实际" + seeds2.size() + "/" + cap2);
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(0) == HouseTypeCatalog.BuildingType.RESIDENTIAL,
                 "宅基地 0 → 住宅（云端近景拍首栋房，木料判据认群系模板）");
         helper.assertTrue(HouseTypeCatalog.buildingTypeForPlot(1) == HouseTypeCatalog.BuildingType.CIVIC,
@@ -222,16 +230,23 @@ public class ArchigenxHouseGameTest {
         String tCiv = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.CIVIC, tRes);
         String tDin = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.DINING, tRes);
         String tLiv = HouseTypeCatalog.templateFor(HouseTypeCatalog.BuildingType.LIVING, tRes);
-        // 四个类型四套 AI 参数档（模板 + 种子盐 + 立面取序），这是「类型参与几何」的唯一通道。
+        // 四个类型四套 AI 参数档（模板 + 立面取序），这是「类型参与几何」的唯一通道；
+        // Item 530 起种子只由 (tier,index) 决定，类型不进种子。
         helper.assertTrue(!tCiv.equals(tRes), "市政模板异于住宅档");
         helper.assertTrue(!tDin.equals(tRes), "餐饮模板异于住宅档");
         helper.assertTrue(!tLiv.equals(tRes), "生活模板异于住宅档");
         helper.assertTrue(!tCiv.equals(tDin) && !tCiv.equals(tLiv) && !tDin.equals(tLiv),
                 "三种非住宅模板彼此不同");
-        helper.assertTrue(HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.CIVIC)
-                != HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.RESIDENTIAL), "市政种子盐异于住宅");
-        helper.assertTrue(HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.DINING)
-                != HouseTypeCatalog.seedSalt(HouseTypeCatalog.BuildingType.LIVING), "餐饮与生活种子盐不同");
+        // Item 530：每栋 seed 唯一——同 tier 全部房位（含市政/餐饮/生活类型楼）的种子两两不同；
+        // 类型不再进种子（旧的盐平移会与住宅房位撞车），类型楼的几何区分由模板 + 立面宽度承担。
+        for (int tier = 1; tier <= 4; tier++) {
+            int cap = BlueprintSeeds.capForTier(tier);
+            Set<Long> seeds = new HashSet<>();
+            for (int ix = 0; ix < cap; ix++) {
+                seeds.add(BlueprintSeeds.seedFull(0, tier, HouseTypeCatalog.buildingTypeForPlot(ix).ordinal(), ix));
+            }
+            helper.assertTrue(seeds.size() == cap, "tier" + tier + " 每栋 seed 必唯一：实际" + seeds.size() + "/" + cap);
+        }
         helper.assertTrue(HouseTypeCatalog.profileFor(HouseTypeCatalog.BuildingType.CIVIC).facadeRank()
                 != HouseTypeCatalog.profileFor(HouseTypeCatalog.BuildingType.LIVING).facadeRank(),
                 "市政与生活的立面取序不同");
@@ -335,7 +350,8 @@ public class ArchigenxHouseGameTest {
     }
 
     /**
-     * Item 448 随机房屋：同 tier、同群系（同一模板）的多栋，seed/facadeWidth 按 (cityId, index) 区分，
+     * Item 448 随机房屋：同 tier、同群系（同一模板）的多栋，seed 按 (tier, index) 区分，
+     * facadeWidth 按 (cityId, index) 区分，
      * 断言「每栋方块集合不同」且「占地不同」——不是把同一份几何平移到另一个宅基地。
      */
     @GameTest(template = "empty", timeoutTicks = 3600, batch = "archigenxhouse")
