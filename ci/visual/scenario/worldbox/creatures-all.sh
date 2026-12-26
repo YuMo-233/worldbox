@@ -434,10 +434,14 @@ sleep 4
 for SP in sheep wolf bandit locust rat boar; do
     case $SP in
         sheep)  BACK=4.0; UP=2.4; AIM=0.65 ;;
-        wolf)   BACK=4.0; UP=2.2; AIM=0.60 ;;
+        # Item 548 场景隔离后画面里只剩目标本身：wolf 这种小体格在 BACK=4 只占中央框 0.011，
+        # 够不到「真身进画面 0.02」的硬判据。拉近机位让目标占满中央（渲染/阈值都不碰）。
+        wolf)   BACK=2.0; UP=2.2; AIM=0.60 ;;
         bandit) BACK=4.0; UP=2.6; AIM=1.00 ;;
-        locust) BACK=2.5; UP=1.4; AIM=0.35 ;;
-        rat)    BACK=2.0; UP=1.0; AIM=0.20 ;;
+        # 蝗虫 / 鼠是贴地小 sprite，BACK 太远在中央框里只剩一小条；拉近到 1.0 / 0.8，
+        # 差分面积翻到 ~6 倍才够 0.02，宽高比仍由 anchor 窗内的紧簇量（sprite 仍在窗内）。
+        locust) BACK=1.0; UP=1.4; AIM=0.35 ;;
+        rat)    BACK=0.8; UP=1.0; AIM=0.20 ;;
         boar)   BACK=3.0; UP=1.8; AIM=0.50 ;;
     esac
     srv "/worldbox sim creatures spawn $SP 2 671 640"
