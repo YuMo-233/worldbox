@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.worldgen;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -72,9 +74,11 @@ public final class SandboxLandSeed {
     private static final int DETAIL_HALF = 96;
     private static final int DETAIL_STRIDE = 4;
 
-    /** 求地表高度的两个探针 y：沙盘 final_density 在 [0,160] 上对 y 严格仿射，两点即可解出零点。 */
-    private static final int PROBE_Y0 = 64;
-    private static final int PROBE_Y1 = 96;
+    /** 水体探针 y：海平面 66 下方一格。这一格是实心 → 该列地表在海平面以上，没水；是空 → 有水。 */
+    private static final int WATER_PROBE_Y = SandboxParams.SEA_LEVEL - 1;
+
+    /** 单群系连续段 p90 上限：与 g179 门禁的 RUN_P90_MAX 同口径。 */
+    private static final int RUN_P90_MAX = 250;
 
     /** 水体列数下限：与 g179 门禁的 WATER_COLUMN_MIN 同口径（地表零点低于海平面的列算有水）。 */
     private static final int WATER_COLUMN_MIN = 5;
@@ -102,6 +106,7 @@ public final class SandboxLandSeed {
         }
         int rejectedWater = 0;
         int rejectedLand = 0;
+        int rejectedRun = 0;
         for (int k = 0; k < SEED_MAX_ROLL; k++) {
             long candidate = SEED_BASE + k * SEED_STEP;
             var generator = new SandboxChunkGenerator(biomeSource, settings);
@@ -113,12 +118,17 @@ public final class SandboxLandSeed {
                 rejectedWater++;
                 continue;
             }
-            // 2) 陆地占比 + 三群系。
+            // 2) 陆地占比 + 三群系 + 单群系连续段 p90。
             var sampler = randomState.sampler();
             Map<ResourceKey<Biome>, Integer> kinds = new HashMap<>();
+            List<Integer> runs = new ArrayList<>();
+            ResourceKey<Biome> prev = null;
+            int run = 0;
             int land = 0;
             int total = 0;
             for (int z = -HALF_WINDOW; z < HALF_WINDOW; z += BIOME_STRIDE) {
+                prev = null;
+                run = 0;
                 for (int x = -HALF_WINDOW; x < HALF_WINDOW; x += BIOME_STRIDE) {
                     var holder = biomeSource.getNoiseBiome(
                             QuartPos.fromBlock(x),
@@ -134,42 +144,74 @@ public final class SandboxLandSeed {
                     if (isLand(key)) {
                         land++;
                     }
+                    if (key.equals(prev)) {
+                        run++;
+                    } else {
+                        if (prev != null && run > 1) {
+                            runs.add((run - 1) * BIOME_STRIDE);
+                        }
+                        prev = key;
+                        run = 1;
+                    }
+                }
+                if (prev != null && run > 1) {
+                    runs.add((run - 1) * BIOME_STRIDE);
                 }
             }
             double ratio = total == 0 ? 0.0 : (double) land / total;
+            int p90 = runP90(kinds, total, runs);
             if (ratio < LAND_RATIO_MIN || !kinds.containsKey(Biomes.PLAINS)
                     || !kinds.containsKey(Biomes.FOREST) || !kinds.containsKey(Biomes.DESERT)) {
                 rejectedLand++;
                 continue;
             }
+            if (p90 > RUN_P90_MAX) {
+                rejectedRun++;
+                continue;
+            }
             LandSeed result = new LandSeed(candidate, ratio, water);
             cached = result;
-            LOGGER.info("[worldbox-gametest] 选中种子={} 陆地占比={} 水体列={}（候选轮次 {}，被水体拒 {}，被陆地拒 {}）",
-                    candidate, ratio, water, k, rejectedWater, rejectedLand);
+            LOGGER.info("[worldbox-gametest] 选中种子={} 陆地占比={} 水体列={} p90={}（候选轮次 {}，被水体拒 {}，被陆地拒 {}，被贴片拒 {}）",
+                    candidate, ratio, water, p90, k, rejectedWater, rejectedLand, rejectedRun);
             return result;
         }
         throw new IllegalStateException("找不到同时满足陆地占比≥" + LAND_RATIO_MIN
-                + "、含平原/森林/沙漠、水体列≥" + WATER_COLUMN_MIN + " 的种子（尝试 "
-                + SEED_MAX_ROLL + " 次：被水体拒 " + rejectedWater + "，被陆地拒 " + rejectedLand + "）");
+                + "、含平原/森林/沙漠、水体列≥" + WATER_COLUMN_MIN + "、贴片 p90≤" + RUN_P90_MAX
+                + " 的种子（尝试 " + SEED_MAX_ROLL + " 次：被水体拒 " + rejectedWater
+                + "，被陆地拒 " + rejectedLand + "，被贴片拒 " + rejectedRun + "）");
     }
 
-    /** 按密度零交叉解地表高度，统计地表低于海平面的列数（aquifers 关着，水只来自地形低洼）。 */
+    /**
+     * 统计海平面以下有空腔的列数（aquifers 关着，水只来自地形低洼）。
+     *
+     * <p>用单点求值而不是解密度零点：final_density 对 y 只是仿射，但中间还夹着 clamp 与
+     * 多层噪声叠加，两点线性插值解出来的 yStar 在低洼处偏乐观（实测把 0 列水估成 177 列）。
+     * 直接看海平面下方一格的密度：density &lt; 0 说明这格是空的，也就是地表沉到了海平面以下，
+     * 该列会积水。与门禁「列里有 WATER 方块」的口径一致。</p>
+     */
     private static int countWaterColumns(DensityFunction density) {
         int water = 0;
         for (int z = -DETAIL_HALF; z < DETAIL_HALF; z += DETAIL_STRIDE) {
             for (int x = -DETAIL_HALF; x < DETAIL_HALF; x += DETAIL_STRIDE) {
-                double d0 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y0, z));
-                double d1 = density.compute(new DensityFunction.SinglePointContext(x, PROBE_Y1, z));
-                if (d1 == d0) {
-                    continue;
-                }
-                double yStar = PROBE_Y0 - d0 * (PROBE_Y1 - PROBE_Y0) / (d1 - d0);
-                if (yStar < SandboxParams.SEA_LEVEL) {
+                double d = density.compute(new DensityFunction.SinglePointContext(x, WATER_PROBE_Y, z));
+                if (d < 0.0) {
                     water++;
                 }
             }
         }
         return water;
+    }
+
+    /**
+     * 按门禁同口径算单群系连续段的 p90：沿行以 BIOME_STRIDE 扫描，相同群系累加，
+     * 长度 >1 段折算成方块数后排序取 p90 分位。
+     */
+    private static int runP90(Map<ResourceKey<Biome>, Integer> kindCount, int total, List<Integer> runsOut) {
+        if (runsOut.isEmpty() || total <= 0) {
+            return 0;
+        }
+        runsOut.sort(Integer::compareTo);
+        return runsOut.get((int) (runsOut.size() * 0.9));
     }
 
     /** 陆地群系：路径里不含 ocean、也不是 river。 */
