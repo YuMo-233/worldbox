@@ -1622,9 +1622,20 @@ public final class EventLogPanel {
             if (panel != null) {
                 panel.getClassList().remove("wb-adv-open");
             }
+            // Item 552 返工：关闭浮层，解除文档抬层，恢复默认文档层序。
+            if (doc.body != null) {
+                doc.body.getStyle().removeProperty("transform");
+            }
             return;
         }
         adv.getClassList().add("wb-open");
+        // Item 552 返工：高级浮层是模态浮层，打开时把整个事件日志文档抬到最上层——
+        // body 加 translateZ 建立堆叠上下文，避免浮层下半截被下方 god 面板盖住。
+        // AUI 的 fixed 定位按视口算（viewportContainingBlockSize 忽略 transform），
+        // 纯 Z 变换不改变布局与裁切（affectsXY=false），静态门禁只禁 transform: scale。
+        if (doc.body != null) {
+            doc.body.getStyle().setProperty("transform", "translateZ(1px)");
+        }
         // Item 552：浮层已挪到 body 层，脱离 .wb-log 的祖先选择器；
         // 把面板的档位 class 同步给浮层自己，紧凑档的浮层排版才继续生效。
         if (panel != null && EventLogScale.COMPACT_CLASS != null
@@ -1654,15 +1665,22 @@ public final class EventLogPanel {
             Element title = doc.createElement("div");
             Element appendedTitle = groups.appendChild(title);
             if (appendedTitle != null) {
-                appendedTitle.getClassList().add("wb-log-adv-group");
+                // Item 552 返工：标题必须用块级分组标题类（wb-log-adv-group-title），
+                // 旧版误加 wb-log-adv-group（display:flex），标题文本被拆成 flex item
+                // 与首个 chip 同行，造成「常规」压在「破城」上的叠字。
+                appendedTitle.getClassList().add("wb-log-adv-group-title");
                 appendedTitle.setTextContent(labels[g]);
             }
+            // 这一档的 chip 放进独立的 flex 容器，标题与 chip 分属不同层，不再叠字。
+            Element row = doc.createElement("div");
+            Element appendedRow = groups.appendChild(row);
+            appendedRow.getClassList().add("wb-log-adv-group");
             for (SimEventKind kind : SimEventKind.values()) {
                 if (EventTier.of(kind) != tiers[g]) {
                     continue;
                 }
                 Element chip = doc.createElement("span");
-                Element appendedChip = groups.appendChild(chip);
+                Element appendedChip = appendedRow.appendChild(chip);
                 if (appendedChip == null) {
                     continue;
                 }
