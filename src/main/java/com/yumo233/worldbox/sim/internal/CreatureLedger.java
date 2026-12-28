@@ -29,7 +29,7 @@ import com.yumo233.worldbox.sim.SimRules;
  *   <li><b>编号空间独立</b>：{@link #nextId} 与居民的 {@code nextResidentId} 互不相干，
  *       免得将来做「谁杀了谁」的历史记录时把两套 id 撞成同一个。</li>
  *   <li><b>回收 ≠ 死亡</b>：走出活跃半径只是实体层 {@code discard()}，本表一条都不删（照 ADR 0018 的语义）。</li>
- *   <li><b>补种有节奏</b>：羊与狼每天最多补 {@link #respawnPerDay} 头，各物种到各自上限（{@link #speciesCap}）即停，不做繁殖链。</li>
+ *   <li>每种野兽的繁衍和迁入合计不超过 {@link #respawnPerDay}，并受各自名额和食物限制。</li>
  *   <li><b>强盗不算野兽</b>：它同表，但不补种、不吃羊、不算进常驻种群（见 {@link CreatureSpecies#residentBeast()}）。</li>
  * </ul>
  */
@@ -60,7 +60,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      *
      * 为什么按份额而不是每物种一个固定数：名册总上限是配置项（{@code sim.creatureRosterCap}），
     * 固定数会跟配置脱节。为什么羊狼不各拿一半：总上限还要留给袭城强盗（{@code add()} 按总上限拒绝），
-     * 羊 5/8 + 狼 2/8 留出 1/8（默认 128 → 16 个名额）给强盗。默认 128 时羊 80、狼 32。
+     * 羊 5/8 + 狼 2/8，余量先为强盗留出一队，再分给鼠和野猪。
     */
     private static final int SPECIES_SHARE_DENOMINATOR = 8;
     private static final int SHEEP_SHARE_NUMERATOR = 5;
@@ -82,7 +82,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private int rosterCap = SimRules.CREATURE_ROSTER_CAP;
     /** 个体决策间隔（tick，{@code sim.creatureAiPeriodTicks}）。 */
     private int aiPeriodTicks = SimRules.CREATURE_AI_PERIOD_TICKS;
-    /** 羊与狼每天补几头（{@code sim.creatureRespawnPerDay}）。 */
+    /** 每个物种每天繁衍和迁入的合计上限。 */
     private int respawnPerDay = 0;
 
     /** 袭城开关与节奏（{@code sim.banditRaid*}）。 */
@@ -92,6 +92,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     /** 上次补种是第几天（同一天只补一次）。 */
     private long lastRespawnDay = Long.MIN_VALUE;
+    private long lastSurvivalDay = Long.MIN_VALUE;
     /** 上次袭城是第几天；从袭城表里能算出来，读档后不影响节奏。 */
     private long lastRaidDay = Long.MIN_VALUE;
 
@@ -136,6 +137,15 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         if (species == CreatureSpecies.WOLF) {
             return Math.max(1, rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
+        }
+        // 小名册优先保障既有羊狼和一场袭城。大名册的剩余空间分给鼠群与野猪。
+        if (species == CreatureSpecies.RAT || species == CreatureSpecies.BOAR) {
+            int spare = rosterCap - speciesCap(CreatureSpecies.SHEEP, rosterCap)
+                    - speciesCap(CreatureSpecies.WOLF, rosterCap) - SimRules.CREATURE_RAID_SIZE;
+            if (spare >= 2) {
+                int boars = spare >= 6 ? spare / 3 : 0;
+                return species == CreatureSpecies.BOAR ? boars : spare - boars;
+            }
         }
         return 0;
     }
@@ -229,6 +239,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         nextId = 1;
         nextRaidId = 1;
         lastRespawnDay = Long.MIN_VALUE;
+        lastSurvivalDay = Long.MIN_VALUE;
         lastRaidDay = Long.MIN_VALUE;
     }
 
@@ -329,10 +340,13 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             return;
         }
         long day = sim.day();
-        if (day != lastRespawnDay) {
-            lastRespawnDay = day;
-            dailyRespawn(sim, respawnPerDay, rosterCap, day);
+        if (day != lastSurvivalDay) {
+            lastSurvivalDay = day;
+            if (!byId.isEmpty()) {
+                new WildlifeEcology(sim, this, day).survive();
+            }
         }
+        dailyRespawn(sim, respawnPerDay, rosterCap, day);
         raidTick(sim, day);
 
         boolean decideAll = aiPeriodTicks <= 1;
@@ -359,66 +373,21 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
     }
 
-    // ---------------------------------------------------------------- 补种
-
-    /**
-     * 羊与狼的每日补种：每个常驻物种最多补 {@code perDay} 头，<b>各物种到各自上限即停</b>，
-     * 物种之间不共用名额（上限见 {@link #speciesCap(CreatureSpecies)}，按名册总上限 {@code cap} 拆份额）。
-     * 名册总上限（{@code count() >= cap}）仍是兜底，强盗不补种——它只由袭城生成。
-     *
-     * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。</p>
-     */
+    /** 自然繁衍与外地迁入共用每日预算；物种上限之外还要服从名册总上限。 */
     public void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
-        if (perDay <= 0 || sim == null) {
+        if (sim == null || perDay <= 0 || cap <= 0 || day == lastRespawnDay) {
             return;
         }
+        lastRespawnDay = day;
+        int limit = Math.min(cap, rosterCap);
+        WildlifeEcology ecology = new WildlifeEcology(sim, this, day);
         for (CreatureSpecies species : CreatureSpecies.ALL) {
-            if (!species.residentBeast()) {
-                continue;
-            }
-            int capForSpecies = speciesCap(species, cap);
-            int born = 0;
-            for (int i = 0; i < perDay; i++) {
-                if (countOf(species.key()) >= capForSpecies || count() >= cap) {
-                    break;
-                }
-                double[] spot = spawnPoint(sim, species, day * 31L + i);
-                if (spot == null) {
-                    continue;
-                }
-                if (add(species, spot[0], spot[1], day) != null) {
-                    born++;
-                }
-            }
-            // 同一天同一个物种只发一条，别每头一条把日志刷满。
-            if (born > 0) {
-                sim.emitCreatureSpawned(species, born);
+            int budget = Math.min(perDay, limit - count());
+            int share = speciesCap(species, limit);
+            if (share > 0 && budget > 0) {
+                ecology.repopulate(species, budget, share);
             }
         }
-    }
-
-    /** 补种撒点：优先撒在某座城的外圈，没有城就撒在棋盘中心附近。 */
-    private double[] spawnPoint(SandboxSim sim, CreatureSpecies species, long salt) {
-        Collection<City> cities = sim.cities();
-        double cx;
-        double cz;
-        if (cities.isEmpty()) {
-            cx = sim.size() / 2.0d;
-            cz = sim.size() / 2.0d;
-        } else {
-            // 按城数取模挑一座城，撒在它的疆域外圈：羊狼都从「城边」出现，玩家才看得见。
-            List<City> cityList = new ArrayList<>(cities);
-            City city = cityList.get((int) Math.floorMod(salt, cityList.size()));
-            cx = city.x;
-            cz = city.z;
-        }
-        double angle = SimRandom.unit(sim.seed(), (int) salt, PURPOSE_SPAWN, 1) * Math.PI * 2.0d;
-        double distance = SimRules.CREATURE_SPAWN_RING_MIN
-                + SimRandom.unit(sim.seed(), (int) salt, PURPOSE_SPAWN, 2)
-                * (SimRules.CREATURE_SPAWN_RING_MAX - SimRules.CREATURE_SPAWN_RING_MIN);
-        double x = clamp(cx + Math.cos(angle) * distance, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
-        double z = clamp(cz + Math.sin(angle) * distance, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
-        return new double[]{x, z};
     }
 
     // ---------------------------------------------------------------- 决策
@@ -650,6 +619,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                     // 直接拼进中文串（那样中文界面里会冒出「被wolf吃掉」这种中英混排）。
                     String cause = "worldbox.log.cause.eaten_by." + creature.species.key();
                     remove(prey.id, cause);
+                    creature.health = Math.min(creature.species.maxHealth(),
+                            creature.health + SimRules.CREATURE_HIT_DAMAGE);
                     sim.emitCreatureKilled(prey, cause, creature.x, creature.z);
                     creature.targetCreatureId = 0;
                 }

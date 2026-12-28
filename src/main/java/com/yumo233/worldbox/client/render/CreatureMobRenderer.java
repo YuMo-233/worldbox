@@ -7,33 +7,42 @@ import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.resources.ResourceLocation;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
 
-/**
- * 野兽渲染器（ADR 0024 的 ① 档：<b>只用原版模型</b>）。
- *
- * <p>一个物种一个实例，由 {@link CreatureEntityRenderers} 在
- * {@code EntityRenderersEvent.RegisterRenderers} 里按 {@link CreatureProfiles} 表批量注册；
- * 模型层（{@code sheep} / {@code wolf} / {@code player}）也在那里从表里取，
- * 所以这里没有 {@code if (species ...)} 分支。</p>
- *
- * <p><b>不引用任何外部外观模组</b>：贴图是原版资源，模型层是原版 {@code ModelLayers}，
- * 所以把任何第三方外观模组整个删掉，野兽的行为、数量、寿命、袭城、与城市的交互都一点不变，
- * 只是外观换成原版——这本来就是「一开始就没有引用它」的自然结果。</p>
- */
-public class CreatureMobRenderer extends MobRenderer<CreatureEntity, EntityModel<CreatureEntity>> {
-
+public final class CreatureMobRenderer extends MobRenderer<CreatureEntity, EntityModel<CreatureEntity>> {
     private final CreatureProfiles profile;
 
-    public CreatureMobRenderer(EntityRendererProvider.Context context,
-                               EntityModel<CreatureEntity> model,
+    public CreatureMobRenderer(EntityRendererProvider.Context context, EntityModel<CreatureEntity> model,
                                CreatureProfiles profile) {
-        super(context, model, 0.4F);
+        super(context, model, profile.width() * 0.5F);
         this.profile = profile;
+        if (profile == CreatureProfiles.SHEEP) {
+            addLayer(new Wool(this, context));
+        }
     }
 
-    /** 贴图直接用表里那张原版贴图，不按状态 / 阵营换。 */
     @Override
     public ResourceLocation getTextureLocation(CreatureEntity entity) {
-        return this.profile.texture();
+        return profile.texture();
+    }
+
+    private static final class Wool extends RenderLayer<CreatureEntity, EntityModel<CreatureEntity>> {
+        private static final ResourceLocation FUR = ResourceLocation.withDefaultNamespace("textures/entity/sheep/sheep_fur.png");
+        private final CreatureQuadrupedModel fleece;
+
+        Wool(CreatureMobRenderer renderer, EntityRendererProvider.Context context) {
+            super(renderer);
+            fleece = new CreatureQuadrupedModel(context.bakeLayer(ModelLayers.SHEEP_FUR));
+        }
+
+        @Override
+        public void render(PoseStack pose, MultiBufferSource buffers, int light, CreatureEntity entity,
+                           float stride, float amount, float partial, float age, float yaw, float pitch) {
+            coloredCutoutModelCopyLayerRender(getParentModel(), fleece, FUR, pose, buffers, light,
+                    entity, stride, amount, age, yaw, pitch, partial, -1);
+        }
     }
 }

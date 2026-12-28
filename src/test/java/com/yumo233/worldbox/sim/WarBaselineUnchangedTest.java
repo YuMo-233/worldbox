@@ -90,13 +90,13 @@ class WarBaselineUnchangedTest {
         cities.sort(Comparator.comparingInt((City c) -> c.z).thenComparingInt(c -> c.x));
         StringBuilder out = new StringBuilder();
         for (City city : cities) {
-            out.append(String.format("城(%d,%d) 王国=%s 人口=%d 粮=%d 驻军=%d 幸福=%d 科技=%d 档=%d 墙=%d%n",
+            out.append(String.format("城(%d,%d) 王国=%s 人口=%d 粮=%d 驻军=%d 幸福=%d 科技=%d 档=%d 墙=%d\n",
                     city.x, city.z, nameOf(sim, city.polityId), city.population, city.food, city.troops,
                     city.happiness, city.tech, city.tier, city.walls));
         }
         for (String name : new String[] {"赤", "蓝"}) {
             Polity polity = byName(sim, name);
-            out.append(String.format("%s 城数=%d 总驻军=%d%n",
+            out.append(String.format("%s 城数=%d 总驻军=%d\n",
                     name, polity.cityIds.size(), polity.totalTroops()));
         }
         return out.toString();

@@ -4,24 +4,21 @@ import com.yumo233.worldbox.entity.CreatureEntity;
 
 import net.minecraft.client.model.QuadrupedModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.util.Mth;
 
-/**
- * 四足野兽模型（ADR 0024 ① 档：只用原版模型层）。
- *
- * <p>为什么要有这个薄子类：原版 {@code QuadrupedModel} 的那个「绑定模型层 + 幼体参数」构造器是
- * <b>protected</b> 的，外部不能直接 new；它又是唯一一个「只认部位名、不认具体实体类型」的四足模型
- * （原版 {@code SheepModel} / {@code WolfModel} 的泛型绑死在 {@code Sheep} / {@code Wolf} 上，
- * 渲染不了我们自己的实体）。所以这里继承一层、把构造器开成 public，几何形状仍然完全来自
- * 原版烘焙层（{@code ModelLayers.SHEEP} / {@code ModelLayers.WOLF}），一个顶点都没有自己造。</p>
- *
- * <p>四个幼体参数只影响幼体的缩放与头部偏移，成年野兽不读它们。</p>
- */
-public class CreatureQuadrupedModel extends QuadrupedModel<CreatureEntity> {
+/** 羊毛与本体共享相位，按实体编号错开低头动作。 */
+final class CreatureQuadrupedModel extends QuadrupedModel<CreatureEntity> {
+    CreatureQuadrupedModel(ModelPart root) {
+        super(root, false, 8, 4, 2, 2, 24);
+    }
 
-    public CreatureQuadrupedModel(ModelPart root, boolean scaleHead, float babyYHeadOffset,
-                                  float babyZHeadOffset, float babyHeadScale, float babyBodyScale,
-                                  int bodyYOffset) {
-        super(root, scaleHead, babyYHeadOffset, babyZHeadOffset, babyHeadScale, babyBodyScale,
-                bodyYOffset);
+    @Override
+    public void setupAnim(CreatureEntity entity, float stride, float amount, float age, float yaw, float pitch) {
+        super.setupAnim(entity, stride, amount, age, yaw, pitch);
+        float phase = (age + 31 * (entity.getCreatureId() & 255)) % 172;
+        float graze = Mth.clamp(Math.min(phase, 54 - phase) / 10, 0, 1) * (1 - Mth.clamp(amount * 3, 0, 1));
+        if (!entity.onGround() || "FLEE".equals(entity.getStateName())) graze = 0;
+        head.y = 6 + graze * 8;
+        head.xRot = Mth.lerp(graze, head.xRot, 0.62F + 0.12F * Mth.sin(phase * 0.55F));
     }
 }

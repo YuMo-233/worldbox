@@ -308,14 +308,20 @@ public final class EventLogPanel {
             java.util.Arrays.fill(rowWhere, null);
         }
         // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
-        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq)
+        boolean compact = narrowLog();
+        StringBuilder key = new StringBuilder().append(HudText.language()).append(compact).append('|').append(clearedSeq)
                 .append('|').append(filterWar).append('/').append(filterMine).append('|');
         for (SimSnapshot.EventInfo event : shown) {
             key.append(event.seq()).append(':').append(event.kind()).append('|');
         }
         if (!key.toString().equals(lastKey)) {
             lastKey = key.toString();
-            setText(doc, "log-title-text", tr("worldbox.log.title"));
+            Element log = doc.getElementById("eventlog");
+            if (log != null) {
+                if (shown.isEmpty()) log.getClassList().add("wb-log-empty");
+                else log.getClassList().remove("wb-log-empty");
+            }
+            setText(doc, "log-title-text", tr(compact ? "worldbox.log.brief" : "worldbox.log.title"));
             syncChips();
             for (int i = 0; i < ROWS; i++) {
                 SimSnapshot.EventInfo event = i < shown.size() ? shown.get(i) : null;
@@ -329,7 +335,8 @@ public final class EventLogPanel {
                     toggleRow(doc, "row-" + i, false);
                 } else {
                     String body = line(event);
-                    setTextRaw(doc, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
+                    setTextRaw(doc, "day-" + i, compact ? Long.toString(event.day())
+                            : tr("worldbox.log.day_prefix", event.day()));
                     setRichText(doc, "text-" + i, body);
                     rowTexts[i] = body;
                     String where = whereText(snapshot, event);
@@ -392,7 +399,8 @@ public final class EventLogPanel {
                 span = appended;
             }
             StringBuilder style = new StringBuilder();
-            String color = LogText.cssColor(segment.colorName());
+            String color = "gold".equals(segment.colorName()) ? "var(--wb-color-accent-warning)"
+                    : LogText.cssColor(segment.colorName());
             if (!color.isEmpty()) {
                 style.append("color:").append(color).append(';');
             }
@@ -602,12 +610,17 @@ public final class EventLogPanel {
     }
 
     /** chip 的文字与亮灭（只在有文档时写）。 */
+    private static boolean narrowLog() {
+        Element panel = doc.getElementById("eventlog");
+        return panel != null && panel.getBoundingClientRect().width < 206;
+    }
+
     private static void syncChips() {
         if (doc == null || !doc.isActive()) {
             return;
         }
         setTextRaw(doc, "chip-war", tr("worldbox.log.filter_war"));
-        setTextRaw(doc, "chip-mine", tr("worldbox.log.filter_mine"));
+        setTextRaw(doc, "chip-mine", tr(narrowLog() ? "worldbox.log.own" : "worldbox.log.filter_mine"));
         toggleChip(doc, "chip-war", filterWar);
         toggleChip(doc, "chip-mine", filterMine);
     }
@@ -669,6 +682,7 @@ public final class EventLogPanel {
             SimSnapshot.CityInfo hit = cityAt(snapshot, event.x(), event.z());
             city = hit == null ? tr("worldbox.log.wild") : hit.name();
         }
+        if (event.messageKey().startsWith("worldbox.log.creature_") && city.equals(tr("worldbox.log.wild"))) return "";
         String a = participantName(snapshot, event, false);
         String b = participantName(snapshot, event, true);
         if (a != null && b != null) {

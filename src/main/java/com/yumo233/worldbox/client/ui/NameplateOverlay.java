@@ -129,7 +129,8 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     @Override
     public void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
+        if (minecraft.screen != null || com.yumo233.yumoai.client.photo.PhotoModeClient.active()
+                || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
         if (entries.isEmpty() && badges.isEmpty() && culled == 0) {

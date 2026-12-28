@@ -256,9 +256,8 @@ public class Config {
             .defineInRange("sim.creatureAiPeriodTicks", 8, 1, 40);
 
     public static final ModConfigSpec.IntValue SIM_CREATURE_RESPAWN_PER_DAY = BUILDER
-            .comment("羊与狼每天各补种几头，默认 2。范围 0 ~ 32；0 = 不补种（只死不生）。",
-                    "到 sim.creatureRosterCap 就停。这是替代繁殖链的最便宜的节奏参数。",
-                    "Sheep and wolves spawned per day, per species (default 2, range 0-32; 0 = no respawn).")
+            .comment("每种野兽每天繁衍与迁入的合计上限，受种群容量限制。默认 2，设 0 停止两者。",
+                    "Daily cap per species for births and immigration combined. Zero disables both.")
             .defineInRange("sim.creatureRespawnPerDay", 2, 0, 32);
 
     public static final ModConfigSpec.BooleanValue SIM_BANDIT_RAID_ENABLED = BUILDER

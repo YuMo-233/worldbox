@@ -706,9 +706,12 @@ public final class GodPanel {
         Element root = doc.getElementById("god");
         if (root != null) {
             if (full) {
+                root.getClassList().remove("wb-god-belt");
                 root.getClassList().add("wb-god-detail");
             } else {
                 root.getClassList().remove("wb-god-detail");
+                if (godActions) root.getClassList().add("wb-god-belt");
+                else root.getClassList().remove("wb-god-belt");
             }
         }
         // 近景单条快捷栏不算「完整面板」：次级层跟着收起来，免得从俯瞰切近景时还挂着没合上的设置。

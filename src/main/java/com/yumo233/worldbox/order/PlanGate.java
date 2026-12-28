@@ -13,12 +13,13 @@ public interface PlanGate {
     /** 交一份计划卡：玩家确认后系统照暂存参数执行。 */
     void submit(PlanRequest request);
 
-    /** 计划卡内容：一句话摘要 + 步骤 + 风险。 */
-    record PlanRequest(String summary, List<String> steps, String risk) {
+    /** 计划卡和待执行命令一同传递，不在两次请求之间共享动作。 */
+    record PlanRequest(String summary, List<String> steps, String risk, List<EmperorCommand> commands) {
         public PlanRequest {
             summary = summary == null ? "" : summary;
             steps = steps == null ? List.of() : List.copyOf(steps);
             risk = risk == null ? "" : risk;
+            commands = commands == null ? List.of() : List.copyOf(commands);
         }
     }
 

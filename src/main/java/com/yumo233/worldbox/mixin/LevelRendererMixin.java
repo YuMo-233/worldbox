@@ -27,6 +27,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = LevelRenderer.class, priority = 1500)
 public abstract class LevelRendererMixin {
+    /** 沙盘相机升到云层上方时，原版云片会整块挡住城市。只在该维度俯视时略过。 */
+    @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
+    private void worldbox$clearBoardView(CallbackInfo ci) {
+        if (!ViewState.MIXIN_ENABLED || IrisCompat.active()) return;
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (com.yumo233.worldbox.sandbox.SandboxDimension.isSandbox(level)
+                && (ViewState.get().overviewCameraLocked()
+                || com.yumo233.yumoai.client.photo.PhotoModeClient.active())) {
+            ci.cancel();
+        }
+    }
+
 
     @Inject(method = "renderSectionLayer", at = @At("HEAD"), cancellable = true)
     private void worldbox$hideRealTerrain(RenderType renderType, double x, double y, double z,

@@ -4,26 +4,10 @@ import java.util.List;
 
 import com.yumo233.worldbox.sim.SimControl;
 
-/**
- * 共用基类要暴露给行为层的目标 setter（ADR 0023 分工边界 / ADR 0025 决定第 1、2 条）。
- *
- * <p><b>行为层只写这里</b>：写到「这个人这一拍想去哪、朝哪、沿哪串点走」。位置推进、朝向插值、
- * 走路动画一律归共用基类的 {@code applySimTransform(tx, tz, targetYaw, partialTick)}，
- * 行为层不碰、也不调 {@code getNavigation()}（ADR 0025 决定第 4 条：全仓库调用数为 0）。</p>
- *
- * <p>基类尚未合入时，{@link AbstractResident} 用同签名的过渡实现先顶上；基类落地后删掉它、
- * 改为继承，行为层不用改。</p>
- */
+/** 行为层给出目标与速度，近景实体使用 Minecraft 导航。 */
 public interface SimAgentTarget {
 
-    /**
-     * 设置本拍要走到的目标点与路径点序列。
-     *
-     * @param x    目的地 x
-     * @param z    目的地 z
-     * @param path 模拟层网格 A* 算出的路径点序列（含起点与终点），空 = 无解
-     * @param speed 行走速度系数（1.0 = 常速）
-     */
+    /** path 只为兼容旧调用方保留，近景寻路使用实际方块。 */
     void setSimDestination(double x, double z, List<SimControl.Point> path, double speed);
 
     /**

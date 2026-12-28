@@ -5,8 +5,7 @@ import java.lang.reflect.Proxy;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-
-
+import net.neoforged.fml.ModList;
 /**
  * mcadb（只装在 run/mods 里的调试 mod）的输入注入桥。
  *
@@ -19,7 +18,7 @@ import com.mojang.logging.LogUtils;
  *
  * <p>没装 mcadb、或版本对不上（反射拿不到类）：一律静默降级成「没桥」，界面照常能用。</p>
  */
-final class AiscaffoldBridge {
+public final class AiscaffoldBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -40,7 +39,7 @@ final class AiscaffoldBridge {
 
     /** 界面侧接点击的入口：返回 {@code true} = 这次点击被吃掉。 */
     @FunctionalInterface
-    interface ClickSink {
+    public interface ClickSink {
         boolean click(double guiX, double guiY, int button);
     }
 
@@ -56,11 +55,12 @@ final class AiscaffoldBridge {
     record Bridge(Object proxy, Object previous) {
     }
 
-    static Object install(String who, ClickSink sink) {
+    public static Object install(String who, ClickSink sink) {
         if (failed) {
             return null;
         }
         for (String[] scaffold : SCAFFOLDS) {
+            if (!ModList.get().isLoaded(scaffold[0])) continue;
             String hooksName = scaffold[1];
             try {
                 Class<?> hooks = Class.forName(hooksName);
@@ -81,7 +81,12 @@ final class AiscaffoldBridge {
                             if ("text".equals(method.getName()) && args != null && args.length == 1) {
                                 return delegate(handlerType, previous, "text", args);
                             }
-                            return method.getDefaultValue();
+                            return switch (method.getName()) {
+                                case "hashCode" -> System.identityHashCode(proxyObject);
+                                case "equals" -> proxyObject == args[0];
+                                case "toString" -> "WorldBox / " + who;
+                                default -> method.getDefaultValue();
+                            };
                         });
                 hooks.getMethod("register", handlerType).invoke(null, proxy);
                 chosen = hooksName;

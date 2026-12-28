@@ -284,18 +284,9 @@ public final class AiActionService {
 
     private static AiActionResultPayload scheduleOrderArmy(SimControl sim, int selfPolityId, UUID playerId,
             int actionId, List<String> args, PendingOrders.Condition condition) {
-        ArmyCommand command;
-        try {
-            command = parseArmyCommand(sim, selfPolityId, args);
-        } catch (IllegalArgumentException e) {
-            return fail(actionId, e.getMessage());
-        }
-        String label = command.targetCityId() == 0
-                ? "让军队 #" + command.armyId() + " 原地驻守"
-                : "出兵打「" + sim.city(command.targetCityId()).name + "」";
         try {
             return ok(actionId, PendingOrders.schedule(sim, playerId, selfPolityId, KIND_ORDER_ARMY, args,
-                    condition, label, false));
+                    condition, null, false));
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         }
@@ -304,8 +295,6 @@ public final class AiActionService {
     // ---------------------------------------------------------------- 三种动作
 
     private record PolicyCommand(CityPolicy policy, List<Integer> cityIds) {}
-
-    private record ArmyCommand(int armyId, int targetCityId) {}
 
     /** 校验城策参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
     private static PolicyCommand parsePolicyCommand(SimView sim, int selfPolityId, List<String> args) {
@@ -346,36 +335,6 @@ public final class AiActionService {
         return new PolicyCommand(policy, List.copyOf(cityIds));
     }
 
-    /** 校验调兵参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
-    private static ArmyCommand parseArmyCommand(SimView sim, int selfPolityId, List<String> args) {
-        if (args.isEmpty()) {
-            throw new IllegalArgumentException("order_army 缺少 armyId");
-        }
-        Integer armyId = parseInt(args.get(0));
-        if (armyId == null || armyId <= 0) {
-            throw new IllegalArgumentException("armyId 不合法：" + args.get(0));
-        }
-        int targetCityId = 0;
-        if (args.size() > 1 && args.get(1) != null && !args.get(1).isBlank()) {
-            Integer target = parseInt(args.get(1));
-            if (target == null || target < 0) {
-                throw new IllegalArgumentException("targetCityId 不合法：" + args.get(1));
-            }
-            targetCityId = target;
-        }
-        var army = sim.army(armyId);
-        if (army == null) {
-            throw new IllegalArgumentException("军队 #" + armyId + " 不存在");
-        }
-        if (army.polityId != selfPolityId) {
-            throw new IllegalArgumentException("军队 #" + armyId + " 不是你的");
-        }
-        if (targetCityId != 0 && sim.city(targetCityId) == null) {
-            throw new IllegalArgumentException("目标城 #" + targetCityId + " 不存在");
-        }
-        return new ArmyCommand(armyId, targetCityId);
-    }
-
     private static AiActionResultPayload setCityPolicy(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
         PolicyCommand command;
@@ -393,16 +352,13 @@ public final class AiActionService {
 
     private static AiActionResultPayload orderArmy(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
-        ArmyCommand command;
         try {
-            command = parseArmyCommand(sim, selfPolityId, args);
+            ArmyDirective command = ArmyDirective.parse(sim, selfPolityId, args);
+            PendingOrders.Outcome result = command.execute(sim, selfPolityId);
+            return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         }
-        sim.orderArmy(command.armyId(), command.targetCityId());
-        return ok(actionId, command.targetCityId() == 0
-                ? "军队 #" + command.armyId() + " 原地驻守"
-                : "军队 #" + command.armyId() + " 改去城 #" + command.targetCityId());
     }
 
     private static AiActionResultPayload sendMail(SimControl sim, int selfPolityId, int actionId,

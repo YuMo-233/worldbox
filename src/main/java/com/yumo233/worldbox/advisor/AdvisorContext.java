@@ -2,8 +2,10 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -76,7 +78,8 @@ public final class AdvisorContext {
             return renderNoPolity(snapshot, resolver);
         }
 
-        String rendered = render(snapshot, self, resolver, MAX_CITY_LINES, MAX_EVENT_LINES);
+        List<String> threats = enemyIntentLines(snapshot, self.id());
+        String rendered = render(snapshot, self, resolver, threats, MAX_CITY_LINES, MAX_EVENT_LINES);
         if (rendered.length() <= MAX_CHARS) {
             return rendered;
         }
@@ -84,14 +87,14 @@ public final class AdvisorContext {
         int keptEvents = Math.min(MAX_EVENT_LINES, snapshot.events().size());
         while (keptEvents > 0) {
             keptEvents--;
-            rendered = render(snapshot, self, resolver, MAX_CITY_LINES, keptEvents);
+            rendered = render(snapshot, self, resolver, threats, MAX_CITY_LINES, keptEvents);
             if (rendered.length() <= MAX_CHARS) {
                 return rendered;
             }
         }
         // 还不够就砍城明细，多出来的并进「另 N 座」折叠行。
         for (int cityLines = MAX_CITY_LINES - 1; cityLines >= 0; cityLines--) {
-            rendered = render(snapshot, self, resolver, cityLines, 0);
+            rendered = render(snapshot, self, resolver, threats, cityLines, 0);
             if (rendered.length() <= MAX_CHARS) {
                 return rendered;
             }
@@ -101,7 +104,7 @@ public final class AdvisorContext {
 
     /** 按给定的城明细行数与事件条数拼一次完整上下文。 */
     private static String render(SimSnapshot snapshot, PolityInfo self, EventText resolver,
-            int maxCityLines, int maxEventLines) {
+            List<String> threats, int maxCityLines, int maxEventLines) {
         List<String> lines = new ArrayList<>();
 
         lines.add("第 " + snapshot.day() + " 天，速度 x" + snapshot.speed()
@@ -135,11 +138,10 @@ public final class AdvisorContext {
             lines.add("另 " + rest.size() + " 座：总人口 " + pop + " 总兵 " + troops);
         }
 
+        lines.addAll(threats);
         for (ArmyInfo army : armiesOf(snapshot, self.id())) {
             lines.add(armyLine(snapshot, army));
         }
-
-        lines.addAll(enemyIntentLines(snapshot, self.id()));
 
         String battleLoss = battleLossLine(snapshot, self.id());
         if (battleLoss != null) {
@@ -345,10 +347,8 @@ public final class AdvisorContext {
 
     /** 快照里的两国关系；查不到（和平）返回 null。 */
     public static StanceInfo stanceBetween(SimSnapshot snapshot, int a, int b) {
-        int low = Math.min(a, b);
-        int high = Math.max(a, b);
         for (StanceInfo pair : snapshot.stances()) {
-            if (pair.polityA() == low && pair.polityB() == high) {
+            if ((pair.polityA() == a && pair.polityB() == b) || (pair.polityA() == b && pair.polityB() == a)) {
                 return pair;
             }
         }
@@ -405,23 +405,42 @@ public final class AdvisorContext {
      * 最多 {@value #MAX_ENEMY_INTENT_LINES} 行；没有这种军队就一行不出。
      */
     private static List<String> enemyIntentLines(SimSnapshot snapshot, int selfPolityId) {
-        List<String> lines = new ArrayList<>();
+        record Incoming(ArmyInfo army, CityInfo target, int days) {}
+        List<Incoming> arrivals = new ArrayList<>();
+        Map<Integer, CityInfo> own = new HashMap<>();
+        Map<Integer, Long> totals = new HashMap<>();
+        for (CityInfo c : snapshot.cities()) {
+            if (c.polityId() == selfPolityId) {
+                own.put(c.id(), c);
+            }
+        }
         for (ArmyInfo army : snapshot.armies()) {
+            CityInfo target = own.get(army.targetCityId());
+            if (army.polityId() == selfPolityId || army.strength() <= 0 || !army.marching() || target == null) {
+                continue;
+            }
+            arrivals.add(new Incoming(army, target, travelDays(snapshot, army, target)));
+            totals.merge(target.id(), (long) army.strength(), Long::sum);
+        }
+        // 快照按编号排序。先报最早接敌的部队，同日先报强军，守城情报计入截断的其他来军。
+        arrivals.sort(Comparator.comparingInt(Incoming::days)
+                .thenComparing(Comparator.comparingInt((Incoming a) -> a.army().strength()).reversed())
+                .thenComparingInt(a -> a.army().id()));
+        List<String> lines = new ArrayList<>();
+        for (Incoming incoming : arrivals) {
             if (lines.size() >= MAX_ENEMY_INTENT_LINES) {
                 break;
             }
-            if (army.polityId() == selfPolityId || army.targetCityId() <= 0) {
-                continue;
-            }
-            CityInfo target = cityById(snapshot, army.targetCityId());
-            if (target == null || target.polityId() != selfPolityId) {
-                continue;
-            }
+            ArmyInfo army = incoming.army();
+            CityInfo target = incoming.target();
             PolityInfo owner = polity(snapshot, army.polityId());
-            String ownerName = owner == null ? "#" + army.polityId() : owner.name();
+            String ownerName = owner == null ? "未知王国" : owner.name();
+            Long total = totals.remove(target.id());
+            String defense = total == null ? "" : "。该城来军共 " + total + " 兵，守军 "
+                    + target.troops() + "，城墙 " + target.walls() + " 级";
             lines.add("敌方动向：#" + army.id() + " 兵力 " + army.strength() + "（" + ownerName + " #"
                     + army.polityId() + "）正扑我的城 #" + target.id() + "「" + target.name() + "」"
-                    + marchTail(snapshot, army, target));
+                    + marchTail(snapshot, army, target) + defense);
         }
         return lines;
     }

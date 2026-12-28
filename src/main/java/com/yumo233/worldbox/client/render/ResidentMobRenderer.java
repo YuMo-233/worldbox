@@ -4,7 +4,10 @@ import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
 import com.yumo233.worldbox.sim.ResidentNameplate;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.PlayerModel;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -31,15 +34,20 @@ import net.minecraft.resources.ResourceLocation;
 public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, HumanoidModel<AbstractResident>> {
 
     private final RaceProfile profile;
+    private final HumanoidModel<AbstractResident> regular;
+    private final HumanoidModel<AbstractResident> slim;
 
     public ResidentMobRenderer(EntityRendererProvider.Context context, RaceProfile profile) {
         super(context,
-                new ResidentHumanoidModel(
+                profile.usesPlayerSkin() ? new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false)
+                        : new ResidentHumanoidModel(
                         context.bakeLayer(new ModelLayerLocation(
                                 ResourceLocation.withDefaultNamespace(profile.modelLayer()), "main")),
                         profile.zombieArms()),
                 0.5F);
         this.profile = profile;
+        regular = getModel();
+        slim = profile.usesPlayerSkin() ? new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER_SLIM), true) : regular;
 
         this.addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorInner(), false))),
@@ -61,6 +69,13 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
         };
     }
 
+    @Override
+    public void render(AbstractResident entity, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
+        model = profile.usesPlayerSkin() && ResidentSkin.forResident(entity.getOwnerUuid(), entity.getResidentId()).slim()
+                ? slim : regular;
+        super.render(entity, yaw, partial, pose, buffers, light);
+    }
+
     /**
      * 贴图：人类居民用属主玩家皮肤（G211-7），其余种族用表里的原版贴图。
      *
@@ -70,7 +85,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
     @Override
     public ResourceLocation getTextureLocation(AbstractResident entity) {
         if (this.profile.usesPlayerSkin()) {
-            return ResidentSkin.texture(entity.getOwnerUuid());
+            return ResidentSkin.forResident(entity.getOwnerUuid(), entity.getResidentId()).texture();
         }
         return this.profile.texture();
     }

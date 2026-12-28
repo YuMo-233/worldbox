@@ -154,7 +154,13 @@ final class CreatureService {
                 SimEvent.KEY_CREATURE_SPAWNED, speciesKey(species), count);
     }
 
-    /** 野兽死亡（被士兵 / 被同类吃掉）。坐标用世界格（浮点），写进事件时取整。 */
+    /** 每日同种合并为一条日志，点击时定位到第一头新生或迁入个体。 */
+    void emitCreatureSpawned(Creature first, int count) {
+        this.sim.emit(SimEventKind.CREATURE_SPAWNED, 0, 0, floor(first.x), floor(first.z),
+                SimEvent.KEY_CREATURE_SPAWNED, speciesKey(first.species), count);
+    }
+
+    /** 野兽死亡。坐标用世界格（浮点），写进事件时取整。 */
     void emitCreatureKilled(Creature creature, String cause, double x, double z) {
         this.sim.emit(SimEventKind.CREATURE_KILLED, 0, 0, floor(x), floor(z),
                 SimEvent.KEY_CREATURE_KILLED, speciesKey(creature.species), cause);

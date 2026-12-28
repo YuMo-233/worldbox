@@ -589,7 +589,7 @@ public final class GameService {
         }
         SandboxParams params = SandboxParams.get();
         // 棋盘是正方形，站在棋盘中心上方把整张图收进视野；最高不超过建造上限。
-        double y = Math.min(sandbox.getMaxBuildHeight() - 4.0, 200.0);
+        double y = params.overviewY(sandbox.getMaxBuildHeight());
         int teleported = 0;
         for (ServerPlayer player : participants(server)) {
             try {

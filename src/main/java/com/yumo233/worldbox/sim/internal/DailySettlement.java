@@ -15,12 +15,10 @@ final class DailySettlement {
 
     private final SandboxSim sim;
     private final SimState state;
-    private final SimConfig config;
 
     DailySettlement(SandboxSim sim) {
         this.sim = sim;
         this.state = sim.state;
-        this.config = sim.config;
     }
 
     void tick() {
@@ -32,10 +30,8 @@ final class DailySettlement {
         // ⓪b 战争超时（item 310）：拖太久还没打出结果就按僵持和谈收场，别让两国永远挂在 WAR
         this.sim.expireWars();
 
-        // ① 城市日常结算
-        for (City city : this.state.cities.values()) {
-            this.sim.updateCityDaily(city);
-        }
+        // ① 先收粮，再跨城赈济，最后按实际余粮结算人口。
+        this.sim.dayLedger.settleCities();
 
         // ①b 环境危害（Item 435）：读方块危险格，按显式规则表扣模拟血 / 死亡。
         // 放在城市日常之后、驻军重算之前，人口同步走名册唯一入口。

@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim.internal;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -20,7 +23,24 @@ final class DayLedger {
         this.config = sim.config;
     }
 
+    record Harvest(City city, double fertility, boolean atWar, CityGrowth.FoodState opening, int localFood) {}
+
+    void settleCities() {
+        List<Harvest> harvests = new ArrayList<>(state.cities.size());
+        for (City city : state.cities.values()) {
+            harvests.add(harvest(city));
+        }
+        GrainRelief.distribute(harvests);
+        for (Harvest harvest : harvests) {
+            settle(harvest);
+        }
+    }
+
     void updateCityDaily(City city) {
+        settle(harvest(city));
+    }
+
+    private Harvest harvest(City city) {
         // 名册是人口的真身：City 刚构造 / 手改档 / 外部直接写 population 时，先按人口缓存把名册对平。
         // 对完账之后，今天的每一次「人口增减」都落在名册上，tick 结束时两者一定相等。
         int rosterBefore = this.sim.rosterSize(city.id);
@@ -31,8 +51,7 @@ final class DayLedger {
                 this.sim.removeResidents(city.id, rosterBefore - city.population, "对账");
             }
         }
-        int popBefore = city.population;
-        int tierBefore = city.tier;
+        var opening = CityGrowth.foodState(city.population, city.food);
 
         // --- 粮食：产出 - 消耗，净结余进库存
         double yield = config.terrain().foodYield(city.x, city.z);
@@ -48,12 +67,22 @@ final class DayLedger {
         long foodAfter = (long) city.food + produced - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
-        // --- 战争标记：本国与任何别国处于 WAR
-        boolean atWar = this.sim.isAtWar(city.polityId);
+        return new Harvest(city, yield, this.sim.isAtWar(city.polityId), opening, city.food);
+    }
+
+    private void settle(Harvest harvest) {
+        City city = harvest.city();
+        int popBefore = city.population;
+        int tierBefore = city.tier;
+        double yield = harvest.fertility();
+        boolean atWar = harvest.atWar();
+        int relief = Math.max(0, city.food - harvest.localFood());
 
         // --- 人口：logistic 增长，承载上限按地形肥力算
         int capacity = SimRules.capacityFor(yield);
-        if (city.food > 0) {
+        // 新增人口也要有种粮。欠粮时暂停积攒，原有小数保留，避免一补粮就透支。
+        int fedRoom = Math.max(0, city.food) / SimRules.EXPAND_MIN_FOOD_DAYS - city.population;
+        if (fedRoom > 0) {
             double room = 1.0d - (double) city.population / capacity;
             int gain;
             if (room <= 0.0d) {
@@ -78,8 +107,8 @@ final class DayLedger {
                     city.growthResidue -= gain;
                 }
             }
-            this.sim.addResidents(city.id, Math.max(0, gain));
-        } else {
+            this.sim.addResidents(city.id, Math.min(fedRoom, Math.max(0, gain)));
+        } else if (city.food <= 0) {
             int loss = Math.max(1, city.population / SimRules.FAMINE_DIVISOR);
             this.sim.removeResidents(city.id, loss, "饥荒");
         }
@@ -102,9 +131,10 @@ final class DayLedger {
 
         // --- 幸福
         int happiness = city.happiness;
-        if (city.food > 0) {
+        var closing = CityGrowth.foodState(city.population, city.food);
+        if (closing == CityGrowth.FoodState.SEEDED) {
             happiness += SimRules.HAPPINESS_FOOD_GAIN;
-        } else {
+        } else if (closing == CityGrowth.FoodState.FAMINE) {
             happiness += SimRules.HAPPINESS_FAMINE_LOSS;
         }
         if (atWar) {
@@ -127,7 +157,10 @@ final class DayLedger {
         city.tier = SimRules.tierForPopulation(city.population);
         city.walls = SimRules.wallsForTier(city.tier);
 
-        if (city.tier != tierBefore) {
+        if (closing != harvest.opening()) {
+            this.state.growthQueue.add(new CityGrowth(city.id, popBefore, city.population, tierBefore, city.tier,
+                    harvest.opening(), closing, relief));
+        } else if (city.tier != tierBefore) {
             this.state.growthQueue.add(new CityGrowth(city.id, popBefore, city.population, tierBefore, city.tier));
         }
 

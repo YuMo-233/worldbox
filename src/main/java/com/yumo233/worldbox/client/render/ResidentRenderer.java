@@ -11,42 +11,23 @@ import java.util.Set;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
-import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.mojang.math.Axis;
 
 import net.minecraft.Util;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.PlayerModel;
-import net.minecraft.client.model.VillagerModel;
-import net.minecraft.client.model.geom.EntityModelSet;
-import net.minecraft.client.model.geom.ModelLayers;
-import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.EventPriority;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
-import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
@@ -60,38 +41,9 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 居民渲染（A2）：把快照里的活跃居民画出来，三档 LOD。
- *
- * <h2>三档怎么分</h2>
- * <ul>
- *   <li><b>近景</b>：相机到人 ≤ 96 格，<b>并且</b>人（1.8 格高）在艺术缓冲上有 ≥ 24 像素 ——
- *       画原版生物外形（玩家王国用玩家皮肤 + {@link PlayerModel}，AI 城用 {@link VillagerModel}，
- *       士兵外面套一层铁盔甲）。画在主画面原生分辨率上。</li>
- *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 2 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
- *       纸片走 {@code SandboxPixelRenderer} 的艺术分辨率缓冲，和精灵层同一遍，不许直接画主画面。</li>
- *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 2 像素的一律交给纸片档（着色器抬到 2 艺术像素），
- *       不再整批跳过 —— 近景里 231 格以外也有邻居在走；<b>正交俯瞰段整盘都画成皮肤纸片</b>
- *       （Item 110「俯瞰段同一批人显示成用皮肤渲染的纸片」）—— 人只有一两个艺术像素，所以
- *       {@code sprite.vsh} 按锚点把纸片放大到 {@link #OVERVIEW_MIN_PIXELS}，剔除也整段关掉。
- *       数据是「快照名册 ∪ 相机附近的居民实体」：快照里还没有的人（指令召的、刚实体化的）
- *       在俯瞰段同样不能凭空消失。</li>
- * </ul>
- *
- * <h2>两个入口</h2>
- * <ol>
- *   <li>{@link #frame}：由 {@code SandboxPixelRenderer} 在精灵层之后调，画中档纸片
- *       （此时艺术缓冲还绑着，纸片天然进像素管线）；顺带把这一帧的三档人数算成统计。</li>
- *   <li>{@link #onRenderLevelStage}：{@link RenderLevelStageEvent.Stage#AFTER_ENTITIES} 的
- *       {@link EventPriority#LOWEST}，排在远景合成的 composite 之后，画近景模型（主画面原生分辨率，
- *       深度来自 composite 写回的远景深度）。</li>
- * </ol>
- *
- * <h2>性能</h2>
- * 每帧只为活跃集（快照里最多 256 人）算距离与档位，一个对象都不分配；
- * 纸片顶点只在<b>快照 / 高度图 / 皮肤分配</b>变化时重建，相机转动不重建（纸片朝向由顶点着色器按相机
- * yaw 现算，见 {@code sprite.vsh}）。
+ * 名册只负责中远景。近景由原版实体渲染器使用真实的朝向、光照和行走相位。
+ * 进入俯瞰后用名册合并尚未同步的实体，退出时按居民编号从纸片批剔除已接管者。
  */
-@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentRenderer {
 
     /** 近景半径（格）：和 ADR 0018 的活跃半径同一个数。 */
@@ -141,10 +93,6 @@ public final class ResidentRenderer {
     private static final float LIFT = 0.03f;
     private static final int SKIN_SIZE = 64;
 
-    private static final ResourceLocation VILLAGER_TEXTURE =
-            ResourceLocation.withDefaultNamespace("textures/entity/villager/villager.png");
-    private static final ResourceLocation ZOMBIE_TEXTURE =
-            ResourceLocation.withDefaultNamespace("textures/entity/zombie/zombie.png");
     private static final ResourceLocation IRON_LAYER_1 =
             ResourceLocation.withDefaultNamespace("textures/models/armor/iron_layer_1.png");
     private static final ResourceLocation IRON_LAYER_2 =
@@ -194,7 +142,6 @@ public final class ResidentRenderer {
     public static void setEnabled(boolean value) {
         enabled = value;
         if (!value) {
-            NEAR.clear();
             releaseBatches();
         } else {
             // 重新打开：下一帧按当前快照重建纸片批（缓存里那些顶点是关掉时没建的）
@@ -346,15 +293,6 @@ public final class ResidentRenderer {
         return "窗口=" + lastWindowW + "x" + lastWindowH + " 锚点=" + total + ":" + coords;
     }
 
-    // ---------------------------------------------------------------- 模型（懒烘焙）
-
-    private static EntityModelSet bakedFrom;
-    private static PlayerModel<LivingEntity> wideModel;
-    private static PlayerModel<LivingEntity> slimModel;
-    private static VillagerModel<Entity> villagerModel;
-    private static HumanoidModel<LivingEntity> innerArmorModel;
-    private static HumanoidModel<LivingEntity> outerArmorModel;
-
     // ---------------------------------------------------------------- 每帧缓存
 
     private static SimSnapshot cachedSnapshot;
@@ -376,8 +314,11 @@ public final class ResidentRenderer {
     /** 纸片批：一张贴图一批（皮肤 / 村民 / 铁盔甲）。 */
     private static List<Batch> batches = List.of();
 
-    /** 近景这一帧要画的清单（原地复用，不分配）。 */
-    private static final List<Near> NEAR = new ArrayList<>();
+    private static final Set<Integer> liveIds = new HashSet<>();
+    private static ClientLevel nearLevel;
+    private static long nearTick = Long.MIN_VALUE;
+    private static long nearStamp;
+    private static boolean cachedOverview;
 
     private ResidentRenderer() {}
 
@@ -394,7 +335,6 @@ public final class ResidentRenderer {
      */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                              int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
-        NEAR.clear();
         resetStats();
 
         Minecraft minecraft = Minecraft.getInstance();
@@ -412,6 +352,10 @@ public final class ResidentRenderer {
         boolean overview = view.progress() >= 1.0f;
 
         ensureViews(snapshot, minecraft.level, overview, Util.getMillis(), camera.getPosition());
+        if (!overview) {
+            statNear = liveIds.size();
+            statActive = statNear + views.length;
+        }
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
         if (views.length == 0) {
@@ -436,47 +380,25 @@ public final class ResidentRenderer {
                 OVERVIEW_TARGET_DEVICE_PX / Math.max(pixelScale, 0.05f));
         overviewMinPixels = Math.min(overviewMinPixels, Math.max(OVERVIEW_MIN_PIXELS, OVERVIEW_MAX_PIXELS));
         float spriteMinPixels = overview ? overviewMinPixels : MID_MIN_PIXELS;
-        // 近景半径：人缩到 NEAR_MIN_PIXELS 以下的距离。屏幕越高这个半径越大，所以和 96 格取小 ——
-        // 「近景」两个条件（≤96 格 且 ≥24 px）等价于「距相机 ≤ 这个半径」。
-        float nearRadius = Math.min(NEAR_RADIUS,
-                pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, NEAR_MIN_PIXELS));
+        // 已接管的居民不在纸片批中。满员时保留远处纸片，镜头脚下不再补画静止假人。
+        float nearRadius = overview ? -1.0f : Math.min(24.0f, pixelsPerBlock * PERSON_HEIGHT / NEAR_MIN_PIXELS);
         Vec3 cameraPos = camera.getPosition();
-
         if (!overview) {
             for (View resident : views) {
-                float dx = (float) (resident.x - cameraPos.x);
-                float dz = (float) (resident.z - cameraPos.z);
-                float dy = (float) (resident.feetY - cameraPos.y);
-                float distSq = dx * dx + dy * dy + dz * dz;
-                float dist = (float) Math.sqrt(distSq);
-                float px = pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
-                float dxz = (float) Math.sqrt(dx * dx + dz * dz);
-                if (dist <= nearRadius && px >= NEAR_MIN_PIXELS) {
-                    statNear++;
-                    if (enabled) {
-                        NEAR.add(resident.near());
-                    }
-                } else if (dxz < nearRadius) {
-                    // 照着色器口径算：sprite.vsh 对水平距离 < NearCullRadius 的纸片直接丢顶点（不出像素）。
-                    // 三维距离看着远（头顶上下方的）、水平却还在近景圈里的这种人，记跳过而不是纸片。
+                double dx = resident.x - cameraPos.x;
+                double dz = resident.z - cameraPos.z;
+                if (dx * dx + dz * dz < nearRadius * nearRadius) {
                     statSkipped++;
-                } else {
-                    // Item 294：比 2 像素还小的人不再整批丢掉，交给纸片档（MinSpritePixels 抬到 2 像素）继续画。
-                    statMid++;
-                    if (dist >= MID_FAR_MIN_DIST) {
-                        statMidFar++;
-                    }
-                    if (dist < statMidNearest) {
-                        statMidNearest = dist;
-                    }
-                    if (dist > statMidFarthest) {
-                        statMidFarthest = dist;
-                    }
+                    continue;
                 }
+                double dy = resident.feetY - cameraPos.y;
+                float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                statMid++;
+                if (dist >= MID_FAR_MIN_DIST) statMidFar++;
+                statMidNearest = Math.min(statMidNearest, dist);
+                statMidFarthest = Math.max(statMidFarthest, dist);
             }
         } else {
-            // 俯瞰段：这一批人（快照名册 + 实体居民）全部画成皮肤纸片，由顶点着色器放大到看得见。
-            // 「活跃」把只存在于实体层的人也算进来，A = 近景 + 纸片 + 跳过 这个对账关系保持不变。
             statActive += entityViewCount;
             statMid = views.length;
             statSkipped = 0;
@@ -499,7 +421,7 @@ public final class ResidentRenderer {
         lastFrameValid = true;
 
         if (enabled) {
-            // Item 384：光影启用时只挡中档纸片层（原版实体模型走 onRenderLevelStage，不受影响）。
+            // Item 384：光影启用时只挡中档纸片层（原版实体由实体渲染器独立处理）。
             if (!IrisCompat.active()) {
                 drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
                         orthoPixelsPerBlock, spriteMinPixels);
@@ -553,78 +475,6 @@ public final class ResidentRenderer {
         }
     }
 
-    // ---------------------------------------------------------------- 入口二：近景模型（主画面）
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
-    public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
-            return;
-        }
-        if (NEAR.isEmpty()) {
-            return;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        ensureModels(minecraft);
-        if (wideModel == null && villagerModel == null) {
-            return;
-        }
-        Vec3 cameraPos = event.getCamera().getPosition();
-        Matrix4f modelView = event.getModelViewMatrix();
-        MultiBufferSource.BufferSource bufferSource = minecraft.renderBuffers().bufferSource();
-
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        try {
-            for (Near near : NEAR) {
-                drawNear(bufferSource, modelView, cameraPos, near);
-            }
-        } finally {
-            bufferSource.endBatch();
-            RenderSystem.enableCull();
-            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        }
-    }
-
-    private static void drawNear(MultiBufferSource.BufferSource buffers, Matrix4f modelView,
-                                 Vec3 cameraPos, Near near) {
-        Look look = near.look;
-        PoseStack pose = new PoseStack();
-        pose.mulPose(modelView);
-        pose.translate((float) (near.x - cameraPos.x), (float) (near.feetY - cameraPos.y),
-                (float) (near.z - cameraPos.z));
-        // 面向相机：yaw 由「人 → 相机」的方向反解，再套原版 LivingEntityRenderer 的
-        // (180 - yRot) + (scale -1,-1,1) + translate(0,-1.501,0) 三件套。
-        float yaw = (float) Math.toDegrees(Math.atan2(cameraPos.x - near.x, cameraPos.z - near.z));
-        pose.mulPose(Axis.YP.rotationDegrees(180.0f - yaw));
-        pose.scale(-1.0f, -1.0f, 1.0f);
-        pose.translate(0.0f, -1.501f, 0.0f);
-
-        if (look.humanoid) {
-            PlayerModel<LivingEntity> model = look.slim && slimModel != null ? slimModel : wideModel;
-            model.renderToBuffer(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(look.nearTexture)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-            if (look.armored) {
-                renderArmor(pose, buffers);
-            }
-        } else if (villagerModel != null) {
-            villagerModel.renderToBuffer(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(look.nearTexture)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-    }
-
-    /** 铁盔甲那身：内层（护腿）+ 外层（头盔/胸甲/靴子）各一遍，原版贴图自带透明区域。 */
-    private static void renderArmor(PoseStack pose, MultiBufferSource.BufferSource buffers) {
-        if (innerArmorModel != null) {
-            innerArmorModel.renderToBuffer(pose, buffers.getBuffer(RenderType.armorCutoutNoCull(IRON_LAYER_2)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-        if (outerArmorModel != null) {
-            outerArmorModel.renderToBuffer(pose, buffers.getBuffer(RenderType.armorCutoutNoCull(IRON_LAYER_1)),
-                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
-        }
-    }
-
     // ---------------------------------------------------------------- 外观分配（快照变化时）
 
     /**
@@ -638,22 +488,24 @@ public final class ResidentRenderer {
     private static void ensureViews(SimSnapshot snapshot, ClientLevel level,
                                     boolean overview, long nowMillis, Vec3 cameraPos) {
         long stamp = FarTerrainClient.heightmapStamp();
-        long entityStamp = overview ? refreshEntityScan(level, cameraPos, nowMillis) : Long.MIN_VALUE;
+        long entityStamp = overview ? refreshEntityScan(level, cameraPos, nowMillis) : nearMembership(level);
         if (viewsBuilt && snapshot == cachedSnapshot && stamp == cachedHeightmapStamp
-                && entityStamp == cachedEntityStamp) {
+                && cachedOverview == overview && entityStamp == cachedEntityStamp) {
             return;
         }
         cachedSnapshot = snapshot;
         cachedHeightmapStamp = stamp;
         cachedEntityStamp = entityStamp;
+        cachedOverview = overview;
         viewsBuilt = true;
 
-        Map<Integer, Look> lookByCity = buildLooks(snapshot);
+        Map<Integer, CityLook> lookByCity = buildLooks(snapshot);
         List<View> out = new ArrayList<>(snapshot.residents().size() + (overview ? scannedResidents.size() : 0));
         Set<Integer> known = new HashSet<>();
         for (SimSnapshot.ResidentInfo resident : snapshot.residents()) {
-            Look base = lookByCity.get(resident.cityId());
-            if (base == null) {
+            if (!overview && liveIds.contains(resident.id())) continue;
+            CityLook cityLook = lookByCity.get(resident.cityId());
+            if (cityLook == null) {
                 continue; // 城没了的人：不画
             }
             int groundY = FarTerrainClient.surfaceYAt((int) Math.floor(resident.x()), (int) Math.floor(resident.z()));
@@ -662,7 +514,7 @@ public final class ResidentRenderer {
             }
             float feetY = groundY + 1.0f + LIFT;
             // 兵民分工由服务端定（前 troops 个人是 SOLDIER），客户端只照着画：士兵换成人形 + 铁甲
-            Look look = resident.duty() == 1 ? soldierLook(base) : base;
+            Look look = cityLook.forResident(resident.id(), resident.duty() == 1);
             out.add(new View(resident.id(), resident.cityId(), (float) resident.x(), (float) resident.z(),
                     feetY, look));
             known.add(resident.id());
@@ -693,10 +545,24 @@ public final class ResidentRenderer {
         }
     }
 
-    /**
-     * 相机附近扫一遍居民实体，返回「实体集合 + 位置」的指纹（位置量化到 {@link #ENTITY_STAMP_STEP} 格）。
-     * 250 ms 一次，扫描结果缓存在 {@link #scannedResidents} 里给 {@link #ensureViews} 用。
-     */
+    /** 实体id决定是否交给原版，走动和转身不需要重建纸片顶点。 */
+    private static long nearMembership(ClientLevel level) {
+        long tick = level.getGameTime();
+        if (level == nearLevel && tick == nearTick) return nearStamp;
+        nearLevel = level;
+        nearTick = tick;
+        long stamp = 17L;
+        liveIds.clear();
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity instanceof AbstractResident resident && !resident.isRemoved() && resident.getResidentId() > 0
+                    && liveIds.add(resident.getResidentId())) {
+                stamp = 31L * stamp + resident.getResidentId();
+            }
+        }
+        nearStamp = stamp;
+        return stamp;
+    }
+
     private static long refreshEntityScan(ClientLevel level, Vec3 cameraPos,
                                           long nowMillis) {
         if (scannedStamp != Long.MIN_VALUE && nowMillis - scannedAt < ENTITY_SCAN_MILLIS) {
@@ -726,50 +592,35 @@ public final class ResidentRenderer {
 
     /** 一个实体居民的纸片：外观只认 {@link RaceProfile} 与 {@link ResidentSkin}，和真身渲染器同源。 */
     private static View entityView(AbstractResident resident) {
-        RaceProfile profile = resident.getRaceProfile();
-        Look base;
-        if (profile.usesPlayerSkin()) {
-            ResourceLocation skin = ResidentSkin.texture(resident.getOwnerUuid());
-            base = new Look(skin, true, false, false, skin, skin, false, true);
-        } else {
-            base = new Look(profile.texture(), true, false, false, profile.texture(), profile.texture(), false, false);
-        }
-        Look look = resident.getDuty() == ResidentDuty.SOLDIER ? soldierLook(base) : base;
+        Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid())
+                .forResident(resident.getResidentId(), resident.getDuty() == ResidentDuty.SOLDIER);
         return new View(resident.getResidentId(), resident.getCityId(), (float) resident.getX(),
                 (float) resident.getZ(), (float) resident.getY() + LIFT, look);
     }
 
-    /** 每座城的人长什么样：玩家王国用玩家皮肤，AI 城用村民（僵尸种族用僵尸贴图），士兵套铁甲。 */
-    private static Map<Integer, Look> buildLooks(SimSnapshot snapshot) {
-        Map<Integer, Look> out = new HashMap<>();
+    private static Map<Integer, CityLook> buildLooks(SimSnapshot snapshot) {
+        Map<Integer, CityLook> out = new HashMap<>();
         for (SimSnapshot.CityInfo city : snapshot.cities()) {
             SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
-            String race = polity == null ? "human" : polity.race();
-            String uuidText = polity == null ? "" : polity.playerUuid();
-            Look look;
-            if (uuidText != null && !uuidText.isBlank()) {
-                // 和真身渲染器同一个来源（ResidentSkin）：空串 / 坏 UUID / 本地没缓存都落默认皮
-                ResidentSkin.Skin skin = ResidentSkin.skin(uuidText);
-                look = new Look(skin.texture(), true, skin.slim(), false, skin.texture(), skin.texture(),
-                        false, skin.real());
-            } else if ("zombie".equals(race)) {
-                look = new Look(ZOMBIE_TEXTURE, true, false, false, ZOMBIE_TEXTURE, ZOMBIE_TEXTURE, false, false);
-            } else {
-                look = new Look(VILLAGER_TEXTURE, false, false, false, VILLAGER_TEXTURE, VILLAGER_TEXTURE,
-                        true, false);
-            }
-            out.put(city.id(), look);
+            RaceProfile race = polity == null ? RaceProfile.HUMAN : RaceProfile.byKey(polity.race());
+            out.put(city.id(), new CityLook(race, polity == null ? "" : polity.playerUuid()));
         }
         return out;
     }
 
-    /**
-     * 按人换成「士兵外观」：人形 + 铁甲。快照里 duty 已经由服务端同步好（前 troops 个人是 SOLDIER），
-     * 客户端只照着画。
-     */
-    private static Look soldierLook(Look base) {
-        ResourceLocation skin = base.playerSkin ? base.nearTexture : DefaultPlayerSkin.getDefaultTexture();
-        return new Look(skin, true, base.slim, true, IRON_LAYER_1, IRON_LAYER_2, false, base.playerSkin);
+    /** 同城的属主皮肤只查一次，离线居民用和近景相同的名册编号。 */
+    private record CityLook(RaceProfile race, ResidentSkin.Skin owner) {
+        CityLook(RaceProfile race, String uuid) {
+            this(race, race.usesPlayerSkin() && !ResidentSkin.usesFallback(uuid) ? ResidentSkin.skin(uuid) : null);
+        }
+
+        Look forResident(int id, boolean armored) {
+            if (!race.usesPlayerSkin()) {
+                return new Look(race.texture(), false, race == RaceProfile.SKELETON, armored, false);
+            }
+            ResidentSkin.Skin skin = owner != null ? owner : ResidentSkin.forResident("", id);
+            return new Look(skin.texture(), skin.slim(), false, armored, skin.real());
+        }
     }
 
     // ---------------------------------------------------------------- 纸片顶点
@@ -800,64 +651,36 @@ public final class ResidentRenderer {
         float ay = view.feetY;
         float az = view.z;
         float blocks = PERSON_HEIGHT;
-        Builder body = builders.computeIfAbsent(look.billboardBody, k -> new Builder());
-
-        if (look.billboardVillager) {
-            // 村民：头 / 身体 / 腿（村民贴图 64x64）
-            body.quad(ax, ay, az, -0.25f, 0.25f, 1.30f, 1.85f, 8, 0, 16, 10, blocks);
-            body.quad(ax, ay, az, -0.25f, 0.25f, 0.55f, 1.35f, 20, 20, 28, 38, blocks);
-            body.quad(ax, ay, az, -0.22f, 0.22f, 0.0f, 0.55f, 4, 22, 8, 34, blocks);
-            return;
-        }
-
-        // 人形：头 / 身体 / 两条手臂 / （腿可能另一张贴图，见下）
-        body.quad(ax, ay, az, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
+        Builder skin = builders.computeIfAbsent(look.texture, Builder::new);
+        skin.quad(ax, ay, az, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
+        Builder body = look.armored ? builders.computeIfAbsent(IRON_LAYER_1, Builder::new) : skin;
+        Builder legs = look.armored ? builders.computeIfAbsent(IRON_LAYER_2, Builder::new) : skin;
         body.quad(ax, ay, az, -0.25f, 0.25f, 0.65f, 1.35f, 20, 20, 28, 32, blocks);
-        body.quad(ax, ay, az, -0.44f, -0.25f, 0.65f, 1.35f, 44, 20, 48, 32, blocks);
-        body.quad(ax, ay, az, 0.25f, 0.44f, 0.65f, 1.35f, 36, 52, 40, 64, blocks);
-
-        Builder legs = builders.computeIfAbsent(look.billboardLegs, k -> new Builder());
-        legs.quad(ax, ay, az, -0.24f, -0.02f, 0.0f, 0.70f, 4, 20, 8, 32, blocks);
-        legs.quad(ax, ay, az, 0.02f, 0.24f, 0.0f, 0.70f, 20, 52, 24, 64, blocks);
-    }
-
-    // ---------------------------------------------------------------- 模型烘焙
-
-    private static void ensureModels(Minecraft minecraft) {
-        EntityModelSet set = minecraft.getEntityModels();
-        if (set == bakedFrom) {
-            return;
-        }
-        bakedFrom = set;
-        try {
-            wideModel = new PlayerModel<>(set.bakeLayer(ModelLayers.PLAYER), false);
-            slimModel = new PlayerModel<>(set.bakeLayer(ModelLayers.PLAYER_SLIM), true);
-            villagerModel = new VillagerModel<>(set.bakeLayer(ModelLayers.VILLAGER));
-            innerArmorModel = new HumanoidModel<>(set.bakeLayer(ModelLayers.PLAYER_INNER_ARMOR));
-            outerArmorModel = new HumanoidModel<>(set.bakeLayer(ModelLayers.PLAYER_OUTER_ARMOR));
-        } catch (RuntimeException e) {
-            // 烘焙失败不影响别的层：这一帧只是不画近景
-            wideModel = null;
-            slimModel = null;
-            villagerModel = null;
-            innerArmorModel = null;
-            outerArmorModel = null;
+        boolean bone = look.skeleton && !look.armored;
+        int arm = bone ? 2 : look.slim && !look.armored ? 3 : 4;
+        int leg = bone ? 2 : 4;
+        int armU = bone ? 42 : 44;
+        int limbV = bone ? 18 : 20;
+        float cuff = 0.25f + arm * 0.05f;
+        float boot = 0.02f + leg * 0.055f;
+        body.quad(ax, ay, az, -cuff, -0.25f, 0.65f, 1.35f, armU, limbV, armU + arm, limbV + 12, blocks);
+        legs.quad(ax, ay, az, -boot, -0.02f, 0, 0.70f, leg, limbV, leg * 2, limbV + 12, blocks);
+        if (look.skeleton || look.armored) {
+            // 32 像素高的经典贴图左右肢共用同一个区域。
+            body.quad(ax, ay, az, 0.25f, cuff, 0.65f, 1.35f, armU + arm, limbV, armU, limbV + 12, blocks);
+            legs.quad(ax, ay, az, 0.02f, boot, 0, 0.70f, leg * 2, limbV, leg, limbV + 12, blocks);
+        } else {
+            body.quad(ax, ay, az, 0.25f, cuff, 0.65f, 1.35f, 36, 52, 36 + arm, 64, blocks);
+            legs.quad(ax, ay, az, 0.02f, boot, 0, 0.70f, 20, 52, 24, 64, blocks);
         }
     }
 
     // ---------------------------------------------------------------- 生命周期 / 统计
 
-    /** Item 297：最远段不再画居民纸片（改画像素点层，见 PixelDotLayer），把统计清掉，
-     * 别让上一帧的读数留在 /worldbox debug sprite info 里。
-     *
-     * <p>同时清掉 {@link #NEAR}：FAR 档这一帧不会再走 {@link #frame} 去重建它，
-     * 上一帧 NEAR 档留下的清单会一直躺在那里，被 {@code onRenderLevelStage} 当成
-     * 「这一帧要画的近景模型」画进 FAR 的画面上。</p> */
-   public static void clearStats() {
-       resetStats();
-       NEAR.clear();
-       lastFrameValid = false;
-   }
+    public static void clearStats() {
+        resetStats();
+        lastFrameValid = false;
+    }
 
     /**
      * FAR 档像素点层用：相机附近扫到的实体型居民（名册里还没有的那些人，例如指令召出来的）。
@@ -898,9 +721,10 @@ public final class ResidentRenderer {
         viewsBuilt = false;
         entityViewCount = 0;
         scannedResidents = List.of();
+        nearLevel = null;
+        liveIds.clear();
         scannedAt = Long.MIN_VALUE;
         scannedStamp = Long.MIN_VALUE;
-        NEAR.clear();
         resetStats();
     }
 
@@ -913,11 +737,7 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 数据结构
 
-    /** 一个人的外观：近景用什么模型 / 贴图，纸片贴哪张图。 */
-    private record Look(ResourceLocation nearTexture, boolean humanoid, boolean slim, boolean armored,
-                        ResourceLocation billboardBody, ResourceLocation billboardLegs,
-                        boolean billboardVillager, boolean playerSkin) {}
-
+    private record Look(ResourceLocation texture, boolean slim, boolean skeleton, boolean armored, boolean playerSkin) {}
     /** 活跃居民 + 世界坐标 + 外观（快照变化时重建，之后只读）。 */
     private static final class View {
         final int id;
@@ -926,7 +746,6 @@ public final class ResidentRenderer {
         final float z;
         final float feetY;
         final Look look;
-        private Near near;
 
         View(int id, int cityId, float x, float z, float feetY, Look look) {
             this.id = id;
@@ -937,28 +756,6 @@ public final class ResidentRenderer {
             this.look = look;
         }
 
-        /** 近景清单条目（同一份数据原地复用，每帧不新建对象）。 */
-        Near near() {
-            if (near == null) {
-                near = new Near(this);
-            }
-            return near;
-        }
-    }
-
-    /** 近景一帧要画的东西。 */
-    private static final class Near {
-        final float x;
-        final float feetY;
-        final float z;
-        final Look look;
-
-        Near(View view) {
-            this.x = view.x;
-            this.feetY = view.feetY;
-            this.z = view.z;
-            this.look = view.look;
-        }
     }
 
     /** 一张贴图的纸片批。 */
@@ -1042,6 +839,12 @@ public final class ResidentRenderer {
         private int[] indices = new int[6 * 256];
         private int vertices;
         private int quads;
+        private final int textureHeight;
+
+        Builder(ResourceLocation texture) {
+            textureHeight = texture.equals(IRON_LAYER_1) || texture.equals(IRON_LAYER_2)
+                    || texture.equals(RaceProfile.SKELETON.texture()) ? 32 : SKIN_SIZE;
+        }
 
         void quad(float ax, float ay, float az, float x0, float x1, float y0, float y1,
                   float u0, float v0, float u1, float v1, float blocks) {
@@ -1049,8 +852,8 @@ public final class ResidentRenderer {
             int base = vertices;
             float nu0 = u0 / SKIN_SIZE;
             float nu1 = u1 / SKIN_SIZE;
-            float nv0 = v0 / SKIN_SIZE;
-            float nv1 = v1 / SKIN_SIZE;
+            float nv0 = v0 / textureHeight;
+            float nv1 = v1 / textureHeight;
             // TL / BL / BR / TR
             vertex(base, x0, y1, nu0, nv0, ax, ay, az, blocks);
             vertex(base + 1, x0, y0, nu0, nv1, ax, ay, az, blocks);

@@ -94,7 +94,7 @@ public final class ViewState {
     private long transitionGeneration;
 
     public ViewState() {
-        this(intProperty("worldbox.view.overviewAbove", 120),
+        this(intProperty("worldbox.view.overviewAbove", SandboxParams.OVERVIEW_ABOVE),
                 intProperty("worldbox.view.nearBelow", 80),
                 intProperty("worldbox.view.dwellMillis", 400),
                 intProperty("worldbox.view.fadeMillis", 300));

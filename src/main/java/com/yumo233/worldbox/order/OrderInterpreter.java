@@ -7,7 +7,6 @@ import java.util.List;
 import com.yumo233.worldbox.advisor.AdvisorContext;
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
-import com.yumo233.worldbox.advisor.PlanConfirm;
 import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
@@ -232,7 +231,22 @@ public final class OrderInterpreter {
         if (target == null) {
             return refused("快照里没有这座城，我没动手。", tc);
         }
-        String otherName = polityName(snapshot, target.polityId());
+        PolityInfo owner = snapshot.polity(target.polityId());
+        PolityInfo me = snapshot.polity(selfPolityId);
+        if (owner == null || me == null) {
+            return refused("这座城的敌我归属不明，请刷新战况后再下令。", tc);
+        }
+        String otherName = owner.name();
+        StanceInfo pair = AdvisorContext.stanceBetween(snapshot, selfPolityId, owner.id());
+        if (me.allyPolityIds().contains(owner.id()) || owner.allyPolityIds().contains(me.id())
+                || (me.allianceId() > 0 && me.allianceId() == owner.allianceId())
+                || (pair != null && pair.stanceEnum() == Stance.ALLIANCE)) {
+            return refused("「" + target.name() + "」属于盟友「" + otherName + "」，不能直接进攻。", tc);
+        }
+        if (me.vassalOf() == owner.id() || owner.vassalOf() == me.id()
+                || (pair != null && pair.stanceEnum() == Stance.VASSAL)) {
+            return refused("我们与「" + otherName + "」有附庸关系，不能直接进攻。", tc);
+        }
         StanceInfo truce = truceWith(snapshot, selfPolityId, target.polityId());
         if (truce != null) {
             return refused("现在打不了「" + target.name() + "」：跟「" + otherName + "」的停战还剩 "
@@ -257,8 +271,14 @@ public final class OrderInterpreter {
             if (bad != null) {
                 return bad;
             }
-            String brief = "目标是「" + target.name() + "」（兵 " + target.troops() + "、墙 " + target.walls()
-                    + " 级，要 " + needed + " 兵才稳）。";
+            int days = 0;
+            for (ArmyInfo army : picked) {
+                int distance = Math.max(Math.abs(army.x() - target.x()), Math.abs(army.z() - target.z()));
+                days = Math.max(days, Math.ceilDiv(distance, Math.max(1, snapshot.marchSpeed())));
+            }
+            String brief = "目标是「" + target.name() + "」（守军 " + target.troops() + "、墙 " + target.walls()
+                    + " 级，估计要 " + needed + " 兵才稳）。拟调 " + sumStrength(picked)
+                    + " 兵，按当前位置估算，全部抵达约需 " + Math.max(1, days) + " 天。";
             String summary = "攻打「" + target.name() + "」，出动第 " + String.join("、", ids) + " 军";
             String say = brief + "这是要你点头的大动作：已经把命令记下来了，还没真的动兵；"
                     + "你在计划卡上点「就这么干」才算数。";
@@ -296,9 +316,6 @@ public final class OrderInterpreter {
         ArmyInfo lead = mine.get(0);
         CityInfo home = snapshot.city(lead.homeCityId());
         if (home == null || home.polityId() != selfPolityId) {
-            home = strongestOwnCity(snapshot, selfPolityId);
-        }
-        if (home == null) {
             return refused("找不到这支军队的老家城，征不了兵。", tc);
         }
         int targetTroops = Math.max(needed, whenTroops);
@@ -315,14 +332,15 @@ public final class OrderInterpreter {
         return confirmGated("征兵后调第 " + lead.id() + " 军打「" + target.name() + "」",
                 "动用军队，开打后收不回",
                 List.of("把「" + home.name() + "」的城策改成征兵（兵会慢慢涨，不是立刻多出兵）",
-                        "兵攒到 " + targetTroops + " 就让第 " + lead.id() + " 军去打「" + target.name() + ""),
+                        "老家驻军达到 " + targetTroops + " 后，让第 " + lead.id() + " 军去打「" + target.name() + "」"),
                 commands, orders, tc,
                 "「" + target.name() + "」兵 " + target.troops() + "、墙 " + target.walls() + " 级，要 " + needed
                         + " 兵才稳；咱的兵一共 " + total + "，还差 " + (needed - total) + "。"
                         + "改城策和调兵都是要你点头的大动作，还没真的动兵：已经记下把「" + home.name()
                         + "」改成征兵（改的是城策，兵会慢慢涨，不是立刻多出 " + (needed - total) + " 兵），"
-                        + "也挂好待办：「" + home.name() + "」的兵攒到 " + targetTroops + " 就让第 " + lead.id()
-                        + " 军去打「" + target.name() + "」（60 天没等到就作废）；在计划卡上点「就这么干」才算数。");
+                        + "确认后才挂待办。「" + home.name() + "」的驻军达到 " + targetTroops
+                        + " 后让第 " + lead.id() + " 军去打「" + target.name() + "」。驻军不会自动补入在外军队，"
+                        + "第 " + lead.id() + " 军目前只有 " + lead.strength() + " 兵（60 天没等到就作废）。");
     }
 
     /** 驻守：把在外军队目标城市设 0。 */
@@ -331,12 +349,35 @@ public final class OrderInterpreter {
         if (mine.isEmpty()) {
             return refused("现在没有在外军队可以驻守。", null);
         }
-        ArmyInfo selected = selectedArmy(snapshot);
         List<ArmyInfo> picked = new ArrayList<>();
-        if (selected != null && selected.polityId() == selfPolityId) {
-            picked.add(selected);
-        } else {
+        String ref = intent.targetRef();
+        if (aim instanceof Aim.Point point) {
+            for (ArmyInfo army : mine) {
+                if (army.x() == point.x() && army.z() == point.z()) {
+                    picked.add(army);
+                }
+            }
+        } else if (aim instanceof Aim.Box box) {
+            for (ArmyInfo army : mine) {
+                if (box.contains(army.x(), army.z())) {
+                    picked.add(army);
+                }
+            }
+        } else if (ref.startsWith("#") || snapshot.selectedKind() == SimSnapshot.SELECT_ARMY) {
+            Integer id = ref.startsWith("#") ? parseId(ref.substring(1)) : Integer.valueOf(snapshot.selectedId());
+            ArmyInfo army = id == null ? null : snapshot.army(id);
+            if (army == null || army.strength() <= 0) {
+                return refused("指定的军队不存在或已无兵力，请重新选军。", null);
+            }
+            if (army.polityId() != selfPolityId) {
+                return refused("军队 #" + army.id() + " 不是你的，不能调动。", new Target.Army(army.id()));
+            }
+            picked.add(army);
+        } else if (ref.isEmpty() || List.of("全军", "全部", "所有军队", "所有").contains(ref)) {
             picked.addAll(mine);
+        }
+        if (picked.isEmpty()) {
+            return refused("没找到指定的己方部队，请选中军队或用 #编号指定。", null);
         }
         int whenDay = intent.whenDay();
         int whenTroops = intent.whenTroops();
@@ -449,7 +490,7 @@ public final class OrderInterpreter {
                 what + "「" + p.name() + "」",
                 List.of("对「" + p.name() + "」（#" + p.id() + "）发出「" + what + "」信",
                         "你点确认后，系统照刚记下的参数直接发出"),
-                "会改变两国关系，发出去就收不回"));
+                "会改变两国关系，发出去就收不回", commands));
         return new OrderOutcome(OrderOutcome.Status.NEED_CONFIRM,
                 what + "是大事，得你点头：已经把「对「" + p.name() + "」" + what
                         + "」记下来了，还没真的发出去；你在计划卡上点「就这么干」才算数。",
@@ -621,6 +662,7 @@ public final class OrderInterpreter {
                         ? "你拍的是「" + hit.name() + "」，那是别的国家的城，只能改咱自己的城策。"
                         : "你拍的是「" + hit.name() + "」，那是咱自己的城，不能打自己。");
             }
+            return Located.refuse("这个位置不在任何城的疆域内，请重新指定城市。");
         } else if (aim instanceof Aim.Box b) {
             List<CityInfo> inside = new ArrayList<>();
             for (CityInfo c : snapshot.cities()) {
@@ -651,7 +693,7 @@ public final class OrderInterpreter {
                         ? "你圈的这块主要是「" + hit.name() + "」，那是别的国家的城。"
                         : "你圈的这块主要是「" + hit.name() + "」，那是咱自己的城。");
             }
-            // 圈框里没有城：这条证据作废，往下一条走
+            return Located.refuse("圈内没有符合条件的城，请重新指定城市。");
         }
         // 当前选中：只认符合这一侧的城市（选中自己的城多半是随手选的，不拿来挡攻打）
         CityInfo sel = selectedCity(snapshot);
@@ -1176,7 +1218,7 @@ public final class OrderInterpreter {
     private static List<ArmyInfo> ownArmies(SimSnapshot snapshot, int selfPolityId) {
         List<ArmyInfo> out = new ArrayList<>();
         for (ArmyInfo a : snapshot.armies()) {
-            if (a.polityId() == selfPolityId) {
+            if (a.polityId() == selfPolityId && a.strength() > 0) {
                 out.add(a);
             }
         }
@@ -1241,7 +1283,8 @@ public final class OrderInterpreter {
 
     /** 依次跑命令；有失败就把后端原话如实带回（状态 FAILED）。 */
     private OrderOutcome runAll(List<EmperorCommand> commands, List<Order> orders, Target target) {
-        for (EmperorCommand cmd : commands) {
+        for (int i = 0; i < commands.size(); i++) {
+            EmperorCommand cmd = commands.get(i);
             AdvisorTools.Result r;
             try {
                 r = cmd.run(backend);
@@ -1252,8 +1295,9 @@ public final class OrderInterpreter {
                 r = AdvisorTools.Result.fail("没有回音");
             }
             if (!r.ok()) {
-                return new OrderOutcome(OrderOutcome.Status.FAILED, "没办成：" + r.message(),
-                        target, orders, commands, List.of());
+                String step = commands.size() == 1 ? "" : "第 " + (i + 1) + "/" + commands.size() + " 条";
+                return new OrderOutcome(OrderOutcome.Status.FAILED, step + "没办成：" + r.message(),
+                        target, orders.subList(0, Math.min(i + 1, orders.size())), commands.subList(0, i + 1), List.of());
             }
         }
         return null;
@@ -1265,12 +1309,7 @@ public final class OrderInterpreter {
      */
     private OrderOutcome confirmGated(String summary, String risk, List<String> steps,
             List<EmperorCommand> commands, List<Order> orders, Target target, String message) {
-        List<PlanConfirm.Orders.Spec> specs = new ArrayList<>();
-        for (EmperorCommand cmd : commands) {
-            specs.add(new PlanConfirm.Orders.Spec(cmd.kind(), cmd.args()));
-        }
-        PlanConfirm.stash(new PlanConfirm.Orders(specs, summary));
-        plans.submit(new PlanGate.PlanRequest(summary, steps, risk));
+        plans.submit(new PlanGate.PlanRequest(summary, steps, risk, commands));
         return new OrderOutcome(OrderOutcome.Status.NEED_CONFIRM, message, target, orders, commands, List.of());
     }
 
@@ -1305,6 +1344,11 @@ public final class OrderInterpreter {
 
     /** ⑤ 回报：模型只负责润色；润色失败 / 返回空就用原话。 */
     private OrderOutcome say(OrderOutcome outcome) {
+        // 失败原因和候选目标直接采用规则结果，避免被润色成已生效。
+        if (outcome.status() == OrderOutcome.Status.FAILED || outcome.status() == OrderOutcome.Status.REFUSED
+                || outcome.status() == OrderOutcome.Status.NEED_CLARIFY) {
+            return outcome;
+        }
         String draft = outcome.message();
         String polished;
         try {
@@ -1312,7 +1356,8 @@ public final class OrderInterpreter {
         } catch (RuntimeException e) {
             polished = null;
         }
-        if (polished == null || polished.isBlank()) {
+        if (polished == null || polished.isBlank()
+                || (outcome.status() == OrderOutcome.Status.NEED_CONFIRM && !polished.contains(draft))) {
             return outcome;
         }
         return new OrderOutcome(outcome.status(), polished, outcome.target(), outcome.orders(),

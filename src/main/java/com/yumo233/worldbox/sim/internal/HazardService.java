@@ -27,6 +27,13 @@ final class HazardService {
         this.config = sim.config;
     }
 
+    /** 野外的出生地筛选与日伤害使用同一份环境探针。 */
+    SimHazardRules.Kind hazardAt(int x, int z) {
+        SimWorldProbe probe = config.hazardProbe();
+        SimHazardRules.Kind kind = probe == null ? null : probe.hazardAt(x, z);
+        return kind == null ? SimHazardRules.Kind.SAFE : kind;
+    }
+
     void dailySweep() {
         SimWorldProbe probe = this.config.hazardProbe();
         if (probe == null) {
@@ -44,8 +51,8 @@ final class HazardService {
                 double rz = ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
                 int bx = (int) Math.floor(rx);
                 int bz = (int) Math.floor(rz);
-                SimHazardRules.Kind kind = probe.hazardAt(bx, bz);
-                if (kind == null || kind == SimHazardRules.Kind.SAFE) {
+                SimHazardRules.Kind kind = hazardAt(bx, bz);
+                if (kind == SimHazardRules.Kind.SAFE) {
                     continue;
                 }
                 float damage = SimHazardRules.hitDamage(kind);

@@ -528,6 +528,7 @@ class OrderInterpreterTest {
         assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
         assertEquals(1, gatewaySize(gate));
         assertTrue(gate.requests.get(0).summary().contains("黄沙联盟"));
+        assertEquals(out.commands(), gate.requests.getFirst().commands());
         assertEquals(1, backend.calls.size());
         assertTrue(backend.calls.get(0).startsWith("sendMail(2,"), backend.calls.get(0));
         assertTrue(backend.calls.get(0).endsWith(",false)"), "没确认前只能是 confirmed=false");

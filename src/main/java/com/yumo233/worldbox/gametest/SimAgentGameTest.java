@@ -7,7 +7,6 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.levelgen.Heightmap;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -41,7 +40,7 @@ import static com.yumo233.worldbox.gametest.GameTestSupport.logLine;
  *       居民这条以前是零（服务层从不摆已在场的人），现在必须从无到有。</li>
  * </ol>
  *
- * <p>同步单元测试：自己 {@code tick()}，不塞进世界、不等服务器 tick。这样既不受
+ * <p>同步单元测试：调用 {@link ServerLevel#tickNonPassenger} 推进实体年龄与 AI，不塞进世界、不等服务器 tick。这样既不受
  * 「无玩家时第 20 tick 扫描会回收真身」的干扰，也不会被世界 tick 重复驱动。
  * 判的是实体自己的字段，不是像素、不是画面差分。</p>
  */
@@ -73,10 +72,87 @@ public class SimAgentGameTest {
         probe(helper, "creature", sheep);
     }
 
+    @GameTest(template = "empty", timeoutTicks = 120, batch = "closed_lane")
+    public static void blocked_resident_releases_route(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(4, 2, 4));
+        for (int x = -2; x <= 4; x++) {
+            for (int z = -2; z <= 2; z++) {
+                for (int y = -1; y <= 2; y++) {
+                    boolean wall = Math.max(Math.abs(x), Math.abs(z)) == 1;
+                    level.setBlockAndUpdate(start.offset(x, y, z), (wall || y == -1
+                            ? net.minecraft.world.level.block.Blocks.STONE
+                            : net.minecraft.world.level.block.Blocks.AIR).defaultBlockState());
+                }
+            }
+        }
+        AbstractResident human = ResidentEntityTypes.typeFor("human").create(level);
+        check(human != null, "无法创建被围困的居民");
+        human.goalSelector.removeAllGoals(goal -> true);
+        double x = start.getX() + 0.5, z = start.getZ() + 0.5;
+        try {
+            human.moveTo(x, start.getY(), z, 0, 0);
+            human.setOnGround(true);
+            human.setSimDestination(x + 3, z, java.util.List.of(), 1);
+            for (int tick = 0; tick < 85; tick++) level.tickNonPassenger(human);
+            check(human.tickCount == 85, "同步推进必须包含原版实体时钟");
+            check(!human.hasSimTask() && human.getNavigation().isDone(), "封死的目标应当放弃");
+            check(human.distanceToSqr(x, start.getY(), z) < 0.3, "居民不应穿过封闭巷道");
+            human.setSimDestination(x + 3, z, java.util.List.of(), 1);
+            check(!human.hasSimTask(), "冷却期间不能反复挤向同一目标");
+            human.setSimDestination(x - 2, z, java.util.List.of(), 1);
+            check(human.hasSimTask(), "新目标不能被旧巷道拦住");
+        } finally {
+            human.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 120, batch = "near_motion")
+    public static void distant_target_requires_a_detour(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos start = helper.absolutePos(new BlockPos(1, 2, 4));
+        for (int x = -1; x <= 13; x++) {
+            for (int z = -4; z <= 4; z++) {
+                for (int y = -1; y <= 3; y++) {
+                    boolean solid = y == -1 || (x == 4 && Math.abs(z) <= 1 && y < 3);
+                    level.setBlockAndUpdate(start.offset(x, y, z),
+                            (solid ? net.minecraft.world.level.block.Blocks.STONE
+                                    : net.minecraft.world.level.block.Blocks.AIR).defaultBlockState());
+                }
+            }
+        }
+        CreatureEntity sheep = CreatureEntityTypes.typeFor("sheep").create(level);
+        check(sheep != null, "无法创建测试羊");
+        sheep.setCreatureId(9103);
+        sheep.setSpeciesKey("sheep");
+        double sx = start.getX() + 0.5, sz = start.getZ() + 0.5;
+        sheep.moveTo(sx, start.getY(), sz, 0, 0);
+        sheep.setOnGround(true);
+        sheep.setSimTarget(sx + 11, sz);
+        double detour = 0;
+        try {
+            for (int tick = 0; tick < 180; tick++) {
+                double px = sheep.getX(), pz = sheep.getZ();
+                level.tickNonPassenger(sheep);
+                double step = Math.hypot(sheep.getX() - px, sheep.getZ() - pz);
+                check(step < 0.65, "前往远目标时瞬移，单刻位移 " + step);
+                check(level.noCollision(sheep), "沿路穿入实体方块");
+                check(Math.abs(sheep.getY() - start.getY()) < 0.05, "平地不应跳上墙顶或跌落");
+                detour = Math.max(detour, Math.abs(sheep.getZ() - sz));
+            }
+            check(detour > 1.5 && sheep.distanceToSqr(sx + 11, start.getY(), sz) < 1,
+                    "羊应绕开墙壁并抵达目标，当前位置 " + sheep.position());
+        } finally {
+            sheep.discard();
+        }
+        helper.succeed();
+    }
+
     /**
      * 同一套动作对任意 {@link SimAgentEntity} 跑一遍，日志与断言都带 {@code kind} 前缀。
      *
-     * <p>动作序列：放到地面 → 目标设到 7 格开外（小于 SNAP_DISTANCE 8，一步一步走）→
+     * <p>动作序列：放到地面 → 目标设到 7 格开外→
      * 走 5 tick 读摆动相位 → 再走 1 tick 读摆动相位 → 走 40 tick 到位站住读朝向 →
      * 再站 20 tick 读朝向（不许变）→ 目标换到反方向走 20 tick 读朝向（必须掉头）。</p>
 
@@ -87,28 +163,33 @@ public class SimAgentGameTest {
      */
     private static void probe(GameTestHelper helper, String kind, SimAgentEntity agent) {
         ServerLevel level = helper.getLevel();
-        BlockPos base = helper.absolutePos(new BlockPos(0, 1, 0));
+        BlockPos base = helper.absolutePos(new BlockPos(0, 7, 0));
+        // 相邻用例有结构方块。铺设独立的平地，保证测试直行和反向跑时不会误入障碍。
+        for (int i = -1; i <= 8; i++) {
+            for (int k = -1; k <= 1; k++) {
+                level.setBlockAndUpdate(base.offset(i, -1, k), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            }
+        }
         double x = base.getX() + 0.5d;
         double z = base.getZ() + 0.5d;
-        double y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                base.getX(), base.getZ());
+        double y = base.getY();
 
         // 探针本身就是唯一的位移作者：先清空 goalSelector。
         // 居民那边注册了行为层 goal（{@code ResidentBehaviourGoal}），它也会往同一个 sim 目标上写；
         // 不摘掉就会在探针走位途中另下一个目标，把断言对象换掉。
         agent.goalSelector.removeAllGoals(goal -> true);
         agent.moveTo(x, y, z, 0.0f, 0.0f);
-        // 目标 7 格开外、仍小于 SNAP_DISTANCE(8)：一步一步走过去，不是瞬移。
-        // 7 / 0.3 ≈ 24 tick 才走完，读摆动相位时它一定还在路上。
+        agent.setOnGround(true);
+        // 目标 7 格开外：一步一步走过去，不是瞬移。
         double startX = agent.getX();
         agent.setSimTarget(x + 7.0d, z);
 
         for (int i = 0; i < 5; i++) {
-            agent.tick();
+            level.tickNonPassenger(agent);
         }
         float swing0 = agent.walkAnimation.position();
         float yawWalking = agent.getYRot();
-        agent.tick();
+        level.tickNonPassenger(agent);
         float swing1 = agent.walkAnimation.position();
         logLine(kind + "_legs", String.format(Locale.ROOT,
                 "相邻两 tick：walkAnimation.position %.5f → %.5f（差 %.5f）· 行走中 yRot=%.2f 位置=(%.2f,%.2f)",
@@ -116,13 +197,12 @@ public class SimAgentGameTest {
 
         // 再走 40 tick 走到位并站住
         for (int i = 0; i < 40; i++) {
-            agent.tick();
+            level.tickNonPassenger(agent);
         }
-        // 基准朝向显式钉死，理由见方法注释。目标收到脚下（dist=0 → 每 tick 只转朝向、不位移），
-        // desired 因此固定为 yawToward(0,0) = -90，一路 tick 到真正收敛；收敛有断言，不靠 sleep 猜。
-        agent.setSimTarget(agent.getX(), agent.getZ());
+        // 显式指定朝向，避免把自然停步方向误当成对齐测试。
+        agent.setSimTarget(agent.getX(), agent.getZ(), -90.0F);
         for (int i = 0; i < 20 && Math.abs(Mth.wrapDegrees(agent.getYRot() + 90.0f)) > 0.01f; i++) {
-            agent.tick();
+            level.tickNonPassenger(agent);
         }
         float yawPinned = agent.getYRot();
         check(Math.abs(Mth.wrapDegrees(yawPinned + 90.0f)) < 0.01f,
@@ -132,7 +212,7 @@ public class SimAgentGameTest {
         float yawStand1 = agent.getYRot();
         double standX = agent.getX();
         for (int i = 0; i < 20; i++) {
-            agent.tick();
+            level.tickNonPassenger(agent);
         }
         float yawStand2 = agent.getYRot();
         logLine(kind + "_legs", String.format(Locale.ROOT,
@@ -142,7 +222,7 @@ public class SimAgentGameTest {
         // 目标换到反方向，逼它掉头
         agent.setSimTarget(agent.getX() - 5.0d, agent.getZ());
         for (int i = 0; i < 20; i++) {
-            agent.tick();
+            level.tickNonPassenger(agent);
         }
         float yawTurned = agent.getYRot();
         logLine(kind + "_legs", String.format(Locale.ROOT,

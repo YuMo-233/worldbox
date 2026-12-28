@@ -1,13 +1,17 @@
 package com.yumo233.worldbox.advisor;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,7 +36,11 @@ import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.ContextSource;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiToolObserver;
+import com.yumo233.yumoai.core.YumoAiHistory;
+import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -52,14 +60,9 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *       真落动作的三个写类工具由服务端 {@code AiActionService} 的 phase 校验挡（沙盘不是对局）；</li>
  *   <li><b>动作</b>：工具在 yumoai 的工作线程上跑，这里把请求排进队列，客户端 tick 再发包
  *       （别在网络线程之外直接碰连接），然后等工作线程等回执；</li>
- *   <li><b>计划确认</b>：宣战 / 背叛不直接发，先记成待确认动作，让模型走 {@code submit_plan} 弹卡片；
- *       玩家点「就这么干」后按记下的参数原样发出（见 {@link PlanConfirm}）。没记下动作时让参谋
- *       带着确认额度重走一遍工具；参谋正忙就明说「这次什么都没执行」，不许假装已经生效。</li>
+ *   <li>需要玩家确认的写类工具先准备动作。计划交出后，这张卡只绑定本轮唯一明确准备的动作，
+ *       玩家在卡片上能核对目标和条件。服务端回执到达后再报告结果。</li>
  * </ol>
- *
- * <p>为什么不在确认回调里解析计划文本：{@code ApiPlan} 只有 summary / steps / risk 三个自由文本字段，
- * 解析中文步骤等于猜。改成「工具先记住要干什么，确认后原样执行」—— 简单、确定，
- * 代价是一次对话只能挂一个待确认动作（同时宣战两国得分两次问）。</p>
  */
 public final class AdvisorClient {
 
@@ -78,11 +81,20 @@ public final class AdvisorClient {
 
     /** 已经发出、还在等回执的动作。 */
     private static final Map<Integer, CompletableFuture<AiActionResultPayload>> WAITING = new ConcurrentHashMap<>();
-    /** 确认后补发的动作（没人等回执），actionId → 给人看的名字，回执到了弹一句系统消息。 */
-    private static final Map<Integer, String> DETACHED = new ConcurrentHashMap<>();
+    /** 玩家确认后提交的动作，按编号等待服务端回执。 */
+    private static final Map<Integer, Submission> SUBMISSIONS = new HashMap<>();
+    private static final long RECEIPT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
+
+    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan) {}
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
-    /** 等玩家确认的大动作（同一时间只有一个）。 */
+    private static final PlanBinding PLANS = new PlanBinding();
+    private static final Set<Thread> PLAN_REQUEST_THREADS = new HashSet<>();
+    private static ChatTurn activePlanTurn;
+    private static ApiPlan displayedPlan;
+    private static PlanBinding.Scope statusScope;
+    private static String latestPlanStatus = "";
+    private static final String DRAFT_READY = "待玩家确认：";
 
     /** 新信主动汇报：只在信箱待答复数变多时报一句，还有冷却。 */
     private static final MailWatch MAIL_WATCH = new MailWatch();
@@ -114,7 +126,8 @@ public final class AdvisorClient {
 
         @Override
         public String textFor(ChatTurn turn) {
-            return contextText();
+            observePlanTurn(turn);
+            return contextText(turn == null ? "" : turn.userMessage());
         }
     };
 
@@ -127,7 +140,7 @@ public final class AdvisorClient {
         // 光标坐标、视角这些「看世界」的读数归 client/chat/WorldInfoSource，别在这儿再拼一遍。
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
-        YumoAi.setPlanListener(plan -> LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary));
+        YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
         YumoAi.setToolObserver(new ApiToolObserver() {
             @Override
@@ -137,6 +150,13 @@ public final class AdvisorClient {
 
             @Override
             public void onToolResult(String name, boolean ok, String brief) {
+                if (ok && brief.startsWith(DRAFT_READY) && switch (name) {
+                    case AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY,
+                            AdvisorTools.SEND_MAIL, AdvisorTools.DRAFT_MAIL -> true;
+                    default -> false;
+                }) {
+                    PLANS.notePrepared(planScope());
+                }
                 LOGGER.info("[worldbox] 工具 {} 结束：{}（{}）", name, ok ? "成功" : "失败", brief);
             }
         });
@@ -156,8 +176,9 @@ public final class AdvisorClient {
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
             case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（9 个）");
             case UNMOUNTED -> {
-                PlanConfirm.stash(null);
-                PlanConfirm.clearCredit();
+                PLANS.clear();
+                activePlanTurn = null;
+                resetPlanStatus(null);
                 MAIL_WATCH.reset();
                 LOGGER.info("[worldbox] 参谋工具已注销");
             }
@@ -167,6 +188,7 @@ public final class AdvisorClient {
         DiplomacyClientState.frame();
         flushOutbound();
         drainResults();
+        expireSubmissions();
         reportNewMail();
     }
 
@@ -184,27 +206,76 @@ public final class AdvisorClient {
     private static void flushOutbound() {
         AiActionPayload payload;
         while ((payload = OUTBOUND.poll()) != null) {
-            PacketDistributor.sendToServer(payload);
+            int actionId = payload.actionId();
+            Submission submission = SUBMISSIONS.get(actionId);
+            if (submission == null && !WAITING.containsKey(actionId)) {
+                continue;
+            }
+            if (submission != null && !submission.scope().equals(planScope())) {
+                if (submission.scope().connection() == Minecraft.getInstance().getConnection()) {
+                    reportSubmission(submission, "未提交 #" + actionId + "「" + submission.label() + "」：王国或会话已变更。");
+                }
+                SUBMISSIONS.remove(actionId);
+                continue;
+            }
+            try {
+                PacketDistributor.sendToServer(payload);
+                if (submission != null) {
+                    reportSubmission(submission, "已提交 #" + actionId + "「" + submission.label() + "」，等待服务端回执。");
+                }
+            } catch (RuntimeException e) {
+                LOGGER.warn("[worldbox] 动作 #{} 发送失败", actionId, e);
+                if (submission != null) {
+                    SUBMISSIONS.remove(actionId);
+                    reportSubmission(submission, "未提交 #" + actionId + "「" + submission.label() + "」：发送失败。");
+                } else {
+                    receiveResult(new AiActionResultPayload(actionId, false, "发送失败，请检查当前连接。"));
+                }
+            }
         }
     }
 
     private static void drainResults() {
         AiActionResultPayload result;
         while ((result = AiActionResultInbox.poll()) != null) {
-            CompletableFuture<AiActionResultPayload> future = WAITING.remove(result.actionId());
-            if (future != null) {
-                future.complete(result);
-                continue;
-            }
-            String label = DETACHED.remove(result.actionId());
-            if (label != null) {
-                showMessage(label + "：" + result.message());
-                LOGGER.info("[worldbox] 确认后补发的「{}」回执：{} {}", label,
-                        result.ok() ? "成功" : "失败", result.message());
-            } else {
-                LOGGER.warn("[worldbox] 收到一条对不上号的动作回执 #{}：{}", result.actionId(), result.message());
-            }
+            receiveResult(result);
         }
+    }
+
+    private static void receiveResult(AiActionResultPayload result) {
+        int actionId = result.actionId();
+        CompletableFuture<AiActionResultPayload> future = WAITING.remove(actionId);
+        if (future != null) {
+            future.complete(result);
+            return;
+        }
+        Submission submission = SUBMISSIONS.remove(actionId);
+        if (submission == null) {
+            LOGGER.warn("[worldbox] 收到一条对不上号的动作回执 #{}：{}", actionId, result.message());
+            return;
+        }
+        if (submission.scope().connection() == Minecraft.getInstance().getConnection()) {
+            String status = result.ok() ? "已受理" : "失败";
+            reportSubmission(submission, "回执 #" + actionId + "「" + submission.label() + "」" + status
+                    + "：" + result.message());
+        }
+    }
+
+    private static void expireSubmissions() {
+        long now = System.nanoTime();
+        Object connection = Minecraft.getInstance().getConnection();
+        SUBMISSIONS.entrySet().removeIf(entry -> {
+            Submission submission = entry.getValue();
+            if (submission.scope().connection() != connection) {
+                return true;
+            }
+            if (now - submission.deadlineNanos() < 0L) {
+                return false;
+            }
+            reportSubmission(submission, "动作 #" + entry.getKey() + "「" + submission.label()
+                    + "」尚未收到回执，结果未知。");
+            return true;
+        });
     }
 
     // ---------------------------------------------------------------- 上下文
@@ -216,8 +287,19 @@ public final class AdvisorClient {
      * 与 worldbox 的「沙盘世界信息」一节并列；照片/取景坐标不在这里面，两边不重复拼。</p>
      */
     public static String contextText() {
+        return contextText("");
+    }
+
+    private static String contextText(String question) {
         SimSnapshot snapshot = SimClientState.snapshot();
-        String world = AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+        int self = resolveSelfPolity(snapshot);
+        String world = AdvisorContext.build(snapshot, self, AdvisorClient::eventText);
+        if (snapshot != null) {
+            String brief = TurnBrief.describe(snapshot, self, question, SimClientState.selectedKind(), SimClientState.selectedId());
+            world += "\n本轮实况（以此为准）" + brief
+                    + " 只报实况中的数字。存粮是数量，不是天数。未见来军时不要声称来袭。"
+                    + "缺少事实请用查询工具核实。下令以服务端回执为准。";
+        }
         // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
         String mail = MailDigest.digest(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
         return mail.isEmpty() ? world : world + "\n" + mail;
@@ -266,88 +348,169 @@ public final class AdvisorClient {
 
     // ---------------------------------------------------------------- 计划确认
 
-    /**
-     * 玩家在计划卡片上点了「就这么干」（yumoai 在客户端线程回调）。三条路见 {@link PlanConfirm}：
-     * 有暂存的动作 → 原样发出去（带 confirmed）；没有 → 让参谋带着确认额度重走一遍工具；
-     * 参谋正忙 → 什么都不做，并且明说这次没执行。
-     */
-    static void onPlanConfirmed(com.yumo233.yumoai.api.ApiPlan plan) {
-        PlanConfirm.Stashed stashed = PlanConfirm.takeStash();
-        PlanConfirm.Outcome outcome = PlanConfirm.decide(stashed, plan, YumoAi.isBusy());
-        switch (outcome.step()) {
-            case EXECUTE -> {
-                PlanConfirm.Stashed action = outcome.action();
-                switch (action) {
-                    case PlanConfirm.SendMail send -> submit(AiActionService.KIND_SEND_MAIL,
-                            List.of(Integer.toString(send.toPolityId()), send.kind().kind(), send.text(),
-                                    AiActionService.CONFIRMED), outcome.label());
-                    case PlanConfirm.ReplyMail reply -> submit(AiActionService.KIND_RESPOND_MAIL,
-                            replyArgs(reply), outcome.label());
-                    case PlanConfirm.SetCityPolicy policy -> submit(AiActionService.KIND_SET_CITY_POLICY,
-                            confirmedArgs(policyArgs(policy)), outcome.label());
-                    case PlanConfirm.OrderArmy army -> submit(AiActionService.KIND_ORDER_ARMY,
-                            confirmedArgs(armyArgs(army)), outcome.label());
-                    case PlanConfirm.Orders orders -> {
-                        for (PlanConfirm.Orders.Spec spec : orders.orders()) {
-                            submit(spec.kind(), confirmedArgs(spec.args()), orders.label());
-                        }
-                    }
-                }
-                LOGGER.info("[worldbox] 计划已确认，按暂存的参数发出：{}", outcome.label());
+    /** 请求线程先排入聊天轮边界，之后工具和计划回调才会进入客户端队列。 */
+    private static synchronized void observePlanTurn(ChatTurn turn) {
+        PLAN_REQUEST_THREADS.removeIf(previous -> !previous.isAlive());
+        // 1.2.0 为每个请求新建线程，在这个线程上反复生成同一 ChatTurn 的系统提示。
+        if (!PLAN_REQUEST_THREADS.add(Thread.currentThread())) {
+            return;
+        }
+        boolean isolated = PLAN_REQUEST_THREADS.size() == 1;
+        long generation = YumoAiSession.generation();
+        Minecraft minecraft = Minecraft.getInstance();
+        Object connection = minecraft.getConnection();
+        minecraft.execute(() -> {
+            PlanBinding.Scope scope = planScope();
+            if (scope.generation() == generation && scope.connection() == connection) {
+                activePlanTurn = turn;
+                PLANS.beginTurn(scope, isolated);
             }
-            case ASK_MODEL -> {
-                PlanConfirm.grantCredit(System.currentTimeMillis());
-                showMessage(outcome.label());
-                LOGGER.info("[worldbox] 计划已确认，但没有暂存的动作，让参谋带 confirmed 重走一遍：{}",
-                        plan == null ? "" : plan.summary);
-                YumoAi.chat(outcome.prompt(), null);
+        });
+    }
+
+    private static PlanBinding.Scope planScope() {
+        return new PlanBinding.Scope(YumoAiSession.generation(), Minecraft.getInstance().getConnection(),
+                resolveSelfPolity(SimClientState.snapshot()));
+    }
+
+    /** 当前卡最近一次确认或提交结果，供客户端面板读取。 */
+    public static String planStatus() {
+        return !latestPlanStatus.isEmpty() && planScope().equals(statusScope) ? latestPlanStatus : "";
+    }
+
+    private static void resetPlanStatus(ApiPlan plan) {
+        displayedPlan = plan;
+        statusScope = null;
+        latestPlanStatus = "";
+    }
+
+    private static void setPlanStatus(PlanBinding.Scope scope, String status) {
+        statusScope = scope;
+        latestPlanStatus = status;
+    }
+
+    private static void reportSubmission(Submission submission, String status) {
+        if (displayedPlan == submission.plan() && planScope().equals(submission.scope())) {
+            setPlanStatus(submission.scope(), status);
+        }
+        showMessage(status);
+    }
+
+    private static void onPlanSubmitted(ApiPlan plan) {
+        resetPlanStatus(plan);
+        ChatTurn turn = activePlanTurn;
+        int historySize = YumoAiSession.history().size();
+        PlanBinding.Draft draft = PLANS.bindDraft(plan, planScope(), () -> recordedTurn(turn, historySize));
+        if (draft.action() != null) {
+            showBoundAction(plan, draft.action());
+        } else {
+            String reason = draft.state() == PlanBinding.Preparation.AMBIGUOUS
+                    ? "这轮准备了多条动作，请逐条下令并确认。这张卡只供参考。"
+                    : "这张卡只供参考，确认时不会下令。";
+            plan.risk = plan.risk == null || plan.risk.isBlank() ? reason : reason + " " + plan.risk;
+        }
+        LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary);
+    }
+
+    /** YumoAI 会先展示卡片，再给当前会话写历史。过期请求的完成回调不会写入历史。 */
+    private static boolean recordedTurn(ChatTurn turn, int historySize) {
+        List<YumoAiHistory.Entry> entries = YumoAiSession.history().snapshot();
+        if (turn == null || entries.size() <= historySize) {
+            return false;
+        }
+        YumoAiHistory.Entry entry = entries.get(historySize);
+        if (!entry.user) {
+            return false;
+        }
+        if (!turn.isPhoto()) {
+            return entry.imagePath == null && turn.userMessage().equals(entry.text);
+        }
+        String expected = turn.userMessage().isEmpty() && entry.imagePath == null
+                ? YumoAiHistory.PHOTO_PLACEHOLDER : turn.userMessage();
+        return expected.equals(entry.text);
+    }
+
+    private static void showBoundAction(ApiPlan plan, PlanConfirm.Stashed action) {
+        List<ApiPlan.Step> steps = new ArrayList<>();
+        String detail = action.label();
+        if (action instanceof PlanConfirm.SendMail mail && !mail.text().isBlank()) {
+            detail += "。信件正文：" + mail.text();
+        }
+        steps.add(new ApiPlan.Step("确认后提交的动作", detail));
+        if (plan.steps != null) {
+            steps.addAll(plan.steps);
+        }
+        plan.steps = steps;
+    }
+
+    /** 供已解析的批令使用。必须在客户端线程传入要展示的计划实例和明确动作。 */
+    public static boolean showOrderPlan(ApiPlan plan, PlanConfirm.Orders orders) {
+        if (!Minecraft.getInstance().isSameThread() || orders == null || orders.orders().isEmpty()
+                || !PLANS.bind(plan, planScope(), orders)) {
+            return false;
+        }
+        PLANS.closeDraft();
+        resetPlanStatus(plan);
+        YumoAiUi.showPlan(plan);
+        return true;
+    }
+
+    /** 只执行这张卡绑定的动作。YumoAI 在玩家点击确认时传回原计划实例。 */
+    static void onPlanConfirmed(ApiPlan plan) {
+        if (!Minecraft.getInstance().isSameThread()) {
+            throw new IllegalStateException("确认计划需要在客户端线程执行。");
+        }
+        PlanBinding.Scope scope = planScope();
+        PlanConfirm.Stashed action = PLANS.take(plan, scope);
+        if (!scope.canIssueOrders() || action == null) {
+            String reason = scope.canIssueOrders() ? "这张计划没有可提交的动作。"
+                    : "你还没有自己的王国，未提交任何动作。";
+            if (displayedPlan == plan) {
+                setPlanStatus(scope, reason);
             }
-            case NOTHING -> {
-                showMessage(outcome.label());
-                LOGGER.info("[worldbox] 计划已确认，但没有可执行的动作：{}", outcome.label());
+            showMessage(reason);
+            return;
+        }
+        setPlanStatus(scope, "已确认，等待提交服务端。");
+        for (PlanConfirm.Command command : PlanConfirm.commands(action)) {
+            submit(command, scope, plan);
+        }
+    }
+
+    private static AdvisorTools.Result prepare(PlanConfirm.Stashed action) {
+        Minecraft minecraft = Minecraft.getInstance();
+        long generation = YumoAiSession.generation();
+        Object connection = minecraft.getConnection();
+        CompletableFuture<AdvisorTools.Result> ready = new CompletableFuture<>();
+        minecraft.execute(() -> {
+            if (ready.isDone()) {
+                return;
             }
+            PlanBinding.Scope scope = planScope();
+            if (!scope.canIssueOrders()) {
+                ready.complete(AdvisorTools.Result.fail("你还没有自己的王国，未准备这条动作。"));
+            } else if (scope.generation() != generation || scope.connection() != connection) {
+                ready.complete(AdvisorTools.Result.fail("会话已变更，未准备这条动作。"));
+            } else {
+                AdvisorTools.Result result = switch (PLANS.prepare(scope, action)) {
+                    case READY -> AdvisorTools.Result.ok(DRAFT_READY + "「" + action.label()
+                            + "」。现在用 submit_plan 交计划；玩家在卡片上点「就这么干」后才会提交，提交后以服务端回执为准。");
+                    case AMBIGUOUS -> AdvisorTools.Result.fail("这一轮准备了多条动作，无法确认这一批。请分开下令，每轮只准备一条动作。");
+                    case UNAVAILABLE -> AdvisorTools.Result.fail("当前聊天轮无法绑定动作。请重新发起一轮，单独下这条令。");
+                };
+                ready.complete(result);
+            }
+        });
+        try {
+            return ready.get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AdvisorTools.Result.fail("准备动作被打断，请重新下令。");
+        } catch (TimeoutException | ExecutionException e) {
+            return AdvisorTools.Result.fail("准备动作时未收到客户端回应，请重新下令。");
+        } finally {
+            ready.cancel(false);
         }
-    }
-
-    /** 确认后的答复动作参数：{@code [信件编号, accept|reject|counter, 反提要回哪种信]}。 */
-    private static List<String> replyArgs(PlanConfirm.ReplyMail reply) {
-        return List.of(
-                Long.toString(reply.mailId()),
-                reply.option(),
-                reply.counterKind() == null ? "" : reply.counterKind().kind());
-    }
-
-    /** 改城策的重放参数：{@code [城策, 城1, 城2..., 条件?]}，条件尾巴在最后。 */
-    private static List<String> policyArgs(PlanConfirm.SetCityPolicy stash) {
-        List<String> args = new ArrayList<>(stash.cityIds().size() + 2);
-        args.add(stash.policy().id());
-        for (Integer id : stash.cityIds()) {
-            args.add(Integer.toString(id));
-        }
-        String condition = PendingOrders.encodeCondition(stash.whenDay(), stash.whenTroops());
-        if (!condition.isEmpty()) {
-            args.add(condition);
-        }
-        return args;
-    }
-
-    /** 调兵的重放参数：{@code [军队 id, 目标城 id, 条件?]}，条件尾巴在最后。 */
-    private static List<String> armyArgs(PlanConfirm.OrderArmy stash) {
-        List<String> args = new ArrayList<>(3);
-        args.add(Integer.toString(stash.armyId()));
-        args.add(Integer.toString(Math.max(0, stash.targetCityId())));
-        String condition = PendingOrders.encodeCondition(stash.whenDay(), stash.whenTroops());
-        if (!condition.isEmpty()) {
-            args.add(condition);
-        }
-        return args;
-    }
-
-    /** 确认后的动作参数：原样参数末尾补 {@code confirmed}（在条件尾巴之后，服务端才能照常解析条件）。 */
-    private static List<String> confirmedArgs(List<String> args) {
-        List<String> out = new ArrayList<>(args);
-        out.add(AiActionService.CONFIRMED);
-        return out;
     }
 
 
@@ -355,6 +518,12 @@ public final class AdvisorClient {
 
     /** 工具的客户端实现：读本地快照 / 把动作排进队列等回执。 */
     static final class SnapshotBackend implements AdvisorTools.Backend {
+
+        @Override
+        public String fieldBrief(String topic, int cityId) {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            return FieldBrief.describe(snapshot, resolveSelfPolity(snapshot), topic, cityId);
+        }
 
         @Override
         public String worldSummary() {
@@ -393,52 +562,13 @@ public final class AdvisorClient {
         @Override
         public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
                 int whenTroops, boolean confirmed) {
-            List<String> args = new ArrayList<>(cityIds.size() + 2);
-            args.add(policy.id());
-            for (Integer id : cityIds) {
-                args.add(Integer.toString(id));
-            }
-            String condition = PendingOrders.encodeCondition(whenDay, whenTroops);
-            if (!condition.isEmpty()) {
-                args.add(condition);
-            }
-            return confirmedAction(AiActionService.KIND_SET_CITY_POLICY, args, confirmed,
-                    new PlanConfirm.SetCityPolicy(cityIds, policy, whenDay, whenTroops));
+            return prepare(new PlanConfirm.SetCityPolicy(cityIds, policy, whenDay, whenTroops));
         }
 
         @Override
         public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
                 boolean confirmed) {
-            List<String> args = new ArrayList<>(3);
-            args.add(Integer.toString(armyId));
-            args.add(Integer.toString(Math.max(0, targetCityId)));
-            String condition = PendingOrders.encodeCondition(whenDay, whenTroops);
-            if (!condition.isEmpty()) {
-                args.add(condition);
-            }
-            return confirmedAction(AiActionService.KIND_ORDER_ARMY, args, confirmed,
-                    new PlanConfirm.OrderArmy(armyId, targetCityId, whenDay, whenTroops));
-        }
-
-        /**
-         * 调兵 / 改城策的确认闸门（Item 495）：和宣战 / 背叛同一套 ——
-         * 玩家刚确认过、这一轮照计划执行才带 confirmed 发；否则只记预览、不动世界，让模型交计划。
-         */
-        private AdvisorTools.Result confirmedAction(String kind, List<String> args, boolean confirmed,
-                PlanConfirm.Stashed stashed) {
-            if (confirmed && PlanConfirm.consumeCredit(System.currentTimeMillis())) {
-                PlanConfirm.stash(null);
-                return send(kind, confirmedArgs(args));
-            }
-            PlanConfirm.stash(stashed);
-            String recorded = "「" + stashed.label() + "」";
-            if (confirmed) {
-                return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没动。"
-                        + "已经重新记下 " + recorded + "，等玩家在计划卡上再点一次「就这么干」。");
-            }
-            return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住 " + recorded
-                    + "。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，steps 写 3 到 6 条），"
-                    + "玩家点确认后才会真的执行；在确认之前别说已经动了。");
+            return prepare(new PlanConfirm.OrderArmy(armyId, targetCityId, whenDay, whenTroops));
         }
 
         @Override
@@ -447,21 +577,7 @@ public final class AdvisorClient {
                 return send(AiActionService.KIND_SEND_MAIL,
                         List.of(Integer.toString(toPolityId), kind.kind(), text));
             }
-            // 玩家刚确认过、这一轮就是照计划执行：额度一次性，用完就没了
-            if (confirmed && PlanConfirm.consumeCredit(System.currentTimeMillis())) {
-                PlanConfirm.stash(null);
-                return send(AiActionService.KIND_SEND_MAIL,
-                        List.of(Integer.toString(toPolityId), kind.kind(), text, AiActionService.CONFIRMED));
-            }
-            PlanConfirm.stash(new PlanConfirm.SendMail(toPolityId, kind, text));
-            String recorded = "「对 #" + toPolityId + " " + kind.displayName() + "」";
-            if (confirmed) {
-                return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没发。"
-                        + "已经重新记下 " + recorded + "，等玩家在计划卡上再点一次「就这么干」。");
-            }
-            return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住 " + recorded
-                    + "。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，steps 写 3 到 6 条），"
-                    + "玩家点确认后才会真的发出；在确认之前别说已经宣战。");
+            return prepare(new PlanConfirm.SendMail(toPolityId, kind, text));
         }
 
         @Override
@@ -485,12 +601,7 @@ public final class AdvisorClient {
                             + "threat（威胁）/ negotiate（谈判结盟）/ peace（求和）");
                 }
             }
-            PlanConfirm.ReplyMail stashed = new PlanConfirm.ReplyMail(mailId, option, kind, text == null ? "" : text);
-            PlanConfirm.stash(stashed);
-            String body = stashed.text().isEmpty() ? "" : "，正文是「" + stashed.text() + "」";
-            return AdvisorTools.Result.ok("回信已经拟好（" + stashed.label() + "）" + body
-                    + "。现在用 submit_plan 交一份计划（summary 一句话，steps 写 2 到 4 条），"
-                    + "玩家在计划卡上点「就这么干」之后才真的答复；在那之前别说已经答复了。");
+            return prepare(new PlanConfirm.ReplyMail(mailId, option, kind, text == null ? "" : text));
         }
 
         /** 收到的某封信是哪一类（反提时沿用）；找不到返回 {@code null}。 */
@@ -538,7 +649,7 @@ public final class AdvisorClient {
             return new AdvisorTools.Result(result.ok(), result.message());
         } catch (TimeoutException e) {
             return AdvisorTools.Result.fail("服务端 " + (ACTION_TIMEOUT_MILLIS / 1000)
-                    + " 秒没回话，这次动作大概率没执行，别跟玩家说已经做完");
+                    + " 秒没回执，动作 #" + actionId + " 的结果未知。");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return AdvisorTools.Result.fail("等待服务端回话被打断");
@@ -549,12 +660,11 @@ public final class AdvisorClient {
         }
     }
 
-    /** 确认后补发：不等回执，结果到了在聊天框里报一句。 */
-    private static void submit(String kind, List<String> args, String label) {
+    /** 确认回调不在客户端线程上等待服务端。 */
+    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan) {
         int actionId = NEXT_ACTION_ID.getAndIncrement();
-        DETACHED.put(actionId, label);
-        OUTBOUND.add(new AiActionPayload(actionId, kind, args));
-        showMessage("已按计划执行：" + label);
+        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan));
+        OUTBOUND.add(new AiActionPayload(actionId, command.kind(), command.args()));
     }
 
     private static void showMessage(String text) {

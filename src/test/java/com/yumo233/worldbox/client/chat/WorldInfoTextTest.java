@@ -60,7 +60,7 @@ class WorldInfoTextTest {
     void describesSelectionInPlainWords() {
         SimSnapshot snapshot = snapshot(SimSnapshot.SELECT_CITY, 1);
 
-        assertEquals("城「甲城」（北国）", WorldInfoText.describe(snapshot, SimSnapshot.SELECT_CITY, 1));
+        assertEquals("城「甲城」（北国） · 城 #1", WorldInfoText.describe(snapshot, SimSnapshot.SELECT_CITY, 1));
         assertEquals("军队#7（北国）", WorldInfoText.describe(snapshot, SimSnapshot.SELECT_ARMY, 7));
         assertEquals(WorldInfo.NONE, WorldInfoText.describe(snapshot, SimSnapshot.SELECT_NONE, 0));
         assertEquals(WorldInfo.NONE, WorldInfoText.describe(snapshot, SimSnapshot.SELECT_CITY, 999));

@@ -82,9 +82,10 @@ public final class PendingOrders {
         private final long expireDay;
         private final String label;
         private final boolean everyCity;
+        private final ArmyDirective army;
 
         Order(UUID playerId, int polityId, String kind, List<String> args, int whenDay, int whenTroops,
-                long orderDay, long expireDay, String label, boolean everyCity) {
+                long orderDay, long expireDay, String label, boolean everyCity, ArmyDirective army) {
             this.playerId = playerId;
             this.polityId = polityId;
             this.kind = kind;
@@ -95,6 +96,7 @@ public final class PendingOrders {
             this.expireDay = expireDay;
             this.label = label;
             this.everyCity = everyCity;
+            this.army = army;
         }
 
         public UUID playerId() {
@@ -192,11 +194,18 @@ public final class PendingOrders {
         if (condition == null || condition.none()) {
             throw new IllegalArgumentException("这条命令没有条件，应该立刻执行");
         }
+        ArmyDirective army = null;
+        if (AiActionService.KIND_ORDER_ARMY.equals(kind)) {
+            army = ArmyDirective.parse(sim, polityId, args);
+            if (label == null || label.isBlank()) {
+                label = army.label(sim);
+            }
+        }
         bind(sim);
         long orderDay = sim.day();
-        long anchor = condition.whenDay() > 0 ? condition.whenDay() : orderDay;
+        long anchor = Math.max(condition.whenDay(), orderDay);
         Order order = new Order(playerId, polityId, kind, args, condition.whenDay(), condition.whenTroops(),
-                orderDay, anchor + EXPIRE_DAYS, label == null || label.isBlank() ? kind : label, everyCity);
+                orderDay, anchor + EXPIRE_DAYS, label == null || label.isBlank() ? kind : label, everyCity, army);
         ORDERS.computeIfAbsent(playerId, id -> new ArrayList<>()).add(order);
         return "已记下：" + conditionText(order) + (order.whenTroops() > 0 ? " " : "") + "时"
                 + order.label() + "。早于条件不会动。";
@@ -251,15 +260,21 @@ public final class PendingOrders {
                     continue;
                 }
                 it.remove();
-                Outcome outcome = executor == null ? null : executor.execute(sim, order);
-                if (outcome == null || outcome.ok()) {
-                    String done = outcome == null || outcome.message() == null || outcome.message().isBlank()
+                Outcome outcome;
+                try {
+                    outcome = executor == null ? null : executor.execute(sim, order);
+                } catch (RuntimeException e) {
+                    outcome = Outcome.fail(e.getMessage() == null ? "执行时发生异常" : e.getMessage());
+                }
+                if (outcome != null && outcome.ok()) {
+                    String done = outcome.message() == null || outcome.message().isBlank()
                             ? order.label()
                             : outcome.message();
                     notices.add(new Notice(playerId, "条件到了，已执行：" + done));
                 } else {
-                    notices.add(new Notice(playerId, "这条命令没执行成（" + order.label() + "）："
-                            + outcome.message() + "。"));
+                    String reason = outcome == null || outcome.message() == null || outcome.message().isBlank()
+                            ? "没有收到执行回执，请核对战况" : outcome.message();
+                    notices.add(new Notice(playerId, "这条命令没执行成（" + order.label() + "）：" + reason + "。"));
                 }
             }
             if (entry.getValue().isEmpty()) {
@@ -272,46 +287,26 @@ public final class PendingOrders {
     // ---------------------------------------------------------------- 身份与条件
 
     /** 命令指向的城 / 军队现在还对不对得上；返回问题描述，{@code null} 表示没问题。 */
-    private static String subjectProblem(SimView sim, Order order) {
-        if (AiActionService.KIND_ORDER_ARMY.equals(order.kind())) {
-            return armyProblem(sim, order);
+    private static String subjectProblem(SimControl sim, Order order) {
+        if (order.army != null) {
+            if (sim.playerPolityId(order.playerId().toString()) != order.polityId()) {
+                return "你已不再指挥这个王国";
+            }
+            String problem = order.army.problem(sim, order.polityId());
+            if (problem != null) {
+                return problem;
+            }
+            Army army = sim.army(order.army.armyId());
+            City home = sim.city(army.homeCityId);
+            if (home == null || home.polityId != order.polityId()) {
+                return "老家城 #" + army.homeCityId + " 已失守或不在了，请重新下令";
+            }
+            return null;
         }
         if (AiActionService.KIND_SET_CITY_POLICY.equals(order.kind())) {
             return policyProblem(sim, order);
         }
         return "不认识的动作：" + order.kind();
-    }
-
-    private static String armyProblem(SimView sim, Order order) {
-        Integer armyId = idAt(order.args(), 0);
-        if (armyId == null) {
-            return "军队参数坏了";
-        }
-        Army army = sim.army(armyId);
-        if (army == null) {
-            return "军队 #" + armyId + " 已经不在了";
-        }
-        if (army.polityId != order.polityId()) {
-            return "军队 #" + armyId + " 已经不是你的了";
-        }
-        City home = sim.city(army.homeCityId);
-        if (home == null) {
-            return "老家城 #" + army.homeCityId + " 已经不在了";
-        }
-        if (home.polityId != order.polityId()) {
-            return "老家城「" + home.name + "」已经不是你的了";
-        }
-        Integer target = idAt(order.args(), 1);
-        if (target != null && target != 0) {
-            City city = sim.city(target);
-            if (city == null) {
-                return "目标城 #" + target + " 已经不在了";
-            }
-            if (city.polityId == order.polityId()) {
-                return "目标城「" + city.name + "」已经是自己的了";
-            }
-        }
-        return null;
     }
 
     private static String policyProblem(SimView sim, Order order) {

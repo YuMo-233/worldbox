@@ -1,7 +1,7 @@
 /* WorldBox「清新马卡龙」主题覆盖层：把 yumoai 的 LLM 面板（chat-hud / chat-screen / config / plan-detail）
    套成与世界盒子 HUD 同一套观感。
 
-   只覆盖 CSS 变量，不写新规则；色值 / 圆角全部抄自
+   面板样式与交互色沿用
    src/main/resources/worldbox/pages/hud/hud.css 的 --wb-* 变量，
    每条声明右侧注释标明对应的 --wb-* 变量名。
    由 WorldBoxModClient.onClientSetup 经 YumoAiTheme.setOverride(...) 写入运行目录的 theme.css，
@@ -11,7 +11,11 @@
 body.ya-screen,
 body.ya-hud,
 body.ya-config-body {
-    /* 面板底 / 消息区底色 */
+    --ya-mint: #D7F0E0; /* --wb-color-accent-mint */
+    --ya-sky: #D5E9FA; /* --wb-color-accent-sky */
+    --ya-navy: #17496F; /* --wb-color-accent-sky-ink */
+    --ya-lilac: #E6DDF6; /* --wb-color-accent-lavender */
+    --ya-plum: #4E3078; /* --wb-color-accent-lavender-ink */
     --ya-surface: #F7F1E3; /* --wb-color-bg-surface */
     --ya-chat-bg: #EFE7D6; /* --wb-color-bg-base */
 
@@ -53,3 +57,125 @@ body.ore-theme {
     --ore-green: #2F6B3A; /* --wb-color-accent-success */
     --ore-green-shadow: #2F5D50; /* --wb-color-accent-secondary */
 }
+
+/* 沙盘只给一个侧栏分配宽度。高度受窗口上下沿约束，简报和对话各自滚动。 */
+body.ya-screen { justify-content: flex-end; padding: 6px; }
+body.ya-screen .ya-panel {
+    border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
+    box-shadow: none; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px);
+}
+body.ya-screen .wb-council {
+    width: min(406px, 54vw); height: min(354px, 86vh);
+    color: var(--ore-ink); font-size: 13px; line-height: 17px;
+}
+body.ya-screen .ya-header {
+    min-height: 28px; padding: 3px 7px; color: var(--ore-ink); background: var(--ya-chat-bg);
+    border: none; border-top: 2px solid var(--ya-accent);
+}
+body.ya-screen .ya-title { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; flex: 0 0 auto; }
+body.ya-screen #wb-scope {
+    flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; white-space: nowrap;
+    text-overflow: ellipsis; color: var(--ore-ink-muted); margin: 0 4px; font-size: 13px;
+}
+body.ya-screen #wb-tabs {
+    display: flex; flex-direction: row; align-items: stretch; gap: 3px; flex: 0 0 auto;
+    padding: 4px 6px; background: var(--ya-surface);
+}
+body.ya-screen #wb-tabs .wb-topic {
+    display: flex; align-items: center; justify-content: center; flex: 1 1 0; height: 25px; min-width: 24px;
+    border: none; border-radius: 3px; box-shadow: none; padding: 0 3px; color: var(--ore-ink-muted);
+    background: var(--ya-surface); font-size: 13px; white-space: nowrap; cursor: pointer;
+}
+body.ya-screen #wb-tabs .wb-topic:hover { background: var(--ya-chat-bg); }
+body.ya-screen #wb-tabs .wb-topic.wb-current { background: var(--ya-mint); color: var(--ore-green-shadow); font-weight: bold; }
+body.ya-screen #wb-tabs #wb-tab-supply.wb-current { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
+body.ya-screen #wb-tabs #wb-tab-defense.wb-current { background: var(--ya-sky); color: var(--ya-navy); }
+body.ya-screen #wb-tabs #wb-tab-chat.wb-current { background: var(--ya-lilac); color: var(--ya-plum); }
+body.ya-screen #wb-brief { display: none; }
+body.ya-screen .wb-reading #ya-log { display: none; }
+body.ya-screen .wb-reading #wb-brief {
+    display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    gap: 7px; padding: 8px 11px; background: var(--ya-bubble-other); color: var(--ore-ink);
+    white-space: normal; word-break: break-all; overflow-wrap: break-word;
+}
+body.ya-screen #wb-brief > div { flex: 0 0 auto; width: 100%; }
+body.ya-screen #wb-facts {
+    flex: 0 0 auto; padding: 4px 10px; font-size: 13px; line-height: 18px; color: var(--ore-green-shadow);
+    background: var(--ya-bubble-other); border-bottom: 1px solid var(--ya-chat-bg);
+}
+body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; font-weight: bold; }
+body.ya-screen #wb-evidence { color: var(--ore-ink); font-size: 13px; line-height: 19px; }
+body.ya-screen #ya-log { font-size: 13px; padding: 6px 8px; gap: 5px; scrollbar-color: var(--ore-edge) transparent; background: var(--ya-bubble-other); }
+body.ya-screen #ya-log .ya-bubble {
+    max-width: 96%; min-width: 0; padding: 5px 7px; border: none; border-radius: 3px; box-shadow: none;
+    white-space: normal; word-break: break-all; overflow-wrap: break-word; line-height: 18px; font-size: 13px;
+}
+body.ya-screen #ya-log .ya-row.ya-other .ya-bubble, body.ya-screen #ya-log .ya-live-row .ya-bubble {
+    border: none; background: var(--ya-surface); color: var(--ore-ink);
+}
+body.ya-screen #ya-log .ya-row.ya-self .ya-bubble { border: none; background: var(--ya-mint); color: var(--ore-ink); }
+body.ya-screen #ya-log .ya-bubble strong, body.ya-screen #ya-log .ya-tool strong { color: var(--ya-accent); font-weight: bold; }
+body.ya-screen #ya-log .ya-bubble.ya-photo-bubble { padding: 0; }
+body.ya-screen #ya-log .ya-photo-caption {
+    font-size: 13px; line-height: 18px; padding: 4px 7px 5px; color: var(--ore-ink);
+}
+body.ya-screen #ya-log .ya-bubble.ya-error {
+    width: 100%; max-width: 100%; color: var(--ya-fail); background: var(--ya-surface);
+    border: none; border-left: 2px solid var(--ya-fail); padding-left: 6px;
+}
+body.ya-screen #ya-log .ya-empty { color: var(--ore-ink-muted); font-size: 13px; line-height: 18px; }
+body.ya-screen #ya-log .ya-tool { border: none; border-left: 2px solid var(--ore-green-shadow); border-radius: 2px; }
+body.ya-screen .ya-status-row { background: var(--ya-surface); border-color: var(--ore-edge); }
+body.ya-screen #ya-latest { background: var(--ya-mint); color: var(--ore-green-shadow); font-size: 13px; }
+body.ya-screen #ya-latest:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
+body.ya-screen .wb-reading #ya-latest { display: none; }
+body.ya-screen #ya-status { color: var(--ore-ink-muted); border: none; background: var(--ya-surface); font-size: 13px; line-height: 16px; padding-top: 3px; }
+body.ya-screen #ya-plan { background: var(--ya-chat-bg); color: var(--ore-ink); border-color: var(--ore-edge); box-shadow: none; }
+body.ya-screen #ya-plan-summary { color: var(--ore-ink); font-size: 13px; }
+body.ya-screen .ya-input-row, body.ya-screen .ya-input-row:focus-within {
+    margin: 2px 6px 6px; padding: 3px 3px 3px 6px; gap: 3px; outline: none; box-shadow: none;
+    border: 1px solid var(--ore-edge); background: var(--ya-bubble-other); border-radius: 3px; min-height: 30px;
+}
+body.ya-screen .ya-input-row:focus-within { border-color: var(--ore-green-shadow); }
+body.ya-screen #ya-input { color: var(--ore-ink); font-size: 13px; line-height: 17px; }
+body.ya-screen #ya-send, body.ya-screen #ya-photo, body.ya-screen #ya-close {
+    padding: 2px 5px; min-height: 24px; min-width: 30px; color: var(--ore-ink); background: var(--ya-chat-bg);
+    font-size: 13px; line-height: 16px; border: none; border-radius: 3px; box-shadow: none;
+}
+body.ya-screen #ya-close { background: var(--ya-surface); }
+body.ya-screen #ya-send { background: var(--ore-green-shadow); color: var(--ya-surface); }
+body.ya-screen #ya-send:hover, body.ya-screen #ya-close:hover, body.ya-screen #ya-photo:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
+@media (max-width: 580px) {
+    body.ya-screen .wb-council { width: min(328px, calc(100vw - 12px)); height: calc(100vh - 12px); }
+    body.ya-screen .ya-header { padding: 1px 5px; }
+    body.ya-screen #wb-tabs { padding: 2px 5px; }
+    body.ya-screen #wb-verdict { font-size: 14px; line-height: 17px; }
+    body.ya-screen .wb-reading #wb-brief { padding: 4px 7px; gap: 3px; }
+    body.ya-screen #wb-facts { padding: 2px 6px; line-height: 16px; }
+    body.ya-screen #wb-evidence { line-height: 16px; }
+    body.ya-screen #ya-log { gap: 3px; padding: 4px; }
+}
+body.ya-hud #ya-hud-panel {
+    height: auto; max-height: var(--ya-ov-h);
+    border: 1px solid var(--ore-edge); border-left: 3px solid var(--ore-green-shadow);
+    border-radius: 3px; background: var(--ya-surface); box-shadow: none; padding: 2px 4px;
+}
+body.ya-hud #ya-hud-log { height: auto; max-height: 26px; }
+body.ya-hud #ya-hud-hint { margin-top: 0; padding-top: 1px; color: var(--ore-ink-muted); text-shadow: none; }
+body.ya-hud.form-persistent-micro #ya-hud-panel { height: var(--ya-ov-h); }
+body.ya-hud.form-persistent-micro #ya-hud-log {
+    display: flex; flex-direction: column; height: 100%; min-height: 0; max-height: 100%;
+    justify-content: flex-start; gap: 0; line-height: 13px;
+}
+body.ya-hud.form-persistent-micro #ya-hud-log > * {
+    height: 14px; max-height: 14px; line-height: 13px; padding: 0; margin: 0;
+}
+body.ya-hud #ya-hud-log > * { color: var(--ore-ink); text-shadow: none; }
+
+body.ya-screen #ya-attachments { padding-left: 8px; padding-right: 8px; background: var(--ya-surface); }
+body.ya-screen .ya-attachment { background: var(--ya-chat-bg); }
+body.ya-screen .ya-attachment .ya-remove span {
+    font-size: 13px;
+    background: var(--ya-bubble-other); color: var(--ore-ink);
+}
+body.ya-screen .ya-attachment .ya-remove:hover span { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }

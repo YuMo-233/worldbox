@@ -1,10 +1,12 @@
 package com.yumo233.worldbox.advisor;
 
 import java.util.List;
+import java.util.Locale;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
@@ -65,9 +67,9 @@ public final class AdvisorTools {
      * 共用同一套闸门 —— 先预览、玩家点头才执行。</p>
      */
     private static final String CONFIRM_DESC =
-            " 本动作需要玩家确认：调用后客户端只照实记下参数并给出人话执行预览，不会立刻执行；"
-                    + "接着用 submit_plan 交一份计划，玩家在计划卡上点「就这么干」之后，系统才按记下的参数发出执行。"
-                    + "confirmed=true 只在玩家刚确认过这份计划、让你照计划执行时填；平时省略。";
+            " 本动作需要玩家确认：每轮只准备一条动作，然后用 submit_plan 交计划。"
+                    + "玩家确认后系统会自动提交卡片上列出的动作，结果以服务端回执为准。"
+                    + "省略旧参数 confirmed。";
 
     /**
      * 工具要世界做什么。客户端实现：读本地快照 / 发包到服务端；单测实现：记下参数。
@@ -85,6 +87,11 @@ public final class AdvisorTools {
          */
         String worldOverview();
 
+        /** 当前快照的短简报，{@code cityId == 0} 表示未指定城市。 */
+        default String fieldBrief(String topic, int cityId) {
+            return "当前无法查看局势简报。";
+        }
+
         /** 某个国家的摘要；不存在时返回失败说明。 */
         String politySummary(int polityId);
 
@@ -93,7 +100,7 @@ public final class AdvisorTools {
          *
          * @param whenDay 不早于第几天（绝对天数，0 = 不限）；{@code whenTroops} 城里兵至少多少（0 = 不限）。
          *                两个都 0 立刻执行，否则由服务端排队等条件。
-         * @param confirmed 玩家刚在计划卡上确认过这份计划才为 true；否则只记预览、不执行（Item 495）
+         * @param confirmed 兼容旧调用，生产实现以计划卡确认结果为准
          */
         Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops,
                 boolean confirmed);
@@ -103,13 +110,13 @@ public final class AdvisorTools {
          *
          * <p>{@code whenDay} / {@code whenTroops} 同 {@link #setCityPolicy}，兵数看的是这支军队老家的城。</p>
          *
-         * @param confirmed 玩家刚在计划卡上确认过这份计划才为 true；否则只记预览、不执行（Item 495）
+         * @param confirmed 兼容旧调用，生产实现以计划卡确认结果为准
          */
         Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed);
 
         /**
-         * 发信。宣战 / 背叛在这里只会变成「暂存、等玩家确认」，不会直接生效；
-         * 只有玩家刚在计划卡上确认过（客户端开了确认额度）且 {@code confirmed=true} 才直接发。
+         * 发信。宣战 / 背叛先准备动作，由玩家在计划卡上确认后提交。
+         * @param confirmed 兼容旧调用，生产实现以计划卡确认结果为准
          */
         Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed);
 
@@ -155,23 +162,17 @@ public final class AdvisorTools {
     public static List<ApiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
-                        "查数字。scope=self（缺省）：自己王国的完整情况——天数、城数、每座城的人口/粮/兵/城策/墙，"
-                                + "在外军队在哪、各国跟我的关系、最近事件。"
-                                + "scope=world：全世界总览——全世界共几座城、多少人、总兵力，"
-                                + "以及各国一行（#id 名字、城数、人口、兵力、态度）。"
-                                + "问「世界上一共几座城、多少人」这种全局问题就用 scope=world，别自己相加。",
+                        "回答当前局势、给建议或拟指令前，按问题查最新快照。"
+                                + "scope=overview 查当务之急，scope=supply 查粮食民生，scope=defense 查来袭防务，"
+                                + "scope=city 诊断单城。指定城市时填 city_id。"
+                                + "scope=self（默认）查自己王国的城市、军队和外交，scope=world 查全局合计及各国明细。"
+                                + "玩家无所属时按旁观者视角客观回答。",
                         "{\"type\":\"object\",\"properties\":{\"scope\":{\"type\":\"string\","
-                                + "\"enum\":[\"self\",\"world\"],"
-                                + "\"description\":\"self=自己的家底（缺省）；world=全世界总览\"}},"
+                                + "\"enum\":[\"self\",\"world\",\"overview\",\"supply\",\"defense\",\"city\"]},"
+                                + "\"city_id\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2147483647,"
+                                + "\"description\":\"四类局势简报可指定城市编号，省略或填 0 表示未指定\"}},"
                                 + "\"required\":[]}",
-                        (args, reply) -> {
-                            if (AdvisorToolArgs.SCOPE_WORLD.equals(AdvisorToolArgs.scope(args))) {
-                                // 世界总览要装下各国，用宽上限（不是 200 字）
-                                reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS));
-                            } else {
-                                reply.ok(shorten(backend.worldSummary()));
-                            }
-                        }),
+                        (args, reply) -> queryWorld(backend, args, reply)),
                 new SimpleTool(QUERY_POLITY, "查某个国家",
                         "查某个王国的详情：每座城的兵力和城策、总兵力、跟我是什么关系。"
                                 + "polityId 用上下文「各国」那一行里的 #号后面的数字。",
@@ -192,7 +193,7 @@ public final class AdvisorTools {
                                 + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
                                 + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"},"
                                 + CONDITION_SCHEMA
-                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}"
+                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"旧参数，请省略。确认由计划卡负责\"}"
                                 + "},"
                                 + "\"required\":[\"cityIds\",\"policy\"]}",
                         (args, reply) -> relay(reply,
@@ -210,7 +211,7 @@ public final class AdvisorTools {
                                 + "\"targetCityId\":{\"type\":\"integer\","
                                 + "\"description\":\"目标城 id；省略或 0 = 原地驻守\"},"
                                 + CONDITION_SCHEMA
-                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}"
+                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"旧参数，请省略。确认由计划卡负责\"}"
                                 + "},"
                                 + "\"required\":[\"armyId\"]}",
                         (args, reply) -> relay(reply, backend.orderArmy(
@@ -222,10 +223,8 @@ public final class AdvisorTools {
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
                                 + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"
-                                + "宣战和背叛会改两国关系，必须先用本工具把这条动作记下来（这时不会执行），"
-                                + "再用 submit_plan 交一份计划，玩家点「就这么干」后系统按记下来的参数直接发出 —— "
-                                + "玩家确认前别说已经宣战。confirmed=true 只在玩家刚确认过、让你照计划执行时用。"
-                                + "text 写一句人话，最多 200 字。",
+                                + "text 写一句人话，最多 200 字。宣战和背叛会改变两国关系。"
+                                + "如果返回待确认，" + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"toPolityId\":{\"type\":\"integer\",\"description\":\"收信国家 id\"},"
                                 + "\"kind\":{\"type\":\"string\","
@@ -234,7 +233,7 @@ public final class AdvisorTools {
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
                                 + "\"description\":\"信件正文，一句人话\"},"
                                 + "\"confirmed\":{\"type\":\"boolean\","
-                                + "\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}},"
+                                + "\"description\":\"旧参数，请省略。确认由计划卡负责\"}},"
                                 + "\"required\":[\"toPolityId\",\"kind\",\"text\"]}",
                         (args, reply) -> relay(reply, backend.sendMail(
                                 AdvisorToolArgs.requireId(args, "toPolityId", "收信国家 id"),
@@ -248,11 +247,10 @@ public final class AdvisorTools {
                         "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
                         (args, reply) -> reply.ok(shorten(backend.mailboxText(), MAX_BULK_REPLY_CHARS))),
                 new SimpleTool(DRAFT_MAIL, "起草回信",
-                        "对收到的某一封信起草答复。option：accept=接受、reject=拒绝、counter=反提（回一封同类型的信）。"
+                        "只起草回信，确认前不会发送。option：accept=接受、reject=拒绝、counter=反提（回一封同类型的信）。"
                                 + "反提时 kind 说明回哪种信：threat=威胁、negotiate=谈判（结盟）、peace=求和；省略就沿用收到的那种。"
                                 + "text 是你替玩家拟的正文，一句人话、最多 200 字。"
-                                + "本工具只起草，不发送：起草完必须再用 submit_plan 交一份计划，"
-                                + "玩家在计划卡上点「就这么干」之后才真的答复。玩家确认前别说已经答复。",
+                                + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"mailId\":{\"type\":\"integer\",\"description\":\"信件编号，收件行里 #号后面的数字\"},"
                                 + "\"option\":{\"type\":\"string\",\"enum\":[\"accept\",\"reject\",\"counter\"],"
@@ -357,6 +355,54 @@ public final class AdvisorTools {
                 reply.fail(shorten("工具执行出错：" + e));
             }
         }
+    }
+
+    private static void queryWorld(Backend backend, JsonObject args, ApiToolReply reply) {
+        String scope = queryWorldScope(args);
+        int cityId = queryWorldCityId(args);
+        if (cityId > 0 && (AdvisorToolArgs.SCOPE_SELF.equals(scope) || AdvisorToolArgs.SCOPE_WORLD.equals(scope))) {
+            reply.fail("指定 city_id 时，请把 scope 设为 overview、supply、defense 或 city。");
+            return;
+        }
+        switch (scope) {
+            case AdvisorToolArgs.SCOPE_SELF -> reply.ok(shorten(backend.worldSummary()));
+            case AdvisorToolArgs.SCOPE_WORLD -> reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS));
+            case "overview", "supply", "defense", "city" -> reply.ok(backend.fieldBrief(scope, cityId));
+            default -> reply.fail("scope 只能是 self、world、overview、supply、defense 或 city。");
+        }
+    }
+
+    private static String queryWorldScope(JsonObject args) {
+        JsonElement element = args.get("scope");
+        if (element == null || element.isJsonNull()) {
+            return AdvisorToolArgs.SCOPE_SELF;
+        }
+        if (!(element instanceof JsonPrimitive value) || !value.isString()) {
+            throw new IllegalArgumentException("scope 得是文本，能填 self、world、overview、supply、defense 或 city。");
+        }
+        String scope = value.getAsString().trim().toLowerCase(Locale.ROOT);
+        return scope.isEmpty() ? AdvisorToolArgs.SCOPE_SELF : scope;
+    }
+
+    private static int queryWorldCityId(JsonObject args) {
+        JsonElement element = args.get("city_id");
+        if (element == null || element.isJsonNull()) {
+            return 0;
+        }
+        String error = "city_id 得是 0 或有效的正整数城市编号。";
+        if (!(element instanceof JsonPrimitive value) || !value.isNumber()) {
+            throw new IllegalArgumentException(error);
+        }
+        int cityId;
+        try {
+            cityId = value.getAsBigDecimal().intValueExact();
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new IllegalArgumentException(error, e);
+        }
+        if (cityId < 0) {
+            throw new IllegalArgumentException(error);
+        }
+        return cityId;
     }
 
     /** 把 {@link Result} 变成工具回执。 */

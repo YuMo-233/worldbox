@@ -230,10 +230,7 @@ public final class SandboxTravelCommands {
         }
         ServerLevel sandbox = (ServerLevel) player.level();
         SandboxParams params = SandboxParams.get();
-        sandbox.getChunk(params.centerBlockX() >> 4, params.centerBlockZ() >> 4);
-        int surface = sandbox.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                params.centerBlockX(), params.centerBlockZ());
-        double targetY = Math.min(surface + 40.0, sandbox.getMaxBuildHeight() - 2.0);
+        double targetY = params.overviewY(sandbox.getMaxBuildHeight());
 
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(),
                 player.getYRot(), player.getXRot());

@@ -15,7 +15,7 @@ import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
- * 八个工具的注册面与参数校验（工单 §3、§5，G322）。
+ * 九个工具的注册面与参数校验（工单 §3、§5，G322）。
  *
  * <p>全部走假 {@link AdvisorTools.Backend}：工具层不碰 Minecraft，直接喂 JSON 字符串，
  * 断言「谁被拒、拒的理由里有没有能给模型看的数字」。</p>
@@ -44,13 +44,14 @@ class AdvisorToolsTest {
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
                 AdvisorTools.SETTLE), names);
 
-        // query_world 的 scope 要出现在 schema 与描述里，否则模型不知道能查世界
+        // 模型从 schema 与描述得知何时查数字、何时查专题简报。
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
-        assertTrue(world.inputSchemaJson().contains("\"scope\"")
-                        && world.inputSchemaJson().contains("\"world\""),
-                "query_world 的 schema 要有 scope 枚举：" + world.inputSchemaJson());
-        assertTrue(world.description().contains("scope=world"),
-                "query_world 描述要教模型用 scope=world 查世界：" + world.description());
+        String worldSchema = world.inputSchemaJson();
+        for (String scope : List.of("self", "world", "overview", "supply", "defense", "city")) {
+            assertTrue(worldSchema.contains("\"" + scope + "\""), "缺少 scope：" + scope);
+            assertTrue(world.description().contains("scope=" + scope), "模型需要知道何时查：" + scope);
+        }
+        assertTrue(worldSchema.contains("\"city_id\""), "模型需要知道可指定城市");
 
         // 宣战的「要玩家确认」必须写在描述里，否则模型会当成已经打完了
         ApiTool mail = tool(new FakeBackend(), AdvisorTools.SEND_MAIL);
@@ -331,8 +332,63 @@ class AdvisorToolsTest {
         query.execute("{\"scope\":\"all\"}", reply);
 
         assertTrue(reply.failed, "非法 scope 应失败，实际：" + reply.message);
-        assertTrue(reply.message.contains("scope 只能是 self 或 world"), "失败文案要点明合法值：" + reply.message);
-        assertEquals(0, backend.worldCalls + backend.overviewCalls, "校验没过就不该打到后端");
+        assertTrue(reply.message.contains("scope 只能是 self、world、overview、supply、defense 或 city"),
+                "失败文案要点明合法值：" + reply.message);
+        assertEquals(0, backend.worldCalls + backend.overviewCalls + backend.briefCalls, "校验没过就不该打到后端");
+    }
+
+    @Test
+    void briefTopicsPassCityIdAndPreserveCompleteReply() {
+        FakeBackend backend = new FakeBackend();
+        backend.brief = "要先保障粮食。" + "城".repeat(205) + "。快照第 18 天。";
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+
+        for (String scope : List.of("overview", "supply", "defense", "city")) {
+            Recorder reply = new Recorder();
+            query.execute("{\"scope\":\"" + scope + "\",\"city_id\":42}", reply);
+            assertFalse(reply.failed, reply.message);
+            assertEquals(backend.brief, reply.message, "短简报应完整保留末尾的快照日期");
+            assertEquals(scope, backend.lastBriefTopic);
+            assertEquals(42, backend.lastBriefCityId);
+        }
+
+        Recorder omittedCity = new Recorder();
+        query.execute("{\"scope\":\" SUPPLY \"}", omittedCity);
+        assertFalse(omittedCity.failed, omittedCity.message);
+        assertEquals("supply", backend.lastBriefTopic);
+        assertEquals(0, backend.lastBriefCityId);
+
+        Recorder zeroCity = new Recorder();
+        query.execute("{\"scope\":\"city\",\"city_id\":0}", zeroCity);
+        assertFalse(zeroCity.failed, zeroCity.message);
+        assertEquals("city", backend.lastBriefTopic);
+        assertEquals(0, backend.lastBriefCityId);
+        assertEquals(6, backend.briefCalls);
+        assertEquals(0, backend.worldCalls + backend.overviewCalls, "局势简报应走专题后端");
+    }
+
+    @Test
+    void invalidBriefArgumentsAreRejectedBeforeQuerying() {
+        FakeBackend backend = new FakeBackend();
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+
+        for (String invalidId : List.of("-1", "1.5", "2147483648", "[]", "true", "\"7\"")) {
+            Recorder reply = new Recorder();
+            query.execute("{\"scope\":\"city\",\"city_id\":" + invalidId + "}", reply);
+            assertTrue(reply.failed, "无效 city_id 应失败：" + invalidId);
+            assertTrue(reply.message.contains("city_id"), reply.message);
+        }
+
+        Recorder wrongScopeType = new Recorder();
+        query.execute("{\"scope\":[\"city\"]}", wrongScopeType);
+        assertTrue(wrongScopeType.failed, wrongScopeType.message);
+        assertTrue(wrongScopeType.message.contains("scope 得是文本"), wrongScopeType.message);
+
+        Recorder incompatibleScope = new Recorder();
+        query.execute("{\"scope\":\"world\",\"city_id\":7}", incompatibleScope);
+        assertTrue(incompatibleScope.failed, incompatibleScope.message);
+        assertTrue(incompatibleScope.message.contains("city_id"), incompatibleScope.message);
+        assertEquals(0, backend.worldCalls + backend.overviewCalls + backend.briefCalls);
     }
 
     @Test
@@ -368,6 +424,10 @@ class AdvisorToolsTest {
         String overview = "世界总览：共 18 座城、1027 人、3 个国，总兵 36；我占 6 座、345 人";
         int worldCalls;
         int overviewCalls;
+        int briefCalls;
+        String brief = "局势平稳。快照第 18 天。";
+        String lastBriefTopic = "";
+        int lastBriefCityId;
         int cityPolicyCalls;
         int lastArmyId;
         int lastTargetCityId;
@@ -394,6 +454,14 @@ class AdvisorToolsTest {
         public String worldOverview() {
             overviewCalls++;
             return overview;
+        }
+
+        @Override
+        public String fieldBrief(String topic, int cityId) {
+            briefCalls++;
+            lastBriefTopic = topic;
+            lastBriefCityId = cityId;
+            return brief;
         }
 
         @Override

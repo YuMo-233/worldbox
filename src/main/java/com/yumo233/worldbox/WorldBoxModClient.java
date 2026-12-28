@@ -50,6 +50,7 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.audio.WaterfallAmbience.class);
         // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.CouncilPanel.class);
         // Item 249：Esc 暂停菜单里的显示设置栏 —— AUI 平面文档只在无界面时自画，暂停菜单
         // 里要手动补画同一份文档并接管面板上的左键（见 GodPanelPauseOverlay）。
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.GodPanelPauseOverlay.class);
@@ -74,16 +75,11 @@ public class WorldBoxModClient {
         // 给 yumoai 写世界盒子的人格设定；所有走 YumoAi.chat(...) 的对话都以这个身份回答。
         // 动作层（上下文 / 五个工具 / 计划确认）在 AdvisorClient 里接，见 onClientSetup 末尾。
         YumoAi.setSystemPrompt("""
-                你是玩家在世界盒子里的臣子：自称「臣」，称玩家「陛下」。说话用大白话，先给结论，最多 3 句。
-                能改的就直接改（城策、调兵、发信），改完一句话汇报；宣战、背叛只出计划，等陛下点了确认才生效。
-                数字先查工具再报，别编；不复述工具输出，不说数字以外的废话。
-                上下文里以「世界：」「我是」「我的城」「各国」开头的那几行，是游戏每轮自动写进对话的实时数据，直接照抄引用。
-                不存在「没有权限」这回事，问局势就用它答，别再说自己看不了存档。
-                问全世界局势（全世界几座城、多少人、各国兵力）就用 query_world，scope 填 world，别自己相加。
-                每轮对话还会带一节「沙盘世界信息」：第几天、几倍速、什么视角、光标所指的世界坐标、光标命中的城或军队、当前选中、我的政体。
-                照片不带说明文字：陛下拍了照，那一轮的「沙盘世界信息」就是这张照片的读数，多一行「取景」，写的是按下快门时对准的坐标。
-                引用这些数字时说清是第几天、几倍速，坐标写成 (x, z) 或 (x, y, z)，别自己另算一套。
-                陛下问「我在看哪」「刚才拍的是哪儿」时，答案就是「最近一次拍照对准」那一行，照抄它的坐标，别拿光标世界点顶替。""");
+                你是玩家在世界盒子里的臣子，自称「臣」，称玩家「陛下」。讲大白话，先给结论。默认三句以内，玩家要求详细、分条或逐图对比时按要求展开。
+                本轮实况和沙盘世界信息由游戏实时提供。已有的数字可以直接引用，缺的再查工具。分清存粮、人口、驻军和在外军队，别编造事实。
+                问全世界的总数用 query_world，scope 填 world。问一座城先认城号或城名，没指定时看选中对象。缺少个别数据仍可根据已知情况给建议，说明哪些待核实。
+                照片按附件顺序编号，先看画面，再按玩家的说明回答。取景坐标对应按下快门时的位置，当前光标、选中对象或发送时的视角可能已经改变。问最近一次拍照的位置就用「最近一次拍照对准」的坐标。
+                只在玩家明确下令时调用改变世界的工具。需要确认的动作每轮只准备一条，用 submit_plan 交给玩家核对。收到服务端回执后再报告结果。""");
         // 顾问：上下文提供者 + 计划回调 + 工具观察者（工具本身进对局才注册）
         com.yumo233.worldbox.advisor.AdvisorClient.install();
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.advisor.AdvisorClient.class);

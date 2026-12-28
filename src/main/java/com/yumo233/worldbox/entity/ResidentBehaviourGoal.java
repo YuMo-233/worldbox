@@ -11,7 +11,6 @@ import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.Level;
@@ -20,7 +19,7 @@ import net.minecraft.world.phys.AABB;
 /**
  * 居民行为层的实体侧执行器（ADR 0023 决定第 1–5 节）。
  *
- * <p>把纯 Java 的行为决策（{@link SimControl.ResidentBrain} 封装的决策 / 路径 / 冷却 / IDLE）接到实体上：
+ * <p>把纯 Java 的行为决策（{@link SimControl.ResidentBrain} 封装的决策 / 冷却 / IDLE）接到实体上：
  * 每 {@value #DECISION_INTERVAL_TICKS} tick 收集一次状态快照、抽一条行为、执行；两次决策之间只推进
  * IDLE 的位移 / 转身，不做状态轮询（ADR 0018 决定第 7 条）。</p>
  *
@@ -37,10 +36,7 @@ import net.minecraft.world.phys.AABB;
  *   <li>威胁 = 附近有敌对怪，或附近有别的城的居民。</li>
  * </ul>
  *
- * <p><b>不碰位置与朝向的推进</b>：本类只产出「去哪、朝哪、走哪串点」，写进共用基类的目标 setter
- * （{@link SimAgentTarget}）；位置推进、朝向插值、走路动画归基类。路径由模拟层共用网格
- * 计算（经门面 {@link SimControl.ResidentBrain#findPath}），<b>不调原版 {@code getNavigation()}</b>（ADR 0023 第 105 行）。
- * </p>
+ * <p>行为层下发坐标，原版地面导航负责绕路、避障和实际步进。</p>
  */
 public class ResidentBehaviourGoal extends Goal {
 
@@ -63,7 +59,7 @@ public class ResidentBehaviourGoal extends Goal {
 
     private final AbstractResident resident;
 
-    /** 行为门面：冷却 / 共用寻路网格 / IDLE 状态都在模拟层门面内部。 */
+    /** 行为门面：冷却 / IDLE 状态都在模拟层门面内部。 */
     private final SimControl.ResidentBrain brain;
     private int decisionSeq;
     private int tickCounter;
@@ -72,9 +68,6 @@ public class ResidentBehaviourGoal extends Goal {
     /** 当前正在执行的行为（诊断 / 测试用）。 */
     @Nullable
     private SimControl.Behaviour current;
-    /** 最近一次下发的计划（诊断 / 测试用）。 */
-    @Nullable
-    private SimControl.BehaviourPlan lastPlan;
 
     public ResidentBehaviourGoal(AbstractResident resident) {
         this.resident = resident;
@@ -199,19 +192,19 @@ public class ResidentBehaviourGoal extends Goal {
             case GO_HOME -> {
                 if (city != null) {
                     SimControl.Point home = sim.residentHomeAnchor(city, this.resident.getResidentId());
-                    goTo(SimControl.Behaviour.GO_HOME, home.x(), home.z(), WALK_SPEED);
+                    goTo(home.x(), home.z(), WALK_SPEED);
                 }
             }
             case SEEK_WORK -> {
                 if (city != null) {
-                    SimControl.Point work = sim.workAnchor(city);
-                    goTo(SimControl.Behaviour.SEEK_WORK, work.x(), work.z(), WALK_SPEED);
+                    SimControl.Point work = workStation(sim.workAnchor(city), resident.getResidentId());
+                    goTo(work.x(), work.z(), WALK_SPEED);
                 }
             }
             case EAT -> {
                 if (city != null) {
-                    SimControl.Point food = sim.foodAnchor(city);
-                    goTo(SimControl.Behaviour.EAT, food.x(), food.z(), WALK_SPEED);
+                    SimControl.Point food = workStation(sim.foodAnchor(city), resident.getResidentId());
+                    goTo(food.x(), food.z(), WALK_SPEED);
                     // 近似：走到食物点附近就算吃到，重置饥饿计时。
                     if (this.resident.distanceToSqr(food.x(), this.resident.getY(), food.z()) < 4.0) {
                         this.hungerTicks = HUNGER_RESET_TICKS;
@@ -220,6 +213,13 @@ public class ResidentBehaviourGoal extends Goal {
             }
             case FLEE -> flee(level, random);
         }
+    }
+
+    /** 相邻编号分散到工作点周围七格见方的区域。 */
+    static SimControl.Point workStation(SimControl.Point center, int residentId) {
+        int slot = Math.floorMod(residentId * 17L, 49);
+        return new SimControl.Point(Math.floor(center.x()) + slot % 7 - 2.5,
+                Math.floor(center.z()) + slot / 7 - 2.5);
     }
 
     /** 逃命：朝背离威胁的方向跑开一段。 */
@@ -244,7 +244,7 @@ public class ResidentBehaviourGoal extends Goal {
         }
         double tx = this.resident.getX() + awayX / len * FLEE_DISTANCE;
         double tz = this.resident.getZ() + awayZ / len * FLEE_DISTANCE;
-        goTo(SimControl.Behaviour.FLEE, tx, tz, FLEE_SPEED);
+        goTo(tx, tz, FLEE_SPEED);
     }
 
     @Nullable
@@ -268,16 +268,17 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
+        if (resident.hasSimTask() || resident.isSleeping() || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
             float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
-            this.resident.setYRot(newYaw);
-            this.resident.setYHeadRot(newYaw);
+            double angle = Math.toRadians(newYaw);
+            resident.getLookControl().setLookAt(resident.getX() - Math.sin(angle) * 3,
+                    resident.getEyeY(), resident.getZ() + Math.cos(angle) * 3, 12, 15);
         }
-        // 低频随机位移（几格内、不寻路、失败即放弃）。
+        // 低频随机位移（几格内的短途寻路）。
         if (this.brain.shouldStep(nowTick, random)) {
             double tx = this.resident.getX() + this.brain.pendingDx();
             double tz = this.resident.getZ() + this.brain.pendingDz();
-            // IDLE 微动不走寻路（ADR 0023 第 62 行）：几格内直接给一个短目标点，走不到就算了。
             this.resident.setSimDestination(tx, tz, List.of(), WALK_SPEED);
             this.brain.consumeMove();
         }
@@ -289,40 +290,17 @@ public class ResidentBehaviourGoal extends Goal {
         double dist = 2.0 + random.nextDouble() * Config.IDLE_MOVE_MAX_DISTANCE.get();
         double tx = this.resident.getX() + Math.cos(angle) * dist;
         double tz = this.resident.getZ() + Math.sin(angle) * dist;
-        goTo(SimControl.Behaviour.WANDER, tx, tz, WALK_SPEED);
+        goTo(tx, tz, WALK_SPEED);
     }
 
-    /**
-     * 把「去 (x,z)」交给共用基类：路径由模拟层共用网格 A* 算，本类只下发目的地与路径点。
-     *
-     * @param x     目的地 x
-     * @param z     目的地 z
-     * @param speed 速度系数
-     * @return 算出的计划（诊断 / 测试用）；无解时 {@link SimControl.BehaviourPlan#routable()} 为 false
-     */
-    private SimControl.BehaviourPlan goTo(SimControl.Behaviour behaviour, double x, double z, double speed) {
-        List<SimControl.Point> path = this.brain.findPath(
-                this.resident.getX(), this.resident.getZ(), x, z);
-        if (path.isEmpty()) {
-            // 无解：不退回原版寻路，直接放弃本拍，等下一个决策窗口。
-            this.resident.clearSimDestination();
-            return SimControl.BehaviourPlan.unroutable(behaviour, x, z);
-        }
-        this.resident.setSimDestination(x, z, path, speed);
-        this.lastPlan = new SimControl.BehaviourPlan(behaviour, x, z, path, null);
-        return this.lastPlan;
+    private void goTo(double x, double z, double speed) {
+        resident.setSimDestination(x, z, List.of(), speed);
     }
 
     /** 当前行为（诊断 / 测试用）。 */
     @Nullable
     public SimControl.Behaviour currentBehaviour() {
         return this.current;
-    }
-
-    /** 最近一次下发的计划（诊断 / 测试用）。 */
-    @Nullable
-    public SimControl.BehaviourPlan lastPlan() {
-        return this.lastPlan;
     }
 
     /** 当前饥饿计时（诊断 / 测试用）。 */

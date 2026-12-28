@@ -425,7 +425,7 @@ public final class ViewCommands {
             line = "居民 #" + residentId + " 不在客户端视野里（走到看得见他的地方再敲一次）";
         } else {
             line = com.yumo233.worldbox.client.render.ResidentSkin.describeLine(
-                    "#" + residentId, com.yumo233.worldbox.client.render.ResidentSkin.skin(ownerUuid));
+                    "#" + residentId, com.yumo233.worldbox.client.render.ResidentSkin.forResident(ownerUuid, residentId));
         }
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] skin {}", line);

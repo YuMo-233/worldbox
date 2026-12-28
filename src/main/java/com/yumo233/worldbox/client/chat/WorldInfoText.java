@@ -45,7 +45,7 @@ final class WorldInfoText {
                 return WorldInfo.NONE;
             }
             PolityInfo polity = snapshot.polity(city.polityId());
-            return "城「" + city.name() + "」" + (polity == null ? "" : "（" + polity.name() + "）");
+            return "城「" + city.name() + "」" + (polity == null ? "" : "（" + polity.name() + "）") + " · 城 #" + city.id();
         }
         if (kind == SimSnapshot.SELECT_ARMY) {
             ArmyInfo army = snapshot.army(id);

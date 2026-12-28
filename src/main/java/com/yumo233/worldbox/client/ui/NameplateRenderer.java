@@ -828,7 +828,7 @@ public final class NameplateRenderer {
         // 文字层（NameplateOverlay）在任何界面打开时整层跳过，世界层要是照画底板，
         // 屏幕上就只剩「只有深色飘带没有字」的空牌（2026-12-08 主人看图拍的板）。
         // 一条判据收口：文字不画 → 牌面整块也不画，绝不留空板子。
-        if (minecraft.screen != null) {
+        if (minecraft.screen != null || com.yumo233.yumoai.client.photo.PhotoModeClient.active()) {
             reason("界面打开着，文字层不画，牌面整块也不画");
             reset();
             return;

@@ -28,7 +28,7 @@ import net.minecraft.resources.ResourceLocation;
  * @param width        碰撞箱宽
  * @param height       碰撞箱高
  * @param trackingRange 客户端追踪距离（区块）
- * @param modelLayer   原版模型层名称（{@code sheep} / {@code wolf} / {@code player}）
+ * @param modelLayer   原版模型层名称，必须与贴图 UV 对应
  * @param texture      原版实体贴图
  */
 public record CreatureProfiles(
@@ -87,7 +87,7 @@ public record CreatureProfiles(
             "player",
             ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"));
 
-    /** 蝗虫：复用四足模型层，贴原版鸡的贴图（小节肢）。 */
+    /** 蝗虫使用带翅与触角的原版蜂骨架。 */
     public static final CreatureProfiles LOCUST = new CreatureProfiles(
             CreatureSpecies.LOCUST.key(),
             CreatureSpecies.LOCUST.entityId(),
@@ -97,10 +97,10 @@ public record CreatureProfiles(
             0.5F,
             0.5F,
             8,
-            "sheep",
-            ResourceLocation.withDefaultNamespace("textures/entity/chicken/chicken.png"));
+            "bee",
+            ResourceLocation.withDefaultNamespace("textures/entity/bee/bee.png"));
 
-    /** 鼠：复用四足模型层，贴原版兔的贴图（棕色小兽）。 */
+    /** 鼠使用短耳、长尾的小兽姿态。 */
     public static final CreatureProfiles RAT = new CreatureProfiles(
             CreatureSpecies.RAT.key(),
             CreatureSpecies.RAT.entityId(),
@@ -110,10 +110,10 @@ public record CreatureProfiles(
             0.5F,
             0.4F,
             8,
-            "wolf",
-            ResourceLocation.withDefaultNamespace("textures/entity/rabbit/rabbit.png"));
+            "rabbit",
+            ResourceLocation.withDefaultNamespace("textures/entity/rabbit/brown.png"));
 
-    /** 野猪：复用四足模型层，贴原版猪的贴图（粉红壮实）。 */
+    /** 野猪使用原版猪的模型和贴图。 */
     public static final CreatureProfiles BOAR = new CreatureProfiles(
             CreatureSpecies.BOAR.key(),
             CreatureSpecies.BOAR.entityId(),
@@ -123,7 +123,7 @@ public record CreatureProfiles(
             0.9F,
             0.9F,
             10,
-            "wolf",
+            "pig",
             ResourceLocation.withDefaultNamespace("textures/entity/pig/pig.png"));
 
     /** 表本体。 */

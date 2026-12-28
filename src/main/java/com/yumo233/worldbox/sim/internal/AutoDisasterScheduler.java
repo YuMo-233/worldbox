@@ -7,6 +7,8 @@ import java.util.Map;
 
 import com.yumo233.worldbox.sim.AutoDisaster;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimRules;
 
 /**
@@ -92,9 +94,12 @@ final class AutoDisasterScheduler {
         if (triggeredByYear.getOrDefault(year, 0) >= SimRules.DISASTER_AUTO_MAX_PER_YEAR) {
             return;
         }
-        Rule rule = pickKind(sim, day);
         City city = pickCity(sim, day);
-        if (rule == null || city == null) {
+        if (city == null) {
+            return;
+        }
+        Rule rule = pickKind(sim, city, day);
+        if (rule == null) {
             return;
         }
         pending.add(new AutoDisaster(day, rule.kindId, city.id, city.x, city.z, rule.radius, rule.strength));
@@ -114,23 +119,43 @@ final class AutoDisasterScheduler {
         return pending.size();
     }
 
-    /** 按当前季节的权重抽一个种类。 */
-    private static Rule pickKind(SandboxSim sim, long day) {
+    /** 先选过了冷却的城，再按季节和这座城的风险抽灾种。 */
+    private static Rule pickKind(SandboxSim sim, City city, long day) {
         int season = (int) ((day % SimRules.DAYS_PER_YEAR) / (SimRules.DAYS_PER_YEAR / 4L));
-        int total = 0;
-        for (Rule rule : RULES) {
-            total += rule.seasonWeights[season];
-        }
-        double draw = SimRandom.unit(sim.seed(), (int) day, PURPOSE_KIND, 1);
-        int target = (int) Math.floor(draw * total);
-        int acc = 0;
-        for (Rule rule : RULES) {
-            acc += rule.seasonWeights[season];
-            if (target < acc) {
-                return rule;
+        double fertility = sim.foodYieldAt(city.x, city.z);
+        int rats = 0;
+        boolean swarm = false;
+        double radius = SimRules.CREATURE_LOCUST_EAT_RADIUS;
+        for (Creature c : sim.creatures().all()) {
+            double dx = city.x - c.x;
+            double dz = city.z - c.z;
+            if (c.isDead() || dx * dx + dz * dz > radius * radius) {
+                continue;
             }
+            if (c.species == CreatureSpecies.RAT) rats++;
+            if (c.species == CreatureSpecies.LOCUST) swarm = true;
         }
-        return RULES.get(RULES.size() - 1);
+        int[] weights = new int[RULES.size()];
+        int total = 0;
+        for (int i = 0; i < RULES.size(); i++) {
+            Rule rule = RULES.get(i);
+            int base = rule.seasonWeights[season];
+            weights[i] = switch (rule.kindId) {
+                case "plague" -> base + Math.min(3, rats / 2);
+                case "swarm" -> city.food <= 0 || swarm || sim.creatures().count() >= sim.creatures().rosterCap()
+                        ? 0 : base;
+                case "fire", "drought" -> fertility < 1 ? base * 2 : base;
+                case "flood" -> fertility > 1 ? base * 2 : base;
+                default -> base;
+            };
+            total += weights[i];
+        }
+        int target = (int) (SimRandom.unit(sim.seed(), (int) day, PURPOSE_KIND, 1) * total);
+        for (int i = 0; i < weights.length; i++) {
+            target -= weights[i];
+            if (target < 0) return RULES.get(i);
+        }
+        return null;
     }
 
     /** 挑一座人口够大、且过了冷却期的城；没有合格的城就返回 {@code null}（这一轮白抽）。 */

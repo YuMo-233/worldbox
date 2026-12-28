@@ -31,7 +31,14 @@ public final class ResidentSkin {
     /** 一个居民该用什么皮肤；{@code real=false} 表示还没拿到真皮肤，现在是默认皮。 */
     public record Skin(String uuid, ResourceLocation texture, boolean real, boolean slim) {}
 
-    /** 兜底皮肤：{@code DefaultPlayerSkin.getDefaultTexture()}（离线 / 未缓存 / UUID 坏了都走这）。 */
+    /** 没有属主的居民按名册编号选原版默认皮肤。编号只用于本地选图，不查询玩家服务。 */
+    public static Skin forResident(String owner, int residentId) {
+        if (!usesFallback(owner)) return skin(owner);
+        PlayerSkin skin = DefaultPlayerSkin.get(new UUID(0L, residentId));
+        return new Skin(owner == null ? "" : owner, skin.texture(), false, skin.model() == PlayerSkin.Model.SLIM);
+    }
+
+    /** 没有居民编号的通用图标用默认皮肤。 */
     public static Skin fallback(String uuidText) {
         return new Skin(uuidText, DefaultPlayerSkin.getDefaultTexture(), false, false);
     }
@@ -67,7 +74,7 @@ public final class ResidentSkin {
             return fallback(uuidText);
         }
         PlayerSkin skin = Minecraft.getInstance().getSkinManager().getInsecureSkin(new GameProfile(uuid, ""));
-        boolean real = !skin.texture().equals(DefaultPlayerSkin.getDefaultTexture());
+        boolean real = !skin.texture().equals(DefaultPlayerSkin.get(uuid).texture());
         return new Skin(uuidText, skin.texture(), real, skin.model() == PlayerSkin.Model.SLIM);
     }
 

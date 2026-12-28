@@ -59,9 +59,15 @@ public abstract class CreatureEntity extends SimAgentEntity {
         this.getAttributes().getInstance(Attributes.ATTACK_DAMAGE);
     }
 
-    /** 故意留空：行为由模拟层下指令，不注册原版 goal。 */
     @Override
-    protected void registerGoals() {
+    protected double navigationSpeed() {
+        double base = Math.max(0.01, getAttributeValue(Attributes.MOVEMENT_SPEED));
+        double walk = Math.min(0.33, 0.26 + base * 0.5);
+        return switch (getStateName()) {
+            case "HUNT", "FLEE" -> walk * 1.32 / base;
+            case "MARCH" -> walk * 1.08 / base;
+            default -> walk / base;
+        };
     }
 
     @Override

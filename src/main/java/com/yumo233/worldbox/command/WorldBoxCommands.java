@@ -30,7 +30,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.bus.api.SubscribeEvent;
@@ -133,9 +132,7 @@ public final class WorldBoxCommands {
                                 .then(Commands.literal("spawn")
                                         .then(Commands.argument("species", StringArgumentType.word())
                                                 .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                                        List.of(CreatureSpecies.SHEEP.key(),
-                                                                CreatureSpecies.WOLF.key(),
-                                                                CreatureSpecies.BANDIT.key()), builder))
+                                                        CreatureSpecies.ALL.stream().map(CreatureSpecies::key).toList(), builder))
                                                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 256))
                                                         .executes(context -> simCreaturesSpawn(context.getSource(),
                                                                 StringArgumentType.getString(context, "species"),
@@ -532,10 +529,7 @@ public final class WorldBoxCommands {
         SandboxParams params = SandboxParams.get();
         saveReturnPoint(player);
 
-        int blockX = params.centerBlockX();
-        int blockZ = params.centerBlockZ();
-        int surface = sandbox.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
-        double targetY = Math.min(surface + 40.0, sandbox.getMaxBuildHeight() - 2.0);
+        double targetY = params.overviewY(sandbox.getMaxBuildHeight());
 
         // 进沙盘用开局页选的默认游戏模式（item 364：旁观者/创造，缺省旁观者），不再写死旁观者；
         // 两种模式都不受摔伤，所以先切模式再传送仍然安全。游玩中玩家自己切模式不在这里管。
@@ -921,7 +915,8 @@ public final class WorldBoxCommands {
         CreatureSpecies species = speciesOf(speciesKey);
         if (species == null) {
             source.sendSuccess(() -> Component.literal(
-                    "不认识的物种「" + speciesKey + "」，可用：sheep / wolf / bandit"), false);
+                    "不认识的物种「" + speciesKey + "」，可用 "
+                            + String.join(" / ", CreatureSpecies.ALL.stream().map(CreatureSpecies::key).toList())), false);
             return 1;
         }
         double px = x == null ? source.getPosition().x : x;

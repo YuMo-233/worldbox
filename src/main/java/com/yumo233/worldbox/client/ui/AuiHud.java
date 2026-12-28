@@ -249,7 +249,15 @@ public final class AuiHud {
             lastHintText = "";
             resetReveal();
         }
-        String phase = phaseChip(GameUiClientState.snapshot(), paused);
+        boolean compact = FieldLayout.measure((int) Math.round(statusDoc.getViewportSize().width()),
+                (int) Math.round(statusDoc.getViewportSize().height())).compact();
+        String phase = fieldPhase(snapshot, GameUiClientState.snapshot());
+        if (statusDoc.body != null) styleFlag(statusDoc.body, "wb-time-stopped", paused);
+        if (compact) {
+            speed = speedControlLabel(snapshot.speed());
+            countdown = paused ? "–" : HudText.tr("worldbox.hud.field.seconds",
+                    Math.max(0L, (SimClientState.countdownMillis() + 999L) / 1000L));
+        }
         // Item 412：折叠态先落到 DOM 上，再量命中框 —— 收起时 5 档不该进 CONTROL_BOXES。
         applySpeedMenuState();
         // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
@@ -265,7 +273,8 @@ public final class AuiHud {
         applyStatusEra(snapshot);
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         // Item 412：「速度 ▾」按钮上的当前档文本跟着 speed 走（收起时也能一眼看到当前档）。
-        String speedLabel = HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
+        String speedLabel = compact ? speedControlLabel(snapshot.speed()) + " ▾"
+                : HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
                 + countdown + "|" + phase + "|" + duration + "|" + speedLabel;
         if (!key.equals(statusKey)) {
@@ -274,8 +283,8 @@ public final class AuiHud {
             setText(statusDoc, "day", Long.toString(snapshot.day()));
             setText(statusDoc, "speed", speed);
             setText(statusDoc, "ctl-speed-label", speedLabel);
-            setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
-            setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
+            setText(statusDoc, "cities", compact ? Integer.toString(cities) : HudText.tr("worldbox.hud.status.cities", cities));
+            setText(statusDoc, "armies", compact ? Integer.toString(armies) : HudText.tr("worldbox.hud.status.armies", armies));
             setText(statusDoc, "cities-label", HudText.tr("worldbox.hud.status.cities.label"));
             setText(statusDoc, "armies-label", HudText.tr("worldbox.hud.status.armies.label"));
             setText(statusDoc, "countdown", countdown);
@@ -337,6 +346,22 @@ public final class AuiHud {
      *
      * <p>挤在一个 chip 里是为了不把状态条撑宽（5 个 chip 已经占满快捷栏那条高度）。</p>
      */
+    private static void styleFlag(Element element, String name, boolean active) {
+        if (active) element.getClassList().add(name);
+        else element.getClassList().remove(name);
+    }
+
+    private static String fieldPhase(SimSnapshot sim, GameUiStatePayload ui) {
+        // 直接用 setup 开局时还没有大厅快照，不能让正在运转的地图一直显示「等待」。
+        if (sim.phase() == SimSnapshot.PHASE_RUNNING || (sim.day() > 0 && !sim.cities().isEmpty()
+                && sim.phase() == SimSnapshot.PHASE_IDLE && (ui == null || ui.phase() == 0))) {
+            int count = ui != null && ui.phase() == GameUiStatePayload.PHASE_RUNNING
+                    ? ui.survivors() : sim.polities().size();
+            return HudText.tr("worldbox.hud.field.realms", count);
+        }
+        return phaseChip(ui, sim.speed() == 0);
+    }
+
     private static String phaseChip(GameUiStatePayload state, boolean paused) {
         if (state == null) {
             return HudText.tr("worldbox.hud.phase.waiting");
@@ -444,10 +469,8 @@ public final class AuiHud {
         if (window == null) {
             return;
         }
-        int guiScale = (int) Math.round(window.getGuiScale());
-        // 工单 §2：宽度按 GUI 视口算（窗口像素 ÷ GUI 档位），不是窗口像素本身。
-        int viewportWidth = OverlayBudget.guiViewportWidth(window.getScreenWidth(), guiScale);
-        int viewportHeight = OverlayBudget.guiViewportHeight(window.getScreenHeight(), guiScale);
+        int viewportWidth = window.getGuiScaledWidth();
+        int viewportHeight = window.getGuiScaledHeight();
         int selectedKind = SimClientState.selectedKind();
         boolean hasSelection = selectedKind == SimSnapshot.SELECT_CITY
                 || selectedKind == SimSnapshot.SELECT_ARMY;
@@ -576,8 +599,18 @@ public final class AuiHud {
             // 不能写 calc(100vh - 32px)；这里按真实 GUI 视口算好（顶边 26 + 底边留 6）。
             root.getStyle().setProperty("--wb-sel-open-h", Math.max(0, viewportHeight - 32) + "px");
         }
+        FieldLayout layout = FieldLayout.measure(viewportWidth, viewportHeight);
+        if (root != null) {
+            root.getStyle().setProperty("--wb-ledger", layout.ledgerWidth() + "px");
+            root.getStyle().setProperty("--wb-controls", layout.controlsWidth() + "px");
+            root.getStyle().setProperty("--wb-rail-top", layout.railTop() + "px");
+            root.getStyle().setProperty("--wb-rail-limit", layout.railLimit() + "px");
+        }
         Element body = document.body;
         if (body != null) {
+            styleFlag(body, "wb-compact", layout.compact());
+            styleFlag(body, "wb-stacked", layout.stacked());
+            styleFlag(body, "wb-inline-clock", layout.inlineClock());
             if (small) {
                 body.getClassList().add("wb-small-view");
             } else {

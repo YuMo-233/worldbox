@@ -56,6 +56,7 @@ public final class Plans {
         final String title;
         final List<Step> steps;
         final List<Undo> undo = new ArrayList<>();
+        final Map<Integer, ArmyDirective> armies = new LinkedHashMap<>();
         int next;
         long lastDay;
         int lastCityId;
@@ -104,6 +105,20 @@ public final class Plans {
         }
         String t = title == null || title.isBlank() ? "长线计划" : title.trim();
         Plan plan = new Plan(playerId, polityId, t, List.copyOf(steps), sim.day());
+        for (int i = 0; i < steps.size(); i++) {
+            Step step = steps.get(i);
+            if (AiActionService.KIND_ORDER_ARMY.equals(step.kind())) {
+                try {
+                    List<String> args = step.args();
+                    if (PendingOrders.peekCondition(args) != null) {
+                        args = PendingOrders.argsWithoutCondition(args);
+                    }
+                    plan.armies.put(i, ArmyDirective.parse(sim, polityId, args));
+                } catch (IllegalArgumentException e) {
+                    return Outcome.fail("第 " + (i + 1) + " 步军令无效：" + e.getMessage());
+                }
+            }
+        }
         PLANS.put(playerId, plan);
         sim.recordPlanStarted(polityId, t, steps.size());
         StringBuilder sb = new StringBuilder();
@@ -139,7 +154,14 @@ public final class Plans {
             }
             Outcome outcome;
             try {
-                outcome = executor.execute(sim, plan.playerId, plan.polityId, step);
+                ArmyDirective army = plan.armies.get(index);
+                String problem = null;
+                if (army != null) {
+                    problem = sim.playerPolityId(plan.playerId.toString()) != plan.polityId
+                            ? "你已不再指挥这个王国" : army.problem(sim, plan.polityId);
+                }
+                outcome = problem == null ? executor.execute(sim, plan.playerId, plan.polityId, step)
+                        : Outcome.fail(problem);
             } catch (RuntimeException e) {
                 outcome = Outcome.fail("执行出错：" + e);
             }

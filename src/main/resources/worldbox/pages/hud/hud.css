@@ -2804,3 +2804,181 @@ body.wb-era-4 {
     outline: 2px solid var(--wb-color-accent-primary);
     outline-offset: -2px;
 }
+
+/* 沙盘常驻界面。时间和战报只占边缘，原版缩放单位同时用于排版与点选。 */
+.wb-status {
+    left: 6px; right: auto; top: 5px; width: var(--wb-ledger, 304px);
+    height: 26px; padding: 0; gap: 0; justify-content: flex-start;
+    background-color: var(--wb-color-bg-surface); background-image: none;
+    border: 1px solid var(--wb-color-text-tertiary); border-radius: 5px;
+    box-shadow: var(--wb-shadow-raised);
+}
+.wb-status .wb-chip, .wb-status #chip-speed, .wb-status #chip-countdown {
+    background-color: transparent; background-image: none; box-shadow: none;
+    border: none; border-radius: 0; border-left: 1px solid var(--wb-color-bg-base);
+    padding: 0 4px; flex: 1 1 auto; justify-content: center; gap: 3px;
+}
+.wb-status #chip-phase {
+    background-color: var(--wb-color-accent-mint-ink); background-image: none; box-shadow: none;
+    border: none; border-radius: 0; padding: 0 6px; flex: 1 1 auto; justify-content: center;
+}
+.wb-status #chip-phase .wb-txt { color: var(--wb-color-bg-raised); }
+.wb-status .wb-txt, .wb-status #chip-speed .wb-txt { color: var(--wb-color-text-primary); font-size: var(--wb-font-body); }
+.wb-status #chip-countdown .wb-txt { color: var(--wb-color-accent-peach-ink); }
+.wb-status .wb-ico { width: 13px; height: 13px; }
+.wb-status .wb-num { color: var(--wb-color-accent-primary); font-size: var(--wb-font-key); }
+.wb-compact .wb-status .wb-chip, .wb-compact .wb-status #chip-speed,
+.wb-compact .wb-status #chip-countdown, .wb-compact .wb-status #chip-phase { gap: 2px; padding: 0 3px; min-width: 0; }
+.wb-compact .wb-status #chip-speed { min-width: 30px; }
+
+/* 时间控制。弹出菜单不推挤状态项，展开后按节点本身的矩形判定点击。 */
+.wb-ctl { left: auto; top: 5px; right: 6px; height: 26px; gap: 3px; }
+.wb-ctl .wb-ctl-btn {
+    height: 26px; padding: 0 5px; border-radius: 4px; background-image: none;
+    background-color: var(--wb-color-bg-surface); border: 1px solid var(--wb-color-text-tertiary);
+    font-size: var(--wb-font-body); white-space: nowrap; box-shadow: var(--wb-shadow-raised);
+}
+.wb-ctl .wb-ctl-year { color: var(--wb-color-accent-peach-ink); background-color: var(--wb-color-accent-peach); }
+.wb-ctl .wb-ctl-speedbtn, .wb-ctl .wb-ctl-on {
+    background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised);
+    border-color: var(--wb-color-accent-mint-ink);
+}
+.wb-ctl .wb-ctl-btn:hover { background-color: var(--wb-color-accent-lemon); color: var(--wb-color-accent-lemon-ink); }
+.wb-ctl .wb-ctl-menu {
+    position: fixed; right: 6px; top: 33px; gap: 2px; padding: 2px; z-index: 3;
+    border-radius: 4px; background-color: var(--wb-color-bg-base); box-shadow: var(--wb-shadow-raised);
+}
+.wb-ctl .wb-ctl-dur {
+    position: fixed; right: 6px; top: 34px; height: 21px; padding: 0 6px;
+    max-width: 190px; white-space: nowrap; border: none; border-radius: 3px;
+    color: var(--wb-color-text-secondary); background-image: none; background-color: var(--wb-color-bg-surface);
+    box-shadow: var(--wb-shadow-raised);
+}
+.wb-inline-clock .wb-ctl .wb-ctl-dur { top: 7px; right: calc(var(--wb-controls, 152px) + 12px); }
+.wb-ctl .wb-ctl-hint { position: fixed; right: 6px; top: 65px; background-color: var(--wb-color-bg-raised); }
+.wb-stacked .wb-ctl { top: 34px; }
+.wb-stacked .wb-ctl .wb-ctl-menu { top: 62px; }
+.wb-stacked .wb-ctl .wb-ctl-hint { top: 94px; }
+.wb-stacked .wb-ctl .wb-ctl-dur { left: 6px; right: auto; top: 36px; max-width: calc(100vw - 120px); }
+
+/* 战报与选中目标分居两侧，标题与数据行共用同一纸面。 */
+#eventlog, #selpanel {
+    top: var(--wb-rail-top, 62px); background-image: none;
+    background-color: var(--wb-color-bg-surface); border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 4px; box-shadow: var(--wb-shadow-raised); padding: 2px 3px;
+}
+#eventlog { left: 6px; mask-image: none; backdrop-filter: none; height: min(var(--wb-ov-h, 73px), var(--wb-rail-limit, 106px)); }
+#selpanel { right: 6px; }
+#eventlog .wb-log-handle, #selpanel .wb-sel-handle {
+    background-image: none; background-color: var(--wb-color-accent-mint);
+    border: none; border-radius: 2px; box-shadow: none; min-height: 21px; padding: 0 3px;
+}
+#eventlog .wb-log-row { background-color: transparent; background-image: none; border-radius: 0; box-shadow: none; padding: 1px 3px; }
+#eventlog .wb-log-title-text, #eventlog .wb-log-grip { color: var(--wb-color-accent-mint-ink); }
+#eventlog .wb-log-chip { border: none; border-radius: 2px; padding: 0 2px; margin-left: 3px; background-color: var(--wb-color-bg-raised); color: var(--wb-color-text-primary); }
+#eventlog .wb-log-chip.wb-on { background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised); }
+#eventlog .wb-log-resize { background-image: none; background-color: var(--wb-color-bg-base); height: 5px; }
+#eventlog .wb-log-more { right: 3px; top: 2px; padding: 0 2px; border-radius: 3px; }
+
+/* 近景九格接在设置右边，宽度不足时沿用上下两排。 */
+.wb-god, .wb-god.wb-god-detail {
+    background-image: none; background-color: var(--wb-color-bg-surface); border-radius: 5px;
+    border: 1px solid var(--wb-color-text-tertiary); box-shadow: var(--wb-shadow-raised);
+}
+.wb-god .wb-god-slot, .wb-god .wb-god-btn, .wb-god .wb-god-cell, .wb-god .wb-god-cat {
+    background-image: none; border-radius: 3px; box-shadow: none;
+}
+.wb-god .wb-god-slot { background-color: var(--wb-color-bg-raised); border-color: var(--wb-color-bg-base); }
+.wb-god .wb-god-slot-on, .wb-god .wb-god-cell-on, .wb-god .wb-god-cat-on {
+    background-color: var(--wb-color-accent-lemon); border-color: var(--wb-color-accent-primary);
+    color: var(--wb-color-accent-lemon-ink);
+}
+.wb-god .wb-god-slot:hover, .wb-god .wb-god-btn:hover, .wb-god .wb-god-cell:hover { border-color: var(--wb-color-accent-mint-ink); }
+@media (min-width: 372px) {
+    .wb-god.wb-god-belt { flex-direction: row; align-items: center; gap: 4px; padding: 2px 3px; }
+    .wb-god-belt .wb-god-btn { height: 28px; padding: 0 4px; min-width: 24px; }
+}
+
+.wb-status #cities, .wb-status #armies {
+    display: inline-block; flex: 0 0 auto; min-width: 12px; overflow: visible;
+    font-size: var(--wb-font-key); color: var(--wb-color-text-primary); white-space: nowrap;
+}
+.wb-compact .wb-status #chip-cities, .wb-compact .wb-status #chip-armies { min-width: 36px; }
+.wb-compact .wb-status #chip-day { min-width: 54px; }
+.wb-compact .wb-status .wb-day-prefix, .wb-compact .wb-status .wb-day-suffix { display: none; }
+.wb-compact .wb-status .wb-chip { gap: 2px; padding: 0 2px; }
+.wb-compact .wb-status .wb-ico { width: 12px; height: 12px; }
+
+#eventlog .wb-log-handle { height: 24px; min-height: 24px; padding: 0 2px; cursor: move; background-color: var(--wb-color-bg-surface); }
+#eventlog .wb-log-title { margin-right: 27px; align-items: center; }
+#eventlog .wb-log-chip { display: flex; min-width: 24px; height: 24px; align-items: center; justify-content: center; }
+#eventlog .wb-log-title-text { flex: 0 0 auto; }
+#eventlog .wb-log-row { min-height: 16px; padding: 0 2px; border: none; border-radius: 10px; }
+#eventlog .wb-log-day { font-size: var(--wb-font-body); }
+#eventlog .wb-log-text { font-size: var(--wb-font-body); line-height: 1.18; }
+#eventlog .wb-log-where { max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+#eventlog .wb-log-more { top: 2px; right: 2px; min-width: 26px; font-size: var(--wb-font-xs); box-shadow: none; background-image: none; }
+.wb-maplayer .wb-maplayer-line {
+    padding: 1px 4px; color: var(--wb-color-text-secondary); background-color: var(--wb-color-bg-surface);
+    border-left: 2px solid var(--wb-color-accent-mint-ink); border-radius: 3px; box-shadow: var(--wb-shadow-raised);
+}
+@media (max-width: 590px) {
+    .wb-maplayer { bottom: 32px; }
+    #eventlog .wb-log-where { max-width: 22%; }
+}
+
+/* 行军图的常驻信息。倍速由右侧时间按钮显示，静止时不再重复倒计时。 */
+.wb-status #chip-speed, .wb-time-stopped .wb-status #chip-countdown,
+.wb-time-stopped .wb-ctl .wb-ctl-dur { display: none; }
+.wb-status, .wb-ctl .wb-ctl-btn, .wb-ctl .wb-ctl-menu, .wb-ctl .wb-ctl-dur,
+#eventlog, #selpanel, .wb-maplayer .wb-maplayer-line, .wb-god, .wb-god.wb-god-detail { box-shadow: none; }
+.wb-status #chip-phase { background-color: var(--wb-color-accent-lemon); }
+.wb-status #chip-phase .wb-txt { color: var(--wb-color-accent-lemon-ink); }
+.wb-status .wb-chip, .wb-status #chip-countdown { border: none; }
+.wb-status #chip-countdown { background-color: var(--wb-color-accent-sky); }
+.wb-status #chip-countdown .wb-txt { color: var(--wb-color-accent-sky-ink); }
+.wb-status #chip-day .wb-ico, .wb-status #chip-countdown .wb-ico { display: none; }
+.wb-compact .wb-status .wb-day-suffix { display: inline-block; }
+#eventlog.wb-log-empty { height: 30px; min-height: 30px; max-height: 30px; overflow: hidden; }
+#eventlog .wb-log-chip { background-color: var(--wb-color-bg-base); color: var(--wb-color-text-secondary); }
+#eventlog .wb-log-chip.wb-on { color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); }
+#eventlog .wb-log-day { color: var(--wb-color-accent-peach-ink); }
+#eventlog .wb-log-text { color: var(--wb-color-text-primary); }
+.wb-god .wb-god-slot, .wb-god .wb-god-cat, .wb-god .wb-god-btn { border-radius: 3px; }
+
+/* 对局页和王国页沿用同一张纸，只有主操作和选项着色。 */
+.wb-setup, .wb-diplo, .wb-place, .wb-end, .wb-ach, .wb-ach-toast, .wb-throne, .wb-bulletin, .wb-coronation {
+    background-color: var(--wb-color-bg-surface); background-image: none; box-shadow: none;
+    color: var(--wb-color-text-primary); border: 1px solid var(--wb-color-text-tertiary); border-radius: 4px;
+}
+.wb-setup .wb-card, .wb-end .wb-end-victor-card {
+    background-color: var(--wb-color-bg-raised); background-image: none; box-shadow: none;
+    border: 1px solid var(--wb-color-bg-base); border-radius: 3px; gap: 4px; padding: 6px;
+}
+.wb-setup .wb-setup-head, .wb-ach .wb-ach-head, .wb-end .wb-end-head {
+    padding-bottom: 4px; border-bottom: 1px solid var(--wb-color-text-tertiary);
+}
+.wb-setup .wb-card-name, .wb-setup .wb-title, .wb-diplo .wb-title, .wb-end .wb-end-title,
+.wb-ach .wb-ach-title, .wb-throne .wb-throne-title, .wb-coronation .wb-coronation-line {
+    font-weight: bold; color: var(--wb-color-accent-peach-ink); text-shadow: none;
+}
+.wb-setup .wb-btn, .wb-place .wb-btn, .wb-diplo .wb-btn {
+    box-shadow: none; background-image: none; min-height: 24px; font-size: var(--wb-font-body); border-radius: 3px;
+}
+.wb-setup .wb-card-detail, .wb-setup .wb-card-note, .wb-setup .wb-setup-status, .wb-setup .wb-setup-stat {
+    color: var(--wb-color-text-secondary); font-size: var(--wb-font-body); line-height: 1.28;
+}
+.wb-setup .wb-card-head, .wb-setup .wb-card-opts, .wb-setup .wb-setup-head { flex-wrap: wrap; }
+.wb-setup .wb-preset { height: 24px; min-width: 32px; padding: 0 5px; font-size: var(--wb-font-body); }
+.wb-setup .wb-preset.wb-btn-off { color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); }
+.wb-throne { top: 36px; right: 12px; }
+.wb-throne .wb-throne-row { flex-wrap: wrap; }
+.wb-setup { top: 6px; max-height: calc(100vh - 12px); overflow-y: auto; }
+@media (max-width: 640px) {
+    .wb-setup { left: 6px; margin-left: 0; width: calc(100vw - 12px); padding: 6px; }
+    .wb-throne { top: 62px; right: 6px; max-width: calc(100vw - 12px); }
+    .wb-diplo, .wb-ach, .wb-end { max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); overflow-y: auto; }
+}
+@media (max-width: 510px) {
+    .wb-setup .wb-card { width: 100%; }
+}

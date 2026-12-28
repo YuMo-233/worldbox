@@ -16,7 +16,10 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.order.Aim;
 import com.yumo233.worldbox.order.OrderInterpreter;
 import com.yumo233.worldbox.order.OrderOutcome;
+import com.yumo233.worldbox.order.PlanGate;
 import com.yumo233.yumoai.PhotoAim;
+import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.core.YumoAiSession;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
@@ -56,8 +59,6 @@ public final class PlayerOrderCommand {
         thread.setDaemon(true);
         return thread;
     });
-
-    private static volatile OrderInterpreter interpreter;
 
     private PlayerOrderCommand() {}
 
@@ -121,22 +122,22 @@ public final class PlayerOrderCommand {
         return 1;
     }
 
-    /** 编排层单例：后端跟参谋的工具共用同一个 {@code SnapshotBackend}（同一个发包通道）。 */
-    static OrderInterpreter interpreter() {
-        OrderInterpreter local = interpreter;
-        if (local != null) {
-            return local;
-        }
-        synchronized (PlayerOrderCommand.class) {
-            if (interpreter == null) {
-                interpreter = new OrderInterpreter(
-                        new AdvisorOrderLlm(AdvisorOrderLlm.PARSE_TIMEOUT_MILLIS,
-                                AdvisorOrderLlm.POLISH_TIMEOUT_MILLIS,
-                                PlayerOrderCommand::runOnClientThread),
-                        AdvisorClient.orderBackend());
-            }
-            return interpreter;
-        }
+    /** 一次请求只收自己的计划。解析在后台进行，回到客户端线程后再绑定和展示。 */
+    private static OrderInterpreter interpreter(PlanGate gate) {
+        return new OrderInterpreter(new AdvisorOrderLlm(AdvisorOrderLlm.PARSE_TIMEOUT_MILLIS,
+                AdvisorOrderLlm.POLISH_TIMEOUT_MILLIS, PlayerOrderCommand::runOnClientThread),
+                AdvisorClient.orderBackend(), gate);
+    }
+
+    private static boolean present(PlanGate.PlanRequest request) {
+        if (request.commands().isEmpty()) return false;
+        ApiPlan plan = new ApiPlan();
+        plan.summary = request.summary();
+        plan.risk = request.risk();
+        for (String text : request.steps()) plan.steps.add(new ApiPlan.Step(text, ""));
+        var specs = request.commands().stream()
+                .map(cmd -> new PlanConfirm.Orders.Spec(cmd.kind(), cmd.args())).toList();
+        return AdvisorClient.showOrderPlan(plan, new PlanConfirm.Orders(specs, plan.summary));
     }
 
     private static void runOnClientThread(Runnable task) {
@@ -171,16 +172,31 @@ public final class PlayerOrderCommand {
         report(source, "收到，我去办：「" + what + "」");
         final SimSnapshot shot = snapshot;
         final Aim theAim = aim;
+        var originalLevel = Minecraft.getInstance().level;
+        long generation = YumoAiSession.generation();
         ORDERS.submit(() -> {
+            var requests = new java.util.ArrayList<PlanGate.PlanRequest>(1);
             OrderOutcome outcome;
             try {
-                outcome = interpreter().handle(shot, selfPolityId, what, theAim);
+                outcome = interpreter(requests::add).handle(shot, selfPolityId, what, theAim);
             } catch (RuntimeException e) {
                 LOGGER.warn("[worldbox] 一句话下令炸了：{}", e.toString(), e);
                 outcome = null;
             }
             OrderOutcome result = outcome;
-            Runnable back = () -> show(source, what, result);
+            Runnable back = () -> {
+                if (Minecraft.getInstance().level != originalLevel || YumoAiSession.generation() != generation
+                        || AdvisorClient.selfPolityId() != selfPolityId) return;
+                if (result != null && result.status() == OrderOutcome.Status.NEED_CONFIRM) {
+                    if (requests.size() != 1 || !requests.getFirst().commands().equals(result.commands())
+                            || !present(requests.getFirst())) {
+                        report(source, "未能生成确认卡，本次没有下令。");
+                        return;
+                    }
+                    report(source, "计划待确认，按 V 查看具体命令。");
+                }
+                show(source, what, result);
+            };
             try {
                 runOnClientThread(back);
             } catch (RuntimeException e) {
@@ -218,8 +234,8 @@ public final class PlayerOrderCommand {
         } else {
             report(source, outcome.message());
         }
-        if (outcome.acted()) {
-            report(source, "已下令：" + String.join("；", outcome.actionLines()));
+        if (outcome.acted() && outcome.status() != OrderOutcome.Status.NEED_CONFIRM) {
+            report(source, "已提交：" + String.join("；", outcome.actionLines()));
         }
         LOGGER.info("[worldbox] 一句话下令「{}」→ {} / {} / {}", what, outcome.status(),
                 String.join(";", outcome.actionLines()), outcome.message());

@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.List;
 
 import net.minecraft.client.DeltaTracker;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
@@ -128,6 +129,10 @@ public final class SandboxHud implements LayeredDraw.Layer {
             GodAim.clear();
         }
         wasSandbox = sandbox;
+        if (sandbox && PhotoModeClient.active()) {
+            if (AuiHud.available()) AuiHud.dispose();
+            return;
+        }
         AuiHud.tick();
         CommandReceipts.tick(minecraft);
         // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位。
@@ -155,7 +160,7 @@ public final class SandboxHud implements LayeredDraw.Layer {
     @Override
     public void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
+        if (minecraft.screen != null || PhotoModeClient.active() || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
         renderForcedBanner(graphics, minecraft);

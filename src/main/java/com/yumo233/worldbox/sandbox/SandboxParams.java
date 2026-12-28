@@ -62,6 +62,18 @@ public final class SandboxParams {
         return SEA_LEVEL;
     }
 
+    /** 服务端按玩家眼高释放近景实体，切换中间的缓冲区仍由原版处理。 */
+    public static final int OVERVIEW_ABOVE = 120;
+
+    public boolean nearEntities(double eyeY) {
+        return Double.isFinite(eyeY) && eyeY <= seaLevel() + OVERVIEW_ABOVE;
+    }
+
+    /** 初次传送时高度图可能还为空。使用海平面以上的俯瞰高度，落地观察由玩家控制。 */
+    public double overviewY(int maxBuildHeight) {
+        return Math.min(maxBuildHeight - 4.0, seaLevel() + 144.0);
+    }
+
     /** 一条边上有多少区块（向上取整）。 */
     public int chunksPerSide() {
         return this.chunksPerSide;

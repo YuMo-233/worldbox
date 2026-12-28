@@ -1,51 +1,13 @@
 package com.yumo233.worldbox.advisor;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.yumoai.api.ApiPlan;
 
-/**
- * 计划卡点「就这么干」之后到底走哪条路（工单 §5 方案 B + 协调者定案）。
- *
- * <p>三条路，按优先级：</p>
- * <ol>
- *   <li><b>执行暂存</b>：模型调 {@code send_mail} 说宣战/背叛，或调 {@code order_army} / {@code set_city_policy}
- *       下令调兵、改城策时，客户端先把参数原样记下来、不执行。
- *       玩家点确认 → 按那份参数直接发（带 {@value AiActionService#CONFIRMED}），不靠模型复述；</li>
- *   <li><b>兜底一轮</b>：暂存是空的（模型直接交了计划、没先调工具）→ 给模型发一句
- *       「这是玩家已确认的动作，直接执行」，让它重走一遍 {@code send_mail}。
- *       这一轮里允许宣战/背叛直接执行，凭据是这里发的「确认额度」，只能用一次、有有效期；</li>
- *   <li><b>什么都不做</b>：参谋还在上一轮里（发不了兜底）→ 必须明说「计划已确认但没有可执行的动作」，
- *       不许让玩家以为已经宣战。</li>
- * </ol>
- *
- * <p>纯 Java，不碰 Minecraft / 网络，单测直接调。</p>
- */
+/** 原样保留玩家可确认的动作和条件，并编码成服务端参数。 */
 public final class PlanConfirm {
-
-    /** 兜底那一轮的「已确认」额度能用多久：模型加载 + 一轮推理够用，又不至于久到玩家忘了。 */
-    public static final long CREDIT_WINDOW_MILLIS = 480_000L;
-
-    /** 0 = 没有额度；其它值是过期时刻（毫秒）。 */
-    private static final AtomicLong CREDIT_UNTIL_MILLIS = new AtomicLong();
-
-    /** 当前暂存的大动作（没有就是 null）。客户端与编排层共用这一个槽位。 */
-    private static final AtomicReference<Stashed> PENDING = new AtomicReference<>();
-
     private PlanConfirm() {}
-
-    /** 暂存一条大动作：玩家点确认后按这份参数原样重放。 */
-    public static void stash(Stashed stashed) {
-        PENDING.set(stashed);
-    }
-
-    /** 取出当前暂存的动作（取出即清空）。 */
-    public static Stashed takeStash() {
-        return PENDING.getAndSet(null);
-    }
 
     /** 暂存下来的一条大动作：确认后原样执行的参数。 */
     public sealed interface Stashed permits SendMail, ReplyMail, SetCityPolicy, OrderArmy, Orders {
@@ -67,7 +29,9 @@ public final class PlanConfirm {
         @Override
         public String label() {
             String what = "accept".equals(option) ? "接受" : "reject".equals(option) ? "拒绝" : "反提";
-            return what + "第 " + mailId + " 号信";
+            String label = what + "第 " + mailId + " 号信";
+            return "counter".equals(option) && counterKind != null
+                    ? label + "（" + counterKind.displayName() + "）" : label;
         }
     }
 
@@ -140,76 +104,46 @@ public final class PlanConfirm {
         return sb.toString();
     }
 
-    /** 确认之后要干的事。 */
-    public enum Step {
-        /** 有暂存：按原参数执行。 */
-        EXECUTE,
-        /** 没暂存：发一轮「已确认，直接执行」。 */
-        ASK_MODEL,
-        /** 什么都不做，并且要明说。 */
-        NOTHING
-    }
+    /** 客户端确认后交给服务端的动作，附带对玩家显示的具体名称。 */
+    record Command(String kind, List<String> args, String label) {}
 
-    /** 一次确认的结论：走哪条路、给玩家看的一句话、兜底时要发给模型的话。 */
-    public record Outcome(Step step, Stashed action, String label, String prompt) {}
-
-    /**
-     * 确认那一刻的决策。
-     *
-     * @param pending 确认前暂存的动作（没有就 null）
-     * @param plan    计划卡里的计划（可能 null）
-     * @param busy    参谋是不是还在上一轮里
-     */
-    public static Outcome decide(Stashed pending, ApiPlan plan, boolean busy) {
-        if (pending != null) {
-            return new Outcome(Step.EXECUTE, pending, pending.label(), "");
-        }
-        String summary = plan == null || plan.summary == null ? "" : plan.summary.trim();
-        if (busy) {
-            return new Outcome(Step.NOTHING, null,
-                    "计划已确认，但臣还在上一轮里，这次什么都没执行；等臣说完再问一次。", "");
-        }
-        return new Outcome(Step.ASK_MODEL, null, "计划已确认，臣这就照这份计划去办…", prompt(summary));
-    }
-
-    /** 兜底那一轮发给模型的话：必须写清「玩家已确认、直接执行」。 */
-    public static String prompt(String summary) {
-        String said = summary.isEmpty() ? "" : "，计划内容：" + summary;
-        return "玩家刚在计划卡上点了「就这么干」，这份计划已经确认" + said
-                + "。这是玩家已经点头的动作，直接执行，不用再交计划：该发信就用 send_mail 按计划里的目标国和动作发，"
-                + "该改城策就用 set_city_policy、该调军队就用 order_army 照计划里的参数来，"
-                + "调用时带上 confirmed=true（系统核对过玩家确认记录才会真的执行）。"
-                + "计划里没写清目标就回一句「计划里没写目标，没执行」，别猜。";
-    }
-
-    // ---------------------------------------------------------------- 确认额度
-
-    /** 开一个确认额度（兜底那一轮开始时调）。 */
-    public static void grantCredit(long nowMillis) {
-        CREDIT_UNTIL_MILLIS.set(nowMillis + CREDIT_WINDOW_MILLIS);
-    }
-
-    /** 有额度且没过期。 */
-    public static boolean hasCredit(long nowMillis) {
-        long until = CREDIT_UNTIL_MILLIS.get();
-        return until > 0 && nowMillis <= until;
-    }
-
-    /** 用掉一次额度：成功返回 true，且同一个额度只能用一次。 */
-    public static boolean consumeCredit(long nowMillis) {
-        while (true) {
-            long until = CREDIT_UNTIL_MILLIS.get();
-            if (until <= 0 || nowMillis > until) {
-                return false;
+    static List<Command> commands(Stashed action) {
+        String label = action.label();
+        return switch (action) {
+            case SendMail send -> List.of(confirmed(AiActionService.KIND_SEND_MAIL,
+                    List.of(Integer.toString(send.toPolityId()), send.kind().kind(), send.text()), label));
+            case ReplyMail reply -> List.of(new Command(AiActionService.KIND_RESPOND_MAIL,
+                    List.of(Long.toString(reply.mailId()), reply.option(),
+                            reply.counterKind() == null ? "" : reply.counterKind().kind()), label));
+            case SetCityPolicy policy -> {
+                List<String> args = new ArrayList<>(policy.cityIds().size() + 2);
+                args.add(policy.policy().id());
+                for (int id : policy.cityIds()) {
+                    args.add(Integer.toString(id));
+                }
+                yield List.of(conditional(AiActionService.KIND_SET_CITY_POLICY, args,
+                        policy.whenDay(), policy.whenTroops(), label));
             }
-            if (CREDIT_UNTIL_MILLIS.compareAndSet(until, 0L)) {
-                return true;
-            }
-        }
+            case OrderArmy army -> List.of(conditional(AiActionService.KIND_ORDER_ARMY,
+                    new ArrayList<>(List.of(Integer.toString(army.armyId()),
+                            Integer.toString(Math.max(0, army.targetCityId())))),
+                    army.whenDay(), army.whenTroops(), label));
+            case Orders orders -> orders.orders().stream()
+                    .map(spec -> confirmed(spec.kind(), spec.args(), label)).toList();
+        };
     }
 
-    /** 撤销额度（退出对局 / 兜底那一轮没执行 / 出错时）。 */
-    public static void clearCredit() {
-        CREDIT_UNTIL_MILLIS.set(0L);
+    private static Command conditional(String kind, List<String> args, int whenDay, int whenTroops, String label) {
+        String condition = PendingOrders.encodeCondition(whenDay, whenTroops);
+        if (!condition.isEmpty()) {
+            args.add(condition);
+        }
+        return confirmed(kind, args, label);
+    }
+
+    private static Command confirmed(String kind, List<String> args, String label) {
+        List<String> confirmed = new ArrayList<>(args);
+        confirmed.add(AiActionService.CONFIRMED);
+        return new Command(kind, List.copyOf(confirmed), label);
     }
 }
