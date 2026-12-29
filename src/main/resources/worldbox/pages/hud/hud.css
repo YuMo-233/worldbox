@@ -2627,10 +2627,10 @@ body.wb-era-4 {
 /* 只让正文滚动，标题的拖动区和收起按钮在滚到底时仍留在原处。 */
 #selpanel { overflow-y: hidden; }
 #sel-details { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-x: hidden; overflow-y: auto; }
-body.wb-small-view #sel-details { gap: 0; }
+body.wb-sel-dense #sel-details { gap: 0; }
 body.wb-sel-expanded #sel-details { padding-bottom: 5px; }
-body.wb-small-view #selpanel { padding: 2px 4px; gap: 0; }
-body.wb-small-view #selpanel .wb-row { height: 18px; }
+body.wb-sel-dense #selpanel { padding: 2px 4px; gap: 0; }
+body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 #selpanel .wb-sel-more { font-size: var(--wb-font-body); }
 #selpanel .wb-sel-handle { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
 #selpanel .wb-row { height: 19px; gap: 5px; padding: 0 3px; font-size: var(--wb-font-body); }
@@ -2710,9 +2710,18 @@ body.wb-small-view #selpanel .wb-row { height: 18px; }
     font-size: var(--wb-font-key);
     font-weight: bold;
     color: var(--wb-color-accent-danger);
-    white-space: normal;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .wb-throne .wb-throne-num, .wb-bulletin .wb-bulletin-numbers { font-size: var(--wb-font-key); }
+/* 矮窗只够放一行时，工具箱上方优先显示军情。收起后沿用原选中目标和展开状态。 */
+body.wb-dock-tight #selpanel, body.wb-dock-tight #eventlog, body.wb-dock-tight .wb-maplayer,
+body.wb-dock-tight .wb-ctl .wb-ctl-dur, body.wb-dock-tight .wb-throne.wb-under-attack .wb-throne-line { display: none; }
+body.wb-dock-tight .wb-throne { padding: 1px 6px; gap: 0; overflow: hidden; max-height: 24px; }
+body.wb-dock-tight .wb-throne .wb-throne-row { flex-wrap: nowrap; }
+body.wb-dock-tight .wb-throne-detail { max-height: 0; }
+body.wb-dock-tight .wb-throne-alert, body.wb-dock-tight .wb-throne-nation {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .wb-coronation { padding: 4px 6px; border-top: 2px solid var(--wb-color-god-creation); }
 .wb-bulletin { padding: 2px 6px; border-left: 3px solid var(--wb-color-accent-peach-ink); }
 @media (max-width: 655px) {

@@ -36,10 +36,32 @@ record FieldLayout(int width, int height, int ledgerWidth, int controlsWidth, in
         return Math.max(24, height - railTop - bottom);
     }
 
+    /** 完整工具箱可能被聊天栏推到右侧，选中信息只在水平方向相交时让位。 */
+    int selectionLimit(boolean expanded, Box tools) {
+        int limit = selectionLimit(expanded);
+        if (tools == null || tools.right() + GodPanelLayout.GAP <= width - selectionWidth() - 6) return limit;
+        return Math.clamp((int) Math.floor(tools.y()) - GodPanelLayout.GAP - railTop, 0, limit);
+    }
+
+    /** 选中标题加一行数据都放不下时，工具箱上方优先保留一行军情。 */
+    boolean singleRow(Box tools) {
+        return tools != null && (tools.y() < railTop + 55 + GodPanelLayout.GAP
+                || narrowCenter() && tools.y() < noticeTop() + 50 + GodPanelLayout.GAP);
+    }
+
+    int singleRowTop() {
+        return 35;
+    }
+
+    /** 常态五行连同标题共 134 像素。留不下时只收紧行距和内边距，保留所有核心行。 */
+    boolean compactSelection(int limit) {
+        return limit < 35 + 5 * 19 + 4 || OverlayBudget.isSmallViewport(width, height);
+    }
+
     /** 标题固定 24，外框两边各 1，窄窗上下各留 2，其余档各留 4 和一行间距。 */
-    int detailLimit(boolean expanded) {
-        int chrome = OverlayBudget.isSmallViewport(width, height) ? 30 : 35;
-        return Math.max(1, selectionLimit(expanded) - chrome);
+    int detailLimit(int limit) {
+        int chrome = compactSelection(limit) ? 30 : 35;
+        return Math.max(1, limit - chrome);
     }
 
     /** 两个侧栏之间放不下王座时，改放在左侧战报下方，给右边选中目标留足空间。 */

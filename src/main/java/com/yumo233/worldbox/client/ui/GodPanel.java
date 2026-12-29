@@ -392,6 +392,11 @@ public final class GodPanel {
         return visible() && dockEnabled ? lastPlaced : null;
     }
 
+    /** 从开始打开到完全收起，给标题按钮和工具保留完整空间。 */
+    static Box openDockFootprint() {
+        return dockTargetOpen || dockProgress > 0.0 ? dockFootprint() : null;
+    }
+
     /** 面板根元素可见没（显隐判据的证据行，门禁读它）。 */
     public static boolean visible() {
         if (!attached || doc == null || !doc.isActive()) {

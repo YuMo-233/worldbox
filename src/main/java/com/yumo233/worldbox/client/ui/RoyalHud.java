@@ -222,6 +222,8 @@ public final class RoyalHud {
         setText("throne-era", t.era());
         setText("throne-reign", HudText.tr("worldbox.royal.reign", t.reignDays()));
         setText("throne-alert", alert);
+        if (alert.isEmpty()) root.getClassList().remove("wb-under-attack");
+        else root.getClassList().add("wb-under-attack");
         setInline(doc.getElementById("throne-alert"), "display", alert.isEmpty() ? "none" : "block");
         setText("throne-troops-label", HudText.tr("worldbox.royal.troops"));
         setText("throne-food-label", HudText.tr("worldbox.royal.food"));

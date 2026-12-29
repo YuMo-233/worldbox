@@ -490,6 +490,9 @@ public final class AuiHud {
                 appliedIterator.remove();
             }
         }
+        var layout = FieldLayout.measure(viewportWidth, viewportHeight);
+        var tools = GodPanel.openDockFootprint();
+        boolean tight = layout.singleRow(tools);
         tierAppliedKey.keySet().removeIf(stale -> stale == null || stale.isDisposed());
         for (Document document : Document.getAll()) {
             if (document == null || document.isDisposed()) {
@@ -501,7 +504,7 @@ public final class AuiHud {
             }
             applyGuiScaleCompensation(document, path);
             applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
-            applyViewportTier(document, path, viewportWidth, viewportHeight, hasSelection);
+            applyViewportTier(document, path, layout, hasSelection, tools, tight);
         }
     }
 
@@ -581,19 +584,22 @@ public final class AuiHud {
      * 却把 8 行藏了、+N 角标还照写 +7/+1。这里一律按预算模块的常量 + 真实视口高判，
      * 并把 {@code --wb-hud-font} 与 {@code body.wb-small-view} 一起下发，CSS 只认这两个口子。</p>
      */
-    private static void applyViewportTier(Document document, String path, int viewportWidth, int viewportHeight,
-                                          boolean hasSelection) {
+    private static void applyViewportTier(Document document, String path, FieldLayout layout,
+                                          boolean hasSelection, GodPanelLayout.Box tools, boolean tight) {
         if (document.isDisposed()) {
             return;
         }
+        int viewportWidth = layout.width();
+        int viewportHeight = layout.height();
         boolean small = OverlayBudget.isSmallViewport(viewportWidth, viewportHeight);
         int font = HUD_FONT;
         // Item 411：选中面板的折叠还取决于会话内的展开记忆（点过「+N」），展开态一变就要重算。
         boolean panelDoc = PANEL_PATH.equals(path);
         boolean panelExpanded = panelDoc && SelectionPanel.isFoldExpanded();
+        int limit = panelDoc ? layout.selectionLimit(panelExpanded, tools) : 0;
         // Item 415：动效开关也要进指纹，否则 motion off 时已挂过档的文档不会重挂 body 类。
         String key = viewportWidth + "x" + viewportHeight + "|" + font + "|m" + (hudMotion ? 1 : 0)
-                + (panelDoc ? "|x" + (panelExpanded ? 1 : 0) : "")
+                + "|t" + tight + (panelDoc ? "|x" + panelExpanded + "|h" + limit : "")
                 + (RoyalHud.PATH.equals(path) ? "|s" + hasSelection : "");
         if (key.equals(tierAppliedKey.get(document))) {
             return;
@@ -605,7 +611,6 @@ public final class AuiHud {
             root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
             root.getStyle().setProperty("--wb-hud-font", font + "px");
         }
-        FieldLayout layout = FieldLayout.measure(viewportWidth, viewportHeight);
         // 缩放切换时，AUI 可能沿用上个视口的 CSS 变量。直接更新尺寸，保留玩家拖动的坐标。
         if (STATUS_PATH.equals(path)) {
             setInline(document.getElementById("status"), "width", layout.ledgerWidth() + "px");
@@ -614,13 +619,16 @@ public final class AuiHud {
         } else if (panelDoc) {
             Element panel = document.getElementById("selpanel");
             setInline(panel, "width", layout.selectionWidth() + "px");
-            setInline(panel, "max-height", layout.selectionLimit(panelExpanded) + "px");
-            setInline(document.getElementById("sel-details"), "max-height", layout.detailLimit(panelExpanded) + "px");
+            setInline(panel, "max-height", limit + "px");
+            setInline(document.getElementById("sel-details"), "max-height", layout.detailLimit(limit) + "px");
         } else if (RoyalHud.PATH.equals(path)) {
             Element throne = document.getElementById("wb-throne");
-            setInline(throne, "right", layout.throneRight(hasSelection) + "px");
-            setInline(throne, "top", layout.throneTop(hasSelection) + "px");
-            setInline(throne, "max-width", layout.throneWidth(hasSelection) + "px");
+            int right = tight ? (layout.stacked() ? layout.controlsWidth() + 12 : 6) : layout.throneRight(hasSelection);
+            int top = tight ? layout.singleRowTop() : layout.throneTop(hasSelection);
+            int width = tight ? viewportWidth - right - 6 : layout.throneWidth(hasSelection);
+            setInline(throne, "right", right + "px");
+            setInline(throne, "top", top + "px");
+            setInline(throne, "max-width", width + "px");
             for (String id : List.of("wb-coronation", "wb-bulletin")) {
                 Element notice = document.getElementById(id);
                 setInline(notice, "left", layout.noticeLeft() + "px");
@@ -642,6 +650,8 @@ public final class AuiHud {
             styleFlag(body, "wb-compact", layout.compact());
             styleFlag(body, "wb-stacked", layout.stacked());
             styleFlag(body, "wb-inline-clock", layout.inlineClock());
+            styleFlag(body, "wb-dock-tight", tight);
+            if (panelDoc) styleFlag(body, "wb-sel-dense", layout.compactSelection(limit));
             if (small) {
                 body.getClassList().add("wb-small-view");
             } else {

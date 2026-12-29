@@ -5,6 +5,30 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import org.junit.jupiter.api.Test;
 
 class FieldLayoutTest {
+    @Test void openToolsLimitTheScrollingBodyAndKeepTheTitleFree() {
+        var f = FieldLayout.measure(640, 360);
+        var tools = new GodPanelLayout.Box(254, 189, 374, 169);
+        for (boolean expanded : new boolean[] {false, true}) {
+            int limit = f.selectionLimit(expanded, tools);
+            assertTrue(f.railTop() + limit + GodPanelLayout.GAP <= tools.y());
+            assertTrue(f.compactSelection(limit));
+            assertTrue(f.detailLimit(limit) >= 5 * 18);
+            assertEquals(limit - 30, f.detailLimit(limit));
+            assertFalse(f.compactSelection(f.selectionLimit(expanded)));
+            assertTrue(f.selectionLimit(expanded, null) > limit);
+        }
+        assertFalse(f.singleRow(tools));
+        var wide = FieldLayout.measure(1280, 720);
+        var centered = new GodPanelLayout.Box(330, 484, 620, 234);
+        assertEquals(wide.selectionLimit(true), wide.selectionLimit(true, centered));
+        var shortView = FieldLayout.measure(427, 240);
+        var large = new GodPanelLayout.Box(26.5, 67, 374, 171);
+        assertTrue(shortView.singleRow(large));
+        assertFalse(shortView.singleRow(null));
+        assertTrue(shortView.singleRowTop() >= 31 + GodPanelLayout.GAP);
+        assertTrue(shortView.singleRowTop() + 24 + GodPanelLayout.GAP <= large.y());
+    }
+
     @Test void legendMovesBesideRealObstaclesAndReturnsAfterToast() {
         var f = FieldLayout.measure(427, 240);
         var throne = new GodPanelLayout.Box(f.width() - f.throneRight(true) - 197, f.throneTop(true), 197, 49);
@@ -16,10 +40,10 @@ class FieldLayoutTest {
         assertFalse(throne.overlaps(tools));
         assertFalse(selection.overlaps(tools));
         assertTrue(f.selectionLimit(false) >= 24 + 4 * 18 + 6);
-        assertTrue(f.detailLimit(false) >= 4 * 18);
-        assertEquals(f.selectionLimit(true) - 30, f.detailLimit(true));
+        assertTrue(f.detailLimit(f.selectionLimit(false)) >= 4 * 18);
+        assertEquals(f.selectionLimit(true) - 30, f.detailLimit(f.selectionLimit(true)));
         var wide = FieldLayout.measure(1280, 720);
-        assertEquals(wide.selectionLimit(true) - 35, wide.detailLimit(true));
+        assertEquals(wide.selectionLimit(true) - 35, wide.detailLimit(wide.selectionLimit(true)));
         // 结算打开时工具栏让位，收回后才有空间显示成就。
         assertNull(EndingHudSlot.toastSlot(427, 240, 38, 136, java.util.List.of(tools)));
         var score = new GodPanelLayout.Box(6, 38, 415, 136);
