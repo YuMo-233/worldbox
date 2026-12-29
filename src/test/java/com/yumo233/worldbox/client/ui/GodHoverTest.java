@@ -28,6 +28,22 @@ class GodHoverTest {
     }
 
     @Test
+    void aimLabelAvoidsRingAndToolbarOnSmallScreen() {
+        var brush = new GodPanelLayout.Box(190, 72, 46, 46);
+        var tip = GodHover.aimBox(brush, 186, 43, 427, 240, 170);
+        assertInsideViewport(tip, 427, 240);
+        assertTrue(tip.y() > brush.bottom() && tip.bottom() < 170);
+        var tight = new GodPanelLayout.Box(179, 78, 51, 51);
+        var left = GodHover.aimBox(tight, 159, 46, 427, 240, 170);
+        assertInsideViewport(left, 427, 240);
+        assertTrue(left.right() < tight.x() && left.y() > 68 && left.bottom() < 170);
+        var tall = new GodPanelLayout.Box(38, 12, 108, 181);
+        var side = GodHover.aimBox(tall, 180, 42, 427, 240, 170);
+        assertInsideViewport(side, 427, 240);
+        assertTrue(side.x() > tall.right());
+    }
+
+    @Test
     @DisplayName("常规情况：贴在格子上方、水平居中对齐格心")
     void tipSitsAboveAndCentered() {
         GodPanelLayout.Box tip = GodHover.tipBox(cell(100.0, 100.0), 30.0, 12.0, 400.0, 300.0);

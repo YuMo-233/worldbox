@@ -125,7 +125,10 @@ public final class GodLanding {
         if (kind == null) {
             return COLOR_SHAPE;
         }
-        return GodConfirm.needsConfirm(kind) ? COLOR_DANGER : COLOR_SHAPE;
+        return switch (kind) {
+            case DISASTER_FIRE, DISASTER_PLAGUE, DISASTER_QUAKE, SETTLE, ORDER_ATTACK -> COLOR_DANGER;
+            default -> COLOR_SHAPE;
+        };
     }
 
     private static void logOnce(String key, String line) {

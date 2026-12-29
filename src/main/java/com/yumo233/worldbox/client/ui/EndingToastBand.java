@@ -13,47 +13,29 @@ package com.yumo233.worldbox.client.ui;
 public final class EndingToastBand {
 
     /** 一行提示占的高度（含行间距），跟 {@code ending.css} 里 {@code .wb-ach-toast-row} 对齐。 */
-    public static final int ROW_PITCH = 21;
+    public static final int ROW_PITCH = 22;
 
     /** 顶上离结算面板下沿留的缝。 */
     public static final int TOP_SAFE = 6;
 
-    /** 底下离快捷栏上沿留的缝。 */
-    public static final int BOTTOM_SAFE = 6;
-
-    /** 结算面板在 CSS 里的上沿 / 高度上限 / 最小高度（与 {@code ending.css} 的 top、max-height 对齐）。 */
-    public static final int PANEL_TOP = 48;
+    /** 工具条高于原版快捷栏，提示在它上方再留出安全间隔。 */
+    public static final int BOTTOM_SAFE = 16;
+    public static final int TOAST_BOTTOM = OverlayBudget.VANILLA_HOTBAR_HEIGHT + BOTTOM_SAFE;
+    public static final int PANEL_TOP = 38;
     public static final int PANEL_CEILING = 256;
     public static final int PANEL_FLOOR = 120;
 
     private EndingToastBand() {
     }
-
-    /**
-     * 这条带子塞得下几行。挤不下就返回 0 —— 宁可不画提示，也不压面板或快捷栏。
-     *
-     * @param viewportHeight GUI 逻辑视口高
-     * @param panelTop       结算面板上沿
-     * @param panelMaxHeight 结算面板最大高
-     */
-    /**
-     * 结算面板在这一档视口下最多能有多高。
-     *
-     * <p>面板下沿到快捷栏上沿之间是提示的地盘：按 256 摆完，640×360 只剩 22 px，三条提示只
-     * 挂得下一条（硬画就压快捷栏）。所以小视口把面板收矮一点，反过来给提示留满三条的位置。
-     * 854×480 算出来 335 > 256，老口径不变。算在这里而不是 {@code EndingPanel} 上，是因为那边
-     * 一碰 Minecraft 类型就没法用普通 JUnit 测。</p>
-     */
+    /** 先容纳完整的四行排名，再用剩余高度安排一到三条提示。 */
     public static int panelMaxHeight(int viewportHeight) {
-        int reserved = PANEL_TOP + OverlayBudget.VANILLA_HOTBAR_HEIGHT + TOP_SAFE + BOTTOM_SAFE
-                + CommandReceiptLines.MAX_VISIBLE * ROW_PITCH;
-        return Math.max(PANEL_FLOOR, Math.min(PANEL_CEILING, viewportHeight - reserved));
+        int room = viewportHeight - PANEL_TOP - TOP_SAFE - TOAST_BOTTOM;
+        int notices = Math.clamp((room - 132) / ROW_PITCH, 1, CommandReceiptLines.MAX_VISIBLE);
+        return Math.clamp(room - notices * ROW_PITCH, PANEL_FLOOR, PANEL_CEILING);
     }
 
     public static int rows(int viewportHeight, int panelTop, int panelMaxHeight) {
-        int bandTop = panelTop + panelMaxHeight + TOP_SAFE;
-        int bandBottom = viewportHeight - OverlayBudget.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
-        int band = Math.max(0, bandBottom - bandTop);
+        int band = Math.max(0, viewportHeight - TOAST_BOTTOM - panelTop - panelMaxHeight - TOP_SAFE);
         return Math.max(0, Math.min(CommandReceiptLines.MAX_VISIBLE, band / ROW_PITCH));
     }
 }

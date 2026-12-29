@@ -57,7 +57,6 @@ public final class RoyalHud {
 
     private static int lastPhase = SimSnapshot.PHASE_IDLE;
     private static long lastDay = -1L;
-    private static long startDay = -1L;
 
     private static long coronationStart = -1L;
     private static int coronationWritten = -2;
@@ -67,6 +66,17 @@ public final class RoyalHud {
     private static long bulletinStart = -1L;
 
     private RoyalHud() {}
+
+    static Element.DOMRect activeBox() {
+        if (doc == null || !doc.isActive()) return null;
+        for (String id : List.of("wb-coronation", "wb-bulletin", "wb-throne")) {
+            Element el = doc.getElementById(id);
+            if (el == null || el.getClassList().contains(HIDDEN)) continue;
+            Element.DOMRect box = el.getBoundingClientRect();
+            if (box != null && box.width > 0 && box.height > 0) return box;
+        }
+        return null;
+    }
 
     /** 每 tick 刷一次（调用点 {@link AuiHud#tick()}）。{@code null} 快照 = 拆文档。 */
     public static void update(SimSnapshot snapshot) {
@@ -90,28 +100,28 @@ public final class RoyalHud {
         int phase = snapshot.phase();
         boolean running = phase == SimSnapshot.PHASE_RUNNING;
         if (running && (lastPhase != SimSnapshot.PHASE_RUNNING || (lastDay >= 0L && day < lastDay))) {
-            startDay = day;
-            coronationStart = System.currentTimeMillis();
-            coronationWritten = -2;
             tracker = null;
             trackerSelf = -1;
             bulletinStart = -1L;
-            WorldBoxMod.LOGGER.info("[royal] coronation start day={} nation={} ms={}",
-                    day, me == null ? "" : me.name(), RoyalCourt.CORONATION_MILLIS);
-        }
-        if (!running) {
-            startDay = -1L;
-            if (coronationStart > 0L) {
-                coronationStart = -1L;
+            if (me != null && RoyalCourt.arrivingAtFounding(day, lastPhase == SimSnapshot.PHASE_PLACING, lastDay)) {
+                coronationStart = System.currentTimeMillis();
+                coronationWritten = -2;
+                WorldBoxMod.LOGGER.info("[royal] coronation start day={} nation={} ms={}",
+                        day, me.name(), RoyalCourt.CORONATION_MILLIS);
             }
+        }
+        if (!running && coronationStart > 0L) {
+            hideCoronation(System.currentTimeMillis() - coronationStart);
         }
         lastPhase = phase;
         lastDay = day;
 
-        updateThrone(snapshot, me, day, running);
-        updateThroneReveal(running && me != null);
         updateCoronation(me);
         updateBulletin(snapshot, me);
+        // 短通知占用紧凑窗口的同一行，消退后恢复王座和悬停明细。
+        boolean showThrone = running && !EndingPanel.available() && coronationStart < 0L && bulletinStart < 0L;
+        updateThrone(snapshot, me, day, showThrone);
+        updateThroneReveal(showThrone && me != null);
     }
 
     /** 拆掉整份文档（HUD 关掉、退出沙盘、断开连接时调）。 */
@@ -126,7 +136,6 @@ public final class RoyalHud {
         throneKey = "";
         lastPhase = SimSnapshot.PHASE_IDLE;
         lastDay = -1L;
-        startDay = -1L;
         coronationStart = -1L;
         coronationWritten = -2;
         tracker = null;
@@ -184,8 +193,7 @@ public final class RoyalHud {
             count++;
         }
         int mood = count == 0 ? 0 : (int) Math.round((double) happySum / count);
-        long baseDay = startDay < 0L ? day : startDay;
-        RoyalCourt.Throne t = RoyalCourt.throne(me.name(), day, baseDay, me.totalTroops(), food, mood);
+        RoyalCourt.Throne t = RoyalCourt.currentThrone(me.name(), day, me.totalTroops(), food, mood);
         String key = generation + "|" + HudText.language() + "|" + t.nation() + "|" + t.era()
                 + "|" + t.reignDays() + "|" + t.troops() + "|" + t.food() + "|" + t.mood();
         if (key.equals(throneKey)) {
@@ -375,6 +383,7 @@ public final class RoyalHud {
             List<RoyalBulletin.Report> reports = tracker.observe(armies, battles, fallback);
             if (!reports.isEmpty()) {
                 RoyalBulletin.Report r = reports.get(reports.size() - 1);
+                if (coronationStart >= 0L) hideCoronation(now - coronationStart);
                 bulletinStart = now;
                 writeBulletin(snapshot, r);
             }

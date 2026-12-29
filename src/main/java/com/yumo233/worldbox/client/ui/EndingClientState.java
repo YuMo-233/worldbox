@@ -5,51 +5,47 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * 终局结算 / 成就的<b>唯一读取点</b>（Item 304 只做界面，字段归 Item 302）。
- *
- * <p>这份状态跟 {@link GameUiClientState} 分开：那边是「每帧一份、发多少收多少」的对局快照，
- * 结算数据一把只在结束时来一次，混在一起会让「有没有结算数据」和「有没有对局快照」互相背锅。
- * 排序 / 截断不在这里做，读的时候问 {@link EndingRows}。</p>
- *
- * <p><b>唯一的注入缝</b>是 {@link #accept}：302 的收包处（或服务端推 payload 的地方）调它一次，
- * 面板下一 tick 就换成真数据。{@link #ending()} 返回 {@code null} 就是「字段还没接进来」，
- * 界面走空态 —— 空态不是异常，是本 Item 的交付形态。</p>
- *
- * <p>{@link #applyPreview} 只给 <b>截图夹具</b>用（{@code /worldbox ending preview ...}），
- * 面板上会挂一枚「预览」角标。预览期间 {@link #accept} 不生效（否则真数据一进来就把
- * 正在拍的那一屏换掉）。302 接完以后，本类的 preview 一段连同夹具类一起删。</p>
- */
+import com.yumo233.worldbox.net.SimSnapshot;
+
+/** 结算和成就来自同一份棋盘快照。预览独立显示，正式结果在后台继续更新。 */
 public final class EndingClientState {
 
-    private static volatile EndingData ending;
-    private static volatile List<AchievementInfo> achievements = List.of();
-    private static volatile boolean preview;
+    private record Result(EndingData ending, List<AchievementInfo> achievements) {
+        Result {
+            achievements = achievements == null ? List.of() : List.copyOf(achievements);
+        }
+    }
+
+    private static final Result EMPTY = new Result(null, List.of());
+    private static volatile Result live = EMPTY;
+    private static volatile Result preview;
 
     private EndingClientState() {}
 
-    /** 本局结算数据；{@code null} = 字段还没接进来（界面走空态）。 */
+    private static Result visible() {
+        Result current = preview;
+        return current != null ? current : live;
+    }
+
     public static EndingData ending() {
-        return ending;
+        return visible().ending();
     }
 
     public static boolean hasEnding() {
-        return ending != null;
+        return ending() != null;
     }
 
-    /** 服务端给的成就状态（可能比名册少，也可能带名册外的 id；界面按 {@link AchievementCatalog} 排）。 */
     public static List<AchievementInfo> achievements() {
-        return achievements;
+        return visible().achievements();
     }
 
-    /** 现在显示的是不是夹具数据（面板角标 + 读数读它）。 */
     public static boolean isPreview() {
-        return preview;
+        return preview != null;
     }
 
     /** 名册里这一项的状态；没收到就当「未达成」，不编天数。 */
     public static AchievementInfo find(String id) {
-        for (AchievementInfo info : achievements) {
+        for (AchievementInfo info : achievements()) {
             if (info != null && info.id() != null && info.id().equals(id)) {
                 return info;
             }
@@ -69,7 +65,7 @@ public final class EndingClientState {
     /** 已解锁的成就 id（只留名册里认得的，别的算噪音）。 */
     public static Set<String> unlockedIds() {
         Set<String> ids = new LinkedHashSet<>();
-        for (AchievementInfo info : achievements) {
+        for (AchievementInfo info : achievements()) {
             if (info != null && info.unlocked() && AchievementCatalog.known(info.id())) {
                 ids.add(info.id());
             }
@@ -77,7 +73,7 @@ public final class EndingClientState {
         return ids;
     }
 
-    /** 名册里已达成几项（界面写「2/5」）。 */
+    /** 名册里已达成几项。 */
     public static int unlockedCount() {
         int count = 0;
         for (AchievementCatalog.Entry entry : AchievementCatalog.entries()) {
@@ -88,43 +84,27 @@ public final class EndingClientState {
         return count;
     }
 
-    /**
-     * <b>真字段的接入口</b>（Item 302）：收到结算 / 成就就调一次。
-     *
-     * <p>一次把两样都给，是为了让「结算界面」和「成就列表」永远读同一份快照 —— 分两次注入，
-     * 中间那一帧就会出现「结算说天下归一、成就还写着未达成」的自相矛盾。</p>
-     *
-     * @param data         本局结算；{@code null} 表示服务端说「还没有结算数据」
-     * @param unlocks      成就状态；{@code null} 当空表
-     */
+    static void accept(SimSnapshot snapshot) {
+        var unlocks = snapshot.achievements().stream()
+                .map(a -> new AchievementInfo(a.id(), a.unlocked(), a.unlockedDay())).toList();
+        accept(EndingData.from(snapshot.ending()), unlocks);
+    }
+
     public static void accept(EndingData data, List<AchievementInfo> unlocks) {
-        if (preview) {
-            // 夹具在跑：真数据先放着，别把正在拍的那一屏换掉
-            return;
-        }
-        ending = data;
-        achievements = unlocks == null ? List.of() : List.copyOf(unlocks);
+        live = new Result(data, unlocks);
     }
 
-    /** 夹具入口：把一份假数据塞进同一条渲染路径（面板会挂「预览」角标）。 */
     public static void applyPreview(EndingData data, List<AchievementInfo> unlocks) {
-        preview = true;
-        ending = data;
-        achievements = unlocks == null ? List.of() : List.copyOf(unlocks);
+        preview = new Result(data, unlocks);
     }
 
-    /** 退出夹具：回到「字段还没接进来」的空态。 */
     public static void clearPreview() {
-        preview = false;
-        ending = null;
-        achievements = List.of();
+        preview = null;
     }
 
-    /** 断开连接 / 换存档：全清。 */
     public static void reset() {
-        preview = false;
-        ending = null;
-        achievements = List.of();
+        live = EMPTY;
+        preview = null;
     }
 
     /** 读数用：把名册按「id=已达成/未达成」打成一串（门禁 grep 它）。 */

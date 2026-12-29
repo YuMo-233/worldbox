@@ -79,26 +79,22 @@ body.wb-end-body {
 }
 
 /* ==================== 终局结算（ending.html） ==================== */
-/* 居中一栏：左右各让 190px 给状态条下面的两块侧栏（176 宽 + 6 贴边 + 8 缝），
-   正好落在两者中间，不压任何一边。top 48 让开状态条(0~22) 与横幅带(34~46)。
-   max-height 256：给底部留一条带子 —— 结算面板下沿(48+256=304)到快捷栏上沿之间
-   塞得下提示；超出的行在栏内滚动，别的一律不动。
-   256 是天花板：小视口按这三条提示的高度反推面板上限再改写内联 max-height
-   （640×360 收到 215，见 EndingPanel#maxHeight），否则面板一高，三条提示就只剩一条的位置。 */
+/* 结算、年表、成就共用卷轴，高度按视口和提示条的实际余量限制。 */
 .wb-end {
     position: fixed;
-    left: 190px;
-    right: 190px;
-    top: 48px;
+    left: 50%;
+    top: 38px;
+    margin-left: max(-243px, calc(6px - 50vw));
+    width: min(486px, calc(100vw - 12px));
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 8px 12px;
+    gap: 6px;
+    padding: 9px 11px;
     max-height: 256px;
     background: var(--wb-color-bg-raised);
     border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: 10px;
+    border-radius: 6px;
     box-shadow: var(--wb-shadow-raised);
     overflow-x: hidden;
     overflow-y: auto;
@@ -232,9 +228,13 @@ body.wb-end-body {
     line-height: 1.3;
     font-weight: bold;
     color: var(--wb-color-accent-primary);
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-/* 空态：字段还没接进来时显示。刻意用居中的两行说明「为什么空」，不是报错。 */
+/* 手动结束或没有胜者时显示。 */
 .wb-end-empty {
     display: flex;
     flex-direction: column;
@@ -291,7 +291,7 @@ body.wb-end-body {
 
 .wb-end-crank {
     flex: 0 0 auto;
-    width: 20px;
+    width: 35px;
     color: var(--wb-color-text-primary);
 }
 
@@ -304,7 +304,7 @@ body.wb-end-body {
 
 .wb-end-cscore {
     flex: 0 0 auto;
-    width: 48px;
+    width: 58px;
     text-align: right;
     font-size: 14px;
     color: var(--wb-color-text-primary);
@@ -312,14 +312,14 @@ body.wb-end-body {
 
 .wb-end-cpop {
     flex: 0 0 auto;
-    width: 40px;
+    width: 52px;
     text-align: right;
     color: var(--wb-color-text-secondary);
 }
 
 .wb-end-ccity {
     flex: 0 0 auto;
-    width: 32px;
+    width: 42px;
     text-align: right;
     color: var(--wb-color-text-secondary);
 }
@@ -352,9 +352,9 @@ body.wb-end-body {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-height: 96px;
-    overflow-y: auto;
 }
+
+.wb-end-tail { flex: 0 0 auto; height: 16px; }
 
 .wb-end-crow {
     display: flex;
@@ -375,9 +375,8 @@ body.wb-end-body {
 /* 事件名（建城 / 宣战 / 城破…）：只有天数和政体名看不出那行发生了什么。 */
 .wb-end-ckind {
     flex: 0 0 auto;
-    width: 40px;
+    width: 86px;
     color: var(--wb-color-accent-primary);
-    /* 英文事件名（Last polity standing）比 40px 长得多，不截就会盖到政体名格上。 */
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -540,6 +539,30 @@ body.wb-end-body {
 /* 再加一层特异性保险：{@code body .wb-hidden}（0,1,1）压得过任何单类名的 display 声明。
    实测单类名那版还不够 —— {@code .wb-end-empty{display:flex}} 照样顶回来，类表说「藏了」、
    屏幕照画（二审截图里空态句和胜者同框）。Java 那边另写内联样式，这条是另一半保险。 */
+/* 终局独立成页。旧的左右各 190px 边距会把窄窗正文挤成一条线。 */
+.wb-end .wb-end-head { border-bottom: 1px solid var(--wb-color-text-tertiary); padding-bottom: 4px; }
+.wb-end .wb-end-title { font-size: 17px; color: var(--wb-color-accent-primary); }
+.wb-end .wb-end-victor-card { border: none; border-left: 3px solid var(--wb-color-god-creation); background-color: var(--wb-color-bg-surface); padding: 5px; }
+.wb-end .wb-end-srow { padding: 2px 3px; min-height: 18px; }
+.wb-end .wb-end-cscore, .wb-end .wb-end-cpop, .wb-end .wb-end-ccity { font-size: 14px; }
+.wb-end .wb-end-shead { background-color: var(--wb-color-bg-base); }
+.wb-ach { padding: 6px 8px; gap: 4px; max-height: calc(100vh - 42px); overflow-y: auto; border-radius: 6px; }
+.wb-ach .wb-ach-row { gap: 5px; min-height: 19px; }
+.wb-ach .wb-ach-head { padding-bottom: 4px; }
+.wb-ach .wb-ach-count { font-size: 14px; color: var(--wb-color-accent-secondary); }
+.wb-ach-toast { bottom: 38px; left: 6px; margin-left: 0; max-width: calc(100vw - 12px); gap: 1px; }
+.wb-ach-toast .wb-ach-toast-row { border-radius: 4px; padding: 1px 7px; }
+.wb-ach-toast .wb-ach-toast-text { line-height: 17px; }
+@media (max-width: 520px) {
+    .wb-end { padding: 4px 6px; gap: 2px; }
+    .wb-end .wb-end-head { gap: 4px; padding-bottom: 2px; }
+    .wb-end .wb-end-title { font-size: 15px; }
+    .wb-end .wb-end-srow { padding: 0 3px; min-height: 18px; }
+    .wb-end .wb-end-time, .wb-end .wb-end-score-rows { gap: 1px; }
+    .wb-end .wb-end-cday { width: 42px; }
+    .wb-end .wb-end-ckind { width: 74px; }
+}
+
 body .wb-hidden {
     display: none;
 }

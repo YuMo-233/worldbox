@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 
 import net.minecraft.client.Minecraft;
@@ -18,6 +19,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.setup.PlacementConfirmHud;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.yumoai.api.AuiPaths;
 
 /**
  * 终局结算 / 成就这一组的<b>总闸</b>（Item 304）：一块地方驱动三个 AUI 页面。
@@ -38,6 +40,7 @@ public final class EndingHud {
 
     /** 基线建了没：第一帧不弹提示。 */
     private static boolean baseline;
+    private static int observedRound = -1;
 
     private EndingHud() {}
 
@@ -56,6 +59,12 @@ public final class EndingHud {
         // 不在 AuiHud 的层里，AuiHud.tick() 拆不到它们（事件日志 item 144 就是栽在这儿）。
         // 这里只拆文档、不动数据 —— HUD 再打开时还是原来那份结算。
         SimSnapshot snapshot = SimClientState.snapshot();
+        var game = GameUiClientState.snapshot();
+        if (game != null && observedRound != game.round()) {
+            observedRound = game.round();
+            AchievementToast.reset();
+            baseline = false;
+        }
         if (snapshot != null && !snapshot.hud()) {
             EndingPanel.detach();
             AchievementListPanel.detach();
@@ -65,7 +74,7 @@ public final class EndingHud {
         EndingPanel.tick();
         AchievementListPanel.tick();
         AchievementToast.tick();
-        diffUnlocks();
+        if (snapshot != null || EndingClientState.isPreview()) diffUnlocks();
     }
 
     /** 新解锁的成就押一条提示。 */
@@ -182,8 +191,8 @@ public final class EndingHud {
         return size;
     }
 
-    private static GodPanelLayout.Box toBox(Element.DOMRect rect) {
-        return rect == null ? null
+    static GodPanelLayout.Box toBox(Element.DOMRect rect) {
+        return rect == null || rect.width <= 0 || rect.height <= 0 ? null
                 : new GodPanelLayout.Box(rect.x, rect.y, rect.width, rect.height);
     }
 
@@ -247,9 +256,28 @@ public final class EndingHud {
      */
     public static List<GodPanelLayout.Box> toastBlockers() {
         List<GodPanelLayout.Box> out = new ArrayList<>(blockers());
+        // 聊天提示条高度会随引擎状态和缩放变化，只读当前可见区域。
+        for (Document doc : Document.getAll()) {
+            if (doc == null || doc.isDisposed() || !doc.isActive() || !AuiPaths.HUD_PATH.equals(doc.getPath())) continue;
+            Element hint = doc.getElementById("ya-hud-panel");
+            GodPanelLayout.Box box = hint == null ? null : toBox(hint.getBoundingClientRect());
+            if (box != null) out.add(box);
+        }
         GodPanelLayout.Box list = toBox(AchievementListPanel.rootBox());
         if (list != null) {
             out.add(list);
+        }
+        GodPanelLayout.Box royal = toBox(RoyalHud.activeBox());
+        if (royal != null) out.add(royal);
+        if (GodPanel.visible()) {
+            // 分类和钉住都在底板内，回话和快捷栏名称可能超出底板。
+            Document tools = GodPanel.document();
+            for (String id : List.of("god", "god-strip", "god-msg", "god-name")) {
+                Element el = tools.getElementById(id);
+                if (el == null || el.getClassList().contains("wb-hidden")) continue;
+                GodPanelLayout.Box box = toBox(el.getBoundingClientRect());
+                if (box != null) out.add(box);
+            }
         }
         return out;
     }
@@ -262,6 +290,7 @@ public final class EndingHud {
         EndingClientState.reset();
         seen = Set.of();
         baseline = false;
+        observedRound = -1;
         WorldBoxMod.LOGGER.info("[worldbox] 终局结算 / 成就状态已清空");
     }
 }

@@ -29,8 +29,7 @@ public final class EndingHudSlot {
     /** 提示框宽度，对齐 {@code ending.css} 的 {@code .wb-ach-toast}。 */
     public static final double TOAST_WIDTH = 220.0;
 
-    /** 提示框下沿离视口底的距离，对齐 {@code ending.css} 的 {@code bottom:28px}。 */
-    public static final double TOAST_BOTTOM = 28.0;
+    public static final double TOAST_BOTTOM = EndingToastBand.TOAST_BOTTOM;
 
     private EndingHudSlot() {
     }
@@ -105,7 +104,8 @@ public final class EndingHudSlot {
 
     private static double toastLeft(double vw, double top, double height,
             List<GodPanelLayout.Box> blockers) {
-        double centered = Math.round((vw - TOAST_WIDTH) / 2.0d);
+        // 紧凑窗口靠左排，给右下图例保留连续宽度。
+        double centered = vw < 480 ? GAP : Math.round((vw - TOAST_WIDTH) / 2.0d);
         if (!hit(centered, top, TOAST_WIDTH, height, blockers)) {
             return centered;
         }

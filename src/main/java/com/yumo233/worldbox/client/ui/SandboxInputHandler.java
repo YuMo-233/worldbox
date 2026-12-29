@@ -1,12 +1,14 @@
 package com.yumo233.worldbox.client.ui;
 
 import java.util.ArrayList;
+import net.minecraft.network.chat.Component;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.logging.LogUtils;
+import com.sighs.apricityui.init.Element;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -14,10 +16,12 @@ import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -28,6 +32,8 @@ import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.setup.PlacementInput;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -44,8 +50,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * 没命中就取消选中）或移动放置预览，左键拖动<b>不平移</b>（交还原版，松手也不点选）；
  * 右键短按 = 取消放置预览（没有预览时什么都不做）。</p>
  *
- * <p><b>近景段</b>（{@link ViewPhase#near}）：整段不接管左右键，原版挖/用/选照旧。从俯瞰降到
- * 近景的那一刻手势状态立刻作废，免得按着的手拖到地面后补一段位移。</p>
+ * <p>上帝工具选中时接管地图左右键。其余近景输入归原版，切换视角时结束正在按住的手势。</p>
  *
  * <p>G：按 id 顺序循环切换城市（Tab 还给原版玩家列表，本模组不再接）。选中先本地生效（面板立刻变），同时发
  * {@link SimSelectPayload} 给服务端，让 HUD 状态跟着走。</p>
@@ -69,14 +74,18 @@ public final class SandboxInputHandler {
     private static boolean dragging;
     /** 这一轮手势是调试命令打进来的，别让帧轮询拿真鼠标位置去掺和。 */
     private static boolean simulated;
+    private static boolean leftPressConsumed;
+    private static boolean godStrokeButtonDown;
 
     private SandboxInputHandler() {}
 
     // ------------------------------------------------------------------ 事件
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
+        int button = event.getButton();
+        boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
         if (event.getAction() == InputConstants.PRESS) {
             // 圈地拖框：拖着时右键取消，只清选框不动世界信息。
             if (AreaSelectOverlay.pending()
@@ -86,61 +95,38 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
-            // 上帝面板（Item 200）先判：面板是常驻 HUD，点它的按钮不能同时触发相机平移 / 城点选。
-            // 这一判放在 gestureAllowed 之前 —— 近景段（鼠标被抓回去）里面板同样在屏上，
-            // 那时点它也该生效，而手势那套在近景段整段不接管。
-            // 命中就吃掉这一下（cancel）：否则「放火」会顺手把城也点选了。
-            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
-                    && godPanelTapped(minecraft, event.getButton())) {
+            if (left) {
+                leftPressConsumed = false;
+                endGodStroke();
+            }
+            if (ViewTransition.active()) {
+                reset();
                 event.setCanceled(true);
                 return;
             }
-            // item 296：事件日志的行 / 过滤 chip 也能点（点行飞镜头、点 chip 过滤）。
-            // 和上帝面板同一个口径：只命中才吞，没命中照旧交给世界选城。
-            // 还有一层：日志是常驻 HUD，但别的界面（物品栏、聊天以外的任何 screen）盖在上面时
-            // 这一下属于那个界面，不能顺手把日志行也点了。
-            if (minecraft.screen == null
-                    && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
-                double logGuiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-                double logGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-                // Item 372：拖动把手就在标题行上（chips 也在那一行）——先让 handleClick 认 chip / 行，
-                // 都没命中才轮到把手起拖。评论 e4958 起选中信息面板的把手也在这里起拖。
-                // 评论 e5002：底部 8px 热区是拖高度，排在把手之后（把手优先）。
-                if (EventLogPanel.handleClick(logGuiX, logGuiY)
-                        || EventLogPanel.beginDrag(logGuiX, logGuiY)
-                        // Item 411：选中面板标题行的「+N」按钮排在拖动把手前面（按钮压在把手上，先认它）。
-                        || SelectionPanel.handleFoldClick(logGuiX, logGuiY)
-                        || SelectionPanel.beginDrag(logGuiX, logGuiY)
-                        || EventLogPanel.beginResize(logGuiX, logGuiY)) {
+            if (left && PlacementInput.placementActive(minecraft)) {
+                reset();
+                return;
+            }
+            if (minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
+                double aimGuiX = GodAim.mouseGuiX(minecraft);
+                double aimGuiY = GodAim.mouseGuiY(minecraft);
+                if (left && tapHud(aimGuiX, aimGuiY, true)) {
+                    leftPressConsumed = true;
                     event.setCanceled(true);
                     return;
                 }
-            }
-            // item 262 + Item 298：状态条控制条上的档位/跳年/倍速芯片都能点（只命中才吞，没命中照旧交给世界选城）。
-            // 只认左键：右键是相机平移，压在「+1 年」上不该被当成跳年（Item 298 复核）。
-            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
-                    && AuiHud.controlTapped(
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))) {
-                    event.setCanceled(true);
-                    return;
-            }
-            // Item 299：瞄准态里左右键都归瞄准态（左键落点 / 右键取消）。
-            // 这一句必须放在面板 / 日志 / 控制条判定**之后**、相位门**之前**：面板上的点先给面板，
-            // 世界里的点才归瞄准态；近景段手势状态机整段不接管，不在这一拦就永远轮不到瞄准态。
-            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
-                    || event.getButton() == InputConstants.MOUSE_BUTTON_RIGHT) {
-                double aimGuiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-                double aimGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-                if (GodAim.tap(minecraft, aimGuiX, aimGuiY,
-                        event.getButton() == InputConstants.MOUSE_BUTTON_LEFT ? 0 : 1)) {
-                    // 这一下被瞄准态吃掉：别顺手再去点城 / 取消放置预览
+                if (left && GodAim.active()) {
+                    reset();
+                    if (GodAim.beginStroke(minecraft, aimGuiX, aimGuiY)) {
+                        godStrokeButtonDown = GodAim.strokeActive();
+                        leftPressConsumed = true;
+                        event.setCanceled(true);
+                        return;
+                    }
+                }
+                if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && GodAim.tap(minecraft, aimGuiX, aimGuiY, button)) {
+                    reset();
                     event.setCanceled(true);
                     return;
                 }
@@ -161,6 +147,11 @@ public final class SandboxInputHandler {
             return;
         }
         if (event.getAction() == InputConstants.RELEASE) {
+            boolean wasConsumed = left && leftPressConsumed;
+            if (left) {
+                leftPressConsumed = false;
+                endGodStroke();
+            }
             // Item 372：日志拖动把手松手 —— 落到最后指针位置并落盘记住，不交给相机手势。
             if (EventLogPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
                 EventLogPanel.moveDrag(
@@ -192,7 +183,15 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
-            if (pressedButton == null || pressedButton != event.getButton()) {
+            if (wasConsumed) {
+                event.setCanceled(true);
+                return;
+            }
+            if (pressedButton == null || pressedButton != button) {
+                return;
+            }
+            if (!gestureAllowed(minecraft)) {
+                reset();
                 return;
             }
             finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
@@ -210,6 +209,7 @@ public final class SandboxInputHandler {
         Minecraft minecraft = Minecraft.getInstance();
         // Item 409：上帝面板底部收纳条每帧采指针、做接近预测与弹出/收回动效（早于下面所有早退）。
         GodPanel.frame(minecraft);
+        sampleGodStroke(minecraft);
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
@@ -245,10 +245,16 @@ public final class SandboxInputHandler {
     }
 
     @SubscribeEvent
+    public static void onScreenOpening(ScreenEvent.Opening event) {
+        endGodStroke();
+    }
+
+    @SubscribeEvent
     public static void onKey(InputEvent.Key event) {
         if (event.getAction() != InputConstants.PRESS) {
             return;
         }
+        if (event.getKey() == GLFW.GLFW_KEY_H && event.getModifiers() == 0 && GodPanel.toggleHud()) return;
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && AreaSelectOverlay.pending()) {
             AreaSelectOverlay.cancel("Esc");
             reset();
@@ -332,26 +338,57 @@ public final class SandboxInputHandler {
 
     // ------------------------------------------------------------------ 手势状态机
 
-    /**
-     * 这一击落在上帝面板（Item 200）的按钮 / 分类 tab 上吗？落在就执行并返回 {@code true}。
-     *
-     * <p>坐标：鼠标位置是<b>窗口物理像素</b>，面板缓存的包围盒是 <b>GUI 逻辑像素</b>，
-     * 所以要过一遍 {@link CameraDragMath#windowToGui}（跟 {@link #pickAt} 同一套换算）。
-     * 换算不出来（窗口还没建好）就当没命中，交还原版。</p>
-     */
-    private static boolean godPanelTapped(Minecraft minecraft, int button) {
-        if (minecraft.screen != null || minecraft.level == null
-                || !SandboxDimension.isSandbox(minecraft.level)) {
-            return false;
+    /** 真人和注入点击先交给界面。只有真人按下可以开始拖动面板。 */
+    public static boolean tapHud(double guiX, double guiY, boolean allowDrag) {
+        return GodPanel.tap(guiX, guiY)
+                || EventLogPanel.handleClick(guiX, guiY)
+                || (allowDrag && EventLogPanel.beginDrag(guiX, guiY))
+                || SelectionPanel.handleFoldClick(guiX, guiY)
+                || (allowDrag && (SelectionPanel.beginDrag(guiX, guiY) || EventLogPanel.beginResize(guiX, guiY)))
+                || AuiHud.controlTapped(guiX, guiY);
+    }
+
+    /** 仅判断地图是否被遮挡，不调用任何按钮或拖拽回调。 */
+    static boolean godMapCovered(Minecraft minecraft, double guiX, double guiY) {
+        return !Double.isFinite(guiX) || !Double.isFinite(guiY) || guiX < 0 || guiY < 0
+                || guiX >= minecraft.getWindow().getGuiScaledWidth() || guiY >= minecraft.getWindow().getGuiScaledHeight()
+                || GodPanel.covers(guiX, guiY) || AuiHud.coversControls(guiX, guiY)
+                || inside(EventLogPanel.rootBox(), guiX, guiY) || inside(SelectionPanel.rootBox(), guiX, guiY)
+                || inside(AchievementListPanel.rootBox(), guiX, guiY);
+    }
+
+    private static boolean inside(Element.DOMRect box, double x, double y) {
+        return box != null && box.width > 0 && box.height > 0
+                && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+    }
+
+    /** 真鼠标两帧之间也可能划过面板，移动事件只结束手势，实际释放由采样负责。 */
+    public static void onPointerMove(long window, double windowX, double windowY) {
+        if (!godStrokeButtonDown || !GodAim.strokeActive()) {
+            return;
         }
-        if (button != InputConstants.MOUSE_BUTTON_LEFT) {
-            return false;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (window == minecraft.getWindow().getWindow() && !minecraft.mouseHandler.isMouseGrabbed()
+                && godMapCovered(minecraft, guiX(minecraft, windowX), guiY(minecraft, windowY))) {
+            endGodStroke();
         }
-        double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-        double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-        return GodPanel.tap(guiX, guiY);
+    }
+
+    private static void sampleGodStroke(Minecraft minecraft) {
+        if (!godStrokeButtonDown) {
+            return;
+        }
+        if (!GodAim.strokeActive() || !minecraft.isWindowActive()
+                || GLFW.glfwGetMouseButton(minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) {
+            endGodStroke();
+            return;
+        }
+        GodAim.continueStroke(minecraft, GodAim.mouseGuiX(minecraft), GodAim.mouseGuiY(minecraft));
+    }
+
+    private static void endGodStroke() {
+        godStrokeButtonDown = false;
+        GodAim.endStroke();
     }
 
     /** 手势只在「没开界面 + 沙盘 + 俯瞰段 + 不在过渡」里成立。 */
@@ -442,20 +479,15 @@ public final class SandboxInputHandler {
         if (wasDragging) {
             return;
         }
-        Minecraft aimMinecraft = Minecraft.getInstance();
+        Minecraft minecraft = Minecraft.getInstance();
+        if (GodPanel.covers(guiX(minecraft, x), guiY(minecraft, y))) {
+            return;
+        }
         if (SandboxDragButtons.clickSelectButton(pressed)) {
-            // Item 299：瞄准态里左键 = 按光标射线落点（不走点选城）
-            if (GodAim.tap(aimMinecraft, guiX(aimMinecraft, x), guiY(aimMinecraft, y), pressed)) {
-                return;
-            }
-            pickAt(aimMinecraft, x, y);
+            pickAt(minecraft, x, y);
             return;
         }
-        // 右键短按：瞄准态里先取消瞄准（Item 299）；否则取消放置预览（不点选、不平移）
-        if (GodAim.tap(aimMinecraft, guiX(aimMinecraft, x), guiY(aimMinecraft, y), pressed)) {
-            return;
-        }
-        com.yumo233.worldbox.client.setup.PlacementInput.cancelPreview();
+        PlacementInput.cancelPreview();
     }
 
     /** 窗口像素 → GUI 逻辑像素（横）。 */
@@ -472,6 +504,7 @@ public final class SandboxInputHandler {
 
     /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
     public static void reset() {
+        endGodStroke();
         pressedButton = null;
         dragging = false;
         simulated = false;
@@ -515,6 +548,17 @@ public final class SandboxInputHandler {
         ScreenProjector.Candidate hit = ScreenProjector.pick(candidates, guiX, guiY, PICK_RADIUS_PIXELS);
         if (hit == null) {
             select(SimSnapshot.SELECT_NONE, 0);
+            int[] point = GodAim.pick(camera, guiX, guiY);
+            var map = FarTerrainClient.heightmap();
+            if (point != null && map != null && snapshot.size() == map.size()) {
+                int x = point[0], z = point[1];
+                var site = RealmMap.site(map, x, z);
+                SimClientState.markSite(site);
+                if (minecraft.player != null) {
+                    minecraft.player.displayClientMessage(Component.translatable("worldbox.council.mark",
+                            x, z, CouncilPanel.siteBrief(site)), true);
+                }
+            }
         } else {
             select(hit.kind(), hit.id());
         }
@@ -525,7 +569,7 @@ public final class SandboxInputHandler {
         return hit != null;
     }
 
-    private static void select(int kind, int id) {
+    static void select(int kind, int id) {
         SimClientState.setLocalSelection(kind, id);
         PacketDistributor.sendToServer(new SimSelectPayload(kind, id));
     }
@@ -630,30 +674,31 @@ public final class SandboxInputHandler {
         return true;
     }
 
-    /**
-     * 模拟一次短按（GUI 逻辑像素 + GLFW 键号），走真手势状态机（按下 → 松开 → {@link #finishGesture}）。
-     *
-     * <p>云端脚手架的 {@code /api/input/tap} 只会发左键，瞄准态的「右键取消」没法从脚本那头按出来，
-     * 所以给 {@code /worldbox view aim} 留了这一个口子：它进的是和真人右键<b>同一个</b>
-     * {@code finishGesture} → {@link GodAim#tap} 分支，不是绕过产品逻辑直接改状态。</p>
-     */
+    /** 短按注入（GUI 逻辑像素 + GLFW 键号），包括脚手架缺少的右键。 */
     public static boolean debugTapButton(int button, double guiX, double guiY) {
         Minecraft minecraft = Minecraft.getInstance();
-        double wx = guiX * minecraft.getWindow().getScreenWidth()
-                / (double) minecraft.getWindow().getGuiScaledWidth();
-        double wy = guiY * minecraft.getWindow().getScreenHeight()
-                / (double) minecraft.getWindow().getGuiScaledHeight();
         reset();
-        if (!gestureAllowed(minecraft)) {
+        if (ViewTransition.active()) {
+            return false;
+        }
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
+            if (PlacementInput.placementActive(minecraft)) {
+                return PlacementInput.handleClick(guiX, guiY, button);
+            }
+            if (tapHud(guiX, guiY, false)) {
+                return true;
+            }
+        }
+        if (GodAim.tap(minecraft, guiX, guiY, button)) {
+            return true;
+        }
+        if (!gestureAllowed(minecraft) || !SandboxDragButtons.gestureButton(button)) {
             LOGGER.info("[worldbox] 短按注入 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));
             return false;
         }
+        double wx = guiXToWindow(minecraft, guiX);
+        double wy = guiYToWindow(minecraft, guiY);
         beginGesture(button, wx, wy);
-        if (pressedButton == null) {
-            reset();
-            LOGGER.info("[worldbox] 短按注入 button={} 未接管（不是左右键，交还原版）", button);
-            return false;
-        }
         finishGesture(button, wx, wy);
         return true;
     }
@@ -746,6 +791,7 @@ public final class SandboxInputHandler {
         if (minecraft.player == null) {
             return;
         }
+        endGodStroke();
         minecraft.player.setPos(city.x() + 0.5d, minecraft.player.getY(), city.z() + 0.5d);
         com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] G 切城 镜头跟到 #{}({},{}) 玩家=({},{})",
                 city.id(), city.x(), city.z(), Math.round(minecraft.player.getX()),

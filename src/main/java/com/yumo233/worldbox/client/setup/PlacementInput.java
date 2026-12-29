@@ -160,8 +160,8 @@ public final class PlacementInput {
         return true;
     }
 
-    /** 选点模式是否在接输入（包内可见：{@link PlacementInjectHook} 的注入回调要先过这道闸）。 */
-    static boolean placementActive(Minecraft minecraft) {
+    /** 开局选点的真人和注入输入共用同一判定。 */
+    public static boolean placementActive(Minecraft minecraft) {
         return minecraft.screen == null && minecraft.level != null
                 && SandboxDimension.isSandbox(minecraft.level)
                 && !ViewTransition.active()

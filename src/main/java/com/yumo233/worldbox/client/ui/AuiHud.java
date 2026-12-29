@@ -251,8 +251,15 @@ public final class AuiHud {
         }
         boolean compact = FieldLayout.measure((int) Math.round(statusDoc.getViewportSize().width()),
                 (int) Math.round(statusDoc.getViewportSize().height())).compact();
-        String phase = fieldPhase(snapshot, GameUiClientState.snapshot());
-        if (statusDoc.body != null) styleFlag(statusDoc.body, "wb-time-stopped", paused);
+        GameUiStatePayload game = GameUiClientState.snapshot();
+        String phase = fieldPhase(snapshot, game);
+        boolean ended = snapshot.phase() == SimSnapshot.PHASE_ENDED
+                || (game != null && game.phase() == GameUiStatePayload.PHASE_ENDED);
+        if (ended) ctlSpeedOpen = false;
+        if (statusDoc.body != null) {
+            styleFlag(statusDoc.body, "wb-time-stopped", paused);
+            styleFlag(statusDoc.body, "wb-round-ended", ended);
+        }
         if (compact) {
             speed = speedControlLabel(snapshot.speed());
             countdown = paused ? "–" : HudText.tr("worldbox.hud.field.seconds",
@@ -261,7 +268,8 @@ public final class AuiHud {
         // Item 412：折叠态先落到 DOM 上，再量命中框 —— 收起时 5 档不该进 CONTROL_BOXES。
         applySpeedMenuState();
         // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
-        refreshControlBoxes();
+        if (ended) CONTROL_BOXES.clear();
+        else refreshControlBoxes();
         ensureInputBridge();
         // 速度档点亮、剩余时长、悬停说明：三样都每帧对账，量不到就空着，不编数字。
         paintControlButtons(snapshot);
@@ -493,7 +501,7 @@ public final class AuiHud {
             }
             applyGuiScaleCompensation(document, path);
             applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
-            applyViewportTier(document, path, viewportWidth, viewportHeight);
+            applyViewportTier(document, path, viewportWidth, viewportHeight, hasSelection);
         }
     }
 
@@ -560,8 +568,7 @@ public final class AuiHud {
     private static final Map<Document, String> tierAppliedKey = new java.util.IdentityHashMap<>();
 
     /** HUD 字号档（Item 295）：不跟 MC 的 GUI 档位走，只看真实 GUI 视口高。 */
-    private static final int HUD_FONT_NORMAL = 13;
-    private static final int HUD_FONT_SMALL = 12;
+    private static final int HUD_FONT = 13;
     /** 小视口折行时保留的行数（城 4 行 / 军 3 行），其余折进 +N 角标。 */
     private static final int FOLD_KEEP_CITY = 4;
     private static final int FOLD_KEEP_ARMY = 3;
@@ -574,18 +581,20 @@ public final class AuiHud {
      * 却把 8 行藏了、+N 角标还照写 +7/+1。这里一律按预算模块的常量 + 真实视口高判，
      * 并把 {@code --wb-hud-font} 与 {@code body.wb-small-view} 一起下发，CSS 只认这两个口子。</p>
      */
-    private static void applyViewportTier(Document document, String path, int viewportWidth, int viewportHeight) {
+    private static void applyViewportTier(Document document, String path, int viewportWidth, int viewportHeight,
+                                          boolean hasSelection) {
         if (document.isDisposed()) {
             return;
         }
         boolean small = OverlayBudget.isSmallViewport(viewportWidth, viewportHeight);
-        int font = small ? HUD_FONT_SMALL : HUD_FONT_NORMAL;
+        int font = HUD_FONT;
         // Item 411：选中面板的折叠还取决于会话内的展开记忆（点过「+N」），展开态一变就要重算。
         boolean panelDoc = PANEL_PATH.equals(path);
         boolean panelExpanded = panelDoc && SelectionPanel.isFoldExpanded();
         // Item 415：动效开关也要进指纹，否则 motion off 时已挂过档的文档不会重挂 body 类。
         String key = viewportWidth + "x" + viewportHeight + "|" + font + "|m" + (hudMotion ? 1 : 0)
-                + (panelDoc ? "|x" + (panelExpanded ? 1 : 0) : "");
+                + (panelDoc ? "|x" + (panelExpanded ? 1 : 0) : "")
+                + (RoyalHud.PATH.equals(path) ? "|s" + hasSelection : "");
         if (key.equals(tierAppliedKey.get(document))) {
             return;
         }
@@ -595,16 +604,38 @@ public final class AuiHud {
             root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
             root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
             root.getStyle().setProperty("--wb-hud-font", font + "px");
-            // Item 411 验收补丁：展开态的最大高度。AUI 的 max-height 只认裸长度 / var()，
-            // 不能写 calc(100vh - 32px)；这里按真实 GUI 视口算好（顶边 26 + 底边留 6）。
-            root.getStyle().setProperty("--wb-sel-open-h", Math.max(0, viewportHeight - 32) + "px");
         }
         FieldLayout layout = FieldLayout.measure(viewportWidth, viewportHeight);
+        // 缩放切换时，AUI 可能沿用上个视口的 CSS 变量。直接更新尺寸，保留玩家拖动的坐标。
+        if (STATUS_PATH.equals(path)) {
+            setInline(document.getElementById("status"), "width", layout.ledgerWidth() + "px");
+        } else if (EVENTLOG_PATH.equals(path)) {
+            setInline(document.getElementById("eventlog"), "width", layout.reportWidth() + "px");
+        } else if (panelDoc) {
+            Element panel = document.getElementById("selpanel");
+            setInline(panel, "width", layout.selectionWidth() + "px");
+            setInline(panel, "max-height", layout.selectionLimit(panelExpanded) + "px");
+            setInline(document.getElementById("sel-details"), "max-height", layout.detailLimit(panelExpanded) + "px");
+        } else if (RoyalHud.PATH.equals(path)) {
+            Element throne = document.getElementById("wb-throne");
+            setInline(throne, "right", layout.throneRight(hasSelection) + "px");
+            setInline(throne, "top", layout.throneTop(hasSelection) + "px");
+            setInline(throne, "max-width", layout.throneWidth(hasSelection) + "px");
+            for (String id : List.of("wb-coronation", "wb-bulletin")) {
+                Element notice = document.getElementById(id);
+                setInline(notice, "left", layout.noticeLeft() + "px");
+                setInline(notice, "width", layout.noticeWidth() + "px");
+                setInline(notice, "top", layout.noticeTop() + "px");
+            }
+        }
         if (root != null) {
             root.getStyle().setProperty("--wb-ledger", layout.ledgerWidth() + "px");
             root.getStyle().setProperty("--wb-controls", layout.controlsWidth() + "px");
             root.getStyle().setProperty("--wb-rail-top", layout.railTop() + "px");
             root.getStyle().setProperty("--wb-rail-limit", layout.railLimit() + "px");
+            root.getStyle().setProperty("--wb-log-top", layout.reportTop() + "px");
+            root.getStyle().setProperty("--wb-log-width", layout.reportWidth() + "px");
+            root.getStyle().setProperty("--wb-sheet-width", layout.selectionWidth() + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -1495,6 +1526,11 @@ public final class AuiHud {
                 hintStyle == null ? "unset" : styleSafe(hintStyle.outlineColor),
                 "ctl-hint".equals(currentRevealFocus()) ? 1 : 0,
                 clampedProgressText(HINT_REVEAL.progress()), shadow);
+    }
+
+    /** 控制条命中区域，供按住地图工具经过 HUD 时拦下释放。 */
+    static boolean coversControls(double guiX, double guiY) {
+        return available() && SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) != null;
     }
 
     /**

@@ -1,21 +1,15 @@
 package com.yumo233.worldbox.client.ui;
 
 import java.util.List;
+import java.util.Locale;
 
-/**
- * 终局结算的数据契约（Item 304 只做界面，字段由机制侧 Item 302 产出）。
- *
- * <p>字段名<b>照契约原样</b>，一个都不许改：{@code kind} / {@code day} / {@code victorPolityId} /
- * {@code victorName} / {@code lastRivalPolityId} / {@code lastRivalName} / {@code topScore} /
- * {@code scoreboard[]} / {@code chronicle[]}。未结束时整份数据是 {@code null}
- * （见 {@link EndingClientState#ending()}），界面走空态。</p>
- *
- * <p>{@code kind} 只有两种：{@link #KIND_LAST_POLITY}（末国结算：只剩一国）与
- * {@link #KIND_TIME_UP}（时限到：按分数排名）。别的值界面当「不认识的结算」→ 空态，不猜。</p>
- */
+import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimEventKind;
+
+/** 一局结束后供榜单和年表显示的服务端结果。 */
 public record EndingData(
         String kind,
-        int day,
+        long day,
         int victorPolityId,
         String victorName,
         int lastRivalPolityId,
@@ -29,6 +23,25 @@ public record EndingData(
 
     /** 时限到：按积分排名的结算。 */
     public static final String KIND_TIME_UP = "TIME_UP";
+
+    /** 采用服务端冻结的名次与得分，重新进服也不从当前城市反推结果。 */
+    static EndingData from(SimEnding result) {
+        if (result == null || result.victorPolityId() <= 0) return null;
+        var scores = result.scoreboard().stream().map(row -> new ScoreRow(row.rank(), row.polityId(),
+                row.name(), row.score(), row.population(), row.cityCount())).toList();
+        var events = result.chronicle().stream().map(row -> new ChronicleRow(row.day(),
+                eventKey(row.kind()), row.polityId(), row.name())).toList();
+        return new EndingData(result.kind().name(), result.day(), result.victorPolityId(), result.victorName(),
+                result.lastRivalPolityId(), result.lastRivalName(), result.topScore(), scores, events);
+    }
+
+    private static final SimEventKind[] EVENTS = SimEventKind.values();
+
+    static String eventKey(int code) {
+        if (code < 0 || code >= EVENTS.length) return "";
+        SimEventKind kind = EVENTS[code];
+        return kind == SimEventKind.ALLIANCE_FORMED ? "alliance" : kind.name().toLowerCase(Locale.ROOT);
+    }
 
     public EndingData {
         scoreboard = scoreboard == null ? List.of() : List.copyOf(scoreboard);
@@ -46,6 +59,5 @@ public record EndingData(
     /** 积分榜一行：{@code rank / polityId / name / score / population / cityCount}。 */
     public record ScoreRow(int rank, int polityId, String name, int score, int population, int cityCount) {}
 
-    /** 年表一行：{@code day / kind / polityId / name}。{@code kind} 是事件类型串（由 302 定）。 */
-    public record ChronicleRow(int day, String kind, int polityId, String name) {}
+    public record ChronicleRow(long day, String kind, int polityId, String name) {}
 }

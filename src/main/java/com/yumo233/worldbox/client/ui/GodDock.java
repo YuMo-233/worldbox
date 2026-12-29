@@ -42,17 +42,14 @@ public final class GodDock {
     public static final long APPROACH_LATCH_MS = 400L;
 
     /** 弹出耗时（80–150 ms 区间内，§5）。 */
-    public static final int OPEN_MS = 90;
+    public static final int OPEN_MS = 130;
     /** 收回耗时（80–150 ms 区间内，§5）。 */
-    public static final int CLOSE_MS = 80;
+    public static final int CLOSE_MS = 125;
     /** 动效硬上限（§5）。 */
     public static final int HARD_CAP_MS = 200;
 
-    /**
-     * 收起时额外往下移的余量：面板根上方还有绝对定位的分类行（24+2）和回话行（~19+29），
-     * 只把根节点移到屏外还不够，得再下移 64 px 才保证这些浮层也完全离屏。
-     */
-    public static final double HIDE_CLEARANCE = 64.0;
+    /** 回执跟随动画隐藏，底板只需退出视口，额外预留描边与阴影。 */
+    public static final double HIDE_CLEARANCE = 4.0;
 
     private GodDock() {}
 
@@ -94,6 +91,12 @@ public final class GodDock {
     /** 指针在普通感应区里（悬停即弹出）。 */
     public static boolean inHotZone(double px, double py, GodPanelLayout.Box strip, int viewportHeight) {
         return inside(hotZone(strip, viewportHeight), px, py);
+    }
+
+    /** 只在面板露出时接管指针，包括工具间的空白。向下收起后必须让地图重新可点。 */
+    public static boolean overPanel(double px, double py, GodPanelLayout.Box placed, double progress) {
+        if (placed == null || progress <= 0) return false;
+        return inside(placed, px, py - dockShift(progress, placed.h()));
     }
 
     /** 指针在临时放大的走廊里。 */
@@ -175,8 +178,8 @@ public final class GodDock {
         return baseBottom - dockShift(progress, panelHeight);
     }
 
-    /** 小条是否显示：只有停靠可用且面板基本完全收起时才露小条。 */
+    /** 动画末端底板不足半条把手高时，直接交给收纳条，避免底缘空一帧。 */
     public static boolean stripVisible(boolean dockEnabled, double progress) {
-        return dockEnabled && progress <= 0.02;
+        return dockEnabled && progress <= 0.20;
     }
 }

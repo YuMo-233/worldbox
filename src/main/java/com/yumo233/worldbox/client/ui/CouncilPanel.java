@@ -7,6 +7,7 @@ import com.yumo233.worldbox.advisor.FieldBrief;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.ui.PlanDetailScreen;
 import com.yumo233.yumoai.ui.YumoAiUi;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -29,9 +30,29 @@ public final class CouncilPanel {
     private int nextRefresh;
     private String previousKey = "";
 
+    /** 明确指令未经过模型，不会触发历史轮数变化。 */
+    public static void showOrders() {
+        if (open != null) open.switchPage(CHAT);
+    }
+
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof PlanDetailScreen detail && mc.level != null && SandboxDimension.isSandbox(mc.level)) {
+            open = null;
+            Document doc = detail.getLinkedDocument();
+            String message = AdvisorClient.planStatus();
+            if (doc != null && !message.isBlank()) {
+                Element result = doc.getElementById("ya-detail-status");
+                if (result != null && !message.equals(result.getTextContent())) {
+                    result.setTextContent(message);
+                    boolean refused = message.startsWith("未") || message.contains("失败") || message.contains("结果未知");
+                    if (refused) result.getClassList().add("wb-rejected");
+                    else result.getClassList().remove("wb-rejected");
+                }
+            }
+            return;
+        }
         if (!(mc.screen instanceof YumoAiUi.ChatScreen screen) || mc.level == null
                 || !SandboxDimension.isSandbox(mc.level)) {
             open = null;
@@ -77,6 +98,12 @@ public final class CouncilPanel {
             }
             Element facts = panel.insertBefore(doc.createElement("div"), log);
             facts.setAttribute("id", "wb-facts");
+            for (int i = 0; i < 3; i++) {
+                Element cell = facts.appendChild(doc.createElement("div"));
+                cell.setAttribute("class", "wb-stat");
+                cell.appendChild(doc.createElement("span")).setAttribute("id", "wb-caption-" + i);
+                cell.appendChild(doc.createElement("span")).setAttribute("id", "wb-value-" + i);
+            }
             Element sheet = panel.insertBefore(doc.createElement("div"), log);
             sheet.setAttribute("id", "wb-brief");
             for (String id : new String[]{"wb-verdict", "wb-evidence"}) {
@@ -133,13 +160,43 @@ public final class CouncilPanel {
         int self = AdvisorClient.selfPolityId();
         int focus = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         SimSnapshot.CityInfo city = snapshot == null || focus <= 0 ? null : snapshot.city(focus);
-        String key = (snapshot == null ? "-" : String.valueOf(snapshot.day())) + "/" + self + "/" + focus;
+        int armyId = SimClientState.selectedKind() == SimSnapshot.SELECT_ARMY ? SimClientState.selectedId() : 0;
+        SimSnapshot.ArmyInfo army = snapshot == null || armyId <= 0 ? null : snapshot.army(armyId);
+        var site = SimClientState.markedSite();
+        String key = (snapshot == null ? "-" : String.valueOf(snapshot.day())) + "/" + self + "/" + focus + "/" + armyId + "/" + site;
         if (key.equals(previousKey) && snapshot == lastSnapshot) return;
         lastSnapshot = snapshot;
         previousKey = key;
+        var alerts = AdvisorClient.alerts();
+        String defense = alerts.isEmpty() ? tr("defense") : tr("urgent", alerts.size());
+        if (!defense.equals(tabs[2].getTextContent())) tabs[2].setTextContent(defense);
+        if (page == 2 && !alerts.isEmpty()) {
+            text("wb-scope", tr("realm"));
+            facts(snapshot, self, null);
+            var first = alerts.getFirst();
+            text("wb-verdict", first.message());
+            text("wb-evidence", first.advice() + alerts.stream().skip(1)
+                    .map(a -> "\n" + a.message() + " " + a.advice()).collect(java.util.stream.Collectors.joining()));
+            return;
+        }
+        if (site != null && (page == 0 || page == CHAT)) {
+            text("wb-scope", tr("point", site.x(), site.z()));
+            percent(0, tr("irrigation"), site.foodGain());
+            percent(1, tr("woods"), site.resources().woodlandPercent());
+            percent(2, tr("ore"), site.resources().mineralPercent());
+            if (page != CHAT) {
+                text("wb-verdict", siteBrief(site));
+                text("wb-evidence", tr(site.water() ? "shore" : "colony"));
+            }
+            return;
+        }
+        if (army != null && page != 1) {
+            armyBrief(snapshot, army, self);
+            return;
+        }
         String scope = city != null ? city.name() + " #" + city.id() : tr(self > 0 ? "realm" : "world");
         text("wb-scope", snapshot == null ? scope : tr("date", scope, snapshot.day()));
-        text("wb-facts", snapshot == null ? "" : facts(snapshot, self, city));
+        facts(snapshot, self, city);
         if (page == CHAT) return;
         String topic = city != null && page == 0 ? "city" : TOPICS[page];
         String brief = FieldBrief.describe(snapshot, self, topic, city == null ? 0 : city.id());
@@ -152,7 +209,53 @@ public final class CouncilPanel {
     private SimSnapshot lastSnapshot;
     private String lastReceipt = "";
 
-    private static String facts(SimSnapshot snapshot, int self, SimSnapshot.CityInfo focus) {
+    private void armyBrief(SimSnapshot snapshot, SimSnapshot.ArmyInfo army, int self) {
+        text("wb-scope", tr("date", tr("unit", army.id()), snapshot.day()));
+        metric(0, tr("strength"), army.strength());
+        metric(1, "X", army.x());
+        metric(2, "Z", army.z());
+        if (page == CHAT) return;
+        SimSnapshot.CityInfo home = snapshot.city(army.homeCityId());
+        SimSnapshot.CityInfo target = snapshot.city(army.targetCityId());
+        if (army.targetCityId() == 0 && army.marching()) {
+            text("wb-verdict", tr("caravan"));
+            text("wb-evidence", tr("escort"));
+            return;
+        }
+        text("wb-verdict", !army.marching() ? tr("hold") : target == null ? tr("missing")
+                : tr("march", target.name() + " #" + target.id()));
+        String origin = home != null && home.polityId() == army.polityId()
+                ? home.name() + " #" + home.id() : tr("unknown");
+        text("wb-evidence", tr("home", origin) + "　" + (self == army.polityId()
+                ? tr("example", army.id(), army.id()) : tr("foreign")));
+    }
+
+    static String siteBrief(com.yumo233.worldbox.advisor.CouncilSite site) {
+        if (site.water()) return tr("water");
+        String result = site.foodGain() > 0 ? tr("gain", site.foodGain()) : tr("dry");
+        if (site.resources().wallBonus() > 0) result += tr("timber");
+        if (site.resources().techIntervalDays(10) < 10) result += tr("rock");
+        return result;
+    }
+
+    private void percent(int index, String label, int value) {
+        text("wb-caption-" + index, label);
+        text("wb-value-" + index, value + "%");
+    }
+
+    private void metric(int index, String label, long value) {
+        text("wb-caption-" + index, label);
+        text("wb-value-" + index, Long.toString(value));
+    }
+
+    private void facts(SimSnapshot snapshot, int self, SimSnapshot.CityInfo focus) {
+        if (snapshot == null) {
+            for (int i = 0; i < 3; i++) {
+                text("wb-caption-" + i, "");
+                text("wb-value-" + i, "");
+            }
+            return;
+        }
         long population = 0, food = 0, garrison = 0;
         for (SimSnapshot.CityInfo c : snapshot.cities()) {
             if (focus == null ? self > 0 && c.polityId() != self : focus.id() != c.id()) continue;
@@ -160,7 +263,9 @@ public final class CouncilPanel {
             food += c.food();
             garrison += c.troops();
         }
-        return tr("facts", population, food, garrison);
+        metric(0, tr("population"), population);
+        metric(1, tr("food"), food);
+        metric(2, tr("guard"), garrison);
     }
 
     private void text(String id, String content) {

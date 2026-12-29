@@ -167,12 +167,14 @@ public final class SandboxCameraController {
         if (delta == 0.0D) {
             return;
         }
-        // item 258：光标压在选中面板上时滚轮翻面板（面板装不下的行只能滚出来），不动相机高度。
+        // HUD 文档本身不接收滚轮。先让最上方的卷轴处理，落在地图上才改相机高度。
         double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                 minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
         double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                 minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-        if (SelectionPanel.scrollWheel(guiX, guiY, delta)) {
+        if (EndingPanel.scrollWheel(guiX, guiY, delta)
+                || SelectionPanel.scrollWheel(guiX, guiY, delta)
+                || (net.minecraft.client.gui.screens.Screen.hasAltDown() && GodPanel.scrollBrush(delta))) {
             event.setCanceled(true);
             return;
         }

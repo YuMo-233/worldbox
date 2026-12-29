@@ -140,7 +140,7 @@ public final class EventLogPanel {
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.log()) {
+        if (snapshot == null || !snapshot.log() || EndingPanel.available()) {
             detach();
             return;
         }
@@ -203,7 +203,7 @@ public final class EventLogPanel {
         dragging = false;
         resizing = false;
         expandPending = false;
-        customHeight = null;
+        // 高度与行数、位置一起保留，关闭结算后重新按视口夹边。
         appliedHeight = Double.NaN;
         lastKey = "";
         generation = -1L;
@@ -337,7 +337,10 @@ public final class EventLogPanel {
                     String body = line(event);
                     setTextRaw(doc, "day-" + i, compact ? Long.toString(event.day())
                             : tr("worldbox.log.day_prefix", event.day()));
-                    setRichText(doc, "text-" + i, body);
+                    // 只压缩常驻战报，悬停详情仍使用包含所属王国的完整事件。
+                    String headline = "worldbox.log.city_founded".equals(event.messageKey()) && !event.params().isEmpty()
+                            ? tr("worldbox.log.founding_brief", event.params().getFirst()) : body;
+                    setRichText(doc, "text-" + i, headline);
                     rowTexts[i] = body;
                     String where = whereText(snapshot, event);
                     if (!where.equals(rowWhere[i])) {
@@ -677,6 +680,8 @@ public final class EventLogPanel {
 
     /** 一行左边那句「在哪 / 谁跟谁」：{@code 城名 · 国A 与 国B}（真交手的写「打」）。 */
     private static String whereText(SimSnapshot snapshot, SimSnapshot.EventInfo event) {
+        // 建城标题已经包含城名。
+        if ("worldbox.log.city_founded".equals(event.messageKey())) return "";
         String city = "—";
         if (event.x() != SimEvent.NO_POS && event.z() != SimEvent.NO_POS) {
             SimSnapshot.CityInfo hit = cityAt(snapshot, event.x(), event.z());

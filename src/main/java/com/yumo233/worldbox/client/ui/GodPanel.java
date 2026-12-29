@@ -25,6 +25,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
+import com.yumo233.worldbox.god.DisasterKind;
+import com.yumo233.worldbox.god.DisasterService;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodBrush;
 import com.yumo233.worldbox.god.GodRecents;
@@ -120,6 +122,7 @@ public final class GodPanel {
     /** 上一次 {@code refreshSettings} 读到的「名牌 / HUD」当前值（点一下开关时拿它取反）。 */
     private static boolean currentHud;
     private static boolean currentLabels;
+    private static boolean currentTerritory;
     /** 上一次打日志的「当前图层」指纹，变了才重打（面板点图层按钮时靠它出一行读数）。 */
     private static String layerDump = "";
     /** 上一次打日志的「12 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
@@ -128,8 +131,9 @@ public final class GodPanel {
     private static String hoverId = "";
     /** 名字条上一帧是不是画着的（用来在它淡到 0 时打一次性 {@code [god-toast] gone}）。 */
     private static boolean nameBarShown;
-    /** Item 386：上帝段的次级层（显示设置 + 笔刷档位）是否翻开。默认收起，点工具行「设置」翻开。 */
-    private static boolean secondaryOpen;
+    private enum Tray { POWERS, SETTINGS, MAP }
+    private static boolean allTools;
+    private static Tray tray = Tray.POWERS;
     /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
     private static String placementKey = "";
 
@@ -217,6 +221,18 @@ public final class GodPanel {
             detach();
             return;
         }
+        // 结算只暂停工具的显示和命中，保留选中分类、折叠与钉住状态。
+        if (EndingPanel.available()) {
+            if (attached && doc != null && doc.isActive()) {
+                setHidden(doc.getElementById("god"), true);
+                setHidden(doc.getElementById("god-strip"), true);
+                setHidden(doc.getElementById("god-tip"), true);
+                setHidden(doc.getElementById("god-aim"), true);
+                BOXES.clear();
+                attached = false;
+            }
+            return;
+        }
         // 结果包先取走：面板上一句没看完又被盖掉，是「旧了」，不算漏
         GodActionResultPayload echoed = GodActionResultPayload.poll();
         if (echoed != null && echoed.message() != null && !echoed.message().isEmpty()) {
@@ -235,15 +251,13 @@ public final class GodPanel {
 
     /**
      * {@code SandboxInputHandler} 收到左键（GUI 坐标）时调：点在面板上就执行并吃掉这一下。
-     *
-     * <p><b>3D（近景）段：点的是快捷栏格子</b>。格子本身就是「选中」这个动作，点在**当前选中**
-     * 那一格上才真正执行（对应原版「数字键选中、左键触发这个键位」）；点在别的格子上只改选中。
-     * <p><b>沙盒俯瞰段：</b>就是原来的按钮 / 分类 tab，点哪个执行哪个。</p>
+     * 快捷栏和工具格只负责选中，施放由地图接收的左键负责。
      *
      * @return 命中并执行了返回 {@code true}（调用方不该再触发相机平移 / 城点选）；
      *        点在面板外面返回 {@code false}
      */
     public static boolean tap(double guiX, double guiY) {
+        if (EndingPanel.available()) return false;
         if (!attached || doc == null || !doc.isActive()) {
             LOGGER.info("[worldbox] [god-tap] x={} y={} 面板不在（attached={} doc={}）",
                     fmt(guiX), fmt(guiY), attached, doc != null);
@@ -257,10 +271,9 @@ public final class GodPanel {
         LOGGER.info("[worldbox] [god-tap] x={} y={} full={} boxes={} hit={}",
                 fmt(guiX), fmt(guiY), full, BOXES.size(), id == null ? "-" : id);
         if (id == null) {
-            return false;
+            return covers(guiX, guiY);
         }
-        // Item 295：折叠开关（小屏四块挤一起时先把分类 + 能力格收起来，只留设置栏与回话）
-        if (id.equals("god-collapse")) {
+        if (id.equals("god-collapse") || id.equals("god-expand")) {
             toggleCollapsed();
             return true;
         }
@@ -271,15 +284,7 @@ public final class GodPanel {
         }
         lastActionId = id;
         if (id.startsWith("god-slot-")) {
-            // 快捷栏这一格只有一个编号：协议口（0 起）与 DOM id 用的是同一个号，
-            // god_hitbox / DOM 回退 / activate 三处都按这一个号走（见 slotDomId）。
-            int index = slotIndexOf(id);
-            // Item 363：选中态只有一份（GodSelection）——点当前选中那一格才执行，点别格只改选中
-            if (index >= 0 && index < slotIds.size() && GodSelection.isSelected(slotIds.get(index))) {
-                activate(id);
-                return true;
-            }
-            selectSlot(index);
+            selectSlot(slotIndexOf(id));
             return true;
         }
         activate(id);
@@ -309,6 +314,7 @@ public final class GodPanel {
      * @return 这次选择有没有真的动（没动就没必要重打日志 / 重排）
      */
     public static boolean selectSlot(int index) {
+        if (EndingPanel.available()) return false;
         if (index < 0 || index >= GodRecents.SLOTS || index >= slotIds.size()) {
             // 空格（顺序还没到 9 条）不让它选中：选了个没格子的位置，用户看到的还是上一句
             return false;
@@ -337,6 +343,8 @@ public final class GodPanel {
      * @return 选中态有没有真的变
      */
     private static boolean selectKind(GodActionKind kind, String source, int slotIndex) {
+        tray = Tray.POWERS;
+        if (!source.equals("panel")) allTools = false;
         boolean changed = GodSelection.select(kind.id());
         boolean groupSwitch = kind.group() != activeGroup;
         if (groupSwitch) {
@@ -379,9 +387,14 @@ public final class GodPanel {
         return doc != null && doc.isActive() ? doc : null;
     }
 
+    /** 图例在工具展开前就留出整块落点，避免弹出首帧覆盖撤销键。 */
+    static Box dockFootprint() {
+        return visible() && dockEnabled ? lastPlaced : null;
+    }
+
     /** 面板根元素可见没（显隐判据的证据行，门禁读它）。 */
     public static boolean visible() {
-        if (doc == null || !doc.isActive()) {
+        if (!attached || doc == null || !doc.isActive()) {
             return false;
         }
         Element root = doc.getElementById("god");
@@ -457,7 +470,7 @@ public final class GodPanel {
         out.append(" | ");
         int mark = out.length();
         for (GodActionKind kind : GodActionKind.values()) {
-            if (kind.group() != activeGroup) {
+            if (!inGrid(kind)) {
                 continue;
             }
             appendKindLabel(out, kind);
@@ -600,6 +613,10 @@ public final class GodPanel {
         hoverId = "";
         inventoryPanelShown = false;
         NAME_BAR.clear();
+        tray = Tray.POWERS;
+        allTools = false;
+        collapsed = false;
+        GodAim.clear();
         probeTicks = 0;
         resetDockState();
         // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
@@ -664,9 +681,7 @@ public final class GodPanel {
         }
         if (godActions && full) {
             refreshVisibility(citySelected);
-        }
-        // Item 313：笔刷档位的选中色跟能力格一起刷（近景只画快捷栏时不刷，那时整行也藏着）。
-        if (godActions && full) {
+            refreshDesk(citySelected);
             refreshBrush();
         }
         // Item 295：回话行不再只在完整面板里刷。近景（3D）段点失败也必须出一行字 ——
@@ -688,6 +703,9 @@ public final class GodPanel {
         }
         // 悬停名与名字条都排在最后：它们要读刚算好的命中框与落点
         refreshHover(full && godActions);
+        if (!GodAim.active() || !godActions || Minecraft.getInstance().screen != null) {
+            setHidden(doc.getElementById("god-aim"), true);
+        }
         refreshNameBar(godActions && near && !full);
     }
 
@@ -701,11 +719,10 @@ public final class GodPanel {
      * @param full 画完整版（分类 + 能力格 + 回话）而不是只画快捷栏
      */
     private static void refreshMode(boolean full, boolean godActions) {
-        // Item 363：完整面板（俯瞰 / 背包上挂的那块）沿用详情面板的宽度约束（.wb-god-detail：
-        // 能力格 4 列换行、最大 172px），近景单条快捷栏时摘掉，面板才不会横到整屏。
+        // 俯瞰与背包显示完整工具栏，近景只保留九格快捷栏。
         Element root = doc.getElementById("god");
         if (root != null) {
-            if (full) {
+            if (full || !godActions) {
                 root.getClassList().remove("wb-god-belt");
                 root.getClassList().add("wb-god-detail");
             } else {
@@ -714,80 +731,64 @@ public final class GodPanel {
                 else root.getClassList().remove("wb-god-belt");
             }
         }
-        // 近景单条快捷栏不算「完整面板」：次级层跟着收起来，免得从俯瞰切近景时还挂着没合上的设置。
-        if (!full) {
-            secondaryOpen = false;
-        }
-        // Item 386：主视图只留「分类行 + 能力格/工具行」两行；显示设置与笔刷档位收进次级层
-        // （god-settings / god-brush），上帝段默认收起，点工具行「设置」翻开；非上帝段始终展开。
-        setHidden(doc.getElementById("god-main"), !godActions || !full);
+        boolean tools = godActions && full;
+        if (!tools || collapsed) tray = Tray.POWERS;
+        boolean expanded = tools && !collapsed;
+        boolean powers = expanded && tray == Tray.POWERS;
+        setHidden(doc.getElementById("god-tools"), !expanded);
+        setHidden(doc.getElementById("god-expand"), !tools || !collapsed);
+        setHidden(doc.getElementById("god-main"), !powers);
         setHidden(doc.getElementById("god-bar"), !godActions || full);
-        setHidden(doc.getElementById("god-cats"), !godActions || !full);
-        setHidden(doc.getElementById("god-grid"), !godActions || !full);
-        setHidden(doc.getElementById("god-settings"), godActions && !secondaryOpen);
-        // Item 313：笔刷三行跟能力格同进同出；次级层合上（secondaryOpen=false）时先藏笔刷。
-        setHidden(doc.getElementById("god-brush"), (!godActions || !full) || !secondaryOpen);
-        setHidden(doc.getElementById("god-settings-toggle"), !godActions);
-        Element settingsToggle = doc.getElementById("god-settings-toggle");
-        if (settingsToggle != null) {
-            if (secondaryOpen) {
-                settingsToggle.getClassList().add("wb-selected");
-            } else {
-                settingsToggle.getClassList().remove("wb-selected");
-            }
+        setHidden(doc.getElementById("god-settings"), godActions && (!expanded || powers));
+        setHidden(doc.getElementById("god-settings-layers"), godActions && tray != Tray.MAP);
+        setHidden(doc.getElementById("god-settings-toggles"), godActions && tray != Tray.SETTINGS);
+        setHidden(doc.getElementById("god-return"), !godActions);
+        setHidden(doc.getElementById("god-toggle-motion"), !godActions);
+        if (root != null) {
+            Size viewport = doc.getViewportSize();
+            Box chat = llmPanelBox();
+            double space = viewport.width() - (chat == null ? 0 : chat.right() + GodPanelLayout.GAP);
+            boolean roomy = expanded && space >= 638 && viewport.height() >= 380;
+            boolean narrow = expanded && viewport.width() < 388;
+            toggleClass(root, "wb-god-roomy", roomy);
+            toggleClass(root, "wb-god-narrow", narrow);
+            toggleClass(root, "wb-god-collapsed", tools && collapsed);
+            toggleClass(root, "wb-god-display", !godActions);
+            toggleClass(root, "wb-god-all", allTools);
+            setHidden(doc.getElementById("god-count"), !roomy);
+            if (roomy) setText(doc.getElementById("god-count"), HudText.tr("worldbox.god.tools.count", GodActionKind.values().length));
         }
+        setLayerSelected("god-map-toggle", tray == Tray.MAP);
+        setLayerSelected("god-settings-toggle", tray == Tray.SETTINGS);
         // Item 295：回话行只跟「有没有上帝权限」走，不跟「是不是完整面板」走（近景也要看得见）。
-        setHidden(doc.getElementById("god-msg"), !godActions);
+        setHidden(doc.getElementById("god-msg"), !godActions || message.isEmpty());
         // Item 409：小条只在完整上帝面板 & 上帝段里由 updateDock 控制显隐；其余形态先藏掉。
         if (!godActions || !full) {
             setHidden(doc.getElementById("god-strip"), true);
         }
     }
 
-    /**
-     * 显示设置栏（Item 249）：对所有人开，跟 godActions 无关。三个子块：
-     * <ul>
-     *   <li>图层三选一（{@code god-layer-*}）：点一下把 {@link MapLayerMode} 切到王国 / 联盟 / 战争，纯客户端本地状态；</li>
-     *   <li>图例（{@code god-layer-legend}）：当前图层要画什么，行数与 {@link MapLayerHud#writeLegend} 同口径；</li>
-     *   <li>名牌 / HUD 开关（{@code god-toggle-*}）：发 {@link SimUiFlagPayload} 给服务端，改的是个人设置。</li>
-     * </ul>
-     */
+    /** 文明分类切换地图着色和名牌。图例只在地图右下方画一次。 */
     private static void refreshSettings(SimSnapshot snapshot) {
-        // ── 图层三选一：高亮当前档位 ──
-        setLayerSelected("god-layer-kingdom", MapLayerMode.current() == MapLayerMode.KINGDOM);
-        setLayerSelected("god-layer-alliance", MapLayerMode.current() == MapLayerMode.ALLIANCE);
-        setLayerSelected("god-layer-war", MapLayerMode.current() == MapLayerMode.WAR);
-
-        // ── 图例：跟沙盘 HUD 那条图层 HUD 同一套名册（WAR 出战争行、ALLIANCE 出联盟行）──
-        Element legend = doc.getElementById("god-layer-legend");
-        int legendRows = 0;
-        if (legend != null) {
-            MapLayerColors colors = MapLayerColors.current(snapshot);
-            List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
-            legendRows = rows.size();
-            legend.setTextContent("");
-            if (rows.isEmpty()) {
-                legend.getClassList().add("wb-hidden");
-            } else {
-                legend.getClassList().remove("wb-hidden");
-                MapLayerHud.appendRows(doc, legend, rows);
-            }
-        }
-
-        // ── 名牌 / HUD 开关高亮：快照自带个人设置，直接读（跟沙盘 HUD 同一份值）──
         currentHud = snapshot.hud();
         currentLabels = snapshot.labels();
-        setToggleOn("god-toggle-hud", currentHud);
-        setToggleOn("god-toggle-labels", currentLabels);
-
-        // ── 日志：只打「图层 / 图例行数 / 开关」一行，档位没变就不打（跟图例那套指纹同口径）──
-        String layer = MapLayerMode.current().id();
-        String toggles = (snapshot.hud() ? "hud=1" : "hud=0") + "labels=" + (snapshot.labels() ? "1" : "0");
-        String dump = layer + "|" + toggles;
+        currentTerritory = snapshot.territory();
+        setLayerSelected("god-layer-terrain", !currentTerritory);
+        for (MapLayerMode mode : List.of(MapLayerMode.KINGDOM, MapLayerMode.ALLIANCE, MapLayerMode.WAR, MapLayerMode.STRATEGIC)) {
+            setLayerSelected("god-layer-" + mode.id(), currentTerritory && MapLayerMode.current() == mode);
+        }
+        setText(doc.getElementById("god-toggle-labels"), HudText.tr(currentLabels
+                ? "worldbox.god.toggle.labels" : "worldbox.god.toggle.showLabels"));
+        setText(doc.getElementById("god-toggle-motion"), HudText.tr(dockMotion
+                ? "worldbox.god.tools.motion.off" : "worldbox.god.tools.motion.on"));
+        setLayerSelected("god-toggle-motion", !dockMotion);
+        String layer = currentTerritory ? MapLayerMode.current().id() : "terrain";
+        String dump = layer + "|" + currentHud + "|" + currentLabels;
         if (!dump.equals(layerDump)) {
             layerDump = dump;
+            int rows = MapLayerLegend.rows(snapshot, MapLayerColors.current(snapshot)).size();
             WorldBoxMod.LOGGER.info("[worldbox] [godpanel] mode=display layer={} legendRows={} hud={} labels={}",
-                    layer, legendRows, snapshot.hud(), snapshot.labels());
+                    layer, rows, currentHud, currentLabels);
         }
     }
 
@@ -804,18 +805,6 @@ public final class GodPanel {
         }
     }
 
-    /** 开关按钮按当前值加 / 去 {@code wb-on}。 */
-    private static void setToggleOn(String id, boolean on) {
-        Element element = doc.getElementById(id);
-        if (element == null) {
-            return;
-        }
-        if (on) {
-            element.getClassList().add("wb-on");
-        } else {
-            element.getClassList().remove("wb-on");
-        }
-    }
 
     // ---------------------------------------------------------------- Item 313 笔刷档位
 
@@ -858,21 +847,71 @@ public final class GodPanel {
                 sent.radius(), sent.amount());
     }
 
-    /**
-     * 选中一个笔刷档；{@code 0} = 这一档跟随服务端自定义档（{@link GodBrush#custom()}）。
-     *
-     * <p>回话行把<b>真正会生效的数</b>写出来（自定义档当下是多少也一并显示），
-     * 玩家选完不用再敲一条指令确认。</p>
-     */
+    /** 和点击共用外框，防止鼠标放在工具上时仍在下方画地图落点。 */
+    static boolean covers(double x, double y) {
+        if (!attached || doc == null || !doc.isActive()) return false;
+        if (GodDock.overPanel(x, y, lastPlaced, dockEnabled ? dockProgress : 1.0)) return true;
+        if (!dockEnabled || lastPlaced == null || !GodDock.stripVisible(true, dockProgress)) return false;
+        Size size = doc.getViewportSize();
+        return size != null && GodDock.inside(GodDock.stripBox(lastPlaced,
+                (int) Math.round(size.width()), (int) Math.round(size.height())), x, y);
+    }
+
+    /** 关闭界面会连同面板一起卸下，恢复键不能依赖面板仍挂在文档树上。 */
+    static boolean toggleHud() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.level == null || !SandboxDimension.isSandbox(mc.level)
+                || EndingPanel.available()) return false;
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) return false;
+        if (snapshot.hud()) GodAim.cancel();
+        sendFlag("hud", !snapshot.hud());
+        return true;
+    }
+
+    /** 预览跟随地图光标，收起工具栏不影响它。 */
+    static void aimLabel(Box bounds, String text) {
+        if (doc == null || !doc.isActive()) return;
+        Element tip = doc.getElementById("god-aim");
+        if (tip == null) return;
+        Size size = doc.getViewportSize();
+        if (!attached || bounds == null || size == null || !godActions) {
+            setHidden(tip, true);
+            return;
+        }
+        setText(doc.getElementById("god-aim-title"), text);
+        setHidden(tip, false);
+        Element.DOMRect rect = tip.getBoundingClientRect();
+        double w = rect == null || rect.width < 1 ? 188 : rect.width;
+        double h = rect == null || rect.height < 1 ? 44 : rect.height;
+        double limit = lastPlaced != null && (!dockEnabled || dockProgress > 0.0)
+                ? lastPlaced.y() : size.height() - GodDock.STRIP_HEIGHT;
+        Box spot = GodHover.aimBox(bounds, w, h, size.width(), size.height(), limit);
+        if (spot != null) {
+            setStyle(tip, "left", Math.round(spot.x()) + "px");
+            setStyle(tip, "top", Math.round(spot.y()) + "px");
+        }
+    }
+
+    /** 瞄准地形时，Alt + 滚轮只选笔刷，首尾不循环。 */
+    static boolean scrollBrush(double delta) {
+        if (!godActions || EndingPanel.available() || delta == 0) return false;
+        if (!GodAim.sculpting() && !(tray == Tray.POWERS && brushVisible() && dockProgress > 0.99 && fullPanel())) return false;
+        brushRadius = GodBrush.nextRadius(brushRadius, delta > 0);
+        return true;
+    }
+
     private static void selectBrush(int radius, int amount) {
         brushRadius = radius;
         brushAmount = amount;
-        GodBrush custom = GodBrush.custom();
-        message = "笔刷：半径 "
-                + (radius > 0 ? Integer.toString(radius) : "自定义(" + custom.radius() + ")")
-                + " · 强度 "
-                + (amount > 0 ? Integer.toString(amount) : "自定义(" + custom.amount() + ")");
+        showTray(Tray.POWERS);
+    }
+
+    private static void showTray(Tray next) {
+        tray = next;
+        message = "";
         messageOk = true;
+        boxesDump = "";
     }
 
     /** {@code god-brush-r-24} 尾巴上的数 → 24；认不出来给 0（当成没选，什么都不改）。 */
@@ -935,7 +974,7 @@ public final class GodPanel {
                 continue;
             }
             String id = i < recents.size() ? recents.get(i) : "";
-            boolean on = !id.isEmpty() && GodSelection.isSelected(id);
+            boolean on = !id.isEmpty() && id.equals(GodAim.actionId());
             if (on) {
                 slot.getClassList().add("wb-god-slot-on");
             } else {
@@ -987,18 +1026,79 @@ public final class GodPanel {
         }
     }
 
-    /**
-     * 完整版：tab 高亮 + 能力格露出；需要城的两枚在没选中时置灰（仍可见）。
-     *
-     * @param citySelected 当前是不是选中了某座城（决定两枚需城能力是否置灰）
-     */
+    private static boolean inGrid(GodActionKind kind) {
+        return allTools || kind.group() == activeGroup;
+    }
+
+    private static void toggleClass(Element el, String name, boolean on) {
+        if (on) el.getClassList().add(name);
+        else el.getClassList().remove(name);
+    }
+
+    private static GodActionKind heldTool() {
+        GodActionKind kind = GodActionKind.fromId(GodAim.actionId());
+        return kind != null && inGrid(kind) ? kind : null;
+    }
+
+    private static boolean brushVisible() {
+        GodActionKind held = heldTool();
+        return held == null ? !allTools && activeGroup == GodActionKind.Group.TERRAIN : GodStroke.terrain(held);
+    }
+
+    /** 台面只解释实际生效的参数。天罚显示服务端半径，不能误用地形笔刷。 */
+    private static void refreshDesk(boolean citySelected) {
+        GodActionKind kind = heldTool();
+        boolean brush = brushVisible();
+        boolean step = brush && kind != GodActionKind.SCULPT_FLATTEN;
+        setHidden(doc.getElementById("god-brush"), !brush);
+        setHidden(doc.getElementById(BRUSH_CUSTOM_ID), !brush);
+        setHidden(doc.getElementById("god-brush-amount"), !step);
+        setHidden(doc.getElementById("god-notes"), brush);
+        String title = kind == null ? HudText.tr(brush ? "worldbox.god.tools.terrain" : "worldbox.god.tools.ready")
+                : HudText.tr("worldbox.god.tools.active", HudText.tr("worldbox.god.action." + kindKey(kind.id())));
+        setText(doc.getElementById("god-desk-title"), title);
+        if (brush) {
+            setText(doc.getElementById("god-radius-title"), brushRadius > 0
+                    ? HudText.tr("worldbox.god.brush.radius", brushRadius) : HudText.tr("worldbox.god.brush.server"));
+            setText(doc.getElementById("god-brush-height"), !step ? HudText.tr("worldbox.god.brush.flat")
+                    : brushAmount > 0 ? HudText.tr("worldbox.god.brush.amount", brushAmount) : HudText.tr("worldbox.god.brush.custom"));
+            return;
+        }
+        DisasterKind disaster = kind == null ? null : switch (kind) {
+            case DISASTER_FIRE -> DisasterKind.FIRE;
+            case DISASTER_PLAGUE -> DisasterKind.PLAGUE;
+            case DISASTER_QUAKE -> DisasterKind.QUAKE;
+            default -> null;
+        };
+        String effect = kind == null ? "pick" : switch (kind) {
+            case DISASTER_FIRE -> "fire";
+            case DISASTER_PLAGUE -> "plague";
+            case DISASTER_QUAKE -> "quake";
+            case SETTLE -> "settle";
+            case ORDER_ATTACK -> "attack";
+            case ORDER_EXPAND -> "expand";
+            case VIEW_GOD_ON -> "on";
+            case VIEW_GOD_OFF -> "off";
+            case SCULPT_UNDO -> "undo";
+            default -> "terrain";
+        };
+        setText(doc.getElementById("god-effect"), HudText.tr("worldbox.god.tools." + effect));
+        String scope = disaster != null ? HudText.tr("worldbox.god.tools.impact", DisasterService.defaultRadius(disaster))
+                : kind != null && kind.needsCity() ? HudText.tr(citySelected ? "worldbox.god.tools.city" : "worldbox.god.tools.need_city") : "";
+        setText(doc.getElementById("god-range"), scope);
+        setText(doc.getElementById("god-gesture"), kind == null ? "" : HudText.tr(GodStroke.usesPoint(kind)
+                ? "worldbox.god.tools.drag" : "worldbox.god.tools.direct"));
+        setHidden(doc.getElementById("god-release"), kind == null);
+    }
+
     private static void refreshVisibility(boolean citySelected) {
+        toggleClass(doc.getElementById("god-cat-all"), "wb-god-cat-on", allTools);
         for (GodActionKind.Group group : GodActionKind.Group.values()) {
             Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
             if (cat == null) {
                 continue;
             }
-            if (group == activeGroup) {
+            if (!allTools && group == activeGroup) {
                 cat.getClassList().add("wb-god-cat-on");
             } else {
                 cat.getClassList().remove("wb-god-cat-on");
@@ -1009,13 +1109,13 @@ public final class GodPanel {
             if (cell == null) {
                 continue;
             }
-            if (kind.group() == activeGroup) {
+            if (inGrid(kind)) {
                 cell.getClassList().remove("wb-hidden");
             } else {
                 cell.getClassList().add("wb-hidden");
             }
             // Item 363：三处共用的选中态——当前选中的能力格亮出来（跟快捷栏金边同一套语义）
-            if (GodSelection.isSelected(kind.id())) {
+            if (kind.id().equals(GodAim.actionId())) {
                 cell.getClassList().add("wb-god-cell-on");
             } else {
                 cell.getClassList().remove("wb-god-cell-on");
@@ -1060,20 +1160,10 @@ public final class GodPanel {
         }
     }
 
-    /**
-     * 把这一帧可点的包围盒存下来给 {@link #tap} 用（GUI 坐标，zoom 已补偿）。
-     */
     /** Item 295：折叠开关。收起 / 展开分类 + 能力格，只留设置栏与回话行。 */
     private static void toggleCollapsed() {
         collapsed = !collapsed;
-        Element root = doc == null ? null : doc.getElementById("god");
-        if (root != null) {
-            if (collapsed) {
-                root.getClassList().add("wb-god-collapsed");
-            } else {
-                root.getClassList().remove("wb-god-collapsed");
-            }
-        }
+        tray = Tray.POWERS;
         // 面板高度是内容撑出来的：折叠一开一关高度就变，落位与命中框都得重算一遍。
         placementKey = "";
         boxesDump = "";
@@ -1138,55 +1228,45 @@ public final class GodPanel {
             double shift = dockNow ? GodDock.dockShift(dockProgress, lastPlaced.h()) : 0.0;
             dy = lastPlaced.y() + shift - rootRect.y;
         }
-        // 显示设置栏（Item 249）：图层三选一 + 名牌 / HUD 开关，对所有人可点，
-        // 跟 godActions 无关；图例只是读数，不给命中框。Item 386：上帝段里收进次级层，
-        // 合上时干脆不收框（子节点没有 wb-hidden，光靠 addBox 跳不过去）。
-        boolean settingsShown = !godActions || secondaryOpen;
-        if (settingsShown) {
-            addBox("god-layer-kingdom", doc.getElementById("god-layer-kingdom"), dx, dy);
-            addBox("god-layer-alliance", doc.getElementById("god-layer-alliance"), dx, dy);
-            addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
-            addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
-            addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
-            addBox("god-btn-tutorial", doc.getElementById("god-btn-tutorial"), dx, dy);
+        // 子节点在父容器收起时仍可能保留旧矩形，只登记当前页。
+        if (!godActions || tray == Tray.MAP) {
+            for (String id : List.of("terrain", "kingdom", "alliance", "war", "strategic")) {
+                String key = "god-layer-" + id;
+                addBox(key, doc.getElementById(key), dx, dy);
+            }
         }
-        // Item 386：工具行（设置 / 折叠）只在完整上帝面板里画，命中框跟着显隐走。
-        if (godActions && full) {
-            addBox("god-collapse", doc.getElementById("god-collapse"), dx, dy);
-            addBox("god-settings-toggle", doc.getElementById("god-settings-toggle"), dx, dy);
-            addBox("god-pin", doc.getElementById("god-pin"), dx, dy);
+        if (!godActions || tray == Tray.SETTINGS) {
+            for (String id : List.of("god-toggle-hud", "god-toggle-labels", "god-btn-tutorial", "god-toggle-motion")) {
+                addBox(id, doc.getElementById(id), dx, dy);
+            }
         }
-        if (!godActions) {
-            // 没上帝权限：上帝段的节点还挂在 DOM 上但全挂了 wb-hidden，addBox 自己会跳过；
-            // 这里直接不收，免得白跑一遍 getBoundingClientRect。
-        } else if (!full) {
+        if (godActions && full && !collapsed) {
+            for (String id : List.of("god-pin", "god-collapse", "god-map-toggle", "god-settings-toggle")) {
+                addBox(id, doc.getElementById(id), dx, dy);
+            }
+            if (tray != Tray.POWERS) addBox("god-return", doc.getElementById("god-return"), dx, dy);
+            else {
+                for (GodActionKind.Group group : GodActionKind.Group.values()) {
+                    String key = "cat-" + group.htmlSuffix();
+                    addBox(key, doc.getElementById("god-" + key), dx, dy);
+                }
+                addBox("cat-all", doc.getElementById("god-cat-all"), dx, dy);
+                for (GodActionKind kind : GodActionKind.values()) {
+                    if (inGrid(kind)) addBox(kind.htmlId(), doc.getElementById(kind.htmlId()), dx, dy);
+                }
+                if (brushVisible()) {
+                    for (int r : GodBrush.RADIUS_PRESETS) addBox(brushRadiusId(r), doc.getElementById(brushRadiusId(r)), dx, dy);
+                    if (heldTool() != GodActionKind.SCULPT_FLATTEN) {
+                        for (int a : GodBrush.AMOUNT_PRESETS) addBox(brushAmountId(a), doc.getElementById(brushAmountId(a)), dx, dy);
+                    }
+                    addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
+                }
+            }
+        } else if (godActions && full) {
+            addBox("god-expand", doc.getElementById("god-expand"), dx, dy);
+        } else if (godActions) {
             for (int i = 0; i < slotIds.size() && i < GodRecents.SLOTS; i++) {
                 addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
-            }
-        } else {
-            for (GodActionKind.Group group : GodActionKind.Group.values()) {
-                Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
-                addBox("cat-" + group.htmlSuffix(), cat, dx, dy);
-            }
-            for (GodActionKind kind : GodActionKind.values()) {
-                if (kind.group() != activeGroup) {
-                    continue;
-                }
-                Element cell = doc.getElementById(kind.htmlId());
-                // 命中框用页面 id：跟 DOM 同一串，云端脚本 grep 一眼对得上，不用背协议值
-                addBox(kind.htmlId(), cell, dx, dy);
-            }
-            // Item 313：笔刷档位（半径一行 / 强度一行 / 自定义一行）。跟能力格一样按页面 id 收框，
-            // 云端脚本照 `[worldbox] [god-hitbox] god-brush-r-24 cx=…` 就能点。
-            // Item 386：笔刷收进次级层，次级层合上（settingsShown=false）时不收框。
-            if (settingsShown) {
-                for (int radius : GodBrush.RADIUS_PRESETS) {
-                    addBox(brushRadiusId(radius), doc.getElementById(brushRadiusId(radius)), dx, dy);
-                }
-                for (int amount : GodBrush.AMOUNT_PRESETS) {
-                    addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
-                }
-                addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
             }
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
@@ -1221,15 +1301,14 @@ public final class GodPanel {
             probeTicks--;
         }
         String id = full ? hoveredCellId() : null;
-        GodActionKind kind = id == null ? null : GodActionKind.fromHtmlId(id);
-        Box cell = kind == null ? null : boxById(id);
+        String name = hoverText(id);
+        Box cell = name == null ? null : boxById(id);
         Size viewport = doc.getViewportSize();
         if (cell == null || viewport == null) {
             setHidden(tip, true);
             hoverId = "";
             return;
         }
-        String name = HudText.tr("worldbox.god.action." + kindKey(kind.id()));
         setText(tip, name);
         setHidden(tip, false);
         Element.DOMRect own = tip.getBoundingClientRect();
@@ -1259,8 +1338,22 @@ public final class GodPanel {
         if (Double.isNaN(guiX) || Double.isNaN(guiY)) {
             return null;
         }
-        String id = SetupHitTest.hit(BOXES, guiX, guiY);
-        return id != null && id.startsWith("god-cell-") ? id : null;
+        return SetupHitTest.hit(BOXES, guiX, guiY);
+    }
+
+    private static String hoverText(String id) {
+        if (id == null) return null;
+        if (id.startsWith("god-brush-r-")) return HudText.tr("worldbox.god.brush.tip", id.substring(12));
+        if (id.startsWith("god-brush-a-")) return HudText.tr("worldbox.god.brush.height", id.substring(12));
+        if (id.equals(BRUSH_CUSTOM_ID)) return HudText.tr("worldbox.god.brush.customTip");
+        GodActionKind kind = GodActionKind.fromHtmlId(id);
+        if (kind != null && kind.needsCity()) {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            if (snapshot != null && snapshot.selectedKind() != SimSnapshot.SELECT_CITY) {
+                return HudText.tr("worldbox.god.tools.need_city");
+            }
+        }
+        return null;
     }
 
     /**
@@ -1545,10 +1638,12 @@ public final class GodPanel {
             dockPredictLogged = false;
         }
         boolean approachActive = now < dockApproachUntilMs;
-        boolean inHot = valid && GodDock.inHotZone(px, py, stripBox, vh);
+        // 收起时只感应底部小条。展开后，整块底板（含设置和按钮间隙）都能保持展开。
+        boolean inHot = valid && (GodDock.inHotZone(px, py, stripBox, vh)
+                || GodDock.overPanel(px, py, lastPlaced, dockProgress));
         boolean inApproach = approachActive && valid && GodDock.inApproachZone(px, py, stripBox, vh);
         if (dockDismissedHover && valid
-                && !GodDock.inHotZone(px, py, stripBox, vh)
+                && !inHot
                 && !GodDock.inApproachZone(px, py, stripBox, vh)) {
             dockDismissedHover = false;
         }
@@ -1603,6 +1698,7 @@ public final class GodPanel {
             }
         }
         setHidden(strip, !GodDock.stripVisible(true, dockProgress));
+        setHidden(doc.getElementById("god-msg"), message.isEmpty() || dockProgress < 0.999);
         if (dockProgress < 0.5) {
             setHidden(doc.getElementById("god-tip"), true);
         }
@@ -1743,7 +1839,7 @@ public final class GodPanel {
             return;
         }
         Element.DOMRect rect = element.getBoundingClientRect();
-        if (rect == null) {
+        if (rect == null || rect.width <= 0 || rect.height <= 0) {
             return;
         }
         BOXES.add(new SetupHitTest.Box(id, rect.x + dx, rect.y + dy, rect.width, rect.height));
@@ -1756,9 +1852,13 @@ public final class GodPanel {
         if (id == null) {
             return;
         }
-        // 显示设置栏（Item 249）：图层三选一 = 本地状态；名牌 / HUD 开关 = 发服务端个人设置。
+        if (id.equals("god-layer-terrain")) {
+            if (currentTerritory) sendFlag("territory", false);
+            return;
+        }
         if (id.startsWith("god-layer-")) {
             MapLayerMode mode = MapLayerMode.parse(id.substring("god-layer-".length()));
+            if (mode != null && !currentTerritory) sendFlag("territory", true);
             if (mode != null && mode != MapLayerMode.current()) {
                 MapLayerMode.setCurrent(mode);
                 WorldBoxMod.LOGGER.info("[worldbox] [maplayer] layer={} （{}）from=god-panel",
@@ -1766,13 +1866,14 @@ public final class GodPanel {
             }
             return;
         }
-        // Item 386：工具行「设置」翻开 / 合上次级层（显示设置 + 笔刷档位）。只改显隐，不重建 DOM。
-        if (id.equals("god-settings-toggle")) {
-            secondaryOpen = !secondaryOpen;
-            message = "";
-            messageOk = true;
-            boxesDump = ""; // 可见按钮换了，下一 tick 必须重打命中框
-            return;
+        switch (id) {
+            case "god-settings-toggle", "god-map-toggle", "god-return" -> {
+                Tray next = id.equals("god-map-toggle") ? Tray.MAP : Tray.SETTINGS;
+                showTray(id.equals("god-return") || tray == next ? Tray.POWERS : next);
+                return;
+            }
+            case "god-toggle-motion" -> { setDockMotion(!dockMotion); return; }
+            case "cat-all" -> { allTools = true; showTray(Tray.POWERS); return; }
         }
         // 「重看教程」是个动作不是状态位：点一下就把服务端档上的已广播标记清掉，
         // 下一次进世界会再念一次引导。服务端回一句确认，这里不本地改状态。
@@ -1799,12 +1900,10 @@ public final class GodPanel {
         if (id.startsWith("cat-")) {
             GodActionKind.Group group = GodActionKind.Group.valueOf(
                     id.substring("cat-".length()).toUpperCase(Locale.ROOT));
-            if (group != activeGroup) {
-                activeGroup = group;
-                message = "";
-                messageOk = true;
-                boxesDump = ""; // 可见按钮换了一整套，下一 tick 必须重打命中框
-            }
+            if (group != activeGroup) GodAim.cancel();
+            allTools = false;
+            activeGroup = group;
+            showTray(Tray.POWERS);
             return;
         }
         // Item 313：笔刷档位。整行都是本地状态 —— 点一下只记住这一档，真正生效要等下一格捏地形
@@ -1844,7 +1943,7 @@ public final class GodPanel {
         // Item 363：点能力格 = 改「当前选中的能力」，详细面板 / 快捷栏 / 背包面板三处一起亮
         selectKind(kind, id.startsWith("god-slot-") ? "slot" : "panel",
                 id.startsWith("god-slot-") ? slotIndexOf(id) : -1);
-        message = HudText.tr("worldbox.god.msg.aim", HudText.tr("worldbox.god.action." + kindKey(kind.id())));
+        message = "";
         messageOk = true;
     }
 }

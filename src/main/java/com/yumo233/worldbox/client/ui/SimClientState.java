@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import com.yumo233.worldbox.advisor.CouncilSite;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 
@@ -22,6 +23,13 @@ public final class SimClientState {
     /** -1 = 没有本地覆盖，跟随服务端快照。 */
     private static volatile int overrideKind = -1;
     private static volatile int overrideId;
+    private static volatile CouncilSite site;
+
+    public static void markSite(CouncilSite choice) { site = choice; }
+
+    public static CouncilSite markedSite() {
+        return selectedKind() == SimSnapshot.SELECT_NONE ? site : null;
+    }
 
     private SimClientState() {}
 
@@ -39,7 +47,14 @@ public final class SimClientState {
             return;
         }
         previous = current;
+        if (previous == null || previous.size() != snapshot.size() || snapshot.day() < previous.day()
+                || previous.phase() != snapshot.phase() || snapshot.selectedKind() != SimSnapshot.SELECT_NONE
+                && overrideKind < 0) site = null;
         current = snapshot;
+        if (previous == null || !java.util.Objects.equals(previous.ending(), snapshot.ending())
+                || !previous.achievements().equals(snapshot.achievements())) {
+            EndingClientState.accept(snapshot);
+        }
         receivedNanos = System.nanoTime();
         if (overrideKind >= 0 && overrideKind == snapshot.selectedKind() && overrideId == snapshot.selectedId()) {
             overrideKind = -1;
@@ -61,10 +76,12 @@ public final class SimClientState {
 
     public static void reset() {
         current = null;
+        site = null;
         previous = null;
         receivedNanos = 0L;
         overrideKind = -1;
         overrideId = 0;
+        EndingClientState.reset();
         SimSnapshotInbox.clear();
     }
 
@@ -158,6 +175,7 @@ public final class SimClientState {
     // ---------------------------------------------------------------- 选中
 
     public static void setLocalSelection(int kind, int id) {
+        site = null;
         if (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY) {
             overrideKind = kind;
             overrideId = id;

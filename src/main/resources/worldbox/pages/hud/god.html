@@ -9,101 +9,86 @@
     <link rel="stylesheet" href="hud.css">
     <title>worldbox.hud.god.title</title>
 </head>
-<!-- 上帝面板（Item 200 第三块 / Item 386 重排）：沙盘里有上帝权限时常驻显示，没权限时整份文档被拆掉
-     （不显示空面板 —— 判据在 GodPanel.tick() 那一行 godAllowed() 上）。
-
-     Item 386 按 docs/reports/worldbox-god-panel-research.md §8 把面板重排成一条**扁长方形**：
-     控制行（分类 tab）+ 能力行（当前分类的能力格 + 设置 / 折叠两个工具钮）两行高，锚在左下角，
-     不再把显示设置栏、笔刷档位、快捷栏竖着摞高、把屏幕中间挡掉。显示设置与笔刷档位收进
-     **次级层**（点「设置」翻开），没上帝权限时这一层就是主内容、一直显示。
-
-     能力格画的是**图标不是文字**（Item 245）：图源是 assets 里那 12 张 72×72 高清 Twemoji，
-     HudResources 释放到 /worldbox/icons/ 供 <img> 取用；文件名由 GodActionKind#iconName() 生成，
-     一一对应关系由单测钉死。名字不写在格子里，改成悬停时显示（#god-tip），3D 段按数字键
-     换能力时在快捷栏上方显示 2 秒（#god-name）—— 格子里塞不下中文，图标反而一眼认得出。
-
-     按钮是静态行池（12 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
-     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点；切换分类 tab 只改显隐、不重建 DOM。
-
-     #god-tip 故意放在 #god **外面**：面板是 flex column + gap，position:fixed 的子项在标准 CSS
-     里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
+<!-- 完整工具箱、近景快捷栏、普通玩家的显示设置共用一个页面，所有能力只定义一次。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
-        <!-- 控制行（Item 386）：四个分类 tab，点一下主视图只留这一片的能力格。 -->
-        <div id="god-cats" class="wb-god-cats">
-            <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
-            <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
-            <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
-            <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
-            <!-- Item 409：固定钮。文字在「钉住 / 已钉」之间切换（不只靠颜色），键盘聚焦时加 2px 焦点环。 -->
-            <div id="god-pin" class="wb-god-cat wb-god-pin"><translation>worldbox.god.pin.off</translation></div>
+        <div id="god-tools" class="wb-god-tools">
+            <div class="wb-god-title"><translation>worldbox.god.tools.title</translation></div>
+            <div id="god-count" class="wb-god-count"></div>
+            <div id="god-pin" class="wb-god-btn wb-god-pin"><translation>worldbox.god.pin.off</translation></div>
+            <div id="god-map-toggle" class="wb-god-btn"><translation>worldbox.god.tools.layers</translation></div>
+            <div id="god-settings-toggle" class="wb-god-btn"><translation>worldbox.god.tools.settings</translation></div>
+            <div id="god-collapse" class="wb-god-btn"><translation>worldbox.god.tools.close</translation></div>
         </div>
-        <!-- 能力行（Item 386）：当前分类的能力格 + 两个工具钮（设置 / 折叠）横排一行。
-             面板因此只有「控制行 + 能力行」两行高，是扁长方形，不再竖着摞高挡世界。 -->
-        <div class="wb-god-main">
+        <div id="god-main" class="wb-god-main">
+            <div id="god-cats" class="wb-god-cats">
+                <div id="god-cat-terrain" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/god-sculpt-raise.png" alt=""><translation>worldbox.god.group.terrain</translation></div>
+                <div id="god-cat-civ" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/city.png" alt=""><translation>worldbox.god.group.civ</translation></div>
+                <div id="god-cat-disaster" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/god-disaster-fire.png" alt=""><translation>worldbox.god.group.disaster</translation></div>
+                <div id="god-cat-view" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/god-view-god-on.png" alt=""><translation>worldbox.god.group.view</translation></div>
+                <div id="god-cat-all" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/crown.png" alt=""><translation>worldbox.god.group.all</translation></div>
+            </div>
             <div id="god-grid" class="wb-god-grid">
-                <div id="god-cell-sculpt-raise" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
-                <div id="god-cell-sculpt-lower" class="wb-god-cell wb-god-cell-water"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""></div>
-                <div id="god-cell-sculpt-flatten" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""></div>
-                <!-- Item 261：「撤销」从抬高/降低/铲平那一串里拆出来自成一组（左侧一道分隔线 + 44px 空档）。
-                     原来它紧贴在「铲平」右边 4px，手指滑一下就把刚捏好的地形撤销掉或反过来。 -->
-                <div id="god-undo-group" class="wb-god-sep">
-                    <div id="god-cell-sculpt-undo" class="wb-god-cell wb-god-cell-destruction"><img id="god-cell-sculpt-undo-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-undo.png" alt=""></div>
-                </div>
-                <div id="god-cell-settle" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-settle-ico" class="wb-god-ico" src="/worldbox/icons/god-settle.png" alt=""></div>
-                <div id="god-cell-order-expand" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-order-expand-ico" class="wb-god-ico" src="/worldbox/icons/god-order-expand.png" alt=""></div>
-                <div id="god-cell-order-attack" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-order-attack-ico" class="wb-god-ico" src="/worldbox/icons/god-order-attack.png" alt=""></div>
-                <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
-                <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
-                <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
-                <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
-                <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
+                <div id="god-cell-sculpt-raise" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""><translation>worldbox.god.action.sculpt_raise</translation></div>
+                <div id="god-cell-sculpt-lower" class="wb-god-cell wb-god-cell-water"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""><translation>worldbox.god.action.sculpt_lower</translation></div>
+                <div id="god-cell-sculpt-flatten" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""><translation>worldbox.god.action.sculpt_flatten</translation></div>
+                <div id="god-cell-sculpt-undo" class="wb-god-cell wb-god-cell-destruction"><img id="god-cell-sculpt-undo-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-undo.png" alt=""><translation>worldbox.god.action.sculpt_undo</translation></div>
+                <div id="god-cell-settle" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-settle-ico" class="wb-god-ico" src="/worldbox/icons/god-settle.png" alt=""><translation>worldbox.god.action.settle</translation></div>
+                <div id="god-cell-order-expand" class="wb-god-cell wb-god-cell-life wb-hidden"><img id="god-cell-order-expand-ico" class="wb-god-ico" src="/worldbox/icons/god-order-expand.png" alt=""><translation>worldbox.god.action.order_expand</translation></div>
+                <div id="god-cell-order-attack" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-order-attack-ico" class="wb-god-ico" src="/worldbox/icons/god-order-attack.png" alt=""><translation>worldbox.god.action.order_attack</translation></div>
+                <div id="god-cell-disaster-fire" class="wb-god-cell wb-god-cell-fire wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""><translation>worldbox.god.action.disaster_fire</translation></div>
+                <div id="god-cell-disaster-plague" class="wb-god-cell wb-god-cell-death wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""><translation>worldbox.god.action.disaster_plague</translation></div>
+                <div id="god-cell-disaster-quake" class="wb-god-cell wb-god-cell-destruction wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""><translation>worldbox.god.action.disaster_quake</translation></div>
+                <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""><translation>worldbox.god.action.view_god_on</translation></div>
+                <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""><translation>worldbox.god.action.view_god_off</translation></div>
             </div>
-            <div id="god-tools" class="wb-god-tools">
-                <!-- Item 386：显示设置（图层三选一 / 名牌 / HUD）与笔刷档位收进次级层，点它翻开。 -->
-                <div id="god-settings-toggle" class="wb-god-btn">设置</div>
-                <!-- Item 295：折叠开关。收起分类行与能力格，只留这一行工具钮与回话行。 -->
-                <div id="god-collapse" class="wb-god-btn">▾</div>
+            <div id="god-desk" class="wb-god-desk">
+                <div class="wb-desk-head"><span id="god-desk-title" class="wb-desk-title"></span><div id="god-brush-custom" class="wb-god-btn"><translation>worldbox.god.brush.custom</translation></div></div>
+                <div id="god-brush" class="wb-god-brush">
+                    <div id="god-radius-title" class="wb-desk-line"></div>
+                    <div id="god-brush-radius" class="wb-god-brush-row">
+                    <div id="god-brush-r-4" class="wb-god-btn wb-radius-choice"><div class="wb-brush-dot wb-dot-0"></div></div>
+                    <div id="god-brush-r-8" class="wb-god-btn wb-radius-choice"><div class="wb-brush-dot wb-dot-1"></div></div>
+                    <div id="god-brush-r-12" class="wb-god-btn wb-radius-choice"><div class="wb-brush-dot wb-dot-2"></div></div>
+                    <div id="god-brush-r-24" class="wb-god-btn wb-radius-choice"><div class="wb-brush-dot wb-dot-3"></div></div>
+                    <div id="god-brush-r-48" class="wb-god-btn wb-radius-choice"><div class="wb-brush-dot wb-dot-4"></div></div>
+                    </div>
+                    <div id="god-brush-height" class="wb-desk-line"></div>
+                    <div id="god-brush-amount" class="wb-god-brush-row">
+                    <div id="god-brush-a-1" class="wb-god-btn wb-god-brush-btn">1</div>
+                    <div id="god-brush-a-2" class="wb-god-btn wb-god-brush-btn">2</div>
+                    <div id="god-brush-a-4" class="wb-god-btn wb-god-brush-btn">4</div>
+                    <div id="god-brush-a-8" class="wb-god-btn wb-god-brush-btn">8</div>
+                    <div id="god-brush-a-16" class="wb-god-btn wb-god-brush-btn">16</div>
+                    </div>
+                </div>
+                <div id="god-notes" class="wb-god-notes">
+                    <div id="god-effect" class="wb-desk-effect"></div>
+                    <div id="god-range" class="wb-desk-value"></div>
+                    <div id="god-gesture" class="wb-desk-line"></div>
+                    <div id="god-release" class="wb-desk-line"><translation>worldbox.god.tools.release</translation></div>
+                </div>
             </div>
         </div>
-        <!-- 次级层（Item 386）：显示设置栏（Item 249）+ 笔刷档位（Item 313）。
-             上帝段默认收起，点「设置」翻开；没上帝权限时这一层就是主内容，一直显示。
-             显示设置栏：对所有人开，跟上帝权限无关。图层三选一是纯客户端本地状态（MapLayerMode），
-             名牌 / HUD 开关是个人设置（发服务端）。 -->
         <div id="god-settings" class="wb-god-settings wb-hidden">
             <div id="god-settings-layers" class="wb-god-settings-row">
-                <div id="god-layer-kingdom" class="wb-god-btn"><translation>worldbox.layer.kingdom</translation></div>
-                <div id="god-layer-alliance" class="wb-god-btn"><translation>worldbox.layer.alliance</translation></div>
-                <div id="god-layer-war" class="wb-god-btn"><translation>worldbox.layer.war</translation></div>
+                <div class="wb-setting-head"><translation>worldbox.god.tools.display</translation></div>
+                <div id="god-layer-terrain" class="wb-god-btn"><translation>worldbox.god.map.terrain</translation></div>
+                <div id="god-layer-kingdom" class="wb-god-btn"><translation>worldbox.god.map.kingdom</translation></div>
+                <div id="god-layer-alliance" class="wb-god-btn"><translation>worldbox.god.map.alliance</translation></div>
+                <div id="god-layer-war" class="wb-god-btn"><translation>worldbox.god.map.war</translation></div>
+                <div id="god-layer-strategic" class="wb-god-btn"><translation>worldbox.god.tools.strategic</translation></div>
             </div>
-            <div id="god-layer-legend" class="wb-god-legend wb-hidden"></div>
             <div id="god-settings-toggles" class="wb-god-settings-row">
-                <div id="god-toggle-hud" class="wb-god-btn"><translation>worldbox.god.toggle.hud</translation></div>
+                <div class="wb-setting-head"><translation>worldbox.god.tools.preferences</translation></div>
                 <div id="god-toggle-labels" class="wb-god-btn"><translation>worldbox.god.toggle.labels</translation></div>
+                <div id="god-toggle-hud" class="wb-god-btn"><translation>worldbox.god.toggle.hud</translation></div>
+                <div id="god-toggle-motion" class="wb-god-btn"><translation>worldbox.god.tools.motion.off</translation></div>
                 <div id="god-btn-tutorial" class="wb-god-btn"><translation>worldbox.god.btn.tutorial</translation></div>
             </div>
+            <div id="god-return" class="wb-god-btn"><translation>worldbox.god.tools.back</translation></div>
         </div>
-        <div id="god-brush" class="wb-god-brush wb-hidden">
-            <div id="god-brush-radius" class="wb-god-brush-row">
-                <div id="god-brush-label-radius" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.radius</translation></div>
-                <div id="god-brush-r-4" class="wb-god-btn wb-god-brush-btn">4</div>
-                <div id="god-brush-r-8" class="wb-god-btn wb-god-brush-btn">8</div>
-                <div id="god-brush-r-12" class="wb-god-btn wb-god-brush-btn">12</div>
-                <div id="god-brush-r-24" class="wb-god-btn wb-god-brush-btn">24</div>
-                <div id="god-brush-r-48" class="wb-god-btn wb-god-brush-btn">48</div>
-            </div>
-            <div id="god-brush-amount" class="wb-god-brush-row">
-                <div id="god-brush-label-amount" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.amount</translation></div>
-                <div id="god-brush-a-1" class="wb-god-btn wb-god-brush-btn">1</div>
-                <div id="god-brush-a-2" class="wb-god-btn wb-god-brush-btn">2</div>
-                <div id="god-brush-a-4" class="wb-god-btn wb-god-brush-btn">4</div>
-                <div id="god-brush-a-8" class="wb-god-btn wb-god-brush-btn">8</div>
-                <div id="god-brush-a-16" class="wb-god-btn wb-god-brush-btn">16</div>
-            </div>
-            <div id="god-brush-custom-row" class="wb-god-brush-row">
-                <div id="god-brush-custom" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.brush.custom</translation></div>
-            </div>
-        </div>
+        <div id="god-expand" class="wb-god-btn wb-hidden"><translation>worldbox.god.tools.folded</translation></div>
         <div id="god-msg" class="wb-god-msg">-</div>
         <!-- 名字条：3D 段按数字键换能力时出现，贴在这条快捷栏正上方，2 秒内淡出。
              文案与透明度都由 GodPanel 每 tick 写（跟着语言走，不写死在页面里）。 -->
@@ -126,11 +111,16 @@
     <!-- 悬停名（俯瞰段 / 详情面板）：鼠标压在那个能力格上时显示它的名字。
          position:fixed + Java 每 tick 写 left/top，不吃鼠标事件。 -->
     <div id="god-tip" class="wb-god-tip wb-hidden">-</div>
+    <div id="god-aim" class="wb-god-tip wb-god-aim wb-hidden">
+        <div id="god-aim-title" class="wb-god-aim-title"></div>
+        <div class="wb-god-aim-hint"><translation>worldbox.god.aim.hint</translation></div>
+    </div>
     <!-- Item 409：底部收纳条。收起时只露这一条（128×24，贴底居中），悬停或底部感应区触发面板弹出；
          位置由 GodPanel 每帧写 left/bottom，pointer-events:none（命中由 Java 逻辑算，不抢原版鼠标）。 -->
     <div id="god-strip" class="wb-god-strip wb-hidden">
-        <span class="wb-god-strip-grip">▴</span>
+        <img class="wb-god-strip-icon" src="/worldbox/icons/crown.png" alt="">
         <span class="wb-god-strip-label"><translation>worldbox.god.strip.label</translation></span>
+        <span class="wb-god-strip-grip">▴</span>
     </div>
 </body>
 </html>

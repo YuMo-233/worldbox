@@ -41,6 +41,15 @@ public final class RoyalCourt {
 
     private RoyalCourt() {}
 
+    static boolean arrivingAtFounding(long day, boolean fromPlacement, long previousDay) {
+        return day == 0 || fromPlacement || (previousDay >= 0 && day < previousDay);
+    }
+
+    /** 正式局从第零天开始，读档和重新连接只会改变客户端收到第一份快照的日期。 */
+    static Throne currentThrone(String nation, long day, int troops, int food, int mood) {
+        return throne(nation, day, 0L, troops, food, mood);
+    }
+
     /** 开局起算的在位天数（day 比开局日早时钳到 0，不出现负数）。 */
     public static long reignDays(long day, long startDay) {
         if (startDay < 0L) {

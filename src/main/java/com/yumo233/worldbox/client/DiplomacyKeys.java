@@ -5,13 +5,16 @@ import org.lwjgl.glfw.GLFW;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ui.DiplomacyScreen;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 
 /**
@@ -47,6 +50,18 @@ public final class DiplomacyKeys {
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         openDiplomacy = new KeyMapping(NAME, InputConstants.Type.KEYSYM, DEFAULT_KEY, CATEGORY);
         event.register(openDiplomacy);
+    }
+
+    // 语音也默认监听 B 的原始按下事件。沙盘里先处理玩家当前绑定的外交键，
+    // 让随后运行的按住说话逻辑能看见已打开的界面。按键释放仍交给原来的监听器。
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onKey(InputEvent.Key event) {
+        if (event.getAction() != InputConstants.PRESS || openDiplomacy == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen != null || mc.player == null || mc.level == null || !SandboxDimension.isSandbox(mc.level)) return;
+        if (openDiplomacy.isActiveAndMatches(InputConstants.getKey(event.getKey(), event.getScanCode()))) {
+            mc.setScreen(new DiplomacyScreen());
+        }
     }
 
     @SubscribeEvent

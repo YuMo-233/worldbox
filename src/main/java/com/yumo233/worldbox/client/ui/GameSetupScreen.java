@@ -478,7 +478,7 @@ public class GameSetupScreen extends ApricityScreen {
         paintDurationCard(state);
         paintRuleLines(state);
         paintStartPresets(state);
-        paintInputs(state, state.canControl(), mapLocked(state));
+        paintInputs(state, state.canControl());
         paintButtons(state);
         paintAdvanced();
     }
@@ -505,19 +505,23 @@ public class GameSetupScreen extends ApricityScreen {
         return state.canControl() ? "" : HudText.tr("worldbox.hud.setup.role_player_notice");
     }
 
-    private static boolean mapLocked(GameUiStatePayload state) {
-        return state.phase() != GameUiStatePayload.PHASE_IDLE;
+    private static List<String> lockedFields(GameUiStatePayload state) {
+        return switch (state.phase()) {
+            case GameUiStatePayload.PHASE_IDLE -> List.of();
+            case GameUiStatePayload.PHASE_ENDED -> List.of("worldSize");
+            default -> MAP_LOCKED_FIELDS;
+        };
     }
 
     private void paintCards(GameUiStatePayload state) {
         boolean can = state.canControl();
-        boolean lockMap = mapLocked(state);
+        List<String> locked = lockedFields(state);
         int fontPx = cardFontPx();
         for (SetupPresets.Card card : SetupPresets.CARDS) {
             String raw = fieldValue(state.fields(), card.fieldKey());
             setDetailText(card.fieldKey(),
                     SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr), fontPx);
-            boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(card.fieldKey()));
+            boolean enabled = can && !locked.contains(card.fieldKey());
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
             }
@@ -527,14 +531,14 @@ public class GameSetupScreen extends ApricityScreen {
     /**
      * 开局实验预设那一排（Item 322）：当前规则正好等于某组参数时它高亮，说明「现在就是这套」。
      *
-     * <p>可点性照地图项来：这组里带 {@code worldSize} / {@code worldSeed}（开局后锁死），
+     * <p>可点性照地图项来：这组里带 {@code worldSize} / {@code worldSeed}（对局中锁定，结算后可改种子），
      * 所以开完局整组都点不动——服务端会逐条拒，不如提前置灰，别让人点了只收到一串失败回执。</p>
      */
     private void paintStartPresets(GameUiStatePayload state) {
         boolean can = state.canControl();
-        boolean lockMap = mapLocked(state);
+        List<String> locked = lockedFields(state);
         for (SetupStartPresets.Scene scene : SetupStartPresets.SCENES) {
-            boolean allowed = can && !(lockMap && SetupStartPresets.hasMapLocked(scene, MAP_LOCKED_FIELDS));
+            boolean allowed = can && !SetupStartPresets.hasMapLocked(scene, locked);
             boolean selected = SetupStartPresets.matches(scene, key -> fieldValue(state.fields(), key));
             setPresetStyle(scene.id(), allowed, selected);
         }
@@ -638,7 +642,7 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
-    private void paintInputs(GameUiStatePayload state, boolean canControl, boolean mapLocked) {
+    private void paintInputs(GameUiStatePayload state, boolean canControl) {
         for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
             String fieldKey = rule.fieldKey();
             String value = fieldValue(state.fields(), fieldKey);
@@ -648,7 +652,7 @@ public class GameSetupScreen extends ApricityScreen {
                 continue;
             }
             writeInput("input-" + fieldKey, value,
-                    canControl && !(mapLocked && MAP_LOCKED_FIELDS.contains(fieldKey)));
+                    canControl && !lockedFields(state).contains(fieldKey));
         }
     }
 
@@ -684,9 +688,9 @@ public class GameSetupScreen extends ApricityScreen {
             };
             setEnabled(id, enabled, id.equals("ui-start") ? "wb-btn wb-btn-ok" : "wb-btn");
         }
-        boolean lockMap = mapLocked(state);
+        List<String> locked = lockedFields(state);
         for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
-            boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(rule.fieldKey()));
+            boolean enabled = can && !locked.contains(rule.fieldKey());
             setEnabled(rule.id(), enabled, "wb-btn wb-btn-mini");
         }
         paintResetButton(can);

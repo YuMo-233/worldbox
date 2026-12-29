@@ -8,12 +8,13 @@
 </head>
 <body class="wb-body">
 <!-- 版面约束：逻辑屏幕只有 427×240（854×480 窗口 + GUI 缩放 2）。
-     默认只摆六张预设卡，三行两列；「开始对局」永远在第一行。
+     对局操作和高级设置放在首行，规则卡可随面板滚动。
      高级设置默认折叠，点开才显示原来的十项数字输入。 -->
 <div id="setup" class="wb-setup">
     <div class="wb-setup-head">
         <span class="wb-title" id="ui-title"><translation>worldbox.hud.setup.title</translation></span>
         <span class="wb-setup-status" id="ui-status"><translation>worldbox.hud.dash</translation></span>
+        <div class="wb-btn wb-adv-toggle" id="ui-advanced-toggle"><translation>worldbox.hud.setup.advanced</translation></div>
         <div class="wb-btn wb-btn-ok" id="ui-start"><translation>worldbox.hud.setup.start</translation></div>
     </div>
     <div class="wb-hint wb-hidden" id="ui-msg"></div>
@@ -145,8 +146,6 @@
             <div class="wb-card-note"><translation>worldbox.hud.setup.note.game_mode</translation></div>
         </div>
     </div>
-
-    <div class="wb-btn wb-adv-toggle" id="ui-advanced-toggle"><translation>worldbox.hud.setup.advanced</translation></div>
 
     <div id="ui-advanced" class="wb-advanced wb-hidden">
         <div class="wb-title"><translation>worldbox.hud.setup.rules</translation></div>

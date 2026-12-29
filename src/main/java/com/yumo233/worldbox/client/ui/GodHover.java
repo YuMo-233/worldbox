@@ -64,4 +64,22 @@ public final class GodHover {
         }
         return new GodPanelLayout.Box(x, y, width, height);
     }
+
+    /** 在投影外圈之外摆放提示，先给顶部状态条和底部工具栏留位置。 */
+    static GodPanelLayout.Box aimBox(GodPanelLayout.Box brush, double w, double h, double vw, double vh,
+                                       double toolsTop) {
+        GodPanelLayout.Box above = tipBox(brush, w, h, vw, vh);
+        if (above == null) return null;
+        double limit = Math.min(toolsTop, vh) - EDGE;
+        if (!brush.overlaps(above) && above.y() >= 34 && above.bottom() <= limit) return above;
+        double below = brush.bottom() + GAP;
+        if (below + h <= limit) return new GodPanelLayout.Box(above.x(), below, w, h);
+        double left = brush.x() - w - GAP;
+        double right = brush.right() + GAP;
+        if (left < EDGE && right + w > vw - EDGE) return above;
+        // 顶部状态或底部工具挡住纵向空间时，贴在外圈侧面。
+        double top = Math.min(34.0, Math.max(EDGE, limit - h));
+        double y = Math.max(top, Math.min(brush.bottom() - h, limit - h));
+        return new GodPanelLayout.Box(left >= EDGE ? left : right, y, w, h);
+    }
 }

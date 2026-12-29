@@ -273,25 +273,16 @@ class SetupCardDetailTest {
                 "卡头宽 = 标题(9px) + 4 + 明细(8px)");
     }
 
-    /**
-     * 时长卡下面的说明必须说「到点暂停」。
-     *
-     * <p>到点只是把模拟速度压到 0（{@code GameService} 的时长上限分支），阶段仍是 RUNNING、
-     * 玩家可以手动接着打，所以写「结算」会让人误以为这局到此为止。中英两边都不能再出现结算口径，
-     * 且 {@link SetupPresets.CARDS} 里那份 Java 兜底文案要与中文语言文件逐字一致。</p>
-     */
     @Test
-    void time_limit_note_says_pause_not_settle_in_both_languages() throws IOException {
+    void time_limit_distinguishes_solo_pause_from_multiplayer_scoring() throws IOException {
         String key = "worldbox.hud.setup.note.max_game_days";
         String zh = langValues("zh_cn").get(key);
         String en = langValues("en_us").get(key);
         assertNotNull(zh, "中文缺 " + key);
         assertNotNull(en, "英文缺 " + key);
 
-        assertTrue(zh.contains("自动暂停"), "中文说明应写「到点自动暂停」，实际：" + zh);
-        assertFalse(zh.contains("结算"), "中文说明不能再出现「结算」，实际：" + zh);
-        assertTrue(en.contains("Pauses"), "英文说明应写「Pauses automatically」，实际：" + en);
-        assertFalse(en.contains("Settles") || en.contains("settles"), "英文说明不能再出现 Settles，实际：" + en);
+        assertTrue(zh.contains("单人暂停") && zh.contains("多人按积分决胜"), zh);
+        assertTrue(en.contains("solo play pauses") && en.contains("multiplayer") && en.contains("top score wins"), en);
 
         String javaNote = SetupPresets.CARDS.stream()
                 .filter(card -> "maxGameDays".equals(card.fieldKey()))

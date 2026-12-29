@@ -4,43 +4,48 @@ import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.multiplayer.ClientLevel;
 
 import org.lwjgl.glfw.GLFW;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.setup.ScreenRay;
+import com.yumo233.worldbox.client.setup.SetupClientState;
+import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
+import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.god.GodActionKind;
+import com.yumo233.worldbox.god.GodActionService;
+import com.yumo233.worldbox.god.GodBrush;
 import com.yumo233.worldbox.net.GodActionPayload;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 
 import net.minecraft.Util;
 
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * 上帝能力的<b>瞄准态</b>（Item 299）：面板 / 快捷栏选中一个能力之后，不立刻执行，
- * 而是进入瞄准；左键落点、右键取消，落点取<b>光标射线</b>命中的地面格，不是屏幕中心。
- *
- * <p><b>为什么落点不能仍由服务端按玩家视线算</b>：玩家视线指向的是屏幕中心（相机前方），
- * 而玩家真正想打的是鼠标指着的那格。原来面板点一下就执行，落点只能跟着视线走；现在
- * 选中之后先进入瞄准态，落点由客户端用光标射线算出来，跟放置预览（{@code PlacementOverlay}）
- * 同一套口径（{@link ScreenRay}），落点随光标实时更新，屏幕上的光标位置画一个落点指示。</p>
- *
- * <p><b>服务端仍复核</b>：客户端算出的坐标只作为输入，{@link com.yumo233.worldbox.god.GodActionService}
- * 仍按同样的距离 / 权限 / 边界口径复核、夹住，客户端乱发也改不了口径。</p>
- *
- * <p><b>两条进路口</b>：真人鼠标走 {@code SandboxInputHandler} 的手势状态机，云端脚本
- * （Xvfb 里没有真鼠标）走脚手架的点击注入钩子（{@code PlacementInjectHook}），两条路都汇到
- * {@link #tap(Minecraft, double, double, int)} 这一个方法，没有第二套实现。</p>
+ * 上帝工具的持用态。选中后，左键按下立即沿光标射线落点。按住可沿地图继续释放，右键放下。
+ * 放置预览与工具用同一套 {@link ScreenRay} 取点，服务端复核距离、权限和边界。
  */
 public final class GodAim {
 
-    /** 瞄准指示的尺寸（GUI 像素）：十字框半宽。 */
-    private static final int MARKER = 6;
+    // 与框选手势共用羊皮纸和墨色。
+    private static final int BG_RAISED = AreaSelectOverlay.BG_RAISED;
+    private static final int TEXT_PRIMARY = AreaSelectOverlay.TEXT_PRIMARY;
 
-    private static boolean active;
-    private static String actionId = "";
+    private static GodActionKind selected;
+    private static final GodStroke STROKE = new GodStroke();
+    private static ClientLevel strokeLevel;
+    private static ViewState.Phase strokePhase;
+    private static ScreenProjector.Camera lastAppliedCamera;
+    private static double lastAppliedGuiX;
+    private static double lastAppliedGuiY;
 
     /** 光标坐标（GUI 逻辑像素）：真鼠标读 {@code mouseHandler}，调试命令注入的优先。 */
     private static double probeTicks;
@@ -55,16 +60,6 @@ public final class GodAim {
     /** 落点最后一次变化时打的行，避免每帧刷屏（判据读的是这一条）。 */
     private static String lastLogKey = "";
 
-    /** Item 261：挂着的确认是哪一条能力（超时 / 取消的日志要报出它）。 */
-    private static String lastConfirmId = "";
-    /** 确认条的日志去抖指纹（每帧都画，只在变化时打一行）。 */
-    private static String confirmLogKey = "";
-
-    /** 上次真正发出去的落点（判据对账用）。 */
-    private static int firedX;
-    private static int firedZ;
-    private static boolean hasFired;
-
     private GodAim() {}
 
     // ------------------------------------------------------------------ 进 / 退瞄准
@@ -74,42 +69,32 @@ public final class GodAim {
         if (kind == null) {
             return;
         }
+        endStroke();
         String id = kind.id();
-        // 同一个能力重复点：重新进入瞄准，落点重新算
-        if (active && id.equals(actionId)) {
+        if (selected == kind) {
             LOGGER.info("[worldbox] 瞄准 进入 能力={} （重复选中，重进瞄准）", id);
         } else {
-            active = true;
-            actionId = id;
             LOGGER.info("[worldbox] 瞄准 进入 能力={} 名称={}", id, nameOf(id));
         }
+        selected = kind;
         hasCell = false;
-        cellX = 0;
-        cellZ = 0;
         lastLogKey = "";
-        hasFired = false;
-        firedX = 0;
-        firedZ = 0;
-        // Item 261：换能力就把上一个没确认的作废，别让「上次那个能力」在 8 秒里还挂着
-        GodConfirm.cancel();
     }
 
     /** 退出瞄准态（离开沙盘 / 收调试口时调）。 */
     public static void clear() {
-        if (!active) {
-            return;
-        }
-        active = false;
-        actionId = "";
+        endStroke();
+        selected = null;
+        hasCell = false;
         lastLogKey = "";
     }
 
     public static boolean active() {
-        return active;
+        return selected != null;
     }
 
     public static String actionId() {
-        return active ? actionId : "";
+        return active() ? selected.id() : "";
     }
 
     // ------------------------------------------------------------------ 光标
@@ -134,16 +119,27 @@ public final class GodAim {
         if (probeTicks > 0.0D && !Double.isNaN(probeX)) {
             return probeX;
         }
-        return minecraft.mouseHandler.xpos() * minecraft.getWindow().getGuiScaledWidth()
-                / (double) minecraft.getWindow().getScreenWidth();
+        return mouseGuiX(minecraft);
     }
 
     private static double cursorY(Minecraft minecraft) {
         if (probeTicks > 0.0D && !Double.isNaN(probeY)) {
             return probeY;
         }
-        return minecraft.mouseHandler.ypos() * minecraft.getWindow().getGuiScaledHeight()
-                / (double) minecraft.getWindow().getScreenHeight();
+        return mouseGuiY(minecraft);
+    }
+
+    /** 近景抓住鼠标时，实际瞄准位置是画面中心。 */
+    static double mouseGuiX(Minecraft minecraft) {
+        int width = minecraft.getWindow().getGuiScaledWidth();
+        return minecraft.mouseHandler.isMouseGrabbed() ? width / 2.0D
+                : CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(), width, minecraft.getWindow().getScreenWidth());
+    }
+
+    static double mouseGuiY(Minecraft minecraft) {
+        int height = minecraft.getWindow().getGuiScaledHeight();
+        return minecraft.mouseHandler.isMouseGrabbed() ? height / 2.0D
+                : CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(), height, minecraft.getWindow().getScreenHeight());
     }
 
     // ------------------------------------------------------------------ 落点
@@ -154,24 +150,19 @@ public final class GodAim {
      * <p>在渲染线程调用：读相机必须跟渲染帧同拍，否则射线会跟屏幕上画的对不上。</p>
      */
     public static void render(GuiGraphics graphics, Minecraft minecraft) {
-        // Item 261：破坏类的确认条每帧都要判超时（8 秒不动就丢），不依赖有没有在瞄准
-        if (GodConfirm.tick(Util.getMillis())) {
-            LOGGER.info("[worldbox] 确认 超时 丢弃 能力={}", lastConfirmId);
-            lastConfirmId = "";
-            confirmLogKey = "";
-        }
-        if (minecraft.screen != null || minecraft.level == null
-                || !SandboxDimension.isSandbox(minecraft.level)) {
-            return;
-        }
-        drawConfirmBar(graphics, minecraft);
-        if (!active) {
+        if (!active() || !toolsAvailable(minecraft)) {
+            GodPanel.aimLabel(null, null);
             return;
         }
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
         double gx = cursorX(minecraft);
         double gy = cursorY(minecraft);
-        int[] hit = ScreenRay.pick(camera, gx, gy, FarTerrainClient::surfaceYAt);
+        if (SandboxInputHandler.godMapCovered(minecraft, gx, gy)) {
+            hasCell = false;
+            GodPanel.aimLabel(null, null);
+            return;
+        }
+        int[] hit = pick(camera, gx, gy);
         String key;
         if (hit == null) {
             hasCell = false;
@@ -186,225 +177,208 @@ public final class GodAim {
             lastLogKey = key;
             if (hit == null) {
                 LOGGER.info("[worldbox] 瞄准 光标=({},{}) 落点=-（射线没打到地面） 能力={}",
-                        fmt(gx), fmt(gy), actionId);
+                        fmt(gx), fmt(gy), actionId());
             } else {
                 LOGGER.info("[worldbox] 瞄准 光标=({},{}) 落点=({},{}) 能力={}",
-                        fmt(gx), fmt(gy), cellX, cellZ, actionId);
+                        fmt(gx), fmt(gy), cellX, cellZ, actionId());
             }
         }
-        drawMarker(graphics, minecraft, gx, gy);
+        drawMarker(graphics, camera, gx, gy);
     }
 
-    /**
-     * 破坏类的<b>确认条</b>（Item 261）：贴屏幕上方空白带居中（版面见 {@link GodConfirm#layout}），一行说「确认对谁用什么」，
-     * 一行说还剩几秒，右「确认」左「取消」。点中判定与版面同源（{@link GodConfirm#layout}），
-     * 所以画在哪就能点在哪。
-     */
-    private static void drawConfirmBar(GuiGraphics graphics, Minecraft minecraft) {
-        if (!GodConfirm.pending()) {
-            return;
+    static boolean sculpting() {
+        return GodStroke.terrain(selected);
+    }
+
+    /** 地图上只标示笔刷覆盖的外圈。边缘裁剪仍由服务端判定。 */
+    private static Box drawBrush(GuiGraphics graphics, ScreenProjector.Camera camera, int radius, Box cursor) {
+        var pixel = SandboxPixelRenderer.readout();
+        double y = pixel != null && pixel.worldLocked() ? OceanPlane.height(FarTerrainClient.seaLevel())
+                : FarTerrainClient.surfaceYAt(cellX, cellZ);
+        double left = cursor.x(), right = cursor.right(), top = cursor.y(), bottom = cursor.bottom();
+        for (int i = 0; i < 96; i++) {
+            double angle = 2.0 * Math.PI * i / 96;
+            var p = ScreenProjector.project(camera, cellX + 0.5 + radius * Math.cos(angle), y,
+                    cellZ + 0.5 + radius * Math.sin(angle));
+            if (p == null) continue;
+            left = Math.min(left, p.screenX());
+            right = Math.max(right, p.screenX());
+            top = Math.min(top, p.screenY());
+            bottom = Math.max(bottom, p.screenY());
+            if (!ScreenProjector.visible(camera, p, Double.POSITIVE_INFINITY)) continue;
+            int x = (int) Math.round(p.screenX());
+            int sy = (int) Math.round(p.screenY());
+            graphics.fill(x - 1, sy - 1, x + 2, sy + 2, TEXT_PRIMARY);
+            graphics.fill(x, sy, x + 1, sy + 1, BG_RAISED);
         }
-        GodConfirm.Layout layout = GodConfirm.layout(
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight());
-        GodConfirm.Rect bar = layout.bar();
-        long left = GodConfirm.remainingMs(Util.getMillis()) / 1000L + 1L;
-        String title = HudText.tr("worldbox.god.confirm.title") + " " + nameOf(GodConfirm.actionId())
-                + " (" + GodConfirm.cellX() + "," + GodConfirm.cellZ() + ")";
-        String hint = HudText.tr("worldbox.god.confirm.hint", left);
-        // 条身：破坏类用暗红底 + 红边，一眼知道这一下不可逆
-        graphics.fill((int) bar.x(), (int) bar.y(), (int) (bar.x() + bar.w()), (int) (bar.y() + bar.h()),
-                0xE0281418);
-        graphics.fill((int) bar.x(), (int) bar.y(), (int) (bar.x() + bar.w()), (int) bar.y() + 1, 0xFFFF4040);
-        graphics.fill((int) bar.x(), (int) (bar.y() + bar.h()) - 1,
-                (int) (bar.x() + bar.w()), (int) (bar.y() + bar.h()), 0xFFFF4040);
-        graphics.drawString(minecraft.font, title, (int) bar.x() + 6, (int) bar.y() + 4, 0xFFFFE0E0, true);
-        graphics.drawString(minecraft.font, hint, (int) bar.x() + 6, (int) bar.y() + 14, 0xFFB0B8C4, true);
-        drawConfirmButton(graphics, minecraft, layout.cancel(), HudText.tr("worldbox.god.confirm.cancel"), 0xFF2A3444);
-        drawConfirmButton(graphics, minecraft, layout.ok(), HudText.tr("worldbox.god.confirm.ok"), 0xFFB02020);
-        // 每帧都画，但只在「第一次出现 / 版面变了」时打一行（8 秒 × 60 帧刷屏会淹掉别的读数）
-        String key = GodConfirm.actionId() + ":" + GodConfirm.cellX() + ":" + GodConfirm.cellZ()
-                + ":" + bar.text();
-        if (!key.equals(confirmLogKey)) {
-            confirmLogKey = key;
-            LOGGER.info("[worldbox] 确认 待确认 能力={} 落点=({},{}) 条rect={} 确认rect={} 取消rect={} 剩余={}s",
-                    GodConfirm.actionId(), GodConfirm.cellX(), GodConfirm.cellZ(),
-                    bar.text(), layout.ok().text(), layout.cancel().text(), left);
-        }
+        return new Box(left - 3, top - 3, right - left + 6, bottom - top + 6);
     }
 
-    /** 一个确认键（底色 + 边 + 居中文本）。 */
-    private static void drawConfirmButton(GuiGraphics graphics, Minecraft minecraft,
-            GodConfirm.Rect rect, String text, int color) {
-        graphics.fill((int) rect.x(), (int) rect.y(), (int) (rect.x() + rect.w()), (int) (rect.y() + rect.h()), color);
-        graphics.fill((int) rect.x(), (int) rect.y(), (int) (rect.x() + rect.w()), (int) rect.y() + 1, 0xFFFFFFFF);
-        int width = minecraft.font.width(text);
-        graphics.drawString(minecraft.font, text,
-                (int) Math.round(rect.centerX() - width / 2.0D),
-                (int) Math.round(rect.centerY() - 4.0D), 0xFFFFFFFF, true);
-    }
-
-    /** 画面落点指示：光标位置一个十字框 + 一行落点读数（不用弹窗，别挡世界视野）。 */
-    private static void drawMarker(GuiGraphics graphics, Minecraft minecraft, double gx, double gy) {
+    private static void drawMarker(GuiGraphics graphics, ScreenProjector.Camera camera, double gx, double gy) {
         int x = (int) Math.round(gx);
         int y = (int) Math.round(gy);
-        graphics.fill(x - MARKER, y - MARKER, x + MARKER, y + MARKER, 0xFF1F6FEB);
-        graphics.fill(x - 1, y - MARKER - 4, x + 1, y + MARKER + 4, 0xFF1F6FEB);
-        graphics.fill(x - MARKER - 4, y - 1, x + MARKER + 4, y + 1, 0xFF1F6FEB);
-        String text = "瞄准 " + actionId + " 落点=" + (hasCell ? cellX + "," + cellZ : "-");
-        // 一行别画到屏幕外
-        int tx = Math.min(x + MARKER + 8, minecraft.getWindow().getGuiScaledWidth() - 240);
-        int ty = Math.max(y - MARKER - 26, 8);
-        graphics.fill(tx - 4, ty - 2, tx + 240, ty + 12, 0x90000000);
-        graphics.drawString(minecraft.font, text, tx, ty, 0xFFFFFFFF, true);
+        String text = nameOf(actionId());
+        Box bounds = new Box(x - 8, y - 8, 16, 16);
+        if (sculpting()) {
+            int r = GodPanel.brushRadius();
+            int step = GodPanel.brushAmount();
+            if (hasCell && r > 0) bounds = drawBrush(graphics, camera, r, bounds);
+            String range = r > 0 ? HudText.tr("worldbox.god.brush.radius", r) : HudText.tr("worldbox.god.brush.server");
+            String effect = selected == GodActionKind.SCULPT_FLATTEN
+                    ? HudText.tr("worldbox.god.brush.flat") : step > 0
+                    ? HudText.tr("worldbox.god.brush.step", step) : HudText.tr("worldbox.god.brush.custom");
+            text = HudText.tr("worldbox.god.brush.preview", text, effect, range);
+        }
+        graphics.fill(x - 5, y - 1, x + 6, y + 2, TEXT_PRIMARY);
+        graphics.fill(x - 1, y - 5, x + 2, y + 6, TEXT_PRIMARY);
+        graphics.fill(x - 4, y, x + 5, y + 1, BG_RAISED);
+        graphics.fill(x, y - 4, x + 1, y + 5, BG_RAISED);
+        GodPanel.aimLabel(bounds, text);
     }
 
     // ------------------------------------------------------------------ 输入
 
-    /**
-     * 瞄准态里吃一次点击（真鼠标与脚本注入共用这一个入口）。
-     *
-     * @param guiX 点击的 GUI 逻辑像素横坐标
-     * @param guiY 点击的 GUI 逻辑像素纵坐标
-     * @param button 鼠标键（GLFW 编号：左 0 / 右 1）
-     * @return 这次点击被瞄准态吃掉返回 {@code true}（调用方不该再走别的判定）
-     */
+    /** 注入短按与真实鼠标共用按下和松开。坐标均为 GUI 逻辑像素。 */
     public static boolean tap(Minecraft minecraft, double guiX, double guiY, int button) {
-        // Item 261：破坏类的确认条在瞄准态之外也要吃点击（点「确认」才执行、点「取消」丢掉）
-        if (!active && GodConfirm.pending()) {
-            if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-                return false;
-            }
-            int hit = GodConfirm.hit(GodConfirm.layout(
-                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight()), guiX, guiY);
-            if (hit == GodConfirm.HIT_OK) {
-                String fired = GodConfirm.confirm(Util.getMillis());
-                lastConfirmId = "";
-                // 同一条能力打同一格时日志指纹会跟前一次撞上，清掉才能再打一行
-                confirmLogKey = "";
-                if (fired == null) {
-                    LOGGER.info("[worldbox] 确认 执行 丢失（已过期）");
-                    return true;
-                }
-                GodActionKind kind = GodActionKind.fromId(fired);
-                LOGGER.info("[worldbox] 确认 执行 能力={} 落点=({},{})", fired, GodConfirm.cellX(), GodConfirm.cellZ());
-                send(kind, GodConfirm.cellX(), GodConfirm.cellZ(), guiX, guiY);
-                return true;
-            }
-            if (hit == GodConfirm.HIT_CANCEL) {
-                String cancelled = GodConfirm.actionId();
-                lastConfirmId = "";
-                confirmLogKey = "";
-                GodConfirm.cancel();
-                LOGGER.info("[worldbox] 确认 取消 能力={}", cancelled);
-                return true;
-            }
-            // 点条外：这一次作废（跟「取消」同效），并把这一击交回平常流程 ——
-            // 别把玩家的点击吞掉：他只是点到了别处，不是要点「确认」。
-            String dropped = GodConfirm.actionId();
-            lastConfirmId = "";
-            confirmLogKey = "";
-            GodConfirm.cancel();
-            LOGGER.info("[worldbox] 确认 取消 能力={} 原因=点条外", dropped);
-            return false;
-        }
-        if (!active) {
-            return false;
-        }
-        if (minecraft.screen != null || minecraft.level == null
-                || !SandboxDimension.isSandbox(minecraft.level)) {
-            // 界面开着 / 不在沙盘：这一下归界面，别在瞄准态里硬吃
-            return false;
-        }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            fire(guiX, guiY);
-            return true;
+            boolean consumed = beginStroke(minecraft, guiX, guiY);
+            endStroke();
+            return consumed;
         }
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && active() && toolsAvailable(minecraft)) {
             cancel();
             return true;
         }
         return false;
     }
 
-    /** 左键：按光标射线落点发出动作包（点-less 能力照发，服务端自己忽略落点）。 */
-    public static void fire(double guiX, double guiY) {
-        int x;
-        int z;
-        int[] hit = currentCell();
-        if (hit == null) {
-            LOGGER.info("[worldbox] 瞄准 光标=({},{}) 落点=- 未发（射线没打到地面） 能力={}",
-                    fmt(guiX), fmt(guiY), actionId);
-            return;
+    /** 地图左键按下。返回是否接管，命中界面或射线落空时仍拦下地图的其他点击。 */
+    public static boolean beginStroke(Minecraft minecraft, double guiX, double guiY) {
+        endStroke();
+        if (!active() || !toolsAvailable(minecraft)) {
+            return false;
         }
-        x = hit[0];
-        z = hit[1];
-        firedX = x;
-        firedZ = z;
-        hasFired = true;
-        // Item 261：破坏类第一次只挂确认条、不发包；捏地形 / 视角直接发（有撤销兜底）
-        GodActionKind kind = GodActionKind.fromId(actionId);
-        if (GodConfirm.needsConfirm(kind)) {
-            GodConfirm.request(kind, x, z, Util.getMillis());
-            lastConfirmId = actionId;
-            active = false;
-            actionId = "";
-            lastLogKey = "";
-            LOGGER.info("[worldbox] 确认 请求 能力={} 落点=({},{}) 窗口={}s 未发（要点「确认」才执行）",
-                    kind.id(), x, z, GodConfirm.TTL_MS / 1000L);
-            return;
+        if (SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)) {
+            return true;
         }
-        send(kind, x, z, guiX, guiY);
-        active = false;
-        actionId = "";
-        lastLogKey = "";
+        STROKE.begin(selected);
+        strokeLevel = minecraft.level;
+        strokePhase = ViewState.get().phase();
+        sample(minecraft, guiX, guiY, true);
+        return true;
     }
 
-    /** 真正把动作包发出去的那一步（瞄准与确认两条路共用，只有这一个出口）。 */
-    private static void send(GodActionKind kind, int x, int z, double guiX, double guiY) {
-        if (kind == null) {
+    /** 按住期间采当前落点。经过界面或切换环境会结束这次按住，重新按下才能继续。 */
+    public static void continueStroke(Minecraft minecraft, double guiX, double guiY) {
+        if (!STROKE.active()) {
             return;
         }
-        // Item 313：面板选中的笔刷档跟着包一起走（0 / 负数 = 这两档「没指定」，服务端回落到它那边的
-        // 自定义档）。这里发的是**请求**不是授权：服务端仍然自己夹上限，客户端改不了世界边界。
+        if (strokeLevel != minecraft.level || strokePhase != ViewState.get().phase()
+                || !toolsAvailable(minecraft) || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)) {
+            endStroke();
+            return;
+        }
+        sample(minecraft, guiX, guiY, false);
+    }
+
+    public static void endStroke() {
+        STROKE.end();
+        strokeLevel = null;
+        strokePhase = null;
+        lastAppliedCamera = null;
+    }
+
+    static boolean strokeActive() {
+        return STROKE.active();
+    }
+
+    private static boolean toolsAvailable(Minecraft minecraft) {
+        if (minecraft.screen != null || minecraft.player == null || !SandboxDimension.isSandbox(minecraft.level)
+                || minecraft.options.hideGui || ViewTransition.active() || SetupClientState.selecting()
+                || PhotoModeClient.active() || EndingPanel.available()) {
+            return false;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        return snapshot != null && snapshot.hud() && snapshot.godAllowed();
+    }
+
+    static int[] pick(ScreenProjector.Camera camera, double guiX, double guiY) {
+        int size = SimClientState.snapshot().size();
+        int[] hit = ScreenRay.pick(camera, guiX, guiY, FarTerrainClient::surfaceYAt);
+        if (hit == null || hit[0] < 0 || hit[0] >= size || hit[1] < 0 || hit[1] >= size) {
+            return null;
+        }
+        return hit;
+    }
+
+    private static void sample(Minecraft minecraft, double guiX, double guiY, boolean initial) {
         int radius = GodPanel.brushRadius();
         int amount = GodPanel.brushAmount();
-        PacketDistributor.sendToServer(new GodActionPayload(kind.id(), true, x, z, radius, amount));
-        LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 笔刷=r{} a{} 光标=({},{})",
-                x, z, kind.id(), radius, amount, fmt(guiX), fmt(guiY));
-    }
-
-    /** 右键：取消瞄准态，不产生任何落点动作。 */
-    public static void cancel() {
-        if (!active) {
+        // 服务器自定义档由服务器决定，客户端用已知默认档确定拖动间距与间隔。
+        int samplingRadius = radius > 0 ? radius : GodBrush.RADIUS_DEFAULT;
+        long now = Util.getMillis();
+        if (!STROKE.ready(now, samplingRadius)) {
             return;
         }
-        LOGGER.info("[worldbox] 瞄准 取消 能力={}", actionId);
-        active = false;
-        actionId = "";
-        lastLogKey = "";
+        boolean hasPoint = GodStroke.usesPoint(selected);
+        int x = 0;
+        int z = 0;
+        ScreenProjector.Camera camera = null;
+        if (hasPoint) {
+            camera = SandboxInputHandler.camera(minecraft);
+            // 地形被抬高后射线可能命中另一格。真鼠标没动时，不能靠地形变化继续施放。
+            if (lastAppliedCamera != null && guiX == lastAppliedGuiX && guiY == lastAppliedGuiY
+                    && (!minecraft.mouseHandler.isMouseGrabbed() || camera.equals(lastAppliedCamera))) {
+                return;
+            }
+            int[] hit = pick(camera, guiX, guiY);
+            if (hit == null) {
+                if (initial) {
+                    LOGGER.info("[worldbox] 瞄准 光标=({},{}) 落点=- 未发（射线没打到地面） 能力={}",
+                            fmt(guiX), fmt(guiY), actionId());
+                }
+                return;
+            }
+            x = hit[0];
+            z = hit[1];
+            // 越距的光标格在服务端会回退到准星。拦住它，避免落在地图上的另一格。
+            if (Math.hypot(x + 0.5D - minecraft.player.getX(), z + 0.5D - minecraft.player.getZ())
+                    > GodActionService.reach()) {
+                if (initial) {
+                    LOGGER.info("[worldbox] 瞄准 落点=({},{}) 未发（超过作用距离） 能力={}", x, z, actionId());
+                }
+                return;
+            }
+        }
+        if (STROKE.applyAt(x, z, now, samplingRadius)) {
+            lastAppliedCamera = camera;
+            lastAppliedGuiX = guiX;
+            lastAppliedGuiY = guiY;
+            PacketDistributor.sendToServer(new GodActionPayload(actionId(), hasPoint, x, z, radius, amount));
+            if (hasPoint) {
+                LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 笔刷=r{} a{} 光标=({},{})",
+                        x, z, actionId(), radius, amount, fmt(guiX), fmt(guiY));
+            } else {
+                LOGGER.info("[worldbox] 瞄准 落点=- 已发 能力={} 光标=({},{})",
+                        actionId(), fmt(guiX), fmt(guiY));
+            }
+        }
+    }
+
+    /** 右键放下工具，也结束按住手势。 */
+    public static void cancel() {
+        if (active()) {
+            LOGGER.info("[worldbox] 瞄准 取消 能力={}", actionId());
+        }
+        clear();
     }
 
     /** 落点读数（调试命令打印给判据看）。 */
     public static String status() {
-        return String.format(Locale.ROOT,
-                "%s active=%s 能力=%s 落点=%s 光标=(%s,%s)",
-                GodConfirm.status(),
-                active ? "on" : "off",
-                active ? actionId : "-",
-                hasCell ? cellX + "," + cellZ : "-",
-                fmt(cursorX(Minecraft.getInstance())), fmt(cursorY(Minecraft.getInstance())));
-    }
-
-    /** 当前光标射线落点（不重算状态，只算这一次射线）。 */
-    private static int[] currentCell() {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || minecraft.level == null
-                || !SandboxDimension.isSandbox(minecraft.level)) {
-            return null;
-        }
-        ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
-        return ScreenRay.pick(camera, cursorX(minecraft), cursorY(minecraft),
-                FarTerrainClient::surfaceYAt);
+        return String.format(Locale.ROOT, "active=%s 能力=%s 落点=%s 光标=(%s,%s)",
+                active() ? "on" : "off", active() ? actionId() : "-",
+                hasCell ? cellX + "," + cellZ : "-", fmt(cursorX(minecraft)), fmt(cursorY(minecraft)));
     }
 
     private static String fmt(double value) {
@@ -417,8 +391,8 @@ public final class GodAim {
         if (kind == null) {
             return id;
         }
-        return HudText.tr("worldbox.god.action." + id);
+        return HudText.tr("worldbox.god.action." + id.replace('.', '_'));
     }
 
-    private static final org.slf4j.Logger LOGGER = com.yumo233.worldbox.WorldBoxMod.LOGGER;
+    private static final org.slf4j.Logger LOGGER = WorldBoxMod.LOGGER;
 }

@@ -11,6 +11,12 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
+
 /**
  * 终局结算 / 成就（Item 304）的单测：只测不碰 Minecraft 类的那部分 —— 排序截断规则、名册、
  * 淡出配色、状态存取。面板那层走云端截图（本机不占客户端槽）。
@@ -20,6 +26,29 @@ class Item304EndingTest {
     // ---------------------------------------------------------------- 落位算式
 
     @Test
+    void endingScrollReachesBothEndsWithoutOvershooting() {
+        double target = 0;
+        for (int step = 0; step < 100; step++) {
+            target = EndingRows.scrollTarget(target, -1, 1371.5, 136);
+        }
+        assertEquals(1235.5, target);
+        assertEquals(1215.5, EndingRows.scrollTarget(target, 1, 1371.5, 136));
+        assertEquals(0, EndingRows.scrollTarget(target, 100, 1371.5, 136));
+        assertEquals(0, EndingRows.scrollTarget(target, -1, 90, 136));
+    }
+
+    @Test
+    void compactScoreboardKeepsFourthRowAndOneNoticeAboveTools() {
+        int height = EndingToastBand.panelMaxHeight(240);
+        assertEquals(38, EndingPanel.PANEL_TOP);
+        assertTrue(height >= 132, "四行示例排名、列头和题头必须完整");
+        assertEquals(1, EndingToastBand.rows(240, EndingPanel.PANEL_TOP, height));
+        assertTrue(EndingPanel.PANEL_TOP + height + EndingToastBand.TOP_SAFE
+                <= 240 - EndingHudSlot.TOAST_BOTTOM - EndingToastBand.ROW_PITCH);
+        assertTrue(EndingHudSlot.TOAST_BOTTOM >= 38);
+    }
+
+    @Test
     @DisplayName("成就提示条数按视口高切：两档都挂得满三条，再矮就往下减")
     void toastRowsFitViewport() {
         assertEquals(CommandReceiptLines.MAX_VISIBLE,
@@ -27,8 +56,7 @@ class Item304EndingTest {
                 "854×480 那条带子够挂满三条");
         assertEquals(CommandReceiptLines.MAX_VISIBLE,
                 EndingToastBand.rows(360, EndingPanel.PANEL_TOP, EndingToastBand.panelMaxHeight(360)),
-                "640×360 面板收矮（maxHeight=215）之后也挂得满三条");
-        // 老口径留个对照：面板还按 256 摆的时候，640 档只剩 22px，一条都画不顺
+                "640×360 面板收矮后也挂得满三条");
         assertEquals(1, EndingToastBand.rows(360, EndingPanel.PANEL_TOP, EndingPanel.PANEL_MAX_HEIGHT),
                 "面板不随视口收的时候，640×360 只够一条 —— 这就是要收的理由");
         // 面板有 MIN_PANEL_HEIGHT 兜底，再矮也不会继续缩 —— 那一档靠「一条都挂不下」收场
@@ -165,6 +193,77 @@ class Item304EndingTest {
     }
 
     // ---------------------------------------------------------------- EndingClientState
+
+    @Test
+    void realSnapshotReplacesPreviewAndResetsOnNewRoundOrDisconnect() {
+        var sim = new SandboxSim(20261206L, 256);
+        int one = sim.foundPolity("溪谷", 0xFFFF0000);
+        int two = sim.foundPolity("林地", 0xFF0000FF);
+        sim.foundCityForce(one, 20, 20, 300, "溪谷城");
+        sim.foundCityForce(two, 180, 180, 80, "林地城");
+        sim.setMaxGameDays(2);
+        sim.setSpeed(1);
+        try {
+            SimClientState.reset();
+            sim.tick();
+            var running = packet(sim, SimSnapshot.PHASE_RUNNING);
+            SimClientState.accept(running);
+            assertNull(EndingClientState.ending());
+            assertEquals(SimAchievement.COUNT, EndingClientState.achievements().size());
+            EndingClientState.applyPreview(null, List.of());
+            sim.tick();
+            var ended = packet(sim, SimSnapshot.PHASE_ENDED);
+            SimClientState.accept(ended);
+            assertTrue(EndingClientState.isPreview());
+            assertNull(EndingClientState.ending());
+            EndingClientState.clearPreview();
+            var result = EndingClientState.ending();
+            assertTrue(result.timeUp());
+            assertEquals("溪谷", result.victorName());
+            assertEquals(2, result.day());
+            assertEquals(sim.ending().topScore(), result.topScore());
+            assertEquals(2, result.scoreboard().size());
+            var top = sim.ending().scoreboard().getFirst();
+            assertEquals(new EndingData.ScoreRow(1, one, "溪谷", top.score(), top.population(), 1),
+                    result.scoreboard().getFirst());
+            assertTrue(result.chronicle().stream().anyMatch(e -> e.kind().equals("city_founded")));
+            assertEquals(2, EndingClientState.find(SimAchievement.TIME_SURVIVOR).unlockedDay());
+            SimClientState.accept(running);
+            assertNull(EndingClientState.ending());
+            assertFalse(EndingClientState.unlocked(SimAchievement.TIME_SURVIVOR));
+            SimClientState.accept(ended);
+            assertEquals(result, EndingClientState.ending());
+            SimClientState.reset();
+            assertNull(EndingClientState.ending());
+            assertTrue(EndingClientState.achievements().isEmpty());
+            SimClientState.accept(ended);
+            assertEquals(result, EndingClientState.ending());
+        } finally {
+            SimClientState.reset();
+        }
+    }
+
+    private static SimSnapshot packet(SandboxSim sim, int phase) {
+        var snapshot = SimSnapshot.from(sim.snapshot(), SimSnapshot.SELECT_NONE, 0, true, true, true, false,
+                true, true, true, true, phase, List.of());
+        return SimSnapshot.decode(snapshot.encode());
+    }
+
+    @Test
+    void lastRealmUsesFrozenRivalAndChronicleEvenWithUnknownEvents() {
+        long day = Integer.MAX_VALUE + 3L;
+        var last = EndingData.from(new SimEnding(SimEnding.Kind.LAST_POLITY, day, 2, "林地", 1, "溪谷", 99,
+                List.of(), List.of(new SimEnding.ChronicleRow(day, SimEventKind.ALLIANCE_FORMED.ordinal(), 2, "林地"),
+                new SimEnding.ChronicleRow(day, 9999, 1, "溪谷"))));
+        assertTrue(last.lastPolity());
+        assertEquals("溪谷", last.lastRivalName());
+        assertEquals(day, last.day());
+        assertEquals(day, last.chronicle().getFirst().day());
+        assertEquals("alliance", last.chronicle().getFirst().kind());
+        assertEquals("", last.chronicle().getLast().kind());
+        assertEquals("", EndingData.eventKey(-1));
+        assertNull(EndingData.from(new SimEnding(SimEnding.Kind.TIME_UP, 1, 0, "", 0, "", 0, List.of(), List.of())));
+    }
 
     @Test
     @DisplayName("状态存取：accept 灌真数据、reset 清干净；成就只认名册里的 id")

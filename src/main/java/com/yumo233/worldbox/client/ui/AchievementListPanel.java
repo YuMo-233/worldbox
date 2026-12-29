@@ -17,11 +17,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 成就列表（Item 304）：AUI 页 {@code worldbox/hud/achievements.html}，固定 5 行。
- *
- * <p>5 行<b>静态写在页面里</b>（{@code #ach-row-0..4}），不按数据动态建 DOM：名册就是
- * {@link AchievementCatalog} 那 5 个，跨版本截图能一行一行对。没解锁的行挂
- * {@code wb-ach-locked} 置灰，右边写「未达成」。</p>
+ * 对局中独立显示成就。结算时由 {@link EndingPanel} 接管，和年表共用卷轴。
  *
  * <p><b>什么时候显示</b>：默认自动（AUTO）—— 有结算数据、有成就数据、或夹具在跑时才出现，
  * 平时不占屏；{@code /worldbox achievements on|off} 可强制显示 / 藏起来（拍图要用）。</p>
@@ -38,8 +34,8 @@ public final class AchievementListPanel {
     /** 面板宽度，对齐 {@code ending.css} 的 {@code .wb-ach}（让位算式要按它算右缘）。 */
     private static final double WIDTH = 176.0;
 
-    /** 还没量到高度时的估值：6 行（含内边距）大约这么高。 */
-    private static final double ESTIMATED_HEIGHT = 80.0;
+    /** 隐藏时不能用高度为零的矩形反推有空位，否则下一帧又会弹出。 */
+    private static double lastHeight = 42.0 + 23.0 * AchievementCatalog.size();
 
     /** 显示模式：默认自动，命令行可强制。 */
     public enum Mode {
@@ -81,7 +77,7 @@ public final class AchievementListPanel {
             detach();
             return;
         }
-        if (!shouldShow()) {
+        if (EndingPanel.available() || !shouldShow()) {
             detach();
             return;
         }
@@ -132,10 +128,12 @@ public final class AchievementListPanel {
         setInline(root, "top", Math.round(top) + "px");
     }
 
-    /** 上一帧实测的高度；首帧 / 收起来量到 0 时按 6 行估一个（只影响让位挑哪一侧，不影响画面）。 */
     private static double measuredHeight(Element root) {
         Element.DOMRect rect = root.getBoundingClientRect();
-        return rect == null || rect.height <= 0.0 ? ESTIMATED_HEIGHT : rect.height;
+        if (rect != null && rect.height > 0.0) {
+            lastHeight = rect.height;
+        }
+        return lastHeight;
     }
 
     /** 内联样式按值写：每 tick 都写会作废样式缓存、白重排一遍。 */
@@ -156,7 +154,7 @@ public final class AchievementListPanel {
     }
 
     /** AUTO 下的显隐判据。 */
-    private static boolean shouldShow() {
+    static boolean shouldShow() {
         return switch (mode) {
             case ON -> true;
             case OFF -> false;
@@ -219,6 +217,12 @@ public final class AchievementListPanel {
         return text.toString();
     }
 
+    static String stateText(AchievementInfo info) {
+        return info != null && info.unlocked()
+                ? HudText.tr("worldbox.ach.unlocked", info.unlockedDay())
+                : HudText.tr("worldbox.ach.locked");
+    }
+
     private static void write() {
         Element root = doc.getElementById("achievements");
         if (root == null) {
@@ -248,12 +252,10 @@ public final class AchievementListPanel {
                 row.getClassList().add(LOCKED);
             }
             setText("ach-name-" + i, HudText.tr(entry.nameKey()));
-            setText("ach-state-" + i, done
-                    ? HudText.tr("worldbox.ach.unlocked", info.unlockedDay())
-                    : HudText.tr("worldbox.ach.locked"));
+            setText("ach-state-" + i, stateText(info));
             readings.add(entry.id() + "=" + (done ? "已达成" : "未达成"));
         }
-        // 名册缩到 <5 时，多出来的行藏掉（目前名册恒 5，这一行是给以后删成就留的口子）
+        // 名册缩小时，隐藏多出的行。
         for (int i = AchievementCatalog.size(); i < 8; i++) {
             Element row = doc.getElementById("ach-row-" + i);
             if (row != null) {

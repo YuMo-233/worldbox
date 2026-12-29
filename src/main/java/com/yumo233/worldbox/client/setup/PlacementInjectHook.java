@@ -1,8 +1,10 @@
 package com.yumo233.worldbox.client.setup;
 
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.ui.AiscaffoldBridge;
 import com.yumo233.worldbox.client.ui.GodAim;
 import com.yumo233.worldbox.client.ui.GodPanel;
+import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -32,17 +34,20 @@ public final class PlacementInjectHook {
             }
             return false;
         }
+        if (ViewTransition.active()) {
+            return true;
+        }
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            // Item 299：瞄准态里右键 = 取消瞄准（别的右键仍交回脚手架默认路径）
+            // 工具选中时右键放下，其他按钮交回已有处理器。
             return GodAim.tap(minecraft, guiX, guiY, button);
         }
         if (PlacementInput.placementActive(minecraft) && PlacementInput.handleClick(guiX, guiY, button)) {
             return true;
         }
-        if (GodPanel.tap(guiX, guiY)) {
+        if (SandboxInputHandler.tapHud(guiX, guiY, false)) {
             return true;
         }
-        // Item 299：面板没吃掉的那一击再看瞄准态（左键 = 按光标射线落点）
+        // 界面先命中。地图短按沿真鼠标的按下和松开路径释放。
         return GodAim.tap(minecraft, guiX, guiY, button);
     }
 }

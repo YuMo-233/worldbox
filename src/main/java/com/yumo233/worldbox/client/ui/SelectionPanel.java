@@ -42,6 +42,7 @@ public final class SelectionPanel {
     private static int retryCooldown;
     private static boolean warned;
     private static int lastKind = Integer.MIN_VALUE;
+    private static int lastSelectedId = Integer.MIN_VALUE;
 
     /** 引导行当前显隐；{@code null} = 这张文档还没写过。 */
     private static Boolean hintVisible;
@@ -74,7 +75,7 @@ public final class SelectionPanel {
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.panel()) {
+        if (snapshot == null || !snapshot.hud() || !snapshot.panel() || EndingPanel.available()) {
             detach();
             return;
         }
@@ -184,6 +185,10 @@ public final class SelectionPanel {
         }
 
         boolean geometryChanged = kind != lastKind;
+        if (geometryChanged || id != lastSelectedId) {
+            resetDetailScroll();
+            lastSelectedId = id;
+        }
         StringBuilder key = new StringBuilder().append(kind).append(':').append(id);
         if (kind == SimSnapshot.SELECT_CITY) {
             SimSnapshot.CityInfo city = snapshot.city(id);
@@ -491,11 +496,17 @@ public final class SelectionPanel {
     private static final String[] DECISION_ROWS = {
             "sel-row-happiness", "sel-row-tech", "sel-row-tier", "sel-row-territory"};
 
-    /** 一行高（滚轮翻一行的步长）：量第一条城行，基础档 11、缩放 1 放大档 20。 */
+    private static void resetDetailScroll() {
+        Element details = doc.getElementById("sel-details");
+        if (details != null) details.setScrollTop(0);
+    }
+
+    /** 从当前显示的组测量滚轮步长，选中军队时城行隐藏。 */
     private static double rowStep() {
-        Element row = doc == null ? null : doc.getElementById("sel-row-city");
+        String first = lastKind == SimSnapshot.SELECT_ARMY ? "sel-row-apolity" : "sel-row-city";
+        Element row = doc == null ? null : doc.getElementById(first);
         Element.DOMRect rect = row == null ? null : row.getBoundingClientRect();
-        return rect == null || rect.height <= 0 ? 11.0d : rect.height;
+        return rect == null || rect.height <= 0 ? 18.0d : rect.height;
     }
 
     /** 滚动值夹到 [0, scrollHeight - clientHeight]，跟 AUI 自己夹的口径一致。 */
@@ -526,7 +537,9 @@ public final class SelectionPanel {
         }
         // delta < 0 = 滚轮往下拨（方向约定见 SandboxCameraController#onMouseScrolling）；
         // 往下拨要露出下面的行 = scrollTop 变大，所以减。
-        panel.setScrollTop(clampScroll(panel, panel.getTargetScrollTop() - delta * rowStep()));
+        Element details = doc.getElementById("sel-details");
+        if (details == null) return false;
+        details.setScrollTop(clampScroll(details, details.getTargetScrollTop() - delta * rowStep()));
         return true;
     }
 
@@ -542,7 +555,7 @@ public final class SelectionPanel {
             WorldBoxMod.LOGGER.info("[worldbox] PANEL-SCROLL available=no");
             return;
         }
-        Element panel = doc.getElementById("selpanel");
+        Element panel = doc.getElementById("sel-details");
         if (panel == null) {
             WorldBoxMod.LOGGER.info("[worldbox] PANEL-SCROLL available=no panel=null");
             return;
@@ -877,10 +890,11 @@ public final class SelectionPanel {
         if (badge == null || badge.getClassList().contains("wb-hidden")) {
             return false;
         }
-        if (!hit(badge.getBoundingClientRect(), guiX, guiY)) {
+        if (!hit(rootBox(), guiX, guiY) || !hit(badge.getBoundingClientRect(), guiX, guiY)) {
             return false;
         }
         foldExpanded = !foldExpanded;
+        resetDetailScroll();
         AuiHud.refreshFold();
         return true;
     }
@@ -925,8 +939,9 @@ public final class SelectionPanel {
         String badgeText = badge == null ? "-" : badge.getTextContent();
         Element panel = doc.getElementById("selpanel");
         Element.DOMRect pb = panel == null ? null : panel.getBoundingClientRect();
-        double contentH = panel == null ? 0.0d : panel.scrollHeight;
-        double clientH = panel == null ? 0.0d : panel.getClientHeight();
+        Element details = doc.getElementById("sel-details");
+        double contentH = details == null ? 0.0d : details.scrollHeight;
+        double clientH = details == null ? 0.0d : details.getClientHeight();
         // Item 411 验收补丁：语义断言看最后一行的真实矩形是否真的落在面板与视口里，
         // 不再只数 wb-folded（max-height 裁切时类名口径会假绿）。
         String lastRowId = "sel-row-report";
@@ -935,7 +950,8 @@ public final class SelectionPanel {
         Size vp = doc.getViewportSize();
         double vpW = vp == null ? 0.0d : vp.width();
         double vpH = vp == null ? 0.0d : vp.height();
-        boolean lastInside = lr != null && pb != null && inside(lr, pb);
+        boolean lastInside = lr != null && pb != null && inside(lr, pb) && details != null
+                && inside(lr, details.getBoundingClientRect());
         boolean lastBottomOk = lr != null && lr.height > 0 && lr.y >= -0.5d
                 && lr.y + lr.height <= vpH + 0.5d
                 && lr.x >= -0.5d && lr.x + lr.width <= vpW + 0.5d;

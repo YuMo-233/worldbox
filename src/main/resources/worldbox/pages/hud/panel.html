@@ -19,6 +19,7 @@
              折叠判定走 SelectionFold，由 AuiHud.applyViewportTier 挂 wb-folded，初始值 +0 由它写真实值。 -->
         <div class="wb-sel-more wb-selcity" id="sel-more-city">+0</div>
         <div class="wb-sel-more wb-selarmy" id="sel-more-army">+0</div>
+        <div id="sel-details">
         <div class="wb-hint wb-selhint wb-hidden" id="sel-hint"><translation>worldbox.hud.selection.hint</translation></div>
 
         <div class="wb-row wb-selcity" id="sel-row-city">
@@ -56,7 +57,7 @@
 
         <!-- 四行决策指标（item 258）：数值只从服务端快照来，行首图标复用左面板那 4 张 PNG。
              接在城行末尾（既有行顺序不动）；预算给的面板高度只装得下 4 条行（缩放 1 放大档
-             20px/行），这四行在折线以下，靠 #selpanel 自己的滚动（滚轮 / 调试探针）翻出来。 -->
+             20px/行），这四行在折线以下，靠 #sel-details 的滚动翻出来。 -->
         <div class="wb-row wb-selcity" id="sel-row-happiness">
             <img class="wb-ico" src="/worldbox/icons/happiness.png" alt="">
             <span class="wb-key" id="lb-happiness"><translation>worldbox.panel.happiness</translation></span>
@@ -113,6 +114,7 @@
         <div class="wb-row wb-report wb-selx" id="sel-row-report">
             <span class="wb-key" id="lb-report"><translation>worldbox.panel.report</translation></span>
             <span class="wb-val" id="sel-report">-</span>
+        </div>
         </div>
     </div>
 </body>

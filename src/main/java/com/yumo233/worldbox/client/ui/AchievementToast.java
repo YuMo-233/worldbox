@@ -251,7 +251,8 @@ public final class AchievementToast {
         int maxRows = (int) slot[1];
         root.getClassList().remove(HIDDEN);
         // 横向位置每帧写一次：CSS 只有居中，撞上同屏弹窗时要顺移（单写 left 盖掉 50% + 负边距）。
-        root.setAttribute("style", "left:" + Math.round(slot[0]) + "px;margin-left:0px;display:flex;");
+        root.setAttribute("style", "left:" + Math.round(slot[0]) + "px;bottom:"
+                + EndingToastBand.TOAST_BOTTOM + "px;margin-left:0px;display:flex;");
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);

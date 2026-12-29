@@ -104,7 +104,7 @@ public final class WarArtLayer {
     /**
      * 在 art RT 里画战争层（调用点：{@code SandboxPixelRenderer.drawTerritory} 的领土层之后）。
      */
-    public static void render(Matrix4f modelView, Matrix4f baseProjection) {
+    public static void render(Matrix4f modelView, Matrix4f projection) {
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             release();
@@ -119,7 +119,6 @@ public final class WarArtLayer {
         traceBook.prune(now);
 
         boolean overview = overviewPhase();
-        Matrix4f projection = FarTerrainClient.wideProjection(baseProjection);
         TerritoryClaim.Height height = (x, z) -> FarTerrainClient.surfaceYAt(x, z);
 
         // 1) 血迹与火焰：两条路径严格按阶段二选一，不共用开关，任何一帧只有一个来源。

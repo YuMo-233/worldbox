@@ -109,8 +109,7 @@ public final class GodActionService {
     /**
      * 按枚举分派（单测 / GameTest 直接调这个，不用编包）。
      *
-     * <p>{@code player == null}（控制台 / 测试没给玩家）一律拒：面板动作都要「谁点的」，
-     * 建城还要拿玩家名当王国名。</p>
+     * <p>面板动作需要玩家身份，派遣开拓队时服务端根据玩家身份确认所属王国。</p>
      */
     public static Result apply(ServerPlayer player, GodActionKind kind) {
         return apply(player, kind, (BlockPos) null, GodBrush.requested(0, 0));
@@ -208,7 +207,7 @@ public final class GodActionService {
         return new Result(submission.ok(), submission.message());
     }
 
-    /** 建城：落点取视线，城名留空让 {@link SettleService} 用它自己的默认名（不做面板专有命名规则）。 */
+    /** 派开拓队前往复核后的落点。 */
     private static Result settle(CommandSourceStack source, Target target) {
         BlockPos pos = target.pos();
         SettleService.Outcome outcome = SettleService.settle(source, pos.getX(), pos.getZ(), "", null);
@@ -218,7 +217,7 @@ public final class GodActionService {
     private static Result expand(CommandSourceStack source, ServerPlayer player) {
         int cityId = selectedCityId(player);
         if (cityId <= 0) {
-            return fail("先左键点选一座城，再点「扩张」");
+            return fail("先左键点选自己王国的一座城，再点「扩张」");
         }
         OrderService.Outcome outcome = OrderService.expand(source, cityId);
         return new Result(outcome.ok(), outcome.message());

@@ -126,8 +126,7 @@ public final class EndingCommands {
         // 重新上屏时先看到上一份夹具的一行（等于两段夹具糊在一起）。这一个口子把队列、
         // 去重表、文档一起清。
         AchievementToast.reset();
-        EndingClientState.accept(null, null);
-        source.sendSuccess(() -> Component.literal("终局结算已清空，回到空态"), false);
+        source.sendSuccess(() -> Component.literal("已退出预览，显示本局战果"), false);
         return 1;
     }
 

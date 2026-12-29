@@ -33,9 +33,9 @@ public final class AreaSelectOverlay {
 
     // docs/ui/design-language.md §2.1 / §2.2 / §2.3（A 套）
     private static final int ACCENT_PRIMARY = 0xFF8A3E14;
-    private static final int BG_RAISED = 0xFFFDFAF2;
+    static final int BG_RAISED = 0xFFFDFAF2;
     private static final int BG_RAISED_PANEL = 0xF2FDFAF2;
-    private static final int TEXT_PRIMARY = 0xFF2B2419;
+    static final int TEXT_PRIMARY = 0xFF2B2419;
     private static final int TEXT_SECONDARY = 0xFF574B39;
     private static final int AREA_FILL = 0x2E8A3E14;
 

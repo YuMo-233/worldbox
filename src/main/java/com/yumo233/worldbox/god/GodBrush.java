@@ -99,6 +99,13 @@ public record GodBrush(int radius, int amount) {
         custom = DEFAULT;
     }
 
+    /** 沿档位移动一格。自定义档由服务器决定，第一次滚动从标准档开始。 */
+    public static int nextRadius(int radius, boolean larger) {
+        int i = RADIUS_PRESETS.indexOf(radius);
+        if (i < 0) i = RADIUS_PRESETS.indexOf(RADIUS_DEFAULT);
+        return RADIUS_PRESETS.get(Math.clamp(i + (larger ? 1 : -1), 0, RADIUS_PRESETS.size() - 1));
+    }
+
     /** 半径是不是面板上的一档（面板按它挂选中色）。 */
     public static boolean isRadiusPreset(int radius) {
         return RADIUS_PRESETS.contains(radius);

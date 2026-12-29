@@ -104,11 +104,9 @@ public class DiplomacyScreen extends ApricityScreen {
 
     private static final String[] EMPTY_NAMES = {"inbox", "outbox", "alliance", "truce", "targets"};
 
-    /** 栏位标签的字号：hud.css 里 .wb-key / .wb-subtitle / .wb-title 都是 9px。 */
-    private static final int LABEL_FONT_PX = 9;
-
-    /** 提示行（{@code .wb-hint}）的字号：hud.css 里 .wb-hint 是 9px。 */
-    private static final int HINT_FONT_PX = 9;
+    /** 和外交页的栏位及提示字号保持一致，宽度也用于裁剪及换行判定。 */
+    private static final int LABEL_FONT_PX = 13;
+    private static final int HINT_FONT_PX = 13;
 
     /**
      * 提示行的类名（hud.css 的 {@code .wb-hint}）。
@@ -120,7 +118,7 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /**
      * 给 {@link TextWrap} 的尺子：{@link SetupPresets#textWidth} 返回 double，这里裁成 int。
-     * 提示行是 9px 字号，与 {@link #HINT_FONT_PX} 同一口径。
+     * 提示行按 {@link #HINT_FONT_PX} 测量。
      */
     private static final TextWrap.Measurer hintMeasure =
             s -> (int) Math.ceil(SetupPresets.textWidth(s, HINT_FONT_PX));
@@ -143,6 +141,8 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /** 玩家在目标列表里点中的那一个（0 = 还没选）；写信只认它，不认手打的数字。 */
     private int pickedTargetId = 0;
+    private static final List<String> SECTIONS = List.of("mail", "compose", "court");
+    private String section = "mail";
 
     /** 这一帧真的画上去的写信对象（诊断逐行报字段用；比重新取一次视图可靠）。 */
     private final DiplomacyViewPayload.TargetView[] targetRows =
@@ -316,6 +316,10 @@ public class DiplomacyScreen extends ApricityScreen {
      * 返回的元素 id 交给 {@link #activate}；不是我们管的元素返回 {@code null}。
      */
     private String clickId(Element target) {
+        if (target.closest("#letter-change") != null) return "letter-change";
+        for (String name : SECTIONS) {
+            if (target.closest("#letter-tab-" + name) != null) return "letter-tab-" + name;
+        }
         for (int i = 0; i < ROWS; i++) {
             if (inboxIds[i] <= 0) {
                 continue;
@@ -363,6 +367,19 @@ public class DiplomacyScreen extends ApricityScreen {
     private boolean activate(String id) {
         if (id == null) {
             return false;
+        }
+        for (String name : SECTIONS) {
+            if (id.equals("letter-tab-" + name)) {
+                section = name;
+                confirmSince = Long.MIN_VALUE;
+                painted = "";
+                paint();
+                return true;
+            }
+        }
+        if (id.equals("letter-change")) {
+            fillTarget(0);
+            return true;
         }
         int row = rowOf(id);
         if (id.startsWith("inbox-accept-")) {
@@ -437,6 +454,8 @@ public class DiplomacyScreen extends ApricityScreen {
         if (document == null) {
             return boxes;
         }
+        for (String name : SECTIONS) addBox(boxes, "letter-tab-" + name);
+        addBox(boxes, "letter-change");
         addBox(boxes, "ui-send");
         for (int i = 0; i < MailType.values().length; i++) {
             addBox(boxes, "type-row-" + i);
@@ -511,16 +530,17 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /** 点一下对象行就把选中编号记下来（输入框只负责把编号显示出来，不再让人手打）。 */
     private void fillTarget(int polityId) {
+        if (pickedTargetId != polityId) confirmSince = Long.MIN_VALUE;
         pickedTargetId = polityId;
-        Element input = document == null ? null : document.getElementById("input-target");
-        if (input != null) {
-            input.setValue(String.valueOf(polityId));
-            flash(text("worldbox.diplomacy.target_picked", polityId));
-        }
+        painted = "";
+        Element box = document.getElementById("diplomacy");
+        if (box != null) box.setScrollTop(0);
+        paint();
         // 点选读数（item 259 G280）：判据要断言「点第 N 行 → 真正会寄出去的编号就是第 N 行的编号」，
         // 所以当场把「刚点到的编号」和「targetPolity() 现在返回的」成对报一次，两个数相同才算点中。
+        Element address = document.getElementById("input-target");
         probeLog("[diplo-pick] 编号=" + polityId + " 当前=" + targetPolity()
-                + " 输入=" + blankAsDash(textOf("input-target")));
+                + " 输入=" + blankAsDash(address == null ? null : address.getValue()));
     }
 
 
@@ -627,9 +647,9 @@ public class DiplomacyScreen extends ApricityScreen {
         String vassalSelfLine = "";
 
         if (view == null || view.polityId() <= 0) {
-            dayText = text("worldbox.diplomacy.no_game");
-            pendingText = "-";
-            roleText = "-";
+            dayText = text(view == null ? "worldbox.diplomacy.no_view" : "worldbox.diplomacy.no_game");
+            pendingText = "";
+            roleText = "";
             messageText = view == null ? text("worldbox.diplomacy.no_view") : view.message();
             diagVassals = "-";
             diagSuzerain = "-";
@@ -699,6 +719,10 @@ public class DiplomacyScreen extends ApricityScreen {
             diagSuzerain = overlord.present() ? overlord.name() : "-";
 
             MailType type = selectedType();
+            if (pickedTargetId > 0 && Arrays.stream(targetIds).noneMatch(id -> id == pickedTargetId)) {
+                pickedTargetId = 0;
+                confirmSince = Long.MIN_VALUE;
+            }
             if (isDangerous(type) && isConfirming()) {
                 confirming = true;
                 confirmText = text("worldbox.diplomacy.confirm_again", DiplomacyText.kind(type));
@@ -714,9 +738,42 @@ public class DiplomacyScreen extends ApricityScreen {
         painted = signature;
 
         setText("ui-day", dayText);
+        setText("label-title", text("worldbox.diplomacy.title"));
         setText("ui-pending", pendingText);
         setText("ui-role", roleText);
+        boolean joined = view != null && view.polityId() > 0;
+        setRow("ui-pending", joined, "inline");
+        setRow("ui-role", joined, "inline");
+        setRow("diplomacy-guide", !joined && view != null, "block");
+        setRow("diplomacy-body", joined);
+        if (!joined) {
+            pickedTargetId = 0;
+            confirmSince = Long.MIN_VALUE;
+        }
+        for (String name : SECTIONS) {
+            boolean active = section.equals(name);
+            setRow("letter-sheet-" + name, active);
+            setButtonClass("letter-tab-" + name, text("worldbox.diplomacy.tab." + name),
+                    active ? "wb-btn wb-btn-on" : "wb-btn", joined);
+        }
+        boolean drafting = pickedTargetId > 0;
+        setRow("letter-recipients", !drafting);
+        setRow("letter-draft", drafting);
+        if (drafting) {
+            for (var target : targetRows) {
+                if (target != null && target.polityId() == pickedTargetId) {
+                    setText("letter-name", target.name());
+                    break;
+                }
+            }
+        }
+        Element address = document.getElementById("input-target");
+        if (address != null) {
+            address.setDisabled(true);
+            address.setValue(pickedTargetId > 0 ? String.valueOf(pickedTargetId) : "");
+        }
         setText("ui-msg", messageText);
+        setRow("ui-msg", messageText != null && !messageText.isBlank() && !"-".equals(messageText), "block");
         setText("ui-keyhint", keyHint());
         setText("ui-type", selectedType() == null ? "-" : DiplomacyText.kind(selectedType()));
 
@@ -749,6 +806,12 @@ public class DiplomacyScreen extends ApricityScreen {
             setRow("truce-line-" + i, !truceLines[i].isEmpty(), "block");
         }
         for (int i = 0; i < ROWS; i++) {
+            Element choice = document.getElementById("target-line-" + i);
+            if (choice != null) {
+                String classes = targetIds[i] > 0 && targetIds[i] == pickedTargetId
+                        ? "wb-hint wb-letter-choice wb-picked" : "wb-hint wb-letter-choice";
+                if (!classes.equals(choice.getClassName())) choice.setClassName(classes);
+            }
             setText("target-line-" + i, targetLines[i]);
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
         }
@@ -769,12 +832,19 @@ public class DiplomacyScreen extends ApricityScreen {
         diagTargets = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
         setRow("inbox-empty", diagInbox == 0, "flex");
         setRow("outbox-empty", diagOutbox == 0, "flex");
+        Element mail = document.getElementById("letter-sheet-mail");
+        if (mail != null) {
+            if (diagInbox == 0 && diagOutbox == 0) mail.getClassList().add("wb-empty-mail");
+            else mail.getClassList().remove("wb-empty-mail");
+        }
         setRow("alliance-empty", diagAlliances == 0, "block");
         setRow("truce-empty", diagTruces == 0, "block");
         setRow("targets-empty", diagTargets == 0, "block");
 
         // 附庸区块：我是谁的附庸（宗主行 + 请求解除按钮）、我名下的附庸（每行 + 解放按钮）
         setText("vassal-self", vassalSelfLine);
+        setRow("vassal-request", overlordId > 0);
+        setRow("vassal-hint", overlordId > 0 || (joined && !view.vassals().isEmpty()), "block");
         setButton("vassal-request", overlordId > 0);
         for (int i = 0; i < VASSAL_ROWS; i++) {
             boolean rowVisible = vassalLines[i] != null && !vassalLines[i].isEmpty();
@@ -1941,6 +2011,7 @@ public class DiplomacyScreen extends ApricityScreen {
     private void flash(String message) {
         if (document != null) {
             setText("ui-msg", message);
+            setRow("ui-msg", true, "block");
         }
     }
 

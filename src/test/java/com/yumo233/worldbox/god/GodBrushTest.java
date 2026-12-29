@@ -21,6 +21,16 @@ class GodBrushTest {
     }
 
     @Test
+    void wheelWalksOnePresetAndStopsAtTheEnds() {
+        assertEquals(24, GodBrush.nextRadius(12, true));
+        assertEquals(8, GodBrush.nextRadius(12, false));
+        assertEquals(48, GodBrush.nextRadius(48, true));
+        assertEquals(4, GodBrush.nextRadius(4, false));
+        assertEquals(8, GodBrush.nextRadius(0, false));
+        assertEquals(24, GodBrush.nextRadius(0, true));
+    }
+
+    @Test
     void radiusIsClampedToRange() {
         assertEquals(1, GodBrush.clampRadius(Integer.MIN_VALUE));
         assertEquals(1, GodBrush.clampRadius(-7));

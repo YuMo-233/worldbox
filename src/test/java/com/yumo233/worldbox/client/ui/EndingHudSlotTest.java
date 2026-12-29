@@ -19,6 +19,17 @@ import org.junit.jupiter.api.Test;
  */
 class EndingHudSlotTest {
 
+    @Test
+    void keepsNotificationsClearOfAdvisorHintAtDoubleScale() {
+        var hint = new GodPanelLayout.Box(10, 315, 240, 19);
+        double[] slot = EndingHudSlot.toastSlot(640, 360, EndingToastBand.PANEL_TOP,
+                EndingToastBand.panelMaxHeight(360), List.of(hint));
+        assertNotNull(slot);
+        assertEquals(3, slot[1]);
+        assertTrue(slot[0] >= hint.right() + EndingHudSlot.GAP);
+        assertTrue(slot[0] + EndingHudSlot.TOAST_WIDTH <= 640 - EndingHudSlot.GAP);
+    }
+
     /** 640×360 档的建城放置框（云端实测逻辑矩形）。 */
     private static final GodPanelLayout.Box PLACE_640 = new GodPanelLayout.Box(414, 235, 220, 70);
 

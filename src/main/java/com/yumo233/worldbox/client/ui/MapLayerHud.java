@@ -65,7 +65,7 @@ public final class MapLayerHud {
      * @param snapshot 客户端那份世界快照；{@code null} 视为「没有世界」，整份文档拆掉
      */
     public static void update(SimSnapshot snapshot) {
-        if (snapshot == null) {
+        if (snapshot == null || (!snapshot.territory() && MapLayerMode.current() != MapLayerMode.STRATEGIC)) {
             detach();
             return;
         }
@@ -91,6 +91,30 @@ public final class MapLayerHud {
         }
         // 展开态每 tick 都要推进（hover 进 / 移出），与「内容变没变」无关。
         updateLegendReveal(rows);
+        placeLegend();
+    }
+
+    private static void placeLegend() {
+        Element root = doc.getElementById("maplayer");
+        if (root == null) return;
+        var rect = root.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || rect.height <= 0) return;
+        var size = doc.getViewportSize();
+        var layout = FieldLayout.measure((int) Math.round(size.width()), (int) Math.round(size.height()));
+        var obstacles = EndingHud.toastBlockers();
+        var dock = GodPanel.dockFootprint();
+        if (dock != null) obstacles.add(dock);
+        addObstacle(obstacles, AchievementToast.rootBox());
+        addObstacle(obstacles, EndingPanel.rootBox());
+        addObstacle(obstacles, EventLogPanel.rootBox());
+        var slot = layout.legend(rect.width, rect.height, obstacles);
+        setInline(root, "right", Math.round(layout.width() - slot.right()) + "px");
+        setInline(root, "bottom", Math.round(layout.height() - slot.bottom()) + "px");
+    }
+
+    private static void addObstacle(List<GodPanelLayout.Box> boxes, Element.DOMRect rect) {
+        var box = EndingHud.toBox(rect);
+        if (box != null) boxes.add(box);
     }
 
     /** 拆掉整份文档（HUD 关掉、退出沙盘、断开连接时调）。 */

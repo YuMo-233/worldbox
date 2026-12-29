@@ -29,6 +29,11 @@ public final class EndingRows {
 
     private EndingRows() {}
 
+    /** 从目标位置累加，连续滚动也能逐行推进。 */
+    static double scrollTarget(double target, double delta, double contentHeight, double visibleHeight) {
+        return Math.clamp(target - delta * 20.0, 0.0, Math.max(0.0, contentHeight - visibleHeight));
+    }
+
     /** 按 {@code rank} 升序（稳定排序）并截到 {@link #SCOREBOARD_LIMIT} 行。 */
     public static List<ScoreRow> scoreboard(List<ScoreRow> rows) {
         List<ScoreRow> kept = new ArrayList<>();
@@ -61,7 +66,7 @@ public final class EndingRows {
                 }
             }
         }
-        kept.sort(Comparator.comparingInt(ChronicleRow::day));
+        kept.sort(Comparator.comparingLong(ChronicleRow::day));
         if (kept.size() > CHRONICLE_LIMIT) {
             return List.copyOf(kept.subList(0, CHRONICLE_LIMIT));
         }

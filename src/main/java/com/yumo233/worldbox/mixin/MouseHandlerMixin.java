@@ -2,6 +2,7 @@ package com.yumo233.worldbox.mixin;
 
 import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -27,6 +28,7 @@ public abstract class MouseHandlerMixin {
     @Inject(method = "onMove", at = @At("HEAD"), cancellable = true)
     private void worldbox$blockLookDuringFade(long windowPointer, double xpos, double ypos,
             CallbackInfo ci) {
+        SandboxInputHandler.onPointerMove(windowPointer, xpos, ypos);
         if (ViewTransition.active()) {
             ci.cancel();
         }

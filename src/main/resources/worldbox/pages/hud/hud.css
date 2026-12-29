@@ -147,6 +147,10 @@
     --wb-shadow-panel: 0 8px 24px rgba(43, 36, 25, 0.35);
 }
 
+.wb-god-aim { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.wb-god-aim-title { font-size: var(--wb-font-key); font-weight: 600; }
+.wb-god-aim-hint { color: var(--wb-color-text-secondary); }
+
 /* Item 415：全局「减少动效」回退 —— 两个入口，都把动效 token 归零：
    ① 系统级 prefers-reduced-motion: reduce（浏览器 / 预览端）；
    ② 游戏内设置项 /worldbox ui motion off → AuiHud 给每份 HUD 文档的 <body>
@@ -537,10 +541,8 @@ body.wb-body {
     pointer-events: none;
 }
 
-.wb-god-strip-grip {
-    color: var(--wb-color-accent-primary);
-    font-weight: 600;
-}
+.wb-god-strip-icon { width: 17px; height: 17px; }
+.wb-god-strip-grip { color: var(--wb-color-accent-mint-ink); font-weight: 600; }
 
 .wb-god-strip.wb-hidden {
     display: none;
@@ -1246,23 +1248,7 @@ body.form-hidden #selpanel {
 }
 
 /* ==================== 上帝面板（god.html，Item 200 第三块） ==================== */
-/* 尺寸：报告 §8.2 的密度口径，缩到我们的内容量（12 个能力 / 4 类，一页装得下）：
-     tab  4 个 × 40×12，间隔 4px（英文标签最长 Disaster，30px 会截断，所以给到 40）
-     按钮 每个 40×18，间隔 4px，一行 4 格 = 40*4 + 4*3 = 172
-     回话 一行 9px
-   宽 = 172 + 内边距 2*5 + 描边 2*1 = 184。
-
-   位置**不在这里定**（2026-12-11 主人改口径）：面板要落在**原版快捷栏那条底带**，
-   而且不许压住 yumoai 的 LLM 聊天 HUD 面板。这两条只有运行时读得到 —— yumoai 的覆盖层
-   预算把小视口的聊天面板压成 176×22 钉在底 26 处（云端 427×240 实测 (10,192,176,22)），
-   面板（184 宽）居中于快捷栏就会撞上它。所以落点由 GodPanelLayout.place() 每 tick 按
-   视口与聊天面板真矩形算出来，写成 #god 的内联 left/bottom（见 GodPanel.applyPlacement）。
-   下面那两行（left / bottom）只是「Java 还没跑的第一帧」的兜底值，别在这按某一档视口写死坐标。
-
-   选中态：只改描边为 #ffd24a（报告 §8.2 最后一条 —— 原版没有选中态差异，但我们的笔刷会
-   改变左键语义，必须看得出来当前是哪一类）。
-
-   AUI 1.3.2 的坑（本文件头部已记）：max-* 只认裸长度，别写 calc()/min()。 */
+/* 俯瞰双排固定在快捷栏区域。横向避开聊天面板，具体位置由 GodPanelLayout 计算。 */
 
 .wb-god {
     position: fixed;
@@ -1272,8 +1258,6 @@ body.form-hidden #selpanel {
     display: flex;
     flex-direction: column;
     gap: var(--wb-space-1);
-    /* Item 386：压成扁长方形。上下内边距 4 → 2，左右 8 → 4，面板高度从 ~222 掉到 ~66；
-       196 宽里 186 内容宽：主行 4 列能力格 118 + 工具钮 ~60 挤得下。 */
     padding: 2px 4px;
     /* Item 386：回话行改成绝对定位浮在面板上方，不占面板高度（见 .wb-god-msg）。 */
     overflow: visible;
@@ -1288,288 +1272,93 @@ body.form-hidden #selpanel {
     pointer-events: none;
 }
 
-/* 显示设置栏（Item 249）：对所有人开，跟上帝权限无关。图层三选一是本地状态，
-   名牌 / HUD 开关是个人设置（点一下发服务端）。上帝段没权限时整体隐藏，这一条照常在。 */
-.wb-god-settings {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+/* 抽屉、工具槽、台面在同一行。小屏收紧留白，整块工具箱仍然可以向下收回。 */
+.wb-god.wb-god-detail { width: 374px; max-width: 374px; padding: 0; gap: 0; border: 1px solid var(--wb-color-text-secondary); }
+.wb-god-detail.wb-god-roomy { width: 620px; max-width: 620px; }
+.wb-god-detail.wb-god-narrow { width: 312px; max-width: 312px; }
+.wb-god-detail.wb-god-display { width: 360px; max-width: 96vw; }
+.wb-god.wb-god-detail.wb-god-collapsed { width: 128px; }
+.wb-god-btn, .wb-god-cell, .wb-god-cat {
+    display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+    min-width: 24px; min-height: 24px; padding: 0 3px; font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight); color: var(--wb-color-text-primary); white-space: nowrap;
+    background-color: var(--wb-color-bg-raised); border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 3px; flex: 0 0 auto;
 }
+.wb-god-tools, .wb-god-main, .wb-god-settings, .wb-god-settings-row, .wb-desk-head, .wb-god-brush-row {
+    display: flex; align-items: center; flex-direction: row; gap: 4px; box-sizing: border-box;
+}
+.wb-god-tools { height: 31px; flex: 0 0 auto; padding: 0 5px; color: var(--wb-color-bg-raised); background-color: var(--wb-color-text-secondary); }
+.wb-god-title { flex: 1 1 auto; font-size: var(--wb-font-key); font-weight: 600; color: var(--wb-color-bg-raised); }
+.wb-god-count { font-size: var(--wb-font-body); margin-right: 10px; color: var(--wb-color-bg-base); }
+.wb-god-tools .wb-god-btn { height: 24px; min-width: 44px; padding: 0 5px; }
+#god-pin { min-width: 55px; }
+#god-expand { height: 28px; font-weight: 600; }
+.wb-god-main { gap: 4px; padding: 4px; height: 136px; align-items: flex-start; }
+.wb-god-cats, .wb-god-grid, .wb-god-desk, .wb-god-brush, .wb-god-notes { display: flex; flex-direction: column; box-sizing: border-box; }
+.wb-god-cats { width: 62px; flex: 0 0 auto; gap: 2px; }
+.wb-god-cat { height: 24px; justify-content: flex-start; padding: 0 3px; gap: 4px; border-left: 3px solid var(--wb-color-text-secondary); }
+.wb-drawer-icon { width: 16px; height: 16px; flex: 0 0 auto; }
+.wb-god-grid { width: 138px; height: 128px; flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
+.wb-god-cell { flex-direction: column; gap: 2px; width: 68px; height: 63px; padding: 0; }
+.wb-god-cell.wb-god-cell-danger { border-top: 2px solid var(--wb-color-accent-danger); }
+.wb-god-all .wb-god-cell { height: 41px; width: 33px; gap: 0; }
+.wb-god-all .wb-god-grid .wb-god-ico { width: 20px; height: 20px; }
+.wb-god-desk { width: 156px; height: 128px; flex: 1 1 auto; padding: 2px 3px; gap: 1px;
+    border: 1px solid var(--wb-color-text-secondary); border-radius: 3px; color: var(--wb-color-text-primary); background-color: var(--wb-color-bg-raised); }
+.wb-desk-head { flex: 0 0 auto; height: 26px; border-bottom: 1px solid var(--wb-color-bg-base); }
+.wb-desk-title { font-size: var(--wb-font-key); font-weight: 600; flex: 1 1 auto; }
+.wb-desk-line, .wb-desk-value, .wb-desk-effect { font-size: var(--wb-font-body); line-height: var(--wb-lh-tight); color: var(--wb-color-text-secondary); }
+.wb-desk-value, .wb-desk-effect, .wb-god-brush .wb-desk-line { font-size: var(--wb-font-key); color: var(--wb-color-text-primary); }
+.wb-god-brush .wb-desk-line { height: 19px; }
+.wb-desk-value { color: var(--wb-color-accent-info); font-weight: 600; }
+.wb-god-notes { gap: 5px; padding: 4px 0; }
+.wb-god-brush { gap: 1px; }
+.wb-god-brush-row { gap: 2px; }
+.wb-god-brush-row .wb-god-btn { width: 28px; padding: 0; flex: 1 1 auto; font-size: var(--wb-font-key); }
+.wb-god-brush-row .wb-radius-choice { height: 28px; min-width: 28px; }
+.wb-brush-dot { flex-shrink: 0; border-radius: 12px; background-color: var(--wb-color-accent-mint-ink); }
+.wb-dot-0 { width: 6px; height: 6px; }
+.wb-dot-1 { width: 10px; height: 10px; }
+.wb-dot-2 { width: 14px; height: 14px; }
+.wb-dot-3 { width: 18px; height: 18px; }
+.wb-dot-4 { width: 22px; height: 22px; }
+.wb-god-settings { flex-direction: column; padding: 6px; gap: 6px; }
+.wb-god-settings-row { justify-content: center; flex-wrap: wrap; }
+.wb-god-settings-row .wb-god-btn { height: 28px; padding: 0 6px; }
+.wb-setting-head { font-size: var(--wb-font-key); font-weight: 600; }
+.wb-god-display .wb-setting-head { display: none; }
+.wb-god-settings #god-return { min-width: 110px; height: 26px; }
+.wb-god-roomy .wb-god-tools { height: 36px; gap: 7px; padding: 0 10px; }
+.wb-god-roomy .wb-god-title { font-size: var(--wb-font-title); }
+.wb-god-roomy .wb-god-tools .wb-god-btn { min-width: 60px; height: 26px; }
+.wb-god-roomy .wb-god-main { height: 192px; gap: 8px; padding: 8px; }
+.wb-god-roomy .wb-god-cats { width: 100px; gap: 4px; }
+.wb-god-roomy .wb-god-cat { height: 32px; padding: 0 8px; gap: 8px; font-size: var(--wb-font-key); }
+.wb-god-roomy .wb-drawer-icon { width: 21px; height: 21px; }
+.wb-god-roomy .wb-god-grid { width: 262px; height: 176px; gap: 6px; }
+.wb-god-roomy .wb-god-cell { width: 61px; height: 76px; gap: 6px; }
+.wb-god-roomy.wb-god-all .wb-god-cell { height: 54px; gap: 2px; }
+.wb-god-roomy .wb-god-cell .wb-god-ico { width: 28px; height: 28px; }
+.wb-god-roomy .wb-god-desk { height: 176px; padding: 6px 8px; gap: 6px; }
+.wb-god-roomy .wb-god-brush { gap: 6px; }
+.wb-god-roomy .wb-god-brush-row { gap: 4px; }
+.wb-god-roomy .wb-god-brush-row .wb-god-btn { height: 30px; }
+.wb-god-roomy .wb-god-notes { gap: 10px; }
+.wb-god-roomy .wb-god-settings { padding: 20px; gap: 16px; }
+.wb-god-roomy .wb-god-settings-row { gap: 10px; }
+.wb-god-narrow .wb-god-main { padding: 4px 1px; gap: 2px; }
+.wb-god-narrow .wb-god-cats { width: 38px; }
+.wb-god-narrow .wb-drawer-icon { display: none; }
+.wb-god-narrow .wb-god-grid { width: 110px; }
+.wb-god-narrow .wb-god-cell { width: 54px; }
+.wb-god-narrow.wb-god-all .wb-god-cell { width: 35px; height: 30px; }
+.wb-god-narrow.wb-god-all .wb-god-ico { display: none; }
+.wb-god-narrow .wb-god-tools .wb-god-btn { min-width: 37px; padding: 0 3px; }
+.wb-god .wb-hidden, .wb-god.wb-hidden, .wb-god-cat.wb-hidden, .wb-god-cell.wb-hidden,
+.wb-god-brush-row.wb-hidden, .wb-god-settings-row.wb-hidden, .wb-god-main.wb-hidden, .wb-god-settings.wb-hidden,
+.wb-god-tools.wb-hidden, .wb-god-bar.wb-hidden, .wb-god-brush.wb-hidden, .wb-god-notes.wb-hidden { display: none; }
 
-.wb-god-settings-row {
-    display: flex;
-    flex-direction: row;
-    gap: 4px;
-}
-
-.wb-god-btn {
-    box-sizing: border-box;
-    /* Item 351：12 → 24px。这几个按钮（图层 / 名牌 / HUD / 折叠）都是可点的，
-       24 是点击下限；字号 8 → 13 正文下限。 */
-    min-width: 32px;
-    padding: 0 var(--wb-space-2);
-    height: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--wb-font-body);
-    line-height: var(--wb-lh-tight);
-    color: var(--wb-color-text-primary);
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);}
-
-.wb-god-btn.wb-selected {
-    color: var(--wb-color-accent-primary);
-    border-color: var(--wb-color-accent-primary);
-    font-weight: 600;
-}
-
-.wb-god-btn.wb-on {
-    color: var(--wb-color-accent-success);
-    border-color: var(--wb-color-accent-success);
-    font-weight: 600;
-}
-
-/* 图例只出名字与色块，行结构跟沙盘 HUD 那条图层 HUD 完全同口径（.wb-legend-* 类）。 */
-.wb-god-legend {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 3px;
-    padding: 0 1px;
-}
-
-/* 分类一行：4 个 tab，当前那一个描边变金色 */
-.wb-god-cats {
-    display: flex;
-    flex-direction: row;
-    /* Item 409：加固定钮后 5 个控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px。 */
-    gap: 2px;
-    /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
-       宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
-       让 tab 条出流后根矩形只剩能力格 + 工具那一行：28 + 上下内边距 4 + 边框 2 = 34px（占比 0.14）。 */
-    position: absolute;
-    left: 4px;
-    bottom: 100%;
-    margin-bottom: 2px;
-}
-
-.wb-god-cat {
-    box-sizing: border-box;
-    /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位，内边距收到 4，
-       两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
-    min-width: 36px;
-    padding: 0 var(--wb-space-1);
-    height: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--wb-font-body);
-    line-height: var(--wb-lh-tight);
-    color: var(--wb-color-text-secondary);
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);
-}
-
-/* 当前分类：实心强调底 + 最亮的字（6.14:1），和未选中的描边态一眼分开。 */
-.wb-god-cat-on {
-    color: var(--wb-color-bg-raised);
-    background: var(--wb-color-accent-primary);
-    border-color: var(--wb-color-accent-primary);
-    font-weight: 600;
-}
-
-/* Item 409：固定钮（文字按钮，≥24×24 点击目标；状态靠文案「钉住/已钉」区分，不只靠颜色）。 */
-.wb-god-pin {
-    min-width: 28px;
-    padding: 0 2px;
-}
-.wb-god-pin.wb-on {
-    color: var(--wb-color-accent-success);
-    border-color: var(--wb-color-accent-success);
-    font-weight: 600;
-}
-/* 键盘聚焦（§6）：2px accent-primary 焦点环，只描边不改底色。用 Java 加的类名而不是 :focus，
-   AUI 1.3.2 不保证伪类。outline 不被支持时还有同色 2px 边框兜底。 */
-.wb-god-pin.wb-god-focus {
-    outline: var(--wb-focus-ring);
-    outline-offset: 1px;
-    border: 2px solid var(--wb-color-accent-primary);
-    font-weight: 600;
-}
-
-/* Item 386：能力格 + 工具钮同一行，面板因此只有两行高（分类行 + 这一行）。 */
-.wb-god-main {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 3px;
-}
-
-/* Item 386：工具钮（设置 / 折叠）紧贴能力格右侧，图标钮下限 28px。 */
-.wb-god-tools {
-    display: flex;
-    flex-direction: row;
-    gap: 2px;
-    flex: 0 0 auto;
-}
-.wb-god-tools .wb-god-btn {
-    min-width: 28px;
-}
-
-/* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
-   （字号、前景色、选中色全跟它走，本段不新增任何字面颜色），这里只改宽度分配。 */
-.wb-god-brush {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
-
-.wb-god-brush-row {
-    display: flex;
-    flex-direction: row;
-    gap: 3px;
-}
-
-/* 标签（半径 / 强度）：借 .wb-god-btn 的字号与前景色，只把「钮」的样子去掉 —— 它不接收点击 */
-.wb-god-brush-label {
-    flex: 0 0 30px;
-    justify-content: flex-start;
-    background: transparent;
-    border-color: transparent;
-    padding: 0;
-}
-
-/* 档位按钮等分剩余宽度：.wb-god-btn 的 min-width 是 30px，五个档加标签就超了面板的 172px */
-.wb-god-brush-btn {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0 2px;
-}
-
-/* 能力一行：每个 28×28，一格一个短标签 */
-.wb-god-grid {
-    display: flex;
-    flex-direction: row;
-    gap: 2px;
-}
-
-/* Item 261：「撤销」与「铲平」之间的空档 —— 原来两格只隔 4px（.wb-god-grid 的 gap），
-   误点一次「铲平」旁边的格子就把地形撤销了，方向正好相反。改成一道分隔线 + 44px 外边距：
-   实测两键水平净距 4+44+8 = 56px（>= 40px 的门禁口径），截图里一眼能看出它不属于前三个。 */
-.wb-god-sep {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    margin-left: 44px;
-    padding-left: var(--wb-space-2);
-    border-left: 1px solid var(--wb-color-text-tertiary);
-}
-
-.wb-god-cell {
-    box-sizing: border-box;
-    /* Item 386：能力格由 40 宽收到 28，腾出右侧放工具钮（设置 / 折叠），整行仍只有一行高。 */
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--wb-font-body);
-    line-height: var(--wb-lh-tight);
-    color: var(--wb-color-text-primary);
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    /* 左侧 3px 色条 = 这一类权能的神力色（6 个 --wb-color-god-* 之一，见下面 6 条修正类）。 */
-    border-left: 3px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    transition: background var(--wb-motion-fast) var(--wb-ease);
-}
-
-/* 危险动作用暖一点的地色，一眼分得出来（核弹类在原版也集中在 Destruction tab，
-   报告 §5.4「危险 power 别和主面板第一屏混在一起」——我们是分组的第二类，同理） */
-.wb-god-cell-danger {
-    background: var(--wb-color-bg-surface);
-    border-color: var(--wb-color-accent-danger);
-    border-left-color: var(--wb-color-accent-danger);
-}
-
-/* 置灰：没选中城时「扩张 / 进攻」不可用（服务端也会再拒一次，这里只是别让人白点） */
-.wb-god-cell-off {
-    /* 置灰：没选中城时「扩张 / 进攻」不可用（服务端也会再拒一次）。
-       Item 351：压到 base 一档中性面 + 次要墨字，保留「不可点」的读感，不再是死黑。 */
-    background: var(--wb-color-bg-base);
-    color: var(--wb-color-text-secondary);
-}
-
-/* 6 个神力色（设计语言 §2 god 组）：能力格按「它属于哪一类权能」取色，
-   只改左侧色条 —— 格面统一 surface，图标与文字仍是主墨，对比度不受影响。
-   颜色值全部来自 :root 的 --wb-color-god-*，这里不出现任何字面色号。 */
-.wb-god-cell-creation {
-    border-left-color: var(--wb-color-god-creation);
-}
-.wb-god-cell-destruction {
-    border-left-color: var(--wb-color-god-destruction);
-}
-.wb-god-cell-life {
-    border-left-color: var(--wb-color-god-life);
-}
-.wb-god-cell-death {
-    border-left-color: var(--wb-color-god-death);
-}
-.wb-god-cell-water {
-    border-left-color: var(--wb-color-god-water);
-}
-.wb-god-cell-fire {
-    border-left-color: var(--wb-color-god-fire);
-}
-
-/* Item 363：三处共用的选中态 —— 当前选中的能力格亮金边，跟快捷栏 .wb-god-slot-on 同一套语义，
-   颜色全部来自 token，不写死色值。 */
-.wb-god-cell.wb-god-cell-on {
-    color: var(--wb-color-bg-raised);
-    background: var(--wb-color-accent-primary);
-    border-color: var(--wb-color-accent-primary);
-}
-
-/* .wb-hidden 在文件里比 .wb-god-cell / .wb-god-cat 早、特指度相同（都是类选择器），
-   而 .wb-god-cell 自己写了 display:flex，按后写的覆盖前写的，隐藏就失效 —— 12 个按钮会
-   全部占位，面板从 184px 被撑到 536px（12×40 + 11×4，云端实测）。所以这里补一条更高
-   特指度的隐藏规则，跟 .wb-log-row.wb-hidden 同一个先例。 */
-.wb-god-cell.wb-hidden,
-.wb-god-cat.wb-hidden {
-    display: none;
-}
-
-/* 3D 段要把整条容器从流里摘掉，不能只摘里头的格子：#god 是纵向 flex + gap，
-   容器本身若只是「里头的格子 display:none」，它仍是 flex 子项、gap 照样给它留缝，
-   于是近景段下面板高度不是 9 格那么高（云端实测 66px、本应 28）。容器整块 display:none
-   才会从 flex 流里彻底出去，gap 也不再留。 */
-.wb-god-cats.wb-hidden,
-.wb-god-grid.wb-hidden,
-.wb-god-brush.wb-hidden,
-.wb-god-msg.wb-hidden,
-.wb-god-bar.wb-hidden,
-.wb-god-main.wb-hidden,
-.wb-god-tools.wb-hidden,
-.wb-god-settings.wb-hidden,
-.wb-god-btn.wb-hidden {
-    display: none;
-}
 
 /* 回话行：动作成没成、为什么不成，全在这一行（沙盘里原版聊天层是关的，
    这是面板唯一回执通道） */
@@ -1602,15 +1391,6 @@ body.form-hidden #selpanel {
     background: var(--wb-color-accent-danger);
     border-color: var(--wb-color-accent-danger);
     color: var(--wb-color-bg-raised);
-}
-
-/* Item 295：折叠态（点 #god-collapse）。小屏四块挤一起时先收起分类 + 能力格 + 图例，
-   只留设置栏与回话行；再点一下展开。 */
-.wb-god.wb-god-collapsed .wb-god-cats,
-.wb-god.wb-god-collapsed .wb-god-grid,
-.wb-god.wb-god-collapsed .wb-god-brush,
-.wb-god.wb-god-collapsed .wb-god-legend {
-    display: none;
 }
 
 /* ==================== 3D（近景）段的快捷栏（#god-bar） ==================== */
@@ -1742,14 +1522,10 @@ body.form-hidden #selpanel {
 
 
 /* ==================== 上帝面板图标 / 悬停名 / 名字条（Item 245） ==================== */
-/* 能力格与快捷栏格画的是高清 Twemoji 图标（图源 72×72，见 docs/reports/nameplate-hd.md）。
-   尺寸取整数像素：能力格 14×14（格 40×18）、快捷栏格 16×16（格 20×20）—— 跟原版
-   控件的整数像素密度一致，不做小数缩放（小数字宽会让 emoji 边缘发糊）。
-   绝不能开 image-rendering: pixelated（同 .wb-ico 那条）：高清图会被当 16×16 块放大。 */
-
+/* 能力图标沿用高清源图，仅近景快捷栏再缩小一档。 */
 .wb-god-ico {
-    width: 18px;
-    height: 18px;
+    width: 24px;
+    height: 24px;
     flex: 0 0 auto;
 }
 
@@ -1809,70 +1585,7 @@ body.form-hidden #selpanel {
     display: none;
 }
 
-/* 详情面板（3D 段按 E）：跟俯瞰段是同一份 DOM、同一套控件，只多一个根类名。
-   外观只做“浮起来”这一件事（底色更实、外阴影），落点仍由 GodPanel 算（居中 + 边缘钳制），
-   这里写位置就会和 Java 抢同一件事。 */
-.wb-god-detail {
-    /* Item 363：完整面板要收住宽度（门禁 G509e 读根矩形宽 ≤ 200，真机 427 宽的 4 列面板
-       会盖住世界中心，把落点点击全吃掉）。196 宽里 178 内容宽：4 个 40 宽分类 tab 与
-       172 宽的 4 列能力格都放得下，图层三钮收紧内边距后也挤回一行（高度 240 的视口里
-       面板不会被顶到屏幕外，G509d 才读得到正 y 的根矩形）。 */
-    width: 196px;
-    max-width: 196px;
-    background: var(--wb-color-bg-raised);
-    border-color: var(--wb-color-text-tertiary);
-    box-shadow: var(--wb-shadow-panel);
-}
-
-/* 184 宽里放不下三个图层钮 + 两个开关钮时换行，别把行撑出面板外。 */
-.wb-god-detail .wb-god-settings-row {
-    flex-wrap: wrap;
-    gap: 2px;
-}
-
-/* 图层三钮（王国色 / 联盟 / 战争）原来各带 8px 左右内边距，加起来 205 宽；196 面板里会挤成
-   两行把面板高度顶出 240 视口。收紧内边距 + 间距后一行放得下。 */
-.wb-god-detail .wb-god-btn {
-    padding: 0 2px;
-}
-
-/* 分类 tab 的 44px 最小宽 × 4 + 间距 = 188，比 178 内容宽多 10px；降到 40px 正好 172。 */
-.wb-god-detail .wb-god-cat {
-    min-width: 34px;
-    padding: 0 2px;
-}
-.wb-god-detail .wb-god-pin {
-    min-width: 28px;
-    padding: 0 2px;
-}
-
-/* 详情面板里工具钮收紧到图标下限，让「设置」二字和折叠 ▾ 挤回一行。 */
-.wb-god-detail .wb-god-tools .wb-god-btn {
-    min-width: 24px;
-}
-
-/* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
-.wb-god-detail .wb-god-msg {
-    min-width: 0;
-    /* 分类 tab 条浮在面板上方占 24 + 2，回话行再往上让一档，别压在 tab 上。 */
-    margin-bottom: 29px;
-}
-
-/* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
-   改成一行 4 格（4×40 + 3×4 = 172），跟分类 tab 那一行同宽，面板就不横到屏幕中间。 */
-.wb-god-detail .wb-god-grid {
-    flex-wrap: wrap;
-    /* 4 个 28 宽格 + 3×2 缝 = 118，右侧留给工具钮 */
-    max-width: 118px;
-}
-
-/* 详情面板是 4 列换行网格（172px），分隔线 + 44px 缩进在这里会把「撤销」顶到下一行还缩一截；
-   这个网格本来就把「撤销」隔到下一行首位，缩进与竖线在这个版面上没有意义。 */
-.wb-god-detail .wb-god-sep {
-    margin-left: 0;
-    padding-left: 0;
-    border-left: 0;
-}
+.wb-god-detail .wb-god-msg { min-width: 0; background-color: var(--wb-color-bg-raised); padding: 2px 6px; border-radius: 3px; }
 /* ==================== #selpanel 主次分层：核心 ≤5 行 + 可点「+N」展开（Item 411） ==================== */
 /* Item 410 审计 §5-1 / Item 411：常态默认收起 —— 只留核心 ≤5 行（城：城市/政体/人口/驻军/粮食；
    军：所属政体/兵力/来源城/目标城/每步格数），其余行（含折算三行 wb-selx）由 SelectionFold 算出来
@@ -1930,17 +1643,6 @@ body.wb-small-view .wb-folded {
     display: none;
 }
 
-/* Item 411 验收补丁：展开态 #selpanel 要真的长开。常态 max-height 吃的是覆盖层预算
-   （--wb-ov-h，两档都只有 106px），展开后若不覆盖就会被裁成只露 4 行、右侧还挂滚动条。
-   坑：AUI 1.3.2 的 max-height 只认裸长度 / var()（calc()/min() 静默忽略），所以高度由
-   AuiHud.applyViewportTier 按真实 GUI 视口算好（vh - 32 = 顶边 26 + 底部留 6）写进
-   --wb-sel-open-h；展开时同时去掉内部滚动（overflow-y: hidden），城 11 + 折算 3 = 14 行
-   一次全可见，也不超出视口。 */
-body.wb-sel-expanded #selpanel {
-    max-height: var(--wb-sel-open-h, 100vh);
-    overflow-y: hidden;
-}
-
 /* 战报那行按 .wb-report 允许换行（white-space: normal），但 .wb-row 行高是 20px，
    展开后第二行会溢出到行外、被面板底边裁掉（文字不在行矩形里，语义判据也量不到）。
    展开态把值收成单行省略号，跟其他行一致，14 行都完整落在面板与视口内。 */
@@ -1950,15 +1652,7 @@ body.wb-sel-expanded #sel-row-report .wb-val {
     text-overflow: ellipsis;
 }
 
-/* Item 295：小视口里上帝面板四块不再挤在一起 —— 图例先收，间距收紧；
-   要更彻底就点 #god-collapse 把能力格也收起来。 */
-body.wb-small-view .wb-god {
-    gap: 2px;
-}
-
-body.wb-small-view .wb-god-legend {
-    display: none;
-}
+body.wb-small-view .wb-god { gap: 2px; }
 
 /* 角标自己带 wb-selcity / wb-selarmy，SelectionPanel 按选中类型挂 wb-hidden；
    .wb-hidden（0,1,0）挡不住上面同特指度的 display，这里补一条更高的。 */
@@ -2637,88 +2331,35 @@ body.wb-era-4 {
 
 /* 加冕演出：居中一列（王座横条 + 王冠 + 国号印 + 一句）。显隐用 wb-on 切 opacity，
    不用 @keyframes（AUI 1.3.2 没吃 keyframes，节奏由 Java 按阶段切类驱动）。 */
-.wb-coronation {
+.wb-coronation, .wb-bulletin {
     position: fixed;
-    left: 0;
-    right: 0;
     top: 96px;
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--wb-space-1);
-    pointer-events: none;
-}
-.wb-coronation-seat {
-    width: 240px;
-    height: var(--wb-space-3);
-    background: var(--wb-color-accent-primary);
-    border-radius: var(--wb-radius-sm);
-    opacity: 0;
-    transition: opacity var(--wb-motion-base) var(--wb-ease);
-}
-.wb-coronation-crown {
-    width: 32px;
-    height: 32px;
-    opacity: 0;
-    transition: opacity var(--wb-motion-base) var(--wb-ease);
-}
-.wb-coronation-seal {
-    display: flex;
+    box-sizing: border-box;
     align-items: center;
     justify-content: center;
-    padding: var(--wb-space-1) var(--wb-space-3);
-    border: 2px solid var(--wb-color-accent-danger);
-    border-radius: var(--wb-radius-sm);
-    background: var(--wb-color-bg-raised);
-    color: var(--wb-color-accent-danger);
-    font-size: var(--wb-font-title);
-    opacity: 0;
-    transition: opacity var(--wb-motion-base) var(--wb-ease);
-}
-.wb-coronation-line {
-    padding: var(--wb-space-1) var(--wb-space-4);
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-md);
-    box-shadow: var(--wb-shadow-panel);
-    color: var(--wb-color-text-primary);
-    font-size: var(--wb-font-display);
-    opacity: 0;
-    transition: opacity var(--wb-motion-base) var(--wb-ease);
-}
-.wb-coronation .wb-on {
-    opacity: 1;
-}
-
-/* 战报演出：居中一条（一句人话 + 兵数对比），没有按钮、没有待办。 */
-.wb-bulletin {
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: 150px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
     pointer-events: none;
+    width: 272px;
 }
-.wb-bulletin-line {
-    padding: var(--wb-space-1) var(--wb-space-3);
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-sm);
-    box-shadow: var(--wb-shadow-raised);
-    color: var(--wb-color-text-primary);
-    font-size: var(--wb-font-title);
+.wb-coronation { flex-direction: row; gap: 6px; }
+.wb-coronation-seat, .wb-coronation-crown, .wb-coronation-seal, .wb-coronation-line {
+    opacity: 0;
+    transition: opacity var(--wb-motion-base) var(--wb-ease);
 }
-.wb-bulletin-numbers {
-    padding: 2px var(--wb-space-3);
-    background: var(--wb-color-bg-raised);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: var(--wb-radius-sm);
-    color: var(--wb-color-accent-primary);
-    font-size: var(--wb-font-key);
+.wb-coronation-seat { width: 3px; height: 24px; background-color: var(--wb-color-god-creation); }
+.wb-coronation-crown { width: 28px; height: 28px; }
+.wb-coronation-seal {
+    min-width: 0; flex: 0 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    padding: 2px 4px; border: 1px solid var(--wb-color-accent-danger);
+    border-radius: var(--wb-radius-sm); color: var(--wb-color-accent-danger); font-size: 14px;
 }
+.wb-coronation-line { font-size: 14px; flex: 0 0 auto; }
+.wb-coronation .wb-on { opacity: 1; }
+
+/* 数字与战况放在同一张短报内。 */
+.wb-bulletin { flex-direction: column; gap: 1px; }
+.wb-bulletin-line { font-size: 14px; line-height: 17px; color: var(--wb-color-text-primary); }
+.wb-bulletin-numbers { font-size: 14px; line-height: 17px; color: var(--wb-color-accent-primary); }
 /* .wb-throne / .wb-coronation / .wb-bulletin 的 display:flex 写在 .wb-hidden 之后，
    同特指度会盖过 display:none —— 补一条更高的隐藏规则。 */
 .wb-throne.wb-hidden,
@@ -2873,18 +2514,14 @@ body.wb-era-4 {
     background-image: none; background-color: var(--wb-color-accent-mint);
     border: none; border-radius: 2px; box-shadow: none; min-height: 21px; padding: 0 3px;
 }
-#eventlog .wb-log-row { background-color: transparent; background-image: none; border-radius: 0; box-shadow: none; padding: 1px 3px; }
 #eventlog .wb-log-title-text, #eventlog .wb-log-grip { color: var(--wb-color-accent-mint-ink); }
 #eventlog .wb-log-chip { border: none; border-radius: 2px; padding: 0 2px; margin-left: 3px; background-color: var(--wb-color-bg-raised); color: var(--wb-color-text-primary); }
 #eventlog .wb-log-chip.wb-on { background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised); }
 #eventlog .wb-log-resize { background-image: none; background-color: var(--wb-color-bg-base); height: 5px; }
 #eventlog .wb-log-more { right: 3px; top: 2px; padding: 0 2px; border-radius: 3px; }
 
-/* 近景九格接在设置右边，宽度不足时沿用上下两排。 */
-.wb-god, .wb-god.wb-god-detail {
-    background-image: none; background-color: var(--wb-color-bg-surface); border-radius: 5px;
-    border: 1px solid var(--wb-color-text-tertiary); box-shadow: var(--wb-shadow-raised);
-}
+/* 近景九格和俯瞰工具共用暖色底板。 */
+.wb-god { background-image: none; background-color: var(--wb-color-bg-surface); border-radius: 5px; }
 .wb-god .wb-god-slot, .wb-god .wb-god-btn, .wb-god .wb-god-cell, .wb-god .wb-god-cat {
     background-image: none; border-radius: 3px; box-shadow: none;
 }
@@ -2909,11 +2546,11 @@ body.wb-era-4 {
 .wb-compact .wb-status .wb-chip { gap: 2px; padding: 0 2px; }
 .wb-compact .wb-status .wb-ico { width: 12px; height: 12px; }
 
-#eventlog .wb-log-handle { height: 24px; min-height: 24px; padding: 0 2px; cursor: move; background-color: var(--wb-color-bg-surface); }
+#eventlog .wb-log-handle { margin: 0; height: 24px; min-height: 24px; padding: 0 2px; cursor: move; background-color: var(--wb-color-bg-surface); }
 #eventlog .wb-log-title { margin-right: 27px; align-items: center; }
 #eventlog .wb-log-chip { display: flex; min-width: 24px; height: 24px; align-items: center; justify-content: center; }
 #eventlog .wb-log-title-text { flex: 0 0 auto; }
-#eventlog .wb-log-row { min-height: 16px; padding: 0 2px; border: none; border-radius: 10px; }
+#eventlog .wb-log-row { min-height: 17px; padding: 1px 4px; border: none; border-radius: 10px; background-color: var(--wb-color-bg-raised); background-image: none; box-shadow: none; }
 #eventlog .wb-log-day { font-size: var(--wb-font-body); }
 #eventlog .wb-log-text { font-size: var(--wb-font-body); line-height: 1.18; }
 #eventlog .wb-log-where { max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
@@ -2930,6 +2567,7 @@ body.wb-era-4 {
 /* 行军图的常驻信息。倍速由右侧时间按钮显示，静止时不再重复倒计时。 */
 .wb-status #chip-speed, .wb-time-stopped .wb-status #chip-countdown,
 .wb-time-stopped .wb-ctl .wb-ctl-dur { display: none; }
+.wb-round-ended .wb-ctl, .wb-round-ended #ctl-hint { display: none; }
 .wb-status, .wb-ctl .wb-ctl-btn, .wb-ctl .wb-ctl-menu, .wb-ctl .wb-ctl-dur,
 #eventlog, #selpanel, .wb-maplayer .wb-maplayer-line, .wb-god, .wb-god.wb-god-detail { box-shadow: none; }
 .wb-status #chip-phase { background-color: var(--wb-color-accent-lemon); }
@@ -2971,14 +2609,115 @@ body.wb-era-4 {
 .wb-setup .wb-card-head, .wb-setup .wb-card-opts, .wb-setup .wb-setup-head { flex-wrap: wrap; }
 .wb-setup .wb-preset { height: 24px; min-width: 32px; padding: 0 5px; font-size: var(--wb-font-body); }
 .wb-setup .wb-preset.wb-btn-off { color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); }
-.wb-throne { top: 36px; right: 12px; }
-.wb-throne .wb-throne-row { flex-wrap: wrap; }
-.wb-setup { top: 6px; max-height: calc(100vh - 12px); overflow-y: auto; }
-@media (max-width: 640px) {
-    .wb-setup { left: 6px; margin-left: 0; width: calc(100vw - 12px); padding: 6px; }
-    .wb-throne { top: 62px; right: 6px; max-width: calc(100vw - 12px); }
-    .wb-diplo, .wb-ach, .wb-end { max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); overflow-y: auto; }
+/* 状态靠左、时间靠右，战报与调查页共享地图两侧的预算。 */
+.wb-status { border-radius: 6px; border-color: var(--wb-color-text-tertiary); background-color: var(--wb-color-bg-raised); }
+.wb-status .wb-chip { height: 24px; }
+.wb-status #chip-phase { border-radius: 5px 0 0 5px; }
+.wb-status #chip-day { background-color: var(--wb-color-bg-surface); }
+.wb-status #chip-countdown { border-radius: 0 5px 5px 0; }
+.wb-status #chip-armies { border-left: 1px solid var(--wb-color-bg-base); }
+.wb-ctl .wb-ctl-btn { min-width: 28px; border-radius: 6px; }
+.wb-ctl .wb-ctl-menu { padding: 3px; gap: 3px; background-color: var(--wb-color-bg-surface); }
+#eventlog { top: var(--wb-log-top, 38px); width: var(--wb-log-width, 176px); padding: 2px; border-radius: 5px; }
+#eventlog.wb-log-empty { width: 140px; }
+#eventlog .wb-log-title { margin-right: 21px; }
+#eventlog .wb-log-chip { min-width: 26px; padding: 0 2px; margin-left: 3px; border-radius: 4px; }
+#eventlog .wb-log-more { min-width: 24px; min-height: 24px; font-size: 13px; }
+#selpanel { width: var(--wb-sheet-width, 176px); max-height: var(--wb-rail-limit, 162px); padding: 4px; gap: 1px; background-color: var(--wb-color-bg-raised); }
+/* 只让正文滚动，标题的拖动区和收起按钮在滚到底时仍留在原处。 */
+#selpanel { overflow-y: hidden; }
+#sel-details { display: flex; flex-direction: column; gap: 1px; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+body.wb-small-view #sel-details { gap: 0; }
+body.wb-sel-expanded #sel-details { padding-bottom: 5px; }
+body.wb-small-view #selpanel { padding: 2px 4px; gap: 0; }
+body.wb-small-view #selpanel .wb-row { height: 18px; }
+#selpanel .wb-sel-more { font-size: var(--wb-font-body); }
+#selpanel .wb-sel-handle { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
+#selpanel .wb-row { height: 19px; gap: 5px; padding: 0 3px; font-size: var(--wb-font-body); }
+#selpanel .wb-key { color: var(--wb-color-text-secondary); font-size: var(--wb-font-body); }
+#selpanel .wb-val { color: var(--wb-color-text-primary); font-size: var(--wb-font-key); text-align: right; }
+.wb-maplayer { right: 6px; bottom: 38px; max-width: 42vw; }
+.wb-maplayer .wb-maplayer-line { padding: 2px 6px; border-left: 3px solid var(--wb-color-accent-mint-ink); font-size: var(--wb-font-body); }
+.wb-god .wb-god-cat-on, .wb-god .wb-god-btn.wb-selected, .wb-god-tools .wb-god-pin.wb-on {
+    background-color: var(--wb-color-accent-info); color: var(--wb-color-bg-raised); border-color: var(--wb-color-accent-sky-ink); font-weight: 600;
+}
+.wb-god .wb-selected .wb-brush-dot { background-color: var(--wb-color-bg-raised); }
+.wb-god-tools .wb-god-pin.wb-god-focus { border: 2px solid var(--wb-color-accent-warning); }
+.wb-god .wb-god-cell.wb-god-cell-off { background-color: var(--wb-color-bg-base); }
+.wb-god .wb-god-cell.wb-god-cell-on { background-color: var(--wb-color-accent-lemon); border: 2px solid var(--wb-color-accent-warning); font-weight: 600; }
+.wb-god .wb-god-cell.wb-god-fail { background-color: var(--wb-color-accent-danger); color: var(--wb-color-bg-raised); }
+.wb-god .wb-god-slot-on { background-color: var(--wb-color-accent-peach); border-color: var(--wb-color-accent-peach-ink); }
+
+/* 开局从上至下选情景与配置，外交册在右侧留下可对照的地图。 */
+.wb-setup, .wb-diplo { box-sizing: border-box; padding: 9px; gap: 6px; border-radius: 7px; overflow-y: auto; }
+.wb-setup { top: 10px; left: 50%; width: min(544px, calc(100vw - 24px)); margin-left: max(-272px, calc(12px - 50vw)); max-height: calc(100vh - 20px); }
+.wb-setup .wb-title, .wb-diplo .wb-title { font-size: 17px; line-height: 22px; }
+.wb-setup .wb-setup-head { padding: 0 2px 5px; align-items: center; gap: 6px; }
+.wb-setup .wb-start-presets, .wb-setup .wb-setup-actions, .wb-diplo .wb-setup-actions { flex-wrap: wrap; gap: 4px; }
+.wb-setup .wb-cards { align-items: stretch; gap: 6px; }
+.wb-setup .wb-card { width: calc(50% - 3px); padding: 7px; gap: 5px; border-left: 3px solid var(--wb-color-accent-mint-ink); }
+.wb-setup .wb-card-name { font-size: 15px; }
+.wb-setup .wb-card .wb-card-detail, .wb-setup .wb-start-presets-label, .wb-setup .wb-card .wb-hint { font-size: 13px; color: var(--wb-color-text-secondary); line-height: 17px; }
+.wb-setup .wb-card .wb-card-note { font-size: 13px; line-height: 17px; }
+.wb-setup .wb-card .wb-card-head { align-items: center; }
+.wb-setup .wb-setup-head .wb-adv-toggle { align-self: center; min-height: 24px; padding: 0 5px; }
+.wb-setup .wb-card .wb-readout { font-size: 14px; line-height: 18px; white-space: normal; }
+.wb-setup .wb-preset { background-color: var(--wb-color-bg-raised); border-color: var(--wb-color-text-tertiary); color: var(--wb-color-text-primary); }
+.wb-setup .wb-preset.wb-preset-on, .wb-diplo .wb-btn.wb-btn-on { color: var(--wb-color-bg-raised); background-color: var(--wb-color-accent-mint-ink); border-color: var(--wb-color-accent-mint-ink); }
+.wb-setup .wb-setup-actions .wb-btn, .wb-setup .wb-preset { min-height: 24px; height: auto; padding: 3px 5px; }
+.wb-setup .wb-input, .wb-diplo .wb-input { min-height: 24px; font-size: 14px; min-width: 0; }
+.wb-setup .wb-btn, .wb-diplo .wb-btn, .wb-place .wb-btn { min-width: 28px; padding: 0 6px; }
+.wb-setup #ui-start, .wb-place #place-confirm { background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised); }
+.wb-diplo { left: auto; right: 10px; margin-left: 0; width: min(484px, 66vw); }
+.wb-diplo .wb-setup-stats { background-color: var(--wb-color-accent-sky); gap: 7px; padding: 4px 6px; border-radius: 3px; }
+.wb-diplo .wb-setup-stat { font-size: 14px; color: var(--wb-color-accent-sky-ink); }
+.wb-diplo .wb-diplo-body { display: flex; flex: 0 0 auto; flex-direction: column; gap: 5px; min-width: 0; }
+.wb-diplo .wb-letter-tabs { display: flex; flex-direction: row; flex: 0 0 auto; gap: 4px; }
+.wb-diplo .wb-letter-tabs .wb-btn { flex: 1 1 0; min-height: 26px; background-color: var(--wb-color-bg-raised); color: var(--wb-color-text-primary); }
+.wb-diplo .wb-letter-tabs .wb-btn-on { background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised); }
+.wb-diplo .wb-letter-sheet { display: none; flex: 0 0 auto; flex-direction: column; gap: 4px; }
+.wb-diplo .wb-letter-sheet .wb-title { font-size: 14px; line-height: 18px; }
+.wb-diplo .wb-letter-choice { padding: 3px 5px; min-height: 24px; border-left: 3px solid var(--wb-color-text-tertiary); background-color: var(--wb-color-bg-raised); cursor: pointer; }
+.wb-diplo .wb-letter-choice:hover, .wb-diplo .wb-letter-choice.wb-picked { border-color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); color: var(--wb-color-accent-mint-ink); }
+.wb-diplo #input-target { width: 48px; color: var(--wb-color-text-primary); background-color: var(--wb-color-bg-base); }
+.wb-diplo .wb-subtitle { font-size: 14px; font-weight: bold; color: var(--wb-color-accent-mint-ink); }
+.wb-diplo .wb-hint, .wb-diplo .wb-diplo-empty { font-size: 13px; line-height: 17px; flex: 0 0 auto; color: var(--wb-color-text-secondary); }
+.wb-diplo .wb-diplo-row .wb-btn, .wb-diplo .wb-diplo-kinds .wb-btn { width: auto; min-height: 24px; padding: 0 5px; }
+.wb-diplo .wb-row { min-height: 26px; gap: 5px; }
+.wb-diplo .wb-letter-head { flex: 0 0 auto; justify-content: space-between; align-items: center; flex-wrap: nowrap; }
+.wb-diplo .wb-letter-head .wb-title { flex: 0 0 auto; min-width: 96px; color: var(--wb-color-accent-primary); }
+.wb-diplo .wb-letter-keys { flex: 1 1 0; min-width: 0; line-height: 18px; font-size: 13px; color: var(--wb-color-text-secondary); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-diplo .wb-key, .wb-diplo .wb-val, .wb-diplo .wb-diplo-targets { font-size: 13px; }
+.wb-diplo .wb-diplo-cols { gap: 7px; align-items: stretch; }
+.wb-diplo .wb-diplo-col { flex: 1 1 0; gap: 4px; padding: 5px; background-color: var(--wb-color-bg-raised); }
+.wb-diplo .wb-diplo-row { min-height: 24px; height: auto; gap: 4px; }
+.wb-diplo .wb-diplo-text { white-space: normal; font-size: var(--wb-font-body); line-height: 17px; }
+.wb-diplo .wb-diplo-kinds { flex-wrap: wrap; gap: 4px; }
+.wb-diplo .wb-diplo-targets { flex-wrap: nowrap; gap: 4px; }
+.wb-diplo .wb-letter-choice { box-sizing: border-box; }
+.wb-diplo .wb-letter-name, .wb-diplo #input-note { flex: 1 1 0; min-width: 0; }
+.wb-diplo .wb-letter-name { font-size: 14px; font-weight: bold; color: var(--wb-color-accent-mint-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-diplo .wb-letter-subject .wb-title { margin-left: auto; }
+.wb-diplo #ui-send, .wb-diplo #letter-change { flex: 0 0 auto; width: auto; }
+/* 放置器按居中框避让地图名牌，宽度和负的半宽边距由它动态写入。 */
+.wb-place { left: 50%; right: auto; bottom: 52px; padding: 5px; gap: 3px; align-items: center; }
+.wb-place .wb-hint { font-size: var(--wb-font-body); line-height: 16px; color: var(--wb-color-text-secondary); }
+.wb-place #place-hint { font-size: 14px; color: var(--wb-color-accent-mint-ink); }
+.wb-place .wb-place-actions { gap: 6px; }
+.wb-throne { top: var(--wb-rail-top, 64px); right: 6px; max-width: min(296px, calc(100vw - 12px)); gap: 2px; padding: 4px 6px; }
+.wb-throne .wb-throne-row { flex-wrap: wrap; gap: 5px; }
+.wb-throne .wb-throne-num, .wb-bulletin .wb-bulletin-numbers { font-size: var(--wb-font-key); }
+.wb-coronation { padding: 4px 6px; border-top: 2px solid var(--wb-color-god-creation); }
+.wb-bulletin { padding: 2px 6px; border-left: 3px solid var(--wb-color-accent-peach-ink); }
+@media (max-width: 655px) {
+    .wb-diplo { right: 6px; width: min(400px, calc(100vw - 12px)); padding: 6px; gap: 4px; }
+    .wb-diplo .wb-diplo-cols { flex-direction: column; gap: 5px; }
+    .wb-diplo .wb-diplo-col { flex: 0 0 auto; width: 100%; }
+    .wb-diplo .wb-empty-mail .wb-diplo-cols { flex-direction: row; }
+    .wb-diplo .wb-empty-mail .wb-diplo-col { flex: 1 1 0; width: auto; }
+    .wb-setup { top: 6px; max-height: calc(100vh - 12px); padding: 6px; gap: 5px; }
 }
 @media (max-width: 510px) {
     .wb-setup .wb-card { width: 100%; }
+    .wb-throne { max-width: calc(100vw - 164px); }
 }

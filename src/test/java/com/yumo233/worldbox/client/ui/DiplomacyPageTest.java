@@ -32,11 +32,19 @@ class DiplomacyPageTest {
     }
 
     @Test
+    void keyHintCannotJoinTheParagraphWrapper() throws IOException {
+        String html = resource("worldbox/pages/hud/diplomacy.html");
+        assertTrue(html.contains("wb-letter-keys"));
+        assertTrue(html.contains("label-title"));
+    }
+
+    @Test
     void pageHasEveryIdTheScreenWrites() throws IOException {
         String html = resource("worldbox/pages/hud/diplomacy.html");
         String[] ids = {
                 // 壳与状态
                 "diplomacy", "ui-day", "ui-pending", "ui-role", "ui-msg", "ui-keyhint",
+                "letter-tab-compose", "letter-recipients", "letter-draft", "letter-change", "letter-name",
                 // 空栏占位（item 216 打回：空栏必须写「暂无」）
                 "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
                 // 写信 / 答复

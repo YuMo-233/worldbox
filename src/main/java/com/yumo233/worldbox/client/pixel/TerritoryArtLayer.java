@@ -116,9 +116,9 @@ public final class TerritoryArtLayer {
      * 在 art RT 里画领土（调用点：{@code SandboxPixelRenderer.render} 的第 1 步之后）。
      *
      * @param modelView      已经平移到相机原点的视图矩阵（和远景网格同一个）
-     * @param baseProjection 事件给的基础投影（内部会换成远景用的宽投影）
+     * @param projection     当前地形画布已经选定的投影，世界锁定时覆盖整张方形地图
      */
-    public static void render(Matrix4f modelView, Matrix4f baseProjection) {
+    public static void render(Matrix4f modelView, Matrix4f projection) {
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.territory()) {
@@ -126,7 +126,6 @@ public final class TerritoryArtLayer {
             return;
         }
 
-        Matrix4f projection = FarTerrainClient.wideProjection(baseProjection);
         // 填充/边界只在俯瞰段走 art RT；近景段让位给旧路径（见 fillInArtPath 的注释）。
         if (fillInArtPath()) {
             boolean outline = outlineFor(snapshot);

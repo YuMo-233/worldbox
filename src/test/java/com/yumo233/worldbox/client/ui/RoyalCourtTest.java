@@ -16,6 +16,16 @@ import org.junit.jupiter.api.Test;
 class RoyalCourtTest {
 
     @Test
+    void resumeKeepsReignAndDoesNotReplayTheCoronation() {
+        assertFalse(RoyalCourt.arrivingAtFounding(18, false, -1));
+        assertTrue(RoyalCourt.arrivingAtFounding(0, false, -1));
+        assertTrue(RoyalCourt.arrivingAtFounding(2, true, 0));
+        assertTrue(RoyalCourt.arrivingAtFounding(1, false, 360));
+        assertEquals(18, RoyalCourt.currentThrone("甲", 18, 12, 340, 62).reignDays());
+        assertEquals("承平二年", RoyalCourt.currentThrone("甲", 360, 12, 340, 62).era());
+    }
+
+    @Test
     @DisplayName("年号：开局日是承平元年，满一年进二年，中文数字到九十九后回落阿拉伯数字")
     void eraNameFollowsReignDays() {
         assertEquals("承平元年", RoyalCourt.eraName(0));

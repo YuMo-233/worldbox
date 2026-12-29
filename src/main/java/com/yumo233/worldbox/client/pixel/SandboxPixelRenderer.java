@@ -308,6 +308,8 @@ public final class SandboxPixelRenderer {
                     OverviewTilt.lockedUpScale(cameraPitch),
                     OverviewTilt.lockedUpShift(cameraPitch, (float) cameraPos.y, planeY));
         }
+        // 棋盘画布走正方形投影。所有叠层共用地形的投影，不能再按窗口宽高比拉伸。
+        Matrix4f layerProjection = worldLocked ? canvasProjection : FarTerrainClient.wideProjection(canvasProjection);
 
         // ---- 第 1 步：远景层画进低分辨率缓冲 ----
         target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
@@ -335,17 +337,12 @@ public final class SandboxPixelRenderer {
                         2.0F * waterPad / artWidth, 2.0F * waterPad / artHeight);
             }
             // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
-            drawTerritory(canvasView, canvasProjection, target);
+            drawTerritory(canvasView, layerProjection, target);
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
             main.bindWrite(true);
         }
-
-        // 居民层跟着精灵层用同一套投影（世界锁死时是棋盘投影，否则是远景宽的投影）
-        Matrix4f residentProjection = worldLocked
-                ? canvasProjection
-                : FarTerrainClient.wideProjection(event.getProjectionMatrix());
 
         // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
         // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
@@ -372,12 +369,11 @@ public final class SandboxPixelRenderer {
                     FarSpriteRenderer.frame(event.getCamera(), canvasView, canvasProjection,
                             artWidth, artHeight, (float) pixelsPerCell, 180.0F, cameraHeight);
                 } else {
-                    FarSpriteRenderer.frame(event.getCamera(), modelView,
-                            FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    FarSpriteRenderer.frame(event.getCamera(), modelView, layerProjection,
                             artWidth, artHeight, artScale);
                 }
                 // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
-                ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
+                ResidentRenderer.frame(event.getCamera(), canvasView, layerProjection,
                         artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
                         worldLocked ? 1.0f : 0.0f);
             } finally {
@@ -412,7 +408,7 @@ public final class SandboxPixelRenderer {
             // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
             // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
             FarSpriteRenderer.markTreeFrameSkipped();
-            ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
+            ResidentRenderer.frame(event.getCamera(), canvasView, layerProjection,
                     artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
                     worldLocked ? 1.0f : 0.0f);
         }
@@ -490,7 +486,7 @@ public final class SandboxPixelRenderer {
      * 这样既按地形正确遮挡，又能在 {@link #composite} 里<b>量化之后</b>再叠上去 —— 30% 的半透明
      * 王国色如果先混进 art RT 再走调色板，会被最近的调色板槽整个吃掉（俯瞰段实测等于没画）。</p>
      */
-    private static void drawTerritory(Matrix4f modelView, Matrix4f baseProjection, RenderTarget artTarget) {
+    private static void drawTerritory(Matrix4f modelView, Matrix4f projection, RenderTarget artTarget) {
         RenderTarget layer = ensureTerritoryTarget(artTarget.width, artTarget.height);
         layer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
         layer.clear(Minecraft.ON_OSX);
@@ -502,11 +498,11 @@ public final class SandboxPixelRenderer {
         layer.copyDepthFrom(artTarget);
         layer.bindWrite(true);
         try {
-            TerritoryArtLayer.render(modelView, baseProjection);
+            TerritoryArtLayer.render(modelView, projection);
             // 战争层（ADR 0015）：战线 / 血迹 / 行军虚线，同一张领土缓冲、量化之后叠加
-            WarArtLayer.render(modelView, baseProjection);
+            WarArtLayer.render(modelView, projection);
             // 野兽色点（item 296）：羊 #EDEDED / 狼 #6E6E6E，一格艺术像素
-            CreaturePixelLayer.render(modelView, baseProjection, artTarget.width, artTarget.height);
+            CreaturePixelLayer.render(modelView, projection, artTarget.width, artTarget.height);
         } finally {
             artTarget.bindWrite(true);
         }

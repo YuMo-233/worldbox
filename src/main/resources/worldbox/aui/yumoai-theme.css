@@ -65,7 +65,7 @@ body.ya-screen .ya-panel {
     box-shadow: none; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px);
 }
 body.ya-screen .wb-council {
-    width: min(406px, 54vw); height: min(354px, 86vh);
+    width: min(378px, 48vw); height: min(398px, 88vh);
     color: var(--ore-ink); font-size: 13px; line-height: 17px;
 }
 body.ya-screen .ya-header {
@@ -100,9 +100,19 @@ body.ya-screen .wb-reading #wb-brief {
 }
 body.ya-screen #wb-brief > div { flex: 0 0 auto; width: 100%; }
 body.ya-screen #wb-facts {
-    flex: 0 0 auto; padding: 4px 10px; font-size: 13px; line-height: 18px; color: var(--ore-green-shadow);
-    background: var(--ya-bubble-other); border-bottom: 1px solid var(--ya-chat-bg);
+    display: flex; flex-direction: row; flex: 0 0 auto; align-items: stretch;
+    gap: 4px; padding: 2px 6px 5px; background: var(--ya-surface);
 }
+body.ya-screen .wb-stat {
+    display: flex; flex: 1 1 0; min-width: 0; gap: 3px; align-items: center; justify-content: center;
+    background: var(--ya-bubble-other); color: var(--ore-ink-muted); padding: 2px 1px; border-radius: 3px;
+    font-size: 13px; line-height: 17px; white-space: nowrap; overflow: hidden;
+}
+body.ya-screen #wb-value-0, body.ya-screen #wb-value-1, body.ya-screen #wb-value-2 {
+    color: var(--ore-green-shadow); font-size: 14px; font-weight: bold;
+}
+body.ya-screen #wb-value-1 { color: var(--ya-bubble-self-edge); }
+body.ya-screen #wb-value-2 { color: var(--ya-navy); }
 body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; font-weight: bold; }
 body.ya-screen #wb-evidence { color: var(--ore-ink); font-size: 13px; line-height: 19px; }
 body.ya-screen #ya-log { font-size: 13px; padding: 6px 8px; gap: 5px; scrollbar-color: var(--ore-edge) transparent; background: var(--ya-bubble-other); }
@@ -129,9 +139,57 @@ body.ya-screen .ya-status-row { background: var(--ya-surface); border-color: var
 body.ya-screen #ya-latest { background: var(--ya-mint); color: var(--ore-green-shadow); font-size: 13px; }
 body.ya-screen #ya-latest:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
 body.ya-screen .wb-reading #ya-latest { display: none; }
+body.ya-screen .wb-reading .ya-status-row { display: none; }
 body.ya-screen #ya-status { color: var(--ore-ink-muted); border: none; background: var(--ya-surface); font-size: 13px; line-height: 16px; padding-top: 3px; }
-body.ya-screen #ya-plan { background: var(--ya-chat-bg); color: var(--ore-ink); border-color: var(--ore-edge); box-shadow: none; }
-body.ya-screen #ya-plan-summary { color: var(--ore-ink); font-size: 13px; }
+/* 军令摘要和状态固定可见。步骤与完整风险说明可点进详情查阅。 */
+body.ya-screen #ya-plan {
+    margin: 3px 6px; padding: 3px 6px; gap: 1px; max-height: 82px; min-height: 26px;
+    background: var(--ya-mint); color: var(--ore-ink); border: 1px solid var(--ore-green-shadow);
+    border-left: 3px solid var(--ore-green-shadow); border-radius: 3px; box-shadow: none;
+    font-size: 13px; line-height: 16px;
+}
+body.ya-screen #ya-plan:hover { background: var(--ya-sky); border-color: var(--ya-navy); }
+body.ya-screen #ya-plan-summary { color: var(--ore-ink); font-size: 14px; line-height: 17px; }
+body.ya-screen #ya-plan .ya-plan-expand { color: var(--ya-navy); font-size: 13px; }
+body.ya-screen #ya-plan-steps { display: none; }
+body.ya-screen #ya-plan-state { color: var(--ore-green-shadow); font-size: 13px; line-height: 16px; }
+body.ya-screen #ya-plan-risk, body.ya-screen #ya-detail-risk {
+    color: var(--ya-bubble-self-edge); font-size: 13px; line-height: 16px;
+}
+body.ya-screen .ya-detail-panel {
+    left: auto; right: 6px; top: 8px; width: min(352px, calc(100vw - 12px));
+    height: min(300px, calc(100vh - 16px)); padding: 6px; gap: 5px; overflow-y: auto;
+    border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
+    box-shadow: none; font-size: 13px; line-height: 16px;
+}
+body.ya-screen .ya-detail-panel .ya-header { justify-content: space-between; padding: 0 4px; }
+body.ya-screen #ya-detail-close { flex: 0 0 auto; width: 46px; }
+body.ya-screen .ya-detail-panel .button {
+    padding: 2px 7px; min-height: 24px; font-size: 13px; line-height: 16px; border-radius: 3px;
+    background: var(--ya-chat-bg); color: var(--ore-ink); border: 1px solid var(--ore-edge); box-shadow: none;
+}
+body.ya-screen #ya-detail-exec { background: var(--ore-green-shadow); color: var(--ya-bubble-other); }
+body.ya-screen .ya-detail-panel .button:hover { background: var(--ya-sky); color: var(--ya-navy); }
+body.ya-screen #ya-detail-status { color: var(--ore-green-shadow); }
+body.ya-screen #ya-detail-status.wb-rejected { color: var(--ya-bubble-self-edge); }
+body.ya-screen #ya-detail-summary { font-size: 14px; line-height: 17px; font-weight: bold; }
+body.ya-screen #ya-detail-chain { padding: 5px; background: var(--ya-bubble-other); min-height: 30px; }
+body.ya-screen #ya-detail-chain .ya-plan-node { color: var(--ore-ink); font-size: 13px; line-height: 16px; }
+body.ya-screen #ya-detail-chain .ya-plan-node-mark { color: var(--ore-green-shadow); font-size: 13px; }
+body.ya-screen #ya-detail-chain .ya-plan-node-text, body.ya-screen #ya-detail-chain .ya-plan-step-title,
+body.ya-screen #ya-detail-chain strong { color: var(--ore-ink); font-size: 13px; }
+body.ya-screen #ya-detail-chain .ya-plan-step-detail { font-size: 13px; }
+body.ya-screen #ya-detail-risk { background: var(--ya-bubble-self); padding: 3px 5px; }
+body.ya-screen #ya-detail-hint { color: var(--ore-ink-muted); }
+@media (max-height: 304px) {
+    body.ya-screen .wb-council #wb-facts { display: none; }
+    body.ya-screen .wb-council.wb-reading #wb-facts { display: flex; }
+    body.ya-screen #ya-plan { max-height: 58px; margin: 2px 5px; padding: 2px 5px; }
+    body.ya-screen #ya-plan-risk { max-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.ya-screen #ya-plan-risk .ya-plan-risk-label { display: none; }
+    body.ya-screen #ya-plan-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.ya-screen .ya-detail-panel { padding: 4px; gap: 3px; }
+}
 body.ya-screen .ya-input-row, body.ya-screen .ya-input-row:focus-within {
     margin: 2px 6px 6px; padding: 3px 3px 3px 6px; gap: 3px; outline: none; box-shadow: none;
     border: 1px solid var(--ore-edge); background: var(--ya-bubble-other); border-radius: 3px; min-height: 30px;
@@ -145,13 +203,14 @@ body.ya-screen #ya-send, body.ya-screen #ya-photo, body.ya-screen #ya-close {
 body.ya-screen #ya-close { background: var(--ya-surface); }
 body.ya-screen #ya-send { background: var(--ore-green-shadow); color: var(--ya-surface); }
 body.ya-screen #ya-send:hover, body.ya-screen #ya-close:hover, body.ya-screen #ya-photo:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
-@media (max-width: 580px) {
-    body.ya-screen .wb-council { width: min(328px, calc(100vw - 12px)); height: calc(100vh - 12px); }
+@media (max-width: 625px) {
+    body.ya-screen .wb-council { width: min(300px, max(232px, 60vw)); height: calc(100vh - 16px); }
     body.ya-screen .ya-header { padding: 1px 5px; }
     body.ya-screen #wb-tabs { padding: 2px 5px; }
     body.ya-screen #wb-verdict { font-size: 14px; line-height: 17px; }
     body.ya-screen .wb-reading #wb-brief { padding: 4px 7px; gap: 3px; }
-    body.ya-screen #wb-facts { padding: 2px 6px; line-height: 16px; }
+    body.ya-screen #wb-facts { padding: 0 4px 3px; gap: 2px; }
+    body.ya-screen .wb-stat { gap: 2px; padding: 1px 0; }
     body.ya-screen #wb-evidence { line-height: 16px; }
     body.ya-screen #ya-log { gap: 3px; padding: 4px; }
 }

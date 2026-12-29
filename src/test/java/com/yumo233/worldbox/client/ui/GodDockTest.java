@@ -15,6 +15,21 @@ class GodDockTest {
             new GodPanelLayout.Box(222, VH - 2 - 34, 196, 34);
 
     @Test
+    void openPanelOwnsGapsAndSettingsButNotTheMapAfterSlidingDown() {
+        var panel = new GodPanelLayout.Box(61.5, 170, 304, 68);
+        var strip = GodDock.stripBox(panel, 427, 240);
+        assertFalse(GodDock.inHotZone(70, 211, strip, 240));
+        assertTrue(GodDock.overPanel(70, 211, panel, 1));
+        assertTrue(GodDock.overPanel(355, 205, panel, 1));
+        assertFalse(GodDock.overPanel(370, 205, panel, 1));
+        assertFalse(GodDock.overPanel(70, 211, panel, 0));
+        assertFalse(GodDock.overPanel(213, 176, panel, 0.75));
+        assertTrue(GodDock.overPanel(213, 230, panel, 0.75));
+        assertTrue(GodDock.overPanel(80, 72, new GodPanelLayout.Box(61.5, 40, 304, 198), 1));
+        assertFalse(GodDock.overPanel(80, 72, null, 1));
+    }
+
+    @Test
     void stripSitsAtBottomAndClampsInsideViewport() {
         GodPanelLayout.Box strip = GodDock.stripBox(PLACED, VW, VH);
         assertEquals(GodDock.STRIP_WIDTH, strip.w(), 1e-9);
@@ -145,6 +160,8 @@ class GodDockTest {
         double top = VH - closedBottom - h;
         assertTrue(top >= VH);
         assertFalse(GodDock.stripVisible(true, 1.0));
+        assertFalse(GodDock.stripVisible(true, 0.5));
+        assertTrue(GodDock.stripVisible(true, 0.15));
         assertTrue(GodDock.stripVisible(true, 0.0));
         assertFalse(GodDock.stripVisible(false, 0.0));
     }

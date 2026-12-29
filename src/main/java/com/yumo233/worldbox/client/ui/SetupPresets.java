@@ -35,7 +35,7 @@ public final class SetupPresets {
                     preset("startPopulation", "10", "少"),
                     preset("startPopulation", "20", "标准"),
                     preset("startPopulation", "40", "多"))),
-            new Card("maxGameDays", "这局打多久", "到点自动暂停，不限可以慢慢打", List.of(
+            new Card("maxGameDays", "这局打多久", "到期后单人暂停，多人按积分决胜", List.of(
                     preset("maxGameDays", "3600", "短局"),
                     preset("maxGameDays", "7200", "标准"),
                     preset("maxGameDays", "14400", "长局"),

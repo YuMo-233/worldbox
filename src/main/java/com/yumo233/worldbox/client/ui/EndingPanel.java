@@ -20,6 +20,7 @@ import com.yumo233.worldbox.client.ui.EndingData.ChronicleRow;
 import com.yumo233.worldbox.client.ui.EndingData.ScoreRow;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * 终局结算界面（Item 304）：AUI 页 {@code worldbox/hud/ending.html}。
@@ -30,12 +31,11 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  *
  * <p><b>三种形态</b>，由 {@link #write()} 按数据挑一种挂出来，另外两种挂 {@code wb-hidden}：</p>
  * <ol>
- *   <li>空态（{@link EndingClientState#ending()} 为 {@code null}）——「结算数据待接入」。
- *       这是本 Item 的真实交付形态：字段归 Item 302，界面先把壳和空态做出来。</li>
+ *   <li>空态：手动结束或没有胜者。</li>
  *   <li>末国结算（{@code kind=LAST_POLITY}）—— 胜者 / 最后对手 / 天数。</li>
  *   <li>时限结算（{@code kind=TIME_UP}）—— 榜首分 + 积分榜（{@link EndingRows#scoreboard} 排）。</li>
  * </ol>
- * <p>年表两种结算都画（下方一块，空则「年表待接入」）。</p>
+ * <p>两种结算都展示本局年表。</p>
  *
  * <p><b>读数</b>：写完 DOM 之后<b>从 DOM 回读</b>再打日志（不拿手里变量打，否则等于自证）。
  * 探针命令见 {@link EndingCommands}。</p>
@@ -138,10 +138,8 @@ public final class EndingPanel {
             return;
         }
         Size size = doc.getViewportSize();
-        String value = maxHeight((int) Math.round(size.height())) + "px";
-        if (!value.equals(root.getInlineStylePropertyValue("max-height"))) {
-            root.setInlineStyleProperty("max-height", value);
-        }
+        setInline("ending", "top", PANEL_TOP + "px");
+        setInline("ending", "max-height", maxHeight((int) Math.round(size.height())) + "px");
     }
 
     /** 拆掉文档（离开沙盘 / 结算被清 / HUD 换页时调）。 */
@@ -164,10 +162,23 @@ public final class EndingPanel {
         return doc != null && doc.isActive();
     }
 
-    /** 内容去抖键：数据 + 语言 + 夹具态，任一变就重写一次 DOM。 */
+    /** 结算、年表和成就共用卷轴，鼠标移出后仍能控制镜头。 */
+    public static boolean scrollWheel(double x, double y, double delta) {
+        Element.DOMRect box = rootBox();
+        if (box == null || box.width <= 0 || box.height <= 0
+                || x < box.x || x >= box.x + box.width || y < box.y || y >= box.y + box.height) {
+            return false;
+        }
+        Element page = doc.getElementById("ending");
+        page.setScrollTop(EndingRows.scrollTarget(page.getTargetScrollTop(), delta,
+                page.scrollHeight, page.getClientHeight()));
+        return true;
+    }
+
     private static String contentKey() {
         EndingData data = EndingClientState.ending();
         return generation + "|" + HudText.language() + "|" + EndingClientState.isPreview() + "|"
+                + AchievementListPanel.mode() + "|" + EndingClientState.achievements() + "|"
                 + (data == null ? "null"
                         : data.kind() + "," + data.day() + "," + data.victorPolityId() + ","
                                 + data.victorName() + "," + data.lastRivalPolityId() + ","
@@ -217,6 +228,13 @@ public final class EndingPanel {
         show("ending-empty", empty || !known);
         show("ending-last", lastPolity);
         show("ending-time", timeUp);
+        show("ending-top", timeUp);
+        if (timeUp) {
+            // AUI 的翻译子节点自带左对齐，表头与数据都用单元格本身绘字。
+            for (String column : List.of("rank", "name", "score", "population", "cities")) {
+                setText("ending-col-" + column, HudText.tr("worldbox.ending.col." + column));
+            }
+        }
         show("ending-chronicle", !empty && known);
 
         // 标题右边挂「末国结算 / 时限到」（不认识的数据不写死，留空）
@@ -228,8 +246,7 @@ public final class EndingPanel {
             setText("ending-empty-main", HudText.tr("worldbox.ending.empty"));
             setText("ending-empty-hint", HudText.tr("worldbox.ending.empty_hint"));
         } else {
-            // 有数据就把占位句清干净：只靠 show() 藏还不够（类表藏不住时句子会跟数据同框，
-            // 二审截图里就是这么穿帮的），文字本身也抹掉，任何一条路径都画不出「待接入」。
+            // 连文字一起清掉，避免重载样式时空态与结果同时出现。
             setText("ending-empty-main", "");
             setText("ending-empty-hint", "");
         }
@@ -239,8 +256,9 @@ public final class EndingPanel {
             setText("ending-last-day", HudText.tr("worldbox.ending.day", data.day()));
         }
         if (timeUp) {
-            setText("ending-top", HudText.tr("worldbox.ending.top_score", data.topScore()));
+            setText("ending-top", HudText.tr("worldbox.ending.top_score", nameOr(data.victorName()), data.topScore()));
             writeScoreRows(EndingRows.scoreboard(data.scoreboard()));
+            setText("ending-formula", HudText.tr("worldbox.ending.formula", SimControl.SCORE_PER_CITY));
             int hidden = EndingRows.scoreboardHidden(data.scoreboard());
             show("ending-score-more", hidden > 0);
             setText("ending-score-more", hidden > 0
@@ -259,7 +277,30 @@ public final class EndingPanel {
             chronicleReading = "";
         }
 
+        writeAchievements();
         logReadings(empty, lastPolity, timeUp);
+    }
+
+    private static void writeAchievements() {
+        boolean visible = AchievementListPanel.shouldShow();
+        show("ending-achievements", visible);
+        Element rows = doc.getElementById("ending-ach-rows");
+        if (rows == null || !visible) {
+            return;
+        }
+        rows.setTextContent("");
+        setText("ending-ach-title", HudText.tr("worldbox.ach.title") + "  "
+                + HudText.tr("worldbox.ach.count", EndingClientState.unlockedCount(), AchievementCatalog.size()));
+        for (AchievementCatalog.Entry entry : AchievementCatalog.entries()) {
+            AchievementInfo info = EndingClientState.find(entry.id());
+            Element line = rows.appendChild(doc.createElement("div"));
+            line.getClassList().add("wb-ach-row");
+            if (info == null || !info.unlocked()) {
+                line.getClassList().add("wb-ach-locked");
+            }
+            appendCell(line, "wb-ach-name", HudText.tr(entry.nameKey()));
+            appendCell(line, "wb-ach-state", AchievementListPanel.stateText(info));
+        }
     }
 
     private static void writeScoreRows(List<ScoreRow> rows) {
@@ -587,8 +628,10 @@ public final class EndingPanel {
             "ending-empty", "flex",
             "ending-last", "block",
             "ending-time", "flex",
+            "ending-top", "inline",
             "ending-score-more", "block",
             "ending-chronicle", "flex",
+            "ending-achievements", "flex",
             "ending-chronicle-empty", "block");
 
     /** 数一类节点的个数（{@code getElementsByClassName} 只保证可遍历，不保证是 List）。 */
