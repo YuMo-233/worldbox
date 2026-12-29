@@ -40,6 +40,8 @@ class RealmAlertTest {
         assertEquals(Kind.INCOMING, alert.kind());
         assertEquals(2, alert.cityId());
         assertEquals(2, alert.opponentPolityId());
+        assertEquals(16, alert.troops());
+        assertEquals(3, alert.arrivalDays());
         assertTrue(alert.message().contains("海国") && alert.message().contains("云港"));
         assertTrue(alert.message().contains("16 兵") && alert.message().contains("9 格")
                 && alert.message().contains("3 天"));
@@ -51,12 +53,15 @@ class RealmAlertTest {
                 army(8, 1, 0, -2, 0, 5, false)), List.of()));
         assertTrue(closer.newlyRaised().isEmpty());
         assertTrue(closer.active().getFirst().message().contains("4 格"));
+        assertEquals(6, closer.active().getFirst().troops());
+        assertEquals(1, closer.active().getFirst().arrivalDays());
         assertFalse(closer.active().getFirst().advice().contains("军队 #8"));
 
         var atGate = tracker.observe(snapshot(22, cities, List.of(army(6, 2, 2, 0, 0, 6, false),
                 army(8, 1, 2, -1, 0, 5, true)), List.of()));
         assertTrue(atGate.newlyRaised().isEmpty());
         assertTrue(atGate.active().getFirst().message().contains("已到城下"));
+        assertEquals(0, atGate.active().getFirst().arrivalDays());
         assertTrue(atGate.active().getFirst().advice().contains("已有本国援军在路上"));
         assertTrue(tracker.observe(snapshot(23, cities, List.of(), List.of())).active().isEmpty());
         assertEquals(1, tracker.observe(snapshot(24, cities,

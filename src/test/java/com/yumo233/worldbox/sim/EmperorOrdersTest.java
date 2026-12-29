@@ -200,6 +200,46 @@ class EmperorOrdersTest {
     }
 
     @Test
+    void laterFoundedAttackerKeepsCreditAfterReloadDuringPreparation() {
+        World world = world(SimTerrain.allLand());
+        world.sim.polity(world.enemy).renown = SimRules.WAR_RENOWN_MIN;
+        var order = world.sim.orderPolityAttack(world.enemy, world.self, world.home);
+        assertTrue(order.queued(), order.reason());
+        for (int version : new int[] {14, SimStateRecord.DATA_VERSION}) {
+            var data = world.sim.currentState();
+            data.dataVersion = version;
+            if (version > 14) data.mails.clear(); // 新档即使没信件也保留方向
+            var revived = new SandboxSim(SEED, SIZE, SimTerrain.allLand());
+            revived.restoreState(SimStateRecord.decode(data.encode()));
+            while (revived.day() < order.warStartDay()) revived.tick();
+            var declaration = revived.currentState().chronicle.stream()
+                    .filter(row -> row.kind() == SimEventKind.WAR_DECLARED.ordinal()).findFirst().orElseThrow();
+            assertEquals(world.enemy, declaration.polityId());
+            assertEquals("西", declaration.name());
+        }
+    }
+
+    @Test
+    void vassalJoiningWarKeepsItsDirectionAfterReload() {
+        World world = world(SimTerrain.allLand());
+        int ally = world.sim.foundPolity("南", 0xFFFF9900);
+        world.sim.foundCityForce(ally, 256, 380, 200, "南城");
+        world.sim.polity(ally).vassalOf = world.enemy;
+        world.sim.polity(world.enemy).renown = SimRules.WAR_RENOWN_MIN;
+        var order = world.sim.orderPolityAttack(world.enemy, world.self, world.home);
+        assertTrue(order.queued(), order.reason());
+        var revived = reload(world.sim, SimTerrain.allLand());
+        assertEquals(Stance.TENSION, revived.stance(ally, world.self));
+        while (revived.day() < order.warStartDay()) revived.tick();
+        assertEquals(Stance.WAR, revived.stance(ally, world.self));
+        var attackers = revived.currentState().chronicle.stream()
+                .filter(row -> row.kind() == SimEventKind.WAR_DECLARED.ordinal())
+                .map(SimStateRecord.ChronicleRowRecord::polityId).toList();
+        assertTrue(attackers.contains(ally) && attackers.contains(world.enemy));
+        assertFalse(attackers.contains(world.self));
+    }
+
+    @Test
     void newlyFoundedColonyCannotImmediatelyLaunchAnotherAttack() {
         World world = world(SimTerrain.allLand());
         ColonyOrderResult expedition = world.sim.orderColony(world.self, SITE_X, Z);

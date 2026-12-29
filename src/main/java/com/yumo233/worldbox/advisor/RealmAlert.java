@@ -29,7 +29,12 @@ public final class RealmAlert {
 
     public enum Kind { INCOMING, ATTACKED, CITY_LOST }
 
-    public record Alert(Kind kind, int cityId, int opponentPolityId, long day, String message, String advice) {}
+    public record Alert(Kind kind, int cityId, int opponentPolityId, long day, String message, String advice,
+                        long troops, long arrivalDays) {
+        public Alert(Kind kind, int cityId, int opponentPolityId, long day, String message, String advice) {
+            this(kind, cityId, opponentPolityId, day, message, advice, 0, 0);
+        }
+    }
 
     /** active 用于持续显示；newlyRaised 用于一次性提示。 */
     public record Update(List<Alert> active, List<Alert> newlyRaised) {
@@ -111,7 +116,7 @@ public final class RealmAlert {
                 String message = polityName(polities, threat.opponent()) + "正攻向" + FieldBrief.cityName(city)
                         + "，" + approach.troops() + " 兵，" + location + "。";
                 Alert alert = new Alert(Kind.INCOMING, city.id(), threat.opponent(), snapshot.day(), message,
-                        reinforcement(city, days, speed, ownArmies));
+                        reinforcement(city, days, speed, ownArmies), approach.troops(), days);
                 active.add(alert);
                 if (!previousIncoming.contains(threat)) raised.add(alert);
             }

@@ -93,10 +93,10 @@ public final class DiplomacyOffice {
     private int nextAllianceId = 1;
 
     /**
-     * 备战倒计时：key = {@link SimRules#stanceKey(int, int)}，value = 转成 WAR 的那一天。
-     * 只有本类（玩家 / 指令 / AI 之外的正式外交）会写这张表。
+     * 关系键会把双方按编号排序，备战时另记进攻方，以便开战时年表和战报归属正确。
      */
-    private final Map<Long, Long> warStartDay = new LinkedHashMap<>();
+    record WarPreparation(long day, int attacker) {}
+    private final Map<Long, WarPreparation> warStartDay = new LinkedHashMap<>();
 
     /**
      * 停战冷却：key 同上，value = 冷却结束日（含当天）。{@code day <= value} 期间不许再宣战。
@@ -441,8 +441,8 @@ public final class DiplomacyOffice {
 
     /** 某对国家的备战开战日，没有倒计时返回 -1。 */
     public long warStartDay(int polityA, int polityB) {
-        Long day = warStartDay.get(SimRules.stanceKey(polityA, polityB));
-        return day == null ? -1L : day;
+        WarPreparation prep = warStartDay.get(SimRules.stanceKey(polityA, polityB));
+        return prep == null ? -1L : prep.day();
     }
 
     /** 某对国家的停战冷却结束日，没有冷却返回 -1。 */
@@ -627,13 +627,13 @@ public final class DiplomacyOffice {
             return Result.fail("已经在打了");
         }
         if (current == Stance.TENSION) {
-            Long planned = warStartDay.get(key);
-            return Result.fail("已经在备战了" + (planned == null ? "" : "，第 " + planned + " 天开战"));
+            WarPreparation planned = warStartDay.get(key);
+            return Result.fail("已经在备战了" + (planned == null ? "" : "，第 " + planned.day() + " 天开战"));
         }
         int prepDays = SimRules.difficultyWarPrepDays(warPrepDays, difficulty);
         long startDay = sim.day() + prepDays;
         sim.setStance(from, to, Stance.TENSION);
-        warStartDay.put(key, startDay);
+        warStartDay.put(key, new WarPreparation(startDay, from));
         // 通牒不需要答复，落地即生效：状态直接记 ACCEPTED
         DiplomacyMail mail = createMailAt(sim, from, to, MailType.DECLARE_WAR, MailStatus.ACCEPTED, "");
         announce("📜 " + SimRules.doctrineWarCry(attacker.doctrine) + attacker.name + " 向 "
@@ -647,7 +647,7 @@ public final class DiplomacyOffice {
                 continue;
             }
             sim.setStance(vassal.id, to, Stance.TENSION);
-            warStartDay.put(SimRules.stanceKey(vassal.id, to), startDay);
+            warStartDay.put(SimRules.stanceKey(vassal.id, to), new WarPreparation(startDay, vassal.id));
             announce("🏳 " + vassal.name + " 响应宗主 " + attacker.name + " 的征召，一起对 " + defender.name + " 备战");
         }
         // 联盟共同参战（Item 318）：联盟等级达到门槛，同侧盟友一起进入备战、共用开战日
@@ -661,7 +661,7 @@ public final class DiplomacyOffice {
                     continue;
                 }
                 sim.setStance(m, to, Stance.TENSION);
-                warStartDay.put(SimRules.stanceKey(m, to), startDay);
+                warStartDay.put(SimRules.stanceKey(m, to), new WarPreparation(startDay, m));
                 Polity ally = sim.polity(m);
                 String allyName = ally == null ? "#" + m : ally.name;
                 announce("🤝 " + allyName + " 作为 " + attacker.name + " 的盟友（联盟 " + mine.name
@@ -1125,15 +1125,14 @@ public final class DiplomacyOffice {
             return;
         }
         List<Long> due = new ArrayList<>();
-        for (Map.Entry<Long, Long> entry : warStartDay.entrySet()) {
-            if (day >= entry.getValue()) {
+        for (var entry : warStartDay.entrySet()) {
+            if (day >= entry.getValue().day()) {
                 due.add(entry.getKey());
             }
         }
         for (Long key : due) {
-            warStartDay.remove(key);
-            int a = (int) (key >>> 32);
-            int b = (int) (long) key;
+            int a = warStartDay.remove(key).attacker();
+            int b = a == lowIdOf(key) ? highIdOf(key) : lowIdOf(key);
             if (sim.polity(a) == null || sim.polity(b) == null) {
                 continue;
             }
@@ -1295,7 +1294,7 @@ public final class DiplomacyOffice {
         this.nextAllianceId = Math.max(1, value);
     }
 
-    Map<Long, Long> warStartDayView() {
+    Map<Long, WarPreparation> warStartDayView() {
         return warStartDay;
     }
 
@@ -1310,7 +1309,7 @@ public final class DiplomacyOffice {
     /** 存档回灌：把 {@code SimStateRecord} 里的外交切片塞回来（列表由调用方转好）。 */
     void restore(List<DiplomacyMail> restoredMails, long restoredNextMailId,
                  List<Alliance> restoredAlliances, int restoredNextAllianceId,
-                 Map<Long, Long> restoredWarStartDay, Map<Long, Long> restoredCooldown,
+                 Map<Long, WarPreparation> restoredWarStartDay, Map<Long, Long> restoredCooldown,
                  Map<Integer, Long> restoredTribute, int restoredWarPrepDays) {
         clear();
         mails.addAll(restoredMails);

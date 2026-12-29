@@ -54,13 +54,15 @@ public final class SimStateRecord {
      *   <li>v12：档尾追加备战军令、出兵目标归属、各国分城落点与分城冷却。</li>
      *   <li>v13：把已确认计划和条件命令与当日队伍一起保存，旧档默认没有待办。</li>
      *   <li>v14：未结束的对局也保存王国年表，旧档从恢复后开始记录。</li>
+     *   <li>v15：备战计时器保存进攻方，含同盟和附庸跟战。旧档可从宣战信恢复直接进攻方。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 14;
+    public static final int DATA_VERSION = 15;
+    private static final int WAR_DIRECTION_VERSION = 15;
     private static final int LIVE_CHRONICLE_VERSION = 14;
     private static final int ADVISOR_VERSION = 13;
     public static final int MAX_ADVISOR_BYTES = 4 * 1024 * 1024;
@@ -330,9 +332,12 @@ public final class SimStateRecord {
 
     /**
      * 一对国家的两个外交计时器，合成一条存：{@code warStartDay}（备战到期日）和
-     * {@code peaceCooldownUntil}（停战冷却结束日）。没有的都写 -1。
+     * {@code peaceCooldownUntil}（停战冷却结束日）。没有的都写 -1，旧档未记进攻方时用 0。
      */
-    public record DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil) {
+    public record DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil, int attacker) {
+        public DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil) {
+            this(stanceKey, warStartDay, peaceCooldownUntil, 0);
+        }
     }
 
     /** 附庸的上缴账本：上次上缴是哪天。 */
@@ -493,6 +498,7 @@ public final class SimStateRecord {
                 out.writeLong(timer.stanceKey());
                 out.writeLong(timer.warStartDay());
                 out.writeLong(timer.peaceCooldownUntil());
+                if (dataVersion >= WAR_DIRECTION_VERSION) out.writeInt(timer.attacker());
             }
             out.writeInt(tributes.size());
             for (VassalTributeRecord tribute : tributes) {
@@ -849,7 +855,8 @@ public final class SimStateRecord {
         int timerCount = readCount(in, MAX_DIPLO_TIMERS, "外交计时器");
         state.diploTimers = new ArrayList<>(timerCount);
         for (int i = 0; i < timerCount; i++) {
-            state.diploTimers.add(new DiploTimerRecord(in.readLong(), in.readLong(), in.readLong()));
+            state.diploTimers.add(new DiploTimerRecord(in.readLong(), in.readLong(), in.readLong(),
+                    state.dataVersion >= WAR_DIRECTION_VERSION ? in.readInt() : 0));
         }
 
         int tributeCount = readCount(in, MAX_TRIBUTES, "附庸上缴账本");

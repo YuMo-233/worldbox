@@ -2706,6 +2706,12 @@ body.wb-small-view #selpanel .wb-row { height: 18px; }
 .wb-place .wb-place-actions { gap: 6px; }
 .wb-throne { top: var(--wb-rail-top, 64px); right: 6px; max-width: min(296px, calc(100vw - 12px)); gap: 2px; padding: 4px 6px; }
 .wb-throne .wb-throne-row { flex-wrap: wrap; gap: 5px; }
+.wb-throne-alert {
+    font-size: var(--wb-font-key);
+    font-weight: bold;
+    color: var(--wb-color-accent-danger);
+    white-space: normal;
+}
 .wb-throne .wb-throne-num, .wb-bulletin .wb-bulletin-numbers { font-size: var(--wb-font-key); }
 .wb-coronation { padding: 4px 6px; border-top: 2px solid var(--wb-color-god-creation); }
 .wb-bulletin { padding: 2px 6px; border-left: 3px solid var(--wb-color-accent-peach-ink); }

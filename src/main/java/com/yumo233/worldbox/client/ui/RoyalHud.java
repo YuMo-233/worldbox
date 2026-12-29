@@ -8,6 +8,7 @@ import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.advisor.AdvisorClient;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.SimEventKind;
 
@@ -169,6 +170,20 @@ public final class RoyalHud {
 
     // ------------------------------------------------------------------ 王座顶栏
 
+    private static String defenseAlert(int polityId) {
+        if (AdvisorClient.selfPolityId() != polityId) return "";
+        var alerts = AdvisorClient.alerts();
+        if (alerts.isEmpty()) return "";
+        var first = alerts.getFirst();
+        return switch (first.kind()) {
+            case INCOMING -> first.arrivalDays() == 0
+                    ? HudText.tr("worldbox.royal.gate", first.cityId(), first.troops())
+                    : HudText.tr("worldbox.royal.incoming", first.cityId(), first.troops(), first.arrivalDays());
+            case ATTACKED -> HudText.tr("worldbox.royal.held", first.cityId());
+            case CITY_LOST -> HudText.tr("worldbox.royal.lost", first.cityId());
+        };
+    }
+
     private static void updateThrone(SimSnapshot snapshot, SimSnapshot.PolityInfo me, long day, boolean running) {
         Element root = doc.getElementById("wb-throne");
         if (root == null) {
@@ -194,8 +209,9 @@ public final class RoyalHud {
         }
         int mood = count == 0 ? 0 : (int) Math.round((double) happySum / count);
         RoyalCourt.Throne t = RoyalCourt.currentThrone(me.name(), day, me.totalTroops(), food, mood);
+        String alert = defenseAlert(me.id());
         String key = generation + "|" + HudText.language() + "|" + t.nation() + "|" + t.era()
-                + "|" + t.reignDays() + "|" + t.troops() + "|" + t.food() + "|" + t.mood();
+                + "|" + t.reignDays() + "|" + t.troops() + "|" + t.food() + "|" + t.mood() + "|" + alert;
         if (key.equals(throneKey)) {
             return;
         }
@@ -205,6 +221,8 @@ public final class RoyalHud {
         setText("throne-nation", t.nation());
         setText("throne-era", t.era());
         setText("throne-reign", HudText.tr("worldbox.royal.reign", t.reignDays()));
+        setText("throne-alert", alert);
+        setInline(doc.getElementById("throne-alert"), "display", alert.isEmpty() ? "none" : "block");
         setText("throne-troops-label", HudText.tr("worldbox.royal.troops"));
         setText("throne-food-label", HudText.tr("worldbox.royal.food"));
         setText("throne-mood-label", HudText.tr("worldbox.royal.mood"));

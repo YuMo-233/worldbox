@@ -294,6 +294,21 @@ final class SimStateCodec {
     }
 
     /** 把存档里的外交切片灌回 {@link SimState#diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
+    // 旧档只有无方向的计时器。只认本轮备战期内这两个国家之间已生效的宣战信。
+    private static int warAttacker(SimStateRecord.DiploTimerRecord timer, List<DiplomacyMail> mails) {
+        int a = DiplomacyOffice.lowIdOf(timer.stanceKey());
+        int b = DiplomacyOffice.highIdOf(timer.stanceKey());
+        if (timer.attacker() == a || timer.attacker() == b) return timer.attacker();
+        for (var mail : mails.reversed()) {
+            if (mail.type != MailType.DECLARE_WAR || mail.status != MailStatus.ACCEPTED) continue;
+            if (mail.createdDay < timer.warStartDay() - SimRules.WAR_PREP_DAYS_MAX
+                    || mail.createdDay > timer.warStartDay() - SimRules.WAR_PREP_DAYS_MIN) continue;
+            if (mail.fromPolityId == a && mail.toPolityId == b) return a;
+            if (mail.fromPolityId == b && mail.toPolityId == a) return b;
+        }
+        return a;
+    }
+
     private void restoreDiplomacy(SimStateRecord state) {
         List<DiplomacyMail> mails = new ArrayList<>();
         if (state.mails != null) {
@@ -326,12 +341,13 @@ final class SimStateCodec {
                 alliances.add(alliance);
             }
         }
-        Map<Long, Long> warStart = new LinkedHashMap<>();
+        Map<Long, DiplomacyOffice.WarPreparation> warStart = new LinkedHashMap<>();
         Map<Long, Long> cooldown = new LinkedHashMap<>();
         if (state.diploTimers != null) {
             for (SimStateRecord.DiploTimerRecord record : state.diploTimers) {
-                if (record.warStartDay() >= 0L) {
-                    warStart.put(record.stanceKey(), record.warStartDay());
+                if (record.warStartDay() >= 0L && knownPair(record.stanceKey())) {
+                    warStart.put(record.stanceKey(), new DiplomacyOffice.WarPreparation(
+                            record.warStartDay(), warAttacker(record, mails)));
                 }
                 if (record.peaceCooldownUntil() >= 0L) {
                     cooldown.put(record.stanceKey(), record.peaceCooldownUntil());
@@ -552,14 +568,15 @@ final class SimStateCodec {
         state.alliances = alliances;
 
         // 备战倒计时和停战冷却共用一张 key 表，一条记录带两个「没有就是 -1」的日号
-        Map<Long, Long> warStart = this.state.diplomacy.warStartDayView();
+        Map<Long, DiplomacyOffice.WarPreparation> warStart = this.state.diplomacy.warStartDayView();
         Map<Long, Long> cooldown = this.state.diplomacy.peaceCooldownView();
         java.util.Set<Long> keys = new java.util.LinkedHashSet<>(warStart.keySet());
         keys.addAll(cooldown.keySet());
         List<SimStateRecord.DiploTimerRecord> timers = new ArrayList<>(keys.size());
         for (Long key : keys) {
-            timers.add(new SimStateRecord.DiploTimerRecord(key,
-                    warStart.getOrDefault(key, -1L), cooldown.getOrDefault(key, -1L)));
+            var prep = warStart.get(key);
+            timers.add(new SimStateRecord.DiploTimerRecord(key, prep == null ? -1L : prep.day(),
+                    cooldown.getOrDefault(key, -1L), prep == null ? 0 : prep.attacker()));
         }
         state.diploTimers = timers;
 
