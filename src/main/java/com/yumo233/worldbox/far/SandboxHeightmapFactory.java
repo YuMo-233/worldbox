@@ -1,7 +1,10 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
+import com.yumo233.worldbox.worldgen.SandboxBoardTerrain;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -11,7 +14,7 @@ import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 
 /**
- * 服务端算高度图：<b>直接问生成器的最终密度函数</b>，一格一格解出地表高度。
+ * 服务端算高度图：新图使用生成器的棋盘地表，旧维度从最终密度函数解出地表高度。
  *
  * <p><b>为什么这样算出来的高度一定和真方块对得上</b>（G11 的地基）：</p>
  * <ol>
@@ -44,10 +47,39 @@ public final class SandboxHeightmapFactory {
     /** 用世界自己的生成器算一张 {@code size × size} 的高度图。 */
     public static SandboxHeightmap build(ServerLevel level, int size, int seaLevel) {
         ChunkGenerator generator = level.getChunkSource().getGenerator();
+        SandboxHeightmap map;
+        if (generator instanceof SandboxChunkGenerator sandbox && sandbox.boardTerrain() != null) {
+            map = build(sandbox.boardTerrain());
+        } else {
+            map = buildFromDensity(level, generator, size, seaLevel);
+        }
+        SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(level, map);
+        if (sample != null) {
+            map = map.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
+        }
+        return map;
+    }
+
+    private static SandboxHeightmap build(SandboxBoardTerrain terrain) {
+        int size = terrain.size();
+        short[] topSolid = new short[size * size];
+        byte[] colors = new byte[size * size];
+        for (int z = 0; z < size; z++) {
+            for (int x = 0; x < size; x++) {
+                int index = z * size + x;
+                int top = terrain.topSolidAt(x, z);
+                topSolid[index] = (short) top;
+                colors[index] = (byte) terrain.colorAt(x, z, top);
+            }
+        }
+        return new SandboxHeightmap(size, SandboxParams.SEA_LEVEL, topSolid, colors, new byte[size * size]);
+    }
+
+    private static SandboxHeightmap buildFromDensity(ServerLevel level, ChunkGenerator generator, int size, int seaLevel) {
         // 沙盘生成器钉过对局种子，地形噪波就跟那份种子走（见 SandboxChunkGenerator#setGameSeed），
         // 不再是服务器世界种子；没钉过就照旧用 ChunkMap 按世界种子建的那份。
         // 必须问生成器拿，不能自己另建 RandomState，否则高度图和真方块会对不上。
-        RandomState randomState = com.yumo233.worldbox.worldgen.SandboxChunkGenerator.randomStateFor(
+        RandomState randomState = SandboxChunkGenerator.randomStateFor(
                 level, level.getChunkSource().randomState());
         int cellWidth = DEFAULT_CELL_WIDTH;
         boolean aquifers = false;
@@ -62,13 +94,7 @@ public final class SandboxHeightmapFactory {
             com.yumo233.worldbox.WorldBoxMod.LOGGER.warn(
                     "[worldbox] 沙盘 noise_settings 打开了 aquifers，高度图可能偏低（期望 false）");
         }
-        DensityFunction density = randomState.router().finalDensity();
-        SandboxHeightmap map = build(density, size, seaLevel, cellWidth);
-        SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(level, map);
-        if (sample != null) {
-            map = map.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
-        }
-        return map;
+        return build(randomState.router().finalDensity(), size, seaLevel, cellWidth);
     }
 
     /**

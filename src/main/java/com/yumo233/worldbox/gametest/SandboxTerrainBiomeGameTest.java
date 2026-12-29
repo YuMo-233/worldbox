@@ -1,179 +1,162 @@
 package com.yumo233.worldbox.gametest;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.Set;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.RandomState;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
-/**
- * 门禁 G179（Item 446）：沙盘地形是多群系贴片，只留 平原/森林/沙漠 三种，贴片半径约原版 1/5，
- * 并且要有水体与恢复出来的洞穴。
- *
- * <p>判据全部是字面量，不读任何 run 配置（CLAUDE.md：用例按 center ± 256 定位）：
- * 钉死种子重建、世界原点 ±256 定窗、每 8 块采一个点；群系种类 ≥ 3 且平原/森林/沙漠 必须全出现；
- * 单群系连续段 p90 ≤ 250 方块（原版贴片是几百方块量级，1/5 应低于此值）；
- * 水体列数 ≥ 5、地表以下有空腔的列数 ≥ 20（保守字面量）。所有实测值都打进日志，
- * 首跑之后按真实读数收紧字面量。</p>
- */
+/** G179：新图的实际群系、方块、预采色、高度图与生成器查询逐点对账。 */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public class SandboxTerrainBiomeGameTest {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest-terrain446");
-
-    /** 钉死的种子：地形可复现，读数跨轮次可比。 */
     private static final long PINNED_SEED = 44620261210L;
-
-    /** 扫描窗口：世界原点 ±256（世界域以 0 为中心，棋盘中心就是世界 0）。 */
     private static final int HALF_WINDOW = 256;
-
-    /** 群系采样步长（方块）：贴片半径是几十方块量级，步长 8 足以采到每个贴片。 */
-    private static final int BIOME_STRIDE = 8;
-
-    /** 群系采样用的固定 y（群系含 depth 参数，取同一高度才可比）。 */
-    private static final int BIOME_SAMPLE_Y = 70;
-
-    /** 水体 / 洞穴采样窗口（半边长）与步长：比群系窗口小，复用同一批已加载区块。 */
-    private static final int DETAIL_HALF = 96;
-    private static final int DETAIL_STRIDE = 4;
-
-    /** 群系种类数下限（平原/森林/沙漠 三种必须全出现）。 */
-    private static final int BIOME_KIND_MIN = 3;
-
-    /** 单群系连续段 p90 上限（方块）：原版贴片是几百方块量级，1/5 应低于此值。 */
-    private static final int RUN_P90_MAX = 250;
-
-    /** 水体列数下限（保守字面量）：density 低洼处低于海平面 66 的列会积水（aquifers 关着，水只来自地形低洼）。 */
-    private static final int WATER_COLUMN_MIN = 5;
-
-    /** 含洞穴（地表以下有空腔）的列数下限（保守字面量）：carvers 恢复后海平面以上应有干洞空腔。 */
-    private static final int CAVE_COLUMN_MIN = 20;
 
     @GameTest(template = "empty", batch = "g179", timeoutTicks = 12000)
     public void sandboxTerrainBiomes(GameTestHelper helper) {
-        MinecraftServer server = helper.getLevel().getServer();
-        // 先钉死种子重建一轮：地形/群系/水体全部来自同一份可复现的生成结果。
+        var server = helper.getLevel().getServer();
         SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, PINNED_SEED);
-        helper.assertTrue(rebuilt.ok(), "沙盘重建失败：" + rebuilt.message());
-        if (!rebuilt.ok()) {
-            return;
-        }
+        helper.assertTrue(rebuilt.ok(), rebuilt.message());
         ServerLevel sandbox = SandboxLevelFixture.get(server);
         helper.assertTrue(sandbox != null, "沙盘维度没注册出来");
-        if (sandbox == null) {
-            return;
-        }
-
-        // 一次性把整个扫描窗口的区块顶上来：群系读数与水体/洞穴复用同一批区块。
-        int minChunk = -HALF_WINDOW >> 4;
-        int maxChunk = (HALF_WINDOW - 1) >> 4;
-        for (int cx = minChunk; cx <= maxChunk; cx++) {
-            for (int cz = minChunk; cz <= maxChunk; cz++) {
-                sandbox.getChunk(cx, cz);
-            }
-        }
-
-        // 1) 群系种类 + 单群系连续段（沿行扫描）。
-        Map<ResourceKey<Biome>, Integer> kindCount = new HashMap<>();
-        List<Integer> runBlocks = new ArrayList<>();
-        for (int z = -HALF_WINDOW; z < HALF_WINDOW; z += BIOME_STRIDE) {
-            ResourceKey<Biome> prev = null;
-            int run = 0;
-            for (int x = -HALF_WINDOW; x < HALF_WINDOW; x += BIOME_STRIDE) {
-                ResourceKey<Biome> key = biomeKeyAt(sandbox, x, z);
-                if (key == null) {
-                    continue;
-                }
-                kindCount.merge(key, 1, Integer::sum);
-                if (key.equals(prev)) {
-                    run++;
-                } else {
-                    if (prev != null && run > 1) {
-                        runBlocks.add((run - 1) * BIOME_STRIDE);
-                    }
-                    prev = key;
-                    run = 1;
-                }
-            }
-            if (prev != null && run > 1) {
-                runBlocks.add((run - 1) * BIOME_STRIDE);
-            }
-        }
-
-        // 2) 水体列数 + 洞穴列数（地表以下有空腔）。
+        var generator = (SandboxChunkGenerator) sandbox.getChunkSource().getGenerator();
+        helper.assertTrue(generator.boardTerrain() != null && generator.gameSeed() == PINNED_SEED, "重建未绑定新版地形种子");
+        int size = generator.boardTerrain().size();
+        int seaLevel = SandboxParams.SEA_LEVEL;
+        SandboxHeightmap map = SandboxHeightmapFactory.build(sandbox, size, seaLevel);
+        RandomState random = sandbox.getChunkSource().randomState();
+        Map<ResourceKey<Biome>, BlockPos> samples = new LinkedHashMap<>();
+        int min = Math.max(4, size / 2 - HALF_WINDOW);
+        int max = Math.min(size - 4, size / 2 + HALF_WINDOW);
+        List<Integer> runs = new ArrayList<>();
         int waterColumns = 0;
-        int caveColumns = 0;
-        for (int z = -DETAIL_HALF; z < DETAIL_HALF; z += DETAIL_STRIDE) {
-            for (int x = -DETAIL_HALF; x < DETAIL_HALF; x += DETAIL_STRIDE) {
-                boolean water = false;
-                boolean cave = false;
-                int topSolid = -1;
-                for (int y = 255; y >= 0; y--) {
-                    BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
-                    if (!state.isAir()) {
-                        if (topSolid < 0) {
-                            topSolid = y;
-                        }
-                        if (state.is(Blocks.WATER)) {
-                            water = true;
-                        }
-                    } else if (topSolid >= 0) {
-                        cave = true;
-                    }
-                }
-                if (water) {
+        for (int z = min; z < max; z += 8) {
+            ResourceKey<Biome> previous = null;
+            int run = 0;
+            for (int x = min; x < max; x += 8) {
+                int top = map.topSolidAt(x, z);
+                ResourceKey<Biome> key = biomeKeyAt(generator, random, x, top, z);
+                if (top < seaLevel) {
                     waterColumns++;
                 }
-                if (cave) {
-                    caveColumns++;
+                if (key.equals(previous)) {
+                    run += 8;
+                } else {
+                    if (run > 8) {
+                        runs.add(run - 8);
+                    }
+                    previous = key;
+                    run = 8;
+                }
+            }
+            if (run > 8) {
+                runs.add(run - 8);
+            }
+        }
+        runs.sort(Integer::compareTo);
+        int p90 = runs.isEmpty() ? 0 : runs.get(runs.size() * 9 / 10);
+        helper.assertTrue(p90 > 0 && p90 <= 250, "单群系连续段 p90 不在 1–250 格内：" + p90);
+        helper.assertTrue(waterColumns >= 5, "水域列不足：" + waterColumns);
+
+        // 只加载每种群系的一个代表区块。大棋盘的固定窗可能看不到最外侧群系。
+        for (int z = 4; z < size - 4 && samples.size() < 7; z += 8) {
+            for (int x = 4; x < size - 4 && samples.size() < 7; x += 8) {
+                int top = map.topSolidAt(x, z);
+                ResourceKey<Biome> key = biomeKeyAt(generator, random, x, top, z);
+                if ((top < seaLevel) == key.equals(Biomes.RIVER)) {
+                    samples.putIfAbsent(key, new BlockPos(x, top, z));
                 }
             }
         }
-
-        // 3) 断言（全部字面量）。
-        int kinds = kindCount.size();
-        boolean hasPlains = kindCount.containsKey(Biomes.PLAINS);
-        boolean hasForest = kindCount.containsKey(Biomes.FOREST);
-        boolean hasDesert = kindCount.containsKey(Biomes.DESERT);
-        runBlocks.sort(Integer::compareTo);
-        int p90 = runBlocks.isEmpty() ? 0 : runBlocks.get((int) (runBlocks.size() * 0.9));
-        int maxRun = runBlocks.isEmpty() ? 0 : runBlocks.get(runBlocks.size() - 1);
-        int p50 = runBlocks.isEmpty() ? 0 : runBlocks.get(runBlocks.size() / 2);
-        LOGGER.info("[worldbox-gametest] 群系种类={} 平原={} 森林={} 沙漠={} 计数={} 连续段p50={} p90={} max={} 水体列={} 洞穴列={}",
-                kinds, hasPlains, hasForest, hasDesert, kindCount, p50, p90, maxRun, waterColumns, caveColumns);
-        helper.assertTrue(kinds >= BIOME_KIND_MIN && hasPlains && hasForest && hasDesert,
-                "群系不足 3 种或缺平原/森林/沙漠：kinds=" + kinds + " 平原=" + hasPlains + " 森林=" + hasForest + " 沙漠=" + hasDesert);
-        helper.assertTrue(!runBlocks.isEmpty() && p90 <= RUN_P90_MAX,
-                "单群系连续段过大：p90=" + p90 + " max=" + maxRun + "（上限 " + RUN_P90_MAX + "）");
-        helper.assertTrue(waterColumns >= WATER_COLUMN_MIN, "水体列不足：" + waterColumns + "（下限 " + WATER_COLUMN_MIN + "）");
-        helper.assertTrue(caveColumns >= CAVE_COLUMN_MIN, "含洞穴列不足：" + caveColumns + "（下限 " + CAVE_COLUMN_MIN + "）");
-        // 判据全过才落成功；不落成功会一直挂到 12000 tick 超时（GameTestRunner 判超时而非通过）。
+        helper.assertTrue(samples.size() == 7, "地表群系取样不足：" + samples.keySet());
+        int caveColumns = 0;
+        Set<Long> checkedChunks = new HashSet<>();
+        for (var sample : samples.entrySet()) {
+            BlockPos pos = sample.getValue();
+            int x = pos.getX();
+            int z = pos.getZ();
+            int top = pos.getY();
+            String context = " 坐标=" + pos + " 群系=" + sample.getKey().location();
+            var chunk = sandbox.getChunk(x >> 4, z >> 4);
+            Holder<Biome> actual = chunk.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(top), QuartPos.fromBlock(z));
+            helper.assertTrue(actual.is(sample.getKey()), "生成区块群系与源不一致" + context);
+            helper.assertTrue(map.biomeGrassAt(x, z) == (actual.value().getGrassColor(x & ~3, z & ~3) & 0xFFFFFF),
+                    "采色与实际区块群系不一致" + context);
+            helper.assertTrue(generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, sandbox, random) == top + 1,
+                    "生成器查询高度与高度图不一致" + context);
+            helper.assertTrue(topAt(sandbox, x, z) == top, "真实固体高度与高度图不一致" + context);
+            helper.assertTrue(sandbox.getFluidState(new BlockPos(x, seaLevel - 1, z)).is(FluidTags.WATER) == (top < seaLevel),
+                    "真实水方块与高度图湿格不一致" + context);
+            if (sample.getKey().equals(Biomes.DESERT) && top > seaLevel + 1) {
+                helper.assertTrue(sandbox.getBlockState(pos).is(Blocks.SAND), "沙漠样地没有沙面" + context);
+            }
+            if (checkedChunks.add(chunk.getPos().toLong())) {
+                for (int dx = 0; dx < 16; dx++) {
+                    for (int dz = 0; dz < 16; dz++) {
+                        if (hasDeepCave(sandbox, chunk.getPos().getMinBlockX() + dx, chunk.getPos().getMinBlockZ() + dz)) {
+                            caveColumns++;
+                        }
+                    }
+                }
+            }
+        }
+        helper.assertTrue(caveColumns >= 20, "深层洞穴样本不足：" + caveColumns);
+        BlockPos rim = new BlockPos(0, map.topSolidAt(0, size / 2), size / 2);
+        helper.assertTrue(sandbox.getBlockState(rim).is(Blocks.STONE_BRICKS) && topAt(sandbox, 0, size / 2) == rim.getY(),
+                "真实棋盘边墙高度与高度图不一致");
         helper.succeed();
     }
 
-    private static ResourceKey<Biome> biomeKeyAt(ServerLevel level, int x, int z) {
-        Holder<Biome> holder = level.getBiome(new BlockPos(x, BIOME_SAMPLE_Y, z));
-        return holder.unwrapKey().orElse(null);
+    private static ResourceKey<Biome> biomeKeyAt(SandboxChunkGenerator generator, RandomState random, int x, int y, int z) {
+        return generator.getBiomeSource().getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z),
+                random.sampler()).unwrapKey().orElseThrow();
+    }
+
+    private static int topAt(ServerLevel level, int x, int z) {
+        for (int y = 130; y >= level.getMinBuildHeight(); y--) {
+            BlockState state = level.getBlockState(new BlockPos(x, y, z));
+            if (!state.isAir() && state.getFluidState().isEmpty() && !state.is(BlockTags.LEAVES)
+                    && !state.is(BlockTags.LOGS) && !state.canBeReplaced()) {
+                return y;
+            }
+        }
+        return level.getMinBuildHeight() - 1;
+    }
+
+    private static boolean hasDeepCave(ServerLevel level, int x, int z) {
+        for (int y = 2; y < 50; y++) {
+            if (level.getBlockState(new BlockPos(x, y, z)).isAir()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

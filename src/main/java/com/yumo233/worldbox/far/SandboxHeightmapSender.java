@@ -141,9 +141,8 @@ public final class SandboxHeightmapSender {
         if (sandbox == null || player == null) {
             return null;
         }
-        List<ServerPlayer> players = new ArrayList<>(1);
-        players.add(player);
-        return sendMap(sandbox, map(sandbox), players);
+        // 正式开局和重进存档都会走这里。地表覆盖仅读缓存，避免为了第一帧同步生成整张棋盘。
+        return send(sandbox, mapWithoutWorldReads(sandbox), player);
     }
 
     /** 把一张<b>已经算好的</b>高度图发给一个玩家（不重新取图，走哪条取图路径由调用方定）。 */

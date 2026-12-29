@@ -31,6 +31,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.OceanGenGate;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.minecraft.server.level.ServerLevel;
@@ -38,8 +39,7 @@ import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.WorldGenLevel;
 
 /**
- * 沙盘区块生成器：地形算法 100% 是原版噪声（{@link NoiseBasedChunkGenerator} + {@code worldbox:sandbox} 的
- * noise_settings），本类只做一件事——**棋盘外面不出地形**。
+ * 沙盘区块生成器。沿用旧维度的噪声入口，新建棋盘从种子和尺寸生成河湖、起伏与群系。
  *
  * <p>原版密度函数拿不到方块 x/z 坐标（只有 y 和若干噪声），所以「边界外是虚空」没法写进数据包，
  * 只能在这里拦截：落在棋盘外的区块直接跳过填充、地表和雕刻，交出一个空区块；高度查询也返回空列，
@@ -60,9 +60,26 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     private long gameSeed;
     /** 按 {@link #gameSeed} 建的地形噪波状态；null 表示用调用方传进来的那个。 */
     private RandomState seededState;
+    private final SandboxBoardTerrain boardTerrain;
+    private final SandboxBoardDecoration boardDecoration;
 
     public SandboxChunkGenerator(BiomeSource biomeSource, Holder<NoiseGeneratorSettings> settings) {
         super(biomeSource, settings);
+        this.boardTerrain = biomeSource instanceof SandboxBoardBiomeSource board ? board.terrain() : null;
+        this.boardDecoration = biomeSource instanceof SandboxBoardBiomeSource board ? new SandboxBoardDecoration(board) : null;
+    }
+
+    /** 明确创建一张新图时，种子和尺寸同时绑定到区块和群系。 */
+    public static SandboxChunkGenerator forNewBoard(long seed, int size, RegistryAccess registries,
+                                                    Holder<NoiseGeneratorSettings> settings) {
+        SandboxBoardTerrain terrain = new SandboxBoardTerrain(seed, size);
+        return new SandboxChunkGenerator(new SandboxBoardBiomeSource(terrain, registries.lookupOrThrow(Registries.BIOME)),
+                settings);
+    }
+
+    /** 新棋盘的共享模型。旧维度继续使用已持有的噪声路由。 */
+    public SandboxBoardTerrain boardTerrain() {
+        return boardTerrain;
     }
 
     /**
@@ -73,6 +90,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
      * @param registries 取噪波参数表用（{@code server.registryAccess()}）
      */
     public void setGameSeed(long seed, RegistryAccess registries) {
+        if (boardTerrain != null) {
+            return; // 块高和群系共用不可变棋盘，换种子必须重建整层。
+        }
         this.gameSeed = seed;
         if (seed == 0L || registries == null) {
             this.seededState = null;
@@ -86,7 +106,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
 
     /** 本局地形种子；0 表示没设过。 */
     public long gameSeed() {
-        return gameSeed;
+        return boardTerrain == null ? gameSeed : boardTerrain.seed();
     }
 
     /** 真正生效的地形噪波状态：钉过对局种子就用那份，否则用调用方（ChunkMap 按世界种子建的）那份。 */
@@ -106,8 +126,8 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             return 0L;
         }
         if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator
-                && generator.gameSeed != 0L) {
-            return generator.gameSeed;
+                && (generator.boardTerrain != null || generator.gameSeed != 0L)) {
+            return generator.gameSeed();
         }
         return level.getSeed();
     }
@@ -198,6 +218,24 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     }
 
     @Override
+    public void refreshFeaturesPerStep() {
+        super.refreshFeaturesPerStep();
+        if (boardDecoration != null) {
+            boardDecoration.invalidate();
+        }
+    }
+
+    @Override
+    public CompletableFuture<ChunkAccess> createBiomes(RandomState random, Blender blender,
+                                                       StructureManager structureManager, ChunkAccess chunk) {
+        if (boardTerrain == null) {
+            return super.createBiomes(randomState(random), blender, structureManager, chunk);
+        }
+        chunk.fillBiomesFromNoise(getBiomeSource(), random.sampler());
+        return CompletableFuture.completedFuture(chunk);
+    }
+
+    @Override
     public CompletableFuture<ChunkAccess> fillFromNoise(Blender blender, RandomState randomState, StructureManager structureManager, ChunkAccess chunk) {
         if (outsideBoard(chunk)) {
             // Item 428：光影开启时，棋盘外海洋环带铺原版海水（近处的海面交给 Iris 的水体管线）。
@@ -207,12 +245,64 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             }
             return CompletableFuture.completedFuture(chunk);
         }
+        if (boardTerrain != null) {
+            fillBoard(chunk);
+            if (OceanGenGate.shadersActive() && (chunk.getPos().getMaxBlockX() >= boardTerrain.size()
+                    || chunk.getPos().getMaxBlockZ() >= boardTerrain.size())) {
+                fillOceanBand(chunk); // 非 16 倍数边长的最后一个区块包含一截海环。
+            }
+            return CompletableFuture.completedFuture(chunk);
+        }
         return super.fillFromNoise(blender, randomState(randomState), structureManager, chunk);
+    }
+
+    private void fillBoard(ChunkAccess chunk) {
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        int maxX = Math.min(minX + SandboxParams.CHUNK_SIZE, boardTerrain.size());
+        int maxZ = Math.min(minZ + SandboxParams.CHUNK_SIZE, boardTerrain.size());
+        int minY = Math.max(getMinY(), chunk.getMinBuildHeight());
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int z = minZ; z < maxZ; z++) {
+            for (int x = minX; x < maxX; x++) {
+                int top = boardTerrain.topSolidAt(x, z);
+                boolean rim = boardTerrain.isRim(x, z);
+                int color = boardTerrain.colorAt(x, z, top);
+                int maxY = Math.min(chunk.getMaxBuildHeight(), firstAirAbove(top));
+                for (int y = minY; y < maxY; y++) {
+                    chunk.setBlockState(pos.set(x, y, z), boardBlock(y, top, color, rim), false);
+                }
+            }
+        }
+    }
+
+    private int firstAirAbove(int topSolid) {
+        return Math.max(topSolid + 1, getSeaLevel());
+    }
+
+    private static BlockState boardBlock(int y, int topSolid, int color, boolean rim) {
+        if (rim && y == topSolid) {
+            return Blocks.STONE_BRICKS.defaultBlockState();
+        }
+        int depth = topSolid - y - (rim ? 1 : 0);
+        if (depth < 0) {
+            return Blocks.WATER.defaultBlockState();
+        }
+        if (depth > 3) {
+            return Blocks.STONE.defaultBlockState();
+        }
+        return switch (color) {
+            case TerrainPalette.SEABED, TerrainPalette.SAND ->
+                    (depth == 0 ? Blocks.SAND : Blocks.SANDSTONE).defaultBlockState();
+            case TerrainPalette.ROCK -> Blocks.STONE.defaultBlockState();
+            case TerrainPalette.SNOW -> (depth == 0 ? Blocks.SNOW_BLOCK : Blocks.STONE).defaultBlockState();
+            default -> (depth == 0 ? Blocks.GRASS_BLOCK : Blocks.DIRT).defaultBlockState();
+        };
     }
 
     @Override
     public void buildSurface(WorldGenRegion level, StructureManager structureManager, RandomState random, ChunkAccess chunk) {
-        if (outsideBoard(chunk)) {
+        if (outsideBoard(chunk) || boardTerrain != null) {
             return;
         }
         super.buildSurface(level, structureManager, randomState(random), chunk);
@@ -237,7 +327,11 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         // 沙漠格的 2 格仙人掌）。先记下每列装饰前的地形顶，装饰后把顶上方「会被 far_mesh 扫描算成
         // 固体」的方块清掉；树叶/原木保留（扫描跳过），森林照常长树。
         int[] terrainTops = captureTerrainTops(chunk);
-        super.applyBiomeDecoration(level, chunk, structureManager);
+        if (boardDecoration == null) {
+            super.applyBiomeDecoration(level, chunk, structureManager);
+        } else {
+            boardDecoration.apply(level, chunk, this);
+        }
         // Item 446：边缘区块的树冠会通过 WorldGenRegion 的相邻区块写入半径，把树叶落到棋盘外的相邻区块里。
         // 棋盘外区块自身不装饰，但挡不住这种“邻居写进来”的树叶，所以装饰完立刻把相邻的棋盘外区块里的树叶/原木清掉。
         clearOverhangIntoOutsideChunks(level, chunk);
@@ -248,7 +342,9 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         // 水/岩浆会把棋盘外的空气当出口，贴边城市一施工扰动，海水/岩浆就顺着缝流到棋盘外，
         // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。在这里封是因为区块生成时还没有
         // 任何邻居更新，流体来不及流动；等区块加载后再补，早漏出去了。
-        sealEdgeColumns(chunk);
+        if (boardTerrain == null) {
+            sealEdgeColumns(chunk);
+        }
     }
 
     /**
@@ -501,6 +597,19 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             }
             return level.getMinBuildHeight();
         }
+        if (boardTerrain != null) {
+            int top = boardTerrain.topSolidAt(x, z);
+            boolean rim = boardTerrain.isRim(x, z);
+            int color = boardTerrain.colorAt(x, z, top);
+            int minY = Math.max(getMinY(), level.getMinBuildHeight());
+            int maxY = Math.min(level.getMaxBuildHeight(), firstAirAbove(top));
+            for (int y = maxY - 1; y >= minY; y--) {
+                if (type.isOpaque().test(boardBlock(y, top, color, rim))) {
+                    return y + 1;
+                }
+            }
+            return level.getMinBuildHeight();
+        }
         return super.getBaseHeight(x, z, type, level, randomState(random));
     }
 
@@ -517,6 +626,18 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
                 return new NoiseColumn(minY, states);
             }
             return new NoiseColumn(height.getMinBuildHeight(), new BlockState[0]);
+        }
+        if (boardTerrain != null) {
+            int top = boardTerrain.topSolidAt(x, z);
+            boolean rim = boardTerrain.isRim(x, z);
+            int color = boardTerrain.colorAt(x, z, top);
+            int minY = height.getMinBuildHeight();
+            int maxY = Math.min(height.getMaxBuildHeight(), firstAirAbove(top));
+            BlockState[] states = new BlockState[Math.max(0, maxY - minY)];
+            for (int y = minY; y < maxY; y++) {
+                states[y - minY] = y < getMinY() ? Blocks.AIR.defaultBlockState() : boardBlock(y, top, color, rim);
+            }
+            return new NoiseColumn(minY, states);
         }
         return super.getBaseColumn(x, z, height, randomState(random));
     }

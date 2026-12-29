@@ -16,9 +16,8 @@ import net.minecraft.server.level.ServerLevel;
 /**
  * 服务端按列采群系草色/叶色，装进高度图的群系 tint 段（版本 3）。
  *
- * <p>群系分辨率是 4×4 格，按 4 格宽的 quart 采一次就够。已加载的区块走 {@code level.getBiome}
- * （这样 {@code /fillbiome} 改过的群系能读到）；没加载的区块直接问生成器的 BiomeSource，
- * 不为了取色去强制加载区块。</p>
+ * <p>群系按 4×4 格的 quart 采样。新图直接读区块里对应的群系格，未加载时问同位置的生成器；
+ * 两条路径在边界上也一致，并能读到 {@code /fillbiome} 写入的已加载群系。旧图沿用原先的采样。</p>
  *
  * <p>只能在服务端主线程调用（{@link #canSample} 返回 false 时调用方保留旧的 tint）。</p>
  */
@@ -89,16 +88,21 @@ public final class SandboxBiomeTints {
     }
 
     private static Holder<Biome> biomeAt(ServerLevel level, int x, int y, int z) {
+        var generator = level.getChunkSource().getGenerator();
         ChunkPos chunkPos = new ChunkPos(x >> 4, z >> 4);
         LevelChunk chunk = level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+        int quartX = QuartPos.fromBlock(x);
+        int quartY = QuartPos.fromBlock(y);
+        int quartZ = QuartPos.fromBlock(z);
         if (chunk != null) {
+            if (generator instanceof SandboxChunkGenerator sandbox && sandbox.boardTerrain() != null) {
+                return chunk.getNoiseBiome(quartX, quartY, quartZ);
+            }
             return level.getBiome(new BlockPos(x, y, z));
         }
-        var generator = level.getChunkSource().getGenerator();
         RandomState randomState = generator instanceof SandboxChunkGenerator sandbox
                 ? sandbox.randomState(level.getChunkSource().randomState())
                 : level.getChunkSource().randomState();
-        return generator.getBiomeSource().getNoiseBiome(
-                QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), randomState.sampler());
+        return generator.getBiomeSource().getNoiseBiome(quartX, quartY, quartZ, randomState.sampler());
     }
 }

@@ -39,7 +39,6 @@ import net.minecraft.world.level.storage.ServerLevelData;
 
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
-import com.yumo233.worldbox.worldgen.SandboxBiomeSources;
 
 /**
  * 沙盘那一层的「拆了重建」工具。
@@ -67,11 +66,8 @@ public final class SandboxLevels {
     private static final Map<MinecraftServer, LevelStorageSource.LevelStorageAccess> OWN_ACCESS =
             new IdentityHashMap<>();
 
-    /** 自建的沙盘存档根目录（每局一个 round-N 子目录），按服务器记着。 */
+    /** 自建的沙盘存档根目录（每局一个独立的 round- 子目录），按服务器记着。 */
     private static final Map<MinecraftServer, Path> OWN_ROOT = new IdentityHashMap<>();
-
-    /** 每重建一次就换一个存档子目录，N 从这里递增。 */
-    private static final Map<MinecraftServer, Integer> ROUNDS = new IdentityHashMap<>();
 
     /** 已经废弃的旧存档目录，等下一次重建时统一删（那时候它对应的层早就关干净了）。 */
     private static final Map<MinecraftServer, List<Path>> STALE = new IdentityHashMap<>();
@@ -159,6 +155,7 @@ public final class SandboxLevels {
         if (server == null) {
             return Result.fail("没有服务器实例");
         }
+        long terrainSeed = seed == 0L ? server.getWorldData().worldGenOptions().seed() : seed;
 
         ServerLevel old = server.getLevel(SandboxDimension.KEY);
         if (old != null) {
@@ -171,7 +168,7 @@ public final class SandboxLevels {
             LOGGER.info("[worldbox] 拆沙盘：{} 个区块按丢弃处理（不落盘）", discarded);
             closeQuietly(old);
             // 数据包声明的那条老路径（world/dimensions/worldbox/sandbox）也一并弃用：
-            // 以后沙盘都住 worldbox-sandbox/round-N，留着老目录只会让下次启动读到过期地形。
+            // 新沙盘住 worldbox-sandbox 的独立目录，留着老目录会让下次启动读到过期地形。
             LevelStorageSource.LevelStorageAccess shared = sharedAccess(server);
             if (shared != null) {
                 stale(server).add(shared.getDimensionPath(SandboxDimension.KEY));
@@ -201,13 +198,13 @@ public final class SandboxLevels {
         Path dir = access.getDimensionPath(SandboxDimension.KEY);
 
         try {
-            LevelStem stem = stem(server);
+            LevelStem stem = stem(server, terrainSeed, SandboxParams.get().size());
             if (stem == null) {
                 return Result.fail("注册表里缺沙盘维度类型或噪声配置");
             }
             ServerLevelData worldData =
                     new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData());
-            SandboxServerLevel.armSeed(seed);
+            SandboxServerLevel.armSeed(terrainSeed);
             SandboxServerLevel level;
             try {
                 level = new SandboxServerLevel(
@@ -222,33 +219,25 @@ public final class SandboxLevels {
                     stem,
                     LoggerChunkProgressListener.createCompleted(),
                     false,
-                    BiomeManager.obfuscateSeed(server.getWorldData().worldGenOptions().seed()),
+                    BiomeManager.obfuscateSeed(terrainSeed),
                     List.of(),
                     false,
                     null,
-                    seed);
+                    terrainSeed);
             } finally {
                 SandboxServerLevel.disarmSeed();
             }
 
-            // 生成器上也钉一份：带 RandomState 参数的入口（区块填充、地表、高度查询）
-            // 统一换成这份，和上面层的种子指向同一个对局种子，走到哪边都一致。
-            if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator) {
-                generator.setGameSeed(seed, server.registryAccess());
-            } else {
-                LOGGER.warn("[worldbox] 沙盘生成器不是 SandboxChunkGenerator，地形种子注入失败");
-            }
-
             server.forgeGetWorldMap().put(SandboxDimension.KEY, level);
             server.markWorldsDirty();
-            BUILT.put(server, seed);
+            BUILT.put(server, terrainSeed);
             // 换了一层新地形：高度图缓存只按边长/海平面记，不认种子，不清就会把上一张图的
             // 高度当成这一张（远景网格、模拟地形、建城点全跟着错）。缓存只在服务启动时清过，
             // 重建这条路必须自己清。
             SandboxHeightmapSender.invalidateCache();
-            LOGGER.info("[worldbox] 沙盘已重建：种子 {}，目录 {}", seed, dir);
+            LOGGER.info("[worldbox] 沙盘已重建：种子 {}，目录 {}", terrainSeed, dir);
             wipeStale(server);
-            return Result.ok("沙盘已重建（种子 " + seed + "）");
+            return Result.ok("沙盘已重建（种子 " + terrainSeed + "）");
         } catch (Throwable t) {
             LOGGER.error("[worldbox] 重建沙盘层失败", t);
             return Result.fail("重建沙盘层失败：" + t);
@@ -329,7 +318,7 @@ public final class SandboxLevels {
      *
      * <p>沙盘这一层马上连目录一起删掉、实体数据本来也不打算落盘，所以这里不值得陪它耗：
      * 实体存储丢到守护线程上，最多等 {@link #CLOSE_BUDGET_MS}。超时就把卡住的线程栈打进日志
-     * （CI 上只能看日志，这一条很关键），然后继续重建 —— 新层用的是全新的 round-N 目录，
+     * （CI 上只能看日志，这一条很关键），然后继续重建 —— 新层用的是本局的独立目录，
      * 不依赖旧层是否关干净；旧层已经从世界表里摘掉，也没人再引用它。真卡死的那条守护线程
      * 不会挡住服务器退出。区块系统上面已经在服务器线程关干净，所以即使实体那条卡住，
      * 旧层的大头也已经释放。</p>
@@ -498,7 +487,7 @@ public final class SandboxLevels {
         return false;
     }
 
-    private static LevelStem stem(MinecraftServer server) {
+    private static LevelStem stem(MinecraftServer server, long seed, int size) {
         Holder<DimensionType> dimensionType =
                 server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE)
                         .getHolder(SandboxDimension.ID).orElse(null);
@@ -509,14 +498,14 @@ public final class SandboxLevels {
             return null;
         }
         return new LevelStem(dimensionType,
-                new SandboxChunkGenerator(SandboxBiomeSources.create(server.registryAccess()), noiseSettings));
+                SandboxChunkGenerator.forNewBoard(seed, size, server.registryAccess(), noiseSettings));
     }
 
     /**
-     * 给这一局开一份全新的沙盘存档目录（{@code <世界目录>/worldbox-sandbox/round-N}）。
+     * 给这一局开一份全新的沙盘存档目录，避免复用异常关服时留下的旧地形。
      *
      * <p>不用服务器自己的 storageSource：那是给主世界那把 session.lock 用的，而且沙盘每局
-     * 都要换目录，自己开最省事。目录名带序号，保证每局都是没被任何人打开过的新目录。</p>
+     * 都要换目录，由文件系统分配独立目录以避开以前留下的存档。</p>
      */
     private static LevelStorageSource.LevelStorageAccess openAccess(MinecraftServer server) {
         try {
@@ -524,9 +513,7 @@ public final class SandboxLevels {
                     .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
                     .resolve("worldbox-sandbox"));
             Files.createDirectories(root);
-            int round = ROUNDS.merge(server, 1, Integer::sum);
-            Path dir = root.resolve("round-" + round);
-            Files.createDirectories(dir);
+            Path dir = Files.createTempDirectory(root, "round-");
             LevelStorageSource source = LevelStorageSource.createDefault(root);
             LevelStorageSource.LevelStorageAccess created =
                     source.createAccess(dir.getFileName().toString());
@@ -632,7 +619,6 @@ public final class SandboxLevels {
             wipe(root);
         }
         STALE.remove(server);
-        ROUNDS.remove(server);
     }
 
     /**
