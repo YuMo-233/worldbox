@@ -2,11 +2,13 @@ package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SiteResources;
 
 /**
  * 每日城市结算（ADR 0028 S5）：产出/消费/粮/人口/幸福/科技/等级与成长事件。
@@ -23,7 +25,8 @@ final class DayLedger {
         this.config = sim.config;
     }
 
-    record Harvest(City city, double fertility, boolean atWar, CityGrowth.FoodState opening, int localFood) {}
+    record Harvest(City city, double fertility, boolean atWar, CityGrowth.FoodState opening, int localFood,
+                   long foodBalance, int openingPopulation, SiteResources resources) {}
 
     void settleCities() {
         List<Harvest> harvests = new ArrayList<>(state.cities.size());
@@ -32,12 +35,18 @@ final class DayLedger {
         }
         GrainRelief.distribute(harvests);
         for (Harvest harvest : harvests) {
-            settle(harvest);
+            growPopulation(harvest);
+        }
+        Map<Integer, Integer> departures = ResidentMigration.resettle(sim, harvests);
+        for (Harvest harvest : harvests) {
+            settle(harvest, departures.getOrDefault(harvest.city().id, 0));
         }
     }
 
     void updateCityDaily(City city) {
-        settle(harvest(city));
+        Harvest harvest = harvest(city);
+        growPopulation(harvest);
+        settle(harvest, 0);
     }
 
     private Harvest harvest(City city) {
@@ -54,8 +63,10 @@ final class DayLedger {
         var opening = CityGrowth.foodState(city.population, city.food);
 
         // --- 粮食：产出 - 消耗，净结余进库存
-        double yield = config.terrain().foodYield(city.x, city.z);
-        double perCapita = SimRules.FOOD_PER_CAPITA * yield;
+        var terrain = config.terrain();
+        double yield = terrain.foodYield(city.x, city.z);
+        SiteResources resources = terrain.siteResources(city.x, city.z);
+        double perCapita = SimRules.FOOD_PER_CAPITA * yield * resources.foodMultiplier();
         if (city.tech >= this.state.techFoodThreshold) {
             perCapita *= 1.0d + SimRules.TECH_FOOD_BONUS;
         }
@@ -67,19 +78,15 @@ final class DayLedger {
         long foodAfter = (long) city.food + produced - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
-        return new Harvest(city, yield, this.sim.isAtWar(city.polityId), opening, city.food);
+        return new Harvest(city, yield, this.sim.isAtWar(city.polityId), opening, city.food,
+                (long) produced - consumed, city.population, resources);
     }
 
-    private void settle(Harvest harvest) {
+    private void growPopulation(Harvest harvest) {
         City city = harvest.city();
-        int popBefore = city.population;
-        int tierBefore = city.tier;
-        double yield = harvest.fertility();
-        boolean atWar = harvest.atWar();
-        int relief = Math.max(0, city.food - harvest.localFood());
 
         // --- 人口：logistic 增长，承载上限按地形肥力算
-        int capacity = SimRules.capacityFor(yield);
+        int capacity = SimRules.capacityFor(harvest.fertility());
         // 新增人口也要有种粮。欠粮时暂停积攒，原有小数保留，避免一补粮就透支。
         int fedRoom = Math.max(0, city.food) / SimRules.EXPAND_MIN_FOOD_DAYS - city.population;
         if (fedRoom > 0) {
@@ -108,16 +115,31 @@ final class DayLedger {
                 }
             }
             this.sim.addResidents(city.id, Math.min(fedRoom, Math.max(0, gain)));
-        } else if (city.food <= 0) {
-            int loss = Math.max(1, city.population / SimRules.FAMINE_DIVISOR);
-            this.sim.removeResidents(city.id, loss, "饥荒");
+        }
+    }
+
+    private void settle(Harvest harvest, int departed) {
+        City city = harvest.city();
+        int popBefore = harvest.openingPopulation();
+        int tierBefore = city.tier;
+        double yield = harvest.fertility();
+        boolean atWar = harvest.atWar();
+        int relief = Math.max(0, city.food - harvest.localFood());
+
+        // 把成功安置的人计入当地当天的人口减量，避免先把人迁走、再按原来的数量减一次。
+        if (city.food <= 0) {
+            int loss = Math.max(1, popBefore / SimRules.FAMINE_DIVISOR);
+            this.sim.removeResidents(city.id, Math.max(0, loss - departed), "饥荒");
+            departed = Math.max(0, departed - loss);
         }
 
         // --- 超承载回流：旧存档 / 战斗 / 分城后的存量每天回落一点
-        if (city.population > capacity) {
-            int over = city.population - capacity;
+        int capacity = SimRules.capacityFor(yield);
+        // 先按扣除饥荒后的原有人口算应减量，再把尚未计入饥荒减量的迁出抵扣一次。
+        long over = (long) city.population + departed - capacity;
+        if (over > 0) {
             int back = Math.max(1, (int) Math.ceil(over * SimRules.OVERCAPACITY_SHRINK));
-            this.sim.removeResidents(city.id, back, "超容");
+            this.sim.removeResidents(city.id, Math.max(0, back - departed), "超容");
         }
 
         // --- 人口里程碑（item 97）：100 / 500 / 1000，只报「往上跨过」的那一次
@@ -149,13 +171,14 @@ final class DayLedger {
         //     阈值 100 就是满幸福 2000 天到顶：单局 7200 天里科技线占三成，不再是开局的零头。
         int techCap = Math.max(0, this.state.techFoodThreshold);
         long cityAge = this.state.day - city.foundedDay;
-        if (cityAge > 0L && cityAge % SimRules.techDaysPerPoint(city.happiness) == 0L) {
+        int techInterval = harvest.resources().techIntervalDays(SimRules.techDaysPerPoint(city.happiness));
+        if (cityAge > 0L && cityAge % techInterval == 0L) {
             city.tech = Math.min(techCap, city.tech + 1);
         }
 
         // --- 等级 / 城墙
         city.tier = SimRules.tierForPopulation(city.population);
-        city.walls = SimRules.wallsForTier(city.tier);
+        city.walls = Math.min(SimRules.MAX_WALLS, SimRules.wallsForTier(city.tier) + harvest.resources().wallBonus());
 
         if (closing != harvest.opening()) {
             this.state.growthQueue.add(new CityGrowth(city.id, popBefore, city.population, tierBefore, city.tier,

@@ -29,7 +29,7 @@ class ResidentDutyTest {
 
     // ---------------------------------------------------------------- 兵民分工
 
-    /** 前 troops 个人（按 id 升序）是兵，其余是民；连算两次结果一样（幂等）。 */
+    /** 前 troops 个人（按 id 升序）是兵，首都的一位平民任国王；连算两次兵员一致。 */
     @Test
     void duties_follow_troops_and_are_idempotent() {
         SandboxSim sim = fresh();
@@ -47,10 +47,12 @@ class ResidentDutyTest {
         // 按 id 升序，前 troops 个恰好是兵
         List<Resident> roster = new ArrayList<>(sim.residentsOf(cityId));
         roster.sort((a, b) -> Integer.compare(a.id, b.id));
-        for (int i = 0; i < roster.size(); i++) {
-            ResidentDuty expected = i < troops ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
-            assertEquals(expected, roster.get(i).duty, "第 " + i + " 个人的职业不对");
+        for (int i = 0; i < troops; i++) {
+            assertEquals(ResidentDuty.SOLDIER, roster.get(i).duty, "第 " + i + " 个人应当是驻军");
         }
+        assertEquals(roster.size() - troops - 1,
+                roster.stream().filter(resident -> resident.duty == ResidentDuty.CITIZEN).count());
+        assertEquals(1, roster.stream().filter(resident -> resident.duty == ResidentDuty.KING).count());
 
         // 幂等：再同步一次，职业表一字不差
         List<Integer> before = soldierIds(sim, cityId);
@@ -59,15 +61,19 @@ class ResidentDutyTest {
         assertEquals(before, soldierIds(sim, cityId), "同一天算两次结果必须一样");
     }
 
-    /** 驻军为 0 的城：全员平民（不能残留上一天的兵）。 */
+    /** 驻军为 0 的城：一人任国王，其余都是平民。 */
     @Test
-    void no_troops_means_all_citizens() {
+    void no_troops_leaves_one_king_and_other_citizens() {
         SandboxSim sim = fresh();
         int polity = sim.foundPolity("乙", 0xFF223344);
         int cityId = sim.foundCityForce(polity, 300, 300, 5, "小村");
         sim.tick();
         assertEquals(0, sim.city(cityId).troops, "5 人的村子没有驻军");
-        assertTrue(soldierIds(sim, cityId).isEmpty(), "没有驻军就该全是平民");
+        assertTrue(soldierIds(sim, cityId).isEmpty(), "没有驻军时名册中没有士兵");
+        List<Resident> roster = sim.residentsOf(cityId);
+        assertEquals(roster.size() - 1,
+                roster.stream().filter(resident -> resident.duty == ResidentDuty.CITIZEN).count());
+        assertEquals(1, roster.stream().filter(resident -> resident.duty == ResidentDuty.KING).count());
     }
 
     private static List<Integer> soldierIds(SandboxSim sim, int cityId) {

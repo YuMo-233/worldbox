@@ -4,12 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
+
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
+import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.Stance;
 import com.yumo233.worldbox.sim.internal.CityGrowth;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -143,6 +148,75 @@ class GrainReliefTest {
         assertEquals(1024, donor.food);
         assertEquals(98, needy.population);
         assertEquals(98, sim.residentsOf(needy.id).size());
+    }
+
+    @Test
+    void aDamagedTownRecoversWhileItsNeighborPaysOnlyFromSustainableSurplus() {
+        SimTerrain terrain = new SimTerrain() {
+            @Override
+            public boolean isSettleable(int x, int z) { return false; }
+
+            @Override
+            public double foodYield(int x, int z) { return x == 208 ? 0.70d : 1.0d; }
+        };
+        SandboxSim recovery = new SandboxSim(913L, 512, terrain);
+        recovery.setAutoDisasterEnabled(false);
+        int kingdom = recovery.foundPolity("河谷", 0xFF552211);
+        City donor = recovery.city(recovery.foundCityForce(kingdom, 64, 128, 100, "粮仓"));
+        City fragile = recovery.city(recovery.foundCityForce(kingdom, 208, 128, 100, "薄田"));
+        City damaged = recovery.city(recovery.foundCityForce(kingdom, 224, 128, 100, "受灾"));
+        City intact = recovery.city(recovery.foundCityForce(kingdom, 376, 128, 100, "余粮不足"));
+        City indebted = recovery.city(recovery.foundCityForce(kingdom, 480, 128, 100, "旧粮债"));
+        donor.food = 900;
+        fragile.food = 900;
+        damaged.food = -15;
+        damaged.walls = 0;
+        intact.food = 0;
+        indebted.food = -150;
+        Resident displaced = recovery.residentsOf(damaged.id).getLast();
+        int openingFood = recovery.cities().stream().mapToInt(city -> city.food).sum();
+
+        recovery.tick();
+
+        assertEquals(820, donor.food);
+        assertEquals(890, fragile.food);
+        assertEquals(105, damaged.food);
+        assertEquals(20, intact.food);
+        assertEquals(-130, indebted.food);
+        assertEquals(openingFood + 70, recovery.cities().stream().mapToInt(city -> city.food).sum());
+        assertEquals(498, recovery.residentCount());
+        assertEquals(98, damaged.population);
+        assertEquals(102, donor.population);
+        assertEquals(donor.id, recovery.resident(displaced.id).cityId);
+        assertTrue(donor.food >= donor.population * SimRules.START_FOOD_DAYS);
+        assertEquals(498, recovery.maxResidentId());
+        assertEquals(501, recovery.nextResidentId());
+
+        SandboxSim restored = new SandboxSim(913L, 512, terrain);
+        restored.restoreState(SimStateRecord.decode(recovery.currentState().encode()));
+        assertEquals(recovery.nextResidentId(), restored.nextResidentId());
+        restored.setAutoDisasterEnabled(false);
+        for (int day = 0; day < 40; day++) {
+            recovery.tick();
+            restored.tick();
+            var ids = new HashSet<Integer>();
+            for (City city : recovery.cities()) {
+                City copy = restored.city(city.id);
+                var residents = recovery.residentsOf(city.id).stream().map(r -> r.id).toList();
+                assertEquals(city.population, residents.size());
+                assertEquals(copy.population, city.population);
+                assertEquals(copy.food, city.food);
+                assertEquals(restored.residentsOf(city.id).stream().map(r -> r.id).toList(), residents);
+                assertTrue(city.food <= city.population * SimRules.FOOD_STORE_MAX_DAYS);
+                for (int id : residents) {
+                    assertTrue(ids.add(id), "同一居民只能在一座城");
+                }
+            }
+            assertEquals(recovery.residentCount(), ids.size());
+        }
+        assertTrue(CityPlots.planted(damaged.population, damaged.food));
+        assertTrue(damaged.population > 98);
+        assertEquals(donor.id, recovery.resident(displaced.id).cityId);
     }
 
     @Test

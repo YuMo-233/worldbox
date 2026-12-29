@@ -1,11 +1,16 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimRules;
 
@@ -15,11 +20,20 @@ final class WildlifeEcology {
     private static final int SITE_ATTEMPTS = 8;
     private static final double PATCH = SimRules.CREATURE_SIGHT_RADIUS;
     private static final double RANGE = 3 * PATCH;
+    private static final int PURPOSE_FORAGE = 0x464F5247;
+    private static final double ALARM_RADIUS = 12.0;
+    private static final double HERD_RADIUS = 6.0;
+    private static final double FARM_RADIUS = 24.0;
+    private static final int MAX_RAT_LOSS = 8;
+    private static final double[] SAFE_TURNS = {0, 0.25, -0.25, 0.5, -0.5};
 
     private final SandboxSim sim;
     private final CreatureLedger ledger;
     private final long day;
     private final boolean winter;
+    private final EcologyGrid<Creature> neighbors = new EcologyGrid<>();
+    private EcologyGrid<City> farms;
+    private final Map<City, List<Creature>> foragingRats = new LinkedHashMap<>();
 
     WildlifeEcology(SandboxSim sim, CreatureLedger ledger, long day) {
         this.sim = sim;
@@ -28,8 +42,230 @@ final class WildlifeEcology {
         this.winter = Math.floorMod(day, SimRules.DAYS_PER_YEAR) >= 3 * SimRules.DAYS_PER_YEAR / 4;
     }
 
+    void index(Creature creature) {
+        neighbors.add(creature, creature.x, creature.z);
+    }
+
+    void trackMove(Creature creature, double oldX, double oldZ) {
+        neighbors.move(creature, oldX, oldZ, creature.x, creature.z);
+    }
+
+    /** 健康兽群也会躲捕食者。威胁消失后再找草场或城边的粮。 */
+    boolean guide(Creature creature) {
+        if (creature.species == CreatureSpecies.SHEEP || creature.species == CreatureSpecies.RAT) {
+            Creature predator = alarm(creature);
+            if (predator != null) {
+                double away = Math.atan2(creature.z - predator.z, creature.x - predator.x);
+                return steer(creature, CreatureState.FLEE, away);
+            }
+            if (creature.species == CreatureSpecies.RAT && seekFarm(creature)) {
+                return true;
+            }
+            if (seekPasture(creature)) {
+                return true;
+            }
+            if (creature.state == CreatureState.FLEE) {
+                setCourse(creature, CreatureState.IDLE, 0);
+                return true;
+            }
+        } else if (!creature.species.prey().isEmpty()
+                && creature.state != CreatureState.HUNT && creature.state != CreatureState.FLEE
+                && creature.health > creature.species.maxHealth() * SimRules.CREATURE_FLEE_HEALTH_RATIO
+                && creature.health < creature.species.maxHealth() * 0.9f) {
+            // 远处的猎物只提供方向。进入视距后仍用原来的捕猎和接触结算。
+            Creature prey = nearestPrey(creature, 2 * PATCH);
+            if (prey != null && !near(prey, creature.x, creature.z, PATCH)) {
+                return steer(creature, CreatureState.WANDER,
+                        Math.atan2(prey.z - creature.z, prey.x - creature.x));
+            }
+        }
+        return false;
+    }
+
+    Creature nearestPrey(Creature hunter, double radius) {
+        if (hunter.species.prey().isEmpty()) {
+            return null;
+        }
+        Creature best = null;
+        double bestSq = radius * radius;
+        for (Creature candidate : neighbors.candidates(hunter.x, hunter.z, radius)) {
+            if (candidate == hunter || candidate.isDead() || !hunter.species.prey().contains(candidate.species.key())) {
+                continue;
+            }
+            double distSq = distanceSq(candidate.x, candidate.z, hunter.x, hunter.z);
+            // 与原捕猎查找一致，同距选较晚编号。
+            if (distSq < bestSq || (distSq == bestSq && (best == null || candidate.id > best.id))) {
+                best = candidate;
+                bestSq = distSq;
+            }
+        }
+        return best;
+    }
+
+    private Creature alarm(Creature animal) {
+        double radius = ALARM_RADIUS + HERD_RADIUS;
+        List<Creature> local = neighbors.candidates(animal.x, animal.z, radius);
+        Creature predator = null;
+        double nearest = radius * radius;
+        for (Creature candidate : local) {
+            if (candidate == animal || candidate.isDead() || !candidate.species.prey().contains(animal.species.key())) {
+                continue;
+            }
+            double distSq = distanceSq(candidate.x, candidate.z, animal.x, animal.z);
+            if (distSq < nearest || (distSq == nearest && (predator == null || candidate.id < predator.id))) {
+                predator = candidate;
+                nearest = distSq;
+            }
+        }
+        if (predator == null || nearest <= ALARM_RADIUS * ALARM_RADIUS) {
+            return predator;
+        }
+        for (Creature companion : local) {
+            if (companion != animal && companion.species == animal.species && !companion.isDead()
+                    && near(companion, animal.x, animal.z, HERD_RADIUS)
+                    && near(companion, predator.x, predator.z, ALARM_RADIUS)) {
+                return predator;
+            }
+        }
+        return null;
+    }
+
+    private boolean seekPasture(Creature animal) {
+        int capacity = pasture((int) Math.floor(animal.x), (int) Math.floor(animal.z));
+        int best = capacity - grazersAt(animal, animal.x, animal.z);
+        if (capacity > 0 && best > 0) {
+            return false;
+        }
+        // 几个固定方向只采样邻近草场。每一步都按物种速度走，每天重评。
+        double start = SimRandom.unit(sim.seed(), animal.id, PURPOSE_FORAGE, (int) (day / 8)) * Math.PI * 2;
+        double direction = Double.NaN;
+        for (int i = 0; i < SITE_ATTEMPTS; i++) {
+            double angle = start + i * (Math.PI * 2 / SITE_ATTEMPTS);
+            double x = animal.x + Math.cos(angle) * PATCH;
+            double z = animal.z + Math.sin(angle) * PATCH;
+            if (!safeLand(x, z) || !canStep(animal, angle)) {
+                continue;
+            }
+            int available = pasture((int) Math.floor(x), (int) Math.floor(z));
+            int score = available - grazersAt(animal, x, z);
+            if (available > 0 && score > best) {
+                best = score;
+                direction = angle;
+            }
+        }
+        if (Double.isNaN(direction)) {
+            return false;
+        }
+        setCourse(animal, CreatureState.WANDER, direction);
+        return true;
+    }
+
+    private int grazersAt(Creature animal, double x, double z) {
+        int count = 0;
+        for (Creature other : neighbors.candidates(x, z, PATCH)) {
+            if (other != animal && other.species == animal.species && !other.isDead() && near(other, x, z, PATCH)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean seekFarm(Creature rat) {
+        if (farms == null) {
+            farms = new EcologyGrid<>();
+            for (City city : sim.cities()) {
+                farms.add(city, city.x, city.z);
+            }
+        }
+        City best = null;
+        double nearest = RANGE * RANGE;
+        for (City city : farms.candidates(rat.x, rat.z, RANGE)) {
+            if (city.food <= 0) {
+                continue;
+            }
+            double dist = distanceSq(rat.x, rat.z, city.x, city.z);
+            if (dist < nearest || (dist == nearest && (best == null || city.id < best.id))) {
+                nearest = dist;
+                best = city;
+            }
+        }
+        if (best == null) {
+            return false;
+        }
+        if (nearest <= FARM_RADIUS * FARM_RADIUS && safeLand(rat.x, rat.z)) {
+            foragingRats.computeIfAbsent(best, ignored -> new ArrayList<>()).add(rat);
+            setCourse(rat, CreatureState.IDLE, 0);
+            return true;
+        }
+        return steer(rat, CreatureState.WANDER, Math.atan2(best.z - rat.z, best.x - rat.x));
+    }
+
+    /** 每城每天合并结算。捕食或惊逃会减少觅食鼠数，驻军巡守会抵掉一部分损耗。 */
+    void settleCropLoss() {
+        for (var entry : foragingRats.entrySet()) {
+            City city = entry.getKey();
+            List<Creature> feeders = entry.getValue().stream()
+                    .filter(rat -> !rat.isDead() && rat.state == CreatureState.IDLE
+                            && near(rat, city.x, city.z, FARM_RADIUS) && safeLand(rat.x, rat.z))
+                    .toList();
+            int patrol = Math.max(0, city.troops) / 3;
+            int loss = Math.min(city.food, Math.min(MAX_RAT_LOSS, feeders.size() - 1 - patrol));
+            if (loss > 0) {
+                city.food -= loss;
+                float fed = 0.5f * loss / feeders.size();
+                for (Creature rat : feeders) {
+                    rat.health = Math.min(rat.species.maxHealth(), rat.health + fed);
+                }
+            }
+        }
+    }
+
+    private boolean steer(Creature creature, CreatureState state, double direction) {
+        for (double turn : SAFE_TURNS) {
+            double heading = direction + turn * Math.PI;
+            if (canStep(creature, heading)) {
+                setCourse(creature, state, heading);
+                return true;
+            }
+        }
+        if (state == CreatureState.FLEE) {
+            setCourse(creature, CreatureState.IDLE, 0);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean canStep(Creature creature, double heading) {
+        double speed = creature.species.moveSpeed();
+        int steps = (int) Math.ceil(speed);
+        for (int step = 1; step <= steps; step++) {
+            double distance = speed * step / steps;
+            if (!safeLand(creature.x + Math.cos(heading) * distance, creature.z + Math.sin(heading) * distance)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean safeLand(double x, double z) {
+        int bx = (int) Math.floor(x);
+        int bz = (int) Math.floor(z);
+        return bx >= sim.worldMinBlock() + 1 && bx < sim.worldMaxBlock()
+                && bz >= sim.worldMinBlock() + 1 && bz < sim.worldMaxBlock()
+                && sim.config.terrain().isSettleable(bx, bz)
+                && sim.hazard.hazardAt(bx, bz) == SimHazardRules.Kind.SAFE;
+    }
+
+    private static void setCourse(Creature creature, CreatureState state, double heading) {
+        creature.state = state;
+        creature.targetCreatureId = 0;
+        creature.targetCityId = 0;
+        creature.heading = heading;
+    }
+
     void survive() {
         List<Creature> animals = ledger.all();
+        EcologyGrid<Creature> population = indexPopulation(animals);
         for (Creature c : animals) {
             if (!c.species.residentBeast()) {
                 continue;
@@ -49,12 +285,12 @@ final class WildlifeEcology {
                 cause = "worldbox.log.cause.swarm_end";
             } else if (!c.species.prey().isEmpty()) {
                 // 失去附近猎物后逐渐挨饿，成功捕食才回血。
-                if (!hasPrey(c.species, c.x, c.z, animals)) {
+                if (!hasPrey(c, population)) {
                     c.health = SimRules.applyHit(c.health, winter ? 1.0f : 0.5f);
                 }
             } else {
                 int grass = pasture(x, z);
-                if (grass == 0 || crowded(c.species, c.x, c.z, animals, grass + 1)) {
+                if (grass == 0 || crowded(c.species, c.x, c.z, population, (long) grass + 1)) {
                     c.health = SimRules.applyHit(c.health, 0.5f);
                 } else if (c.health > 0) {
                     c.health = Math.min(c.species.maxHealth(), c.health + 0.5f);
@@ -64,6 +300,16 @@ final class WildlifeEcology {
                 sim.emitCreatureKilled(c, cause, c.x, c.z);
             }
         }
+    }
+
+    private static EcologyGrid<Creature> indexPopulation(List<Creature> animals) {
+        EcologyGrid<Creature> population = new EcologyGrid<>();
+        for (Creature animal : animals) {
+            if (!animal.isDead()) {
+                population.add(animal, animal.x, animal.z);
+            }
+        }
+        return population;
     }
 
     void repopulate(CreatureSpecies species, int budget, int share) {
@@ -85,35 +331,48 @@ final class WildlifeEcology {
             }
         }
         if (!species.prey().isEmpty()) {
-            // 猎物足够时最多每两头猎物供养一头捕食者，稀少时允许一对先驱迁入。
-            share = Math.min(share, targets.isEmpty() ? 0 : Math.max(2, targets.size() / 2));
+            share = Math.min(share, predatorCapacity(targets.size()));
         }
         int limit = Math.min(budget, share - count);
         if (limit <= 0) {
             return;
         }
         // 每对每天至多产一头，按日轮换起点。新生个体只计入密度，不进入当天亲本池。
+        EcologyGrid<Creature> population = indexPopulation(animals);
+        EcologyGrid<Creature> mates = new EcologyGrid<>();
+        // 分桶只缩小范围，亲本选择仍按轮换后的顺序。
+        Map<Creature, Integer> parentOrder = new HashMap<>();
         if (!parents.isEmpty()) {
-            java.util.Collections.rotate(parents, Math.floorMod(day, parents.size()));
+            Collections.rotate(parents, Math.floorMod(day, parents.size()));
+            for (int i = 0; i < parents.size(); i++) {
+                Creature parent = parents.get(i);
+                mates.add(parent, parent.x, parent.z);
+                parentOrder.put(parent, i);
+            }
         }
-        List<Creature> population = new ArrayList<>(animals);
         Creature first = null;
         int born = 0;
         for (int i = 0; i < parents.size() && born < limit; i++) {
             Creature a = parents.get(i);
-            for (int j = i + 1; j < parents.size(); j++) {
-                Creature b = parents.get(j);
-                if (!near(b, a.x, a.z, 2 * PATCH)) {
-                    continue;
+            if (!parentOrder.containsKey(a)) {
+                continue;
+            }
+            Creature mate = null;
+            int firstRank = parents.size();
+            for (Creature candidate : mates.candidates(a.x, a.z, 2 * PATCH)) {
+                Integer rank = parentOrder.get(candidate);
+                if (rank != null && rank > i && rank < firstRank && near(candidate, a.x, a.z, 2 * PATCH)) {
+                    firstRank = rank;
+                    mate = candidate;
                 }
+            }
+            if (mate != null) {
                 Creature child = spawn(species, a.x, a.z, a.id, false, population);
                 if (child != null) {
-                    population.add(child);
-                    parents.remove(j);
+                    parentOrder.remove(mate);
                     if (first == null) first = child;
                     born++;
                 }
-                break;
             }
         }
         // 猎物充裕时，邻近的捕食者也会追随猎物迁来。孤立的兽群每隔一段时间可补一头。
@@ -135,7 +394,6 @@ final class WildlifeEcology {
                 }
                 Creature migrant = spawn(species, x, z, i, true, population);
                 if (migrant != null) {
-                    population.add(migrant);
                     if (first == null) first = migrant;
                     born++;
                 }
@@ -147,7 +405,7 @@ final class WildlifeEcology {
     }
 
     private Creature spawn(CreatureSpecies species, double cx, double cz, int index, boolean migrant,
-                           List<Creature> animals) {
+                           EcologyGrid<Creature> population) {
         int salt = species.key().hashCode() * 31 + index;
         for (int attempt = 0; attempt < SITE_ATTEMPTS; attempt++) {
             int seq = (int) day * (SITE_ATTEMPTS * 2) + attempt * 2;
@@ -164,15 +422,20 @@ final class WildlifeEcology {
                 continue;
             }
             int capacity = pasture(bx, bz);
-            if (capacity == 0 || crowded(species, x, z, animals, capacity)) {
+            if (capacity == 0 || crowded(species, x, z, population, capacity)) {
                 continue;
             }
-            if (!species.prey().isEmpty() && !hasPrey(species, x, z, animals)) {
+            if (!species.prey().isEmpty() && !hasPredatorRoom(species, x, z, population)) {
                 continue;
             }
-            if (sim.hazard.hazardAt(bx, bz) == SimHazardRules.Kind.SAFE) {
-                return ledger.add(species, x, z, day);
+            if (sim.hazard.hazardAt(bx, bz) != SimHazardRules.Kind.SAFE) {
+                continue;
             }
+            Creature child = ledger.add(species, x, z, day);
+            if (child != null) {
+                population.add(child, x, z);
+            }
+            return child;
         }
         return null;
     }
@@ -186,8 +449,8 @@ final class WildlifeEcology {
     }
 
     private static boolean crowded(CreatureSpecies species, double x, double z,
-                                   List<Creature> animals, int capacity) {
-        for (Creature c : animals) {
+                                   EcologyGrid<Creature> population, long capacity) {
+        for (Creature c : population.candidates(x, z, PATCH)) {
             if (c.species == species && !c.isDead() && near(c, x, z, PATCH) && --capacity <= 0) {
                 return true;
             }
@@ -195,18 +458,45 @@ final class WildlifeEcology {
         return false;
     }
 
-    private static boolean hasPrey(CreatureSpecies species, double x, double z, List<Creature> animals) {
-        for (Creature c : animals) {
-            if (!c.isDead() && species.prey().contains(c.species.key()) && near(c, x, z, RANGE)) {
+    private static boolean hasPrey(Creature predator, EcologyGrid<Creature> population) {
+        for (Creature c : population.candidates(predator.x, predator.z, RANGE)) {
+            if (!c.isDead() && predator.species.prey().contains(c.species.key())
+                    && near(c, predator.x, predator.z, RANGE)) {
                 return true;
             }
         }
         return false;
     }
 
+    private static int predatorCapacity(int prey) {
+        // 每个捕食物种用一头猎物容纳一头先驱，有两头猎物时保留旧实验的起始一对。
+        return prey < 2 ? prey : Math.max(2, prey / 2);
+    }
+
+    private static boolean hasPredatorRoom(CreatureSpecies species, double x, double z,
+                                           EcologyGrid<Creature> population) {
+        int prey = 0;
+        int predators = 0;
+        for (Creature c : population.candidates(x, z, RANGE)) {
+            if (c.isDead() || !near(c, x, z, RANGE)) {
+                continue;
+            }
+            if (species.prey().contains(c.species.key())) {
+                prey++;
+            } else if (c.species == species) {
+                predators++;
+            }
+        }
+        return predators < predatorCapacity(prey);
+    }
+
     private static boolean near(Creature c, double x, double z, double radius) {
-        double dx = c.x - x;
-        double dz = c.z - z;
-        return dx * dx + dz * dz <= radius * radius;
+        return distanceSq(c.x, c.z, x, z) <= radius * radius;
+    }
+
+    private static double distanceSq(double ax, double az, double bx, double bz) {
+        double dx = ax - bx;
+        double dz = az - bz;
+        return dx * dx + dz * dz;
     }
 }

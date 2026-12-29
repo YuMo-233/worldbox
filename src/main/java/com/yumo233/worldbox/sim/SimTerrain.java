@@ -1,11 +1,11 @@
 package com.yumo233.worldbox.sim;
 
 /**
- * 沙盘地形依赖：模拟核心想知道的东西只有「这个格子能不能盖城」和「这块地肥不肥」。
+ * 沙盘地形依赖：可建城性、基础肥力和附近的地利。
  *
  * <p>模拟核心不 import 任何 {@code net.minecraft} 类型（见 {@code docs/adr/0001-*.md}），
  * 所以地形信息从这个接口进来：真实地形由 {@code SimHost} 在沙盘高度图之上实现一份，
- * 单元测试里给一个「到处都能建、地力恒为 1.0」的假实现。v1 地力恒为 1.0。</p>
+ * 单元测试可以用「到处都能建、地力恒为 1.0、无额外地利」的默认实现。</p>
  *
  * <p>棋盘坐标约定：{@code x,z ∈ [0, size)}，棋盘外一律返回「不能建」。</p>
  */
@@ -15,12 +15,15 @@ public interface SimTerrain {
     boolean isSettleable(int x, int z);
 
     /**
-     * 这个格子的土地肥力（v0 陆地恒为 1.0，海水取 0.0，只是给粮食产出用）。
-     *
-     * <p>v1 之后地形整形 / 生态可以把它变成 0.5~1.5，模拟核心这边不用动。</p>
+     * 这个格子的基础肥力，用于粮产、人口承载和幸福上限。
      */
     default double foodYield(int x, int z) {
         return 1.0d;
+    }
+
+    /** 城市附近的地利。没有原始高度图的旧地形实现默认没有额外加成。 */
+    default SiteResources siteResources(int x, int z) {
+        return SiteResources.NONE;
     }
 
     /** 到处都能建、地力恒为 1.0 的默认地形：测试与没有高度图的调试环境用它。 */

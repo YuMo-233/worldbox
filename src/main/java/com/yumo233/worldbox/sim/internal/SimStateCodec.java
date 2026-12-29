@@ -21,6 +21,7 @@ import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
+import com.yumo233.worldbox.sim.Stance;
 
 /**
  * 存档编解码（ADR 0028 S7）：把 {@link SandboxSim} 的读档 / 存档两段整体搬到这里。
@@ -58,6 +59,7 @@ final class SimStateCodec {
             throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
                     + SimStateRecord.DATA_VERSION + "）");
         }
+        int nextResidentId = ResidentRoster.nextIdForRestore(state);
         this.sim.resetToEmpty();
 
         this.state.day = Math.max(0L, state.day);
@@ -104,8 +106,9 @@ final class SimStateCodec {
 
         for (SimStateRecord.ArmyRecord record : state.armies) {
             Army army = new Army(record.id(), record.polityId(), record.homeCityId(),
-                    record.x(), record.z(), record.strength(), record.targetCityId());
-            army.marching = record.marching();
+                    record.x(), record.z(), record.strength(), Math.max(0, record.targetCityId()));
+            army.reinforcing = record.reinforcing() && army.targetCityId != 0;
+            army.marching = record.marching() && army.targetCityId != 0;
             this.state.armies.put(army.id, army);
         }
 
@@ -114,8 +117,12 @@ final class SimStateCodec {
         this.state.nextArmyId = Math.max(state.nextArmyId, maxId(this.state.armies.keySet()));
         this.state.nextPolityId = Math.max(state.nextPolityId, maxId(this.state.polities.keySet()));
         restoreDiplomacy(state);
+        this.state.nextResidentId = nextResidentId;
         this.sim.restoreResidents(state);
+        RoyalSuccession.restore(this.sim);
+        this.state.royalSuccession.restoreVacancies(state, this.state);
         restoreColonyTarget(state);
+        restoreEmperorOrders(state);
         restoreCreatures(state);
         restoreEnding(state);
         this.sim.recomputePolityTroops();
@@ -205,13 +212,77 @@ final class SimStateCodec {
      * 按「没有落点」处理 = 维持原来的自动选点。
      */
     private void restoreColonyTarget(SimStateRecord state) {
-        if (state.colonyPolityId <= 0) {
-            this.state.colonyTarget = null;
+        if (state.dataVersion >= SimStateRecord.EMPEROR_ORDERS_VERSION && !state.colonyTargets.isEmpty()) {
+            for (SimStateRecord.ColonyTargetRecord target : state.colonyTargets) {
+                restoreColonyTarget(target.polityId(), target.x(), target.z(), target.setDay());
+            }
+        } else {
+            restoreColonyTarget(state.colonyPolityId, state.colonyX, state.colonyZ, state.colonySetDay);
+        }
+    }
+
+    private void restoreColonyTarget(int polityId, int x, int z, long setDay) {
+        if (this.state.polities.containsKey(polityId)) {
+            // 手改档的坐标也限制在本局棋盘内。
+            this.state.colonyTargets.put(polityId, new SandboxSim.ColonyTarget(polityId,
+                    SandboxSim.clamp(x, 0, config.size() - 1), SandboxSim.clamp(z, 0, config.size() - 1), setDay));
+        }
+    }
+
+    private void restoreEmperorOrders(SimStateRecord saved) {
+        if (saved.dataVersion < SimStateRecord.EMPEROR_ORDERS_VERSION) {
             return;
         }
-        // 坐标裁剪进棋盘：手改档写了 99999 也不该让分城去越界点上建城。
-        this.state.colonyTarget = new SandboxSim.ColonyTarget(state.colonyPolityId,
-                SandboxSim.clamp(state.colonyX, 0, config.size() - 1), SandboxSim.clamp(state.colonyZ, 0, config.size() - 1), state.colonySetDay);
+        for (SimStateRecord.PendingAttackRecord order : saved.pendingAttacks) {
+            int self = order.selfPolityId();
+            int enemy = order.targetPolityId();
+            if (self != enemy && this.state.polities.containsKey(self) && this.state.polities.containsKey(enemy)
+                    && order.warStartDay() >= 0L && order.targetCityId() >= 0) {
+                this.state.pendingAttacks.putIfAbsent(self,
+                        new ArmyService.PendingAttack(self, enemy, order.targetCityId(), order.warStartDay()));
+            }
+        }
+        for (SimStateRecord.ArmyTargetRecord target : saved.armyTargets) {
+            Army army = this.state.armies.get(target.armyId());
+            if (army != null && army.targetCityId != 0 && !army.reinforcing && target.targetPolityId() > 0) {
+                this.state.orderedEnemyByArmy.put(army.id, target.targetPolityId());
+            }
+        }
+        for (SimStateRecord.ExpansionDayRecord entry : saved.expansionDays) {
+            if (this.state.cities.containsKey(entry.cityId()) && entry.day() >= 0L && entry.day() <= this.state.day) {
+                this.state.lastExpandDay.put(entry.cityId(), entry.day());
+                if (entry.newColony()) {
+                    this.state.newColonies.add(entry.cityId());
+                }
+            }
+        }
+        for (SimStateRecord.ColonyExpeditionRecord expedition : saved.colonyExpeditions) {
+            Army army = this.state.armies.get(expedition.armyId());
+            City home = army == null ? null : this.state.cities.get(army.homeCityId);
+            if (army != null && army.strength > 0 && army.targetCityId == 0
+                    && this.state.polities.containsKey(army.polityId)
+                    && expedition.radius() > 0 && expedition.radius() <= SandboxSim.MAX_SETTLE_DISTANCE * 3 / 2
+                    && expedition.remainingSteps() >= 0 && expedition.remainingSteps() <= expedition.radius()
+                    && expedition.population() > 0 && expedition.food() >= 0
+                    && withinBoard(expedition.homeX(), expedition.homeZ()) && withinBoard(expedition.x(), expedition.z())
+                    && withinBoard(army.x, army.z)) {
+                if (home == null || home.polityId != army.polityId
+                        || home.x != expedition.homeX() || home.z != expedition.homeZ()) {
+                    this.state.armies.remove(army.id);
+                    continue;
+                }
+                army.settling = true;
+                army.marching = true;
+                this.state.colonyExpeditions.putIfAbsent(army.id,
+                        new ColonyExpedition(expedition.homeX(), expedition.homeZ(), expedition.radius(),
+                                expedition.x(), expedition.z(), expedition.population(), expedition.food(),
+                                expedition.returning(), expedition.remainingSteps(), null));
+            }
+        }
+    }
+
+    private boolean withinBoard(int x, int z) {
+        return x >= 0 && x < config.size() && z >= 0 && z < config.size();
     }
 
     /** 把存档里的外交切片灌回 {@link SimState#diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
@@ -267,6 +338,63 @@ final class SimStateCodec {
         }
         this.state.diplomacy.restore(mails, state.nextMailId, alliances, state.nextAllianceId,
                 warStart, cooldown, tributes, state.warPrepDays);
+        if (state.dataVersion < SimStateRecord.CAMPAIGN_VERSION) {
+            // 旧档只有明确的宗主、联盟成员与停战日，不能从宣战信或备战期限推断正在开战。
+            for (Alliance alliance : alliances) {
+                for (int a : alliance.memberPolityIds) for (int b : alliance.memberPolityIds) {
+                    if (a < b) restorePair(SimRules.stanceKey(a, b), Stance.ALLIANCE);
+                }
+            }
+            cooldown.forEach((key, until) -> {
+                if (until >= this.state.day) restorePair(key, Stance.TRUCE);
+            });
+            for (Polity polity : this.state.polities.values()) {
+                if (polity.vassalOf > 0) restorePair(SimRules.stanceKey(polity.id, polity.vassalOf), Stance.VASSAL);
+            }
+            return;
+        }
+        for (var relation : state.relations) {
+            if (!knownPair(relation.pair())) continue;
+            Stance stance = Stance.valueOf(relation.stance());
+            this.state.stances.put(relation.pair(), stance);
+            if (stance == Stance.TENSION && relation.tensionSince() >= 0) {
+                this.state.tensionSince.put(relation.pair(), relation.tensionSince());
+                this.state.warDelay.put(relation.pair(), Math.max(0, relation.warDelay()));
+            }
+        }
+        for (var player : state.players) {
+            if (this.state.polities.containsKey(player.polityId())) {
+                this.sim.bindPlayerPolity(player.uuid(), player.polityId());
+            }
+        }
+        for (var record : state.conflicts) {
+            if (!knownPair(record.pair())) continue;
+            WarState war = new WarState(record.start());
+            war.outcome = WarState.Outcome.valueOf(record.outcome());
+            war.endDay = record.end();
+            war.battles = Math.max(0, record.battles());
+            war.attackerStrength = Math.max(0, record.attackerStrength());
+            war.defenderStrength = Math.max(0, record.defenderStrength());
+            war.attackerLosses = Math.max(0, record.attackerLosses());
+            war.defenderLosses = Math.max(0, record.defenderLosses());
+            war.citiesTaken = Math.max(0, record.citiesTaken());
+            war.winnerPolityId = Math.max(0, record.winnerPolityId());
+            war.reparationsFood = Math.max(0, record.reparationsFood());
+            war.reparationsTroops = Math.max(0, record.reparationsTroops());
+            this.state.warStates.put(record.pair(), war);
+        }
+        for (var relation : this.state.stances.entrySet()) {
+            if (relation.getValue() == Stance.WAR) this.sim.beginWarLedger(relation.getKey());
+        }
+    }
+
+    private void restorePair(long pair, Stance stance) {
+        if (knownPair(pair)) state.stances.put(pair, stance);
+    }
+
+    private boolean knownPair(long pair) {
+        int a = (int) (pair >>> 32), b = (int) pair;
+        return a > 0 && a < b && state.polities.containsKey(a) && state.polities.containsKey(b);
     }
 
     /** 导出当前状态。导的是「现在」，不是开局参数。 */
@@ -288,7 +416,7 @@ final class SimStateCodec {
         for (Army army : this.state.armies.values()) {
             armyRecords.add(new SimStateRecord.ArmyRecord(
                     army.id, army.polityId, army.homeCityId, army.x, army.z, army.strength,
-                    army.targetCityId, army.marching));
+                    army.targetCityId, army.marching, army.reinforcing));
         }
         List<SimStateRecord.ResidentRecord> residentRecords =
                 new ArrayList<>(this.sim.residentCount());
@@ -305,8 +433,10 @@ final class SimStateCodec {
                 this.state.nextCityId, this.state.nextArmyId, this.state.nextPolityId, polityRecords, cityRecords, armyRecords);
         exportDiplomacy(state);
         state.residents = residentRecords;
+        state.nextResidentId = this.state.nextResidentId;
         // 顺序与 SimStateRecord#encode 一致：先 v5 的殖民落点，再 v7 的野兽表与袭城表。
         exportColonyTarget(state);
+        exportEmperorOrders(state);
         exportCreatures(state);
         // 顺序与 SimStateRecord#encode 一致：终局 + 成就是 v9 的最后一块。
         exportEnding(state);
@@ -315,11 +445,27 @@ final class SimStateCodec {
 
     /** 把落点摊平进存档；没有落点写 0，读档那边按「没有落点」处理。 */
     private void exportColonyTarget(SimStateRecord state) {
-        SandboxSim.ColonyTarget target = this.state.colonyTarget;
+        SandboxSim.ColonyTarget target = this.sim.colonyTarget();
         state.colonyPolityId = target == null ? 0 : target.polityId();
         state.colonyX = target == null ? 0 : target.x();
         state.colonyZ = target == null ? 0 : target.z();
         state.colonySetDay = target == null ? 0L : target.setDay();
+    }
+
+    private void exportEmperorOrders(SimStateRecord saved) {
+        this.state.pendingAttacks.values().forEach(order -> saved.pendingAttacks.add(
+                new SimStateRecord.PendingAttackRecord(order.selfPolityId(), order.targetPolityId(),
+                        order.targetCityId(), order.warStartDay())));
+        this.state.orderedEnemyByArmy.forEach((army, enemy) -> saved.armyTargets.add(
+                new SimStateRecord.ArmyTargetRecord(army, enemy)));
+        this.state.colonyTargets.values().forEach(target -> saved.colonyTargets.add(
+                new SimStateRecord.ColonyTargetRecord(target.polityId(), target.x(), target.z(), target.setDay())));
+        this.state.lastExpandDay.forEach((city, day) -> saved.expansionDays.add(
+                new SimStateRecord.ExpansionDayRecord(city, day, this.state.newColonies.contains(city))));
+        this.state.colonyExpeditions.forEach((army, expedition) -> saved.colonyExpeditions.add(
+                new SimStateRecord.ColonyExpeditionRecord(army, expedition.homeX, expedition.homeZ, expedition.radius,
+                        expedition.siteX, expedition.siteZ, expedition.population, expedition.food,
+                        expedition.returning, expedition.remainingSteps)));
     }
 
     /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */
@@ -414,6 +560,22 @@ final class SimStateCodec {
             tributes.add(new SimStateRecord.VassalTributeRecord(entry.getKey(), entry.getValue()));
         }
         state.tributes = tributes;
+        this.state.stances.forEach((pair, stance) -> {
+            if (stance != Stance.PEACE && knownPair(pair)) {
+                state.relations.add(new SimStateRecord.RelationRecord(pair, stance.name(),
+                        this.state.tensionSince.getOrDefault(pair, -1L),
+                        this.state.warDelay.getOrDefault(pair, SimRules.AI_WAR_DELAY_MIN)));
+            }
+        });
+        this.state.warStates.forEach((pair, war) -> {
+            if (knownPair(pair)) state.conflicts.add(new SimStateRecord.ConflictRecord(
+                    pair, war.startDay, war.endDay, war.outcome.name(), war.battles,
+                    war.attackerStrength, war.defenderStrength, war.attackerLosses, war.defenderLosses,
+                    war.citiesTaken, war.winnerPolityId, war.reparationsFood, war.reparationsTroops));
+        });
+        this.state.royalSuccession.exportVacancies(state);
+        this.state.playerPolities.forEach((uuid, polity) ->
+                state.players.add(new SimStateRecord.PlayerRecord(uuid, polity)));
     }
 
     /** 集合里最大的 id；空集合返回 1（下一个可用 id）。 */
@@ -427,5 +589,5 @@ final class SimStateCodec {
         return max + 1;
     }
 
-public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTarget = null; sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; System.arraycopy(sim.newAchievements(), 0, sim.state.achievements, 0, SimAchievement.COUNT); sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
+public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTargets.clear(); sim.state.pendingAttacks.clear(); sim.state.orderedEnemyByArmy.clear(); sim.state.colonyExpeditions.clear(); sim.state.newColonies.clear(); sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; System.arraycopy(sim.newAchievements(), 0, sim.state.achievements, 0, SimAchievement.COUNT); sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.playerPolities.clear(); sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
 }

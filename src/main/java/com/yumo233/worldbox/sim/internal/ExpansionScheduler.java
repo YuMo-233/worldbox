@@ -1,10 +1,16 @@
 package com.yumo233.worldbox.sim.internal;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim.ColonyChoice;
+import com.yumo233.worldbox.sim.internal.SiteSelector.OrderedSite;
+import com.yumo233.worldbox.sim.internal.SiteSelector.Point;
 import com.yumo233.worldbox.sim.internal.SiteSelector.SiteChoice;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimRules;
 
@@ -12,6 +18,8 @@ import com.yumo233.worldbox.sim.SimRules;
  * 自动分城调度（ADR 0028 S7）：AI 自动扩张、选址与建城决策。
  */
 final class ExpansionScheduler {
+    private static final int ESCORT_STRENGTH = SimRules.ATTACK_MIN_STRENGTH;
+    private static final int MIN_HOME_GARRISON = 3;
 
     private final SandboxSim sim;
     private final SimState state;
@@ -27,7 +35,7 @@ final class ExpansionScheduler {
 
     void updateExpansion() {
         int cap = maxCities();
-        if (this.state.cities.size() >= cap) {
+        if (this.state.cities.size() + this.state.colonyExpeditions.size() >= cap) {
             return;
         }
         // 快照一份 id 列表：分城会往 cities 里加东西，不能边遍历边加
@@ -38,7 +46,7 @@ final class ExpansionScheduler {
                 this.state.expandRequested.remove(city.id);
                 continue;
             }
-            if (this.state.cities.size() >= cap) {
+            if (this.state.cities.size() + this.state.colonyExpeditions.size() >= cap) {
                 return;
             }
             boolean requested = this.state.expandRequested.contains(city.id);
@@ -50,20 +58,12 @@ final class ExpansionScheduler {
                     continue;
                 }
             }
-            if (city.population < SimRules.EXPAND_MIN_POPULATION) {
+            if (expansionBlocked(city, 0) != null) {
                 continue;
             }
-            if (city.food < city.population * SimRules.EXPAND_MIN_FOOD_DAYS) {
-                continue;
-            }
-            Long last = this.state.lastExpandDay.get(city.id);
-            int cooldown = SimRules.expandCooldownDays(city.policy);
-            Polity owner = this.state.polities.get(city.polityId);
-            if (owner != null) {
-                cooldown = SimRules.doctrineExpandCooldownDays(cooldown, owner.doctrine);
-            }
-            cooldown = SimRules.difficultyExpandCooldownDays(cooldown, this.state.diplomacy.difficulty);
-            if (last != null && this.state.day - last < cooldown) {
+            // 有真人参与的棋盘上，野生王国也必须出队走陆路。纯模拟旧基准保留原有规则。
+            if (this.state.playerPolityId > 0 || !this.state.playerPolities.isEmpty()) {
+                orderCityExpansion(city.id);
                 continue;
             }
             SiteChoice choice = this.site.chooseExpansionSite(city);
@@ -71,23 +71,323 @@ final class ExpansionScheduler {
                 this.state.expandRequested.remove(city.id);
                 continue; // 找不到合法点就跳过这天，别死循环
             }
-            int[] site = choice.site();
-            ColonyChoice source = choice.source();
-            int migrants = Math.max(1, city.population * SimRules.EXPAND_SHARE_PERCENT / 100);
-            migrants = Math.min(migrants, Math.max(1, city.population - 1));
-            this.sim.removeResidents(city.id, migrants, "分城迁出");
-            int newId = this.sim.foundCityInternal(city.polityId, site[0], site[1], migrants,
-                    SimRules.cityName(config.seed(), this.state.nextCityId), false);
-            City newCity = this.state.cities.get(newId);
-            this.state.growthQueue.add(new CityGrowth(newId, 0, newCity.population, 0, newCity.tier));
-            this.state.lastExpandDay.put(city.id, this.state.day);
-            this.state.expandRequested.remove(city.id);
-            this.state.lastExpansionChoice = source;
+            int[] point = choice.site();
+            foundExpansion(city, point[0], point[1], migrantsFrom(city), choice.source());
             // 落点是一次性的：真的在落点上把城立起来了就清空，下一次恢复自动选点。
-            if (source == ColonyChoice.COLONY) {
-                this.state.colonyTarget = null;
+            if (choice.source() == ColonyChoice.COLONY) {
+                this.state.colonyTargets.remove(city.polityId);
             }
         }
+    }
+
+    ColonyOrderResult orderCityExpansion(int cityId) {
+        City city = this.state.cities.get(cityId);
+        if (city == null || !this.state.polities.containsKey(city.polityId)
+                || this.state.pendingEliminations.containsKey(city.polityId)) {
+            return ColonyOrderResult.refused("母城或所属王国不存在");
+        }
+        String blocked = orderBlocked(city.polityId);
+        if (blocked == null) {
+            blocked = dispatchBlocked(city);
+        }
+        if (blocked != null) {
+            return ColonyOrderResult.refused(blocked);
+        }
+        if (!canAllocateCity(migrantsFrom(city)) || this.state.nextArmyId == Integer.MAX_VALUE) {
+            return ColonyOrderResult.refused("城市、居民或军队编号已经用尽");
+        }
+        SandboxSim.ColonyTarget preferred = this.state.colonyTargets.get(city.polityId);
+        if (preferred != null && inRange(city, preferred.x(), preferred.z())
+                && !this.site.foreignProtected(city.polityId, preferred.x(), preferred.z())) {
+            OrderedSite route = this.site.findOrderedSite(List.of(city), preferred.x(), preferred.z());
+            if (route != null) {
+                this.state.colonyTargets.remove(city.polityId);
+                return dispatchColony(route);
+            }
+        }
+        OrderedSite route = this.site.findAutomaticColonySite(city);
+        return route == null ? ColonyOrderResult.refused("母城的供给范围内没有可沿陆路抵达的合法空地")
+                : dispatchColony(route);
+    }
+
+    ColonyOrderResult orderColony(int polityId, int x, int z) {
+        Polity owner = this.state.polities.get(polityId);
+        if (owner == null || this.state.pendingEliminations.containsKey(polityId)) {
+            return ColonyOrderResult.refused("本国不存在或已失去领地");
+        }
+        String blocked = orderBlocked(polityId);
+        if (blocked != null) {
+            return ColonyOrderResult.refused(blocked);
+        }
+        if (x < 0 || z < 0 || x >= this.config.size() || z >= this.config.size()) {
+            return ColonyOrderResult.refused("指定坐标超出沙盘范围（0 至 " + (this.config.size() - 1) + " 格）");
+        }
+        if (this.site.foreignProtected(polityId, x, z)) {
+            return ColonyOrderResult.refused("指定点在外方城池的领地或保护范围内");
+        }
+        List<City> homeCities = owner.cityIds.stream().map(this.state.cities::get)
+                .filter(city -> city != null && city.polityId == polityId)
+                .sorted(Comparator.comparingLong(city -> SiteSelector.squaredDistance(x, z, city.x, city.z)))
+                .toList();
+        List<City> eligible = new ArrayList<>();
+        String nearestRejection = "本国没有能分城的城市";
+        for (City city : homeCities) {
+            String cityBlocked = dispatchBlocked(city);
+            if (cityBlocked == null) {
+                eligible.add(city);
+            } else if (city == homeCities.getFirst()) {
+                nearestRejection = city.name + "：" + cityBlocked;
+            }
+        }
+        if (eligible.isEmpty()) {
+            return ColonyOrderResult.refused(nearestRejection);
+        }
+        City nearest = eligible.getFirst();
+        if (eligible.stream().noneMatch(city -> inRange(city, x, z))) {
+            return ColonyOrderResult.refused("超出供给范围。距「" + nearest.name + "」约 "
+                    + Math.round(Math.hypot(nearest.x - x, nearest.z - z)) + " 格，该城最多能走 "
+                    + this.site.supplyRange(nearest) + " 格陆路");
+        }
+        City closest = homeCities.getFirst();
+        double distance = Math.hypot(closest.x - x, closest.z - z);
+        if (distance + SiteSelector.COLONY_SEARCH_RADIUS < this.state.settleMinDistance) {
+            return ColonyOrderResult.refused("距「" + closest.name + "」约 " + Math.round(distance)
+                    + " 格，城间至少相隔 " + this.state.settleMinDistance + " 格。请往外选");
+        }
+        OrderedSite choice = this.site.findOrderedSite(eligible, x, z);
+        if (choice == null) {
+            return ColonyOrderResult.refused("指定点及附近 " + SiteSelector.COLONY_SEARCH_RADIUS
+                    + " 格内没有合法落点，或陆路因水体、外方领地、供给里程而不通");
+        }
+        if (!canAllocateCity(migrantsFrom(choice.source())) || this.state.nextArmyId == Integer.MAX_VALUE) {
+            return ColonyOrderResult.refused("城市、居民或军队编号已经用尽");
+        }
+        return dispatchColony(choice);
+    }
+
+    private boolean inRange(City city, int x, int z) {
+        int range = this.site.supplyRange(city);
+        return SiteSelector.squaredDistance(x, z, city.x, city.z) <= (long) range * range;
+    }
+
+    private String orderBlocked(int polityId) {
+        if (this.state.ending != null) {
+            return "本局已经结束";
+        }
+        if (this.state.cities.size() + this.state.colonyExpeditions.size() >= maxCities()) {
+            return "沙盘已达到 " + maxCities() + " 座城的上限";
+        }
+        if (this.state.armies.values().stream().anyMatch(army -> army.settling && army.polityId == polityId)) {
+            return "本国已有开拓队在路上，等这支队伍建城或返回后再派下一支";
+        }
+        return null;
+    }
+
+    private String dispatchBlocked(City city) {
+        String blocked = expansionBlocked(city, migrantsFrom(city));
+        if (blocked != null) {
+            return blocked;
+        }
+        if (this.site.foreignProtected(city.polityId, city.x, city.z)) {
+            return "母城在外方城池的保护范围内";
+        }
+        if (this.sim.countArmiesFrom(city.id) >= SimRules.MAX_ARMIES_PER_CITY) {
+            return "母城已有军队在外";
+        }
+        return city.troops < ESCORT_STRENGTH + MIN_HOME_GARRISON
+                ? "至少需要 " + ESCORT_STRENGTH + " 人护卫和 " + MIN_HOME_GARRISON + " 人留守" : null;
+    }
+
+    private ColonyOrderResult dispatchColony(OrderedSite choice) {
+        City mother = choice.source();
+        int migrants = migrantsFrom(mother);
+        int food = migrants * SimRules.START_FOOD_DAYS;
+        int radius = this.site.supplyRange(mother);
+        Army army = new Army(this.state.nextArmyId++, mother.polityId, mother.id, mother.x, mother.z, ESCORT_STRENGTH, 0);
+        army.settling = true;
+        army.marching = true;
+        this.state.armies.put(army.id, army);
+        this.state.colonyExpeditions.put(army.id, new ColonyExpedition(mother.x, mother.z, radius,
+                choice.x(), choice.z(), migrants, food, false, radius, choice.route()));
+        int previousPopulation = mother.population;
+        mother.food -= food;
+        mother.troops -= ESCORT_STRENGTH;
+        this.sim.removeResidents(mother.id, migrants, "开拓迁出");
+        refreshAfterPopulationChange(mother, previousPopulation);
+        this.state.lastExpandDay.put(mother.id, this.state.day);
+        this.state.expandRequested.remove(mother.id);
+        return new ColonyOrderResult(true, "", mother.id, mother.name, army.id, choice.x(), choice.z(),
+                migrants, food, ESCORT_STRENGTH, choice.route().size());
+    }
+
+    Point nextColonyStep(Army army) {
+        ColonyExpedition expedition = this.state.colonyExpeditions.get(army.id);
+        if (expedition == null) {
+            army.settling = false;
+            army.marching = false;
+            return null;
+        }
+        if (ownedHome(army) == null) {
+            finishColony(army);
+            return null;
+        }
+        if (army.x == expedition.destinationX() && army.z == expedition.destinationZ()) {
+            return null;
+        }
+        if (expedition.route == null || expedition.route.isEmpty() || !stepOpen(army, expedition.route.peekFirst())) {
+            var route = this.site.colonyRouteFrom(army, expedition);
+            if (route == null) {
+                turnColonyBack(army, expedition);
+                return null;
+            }
+            expedition.route = new ArrayDeque<>(route);
+        }
+        return expedition.route.peekFirst();
+    }
+
+    private boolean stepOpen(Army army, Point point) {
+        return this.site.isSiteLegal(point.x(), point.z()) && !this.site.foreignProtected(army.polityId, point.x(), point.z());
+    }
+
+    void movedColony(Army army) {
+        ColonyExpedition expedition = this.state.colonyExpeditions.get(army.id);
+        expedition.route.removeFirst();
+        expedition.remainingSteps--;
+    }
+
+    void settleColonyArrival(Army army) {
+        ColonyExpedition expedition = this.state.colonyExpeditions.get(army.id);
+        if (expedition == null || army.x != expedition.destinationX() || army.z != expedition.destinationZ()) {
+            return;
+        }
+        City home = ownedHome(army);
+        if (home == null) {
+            finishColony(army);
+            return;
+        }
+        if (expedition.returning) {
+            if (hasResidentIds(expedition.population)) {
+                int previousPopulation = home.population;
+                this.sim.addResidents(home.id, expedition.population);
+                home.food = (int) Math.min((long) home.food + expedition.food, Integer.MAX_VALUE);
+                home.troops += army.strength;
+                finishColony(army);
+                refreshAfterPopulationChange(home, previousPopulation);
+                return;
+            }
+            finishColony(army);
+            return;
+        }
+        if (this.state.ending != null || this.state.pendingEliminations.containsKey(army.polityId)
+                || this.state.cities.size() >= maxCities() || !canAllocateCity(expedition.population)
+                || this.site.foreignProtected(army.polityId, army.x, army.z)
+                || !this.site.colonyLandingOpen(army.x, army.z, army.id)) {
+            turnColonyBack(army, expedition);
+            return;
+        }
+        int cityId = this.sim.foundCityInternal(army.polityId, army.x, army.z, expedition.population, null, true, army.id);
+        City city = this.state.cities.get(cityId);
+        city.food = expedition.food;
+        city.troops = Math.min(city.troops, army.strength);
+        this.sim.roster.syncDuties(city);
+        this.state.lastExpandDay.put(cityId, this.state.day);
+        this.state.newColonies.add(cityId);
+        this.state.growthQueue.add(new CityGrowth(cityId, 0, city.population, 0, city.tier));
+        this.state.lastExpansionChoice = ColonyChoice.COLONY;
+        finishColony(army);
+    }
+
+    private void turnColonyBack(Army army, ColonyExpedition expedition) {
+        if (expedition.returning || ownedHome(army) == null) {
+            finishColony(army);
+            return;
+        }
+        expedition.returning = true;
+        expedition.remainingSteps = expedition.radius;
+        expedition.route = null;
+    }
+
+    private City ownedHome(Army army) {
+        City home = this.state.cities.get(army.homeCityId);
+        return home != null && home.polityId == army.polityId ? home : null;
+    }
+
+    private void finishColony(Army army) {
+        this.state.colonyExpeditions.remove(army.id);
+        army.strength = 0;
+        army.settling = false;
+        army.marching = false;
+    }
+
+    boolean newColonyMustMature(City city) {
+        return this.state.newColonies.contains(city.id)
+                && this.state.day - city.foundedDay < expansionCooldown(city);
+    }
+
+    private boolean canAllocateCity(int population) {
+        return this.state.nextCityId != Integer.MAX_VALUE && hasResidentIds(population);
+    }
+
+    private boolean hasResidentIds(int population) {
+        return (long) this.state.nextResidentId + population <= Integer.MAX_VALUE;
+    }
+
+    private String expansionBlocked(City city, int migrants) {
+        if (!SimRules.allowsAutoExpand(city.policy)) {
+            return "守城城策禁止分城";
+        }
+        if (city.population < SimRules.EXPAND_MIN_POPULATION) {
+            return "人口至少需要 " + SimRules.EXPAND_MIN_POPULATION + "，当前 " + city.population;
+        }
+        long requiredFood = (long) (city.population - migrants) * SimRules.EXPAND_MIN_FOOD_DAYS
+                + (long) migrants * SimRules.START_FOOD_DAYS;
+        if (city.food < requiredFood) {
+            return "粮库至少需要 " + requiredFood + "，当前 " + city.food;
+        }
+        Long last = this.state.lastExpandDay.get(city.id);
+        if (last == null) {
+            return null;
+        }
+        long remaining = expansionCooldown(city) - (this.state.day - last);
+        return remaining > 0 ? "分城还需冷却 " + remaining + " 天" : null;
+    }
+
+    private int expansionCooldown(City city) {
+        int cooldown = SimRules.expandCooldownDays(city.policy);
+        Polity owner = this.state.polities.get(city.polityId);
+        if (owner != null) {
+            cooldown = SimRules.doctrineExpandCooldownDays(cooldown, owner.doctrine);
+        }
+        return SimRules.difficultyExpandCooldownDays(cooldown, this.state.diplomacy.difficulty);
+    }
+
+    private static int migrantsFrom(City city) {
+        int share = (int) ((long) city.population * SimRules.EXPAND_SHARE_PERCENT / 100);
+        return Math.max(1, Math.min(share, city.population - 1));
+    }
+
+    private void foundExpansion(City mother, int x, int z, int migrants, ColonyChoice source) {
+        this.sim.removeResidents(mother.id, migrants, "分城迁出");
+        int newId = this.sim.foundCityInternal(mother.polityId, x, z, migrants,
+                SimRules.cityName(config.seed(), this.state.nextCityId), false);
+        City newCity = this.state.cities.get(newId);
+        this.state.growthQueue.add(new CityGrowth(newId, 0, newCity.population, 0, newCity.tier));
+        this.state.lastExpandDay.put(mother.id, this.state.day);
+        this.state.expandRequested.remove(mother.id);
+        this.state.lastExpansionChoice = source;
+    }
+
+    private void refreshAfterPopulationChange(City city, int previousPopulation) {
+        int previousTier = city.tier;
+        city.tier = SimRules.tierForPopulation(city.population);
+        city.walls = Math.min(city.walls, SimRules.wallsForTier(city.tier));
+        city.food = (int) Math.min(city.food, (long) city.population * SimRules.FOOD_STORE_MAX_DAYS);
+        if (city.tier != previousTier) {
+            this.state.growthQueue.add(new CityGrowth(city.id, previousPopulation, city.population,
+                    previousTier, city.tier));
+        }
+        this.sim.roster.syncDuties(city);
+        this.sim.recomputePolityTroops();
     }
 
     /**

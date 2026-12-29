@@ -69,5 +69,10 @@ public enum SimEventKind {
     /** Item 493：涝灾。params 依次是半径、死亡人数、冲毁城墙段数。 */
     DISASTER_FLOOD,
     /** Item 493：虫灾。params 依次是半径、死亡人数、落地蝗群只数。 */
-    DISASTER_SWARM
+    DISASTER_SWARM,
+    /** 因粮荒或失去住房改迁他城。依次为原城、接收城、人数。 */
+    RESIDENT_RELOCATED,
+    ROYAL_SUCCESSION,
+    VASSAL_INDEPENDENCE_WARNED,
+    VASSAL_INDEPENDENCE_GRANTED
 }

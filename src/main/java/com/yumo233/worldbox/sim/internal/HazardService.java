@@ -47,8 +47,8 @@ final class HazardService {
             }
             List<Resident> snapshot = new ArrayList<>(roster);
             for (Resident resident : snapshot) {
-                double rx = ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius());
-                double rz = ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
+                double rx = sim.nearby().residentX(city, resident);
+                double rz = sim.nearby().residentZ(city, resident);
                 int bx = (int) Math.floor(rx);
                 int bz = (int) Math.floor(rz);
                 SimHazardRules.Kind kind = hazardAt(bx, bz);

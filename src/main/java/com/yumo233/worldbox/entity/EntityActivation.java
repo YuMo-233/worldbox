@@ -89,9 +89,52 @@ final class EntityActivation {
 
     /** 原版导航走到方块中心。同一轮名册扫描中，一个站位只分配给一人。 */
     Landing residentLanding(AbstractResident entity, double x, double z, boolean spawning) {
+        return residentLanding(entity, x, Double.NaN, z, spawning);
+    }
+
+    /** 原位被占时只在能从原位直达的范围内挪动。活体和墙角共用一套边缘候选。 */
+    Landing beside(SimAgentEntity entity, double x, double y, double z) {
+        if (!Double.isFinite(y) || !hasLoadedColumn(level, x, z)) return null;
+        AABB origin = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
+        var offsets = new LandingOffsets();
+        AABB area = origin.inflate(LandingOffsets.RADIUS, 0, LandingOffsets.RADIUS);
+        for (var other : level.getEntities(entity, area, e -> e instanceof LivingEntity && e.isAlive() && !e.isSpectator())) {
+            AABB box = other.getBoundingBox();
+            offsets.block(box.minX - origin.maxX, box.maxX - origin.minX,
+                    box.minZ - origin.maxZ, box.maxZ - origin.minZ);
+        }
+        if (!collisionChunksLoaded(area)) return null;
+        for (var shape : level.getBlockCollisions(entity, area)) {
+            for (AABB box : shape.toAabbs()) {
+                if (!box.intersects(area)) continue;
+                offsets.block(box.minX - origin.maxX, box.maxX - origin.minX,
+                        box.minZ - origin.maxZ, box.maxZ - origin.minZ);
+            }
+        }
+        for (var step : offsets.candidates()) {
+            AABB sweep = origin.expandTowards(step.x(), 0, step.z());
+            if (!safeVolume(sweep) || level.getBlockCollisions(entity, sweep).iterator().hasNext()) continue;
+            Landing shifted = resume(entity, x + step.x(), y, z + step.z());
+            if (shifted != null) return shifted;
+        }
+        return null;
+    }
+
+    Landing residentLanding(AbstractResident entity, double x, double y, double z, boolean spawning) {
+        Landing shifted = beside(entity, x, y, z);
+        if (shifted != null) return shifted;
         if (!hasLoadedColumn(level, x, z)) return null;
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
+        // 回到近景时优先沿用脚下的小数坐标。仍要检查地形、贴墙和其他实体。
+        long origin = BlockPos.asLong(bx, 0, bz);
+        if (!residentTargets.contains(origin)) {
+            Landing exact = landingAt(entity, x, z, spawning);
+            if (exact != null) {
+                residentTargets.add(origin);
+                return exact;
+            }
+        }
         for (BlockPos offset : NEARBY) {
             int dx = bx + offset.getX();
             int dz = bz + offset.getZ();
@@ -143,24 +186,34 @@ final class EntityActivation {
             return null;
         }
         double y = support.is(Blocks.DIRT_PATH) ? groundY + 15.0d / 16.0d : groundY + 1.0d;
+        if ((!support.is(Blocks.DIRT_PATH) && !support.isFaceSturdy(level, ground, Direction.UP))
+                || !isClear(entity, x, y, z, spawning) || !isGroundSurface(bx, groundY, bz)) return null;
+        return new Landing(x, y, z);
+    }
+
+    /** 现场坐标可能在台阶、树荫、屋内或起跳途中。高度图只描述列顶，不代表脚下的支撑。 */
+    Landing resume(SimAgentEntity entity, double x, double y, double z) {
+        if (!Double.isFinite(y) || !hasLoadedColumn(level, x, z) || !isClear(entity, x, y, z, true)) return null;
+        AABB feet = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
+        AABB support = new AABB(feet.minX, y - 1.5, feet.minZ, feet.maxX, y, feet.maxZ);
+        if (!level.getBlockCollisions(entity, support).iterator().hasNext()) return null;
+        BlockPos below = BlockPos.containing(x, y - 0.001, z);
+        var floor = level.getBlockState(below);
+        if (floor.is(Blocks.MAGMA_BLOCK) || !floor.getFluidState().isEmpty()) return null;
+        if (entity instanceof AbstractResident) residentTargets.add(BlockPos.asLong(Mth.floor(x), 0, Mth.floor(z)));
+        return new Landing(x, y, z);
+    }
+
+    private boolean isClear(SimAgentEntity entity, double x, double y, double z, boolean spawning) {
         AABB bounds = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
         var border = level.getWorldBorder();
-        if (bounds.maxY > level.getMaxBuildHeight() || bounds.minX < border.getMinX() || bounds.maxX > border.getMaxX()
+        if (bounds.minY < level.getMinBuildHeight() || bounds.maxY > level.getMaxBuildHeight()
+                || bounds.minX < border.getMinX() || bounds.maxX > border.getMaxX()
                 || bounds.minZ < border.getMinZ() || bounds.maxZ > border.getMaxZ()
-                || !collisionChunksLoaded(bounds) || !safeVolume(bounds)
-                || (!support.is(Blocks.DIRT_PATH) && !support.isFaceSturdy(level, ground, Direction.UP))) {
-            return null;
-        }
-        if (level.getBlockCollisions(entity, bounds).iterator().hasNext()
-                || (spawning && !level.getEntities(entity, bounds, other -> other instanceof LivingEntity
-                        && other.isAlive() && !other.isSpectator()).isEmpty())) {
-            return null;
-        }
-
-        if (!isGroundSurface(bx, groundY, bz)) {
-            return null;
-        }
-        return new Landing(x, y, z);
+                || !collisionChunksLoaded(bounds) || !safeVolume(bounds)) return false;
+        return !level.getBlockCollisions(entity, bounds).iterator().hasNext()
+                && (!spawning || level.getEntities(entity, bounds, other -> other instanceof LivingEntity
+                        && other.isAlive() && !other.isSpectator()).isEmpty());
     }
 
     private boolean isGroundSurface(int x, int y, int z) {

@@ -205,7 +205,7 @@ class ResidentLedgerTest {
             assertEquals(expected.bornDay, actual.bornDay);
         }
 
-        // 恢复后立刻建新城：新居民的编号从旧的最大编号 + 1 开始，绝不和老人撞号。
+        // 恢复后立刻建新城：新居民的编号从保存的发号起点开始。
         Set<Integer> oldIds = new HashSet<>();
         for (Resident resident : restored.residentsOf(first)) {
             oldIds.add(resident.id);
@@ -277,6 +277,64 @@ class ResidentLedgerTest {
                     "v3 补齐后 tick 仍满足 人口 == 名册人数");
         }
         assertTrue(restored.maxResidentId() >= maxBefore);
+    }
+
+    @Test
+    void legacy_and_invalid_cursors_fall_back_to_the_largest_resident_id() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("甲", 0xFF112233);
+        int city = sim.foundCityForce(polity, 100, 100, 12, "一城");
+        SimStateRecord state = sim.currentState();
+        List<Resident> living = sim.residentsOf(city);
+
+        state.dataVersion = SimStateRecord.CAMPAIGN_VERSION;
+        state.nextResidentId = 1000;
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertEquals(13, sim.nextResidentId());
+
+        state.dataVersion = SimStateRecord.DATA_VERSION;
+        for (int badCursor : new int[]{Integer.MIN_VALUE, 0, 1}) {
+            state.nextResidentId = badCursor;
+            sim.restoreState(SimStateRecord.decode(state.encode()));
+            assertEquals(13, sim.nextResidentId());
+            assertEquals(living.stream().map(r -> r.id).toList(),
+                    sim.residentsOf(city).stream().map(r -> r.id).toList());
+        }
+    }
+
+    @Test
+    void invalid_resident_ids_are_rejected_before_replacing_the_world() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("甲", 0xFF112233);
+        int city = sim.foundCityForce(polity, 100, 100, 12, "一城");
+
+        for (int badId : new int[]{0, -1, 1, Integer.MAX_VALUE}) {
+            SimStateRecord state = sim.currentState();
+            state.residents.set(11, new SimStateRecord.ResidentRecord(badId, city, "重名", 0, 0));
+
+            assertThrows(IllegalArgumentException.class, () -> sim.restoreState(state));
+            assertEquals(12, sim.residentCount());
+            assertEquals(13, sim.nextResidentId());
+        }
+    }
+
+    @Test
+    void backfill_starts_at_the_saved_cursor_and_cannot_overflow_it() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("甲", 0xFF112233);
+        int city = sim.foundCityForce(polity, 100, 100, 12, "一城");
+        SimStateRecord state = sim.currentState();
+        state.residents.removeLast();
+        state.nextResidentId = Integer.MAX_VALUE - 1;
+
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+
+        assertEquals(Integer.MAX_VALUE - 1, sim.residentsOf(city).getLast().id);
+        assertEquals(Integer.MAX_VALUE, sim.nextResidentId());
+        state.nextResidentId = Integer.MAX_VALUE;
+        assertThrows(IllegalArgumentException.class, () -> sim.restoreState(state));
+        assertEquals(Integer.MAX_VALUE - 1, sim.residentsOf(city).getLast().id);
+        assertEquals(Integer.MAX_VALUE, sim.nextResidentId());
     }
 
     // ---------------------------------------------------------------- 只读视图

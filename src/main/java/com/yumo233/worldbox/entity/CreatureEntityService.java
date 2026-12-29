@@ -58,7 +58,7 @@ public final class CreatureEntityService {
         for (var it = active.iterator(); it.hasNext(); ) {
             CreatureEntity entity = it.next();
             Creature source = sim == null ? null : sim.creatureById(entity.getCreatureId());
-            if (sim != null && source == null) {
+            if (sim != null && !entity.represents(source)) {
                 recycle(entity, "gone");
                 it.remove();
             } else if (distanceSquared(centers, entity, source) > keep * keep) {
@@ -78,12 +78,7 @@ public final class CreatureEntityService {
         for (CreatureEntity entity : active) {
             Creature source = sim.creatureById(entity.getCreatureId());
             entity.setStateName(source.state.name());
-            EntityActivation.Landing target = activation.landing(entity, source.x, source.z, false);
-            if (target == null) {
-                entity.setSimTarget(Double.NaN, Double.NaN);
-            } else {
-                entity.setSimTarget(target.x(), target.z());
-            }
+            if (!claim(sim, entity, source)) recycle(entity, "duplicate");
         }
 
         int budget = cap - active.size();
@@ -96,13 +91,23 @@ public final class CreatureEntityService {
         targets.sort(Comparator
                 .comparingDouble((SimControl.CreatureSpotView spot) -> EntityActivation.distanceSquared(centers, spot.x(), spot.z()))
                 .thenComparingInt(spot -> spot.creature().id));
-        for (SimControl.CreatureSpotView spot : targets) {
-            if (!ids.contains(spot.creature().id) && spawn(level, activation, spot)) {
-                budget--;
-                if (budget == 0) {
-                    break;
+        targets.removeIf(spot -> ids.contains(spot.creature().id));
+        // 先让这批动物各自回到原处。找不到落脚点的再侧移，避免挤走还没入场的邻居。
+        for (int start = 0; budget > 0 && start < targets.size();) {
+            int end = Math.min(start + budget, targets.size());
+            for (int i = start; i < end; i++) {
+                var spot = targets.get(i);
+                if (Double.isFinite(sim.nearby().creatureFeet(spot.creature()))
+                        && spawn(level, sim, activation, spot, true)) {
+                    ids.add(spot.creature().id);
+                    budget--;
                 }
             }
+            for (int i = start; i < end; i++) {
+                var spot = targets.get(i);
+                if (!ids.contains(spot.creature().id) && spawn(level, sim, activation, spot, false)) budget--;
+            }
+            start = end;
         }
     }
 
@@ -140,7 +145,23 @@ public final class CreatureEntityService {
         return out;
     }
 
-    private static boolean spawn(ServerLevel level, EntityActivation activation, SimControl.CreatureSpotView spot) {
+    private static boolean claim(SimControl sim, CreatureEntity entity, Creature source) {
+        var nearby = sim.nearby();
+        int owner = entity.getId();
+        if (!nearby.trackCreature(source, owner, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot())) return false;
+        if (!entity.hasOwner()) {
+            entity.bindPosition(source, () -> {
+                if (sim.creatureById(source.id) != source || !nearby.trackCreature(source, owner,
+                        entity.getX(), entity.getY(), entity.getZ(), entity.getYRot())) return false;
+                entity.followIntent(source, nearby.destination(source));
+                return true;
+            }, () -> nearby.releaseCreature(source.id, owner));
+        }
+        return true;
+    }
+
+    private static boolean spawn(ServerLevel level, SimControl sim, EntityActivation activation,
+            SimControl.CreatureSpotView spot, boolean exact) {
         if (!EntityActivation.hasLoadedColumn(level, spot.x(), spot.z())) {
             return false;
         }
@@ -150,16 +171,26 @@ public final class CreatureEntityService {
         if (entity == null) {
             return false;
         }
-        EntityActivation.Landing landing = activation.landing(entity, spot.x(), spot.z(), true);
+        double y = sim.nearby().creatureFeet(source);
+        EntityActivation.Landing landing = exact ? activation.resume(entity, spot.x(), y, spot.z())
+                : activation.beside(entity, spot.x(), y, spot.z());
+        if (!exact && landing == null) landing = activation.landing(entity, spot.x(), spot.z(), true);
         if (landing == null) {
             return false;
         }
-        entity.moveTo(landing.x(), landing.y(), landing.z(), EntityActivation.facing(source.id), 0.0f);
+        float facing = (float) Math.toDegrees(source.heading) - 90.0F;
+        entity.moveTo(landing.x(), landing.y(), landing.z(), facing, 0.0f);
+        entity.setYBodyRot(facing);
+        entity.setYHeadRot(facing);
         entity.setSimTarget(landing.x(), landing.z());
         entity.setCreatureId(source.id);
         entity.setSpeciesKey(source.species.key());
         entity.setStateName(source.state.name());
         if (!level.addFreshEntity(entity)) {
+            return false;
+        }
+        if (!claim(sim, entity, source)) {
+            entity.discard();
             return false;
         }
         WorldBoxMod.LOGGER.debug("[worldbox] 野兽真身生成 creatureId={} species={} @{},{}",

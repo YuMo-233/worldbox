@@ -3,9 +3,11 @@ package com.yumo233.worldbox.sim.internal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
@@ -340,21 +342,33 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             return;
         }
         long day = sim.day();
-        if (day != lastSurvivalDay) {
+        WildlifeEcology ecology = new WildlifeEcology(sim, this, day);
+        boolean newDay = day != lastSurvivalDay;
+        if (newDay) {
             lastSurvivalDay = day;
             if (!byId.isEmpty()) {
-                new WildlifeEcology(sim, this, day).survive();
+                ecology.survive();
             }
         }
         dailyRespawn(sim, respawnPerDay, rosterCap, day);
         raidTick(sim, day);
+        if (byId.isEmpty()) {
+            return;
+        }
 
         boolean decideAll = aiPeriodTicks <= 1;
-        // 先快照编号再遍历：决策与伤害结算都会删表，直接遍历会 ConcurrentModificationException。
-        List<Integer> ids = new ArrayList<>(byId.keySet());
-        for (int id : ids) {
-            Creature creature = byId.get(id);
-            if (creature == null) {
+        // 名册快照复用于局部索引。伤害结算可以在遍历时删表。
+        List<Creature> animals = all();
+        animals.forEach(ecology::index);
+        // 群体先感知，再移动。先迈步的同伴仍能给这一轮的兽群预警。
+        Set<Creature> guided = new HashSet<>();
+        for (Creature creature : animals) {
+            if (!creature.isDead() && creature.state != CreatureState.MARCH && ecology.guide(creature)) {
+                guided.add(creature);
+            }
+        }
+        for (Creature creature : animals) {
+            if (!byId.containsKey(creature.id)) {
                 continue;
             }
             // 决策按编号分相：{@code tickIndex % period == id % period}。全表同相的话，
@@ -362,14 +376,21 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             // 分相之后每头各有各的节拍，同一 tick 上要算的个体也少，摊得更平。
             boolean decideNow = decideAll
                     || Math.floorMod(tickIndex, aiPeriodTicks) == Math.floorMod(creature.id, aiPeriodTicks);
-            if (decideNow) {
-                decide(sim, creature, tickIndex);
+            boolean guidedMove = guided.contains(creature);
+            if (decideNow && !guidedMove) {
+                decide(sim, creature, tickIndex, ecology);
             }
-            move(sim, creature);
+            double oldX = creature.x;
+            double oldZ = creature.z;
+            move(sim, creature, guidedMove);
+            ecology.trackMove(creature, oldX, oldZ);
             resolveContact(sim, creature);
             if (creature.isDead()) {
                 remove(creature.id, "血尽");
             }
+        }
+        if (newDay) {
+            ecology.settleCropLoss();
         }
     }
 
@@ -398,7 +419,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      * <p>候选表是野兽自己的，与居民那份（回家 / 求职 / 进食）不同源；但「优先级层压权重、
      * 权重只在同层比、一次只出一条」的语义与抽签工具是共用的。</p>
      */
-    private void decide(SandboxSim sim, Creature creature, long tickIndex) {
+    private void decide(SandboxSim sim, Creature creature, long tickIndex, WildlifeEcology ecology) {
         if (creature.species.raider()) {
             // 强盗不听候选表：它只有一个任务——朝目标城走。
             creature.state = creature.targetCityId > 0 ? CreatureState.MARCH : CreatureState.WANDER;
@@ -411,9 +432,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             // 蝗虫这 tick 在啃粮库：吃上了就不再去走捕猎 / 游荡候选表。
             return;
         }
-        Creature prey = nearestPrey(sim, creature);
-        SandboxSim.ResidentSpot residentNear =
-                sim.nearestResident(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS);
+        Creature prey = ecology.nearestPrey(creature, SimRules.CREATURE_SIGHT_RADIUS);
+        SandboxSim.ResidentSpot residentNear = creature.species.hostile() && prey == null
+                ? sim.nearestResident(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS) : null;
         boolean hurt = creature.health <= creature.species.maxHealth() * SimRules.CREATURE_FLEE_HEALTH_RATIO;
 
         List<WeightedDraw.Candidate> candidates = new ArrayList<>(4);
@@ -465,32 +486,10 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                 (int) (tickIndex & 0x7FFFFFFFL)) * Math.PI * 2.0d;
     }
 
-    /** 视野内最近的可捕食野兽；没有返回 {@code null}。 */
-    private Creature nearestPrey(SandboxSim sim, Creature creature) {
-        if (creature.species.prey().isEmpty()) {
-            return null;
-        }
-        double bestSq = SimRules.CREATURE_SIGHT_RADIUS * SimRules.CREATURE_SIGHT_RADIUS;
-        Creature best = null;
-        for (Creature other : byId.values()) {
-            if (other.id == creature.id || !creature.species.prey().contains(other.species.key())) {
-                continue;
-            }
-            double dx = other.x - creature.x;
-            double dz = other.z - creature.z;
-            double distSq = dx * dx + dz * dz;
-            if (distSq <= bestSq) {
-                bestSq = distSq;
-                best = other;
-            }
-        }
-        return best;
-    }
-
     // ---------------------------------------------------------------- 移动
 
     /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
-    private void move(SandboxSim sim, Creature creature) {
+    private void move(SandboxSim sim, Creature creature, boolean guided) {
         // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
         double speed = creature.species.moveSpeed();
         double dirX = 0.0d;
@@ -518,6 +517,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                         dirX = vx / length;
                         dirZ = vz / length;
                         moves = true;
+                        if (creature.state == CreatureState.HUNT && creature.targetCreatureId > 0) {
+                            speed = Math.min(speed, length);
+                        }
                     }
                 }
                 if (creature.state == CreatureState.MARCH) {
@@ -525,6 +527,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                 }
             }
             case FLEE -> {
+                if (guided) {
+                    dirX = Math.cos(creature.heading);
+                    dirZ = Math.sin(creature.heading);
+                    moves = true;
+                    break;
+                }
                 double[] threat = nearestThreatPoint(sim, creature);
                 if (threat == null) {
                     setWander(sim, creature, 0L);
@@ -547,6 +555,20 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             }
         }
         if (!moves) {
+            sim.nearby().steer(creature, creature.x, creature.z);
+            return;
+        }
+        if (sim.nearby().hasCreature(creature)) {
+            // 低速时也给导航留几步前瞻，捕猎和进军到目标即止。
+            double length = Math.max(3.0, 2.5 * speed);
+            if (creature.state == CreatureState.HUNT || creature.state == CreatureState.MARCH) {
+                double[] destination = targetPoint(sim, creature);
+                if (destination != null) length = Math.min(length,
+                        Math.hypot(destination[0] - creature.x, destination[1] - creature.z));
+            }
+            sim.nearby().steer(creature,
+                    clamp(creature.x + dirX * length, sim.worldMinBlock() + 1.0, sim.worldMaxBlock() - 1.0),
+                    clamp(creature.z + dirZ * length, sim.worldMinBlock() + 1.0, sim.worldMaxBlock() - 1.0));
             return;
         }
         creature.x = clamp(creature.x + dirX * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
@@ -557,7 +579,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private double[] targetPoint(SandboxSim sim, Creature creature) {
         if (creature.targetCreatureId > 0) {
             Creature prey = byId.get(creature.targetCreatureId);
-            if (prey != null) {
+            if (prey != null && !prey.isDead() && creature.species.prey().contains(prey.species.key())
+                    && Math.hypot(prey.x - creature.x, prey.z - creature.z) <= 3 * SimRules.CREATURE_SIGHT_RADIUS) {
                 return new double[]{prey.x, prey.z};
             }
         }

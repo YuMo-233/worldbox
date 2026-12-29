@@ -24,6 +24,21 @@ class Item302EndingTest {
     private static final int SIZE = 256;
 
     @Test
+    void soleFounderDoesNotWinByDefault() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        int self = sim.foundPolity("甲", 0xFFFF0000);
+        sim.foundCityForce(self, 80, 80, 80, "甲城");
+        sim.setMaxGameDays(3);
+        sim.setSpeed(1);
+        sim.tick();
+        sim.tick();
+        assertNull(sim.ending());
+        assertEquals(1, sim.speed());
+        sim.tick();
+        assertEquals(SimEnding.Kind.TIME_UP, sim.ending().kind());
+    }
+
+    @Test
     void lastPolityEndingFreezesGame() {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
         sim.setSettleMinDistance(16);

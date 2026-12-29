@@ -29,6 +29,7 @@ public class ResidentHumanoidModel extends HumanoidModel<AbstractResident> {
     public void setupAnim(AbstractResident entity, float limbSwing, float limbSwingAmount,
                           float ageInTicks, float netHeadYaw, float headPitch) {
         super.setupAnim(entity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
+        ResidentPlayerModel.gesture(this, entity, limbSwing, limbSwingAmount, ageInTicks);
         if (this.zombieArms) {
             AnimationUtils.animateZombieArms(this.leftArm, this.rightArm, entity.isAggressive(),
                     this.attackTime, ageInTicks);

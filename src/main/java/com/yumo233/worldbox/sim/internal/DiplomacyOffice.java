@@ -2,9 +2,11 @@ package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AlliancePalette;
 import com.yumo233.worldbox.sim.City;
@@ -33,14 +35,19 @@ import com.yumo233.worldbox.sim.SimEventKind;
  * 不会绕成循环引用，也不影响快照 / 存档。</p>
  *
  * <h2>和 AI 自动外交（{@code updateAiDiplomacy}）怎么共存</h2>
- * <p>AI 那套只看「双方都不是玩家」的对子，而且只推进自己写过 {@code tensionSince} 的 TENSION。
+ * <p>AI 备战只推进自己写过 {@code tensionSince} 的 TENSION。
  * 本类写进去的 TENSION 一律**不写** {@code tensionSince}，只写自己的 {@code warStartDay}，
  * 所以 AI 那套的 {@code if (since != null && ...)} 会原地跳过，两边不会抢同一个倒计时。
- * 本类一行都没改 {@code updateAiDiplomacy}。</p>
+ * 附庸的和平独立沿用本类的解除附庸信件，按 AI 外交周期复核。</p>
  *
  * <p>纯 Java，不碰 {@code net.minecraft}。</p>
  */
 public final class DiplomacyOffice {
+
+    private static final int INDEPENDENCE_WARNING_DAYS = 3 * SimRules.AI_DIPLOMACY_PERIOD;
+    // 末尾空格只由办公室设置。普通发信会 trim，旧玩家附言不会被当成 AI 预警。
+    private static final String INDEPENDENCE_AI_NOTE = "贡赋与战事难支，请求和平独立（限期协商） ";
+    private static final String INDEPENDENCE_PLAYER_NOTE = "贡赋与战事难支，请求和平独立（请答复） ";
 
     /** 一次动作的结果。{@code mail} 成功发起信件时才有值，失败为 null。 */
     public record Result(boolean ok, String message, DiplomacyMail mail) {
@@ -580,7 +587,7 @@ public final class DiplomacyOffice {
      * 记下 {@code warStartDay = 当天 + warPrepDays}、发一条全服公告。到日子由
      * {@link #dailyTick} 转成 {@link Stance#WAR} 并再公告一条「正式开战」。</p>
      *
-     * <p>宗主宣战时，它的所有附庸一起进入对同一目标的 TENSION，共用同一个开战日。</p>
+     * <p>宗主宣战时，附庸链里仍可参战的王国一起备战，共用同一个开战日。</p>
      */
     public Result declareWar(SimControl ctl, int from, int to) {
         SandboxSim sim = (SandboxSim) ctl;
@@ -596,6 +603,9 @@ public final class DiplomacyOffice {
             Polity overlord = sim.polity(attacker.vassalOf);
             return Result.fail("附庸不能宣战（你是 " + (overlord == null ? "#" + attacker.vassalOf : overlord.name)
                     + " 的附庸，要打就造反）");
+        }
+        if (rootPolityOf(sim, to) == from) {
+            return Result.fail(defender.name + " 仍在你的附庸链中，解除附庸后才能宣战");
         }
         if (attacker.renown < SimRules.WAR_RENOWN_MIN) {
             return Result.fail("声望不够：宣战要 " + SimRules.WAR_RENOWN_MIN + "，现在只有 " + attacker.renown);
@@ -629,14 +639,16 @@ public final class DiplomacyOffice {
         announce("📜 " + SimRules.doctrineWarCry(attacker.doctrine) + attacker.name + " 向 "
                 + defender.name + " 宣战，" + prepDays
                 + " 天后（第 " + startDay + " 天）开战");
-        // 附庸自动跟进：宗主开战，附庸一起备战
-        for (Polity vassal : vassalsOf(sim, from)) {
-            if (vassal.id == to) {
+        for (Polity vassal : sim.state.polities.values()) {
+            if (vassal.vassalOf == 0 || rootPolityOf(sim, vassal.id) != from) {
+                continue;
+            }
+            if (!canFollowWar(sim, vassal.id, to)) {
                 continue;
             }
             sim.setStance(vassal.id, to, Stance.TENSION);
             warStartDay.put(SimRules.stanceKey(vassal.id, to), startDay);
-            announce("🏳 " + vassal.name + " 作为 " + attacker.name + " 的附庸，一起对 " + defender.name + " 备战");
+            announce("🏳 " + vassal.name + " 响应宗主 " + attacker.name + " 的征召，一起对 " + defender.name + " 备战");
         }
         // 联盟共同参战（Item 318）：联盟等级达到门槛，同侧盟友一起进入备战、共用开战日
         Alliance mine = allianceOf(from);
@@ -645,8 +657,7 @@ public final class DiplomacyOffice {
                 if (m == from || m == to) {
                     continue;
                 }
-                Stance s = sim.stance(m, to);
-                if (s == Stance.WAR || s == Stance.TENSION) {
+                if (!canFollowWar(sim, m, to)) {
                     continue;
                 }
                 sim.setStance(m, to, Stance.TENSION);
@@ -658,6 +669,13 @@ public final class DiplomacyOffice {
             }
         }
         return Result.ok(attacker.name + " 向 " + defender.name + " 宣战，第 " + startDay + " 天开战（信 #" + mail.id + "）", mail);
+    }
+
+    private boolean canFollowWar(SandboxSim sim, int follower, int target) {
+        Stance existing = sim.stance(follower, target);
+        Alliance alliance = allianceOf(follower);
+        return (existing == Stance.PEACE || existing == Stance.TRUCE)
+                && (alliance == null || !alliance.has(target)) && !inTruce(follower, target, sim.day());
     }
 
     /**
@@ -684,6 +702,7 @@ public final class DiplomacyOffice {
         if (wasVassal) {
             traitor.vassalOf = 0;
             lastTributeDay.remove(from);
+            expireReleaseRequests(from, to);
         }
         if (wasAlly) {
             leaveAlliance(from);
@@ -733,6 +752,12 @@ public final class DiplomacyOffice {
         if (decision == null) {
             return Result.fail("没有这种答复");
         }
+        if (isIndependenceMail(mail)
+                && (!VassalIndependence.isAiVassalOf(sim, sim.polity(mail.fromPolityId), sim.polity(mail.toPolityId))
+                || !VassalIndependence.candidates(sim).containsKey(mail.fromPolityId))) {
+            mail.status = MailStatus.EXPIRED;
+            return Result.fail("独立请求已失效");
+        }
         return switch (decision) {
             case ACCEPTED -> accept(sim, mail);
             case REJECTED -> {
@@ -760,6 +785,12 @@ public final class DiplomacyOffice {
         if (sender == null || responder == null) {
             mail.status = MailStatus.EXPIRED;
             return Result.fail("有一方已经不存在了，这封信作废");
+        }
+        boolean subjectPair = sender.vassalOf == responder.id || responder.vassalOf == sender.id;
+        if (subjectPair && (mail.type == MailType.PEACE || mail.type == MailType.ALLIANCE
+                || mail.type == MailType.BREAK_ALLIANCE)) {
+            mail.status = MailStatus.EXPIRED;
+            return Result.fail("双方已立下附庸关系，旧约作废");
         }
         switch (mail.type) {
             case PEACE -> {
@@ -800,15 +831,30 @@ public final class DiplomacyOffice {
                 return Result.ok("已接受解盟");
             }
             case VASSAL -> {
+                String conflict = vassalageConflict(sim, sender, responder);
+                if (conflict != null) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail(conflict);
+                }
                 responder.vassalOf = mail.fromPolityId;
                 lastTributeDay.put(responder.id, sim.day());
+                long pair = SimRules.stanceKey(sender.id, responder.id);
+                warStartDay.remove(pair);
+                sim.state.tensionSince.remove(pair);
+                sim.state.warDelay.remove(pair);
                 sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.VASSAL);
+                expireIndependenceWarnings(responder.id);
                 mail.status = MailStatus.ACCEPTED;
                 announce("🏳 " + responder.name + " 向 " + sender.name + " 称臣，每 "
                         + SimRules.VASSAL_TRIBUTE_DAYS + " 天上缴一次");
                 return Result.ok("已接受附庸：" + responder.name + " → " + sender.name);
             }
             case RELEASE_VASSAL -> {
+                boolean independence = isIndependenceMail(mail);
+                if (independence && !VassalIndependence.isAiVassalOf(sim, sender, responder)) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail("独立请求已失效");
+                }
                 // 谁附庸谁：递信那侧或收信那侧，总有一个的 vassalOf 指向另一个。
                 int vassalId = sender.vassalOf == responder.id ? sender.id
                         : (responder.vassalOf == sender.id ? responder.id : 0);
@@ -818,7 +864,16 @@ public final class DiplomacyOffice {
                 }
                 int overlordId = vassalId == sender.id ? responder.id : sender.id;
                 mail.status = MailStatus.ACCEPTED;
-                return releaseVassal(sim, vassalId, overlordId);
+                Result result = releaseVassal(sim, vassalId, overlordId);
+                if (independence && result.ok()) {
+                    startTruceBetween(sim, vassalId, overlordId);
+                    sim.emit(SimEventKind.VASSAL_INDEPENDENCE_GRANTED, vassalId, overlordId,
+                            SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_VASSAL_INDEPENDENCE_GRANTED,
+                            sender.name, responder.name);
+                    announce("🕊 " + sender.name + " 已获准独立，双方约定停战至第 "
+                            + peaceCooldownUntil(vassalId, overlordId) + " 天");
+                }
+                return result;
             }
             case THREAT -> {
                 mail.status = MailStatus.ACCEPTED;
@@ -862,6 +917,7 @@ public final class DiplomacyOffice {
         }
         vassal.vassalOf = 0;
         lastTributeDay.remove(vassalId);
+        expireReleaseRequests(vassalId, overlordId);
         if (sim.stance(vassalId, overlordId) == Stance.VASSAL) {
             sim.setStance(vassalId, overlordId, Stance.PEACE);
         }
@@ -885,14 +941,9 @@ public final class DiplomacyOffice {
         if (overlordId == targetId) {
             return Result.fail("不能要求自己当附庸");
         }
-        if (target.vassalOf == overlordId) {
-            return Result.fail(target.name + " 已经是你的附庸了");
-        }
-        if (target.vassalOf != 0) {
-            return Result.fail(target.name + " 已经是别国的附庸了");
-        }
-        if (overlord.vassalOf != 0) {
-            return Result.fail("附庸不能收附庸");
+        String conflict = vassalageConflict(sim, overlord, target);
+        if (conflict != null) {
+            return Result.fail(conflict);
         }
         int mine = overlord.totalTroops();
         int theirs = target.totalTroops();
@@ -907,7 +958,127 @@ public final class DiplomacyOffice {
         return Result.ok(overlord.name + " 要求 " + target.name + " 称臣（信 #" + mail.id + "）", mail);
     }
 
+    private String vassalageConflict(SandboxSim sim, Polity overlord, Polity target) {
+        if (target.vassalOf == overlord.id) {
+            return target.name + " 已经是你的附庸了";
+        }
+        if (target.vassalOf != 0) {
+            return target.name + " 已经是别国的附庸了";
+        }
+        if (overlord.vassalOf != 0) {
+            return "附庸不能收附庸";
+        }
+        Alliance alliance = allianceOf(overlord.id);
+        if (sim.stance(overlord.id, target.id) == Stance.ALLIANCE || (alliance != null && alliance.has(target.id))) {
+            return "双方仍有盟约，须先解除盟约才能称臣";
+        }
+        if (inTruce(overlord.id, target.id, sim.day())) {
+            return "双方仍在停战期，停战期满后才能要求称臣";
+        }
+        return null;
+    }
+
     // ---------------------------------------------------------------- 每日推进
+
+    /** 邮件的发信日和状态随存档保存。每轮 AI 外交复核仍待答的独立请求。 */
+    void updateVassalIndependence(SandboxSim sim) {
+        if (sim.state.polities.values().stream().noneMatch(polity -> polity.vassalOf != 0)) {
+            return;
+        }
+        Map<Integer, VassalIndependence.Pressure> candidates = VassalIndependence.candidates(sim);
+        Map<Integer, DiplomacyMail> latestNotices = new LinkedHashMap<>();
+        Set<Long> pendingReleaseRequests = new HashSet<>();
+        for (DiplomacyMail mail : mails) {
+            if (isIndependenceMail(mail)) {
+                if (!VassalIndependence.isAiVassalOf(sim, sim.polity(mail.fromPolityId), sim.polity(mail.toPolityId))) {
+                    if (mail.pending()) {
+                        mail.status = MailStatus.EXPIRED;
+                    }
+                    continue;
+                }
+                if (mail.pending() && !candidates.containsKey(mail.fromPolityId)) {
+                    mail.status = MailStatus.EXPIRED;
+                }
+                latestNotices.put(mail.fromPolityId, mail);
+            } else if (mail.type == MailType.RELEASE_VASSAL && mail.pending()) {
+                pendingReleaseRequests.add(SimRules.stanceKey(mail.fromPolityId, mail.toPolityId));
+            } else if (mail.type == MailType.VASSAL && mail.status == MailStatus.ACCEPTED) {
+                // 新一轮称臣重新协商。此前同一对王国的拒绝和预警到此为止。
+                DiplomacyMail earlier = latestNotices.get(mail.toPolityId);
+                if (earlier != null && earlier.toPolityId == mail.fromPolityId) {
+                    if (earlier.pending()) {
+                        earlier.status = MailStatus.EXPIRED;
+                    }
+                    latestNotices.remove(mail.toPolityId);
+                }
+            }
+        }
+
+        for (int vassalId : candidates.keySet()) {
+            VassalIndependence.Pressure pressure = candidates.get(vassalId);
+            DiplomacyMail notice = latestNotices.get(vassalId);
+            if (pressure == null) {
+                if (notice != null && notice.pending()) {
+                    notice.status = MailStatus.EXPIRED;
+                }
+                continue;
+            }
+            Polity vassal = sim.polity(vassalId);
+            Polity overlord = sim.polity(vassal.vassalOf);
+            long key = SimRules.stanceKey(vassal.id, overlord.id);
+            if (pendingReleaseRequests.contains(key)) {
+                continue;
+            }
+            boolean playerOverlord = VassalIndependence.isPlayerControlled(sim, overlord);
+            if (notice != null && notice.pending()) {
+                if (playerOverlord) {
+                    notice.note = INDEPENDENCE_PLAYER_NOTE;
+                } else if (INDEPENDENCE_AI_NOTE.equals(notice.note)
+                        && sim.day() - notice.createdDay >= INDEPENDENCE_WARNING_DAYS) {
+                    if (accept(sim, notice).ok()) {
+                        // 解除一层臣属会改变其下属的宗主与战时压力。后续请求按新局面复核。
+                        candidates = VassalIndependence.candidates(sim);
+                    }
+                }
+                continue;
+            }
+            if (notice != null && (notice.status == MailStatus.REJECTED || notice.status == MailStatus.COUNTERED
+                    || sim.day() - notice.createdDay < SimRules.MAIL_EXPIRE_DAYS)) {
+                continue;
+            }
+            DiplomacyMail warning = createMailAt(sim, vassal.id, overlord.id, MailType.RELEASE_VASSAL,
+                    MailStatus.PENDING, "");
+            warning.note = playerOverlord ? INDEPENDENCE_PLAYER_NOTE : INDEPENDENCE_AI_NOTE;
+            sim.emit(SimEventKind.VASSAL_INDEPENDENCE_WARNED, vassal.id, overlord.id,
+                    SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_VASSAL_INDEPENDENCE_WARNED,
+                    vassal.name, overlord.name);
+            announce("🕊 " + vassal.name + " 战事未平，" + pressure.description
+                    + "，向 " + overlord.name + " 请求和平独立");
+        }
+    }
+
+    private static boolean isIndependenceMail(DiplomacyMail mail) {
+        return mail.type == MailType.RELEASE_VASSAL
+                && (INDEPENDENCE_AI_NOTE.equals(mail.note) || INDEPENDENCE_PLAYER_NOTE.equals(mail.note));
+    }
+
+    private void expireIndependenceWarnings(int vassalId) {
+        for (DiplomacyMail mail : mails) {
+            if (mail.fromPolityId == vassalId && mail.pending() && isIndependenceMail(mail)) {
+                mail.status = MailStatus.EXPIRED;
+            }
+        }
+    }
+
+    private void expireReleaseRequests(int vassalId, int overlordId) {
+        long pair = SimRules.stanceKey(vassalId, overlordId);
+        for (DiplomacyMail mail : mails) {
+            if (mail.type == MailType.RELEASE_VASSAL && mail.pending()
+                    && SimRules.stanceKey(mail.fromPolityId, mail.toPolityId) == pair) {
+                mail.status = MailStatus.EXPIRED;
+            }
+        }
+    }
 
     /**
      * 每天跑一次（{@code SandboxSim.tick()} 里 ⑤ 之后、⑥ 之前）。做四件事：
@@ -920,16 +1091,30 @@ public final class DiplomacyOffice {
      */
     void dailyTick(SandboxSim sim) {
         long day = sim.day();
-        expireMails();
+        expireMails(sim);
         tickWarCountdowns(sim, day);
         tickAlliances(sim, day);
         tickTributes(sim, day);
         tickRenown(sim);
     }
 
-    private void expireMails() {
+    private void expireMails(SandboxSim sim) {
         for (DiplomacyMail mail : mails) {
-            if (mail.pending() && tickCount - mail.createdTick >= SimRules.REPLY_WINDOW_TICKS) {
+            if (!mail.pending()) {
+                continue;
+            }
+            if (isIndependenceMail(mail)) {
+                Polity overlord = sim.polity(mail.toPolityId);
+                if (!VassalIndependence.isAiVassalOf(sim, sim.polity(mail.fromPolityId), overlord)) {
+                    mail.status = MailStatus.EXPIRED;
+                    continue;
+                }
+                // AI 之间按模拟天复核。玩家仍按服务端 tick 的正常答复窗口处理。
+                if (INDEPENDENCE_AI_NOTE.equals(mail.note) && !VassalIndependence.isPlayerControlled(sim, overlord)) {
+                    continue;
+                }
+            }
+            if (tickCount - mail.createdTick >= SimRules.REPLY_WINDOW_TICKS) {
                 mail.status = MailStatus.EXPIRED;
             }
         }

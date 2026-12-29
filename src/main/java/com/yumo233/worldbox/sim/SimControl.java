@@ -22,6 +22,7 @@ import java.util.function.Predicate;
  * 客户端要这些数据时走的是活的模拟核心（{@code SimSyncService}），不是快照。</p>
  */
 public interface SimControl extends SimView {
+    NearbyActors nearby();
 
     /**
      * 建一个王国。
@@ -45,6 +46,12 @@ public interface SimControl extends SimView {
     /** 让这座城下次满足条件时分出一座新城（v0 主要走自动分城，这个是给玩家指令用的开关）。 */
     void orderExpand(int cityId);
 
+    /** 由本国合格母城派开拓队前往指定点或附近。调用方传入已确认归属的王国号。 */
+    ColonyOrderResult orderColony(int selfPolityId, int x, int z);
+
+    /** 由指定母城按正常资源与陆路门槛派开拓队。调用方负责验证操作权限。 */
+    ColonyOrderResult orderCityExpansion(int cityId);
+
     /**
      * 改这座城的城策（征兵 / 扩张 / 守城）。只换一个枚举，系数全在 {@link SimRules}；
      * 驻军会立刻按新系数重算一次，其余状态不动。
@@ -55,6 +62,12 @@ public interface SimControl extends SimView {
 
     /** 这座城的驻军全体变成一支军队，向目标城行军，到了就打。 */
     void orderAttack(int cityId, int targetCityId);
+
+    /**
+     * 用本国可调兵力攻打目标国。{@code targetCityId == 0} 时自动选城。
+     * 调用方传入已确认归属的王国号。拒绝原因由结果返回。
+     */
+    AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId);
 
     /**
      * 从城里抽兵单独成军（不带目标，原地待命）。v0 调试用，M3 的「派兵」也走它。
@@ -149,6 +162,9 @@ public interface SimControl extends SimView {
     /** (x,z) 处每回合的地形食物产量。地形在，随时可算。 */
     double foodYieldAt(int x, int z);
 
+    /** 查询城市和候选地块共享的灌溉、林地、岩矿条件。 */
+    SiteResources siteResourcesAt(int x, int z);
+
     /** 新城之间的最小间距（格）。 */
     int settleMinDistance();
 
@@ -167,6 +183,9 @@ public interface SimControl extends SimView {
     /** 距离下一次「跳天后自动结算」还剩几天；不在跳天中返回 0。 */
     int pendingJumpDays();
 
+    /** 取走至多 maxDays 天的排队进度。正式对局结束时清掉全部余量。 */
+    int takeJumpDays(int maxDays);
+
     /** 全局累计战斗场数（诊断读数）。 */
     int battleTotal();
 
@@ -184,6 +203,9 @@ public interface SimControl extends SimView {
 
     /** 玩家给某王国指定的殖民落点；没指定返回 {@code null}。 */
     SandboxSim.ColonyTarget colonyTarget();
+
+    /** 只读取指定王国的旧式分城落点。 */
+    SandboxSim.ColonyTarget colonyTarget(int polityId);
 
     /** 上一次分城用的是哪种落点（诊断读数）。 */
     SandboxSim.ColonyChoice lastExpansionChoice();
@@ -681,8 +703,11 @@ public interface SimControl extends SimView {
     /** 给某王国指定殖民落点（玩家手动点选）。 */
     void setColonyTarget(int polityId, int x, int z);
 
-    /** 取消玩家指定的殖民落点；本来就没有落点时是空操作。 */
+    /** 取消旧诊断接口所显示的最近一个殖民落点。 */
     void clearColonyTarget();
+
+    /** 只取消指定王国的旧式分城落点。 */
+    void clearColonyTarget(int polityId);
 
     /** 直接宣战（不校验停战期），返回是否真的改变。 */
     boolean declareWar(int polityA, int polityB);

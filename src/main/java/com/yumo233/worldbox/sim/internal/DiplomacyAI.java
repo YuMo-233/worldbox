@@ -42,15 +42,28 @@ final class DiplomacyAI {
             for (int j = i + 1; j < all.size(); j++) {
                 Polity a = all.get(i);
                 Polity b = all.get(j);
-                boolean playerPair = this.sim.isPlayerPolity(a.id) || this.sim.isPlayerPolity(b.id);
+                long key = SimRules.stanceKey(a.id, b.id);
+                Stance cur = this.state.stances.getOrDefault(key, Stance.PEACE);
+                if ((a.vassalOf != 0 || b.vassalOf != 0)
+                        && this.state.diplomacy.rootPolityOf(this.sim, a.id)
+                            == this.state.diplomacy.rootPolityOf(this.sim, b.id)) {
+                    if (cur == Stance.TENSION && this.state.tensionSince.containsKey(key)
+                            && this.state.diplomacy.warStartDay(a.id, b.id) < 0) {
+                        this.sim.setStance(a.id, b.id, Stance.PEACE);
+                    }
+                    continue;
+                }
+                boolean playerA = this.sim.isPlayerPolity(a.id);
+                boolean playerB = this.sim.isPlayerPolity(b.id);
+                // 两名君主各自决定结盟、宣战。现有战争和定时停战由外交结算照常推进。
+                if (playerA && playerB) continue;
+                boolean playerPair = playerA || playerB;
                 if (playerPair) {
                     proposeAllianceToPlayer(a, b);
                     if (!this.state.aiCanDeclareWarOnPlayer) {
                         continue; // 开关关：恢复 ADR 0020 v1，AI 不向玩家宣战
                     }
                 }
-                long key = SimRules.stanceKey(a.id, b.id);
-                Stance cur = this.state.stances.getOrDefault(key, Stance.PEACE);
                 if (cur == Stance.WAR || cur == Stance.ALLIANCE || cur == Stance.VASSAL) {
                     continue;
                 }
@@ -102,6 +115,7 @@ final class DiplomacyAI {
                 this.state.warDelay.put(key, delay);
             }
         }
+        this.state.diplomacy.updateVassalIndependence(this.sim);
     }
 
     /**
@@ -277,7 +291,7 @@ final class DiplomacyAI {
         return false;
     }
 
-void updateAiArmies(SandboxSim sim) { for (Polity polity : sim.state.polities.values()) { if (sim.isPlayerPolity(polity.id)) { continue; } if (polity.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) { continue; } Long lastAttack = sim.state.lastAttackDay.get(polity.id); if (lastAttack != null && sim.state.day - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) { continue; } City source = null; for (int id : polity.cityIds) { City c = sim.state.cities.get(id); if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) { continue; } if (!SimRules.allowsAutoAttack(c.policy)) { continue; } if (sim.countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) { continue; } if (source == null || c.troops > source.troops) { source = c; } } if (source == null) { continue; } City target = null; long bestDist = Long.MAX_VALUE; for (Polity other : sim.state.polities.values()) { if (other.id == polity.id) { continue; } if (sim.stance(polity.id, other.id) != Stance.WAR) { continue; } for (int id : other.cityIds) { City c = sim.state.cities.get(id); if (c == null) { continue; } long d = sim.squaredDistance(source.x, source.z, c.x, c.z); if (d < bestDist) { bestDist = d; target = c; } } } if (target == null) { continue; } Army army = new Army(sim.state.nextArmyId++, source.polityId, source.id, source.x, source.z, source.troops, target.id); sim.state.armies.put(army.id, army); source.troops = 0; sim.state.lastAttackDay.put(polity.id, sim.state.day); } }
+void updateAiArmies(SandboxSim sim) { for (Polity polity : sim.state.polities.values()) { if (sim.isPlayerPolity(polity.id)) { continue; } if (polity.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) { continue; } Long lastAttack = sim.state.lastAttackDay.get(polity.id); if (lastAttack != null && sim.state.day - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) { continue; } City source = null; for (int id : polity.cityIds) { City c = sim.state.cities.get(id); if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) { continue; } if (sim.expansion.newColonyMustMature(c) || !SimRules.allowsAutoAttack(c.policy)) { continue; } if (sim.countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) { continue; } if (source == null || c.troops > source.troops) { source = c; } } if (source == null) { continue; } City target = null; long bestDist = Long.MAX_VALUE; for (Polity other : sim.state.polities.values()) { if (other.id == polity.id) { continue; } if (sim.stance(polity.id, other.id) != Stance.WAR) { continue; } for (int id : other.cityIds) { City c = sim.state.cities.get(id); if (c == null) { continue; } long d = sim.squaredDistance(source.x, source.z, c.x, c.z); if (d < bestDist) { bestDist = d; target = c; } } } if (target == null) { continue; } Army army = new Army(sim.state.nextArmyId++, source.polityId, source.id, source.x, source.z, source.troops, target.id); sim.state.armies.put(army.id, army); source.troops = 0; sim.state.lastAttackDay.put(polity.id, sim.state.day); } }
 void recomputePolityTroops(SandboxSim sim) { for (Polity polity : sim.state.polities.values()) { polity.troops = 0; } for (City city : sim.state.cities.values()) { Polity owner = sim.state.polities.get(city.polityId); if (owner != null) { owner.troops += city.troops; } } }
 boolean isAtWar(SandboxSim sim, int polityId) { if (polityId == 0) { return false; } for (Polity other : sim.state.polities.values()) { if (other.id == polityId) { continue; } if (sim.stance(polityId, other.id) == Stance.WAR) { return true; } } return false; }
 }

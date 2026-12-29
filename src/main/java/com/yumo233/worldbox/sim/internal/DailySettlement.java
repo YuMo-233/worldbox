@@ -24,13 +24,14 @@ final class DailySettlement {
     void tick() {
         this.state.day++;
         this.state.lastAdvanceMillis = System.currentTimeMillis();
+        RoyalSuccession.beginDay(this.sim);
 
         // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
         this.sim.updateTruces();
         // ⓪b 战争超时（item 310）：拖太久还没打出结果就按僵持和谈收场，别让两国永远挂在 WAR
         this.sim.expireWars();
 
-        // ① 先收粮，再跨城赈济，最后按实际余粮结算人口。
+        // ① 先收粮、跨城赈济，再迁徙并结清人口。
         this.sim.dayLedger.settleCities();
 
         // ①b 环境危害（Item 435）：读方块危险格，按显式规则表扣模拟血 / 死亡。
@@ -40,7 +41,11 @@ final class DailySettlement {
         // ② 驻军重算（要扣掉在外行军的兵，避免一支兵算两次）
         Map<Integer, Integer> outStrength = new LinkedHashMap<>();
         for (Army army : this.state.armies.values()) {
-            outStrength.merge(army.homeCityId, army.strength, Integer::sum);
+            City home = this.state.cities.get(army.homeCityId);
+            // 城池易主后，原籍城编号仍可能留在旧军上。
+            if (home != null && home.polityId == army.polityId) {
+                outStrength.merge(home.id, army.strength, Integer::sum);
+            }
         }
         for (City city : this.state.cities.values()) {
             int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
@@ -101,6 +106,8 @@ final class DailySettlement {
         // 模拟层只决定「哪天、哪种、落在哪座城」，排在队列里；落地（收人 / 记事件）由上帝侧
         // 在下一个 tick 里用玩家放灾的同一条入口做。排在 ⑩ 之前，是为了让当天的灾害数已经定下来。
         this.sim.autoDisasters.tick(this.sim, this.state.day);
+
+        RoyalSuccession.settle(this.sim);
 
         // ⑩ 成就与终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
         // 同一天里不会判到半截状态。

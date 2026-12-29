@@ -11,9 +11,11 @@ import java.util.Set;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
@@ -23,6 +25,7 @@ import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SiteResources;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
@@ -83,7 +86,9 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.playerPolityId = 0;
     }
     public double foodYieldAt(int x, int z) { return config.terrain().foodYield(x, z); }
+    @Override public SiteResources siteResourcesAt(int x, int z) { return config.terrain().siteResources(x, z); }
     @Override public long day() { return this.state.day; }
+    @Override public com.yumo233.worldbox.sim.NearbyActors nearby() { return state.nearby; }
     @Override public int size() { return config.size(); }
 
     // ---------------------------------------------------------------- 世界域（海洋外扩）
@@ -160,6 +165,12 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public int foundPolity(String name, int colorArgb) { return this.state.diplomacy.foundPolity(this, name, colorArgb); }
     @Override public int foundCity(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, true); }
     @Override public void orderExpand(int cityId) { expansion.orderExpand(this, cityId); }
+    @Override public ColonyOrderResult orderColony(int selfPolityId, int x, int z) {
+        return this.expansion.orderColony(selfPolityId, x, z);
+    }
+    @Override public ColonyOrderResult orderCityExpansion(int cityId) {
+        return this.expansion.orderCityExpansion(cityId);
+    }
     public record ColonyTarget(int polityId, int x, int z, long setDay) { }
     public enum ColonyChoice {
         
@@ -182,18 +193,27 @@ public final class SandboxSim implements SimView, SimControl {
     public void setColonyTarget(int polityId, int x, int z) { this.site.setColonyTarget(polityId, x, z); }
     public void clearColonyTarget() { this.site.clearColonyTarget(); }
     public ColonyTarget colonyTarget() { return this.site.colonyTarget(); }
+    @Override public void clearColonyTarget(int polityId) { this.state.colonyTargets.remove(polityId); }
+    @Override public ColonyTarget colonyTarget(int polityId) { return this.state.colonyTargets.get(polityId); }
     public ColonyChoice lastExpansionChoice() { return this.site.lastExpansionChoice(); }
     public String lastColonyReject() { return this.site.lastColonyReject(); }
     public long lastColonyRejectDay() { return this.site.lastColonyRejectDay(); }
     String colonyRejectReason(City city, int x, int z) { return this.site.colonyRejectReason(city, x, z); }
     public void setCityPolicy(int cityId, CityPolicy policy) { site.setCityPolicy(this, cityId, policy); }
     @Override public void orderAttack(int cityId, int targetCityId) { army.orderAttack(this, cityId, targetCityId); }
+    @Override public AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
+        return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);
+    }
     @Override public int spawnArmy(int cityId, int strength) { return army.spawnArmy(this, cityId, strength); }
     public void orderArmy(int armyId, int targetCityId) { army.orderArmy(this, armyId, targetCityId); }
     @Override public void setSpeed(int speed) { loop.setSpeed(this, speed); }
     @Override public List<CityGrowth> drainGrowth() { return this.loop.daily.drainGrowth(this); }
     @Override public List<Battle> drainBattles() { return army.drainBattles(this); }
-    @Override public void resetToEmpty() { codec.resetToEmpty(this); }
+    @Override public void resetToEmpty() {
+        this.state.nearby.clear();
+        this.state.royalSuccession.clear();
+        this.codec.resetToEmpty(this);
+    }
     @Override
     public boolean removePolity(int polityId) {
         Polity polity = this.state.polities.get(polityId);
@@ -205,6 +225,7 @@ public final class SandboxSim implements SimView, SimControl {
             this.state.cities.remove(cityId);
             this.state.residentsByCity.remove(cityId);
             this.state.lastExpandDay.remove(cityId);
+            this.state.newColonies.remove(cityId);
             this.state.expandRequested.remove(cityId);
         }
         for (int otherId : new ArrayList<>(this.state.polities.keySet())) {
@@ -235,16 +256,15 @@ public final class SandboxSim implements SimView, SimControl {
         }
         this.state.lastAttackDay.remove(polityId);
         this.state.pendingEliminations.remove(polityId);
-        if (this.state.colonyTarget != null && this.state.colonyTarget.polityId() == polityId) {
-            this.state.colonyTarget = null;
-        }
+        this.state.colonyTargets.remove(polityId);
         this.state.battleQueue.removeIf(battle -> battle.attackerPolityId() == polityId
                 || battle.defenderPolityId() == polityId);
         polity.cityIds.clear();
         this.state.polities.remove(polityId);
+        this.army.pruneOrders();
         return true;
     }
-    @Override public void restoreState(SimStateRecord state) { this.codec.restoreState(state); }
+    @Override public void restoreState(SimStateRecord state) { this.state.nearby.clear(); this.codec.restoreState(state); }
     public static final int SCORE_PER_CITY = 100;
     public static final int GREAT_CITY_POPULATION = 1000;
     static final int CHRONICLE_ROWS = 60;
@@ -334,8 +354,8 @@ public final class SandboxSim implements SimView, SimControl {
     public static int daysForTicks(int speed, long ticks) { if (speed <= 0 || ticks <= 0L) { return 0; } return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X); }
     public int pendingJumpDays() { return this.state.pendingJumpDays; }
      public void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
-     public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
-    public void tick() { this.loop.tick(); }
+     @Override public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
+    public void tick() { state.nearby.advance(this); this.loop.tick(); }
     /** Item 435：日结环境危害扫描（读方块危害 → 按规则扣血/死亡）。 */
     void applyEnvironmentalHazards() { this.hazard.dailySweep(); }
     void updateCityDaily(City city) { this.dayLedger.updateCityDaily(city); }
@@ -353,13 +373,27 @@ public final class SandboxSim implements SimView, SimControl {
     void updateAiDiplomacy() { this.aiDiplomacy.updateAiDiplomacy(); }
     public void setAllianceLog(java.util.function.Consumer<String> sink) { this.state.allianceLog = sink == null ? line -> { } : sink; }
     public void recordAllianceFormed(String a, String b, String via) { this.state.allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, this.state.day)); }
-     void updateAiArmies() { aiDiplomacy.updateAiArmies(this); }
+    void updateAiArmies() {
+        this.army.dispatchPendingAttacks();
+        this.aiDiplomacy.updateAiArmies(this);
+    }
      void recomputePolityTroops() { aiDiplomacy.recomputePolityTroops(this); }
      boolean isAtWar(int polityId) { return aiDiplomacy.isAtWar(this, polityId); }
-    boolean isPlayerPolity(int polityId) { return this.state.playerPolityId != 0 && this.state.playerPolityId == polityId; }
+    boolean isPlayerPolity(int polityId) {
+        return polityId != 0 && (this.state.playerPolityId == polityId || this.state.playerPolities.containsValue(polityId));
+    }
      int countArmiesFrom(int cityId) { return army.countArmiesFrom(this, cityId); }
     City requireCity(int cityId) { City city = this.state.cities.get(cityId); if (city == null) { throw new IllegalArgumentException("城 #" + cityId + " 不存在"); } return city; }
-    int foundCityInternal(int polityId, int x, int z, int population, String name, boolean enforceSpacing) { int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing); City city = this.state.cities.get(id); if (city != null) { city.pass = SimRules.isPassTile(this.config.terrain(), x, z); } return id; }
+    int foundCityInternal(int polityId, int x, int z, int population, String name, boolean enforceSpacing) {
+        return foundCityInternal(polityId, x, z, population, name, enforceSpacing, 0);
+    }
+
+    int foundCityInternal(int polityId, int x, int z, int population, String name, boolean enforceSpacing,
+                          int expeditionArmyId) {
+        int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing, expeditionArmyId);
+        this.state.cities.get(id).pass = SimRules.isPassTile(this.config.terrain(), x, z);
+        return id;
+    }
     public int formAlliance(int polityA, int polityB) { return this.state.diplomacy.formAlliance(this, polityA, polityB); }
      boolean raiseAllianceLevel(int polityId) { return this.state.diplomacy.raiseAllianceLevel(this, polityId); }
     public boolean aiCanDeclareWarOnPlayer() { return this.state.aiCanDeclareWarOnPlayer; }
@@ -380,7 +414,13 @@ public final class SandboxSim implements SimView, SimControl {
      void expireWars() { this.state.diplomacy.expireWars(this); }
     @Override public WarState warState(int polityA, int polityB) { if (polityA == polityB || polityA <= 0 || polityB <= 0) { return null; } return this.state.warStates.get(SimRules.stanceKey(polityA, polityB)); }
     @Override public int manpowerDebtOf(int cityId) { return this.state.manpowerDebt.getOrDefault(cityId, 0); }
-     void flushEliminations() { this.state.diplomacy.flushEliminations(this); }
+    void flushEliminations() {
+        if (!this.state.pendingEliminations.isEmpty()) {
+            this.state.diplomacy.flushEliminations(this);
+            this.state.colonyTargets.keySet().retainAll(this.state.polities.keySet());
+            this.army.pruneOrders();
+        }
+    }
      void notePopulationMilestones(City city, int populationBefore) { dayLedger.notePopulationMilestones(this, city, populationBefore); }
     void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) { this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params)); }
     @Override public void recordAreaSelection(int x0, int z0, int x1, int z1) {

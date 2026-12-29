@@ -1,11 +1,13 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
@@ -33,60 +35,130 @@ final class ArmyService {
         if (this.state.armies.isEmpty()) {
             return;
         }
-        // 先收集要删的 id，避免遍历中改 map（确定性：按 id 升序删）
-        List<Integer> dead = null;
-        for (Army army : this.state.armies.values()) {
-            if (army.strength <= 0) {
-                if (dead == null) {
-                    dead = new ArrayList<>();
-                }
-                dead.add(army.id);
-                continue;
-            }
-            if (army.targetCityId == 0) {
-                continue; // 原地待命
-            }
-            City target = this.state.cities.get(army.targetCityId);
-            if (target == null) {
-                army.targetCityId = 0;
-                army.marching = false;
-                continue;
-            }
-            if (army.x == target.x && army.z == target.z) {
-                army.marching = false;
-                resolveBattle(army, target);
-                if (army.strength <= 0) {
-                    if (dead == null) {
-                        dead = new ArrayList<>();
+        this.state.armies.values().removeIf(army -> army.strength <= 0);
+        pruneArmyOrders();
+        if (this.state.armies.values().stream().noneMatch(army -> army.targetCityId != 0 || army.settling)) {
+            return;
+        }
+        List<Army> armies = new ArrayList<>(this.state.armies.values());
+        armies.sort(Comparator.comparingInt(army -> army.id));
+        ArmyEncounters encounters = new ArmyEncounters(this, this.state);
+        for (int step = 0; step < this.state.marchSpeed; step++) {
+            List<ArmyEncounters.Step> moves = new ArrayList<>(armies.size());
+            boolean hasOrder = false;
+            for (Army army : armies) {
+                if (army.strength > 0) {
+                    if (army.settling && !encounters.fought(army)) {
+                        SiteSelector.Point next = this.sim.expansion.nextColonyStep(army);
+                        if (army.settling) {
+                            hasOrder = true;
+                            moves.add(next == null ? new ArmyEncounters.Step(army, null)
+                                    : new ArmyEncounters.Step(army, null, army.x, army.z, next.x(), next.z()));
+                            continue;
+                        }
                     }
-                    dead.add(army.id);
-                }
-                continue;
-            }
-            // 行军：Chebyshev 距离，一天最多走 marchSpeed 格（斜着也算一格）。
-            // 一天只打一仗：到城下就结算并停下，剩下的步子留到明天（接敌天数 ≈ 城距 / 速度）。
-            for (int step = 0; step < this.state.marchSpeed && army.strength > 0; step++) {
-                army.marching = true;
-                army.x += Integer.signum(target.x - army.x);
-                army.z += Integer.signum(target.z - army.z);
-                if (army.x == target.x && army.z == target.z) {
-                    army.marching = false;
-                    resolveBattle(army, target);
-                    break;
+                    City target = targetFor(army);
+                    if (encounters.fought(army)) {
+                        target = null;
+                    }
+                    hasOrder |= target != null;
+                    moves.add(new ArmyEncounters.Step(army, target));
                 }
             }
-            if (army.strength <= 0) {
-                if (dead == null) {
-                    dead = new ArrayList<>();
+            if (!hasOrder) {
+                break;
+            }
+            if (step == 0) {
+                encounters.resolve(moves, ArmyEncounters.Phase.START);
+            }
+            encounters.resolve(moves, ArmyEncounters.Phase.MIDPOINT);
+            for (var move : moves) {
+                Army army = move.army();
+                if (move.moves() && !encounters.fought(army)) {
+                    army.x = move.toX();
+                    army.z = move.toZ();
+                    army.marching = true;
+                    if (army.settling) {
+                        this.sim.expansion.movedColony(army);
+                    }
                 }
-                dead.add(army.id);
+            }
+            encounters.resolve(moves, ArmyEncounters.Phase.END);
+            for (var move : moves) {
+                Army army = move.army();
+                if (army.strength <= 0) {
+                    continue;
+                }
+                if (army.settling && !encounters.fought(army)) {
+                    this.sim.expansion.settleColonyArrival(army);
+                    continue;
+                }
+                if (move.target() == null) {
+                    continue;
+                }
+                City target = targetFor(army);
+                if (target != null && army.x == target.x && army.z == target.z) {
+                    if (army.reinforcing) {
+                        // 援军到城即驻防，即使在抵达时交过战。
+                        hold(army);
+                    } else if (!encounters.fought(army) && !encounters.screens(army, target)) {
+                        army.marching = false;
+                        resolveBattle(army, target);
+                    }
+                }
             }
         }
-        if (dead != null) {
-            for (int id : dead) {
-                this.state.armies.remove(id);
-            }
+        this.state.armies.values().removeIf(army -> army.strength <= 0);
+        pruneArmyOrders();
+        // 当日战后停战或易主也要立即反映在存档和指挥读回里。
+        this.state.armies.values().forEach(this::targetFor);
+    }
+
+    private City targetFor(Army army) {
+        if (army.targetCityId == 0) {
+            return null;
         }
+        City target = this.state.cities.get(army.targetCityId);
+        Integer enemy = this.state.orderedEnemyByArmy.get(army.id);
+        if (enemy != null && (target == null || target.polityId != enemy
+                || this.sim.stance(army.polityId, enemy) != Stance.WAR
+                || attackBlocked(army.polityId, enemy) != null)) {
+            this.state.orderedEnemyByArmy.remove(army.id);
+            hold(army);
+            return null;
+        }
+        if (target != null && (army.reinforcing ? target.polityId == army.polityId
+                : !blocksAttack(army.polityId, target.polityId))) {
+            return target;
+        }
+        hold(army);
+        return null;
+    }
+
+    private static void hold(Army army) {
+        army.targetCityId = 0;
+        army.marching = false;
+        army.reinforcing = false;
+    }
+
+    boolean canFightInField(int first, int second) {
+        return this.sim.stance(first, second) == Stance.WAR && !blocksAttack(first, second);
+    }
+
+    private boolean blocksAttack(int from, int to) {
+        if (from == to) {
+            return false; // 老军令遇到已被友军占下的城，仍按既有规则并入。
+        }
+        if (this.state.pendingEliminations.containsKey(from) || this.state.pendingEliminations.containsKey(to)) {
+            return true;
+        }
+        Stance stance = this.sim.stance(from, to);
+        if (stance == Stance.TRUCE || stance == Stance.ALLIANCE || stance == Stance.VASSAL
+                || this.sim.isInTruce(from, to)) {
+            return true;
+        }
+        Alliance alliance = this.state.diplomacy.allianceOf(from);
+        return alliance != null && alliance == this.state.diplomacy.allianceOf(to);
     }
 
     /**
@@ -127,8 +199,8 @@ final class ArmyService {
 
         Random rng = new Random(SimRules.mix(config.seed(), this.state.day, target.x, target.z));
 
-        double attackJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
-        double defendJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
+        double attackJitter = jitter(rng);
+        double defendJitter = jitter(rng);
 
         // 顺序固定：先 jitter、再乘联盟加成；NONE 时两个乘数都是 1.0，等价于旧公式
         double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
@@ -138,28 +210,16 @@ final class ArmyService {
                 * strategicAlertFactor(target, army)
                 * (target.pass ? 1.0d + SimRules.PASS_DEFENSE_BONUS : 1.0d);
 
-        int attackerLosses;
-        int defenderLosses;
-        if (attack >= defense) {
-            // 攻方占优：守方损失按攻守比例放大，攻方按比例减少
-            double share = attack + defense <= 0.0d ? 1.0d : defense / (attack + defense);
-            attackerLosses = (int) Math.round(army.strength * share * 0.5d);
-            defenderLosses = target.troops;
-        } else {
-            double share = attack + defense <= 0.0d ? 0.0d : attack / (attack + defense);
-            attackerLosses = army.strength;
-            defenderLosses = (int) Math.round(target.troops * share * 0.5d);
-        }
-        // 至少掉 1 兵、至多掉光
-        attackerLosses = SandboxSim.clamp(attackerLosses, 0, army.strength);
-        defenderLosses = SandboxSim.clamp(defenderLosses, 0, target.troops);
+        Losses losses = casualties(army.strength, target.troops, attack, defense);
+        int attackerLosses = losses.attacker();
+        int defenderLosses = losses.defender();
 
         army.strength -= attackerLosses;
         target.troops -= defenderLosses;
 
         // item 310：阵亡的兵不再「第二天按人口白捡回来」——记成欠账，每天只补一小部分。
-        // 攻方记在出发城，守方记在被攻的城；城池易主前记，跟着城一起走。
-        this.sim.addManpowerDebt(army.homeCityId, attackerLosses);
+        // 攻方记在仍归本国的出发城，守方在城池易主前记在被攻城。
+        addArmyLosses(army, attackerLosses);
         this.sim.addManpowerDebt(target.id, defenderLosses);
 
         // 守城兵是从百姓里抽的：阵亡的兵带走一批人口（契约 §6 要求「败方人口减少」）。
@@ -184,23 +244,65 @@ final class ArmyService {
                     SimEvent.KEY_CITY_CAPTURED,
                     target.name, this.sim.polityName(attackerPolity), this.sim.polityName(defenderPolity));
         }
-        Battle battle = new Battle(attackerPolity, defenderPolity, target.x, target.z,
-                attackerLosses, defenderLosses, captured);
-        this.state.battleQueue.add(battle);
+        recordBattle(new Battle(attackerPolity, defenderPolity, target.x, target.z,
+                attackerLosses, defenderLosses, captured));
         // item 104：发一条战斗事件，客户端拿它在战场上撒 10 秒血迹（破城再补一簇火）
         this.sim.emit(SimEventKind.BATTLE, attackerPolity, defenderPolity, target.x, target.z,
                 SimEvent.KEY_BATTLE, attackerLosses, defenderLosses, captured ? "1" : "0");
+
+        // item 310：一场仗打完不自动停战 —— 战争按「征服 / 守方投降 / 攻方打不动 / 僵持」多回合推进
+        this.sim.settleBattleWar(attackerPolity, defenderPolity, captured,
+                attackerLosses, defenderLosses,
+                army.strength + attackerLosses, target.troops + defenderLosses);
+    }
+
+    void resolveFieldBattle(Army attacker, Army defender, int x, int z) {
+        Random rng = new Random(SimRules.mix(this.config.seed(), this.state.day, x, z));
+        double attack = attacker.strength * jitter(rng) * allianceBonusesOf(attacker.polityId).attackMultiplier();
+        double defense = defender.strength * jitter(rng) * allianceBonusesOf(defender.polityId).defenseMultiplier();
+        Losses losses = casualties(attacker.strength, defender.strength, attack, defense);
+        attacker.strength -= losses.attacker();
+        defender.strength -= losses.defender();
+        addArmyLosses(attacker, losses.attacker());
+        addArmyLosses(defender, losses.defender());
+        recordBattle(new Battle(attacker.polityId, defender.polityId, x, z,
+                losses.attacker(), losses.defender(), false));
+        this.sim.emit(SimEventKind.BATTLE, attacker.polityId, defender.polityId, x, z,
+                SimEvent.KEY_FIELD_BATTLE, losses.attacker(), losses.defender());
+    }
+
+    private void addArmyLosses(Army army, int losses) {
+        City home = this.state.cities.get(army.homeCityId);
+        if (home != null && home.polityId == army.polityId) {
+            this.sim.addManpowerDebt(home.id, losses);
+        }
+    }
+
+    private static double jitter(Random rng) {
+        return 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
+    }
+
+    private static Losses casualties(int attackers, int defenders, double attack, double defense) {
+        if (attack >= defense) {
+            double share = attack + defense <= 0.0d ? 1.0d : defense / (attack + defense);
+            int losses = SandboxSim.clamp((int) Math.round(attackers * share * 0.5d), 0, attackers);
+            return new Losses(losses, defenders);
+        }
+        double share = attack + defense <= 0.0d ? 0.0d : attack / (attack + defense);
+        int losses = SandboxSim.clamp((int) Math.round(defenders * share * 0.5d), 0, defenders);
+        return new Losses(attackers, losses);
+    }
+
+    private record Losses(int attacker, int defender) {}
+
+    private void recordBattle(Battle battle) {
+        this.state.battleQueue.add(battle);
         // 历史只留最近若干场，调试指令抄日志用；不影响队列语义
         this.state.battleTotal++;
         if (this.state.battleHistory.size() >= SandboxSim.BATTLE_HISTORY_LIMIT) {
             this.state.battleHistory.remove(0);
         }
         this.state.battleHistory.add(battle);
-
-        // item 310：一场仗打完不自动停战 —— 战争按「征服 / 守方投降 / 攻方打不动 / 僵持」多回合推进
-        this.sim.settleBattleWar(attackerPolity, defenderPolity, captured,
-                attackerLosses, defenderLosses,
-                army.strength + attackerLosses, target.troops + defenderLosses);
     }
 
     /**
@@ -261,11 +363,232 @@ final class ArmyService {
         }
     }
 
-public void orderAttack(SandboxSim sim, int cityId, int targetCityId) { City from = sim.requireCity(cityId); City target = sim.requireCity(targetCityId); if (from.id == target.id) { throw new IllegalArgumentException("不能打自己：城 #" + cityId); } if (from.polityId == target.polityId) { throw new IllegalArgumentException("同国不相攻：城 #" + cityId + " 与 #" + targetCityId + " 都属于国 " + from.polityId); } if (sim.countArmiesFrom(cityId) >= SimRules.MAX_ARMIES_PER_CITY) { throw new IllegalArgumentException("城 #" + cityId + " 已经有军队在外了"); } if (sim.isInTruce(from.polityId, target.polityId)) { throw new IllegalArgumentException("王国 " + from.polityId + " 与 " + target.polityId + " 还在停战期（第 " + sim.state.diplomacy.truceUntilDay(from.polityId, target.polityId) + " 天才结束），不能出兵"); } if (from.troops < SimRules.ATTACK_MIN_STRENGTH) { throw new IllegalArgumentException("城 #" + cityId + " 驻军只有 " + from.troops + "，少于出兵下限 " + SimRules.ATTACK_MIN_STRENGTH); } Army army = new Army(sim.state.nextArmyId++, from.polityId, from.id, from.x, from.z, from.troops, targetCityId); sim.state.armies.put(army.id, army); from.troops = 0; sim.state.lastAttackDay.put(from.polityId, sim.state.day); }
+    record PendingAttack(int selfPolityId, int targetPolityId, int targetCityId, long warStartDay) {}
+
+    private record AttackChoice(City source, City target, int strength, int distance) {
+        AttackOrderResult result(int armyId, boolean declaredWar, long warStartDay) {
+            return new AttackOrderResult(true, "", source.id, source.name, target.id, target.name,
+                    armyId, strength, distance, declaredWar, warStartDay);
+        }
+    }
+
+    AttackOrderResult orderPolityAttack(int self, int enemy, int targetCityId) {
+        String blocked = attackBlocked(self, enemy);
+        if (blocked != null) {
+            return AttackOrderResult.refused(blocked);
+        }
+        if (targetCityId != 0 && !hasExpectedOwner(targetCityId, enemy)) {
+            return AttackOrderResult.refused("指定城不存在或已易主，请重新选择目标王国的城");
+        }
+        Stance stance = this.sim.stance(self, enemy);
+        long warStartDay = this.state.diplomacy.warStartDay(self, enemy);
+        PendingAttack pending = this.state.pendingAttacks.get(self);
+        if (pending != null && (pending.targetPolityId() != enemy || pending.targetCityId() != targetCityId)) {
+            return AttackOrderResult.refused("本国已有一条待出兵军令，开战结算后才能再次安排");
+        }
+        AttackChoice choice = chooseAttack(self, enemy, targetCityId);
+        if (choice == null) {
+            return AttackOrderResult.refused("目标国无可攻城市，或本国无可出兵城市。出兵至少 "
+                    + SimRules.ATTACK_MIN_STRENGTH + " 人，须留守军，守城档及已有军队在外的城市不参与代选");
+        }
+        if (this.state.nextArmyId == Integer.MAX_VALUE) {
+            return AttackOrderResult.refused("军队编号已经用尽");
+        }
+        if (stance == Stance.WAR) {
+            this.state.pendingAttacks.remove(self);
+            return choice.result(launchOrderedAttack(choice), false, -1L);
+        }
+        if (stance == Stance.TENSION && warStartDay < this.state.day) {
+            return AttackOrderResult.refused("双方正在备战，等待正式开战后才能安排出兵");
+        }
+        boolean declared = false;
+        if (stance != Stance.TENSION) {
+            var result = this.state.diplomacy.declareWar(this.sim, self, enemy);
+            if (!result.ok()) {
+                return AttackOrderResult.refused(result.message());
+            }
+            declared = true;
+            warStartDay = this.state.diplomacy.warStartDay(self, enemy);
+        }
+        this.state.pendingAttacks.put(self, new PendingAttack(self, enemy, targetCityId, warStartDay));
+        return choice.result(0, declared, warStartDay);
+    }
+
+    void dispatchPendingAttacks() {
+        var iterator = this.state.pendingAttacks.values().iterator();
+        while (iterator.hasNext()) {
+            PendingAttack order = iterator.next();
+            int self = order.selfPolityId();
+            int enemy = order.targetPolityId();
+            if (attackBlocked(self, enemy) != null
+                    || order.targetCityId() != 0 && !hasExpectedOwner(order.targetCityId(), enemy)) {
+                iterator.remove();
+                continue;
+            }
+            Stance stance = this.sim.stance(self, enemy);
+            if (stance == Stance.TENSION && this.state.diplomacy.warStartDay(self, enemy) == order.warStartDay()) {
+                continue;
+            }
+            iterator.remove();
+            if (stance == Stance.WAR && this.state.day >= order.warStartDay() && this.state.nextArmyId != Integer.MAX_VALUE) {
+                AttackChoice choice = chooseAttack(self, enemy, order.targetCityId());
+                if (choice != null) {
+                    launchOrderedAttack(choice);
+                }
+            }
+        }
+    }
+
+    void pruneOrders() {
+        this.state.pendingAttacks.values().removeIf(order -> !this.state.polities.containsKey(order.selfPolityId())
+                || !this.state.polities.containsKey(order.targetPolityId()));
+        pruneArmyOrders();
+    }
+
+    private void pruneArmyOrders() {
+        this.state.orderedEnemyByArmy.keySet().retainAll(this.state.armies.keySet());
+        this.state.colonyExpeditions.keySet().retainAll(this.state.armies.keySet());
+    }
+
+    private boolean hasExpectedOwner(int cityId, int enemy) {
+        City city = this.state.cities.get(cityId);
+        return city != null && city.polityId == enemy;
+    }
+
+    private String attackBlocked(int self, int enemy) {
+        if (this.state.ending != null) {
+            return "本局已经结束";
+        }
+        if (self == enemy) {
+            return "不能攻打本国";
+        }
+        if (!this.state.polities.containsKey(self) || !this.state.polities.containsKey(enemy)
+                || this.state.pendingEliminations.containsKey(self) || this.state.pendingEliminations.containsKey(enemy)) {
+            return "本国或目标王国不存在或已失去领地";
+        }
+        Stance stance = this.sim.stance(self, enemy);
+        if (stance == Stance.TRUCE || this.sim.isInTruce(self, enemy)) {
+            return "双方仍在停战期，不能出兵";
+        }
+        if (stance == Stance.VASSAL || this.state.diplomacy.rootPolityOf(this.sim, self)
+                == this.state.diplomacy.rootPolityOf(this.sim, enemy)) {
+            return "双方属于同一宗主与附庸关系，不能相攻";
+        }
+        Alliance alliance = this.state.diplomacy.allianceOf(self);
+        if (stance == Stance.ALLIANCE || alliance != null && alliance.has(enemy)) {
+            return "目标国是盟友，不能出兵";
+        }
+        return null;
+    }
+
+    private AttackChoice chooseAttack(int self, int enemy, int targetCityId) {
+        Polity attacker = this.state.polities.get(self);
+        Polity defender = this.state.polities.get(enemy);
+        List<City> targets = (targetCityId == 0 ? defender.cityIds.stream() : java.util.stream.Stream.of(targetCityId))
+                .map(this.state.cities::get).filter(city -> city != null && city.polityId == enemy).toList();
+        AttackChoice best = null;
+        double bestDefense = Double.POSITIVE_INFINITY;
+        for (int sourceId : attacker.cityIds) {
+            City source = this.state.cities.get(sourceId);
+            if (source == null || source.polityId != self || this.sim.expansion.newColonyMustMature(source)) {
+                continue;
+            }
+            int available = this.sim.aiDiplomacy.dispatchableTroops(source);
+            // 至少留三人，兵多时留约三分之一。
+            int strength = available - (int) Math.max(3L, (available + 2L) / 3L);
+            if (strength < SimRules.ATTACK_MIN_STRENGTH || best != null && strength < best.strength()) {
+                continue;
+            }
+            for (City target : targets) {
+                double defense = this.sim.aiDiplomacy.cityDefense(target);
+                int distance = Math.max(Math.abs(source.x - target.x), Math.abs(source.z - target.z));
+                if (best == null || strength > best.strength() || defense < bestDefense
+                        || defense == bestDefense && distance < best.distance()) {
+                    best = new AttackChoice(source, target, strength, distance);
+                    bestDefense = defense;
+                }
+            }
+        }
+        return best;
+    }
+
+    private int launchOrderedAttack(AttackChoice choice) {
+        City source = choice.source();
+        Army army = new Army(this.state.nextArmyId++, source.polityId, source.id, source.x, source.z,
+                choice.strength(), choice.target().id);
+        this.state.armies.put(army.id, army);
+        this.state.orderedEnemyByArmy.put(army.id, choice.target().polityId);
+        source.troops -= army.strength;
+        this.sim.roster.syncDuties(source);
+        this.sim.recomputePolityTroops();
+        this.state.lastAttackDay.put(source.polityId, this.state.day);
+        return army.id;
+    }
+
+    public void orderAttack(SandboxSim sim, int cityId, int targetCityId) {
+        City from = sim.requireCity(cityId);
+        City target = sim.requireCity(targetCityId);
+        if (sim.expansion.newColonyMustMature(from)) {
+            throw new IllegalArgumentException("城 #" + cityId + " 仍在开拓安置期，暂时不能出兵");
+        }
+        if (from.id == target.id) {
+            throw new IllegalArgumentException("不能打自己：城 #" + cityId);
+        }
+        if (from.polityId == target.polityId) {
+            throw new IllegalArgumentException("同国不相攻：城 #" + cityId + " 与 #" + targetCityId + " 都属于国 " + from.polityId);
+        }
+        if (sim.countArmiesFrom(cityId) >= SimRules.MAX_ARMIES_PER_CITY) {
+            throw new IllegalArgumentException("城 #" + cityId + " 已经有军队在外了");
+        }
+        requireAttackAllowed(sim, from.polityId, target.polityId);
+        if (from.troops < SimRules.ATTACK_MIN_STRENGTH) {
+            throw new IllegalArgumentException("城 #" + cityId + " 驻军只有 " + from.troops + "，少于出兵下限 " + SimRules.ATTACK_MIN_STRENGTH);
+        }
+        Army army = new Army(sim.state.nextArmyId++, from.polityId, from.id, from.x, from.z, from.troops, targetCityId);
+        sim.state.armies.put(army.id, army);
+        from.troops = 0;
+        sim.state.lastAttackDay.put(from.polityId, sim.state.day);
+    }
 public int spawnArmy(SandboxSim sim, int cityId, int strength) { City from = sim.requireCity(cityId); if (strength <= 0) { throw new IllegalArgumentException("兵力必须 > 0，收到 " + strength); } if (strength > from.troops) { throw new IllegalArgumentException("城 #" + cityId + " 只有 " + from.troops + " 兵，抽不出 " + strength); } Army army = new Army(sim.state.nextArmyId++, from.polityId, from.id, from.x, from.z, strength, 0); sim.state.armies.put(army.id, army); from.troops -= strength; return army.id; }
-public void orderArmy(SandboxSim sim, int armyId, int targetCityId) { Army army = sim.army(armyId); if (army == null) { throw new IllegalArgumentException("军队 #" + armyId + " 不存在"); } if (targetCityId == 0) { army.targetCityId = 0; army.marching = false; return; } City target = sim.requireCity(targetCityId); if (target.polityId == army.polityId) { throw new IllegalArgumentException("同国不相攻：军队 #" + armyId + " 属于国 " + army.polityId + "，城 #" + targetCityId + " 也是自己的"); } if (sim.isInTruce(army.polityId, target.polityId)) { throw new IllegalArgumentException("王国 " + army.polityId + " 与 " + target.polityId + " 还在停战期（第 " + sim.state.diplomacy.truceUntilDay(army.polityId, target.polityId) + " 天才结束），不能出兵"); } army.targetCityId = targetCityId; army.marching = true; }
+    public void orderArmy(SandboxSim sim, int armyId, int targetCityId) {
+        Army army = sim.army(armyId);
+        if (army == null || army.strength <= 0) {
+            throw new IllegalArgumentException("军队 #" + armyId + " 不存在");
+        }
+        if (army.settling) {
+            throw new IllegalArgumentException("军队 #" + armyId + " 正在护送开拓队，不能改派为普通军队");
+        }
+        if (targetCityId == 0) {
+            this.state.orderedEnemyByArmy.remove(army.id);
+            hold(army);
+            return;
+        }
+        City target = sim.requireCity(targetCityId);
+        requireAttackAllowed(sim, army.polityId, target.polityId);
+        this.state.orderedEnemyByArmy.remove(army.id);
+        army.reinforcing = target.polityId == army.polityId;
+        army.targetCityId = targetCityId;
+        army.marching = true;
+    }
+
+    private void requireAttackAllowed(SandboxSim sim, int from, int to) {
+        if (sim.isInTruce(from, to)) {
+            throw new IllegalArgumentException("王国 " + from + " 与 " + to + " 还在停战期（第 "
+                    + sim.state.diplomacy.truceUntilDay(from, to) + " 天才结束），不能出兵");
+        }
+        if (blocksAttack(from, to)) {
+            throw new IllegalArgumentException("当前关系禁止王国 " + from + " 攻打王国 " + to);
+        }
+    }
 public List<Battle> drainBattles(SandboxSim sim) { if (sim.state.battleQueue.isEmpty()) { return List.of(); } List<Battle> out = new ArrayList<>(sim.state.battleQueue); sim.state.battleQueue.clear(); return out; }
-int countArmiesFrom(SandboxSim sim, int cityId) { int n = 0; for (Army army : sim.state.armies.values()) { if (army.homeCityId == cityId) { n++; } } return n; }
+    int countArmiesFrom(SandboxSim sim, int cityId) {
+        City city = sim.requireCity(cityId);
+        int count = 0;
+        for (Army army : sim.state.armies.values()) {
+            if (army.homeCityId == cityId && army.polityId == city.polityId) count++;
+        }
+        return count;
+    }
 int replenishTroops(SandboxSim sim, int cityId, int full) { int debt = sim.state.manpowerDebt.getOrDefault(cityId, 0); if (debt <= 0) { return full; } int recovered = Math.max(1, full * SimRules.MANPOWER_RECOVERY_PERCENT / 100); int left = Math.max(0, debt - recovered); if (left == 0) { sim.state.manpowerDebt.remove(cityId); } else { sim.state.manpowerDebt.put(cityId, left); } int applied = Math.min(debt, full * SimRules.MANPOWER_DEBT_CAP_PERCENT / 100); int troops = full - applied; return full > 0 ? Math.max(1, troops) : Math.max(0, troops); }
 void settleBattleWar(SandboxSim sim, int attackerPolity, int defenderPolity, boolean captured, int attackerLosses, int defenderLosses, int preAttack, int preDefend) { long key = SimRules.stanceKey(attackerPolity, defenderPolity); if (sim.state.stances.getOrDefault(key, Stance.PEACE) != Stance.WAR) { return; } WarState state = sim.state.warStates.computeIfAbsent(key, ignored -> new WarState(sim.state.day)); if (state.outcome != WarState.Outcome.ONGOING) { return; } state.battles++; if (state.battles == 1) { state.attackerStrength = Math.max(1, preAttack); state.defenderStrength = Math.max(1, preDefend); } state.attackerLosses += Math.max(0, attackerLosses); state.defenderLosses += Math.max(0, defenderLosses); if (captured) { state.citiesTaken++; } if (captured) { sim.endWar(key, state, WarState.Outcome.CONQUEST, attackerPolity, defenderPolity); return; } if ((long) state.defenderLosses * 100L >= (long) state.defenderStrength * SimRules.WAR_SURRENDER_PERCENT) { sim.endWar(key, state, WarState.Outcome.SURRENDER, attackerPolity, defenderPolity); return; } if ((long) state.attackerLosses * 100L >= (long) state.attackerStrength * SimRules.WAR_ATTACKER_BREAK_PERCENT) { sim.endWar(key, state, WarState.Outcome.ATTACKER_BROKEN, defenderPolity, attackerPolity); return; } if (state.battles >= SimRules.WAR_MAX_BATTLES) { sim.endWar(key, state, WarState.Outcome.STALEMATE, 0, 0); } }
 }

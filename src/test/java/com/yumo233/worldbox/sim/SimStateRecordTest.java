@@ -34,6 +34,7 @@ class SimStateRecordTest {
     @Test
     void round_trip_keeps_every_field() {
         SimStateRecord original = sample();
+        original.nextResidentId = 501;
         SimStateRecord back = SimStateRecord.decode(original.encode());
 
         assertEquals(SimStateRecord.DATA_VERSION, back.dataVersion);
@@ -47,6 +48,7 @@ class SimStateRecordTest {
         assertEquals(2, back.nextCityId);
         assertEquals(2, back.nextArmyId);
         assertEquals(3, back.nextPolityId);
+        assertEquals(501, back.nextResidentId);
         assertEquals(1, back.cityCount());
         assertEquals(1, back.armyCount());
 
@@ -81,6 +83,29 @@ class SimStateRecordTest {
         assertEquals(30, army.strength());
         assertEquals(3, army.targetCityId());
         assertEquals(true, army.marching());
+    }
+
+    @Test
+    void v10_keeps_campaign_fields_without_a_resident_cursor() {
+        SimStateRecord original = sample();
+        original.dataVersion = 10;
+        original.nextResidentId = 501;
+        original.armies.set(0, new SimStateRecord.ArmyRecord(1, 2, 2, 600, 500, 30, 3, true, true));
+        original.relations.add(new SimStateRecord.RelationRecord(42, "WAR", 12, 5));
+        original.conflicts.add(new SimStateRecord.ConflictRecord(42, 12, 0, "ACTIVE",
+                1, 30, 20, 3, 4, 0, 0, 0, 0));
+        original.vacancies.add(new SimStateRecord.VacancyRecord(2, "先王"));
+        original.players.add(new SimStateRecord.PlayerRecord("player", 1));
+
+        SimStateRecord restored = SimStateRecord.decode(original.encode());
+
+        assertEquals(10, restored.dataVersion);
+        assertEquals(1, restored.nextResidentId);
+        assertEquals(original.armies, restored.armies);
+        assertEquals(original.relations, restored.relations);
+        assertEquals(original.conflicts, restored.conflicts);
+        assertEquals(original.vacancies, restored.vacancies);
+        assertEquals(original.players, restored.players);
     }
 
     @Test

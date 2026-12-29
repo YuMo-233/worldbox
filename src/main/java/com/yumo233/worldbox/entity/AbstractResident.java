@@ -17,6 +17,22 @@ import net.minecraft.world.level.Level;
 
 /** 模拟名册中的居民。近景行为持有目的地时，名册位置只作后备。 */
 public abstract class AbstractResident extends SimAgentEntity implements SimAgentTarget {
+    // 仅短时动作使用实体事件，未旁观的客户端无需补播。
+    private static final byte MEAL = -61, WORK = -62;
+    private int mealStart = -100, workStart = -100;
+
+    void gesture(boolean eating) {
+        level().broadcastEntityEvent(this, eating ? MEAL : WORK);
+    }
+
+    @Override public void handleEntityEvent(byte event) {
+        if (event == MEAL) mealStart = tickCount;
+        else if (event == WORK) workStart = tickCount;
+        else super.handleEntityEvent(event);
+    }
+
+    public float mealAge(float age) { return age - mealStart; }
+    public float workAge(float age) { return age - workStart; }
 
     public static final String TAG_RESIDENT_ID = "residentId";
     public static final String TAG_CITY_ID = "cityId";

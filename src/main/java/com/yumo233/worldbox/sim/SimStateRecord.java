@@ -23,7 +23,7 @@ import java.util.List;
 public final class SimStateRecord {
 
     /**
-     * 当前存档格式版本。改字段就 +1，旧档自动作废（v1 还没有兼容包袱）。
+     * 当前存档格式版本。改字段就 +1，v2 及之后的旧档按各自版本读取。
      *
      * <p>版本史：</p>
      * <ul>
@@ -49,13 +49,19 @@ public final class SimStateRecord {
      *   <li>v9：终局 + 成就（item 302）—— 末尾追加终局块（类型 / 日 / 胜者 / 宿敌 /
      *       最高分 / 排行榜 / 编年史）与成就块（5 条：id / 是否解锁 / 解锁日）。
      *       <b>v2~v8 老档仍然能读</b>，终局按「还没打完」、5 条成就全未解锁。</li>
+     *   <li>v10：保存军队增援意图、外交关系、战争进度与空缺王位的前任姓名。</li>
+     *   <li>v11：档尾追加下一个居民编号，避免最高编号的居民死后读档复用其编号。</li>
+     *   <li>v12：档尾追加备战军令、出兵目标归属、各国分城落点与分城冷却。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 9;
+    public static final int DATA_VERSION = 12;
+    public static final int EMPEROR_ORDERS_VERSION = 12;
+    public static final int RESIDENT_CURSOR_VERSION = 11;
+    public static final int CAMPAIGN_VERSION = 10;
 
     /** 从这一版起，末尾带终局块与成就块（item 302）。v2~v8 老档没有这一段。 */
     public static final int ENDING_VERSION = 9;
@@ -133,10 +139,25 @@ public final class SimStateRecord {
     public List<AllianceRecord> alliances = new ArrayList<>();
     public List<DiploTimerRecord> diploTimers = new ArrayList<>();
     public List<VassalTributeRecord> tributes = new ArrayList<>();
+    public List<RelationRecord> relations = new ArrayList<>();
+    public List<ConflictRecord> conflicts = new ArrayList<>();
+    public List<VacancyRecord> vacancies = new ArrayList<>();
+
+    public record RelationRecord(long pair, String stance, long tensionSince, int warDelay) {}
+    public List<PlayerRecord> players = new ArrayList<>();
+    public record PlayerRecord(String uuid, int polityId) {}
+    public record ConflictRecord(long pair, long start, long end, String outcome,
+                                 int battles, int attackerStrength, int defenderStrength,
+                                 int attackerLosses, int defenderLosses, int citiesTaken,
+                                 int winnerPolityId, int reparationsFood, int reparationsTroops) {}
+    public record VacancyRecord(int polityId, String previousName) {}
 
     // ---- v4（居民名册）追加 ----
     /** 全世界活着的居民。顺序 = 城创建顺序 + 城内出生顺序，编码逐字节确定。 */
     public List<ResidentRecord> residents = new ArrayList<>();
+
+    /** 下一个尚未分配的居民编号。v2~v10 从名册推算。 */
+    public int nextResidentId = 1;
 
     // ---- v5（殖民落点）追加 ----
     /**
@@ -147,6 +168,19 @@ public final class SimStateRecord {
     public int colonyX;
     public int colonyZ;
     public long colonySetDay;
+
+    public List<PendingAttackRecord> pendingAttacks = new ArrayList<>();
+    public List<ArmyTargetRecord> armyTargets = new ArrayList<>();
+    public List<ColonyTargetRecord> colonyTargets = new ArrayList<>();
+    public List<ExpansionDayRecord> expansionDays = new ArrayList<>();
+    public List<ColonyExpeditionRecord> colonyExpeditions = new ArrayList<>();
+
+    public record PendingAttackRecord(int selfPolityId, int targetPolityId, int targetCityId, long warStartDay) {}
+    public record ArmyTargetRecord(int armyId, int targetPolityId) {}
+    public record ColonyTargetRecord(int polityId, int x, int z, long setDay) {}
+    public record ExpansionDayRecord(int cityId, long day, boolean newColony) {}
+    public record ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
+                                         int population, int food, boolean returning, int remainingSteps) {}
 
     // ---- v7（野兽层）追加 ----
     /**
@@ -270,7 +304,11 @@ public final class SimStateRecord {
 
     /** 军队。 */
     public record ArmyRecord(int id, int polityId, int homeCityId, int x, int z, int strength,
-                             int targetCityId, boolean marching) {
+                             int targetCityId, boolean marching, boolean reinforcing) {
+        public ArmyRecord(int id, int polityId, int homeCityId, int x, int z, int strength,
+                          int targetCityId, boolean marching) {
+            this(id, polityId, homeCityId, x, z, strength, targetCityId, marching, false);
+        }
     }
 
     /** 一封信。类型 / 状态存 ordinal，省字节也省得写两套名字映射。 */
@@ -412,6 +450,7 @@ public final class SimStateRecord {
                 out.writeInt(army.strength());
                 out.writeInt(army.targetCityId());
                 out.writeBoolean(army.marching());
+                if (dataVersion >= CAMPAIGN_VERSION) out.writeBoolean(army.reinforcing());
             }
 
             // ---- v2：外交切片 ----
@@ -542,6 +581,47 @@ public final class SimStateRecord {
                     writeVarLong(out, achievement.unlockedDay());
                 }
             }
+            if (dataVersion >= CAMPAIGN_VERSION) {
+                out.writeInt(relations.size());
+                for (RelationRecord relation : relations) {
+                    out.writeLong(relation.pair());
+                    writeString(out, relation.stance());
+                    out.writeLong(relation.tensionSince());
+                    out.writeInt(relation.warDelay());
+                }
+                out.writeInt(conflicts.size());
+                for (ConflictRecord war : conflicts) {
+                    out.writeLong(war.pair());
+                    out.writeLong(war.start());
+                    out.writeLong(war.end());
+                    writeString(out, war.outcome());
+                    out.writeInt(war.battles());
+                    out.writeInt(war.attackerStrength());
+                    out.writeInt(war.defenderStrength());
+                    out.writeInt(war.attackerLosses());
+                    out.writeInt(war.defenderLosses());
+                    out.writeInt(war.citiesTaken());
+                    out.writeInt(war.winnerPolityId());
+                    out.writeInt(war.reparationsFood());
+                    out.writeInt(war.reparationsTroops());
+                }
+                out.writeInt(vacancies.size());
+                for (VacancyRecord vacancy : vacancies) {
+                    out.writeInt(vacancy.polityId());
+                    writeString(out, vacancy.previousName(), MAX_RESIDENT_NAME_BYTES);
+                }
+                out.writeInt(players.size());
+                for (PlayerRecord player : players) {
+                    writeString(out, player.uuid());
+                    out.writeInt(player.polityId());
+                }
+            }
+            if (dataVersion >= RESIDENT_CURSOR_VERSION) {
+                out.writeInt(nextResidentId);
+            }
+            if (dataVersion >= EMPEROR_ORDERS_VERSION) {
+                writeEmperorOrders(out);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -608,7 +688,8 @@ public final class SimStateRecord {
             List<ArmyRecord> armies = new ArrayList<>(armyCount);
             for (int i = 0; i < armyCount; i++) {
                 armies.add(new ArmyRecord(in.readInt(), in.readInt(), in.readInt(), in.readInt(),
-                        in.readInt(), in.readInt(), in.readInt(), in.readBoolean()));
+                        in.readInt(), in.readInt(), in.readInt(), in.readBoolean(),
+                        dataVersion >= CAMPAIGN_VERSION && in.readBoolean()));
             }
             SimStateRecord state = new SimStateRecord(dataVersion, seed, day, speed, settleMinDistance, marchSpeed,
                     techFoodThreshold, playerPolityId, nextCityId, nextArmyId, nextPolityId,
@@ -620,6 +701,33 @@ public final class SimStateRecord {
             readCreatures(in, state);
             readRaids(in, state);
             readEnding(in, state);
+            if (dataVersion >= CAMPAIGN_VERSION) {
+                int pairs = MAX_POLITIES * (MAX_POLITIES - 1) / 2;
+                int relations = readCount(in, pairs, "国家关系");
+                for (int i = 0; i < relations; i++) {
+                    state.relations.add(new RelationRecord(in.readLong(), readString(in), in.readLong(), in.readInt()));
+                }
+                int conflicts = readCount(in, pairs, "战争记录");
+                for (int i = 0; i < conflicts; i++) {
+                    state.conflicts.add(new ConflictRecord(in.readLong(), in.readLong(), in.readLong(),
+                            readString(in), in.readInt(), in.readInt(), in.readInt(), in.readInt(),
+                            in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt()));
+                }
+                int vacancies = readCount(in, MAX_POLITIES, "空缺王位");
+                for (int i = 0; i < vacancies; i++) {
+                    state.vacancies.add(new VacancyRecord(in.readInt(), readString(in, MAX_RESIDENT_NAME_BYTES)));
+                }
+                int players = readCount(in, MAX_CITIES, "玩家归属");
+                for (int i = 0; i < players; i++) {
+                    state.players.add(new PlayerRecord(readString(in), in.readInt()));
+                }
+            }
+            if (dataVersion >= RESIDENT_CURSOR_VERSION) {
+                state.nextResidentId = in.readInt();
+            }
+            if (dataVersion >= EMPEROR_ORDERS_VERSION) {
+                readEmperorOrders(in, state);
+            }
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -627,6 +735,71 @@ public final class SimStateRecord {
     }
 
     /** 读 v2 才有的外交切片，直接灌进 {@code state}（v1 的流里没有这一段，但 v1 已被版本闸门挡掉）。 */
+    private void writeEmperorOrders(DataOutputStream out) throws IOException {
+        out.writeInt(pendingAttacks.size());
+        for (PendingAttackRecord order : pendingAttacks) {
+            out.writeInt(order.selfPolityId());
+            out.writeInt(order.targetPolityId());
+            out.writeInt(order.targetCityId());
+            out.writeLong(order.warStartDay());
+        }
+        out.writeInt(armyTargets.size());
+        for (ArmyTargetRecord target : armyTargets) {
+            out.writeInt(target.armyId());
+            out.writeInt(target.targetPolityId());
+        }
+        out.writeInt(colonyTargets.size());
+        for (ColonyTargetRecord target : colonyTargets) {
+            out.writeInt(target.polityId());
+            out.writeInt(target.x());
+            out.writeInt(target.z());
+            out.writeLong(target.setDay());
+        }
+        out.writeInt(expansionDays.size());
+        for (ExpansionDayRecord entry : expansionDays) {
+            out.writeInt(entry.cityId());
+            out.writeLong(entry.day());
+            out.writeBoolean(entry.newColony());
+        }
+        out.writeInt(colonyExpeditions.size());
+        for (ColonyExpeditionRecord expedition : colonyExpeditions) {
+            out.writeInt(expedition.armyId());
+            out.writeInt(expedition.homeX());
+            out.writeInt(expedition.homeZ());
+            out.writeInt(expedition.radius());
+            out.writeInt(expedition.x());
+            out.writeInt(expedition.z());
+            out.writeInt(expedition.population());
+            out.writeInt(expedition.food());
+            out.writeBoolean(expedition.returning());
+            out.writeInt(expedition.remainingSteps());
+        }
+    }
+
+    private static void readEmperorOrders(DataInputStream in, SimStateRecord state) throws IOException {
+        int attacks = readCount(in, MAX_POLITIES, "待出兵军令");
+        for (int i = 0; i < attacks; i++) {
+            state.pendingAttacks.add(new PendingAttackRecord(in.readInt(), in.readInt(), in.readInt(), in.readLong()));
+        }
+        int targets = readCount(in, MAX_ARMIES, "军令目标");
+        for (int i = 0; i < targets; i++) {
+            state.armyTargets.add(new ArmyTargetRecord(in.readInt(), in.readInt()));
+        }
+        int colonies = readCount(in, MAX_POLITIES, "各国分城落点");
+        for (int i = 0; i < colonies; i++) {
+            state.colonyTargets.add(new ColonyTargetRecord(in.readInt(), in.readInt(), in.readInt(), in.readLong()));
+        }
+        int expansions = readCount(in, MAX_CITIES, "分城冷却");
+        for (int i = 0; i < expansions; i++) {
+            state.expansionDays.add(new ExpansionDayRecord(in.readInt(), in.readLong(), in.readBoolean()));
+        }
+        int expeditions = readCount(in, MAX_ARMIES, "开拓队");
+        for (int i = 0; i < expeditions; i++) {
+            state.colonyExpeditions.add(new ColonyExpeditionRecord(in.readInt(), in.readInt(), in.readInt(),
+                    in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readBoolean(), in.readInt()));
+        }
+    }
+
     private static void readDiplomacy(DataInputStream in, SimStateRecord state) throws IOException {
         state.nextMailId = in.readLong();
         state.nextAllianceId = in.readInt();

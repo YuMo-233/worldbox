@@ -26,6 +26,10 @@ public final class Army {
     public int strength;
     public int targetCityId;
     public boolean marching;
+    /** 同国调兵；目标易主时就地待命。 */
+    public boolean reinforcing;
+    /** 前往空地或返回母城的开拓队，无目标城编号。 */
+    public boolean settling;
 
     public Army(int id, int polityId, int homeCityId, int x, int z, int strength, int targetCityId) {
         this.id = id;
@@ -48,6 +52,8 @@ public final class Army {
         this.strength = other.strength;
         this.targetCityId = other.targetCityId;
         this.marching = other.marching;
+        this.reinforcing = other.reinforcing;
+        this.settling = other.settling;
     }
 
     /** 一行文字描述，给调试指令、日志、测试断言用。 */

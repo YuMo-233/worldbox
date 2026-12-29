@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -128,7 +129,16 @@ final class SimState {
      * <p>只改「往哪长」，不动自动分城的任何触发条件（人口门槛 / 冷却 / 检查周期 / 城数上限）。
      * 落点只对 {@code polityId} 名下的城生效；被真的用掉一次后清空（一次性）。</p>
      */
-    SandboxSim.ColonyTarget colonyTarget;
+    final LinkedHashMap<Integer, SandboxSim.ColonyTarget> colonyTargets = new LinkedHashMap<>();
+
+    /** 备战中的皇帝军令，每国至多一条。 */
+    final Map<Integer, ArmyService.PendingAttack> pendingAttacks = new LinkedHashMap<>();
+
+    /** 皇帝派出的军队只能攻打下令时指定的王国。 */
+    final Map<Integer, Integer> orderedEnemyByArmy = new LinkedHashMap<>();
+
+    final Map<Integer, ColonyExpedition> colonyExpeditions = new LinkedHashMap<>();
+    final Set<Integer> newColonies = new LinkedHashSet<>();
 
     /** 上一次真的把城分出去时，落点是玩家点的那一个还是自动找的。诊断读数用，不进存档。 */
     SandboxSim.ColonyChoice lastExpansionChoice = SandboxSim.ColonyChoice.NONE;
@@ -167,6 +177,7 @@ final class SimState {
      * {@link SandboxSim#removeResidents}、{@link SandboxSim#transferResidents}。</p>
      */
     final Map<Integer, List<Resident>> residentsByCity = new LinkedHashMap<>();
+    final RoyalSuccession royalSuccession = new RoyalSuccession();
 
     /** 下一个居民编号。1 起自增，世界生命周期内不复用（死人也不回收）。 */
     int nextResidentId = 1;
@@ -179,6 +190,7 @@ final class SimState {
      * （{@link CreatureLedger#nextId()} 独立自增）。</p>
      */
     final CreatureLedger creatures = new CreatureLedger();
+    final com.yumo233.worldbox.sim.NearbyActors nearby = new com.yumo233.worldbox.sim.NearbyActors();
 
     /** 野兽层的 tick 序号，用来算「每 N tick 决策一次」。不落盘：读档后从 0 重数不影响结果。 */
     long creatureTicks = 0L;

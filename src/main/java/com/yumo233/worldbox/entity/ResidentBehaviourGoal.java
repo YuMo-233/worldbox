@@ -8,11 +8,14 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.Stance;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.StairBlock;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
-import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
@@ -33,7 +36,7 @@ import net.minecraft.world.phys.AABB;
  *   <li>睡觉 = {@code isSleeping()}。</li>
  *   <li>震惊 = {@code hurtTime > 0}（原版受击闪红窗口）。</li>
  *   <li>饥饿 = 本类自带的 {@code hungerTicks} 计时（PathfinderMob 没有原版饥饿值）。</li>
- *   <li>威胁 = 附近有敌对怪，或附近有别的城的居民。</li>
+ *   <li>威胁来自敌对野兽、原版怪物和处于交战状态的居民。</li>
  * </ul>
  *
  * <p>行为层下发坐标，原版地面导航负责绕路、避障和实际步进。</p>
@@ -68,6 +71,9 @@ public class ResidentBehaviourGoal extends Goal {
     /** 当前正在执行的行为（诊断 / 测试用）。 */
     @Nullable
     private SimControl.Behaviour current;
+    private int restUntil;
+    private SimControl.Point destination;
+    private boolean goingToEat;
 
     public ResidentBehaviourGoal(AbstractResident resident) {
         this.resident = resident;
@@ -127,7 +133,23 @@ public class ResidentBehaviourGoal extends Goal {
     /** 一次决策：收集状态 → 抽一条 → 执行。 */
     private void decide(ServerLevel level, long nowTick) {
         SimControl sim = SimHost.peek(level.getServer());
-        SimControl.BehaviourState state = snapshot(level, sim);
+        LivingEntity threat = nearestThreat(level, sim);
+        if (threat != null || resident.hurtTime > 0) {
+            destination = null;
+            restUntil = 0;
+        } else if (resident.tickCount < restUntil) {
+            return;
+        } else if (destination != null && !resident.hasSimTask()) {
+            if (resident.distanceToSqr(destination.x(), resident.getY(), destination.z()) < 2.25) {
+                resident.gesture(goingToEat);
+                if (goingToEat) hungerTicks = HUNGER_RESET_TICKS;
+                restUntil = resident.tickCount + (goingToEat ? 30 : 24);
+                destination = null;
+                return;
+            }
+            destination = null;
+        }
+        SimControl.BehaviourState state = snapshot(sim, threat != null);
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
                 sim == null ? 0L : sim.seed(),
                 this.resident.getResidentId(), this.decisionSeq++);
@@ -137,11 +159,11 @@ public class ResidentBehaviourGoal extends Goal {
             return;
         }
         this.brain.markUsed(picked, nowTick);
-        execute(picked, level, sim, random);
+        execute(picked, threat, sim, random);
     }
 
     /** 从实体 + 模拟层收集状态快照。 */
-    private SimControl.BehaviourState snapshot(ServerLevel level, @Nullable SimControl sim) {
+    private SimControl.BehaviourState snapshot(@Nullable SimControl sim, boolean threatNear) {
         City city = sim == null ? null : sim.city(this.resident.getCityId());
         boolean hasHome = city != null;
         boolean homeFar = false;
@@ -154,7 +176,6 @@ public class ResidentBehaviourGoal extends Goal {
         boolean hasJob = this.resident.getDuty() != com.yumo233.worldbox.sim.ResidentDuty.CITIZEN;
         boolean jobAvailable = city != null;
         boolean hungry = this.hungerTicks >= HUNGER_THRESHOLD_TICKS;
-        boolean threatNear = threatNear(level);
         boolean inCombat = this.resident.getTarget() != null && this.resident.getTarget().isAlive();
         boolean hasUncancellableTask = this.resident.hasSimTask();
         boolean sleeping = this.resident.isSleeping();
@@ -163,24 +184,21 @@ public class ResidentBehaviourGoal extends Goal {
                 inCombat, hasUncancellableTask, sleeping, shocked);
     }
 
-    /** 近似威胁判定：附近有敌对怪，或附近有别的城的居民。 */
-    private boolean threatNear(ServerLevel level) {
-        AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
-        List<LivingEntity> threats = level.getEntitiesOfClass(LivingEntity.class, box,
-                VanillaThreats::isThreat);
-        if (!threats.isEmpty()) {
-            return true;
+    /** 选择行为与逃跑方向共用同一位威胁来源。 */
+    private boolean threatens(LivingEntity other, @Nullable SimControl sim, @Nullable City home) {
+        if (other == resident || !other.isAlive()) return false;
+        if (other instanceof AbstractResident visitor) {
+            if (sim == null || home == null || visitor.getCityId() == home.id) return false;
+            City from = sim.city(visitor.getCityId());
+            return from != null && sim.stance(home.polityId, from.polityId) == Stance.WAR;
         }
-        for (AbstractResident other : level.getEntitiesOfClass(AbstractResident.class, box)) {
-            if (other != this.resident && other.getCityId() != this.resident.getCityId()) {
-                return true;
-            }
+        if (other instanceof CreatureEntity beast) {
+            var species = beast.getSpecies();
+            return species != null && species.hostile();
         }
-        return false;
+        return VanillaThreats.isThreat(other);
     }
-
-    /** 执行一条行为。 */
-    private void execute(SimControl.Behaviour behaviour, ServerLevel level, @Nullable SimControl sim,
+    private void execute(SimControl.Behaviour behaviour, @Nullable LivingEntity threat, @Nullable SimControl sim,
                          SimControl.BehaviourRandom random) {
         City city = sim == null ? null : sim.city(this.resident.getCityId());
         switch (behaviour) {
@@ -197,25 +215,48 @@ public class ResidentBehaviourGoal extends Goal {
             }
             case SEEK_WORK -> {
                 if (city != null) {
-                    SimControl.Point work = workStation(sim.workAnchor(city), resident.getResidentId());
-                    goTo(work.x(), work.z(), WALK_SPEED);
+                    destination = station(sim.workAnchor(city));
+                    goingToEat = false;
+                    goTo(destination.x(), destination.z(), WALK_SPEED);
                 }
             }
             case EAT -> {
                 if (city != null) {
-                    SimControl.Point food = workStation(sim.foodAnchor(city), resident.getResidentId());
-                    goTo(food.x(), food.z(), WALK_SPEED);
-                    // 近似：走到食物点附近就算吃到，重置饥饿计时。
-                    if (this.resident.distanceToSqr(food.x(), this.resident.getY(), food.z()) < 4.0) {
-                        this.hungerTicks = HUNGER_RESET_TICKS;
-                    }
+                    destination = station(sim.foodAnchor(city));
+                    goingToEat = true;
+                    goTo(destination.x(), destination.z(), WALK_SPEED);
                 }
             }
-            case FLEE -> flee(level, random);
+            case FLEE -> flee(threat, random);
         }
     }
 
     /** 相邻编号分散到工作点周围七格见方的区域。 */
+    // 在工位周围挑一块能容下身体的地面，不把楼梯、门槛和别人的站位当作终点。
+    private SimControl.Point station(SimControl.Point center) {
+        int id = resident.getResidentId();
+        Level level = resident.level();
+        SimControl.Point first = workStation(center, id);
+        if (resident.distanceToSqr(first.x(), resident.getY(), first.z()) > 144) return first;
+        for (int i = 0; i < 7; i++) {
+            SimControl.Point spot = workStation(center, id + i);
+            BlockPos base = BlockPos.containing(spot.x(), resident.getY(), spot.z());
+            if (!level.hasChunkAt(base)) continue;
+            for (int h = 0; h <= 2; h++) {
+                BlockPos feet = h == 0 ? base : h == 1 ? base.above() : base.below();
+                BlockPos floor = feet.below();
+                var ground = level.getBlockState(floor);
+                if (ground.getBlock() instanceof StairBlock || !ground.isFaceSturdy(level, floor, Direction.UP)
+                        || !level.getFluidState(feet).isEmpty()) continue;
+                AABB body = resident.getBoundingBox().move(spot.x() - resident.getX(),
+                        feet.getY() - resident.getY(), spot.z() - resident.getZ());
+                if (level.noCollision(resident, body) && level.getEntities(resident, body.inflate(0.13, 0, 0.13),
+                        other -> other instanceof LivingEntity && other.isAlive()).isEmpty()) return spot;
+            }
+        }
+        return first;
+    }
+
     static SimControl.Point workStation(SimControl.Point center, int residentId) {
         int slot = Math.floorMod(residentId * 17L, 49);
         return new SimControl.Point(Math.floor(center.x()) + slot % 7 - 2.5,
@@ -223,8 +264,7 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     /** 逃命：朝背离威胁的方向跑开一段。 */
-    private void flee(ServerLevel level, SimControl.BehaviourRandom random) {
-        LivingEntity threat = nearestThreat(level);
+    private void flee(@Nullable LivingEntity threat, SimControl.BehaviourRandom random) {
         double awayX;
         double awayZ;
         if (threat != null) {
@@ -248,12 +288,13 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     @Nullable
-    private LivingEntity nearestThreat(ServerLevel level) {
+    private LivingEntity nearestThreat(ServerLevel level, @Nullable SimControl sim) {
+        City home = sim == null ? null : sim.city(resident.getCityId());
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
         LivingEntity best = null;
         double bestSq = Double.MAX_VALUE;
         for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class, box,
-                VanillaThreats::isThreat)) {
+                other -> threatens(other, sim, home))) {
             double d = this.resident.distanceToSqr(threat);
             if (d < bestSq) {
                 bestSq = d;
@@ -268,7 +309,8 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
-        if (resident.hasSimTask() || resident.isSleeping() || !resident.getNavigation().isDone()) return;
+        if (resident.tickCount < restUntil || resident.hasSimTask() || resident.isSleeping()
+                || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
             float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
             double angle = Math.toRadians(newYaw);

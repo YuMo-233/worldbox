@@ -10,6 +10,40 @@ import net.minecraft.world.level.pathfinder.PathType;
 
 /** 远景给出意图，近景只把目的地交给服务端原版导航。物理、步幅和网络插值均走 Mob。 */
 public abstract class SimAgentEntity extends PathfinderMob {
+    // 仅由激活服务认领。测试生物和从旧区块加载的生物在认领前不能改写名册。
+    private Object positionSource;
+    private java.util.function.BooleanSupplier reportPosition;
+    private Runnable releasePosition;
+
+    final void bindPosition(Object source, java.util.function.BooleanSupplier update, Runnable release) {
+        positionSource = source;
+        reportPosition = update;
+        releasePosition = release;
+    }
+
+    final boolean hasOwner() { return reportPosition != null; }
+    final boolean represents(Object source) { return source != null && positionSource == source; }
+
+    @Override public void tick() {
+        super.tick();
+        if (hasOwner() && isAlive() && !reportPosition.getAsBoolean()) discard();
+    }
+
+    // 模拟存档已经持有名册和野兽坐标。区块里再留一份实体会在回访时复活旧位置。
+    @Override public boolean shouldBeSaved() {
+        return !hasOwner() && super.shouldBeSaved();
+    }
+
+    @Override public void onRemovedFromLevel() {
+        if (releasePosition != null) {
+            releasePosition.run();
+            positionSource = null;
+            reportPosition = null;
+            releasePosition = null;
+        }
+        super.onRemovedFromLevel();
+    }
+
     private static final double ARRIVAL_SQ = 0.42 * 0.42;
     private static final int RETRY_TICKS = 20;
     private double simTargetX = Double.NaN;

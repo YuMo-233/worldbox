@@ -206,8 +206,7 @@ class CityPolicyTest {
 
     @Test
     void defend_policy_holds_the_city_that_expand_loses() {
-        // 综合效果：守城档（城防 ×1.15 + 驻军 ×1.2 + 不自动出兵）守得住，扩张档同一场仗城破。
-        // 是端到端的组合断言 —— 三处系数各自的字面值在上面 already 单测过了。
+        // 同一支攻击部队抵达同一座城，比较驻军与防御倍率的综合效果。
         assertTrue(cityFalls(CityPolicy.EXPAND), "扩张档同一场仗应当城破（对照）");
         assertFalse(cityFalls(CityPolicy.DEFEND), "守城档应当守住");
     }
@@ -220,17 +219,22 @@ class CityPolicyTest {
         int attacker = sim.foundCityForce(red, 60, 60, 1000, "攻方城");
         int defender = sim.foundCityForce(blue, 100, 100, 1000, "守城");
         sim.setCityPolicy(defender, policy);
+        // 双方都由玩家控制，避免半路交锋被当成攻城。另有独立用例验证守城档不自动出兵。
+        sim.bindPlayerPolity("red", red);
+        sim.bindPlayerPolity("blue", blue);
+        // 固定第 10 日抵达三级城墙，兵力在扩张与守城两档的防御之间。
+        sim.city(attacker).troops = 280;
         sim.setStance(red, blue, Stance.WAR);
         sim.orderAttack(attacker, defender);
         for (int i = 0; i < 40; i++) {
             sim.tick();
             for (Battle battle : sim.drainBattles()) {
-                if (battle.defenderPolityId() == blue) {
+                if (battle.defenderPolityId() == blue && battle.x() == 100 && battle.z() == 100) {
                     return battle.cityCaptured();
                 }
             }
         }
-        return false;
+        throw new AssertionError("未发生城址攻防战，无法比较城策");
     }
 
     // ---------------------------------------------------------------- 存档

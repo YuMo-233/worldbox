@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.entity;
 
+import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.CreatureState;
 
 import net.minecraft.nbt.CompoundTag;
@@ -27,6 +29,19 @@ import net.minecraft.world.level.Level;
  * {@link SimAgentEntity}；本类只留野兽自己的物种 / 状态字段。</p>
  */
 public abstract class CreatureEntity extends SimAgentEntity {
+    private SimControl.Point previousIntent;
+
+    void followIntent(Creature source, SimControl.Point goal) {
+        if (goal == previousIntent) return;
+        previousIntent = goal;
+        setStateName(source.state.name());
+        if (goal == null || distanceToSqr(goal.x(), getY(), goal.z()) < 0.18) {
+            setSimTarget(Double.NaN, Double.NaN);
+        } else {
+            setSimTarget(goal.x(), goal.z());
+        }
+    }
+
 
     public static final String TAG_CREATURE_ID = "creatureId";
     public static final String TAG_SPECIES_KEY = "speciesKey";

@@ -2,16 +2,25 @@ package com.yumo233.worldbox.sim.internal;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim.ResidentSpot;
 import com.yumo233.worldbox.sim.internal.SandboxSim.Spot;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntPredicate;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 
 /** 居民名册（ADR 0028 S4）：从 {@link SandboxSim} 整体搬出的名册、落位与名牌相关方法。 */
 final class ResidentRoster {
+
+    private static final Comparator<Resident> BY_ID = Comparator.comparingInt(resident -> resident.id);
 
     private final SimState state;
     private final SimConfig config;
@@ -128,13 +137,7 @@ final class ResidentRoster {
             return;
         }
         int soldiers = Math.max(0, Math.min(city.troops, roster.size()));
-        if (isSortedById(roster)) {
-            applyDuties(roster, soldiers);
-        } else {
-            List<Resident> sorted = new ArrayList<>(roster);
-            sorted.sort(java.util.Comparator.comparingInt(r -> r.id));
-            applyDuties(sorted, soldiers);
-        }
+        applyDuties(inIdOrder(roster), soldiers);
     }
 
     private static void applyDuties(List<Resident> roster, int soldiers) {
@@ -153,6 +156,15 @@ final class ResidentRoster {
             }
         }
         return true;
+    }
+
+    private static List<Resident> inIdOrder(List<Resident> roster) {
+        if (isSortedById(roster)) {
+            return roster;
+        }
+        List<Resident> sorted = new ArrayList<>(roster);
+        sorted.sort(BY_ID);
+        return sorted;
     }
 
     /**
@@ -179,22 +191,20 @@ final class ResidentRoster {
         if (centers == null || centers.isEmpty() || limit <= 0) {
             return List.of();
         }
-        double reach = Math.max(0.0, radius) + ResidentPlacement.MAX_OFFSET;
-        double reachSq = reach * reach;
         double radiusSq = Math.max(0.0, radius) * Math.max(0.0, radius);
         java.util.TreeMap<Integer, ResidentSpot> hit = new java.util.TreeMap<>();
         for (City city : this.state.cities.values()) {
-            if (!anyWithin(centers, city.x, city.z, reachSq)) {
+            double reach = Math.max(0.0, radius) + state.nearby.residentReach(city);
+            if (!anyWithin(centers, city.x, city.z, reach * reach)) {
                 continue;
             }
             List<Resident> roster = this.state.residentsByCity.get(city.id);
             if (roster == null || roster.isEmpty()) {
                 continue;
             }
-            int territory = city.territoryRadius();
             for (Resident resident : roster) {
-                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
-                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
+                double rx = state.nearby.residentX(city, resident);
+                double rz = state.nearby.residentZ(city, resident);
                 if (anyWithin(centers, rx, rz, radiusSq)) {
                     hit.putIfAbsent(resident.id, new ResidentSpot(resident, rx, rz));
                 }
@@ -237,15 +247,13 @@ final class ResidentRoster {
             if (city == null || roster == null || roster.isEmpty()) {
                 continue;
             }
-            int territory = city.territoryRadius();
             int take = 0;
             for (Resident resident : roster) {
                 if (take >= perCity || out.size() >= limit) {
                     break;
                 }
                 out.add(new ResidentSpot(resident,
-                        ResidentPlacement.x(cityId, resident.id, city.x, territory),
-                        ResidentPlacement.z(cityId, resident.id, city.z, territory)));
+                        state.nearby.residentX(city, resident), state.nearby.residentZ(city, resident)));
                 take++;
             }
         }
@@ -263,12 +271,40 @@ final class ResidentRoster {
         return false;
     }
 
-    /**
-     * 灌居民名册。v4 按条目原样建（未知城的孤儿记录直接丢）；v3 及更早没有居民块，
-     * 按每城 {@code population} 用 {@link ResidentNames} 一次性补齐，读进来就和 v4 一样。
-     *
-     * <p>补齐之后 {@link #nextResidentId} 定在「已用最大编号 + 1」，重进后出生的人不会和老人撞号。</p>
-     */
+    /** 验证档案里的编号，在补齐名册之前恢复发号起点。 */
+    static int nextIdForRestore(SimStateRecord state) {
+        Map<Integer, Integer> missingByCity = new HashMap<>();
+        for (SimStateRecord.CityRecord city : state.cities) {
+            missingByCity.put(city.id(), Math.max(1, city.population()));
+        }
+        int maxId = 0;
+        if (state.dataVersion >= SimStateRecord.RESIDENT_VERSION && state.residents != null) {
+            var usedIds = new HashSet<Integer>();
+            for (SimStateRecord.ResidentRecord record : state.residents) {
+                int id = record.id();
+                if (id <= 0 || id == Integer.MAX_VALUE) {
+                    throw new IllegalArgumentException("居民编号超出范围：" + id);
+                }
+                if (!usedIds.add(id)) {
+                    throw new IllegalArgumentException("居民编号重复：" + id);
+                }
+                maxId = Math.max(maxId, id);
+                missingByCity.computeIfPresent(record.cityId(), (cityId, missing) -> missing - 1);
+            }
+        }
+        int savedNextId = state.dataVersion >= SimStateRecord.RESIDENT_CURSOR_VERSION ? state.nextResidentId : 1;
+        int nextId = Math.max(savedNextId, maxId + 1);
+        long missing = 0;
+        for (int count : missingByCity.values()) {
+            missing += Math.max(0, count);
+        }
+        if (nextId + missing > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("居民编号不足，无法补齐名册");
+        }
+        return nextId;
+    }
+
+    /** 灌居民名册。丢弃未知城的记录，缺少居民的城市按人口补齐。 */
     void restoreResidents(SimStateRecord state) {
         boolean hasBlock = state.dataVersion >= SimStateRecord.RESIDENT_VERSION;
         if (hasBlock && state.residents != null) {
@@ -280,7 +316,6 @@ final class ResidentRoster {
                         .add(new Resident(record.id(), record.cityId(), record.name(),
                                 ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay()));
             }
-            this.state.nextResidentId = Math.max(1, maxResidentId() + 1);
         }
         // v3 老档、以及「v4 但某城名册空着」（手改档 / 空局）都从人口补齐；
         // 出生日取 day - (序号 % 20)，同一份档每次读出来的生日一样。
@@ -291,7 +326,6 @@ final class ResidentRoster {
             }
             syncPopulation(city.id);
         }
-        this.state.nextResidentId = Math.max(this.state.nextResidentId, maxResidentId() + 1);
     }
 
     /** 按人数补齐一座城的空名册（旧档迁移用）。名字用 0 起的城内序号算，生日取 {@code day - (序号 % 20)}。 */
@@ -299,10 +333,11 @@ final class ResidentRoster {
         if (count <= 0 || !this.state.cities.containsKey(cityId)) {
             return;
         }
+        int firstId = reserveIds(count);
         List<Resident> roster = this.state.residentsByCity.computeIfAbsent(cityId, id -> new ArrayList<>());
         for (int i = 0; i < count; i++) {
             int serial = roster.size();
-            int id = this.state.nextResidentId++;
+            int id = firstId + i;
             long born = Math.max(0L, this.state.day - (serial % 20));
             roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, serial),
                     ResidentDuty.CITIZEN, born));
@@ -318,13 +353,24 @@ final class ResidentRoster {
         if (count <= 0 || !this.state.cities.containsKey(cityId)) {
             return;
         }
+        int firstId = reserveIds(count);
         List<Resident> roster = this.state.residentsByCity.computeIfAbsent(cityId, id -> new ArrayList<>());
         for (int i = 0; i < count; i++) {
-            int id = this.state.nextResidentId++;
+            int id = firstId + i;
             roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, id),
                     ResidentDuty.CITIZEN, this.state.day));
         }
         syncPopulation(cityId);
+    }
+
+    private int reserveIds(int count) {
+        int firstId = this.state.nextResidentId;
+        long nextId = (long) firstId + count;
+        if (nextId > Integer.MAX_VALUE) {
+            throw new IllegalStateException("居民编号已用尽");
+        }
+        this.state.nextResidentId = (int) nextId;
+        return firstId;
     }
 
     /**
@@ -351,9 +397,8 @@ final class ResidentRoster {
      * 同生日 / 同职业重建一个只换城的副本 —— 居民编号和历史（生日）原样保留，不会因为换城
      * 变成「另一个人」。
      *
-     * <p>当前 A1 的 {@code captureCity} 是城对象原地换 {@code polityId}，城 id 不变，
-     * 所以 tick 里没有跨城迁移的调用点；这个入口按设计留好，A2 / A3 处理屠城幸存者、
-     * 难民潮时直接用。</p>
+     * <p>{@code captureCity} 原地换 {@code polityId}，城 id 不变。每日的少量平民安置走
+     * {@link #relocateCivilians}。</p>
      */
     void transferResidents(int fromCityId, int toCityId) {
         if (fromCityId == toCityId || !this.state.cities.containsKey(toCityId)) {
@@ -367,11 +412,67 @@ final class ResidentRoster {
         }
         List<Resident> to = this.state.residentsByCity.computeIfAbsent(toCityId, id -> new ArrayList<>());
         for (Resident resident : from) {
-            to.add(new Resident(resident.id, toCityId, resident.name, resident.duty, resident.bornDay));
+            to.add(withCity(resident, toCityId));
         }
         from.clear();
         syncPopulation(fromCityId);
         syncPopulation(toCityId);
+    }
+
+    /** 按编号从新到旧选人。近景实体、驻军和当天出生的人留在原城。 */
+    Deque<Resident> relocationCandidates(City city, int count, IntPredicate protectedResident) {
+        Deque<Resident> candidates = new ArrayDeque<>(count);
+        List<Resident> roster = this.state.residentsByCity.get(city.id);
+        int garrison = Math.max(0, city.troops);
+        int limit = Math.min(count, roster == null ? 0 : roster.size() - Math.max(1, garrison));
+        if (limit > 0) {
+            List<Resident> byId = inIdOrder(roster);
+            for (int i = byId.size() - 1; i >= garrison && candidates.size() < limit; i--) {
+                Resident resident = byId.get(i);
+                if (resident.duty == ResidentDuty.CITIZEN && resident.bornDay < this.state.day
+                        && !protectedResident.test(resident.id)) {
+                    candidates.addLast(resident);
+                }
+            }
+        }
+        return candidates;
+    }
+
+    /** 每个入籍名额只带走一个平民。已经落户的人从当日待安置队列摘除。 */
+    int relocateCivilians(City fromCity, City toCity, Deque<Resident> candidates, int places) {
+        List<Resident> from = this.state.residentsByCity.get(fromCity.id);
+        List<Resident> to = this.state.residentsByCity.get(toCity.id);
+        if (fromCity.id == toCity.id || fromCity.polityId != toCity.polityId || from == null || to == null) {
+            return 0;
+        }
+
+        // 驻军重算会征召编号最小的人，给接收城预留足够老兵以免平民到城即转职。
+        int baseGarrison = SimRules.garrisonForPopulation(toCity.population + places, toCity.policy);
+        int guardLimit = Math.max(toCity.troops, SimRules.garrisonWithTribute(baseGarrison, toCity.tributeDelta, 0));
+        if (guardLimit > to.size()) {
+            return 0;
+        }
+        int guardFence = guardLimit == 0 ? 0 : inIdOrder(to).get(guardLimit - 1).id;
+        int moved = 0;
+        while (moved < places && !candidates.isEmpty() && candidates.getFirst().id > guardFence) {
+            Resident resident = candidates.removeFirst();
+            if (from.remove(resident)) {
+                to.add(withCity(resident, toCity.id));
+                moved++;
+            }
+        }
+        if (moved > 0) {
+            to.sort(BY_ID);
+            syncPopulation(fromCity.id);
+            syncPopulation(toCity.id);
+        }
+        return moved;
+    }
+
+    private static Resident withCity(Resident resident, int cityId) {
+        Resident moved = new Resident(resident.id, cityId, resident.name, resident.duty, resident.bornDay);
+        moved.hazardHealth = resident.hazardHealth;
+        return moved;
     }
 
     /** 人口只能由名册同步写：{@code population = max(1, 名册人数)}。 */

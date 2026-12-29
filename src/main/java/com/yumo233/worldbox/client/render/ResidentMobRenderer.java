@@ -6,7 +6,6 @@ import com.yumo233.worldbox.sim.ResidentNameplate;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -39,7 +38,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
 
     public ResidentMobRenderer(EntityRendererProvider.Context context, RaceProfile profile) {
         super(context,
-                profile.usesPlayerSkin() ? new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false)
+                profile.usesPlayerSkin() ? new ResidentPlayerModel(context.bakeLayer(ModelLayers.PLAYER), false)
                         : new ResidentHumanoidModel(
                         context.bakeLayer(new ModelLayerLocation(
                                 ResourceLocation.withDefaultNamespace(profile.modelLayer()), "main")),
@@ -47,7 +46,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
                 0.5F);
         this.profile = profile;
         regular = getModel();
-        slim = profile.usesPlayerSkin() ? new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER_SLIM), true) : regular;
+        slim = profile.usesPlayerSkin() ? new ResidentPlayerModel(context.bakeLayer(ModelLayers.PLAYER_SLIM), true) : regular;
 
         this.addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorInner(), false))),

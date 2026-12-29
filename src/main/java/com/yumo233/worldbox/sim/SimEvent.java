@@ -39,6 +39,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_POPULATION_MILESTONE = "worldbox.log.population_milestone";
     /** item 104：战斗事件，params 依次是攻方伤亡、守方伤亡、是否破城（"1" / "0"）。 */
     public static final String KEY_BATTLE = "worldbox.log.battle";
+    public static final String KEY_FIELD_BATTLE = "worldbox.log.field_battle";
+    public static final String KEY_RESIDENT_RELOCATED = "worldbox.log.resident_relocated";
 
     /** ADR 0024：野兽死亡，params 依次是物种名、死因。 */
     public static final String KEY_CREATURE_KILLED = "worldbox.log.creature_killed";
@@ -46,6 +48,10 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_CREATURE_KILLED_RESIDENT = "worldbox.log.creature_killed_resident";
     /** ADR 0024：袭城开始，params 依次是城名、强盗队规模。 */
     public static final String KEY_RAID_STARTED = "worldbox.log.raid_started";
+    public static final String KEY_ROYAL_SUCCESSION = "worldbox.log.royal_succession";
+    public static final String KEY_ROYAL_VACANCY = "worldbox.log.royal_vacancy";
+    public static final String KEY_VASSAL_INDEPENDENCE_WARNED = "worldbox.log.vassal_independence_warned";
+    public static final String KEY_VASSAL_INDEPENDENCE_GRANTED = "worldbox.log.vassal_independence_granted";
     /** ADR 0024：袭城预警，params 依次是城名、还有几天到。 */
     public static final String KEY_RAID_WARNED = "worldbox.log.raid_warned";
     /** ADR 0024：袭城结束，params 依次是城名、结果。 */
@@ -103,9 +109,13 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case POLITY_DESTROYED -> KEY_POLITY_DESTROYED;
             case POPULATION_MILESTONE -> KEY_POPULATION_MILESTONE;
             case BATTLE -> KEY_BATTLE;
+            case RESIDENT_RELOCATED -> KEY_RESIDENT_RELOCATED;
             case CREATURE_KILLED -> KEY_CREATURE_KILLED;
             case CREATURE_KILLED_RESIDENT -> KEY_CREATURE_KILLED_RESIDENT;
             case RAID_STARTED -> KEY_RAID_STARTED;
+            case ROYAL_SUCCESSION -> KEY_ROYAL_SUCCESSION;
+            case VASSAL_INDEPENDENCE_WARNED -> KEY_VASSAL_INDEPENDENCE_WARNED;
+            case VASSAL_INDEPENDENCE_GRANTED -> KEY_VASSAL_INDEPENDENCE_GRANTED;
             case RAID_ENDED -> KEY_RAID_ENDED;
             case RAID_WARNED -> KEY_RAID_WARNED;
             case CREATURE_SPAWNED -> KEY_CREATURE_SPAWNED;

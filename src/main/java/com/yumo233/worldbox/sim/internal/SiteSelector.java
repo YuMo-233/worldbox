@@ -9,6 +9,12 @@ import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.CityPolicy;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 殖民落点（item 210）：落点登记、合法性判据、自动选点与建城（ADR 0028 S6）。
@@ -17,6 +23,9 @@ import com.yumo233.worldbox.sim.CityPolicy;
  * 以及按判据建城。{@link SandboxSim} 保留同名签名做一行委托，行为不变。</p>
  */
 final class SiteSelector {
+    static final int COLONY_SEARCH_RADIUS = 8;
+    private static final int[] STEP_X = {1, -1, 0, 0};
+    private static final int[] STEP_Z = {0, 0, 1, -1};
 
     private final SandboxSim sim;
     private final SimState state;
@@ -51,17 +60,19 @@ final class SiteSelector {
         if (x < 0 || z < 0 || x >= this.config.size() || z >= this.config.size()) {
             throw new IllegalArgumentException("落点 " + x + "," + z + " 超出沙盘范围 0.." + (this.config.size() - 1));
         }
-        this.state.colonyTarget = new ColonyTarget(polityId, x, z, this.state.day);
+        this.state.colonyTargets.remove(polityId);
+        this.state.colonyTargets.put(polityId, new ColonyTarget(polityId, x, z, this.state.day));
     }
 
     /** 取消落点。没有落点时调用是空操作。 */
     void clearColonyTarget() {
-        this.state.colonyTarget = null;
+        this.state.colonyTargets.pollLastEntry();
     }
 
     /** 当前落点；没有返回 {@code null}。 */
     ColonyTarget colonyTarget() {
-        return this.state.colonyTarget;
+        var latest = this.state.colonyTargets.lastEntry();
+        return latest == null ? null : latest.getValue();
     }
 
     /** 上一次分城的选点来源（{@link ColonyChoice#NONE} = 还没分过城）。 */
@@ -92,10 +103,10 @@ final class SiteSelector {
         if (!this.config.terrain().isSettleable(x, z)) {
             return "(" + x + "," + z + ") 地形不可建城（水 / 坡太陡）";
         }
-        if (tooCloseToOtherCity(x, z)) {
+        if (tooCloseToOtherCity(x, z) || colonySiteReserved(x, z, 0)) {
             return "(" + x + "," + z + ") 离已有城太近（要求 ≥ " + this.state.settleMinDistance + " 格）";
         }
-        int maxRadius = city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
+        int maxRadius = expansionRadius(city);
         if (maxRadius <= 0
                 || squaredDistance(x, z, city.x, city.z) > (long) maxRadius * maxRadius) {
             return "(" + x + "," + z + ") 在城 #" + city.id + " 的分城半径外（上限 " + maxRadius + " 格）";
@@ -112,8 +123,8 @@ final class SiteSelector {
      * @return 选好的点与来源；连自动选点也找不到合法位置时返回 {@code null}
      */
     SiteChoice chooseExpansionSite(City city) {
-        ColonyTarget target = this.state.colonyTarget;
-        if (target != null && target.polityId() == city.polityId) {
+        ColonyTarget target = this.state.colonyTargets.get(city.polityId);
+        if (target != null) {
             String reject = colonyRejectReason(city, target.x(), target.z());
             if (reject == null) {
                 return new SiteChoice(new int[]{target.x(), target.z()}, ColonyChoice.COLONY);
@@ -128,6 +139,195 @@ final class SiteSelector {
         return auto == null ? null : new SiteChoice(auto, ColonyChoice.AUTO);
     }
 
+    record OrderedSite(City source, int x, int z, List<Point> route) {}
+
+    record Point(int x, int z) {}
+
+    OrderedSite findAutomaticColonySite(City city) {
+        int range = supplyRange(city);
+        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range);
+        Point chosen = null;
+        long best = Long.MAX_VALUE;
+        long minimum = (long) this.state.settleMinDistance * this.state.settleMinDistance;
+        for (int i = access.reachable.nextSetBit(0); i >= 0; i = access.reachable.nextSetBit(i + 1)) {
+            Point point = access.pointAt(i);
+            long distance = squaredDistance(city.x, city.z, point.x(), point.z());
+            if (distance >= minimum && distance < best && colonyLandingOpen(point.x(), point.z(), 0)) {
+                chosen = point;
+                best = distance;
+            }
+        }
+        return chosen == null ? null : new OrderedSite(city, chosen.x(), chosen.z(), access.pathTo(chosen));
+    }
+
+    /** 优先精确落点，其次选八格内最近的点。可抵达同一落点时，从陆路最短的母城出发。 */
+    OrderedSite findOrderedSite(List<City> sources, int x, int z) {
+        List<Point> nearby = new ArrayList<>();
+        for (int dz = -COLONY_SEARCH_RADIUS; dz <= COLONY_SEARCH_RADIUS; dz++) {
+            for (int dx = -COLONY_SEARCH_RADIUS; dx <= COLONY_SEARCH_RADIUS; dx++) {
+                if (dx * dx + dz * dz <= COLONY_SEARCH_RADIUS * COLONY_SEARCH_RADIUS
+                        && colonyLandingOpen(x + dx, z + dz, 0)) {
+                    nearby.add(new Point(x + dx, z + dz));
+                }
+            }
+        }
+        nearby.sort(Comparator.comparingLong(point -> squaredDistance(x, z, point.x(), point.z())));
+        Map<Integer, LandAccess> routes = new HashMap<>();
+        for (Point point : nearby) {
+            OrderedSite closest = null;
+            for (City source : sources) {
+                int radius = supplyRange(source);
+                if (squaredDistance(point.x(), point.z(), source.x, source.z) > (long) radius * radius) {
+                    continue;
+                }
+                LandAccess access = routes.computeIfAbsent(source.id, ignored ->
+                        landAccess(source.polityId, source.x, source.z, radius, source.x, source.z, radius));
+                if (!access.reaches(point)) {
+                    continue;
+                }
+                List<Point> path = access.pathTo(point);
+                if (closest == null || path.size() < closest.route().size()
+                        || path.size() == closest.route().size() && source.id < closest.source().id) {
+                    closest = new OrderedSite(source, point.x(), point.z(), path);
+                }
+            }
+            if (closest != null) {
+                return closest;
+            }
+        }
+        return null;
+    }
+
+    boolean colonyLandingOpen(int x, int z, int exceptArmyId) {
+        return isSiteLegal(x, z) && !tooCloseToOtherCity(x, z) && !colonySiteReserved(x, z, exceptArmyId);
+    }
+
+    private boolean colonySiteReserved(int x, int z, int exceptArmyId) {
+        long minimum = (long) this.state.settleMinDistance * this.state.settleMinDistance;
+        return this.state.colonyExpeditions.entrySet().stream().anyMatch(entry -> {
+            ColonyExpedition expedition = entry.getValue();
+            return entry.getKey() != exceptArmyId && !expedition.returning
+                    && squaredDistance(x, z, expedition.siteX, expedition.siteZ) < minimum;
+        });
+    }
+
+    boolean foreignProtected(int polityId, int x, int z) {
+        for (City city : this.state.cities.values()) {
+            if (city.polityId != polityId && withinForeignProtection(city, x, z)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean withinForeignProtection(City city, int x, int z) {
+        int radius = Math.max(city.territoryRadius(), this.state.settleMinDistance);
+        return squaredDistance(city.x, city.z, x, z) < (long) radius * radius;
+    }
+
+    int supplyRange(City city) {
+        int spacing = this.state.settleMinDistance;
+        int local = Math.max(spacing, Math.min(spacing + spacing / 2, this.config.size() / 2));
+        return Math.min(expansionRadius(city), local);
+    }
+
+    List<Point> colonyRouteFrom(Army army, ColonyExpedition expedition) {
+        LandAccess access = landAccess(army.polityId, expedition.homeX, expedition.homeZ, expedition.radius,
+                army.x, army.z, expedition.remainingSteps);
+        Point destination = new Point(expedition.destinationX(), expedition.destinationZ());
+        return access.reaches(destination) ? access.pathTo(destination) : null;
+    }
+
+    private record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous) {
+        boolean reaches(Point point) {
+            return point.x() >= minX && point.x() < minX + width
+                    && point.z() >= minZ && point.z() < minZ + height && reachable.get(indexOf(point));
+        }
+
+        List<Point> pathTo(Point point) {
+            List<Point> route = new ArrayList<>();
+            for (int index = indexOf(point); previous[index] != -1; index = previous[index]) {
+                route.add(pointAt(index));
+            }
+            return route.reversed();
+        }
+
+        Point pointAt(int index) {
+            return new Point(minX + index % width, minZ + index / width);
+        }
+
+        private int indexOf(Point point) {
+            return (point.z() - minZ) * width + point.x() - minX;
+        }
+    }
+
+    /** 在分城半径内沿四邻连通的可通行地形搜索，不跨水或陡坡。 */
+    private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
+                                  int startX, int startZ, int maxSteps) {
+        int minX = Math.max(0, homeX - radius);
+        int minZ = Math.max(0, homeZ - radius);
+        int width = Math.min(this.config.size() - 1, homeX + radius) - minX + 1;
+        int height = Math.min(this.config.size() - 1, homeZ + radius) - minZ + 1;
+        BitSet reachable = new BitSet(width * height);
+        int[] previous = new int[width * height];
+        LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous);
+        if (!isSiteLegal(startX, startZ) || squaredDistance(homeX, homeZ, startX, startZ) > (long) radius * radius) {
+            return access;
+        }
+        BitSet visited = new BitSet(width * height);
+        int[] queue = new int[width * height];
+        List<City> protectedCities = this.state.cities.values().stream()
+                .filter(city -> city.polityId != polityId)
+                .filter(city -> {
+                    long reach = (long) radius + Math.max(city.territoryRadius(), this.state.settleMinDistance);
+                    return squaredDistance(homeX, homeZ, city.x, city.z) < reach * reach;
+                }).toList();
+        int start = (startZ - minZ) * width + startX - minX;
+        queue[0] = start;
+        previous[start] = -1;
+        visited.set(start);
+        reachable.set(start);
+        int tail = 1;
+        int layerEnd = 1;
+        int steps = 0;
+        long maxDistance = (long) radius * radius;
+        for (int head = 0; head < tail; head++) {
+            if (head == layerEnd) {
+                layerEnd = tail;
+                steps++;
+            }
+            if (steps >= maxSteps) {
+                break;
+            }
+            for (int step = 0; step < STEP_X.length; step++) {
+                int x = queue[head] % width + STEP_X[step];
+                int z = queue[head] / width + STEP_Z[step];
+                if (x < 0 || x >= width || z < 0 || z >= height) {
+                    continue;
+                }
+                int index = z * width + x;
+                if (visited.get(index)) {
+                    continue;
+                }
+                visited.set(index);
+                int worldX = x + minX;
+                int worldZ = z + minZ;
+                if (squaredDistance(worldX, worldZ, homeX, homeZ) <= maxDistance
+                        && isSiteLegal(worldX, worldZ)
+                        && protectedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
+                    reachable.set(index);
+                    previous[index] = queue[head];
+                    queue[tail++] = index;
+                }
+            }
+        }
+        return access;
+    }
+
+    static int expansionRadius(City city) {
+        return city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
+    }
+
     /**
      * 在母城周围找一块地：距母城 &ge; {@code settleMinDistance}、距任何别的城也
      * &ge; {@code settleMinDistance}、在 {@code territoryRadius * 3} 半径内、地形可建。
@@ -137,7 +337,7 @@ final class SiteSelector {
      * @return {@code {x, z}}，找不到返回 {@code null}
      */
     int[] findExpansionSite(City city) {
-        int maxRadius = city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
+        int maxRadius = expansionRadius(city);
         if (maxRadius <= 0) {
             return null;
         }
@@ -153,7 +353,7 @@ final class SiteSelector {
                 if (squaredDistance(x, z, city.x, city.z) < (long) this.state.settleMinDistance * this.state.settleMinDistance) {
                     continue;
                 }
-                if (tooCloseToOtherCity(x, z)) {
+                if (tooCloseToOtherCity(x, z) || colonySiteReserved(x, z, 0)) {
                     continue;
                 }
                 return new int[]{x, z};
@@ -178,8 +378,8 @@ final class SiteSelector {
     }
 
     static long squaredDistance(int x1, int z1, int x2, int z2) {
-        long dx = x1 - x2;
-        long dz = z1 - z2;
+        long dx = (long) x1 - x2;
+        long dz = (long) z1 - z2;
         return dx * dx + dz * dz;
     }
 
@@ -188,7 +388,7 @@ final class SiteSelector {
      * 开局布局（{@code SimHost}）先用 false 放第一座城，之后都走 true。
      */
     int foundCityInternal(int polityId, int x, int z, int population, String name,
-                                  boolean enforceSpacing) {
+                          boolean enforceSpacing, int expeditionArmyId) {
         Polity polity = this.state.polities.get(polityId);
         if (polity == null) {
             throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
@@ -224,11 +424,30 @@ final class SiteSelector {
         // 建城即有人：名册一次性落位，之后的出生 / 死亡都走 addResidents / removeResidents
         this.sim.addResidents(id, pop);
         // item 97：建城（含自动分城）都在这儿记账，事件顺序 = 建城顺序
-        this.sim.emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,
-                cityName, polity.name);
+        if (expeditionArmyId > 0) {
+            this.sim.emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,
+                    cityName, polity.name, expeditionArmyId, city.id);
+        } else {
+            this.sim.emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,
+                    cityName, polity.name);
+        }
         return id;
     }
 
-public void setCityPolicy(SandboxSim sim, int cityId, CityPolicy policy) { if (policy == null) { throw new IllegalArgumentException("城策不能为空"); } City city = sim.requireCity(cityId); city.policy = policy; int outStrength = 0; for (Army army : sim.state.armies.values()) { if (army.homeCityId == city.id) { outStrength += army.strength; } } city.troops = SimRules.garrisonWithTribute( SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength); }
+    public void setCityPolicy(SandboxSim sim, int cityId, CityPolicy policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("城策不能为空");
+        }
+        City city = sim.requireCity(cityId);
+        city.policy = policy;
+        int outStrength = 0;
+        for (Army army : sim.state.armies.values()) {
+            if (army.homeCityId == city.id && army.polityId == city.polityId) {
+                outStrength += army.strength;
+            }
+        }
+        city.troops = SimRules.garrisonWithTribute(
+                SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength);
+    }
 public boolean isSettleable(SandboxSim sim, int x, int z) { if (!sim.isSiteLegal(x, z)) { return false; } for (City existing : sim.state.cities.values()) { if (existing.x == x && existing.z == z) { return false; } } return true; }
 }

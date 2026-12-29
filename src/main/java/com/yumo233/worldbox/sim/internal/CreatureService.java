@@ -90,32 +90,27 @@ final class CreatureService {
     }
 
     /**
-     * 离 {@code (x, z)} 最近、且在 {@code radius} 格内的居民（含他的固定撒点坐标）。
-     *
-     * <p>位置照 {@link ResidentPlacement} 的口径从城中心撒出来，跟
-     * {@link SandboxSim#activeResidentSpots} 是同一套数，所以「野兽看到的」和「发给客户端的」是同一处。</p>
+     * 离 {@code (x, z)} 最近、且在 {@code radius} 格内的居民及其当前模拟坐标。
      */
     SandboxSim.ResidentSpot nearestResident(double x, double z, double radius) {
-        double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
-        // 先用城中心筛一遍：居民离城中心最多 ResidentPlacement.MAX_OFFSET，够不着整座城就不用逐个算。
-        double reach = Math.max(0.0d, radius) + ResidentPlacement.MAX_OFFSET;
-        double reachSq = reach * reach;
+        double range = Math.max(0.0d, radius);
+        double radiusSq = range * range;
         SandboxSim.ResidentSpot best = null;
         double bestSq = Double.MAX_VALUE;
         for (City city : this.state.cities.values()) {
+            double reach = range + sim.nearby().residentReach(city);
             double cityDx = city.x - x;
             double cityDz = city.z - z;
-            if (cityDx * cityDx + cityDz * cityDz > reachSq) {
+            if (cityDx * cityDx + cityDz * cityDz > reach * reach) {
                 continue;
             }
             List<Resident> roster = this.state.residentsByCity.get(city.id);
             if (roster == null || roster.isEmpty()) {
                 continue;
             }
-            int territory = city.territoryRadius();
             for (Resident resident : roster) {
-                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
-                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
+                double rx = sim.nearby().residentX(city, resident);
+                double rz = sim.nearby().residentZ(city, resident);
                 double dx = rx - x;
                 double dz = rz - z;
                 double distSq = dx * dx + dz * dz;
