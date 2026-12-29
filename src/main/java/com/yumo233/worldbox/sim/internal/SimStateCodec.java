@@ -148,13 +148,12 @@ final class SimStateCodec {
                         row.score(), row.population(), row.cityCount()));
             }
             state.scoreboard = rows;
-            List<SimStateRecord.ChronicleRowRecord> lines =
-                    new ArrayList<>(this.state.ending.chronicle().size());
-            for (SimEnding.ChronicleRow row : this.state.ending.chronicle()) {
-                lines.add(new SimStateRecord.ChronicleRowRecord(row.day(), row.kind(),
-                        row.polityId(), row.name()));
-            }
-            state.chronicle = lines;
+        }
+        var history = this.state.ending == null ? this.state.chronicle : this.state.ending.chronicle();
+        state.chronicle = new ArrayList<>(history.size());
+        for (var row : history) {
+            state.chronicle.add(new SimStateRecord.ChronicleRowRecord(row.day(), row.kind(),
+                    row.polityId(), row.name()));
         }
         state.achievements = new ArrayList<>(SimAchievement.COUNT);
         for (SimAchievement achievement : this.state.achievements) {
@@ -182,6 +181,15 @@ final class SimStateCodec {
                 }
                 this.state.achievements[index] = new SimAchievement(record.id(), record.unlocked(),
                         record.unlockedDay());
+            }
+        }
+        if (state.endingKind == -1 && state.chronicle != null) {
+            int start = Math.max(0, state.chronicle.size() - SandboxSim.CHRONICLE_ROWS);
+            for (var row : state.chronicle.subList(start, state.chronicle.size())) {
+                if (row.day() >= 0 && row.day() <= this.state.day) {
+                    this.state.chronicle.addLast(new SimEnding.ChronicleRow(row.day(), row.kind(),
+                            row.polityId(), row.name()));
+                }
             }
         }
         SimEnding.Kind[] kinds = SimEnding.Kind.values();

@@ -86,6 +86,8 @@ class Item302EndingTest {
                 "分数应是总人口 + 城数×100");
         assertEquals(top.score(), ending.topScore(), "topScore 应等于头名分数");
         assertFalse(ending.chronicle().isEmpty(), "编年史不该是空的");
+        assertTrue(ending.chronicle().stream().anyMatch(row -> row.kind() == SimEventKind.POLITY_DESTROYED.ordinal()
+                && row.name().equals("乙")), "灭国后仍能查到原国名");
         assertEquals(0, sim.speed(), "终局后时间应该按停（速度 0）");
         assertTrue(achievement(sim, SimAchievement.WORLD_UNITED).unlocked(), "应解锁统一世界成就");
         assertEquals(ending.day(), achievement(sim, SimAchievement.WORLD_UNITED).unlockedDay(),
@@ -155,6 +157,33 @@ class Item302EndingTest {
             open.tick();
         }
         assertNull(open.ending(), "不限天数的世界不该 TIME_UP");
+    }
+
+    @Test
+    void campaignHistorySurvivesReloadAndAmbientEventFlood() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        int first = sim.foundPolity("北国", 0xFFFF0000);
+        int second = sim.foundPolity("南国", 0xFF0000FF);
+        sim.foundCityForce(first, 20, 20, 100, "北城");
+        sim.foundCityForce(second, 180, 180, 100, "南城");
+        sim.setStance(first, second, Stance.WAR);
+        for (int i = 0; i < 250; i++) sim.recordAreaSelection(0, 0, 10, 10);
+        var state = sim.currentState();
+        assertEquals(-1, state.endingKind);
+        var loaded = new SandboxSim(SEED, SIZE);
+        loaded.restoreState(SimStateRecord.decode(state.encode()));
+        loaded.setMaxGameDays(1);
+        loaded.setSpeed(1);
+        loaded.tick();
+        var history = loaded.ending().chronicle();
+        assertTrue(history.stream().anyMatch(row -> row.kind() == SimEventKind.WAR_DECLARED.ordinal()
+                && row.name().equals("北国")));
+        assertEquals(2, history.stream().filter(row -> row.kind() == SimEventKind.CITY_FOUNDED.ordinal()).count());
+        assertFalse(history.stream().anyMatch(row -> row.kind() == SimEventKind.AREA_SELECTED.ordinal()));
+        loaded.resetToEmpty();
+        assertTrue(loaded.currentState().chronicle.isEmpty());
+        state.dataVersion = 13;
+        assertTrue(SimStateRecord.decode(state.encode()).chronicle.isEmpty());
     }
 
     @Test

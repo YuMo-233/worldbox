@@ -53,13 +53,15 @@ public final class SimStateRecord {
      *   <li>v11：档尾追加下一个居民编号，避免最高编号的居民死后读档复用其编号。</li>
      *   <li>v12：档尾追加备战军令、出兵目标归属、各国分城落点与分城冷却。</li>
      *   <li>v13：把已确认计划和条件命令与当日队伍一起保存，旧档默认没有待办。</li>
+     *   <li>v14：未结束的对局也保存王国年表，旧档从恢复后开始记录。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 13;
+    public static final int DATA_VERSION = 14;
+    private static final int LIVE_CHRONICLE_VERSION = 14;
     private static final int ADVISOR_VERSION = 13;
     public static final int MAX_ADVISOR_BYTES = 4 * 1024 * 1024;
     public static final int EMPEROR_ORDERS_VERSION = 12;
@@ -206,7 +208,7 @@ public final class SimStateRecord {
     // ---- v9（终局 + 成就，item 302）追加 ----
     /**
      * 终局类型：{@code SimEnding.Kind} 的 ordinal；{@code -1} = 还没打完（v2~v8 老档一律如此）。
-     * 下面这一组字段只在 {@code endingKind >= 0} 时有意义。
+     * 下面的胜者与积分榜只在 {@code endingKind >= 0} 时有意义。
      */
     public int endingKind = -1;
     public long endingDay;
@@ -217,7 +219,7 @@ public final class SimStateRecord {
     public int endingTopScore;
     /** 终局排行榜（名次 / 王国 / 名 / 分 / 人口 / 城数），顺序就是名次顺序。 */
     public List<ScoreRowRecord> scoreboard = new ArrayList<>();
-    /** 终局编年史（日 / 事件类型 ordinal / 王国 id / 王国名），时间正序。 */
+    /** 王国年表（日 / 事件类型 ordinal / 王国 id / 王国名），时间正序。 */
     public List<ChronicleRowRecord> chronicle = new ArrayList<>();
     /** 5 条成就，顺序固定；老档 / 没打过是空表（读档侧一律按未解锁补）。 */
     public List<AchievementRecord> achievements = new ArrayList<>();
@@ -569,6 +571,8 @@ public final class SimStateRecord {
                         writeVarInt(out, row.population());
                         writeVarInt(out, row.cityCount());
                     }
+                }
+                if (endingKind >= 0 || dataVersion >= LIVE_CHRONICLE_VERSION) {
                     List<ChronicleRowRecord> lines = chronicle == null ? List.of() : chronicle;
                     writeVarInt(out, lines.size());
                     for (ChronicleRowRecord row : lines) {
@@ -998,6 +1002,8 @@ public final class SimStateRecord {
                 int cityCount = readVarInt(in);
                 state.scoreboard.add(new ScoreRowRecord(rank, polityId, name, score, population, cityCount));
             }
+        }
+        if (state.endingKind >= 0 || state.dataVersion >= LIVE_CHRONICLE_VERSION) {
             int lineCount = readVarInt(in);
             if (lineCount < 0 || lineCount > MAX_CHRONICLE) {
                 throw new IllegalArgumentException("编年史行数不合法：" + lineCount);
@@ -1010,9 +1016,6 @@ public final class SimStateRecord {
                 String name = readString(in);
                 state.chronicle.add(new ChronicleRowRecord(day, kind, polityId, name));
             }
-        } else {
-            state.scoreboard = new ArrayList<>();
-            state.chronicle = new ArrayList<>();
         }
         int achievementCount = readVarInt(in);
         if (achievementCount < 0 || achievementCount > MAX_ACHIEVEMENTS) {

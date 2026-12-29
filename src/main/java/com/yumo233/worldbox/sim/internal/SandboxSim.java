@@ -212,6 +212,7 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public void resetToEmpty() {
         this.state.nearby.clear();
         this.state.royalSuccession.clear();
+        this.state.chronicle.clear();
         this.codec.resetToEmpty(this);
     }
     @Override
@@ -267,7 +268,7 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public void restoreState(SimStateRecord state) { this.state.nearby.clear(); this.codec.restoreState(state); }
     public static final int SCORE_PER_CITY = 100;
     public static final int GREAT_CITY_POPULATION = 1000;
-    static final int CHRONICLE_ROWS = 60;
+    static final int CHRONICLE_ROWS = 50;
     static SimAchievement[] newAchievements() { SimAchievement[] out = new SimAchievement[SimAchievement.COUNT]; for (int i = 0; i < out.length; i++) { out[i] = new SimAchievement(SimAchievement.IDS.get(i), false, 0L); } return out; }
     static int achievementIndex(String id) { int index = SimAchievement.IDS.indexOf(id); if (index < 0) { throw new IllegalArgumentException("没有这条成就：" + id); } return index; }
     void unlockAchievement(String id) { SimSnapshot.unlockAchievement(this, id); }
@@ -275,11 +276,10 @@ public final class SandboxSim implements SimView, SimControl {
      void evaluateEnding() { SimSnapshot.evaluateEnding(this); }
     List<SimEnding.ScoreRow> scoreboard() { return SimSnapshot.scoreboard(this); }
     static int scoreOf(int population, int cityCount) { return population + cityCount * SCORE_PER_CITY; }
-    List<SimEnding.ChronicleRow> chronicle() { return SimSnapshot.chronicle(this); }
+    List<SimEnding.ChronicleRow> chronicle() { return List.copyOf(state.chronicle); }
     SimEvent lastPolityDestroyed() { return SimSnapshot.lastPolityDestroyed(this); }
     static String killedName(SimEvent event) { if (event == null) { return ""; } Object[] params = event.params(); return params.length > 0 && params[0] != null ? String.valueOf(params[0]) : ""; }
     String nameOrEmpty(int polityId) { return polityId <= 0 ? "" : polityName(polityId); }
-    String nameOrDash(int polityId) { Polity polity = this.state.polities.get(polityId); return polity == null ? "—" : polity.name; }
     @Override public SimStateRecord currentState() { return this.codec.currentState(); }
     public static final double ACTIVE_RADIUS = 96.0;
     public record Spot(double x, double z) {}
@@ -422,7 +422,22 @@ public final class SandboxSim implements SimView, SimControl {
         }
     }
      void notePopulationMilestones(City city, int populationBefore) { dayLedger.notePopulationMilestones(this, city, populationBefore); }
-    void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) { this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params)); }
+    void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) {
+        var event = new SimEvent(state.day, kind, polityId, otherPolityId, x, z, messageKey, params);
+        state.events.add(event);
+        if (state.ending != null || polityId <= 0) return;
+        // 战史独立保留，漫长的和平期和野兽消息不会冲掉上一场战役。
+        switch (kind) {
+            case CITY_FOUNDED, CITY_CAPTURED, CITY_DESTROYED, WAR_DECLARED, WAR_ENDED, BATTLE,
+                    ALLIANCE_FORMED, ALLIANCE_LEVEL_UP, CAPITAL_FALL, POLITY_DESTROYED,
+                    VASSAL_INDEPENDENCE_GRANTED, PLAN_COMPLETED -> {
+                String name = kind == SimEventKind.POLITY_DESTROYED ? killedName(event) : polityName(polityId);
+                if (state.chronicle.size() >= CHRONICLE_ROWS) state.chronicle.removeFirst();
+                state.chronicle.addLast(new SimEnding.ChronicleRow(state.day, kind.ordinal(), polityId, name));
+            }
+            default -> { }
+        }
+    }
     @Override public void recordAreaSelection(int x0, int z0, int x1, int z1) {
         int nx0 = Math.min(x0, x1);
         int nz0 = Math.min(z0, z1);

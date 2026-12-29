@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim.internal;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -75,6 +76,7 @@ final class SimState {
      * 只在主线程写；别的线程先 {@link SandboxSim#snapshot()}。
      */
     final EventLog events = new EventLog();
+    final ArrayDeque<SimEnding.ChronicleRow> chronicle = new ArrayDeque<>();
 
     /** 外交台账（item 99）：同盟 + 停战冷却。 */
     final DiplomacyOffice diplomacy = new DiplomacyOffice();
