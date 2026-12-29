@@ -12,6 +12,7 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.OnboardHintService;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
@@ -472,6 +473,7 @@ public final class GameService {
     private static SetupService.Outcome setupRoundBoard(MinecraftServer server, GameState state) {
         SetupService.Outcome setup = SetupService.startRound(server);
         if (setup.ok()) {
+            SetupService.prewarmCapital(state.rules().startPopulation());
             SimControl sim = SimHost.get(server);
             sim.setSettleMinDistance(state.rules().settleMinDistance());
             sim.setMarchSpeed(state.rules().marchSpeedBlocksPerDay());
@@ -835,7 +837,7 @@ public final class GameService {
         Polity polity = sim.polity(sim.playerPolityId(player.getUUID().toString()));
         City capital = polity == null ? null : sim.city(polity.capitalCityId);
         int x = capital == null ? sim.size() / 2 : capital.x;
-        int z = capital == null ? sim.size() / 2 : capital.z;
+        int z = capital == null ? sim.size() / 2 : CityPlots.entranceZ(capital.tier, capital.z);
         // 远处首都的区块可能尚未到 FULL。Level.getHeight 在未加载列上可能返回世界底。
         for (int radius = 0; radius <= 8; radius++) {
             for (int dz = -radius; dz <= radius; dz++) {

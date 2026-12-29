@@ -269,6 +269,14 @@ public final class CityLayout {
         return builder.build();
     }
 
+    /** 只取完整布局里的广场、宫殿和脚下地基，不触发住宅生成。 */
+    static Map<Long, BlockState> capitalCenter(long seed, int id, int x, int z, int tier, int population, int food,
+                                               int size, int seaLevel, TerrainHeight terrain) {
+        Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, food, size, seaLevel, terrain);
+        builder.buildCenter(true);
+        return builder.blocks;
+    }
+
     // ---------------------------------------------------------------- 具体搭建
 
     private static final class Builder {
@@ -311,12 +319,14 @@ public final class CityLayout {
             this.terrain = terrain;
         }
 
+        private void buildCenter(boolean plazaOnly) {
+            buildPlatform(plazaOnly);
+            buildPalace(buildPlaza());
+        }
+
         Plan build() {
-            // 1) 平台先落地：tier3/tier4 整片垫平，后面广场/街道/房屋都踩在这层上。
-            buildPlatform();
-            int plazaFloor = buildPlaza();
-            buildPalace(plazaFloor);
-           int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
+            buildCenter(false);
+            int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
             // 路网/宅基地/房屋占地先由纯 Java 的 CityPlanner 规划出来，这里只照 CityPlan 摆方块。
             // 规划按 HOUSE_CAP 填满、与人口无关（人口涨只决定多摆前几栋），已盖的房不会被挪。
             cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population,
@@ -349,7 +359,7 @@ public final class CityLayout {
          *   <li>水底下的列照常填到平台顶（堤岸直立）。</li>
          * </ul>
          */
-        private void buildPlatform() {
+        private void buildPlatform(boolean plazaOnly) {
             CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel);
             if (spec == null) {
                 return;
@@ -362,8 +372,10 @@ public final class CityLayout {
             BlockState fill = palette.foundation();
             BlockState slope = palette.slope();
             BlockState grassTop = palette.groundTop();
-            for (int dz = 0; dz < size; dz++) {
-                for (int dx = 0; dx < size; dx++) {
+            // 整城的中位高度要一致，先建时只落广场范围内的方块。
+            int inset = plazaOnly ? size / 2 - plazaHalf(tier) : 0;
+            for (int dz = inset; dz < size - inset; dz++) {
+                for (int dx = inset; dx < size - inset; dx++) {
                     int x = spec.minX() + dx;
                     int z = spec.minZ() + dz;
                     int d = spec.deltaAt(x, z);
@@ -389,7 +401,7 @@ public final class CityLayout {
                     put(x, top, z, spec.rampAt(x, z) ? slope : grassTop);
                 }
             }
-            buildRetainingWalls(spec, topY, palette.retaining());
+            if (!plazaOnly) buildRetainingWalls(spec, topY, palette.retaining());
             platform = new Platform(spec.baseY(), delta);
         }
 
@@ -568,6 +580,11 @@ public final class CityLayout {
                 }
             }
             buildPlazaProps(floor);
+            // 给恢复生存模式的玩家留一格实心地砖及两格净空，补齐全城时仍是同一落点。
+            int entry = CityPlots.entranceZ(tier, cz);
+            put(cx, floor, entry, CityMaterial.of(tier).plazaAccent());
+            clear(cx, floor + 1, entry);
+            clear(cx, floor + 2, entry);
             return floor;
         }
 

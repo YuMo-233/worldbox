@@ -92,7 +92,7 @@ public class GameFramework2GameTest {
         check(GameService.participants(server).size() == 2,
                 "参与者应是两个人，实际：" + GameService.participants(server).size());
 
-        cleanup(server, false);
+        cleanup(server, false, a, b);
         pass("game_start_enters_placing_and_teleports");
         helper.succeed();
     }
@@ -121,6 +121,9 @@ public class GameFramework2GameTest {
         check(first.ok(), "玩家 A 落子应成功，实际：" + first.message());
         check(GameService.state(server).phase() == GamePhase.PLACING,
                 "只选了一个人时仍应 PLACING，实际：" + GameService.state(server).phase());
+        int firstId = sim.cities().stream().findFirst().orElseThrow().id;
+        check(CityBuilder.placedOf(server, firstId) > 0 && !CityBuilder.allCitiesPlanned(server),
+                "玩家落子先有广场，完整布局等待服务器帧补齐");
 
         GameService.Outcome second = GameService.placePlayer(b, spotB[0], spotB[1]);
         check(second.ok(), "玩家 B 落子应成功，实际：" + second.message());
@@ -168,7 +171,7 @@ public class GameFramework2GameTest {
         GameService.tick(server);
         check(ending.equals(sim.ending()) && sim.polities().size() == 1, "重复结算应保留原胜者及王国");
 
-        cleanup(server, false);
+        cleanup(server, false, a, b);
         pass("game_place_two_players_starts_running");
         helper.succeed();
     }
@@ -219,6 +222,18 @@ public class GameFramework2GameTest {
         check(a.level() == SandboxLevels.level(server) && a.getY() > a.level().getMinBuildHeight()
                         && !a.level().getBlockState(a.blockPosition().below()).isAir(),
                 "开跑后甲脚下必须有真实方块，不能落到未加载区块底部");
+        var landing = a.blockPosition();
+        check(a.level().getBlockState(landing).isAir() && a.level().getBlockState(landing.above()).isAir(),
+                "广场落点应有两格净空，不能踩篝火");
+        var support = a.level().getBlockState(landing.below());
+        CityBuilder.tick(server, SandboxLevels.level(server), sim);
+        CityBuilder.flush(server, 4096);
+        var capital = sim.city(sim.polity(sim.playerPolityId(a.getUUID().toString())).capitalCityId);
+        var plan = CityBuilder.planOf(server, capital.id);
+        check(plan != null && plan.housesPlaced() > 0, "首都应补齐住宅");
+        check(a.level().getBlockState(landing.below()) == support && a.level().getBlockState(landing).isAir()
+                && a.level().getBlockState(landing.above()).isAir() && !a.isInWall(),
+                "补齐住宅后脚下地面和两格净空必须保留");
         check(sim.polities().size() == 2 && sim.playerPolityId(b.getUUID().toString()) > 0,
                 "已选点后下线的玩家仍保有王国");
         GameService.setParticipantsForTesting(server, List.of(a, b, guest));
@@ -276,7 +291,7 @@ public class GameFramework2GameTest {
         check(com.yumo233.worldbox.game.GameState.load(saved).boardSize() == 0,
                 "旧存档没有河湖标记，不能强行重建地形");
 
-        cleanup(server, false);
+        cleanup(server, false, a, b, waiting, guest);
         helper.succeed();
     }
 
@@ -310,7 +325,7 @@ public class GameFramework2GameTest {
         } finally {
             ops.remove(host.getGameProfile());
             ops.remove(otherOp.getGameProfile());
-            cleanup(server, false);
+            cleanup(server, false, host, otherOp);
         }
         helper.succeed();
     }
@@ -348,7 +363,7 @@ public class GameFramework2GameTest {
         check(GameService.placedCount(server) == 1,
                 "只有 A 算选过，实际：" + GameService.placedCount(server));
 
-        cleanup(server, false);
+        cleanup(server, false, a, b);
         pass("game_place_rejects_bad_spot");
         helper.succeed();
     }
@@ -376,12 +391,6 @@ public class GameFramework2GameTest {
         int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
 
-        // 预热落点周边区块（同步 getChunk + 泵一遍区块管线）：#297 之后 drain 不再同步生成区块，
-        // 冷区块会让 placePlayer 内部的 flush 一格都铺不出来；本用例断言「落子即有方块」，
-        // 所以落子前先把两个落点周边的区块拉起来（与 CityPlateGameTest 的预热同款思路）。
-        warmChunksAround(sandbox, spotA[0], spotA[1]);
-        warmChunksAround(sandbox, spotB[0], spotB[1]);
-
         GameService.Outcome early = GameService.withdrawPlayer(b);
         check(!early.ok(), "没落过点时撤回应被拒，实际：" + early.message());
 
@@ -396,9 +405,6 @@ public class GameFramework2GameTest {
             }
         }
         check(oldCityId > 0, "A 落子后应有城");
-        // #297 之后 drain 非阻塞，区块冷时 placePlayer 内部的 flush 会铺 0 格就返回；
-        // 等区块生成、方块真正落笔之后再读账本（带 guard，防死循环）。
-        waitUntilPlaced(server, sandbox, sim, oldCityId);
         var origin = CityBuilder.originalOf(server, oldCityId);
         int blocks = CityBuilder.placedOf(server, oldCityId);
         check(!origin.isEmpty() && blocks > 0, "A 的城应铺出方块");
@@ -418,10 +424,13 @@ public class GameFramework2GameTest {
         check(CityBuilder.placedOf(server, oldCityId) == 0,
                 "撤回后旧城方块记录应清掉，实际剩 " + CityBuilder.placedOf(server, oldCityId));
 
+        // 开局可能替换沙盘实例。逐格核对必须读取首都落地的这一局。
+        ServerLevel board = SandboxLevels.level(server);
+        check(board != null && board == a.level(), "应在本局棋盘核对撤回方块");
         int mismatched = 0;
         for (var entry : origin.entrySet()) {
             var pos = net.minecraft.core.BlockPos.of(entry.getKey());
-            if (!sandbox.getBlockState(pos).equals(entry.getValue())) {
+            if (!board.getBlockState(pos).equals(entry.getValue())) {
                 mismatched++;
             }
         }
@@ -447,7 +456,7 @@ public class GameFramework2GameTest {
         check(!late.ok(), "开跑后撤回应被拒，实际：" + late.message());
         check(sim.polities().size() == 2 && sim.cities().size() == 2, "被拒后不应改动王国/城");
 
-        cleanup(server, false);
+        cleanup(server, false, a, b);
         pass("game_withdraw_own_placement_then_replace");
         helper.succeed();
     }
@@ -676,7 +685,7 @@ public class GameFramework2GameTest {
         check(GameService.state(server).phase() == GamePhase.RUNNING,
                 "两人都选完应自动 RUNNING，实际：" + GameService.state(server).phase());
 
-        cleanup(server, false);
+        cleanup(server, false, a, b);
         pass("game_place_command_and_click_payload");
         helper.succeed();
     }
@@ -695,7 +704,7 @@ public class GameFramework2GameTest {
         check(GameService.state(server).phase() == GamePhase.IDLE,
                 "非 op 非 god 玩家的 game start 应被拒（阶段仍 IDLE），实际：" + GameService.state(server).phase());
 
-        cleanup(server, false);
+        cleanup(server, false, player);
         pass("game_start_requires_op_or_god");
         helper.succeed();
     }
@@ -742,7 +751,7 @@ public class GameFramework2GameTest {
         check(player.gameMode.getGameModeForPlayer() != GameType.SPECTATOR,
                 "开跑后应把游戏模式还回来，实际：" + player.gameMode.getGameModeForPlayer());
 
-        cleanup(server, false);
+        cleanup(server, false, player);
         pass("game_start_then_place_enters_running");
         helper.succeed();
     }
@@ -762,7 +771,11 @@ public class GameFramework2GameTest {
     }
 
     /** 把棋盘恢复成自动开局 + IDLE，避免影响同一服务器上后面的既有 GameTest。 */
-    private static void cleanup(MinecraftServer server, boolean rebuiltTerrain) {
+    private static void cleanup(MinecraftServer server, boolean rebuiltTerrain, ServerPlayer... players) {
+        // 跨维度传送会把脱机测试玩家加入新维度。离场后不能再给这些内存连接推送树木等区块数据。
+        for (ServerPlayer player : players) {
+            player.discard();
+        }
         CityBuilder.clearAll(server);
         if (rebuiltTerrain) {
             // 本用例换过地形：把沙盘按世界种子重建回来，别让后面的用例看到一张陌生地图。
@@ -920,56 +933,6 @@ public class GameFramework2GameTest {
         CommandSourceStack stack = new CommandSourceStack(recorder, Vec3.ZERO, Vec2.ZERO, level, permission,
                 "gametest", Component.literal("gametest"), server, player);
         return new FakeSource(stack, recorder);
-    }
-
-    /**
-     * 预热落点周边的区块（同步 getChunk，再泵一遍区块管线）。#297 之后 drain 不再同步生成区块，
-     * 冷区块会让 placePlayer 内部的 flush 一格都铺不出来；断言依赖「落子即有方块」的用例，
-     * 落子前先把落点 ±32 格（约 5×5 区块）的区块拉起来。与 CityPlateGameTest 的预热同款思路。
-     */
-    private static void warmChunksAround(ServerLevel sandbox, int x, int z) {
-        int fromX = (x - 32) >> 4;
-        int toX = (x + 32) >> 4;
-        int fromZ = (z - 32) >> 4;
-        int toZ = (z + 32) >> 4;
-        for (int cz = fromZ; cz <= toZ; cz++) {
-            for (int cx = fromX; cx <= toX; cx++) {
-                sandbox.getChunk(cx, cz);
-            }
-        }
-        pumpChunks(sandbox);
-    }
-
-    /** 泵区块管线（与 CityPlateGameTest#pumpChunks 同款）：tick 一次 + 排空主线程排队任务。 */
-    private static void pumpChunks(ServerLevel level) {
-        level.getChunkSource().tick(() -> true, true);
-        int guard = 0;
-        while (level.getChunkSource().pollTask() && guard++ < 100_000) {
-            // 排空主线程排队任务
-        }
-    }
-
-    /**
-     * 等这座城真正铺出方块：泵区块管线 + tick + flush 轮询，直到 placedOf > 0。
-     * #297 之后 drain 非阻塞，区块冷的时候 placePlayer 内部的 flush 会铺 0 格就返回
-     * （日志「排空 0 格后队列还剩 N 格（区块未就绪）」），方块要等后台管线生成区块后才落笔。
-     * 带轮数 guard 防死循环；一格没铺时让出 1ms 时间片（与 CityBuildGameTest 同款）。
-     */
-    private static void waitUntilPlaced(MinecraftServer server, ServerLevel sandbox, SimControl sim, int cityId) {
-        for (int i = 0; i < 2000; i++) {
-            if (CityBuilder.placedOf(server, cityId) > 0) {
-                return;
-            }
-            pumpChunks(sandbox);
-            CityBuilder.tick(server, sandbox, sim);
-            CityBuilder.flush(server, 64);
-            try {
-                Thread.sleep(1L);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
     }
 
     private static void check(boolean condition, String message) {

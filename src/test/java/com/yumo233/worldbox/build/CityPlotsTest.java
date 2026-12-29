@@ -25,6 +25,18 @@ class CityPlotsTest {
     private static final int CZ = 500;
     private static final int SEA = 66;
 
+    @Test
+    void entranceStaysOnPlazaClearOfPalaceAndCampfire() {
+        for (int tier = 1; tier <= 4; tier++) {
+            for (int z = 0; z < 512; z++) {
+                int entry = CityPlots.entranceZ(tier, z);
+                assertTrue(entry >= 0 && entry < 512);
+                assertTrue(Math.abs(entry - z) > CityPlots.palaceHalfDepth(tier));
+                assertTrue(Math.abs(entry - z) <= CityPlots.plazaHalf(tier));
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- M3b-1 宅基地稳定
 
     /**

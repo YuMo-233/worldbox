@@ -7,12 +7,14 @@ import java.util.Locale;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.network.chat.Component;
@@ -61,6 +63,11 @@ public final class SetupService {
     };
 
     private SetupService() {
+    }
+
+    /** 首次加载模型只在后台执行，选址与落子不等住宅。 */
+    public static void prewarmCapital(int population) {
+        ArchigenxHouses.prewarmAsync(SimRules.tierForPopulation(population));
     }
 
     /** 一次操作的成败 + 给玩家看的一句话。 */
@@ -301,7 +308,7 @@ public final class SetupService {
     // ---------------------------------------------------------------- 投部落
 
     /**
-     * 玩家点了一下地图：校验通过就建王国 + 建城 + 立刻铺方块。
+     * 玩家点了一下地图：校验通过就建王国 + 建城 + 先铺广场和宫殿。
      *
      * <p>每人只能投一次（{@link SetupSession#markPlaced} 挡住第二次），投过要重来走
      * {@code setup reset}。</p>
@@ -375,17 +382,16 @@ public final class SetupService {
         session.markPlaced(player.getUUID());
 
         CityBuilder.forceActive(server, true);
-        buildUntilSettled(server, sandbox, sim);
-        SandboxHygiene.clearOutsideBand(server);
+        City city = sim.city(cityId);
+        CityBuilder.placeCapital(server, sandbox, sim, city);
         int blocks = CityBuilder.placedOf(server, cityId);
         // 新城会改变附近的选点合法性，已落点的玩家同时收到关闭预览的包。
         SetupSyncService.pushGrid(server);
 
-        City city = sim.city(cityId);
-        String text = String.format(Locale.ROOT, "城 #%d「%s」立起来了 @%d,%d 人口 %d；铺了 %d 格",
-                cityId, city.name, city.x, city.z, city.population, blocks);
-        LOGGER.info("[worldbox] 投部落成功：{} → 王国 #{}「{}」{}（已投 {} 人）",
-                player.getGameProfile().getName(), polityId, polityName, text, session.placedCount());
+        String text = String.format(Locale.ROOT, "城 #%d「%s」已落地 @%d,%d 人口 %d，广场已就绪，城内继续施工",
+                cityId, city.name, city.x, city.z, city.population);
+        LOGGER.info("[worldbox] 投部落成功：{} → 王国 #{}「{}」{}（首批 {} 格，已投 {} 人）",
+                player.getGameProfile().getName(), polityId, polityName, text, blocks, session.placedCount());
         return ok(text);
     }
 
@@ -439,8 +445,7 @@ public final class SetupService {
             }
             sim.removePolity(polityId);
             if (oldCity != null) {
-                CityBuilder.forceActive(server, true);
-                buildUntilSettled(server, sandbox, sim);
+                CityBuilder.withdrawCapital(server, sandbox, oldCity.id);
             }
         }
         session.unmarkPlaced(player.getUUID());
@@ -453,7 +458,7 @@ public final class SetupService {
 
     /**
      * 把当前所有城都铺完：{@link CityBuilder} 每 tick 只重规划少数几座城（时间预算是硬上限，
-     * M3b 门禁要求最慢一帧 {@code applyPlan + drain} 小于 60 ms），所以开局/投部落这种「要立刻看到
+     * M3b 门禁要求最慢一帧 {@code applyPlan + drain} 小于 60 ms），所以三国预置这种「要立刻看到
      * 成品」的场合得连续 tick 几轮，直到每座城都拿到 plan、队列也铺空。
      *
      * @return 一共跑了几轮 tick（日志用）

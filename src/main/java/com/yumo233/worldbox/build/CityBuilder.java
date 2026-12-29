@@ -215,7 +215,7 @@ public final class CityBuilder {
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
         if (!active) {
             if (!state.cities.isEmpty()) {
-                enqueueClearAll(sandbox, state);
+                enqueueClearAll(state);
             }
             int applied = drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline);
             return finishTick(state, applied, start);
@@ -638,7 +638,7 @@ public final class CityBuilder {
         if (!state.loaded) {
             loadSaved(server, sandbox, state);
         }
-        enqueueClearAll(sandbox, state);
+        enqueueClearAll(state);
         drainUntilEmpty(sandbox, state, "clearAll", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
         if (persistenceEnabled) {
             try {
@@ -834,7 +834,7 @@ public final class CityBuilder {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox != null && (!state.queue.isEmpty() || !state.cities.isEmpty()
                 || !state.externalOriginal.isEmpty())) {
-            enqueueClearAll(sandbox, state);
+            enqueueClearAll(state);
             drainUntilEmpty(sandbox, state, "resetTracking", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
         }
         state.cities.clear();
@@ -904,7 +904,7 @@ public final class CityBuilder {
         }
         gone.sort(Integer::compare);
         for (Integer id : gone) {
-            removeCity(sandbox, state, id);
+            removeCity(state, id, state.queue);
         }
         // 游标落在「下一 tick 第一个该看的城」；考虑过的城数就是本 tick 扫过的个数，
         // 被预算打断时正好停在下一个候选上，不会重复也不会漏掉。
@@ -934,9 +934,35 @@ public final class CityBuilder {
         return true;
     }
 
-    private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
-        // Item 524：先把这一档的房屋几何丢到后台预热，趁下面采样地形的时间把 ONNX 推理跑掉；
-        // buildHouses 收尾时再 join，主线程就不用在一 tick 里同步跑完整批推理。
+    /** 先建可站立的城心。完整布局留给普通帧，其他城市排着的工程不必抢在落子前完成。 */
+    public static void placeCapital(MinecraftServer server, ServerLevel level, SimView sim, City city) {
+        State state = state(server);
+        if (!state.loaded) loadSaved(server, level, state);
+        CityRecord rec = state.cities.computeIfAbsent(city.id, CityRecord::new);
+        if (rec.plan != null || !rec.placed.isEmpty()) return;
+        prepareTerrain(level, sim, city, rec);
+        var center = CityLayout.capitalCenter(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
+                city.food, sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
+        // plan 仍为 null。完整规划和读档都能沿用同一份原始地形和已铺账本。
+        var changes = new ArrayDeque<Change>();
+        enqueueAdditions(state, rec, center, changes);
+        drainUntilEmpty(level, state, changes, "capital", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
+        state.dirty = true;
+    }
+
+    /** 仅撤回该玩家的城。保留其他玩家尚未完成的建造，不等待他们的住宅模型。 */
+    public static void withdrawCapital(MinecraftServer server, ServerLevel level, int cityId) {
+        State state = state(server);
+        if (!state.loaded) loadSaved(server, level, state);
+        var changes = new ArrayDeque<Change>();
+        state.queue.removeIf(change -> change.cityId == cityId);
+        removeCity(state, cityId, changes);
+        drainUntilEmpty(level, state, changes, "withdraw", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
+        state.dirty = true;
+        state.growthDirty = true;
+    }
+
+    private static void prepareTerrain(ServerLevel level, SimView sim, City city, CityRecord rec) {
         ArchigenxHouses.prewarmAsync(city.tier);
         int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
@@ -949,8 +975,12 @@ public final class CityBuilder {
         }
         rec.centerX = city.x;
         rec.centerZ = city.z;
+    }
+
+    private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
+        prepareTerrain(level, sim, city, rec);
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population, city.food,
-                size, seaLevel, rec.terrain);
+                sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
     }
 
     /**
@@ -1012,6 +1042,20 @@ public final class CityBuilder {
             state.queue.addLast(new Change(pos, original, flagsFor(original), rec.cityId, version, false));
         }
 
+        int skippedOwner = enqueueAdditions(state, rec, target, state.queue);
+        // 城占地内的地坪整平要进远景高度图（只进地形，建筑体积/屋顶颜色走像素精灵）。
+        // 登记后打一个脏标，由 CityPlateRefresher 按 5 秒节流、按变化矩形增量重发。
+        CityPlateOverlay.put(rec.cityId, rec.centerX, rec.centerZ, plan.platform());
+        CityPlateRefresher.markDirty();
+        rec.overlapped = skippedOwner;
+        if (skippedOwner > 0) {
+            LOGGER.info("[worldbox] 城#{} 的布局有 {} 格压在别的城头上（那些格子让给先铺的那座城），本次共规划 {} 格",
+                    rec.cityId, skippedOwner, target.size());
+        }
+    }
+
+    private static int enqueueAdditions(State state, CityRecord rec, Map<Long, BlockState> target,
+                                        ArrayDeque<Change> changes) {
         long[] additions = new long[target.size()];
         int additionCount = 0;
         for (Map.Entry<Long, BlockState> entry : target.entrySet()) {
@@ -1032,17 +1076,9 @@ public final class CityBuilder {
                 continue;
             }
             BlockState wanted = target.get(pos);
-            state.queue.addLast(new Change(pos, wanted, flagsFor(wanted), rec.cityId, version, true));
+            changes.addLast(new Change(pos, wanted, flagsFor(wanted), rec.cityId, rec.version, true));
         }
-        // 城占地内的地坪整平要进远景高度图（只进地形，建筑体积/屋顶颜色走像素精灵）。
-        // 登记后打一个脏标，由 CityPlateRefresher 按 5 秒节流、按变化矩形增量重发。
-        CityPlateOverlay.put(rec.cityId, rec.centerX, rec.centerZ, plan.platform());
-        CityPlateRefresher.markDirty();
-        rec.overlapped = skippedOwner;
-        if (skippedOwner > 0) {
-            LOGGER.info("[worldbox] 城#{} 的布局有 {} 格压在别的城头上（那些格子让给先铺的那座城），本次共规划 {} 格",
-                    rec.cityId, skippedOwner, target.size());
-        }
+        return skippedOwner;
     }
 
     /**
@@ -1092,7 +1128,7 @@ public final class CityBuilder {
         return state.getBlock() instanceof DoublePlantBlock && state.getValue(DoublePlantBlock.HALF) == half;
     }
 
-    private static void removeCity(ServerLevel level, State state, int cityId) {
+    private static void removeCity(State state, int cityId, ArrayDeque<Change> changes) {
         CityRecord rec = state.cities.remove(cityId);
         if (rec == null) {
             return;
@@ -1115,18 +1151,19 @@ public final class CityBuilder {
             if (original.getBlock() instanceof net.minecraft.world.level.block.DoublePlantBlock) {
                 plants++;
             }
-            state.queue.addLast(new Change(pos, original, flagsFor(original), cityId, rec.version, false));
+            changes.addLast(new Change(pos, original, flagsFor(original), cityId, rec.version, false));
             state.owner.remove(pos);
         }
-        LOGGER.info("[worldbox] 拆除城#{}：还原账本 {} 格（其中双格植物 {} 格），队列 {} 条", cityId, positionCount, plants, state.queue.size());
+        LOGGER.info("[worldbox] 拆除城#{}：还原账本 {} 格（其中双格植物 {} 格），队列 {} 条", cityId, positionCount, plants, changes.size());
         rec.placed.clear();
         rec.original.clear();
     }
 
-    private static void enqueueClearAll(ServerLevel level, State state) {        List<Integer> ids = new ArrayList<>(state.cities.keySet());
+    private static void enqueueClearAll(State state) {
+        List<Integer> ids = new ArrayList<>(state.cities.keySet());
         ids.sort(Integer::compare);
         for (Integer id : ids) {
-            removeCity(level, state, id);
+            removeCity(state, id, state.queue);
         }
         if (!state.externalOriginal.isEmpty()) {
             int restored = state.externalOriginal.size();
@@ -1172,12 +1209,17 @@ public final class CityBuilder {
      */
     private static int drainUntilEmpty(ServerLevel level, State state, String tag, boolean pumpChunks,
             int maxRounds, long budgetMillis, boolean failIfNotEmpty) {
+        return drainUntilEmpty(level, state, state.queue, tag, pumpChunks, maxRounds, budgetMillis, failIfNotEmpty);
+    }
+
+    private static int drainUntilEmpty(ServerLevel level, State state, ArrayDeque<Change> changes, String tag,
+            boolean pumpChunks, int maxRounds, long budgetMillis, boolean failIfNotEmpty) {
         long deadline = System.nanoTime() + budgetMillis * 1_000_000L;
         int total = 0;
         int guard = 0;
-        while (!state.queue.isEmpty() && guard++ < maxRounds) {
-            int before = state.queue.size();
-            int appliedThisRound = drain(level, state, MAX_BLOCKS_PER_TICK, deadline);
+        while (!changes.isEmpty() && guard++ < maxRounds) {
+            int before = changes.size();
+            int appliedThisRound = drain(level, state, changes, MAX_BLOCKS_PER_TICK, deadline);
             total += appliedThisRound;
             // 唯一收口：墙钟到点。到点时队列还没空，由下面按 failIfNotEmpty 决定
             // 是抛异常（清场）还是把剩余留给调用方（flush）。
@@ -1190,7 +1232,7 @@ public final class CityBuilder {
             if (pumpChunks) {
                 pumpChunkPipeline(level);
             }
-            if (appliedThisRound > 0 || state.queue.size() < before) {
+            if (appliedThisRound > 0 || changes.size() < before) {
                 // 还在落笔：刷新心跳，让 tick 看门狗知道这里是「忙」不是「卡」。
                 lastDrainProgressNanos = System.nanoTime();
                 continue;
@@ -1205,7 +1247,7 @@ public final class CityBuilder {
                 break;
             }
         }
-        int remaining = state.queue.size();
+        int remaining = changes.size();
         if (remaining == 0) {
             return total;
         }
@@ -1285,6 +1327,10 @@ public final class CityBuilder {
      * 永远触发不了。见 {@link #drainUntilEmpty}。</p>
      */
     private static int drain(ServerLevel level, State state, int budget, long deadlineNanos) {
+        return drain(level, state, state.queue, budget, deadlineNanos);
+    }
+
+    private static int drain(ServerLevel level, State state, ArrayDeque<Change> changes, int budget, long deadlineNanos) {
         int applied = 0;
         int inspected = 0;
         // 一个都没铺成时（多半是周围区块还没上来）连续空转没意义，扫完这么多次就收手，下一 tick 再来。
@@ -1293,7 +1339,7 @@ public final class CityBuilder {
         Set<Long> requested = null;
         int requests = 0;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        while (applied < budget && !state.queue.isEmpty()) {
+        while (applied < budget && !changes.isEmpty()) {
             // 预算过点就收手。已经落笔过一格立刻停；一格都没落笔时最多再扫 64 条
             //（这些格子多半是「世界本来就是这个样子」，确认一下就跳过，不写方块但一样费时间）。
             if (System.nanoTime() > deadlineNanos && (applied > 0 || inspected > 64)) {
@@ -1302,7 +1348,7 @@ public final class CityBuilder {
             if (inspected++ > maxInspected) {
                 break;
             }
-            Change change = state.queue.pollFirst();
+            Change change = changes.pollFirst();
             CityRecord rec = state.cities.get(change.cityId);
             // 新增：城没了或版本翻篇就作废（新布局里多半已经另有安排）。
             // 拆除：只要这座城的账本还在就照样执行 —— 早先这里是「版本不符就丢」，
@@ -1389,7 +1435,7 @@ public final class CityBuilder {
         if (deferred != null) {
             // 按原顺序塞回队首：下一 tick 先试它们，保证被跳过的方块不会饿死。
             for (int i = deferred.size() - 1; i >= 0; i--) {
-                state.queue.addFirst(deferred.get(i));
+                changes.addFirst(deferred.get(i));
             }
         }
         if (applied > 0) {

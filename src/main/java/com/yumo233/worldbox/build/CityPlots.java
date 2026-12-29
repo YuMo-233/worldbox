@@ -98,6 +98,12 @@ public final class CityPlots {
         return t < 3 ? 0 : (t == 3 ? 9 : 11) / 2;
     }
 
+    /** 广场入口避开一级篝火和王宫。下沿贴边时改用另一侧，仍在广场内。 */
+    public static int entranceZ(int tier, int centerZ) {
+        int offset = palaceHalfDepth(tier) + 1;
+        return centerZ >= offset ? centerZ - offset : centerZ + offset;
+    }
+
     // ---------------------------------------------------------------- 宅基地表
 
     /**
