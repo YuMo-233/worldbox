@@ -24,6 +24,7 @@ import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.far.VoxelSurfaceOverride;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 /**
  * 门禁 G517 / G518 / G519：给 {@code /worldbox enter} 用的取图口径<b>不许读世界</b>，
@@ -88,6 +89,31 @@ public class EnterHeightmapGameTest {
         return SandboxHeightmapSender.refreshColumnsReported(
                 sandbox, List.of(new int[] {x, z, x, z}), System.nanoTime() + 200_000_000L);
     }
+    @GameTest(template = "empty", batch = "overlay_unloaded", timeoutTicks = 900)
+    public void refreshingCityPlateLeavesRemoteChunksUnloaded(GameTestHelper helper) {
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams before = SandboxParams.get();
+        try {
+            SandboxParams.set(new SandboxParams(1024));
+            ensureOverlayChain();
+            SandboxHeightmapSender.invalidateCache();
+            var chunks = sandbox.getChunkSource();
+            int x = 1000, z = 1000;
+            while (x > 0 && chunks.getChunkNow(x >> 4, z >> 4) != null) x -= 16;
+            GameTestSupport.check(x > 0, "测试棋盘应有未加载的边缘区块");
+            SandboxHeightmapSender.invalidateSurfaceOverrides(x, z, x, z);
+            GameTestSupport.check(readColumnForReal(sandbox, x, z).done(), "整图取色应完成");
+            GameTestSupport.check(chunks.getChunkNow(x >> 4, z >> 4) == null, "整图重算不应加载远处区块");
+            var patch = readColumnForReal(sandbox, x, z);
+            GameTestSupport.check(patch.done() && patch.columns() == 1, "增量刷新应只更新选定列");
+            GameTestSupport.check(chunks.getChunkNow(x >> 4, z >> 4) == null, "地坪增量刷新不应加载远处区块");
+        } finally {
+            SandboxParams.set(before);
+            SandboxHeightmapSender.invalidateCache();
+        }
+        helper.succeed();
+    }
+
 
     /**
      * G517：不读世界那条口径不许真读，但地形高度一格都不许差。

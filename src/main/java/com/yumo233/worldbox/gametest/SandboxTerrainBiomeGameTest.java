@@ -119,6 +119,10 @@ public class SandboxTerrainBiomeGameTest {
                 helper.assertTrue(sandbox.getBlockState(pos).is(Blocks.SAND), "沙漠样地没有沙面" + context);
             }
             if (checkedChunks.add(chunk.getPos().toLong())) {
+                for (BlockPos blockEntityPos : chunk.getBlockEntitiesPos()) {
+                    helper.assertTrue(chunk.getBlockState(blockEntityPos).hasBlockEntity(),
+                            "清除地表装饰后残留方块实体 " + blockEntityPos);
+                }
                 for (int dx = 0; dx < 16; dx++) {
                     for (int dz = 0; dz < 16; dz++) {
                         if (hasDeepCave(sandbox, chunk.getPos().getMinBlockX() + dx, chunk.getPos().getMinBlockZ() + dz)) {

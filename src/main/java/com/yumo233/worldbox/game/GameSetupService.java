@@ -13,8 +13,8 @@ import net.minecraft.server.level.ServerPlayer;
  * 对局设置界面的<b>服务端唯一入口</b>。
  *
  * <p>AUI 上的按钮（改规则 / 开始 / 下一局 / 结束 / 暂停 / 恢复）不直接调 {@link GameService}，
- * 一律走这里：这里先做权限判定（{@link HostCheck#isHostOrGod(ServerPlayer)}，和
- * {@code /worldbox game} 完全同一套语义），再把 {@link GameService} 的 {@link GameService.Outcome}
+ * 一律走这里：先通过 {@link HostCheck#isHostOrGod(ServerPlayer)} 校验本局房主或 god 标签，和
+ * {@code /worldbox game} 同一套权限，再把 {@link GameService} 的 {@link GameService.Outcome}
  * 原样回给点按钮的人。</p>
  *
  * <p>规则改动是<b>热生效</b>的：{@code GameService.setRule} 自己会调 {@code applyHotRule}，

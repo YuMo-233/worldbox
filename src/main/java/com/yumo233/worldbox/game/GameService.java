@@ -19,8 +19,10 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
+import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
@@ -29,12 +31,19 @@ import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundSetChunkCacheCenterPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
@@ -45,7 +54,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  *
  * <p>一局真正跑起来要走四件事，本类负责串起来：</p>
  * <ol>
- *   <li>{@code start}：空局 + 暂停 + 进选点（{@link SetupService#start} 那套），再把在线玩家
+ *   <li>{@code start}：空局 + 暂停 + 进选点（{@link SetupService#startRound}），再把在线玩家
  *       送进沙盘高空俯瞰位；</li>
  *   <li>选点：{@link #placePlayer} 是**唯一**入口，指令 {@code /worldbox game place} 和客户端
  *       左键点击（{@code PlaceTribePayload}）都走它；</li>
@@ -79,7 +88,7 @@ public final class GameService {
 
     /**
      * 灭国公告的水位线（item 99）：这个服务器已经播报到第几条事件（{@link SimView#eventCount()}）。
-     * 灭国即胜只公告、不停局，所以这里只负责「每人看到一条全服日志」。
+     * 灭国单独播报，结算读取模拟核心已经确定的赢家。
      */
     private static final Map<MinecraftServer, Long> DESTROYED_WATERMARK = new IdentityHashMap<>();
 
@@ -112,6 +121,7 @@ public final class GameService {
         }
         GameState loaded = GameSavedData.get(server).state();
         STATES.put(server, loaded);
+        SetupSession.get(server).setCompetitiveRound(isCompetitive(loaded));
         return loaded;
     }
 
@@ -121,6 +131,7 @@ public final class GameService {
         GameSavedData.get(server).setState(fresh);
         GameSavedData.get(server).clearPreviousModes();
         STATES.put(server, fresh);
+        SetupSession.get(server).setCompetitiveRound(false);
         SURVIVOR_ANNOUNCEMENTS.remove(server);
         TIME_LIMIT_PAUSES.remove(server);
         TIME_LIMIT_ANNOUNCEMENTS.remove(server);
@@ -215,6 +226,7 @@ public final class GameService {
             ids.add(player.getUUID());
         }
         state.setParticipants(ids);
+        SetupSession.get(server).setCompetitiveRound(isCompetitive(state));
         // 房主也在开局那一刻定死：口径同 HostCheck.isFirstOp（玩家列表里第一个 op）。
         // 一个 op 都没有就留空串，GodAccess 到时候再按「第一个 op」现算。
         String host = "";
@@ -252,12 +264,55 @@ public final class GameService {
             return false;
         }
         SetupSession session = SetupSession.get(server);
+        // 对手断线前还没建国，保留选点阶段等他回来，避免出现永远不会灭国的单方对局。
+        if (isCompetitive(state(server)) && session.placedCount() < 2) return false;
         for (ServerPlayer player : players) {
             if (!session.hasPlaced(player.getUUID())) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean isCompetitive(GameState state) {
+        return state.participants().size() > 1;
+    }
+
+    public static boolean isCompetitiveRound(MinecraftServer server) {
+        return isCompetitive(state(server));
+    }
+
+    /** 选点界面沿用服务端名单，自由沙盘仍按 SetupSession 判断。 */
+    public static boolean canShowPlacement(ServerPlayer player) {
+        GameState state = state(player.getServer());
+        if (state.phase() != GamePhase.PLACING) {
+            return !isCompetitive(state);
+        }
+        return state.participants().contains(player.getUUID().toString());
+    }
+
+    /** 恢复选点时，从模拟存档里的 UUID 绑定取回已落点名单。 */
+    private static void preparePlacement(MinecraftServer server, GameState state, SimControl sim) {
+        if (state.participants().isEmpty() && !online(server).isEmpty()) {
+            snapshotParticipants(server, state);
+            persist(server, state);
+        }
+        SetupSession session = SetupSession.get(server);
+        if (session.placementPrepared() && session.selecting()) {
+            return;
+        }
+        session.reset(SetupSession.Mode.MANUAL, SimHost.seedOf(server));
+        for (String uuid : state.participants()) {
+            Polity polity = sim.polity(sim.playerPolityId(uuid));
+            if (polity != null && !polity.cityIds.isEmpty()) {
+                session.markPlaced(UUID.fromString(uuid));
+            }
+        }
+        if (session.placedCount() == 0 && !sim.polities().isEmpty()) {
+            // 模拟加载不到有效的空选点存档时会自动摆初始王国，正式对局仍要从空棋盘选。
+            setupRoundBoard(server, state);
+        }
+        SetupSyncService.pushGrid(server);
     }
 
     // ---------------------------------------------------------------- 阶段流转
@@ -272,28 +327,39 @@ public final class GameService {
             return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
         }
 
-        // 1) 本局地形种子：规则里指定了就用它（跟场上这层对不上就先重建），
-        //    没指定就沿用场上这层实际的地形种子（随机换图是 next 的活，start 不换图）。
+        // 第一次正式开局同样使用河湖棋盘。老维度即使种子相同，也需要换生成器。
         long seed = resolveStartSeed(server, state);
-        if (seed != SandboxLevels.builtSeed(server)) {
+        if (seed != SandboxLevels.builtSeed(server) || !SandboxLevels.hasRiverBoard(server)) {
+            if (recallFromOverview(server) < 0) {
+                return Outcome.fail("还有玩家未离开旧沙盘，换图已取消，请稍后重试");
+            }
             SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, seed);
             if (!rebuilt.ok()) {
                 return Outcome.fail(rebuilt.message());
             }
+            // 仅比较种子和尺寸不能识别旧生成器。旧模拟的地形和危险探测仍指向已关闭的层。
+            SimHost.reset(server);
         }
+        if (state.rules().worldSeed() == 0L && state.roundSeed() == 0L) state.setRandomSeed(false);
+        state.setRoundSeed(seed);
 
         // 2) 空局 + 暂停 + 进选点（复用第一批那套，别复制）
-        SetupService.Outcome setup = SetupService.start(server);
+        SetupService.Outcome setup = setupRoundBoard(server, state);
         if (!setup.ok()) {
             return Outcome.fail(setup.message());
         }
 
         state.setRound(state.round() + 1);
+        state.setBoardSize(SandboxParams.get().size());
+        state.setBoardFolder(SandboxLevels.boardFolder(server));
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
         // 参与者名单在这里定死，之后把人切成旁观者、或玩家自己改模式，都不影响「谁要落子」。
         snapshotParticipants(server, state);
         pauseTime(server);
+        if (isCompetitive(state)) {
+            SimHost.saveNowIfLoaded(server);
+        }
         persist(server, state);
 
         // 3) 所有人送进沙盘高空俯瞰位 + 选点提示
@@ -321,17 +387,32 @@ public final class GameService {
         if (phase == GamePhase.ENDED) {
             return Outcome.fail("对局已经结束了");
         }
+        finishRound(server, state, SimHost.get(server), "第 " + state.round() + " 局结束（时间已暂停）。");
+        return Outcome.ok("对局结束（时间已暂停）");
+    }
+
+    private static void finishRound(MinecraftServer server, GameState state, SimControl sim, String result) {
+        if (state.phase() == GamePhase.PLACING) {
+            restoreModes(server, sim);
+        }
+        if (!isCompetitive(state)) {
+            state.clearParticipants();
+        }
         state.setPhase(GamePhase.ENDED);
-        // 局散了名单也散：下一局重新拍（结束后新进来的人也算下一局的）。
-        state.clearParticipants();
-        pauseTime(server);
+        SetupSession.get(server).closePlacement();
+        if (sim != null) {
+            sim.setSpeed(0);
+            if (isCompetitive(state)) {
+                sim.takeJumpDays(Integer.MAX_VALUE);
+                SimHost.saveNowIfLoaded(server);
+            }
+        }
         persist(server, state);
         // ENDED 不把玩家传送走：留在沙盘里看结果（工单 §2.4）。
-        broadcast(server, "第 " + state.round() + " 局结束（时间已暂停）。回主世界用 /worldbox leave，"
-                + "开下一局用 /worldbox game next。");
+        broadcast(server, result + " 回主世界用 /worldbox leave，开下一局用 /worldbox game next。");
+        SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> ENDED（时间已暂停）");
-        return Outcome.ok("对局结束（时间已暂停）");
     }
 
     /**
@@ -347,9 +428,12 @@ public final class GameService {
             return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
         }
 
-        long seed = resolveRoundSeed(server, state, true);
         // 先把人从沙盘里请出去：这一层马上要被 close 掉，玩家还站在里面会掉进已关闭的层。
         int recalled = recallFromOverview(server);
+        if (recalled < 0) {
+            return Outcome.fail("还有玩家未离开旧沙盘，换图已取消，请稍后重试");
+        }
+        long seed = resolveRoundSeed(server, state, true);
         SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, seed);
         if (!rebuilt.ok()) {
             LOGGER.warn("[worldbox] 下一局重建沙盘失败：{}", rebuilt.message());
@@ -357,16 +441,22 @@ public final class GameService {
         }
 
         // 重建之后模拟核心的壳也得按新地形重做；CityBuilder 铺过的方块随旧层一起没了。
-        SetupService.Outcome setup = SetupService.start(server);
+        SimHost.reset(server);
+        SetupService.Outcome setup = setupRoundBoard(server, state);
         if (!setup.ok()) {
             return Outcome.fail(setup.message());
         }
 
         state.setRound(state.round() + 1);
+        state.setBoardSize(SandboxParams.get().size());
+        state.setBoardFolder(SandboxLevels.boardFolder(server));
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
         snapshotParticipants(server, state);
         pauseTime(server);
+        if (isCompetitive(state)) {
+            SimHost.saveNowIfLoaded(server);
+        }
         persist(server, state);
 
         int teleported = sendToOverview(server);
@@ -379,23 +469,37 @@ public final class GameService {
         return Outcome.ok("已重置天数和王国，按种子 " + seed + " 重建沙盘，进入选点阶段（时间已暂停）。");
     }
 
-    /**
-     * PLACING -> RUNNING。全员选完时由 {@link #placePlayer} 自动调用，也可以手动调。
-     */
+    private static SetupService.Outcome setupRoundBoard(MinecraftServer server, GameState state) {
+        SetupService.Outcome setup = SetupService.startRound(server);
+        if (setup.ok()) {
+            SimControl sim = SimHost.get(server);
+            sim.setSettleMinDistance(state.rules().settleMinDistance());
+            sim.setMarchSpeed(state.rules().marchSpeedBlocksPerDay());
+        }
+        return setup;
+    }
+
+    /** 全员选完后开跑，测试也可以直接调用。 */
     public static Outcome beginRunning(MinecraftServer server) {
         GameState state = state(server);
         if (state.phase() != GamePhase.PLACING) {
             return Outcome.fail("只有选点阶段才能开始对局（当前 " + state.phase().describe() + "）");
+        }
+        SimControl sim = SimHost.get(server);
+        if (sim == null) {
+            return Outcome.fail("模拟核心还没起来，稍等一下再试");
+        }
+        if (isCompetitive(state) && SetupSession.get(server).placedCount() < 2) {
+            return Outcome.fail("多人局需要两个王国，请等对手回来选址");
         }
         state.setPhase(GamePhase.RUNNING);
         state.setRunStartedAtMillis(clock.getAsLong());
         state.setTimeLimitPauseApplied(false);
         state.setTimeLimitPausedAtMillis(0L);
 
-        SimControl sim = SimHost.get(server);
         int wild = 0;
         int wantedWild = state.rules().wildAiPolities();
-        if (sim != null && wantedWild > 0) {
+        if (wantedWild > 0) {
             // 玩家城都落定之后再撒野生王国：它们要离所有已有城至少 settleMinDistance。
             wild = SimHost.spawnWildPolities(sim, SimHost.seedOf(server), wantedWild,
                     state.rules().startPopulation());
@@ -404,14 +508,22 @@ public final class GameService {
                         wild, wantedWild);
             }
         }
-        if (sim != null) {
-            sim.setSpeed(state.rules().globalSpeed());
+        if (isCompetitive(state)) {
+            sim.setPlayerPolity(0);
+        }
+        sim.setSpeed(state.rules().globalSpeed());
+        DESTROYED_WATERMARK.put(server, sim.eventCount());
+        SetupSession.get(server).markRunning();
+        if (isCompetitive(state)) {
+            SimHost.saveNowIfLoaded(server);
         }
         // 选点时的旁观/创造飞行的模式还回去，玩家落地正常开打。
-        restoreModes(server);
+        restoreModes(server, sim);
         persist(server, state);
-        broadcast(server, "所有人都已落子，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
+        broadcast(server, "选点完成，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
                 + "× 速度）" + (wild > 0 ? "；野生 AI 王国 " + wild + " 个" : ""));
+        broadcast(server, "按 N 看王国地图，点空地或城市，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
+        SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> RUNNING（速度 {}×，野生 AI {} 个）",
                 state.rules().globalSpeed(), wild);
@@ -438,6 +550,14 @@ public final class GameService {
         if (state.phase() != GamePhase.PLACING) {
             return Outcome.fail("现在不是选点阶段（" + state.phase().describe() + "）");
         }
+        SimControl sim = SimHost.get(server);
+        if (sim == null) {
+            return Outcome.fail("模拟核心还没起来，稍等一下再试");
+        }
+        preparePlacement(server, state, sim);
+        if (!state.participants().contains(player.getUUID().toString())) {
+            return Outcome.fail("你没有加入这一局，可以观战并等下一局");
+        }
         SetupSession session = SetupSession.get(server);
         if (session.hasPlaced(player.getUUID())) {
             return Outcome.fail("你已经选过落点了；想换点先用 /worldbox game withdraw 撤回再选"
@@ -449,6 +569,9 @@ public final class GameService {
             // SetupService 给的是原文提示（水/陡坡/离已有城太近……），原样透传。
             return Outcome.fail(placed.message());
         }
+        if (isCompetitive(state)) {
+            SimHost.saveNowIfLoaded(server);
+        }
 
         int total = participants(server).size();
         int done = placedCount(server);
@@ -457,6 +580,9 @@ public final class GameService {
             return running.ok() ? Outcome.ok(placed.message() + "\n" + running.message()) : running;
         }
         int remaining = Math.max(0, total - done);
+        if (remaining == 0 && isCompetitive(state) && session.placedCount() < 2) {
+            return Outcome.ok(placed.message() + "\n已保留你的首都，请等第二位玩家回来选址。");
+        }
         return Outcome.ok(placed.message() + "\n已落子 @" + x + "," + z + "（已选 " + done + "/" + total
                 + "，还剩 " + remaining + " 人）。全员落定后自动开跑；点错可用 /worldbox game withdraw 撤回重选。");
     }
@@ -481,9 +607,20 @@ public final class GameService {
             return Outcome.fail("对局已经开始（" + state.phase().describe()
                     + "），不能撤回落点了；只有开跑前的选点阶段可以撤回");
         }
+        SimControl sim = SimHost.get(server);
+        if (sim == null) {
+            return Outcome.fail("模拟核心还没起来，稍等一下再试");
+        }
+        preparePlacement(server, state, sim);
+        if (!state.participants().contains(player.getUUID().toString())) {
+            return Outcome.fail("你没有加入这一局，可以观战并等下一局");
+        }
         SetupService.Outcome withdrawn = SetupService.withdrawTribe(player);
         if (!withdrawn.ok()) {
             return Outcome.fail(withdrawn.message());
+        }
+        if (isCompetitive(state)) {
+            SimHost.saveNowIfLoaded(server);
         }
         int total = participants(server).size();
         int done = placedCount(server);
@@ -497,18 +634,19 @@ public final class GameService {
     /**
      * 客户端「左键点地」包的服务端入口。
      *
-     * <p>对局选点阶段一律走 {@link #placePlayer}（指令、点击同一个口子）；其余阶段退回
-     * 第一批的 setup 流程，保证老的 {@code /worldbox setup} 选点还能用。</p>
+     * <p>正式对局与指令走同一个入口。自由沙盘沿用 {@code /worldbox setup} 选点。</p>
      */
     public static Outcome placeFromClient(ServerPlayer player, int x, int z, String name) {
         MinecraftServer server = player == null ? null : player.getServer();
-        PlacementChannels.Channel channel = PlacementChannels.channelFor(
-                server == null ? GamePhase.IDLE : state(server).phase());
+        if (server == null) {
+            return Outcome.fail("服务端没就绪");
+        }
+        GameState state = state(server);
+        PlacementChannels.Channel channel = PlacementChannels.channelFor(state.phase(), isCompetitive(state));
         if (channel == PlacementChannels.Channel.GAME) {
             return placePlayer(player, x, z);
         }
-        SetupService.Outcome legacy = SetupService.placeTribe(player, x, z, name,
-                state(server).rules().startPopulation());
+        SetupService.Outcome legacy = SetupService.placeTribe(player, x, z, name, state.rules().startPopulation());
         return new Outcome(legacy.ok(), legacy.message());
     }
 
@@ -519,23 +657,10 @@ public final class GameService {
      * 不在 start 里掷随机种子 —— 换图必须重建整层，那是 {@code next} 的活。
      */
     private static long resolveStartSeed(MinecraftServer server, GameState state) {
+        // 玩家仍在旧地图时有可能撤离失败。先只读种子，重建成功后再修改本局记录。
         long ruleSeed = state.rules().worldSeed();
-        if (ruleSeed != 0L) {
-            // 注意：这里不能把 randomSeed 清掉。规则里的种子可能就是我们上一局自己掷出来写回去的，
-            // 清掉之后 `next` 会误以为玩家钉死了种子，一直重建同一张图。randomSeed 只反映
-            // 「本局种子是不是我们自动掷的」，玩家手改 worldSeed 由 resolveRoundSeed 里的值比较识别。
-            state.setRoundSeed(ruleSeed);
-            persist(server, state);
-            return ruleSeed;
-        }
-        long current = state.roundSeed();
-        if (current == 0L) {
-            current = SandboxLevels.builtSeed(server);
-            state.setRandomSeed(false);
-            state.setRoundSeed(current);
-            persist(server, state);
-        }
-        return current;
+        if (ruleSeed != 0L) return ruleSeed;
+        return state.roundSeed() == 0L ? SandboxLevels.builtSeed(server) : state.roundSeed();
     }
 
     /**
@@ -624,13 +749,7 @@ public final class GameService {
         player.getAbilities().flying = true;
         player.onUpdateAbilities();
 
-        // 客户端拿高度图建远景网格，选点高亮要靠它。
-        try {
-            com.yumo233.worldbox.far.SandboxHeightmapSender.send(sandbox, player);
-        } catch (Throwable t) {
-            LOGGER.warn("[worldbox] 给 {} 推远景高度图失败（不影响选点）",
-                    player.getGameProfile().getName(), t);
-        }
+        sendTerrain(sandbox, player);
         player.sendSystemMessage(Component.literal(
                 "现在是选点阶段：左键点一下地面（或 /worldbox game place <x> <z>）立国，"
                         + "全员选完自动开跑。"));
@@ -638,14 +757,29 @@ public final class GameService {
         OnboardHintService.hintOnce(player);
     }
 
+    private static void sendTerrain(ServerLevel sandbox, ServerPlayer player) {
+        // 客户端拿高度图建远景网格，选点高亮要靠它。
+        try {
+            com.yumo233.worldbox.far.SandboxHeightmapSender.send(sandbox, player);
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] 给 {} 推远景高度图失败",
+                    player.getGameProfile().getName(), t);
+        }
+    }
+
     /** 重建沙盘之前把人请出这一层（回主世界出生点），顺便把游戏模式还原。 */
     private static int recallFromOverview(MinecraftServer server) {
         ServerLevel home = server.overworld();
+        ServerLevel sandbox = SandboxLevels.level(server);
         int moved = 0;
-        for (ServerPlayer player : participants(server)) {
+        for (ServerPlayer player : online(server)) {
+            if (player.level() != sandbox) {
+                continue;
+            }
             try {
                 restoreMode(server, player);
                 net.minecraft.core.BlockPos spawn = home.getSharedSpawnPos();
+                home.getChunk(spawn.getX() >> 4, spawn.getZ() >> 4);
                 int surface = home.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                         spawn.getX(), spawn.getZ());
                 player.teleportTo(home, spawn.getX() + 0.5, Math.max(surface, home.getMinBuildHeight() + 1),
@@ -657,19 +791,25 @@ public final class GameService {
                 LOGGER.warn("[worldbox] 请出沙盘失败：{}", player.getGameProfile().getName(), t);
             }
         }
+        // 传送也可能被别的模组取消。只要还有人留在旧层，就不能关掉它。
+        for (ServerPlayer player : online(server)) {
+            if (player.level() == sandbox) return -1;
+        }
         return moved;
     }
 
     /** 把选点期间的旁观者模式还回去。 */
-    private static void restoreModes(MinecraftServer server) {
+    private static void restoreModes(MinecraftServer server, SimControl sim) {
         for (ServerPlayer player : participants(server)) {
-            restoreMode(server, player);
+            restoreMode(server, player, sim);
         }
-        PREVIOUS_MODES.clear();
-        GameSavedData.get(server).clearPreviousModes();
     }
 
     private static void restoreMode(MinecraftServer server, ServerPlayer player) {
+        restoreMode(server, player, null);
+    }
+
+    private static void restoreMode(MinecraftServer server, ServerPlayer player, SimControl landingBoard) {
         GameType previous = PREVIOUS_MODES.remove(player.getUUID());
         // 内存里没有（崩服重开后）就回落盘上那份；取走即删，免得下一局又翻出来。
         GameType persisted = GameSavedData.get(server).takePreviousMode(player.getUUID());
@@ -679,11 +819,118 @@ public final class GameService {
         if (previous == null) {
             return;
         }
+        ServerLevel sandbox = SandboxLevels.level(server);
+        if (landingBoard != null && player.level() == sandbox) {
+            landFromOverview(sandbox, player, landingBoard);
+        }
         if (player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) {
             player.setGameMode(previous);
         }
         player.getAbilities().flying = false;
         player.onUpdateAbilities();
+        if (landingBoard != null && player.level() == sandbox) sendGround(sandbox, player);
+    }
+
+    private static void landFromOverview(ServerLevel sandbox, ServerPlayer player, SimControl sim) {
+        Polity polity = sim.polity(sim.playerPolityId(player.getUUID().toString()));
+        City capital = polity == null ? null : sim.city(polity.capitalCityId);
+        int x = capital == null ? sim.size() / 2 : capital.x;
+        int z = capital == null ? sim.size() / 2 : capital.z;
+        // 远处首都的区块可能尚未到 FULL。Level.getHeight 在未加载列上可能返回世界底。
+        for (int radius = 0; radius <= 8; radius++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                for (int dx = -radius; dx <= radius; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
+                    int bx = x + dx, bz = z + dz;
+                    if (!SandboxParams.get().containsBlock(bx, bz)) continue;
+                    var chunk = sandbox.getChunk(bx >> 4, bz >> 4);
+                    int floor = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz);
+                    if (floor < sandbox.getMinBuildHeight() || floor + 2 >= sandbox.getMaxBuildHeight()) continue;
+                    BlockPos support = new BlockPos(bx, floor, bz);
+                    if (!chunk.getBlockState(support).isFaceSturdy(sandbox, support, Direction.UP)
+                            || !chunk.getBlockState(support.above()).getCollisionShape(sandbox, support.above()).isEmpty()
+                            || !chunk.getBlockState(support.above(2)).getCollisionShape(sandbox, support.above(2)).isEmpty()) {
+                        continue;
+                    }
+                    player.teleportTo(sandbox, bx + 0.5, floor + 1.0, bz + 0.5, player.getYRot(), player.getXRot());
+                    player.setDeltaMovement(0.0, 0.0, 0.0);
+                    player.fallDistance = 0.0F;
+                    return;
+                }
+            }
+        }
+        // 取消选点时中心可能是湖面，至少落在已加载的水面上方。
+        int top = sandbox.getChunk(x >> 4, z >> 4).getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+        player.teleportTo(sandbox, x + 0.5, Math.max(top + 1, SandboxParams.SEA_LEVEL), z + 0.5,
+                player.getYRot(), player.getXRot());
+        player.setDeltaMovement(0.0, 0.0, 0.0);
+        player.fallDistance = 0.0F;
+    }
+
+    /** 先恢复棋盘，再让模拟读城、玩家收高度图。下一局种子不能改变这局的河道。 */
+    @SubscribeEvent
+    public static void onServerStarted(ServerStartedEvent event) {
+        MinecraftServer server = event.getServer();
+        if (server instanceof net.minecraft.gametest.framework.GameTestServer || SandboxLevels.level(server) == null) return;
+        GameSavedData data = GameSavedData.get(server);
+        if (!data.hasState()) return;
+        GameState saved = data.state();
+        int size = saved.boardSize();
+        if (saved.round() <= 0 || size != SandboxParams.clamp(size)) return;
+        SandboxParams.set(new SandboxParams(size));
+        SandboxLevels.Result result = SandboxLevels.resumeBoard(server, saved.roundSeed(), saved.boardFolder());
+        if (!result.ok()) {
+            throw new IllegalStateException("无法恢复本局沙盘，停止加载以免覆盖旧局。" + result.message());
+        }
+        if (saved.boardFolder().isEmpty()) {
+            saved.setBoardFolder(SandboxLevels.boardFolder(server));
+            data.setState(saved);
+        }
+        LOGGER.info("[worldbox] 已恢复第 {} 局河湖，种子 {}，边长 {}", saved.round(), saved.roundSeed(), size);
+    }
+
+    /** 玩家能行动前先送脚下的区块。其余区块仍由原版按视距发送。 */
+    private static void sendGround(ServerLevel level, ServerPlayer player) {
+        if (player.isSpectator() || level.getServer().getPlayerList().getPlayer(player.getUUID()) != player) return;
+        var pos = player.chunkPosition();
+        var chunk = level.getChunk(pos.x, pos.z);
+        player.connection.send(new ClientboundSetChunkCacheCenterPacket(pos.x, pos.z));
+        player.connection.send(new ClientboundLevelChunkWithLightPacket(chunk,
+                level.getChunkSource().getLightEngine(), null, null));
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player) || player.getServer() == null) {
+            return;
+        }
+        MinecraftServer server = player.getServer();
+        GameState state = state(server);
+        if (state.phase() != GamePhase.PLACING) {
+            ServerLevel sandbox = SandboxLevels.level(server);
+            boolean inBoard = player.level() == sandbox;
+            boolean wasSpectator = player.isSpectator();
+            restoreMode(server, player, inBoard ? SimHost.get(server) : null);
+            if (inBoard) {
+                if (!wasSpectator) sendGround(sandbox, player);
+                sendTerrain(sandbox, player);
+            }
+            GameUiSyncService.pushTo(player, "");
+            return;
+        }
+        SimControl sim = SimHost.get(server);
+        ServerLevel sandbox = SandboxLevels.level(server);
+        if (sim == null || sandbox == null) {
+            return;
+        }
+        preparePlacement(server, state, sim);
+        if (state.participants().contains(player.getUUID().toString())) {
+            SandboxParams params = SandboxParams.get();
+            enterOverview(sandbox, player, params.centerX(), params.overviewY(sandbox.getMaxBuildHeight()),
+                    params.centerZ());
+            SetupSyncService.pushGridTo(player);
+        }
+        GameUiSyncService.pushTo(player, "");
     }
 
     // ---------------------------------------------------------------- 规则
@@ -694,12 +941,17 @@ public final class GameService {
         if (field == null) {
             return Outcome.fail("没有这个规则字段：" + key + "。可用字段：" + GameRules.Field.keys());
         }
-        if (field.mapLocked && state.phase().mapLocked()) {
+        boolean nextSeed = field == GameRules.Field.WORLD_SEED && state.phase() == GamePhase.ENDED;
+        if (field.mapLocked && state.phase().mapLocked() && !nextSeed) {
             return Outcome.fail("地图已锁定，要改就重建世界");
         }
         GameRules.Result result = state.rules().set(field, value);
         if (!result.ok()) {
             return Outcome.fail(result.message());
+        }
+        if (field == GameRules.Field.WORLD_SEED) {
+            // 即便重填上一局掷出的数字，也按房主明确指定的种子开下一局。
+            state.setRandomSeed(state.rules().worldSeed() == 0L);
         }
         applyHotRule(server, state, field);
         persist(server, state);
@@ -751,7 +1003,7 @@ public final class GameService {
 
     // ---------------------------------------------------------------- tick
 
-    /** 服务端权威节拍：暂停阶段压速度，RUNNING 检查时长上限和王国存活。 */
+    /** 推进选点阶段，结算多人对局，检查旧模式的暂停与公告。 */
     public static void tick(MinecraftServer server) {
         GameState state = state(server);
         SimControl sim = SimHost.get(server);
@@ -762,13 +1014,46 @@ public final class GameService {
             if (sim.speed() != 0) {
                 sim.setSpeed(0);
             }
+            if (state.phase() == GamePhase.PLACING) {
+                preparePlacement(server, state, sim);
+                if (allPlaced(server)) {
+                    beginRunning(server);
+                }
+            } else if (isCompetitive(state)) {
+                SetupSession.get(server).closePlacement();
+                sim.takeJumpDays(Integer.MAX_VALUE);
+            }
             return;
         }
         if (state.phase() == GamePhase.RUNNING) {
-            checkTimeLimit(server, state, sim);
-            checkSurvivors(server);
             announceDestructions(server, sim);
+            if (isCompetitive(state)) {
+                checkCompetitiveEnding(server, state, sim);
+            } else {
+                checkTimeLimit(server, state, sim);
+                checkSurvivors(server);
+            }
         }
+    }
+
+    private static void checkCompetitiveEnding(MinecraftServer server, GameState state, SimControl sim) {
+        // 已有多人存档可能还留着最后落点者的全局默认王国。
+        if (sim.playerPolityId() != 0) {
+            sim.setPlayerPolity(0);
+        }
+        SimEnding ending = sim.ending();
+        if (ending == null && !sim.polities().isEmpty()) {
+            return;
+        }
+        String result;
+        if (ending == null || ending.victorPolityId() == 0) {
+            result = "所有王国均已灭亡，本局没有胜者。";
+        } else if (ending.kind() == SimEnding.Kind.LAST_POLITY) {
+            result = "「" + ending.victorName() + "」成为最后存活的王国，赢得本局！";
+        } else {
+            result = "对局时限已到，「" + ending.victorName() + "」以 " + ending.topScore() + " 分赢得本局！";
+        }
+        finishRound(server, state, sim, "第 " + state.round() + " 局结束。" + result);
     }
 
     @SubscribeEvent
@@ -833,7 +1118,7 @@ public final class GameService {
 
     /**
      * 灭国公告（item 99）：把模拟核心新产生的 {@link SimEventKind#POLITY_DESTROYED} 转成
-     * 一条全服聊天。规则已定「灭国即胜只公告、不停局」，所以只播报、不改状态。
+     * 一条全服聊天。对局结算由 {@link #checkCompetitiveEnding} 统一处理。
      *
      * <p>水位线用的是 {@code eventCount()}（累计产生条数）：新事件一定是最近那几条，
      * 所以拿 {@code total - seen} 当窗口，逐条过滤灭国事件即可，不用扫全量。</p>
@@ -1046,6 +1331,7 @@ public final class GameService {
         TIME_LIMIT_PAUSES.remove(server);
         TIME_LIMIT_ANNOUNCEMENTS.remove(server);
         PARTICIPANTS.remove(server);
+        DESTROYED_WATERMARK.remove(server);
         // 只清内存缓存；盘上那份 previousModes 要留给重开后的 restoreMode 用
         PREVIOUS_MODES.clear();
         SandboxLevels.clear(server);

@@ -38,6 +38,8 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
@@ -55,14 +57,13 @@ import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
  * 区块与区域文件句柄 → 删掉这一维度的存档目录 → 按新的 {@link LevelStem} 建层 → 让生成器
  * 钉上本局地形种子 → 挂回世界表。</p>
  *
- * <p>存档目录优先复用服务器自己的 {@code LevelStorageAccess}（不重开、不抢
- * {@code session.lock}，沙盘照旧跟着存档走）；万一拿不到，就退到
- * {@code <存档目录同级>/worldbox-sandbox} 这种独立目录，行为等价，只是不跟存档一起搬家。</p>
+ * <p>每局在主存档下拥有独立的区块目录。关服只释放这把锁，重进同局读回原区块，
+ * 下一局使用新目录，避免复用已经关闭的 C2ME 存储线程。</p>
  */
 public final class SandboxLevels {
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-sandbox");
 
-    /** 拿不到服务器 storageSource 时自己开的那份 access，按服务器记着（ile 也要跟着关）。 */
+    /** 按服务器保存本局的独立目录锁。 */
     private static final Map<MinecraftServer, LevelStorageSource.LevelStorageAccess> OWN_ACCESS =
             new IdentityHashMap<>();
 
@@ -152,6 +153,27 @@ public final class SandboxLevels {
      * @param seed 本局地形种子；0 表示「跟服务器世界种子一致」（GameTest 的世界种子就是 0）
      */
     public static Result rebuild(MinecraftServer server, long seed) {
+        return replace(server, seed, "");
+    }
+
+    /** 仅在新服务进程首次加载时重新打开已保存的本局目录。 */
+    public static Result resumeBoard(MinecraftServer server, long seed, String folder) {
+        if (OWN_ACCESS.containsKey(server)) return Result.fail("沙盘已打开，不能重复加载");
+        return replace(server, seed, folder);
+    }
+
+    public static String boardFolder(MinecraftServer server) {
+        var access = OWN_ACCESS.get(server);
+        return access == null ? "" : access.getLevelId();
+    }
+
+    public static boolean hasRiverBoard(MinecraftServer server) {
+        ServerLevel current = level(server);
+        return current != null && current.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator
+                && generator.boardTerrain() != null;
+    }
+
+    private static Result replace(MinecraftServer server, long seed, String folder) {
         if (server == null) {
             return Result.fail("没有服务器实例");
         }
@@ -167,18 +189,13 @@ public final class SandboxLevels {
             int discarded = discard(old);
             LOGGER.info("[worldbox] 拆沙盘：{} 个区块按丢弃处理（不落盘）", discarded);
             closeQuietly(old);
-            // 数据包声明的那条老路径（world/dimensions/worldbox/sandbox）也一并弃用：
-            // 新沙盘住 worldbox-sandbox 的独立目录，留着老目录会让下次启动读到过期地形。
-            LevelStorageSource.LevelStorageAccess shared = sharedAccess(server);
-            if (shared != null) {
-                stale(server).add(shared.getDimensionPath(SandboxDimension.KEY));
-            }
+            // 数据包提供的共享维度可能包含旧档，独立棋盘永不删除它。
         }
 
         // 上一局自己开的那份 access 也要关（只放 session.lock），它的目录进待删队列。
         LevelStorageSource.LevelStorageAccess previous = OWN_ACCESS.remove(server);
         if (previous != null) {
-            Path prevDir = previous.getDimensionPath(SandboxDimension.KEY);
+            Path prevDir = previous.getLevelPath(net.minecraft.world.level.storage.LevelResource.ROOT).normalize();
             try {
                 previous.close();
             } catch (Throwable ignored) {
@@ -187,11 +204,8 @@ public final class SandboxLevels {
             stale(server).add(prevDir);
         }
 
-        // 每局换一个全新的存档目录：C2ME 的存储线程是按目录缓存的，同一个目录的层关过一次
-        // 之后线程会被取消，新层再从这个目录读区块就永远等不到结果（读线程抛
-        // CancellationException，区块 future 不完成，主线程 managedBlock 死等）。
-        // 换目录 = 换一条新存储线程，从根上绕开这个坑；反正沙盘每局本来就要重生成。
-        LevelStorageSource.LevelStorageAccess access = openAccess(server);
+        // 新局独立分配目录，重进只使用此存档上次记录的那一个。
+        LevelStorageSource.LevelStorageAccess access = openAccess(server, folder);
         if (access == null) {
             return Result.fail("拿不到存档访问句柄，重建不了沙盘");
         }
@@ -231,6 +245,8 @@ public final class SandboxLevels {
             server.forgeGetWorldMap().put(SandboxDimension.KEY, level);
             server.markWorldsDirty();
             BUILT.put(server, terrainSeed);
+            CityBuilder.onLevelReplaced(server, !folder.isEmpty());
+            OverlayRefreshQueue.reset();
             // 换了一层新地形：高度图缓存只按边长/海平面记，不认种子，不清就会把上一张图的
             // 高度当成这一张（远景网格、模拟地形、建城点全跟着错）。缓存只在服务启动时清过，
             // 重建这条路必须自己清。
@@ -501,22 +517,25 @@ public final class SandboxLevels {
                 SandboxChunkGenerator.forNewBoard(seed, size, server.registryAccess(), noiseSettings));
     }
 
-    /**
-     * 给这一局开一份全新的沙盘存档目录，避免复用异常关服时留下的旧地形。
-     *
-     * <p>不用服务器自己的 storageSource：那是给主世界那把 session.lock 用的，而且沙盘每局
-     * 都要换目录，由文件系统分配独立目录以避开以前留下的存档。</p>
-     */
-    private static LevelStorageSource.LevelStorageAccess openAccess(MinecraftServer server) {
+    /** 只允许重开本存档下由 createTempDirectory 分配的棋盘目录。 */
+    private static LevelStorageSource.LevelStorageAccess openAccess(MinecraftServer server, String folder) {
         try {
             Path root = OWN_ROOT.computeIfAbsent(server, s -> s
                     .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
                     .resolve("worldbox-sandbox"));
             Files.createDirectories(root);
-            Path dir = Files.createTempDirectory(root, "round-");
+            Path dir;
+            if (folder.isEmpty()) {
+                dir = Files.createTempDirectory(root, "round-");
+            } else {
+                if (!folder.matches("round-[0-9]{1,20}")) throw new IOException("棋盘目录名无效");
+                dir = root.resolve(folder);
+                if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("找不到本局棋盘目录 " + dir);
+                }
+            }
             LevelStorageSource source = LevelStorageSource.createDefault(root);
-            LevelStorageSource.LevelStorageAccess created =
-                    source.createAccess(dir.getFileName().toString());
+            var created = source.validateAndCreateAccess(dir.getFileName().toString());
             OWN_ACCESS.put(server, created);
             LOGGER.info("[worldbox] 沙盘本局存档目录：{}", dir);
             return created;
@@ -603,7 +622,7 @@ public final class SandboxLevels {
         }
     }
 
-    /** 服务器停了就把自建的 access 和沙盘存档目录一起清掉。 */
+    /** 停服只关锁，保留当前局的区块。 */
     public static void clear(MinecraftServer server) {
         BUILT.remove(server);
         LevelStorageSource.LevelStorageAccess own = OWN_ACCESS.remove(server);
@@ -614,10 +633,8 @@ public final class SandboxLevels {
                 // 关不掉也没别的办法，下次启动会重建这把锁。
             }
         }
-        Path root = OWN_ROOT.remove(server);
-        if (root != null) {
-            wipe(root);
-        }
+        OWN_ROOT.remove(server);
+        wipeStale(server);
         STALE.remove(server);
     }
 

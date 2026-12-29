@@ -118,8 +118,10 @@ public final class CityBuilder {
         }
         State state = state(server);
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
+        // 独立存档保留城建。重连前的空服帧不能先拆掉玩家脚下的路。
+        if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) return;
         SimView sim = active ? SimHost.get(server) : null;
-        tick(server, sandbox, sim, state);
+        tick(server, sandbox, sim, state, true);
     }
 
     @SubscribeEvent
@@ -128,7 +130,7 @@ public final class CityBuilder {
         CityPlateRefresher.reset();
         plateHooked = false;
         State state = STATES.remove(server);
-        if (state != null && persistenceEnabled) {
+        if (state != null && state.loaded && persistenceEnabled) {
             try {
                 save(server, state);
             } catch (RuntimeException e) {
@@ -138,6 +140,14 @@ public final class CityBuilder {
     }
 
     // ---------------------------------------------------------------- 对外 API
+
+    /** 维度切换后丢弃旧层引用。只有本局原区块也恢复时，才沿用对应的原方块账本。 */
+    public static void onLevelReplaced(MinecraftServer server, boolean restored) {
+        CityPlateRefresher.reset();
+        State old = STATES.remove(server);
+        if (old != null && old.forcedActive) state(server).forcedActive = true;
+        if (persistenceEnabled && !restored) CityBuildSavedData.get(server).clear();
+    }
 
     /**
      * 运行统计。{@code maxTickNanos} 是最慢的一帧，{@code secondTickNanos}/{@code thirdTickNanos}
@@ -155,7 +165,7 @@ public final class CityBuilder {
 
     /** 跑一帧对账 + 铺方块。测试直接调这个，不用等服务器 tick。 */
     public static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim) {
-        return tick(server, sandbox, sim, state(server));
+        return tick(server, sandbox, sim, state(server), false);
     }
 
     /** 单 tick 的时间预算（毫秒）：优先测试覆盖值，其次配置项，最后默认值。 */
@@ -177,9 +187,9 @@ public final class CityBuilder {
         budgetOverrideMillis = millis;
     }
 
-    private static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim, State state) {
+    private static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim, State state, boolean deferHouses) {
         ensurePlateHooked();
-        Stats stats = tickCore(server, sandbox, sim, state);
+        Stats stats = tickCore(server, sandbox, sim, state, deferHouses);
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
         // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。
         CityPlateRefresher.tick(sandbox);
@@ -195,7 +205,7 @@ public final class CityBuilder {
         }
     }
 
-    private static Stats tickCore(MinecraftServer server, ServerLevel sandbox, SimView sim, State state) {
+    private static Stats tickCore(MinecraftServer server, ServerLevel sandbox, SimView sim, State state, boolean deferHouses) {
         long start = System.nanoTime();
         long deadline = start + tickBudgetMillis() * 1_000_000L;
         if (!state.loaded) {
@@ -213,7 +223,7 @@ public final class CityBuilder {
         if (sim == null) {
             return finishTick(state, drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline), start);
         }
-        reconcile(server, sandbox, sim, state, deadline);
+        reconcile(server, sandbox, sim, state, deadline, deferHouses);
         int applied = drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline);
         state.saveTimer++;
         if (state.saveTimer >= SAVE_PERIOD_TICKS) {
@@ -837,7 +847,7 @@ public final class CityBuilder {
     // ---------------------------------------------------------------- 对账
 
     private static void reconcile(MinecraftServer server, ServerLevel sandbox, SimView sim, State state,
-                                  long deadlineNanos) {
+                                  long deadlineNanos, boolean deferHouses) {
         List<City> cities = new ArrayList<>(sim.cities());
         cities.sort(Comparator.comparingInt(c -> c.id));
         // 轮转游标：每 tick 只重规划最多 MAX_REPLANS_PER_TICK 座脏城（预算是硬上限，见类注释），
@@ -867,6 +877,8 @@ public final class CityBuilder {
             }
             long fp = CityLayout.fingerprint(city.tier, city.population, city.food);
             if (rec.plan == null || rec.fingerprint != fp) {
+                // 普通帧不能在 ONNX 冷启动时卡住区块发送。下一轮再认领此城。
+                if (deferHouses && !ArchigenxHouses.readyForTick(city.tier)) continue;
                 // 重新规划本身要采样地形，也要算进这一 tick 的时间预算；预算花完就留到下一 tick
                 // （每 tick 至少放行一座城，免得排队永无止境）。
                 if (state.replansThisTick > 0 && System.nanoTime() >= deadlineNanos) {

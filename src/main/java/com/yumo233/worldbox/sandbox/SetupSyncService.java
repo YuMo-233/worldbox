@@ -3,6 +3,7 @@ package com.yumo233.worldbox.sandbox;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.SetupGridPayload;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
@@ -70,11 +71,12 @@ public final class SetupSyncService {
     }
 
     /**
-     * 按玩家收口：投过部落的人收 {@code off()}，不再进/维持选点预览；没投过的收正常栅格。
+     * 按玩家收口：选点名单内且还没投过的人收栅格。
      * 广播时栅格只算一次，这里只换包，不重算。
      */
     private static SetupGridPayload payloadFor(SetupSession session, ServerPlayer player, SetupGridPayload grid) {
         return SetupGridGate.shouldSelect(grid.selecting(), session.hasPlaced(player.getUUID()))
+                && GameService.canShowPlacement(player)
                 ? grid
                 : SetupGridPayload.off();
     }

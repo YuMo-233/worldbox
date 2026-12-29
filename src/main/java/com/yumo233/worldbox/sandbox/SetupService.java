@@ -74,6 +74,14 @@ public final class SetupService {
      * @return 成功时 {@code message} 是给玩家的一行提示
      */
     public static Outcome start(MinecraftServer server) {
+        if (SetupSession.get(server).competitiveRound()) {
+            return fail("多人对局请用 /worldbox game end 结束，或 /worldbox game next 开下一局");
+        }
+        return startRound(server);
+    }
+
+    /** 正式对局准备自己的棋盘。 */
+    public static Outcome startRound(MinecraftServer server) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
@@ -95,6 +103,9 @@ public final class SetupService {
 
     /** 三国开局：三个 AI 王国各一座 tier2 的城。 */
     public static Outcome three(MinecraftServer server, Long seedArg) {
+        if (SetupSession.get(server).competitiveRound()) {
+            return fail("多人对局中不能切换到三国开局");
+        }
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
@@ -166,6 +177,9 @@ public final class SetupService {
      * 场景脚本能在分钟级跑完。{@code speed=0} 停在这里等 {@code setup go}。</p>
      */
     public static Outcome diplo(MinecraftServer server, ServerPlayer player, Long seedArg) {
+        if (SetupSession.get(server).competitiveRound()) {
+            return fail("多人对局中不能切换到外交场景");
+        }
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
@@ -249,6 +263,9 @@ public final class SetupService {
 
     /** 解除暂停。权限判定在指令层。 */
     public static Outcome go(MinecraftServer server) {
+        if (SetupSession.get(server).competitiveRound()) {
+            return fail("多人对局全员落点后自动开跑，开跑后用 /worldbox game resume 恢复时间");
+        }
         SimControl sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
@@ -266,7 +283,9 @@ public final class SetupService {
     /** 清空玩家部落，重新选点。权限判定在指令层。 */
     public static Outcome reset(MinecraftServer server) {
         Outcome started = start(server);
-        SimHost.clearSaved(server);
+        if (started.ok()) {
+            SimHost.clearSaved(server);
+        }
         return started;
     }
 
@@ -291,6 +310,9 @@ public final class SetupService {
      *                        （ADR 0027：sandbox 侧不直接 import game，规则只认传入的值）
      */
     public static Outcome placeTribe(ServerPlayer player, int x, int z, String name, int startPopulation) {
+        if (player == null) {
+            return fail("这条指令要玩家来执行");
+        }
         MinecraftServer server = player.getServer();
         if (server == null) {
             return fail("服务端没就绪");
@@ -311,10 +333,15 @@ public final class SetupService {
             return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
         }
 
+        String playerId = player.getUUID().toString();
+        if (sim.playerPolityId(playerId) > 0) {
+            return fail("你当前不能建立新的初始王国");
+        }
         SetupSites.Grid grid = gridOf(server, sim);
-        SetupSites.Reason reason = grid == null
-                ? SetupSites.Reason.OK
-                : grid.reasonAt(x, z);
+        if (grid == null) {
+            return fail("选点地形还没准备好，稍等一下再试");
+        }
+        SetupSites.Reason reason = grid.reasonAt(x, z);
         if (reason != SetupSites.Reason.OK) {
             // 回执只解析一次，解析器是服务端语言（单机=本机语言；专用服=服务端语言）。
             // 想完全跟玩家客户端语言走要把 Outcome 换成 Component 让客户端解析，留给第二阶段。
@@ -335,22 +362,24 @@ public final class SetupService {
         try {
             cityId = sim.foundCity(polityId, x, z, startPopulation, cityName);
         } catch (IllegalArgumentException e) {
+            sim.removePolity(polityId);
             LOGGER.info("[worldbox] 投部落失败：{} @{},{} —— {}", player.getGameProfile().getName(), x, z,
                     e.getMessage());
             return fail("这儿建不了城：" + e.getMessage());
         }
-        sim.setPlayerPolity(polityId);
+        if (!session.competitiveRound()) {
+            sim.setPlayerPolity(polityId);
+        }
         // 多人局里每人一个国：按 UUID 记好，名牌/快照才知道哪个国是谁的。
-        sim.bindPlayerPolity(player.getUUID().toString(), polityId);
+        sim.bindPlayerPolity(playerId, polityId);
+        session.markPlaced(player.getUUID());
 
         CityBuilder.forceActive(server, true);
         buildUntilSettled(server, sandbox, sim);
         SandboxHygiene.clearOutsideBand(server);
         int blocks = CityBuilder.placedOf(server, cityId);
-        session.markPlaced(player.getUUID());
-        // 投成功后立刻把这位玩家的栅格换成 off：否则他的客户端还留着旧 grid，
-        // 会继续预览/点确定，再点就被 hasPlaced 静默拒掉（看起来像「点了没反应」）。
-        SetupSyncService.pushGridTo(player);
+        // 新城会改变附近的选点合法性，已落点的玩家同时收到关闭预览的包。
+        SetupSyncService.pushGrid(server);
 
         City city = sim.city(cityId);
         String text = String.format(Locale.ROOT, "城 #%d「%s」立起来了 @%d,%d 人口 %d；铺了 %d 格",
@@ -415,8 +444,7 @@ public final class SetupService {
             }
         }
         session.unmarkPlaced(player.getUUID());
-        // 栅格重新按当前城重算并下发给本人；别人的栅格不变，他们已落的城也没动。
-        SetupSyncService.pushGridTo(player);
+        SetupSyncService.pushGrid(server);
         String text = "已撤回你的落点（" + old + "，还原 " + blocks + " 格），可以重新点一格选落点了";
         LOGGER.info("[worldbox] 撤回落点：{} → {}（已投 {} 人）",
                 player.getGameProfile().getName(), text, session.placedCount());

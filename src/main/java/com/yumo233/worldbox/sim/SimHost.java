@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -458,8 +460,7 @@ public final class SimHost {
             return 0;
         }
         syncDiplomacyRules(server, sim);
-        tickDays(server, sim, days);
-        return days;
+        return tickDays(server, sim, days);
     }
 
     /**
@@ -478,26 +479,40 @@ public final class SimHost {
         }
         int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
         syncDiplomacyRules(server, sim);
-        tickDays(server, sim, immediate);
-        if (days > immediate) {
+        int advanced = tickDays(server, sim, immediate);
+        if (advanced == immediate && days > immediate
+                && !(server != null && GameService.isCompetitiveRound(server) && finished(sim))) {
             sim.enqueueJumpDays(days - immediate);
+            advanced = days;
         }
         autosave(server, sim);
-        return days;
+        return advanced;
     }
 
     /** 同步推 {@code days} 天并把新打的仗抄进日志。 */
-    private static void tickDays(MinecraftServer server, SandboxSim sim, int days) {
-        if (days <= 0) {
-            return;
-        }
+    private static int tickDays(MinecraftServer server, SandboxSim sim, int days) {
+        if (days <= 0) return 0;
+        boolean competitive = server != null && GameService.isCompetitiveRound(server);
         int battlesBefore = sim.battleTotal();
-        for (int i = 0; i < days; i++) {
+        int elapsed = 0;
+        while (elapsed < days) {
+            if (competitive && (GameService.phase(server) != GamePhase.RUNNING || finished(sim))) break;
             sim.tick();
+            elapsed++;
+            if (competitive && finished(sim)) {
+                sim.takeJumpDays(Integer.MAX_VALUE);
+                sim.setSpeed(0);
+                break;
+            }
             tickConditions(server, sim);
         }
         logNewBattles(sim, battlesBefore);
         flushAnnouncements(server, sim);
+        return elapsed;
+    }
+
+    private static boolean finished(SandboxSim sim) {
+        return sim.ending() != null || sim.polities().isEmpty();
     }
 
     /**
@@ -557,11 +572,7 @@ public final class SimHost {
         }
         if (sim.pollAdvance()) {
             syncDiplomacyRules(event.getServer(), sim);
-            int battlesBefore = sim.battleTotal();
-            sim.tick();
-            tickConditions(event.getServer(), sim);
-            logNewBattles(sim, battlesBefore);
-            flushAnnouncements(event.getServer(), sim);
+            tickDays(event.getServer(), sim, 1);
             autosave(event.getServer(), sim);
         }
     }

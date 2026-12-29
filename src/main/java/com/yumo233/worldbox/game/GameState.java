@@ -27,6 +27,8 @@ public final class GameState {
     private static final String TAG_TIME_LIMIT_PAUSED_AT_MILLIS = "timeLimitPausedAtMillis";
     private static final String TAG_ROUND = "round";
     private static final String TAG_ROUND_SEED = "roundSeed";
+    private static final String TAG_BOARD_SIZE = "riverBoardSize";
+    private static final String TAG_BOARD_FOLDER = "riverBoardFolder";
     private static final String TAG_RANDOM_SEED = "randomSeed";
     private static final String TAG_PARTICIPANTS = "participants";
     private static final String TAG_HOST_UUID = "hostUuid";
@@ -42,6 +44,9 @@ public final class GameState {
     private int round;
     /** 本局真正用的地形种子（0 表示还没定）。 */
     private long roundSeed;
+    /** 连续河湖棋盘的实际边长。0 表示旧档或尚未使用这个生成器。 */
+    private int boardSize;
+    private String boardFolder = "";
     /** 本局种子是不是随机掷出来的（是的话每局换新的，否则按规则里定的来）。 */
     private boolean randomSeed;
     /** 本局参与者（UUID 字符串）快照，开局时定死。 */
@@ -90,6 +95,22 @@ public final class GameState {
 
     public void setRoundSeed(long roundSeed) {
         this.roundSeed = roundSeed;
+    }
+
+    public int boardSize() {
+        return boardSize;
+    }
+
+    void setBoardSize(int size) {
+        boardSize = size;
+    }
+
+    public String boardFolder() {
+        return boardFolder;
+    }
+
+    void setBoardFolder(String folder) {
+        boardFolder = folder;
     }
 
     public boolean randomSeed() {
@@ -175,6 +196,8 @@ public final class GameState {
         tag.putLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS, timeLimitPausedAtMillis);
         tag.putInt(TAG_ROUND, round);
         tag.putLong(TAG_ROUND_SEED, roundSeed);
+        tag.putInt(TAG_BOARD_SIZE, boardSize);
+        tag.putString(TAG_BOARD_FOLDER, boardFolder);
         tag.putBoolean(TAG_RANDOM_SEED, randomSeed);
         ListTag roster = new ListTag();
         for (String uuid : participants) {
@@ -203,6 +226,8 @@ public final class GameState {
         // 这三个键是第二批加的，老存档没有，缺了就按 0/false 起 —— 不因为缺键把整局状态丢掉。
         state.round = tag.getInt(TAG_ROUND);
         state.roundSeed = tag.getLong(TAG_ROUND_SEED);
+        state.boardSize = tag.getInt(TAG_BOARD_SIZE);
+        state.boardFolder = tag.getString(TAG_BOARD_FOLDER);
         state.randomSeed = tag.getBoolean(TAG_RANDOM_SEED);
         state.participants.clear();
         for (Tag entry : tag.getList(TAG_PARTICIPANTS, Tag.TAG_STRING)) {

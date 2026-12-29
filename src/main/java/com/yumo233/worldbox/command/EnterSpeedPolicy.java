@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.command;
 
+import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.SimControl;
 
 /**
@@ -10,8 +11,7 @@ import com.yumo233.worldbox.sim.SimControl;
  *
  * <ul>
  *   <li>当前已有非零速度（玩家之前手动调过）→ 原样保留，绝不覆盖；
- *   <li>对局阶段在暂停时间（选点中 / 已结束，由 {@code GameService.tick} 每节拍压回 0）
- *       → 听对局的，维持 0，不去抢它；
+ *   <li>正式对局保留零速，包括手动暂停、选点和终局。
  *   <li>其余（无对局的空闲沙盘）→ 落到默认速度。
  * </ul>
  *
@@ -22,11 +22,15 @@ public final class EnterSpeedPolicy {
     private EnterSpeedPolicy() {
     }
 
+    static int resolveSpeed(int current, GamePhase phase, int defaultSpeed) {
+        return resolveSpeed(current, phase != GamePhase.IDLE, defaultSpeed);
+    }
+
     /**
      * 算进沙盘后模拟核心应当落定的速度。
      *
      * @param current      进沙盘前模拟核心的速度
-     * @param pausedByGame 对局当前是否在暂停时间（GamePhase.pausesTime()）
+     * @param pausedByGame 当前零速是否由对局控制，包括手动暂停
      * @param defaultSpeed 没有任何前提时给的默认速度（非 0）
      * @return 应当写回 {@link SimControl#setSpeed(int)} 的速度；调用方自己判断要不要真写
      */

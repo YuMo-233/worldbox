@@ -505,7 +505,10 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
                 int z = minZ + dz;
                 for (int y = top + 1; y <= maxY; y++) {
                     pos.set(x, y, z);
-                    if (isTerrainSolid(chunk.getBlockState(pos))) {
+                    BlockState state = chunk.getBlockState(pos);
+                    if (isTerrainSolid(state)) {
+                        // 生成阶段直接覆写方块不会自动移除待加载的蜂巢等方块实体。
+                        if (state.hasBlockEntity()) chunk.removeBlockEntity(pos);
                         chunk.setBlockState(pos, air, false);
                     }
                 }

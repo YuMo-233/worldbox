@@ -19,7 +19,8 @@ public final class SetupSession {
     /** 选点阶段：时间暂停，等玩家投部落。 */
     public enum Phase {
         PAUSED,
-        RUNNING
+        RUNNING,
+        CLOSED
     }
 
     /** 谁来投城：玩家自己点（manual）还是直接摆好三国（three）。 */
@@ -33,6 +34,8 @@ public final class SetupSession {
     private Phase phase = Phase.PAUSED;
     private Mode mode = Mode.MANUAL;
     private long seed;
+    private boolean competitiveRound;
+    private boolean placementPrepared;
     private final Set<UUID> placed = new LinkedHashSet<>();
 
     private SetupSession(long seed) {
@@ -62,12 +65,25 @@ public final class SetupSession {
     }
 
     public boolean paused() {
-        return phase == Phase.PAUSED;
+        return phase != Phase.RUNNING;
     }
 
     /** 手动选点模式：客户端要画绿/红网格。 */
     public boolean selecting() {
         return phase == Phase.PAUSED && mode == Mode.MANUAL;
+    }
+
+    public boolean competitiveRound() {
+        return competitiveRound;
+    }
+
+    public void setCompetitiveRound(boolean competitiveRound) {
+        this.competitiveRound = competitiveRound;
+    }
+
+    /** 已从空局或正式对局存档取齐选点状态。 */
+    public boolean placementPrepared() {
+        return placementPrepared;
     }
 
     public int placedCount() {
@@ -97,10 +113,15 @@ public final class SetupSession {
         this.seed = seed;
         this.phase = Phase.PAUSED;
         this.placed.clear();
+        this.placementPrepared = true;
     }
 
     public void markRunning() {
         this.phase = Phase.RUNNING;
+    }
+
+    public void closePlacement() {
+        this.phase = Phase.CLOSED;
     }
 
     /**
@@ -112,11 +133,12 @@ public final class SetupSession {
         this.mode = hasCities ? Mode.THREE : Mode.MANUAL;
         this.phase = running ? Phase.RUNNING : Phase.PAUSED;
         this.placed.clear();
+        this.placementPrepared = false;
     }
 
     /** 一行状态：{@code phase=paused mode=manual players=0 cities=0 day=0}。 */
     public String describe(int cities, long day) {
-        return "phase=" + (phase == Phase.PAUSED ? "paused" : "running")
+        return "phase=" + (paused() ? "paused" : "running")
                 + " mode=" + (mode == Mode.MANUAL ? "manual" : "three")
                 + " players=" + placed.size()
                 + " cities=" + cities

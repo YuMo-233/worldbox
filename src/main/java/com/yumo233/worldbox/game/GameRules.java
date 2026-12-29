@@ -423,7 +423,7 @@ public final class GameRules {
         // 最后一个字符是「）」就必然被挤成孤零零的第二行（01-setup-scale2.png 里就是这样）。
         // 信息不丢：页面底部 ui-rule-hint 已经写了「世界大小 / 种子开局后锁死」。
         appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX);
-        appendLine(builder, "种子", worldSeed, "0 为随机，开局后锁死");
+        appendLine(builder, "种子", worldSeed, "0 为随机，结算后可为下一局更改");
         appendLine(builder, "开局人口", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
         appendLine(builder, "边境距离", settleMinDistance,
                 SETTLE_MIN_DISTANCE_MIN + "~" + SETTLE_MIN_DISTANCE_MAX);

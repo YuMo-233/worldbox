@@ -6,11 +6,13 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -189,11 +191,8 @@ public final class SandboxHeightmapSender {
      * <b>只有覆盖色那一项不读世界</b> —— 直接抄覆盖色缓存里的旧值，缓存没算过就是
      * {@link VoxelSurfaceOverride#NONE}。
      *
-     * <p>为什么要一条单独的路径：{@link #decorate} 里「要不要真读」原本是靠线程身份推出来的
-     * （{@code isSameThread()}），为的是让后台重发线程不去读方块（那条链会死锁，见 decorate 的注释）。
-     * 可 {@code /worldbox enter} 跑在服务端主线程上，线程身份恰好允许它真读 —— 而首次进入沙盘时
-     * 这些列对应的区块一个都没生成，真读就是在主线程上当场生成整块棋盘的区块（1024 的棋盘 4096 个），
-     * 超过 60 秒被看门狗判 crash。所以这里把「要不要真读」提成显式开关，不看线程身份。</p>
+     * <p>首帧和后台重发都只取缓存。后续主线程刷新可以补读已经加载的地表，
+     * 但取色本身不能触发区块生成。</p>
      *
      * <p>高度与色号跟 {@link #map} 是同一份生成器结果、同一个缓存，逐列完全相同，差别只有覆盖色。
      * 装饰层照旧由 {@code DisasterService} 在灾害发生时报的 markRect / markColumns 增量补。</p>
@@ -326,11 +325,7 @@ public final class SandboxHeightmapSender {
     }
 
     /**
-     * 取图口径：能不能真读方块由线程身份决定（历史语义，{@link #map} 走这条）。
-     *
-     * <p>读方块会同步等区块加载（{@code ServerChunkCache.getChunk → join}），区块加载又得靠服务端
-     * 线程推进。后台重发线程（{@link #prepare}）拿着 {@link #CACHE_LOCK} 去读就是死锁：服务端线程在
-     * {@code OverlayRefreshQueue} / {@code CityPlateRefresher} 那边等这把锁，谁也别想走。</p>
+     * 取色只在主线程读取已经就绪的区块。后台线程持有缓存锁时不能等待主线程处理区块请求。
      */
     private static boolean mayReadWorld(ServerLevel sandbox) {
         return sandbox.getServer() != null && sandbox.getServer().isSameThread();
@@ -381,8 +376,7 @@ public final class SandboxHeightmapSender {
                                 : overrideIds[index];
                     } else {
                         topSolid[index] = (short) top;
-                        colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
-                                TerrainPalette.patchNoise(x, z));
+                        colors[index] = overlayColor(sandbox, base, x, z, top);
                         overrides[index] = readWorld
                                 ? cachedOverrideId(sandbox, index, x, top, z)
                                 : overrideIds[index];
@@ -416,11 +410,11 @@ public final class SandboxHeightmapSender {
      * 远景取色时就能画出焦黑 / 病斑（Item 225）。其它方块（草 / 土 / 沙 / 石 / 雪 / 水）一律
      * {@link VoxelSurfaceOverride#NONE}，走原调色板。</p>
      */
-    static int surfaceOverrideId(ServerLevel sandbox, int x, int topSolidY, int z) {
+    private static int surfaceOverrideId(LevelChunk chunk, int x, int topSolidY, int z) {
         if (topSolidY < -64 || topSolidY > 320) {
             return VoxelSurfaceOverride.NONE;
         }
-        BlockState state = sandbox.getBlockState(new net.minecraft.core.BlockPos(x, topSolidY, z));
+        BlockState state = chunk.getBlockState(new net.minecraft.core.BlockPos(x, topSolidY, z));
         if (state.is(Blocks.COAL_BLOCK)) {
             return VoxelSurfaceOverride.COAL;
         }
@@ -458,7 +452,11 @@ public final class SandboxHeightmapSender {
 
     /** 真读一格方块，顺手记进缓存。<b>只许服务端线程调</b>（非服务端线程读区块会把两边一起堵死，理由见 {@code decorate}）。 */
     private static byte readOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
-        byte id = (byte) surfaceOverrideId(sandbox, x, topY, z);
+        // 城市地坪变更也会触发整图刷新。远处区块没到 FULL 时先沿用旧色，
+        // 不把它标成已采样，等区块加载后下一次刷新再读。
+        LevelChunk chunk = sandbox.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        if (chunk == null) return overrideIds[index];
+        byte id = (byte) surfaceOverrideId(chunk, x, topY, z);
         if (overrideComputed != null && index >= 0 && index < overrideComputed.length) {
             overrideIds[index] = id;
             overrideComputed[index] = true;
@@ -505,6 +503,16 @@ public final class SandboxHeightmapSender {
      */
     public static int resolveTop(int generatorTop, int sculptTop, int plateDelta) {
         return HeightmapOverlay.resolveTop(generatorTop, sculptTop, plateDelta);
+    }
+
+    /** 城市地坪和雕塑只改高度，仍按当前棋盘的群系着色。 */
+    private static byte overlayColor(ServerLevel sandbox, SandboxHeightmap base, int x, int z, int top) {
+        if (top == base.topSolidAt(x, z)) return (byte) base.colorAt(x, z);
+        if (sandbox != null && sandbox.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator
+                && generator.boardTerrain() != null) {
+            return (byte) generator.boardTerrain().colorAt(x, z, top);
+        }
+        return (byte) TerrainPalette.colorIndex(top + 1, base.seaLevel(), TerrainPalette.patchNoise(x, z));
     }
 
     /**
@@ -563,8 +571,7 @@ public final class SandboxHeightmapSender {
                             overrides[index] = cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z);
                         } else {
                             tops[index] = (short) top;
-                            colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
-                                    TerrainPalette.patchNoise(x, z));
+                            colors[index] = overlayColor(sandbox, base, x, z, top);
                             overrides[index] = cachedOverrideId(sandbox, index, x, top, z);
                         }
                     }

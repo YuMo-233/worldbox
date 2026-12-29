@@ -3,6 +3,7 @@ package com.yumo233.worldbox.command;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yumo233.worldbox.game.GamePhase;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -15,6 +16,15 @@ import org.junit.jupiter.api.Test;
 class EnterSpeedPolicyTest {
 
     private static final int DEFAULT = 4;
+
+    @Test
+    void 重取高度图不能恢复正式局的手动暂停() {
+        assertEquals(0, EnterSpeedPolicy.resolveSpeed(0, GamePhase.RUNNING, DEFAULT));
+        assertEquals(8, EnterSpeedPolicy.resolveSpeed(8, GamePhase.RUNNING, DEFAULT));
+        assertEquals(0, EnterSpeedPolicy.resolveSpeed(0, GamePhase.PLACING, DEFAULT));
+        assertEquals(0, EnterSpeedPolicy.resolveSpeed(0, GamePhase.ENDED, DEFAULT));
+        assertEquals(DEFAULT, EnterSpeedPolicy.resolveSpeed(0, GamePhase.IDLE, DEFAULT));
+    }
 
     @Test
     void 已有非零速度时原样保留不覆盖() {

@@ -23,12 +23,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -39,6 +41,8 @@ import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameSetupService;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -46,6 +50,7 @@ import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -128,9 +133,185 @@ public class GameFramework2GameTest {
         check(sim.polity(sim.playerPolityId(b.getUUID().toString())) != null,
                 "玩家 B 名下应有王国，实际：" + sim.playerPolityId(b.getUUID().toString()));
         check(sim.polities().size() == 2, "应正好有两个王国，实际：" + sim.polities().size());
+        int polityA = sim.playerPolityId(a.getUUID().toString());
+        int polityB = sim.playerPolityId(b.getUUID().toString());
+        check(polityA != polityB && sim.playerPolityId() == 0, "两位玩家各领一国，且没有全服默认王国");
+
+        GameService.setParticipantsForTesting(server, List.of(a));
+        GameService.tick(server);
+        check(GameService.phase(server) == GamePhase.RUNNING && sim.polity(polityB) != null,
+                "玩家退出只改变在线状态，王国仍可参战");
+
+        // 保留两国真实归属，造出悬殊兵力，走代选、行军、攻陷和日结。撤回开局不会产生灭国事件。
+        var source = sim.cities().stream().filter(c -> c.polityId == polityA).findFirst().orElseThrow();
+        var capital = sim.cities().stream().filter(c -> c.polityId == polityB).findFirst().orElseThrow();
+        source.troops = 160;
+        capital.troops = 1;
+        sim.setStance(polityA, polityB, com.yumo233.worldbox.sim.Stance.WAR);
+        var attack = sim.orderPolityAttack(polityA, polityB, capital.id);
+        check(attack.success() && attack.armyId() > 0, "甲国应派兵出征，实际为" + attack.reason());
+        var army = sim.army(attack.armyId());
+        army.x = capital.x - 1;
+        army.z = capital.z;
+        long before = sim.day();
+        check(SimHost.jump(server, 40) == 1 && sim.day() == before + 1 && sim.pendingJumpDays() == 0,
+                "胜负已定时，跳日应停在攻城当日");
+        check(sim.city(capital.id).polityId == polityA && sim.polity(polityB) == null, "乙国最后一城应失守");
+        GameService.tick(server);
+        SimEnding ending = sim.ending();
+        check(ending != null && ending.kind() == SimEnding.Kind.LAST_POLITY && ending.victorPolityId() == polityA,
+                "统一后只应剩下甲这一名胜者");
+        check(GameService.phase(server) == GamePhase.ENDED && sim.speed() == 0, "统一应结束对局并暂停时间");
+        check(sim.playerPolityId(b.getUUID().toString()) == 0, "战败玩家的王国绑定必须清除");
+        check(!GameService.placeFromClient(b, spotB[0], spotB[1], "乙国").ok(), "战败玩家不能点击选点重建王国");
+        check(!GameService.resume(server).ok(), "已结算的对局不可恢复时间");
+        GameService.tick(server);
+        check(ending.equals(sim.ending()) && sim.polities().size() == 1, "重复结算应保留原胜者及王国");
 
         cleanup(server, false);
         pass("game_place_two_players_starts_running");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "multiplayer_offline_and_time_up")
+    public static void multiplayer_offline_selection_and_time_up(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "time-up-a");
+        a.setGameMode(GameType.SURVIVAL);
+        ServerPlayer b = detachedPlayer(server, sandbox, "time-up-b");
+        ServerPlayer waiting = detachedPlayer(server, sandbox, "time-up-waiting");
+        ServerPlayer guest = detachedPlayer(server, sandbox, "time-up-guest");
+        b.setGameMode(GameType.CREATIVE);
+        GameService.setParticipantsForTesting(server, List.of(a, b, waiting));
+        GameService.setRule(server, "wildAiPolities", "0");
+        GameService.setRule(server, "maxGameDays", "1");
+        check(GameService.start(server).ok(), "应进入选点");
+
+        SimControl sim = SimHost.control(server);
+        int center = sim.size() / 2;
+        int[] spotA = settleableSpot(server, sim, center - 128, center - 128, null);
+        int[] spotB = settleableSpot(server, sim, center + 128, center + 128, spotA);
+        GameService.setParticipantsForTesting(server, List.of(a, b, waiting, guest));
+        check(!GameService.placeFromClient(guest, spotB[0], spotB[1], "迟到王国").ok(), "迟到玩家无选点名额");
+        check(!GameService.canShowPlacement(guest) && GameService.canShowPlacement(a),
+                "选点界面只显示给有名额的玩家");
+        check(GameService.placePlayer(a, spotA[0], spotA[1]).ok(), "甲应能落点");
+        check(!GameService.placeFromClient(a, spotB[0], spotB[1], "重复首都").ok() && sim.cities().size() == 1,
+                "从另一个入口再投一次也只能有一座首都");
+        GameService.setParticipantsForTesting(server, List.of(a, guest));
+        GameService.tick(server);
+        check(GameService.phase(server) == GamePhase.PLACING, "只建一国时应等对手重连，不能单方开局");
+        GameService.setParticipantsForTesting(server, List.of(a, b, waiting, guest));
+        check(GameService.placePlayer(b, spotB[0], spotB[1]).ok(), "乙应能落点");
+        check(GameService.phase(server) == GamePhase.PLACING, "仍有在线玩家待选时应保持选点");
+        check(!SetupService.start(server).ok() && !SetupService.go(server).ok(), "旧版开局指令不能接管多人局");
+
+        GameService.setParticipantsForTesting(server, List.of(a, guest));
+        GameService.tick(server);
+        check(GameService.phase(server) == GamePhase.RUNNING, "最后待选玩家下线后应自动开跑");
+        check(Math.abs(a.blockPosition().getX() - spotA[0]) <= 8
+                        && Math.abs(a.blockPosition().getZ() - spotA[1]) <= 8,
+                "开跑时甲应落在自己的首都范围内，避开不适合站立的屋顶");
+        check(a.gameMode.getGameModeForPlayer() == GameType.SURVIVAL, "甲应恢复生存模式");
+        check(a.level() == SandboxLevels.level(server) && a.getY() > a.level().getMinBuildHeight()
+                        && !a.level().getBlockState(a.blockPosition().below()).isAir(),
+                "开跑后甲脚下必须有真实方块，不能落到未加载区块底部");
+        check(sim.polities().size() == 2 && sim.playerPolityId(b.getUUID().toString()) > 0,
+                "已选点后下线的玩家仍保有王国");
+        GameService.setParticipantsForTesting(server, List.of(a, b, guest));
+        GameService.onPlayerLoggedIn(new PlayerEvent.PlayerLoggedInEvent(b));
+        check(b.gameMode.getGameModeForPlayer() == GameType.CREATIVE, "乙重连时应取回选点前的模式");
+        check(Math.abs(b.blockPosition().getX() - spotB[0]) <= 8
+                        && Math.abs(b.blockPosition().getZ() - spotB[1]) <= 8,
+                "重连时乙应落在自己的首都范围内，避开不适合站立的屋顶");
+        check(b.level() == SandboxLevels.level(server) && b.getY() > b.level().getMinBuildHeight()
+                        && !b.level().getBlockState(b.blockPosition().below()).isAir(),
+                "重连后乙脚下必须有真实方块，不能落到未加载区块底部");
+        check(!GameService.placeFromClient(guest, spotB[0], spotB[1], "迟到王国").ok(), "开跑后仍不可补投");
+        long originalSeed = GameService.state(server).roundSeed();
+        check(!GameService.setRule(server, "worldSeed", "44620261210").ok(), "对局中不能更换种子");
+
+        FakeSource admin = fakeSource(server, sandbox, 4, false);
+        FakeSource godTagOnly = fakeSource(server, sandbox, 0, true);
+        int polityA = sim.playerPolityId(a.getUUID().toString());
+        String target = (center - 128) + " " + (center + 128) + " " + polityA;
+        check(run(server, admin, "worldbox sim city found " + target).contains("多人对局"),
+                "管理员也不能在正在进行的多人局直接加城");
+        check(run(server, admin, "worldbox sim ally " + polityA + " new:1").contains("多人对局"),
+                "不能用调试结盟顺带创造新王国");
+        check(run(server, godTagOnly, "worldbox sim colony set " + target).contains("管理员权限"),
+                "单有 god 标签不能改开拓落点");
+        check(run(server, admin, "worldbox sim colony set " + target).contains("多人对局"),
+                "管理员也必须走正式多人局开拓流程");
+        check(sim.cities().size() == 2 && sim.polities().size() == 2 && sim.colonyTarget(polityA) == null,
+                "这些命令被拒之后棋盘与开拓目标应保持原样");
+
+        SimHost.advance(server, 1);
+        GameService.tick(server);
+        SimEnding ending = sim.ending();
+        check(ending != null && ending.kind() == SimEnding.Kind.TIME_UP && ending.victorPolityId() > 0,
+                "两个王国仍在时由时限决出唯一胜者");
+        check(ending.scoreboard().size() == 2 && ending.victorPolityId() == ending.scoreboard().getFirst().polityId(),
+                "正式对局采用现有得分榜头名");
+        check(GameService.phase(server) == GamePhase.ENDED && sim.speed() == 0, "到期结算后应允许下一局");
+        check(GameService.setRule(server, "worldSeed", "44620261210").ok(), "结算后应可设置下一局种子");
+        check(GameService.state(server).roundSeed() == originalSeed && ending.equals(sim.ending()),
+                "编辑下一局种子不应重置本局成绩或重建地形");
+        check(GameService.state(server).rules().worldSeed() == 44620261210L && !GameService.state(server).randomSeed(),
+                "房主指定的种子不能再随机替换");
+        check(!GameService.setRule(server, "worldSize", "512").ok(), "结算后仍不能改变世界大小");
+        var saved = GameService.state(server).save(new net.minecraft.nbt.CompoundTag());
+        var restored = com.yumo233.worldbox.game.GameState.load(saved);
+        check(!restored.boardFolder().isBlank() && restored.boardFolder().equals(SandboxLevels.boardFolder(server)),
+                "重进应复用这一局的区块目录");
+        check(restored.boardSize() == sim.size() && restored.roundSeed() == originalSeed,
+                "读档应使用本局实际尺寸和种子，不能提前套下一局的地图");
+        saved.remove("riverBoardSize");
+        saved.remove("riverBoardFolder");
+        check(com.yumo233.worldbox.game.GameState.load(saved).boardFolder().isEmpty(),
+                "旧档不能误认成另一个棋盘的目录");
+        check(com.yumo233.worldbox.game.GameState.load(saved).boardSize() == 0,
+                "旧存档没有河湖标记，不能强行重建地形");
+
+        cleanup(server, false);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "multiplayer_host_locked")
+    public static void multiplayer_keeps_original_host(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+        ServerPlayer host = detachedPlayer(server, sandbox, "locked-host");
+        ServerPlayer otherOp = detachedPlayer(server, sandbox, "other-op");
+        var ops = server.getPlayerList().getOps();
+        ops.add(new ServerOpListEntry(host.getGameProfile(), 4, false));
+        ops.add(new ServerOpListEntry(otherOp.getGameProfile(), 4, false));
+        try {
+            GameService.setParticipantsForTesting(server, List.of(host, otherOp));
+            check(GameService.start(server).ok(), "两个管理员应能加入同一局");
+            check(GameService.state(server).hostUuid().equals(host.getUUID().toString()), "开局应记下第一位管理员");
+            GameService.setParticipantsForTesting(server, List.of(otherOp));
+
+            FakeSource opSource = playerSource(server, sandbox, otherOp, 4);
+            check(run(server, opSource, "worldbox game end").contains(HostGate.DENY_MESSAGE),
+                    "房主不在线时第二位 OP 无权结束本局");
+            check(!GameSetupService.rule(otherOp, "maxGameDays", "20").ok(), "面板权限也不能漂到第二位 OP");
+
+            GameService.setParticipantsForTesting(server, List.of(otherOp, host));
+            check(GameSetupService.rule(host, "maxGameDays", "20").ok(), "原房主回归后仍可用面板改规则");
+            otherOp.addTag("god");
+            check(GameSetupService.rule(otherOp, "maxGameDays", "21").ok(), "明确授予的 god 权限继续生效");
+            check(run(server, playerSource(server, sandbox, null, 4), "worldbox game end").contains("对局结束"),
+                    "管理员控制台仍可管理本局");
+        } finally {
+            ops.remove(host.getGameProfile());
+            ops.remove(otherOp.getGameProfile());
+            cleanup(server, false);
+        }
         helper.succeed();
     }
 
@@ -731,6 +912,14 @@ public class GameFramework2GameTest {
         source.recorder.messages.clear();
         server.getCommands().performPrefixedCommand(source.stack, command);
         return String.join("\n", source.recorder.messages);
+    }
+
+    private static FakeSource playerSource(MinecraftServer server, ServerLevel level, ServerPlayer player,
+                                           int permission) {
+        Recorder recorder = new Recorder();
+        CommandSourceStack stack = new CommandSourceStack(recorder, Vec3.ZERO, Vec2.ZERO, level, permission,
+                "gametest", Component.literal("gametest"), server, player);
+        return new FakeSource(stack, recorder);
     }
 
     /**

@@ -21,7 +21,7 @@ import net.minecraft.server.level.ServerPlayer;
  *
  * <p>跟 {@code setup}、{@code save} 平级挂在 {@code /worldbox} 根下。权限分工：</p>
  * <ul>
- *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：房主或带 god 标签；</li>
+ *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：本局房主或带 god 标签；</li>
  *   <li>{@code place} / {@code withdraw}：每位玩家动自己的落点，不要房主权限；</li>
  *   <li>裸 {@code game} / {@code status} / {@code rules}：人人可看。</li>
  * </ul>

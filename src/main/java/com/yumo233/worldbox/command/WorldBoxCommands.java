@@ -43,6 +43,7 @@ import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.CreatureEntityService;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
+import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameState;
@@ -86,7 +87,7 @@ public final class WorldBoxCommands {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("worldbox")
                 .then(gated("enter").executes(context -> enter(context.getSource())))
-                .then(gated("leave").executes(context -> leave(context.getSource())))
+                .then(Commands.literal("leave").executes(context -> leave(context.getSource())))
                 // ---- 玩法命令表（Item 324）：/worldbox help ----
                 // 故意不设门槛：玩家看得到有哪些命令，才不会去翻源码或猜「未知命令」是什么意思。
                 // 正文是纯数据（CommandHelp），不列 debug 那一支的调试旋钮。
@@ -317,6 +318,40 @@ public final class WorldBoxCommands {
     /** 既有节点保留原来的「op 才能用」门槛，另加带 god 标签的玩家。 */
     private static boolean opOrGod(CommandSourceStack source) {
         return source.hasPermission(2) || GodPermissions.isGod(source);
+    }
+
+    private static boolean canLeave(CommandSourceStack source) {
+        return opOrGod(source) || (GameService.isCompetitiveRound(source.getServer())
+                && GameService.phase(source.getServer()) == GamePhase.ENDED);
+    }
+
+    /** 旧调试命令在多人局里修改棋盘时，也走对局阶段和上帝权限。 */
+    private static boolean requireRoundMutation(CommandSourceStack source) {
+        if (!GameService.isCompetitiveRound(source.getServer())) {
+            return true;
+        }
+        if (!GodPermissions.allowed(source)) {
+            source.sendFailure(Component.literal(GodPermissions.denyMessage(source)));
+            return false;
+        }
+        if (GameService.phase(source.getServer()) != GamePhase.RUNNING) {
+            source.sendFailure(Component.literal("多人局开跑后才能使用这条调试指令"));
+            return false;
+        }
+        return true;
+    }
+
+    /** 瞬间造城和任意改开拓目标仅供管理员在自由沙盘或单人场景取证。 */
+    private static boolean requireCreationDebug(CommandSourceStack source) {
+        if (!source.hasPermission(2)) {
+            source.sendFailure(Component.literal("这条调试指令需要管理员权限"));
+            return false;
+        }
+        if (GameService.isCompetitiveRound(source.getServer())) {
+            source.sendFailure(Component.literal("多人对局请通过自己的王国下令开拓"));
+            return false;
+        }
+        return true;
     }
 
     /** 生成一个带 {@link #opOrGod} 门槛的字面量节点。 */
@@ -563,8 +598,7 @@ public final class WorldBoxCommands {
      * 进沙盘时把模拟核心的速度定下来（Item 323），并把当前速度追加到回执上。
      *
      * <p>进沙盘这步本来不碰速度：模拟核心默认从暂停起步，进来就是张不动的地图。这里按
-     * {@link EnterSpeedPolicy} 落一个确定值：已有非零速度不覆盖；对局在选点中 / 已结束
-     * （GameService 每节拍压回 0）时听对局的；其余给默认档。</p>
+     * {@link EnterSpeedPolicy} 只给空闲沙盘补默认速度，正式局沿用当前速度，包括手动暂停。</p>
      *
      * <p>只改速度，不动取图口径（不碰 Item 252/339 那条「主线程不读世界高度图」的链路）。</p>
      */
@@ -577,8 +611,7 @@ public final class WorldBoxCommands {
             source.sendSuccess(() -> Component.literal(base), false);
             return;
         }
-        boolean pausedByGame = GameService.state(server).phase().pausesTime();
-        int speed = EnterSpeedPolicy.resolveSpeed(sim.speed(), pausedByGame, GameRules.GLOBAL_SPEED_DEFAULT);
+        int speed = EnterSpeedPolicy.resolveSpeed(sim.speed(), GameService.state(server).phase(), GameRules.GLOBAL_SPEED_DEFAULT);
         if (sim.speed() != speed) {
             sim.setSpeed(speed);
         }
@@ -599,6 +632,10 @@ public final class WorldBoxCommands {
     // ---------------------------------------------------------------- leave
 
     private static int leave(CommandSourceStack source) {
+        if (!canLeave(source)) {
+            source.sendFailure(Component.literal("普通玩家可在多人对局结算后退出沙盘"));
+            return 0;
+        }
         ServerPlayer player = source.getPlayer();
         if (player == null) {
             source.sendFailure(Component.literal("这条指令要玩家来执行"));
@@ -638,7 +675,7 @@ public final class WorldBoxCommands {
             x = spawn.getX() + 0.5;
             y = spawn.getY();
             z = spawn.getZ() + 0.5;
-            gameType = GameType.SURVIVAL;
+            gameType = opOrGod(source) ? GameType.SURVIVAL : player.gameMode.getGameModeForPlayer();
         }
 
         player.setGameMode(gameType);
@@ -774,6 +811,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim tick <n>}：立刻推进 n 天，暂停状态也能推。 */
     private static int simTick(CommandSourceStack source, int days) {
+        if (!requireRoundMutation(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1093,6 +1133,9 @@ public final class WorldBoxCommands {
      * 是这个设计的正常结果，不是漏刷。</p>
      */
     private static int residentsSpawn(CommandSourceStack source, int count) {
+        if (!requireRoundMutation(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1103,7 +1146,7 @@ public final class WorldBoxCommands {
             return 0;
         }
         int polityId = sim.playerPolityId(player.getUUID().toString());
-        if (polityId == 0) {
+        if (polityId == 0 && !GameService.isCompetitiveRound(source.getServer())) {
             polityId = sim.playerPolityId();
         }
         if (polityId == 0) {
@@ -1191,22 +1234,15 @@ public final class WorldBoxCommands {
      */
     private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity,
                                     int requestedPopulation) {
+        if (!requireCreationDebug(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int polityId = requestedPolity;
-        if (polityId <= 0) {
-            polityId = sim.playerPolityId();
-            if (polityId == 0 && !sim.polities().isEmpty()) {
-                polityId = sim.polities().iterator().next().id;
-            }
-        } else if (sim.polity(polityId) == null) {
-            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
-            return 0;
-        }
+        int polityId = resolveDebugPolity(sim, source, requestedPolity);
         if (polityId == 0) {
-            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
             return 0;
         }
         try {
@@ -1236,6 +1272,9 @@ public final class WorldBoxCommands {
      *            也接受 {@code new:<n>} —— 先新开 n 个 AI 王国（各一座城），再把它们全拉进来。
      */
     private static int simAlly(CommandSourceStack source, int polityId, String ids) {
+        if (!requireCreationDebug(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1319,6 +1358,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim attack <from> <to>}：下攻击指令。 */
     private static int simAttack(CommandSourceStack source, int from, int to) {
+        if (!requireRoundMutation(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1354,6 +1396,9 @@ public final class WorldBoxCommands {
      * 和外交正路走的是同一段逻辑，不是另开一条。</p>
      */
     private static int simStance(CommandSourceStack source, int polityA, int polityB, String stanceRaw) {
+        if (!requireRoundMutation(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1390,6 +1435,9 @@ public final class WorldBoxCommands {
      * 疆域是按城宣称的，没城就没地。</p>
      */
     private static int simPolityNew(CommandSourceStack source, String name) {
+        if (!requireCreationDebug(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1412,6 +1460,9 @@ public final class WorldBoxCommands {
      * 不带参数只查；带参数走 {@link SimControl#setMarchSpeed(int)} 的校验。
      */
     private static int simMarch(CommandSourceStack source, int blocksPerDay) {
+        if (blocksPerDay >= 0 && !requireRoundMutation(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1476,25 +1527,18 @@ public final class WorldBoxCommands {
      *
      * <p>只校验棋盘范围与王国是否存在；地形 / 间距 / 分城半径留到真的分城那一步判 ——
      * 判不过就退回自动选点，指令这一层不预先拦（见模拟核心内部的 {@code chooseExpansionSite}）。
-     * 不传王国号时按 {@code sim city found} 的老规矩：玩家王国优先，其次第一个王国。</p>
+     * 不传王国号时沿用旧的默认王国。</p>
      */
     private static int simColonySet(CommandSourceStack source, int x, int z, int requestedPolity) {
+        if (!requireCreationDebug(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int polityId = requestedPolity;
-        if (polityId <= 0) {
-            polityId = sim.playerPolityId();
-            if (polityId == 0 && !sim.polities().isEmpty()) {
-                polityId = sim.polities().iterator().next().id;
-            }
-        } else if (sim.polity(polityId) == null) {
-            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
-            return 0;
-        }
+        int polityId = resolveDebugPolity(sim, source, requestedPolity);
         if (polityId == 0) {
-            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
             return 0;
         }
         try {
@@ -1512,6 +1556,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim colony clear}：取消落点，恢复纯自动选点。 */
     private static int simColonyClear(CommandSourceStack source) {
+        if (!requireCreationDebug(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1524,9 +1571,27 @@ public final class WorldBoxCommands {
         return 1;
     }
 
+    private static int resolveDebugPolity(SimControl sim, CommandSourceStack source, int requestedPolity) {
+        if (requestedPolity > 0) {
+            if (sim.polity(requestedPolity) != null) {
+                return requestedPolity;
+            }
+            source.sendFailure(Component.literal("王国 #" + requestedPolity + " 不存在"));
+            return 0;
+        }
+        if (sim.playerPolityId() > 0) {
+            return sim.playerPolityId();
+        }
+        if (!sim.polities().isEmpty()) {
+            return sim.polities().iterator().next().id;
+        }
+        source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
+        return 0;
+    }
+
     /** {@code /worldbox speed <0|1|2|4|8>}（也兼容 {@code /worldbox sim speed}）：只有房主能改时间。 */
     private static int simSpeed(CommandSourceStack source, int speed) {
-        if (!HostCheck.requireHost(source)) {
+        if (!HostCheck.requireHost(source) || !requireRoundMutation(source)) {
             return 0;
         }
         SimControl sim = sim(source);
@@ -1555,7 +1620,7 @@ public final class WorldBoxCommands {
      * 跳一年也不会卡住服务端主线程。</p>
      */
     private static int timeJump(CommandSourceStack source, String raw) {
-        if (!HostCheck.requireHost(source)) {
+        if (!HostCheck.requireHost(source) || !requireRoundMutation(source)) {
             return 0;
         }
         int days;
