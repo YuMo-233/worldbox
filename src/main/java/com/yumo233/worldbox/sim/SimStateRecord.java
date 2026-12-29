@@ -52,13 +52,16 @@ public final class SimStateRecord {
      *   <li>v10：保存军队增援意图、外交关系、战争进度与空缺王位的前任姓名。</li>
      *   <li>v11：档尾追加下一个居民编号，避免最高编号的居民死后读档复用其编号。</li>
      *   <li>v12：档尾追加备战军令、出兵目标归属、各国分城落点与分城冷却。</li>
+     *   <li>v13：把已确认计划和条件命令与当日队伍一起保存，旧档默认没有待办。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 12;
+    public static final int DATA_VERSION = 13;
+    private static final int ADVISOR_VERSION = 13;
+    public static final int MAX_ADVISOR_BYTES = 4 * 1024 * 1024;
     public static final int EMPEROR_ORDERS_VERSION = 12;
     public static final int RESIDENT_CURSOR_VERSION = 11;
     public static final int CAMPAIGN_VERSION = 10;
@@ -174,6 +177,8 @@ public final class SimStateRecord {
     public List<ColonyTargetRecord> colonyTargets = new ArrayList<>();
     public List<ExpansionDayRecord> expansionDays = new ArrayList<>();
     public List<ColonyExpeditionRecord> colonyExpeditions = new ArrayList<>();
+    /** 参谋负责读写的已确认命令，模拟本身不解释。 */
+    public byte[] advisorOrders = new byte[0];
 
     public record PendingAttackRecord(int selfPolityId, int targetPolityId, int targetCityId, long warStartDay) {}
     public record ArmyTargetRecord(int armyId, int targetPolityId) {}
@@ -622,6 +627,11 @@ public final class SimStateRecord {
             if (dataVersion >= EMPEROR_ORDERS_VERSION) {
                 writeEmperorOrders(out);
             }
+            if (dataVersion >= ADVISOR_VERSION) {
+                if (advisorOrders.length > MAX_ADVISOR_BYTES) throw new IllegalArgumentException("参谋待办过大");
+                out.writeInt(advisorOrders.length);
+                out.write(advisorOrders);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -727,6 +737,10 @@ public final class SimStateRecord {
             }
             if (dataVersion >= EMPEROR_ORDERS_VERSION) {
                 readEmperorOrders(in, state);
+            }
+            if (dataVersion >= ADVISOR_VERSION) {
+                state.advisorOrders = new byte[readCount(in, MAX_ADVISOR_BYTES, "参谋待办字节")];
+                in.readFully(state.advisorOrders);
             }
             return state;
         } catch (IOException e) {

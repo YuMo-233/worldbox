@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import java.util.Locale;
+import java.util.UUID;
 
 import org.slf4j.Logger;
 
@@ -14,21 +15,12 @@ import net.minecraft.server.level.ServerPlayer;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
-/**
- * 上帝工具「放移民建城」：在玩家指的地儿建一座城，归玩家自己的王国；没有王国就新开一个。
- *
- * <p>工单 §2.2：</p>
- * <ul>
- *   <li>城必须归<b>玩家自己的王国</b>（{@code sim.playerPolityId()}）；没有就
- *       {@code foundPolity("&lt;玩家名&gt;的国", 下一色)} 再 {@code setPlayerPolity}；</li>
- *   <li>位置非法时把 {@link IllegalArgumentException} 的原文翻成一行大白话，原文进日志；</li>
- *   <li>建完<b>立刻</b>踢一脚 {@link CityBuilder}，把第一版房屋铺出来，回话报铺了多少格。</li>
- * </ul>
- */
+/** 玩家定居令与管理员造景入口。玩家定居由开拓队护送移民，抵达后才建城。 */
 public final class SettleService {
 
     /** 新城的开局人口（和世界开局一个口径）。 */
@@ -40,19 +32,24 @@ public final class SettleService {
 
     private SettleService() {}
 
-    /** 一次建城的回执。 */
-    public record Outcome(boolean ok, String message, int cityId, int polityId, int placedBlocks) {}
+    /** 玩家派遣回执带开拓队，管理员造景回执带建好的城和铺设格数。 */
+    public record Outcome(boolean ok, String message, int cityId, int polityId, int placedBlocks,
+                          ColonyOrderResult expedition) {}
 
     /**
-     * 建城。
+     * 玩家只能从自己绑定的王国派遣。无实体的四级指令来源可直接布置场景。
      *
-     * @param polityId 指定王国；{@code null} 表示用玩家自己的（没有就新开）
+     * @param polityId 可选的归属王国；玩家传入时必须与绑定王国一致
      */
     public static Outcome settle(CommandSourceStack source, int x, int z, String name, Integer polityId) {
         if (!GodPermissions.allowed(source, GodActionKind.SETTLE)) {
             return fail(GodPermissions.denyMessage(source, GodActionKind.SETTLE));
         }
         MinecraftServer server = source.getServer();
+        ServerPlayer player = source.getPlayer();
+        if (player == null && (source.getEntity() != null || !source.hasPermission(4))) {
+            return fail("定居需要玩家身份。管理员可通过控制台布置场景。");
+        }
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return fail("沙盘维度没加载，放不了移民（服务端还没准备好，稍后重试）");
@@ -61,6 +58,22 @@ public final class SettleService {
         if (sim == null) {
             return fail("模拟核心没起来，放不了移民（服务端还没准备好，稍后重试）");
         }
+        if (player != null) {
+            UUID playerId = player.getUUID();
+            int selfPolityId = sim.playerPolityId(playerId.toString());
+            if (selfPolityId <= 0 || sim.polity(selfPolityId) == null) {
+                return fail("请先入局选定自己的王国，再派开拓队。");
+            }
+            if (polityId != null && polityId != selfPolityId) {
+                return fail("只能派自己王国的开拓队。");
+            }
+            return settleSim(sim, playerId, selfPolityId, x, z, name);
+        }
+        return buildScene(server, sandbox, sim, x, z, name, polityId);
+    }
+
+    private static Outcome buildScene(MinecraftServer server, ServerLevel sandbox, SimControl sim,
+            int x, int z, String name, Integer polityId) {
         String cityName = name == null ? "" : name.trim();
         if (cityName.isEmpty()) {
             cityName = "新移民城";
@@ -77,12 +90,7 @@ public final class SettleService {
             }
             targetPolity = polity.id;
         } else {
-            targetPolity = ensurePlayerPolity(sim, source.getTextName());
-            // Item 65：把王国和玩家 UUID 绑上，名牌拿它去拉皮肤。只写字段，不影响模拟。
-            ServerPlayer player = source.getPlayer();
-            if (player != null) {
-                sim.bindPlayerPolity(player.getUUID().toString(), targetPolity);
-            }
+            targetPolity = ensureScenePolity(sim);
         }
 
         int cityId;
@@ -102,61 +110,47 @@ public final class SettleService {
         int blocks = CityBuilder.placedOf(server, cityId);
 
         String text = String.format(Locale.ROOT,
-                "城 #%d「%s」建好了 @%d,%d 人口%d，归属 %s（#%d）；建造器立刻铺了 %d 格",
+                "管理员造景：城 #%d「%s」建好了 @%d,%d 人口%d，归属 %s（#%d）；已铺设 %d 格",
                 cityId, cityName, city.x, city.z, city.population,
                 polity == null ? "王国" + targetPolity : polity.name, targetPolity, blocks);
         LOGGER.info("[worldbox] settle 成功：{}（模拟城 {} 座）", text, sim.cities().size());
-        return new Outcome(true, text, cityId, targetPolity, blocks);
+        return new Outcome(true, text, cityId, targetPolity, blocks, null);
     }
 
-    /**
-     * 纯模拟层建城（AI 工具 / 长线计划 / GameTest 用）：不碰服务器和建造器，由调用方决定何时铺房。
-     * 文案带「城 #id」和建城坐标，计划执行器靠它把城 id 填进后续步骤。
-     */
-    public static Outcome settleSim(SimControl sim, int polityId, int x, int z, String name) {
+    /** AI、长线计划与上帝玩家共用的开拓令。 */
+    public static Outcome settleSim(SimControl sim, UUID playerId, int polityId, int x, int z, String name) {
         if (sim == null) {
-            return new Outcome(false, "模拟核心没起来，建不了城。", 0, 0, 0);
+            return fail("模拟核心没起来，派不了开拓队。");
         }
-        Polity polity = sim.polity(polityId);
-        if (polity == null) {
-            return new Outcome(false, "找不到归属王国 #" + polityId + "。", 0, 0, 0);
+        if (playerId == null || polityId <= 0 || sim.playerPolityId(playerId.toString()) != polityId
+                || sim.polity(polityId) == null) {
+            return fail("请先入局选定自己的王国。只能派自己王国的开拓队。");
         }
-        String cityName = name == null ? "" : name.trim();
-        if (cityName.isEmpty()) {
-            cityName = "新移民城";
+        ColonyOrderResult result = sim.orderColony(polityId, x, z);
+        if (!result.success()) {
+            return fail("开拓队派不出去：" + result.reason());
         }
-        if (cityName.length() > 24) {
-            cityName = cityName.substring(0, 24);
+        String text = expeditionMessage(result);
+        if (name != null && !name.isBlank()) {
+            text += " 城名将在建城时自动分配。";
         }
-        int cityId;
-        try {
-            cityId = sim.foundCity(polityId, x, z, SETTLE_POPULATION, cityName);
-        } catch (IllegalArgumentException e) {
-            LOGGER.info("[worldbox] settle(模拟层) 失败：王国#{} @{},{}「{}」—— {}", polityId, x, z, cityName,
-                    e.getMessage());
-            return new Outcome(false, "这儿建不了城：" + humanize(e.getMessage()), 0, polityId, 0);
-        }
-        City city = sim.city(cityId);
-        String text = String.format(Locale.ROOT,
-                "城 #%d「%s」建好了 @%d,%d 人口%d，归属 %s（#%d）；下一 tick 开始铺房",
-                cityId, cityName, city.x, city.z, city.population, polity.name, polityId);
-        LOGGER.info("[worldbox] settle(模拟层) 成功：{}（模拟城 {} 座）", text, sim.cities().size());
-        return new Outcome(true, text, cityId, polityId, 0);
+        LOGGER.info("[worldbox] 王国 #{} 开拓令：{}", polityId, text);
+        return new Outcome(true, text, 0, polityId, 0, result);
     }
 
-    /** 玩家自己的王国；没有就新开一个并记成玩家的。 */
-    private static int ensurePlayerPolity(SimControl sim, String playerName) {
+    private static int ensureScenePolity(SimControl sim) {
         int existing = sim.playerPolityId();
         if (existing > 0 && sim.polity(existing) != null) {
             return existing;
         }
-        String owner = playerName == null || playerName.isBlank() ? "玩家" : playerName;
-        int polityId = sim.foundPolity(owner + "的国", GodTools.nextPolityColor(sim));
-        sim.setPlayerPolity(polityId);
-        LOGGER.info("[worldbox] 玩家还没有王国，新开一个：#{}「{}」（旗色 #{}）",
-                polityId, sim.polity(polityId).name,
-                Integer.toHexString(sim.polity(polityId).colorArgb));
-        return polityId;
+        return sim.foundPolity("造景王国", GodTools.nextPolityColor(sim));
+    }
+
+    static String expeditionMessage(ColonyOrderResult result) {
+        return String.format(Locale.ROOT,
+                "「%s」已派开拓队 #%d 前往 (%d, %d)，路程 %d 格。从城里调出 %d 名移民、%d 名护卫，带走 %d 单位粮食。开拓队安全抵达后才会建城。",
+                result.sourceCityName(), result.armyId(), result.x(), result.z(), result.distance(),
+                result.population(), result.escortStrength(), result.food());
     }
 
     /** 把模拟层抛出来的英文/半中英文原因翻成一行大白话。 */
@@ -180,6 +174,6 @@ public final class SettleService {
     }
 
     private static Outcome fail(String message) {
-        return new Outcome(false, message, 0, 0, 0);
+        return new Outcome(false, message, 0, 0, 0, null);
     }
 }

@@ -7,6 +7,7 @@ import java.util.List;
 import com.yumo233.worldbox.advisor.AdvisorContext;
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
@@ -67,11 +68,19 @@ public final class OrderInterpreter {
      * 五段管线入口：玩家一句话 + 快照 + 自己国家 id + 拍照/圈框（没拍给 {@link Aim#none()}）。
      */
     public OrderOutcome handle(SimSnapshot snapshot, int selfPolityId, String text, Aim aim) {
+        int selectedArmyId = snapshot != null && snapshot.selectedKind() == SimSnapshot.SELECT_ARMY
+                ? snapshot.selectedId() : 0;
+        return handle(snapshot, selfPolityId, text, aim, selectedArmyId);
+    }
+
+    public OrderOutcome handle(SimSnapshot snapshot, int selfPolityId, String text, Aim aim, int selectedArmyId) {
         if (snapshot == null) {
             return new OrderOutcome(OrderOutcome.Status.UNPARSED, "还没进对局，没法下令。", null, null, null, null);
         }
         Aim theAim = aim == null ? Aim.none() : aim;
         String input = text == null ? "" : text.trim();
+        OrderOutcome fieldOrder = FieldOrders.interpret(snapshot, selfPolityId, input, selectedArmyId, plans);
+        if (fieldOrder != null) return fieldOrder;
         Intent intent;
         try {
             intent = llm.parseOrder(input, context(snapshot, selfPolityId, theAim));
@@ -87,6 +96,10 @@ public final class OrderInterpreter {
             return say(new OrderOutcome(OrderOutcome.Status.UNPARSED,
                     "没听懂你想干什么。可以说：打某座城、让军队驻守、改城策（征兵/扩张/守城）、查家底、查某个国家，或者给别国发信。",
                     null, List.of(), List.of(), List.of(), degrade(llm)));
+        }
+        if ((intent.action() == Intent.Action.ATTACK || intent.action() == Intent.Action.HOLD)
+                && FieldOrders.isInquiryOrNegated(input)) {
+            return refused("这句话是在咨询或否定动作，军队保持当前命令。", null);
         }
         OrderOutcome outcome;
         try {
@@ -115,7 +128,7 @@ public final class OrderInterpreter {
         };
     }
 
-    /** 把一片地发展起来：圈框/拍格 → 挑 1–2 个落点 → 记一条 2–4 步长线计划（先建城、再设扩张）。 */
+    /** 把一片地发展起来：圈框/拍格 → 挑 1–2 个落点 → 确认一条 2–4 步长线计划（先建城、再设扩张）。 */
     private OrderOutcome develop(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
         int[] area;
         if (aim instanceof Aim.Box box) {
@@ -134,29 +147,13 @@ public final class OrderInterpreter {
         }
         List<Plans.Step> steps = new ArrayList<>();
         for (int[] spot : spots) {
-            steps.add(new Plans.Step(AdvisorTools.SETTLE,
-                    List.of(Integer.toString(spot[0]), Integer.toString(spot[1]), "新移民城"),
-                    "在 (" + spot[0] + "," + spot[1] + ") 建城"));
-            steps.add(new Plans.Step(AdvisorTools.SET_CITY_POLICY,
-                    List.of("expand", "$city"), "给新城设扩张"));
+            steps.addAll(Plans.develop(spot[0], spot[1], CityPolicy.EXPAND));
         }
         String title = "把这片地发展起来";
-        AdvisorTools.Result result;
-        try {
-            result = backend.startPlan(title, steps);
-        } catch (RuntimeException e) {
-            result = AdvisorTools.Result.fail("计划没记上：" + e.getMessage());
-        }
-        if (result == null || !result.ok()) {
-            return new OrderOutcome(OrderOutcome.Status.FAILED,
-                    result == null ? "长线计划没记上（后端没回话）。" : result.message(),
-                    null, List.of(), List.of(), List.of());
-        }
-        List<EmperorCommand> commands = List.of(
-                new EmperorCommand("plan", List.of(Integer.toString(steps.size()))));
-        return new OrderOutcome(OrderOutcome.Status.PENDING,
-                "这片地我拆成了 " + steps.size() + " 步慢慢办：" + result.message(),
-                null, List.of(), commands, List.of());
+        var command = new EmperorCommand(AiActionService.KIND_PLAN, Plans.encodePayload(title, steps));
+        return confirmGated(title, "母城调出移民、口粮和护卫。队伍可能被拦截，抵达建城后才改城策。",
+                steps.stream().map(Plans.Step::label).toList(), List.of(command), List.of(), null,
+                "已拟好 " + steps.size() + " 步发展计划，请核对落点和城策。确认后才会派队。");
     }
 
     /** 在圈选范围内按网格挑离已有城最远、彼此隔开的 1–2 个落点（纯快照启发式，不含地形高度）。 */
@@ -263,7 +260,8 @@ public final class OrderInterpreter {
             List<Order> orders = new ArrayList<>();
             List<String> ids = new ArrayList<>();
             for (ArmyInfo a : picked) {
-                commands.add(EmperorCommand.orderArmy(a.id(), target.id(), whenDay, whenTroops));
+                commands.add(EmperorCommand.orderArmy(a.id(), target.id(), whenDay, whenTroops,
+                        ArmyOrderMode.ATTACK, target.polityId()));
                 orders.add(new Order(Order.Action.ORDER_ARMY, tc, whenDay, whenTroops));
                 ids.add(String.valueOf(a.id()));
             }
@@ -320,7 +318,8 @@ public final class OrderInterpreter {
         }
         int targetTroops = Math.max(needed, whenTroops);
         EmperorCommand muster = EmperorCommand.setCityPolicy(List.of(home.id()), CityPolicy.MUSTER, 0, 0);
-        EmperorCommand march = EmperorCommand.orderArmy(lead.id(), target.id(), whenDay, targetTroops);
+        EmperorCommand march = EmperorCommand.orderArmy(lead.id(), target.id(), whenDay, targetTroops,
+                ArmyOrderMode.ATTACK, target.polityId());
         List<EmperorCommand> commands = List.of(muster, march);
         List<Order> orders = List.of(
                 new Order(Order.Action.SET_CITY_POLICY, new Target.City(home.id()), 0, 0),

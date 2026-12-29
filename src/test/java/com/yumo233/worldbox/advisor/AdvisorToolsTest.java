@@ -10,6 +10,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.order.ArmyOrderMode;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
@@ -23,7 +24,7 @@ import com.yumo233.yumoai.api.ApiToolReply;
 class AdvisorToolsTest {
 
     @Test
-    void nineToolsWithChineseDescriptionsAndValidSchema() {
+    void realmToolsWithChineseDescriptionsAndValidSchema() {
         List<ApiTool> tools = AdvisorTools.all(new FakeBackend());
         List<String> names = new ArrayList<>();
         for (ApiTool tool : tools) {
@@ -42,7 +43,7 @@ class AdvisorToolsTest {
         assertEquals(List.of(AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY,
                 AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
-                AdvisorTools.SETTLE), names);
+                AdvisorTools.SETTLE, AdvisorTools.POLITY_ATTACK), names);
 
         // 模型从 schema 与描述得知何时查数字、何时查专题简报。
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
@@ -95,6 +96,33 @@ class AdvisorToolsTest {
         tool(army, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"targetCityId\":12,\"confirmed\":true}", a2);
         assertFalse(a2.failed, "参数合法应走到后端：" + a2.message);
         assertTrue(army.lastConfirmed, "confirmed=true 要原样传给后端");
+    }
+
+    @Test
+    void armyToolForwardsExplicitModeAndRejectsAnImpreciseId() {
+        FakeBackend backend = new FakeBackend();
+        ApiTool tool = tool(backend, AdvisorTools.ORDER_ARMY);
+        Recorder recall = new Recorder();
+        tool.execute("{\"armyId\":7,\"mode\":\"return_home\"}", recall);
+        assertFalse(recall.failed, recall.message);
+        assertEquals(7, backend.lastArmyId);
+        assertEquals(0, backend.lastTargetCityId);
+        assertEquals(ArmyOrderMode.RETURN_HOME, backend.lastArmyMode);
+        assertFalse(backend.lastConfirmed);
+
+        Recorder reinforce = new Recorder();
+        tool.execute("{\"armyId\":7,\"targetCityId\":12,\"mode\":\"reinforce\"}", reinforce);
+        assertFalse(reinforce.failed, reinforce.message);
+        assertEquals(12, backend.lastTargetCityId);
+        assertEquals(ArmyOrderMode.REINFORCE, backend.lastArmyMode);
+
+        for (String input : List.of("{\"armyId\":7.5}", "{\"armyId\":4294967303}",
+                "{\"armyId\":7,\"targetCityId\":12.5}", "{\"armyId\":7,\"mode\":\"unknown\"}")) {
+            Recorder invalid = new Recorder();
+            tool.execute(input, invalid);
+            assertTrue(invalid.failed, input);
+        }
+        assertEquals(ArmyOrderMode.REINFORCE, backend.lastArmyMode);
     }
 
     @Test
@@ -437,6 +465,7 @@ class AdvisorToolsTest {
         AdvisorMailKind lastKind;
         String lastText = "";
         boolean lastConfirmed;
+        ArmyOrderMode lastArmyMode;
         String mailbox = "你的信箱（0 封等你答复）\n收到：（空）\n寄出：（空）";
         String alliances = "联盟与停战：既没联盟也没停战";
         int draftCalls;
@@ -486,6 +515,13 @@ class AdvisorToolsTest {
             lastWhenTroops = whenTroops;
             lastConfirmed = confirmed;
             return AdvisorTools.Result.ok("下好令了");
+        }
+
+        @Override
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed, ArmyOrderMode mode, int expectedTargetPolityId) {
+            lastArmyMode = mode;
+            return orderArmy(armyId, targetCityId, whenDay, whenTroops, confirmed);
         }
 
         @Override

@@ -188,8 +188,8 @@ public final class DiplomacyService {
             // 「已经是别人的附庸」：我自己那份附庸关系由 stance 说（my_vassal），
             // 这里只带第三方宗主（戊→己 这种），否则界面上分不清「我的附庸」和「别人的附庸」。
             int suzerainId = polity.vassalOf == polityId ? 0 : Math.max(0, polity.vassalOf);
-            out.add(new DiplomacyViewPayload.TargetView(polity.id, shortName(sim, polity.id) + "（"
-                    + polity.id + " 号）", stanceOf(sim, self, polity),
+            out.add(new DiplomacyViewPayload.TargetView(polity.id, shortName(sim, polity.id),
+                    stanceOf(sim, self, polity),
                     polity.totalTroops(), polity.cityIds.size(), suzerainId,
                     suzerainId > 0 ? shortName(sim, suzerainId) : ""));
         }

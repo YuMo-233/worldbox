@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.yumo233.worldbox.order.ArmyOrderMode;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
@@ -32,8 +33,9 @@ public final class AdvisorTools {
     public static final String READ_MAIL = "read_mail";
     public static final String DRAFT_MAIL = "draft_mail";
     public static final String LIST_ALLIANCES = "list_alliances";
-    /** AI 参谋自己动手建城（走服务端权限校验）。 */
+    /** 由本国城市派遣，实际结果以服务端日结为准。 */
     public static final String SETTLE = "settle";
+    public static final String POLITY_ATTACK = "order_polity_attack";
 
     /** 每个工具回执最多多少字符。 */
     public static final int MAX_REPLY_CHARS = 200;
@@ -92,6 +94,10 @@ public final class AdvisorTools {
             return "当前无法查看局势简报。";
         }
 
+        default Result attackPolity(int polityId, int cityId) {
+            return Result.fail("当前参谋不能代选出征城市");
+        }
+
         /** 某个国家的摘要；不存在时返回失败说明。 */
         String politySummary(int polityId);
 
@@ -113,6 +119,14 @@ public final class AdvisorTools {
          * @param confirmed 兼容旧调用，生产实现以计划卡确认结果为准
          */
         Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed);
+
+        default Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed,
+                ArmyOrderMode mode, int expectedTargetPolityId) {
+            if (mode == ArmyOrderMode.legacy(targetCityId) && expectedTargetPolityId == 0) {
+                return orderArmy(armyId, targetCityId, whenDay, whenTroops, confirmed);
+            }
+            return Result.fail("当前后端无法按指定军令核对目的地");
+        }
 
         /**
          * 发信。宣战 / 背叛先准备动作，由玩家在计划卡上确认后提交。
@@ -138,11 +152,6 @@ public final class AdvisorTools {
         default Result settle(int x, int z, String name) {
             return Result.fail("这个后端还不支持建城（settle）");
         }
-
-        /** 记下一条 2–4 步的长线计划。不支持的旧后端给一句失败。 */
-        default Result startPlan(String title, List<Plans.Step> steps) {
-            return Result.fail("这个后端还不支持长线计划");
-        }
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -158,7 +167,7 @@ public final class AdvisorTools {
 
     private AdvisorTools() {}
 
-    /** 九个工具，注册顺序就是模型看到的顺序。 */
+    /** 参谋工具，注册顺序就是模型看到的顺序。 */
     public static List<ApiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
@@ -202,24 +211,35 @@ public final class AdvisorTools {
                                         AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
                                         AdvisorToolArgs.confirmed(args)))),
                 new SimpleTool(ORDER_ARMY, "调兵",
-                        "给一支在外军队下令：去某座城开打，或者原地驻守。"
-                                + "armyId 是「在外军队」里的 #号数字；targetCityId 省略或填 0 表示原地驻守。"
+                        "只在玩家明确下令时准备军令。询问可否撤回、是否该增援或问战况时，用查询工具。"
+                                + "armyId 必须来自实际在外军队的编号。mode=return_home 撤回母城并省略目标城；"
+                                + "reinforce 增援同国城，attack 攻打或改道去敌方城，hold 停止行军、原地驻守。"
+                                + "增援和攻打须提供准确的 targetCityId。省略 mode 时有目标城则攻打，否则驻守。"
                                 + CONDITION_DESC
                                 + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"armyId\":{\"type\":\"integer\",\"description\":\"军队 id\"},"
                                 + "\"targetCityId\":{\"type\":\"integer\","
-                                + "\"description\":\"目标城 id；省略或 0 = 原地驻守\"},"
+                                + "\"description\":\"攻打或增援的城号；撤回母城或驻守请省略\"},"
+                                + "\"mode\":{\"type\":\"string\",\"enum\":[\"attack\",\"reinforce\",\"return_home\",\"hold\"]},"
                                 + CONDITION_SCHEMA
                                 + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"旧参数，请省略。确认由计划卡负责\"}"
                                 + "},"
                                 + "\"required\":[\"armyId\"]}",
-                        (args, reply) -> relay(reply, backend.orderArmy(
-                                AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
-                                AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id"),
-                                AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
-                                AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
-                                AdvisorToolArgs.confirmed(args)))),
+                        (args, reply) -> {
+                            int targetCityId = AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id");
+                            JsonElement modeArg = args.get("mode");
+                            if (modeArg != null && !modeArg.isJsonNull()
+                                    && (!(modeArg instanceof JsonPrimitive primitive) || !primitive.isString())) {
+                                throw new IllegalArgumentException("军令类型须为字符串");
+                            }
+                            ArmyOrderMode mode = modeArg == null || modeArg.isJsonNull()
+                                    ? ArmyOrderMode.legacy(targetCityId) : ArmyOrderMode.parse(modeArg.getAsString());
+                            relay(reply, backend.orderArmy(AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
+                                    targetCityId, AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
+                                    AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
+                                    AdvisorToolArgs.confirmed(args), mode, 0));
+                        }),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
                                 + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"
@@ -271,31 +291,19 @@ public final class AdvisorTools {
                                 + "不需要参数。",
                         "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
                         (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))),
-                new SimpleTool(SETTLE, "放移民建城",
-                        "让自己的王国在 (x,z) 建一座新城。x、z 是世界坐标格（整数），name 可选（最多 24 字，缺省「新移民城」）。"
-                                + "离别的城太近 / 没地 / 越界会被拒并说明；建完想让它发展，再用 set_city_policy 把新城设成 expand。",
-                        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"description\":\"世界 x 坐标\"},"
-                                + "\"z\":{\"type\":\"integer\",\"description\":\"世界 z 坐标\"},"
-                                + "\"name\":{\"type\":\"string\",\"description\":\"城名，可选，最多 24 字\"}},"
-                                + "\"required\":[\"x\",\"z\"]}",
-                        (args, reply) -> {
-                            JsonElement xe = args.get("x");
-                            JsonElement ze = args.get("z");
-                            if (xe == null || ze == null || !xe.isJsonPrimitive() || !ze.isJsonPrimitive()) {
-                                throw new IllegalArgumentException("缺少参数 x / z（建城的坐标格，整数）");
-                            }
-                            int x = xe.getAsInt();
-                            int z = ze.getAsInt();
-                            String name = "";
-                            JsonElement ne = args.get("name");
-                            if (ne != null && !ne.isJsonNull()) {
-                                if (!ne.isJsonPrimitive()) {
-                                    throw new IllegalArgumentException("name 得是字符串");
-                                }
-                                name = ne.getAsString();
-                            }
-                            relay(reply, backend.settle(x, z, name));
-                        }));
+                new SimpleTool(SETTLE, "派开拓队",
+                        "玩家明确要在地图标记或指定坐标建城时使用。必须照抄标记的 x,z。只派本国人口、口粮与护卫走陆路。"
+                                + "开拓队可能被截，抵达并复查后才有新城。询问选址优劣时只回答。" + CONFIRM_DESC,
+                        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0},\"z\":{\"type\":\"integer\",\"minimum\":0}},\"required\":[\"x\",\"z\"]}",
+                        (args, reply) -> relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
+                                AdvisorToolArgs.coordinate(args, "z"), ""))),
+                new SimpleTool(POLITY_ATTACK, "选兵出征",
+                        "明确要求攻打一个王国或敌城，且未指定军号时用。polityId 是敌国编号，cityId 不填则自动选城。"
+                                + "自动留守并从有余力的本国城市出兵，需要时按外交规则备战。不要重复发宣战信。" + CONFIRM_DESC,
+                        "{\"type\":\"object\",\"properties\":{\"polityId\":{\"type\":\"integer\",\"minimum\":1},\"cityId\":{\"type\":\"integer\",\"minimum\":0}},\"required\":[\"polityId\"]}",
+                        (args, reply) -> relay(reply, backend.attackPolity(
+                                AdvisorToolArgs.requireId(args, "polityId", "对方王国"),
+                                AdvisorToolArgs.optionalId(args, "cityId", "目标城")))));
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */

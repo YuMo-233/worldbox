@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.WarInfo;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 
 class FieldBriefTest {
@@ -148,6 +150,55 @@ class FieldBriefTest {
         assertFalse(observer.contains("本国"));
     }
 
+    @Test
+    void raidsRespectOwnerLocationAndTopicWithoutClaimingAnArrival() {
+        var cities = List.of(city(1, 1, "东关", 12, 300, 8, "expand"),
+                city(2, 2, "西关", 20, 200, 9, "expand"));
+        var warning = raid(1, 41, SimEventKind.RAID_WARNED, 1, 12);
+        var snapshot = snapshot(cities, List.of(), List.of(), List.of(warning));
+        String brief = FieldBrief.describe(snapshot, 1, "overview", 0);
+        assertTrue(brief.contains("东关") && brief.contains("第 41 天收到强盗袭城预警"));
+        assertTrue(brief.contains("驻军 8") && brief.contains("未见正规军来袭"));
+        assertFalse(brief.contains("抵达"));
+        assertTrue(FieldBrief.describe(snapshot, 1, "city", 1).contains("强盗"));
+        assertFalse(FieldBrief.describe(snapshot, 1, "supply", 1).contains("强盗"));
+        assertFalse(FieldBrief.describe(snapshot, 2, "overview", 0).contains("强盗"));
+        assertFalse(FieldBrief.describe(snapshot, 1, "defense", 2).contains("强盗"));
+        assertTrue(brief.endsWith(DATE) && brief.length() <= 240);
+    }
+
+    @Test
+    void endedExpiredFutureAndPreviousOwnerAlertsDoNotRevive() {
+        var cities = List.of(city(1, 1, "东关", 12, 300, 8, "expand"));
+        var events = List.of(raid(4, 42, SimEventKind.RAID_ENDED, 1, 12),
+                raid(2, 41, SimEventKind.RAID_STARTED, 1, 12),
+                raid(1, 40, SimEventKind.RAID_WARNED, 1, 12));
+        for (var obsolete : List.of(events, List.of(raid(6, 42, SimEventKind.RAID_WARNED, 2, 12)),
+                List.of(raid(6, 42, SimEventKind.RAID_WARNED, 1, 13)),
+                List.of(raid(6, 43, SimEventKind.RAID_STARTED, 1, 12)),
+                List.of(raid(6, 41 - SimRules.CREATURE_RAID_WARN_DAYS, SimEventKind.RAID_WARNED, 1, 12)))) {
+            var snap = snapshot(cities, List.of(), List.of(), obsolete);
+            assertFalse(FieldBrief.describe(snap, 1, "defense", 0).contains("强盗"));
+        }
+    }
+
+    @Test
+    void aRaidAtAnotherCityCannotReplaceTheIncomingArmy() {
+        var snap = snapshot(List.of(city(1, 1, "东关", 12, 300, 8, "expand"),
+                        city(2, 1, "西关", 20, 200, 6, "defend")),
+                List.of(army(7, 2, 1, 8, 0, 15, true)), List.of(),
+                List.of(raid(8, 42, SimEventKind.RAID_STARTED, 1, 20),
+                        raid(7, 41, SimEventKind.RAID_WARNED, 1, 20)));
+        String brief = FieldBrief.describe(snap, 1, "defense", 0);
+        assertTrue(brief.startsWith("「东关」（#1）有来军") && brief.contains("军队 #7"));
+        assertTrue(brief.contains("西关") && brief.contains("强盗出发") && !brief.contains("预警"));
+        assertTrue(brief.contains("驻军 8") && brief.endsWith(DATE) && brief.length() <= 240);
+    }
+
+    private static EventInfo raid(long seq, long day, SimEventKind kind, int owner, int x) {
+        return new EventInfo(seq, day, kind.ordinal(), owner, 0, x, 0, "", List.of());
+    }
+
     private static CityInfo city(int id, int owner, String name, int x, int food, int troops, String policy) {
         return new CityInfo(id, owner, name, x, 0, 100, food, troops, 65, 0, 1, 2, 8, policy);
     }
@@ -161,10 +212,15 @@ class FieldBriefTest {
     }
 
     private static SimSnapshot snapshot(List<CityInfo> cities, List<ArmyInfo> armies, List<WarInfo> wars) {
+        return snapshot(cities, armies, wars, List.of());
+    }
+
+    private static SimSnapshot snapshot(List<CityInfo> cities, List<ArmyInfo> armies, List<WarInfo> wars,
+                                        List<EventInfo> events) {
         List<PolityInfo> polities = List.of(new PolityInfo(1, "山国", 0, 1, 1, 8),
                 new PolityInfo(2, "海国", 0, 2, 1, 12));
         return new SimSnapshot(42, 1, 256, 0, 0, 0, true, true, true, false,
-                true, true, true, true, 4, polities, cities, armies, List.of(),
+                true, true, true, true, 4, polities, cities, armies, events,
                 SimSnapshot.PHASE_RUNNING, List.of(), wars, List.of(), false);
     }
 }

@@ -19,20 +19,27 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.client.ui.CouncilPanel;
 import com.yumo233.worldbox.client.ui.DiplomacyClientState;
 import com.yumo233.worldbox.client.ui.DiplomacyText;
+import com.yumo233.worldbox.client.ui.GameUiClientState;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultInbox;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.order.ArmyOrderMode;
+import com.yumo233.worldbox.order.FieldOrders;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.Stance;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.ContextSource;
 import com.yumo233.yumoai.YumoAi;
@@ -91,6 +98,14 @@ public final class AdvisorClient {
     private static final PlanBinding PLANS = new PlanBinding();
     private static final Set<Thread> PLAN_REQUEST_THREADS = new HashSet<>();
     private static ChatTurn activePlanTurn;
+    private static ArmyTurn activeArmyTurn;
+    private record ArmyTurn(SimSnapshot snapshot, int selectedArmyId, CouncilSite site, int selectedCity) {}
+    private static RealmAlert.Tracker warningTracker;
+    private static SimSnapshot trackedWorld;
+    private static int trackedPolity;
+    private static volatile List<RealmAlert.Alert> alerts = List.of();
+
+    public static List<RealmAlert.Alert> alerts() { return alerts; }
     private static ApiPlan displayedPlan;
     private static PlanBinding.Scope statusScope;
     private static String latestPlanStatus = "";
@@ -142,6 +157,7 @@ public final class AdvisorClient {
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
+        YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
         YumoAi.setToolObserver(new ApiToolObserver() {
             @Override
             public void onToolStart(String name, String label) {
@@ -152,7 +168,8 @@ public final class AdvisorClient {
             public void onToolResult(String name, boolean ok, String brief) {
                 if (ok && brief.startsWith(DRAFT_READY) && switch (name) {
                     case AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY,
-                            AdvisorTools.SEND_MAIL, AdvisorTools.DRAFT_MAIL -> true;
+                            AdvisorTools.SEND_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.SETTLE,
+                            AdvisorTools.POLITY_ATTACK -> true;
                     default -> false;
                 }) {
                     PLANS.notePrepared(planScope());
@@ -174,10 +191,11 @@ public final class AdvisorClient {
         // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
         switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot),
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
-            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（9 个）");
+            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（10 个）");
             case UNMOUNTED -> {
                 PLANS.clear();
                 activePlanTurn = null;
+                activeArmyTurn = null;
                 resetPlanStatus(null);
                 MAIL_WATCH.reset();
                 LOGGER.info("[worldbox] 参谋工具已注销");
@@ -190,6 +208,28 @@ public final class AdvisorClient {
         drainResults();
         expireSubmissions();
         reportNewMail();
+        trackThreats(snapshot, selfPolityId);
+    }
+
+    private static void trackThreats(SimSnapshot snapshot, int self) {
+        if (snapshot == trackedWorld && self == trackedPolity) return;
+        boolean reset = snapshot == null || trackedWorld == null || self != trackedPolity
+                || snapshot.day() < trackedWorld.day() || snapshot.phase() != trackedWorld.phase();
+        trackedWorld = snapshot;
+        trackedPolity = self;
+        if (reset) {
+            warningTracker = snapshot == null || self <= 0 ? null : new RealmAlert.Tracker(self);
+            alerts = List.of();
+        }
+        if (warningTracker == null) return;
+        var update = warningTracker.observe(snapshot);
+        alerts = update.active();
+        if (!update.newlyRaised().isEmpty()) {
+            var urgent = update.newlyRaised().getFirst();
+            int more = update.newlyRaised().size() - 1;
+            showMessage("【急报】" + urgent.message() + " " + urgent.advice()
+                    + (more > 0 ? " 另有 " + more + " 条，按 V 查看防务。" : " （V · 防务）"));
+        }
     }
 
     /** 有新信就主动说一句（每封只报一次 + 冷却，见 {@link MailWatch}）。 */
@@ -254,10 +294,8 @@ public final class AdvisorClient {
             LOGGER.warn("[worldbox] 收到一条对不上号的动作回执 #{}：{}", actionId, result.message());
             return;
         }
-        if (submission.scope().connection() == Minecraft.getInstance().getConnection()) {
-            String status = result.ok() ? "已受理" : "失败";
-            reportSubmission(submission, "回执 #" + actionId + "「" + submission.label() + "」" + status
-                    + "：" + result.message());
+        if (submission.scope().equals(planScope())) {
+            reportSubmission(submission, (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
         }
     }
 
@@ -299,6 +337,11 @@ public final class AdvisorClient {
             world += "\n本轮实况（以此为准）" + brief
                     + " 只报实况中的数字。存粮是数量，不是天数。未见来军时不要声称来袭。"
                     + "缺少事实请用查询工具核实。下令以服务端回执为准。";
+            CouncilSite site = SimClientState.markedSite();
+            if (site != null) world += "\n" + site.context();
+            if (!alerts.isEmpty()) world += "\n急报：" + alerts.getFirst().message() + alerts.getFirst().advice();
+            world += "\n玩家说在这里建城，用 settle 提交地图标记坐标。王国出征用 order_polity_attack，点明军号才用 order_army。"
+                    + "每轮只准备一个动作，再用 submit_plan 提交。尚未出发和落城时不能说已完成。";
         }
         // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
         String mail = MailDigest.digest(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
@@ -311,11 +354,10 @@ public final class AdvisorClient {
     }
 
     /**
-     * 一句话下令（{@code order} 包的编排层）用的后端：跟参谋工具同一个 {@code SnapshotBackend}，
-     * 走同一条「客户端发包 → 服务端 {@code AiActionService} → 回执」通道，不另开一条。
+     * 一句话下令自行收集整批确认计划，后端复用查询和校验，但不写入当前聊天轮的草稿。
      */
     public static AdvisorTools.Backend orderBackend() {
-        return new SnapshotBackend();
+        return new SnapshotBackend(false);
     }
 
     /** 事件文案：走语言文件，跟左侧日志面板同一套模板。 */
@@ -356,21 +398,31 @@ public final class AdvisorClient {
             return;
         }
         boolean isolated = PLAN_REQUEST_THREADS.size() == 1;
+        var armyTurn = new ArmyTurn(SimClientState.snapshot(), SimClientState.selectedKind() == SimSnapshot.SELECT_ARMY
+                ? SimClientState.selectedId() : 0, SimClientState.markedSite(),
+                SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0);
         long generation = YumoAiSession.generation();
+        int round = currentRound();
         Minecraft minecraft = Minecraft.getInstance();
         Object connection = minecraft.getConnection();
         minecraft.execute(() -> {
             PlanBinding.Scope scope = planScope();
-            if (scope.generation() == generation && scope.connection() == connection) {
+            if (scope.generation() == generation && scope.connection() == connection && scope.round() == round) {
                 activePlanTurn = turn;
+                activeArmyTurn = armyTurn;
                 PLANS.beginTurn(scope, isolated);
             }
         });
     }
 
+    private static int currentRound() {
+        var game = GameUiClientState.snapshot();
+        return game == null ? 0 : game.round();
+    }
+
     private static PlanBinding.Scope planScope() {
         return new PlanBinding.Scope(YumoAiSession.generation(), Minecraft.getInstance().getConnection(),
-                resolveSelfPolity(SimClientState.snapshot()));
+                resolveSelfPolity(SimClientState.snapshot()), currentRound());
     }
 
     /** 当前卡最近一次确认或提交结果，供客户端面板读取。 */
@@ -436,11 +488,66 @@ public final class AdvisorClient {
         if (action instanceof PlanConfirm.SendMail mail && !mail.text().isBlank()) {
             detail += "。信件正文：" + mail.text();
         }
+        if (action instanceof PlanConfirm.OrderArmy army && activeArmyTurn != null) {
+            detail += "。" + army.situation(activeArmyTurn.snapshot());
+        }
         steps.add(new ApiPlan.Step("确认后提交的动作", detail));
         if (plan.steps != null) {
             steps.addAll(plan.steps);
         }
         plan.steps = steps;
+    }
+
+    /** 直接给目标明确的指令出确认卡，聊天文字没有执行权。 */
+    private static String localOrder(String words) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || !SandboxDimension.isSandbox(level)) return null;
+        SimSnapshot snapshot = SimClientState.snapshot();
+        int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
+        try {
+            int self = resolveSelfPolity(snapshot);
+            var orders = RealmDirective.local(snapshot, self, words, SimClientState.markedSite(), city);
+            if (orders == null) return null;
+            var spec = orders.orders().getFirst();
+            ApiPlan plan = new ApiPlan();
+            switch (spec.kind()) {
+                case AiActionService.KIND_SETTLE -> {
+                    plan.summary = "派开拓队到 " + spec.args().getFirst() + ", " + spec.args().getLast();
+                    plan.risk = "途中可被拦截，抵达后复查城址。";
+                }
+                case AiActionService.KIND_PLAN -> {
+                    plan.summary = orders.label();
+                    plan.risk = "母城调出移民、口粮和护卫。开拓队途中可能被拦截。";
+                    for (var step : Plans.decodePayload(spec.args()).steps()) {
+                        plan.steps.add(new ApiPlan.Step(step.label(), ""));
+                    }
+                }
+                case AiActionService.KIND_POLITY_ATTACK -> {
+                    var enemy = snapshot.polity(Integer.parseInt(spec.args().getFirst()));
+                    var town = snapshot.city(Integer.parseInt(spec.args().getLast()));
+                    plan.summary = "出兵攻打" + (town == null ? enemy.name() : town.name() + " #" + town.id());
+                    var relation = AdvisorContext.stanceBetween(snapshot, self, enemy.id());
+                    plan.risk = relation != null && relation.stanceEnum() == Stance.WAR
+                            ? "双方已开战。出兵会减少城内守军。"
+                            : "主动宣战需 " + SimRules.WAR_RENOWN_MIN + " 声望，备战后复核兵力。";
+                }
+                default -> {
+                    plan.summary = orders.label();
+                    plan.risk = "城策会影响驻军、粮耗和扩张。";
+                }
+            }
+            if (plan.steps.isEmpty()) plan.steps.add(new ApiPlan.Step("确认后", orders.label()));
+            boolean shown = showOrderPlan(plan, orders);
+            CouncilPanel.showOrders();
+            return shown ? "请点开计划核对，尚未下令。" : "王国有变，请重新下令。";
+        } catch (IllegalArgumentException e) {
+            PLANS.clear();
+            resetPlanStatus(null);
+            YumoAiUi.cancelCurrentPlan();
+            CouncilPanel.showOrders();
+            showMessage("未下令。" + e.getMessage());
+            return "未下令。" + e.getMessage();
+        }
     }
 
     /** 供已解析的批令使用。必须在客户端线程传入要展示的计划实例和明确动作。 */
@@ -471,6 +578,12 @@ public final class AdvisorClient {
             showMessage(reason);
             return;
         }
+        String problem = PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId());
+        if (problem != null) {
+            setPlanStatus(scope, problem);
+            showMessage(problem);
+            return;
+        }
         setPlanStatus(scope, "已确认，等待提交服务端。");
         for (PlanConfirm.Command command : PlanConfirm.commands(action)) {
             submit(command, scope, plan);
@@ -492,8 +605,31 @@ public final class AdvisorClient {
             } else if (scope.generation() != generation || scope.connection() != connection) {
                 ready.complete(AdvisorTools.Result.fail("会话已变更，未准备这条动作。"));
             } else {
-                AdvisorTools.Result result = switch (PLANS.prepare(scope, action)) {
-                    case READY -> AdvisorTools.Result.ok(DRAFT_READY + "「" + action.label()
+                PlanConfirm.Stashed preparedAction = action;
+                if (action instanceof PlanConfirm.OrderArmy army) {
+                    try {
+                        preparedAction = prepareArmyForTurn(army, scope.polityId());
+                    } catch (IllegalArgumentException e) {
+                        ready.complete(AdvisorTools.Result.fail(e.getMessage()));
+                        return;
+                    }
+                }
+                if (action instanceof PlanConfirm.Orders o && o.orders().size() == 1) {
+                    var spec = o.orders().getFirst();
+                    if (AiActionService.KIND_SETTLE.equals(spec.kind()) || AiActionService.KIND_POLITY_ATTACK.equals(spec.kind())) {
+                        try {
+                            if (activePlanTurn == null || activeArmyTurn == null) throw new IllegalArgumentException("请重新下令");
+                            preparedAction = RealmDirective.prepare(activeArmyTurn.snapshot(), scope.polityId(),
+                                    activePlanTurn.userMessage(), activeArmyTurn.site(), activeArmyTurn.selectedCity(),
+                                    spec.kind(), Integer.parseInt(spec.args().getFirst()), Integer.parseInt(spec.args().getLast()));
+                        } catch (IllegalArgumentException e) {
+                            ready.complete(AdvisorTools.Result.fail(e.getMessage()));
+                            return;
+                        }
+                    }
+                }
+                AdvisorTools.Result result = switch (PLANS.prepare(scope, preparedAction)) {
+                    case READY -> AdvisorTools.Result.ok(DRAFT_READY + "「" + preparedAction.label()
                             + "」。现在用 submit_plan 交计划；玩家在卡片上点「就这么干」后才会提交，提交后以服务端回执为准。");
                     case AMBIGUOUS -> AdvisorTools.Result.fail("这一轮准备了多条动作，无法确认这一批。请分开下令，每轮只准备一条动作。");
                     case UNAVAILABLE -> AdvisorTools.Result.fail("当前聊天轮无法绑定动作。请重新发起一轮，单独下这条令。");
@@ -514,10 +650,38 @@ public final class AdvisorClient {
     }
 
 
+    private static PlanConfirm.OrderArmy prepareArmyForTurn(PlanConfirm.OrderArmy proposed, int polityId) {
+        if (activePlanTurn == null || activeArmyTurn == null) {
+            throw new IllegalArgumentException("当前聊天轮无法核对军令，请重新下令。");
+        }
+        SimSnapshot initial = activeArmyTurn.snapshot();
+        String problem = FieldOrders.toolOrderProblem(initial, polityId, activePlanTurn.userMessage(),
+                activeArmyTurn.selectedArmyId(), proposed);
+        if (problem != null) throw new IllegalArgumentException(problem);
+        var order = PlanConfirm.OrderArmy.prepare(initial, polityId, proposed.armyId(), proposed.targetCityId(),
+                proposed.whenDay(), proposed.whenTroops(), proposed.mode(), proposed.expectedTargetPolityId());
+        problem = PlanConfirm.confirmationProblem(order, SimClientState.snapshot(), polityId);
+        if (problem != null) throw new IllegalArgumentException(problem);
+        return order;
+    }
+
     // ---------------------------------------------------------------- 工具后端
 
     /** 工具的客户端实现：读本地快照 / 把动作排进队列等回执。 */
     static final class SnapshotBackend implements AdvisorTools.Backend {
+        private final boolean chatDrafts;
+
+        SnapshotBackend() {
+            this(true);
+        }
+
+        private SnapshotBackend(boolean chatDrafts) {
+            this.chatDrafts = chatDrafts;
+        }
+
+        private AdvisorTools.Result draft(PlanConfirm.Stashed action) {
+            return chatDrafts ? prepare(action) : AdvisorTools.Result.ok(action.label());
+        }
 
         @Override
         public String fieldBrief(String topic, int cityId) {
@@ -562,13 +726,26 @@ public final class AdvisorClient {
         @Override
         public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
                 int whenTroops, boolean confirmed) {
-            return prepare(new PlanConfirm.SetCityPolicy(cityIds, policy, whenDay, whenTroops));
+            return draft(new PlanConfirm.SetCityPolicy(cityIds, policy, whenDay, whenTroops));
         }
 
         @Override
         public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
                 boolean confirmed) {
-            return prepare(new PlanConfirm.OrderArmy(armyId, targetCityId, whenDay, whenTroops));
+            return orderArmy(armyId, targetCityId, whenDay, whenTroops, confirmed,
+                    targetCityId == 0 ? ArmyOrderMode.HOLD : ArmyOrderMode.ATTACK, 0);
+        }
+
+        @Override
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed, ArmyOrderMode mode, int expectedTargetPolityId) {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            try {
+                return draft(PlanConfirm.OrderArmy.prepare(snapshot, resolveSelfPolity(snapshot),
+                        armyId, targetCityId, whenDay, whenTroops, mode, expectedTargetPolityId));
+            } catch (IllegalArgumentException invalid) {
+                return AdvisorTools.Result.fail(invalid.getMessage());
+            }
         }
 
         @Override
@@ -577,7 +754,7 @@ public final class AdvisorClient {
                 return send(AiActionService.KIND_SEND_MAIL,
                         List.of(Integer.toString(toPolityId), kind.kind(), text));
             }
-            return prepare(new PlanConfirm.SendMail(toPolityId, kind, text));
+            return draft(new PlanConfirm.SendMail(toPolityId, kind, text));
         }
 
         @Override
@@ -622,18 +799,17 @@ public final class AdvisorClient {
 
         @Override
         public AdvisorTools.Result settle(int x, int z, String name) {
-            List<String> args = new ArrayList<>(3);
-            args.add(Integer.toString(x));
-            args.add(Integer.toString(z));
-            if (name != null && !name.isBlank()) {
-                args.add(name);
-            }
-            return send(AiActionService.KIND_SETTLE, args);
+            return propose(AiActionService.KIND_SETTLE, x, z);
         }
 
         @Override
-        public AdvisorTools.Result startPlan(String title, List<Plans.Step> steps) {
-            return send(AiActionService.KIND_PLAN, Plans.encodePayload(title, steps));
+        public AdvisorTools.Result attackPolity(int polityId, int cityId) {
+            return propose(AiActionService.KIND_POLITY_ATTACK, polityId, cityId);
+        }
+
+        private AdvisorTools.Result propose(String kind, int first, int second) {
+            var spec = new PlanConfirm.Orders.Spec(kind, List.of(Integer.toString(first), Integer.toString(second)));
+            return prepare(new PlanConfirm.Orders(List.of(spec), ""));
         }
     }
 

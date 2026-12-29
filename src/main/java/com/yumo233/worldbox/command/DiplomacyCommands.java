@@ -13,6 +13,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.DiplomacyMail;
@@ -182,7 +185,7 @@ public final class DiplomacyCommands {
             return 0;
         }
         StringBuilder text = new StringBuilder();
-        if (askedPolityId == null && !isOpOrGod(source)) {
+        if (!isOpOrGod(source)) {
             // 普通玩家只看自己那个联盟
             int self = selfPolity(sim, source);
             if (self <= 0) {
@@ -257,6 +260,9 @@ public final class DiplomacyCommands {
      * 面板靠服务端每 20 tick 的状态包刷新，所以命令这边只推一次就够了。</p>
      */
     private static int allianceRename(CommandSourceStack source, String name) {
+        if (!canAct(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -276,6 +282,9 @@ public final class DiplomacyCommands {
     // ---------------------------------------------------------------- 动作
 
     private static int send(CommandSourceStack source, String typeRaw, int targetPolityId, String note) {
+        if (!canAct(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -302,11 +311,18 @@ public final class DiplomacyCommands {
      */
     private static int respond(CommandSourceStack source, long mailId, MailStatus decision, String counterTypeRaw,
             Integer askedPolityId) {
+        if (!canAct(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int self = resolvePolity(sim, source, askedPolityId);
+        boolean mayActForOthers = GameService.isCompetitiveRound(source.getServer())
+                ? GodPermissions.allowed(source)
+                : isOpOrGod(source);
+        boolean askedExists = askedPolityId != null && sim.polity(askedPolityId) != null;
+        int self = DiplomacyActor.resolve(askedPolityId, mayActForOthers, selfPolity(sim, source), askedExists);
         if (self < 0) {
             return failure(source, "没有 #" + askedPolityId + " 这个王国");
         }
@@ -325,6 +341,15 @@ public final class DiplomacyCommands {
 
     // ---------------------------------------------------------------- 工具
 
+    private static boolean canAct(CommandSourceStack source) {
+        if (GameService.isCompetitiveRound(source.getServer())
+                && GameService.phase(source.getServer()) != GamePhase.RUNNING) {
+            source.sendFailure(Component.literal("对局进行中才能处理外交"));
+            return false;
+        }
+        return true;
+    }
+
     private static SimControl sim(CommandSourceStack source) {
         SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
@@ -335,8 +360,7 @@ public final class DiplomacyCommands {
     }
 
     /**
-     * 调用者自己的王国。玩家 UUID 绑过就用绑的，没绑过退到「本局玩家王国」。
-     * 控制台 / 命令方块没有玩家身份，返回 0。
+     * 调用者自己的王国。自由沙盘兼容旧的默认王国，多人局只认 UUID 绑定。
      */
     private static int selfPolity(SimControl sim, CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
@@ -346,7 +370,7 @@ public final class DiplomacyCommands {
                 return bound;
             }
         }
-        return sim.playerPolityId();
+        return GameService.isCompetitiveRound(source.getServer()) ? 0 : sim.playerPolityId();
     }
 
     /**
@@ -360,7 +384,7 @@ public final class DiplomacyCommands {
     }
 
     private static boolean isOpOrGod(CommandSourceStack source) {
-        return source.hasPermission(2) || com.yumo233.worldbox.god.GodPermissions.isGod(source);
+        return source.hasPermission(2) || GodPermissions.isGod(source);
     }
 
     private static String describeMail(SimControl sim, DiplomacyMail mail) {

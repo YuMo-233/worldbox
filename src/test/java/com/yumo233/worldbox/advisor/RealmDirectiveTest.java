@@ -1,0 +1,131 @@
+package com.yumo233.worldbox.advisor;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
+import com.yumo233.worldbox.sim.SiteResources;
+import com.yumo233.worldbox.sim.Stance;
+
+class RealmDirectiveTest {
+    private static final CouncilSite BANK = new CouncilSite(120, 85, false, new SiteResources(2, 40, 30));
+    private static final SimSnapshot WORLD = snapshot(2, "松岭", List.of());
+
+    @Test
+    void clearOrdersGoToConfirmationWithoutModelText() {
+        var colony = RealmDirective.local(WORLD, 1, "在这里建城，请派开拓队。", BANK, 0);
+        assertEquals(List.of("120", "85"), colony.orders().getFirst().args());
+        assertEquals(AiActionService.KIND_SETTLE, colony.orders().getFirst().kind());
+        var advance = RealmDirective.local(WORLD, 1, "选兵力充足的城反攻云港", null, 6);
+        assertEquals(List.of("2", "5"), advance.orders().getFirst().args());
+        assertEquals(AiActionService.KIND_POLITY_ATTACK, advance.orders().getFirst().kind());
+        assertEquals(List.of("2", "0"), RealmDirective.local(WORLD, 1, "攻打海国", null, 6).orders().getFirst().args());
+        assertEquals(List.of("muster", "5"), RealmDirective.local(WORLD, 2, "让这座城征兵", null, 5).orders().getFirst().args());
+        assertThrows(IllegalArgumentException.class, () -> RealmDirective.local(WORLD, 1, "让这座城守城", null, 5));
+        assertTrue(PlanConfirm.commands(colony).getFirst().args().contains(AiActionService.CONFIRMED));
+    }
+
+    @Test
+    void developmentBindsTheMarkedSiteAndWaitsForItsNewCity() {
+        var order = RealmDirective.local(WORLD, 1, "先在这里建城，再让新城守城。", BANK, 5);
+        var spec = order.orders().getFirst();
+        assertEquals(AiActionService.KIND_PLAN, spec.kind());
+        var plan = Plans.decodePayload(spec.args());
+        assertEquals(List.of("120", "85"), plan.steps().getFirst().args());
+        assertEquals(List.of("defend", "$city"), plan.steps().getLast().args());
+        assertEquals(2, plan.steps().size());
+        assertEquals(AiActionService.CONFIRMED, PlanConfirm.commands(order).getFirst().args().getLast());
+        var develop = RealmDirective.local(WORLD, 1, "把这片地发展起来", BANK, 0);
+        assertEquals(List.of("expand", "$city"),
+                Plans.decodePayload(develop.orders().getFirst().args()).steps().getLast().args());
+        assertThrows(IllegalArgumentException.class, () -> RealmDirective.local(WORLD, 1, "发展这里", null, 0));
+        assertNull(RealmDirective.local(WORLD, 1, "要不要先在这里建城再守城？", BANK, 0));
+        assertNull(RealmDirective.local(WORLD, 1, "不要在这里建城再守城", BANK, 0));
+    }
+
+    @Test
+    void chatAndConditionalCommandsBypassLocalOrders() {
+        for (String words : List.of("这里建城合适吗", "不要攻打云港", "第1军攻打云港", "等兵够了再进攻云港",
+                "请分析攻打云港的风险", "明天在这里建城", "还有多少移民", "这里的林地有什么用")) {
+            assertNull(RealmDirective.local(WORLD, 1, words, BANK, 5), words);
+        }
+        for (String words : List.of("攻打云港和松岭", "攻打城市#999", "进攻这座城 6 号城", "攻打林国的云港",
+                "在这里建城并反攻云港", "在 88,88 和 99,99 建城")) {
+            assertThrows(IllegalArgumentException.class, () -> RealmDirective.local(WORLD, 1, words, BANK, 5), words);
+        }
+    }
+
+    @Test
+    void siteComesFromMapOrOneExplicitPair() {
+        var order = settle("在这里建城", BANK, 120, 85);
+        assertEquals(List.of("120", "85"), order.orders().getFirst().args());
+        assertEquals(20, BANK.foodGain());
+        assertEquals(List.of("61", "70"), settle("在 61\t， 70 建一座新城", BANK, 61, 70).orders().getFirst().args());
+        assertThrows(IllegalArgumentException.class, () -> settle("在这里建城", BANK, 121, 85));
+        assertThrows(IllegalArgumentException.class, () -> settle("在 61,70 建城", BANK, 120, 85));
+        assertThrows(IllegalArgumentException.class, () -> settle("在 -120,85 建城", BANK, 120, 85));
+        assertThrows(IllegalArgumentException.class, () -> settle("在 61,70 和 90,90 建城", null, 61, 70));
+        assertThrows(IllegalArgumentException.class, () -> settle("在这里建城", null, 120, 85));
+        assertThrows(IllegalArgumentException.class, () -> settle("在这里建城",
+                new CouncilSite(120, 85, true, SiteResources.NONE), 120, 85));
+    }
+
+    @Test
+    void questionsPlansAndNegationDoNotAuthorizeOrders() {
+        for (String text : List.of("这里适合建城吗", "别在这里建城", "如果在这里建城", "这里的开拓队在哪里", "在别处建城")) {
+            assertThrows(IllegalArgumentException.class, () -> settle(text, BANK, 120, 85), text);
+        }
+        for (String text : List.of("进攻这座城怎么样", "别去攻打云港", "我不进攻云港", "第1军攻打云港", "让部队 2 拿下云港")) {
+            assertThrows(IllegalArgumentException.class, () -> attack(WORLD, text, 5, 2, 5), text);
+        }
+    }
+
+    @Test
+    void namedOrSelectedTargetCannotBeSubstituted() {
+        assertNotNull(attack(WORLD, "派兵攻打这座城", 5, 2, 5));
+        assertNotNull(attack(WORLD, "反攻云港", 6, 2, 5));
+        assertNotNull(attack(WORLD, "进攻海国", 6, 2, 0));
+        assertNotNull(attack(WORLD, "派兵拿下 5 号城", 0, 2, 5));
+        assertThrows(IllegalArgumentException.class, () -> attack(WORLD, "进攻松岭", 5, 2, 5));
+        assertThrows(IllegalArgumentException.class, () -> attack(WORLD, "进攻这座城", 5, 2, 0));
+        assertThrows(IllegalArgumentException.class, () -> attack(WORLD, "进攻云港", 5, 3, 5));
+        assertThrows(IllegalArgumentException.class, () -> attack(WORLD, "攻打山国", 0, 1, 0));
+        var duplicate = snapshot(2, "云港", List.of());
+        assertThrows(IllegalArgumentException.class, () -> attack(duplicate, "进攻云港", 0, 2, 5));
+        assertNotNull(attack(duplicate, "进攻云港城 #5", 0, 2, 5));
+    }
+
+    @Test
+    void confirmationRechecksDiplomacyAndOwnership() {
+        var order = attack(WORLD, "进攻云港", 0, 2, 5);
+        assertNull(PlanConfirm.confirmationProblem(order, WORLD, 1));
+        assertNotNull(PlanConfirm.confirmationProblem(order, snapshot(3, "松岭", List.of()), 1));
+        for (Stance s : List.of(Stance.TRUCE, Stance.ALLIANCE, Stance.VASSAL)) {
+            var changed = snapshot(2, "松岭", List.of(new StanceInfo(1, 2, s.ordinal(), 4)));
+            assertNotNull(PlanConfirm.confirmationProblem(order, changed, 1));
+        }
+    }
+
+    private static PlanConfirm.Orders settle(String words, CouncilSite site, int x, int z) {
+        return RealmDirective.prepare(WORLD, 1, words, site, 0, AiActionService.KIND_SETTLE, x, z);
+    }
+
+    private static PlanConfirm.Orders attack(SimSnapshot snapshot, String text, int selected, int polity, int city) {
+        return RealmDirective.prepare(snapshot, 1, text, null, selected, AiActionService.KIND_POLITY_ATTACK, polity, city);
+    }
+
+    private static SimSnapshot snapshot(int owner, String otherName, List<StanceInfo> stances) {
+        var polities = List.of(new PolityInfo(1, "山国", 0, 1, 1, 8), new PolityInfo(2, "海国", 0, 5, 1, 8),
+                new PolityInfo(3, "林国", 0, 6, 1, 8));
+        var cities = List.of(new CityInfo(5, owner, "云港", 120, 80, 100, 300, 8, 65, 0, 1, 2, 8),
+                new CityInfo(6, 3, otherName, 86, 90, 100, 300, 8, 65, 0, 1, 2, 8));
+        return new SimSnapshot(3, 1, 256, 0, SimSnapshot.SELECT_CITY, 5, true, true, true, false,
+                true, true, true, true, 4, polities, cities, List.of(), List.of(),
+                SimSnapshot.PHASE_RUNNING, stances, List.of(), List.of());
+    }
+}

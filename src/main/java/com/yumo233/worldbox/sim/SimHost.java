@@ -222,6 +222,13 @@ public final class SimHost {
                 } else {
                     SandboxSim sim = shell(level);
                     sim.restoreState(state);
+                    SimEventSink sink = eventSinkFactory.apply(server);
+                    try {
+                        sink.restoreOrders(sim, state.advisorOrders);
+                    } catch (RuntimeException invalid) {
+                        sink.reset();
+                        LOGGER.warn("[worldbox] 参谋待办损坏，保留城池和行军，跳过待办", invalid);
+                    }
                     // 选点进度（谁投过、手动还是三国）不进存档：按恢复出来的局面补一个说得通的会话状态，
                     // 免得重进后棋盘上明明已经有城，客户端还画「左键放下你的部落」的网格。
                     com.yumo233.worldbox.sandbox.SetupSession.get(server)
@@ -237,6 +244,18 @@ public final class SimHost {
             LOGGER.warn("[worldbox] 模拟存档恢复失败，本次退回自动开局（新建世界），盘上的旧档见 data/worldbox_sim.dat", e);
         }
         return create(server, level);
+    }
+
+    private static void storeState(MinecraftServer server, SandboxSim sim) {
+        SimStateRecord state = sim.currentState();
+        try {
+            byte[] orders = eventSinkFactory.apply(server).saveOrders(sim);
+            if (orders.length > SimStateRecord.MAX_ADVISOR_BYTES) throw new IllegalStateException("参谋待办过大");
+            state.advisorOrders = orders;
+        } catch (RuntimeException invalid) {
+            LOGGER.warn("[worldbox] 参谋待办无法保存，仍保存城池和行军", invalid);
+        }
+        storeFactory.apply(server).save(state.encode());
     }
 
     /**
@@ -398,7 +417,7 @@ public final class SimHost {
         if (sim == null) {
             return -1;
         }
-        storeFactory.apply(server).save(sim.currentState().encode());
+        storeState(server, sim);
         syncLedgerSave(server);
         return sim.cities().size();
     }
@@ -413,7 +432,7 @@ public final class SimHost {
             return -1;
         }
         try {
-            storeFactory.apply(server).save(sim.currentState().encode());
+            storeState(server, sim);
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
             return -1;
@@ -599,7 +618,7 @@ public final class SimHost {
 
     private static void writeState(MinecraftServer server, SandboxSim sim) {
         try {
-            storeFactory.apply(server).save(sim.currentState().encode());
+            storeState(server, sim);
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
             return;

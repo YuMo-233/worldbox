@@ -26,6 +26,16 @@ public interface SimEventSink {
      */
     List<SimNotice> onDayTick();
 
+    /** 与本次模拟快照一同保存，避免开拓队和待办来自不同日期。 */
+    default byte[] saveOrders(SimControl sim) {
+        return new byte[0];
+    }
+
+    /** 只在恢复原局时调用，此时尚未把模拟注册到宿主。 */
+    default void restoreOrders(SimControl sim, byte[] data) {
+        reset();
+    }
+
     /**
      * 换局 / 卸载 / 重开时清空攒着的待办。
      *

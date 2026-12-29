@@ -240,7 +240,7 @@ public class M5GameTest {
 
     // ------------------------------------------------------------ M5-5
 
-    /** M5-5：settle 放移民建城 → 城市数 +1、新城落在候选位里、归属玩家王国、CityBuilder 铺出至少 100 格城材质。 */
+    /** M5-5：控制台管理员造景可以即时放城，CityBuilder 铺出至少 100 格城材质。 */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void m5_settle_founds_city(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -273,6 +273,9 @@ public class M5GameTest {
                 spot[0], spot[1], "M5新城", null);
         if (!outcome.ok()) {
             throw new AssertionError("M5-5 建城失败：" + outcome.message());
+        }
+        if (outcome.expedition() != null || !outcome.message().contains("管理员造景")) {
+            throw new AssertionError("M5-5 应走控制台管理员造景：" + outcome.message());
         }
         if (sim.cities().size() != citiesBefore + 1) {
             throw new AssertionError("M5-5 城市数应 +1：before=" + citiesBefore

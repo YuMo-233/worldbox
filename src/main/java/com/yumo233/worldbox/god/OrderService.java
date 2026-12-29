@@ -7,10 +7,11 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -41,16 +42,18 @@ public final class OrderService {
         if (city == null) {
             return fail("没有 #" + cityId + " 这座城，先 /worldbox sim city list 看看");
         }
-        try {
-            sim.orderExpand(cityId);
-        } catch (IllegalArgumentException e) {
-            LOGGER.info("[worldbox] order expand #{} 失败：{}", cityId, e.getMessage());
-            return fail("扩不了：" + e.getMessage());
+        String problem = sourceProblem(source, sim, city);
+        if (problem != null) {
+            return fail(problem);
         }
-        String text = String.format(Locale.ROOT,
-                "城 #%d「%s」已下令扩张（王国 #%d，人口 %d）", city.id, city.name, city.polityId, city.population);
+        ColonyOrderResult result = sim.orderCityExpansion(cityId);
+        if (!result.success()) {
+            LOGGER.info("[worldbox] order expand #{} 失败：{}", cityId, result.reason());
+            return fail("扩不了：" + result.reason());
+        }
+        String text = SettleService.expeditionMessage(result);
         LOGGER.info("[worldbox] order expand: {}", text);
-        return new Outcome(true, text, cityId, city.troops);
+        return new Outcome(true, text, cityId, result.escortStrength());
     }
 
     /** {@code /worldbox order attack <cityId> <targetCityId>}。 */
@@ -65,6 +68,10 @@ public final class OrderService {
         City city = sim.city(cityId);
         if (city == null) {
             return fail("没有 #" + cityId + " 这座城，先 /worldbox sim city list 看看");
+        }
+        String problem = sourceProblem(source, sim, city);
+        if (problem != null) {
+            return fail(problem);
         }
         City target = sim.city(targetCityId);
         if (target == null) {
@@ -94,5 +101,17 @@ public final class OrderService {
 
     private static Outcome fail(String message) {
         return new Outcome(false, message, 0, 0);
+    }
+
+    private static String sourceProblem(CommandSourceStack source, SimControl sim, City city) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return source.getEntity() == null && source.hasPermission(4) ? null : "这条军令需要玩家身份。";
+        }
+        int polityId = sim.playerPolityId(player.getUUID().toString());
+        if (polityId <= 0 || sim.polity(polityId) == null) {
+            return "请先入局选定自己的王国，再下令。";
+        }
+        return polityId == city.polityId ? null : "只能给自己王国的城下令。";
     }
 }

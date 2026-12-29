@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.PlanConfirm;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
@@ -121,6 +122,12 @@ class OrderInterpreterTest {
         }
 
         @Override
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+                boolean confirmed, ArmyOrderMode mode, int expectedTargetPolityId) {
+            return orderArmy(armyId, targetCityId, whenDay, whenTroops, confirmed);
+        }
+
+        @Override
         public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) {
             return write("sendMail(" + toPolityId + "," + kind.kind() + "," + confirmed + ")");
         }
@@ -188,6 +195,104 @@ class OrderInterpreterTest {
 
     private static OrderOutcome run(FakeLlm llm, FakeBackend backend, FakePlanGate gate, SimSnapshot snapshot) {
         return new OrderInterpreter(llm, backend, gate).handle(snapshot, SELF, "随便说句话", Aim.none());
+    }
+
+    @Test
+    void numberedFieldOrdersLockTheExactArmyAndDestinationWithoutAModel() {
+        FakeLlm llm = new FakeLlm(Intent.unknown());
+        llm.throwParse = true;
+        FakeBackend backend = new FakeBackend();
+        FakePlanGate gate = new FakePlanGate();
+        OrderInterpreter interpreter = new OrderInterpreter(llm, backend, gate);
+        SimSnapshot snapshot = snap(SimSnapshot.SELECT_ARMY, 3, polities(), cities(),
+                List.of(army(3, 1, 2, 90), army(7, 1, 1, 150)), List.of());
+        for (String input : List.of("第七军回撤", "请让第7军撤回母城", "军队 #7 增援北城",
+                "第７军停止行军", "第7军改道去赤岸城", "第7军改道去城 #2")) {
+            OrderOutcome outcome = interpreter.handle(snapshot, SELF, input, Aim.point(80, 80));
+            assertEquals(OrderOutcome.Status.NEED_CONFIRM, outcome.status(), input);
+            assertEquals(new Target.Army(7), outcome.target());
+            assertEquals(outcome.commands(), gate.requests.getLast().commands());
+        }
+        assertEquals(List.of(List.of("7", "1", "return_home"), List.of("7", "1", "return_home"),
+                List.of("7", "2", "reinforce"), List.of("7", "0"), List.of("7", "12", "attack:2"),
+                List.of("7", "2", "reinforce")),
+                gate.requests.stream().map(plan -> plan.commands().getFirst().args()).toList());
+        assertTrue(llm.parseCalls.isEmpty());
+        assertTrue(backend.calls.isEmpty());
+    }
+
+    @Test
+    void queriesMissingArmyAndAmbiguousCitiesDoNotSubmitAPlan() {
+        FakeLlm llm = new FakeLlm(Intent.attack("赤岸城", ""));
+        FakeBackend backend = new FakeBackend();
+        FakePlanGate gate = new FakePlanGate();
+        OrderInterpreter interpreter = new OrderInterpreter(llm, backend, gate);
+        SimSnapshot snapshot = snap(SimSnapshot.SELECT_NONE, 0, polities(),
+                List.of(city(1, 1, "老家", 0, 0, 40, 1, 30), city(2, 1, "北城", 0, -60, 20, 1, 30),
+                        city(3, 1, "北城", 60, 0, 20, 1, 30), city(12, 2, "赤岸城", 80, 80, 80, 1, 30)),
+                List.of(army(7, 1, 1, 150), army(8, 2, 12, 120)), List.of());
+        var cases = List.of("第7军要不要回撤", "请问第7军撤回母城", "第7军增援北城？",
+                "第7军增援北城", "第7军增援城 #12", "第7军改道去", "第999军停止", "第8军回撤");
+        for (String input : cases) {
+            OrderOutcome outcome = interpreter.handle(snapshot, SELF, input, Aim.none());
+            assertEquals(OrderOutcome.Status.REFUSED, outcome.status(), input);
+            assertTrue(outcome.commands().isEmpty());
+        }
+        OrderOutcome sameName = interpreter.handle(snapshot, SELF, "第7军增援北城", Aim.none());
+        assertTrue(sameName.message().contains("#2、#3"));
+        assertTrue(gate.requests.isEmpty());
+        assertTrue(llm.parseCalls.isEmpty());
+        assertTrue(backend.calls.isEmpty());
+    }
+
+    @Test
+    void selectedArmyUsesThePlayersSelectionAndShowsItsCurrentMarch() {
+        var llm = new FakeLlm(Intent.hold("", ""));
+        var gate = new FakePlanGate();
+        var interpreter = new OrderInterpreter(llm, new FakeBackend(), gate);
+        var snapshot = snap(SimSnapshot.SELECT_ARMY, 3, polities(), cities(),
+                List.of(army(3, SELF, 2, 90), new ArmyInfo(7, SELF, 1, 5, 10, 150, 12, true)), List.of());
+        var outcome = interpreter.handle(snapshot, SELF, "把这支军队撤回母城", Aim.none(), 7);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, outcome.status());
+        assertEquals(new Target.Army(7), outcome.target());
+        assertEquals(List.of("7", "1", "return_home"), outcome.commands().getFirst().args());
+        assertTrue(gate.requests.getFirst().risk().contains("150 兵，正向城 #12「赤岸城」行军"));
+        var hold = interpreter.handle(snapshot, SELF, "这支部队先停下，原地待命", Aim.none(), 7);
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, hold.status());
+        assertEquals(List.of("7", "0"), hold.commands().getFirst().args());
+        assertEquals(OrderOutcome.Status.NEED_CLARIFY,
+                interpreter.handle(snapshot, SELF, "让选中的部队停下", Aim.none(), 0).status());
+        assertTrue(llm.parseCalls.isEmpty());
+    }
+
+    @Test
+    void chatToolCannotPickAnArmyOrCityForAnAmbiguousExplicitOrder() {
+        var snapshot = snap(SimSnapshot.SELECT_ARMY, 7, polities(),
+                List.of(city(1, SELF, "老家", 0, 0, 40, 1, 30), city(2, SELF, "北城", 0, -60, 20, 1, 30),
+                        city(3, SELF, "北城", 60, 0, 20, 1, 30)),
+                List.of(army(7, SELF, 1, 150), army(8, SELF, 1, 150)), List.of());
+        var proposed = PlanConfirm.OrderArmy.prepare(snapshot, SELF, 7, 2, 0, 0, ArmyOrderMode.REINFORCE, 0);
+        assertNull(FieldOrders.toolOrderProblem(snapshot, SELF, "这支军队增援城 #2", 7, proposed));
+        assertTrue(FieldOrders.toolOrderProblem(snapshot, SELF, "这支军队增援城 #2", 8, proposed).contains("不一致"));
+        assertTrue(FieldOrders.toolOrderProblem(snapshot, SELF, "第7军增援北城", 7, proposed).contains("#2、#3"));
+        assertNotNull(FieldOrders.toolOrderProblem(snapshot, SELF, "第7军或第8军增援城 #2", 7, proposed));
+        assertNotNull(FieldOrders.toolOrderProblem(snapshot, SELF, "第7军先别打", 7, proposed));
+    }
+
+    @Test
+    void fallbackAttackCannotTreatConsultationAsAnOrderAndLocksTheOwner() {
+        var llm = new FakeLlm(Intent.attack("赤岸城", ""));
+        var backend = new FakeBackend();
+        var gate = new FakePlanGate();
+        var interpreter = new OrderInterpreter(llm, backend, gate);
+        var snapshot = snap(SimSnapshot.SELECT_ARMY, 7, polities(), cities(), List.of(army(7, SELF, 1, 300)), List.of());
+        var inquiry = interpreter.handle(snapshot, SELF, "先别打赤岸城", Aim.none());
+        assertEquals(OrderOutcome.Status.REFUSED, inquiry.status());
+        assertTrue(backend.calls.isEmpty());
+        assertTrue(gate.requests.isEmpty());
+        var issued = interpreter.handle(snapshot, SELF, "打下赤岸城", Aim.none());
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, issued.status());
+        assertEquals(List.of("7", "12", "attack:2"), issued.commands().getFirst().args());
     }
 
     // ------------------------------------------------------------------ ① 解析 / 失败降级

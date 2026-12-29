@@ -89,6 +89,46 @@ class ArmyDirectiveTest {
     }
 
     @Test
+    void friendlyOrdersRecheckCommandAndReportTravel() {
+        int friendly = sim.foundCityForce(me, 20, 80, 100, "关城");
+        var args = List.of(String.valueOf(army), String.valueOf(friendly), "reinforce");
+        var order = ArmyDirective.parse(sim, me, args);
+        assertFalse(order.execute(sim, opponent).ok());
+        assertFalse(sim.army(army).marching);
+        var sent = order.execute(sim, me);
+        assertTrue(sent.ok(), sent.message());
+        assertTrue(sent.message().contains("增援城 #" + friendly));
+        assertTrue(sent.message().contains("尚未抵达"));
+        assertEquals(friendly, sim.army(army).targetCityId);
+        assertTrue(sim.army(army).marching);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> ArmyDirective.parse(sim, me, List.of(args.get(0), args.get(1), "return_home")));
+        assertThrows(IllegalArgumentException.class,
+                () -> ArmyDirective.parse(sim, me, List.of(args.get(0), String.valueOf(target), "reinforce")));
+        var recall = ArmyDirective.parse(sim, me, List.of(args.get(0), String.valueOf(home), "return_home"));
+        assertTrue(recall.execute(sim, me).message().contains("撤回母城 #" + home));
+        assertEquals(home, sim.army(army).targetCityId);
+    }
+
+    @Test
+    void confirmationAndDeferredExecutionRecheckExpectedOwnership() {
+        int third = sim.foundPolity("第三国", 0xFFAAAA33);
+        int friendly = sim.foundCityForce(me, 20, 80, 100, "关城");
+        var id = String.valueOf(army);
+        PendingOrders.schedule(sim, player, me, "order_army", List.of(id, String.valueOf(friendly), "reinforce"),
+                new PendingOrders.Condition(30, 0), null, false);
+        sim.city(friendly).polityId = third;
+        expectCancelled("易主");
+
+        sim.city(target).polityId = third;
+        var staleAttack = List.of(id, String.valueOf(target), "attack:" + opponent);
+        var failure = assertThrows(IllegalArgumentException.class, () -> ArmyDirective.parse(sim, me, staleAttack));
+        assertTrue(failure.getMessage().contains("易主"), failure.getMessage());
+        assertFalse(sim.army(army).marching);
+    }
+
+    @Test
     void thirdPartyCaptureCancelsBeforeDeadline() {
         schedule(30, 0);
         sim.city(target).polityId = sim.foundPolity("第三国", 0xFFAAAA33);
@@ -118,6 +158,36 @@ class ArmyDirectiveTest {
         schedule(30, 0);
         sim.city(home).polityId = opponent;
         expectCancelled("失守");
+    }
+
+    @Test
+    void manualRedirectInvalidatesEarlierConditionWithoutOverwritingRoute() {
+        int friendly = sim.foundCityForce(me, 20, 80, 100, "关城");
+        schedule(30, 0);
+        sim.orderArmy(army, friendly);
+        var notices = PendingOrders.tickDay(sim, (world, order) -> fail("旧条件军令不应执行"));
+        assertEquals(1, notices.size());
+        assertTrue(notices.getFirst().message().contains("行军命令"));
+        assertEquals(friendly, sim.army(army).targetCityId);
+        assertEquals(0, PendingOrders.pendingCount(player));
+    }
+
+    @Test
+    void successfulHaltCancelsOnlyThatArmysWaitingOrdersEvenWhenAlreadyStationary() {
+        int otherArmy = sim.spawnArmy(home, 10);
+        schedule(30, 0);
+        PendingOrders.schedule(sim, player, me, "order_army", List.of("" + otherArmy, "" + target),
+                new PendingOrders.Condition(30, 0), null, false);
+        int strength = sim.army(army).strength;
+        var halt = ArmyDirective.parse(sim, me, List.of(Integer.toString(army), "0"));
+        assertFalse(halt.execute(sim, opponent, player).ok());
+        assertEquals(2, PendingOrders.pendingCount(player));
+        var stopped = halt.execute(sim, me, player);
+        assertTrue(stopped.ok(), stopped.message());
+        assertTrue(stopped.message().contains("取消该军队的 1 条"), stopped.message());
+        assertEquals(1, PendingOrders.pendingCount(player));
+        assertEquals(strength, sim.army(army).strength);
+        assertFalse(sim.army(army).marching);
     }
 
     @Test

@@ -21,10 +21,9 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
-import com.yumo233.worldbox.advisor.Plans;
+import com.yumo233.worldbox.advisor.PendingOrders;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
-import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.CityPolicy;
@@ -220,45 +219,121 @@ public class AdvisorActionGameTest {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------ 脚手架
-
-    /** Item 403 Phase 5 缺口 3：非上帝的 settle 与含 settle 的 plan 一律拒，世界和计划都不变。 */
+    /** 普通玩家可以从自己的王国派队。未入局时，房主王国也不会被当成默认归属。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g253c")
-    public static void non_god_settle_and_plan_rejected(GameTestHelper helper) {
+    public static void ordinary_player_can_dispatch_a_colony(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         GameService.resetForTesting(server);
-        Plans.clear();
-        GameService.state(server).setPhase(GamePhase.RUNNING);
+        try {
+            GameService.state(server).setPhase(GamePhase.RUNNING);
+            SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+            sim.setSettleMinDistance(60);
+            int polity = sim.foundPolity("房主国", 0xFFFF0000);
+            int other = sim.foundPolity("玩家国", 0xFF0000FF);
+            sim.setPlayerPolity(polity);
+            int hostCity = sim.foundCityForce(polity, 32, 32, 300, "房主城");
+            int home = sim.foundCityForce(other, 128, 192, 300, "出发城");
+            ServerPlayer player = detachedPlayer(server, helper.getLevel(), "g253c-guest");
+            AiActionPayload order = action(AiActionService.KIND_SETTLE, "208", "192", AiActionService.CONFIRMED);
+            AiActionResultPayload unbound = AiActionService.handle(server, player, sim, order);
+            check(!unbound.ok() && unbound.message().contains("还没有王国"), unbound.message());
+            check(sim.armies().isEmpty(), "未入局不该派队");
+
+            sim.bindPlayerPolity(player.getUUID().toString(), other);
+            AiActionResultPayload forged = AiActionService.apply(sim, polity, player.getUUID(), order);
+            var preview = AiActionService.handle(server, player, sim,
+                    action(AiActionService.KIND_SETTLE, "208", "192"));
+            check(!preview.ok() && preview.message().contains("确认") && sim.armies().isEmpty(),
+                    "未确认的开拓令不能派队");
+            check(!forged.ok(), "指定别人王国必须拒绝");
+            int people = sim.city(home).population;
+            int food = sim.city(home).food;
+            int troops = sim.city(home).troops;
+            AiActionResultPayload accepted = AiActionService.handle(server, player, sim, order);
+            check(accepted.ok() && accepted.message().contains("抵达后才会建城")
+                    && accepted.message().contains("粮食"), accepted.message());
+            check(sim.cities().size() == 2 && sim.armies().stream().anyMatch(army -> army.settling
+                    && army.homeCityId == home && army.polityId == other), "应从自己的城派出开拓队");
+            check(sim.city(home).population < people && sim.city(home).food < food && sim.city(home).troops < troops,
+                    "派队须消耗实际人口、粮食和护卫");
+            check(sim.city(hostCity).population == 300, "房主城的资源不该被抽走");
+        } finally {
+            GameService.resetForTesting(server);
+        }
+        pass("ordinary_player_can_dispatch_a_colony");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "advisor_delayed_colony")
+    public static void dated_colony_order_dispatches_at_the_right_time(GameTestHelper helper) {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+        sim.setSettleMinDistance(60);
+        int polity = sim.foundPolity("我", 0xFFFF0000);
+        sim.foundCityForce(polity, 128, 128, 300, "出发城");
+        UUID player = UUID.randomUUID();
+        sim.bindPlayerPolity(player.toString(), polity);
+        PendingOrders.clear();
+        try {
+            long date = sim.day() + 2;
+            AiActionResultPayload scheduled = AiActionService.apply(sim, polity, player,
+                    action(AiActionService.KIND_SETTLE, "208", "128", "when:" + date + ":0",
+                            AiActionService.CONFIRMED));
+            check(scheduled.ok(), scheduled.message());
+            check(sim.armies().isEmpty(), "登记开拓令不能立即派队");
+            sim.tick();
+            check(PendingOrders.tickDay(sim, AiActionService::executePending).isEmpty(), "日期未到不能执行");
+            sim.tick();
+            var notices = PendingOrders.tickDay(sim, AiActionService::executePending);
+            check(notices.size() == 1 && notices.getFirst().message().contains("抵达后才会建城"), notices.toString());
+            check(sim.cities().size() == 1 && sim.armies().stream().anyMatch(army -> army.settling),
+                    "到期须派真开拓队，城数仍须等抵达才增加");
+        } finally {
+            PendingOrders.clear();
+        }
+        pass("dated_colony_order_dispatches_at_the_right_time");
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "advisor_polity_attack")
+    public static void polity_attack_confirms_and_prepares_before_marching(GameTestHelper helper) {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("我", 0xFFFF0000);
-        int city = sim.foundCityForce(polity, 60, 60, 100, "我的城");
-        ServerLevel level = helper.getLevel();
-        ServerPlayer player = detachedPlayer(server, level, "g253c-non-god");
-        sim.bindPlayerPolity(player.getUUID().toString(), polity);
-        int citiesBefore = sim.cities().size();
-        int popBefore = sim.city(city).population;
+        int enemy = sim.foundPolity("敌", 0xFF0000FF);
+        int home = sim.foundCityForce(polity, 32, 128, 300, "王城");
+        int target = sim.foundCityForce(enemy, 208, 128, 100, "敌城");
+        UUID player = UUID.randomUUID();
+        sim.bindPlayerPolity(player.toString(), polity);
+        sim.bindPlayerPolity(UUID.randomUUID().toString(), enemy);
+        sim.polity(polity).renown = SimRules.WAR_RENOWN_MIN;
+        String targetPolity = Integer.toString(enemy);
+        AiActionPayload confirmed = action(AiActionService.KIND_POLITY_ATTACK, targetPolity, "0",
+                AiActionService.CONFIRMED);
+        AiActionResultPayload noConfirmation = AiActionService.apply(sim, polity, player,
+                action(AiActionService.KIND_POLITY_ATTACK, targetPolity, "0"));
+        check(!noConfirmation.ok() && noConfirmation.message().contains("确认"), noConfirmation.message());
+        check(!AiActionService.apply(sim, polity, UUID.randomUUID(), confirmed).ok(), "未绑定的玩家不能下令");
+        AiActionResultPayload wrongTarget = AiActionService.apply(sim, polity, player,
+                action(AiActionService.KIND_POLITY_ATTACK, targetPolity, Integer.toString(home),
+                        AiActionService.CONFIRMED));
+        check(!wrongTarget.ok() && wrongTarget.message().contains("目标王国"), wrongTarget.message());
+        check(sim.stance(polity, enemy) == Stance.PEACE && sim.armies().isEmpty(), "拒绝的军令不改变局势");
 
-        AiActionResultPayload settle = AiActionService.handle(server, player, sim,
-                action(AiActionService.KIND_SETTLE, "80", "80", "新村"));
-        check(!settle.ok(), "非上帝建城必须被拒，实际：" + settle.message());
-        check(GodTools.DENY_MESSAGE.equals(settle.message()) || GodTools.HOST_ONLY_MESSAGE.equals(settle.message()),
-                "失败文案应是权限拒绝，实际：" + settle.message());
-        check(sim.cities().size() == citiesBefore, "被拒后不该多城，实际 " + sim.cities().size());
-        check(sim.city(city).population == popBefore, "被拒后人口不该变，实际 " + sim.city(city).population);
+        AiActionResultPayload queued = AiActionService.apply(sim, polity, player, confirmed);
+        check(queued.ok() && queued.message().contains("备战") && queued.message().contains("敌城"), queued.message());
+        check(sim.stance(polity, enemy) == Stance.TENSION && sim.armies().isEmpty(), "备战先排期，暂不出兵");
+        for (int day = 0; day <= SimRules.WAR_PREP_DAYS_MAX && sim.stance(polity, enemy) != Stance.WAR; day++) {
+            sim.tick();
+        }
+        check(sim.armies().stream().anyMatch(army -> army.homeCityId == home && army.targetCityId == target
+                && army.marching && army.polityId == polity), "开战时需要按排期实际行军");
 
-        AiActionPayload plan = new AiActionPayload(2, AiActionService.KIND_PLAN,
-                Plans.encodePayload("圈地计划", List.of(new Plans.Step(AiActionService.KIND_SETTLE,
-                        List.of("80", "80", "新村"), "建城"))));
-        AiActionResultPayload planned = AiActionService.handle(server, player, sim, plan);
-        check(!planned.ok(), "非上帝的含建城长线计划必须被拒，实际：" + planned.message());
-        check(GodTools.DENY_MESSAGE.equals(planned.message()) || GodTools.HOST_ONLY_MESSAGE.equals(planned.message()),
-                "计划失败文案应是权限拒绝，实际：" + planned.message());
-        check(Plans.pendingCount() == 0, "被拒的计划不能留下待办，实际 " + Plans.pendingCount());
-        check(sim.cities().size() == citiesBefore, "被拒后世界不该多城，实际 " + sim.cities().size());
-
-        Plans.clear();
-        GameService.resetForTesting(server);
-        pass("non_god_settle_and_plan_rejected");
+        int reinforcements = sim.foundCityForce(polity, 32, 32, 300, "后卫城");
+        AiActionResultPayload launched = AiActionService.apply(sim, polity, player, confirmed);
+        check(launched.ok() && launched.message().contains("已派军队") && launched.message().contains("敌城"),
+                launched.message());
+        check(sim.armies().stream().anyMatch(army -> army.homeCityId == reinforcements
+                && army.targetCityId == target), "已开战时须当即出兵");
+        pass("polity_attack_confirms_and_prepares_before_marching");
         helper.succeed();
     }
 

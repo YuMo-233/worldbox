@@ -50,6 +50,12 @@ public final class AdvisorToolArgs {
         return parsed.getAsJsonObject();
     }
 
+    static int coordinate(JsonObject args, String field) {
+        int value = asInt(args.get(field), field);
+        if (value < 0) throw new IllegalArgumentException("开拓地点需要棋盘内的坐标");
+        return value;
+    }
+
     /** 必填的正整数 id。 */
     public static int requireId(JsonObject args, String field, String label) {
         JsonElement element = args.get(field);
@@ -273,7 +279,11 @@ public final class AdvisorToolArgs {
 
     private static int asInt(JsonElement element, String field) {
         if (element instanceof JsonPrimitive primitive && primitive.isNumber()) {
-            return primitive.getAsInt();
+            try {
+                return primitive.getAsBigDecimal().intValueExact();
+            } catch (NumberFormatException | ArithmeticException e) {
+                throw new IllegalArgumentException(field + " 得是整数且编号不能超出范围");
+            }
         }
         if (element instanceof JsonPrimitive primitive && primitive.isString()) {
             try {

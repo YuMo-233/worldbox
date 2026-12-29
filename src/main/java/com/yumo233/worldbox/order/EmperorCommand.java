@@ -40,9 +40,17 @@ public record EmperorCommand(String kind, List<String> args) {
 
     /** 调兵：{@code [军队 id, 目标城 id, (when:天:兵)]}；目标城 0 = 原地驻守。 */
     public static EmperorCommand orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        return orderArmy(armyId, targetCityId, whenDay, whenTroops, ArmyOrderMode.legacy(targetCityId), 0);
+    }
+
+    public static EmperorCommand orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops,
+            ArmyOrderMode mode, int expectedTargetPolityId) {
         List<String> args = new ArrayList<>();
         args.add(Integer.toString(armyId));
         args.add(Integer.toString(targetCityId));
+        if (mode != ArmyOrderMode.legacy(targetCityId) || expectedTargetPolityId != 0) {
+            args.add(new ArmyOrderMode.Guard(mode, expectedTargetPolityId).encode());
+        }
         addCondition(args, whenDay, whenTroops);
         return new EmperorCommand(KIND_ORDER_ARMY, args);
     }
@@ -122,11 +130,13 @@ public record EmperorCommand(String kind, List<String> args) {
                     yield backend.setCityPolicy(ids, policy, whenDay, whenTroops, confirmed);
                 }
                 case KIND_ORDER_ARMY -> {
-                    if (plain.size() != 2) {
+                    if (plain.size() < 2 || plain.size() > 3) {
                         yield AdvisorTools.Result.fail("调兵的参数不对");
                     }
-                    yield backend.orderArmy(Integer.parseInt(plain.get(0)),
-                            Integer.parseInt(plain.get(1)), whenDay, whenTroops, confirmed);
+                    int targetCityId = Integer.parseInt(plain.get(1));
+                    var guard = ArmyOrderMode.Guard.decode(targetCityId, plain.size() == 3 ? plain.get(2) : null);
+                    yield backend.orderArmy(Integer.parseInt(plain.get(0)), targetCityId, whenDay, whenTroops,
+                            confirmed, guard.mode(), guard.expectedPolityId());
                 }
                 case KIND_SEND_MAIL -> {
                     if (plain.size() != 3) {

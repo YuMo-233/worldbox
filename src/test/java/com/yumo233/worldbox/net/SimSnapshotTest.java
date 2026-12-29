@@ -18,6 +18,9 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimTerrain;
+import com.yumo233.worldbox.sim.Stance;
 
 /**
  * {@link SimSnapshot} 的纯 Java 编解码测试（M4-3 门禁的一部分）。
@@ -303,6 +306,30 @@ class SimSnapshotTest {
         assertEquals(snapshot.signature(), decoded.signature(), "签名不该被 v12 尾巴扰动");
         assertEquals(snapshot.ending().scoreboard().size(), decoded.ending().scoreboard().size(),
                 "排行榜行数要一致");
+    }
+
+    @Test
+    void frozenSimulationSnapshotCarriesTruceDaysToTheClient() {
+        SandboxSim sim = new SandboxSim(20261206L, 256, SimTerrain.allLand());
+        int a = sim.foundPolity("甲", 0xFFFF0000);
+        int b = sim.foundPolity("乙", 0xFF0000FF);
+        sim.foundCityForce(a, 20, 20, 500, "甲城");
+        sim.foundCityForce(b, 180, 180, 300, "乙城");
+        sim.setStance(a, b, Stance.TRUCE);
+        sim.diplomacy().startTruce(a, b, sim.day());
+
+        var frozen = sim.snapshot();
+        int remaining = SimRules.PEACE_COOLDOWN_DAYS;
+        sim.setSpeed(1);
+        sim.tick();
+        assertEquals(remaining - 1, sim.snapshot().truceDaysLeft(a, b));
+        sim.diplomacy().startTruce(a, b, sim.day());
+
+        assertEquals(remaining, frozen.truceDaysLeft(b, a));
+        assertEquals(0, frozen.truceDaysLeft(a, a));
+        var encoded = SimSnapshot.from(frozen, SimSnapshot.SELECT_NONE, 0, true, true, true, true).encode();
+        assertEquals(List.of(new SimSnapshot.StanceInfo(a, b, Stance.TRUCE.ordinal(), remaining)),
+                SimSnapshot.decode(encoded).stances());
     }
 
     private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {

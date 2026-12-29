@@ -6,7 +6,7 @@ import com.yumo233.yumoai.api.ApiPlan;
 
 /** 客户端线程持有的一张可确认卡，以及当前聊天轮准备的动作。 */
 final class PlanBinding {
-    record Scope(long generation, Object connection, int polityId) {
+    record Scope(long generation, Object connection, int polityId, int round) {
         boolean canIssueOrders() {
             return connection != null && polityId > 0;
         }

@@ -45,6 +45,16 @@ public final class AdvisorEventSink implements SimEventSink {
     }
 
     @Override
+    public byte[] saveOrders(SimControl sim) {
+        return AdvisorSave.encode(sim);
+    }
+
+    @Override
+    public void restoreOrders(SimControl sim, byte[] data) {
+        AdvisorSave.restore(sim, data);
+    }
+
+    @Override
     public void reset() {
         PendingOrders.clear();
         Plans.clear();

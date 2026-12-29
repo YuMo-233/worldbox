@@ -1,0 +1,213 @@
+package com.yumo233.worldbox.advisor;
+
+import java.util.List;
+import java.util.regex.Pattern;
+
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.order.FieldOrders;
+import com.yumo233.worldbox.sim.CityPolicy;
+
+/** 用玩家发话时的选点和目标绑定命令，避免模型把别的军号、地名当坐标。 */
+final class RealmDirective {
+    private static final Pattern COORDS = Pattern.compile(
+            "(?<![0-9])(-?[0-9]+)\\s*[,，、]\\s*(-?[0-9]+)(?![0-9])");
+    private static final Pattern FOUND = Pattern.compile(
+            "建(?:一座|个|座|一个)?(?:新|分)?城|立城|造城|设城|派(?:出)?开拓队|开拓新城|定居|移民|建立(?:新城|城市)|殖民|筑城|(?i:\\bsettle\\b|found a city)");
+    private static final Pattern ATTACK = Pattern.compile(
+            "攻打|攻击|反攻|夺回|收复|反击|发兵|出征|宣战后|进攻|攻占|攻下|打击|拿下|征讨|攻陷|(?i:\\battack\\b)|打(?!算|探|听|消|开|造)");
+    private static final Pattern NO_ACTION = Pattern.compile(
+            "(?:别|不|勿|停止|禁止|放弃|取消).{0,8}(?:建|派|开拓|出征|定居|攻|打|移民|拿下|收复|夺回)|(?i:don’t|don't|do not|should|could|what if|whether|can we|can i)|想知道|打算|能打|不打|不能|不想|不准|不该|先不|如果|假如|建议|是否|适合|怎么样|考虑|值得|可行|评估");
+    private static final Pattern UNIT = Pattern.compile(
+            "第\\s*[0-9０-９一二三四五六七八九十]+\\s*军|(?:军队?|部队)\\s*[#＃]?\\s*[0-9０-９一二三四五六七八九十]+|(?:这支|选中的?)(?:军|部队)");
+    private static final Pattern HERE = Pattern.compile("这里|这儿|这个点|此处|这块|此地|这片|选中|所选|标记|落点|(?i:here|marked site)");
+    private static final Pattern THIS_CITY = Pattern.compile("这城|这座|这个城|这处|此城|选中|所选|(?i:this city|selected city)");
+
+    private RealmDirective() {}
+
+    // 有时限、先后条件或指定军号的句子交给原有的条件命令和调兵流程。
+    private static final Pattern LATER = Pattern.compile(
+            "等到|等.*再|兵够|足够|够了|之后|日后|天后|明天|后天|第.{1,8}[日天]|再去|然后|先.*再|达到|至少|超过|满[0-9]|(?i:\\bwhen\\b|\\bafter\\b)");
+    private static final Pattern POLICY = Pattern.compile("征兵|守城|扩张|发展");
+    private static final Pattern JUST_TALK = Pattern.compile(
+            "哪里|哪座|哪个|何时|如何|多少|好处|风险|局势|汇报|告诉我|分析|推演|万一|被攻|遭到|报告|为何|假设|有没有|想要了解|发生了|应该|怎么办|请教|暂缓|无需|别再");
+
+    private static final Pattern DEVELOP = Pattern.compile(
+            "(?:请|帮我)?(?:把|将)?(?:这片地|这片区域|这里|此地|这块地)(?:发展起来|开发起来)|(?:请|帮我)?(?:发展|开发)(?:这里|这片地|这块地)");
+    private static final Pattern FOUND_THEN = Pattern.compile(
+            "(?:请|帮我)?(?:先)?(?:在)?(?:这里|此地|这片地|这块地)(?:建(?:一座|个)?(?:新|分)?城|派开拓队)"
+                    + "(?:[，,])?(?:然后|再|之后|后|并)(?:将|把|让)?(?:新城)?(?:设为|设成|改成|改为)?(守城|征兵|扩张|发展)");
+
+    /** 有单一明确目标的口令只生成确认卡。询问、调兵和复杂条件留给参谋。 */
+    static PlanConfirm.Orders local(SimSnapshot snapshot, int self, String words, CouncilSite site, int selected) {
+        if (snapshot == null || words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
+                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find()
+                || UNIT.matcher(words).find()) return null;
+        String request = words.replaceAll("[\\s。!！]", "");
+        var sequence = FOUND_THEN.matcher(request);
+        boolean foundThen = sequence.matches();
+        if (foundThen || DEVELOP.matcher(request).matches()) {
+            String policy = foundThen ? sequence.group(1) : "扩张";
+            if (snapshot.phase() != SimSnapshot.PHASE_RUNNING || self <= 0 || snapshot.polity(self) == null) {
+                throw new IllegalArgumentException("请先在本局建立自己的王国");
+            }
+            if (site == null || site.water() || site.x() < 0 || site.z() < 0
+                    || site.x() >= snapshot.size() || site.z() >= snapshot.size()) {
+                throw new IllegalArgumentException("请在地图点选要开拓的陆地");
+            }
+            var steps = Plans.develop(site.x(), site.z(), policyFor(policy));
+            String title = "开拓 (" + site.x() + "," + site.z() + ") 并发展新城";
+            return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_PLAN,
+                    Plans.encodePayload(title, steps))), title);
+        }
+        if (LATER.matcher(words).find()) return null;
+        boolean found = FOUND.matcher(words).find();
+        boolean attack = ATTACK.matcher(words).find();
+        var policy = POLICY.matcher(words);
+        boolean changePolicy = policy.find() && (THIS_CITY.matcher(words).find()
+                || words.contains("城策") || words.contains("改成") || words.contains("改为"));
+        if (!found && !attack && !changePolicy) return null;
+        if (snapshot.phase() != SimSnapshot.PHASE_RUNNING) throw new IllegalArgumentException("请先开始对局");
+        if (self <= 0 || snapshot.polity(self) == null) throw new IllegalArgumentException("请先建立自己的王国");
+        if ((found && attack) || (found || attack) && changePolicy) {
+            throw new IllegalArgumentException("请分开下令，每次确认一个动作");
+        }
+        if (found) {
+            var pair = COORDS.matcher(words);
+            int x, z;
+            if (pair.find()) {
+                x = number(pair.group(1));
+                z = number(pair.group(2));
+            } else {
+                if (site == null || !HERE.matcher(words).find()) throw new IllegalArgumentException("请先点地，或写明坐标");
+                x = site.x();
+                z = site.z();
+            }
+            return prepare(snapshot, self, words, site, selected, AiActionService.KIND_SETTLE, x, z);
+        }
+        Target target = resolveTarget(snapshot, words, selected);
+        if (attack) return prepare(snapshot, self, words, site, selected, AiActionService.KIND_POLITY_ATTACK,
+                target.owner(), target.city());
+        if (target.city() == 0 || target.owner() != self) throw new IllegalArgumentException("请指定一座本国城市");
+        String choice = policy.group();
+        if (policy.find()) throw new IllegalArgumentException("一次只能选择一种城策");
+        var setting = policyFor(choice);
+        return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_SET_CITY_POLICY,
+                List.of(setting.id(), Integer.toString(target.city())))),
+                "将「" + snapshot.city(target.city()).name() + "」#" + target.city() + "改为" + setting.displayName());
+    }
+
+    private static CityPolicy policyFor(String choice) {
+        return switch (choice) {
+            case "守城" -> CityPolicy.DEFEND;
+            case "征兵" -> CityPolicy.MUSTER;
+            default -> CityPolicy.EXPAND;
+        };
+    }
+
+    private static int number(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("坐标或编号超出范围");
+        }
+    }
+
+    private record Target(int owner, int city) {}
+
+    private static final Pattern CITY_ID = idPattern("城市|城");
+    private static final Pattern REALM_ID = idPattern("王国|国家|国");
+
+    private static Pattern idPattern(String noun) {
+        return Pattern.compile("(?:" + noun + ")\\s*[#＃]?\\s*([0-9]+)(?![0-9])|(?<![0-9])([0-9]+)\\s*号(?:" + noun + ")");
+    }
+
+    private static int singleId(Pattern pattern, String words) {
+        var match = pattern.matcher(words);
+        if (!match.find()) return 0;
+        int id = number(match.group(1) == null ? match.group(2) : match.group(1));
+        if (id < 1 || match.find()) throw new IllegalArgumentException("请指定一个有效编号");
+        return id;
+    }
+
+    private static Target resolveTarget(SimSnapshot snapshot, String words, int selected) {
+        int polityId = singleId(REALM_ID, words);
+        int cityId = singleId(CITY_ID, words);
+        var realms = snapshot.polities().stream().filter(p -> !p.name().isBlank() && words.contains(p.name())).toList();
+        var cities = snapshot.cities().stream().filter(c -> !c.name().isBlank() && words.contains(c.name())).toList();
+        boolean pointing = THIS_CITY.matcher(words).find();
+        if (pointing && selected <= 0) throw new IllegalArgumentException("请在地图上选中一座城");
+        if (cityId == 0) {
+            if (pointing) cityId = selected;
+            else if (cities.size() == 1) cityId = cities.getFirst().id();
+            else if (cities.size() > 1) throw new IllegalArgumentException("请用城号指定唯一的目标");
+        }
+        var target = snapshot.city(cityId);
+        if (cityId > 0 && target == null) throw new IllegalArgumentException("没有这座城，请核对城号");
+        if (target != null && polityId == 0) polityId = target.polityId();
+        if (polityId == 0 && realms.size() == 1) polityId = realms.getFirst().id();
+        var owner = snapshot.polity(polityId);
+        if (owner == null) throw new IllegalArgumentException("请指定一个王国或一座城");
+        if (pointing && cityId != selected || target != null && target.polityId() != polityId
+                || realms.stream().anyMatch(p -> !p.name().equals(owner.name()))
+                || cities.stream().anyMatch(c -> target == null || !c.name().equals(target.name()))) {
+            throw new IllegalArgumentException("目标不一致，请只指定一处");
+        }
+        return new Target(polityId, cityId);
+    }
+
+    static PlanConfirm.Orders prepare(SimSnapshot snapshot, int self, String words, CouncilSite site,
+                                      int selectedCity, String kind, int first, int second) {
+        if (snapshot == null || self <= 0 || snapshot.polity(self) == null) {
+            throw new IllegalArgumentException("先在本局建立自己的王国");
+        }
+        if (words == null || FieldOrders.isInquiryOrNegated(words) || NO_ACTION.matcher(words).find()
+                || JUST_TALK.matcher(words).find() || LATER.matcher(words).find()) {
+            throw new IllegalArgumentException("这是咨询或保留意见，没有下令");
+        }
+        String label;
+        if (AiActionService.KIND_SETTLE.equals(kind)) {
+            if (!FOUND.matcher(words).find()) throw new IllegalArgumentException("请明确下令建城");
+            var pair = COORDS.matcher(words);
+            if (pair.find()) {
+                if (!pair.group(1).equals(Integer.toString(first)) || !pair.group(2).equals(Integer.toString(second))
+                        || pair.find()) throw new IllegalArgumentException("请一次指定一处，使用原话里的坐标");
+            } else if (!HERE.matcher(words).find() || site == null || site.x() != first || site.z() != second) {
+                throw new IllegalArgumentException("请先在地图点选要建城的陆地，或在命令里写明坐标");
+            }
+            if (first < 0 || second < 0 || first >= snapshot.size() || second >= snapshot.size()
+                    || site != null && site.x() == first && site.z() == second && site.water()) {
+                throw new IllegalArgumentException("请在棋盘内的陆地选址");
+            }
+            label = "向 (" + first + "," + second + ") 附近派开拓队，扣除母城人口、口粮和护卫，抵达复核后建城";
+        } else if (AiActionService.KIND_POLITY_ATTACK.equals(kind)) {
+            if (!ATTACK.matcher(words).find() || UNIT.matcher(words).find()) {
+                throw new IllegalArgumentException("未下达代选兵源的出征令。指定军号请用调兵。");
+            }
+            var polity = snapshot.polity(first);
+            if (polity == null || self == first || second < 0) throw new IllegalArgumentException("请选择对方王国");
+            var city = snapshot.city(second);
+            if (second > 0 && (city == null || city.polityId() != first)) throw new IllegalArgumentException("敌城归属不符");
+            checkTarget(snapshot, words, selectedCity, first, second);
+            validateEnemy(snapshot, self, first, second);
+            label = "进攻「" + polity.name() + "」" + (city == null ? "（自选敌城）" : "的「" + city.name() + "」#" + second)
+                    + "，必要时宣战，选有余兵的本国城市出兵";
+        } else throw new IllegalArgumentException("不认识这道命令");
+        return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(kind,
+                List.of(Integer.toString(first), Integer.toString(second)))), label);
+    }
+
+    private static void checkTarget(SimSnapshot snapshot, String words, int selectedCity, int owner, int target) {
+        Target expected = resolveTarget(snapshot, words, selectedCity);
+        if (expected.owner() != owner || expected.city() != target) {
+            throw new IllegalArgumentException("目标和原话不符，请核对王国与城市");
+        }
+    }
+
+    static void validateEnemy(SimSnapshot snapshot, int self, int polity, int city) {
+        if (snapshot == null || self <= 0 || self == polity) throw new IllegalArgumentException("王国已变更");
+        var target = city == 0 ? snapshot.cities().stream().filter(c -> c.polityId() == polity).findFirst().orElse(null)
+                : snapshot.city(city);
+        if (target == null || target.polityId() != polity) throw new IllegalArgumentException("目标城易主或已消失");
+        PlanConfirm.checkDiplomacy(snapshot, self, target);
+    }
+}

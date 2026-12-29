@@ -142,6 +142,18 @@ class SimStateRecordTest {
     }
 
     @Test
+    void saved_orders_follow_the_world_but_v12_still_loads_without_them() {
+        var state = sample();
+        state.advisorOrders = new byte[] {1, 2, 3};
+        assertArrayEquals(state.advisorOrders, SimStateRecord.decode(state.encode()).advisorOrders);
+        state.dataVersion = SimStateRecord.EMPEROR_ORDERS_VERSION;
+        var previous = SimStateRecord.decode(state.encode());
+        assertEquals(0, previous.advisorOrders.length);
+        assertEquals(state.cities, previous.cities);
+        assertEquals(state.armies, previous.armies);
+    }
+
+    @Test
     void unknown_data_version_is_rejected_without_crash() {
         byte[] bytes = sample().encode();
         // 魔数占前 4 字节，第 5~8 字节是 dataVersion（writeInt 大端，低字节在末尾）

@@ -129,7 +129,7 @@ public final class PlayerOrderCommand {
                 AdvisorClient.orderBackend(), gate);
     }
 
-    private static boolean present(PlanGate.PlanRequest request) {
+    private static boolean present(PlanGate.PlanRequest request, SimSnapshot snapshot) {
         if (request.commands().isEmpty()) return false;
         ApiPlan plan = new ApiPlan();
         plan.summary = request.summary();
@@ -137,7 +137,7 @@ public final class PlayerOrderCommand {
         for (String text : request.steps()) plan.steps.add(new ApiPlan.Step(text, ""));
         var specs = request.commands().stream()
                 .map(cmd -> new PlanConfirm.Orders.Spec(cmd.kind(), cmd.args())).toList();
-        return AdvisorClient.showOrderPlan(plan, new PlanConfirm.Orders(specs, plan.summary));
+        return AdvisorClient.showOrderPlan(plan, PlanConfirm.Orders.atSnapshot(specs, plan.summary, snapshot));
     }
 
     private static void runOnClientThread(Runnable task) {
@@ -168,6 +168,7 @@ public final class PlayerOrderCommand {
             return 0;
         }
         Aim aim = currentAim();
+        int selectedArmyId = SimClientState.selectedKind() == SimSnapshot.SELECT_ARMY ? SimClientState.selectedId() : 0;
         // 先把话接住：模型那一段要好几秒
         report(source, "收到，我去办：「" + what + "」");
         final SimSnapshot shot = snapshot;
@@ -178,7 +179,7 @@ public final class PlayerOrderCommand {
             var requests = new java.util.ArrayList<PlanGate.PlanRequest>(1);
             OrderOutcome outcome;
             try {
-                outcome = interpreter(requests::add).handle(shot, selfPolityId, what, theAim);
+                outcome = interpreter(requests::add).handle(shot, selfPolityId, what, theAim, selectedArmyId);
             } catch (RuntimeException e) {
                 LOGGER.warn("[worldbox] 一句话下令炸了：{}", e.toString(), e);
                 outcome = null;
@@ -189,7 +190,7 @@ public final class PlayerOrderCommand {
                         || AdvisorClient.selfPolityId() != selfPolityId) return;
                 if (result != null && result.status() == OrderOutcome.Status.NEED_CONFIRM) {
                     if (requests.size() != 1 || !requests.getFirst().commands().equals(result.commands())
-                            || !present(requests.getFirst())) {
+                            || !present(requests.getFirst(), shot)) {
                         report(source, "未能生成确认卡，本次没有下令。");
                         return;
                     }

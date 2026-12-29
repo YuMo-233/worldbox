@@ -3,16 +3,14 @@ package com.yumo233.worldbox.gametest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.PendingOrders;
 import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.AiActionPayload;
-import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.order.PlanGate;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.order.Aim;
 import com.yumo233.worldbox.order.Intent;
@@ -31,7 +29,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
- * 长线多步计划走真 sim：一句「把这片地发展起来」→ 圈框 → 2–4 步计划 → 每天一步真建城/真设城策；
+ * 长线多步计划走真 sim：一句「把这片地发展起来」→ 圈框 → 派开拓队 → 抵达建城后设城策；
  * 另验叫停（剩下不办）与撤销（已改城策改回原样）。独占 batch，不碰服务器资源。
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -50,41 +48,59 @@ public class PlanFlowGameTest {
         int me = sim.foundPolity("我", 0xFFFF6600);
         sim.setPlayerPolity(me);
         sim.bindPlayerPolity(PLAYER.toString(), me);
-        int home = sim.foundCityForce(me, 30, 30, 300, "王城");
+        sim.setSettleMinDistance(60);
+        sim.setMarchSpeed(4);
+        int home = sim.foundCityForce(me, 128, 128, 300, "王城");
         int before = sim.cities().size();
 
         SimSnapshot snapshot = SimSnapshot.from(sim.snapshot(), SimSnapshot.SELECT_NONE, 0,
                 true, true, true, true);
         OrderFlowGameTest.ScriptedLlm llm = new OrderFlowGameTest.ScriptedLlm(Intent.develop());
-        PlanBackend backend = new PlanBackend(sim, me, PLAYER);
-        OrderInterpreter interpreter = new OrderInterpreter(llm, backend);
+        var requests = new ArrayList<PlanGate.PlanRequest>();
+        var backend = new OrderFlowGameTest.SimBackend(sim, me, PLAYER);
+        var interpreter = new OrderInterpreter(llm, backend, requests::add);
 
-        OrderOutcome outcome = interpreter.handle(snapshot, me, "把这片地发展起来", Aim.box(100, 100, 250, 250));
-        check(outcome.status() == OrderOutcome.Status.PENDING,
-                "一句发展应该记成待办长线计划（PENDING），实际 " + outcome.status() + " / " + outcome.message());
-        check(outcome.message().contains("步"), "回话要说清拆成了几步：" + outcome.message());
+        OrderOutcome outcome = interpreter.handle(snapshot, me, "把这片地发展起来", Aim.box(204, 128, 208, 128));
+        check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM && requests.size() == 1,
+                "发展计划应先让玩家确认，实际 " + outcome.status() + " / " + outcome.message());
+        var card = requests.getFirst();
+        check(card.commands().size() == 1 && card.steps().size() == 2, "一张卡应展示开拓与城策两步");
+        var cmd = card.commands().getFirst();
+        check(AiActionService.KIND_PLAN.equals(cmd.kind()), "按天推进的步骤应作为一个计划提交");
+        var preview = Plans.decodePayload(cmd.args());
+        check(preview.steps().stream().map(Plans.Step::label).toList().equals(card.steps()), "预览要与待办步骤一致");
+        var unconfirmed = AiActionService.apply(sim, me, PLAYER, new AiActionPayload(1, cmd.kind(), cmd.args()));
+        check(!unconfirmed.ok() && unconfirmed.message().contains("确认") && Plans.pendingCount(PLAYER) == 0
+                && sim.armies().isEmpty() && lastEvent(sim, SimEventKind.PLAN_STARTED) == null,
+                "未确认的计划不应登记或派遣");
+        var args = new ArrayList<>(cmd.args());
+        args.add(AiActionService.CONFIRMED);
+        var accepted = AiActionService.apply(sim, me, PLAYER, new AiActionPayload(2, cmd.kind(), args));
+        check(accepted.ok(), accepted.message());
         check(Plans.pendingCount(PLAYER) == 1, "计划要真记进 Plans，实际 " + Plans.pendingCount(PLAYER));
         SimEvent started = lastEvent(sim, SimEventKind.PLAN_STARTED);
         check(started != null, "计划开始要进史官事件日志");
         check(started != null && SimEvent.KEY_PLAN_STARTED.equals(started.messageKey()),
                 "计划开始事件文案键不对：" + (started == null ? null : started.messageKey()));
         check(started != null && started.params().length >= 2
-                && Integer.valueOf(stepsFor(backend)).equals(started.params()[1]),
+                && Integer.valueOf(preview.steps().size()).equals(started.params()[1]),
                 "计划开始事件要带标题和总步数");
-        int steps = backend.lastSteps.size();
+        int steps = preview.steps().size();
         check(steps >= 2 && steps <= 4, "长线计划步数要在 2–4 步，实际 " + steps);
-        check(backend.lastSteps.get(0).kind().equals(AdvisorTools.SETTLE), "第 1 步该是建城");
-        check(backend.lastSteps.get(1).kind().equals(AdvisorTools.SET_CITY_POLICY), "第 2 步该给新城设扩张");
+        check(preview.steps().get(0).kind().equals(AdvisorTools.SETTLE), "第 1 步该是建城");
+        check(preview.steps().get(1).kind().equals(AdvisorTools.SET_CITY_POLICY), "第 2 步该给新城设扩张");
 
-        // 记计划当天不抢跑：建城步要等下一个模拟日才办
+        // 下一天才派队，队伍安全抵达后才建城。
         check(sim.cities().size() == before, "记计划当天不该立刻多城");
         String day1 = tick(sim);
-        check(sim.cities().size() == before + 1, "第 1 步该真建出一座城，实际城数 " + sim.cities().size());
-        check(day1.contains("第 1/" + steps + " 步") && day1.contains("办成"), "第 1 步要回执：" + day1);
+        check(sim.cities().size() == before, "派队当天城数不变");
+        check(sim.armies().stream().anyMatch(army -> army.settling && army.homeCityId == home), "须有真实开拓队");
+        check(day1.contains("第 1/" + steps + " 步") && day1.contains("已派遣"), "第 1 步要先回派遣：" + day1);
         check(Plans.pendingCount(PLAYER) == 1, "还剩步数时计划要继续挂着");
+        check(tick(sim).isEmpty(), "开拓队在路上时后续步骤须等待");
 
         String last = "";
-        for (int d = 2; d <= steps; d++) {
+        for (int d = 0; d < 32 && Plans.pendingCount(PLAYER) > 0; d++) {
             last = tick(sim);
         }
         check(Plans.pendingCount(PLAYER) == 0, "全部办完计划该摘掉");
@@ -180,10 +196,6 @@ public class PlanFlowGameTest {
         return found;
     }
 
-    private static int stepsFor(PlanBackend backend) {
-        return backend.lastSteps.size();
-    }
-
     private static String tick(SimControl sim) {
         sim.tick();
         StringBuilder sb = new StringBuilder();
@@ -204,39 +216,5 @@ public class PlanFlowGameTest {
 
     private static void pass(String name) {
         System.out.println("[plan] " + name + " ok");
-    }
-
-    /** 只实现长线计划需要的那条通道；其它工具在这个用例里不碰。 */
-    private static final class PlanBackend implements AdvisorTools.Backend {
-        private final SimControl sim;
-        private final int me;
-        private final UUID player;
-        private final AtomicInteger seq = new AtomicInteger();
-        List<Plans.Step> lastSteps = List.of();
-
-        PlanBackend(SimControl sim, int me, UUID player) {
-            this.sim = sim;
-            this.me = me;
-            this.player = player;
-        }
-
-        @Override
-        public AdvisorTools.Result startPlan(String title, List<Plans.Step> steps) {
-            lastSteps = List.copyOf(steps);
-            AiActionResultPayload r = AiActionService.apply(sim, me, player,
-                    new AiActionPayload(seq.getAndIncrement(), AiActionService.KIND_PLAN,
-                            Plans.encodePayload(title, steps)));
-            return new AdvisorTools.Result(r.ok(), r.message());
-        }
-
-        @Override public String worldSummary() { return ""; }
-        @Override public String worldOverview() { return ""; }
-        @Override public String politySummary(int polityId) { return ""; }
-        @Override public String mailboxText() { return ""; }
-        @Override public String allianceText() { return ""; }
-        @Override public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
-        @Override public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
-        @Override public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) { return AdvisorTools.Result.fail("不走这个口"); }
-        @Override public AdvisorTools.Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text) { return AdvisorTools.Result.fail("不走这个口"); }
     }
 }

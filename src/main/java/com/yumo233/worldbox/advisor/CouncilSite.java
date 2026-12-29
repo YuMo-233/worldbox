@@ -1,0 +1,23 @@
+package com.yumo233.worldbox.advisor;
+
+import com.yumo233.worldbox.sim.SiteResources;
+
+/** 一次点地对应的棋盘格。只在本地记住这个选择，建城资格由服务端判定。 */
+public record CouncilSite(int x, int z, boolean water, SiteResources resources) {
+    public int foodGain() {
+        return (int) Math.round((resources.foodMultiplier() - 1) * 100);
+    }
+
+    public String brief() {
+        if (water) return "水域，不能落城。请点岸上的陆地。";
+        String irrigation = foodGain() > 0 ? "近水，粮产 +" + foodGain() + "%" : "没有灌溉加成";
+        String woods = resources.wallBonus() > 0 ? "，林木利筑墙" : "";
+        String ore = resources.techIntervalDays(10) < 10 ? "，岩矿利研究" : "";
+        return irrigation + woods + ore + "。";
+    }
+
+    public String context() {
+        return "玩家点选的地块 x=" + x + "，z=" + z + "。" + brief()
+                + "林地 " + resources.woodlandPercent() + "%，岩矿 " + resources.mineralPercent() + "%。";
+    }
+}

@@ -15,7 +15,7 @@ import com.yumo233.yumoai.api.ApiPlan;
 class PlanBindingTest {
     private final PlanBinding plans = new PlanBinding();
     private final Object connection = new Object();
-    private final PlanBinding.Scope scope = new PlanBinding.Scope(1L, connection, 7);
+    private final PlanBinding.Scope scope = new PlanBinding.Scope(1L, connection, 7, 1);
     private final PlanConfirm.OrderArmy order = new PlanConfirm.OrderArmy(8, 22, 5, 200);
 
     @Test
@@ -69,8 +69,9 @@ class PlanBindingTest {
 
     @Test
     void boundCardIsInvalidAcrossChatSessionWorldOrPolity() {
-        for (PlanBinding.Scope changed : List.of(new PlanBinding.Scope(2L, connection, 7),
-                new PlanBinding.Scope(1L, new Object(), 7), new PlanBinding.Scope(1L, connection, 9))) {
+        for (PlanBinding.Scope changed : List.of(new PlanBinding.Scope(2L, connection, 7, 1),
+                new PlanBinding.Scope(1L, new Object(), 7, 1), new PlanBinding.Scope(1L, connection, 9, 1),
+                new PlanBinding.Scope(1L, connection, 7, 2))) {
             ApiPlan card = new ApiPlan();
             plans.beginTurn(scope, true);
             plans.prepare(scope, order);
@@ -106,7 +107,7 @@ class PlanBindingTest {
 
     @Test
     void aPlayerWithoutAPolityCannotBindEvenAnExplicitBatch() {
-        var spectator = new PlanBinding.Scope(1L, connection, 0);
+        var spectator = new PlanBinding.Scope(1L, connection, 0, 1);
         ApiPlan card = new ApiPlan();
         plans.beginTurn(spectator, true);
         assertEquals(PlanBinding.Preparation.UNAVAILABLE, plans.prepare(spectator, order));

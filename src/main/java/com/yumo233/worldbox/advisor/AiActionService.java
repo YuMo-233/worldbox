@@ -6,12 +6,11 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.yumo233.worldbox.game.GamePhase;
-import com.yumo233.worldbox.god.GodActionKind;
-import com.yumo233.worldbox.god.GodPermissions;
-import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailStatus;
@@ -36,7 +35,7 @@ import net.minecraft.server.level.ServerPlayer;
  * {@link SimControl#orderArmy(int, int)}、发信走
  * {@link SimControl#sendMail(int, int, MailType, String)}。</p>
  *
- * <p><b>宣战 / 背叛、调兵、改城策</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
+ * <p><b>宣战 / 背叛、调兵、改城策、开拓和长线计划</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
  * 那个标记只有计划卡片点了「就这么干」之后才由客户端补上。所以「确认前不生效」是服务端保证的，
  * 不是靠界面自觉（Item 495 把调兵 / 改城策也纳入这套闸门）。</p>
  */
@@ -44,10 +43,11 @@ public final class AiActionService {
 
     public static final String KIND_SET_CITY_POLICY = "set_city_policy";
     public static final String KIND_ORDER_ARMY = "order_army";
+    public static final String KIND_POLITY_ATTACK = "order_polity_attack";
     public static final String KIND_SEND_MAIL = "send_mail";
     /** 回一封信（接受 / 拒绝 / 反提）—— 只能回自己信箱里的。 */
     public static final String KIND_RESPOND_MAIL = "respond_mail";
-    /** AI 参谋自己建城（要神权限）。 */
+    /** 从自己的王国派出护送移民的开拓队。 */
     public static final String KIND_SETTLE = "settle";
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
@@ -102,10 +102,6 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
-            if (requiresGod(payload) && !GodPermissions.allowed(server, player, GodActionKind.SETTLE)) {
-                return fail(actionId,
-                        GodPermissions.denyMessage(player.createCommandSourceStack(), GodActionKind.SETTLE));
-            }
             return apply(sim, polityId, player.getUUID(), payload);
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
@@ -136,21 +132,24 @@ public final class AiActionService {
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args() == null ? List.of() : payload.args();
-        // 只有这两个动作认条件尾巴；别拿邮件正文的最后一个参数去猜，它可能正好以 when: 开头。
-        boolean conditionCapable = KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind);
-        // Item 495：调兵 / 改城策会改世界状态，没有玩家确认标记一律不执行（同宣战 / 背叛）。
-        if (conditionCapable && !args.contains(CONFIRMED)) {
-            return fail(actionId, (KIND_ORDER_ARMY.equals(kind) ? "order_army" : "set_city_policy")
+        if (KIND_PLAN.equals(kind)) {
+            return planAction(sim, selfPolityId, playerId, actionId, args);
+        }
+        boolean settlement = KIND_SETTLE.equals(kind);
+        boolean confirmedAction = settlement || KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind)
+                || KIND_POLITY_ATTACK.equals(kind);
+        if (confirmedAction && !args.contains(CONFIRMED)) {
+            return fail(actionId, kind
                     + " 要玩家在计划卡片上确认后才执行：没有 confirmed 标记，什么都没动；"
                     + "先让模型用 submit_plan 交一份计划，玩家点「就这么干」之后系统按记下的参数执行。");
         }
         // 确认标记只是执行许可，不是动作参数：从参数里摘掉，免得条件尾巴被挤到中间解析不到。
         boolean hadConfirmed = args.contains(CONFIRMED);
-        args = stripConfirmed(args);
+        args = Plans.withoutConfirmation(args);
         PendingOrders.Condition condition = null;
-        if (conditionCapable) {
+        if (settlement || KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind)) {
             try {
-                condition = PendingOrders.peekCondition(args);
+                condition = settlement ? PendingOrders.settlementCondition(args) : PendingOrders.peekCondition(args);
             } catch (IllegalArgumentException e) {
                 return fail(actionId, e.getMessage());
             }
@@ -170,18 +169,22 @@ public final class AiActionService {
                 case KIND_SET_CITY_POLICY -> scheduleCityPolicy(sim, selfPolityId, playerId, actionId, plain,
                         condition);
                 case KIND_ORDER_ARMY -> scheduleOrderArmy(sim, selfPolityId, playerId, actionId, plain, condition);
+                case KIND_SETTLE -> scheduleSettlement(sim, selfPolityId, playerId, actionId, plain, condition);
                 default -> fail(actionId, kind + " 不支持带条件，只能立刻执行");
             };
         }
         return switch (kind) {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
-            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, args);
+            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args);
+            case KIND_POLITY_ATTACK -> orderPolityAttack(sim, selfPolityId, playerId, actionId, args);
             // send_mail 的 confirmed 按位置读（第四个参数），摘掉标记后要补回去，否则宣战闸门看不见玩家点过头。
             case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId,
                     hadConfirmed ? withConfirmedMark(args) : args);
             case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
-            case KIND_SETTLE -> settleAction(sim, selfPolityId, actionId, args);
-            case KIND_PLAN -> planAction(sim, selfPolityId, playerId, actionId, args);
+            case KIND_SETTLE -> {
+                Plans.Outcome outcome = settleAction(sim, selfPolityId, playerId, args);
+                yield outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
+            }
             default -> fail(actionId, "不认识的动作：" + payload.kind());
         };
     }
@@ -194,13 +197,16 @@ public final class AiActionService {
         // 下单那一刻玩家已经点过头，系统代执行时补上确认标记（Item 495）。
         List<String> args = new ArrayList<>(order.args());
         args.add(CONFIRMED);
-        AiActionResultPayload result = apply(sim, order.polityId(),
+        AiActionResultPayload result = apply(sim, order.polityId(), order.playerId(),
                 new AiActionPayload(0, order.kind(), args));
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
     }
 
     /** 长线计划到点的一步：照普通动作执行，结果转成 Plans.Outcome。 */
     public static Plans.Outcome executePlanStep(SimControl sim, UUID playerId, int polityId, Plans.Step step) {
+        if (KIND_SETTLE.equals(step.kind())) {
+            return settleAction(sim, polityId, playerId, Plans.withoutConfirmation(step.args()));
+        }
         // 计划被玩家确认过，到点执行的那一步补上确认标记（Item 495）。
         List<String> args = new ArrayList<>(step.args() == null ? List.of() : step.args());
         args.add(CONFIRMED);
@@ -209,19 +215,30 @@ public final class AiActionService {
         return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
     }
 
-    private static AiActionResultPayload settleAction(SimControl sim, int selfPolityId, int actionId,
-            List<String> args) {
-        if (args == null || args.size() < 2) {
-            return fail(actionId, "建城要给 x 和 z 两个坐标");
+    private record Settlement(int x, int z, String name) {}
+
+    private static Settlement parseSettlement(List<String> args) {
+        if (args.size() < 2 || args.size() > 3) {
+            throw new IllegalArgumentException("建城要给 x、z 两个坐标，城名可省略");
         }
         Integer x = parseInt(args.get(0));
         Integer z = parseInt(args.get(1));
         if (x == null || z == null) {
-            return fail(actionId, "建城坐标 x、z 得是整数");
+            throw new IllegalArgumentException("建城坐标 x、z 得是整数");
         }
-        String name = args.size() > 2 ? args.get(2) : "";
-        SettleService.Outcome outcome = SettleService.settleSim(sim, selfPolityId, x, z, name);
-        return outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
+        return new Settlement(x, z, args.size() > 2 ? args.get(2) : "");
+    }
+
+    private static Plans.Outcome settleAction(SimControl sim, int selfPolityId, UUID playerId, List<String> args) {
+        try {
+            Settlement order = parseSettlement(args);
+            SettleService.Outcome outcome = SettleService.settleSim(
+                    sim, playerId, selfPolityId, order.x(), order.z(), order.name());
+            return outcome.ok() ? Plans.Outcome.dispatched(outcome.message(), outcome.expedition())
+                    : Plans.Outcome.fail(outcome.message());
+        } catch (IllegalArgumentException e) {
+            return Plans.Outcome.fail(e.getMessage());
+        }
     }
 
     private static AiActionResultPayload planAction(SimControl sim, int selfPolityId, UUID playerId, int actionId,
@@ -229,9 +246,13 @@ public final class AiActionService {
         if (playerId == null) {
             return fail(actionId, "长线计划要绑定玩家，这里没有玩家身份");
         }
+        // 只剥掉确认时额外追加的末尾标记，保留命令参数中同名的城名。
+        if (args.isEmpty() || !CONFIRMED.equals(args.getLast())) {
+            return fail(actionId, "长线计划请先在计划卡片上确认。");
+        }
         Plans.Start start;
         try {
-            start = Plans.decodePayload(args);
+            start = Plans.decodePayload(args.subList(0, args.size() - 1));
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         }
@@ -239,30 +260,19 @@ public final class AiActionService {
         return outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
     }
 
-    /** 建城本身、以及含建城步骤的长线计划，都要求神权限。 */
-    private static boolean requiresGod(AiActionPayload payload) {
-        if (payload == null) {
-            return false;
-        }
-        if (KIND_SETTLE.equals(payload.kind())) {
-            return true;
-        }
-        if (KIND_PLAN.equals(payload.kind())) {
-            try {
-                Plans.Start start = Plans.decodePayload(payload.args());
-                for (Plans.Step step : start.steps()) {
-                    if (KIND_SETTLE.equals(step.kind())) {
-                        return true;
-                    }
-                }
-            } catch (IllegalArgumentException e) {
-                return false;
-            }
-        }
-        return false;
-    }
-
     // ---------------------------------------------------------------- 条件命令
+
+    private static AiActionResultPayload scheduleSettlement(SimControl sim, int selfPolityId, UUID playerId,
+            int actionId, List<String> args, PendingOrders.Condition condition) {
+        try {
+            Settlement order = parseSettlement(args);
+            String label = "尝试派开拓队前往 (" + order.x() + ", " + order.z() + ")，抵达后才建城";
+            return ok(actionId, PendingOrders.schedule(sim, playerId, selfPolityId, KIND_SETTLE, args,
+                    condition, label, false));
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+    }
 
     private static AiActionResultPayload scheduleCityPolicy(SimControl sim, int selfPolityId, UUID playerId,
             int actionId, List<String> args, PendingOrders.Condition condition) {
@@ -350,15 +360,42 @@ public final class AiActionService {
                 + "：" + idList(command.cityIds()));
     }
 
-    private static AiActionResultPayload orderArmy(SimControl sim, int selfPolityId, int actionId,
+    private static AiActionResultPayload orderArmy(SimControl sim, int selfPolityId, UUID playerId, int actionId,
             List<String> args) {
         try {
             ArmyDirective command = ArmyDirective.parse(sim, selfPolityId, args);
-            PendingOrders.Outcome result = command.execute(sim, selfPolityId);
+            PendingOrders.Outcome result = command.execute(sim, selfPolityId, playerId);
             return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         }
+    }
+
+    private static AiActionResultPayload orderPolityAttack(SimControl sim, int selfPolityId, UUID playerId,
+            int actionId, List<String> args) {
+        if (playerId == null || selfPolityId <= 0 || sim.playerPolityId(playerId.toString()) != selfPolityId
+                || sim.polity(selfPolityId) == null) {
+            return fail(actionId, "请先入局选定自己的王国，再下进攻军令。");
+        }
+        if (args.size() != 2) {
+            return fail(actionId, "进攻要给目标王国和目标城编号。城编号填 0 可自动择城。");
+        }
+        Integer targetPolityId = parseInt(args.get(0));
+        Integer targetCityId = parseInt(args.get(1));
+        if (targetPolityId == null || targetPolityId <= 0 || targetCityId == null || targetCityId < 0) {
+            return fail(actionId, "目标王国编号须为正整数。目标城可填有效编号或 0。");
+        }
+        AttackOrderResult result = sim.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);
+        if (!result.success()) {
+            return fail(actionId, "进攻军令未能执行：" + result.reason());
+        }
+        if (result.queued()) {
+            String preparation = result.declaredWar() ? "已宣战，正在备战。" : "军令已排进备战日程。";
+            return ok(actionId, preparation + "第 " + result.warStartDay() + " 天开战，当前拟攻打「"
+                    + result.targetCityName() + "」。届时再核对目标和兵力，符合条件才出兵。");
+        }
+        return ok(actionId, "「" + result.sourceCityName() + "」已派军队 #" + result.armyId() + "，共 "
+                + result.strength() + " 兵进攻「" + result.targetCityName() + "」，路程 " + result.distance() + " 格。");
     }
 
     private static AiActionResultPayload sendMail(SimControl sim, int selfPolityId, int actionId,
@@ -400,16 +437,6 @@ public final class AiActionService {
     private static List<String> withConfirmedMark(List<String> args) {
         List<String> out = new ArrayList<>(args);
         out.add(CONFIRMED);
-        return out;
-    }
-
-    /** 摘掉参数里的确认标记（它只是执行许可，不是动作参数；没有就原样返回）。 */
-    private static List<String> stripConfirmed(List<String> args) {
-        if (!args.contains(CONFIRMED)) {
-            return args;
-        }
-        List<String> out = new ArrayList<>(args);
-        out.remove(CONFIRMED);
         return out;
     }
 

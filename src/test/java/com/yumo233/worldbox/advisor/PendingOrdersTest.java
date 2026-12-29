@@ -3,7 +3,9 @@ package com.yumo233.worldbox.advisor;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -141,16 +143,52 @@ class PendingOrdersTest {
 
     @Test
     void destroyedCityDropsTheOrderWithoutExecuting() {
-        schedule(KIND_SET_CITY_POLICY, List.of("muster", Integer.toString(home)),
-                new PendingOrders.Condition(10, 0), "把 #1 改成征兵", true);
+        var stateWithoutCity = sim.currentState();
+        int outpost = sim.foundCityForce(mine, 180, 20, 100, "前哨");
+        schedule(KIND_SET_CITY_POLICY, List.of("muster", Integer.toString(outpost)),
+                new PendingOrders.Condition(10, 0), "把前哨改成征兵", true);
 
-        sim.resetToEmpty();
-        List<PendingOrders.Notice> notices = PendingOrders.tickDay(sim, this::execute);
+        sim.restoreState(stateWithoutCity);
+        assertNull(sim.city(outpost));
+        assertEquals(mine, sim.playerPolityId(PLAYER.toString()));
+        List<PendingOrders.Notice> notices = PendingOrders.tickDay(sim,
+                (ctl, order) -> fail("目标城已销毁，不可执行待办"));
 
         assertEquals(0, PendingOrders.pendingCount(PLAYER), "城没了要丢弃");
         assertTrue(notices.stream().anyMatch(n -> n.message().contains("作废")
                         && n.message().contains("不在了")),
                 "要说明城不在了，实际：" + notices);
+    }
+
+    @Test
+    void settlementIsDroppedWhenPlayerChangesKingdom() {
+        schedule(AiActionService.KIND_SETTLE, List.of("180", "20"),
+                new PendingOrders.Condition(10, 0), "派开拓队", false);
+
+        sim.bindPlayerPolity(PLAYER.toString(), enemy);
+        List<PendingOrders.Notice> notices = PendingOrders.tickDay(sim,
+                (ctl, order) -> fail("玩家已经换了王国，不可执行原王国的开拓令"));
+
+        assertEquals(0, PendingOrders.pendingCount(PLAYER));
+        assertTrue(notices.getFirst().message().contains("不再指挥这个王国"), notices.toString());
+    }
+
+    @Test
+    void reloadedOrderKeepsOriginalDateAndDoesNotRetargetACapturedCity() {
+        schedule(KIND_ORDER_ARMY, List.of(Integer.toString(army), Integer.toString(target)),
+                new PendingOrders.Condition(3, 0), "攻北岭堡", false);
+        tickPinned(590);
+        byte[] bytes = AdvisorSave.encode(sim);
+        AdvisorSave.restore(sim, bytes);
+        assertEquals(1, PendingOrders.pendingCount(PLAYER));
+        assertTrue(tickPinned(590).isEmpty());
+        assertEquals(0, sim.army(army).targetCityId);
+        bytes = AdvisorSave.encode(sim);
+        sim.city(target).polityId = sim.foundPolity("旁国", 0xFF884422);
+        AdvisorSave.restore(sim, bytes);
+        assertTrue(tickPinned(590).getFirst().message().contains("作废"));
+        assertEquals(0, PendingOrders.pendingCount(PLAYER));
+        assertEquals(0, sim.army(army).targetCityId);
     }
 
     // ---------------------------------------------------------------- 参数与文案

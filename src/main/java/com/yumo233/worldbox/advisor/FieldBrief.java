@@ -10,7 +10,9 @@ import java.util.Set;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.CityGrowth;
 import com.yumo233.worldbox.sim.internal.CityGrowth.FoodState;
@@ -67,6 +69,14 @@ public final class FieldBrief {
         }
 
         List<Incoming> incoming = comingFor(snapshot, cities);
+        Raid raid = latestRaid(snapshot, cities);
+        if (raid != null) {
+            String report = incoming.isEmpty() ? "未见正规军来袭。" : incomingReport(incoming);
+            CityInfo target = incoming.isEmpty() ? raid.city() : incoming.getFirst().city();
+            report += raid.warning() + "城 #" + target.id() + " 的" + garrison(target) + "。";
+            if (!"defense".equals(topic)) report += foodStatus(target) + foodStock(target);
+            return dated(report + defenseAdvice(target, selfPolity, true), date);
+        }
         if (focus != null) {
             return dated(focused(focus, incoming, selfPolity, "defense".equals(topic)), date);
         }
@@ -131,6 +141,39 @@ public final class FieldBrief {
         return foodConclusion(city) + foodStock(city) + garrison(city) + "，未见来军。" + foodAdvice(city, selfPolity);
     }
 
+    private record Raid(CityInfo city, EventInfo event) {
+        String warning() {
+            String when = cityName(city) + "第 " + event.day() + " 天";
+            return event.eventKind() == SimEventKind.RAID_WARNED
+                    ? when + "收到强盗袭城预警，出发时间待确认。"
+                    : when + "有强盗出发袭城，当前位置待确认。";
+        }
+    }
+
+    /** 通报只记录预警和出发当天，不能据此推算强盗到达时间。每个地点以最新事件为准。 */
+    private static Raid latestRaid(SimSnapshot snapshot, List<CityInfo> cities) {
+        record Site(int x, int z) {}
+        Map<Site, EventInfo> recent = new HashMap<>();
+        for (EventInfo e : snapshot.events()) {
+            if (e.day() < 0 || e.day() > snapshot.day()
+                    || snapshot.day() - e.day() > SimRules.CREATURE_RAID_WARN_DAYS) continue;
+            switch (e.eventKind()) {
+                case RAID_WARNED, RAID_STARTED, RAID_ENDED -> recent.merge(new Site(e.x(), e.z()), e,
+                        (a, b) -> a.seq() > b.seq() ? a : b);
+                default -> { }
+            }
+        }
+        if (recent.isEmpty()) return null;
+        Raid latest = null;
+        for (CityInfo city : cities) {
+            EventInfo event = recent.get(new Site(city.x(), city.z()));
+            if (event == null || event.polityId() != city.polityId()
+                    || event.eventKind() == SimEventKind.RAID_ENDED) continue;
+            if (latest == null || event.seq() > latest.event().seq()) latest = new Raid(city, event);
+        }
+        return latest;
+    }
+
     private static List<Incoming> comingFor(SimSnapshot snapshot, List<CityInfo> cities) {
         Map<Integer, CityInfo> targets = new HashMap<>();
         cities.forEach(city -> targets.put(city.id(), city));
@@ -142,8 +185,7 @@ public final class FieldBrief {
                     if (target == null || target.polityId() == army.polityId()) {
                         return null;
                     }
-                    long distance = Math.max(Math.abs((long) army.x() - target.x()),
-                            Math.abs((long) army.z() - target.z()));
+                    long distance = distanceTo(army, target);
                     return army.marching() || distance == 0
                             ? new Incoming(army, target, distance, Math.ceilDiv(distance, speed)) : null;
                 }).filter(Objects::nonNull).sorted(SOONEST).toList();
@@ -216,15 +258,24 @@ public final class FieldBrief {
                 + AdvisorContext.policyOf(city).displayName();
     }
 
-    private static String cityName(CityInfo city) {
-        String name = city.name() == null ? "" : city.name().replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]+", " ").strip();
+    static long distanceTo(ArmyInfo army, CityInfo city) {
+        return Math.max(Math.abs((long) army.x() - city.x()), Math.abs((long) army.z() - city.z()));
+    }
+
+    static String cityName(CityInfo city) {
+        String name = shortName(city.name());
         if (name.isEmpty()) {
             return "编号 " + city.id() + " 的城市";
         }
-        if (name.codePointCount(0, name.length()) > 18) {
-            name = name.substring(0, name.offsetByCodePoints(0, 18)) + "…";
-        }
         return "「" + name + "」（#" + city.id() + "）";
+    }
+
+    static String shortName(String name) {
+        name = name == null ? "" : name.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]+", " ").strip();
+        if (name.codePointCount(0, name.length()) > 18) {
+            return name.substring(0, name.offsetByCodePoints(0, 18)) + "…";
+        }
+        return name;
     }
 
     private static String dated(String text, String date) {
