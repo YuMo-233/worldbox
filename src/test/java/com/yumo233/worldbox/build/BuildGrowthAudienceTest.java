@@ -21,6 +21,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 class BuildGrowthAudienceTest {
     private static final int COMPRESSION_THRESHOLD = 256;
     private static final Traffic ZERO = new Traffic(0, 0, 0, 0, 0, 0);
+    private static final ShaderState SHADERS_OFF = new ShaderState(false, 0, 0, 854, 480);
+    private static final ShaderState SHADERS_ON = new ShaderState(true, 1, 1, 854, 480);
 
     @ParameterizedTest(name = "{0} players")
     @ValueSource(ints = {1, 4, 8})
@@ -32,34 +34,38 @@ class BuildGrowthAudienceTest {
             audience.player(2).changeDimension(audience.sync, false);
             audience.player(3).clientChannel = false;
             audience.player(3).serverChannel = false;
-            audience.player(4).iris = true;
+            audience.player(4).shader = SHADERS_ON;
         }
         if (players == 8) {
             audience.player(5).clientTick(audience.sync);
             audience.player(6).changeDimension(audience.sync, false);
             audience.player(7).clientChannel = false;
             audience.player(7).serverChannel = false;
-            audience.player(8).iris = true;
+            audience.player(8).shader = SHADERS_ON;
         }
         audience.players.forEach(p -> p.clientTick(audience.sync));
 
         var cities = new ArrayList<>(IntStream.rangeClosed(1, 130)
                 .mapToObj(id -> city(id, 0)).toList());
-        List<Integer> alwaysWatching = players == 8 ? List.of(5) : List.of();
-        List<Integer> initialWatchers = players == 8 ? List.of(1, 5) : List.of(1);
+        List<Integer> alwaysWatching = switch (players) {
+            case 4 -> List.of(4);
+            case 8 -> List.of(4, 5, 8);
+            default -> List.of();
+        };
+        List<Integer> initialWatchers = new ArrayList<>(List.of(1));
+        initialWatchers.addAll(alwaysWatching);
         audience.publish("initial", cities, initialWatchers, List.of());
         Delivery firstBaseline = first.deliveries.getFirst();
-        if (players == 8) {
+        for (int watcher : alwaysWatching) {
             for (int i = 0; i < 2; i++) {
-                assertSame(first.deliveries.get(i).data(), audience.player(5).deliveries.get(i).data());
+                assertSame(first.deliveries.get(i).data(), audience.player(watcher).deliveries.get(i).data());
             }
         }
         audience.publish("idle", cities, List.of(), List.of());
         cities.set(0, city(1, 1));
         audience.publish("progress", cities, List.of(), initialWatchers);
 
-        first.iris = true;
-        first.clientTick(audience.sync);
+        first.changeShader(audience.sync, SHADERS_ON);
         first.rejectLate(firstBaseline.connection(), firstBaseline.viewId(), firstBaseline.data());
         if (players >= 4) {
             Player handshake = audience.player(3);
@@ -68,15 +74,14 @@ class BuildGrowthAudienceTest {
             handshake.clientTick(audience.sync);
         }
         cities.remove(1);
-        audience.publish("remove_iris_closed", cities, players >= 4 ? List.of(3) : List.of(), alwaysWatching);
+        audience.publish("remove_iris_enabled", cities, players >= 4 ? List.of(3) : List.of(), initialWatchers);
 
-        first.iris = false;
-        first.clientTick(audience.sync);
+        first.changeShader(audience.sync, SHADERS_OFF);
         first.rejectLate(first.connection, firstBaseline.viewId(), firstBaseline.data());
         if (players >= 4) {
             audience.player(2).changeDimension(audience.sync, true);
         }
-        audience.publish("reopen_and_enter", cities, players >= 4 ? List.of(1, 2) : List.of(1), List.of());
+        audience.publish("disable_iris_and_enter", cities, players >= 4 ? List.of(2) : List.of(), List.of());
 
         first.changeDimension(audience.sync, false);
         if (players >= 4) {
@@ -84,11 +89,10 @@ class BuildGrowthAudienceTest {
             audience.player(3).serverChannel = false;
         }
         cities.set(0, city(1, 2));
-        List<Integer> stillAuthorized = switch (players) {
-            case 4 -> List.of(2);
-            case 8 -> List.of(2, 5);
-            default -> List.of();
-        };
+        List<Integer> stillAuthorized = new ArrayList<>(alwaysWatching);
+        if (players >= 4) {
+            stillAuthorized.add(2);
+        }
         audience.publish("progress_revoked_and_left", cities, List.of(), stillAuthorized);
 
         first.changeDimension(audience.sync, true);
@@ -97,6 +101,7 @@ class BuildGrowthAudienceTest {
             audience.player(3).clientChannel = false;
             audience.player(3).clientTick(audience.sync);
         }
+        first.rejectLate(first.connection, firstBaseline.viewId(), firstBaseline.data());
         audience.publish("return", cities, List.of(1), List.of());
         Delivery beforeReconnect = first.deliveries.getFirst();
         first.reconnect(audience.sync, beforeReconnect.viewId());
@@ -120,21 +125,56 @@ class BuildGrowthAudienceTest {
         audience.sync.resetBaseline();
         cities.clear();
         cities.add(city(1, 3));
-        List<Integer> afterReset = switch (players) {
-            case 4 -> List.of(1, 3);
-            case 8 -> List.of(1, 3, 5);
-            default -> List.of(1);
-        };
+        List<Integer> afterReset = new ArrayList<>(initialWatchers);
+        if (players >= 4) {
+            afterReset.add(3);
+        }
         audience.publish("sandbox_reset", cities, afterReset, List.of());
         assertNotEquals(appearanceBeforeReset, first.frame.cities().getFirst().appearance());
         audience.publish("remove_final_city", List.of(), List.of(), afterReset);
         audience.publish("final_idle", List.of(), List.of(), List.of());
 
-        for (Player player : audience.players) {
-            if (player.id == 4 || player.id >= 6) {
-                assertEquals(ZERO, player.total, "permanently ineligible player " + player.id);
-            }
+        for (int watcher : alwaysWatching) {
+            Player player = audience.player(watcher);
+            assertEquals(1, player.total.requests(), "initial request only for player " + watcher);
+            assertEquals(7, player.total.deliveries(), "complete updates for player " + watcher);
         }
+        if (players == 8) {
+            assertEquals(ZERO, audience.player(6).total, "other dimension");
+            assertEquals(ZERO, audience.player(7).total, "missing channels");
+        }
+        audience.printTotals();
+    }
+
+    @Test
+    void keepsSameViewAcrossShaderChangesWithAnUnchangedViewerAsControl() throws IOException {
+        Audience audience = new Audience(2);
+        Player changing = audience.player(1);
+        Player control = audience.player(2);
+        audience.players.forEach(p -> p.clientTick(audience.sync));
+        List<Integer> viewers = List.of(1, 2);
+        audience.publish("shader_initial", List.of(city(1, 0)), viewers, List.of());
+        long originalView = changing.viewId;
+        long originalAppearance = changing.frame.cities().getFirst().appearance();
+
+        changing.changeShader(audience.sync, SHADERS_ON);
+        audience.publish("shader_enable", List.of(city(1, 1)), List.of(), viewers);
+        var otherPack = new ShaderState(true, 2, 2, 854, 480);
+        changing.changeShader(audience.sync, otherPack);
+        audience.publish("shader_switch", List.of(city(1, 2)), List.of(), viewers);
+        changing.changeShader(audience.sync, new ShaderState(true, otherPack.pack(), 3,
+                otherPack.width(), otherPack.height()));
+        audience.publish("shader_same_size_reload", List.of(city(1, 3)), List.of(), viewers);
+        changing.changeShader(audience.sync, SHADERS_OFF);
+        audience.publish("shader_disable", List.of(city(1, 4)), List.of(), viewers);
+        audience.publish("shader_idle", List.of(city(1, 4)), List.of(), List.of());
+
+        assertEquals(originalView, changing.viewId);
+        assertEquals(originalAppearance, changing.frame.cities().getFirst().appearance());
+        assertEquals(control.frame, changing.frame);
+        assertEquals(control.total, changing.total);
+        assertEquals(1, changing.total.requests());
+        assertEquals(5, changing.total.deliveries());
         audience.printTotals();
     }
 
@@ -199,6 +239,8 @@ class BuildGrowthAudienceTest {
 
     private record Delivery(Object connection, long viewId, byte[] data) {}
 
+    private record ShaderState(boolean active, int pack, int resources, int width, int height) {}
+
     private static final class Player {
         final int id;
         final BuildGrowthInbox inbox = new BuildGrowthInbox();
@@ -209,7 +251,7 @@ class BuildGrowthAudienceTest {
         boolean sandbox = true;
         boolean clientChannel = true;
         boolean serverChannel = true;
-        boolean iris;
+        ShaderState shader = SHADERS_OFF;
         long nextViewId = 126;
         long viewId;
         long requestCount;
@@ -223,7 +265,7 @@ class BuildGrowthAudienceTest {
 
         void clientTick(BuildGrowthSync<Session> sync) {
             boolean canSend = connected && clientChannel;
-            if (canSend && sandbox && !iris) {
+            if (canSend && sandbox) {
                 if (viewId == 0) {
                     replaceLocalView(sync);
                 }
@@ -233,6 +275,18 @@ class BuildGrowthAudienceTest {
                     send(sync, 0);
                 }
             }
+        }
+
+        void changeShader(BuildGrowthSync<Session> sync, ShaderState nextShader) {
+            assertNotEquals(shader, nextShader);
+            long previousView = viewId;
+            BuildGrowthInbox.Frame previousFrame = frame;
+            long previousRequests = requestCount;
+            shader = nextShader;
+            clientTick(sync);
+            assertEquals(previousView, viewId);
+            assertSame(previousFrame, frame);
+            assertEquals(previousRequests, requestCount);
         }
 
         void changeDimension(BuildGrowthSync<Session> sync, boolean inSandbox) {
