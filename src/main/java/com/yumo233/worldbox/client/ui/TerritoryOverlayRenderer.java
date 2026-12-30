@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -24,6 +25,7 @@ import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.pixel.TerritoryArtLayer;
+import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -99,10 +101,12 @@ public final class TerritoryOverlayRenderer {
     private static boolean lastOutline = false;
     private static TerritoryClaim lastClaim;
 
-    /** 屏幕层路径（光影下）复用的宣称图缓存：与旧路径同一套签名 / 节流，但不传几何。 */
-    private static TerritoryClaim screenClaim;
-    private static long screenClaimSignature = Long.MIN_VALUE;
-    private static long screenClaimAtMillis;
+    /** 光影领土宣称图沿用现有签名和重建间隔，缓存按关卡实例区分。 */
+    private static ClientLevel irisClaimLevel;
+    private static VoxelSurface irisClaimSurface;
+    private static TerritoryClaim irisClaim;
+    private static long irisClaimSignature = Long.MIN_VALUE;
+    private static long irisClaimAtMillis;
 
     private TerritoryOverlayRenderer() {}
 
@@ -116,7 +120,7 @@ public final class TerritoryOverlayRenderer {
             release();
             return;
         }
-        // 光影包在跑时旧世界层画法会被包接管成黑线 / 无填色：交给屏幕层路径（Item 384 Phase D）。
+        // 光影领土路径启用时，本阶段由 IrisTerritoryOverlay 提交几何。
         if (IrisTerritoryOverlay.active()) {
             release();
             return;
@@ -313,31 +317,36 @@ public final class TerritoryOverlayRenderer {
         return lastQuads;
     }
 
-    /**
-     * 屏幕层路径（光影下的 {@link IrisTerritoryOverlay}）要的宣称图。
-     *
-     * <p>光影下本类的世界层绘制整段让位（{@link IrisTerritoryOverlay#active()}），
-     * {@link #lastClaim()} 就永远不会被填上；屏幕层照样要「哪些格属于谁、用什么颜色」，
-     * 所以这里单独缓存一份，签名与节流口径和 {@link #rebuild} 一致（城多时最差 500ms 一次），
-     * 只是不生成、不上传世界层几何。</p>
-     */
+    /** 给 {@link IrisTerritoryOverlay} 提供当前关卡的宣称图。 */
     public static TerritoryClaim claimFor(SimSnapshot snapshot, MapLayerColors colors) {
         if (snapshot == null) {
             return null;
         }
+        ClientLevel level = Minecraft.getInstance().level;
+        VoxelSurface surface = FarTerrainClient.renderedSurface();
+        // 同一高度图也会随镜头切换更换远景采样面。旧领土高度会落到新地面下。
+        boolean sameGround = irisClaim != null && irisClaimLevel == level && irisClaimSurface == surface;
         long signature = signature(snapshot, colors);
-        if (screenClaim != null && signature == screenClaimSignature) {
-            return screenClaim;
+        if (sameGround && signature == irisClaimSignature) {
+            return irisClaim;
         }
         long now = System.currentTimeMillis();
-        if (screenClaim != null && now - screenClaimAtMillis < rebuildIntervalMillis()) {
-            return screenClaim;
+        if (sameGround && now - irisClaimAtMillis < rebuildIntervalMillis()) {
+            return irisClaim;
         }
-        screenClaim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
+        irisClaim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel(), colors);
-        screenClaimSignature = signature;
-        screenClaimAtMillis = now;
-        return screenClaim;
+        irisClaimLevel = level;
+        irisClaimSurface = surface;
+        irisClaimSignature = signature;
+        irisClaimAtMillis = now;
+        return irisClaim;
+    }
+
+    static void clearIrisClaim() {
+        irisClaim = null;
+        irisClaimLevel = null;
+        irisClaimSurface = null;
     }
 
     /** 上一次是按哪种画法建的（true = 只画轮廓）。 */

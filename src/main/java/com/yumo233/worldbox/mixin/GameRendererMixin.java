@@ -1,8 +1,10 @@
 package com.yumo233.worldbox.mixin;
 
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.far.VoxelFarPlane;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
@@ -42,6 +44,14 @@ public abstract class GameRendererMixin {
 
     /** G66 按帧记录渐变权重与 m33；只在 300 ms 渐变期间打，平时不刷屏。 */
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-ortho");
+
+    @Inject(method = "getDepthFar()F", at = @At("RETURN"), cancellable = true)
+    private void worldbox$includeFarTerrainWithIris(CallbackInfoReturnable<Float> cir) {
+        if (IrisCompat.active() && SandboxDimension.isSandbox(Minecraft.getInstance().level)) {
+            // 近景、远景和 Iris 的深度重建使用同一个远裁剪面。区块加载距离由原版选项单独决定。
+            cir.setReturnValue(Math.max(cir.getReturnValueF(), VoxelFarPlane.farPlane(SandboxParams.get().size())));
+        }
+    }
 
     @Inject(method = "getProjectionMatrix(D)Lorg/joml/Matrix4f;", at = @At("RETURN"), cancellable = true)
     private void worldbox$orthoProjection(double partialTick, CallbackInfoReturnable<Matrix4f> cir) {

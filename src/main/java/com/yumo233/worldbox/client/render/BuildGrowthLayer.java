@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.BuildGrowthInbox;
@@ -114,9 +115,11 @@ public final class BuildGrowthLayer {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            return;
-        }
+        var stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_LEVEL && stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        boolean iris = IrisCompat.active();
+        if (stage != (iris ? RenderLevelStageEvent.Stage.AFTER_PARTICLES : RenderLevelStageEvent.Stage.AFTER_LEVEL)
+                || IrisCompat.shadowPass()) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (!showsGrowth(minecraft) || minecraft.level != viewingLevel
                 || minecraft.player != viewingPlayer) {
@@ -159,6 +162,13 @@ public final class BuildGrowthLayer {
 
         releaseGeometry();
         releaseBanners();
+        if (iris) {
+            if (geo.quadCount() > 0 || !banners.isEmpty()) {
+                IrisSceneRenderer.drawGrowth(event, geo.toGeometry(), banners.pos, banners.col,
+                        banners.quads, banners.quadCount() * 4);
+            }
+            return;
+        }
         if (geo.quadCount() > 0) {
             handle = UPLOADER.upload(geo.toGeometry(), false);
         }
