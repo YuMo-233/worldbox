@@ -1,24 +1,37 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.util.HashMap;
+import java.util.Map;
+
+import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.CouncilSite;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 /**
  * 客户端这边「最近一份模拟快照」的落脚点（渲染线程只读）。
  *
  * <p>网络线程把快照丢进 {@link SimSnapshotInbox}，这里每帧 {@link #frame()} 取一次；
- * 拿到新的一份时把旧的挪去 {@link #previous()}，渲染层就能在两份之间插值 ——
- * 行军旗帜之所以看起来是滑的，靠的就是这个（工单 §army flag）。</p>
+ * 军队坐标另按军号保存进行中的插值，收到同日的选中或命令快照也可以继续走完。</p>
  *
  * <p>选中用「本地乐观更新」：点下去立刻改本地面板（不用等一个来回），
  * 等服务端推回来的快照里选中一致了再把本地覆盖清掉。</p>
  */
+@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class SimClientState {
 
     private static volatile SimSnapshot current;
     private static volatile SimSnapshot previous;
     private static volatile long receivedNanos;
+    private static volatile ArmyMotion armyMotion = ArmyMotion.EMPTY;
+    private static ClientLevel armyLevel;
+    private static long armyFrameNanos;
 
     /** -1 = 没有本地覆盖，跟随服务端快照。 */
     private static volatile int overrideKind = -1;
@@ -33,8 +46,13 @@ public final class SimClientState {
 
     private SimClientState() {}
 
-    /** 每帧开头调一次：把 inbox 里的最新快照收进来。 */
+    /** 客户端刻末把 inbox 里的最新快照收进来。 */
     public static void frame() {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (armyLevel != level) {
+            armyLevel = level;
+            armyMotion = ArmyMotion.EMPTY;
+        }
         SimSnapshot fresh = SimSnapshotInbox.poll();
         if (fresh != null) {
             accept(fresh);
@@ -43,10 +61,15 @@ public final class SimClientState {
 
     /** 收一份新快照（网络线程之外也可以直接调，测试用）。 */
     public static void accept(SimSnapshot snapshot) {
+        accept(snapshot, System.nanoTime());
+    }
+
+    static void accept(SimSnapshot snapshot, long nanos) {
         if (snapshot == null) {
             return;
         }
         previous = current;
+        updateArmyMotion(previous, snapshot, nanos);
         if (previous == null || previous.size() != snapshot.size() || snapshot.day() < previous.day()
                 || previous.phase() != snapshot.phase() || snapshot.selectedKind() != SimSnapshot.SELECT_NONE
                 && overrideKind < 0) site = null;
@@ -55,7 +78,7 @@ public final class SimClientState {
                 || !previous.achievements().equals(snapshot.achievements())) {
             EndingClientState.accept(snapshot);
         }
-        receivedNanos = System.nanoTime();
+        receivedNanos = nanos;
         if (overrideKind >= 0 && overrideKind == snapshot.selectedKind() && overrideId == snapshot.selectedId()) {
             overrideKind = -1;
             overrideId = 0;
@@ -79,6 +102,9 @@ public final class SimClientState {
         site = null;
         previous = null;
         receivedNanos = 0L;
+        armyMotion = ArmyMotion.EMPTY;
+        armyLevel = null;
+        armyFrameNanos = 0L;
         overrideKind = -1;
         overrideId = 0;
         EndingClientState.reset();
@@ -89,7 +115,10 @@ public final class SimClientState {
 
     /** 当前速度档位对应的一天多少毫秒；暂停时 0。 */
     public static long periodMillis() {
-        SimSnapshot snapshot = current;
+        return periodMillis(current);
+    }
+
+    private static long periodMillis(SimSnapshot snapshot) {
         if (snapshot == null) {
             return 0L;
         }
@@ -133,43 +162,93 @@ public final class SimClientState {
         return Math.max(0.0, Math.min(1.0, fraction));
     }
 
-    /**
-     * 军队的插值坐标：上一份快照里有这支队就线性插值，没有就直接用当前坐标。
-     */
+    /** 旗帜、行军线和点选在同一画面帧使用同一个坐标时刻。 */
+    @SubscribeEvent
+    public static void onRenderFrame(RenderFrameEvent.Pre event) {
+        armyFrameNanos = System.nanoTime();
+    }
+
     public static double armyX(int armyId) {
-        SimSnapshot now = current;
-        if (now == null) {
-            return 0.0;
-        }
-        SimSnapshot.ArmyInfo army = now.army(armyId);
-        if (army == null) {
-            return 0.0;
-        }
-        SimSnapshot before = previous;
-        SimSnapshot.ArmyInfo old = before == null ? null : before.army(armyId);
-        if (old == null) {
-            return army.x();
-        }
-        double t = interpFraction();
-        return old.x() + (army.x() - old.x()) * t;
+        return armyPosition(armyId, armySampleTime()).x();
     }
 
     public static double armyZ(int armyId) {
-        SimSnapshot now = current;
-        if (now == null) {
-            return 0.0;
+        return armyPosition(armyId, armySampleTime()).z();
+    }
+
+    private static long armySampleTime() {
+        return armyFrameNanos == 0L ? System.nanoTime() : armyFrameNanos;
+    }
+
+    record ArmyPosition(double x, double z) {
+        private static final ArmyPosition ABSENT = new ArmyPosition(0, 0);
+
+        ArmyPosition toward(ArmyPosition target, double progress) {
+            return new ArmyPosition(x + (target.x - x) * progress, z + (target.z - z) * progress);
         }
-        SimSnapshot.ArmyInfo army = now.army(armyId);
-        if (army == null) {
-            return 0.0;
+
+        double distance(ArmyPosition other) {
+            return Math.hypot(x - other.x, z - other.z);
         }
-        SimSnapshot before = previous;
-        SimSnapshot.ArmyInfo old = before == null ? null : before.army(armyId);
-        if (old == null) {
-            return army.z();
+    }
+
+    private record ArmyTrack(ArmyPosition start, ArmyPosition turn, ArmyPosition end,
+                             double startedAt, double turnsAt) {
+        ArmyPosition at(double now) {
+            if (now <= startedAt) return start;
+            if (now >= startedAt + 1) return end;
+            if (now < turnsAt) return start.toward(turn, (now - startedAt) / (turnsAt - startedAt));
+            return turn.toward(end, (now - turnsAt) / (startedAt + 1 - turnsAt));
         }
-        double t = interpFraction();
-        return old.z() + (army.z() - old.z()) * t;
+    }
+
+    private record ArmyMotion(Map<Integer, ArmyTrack> tracks, double days, long nanos, long period) {
+        private static final ArmyMotion EMPTY = new ArmyMotion(Map.of(), 0, 0, 0);
+
+        double at(long time) {
+            return period == 0L ? days : days + Math.max(0L, time - nanos) / (period * 1_000_000.0);
+        }
+    }
+
+    static ArmyPosition armyPosition(int armyId, long nanos) {
+        ArmyMotion motion = armyMotion;
+        ArmyTrack track = motion.tracks().get(armyId);
+        if (track != null) return track.at(motion.at(nanos));
+        SimSnapshot latest = current;
+        SimSnapshot.ArmyInfo army = latest == null ? null : latest.army(armyId);
+        return army == null ? ArmyPosition.ABSENT : new ArmyPosition(army.x(), army.z());
+    }
+
+    private static void updateArmyMotion(SimSnapshot before, SimSnapshot next, long nanos) {
+        boolean sameGame = before != null && before.phase() == next.phase()
+                && before.size() == next.size() && before.day() <= next.day();
+        ArmyMotion previousMotion = sameGame ? armyMotion : ArmyMotion.EMPTY;
+        double now = previousMotion.at(nanos);
+        boolean nextDay = sameGame && next.day() - before.day() == 1;
+        boolean keepTrack = sameGame && (next.day() == before.day() || nextDay);
+        long period = periodMillis(next);
+        int marchDistance = sameGame ? Math.max(before.marchSpeed(), next.marchSpeed()) : 0;
+        Map<Integer, ArmyTrack> tracks = new HashMap<>();
+        for (SimSnapshot.ArmyInfo army : next.armies()) {
+            ArmyPosition end = new ArmyPosition(army.x(), army.z());
+            ArmyTrack oldTrack = previousMotion.tracks().get(army.id());
+            SimSnapshot.ArmyInfo old = sameGame ? before.army(army.id()) : null;
+            boolean sameArmy = keepTrack && oldTrack != null && old != null && old.polityId() == army.polityId();
+            ArmyTrack track = new ArmyTrack(end, end, end, now, now);
+            if (sameArmy && oldTrack.end().equals(end)) {
+                track = oldTrack;
+            } else if (sameArmy && nextDay && period > 0
+                    && Math.abs((long) army.x() - old.x()) <= marchDistance
+                    && Math.abs((long) army.z() - old.z()) <= marchDistance) {
+                ArmyPosition start = oldTrack.at(now);
+                ArmyPosition turn = oldTrack.end();
+                double first = start.distance(turn);
+                double second = turn.distance(end);
+                track = new ArmyTrack(start, turn, end, now, now + first / (first + second));
+            }
+            tracks.put(army.id(), track);
+        }
+        armyMotion = new ArmyMotion(Map.copyOf(tracks), now, nanos, period);
     }
 
     // ---------------------------------------------------------------- 选中

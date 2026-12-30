@@ -86,4 +86,83 @@ class SimClientStateTest {
         assertEquals(3, SimClientState.selectedId());
         assertFalse(SimClientState.hasSnapshot() && SimClientState.snapshot().day() != 3L);
     }
+
+    @Test
+    void repeatedSameDaySnapshotsKeepEachArmyMovingAndAcceptCommandData() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 202, 2), 3_000_000_000L);
+        assertArmyAt(3_500_000_000L, 101, 200.5);
+        SimClientState.accept(armySnapshot(2, 1, 104, 202, 7), 3_500_000_000L);
+        assertEquals(7, SimClientState.snapshot().army(5).targetCityId());
+        assertArmyAt(3_500_000_000L, 101, 200.5);
+        SimClientState.accept(armySnapshot(2, 1, 104, 202, 7), 4_000_000_000L);
+        assertArmyAt(4_000_000_000L, 102, 201);
+        assertArmyAt(5_000_000_000L, 104, 202);
+    }
+
+    @Test
+    void sameDayRelocationAndNewGameClearTheOldTrack() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 202, 2), 3_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 150, 210, 0), 3_500_000_000L);
+        assertArmyAt(3_500_000_000L, 150, 210);
+        SimClientState.accept(armySnapshot(1, 1, 20, 40, 0), 4_000_000_000L);
+        assertArmyAt(4_000_000_000L, 20, 40);
+        SimClientState.reset();
+        SimClientState.accept(armySnapshot(1, 1, 22, 42, 0), 5_000_000_000L);
+        assertArmyAt(5_000_000_000L, 22, 42);
+    }
+
+    @Test
+    void pauseAndSpeedChangeResumeFromTheSamePosition() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 204, 2), 3_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 0, 104, 204, 2), 3_500_000_000L);
+        assertArmyAt(8_000_000_000L, 101, 201);
+        SimClientState.accept(armySnapshot(2, 4, 104, 204, 2), 8_000_000_000L);
+        assertArmyAt(8_000_000_000L, 101, 201);
+        assertArmyAt(8_250_000_000L, 103, 203);
+        assertArmyAt(8_375_000_000L, 104, 204);
+    }
+
+    @Test
+    void earlyNextDayKeepsPreviousWaypointBeforeTheTurn() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 200, 2), 3_000_000_000L);
+        SimClientState.accept(armySnapshot(3, 1, 104, 204, 7), 4_000_000_000L);
+        assertArmyAt(4_000_000_000L, 102, 200);
+        assertArmyAt(5_000_000_000L, 104, 201);
+        assertArmyAt(6_000_000_000L, 104, 204);
+    }
+
+    @Test
+    void missingDayOrDisbandedArmyDoesNotReuseAnOldRoute() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 204, 2), 3_000_000_000L);
+        SimClientState.accept(armySnapshot(4, 1, 104, 204, 2), 3_500_000_000L);
+        assertArmyAt(3_500_000_000L, 104, 204);
+        SimClientState.accept(snapshot(4, 1, 0, 0, List.of()), 6_000_000_000L);
+        assertArmyAt(6_000_000_000L, 0, 0);
+        SimClientState.accept(armySnapshot(5, 1, 50, 80, 2), 7_000_000_000L);
+        assertArmyAt(7_000_000_000L, 50, 80);
+    }
+
+    @Test
+    void distantNextDayPositionRebasesWithoutDrawingATrail() {
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 125, 225, 2), 3_000_000_000L);
+        assertArmyAt(3_000_000_000L, 125, 225);
+    }
+
+    private static SimSnapshot armySnapshot(long day, int speed, int x, int z, int target) {
+        return snapshot(day, speed, SimSnapshot.SELECT_ARMY, 5,
+                List.of(new SimSnapshot.ArmyInfo(5, 1, 1, x, z, 50, target, target != 0)));
+    }
+
+    private static void assertArmyAt(long nanos, double x, double z) {
+        var position = SimClientState.armyPosition(5, nanos);
+        assertEquals(x, position.x(), 1e-8);
+        assertEquals(z, position.z(), 1e-8);
+    }
+
 }
