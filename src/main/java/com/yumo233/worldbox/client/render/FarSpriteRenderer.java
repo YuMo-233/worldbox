@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.render;
 
+import static com.yumo233.worldbox.client.render.FarSpriteProfile.Metric.*;
 import static com.yumo233.worldbox.client.sprite.SpriteMath.FULL_ART_MIN_PIXELS;
 import static com.yumo233.worldbox.client.sprite.SpriteMath.TREE_ICON_MIN_PIXELS;
 
@@ -29,8 +30,10 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
@@ -174,6 +177,8 @@ public final class FarSpriteRenderer {
     private static int lastHouseQuads;
     private static int lastTreeDots;
     private static int lastCityDots;
+    private static float[] profileHouseAnchor;
+    private static float[] profileCityDotAnchor;
 
     /** 日志节流：{@code -Dworldbox.sprites.log=true} 时每 5 秒打一行读数（G58 的计时器证据）。 */
     public static final String PROP_LOG = "worldbox.sprites.log";
@@ -299,8 +304,19 @@ public final class FarSpriteRenderer {
 
     @SubscribeEvent
     public static void onRenderFrame(RenderFrameEvent.Pre event) {
+        FarSpriteProfile.preFrame();
         NATIVE_CREATURE_DOTS.clear();
         if (irisGeometry) lastFrameDrewTrees = false;
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onRenderFrameEnd(RenderFrameEvent.Post event) {
+        FarSpriteProfile.postFrame();
+    }
+
+    @SubscribeEvent
+    public static void onRegisterProfile(RegisterClientCommandsEvent event) {
+        FarSpriteProfile.register(event);
     }
 
     @SubscribeEvent
@@ -353,6 +369,8 @@ public final class FarSpriteRenderer {
         lastPileQuads = 0;
         lastPileCities = 0;
         lastHouseQuads = 0;
+        profileHouseAnchor = null;
+        profileCityDotAnchor = null;
         lastTreeDots = 0;
         lastCityDots = 0;
         loggedFirstFrame = false;
@@ -417,6 +435,8 @@ public final class FarSpriteRenderer {
     private static boolean frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                                  int viewWidth, int viewHeight, float pixelScale, float yawDegrees,
                                  float pixelsPerBlockOverride, IrisSceneRenderer scene) {
+        long passStart = FarSpriteProfile.passClock();
+        FarSpriteProfile.beginPass(scene != null);
         if (irisGeometry != (scene != null)) {
             irisGeometry = scene != null;
             HOUSES.release();
@@ -434,7 +454,9 @@ public final class FarSpriteRenderer {
         }
         long startNanos = System.nanoTime();
         // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
+        long pollStart = FarSpriteProfile.clock();
         TreeSiteStore.poll();
+        FarSpriteProfile.duration(POLL_NS, pollStart);
         // 抬升一变（/worldbox debug sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
         if (liftNow != lastLift) {
@@ -459,8 +481,10 @@ public final class FarSpriteRenderer {
         if (!ready) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
-            FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
+            long nanos = System.nanoTime() - startNanos;
+            FarDebugStats.spriteDrawMicros = nanos / 1000L;
             logNotReady(minecraft, shader, map);
+            FarSpriteProfile.endPass(passStart, nanos, false, 0, 0, 0, 0);
             return false;
         }
 
@@ -480,8 +504,10 @@ public final class FarSpriteRenderer {
         float orthoDensity = !Float.isNaN(pixelsPerBlockOverride) ? 1.0f
                 : FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO
                 ? viewHeight / (2.0f * Math.max(1.0f, FarTerrainClient.viewHalfHeight(minecraft))) : 0.0f;
+        long atlasStart = FarSpriteProfile.clock();
         boolean full = minecraft.getResourceManager().getResource(SCENE).isPresent();
         boolean mini = minecraft.getResourceManager().getResource(MINI).isPresent();
+        FarSpriteProfile.duration(ATLAS_LOOKUP_NS, atlasStart);
         if ((scene != null && (full != sceneReady || mini != miniReady))
                 || (full || mini) != (sceneReady || miniReady)) {
             treeStamp = Long.MIN_VALUE;
@@ -490,14 +516,19 @@ public final class FarSpriteRenderer {
         sceneReady = full;
         miniReady = mini;
 
-        boolean overview = ViewState.get().progress() >= 1.0f;
+        float progress = ViewState.get().progress();
+        FarSpriteProfile.viewProgress(progress);
+        boolean overview = progress >= 1.0f;
         float nearCull = scene != null || overview ? SeamMask.NEVER_CULL
                 : SeamMask.fadeEnd(SeamMask.radiusInBlocks(minecraft.options.renderDistance().get()));
 
         // 城列表一帧只取一次：树禁区、城网格、城点批都吃同一份，免得三处各取一次出现不一致
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
+        long viewsStart = FarSpriteProfile.clock();
         List<CityView> views = refreshCityViews(cities, cameraPos, pixelsPerBlock, orthoDensity, minHouseArtPx);
+        FarSpriteProfile.duration(CITY_VIEWS_NS, viewsStart);
+        if (FarSpriteProfile.takeRebuildRequest()) invalidateAnchors();
         updateTrees(map, views);
         updateCities(views);
         updateCityDots(views);
@@ -510,10 +541,13 @@ public final class FarSpriteRenderer {
                 && creatureDots.isEmpty()) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
-            FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
+            long nanos = System.nanoTime() - startNanos;
+            FarDebugStats.spriteDrawMicros = nanos / 1000L;
+            FarSpriteProfile.endPass(passStart, nanos, false, 0, 0, 0, 0);
             return false;
         }
 
+        long emitStart = FarSpriteProfile.clock();
         if (scene != null) {
             lastFrameDrewTrees = drawWithIris(scene, pixelsPerBlock, yawCos, yawSin, orthoDensity,
                     minHouseArtPx, creatureDots);
@@ -523,8 +557,9 @@ public final class FarSpriteRenderer {
             lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
         }
 
-        long micros = (System.nanoTime() - startNanos) / 1000L;
-        FarDebugStats.spriteDrawMicros = micros;
+        long nanos = System.nanoTime() - startNanos;
+        FarSpriteProfile.duration(EMIT_NS, emitStart);
+        FarDebugStats.spriteDrawMicros = nanos / 1000L;
         FarDebugStats.spriteHasMesh = true;
         FarDebugStats.spriteQuads = HOUSES.quads + TREES.quads;
         FarDebugStats.spriteTreeQuads = TREES.quads;
@@ -537,7 +572,37 @@ public final class FarSpriteRenderer {
         FarDebugStats.spritePixelsPerBlock = pixelsPerBlock;
         FarDebugStats.spriteNearCullRadius = nearCull;
         logStats();
+        FarSpriteProfile.endPass(passStart, nanos, true, TREES.quads, HOUSES.quads, TREE_DOTS.count, CITY_DOTS.count);
+        if (FarSpriteProfile.wantsPose()) {
+            float[] cityAnchor = null;
+            for (CityView view : views) {
+                if (view.groundY() < 0) continue;
+                cityAnchor = new float[]{view.cx(), view.groundY() + lift(), view.cz(),
+                        view.lod().ordinal(), view.groundY()};
+                break;
+            }
+            FarSpriteProfile.pose(camera, modelView, projection, viewWidth, viewHeight, pixelScale,
+                    pixelsPerBlock, orthoDensity, scene != null, profileAnchor(firstTreeAnchor),
+                    profileAnchor(profileHouseAnchor), cityAnchor, profileAnchor(profileCityDotAnchor),
+                    FarTerrainClient.renderedSurface());
+        }
         return true;
+    }
+
+    private static float[] profileAnchor(float[] anchor) {
+        if (anchor == null) return null;
+        float[] sample = Arrays.copyOf(anchor, 5);
+        sample[4] = GROUND.topY(Mth.floor(anchor[0]), Mth.floor(anchor[2]));
+        return sample;
+    }
+
+    private static int anchorTopY(int x, int z) {
+        if (!FarSpriteProfile.detailing()) return GROUND.topY(x, z);
+        FarSpriteProfile.count(ANCHORS);
+        long start = FarSpriteProfile.anchorClock();
+        int top = GROUND.topY(x, z);
+        FarSpriteProfile.duration(ANCHOR_NS, start);
+        return top;
     }
 
     /** 树点稀疏化模数，见 {@link #PROP_DOT_STRIDE}。 */
@@ -633,7 +698,7 @@ public final class FarSpriteRenderer {
         for (SimSnapshot.CityInfo city : cities) {
             float cx = city.x() + 0.5f;
             float cz = city.z() + 0.5f;
-            int groundY = GROUND.topY(city.x(), city.z());
+            int groundY = anchorTopY(city.x(), city.z());
             double dx = cx - cameraPos.x;
             double dz = cz - cameraPos.z;
             double dy = groundY - cameraPos.y;
@@ -694,6 +759,8 @@ public final class FarSpriteRenderer {
             return;
         }
         long start = System.nanoTime();
+        long bakeStart = FarSpriteProfile.clock();
+        FarSpriteProfile.count(TREE_REBUILDS);
         treeStamp = stamp;
 
         Builder builder = new Builder();
@@ -725,7 +792,7 @@ public final class FarSpriteRenderer {
                 float wz = z + 0.5f;
                 // 贴的是「远景地形画出来的那张顶面」，不是高度图这一列 —— 粗格取 8×8 最高、
                 // 细格取格原点那列，用 map.surfaceY 会让精灵埋在凸出来的地皮里（实机零像素的根因）。
-                int renderedTop = GROUND.topY(x, z);
+                int renderedTop = anchorTopY(x, z);
                 float wy = renderedTop + lift;
                 if (renderedTop > map.surfaceY(x, z)) {
                     int gap = renderedTop - map.surfaceY(x, z);
@@ -752,6 +819,7 @@ public final class FarSpriteRenderer {
                 }
         }
         int quads = builder.quads;
+        FarSpriteProfile.duration(TREE_BAKE_NS, bakeStart);
         TREES.upload(builder);
         TREE_DOTS.upload(dots);
         builtTreeSites = java.util.Arrays.copyOf(kept, keptN);
@@ -924,6 +992,9 @@ public final class FarSpriteRenderer {
             return;
         }
         cityStamp = stamp;
+        long bakeStart = FarSpriteProfile.clock();
+        FarSpriteProfile.count(HOUSE_REBUILDS);
+        profileHouseAnchor = null;
 
         // 2) 重建：PILE 画「一坨小房子」（3–5 栋摊在城心），SCATTER 照旧撒房子，DOT 一栋不建
         Builder houses = new Builder();
@@ -950,7 +1021,7 @@ public final class FarSpriteRenderer {
                 HousePlacement house = placements.get(i);
                 float wx = cx + house.dx();
                 float wz = cz + house.dz();
-                int houseGroundY = GROUND.topY(Mth.floor(wx), Mth.floor(wz));
+                int houseGroundY = anchorTopY(Mth.floor(wx), Mth.floor(wz));
                 if (houseGroundY < 0) {
                     houseGroundY = groundY;
                 }
@@ -959,6 +1030,9 @@ public final class FarSpriteRenderer {
                 int variant = (int) SpriteMath.mix64(((long) city.id() << 32) ^ i) & 3;
                 int tile = sceneReady || miniReady ? 8 + (Mth.clamp(city.tier(), 1, 4) - 1) * 4 + variant : -1;
                 houses.centered(wx, houseGroundY + lift, wz, blocks, tile);
+                if (FarSpriteProfile.evidenceEnabled() && profileHouseAnchor == null) {
+                    profileHouseAnchor = new float[]{wx, houseGroundY + lift, wz, blocks};
+                }
             }
             if (view.lod() == CityLod.PILE) {
                 pileCities++;
@@ -969,6 +1043,7 @@ public final class FarSpriteRenderer {
             }
         }
         int houseQuads = houses.quads - pileQuads;
+        FarSpriteProfile.duration(HOUSE_BAKE_NS, bakeStart);
         HOUSES.upload(houses);
         lastPileQuads = pileQuads;
         lastPileCities = pileCities;
@@ -1022,18 +1097,25 @@ public final class FarSpriteRenderer {
             return;
         }
 
+        long bakeStart = FarSpriteProfile.clock();
+        FarSpriteProfile.count(CITY_DOT_REBUILDS);
         DotBuilder dots = new DotBuilder(CITY_DOT_COLOR);
         float elevation = lift();
+        profileCityDotAnchor = null;
         for (CityView view : views) {
             if (view.lod() != CityLod.DOT || view.groundY() < 0) {
                 continue;
             }
             // 世界边长填城的投影直径：顶点着色器只拿它做「该不该剔除」的尺寸判断，点永远是 1 个艺术像素，
             // 填多大都不影响屏幕上的大小（城点批的剔除阈值还给到永不剔除，见方法注释）。
-            dots.point(view.cx(), view.groundY() + elevation, view.cz(),
-                    Math.max(1, view.city().territoryRadius()) * 2.0f);
+            float diameter = Math.max(1, view.city().territoryRadius()) * 2.0f;
+            dots.point(view.cx(), view.groundY() + elevation, view.cz(), diameter);
+            if (FarSpriteProfile.evidenceEnabled() && profileCityDotAnchor == null) {
+                profileCityDotAnchor = new float[]{view.cx(), view.groundY() + elevation, view.cz(), diameter};
+            }
         }
         dotStamp = stamp;
+        FarSpriteProfile.duration(CITY_DOT_BAKE_NS, bakeStart);
         CITY_DOTS.upload(dots);
         lastCityDots = dots.count;
         if (dotCities > 0) {
@@ -1259,6 +1341,7 @@ public final class FarSpriteRenderer {
                 quads = 0;
                 return;
             }
+            long uploadStart = FarSpriteProfile.clock();
             int stride = SpriteFormat.STRIDE;
             ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * stride));
             ByteBufferBuilder indexBuilder = new ByteBufferBuilder(Math.max(1024, quadCount * 24));
@@ -1285,11 +1368,13 @@ public final class FarSpriteRenderer {
             MeshData.DrawState drawState = new MeshData.DrawState(SpriteFormat.FORMAT,
                     vertexCount, quadCount * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
             MeshData mesh = new MeshData(vertexResult, drawState);
+            long submitStart = FarSpriteProfile.clock();
             VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
             created.bind();
             created.upload(mesh);
             created.uploadIndexBuffer(indexResult);
             VertexBuffer.unbind();
+            FarSpriteProfile.duration(BUFFER_SUBMIT_NS, submitStart);
             mesh.close();
             indexResult.close();
             vertexBuilder.close();
@@ -1297,6 +1382,7 @@ public final class FarSpriteRenderer {
 
             buffer = created;
             quads = quadCount;
+            FarSpriteProfile.duration(UPLOAD_NS, uploadStart);
         }
 
         String textureIdString() {
@@ -1320,7 +1406,9 @@ public final class FarSpriteRenderer {
                              float yawCos, float yawSin, float minimum, float maximum, ResourceLocation resource) {
             boolean mini = resource.equals(MINI);
             boolean submitted = false;
+            long bufferStart = FarSpriteProfile.clock();
             VertexConsumer out = scene.cutout(resource);
+            FarSpriteProfile.duration(IRIS_BUFFER_NS, bufferStart);
             for (int quad = 0; quad < quads; quad++) {
                 int start = quad * 4 * SpriteFormat.FLOATS;
                 float x = irisVertices[start + 5];
@@ -1347,7 +1435,11 @@ public final class FarSpriteRenderer {
                 return;
             }
             Minecraft minecraft = Minecraft.getInstance();
-            texture = minecraft.getTextureManager().getTexture(resource);
+            var textures = minecraft.getTextureManager();
+            boolean missing = FarSpriteProfile.detailing() && textures.getTexture(resource, null) == null;
+            long textureStart = FarSpriteProfile.clock();
+            texture = textures.getTexture(resource);
+            FarSpriteProfile.textureLookup(textureStart, missing);
             shader.safeGetUniform("AtlasInset").set(resource.equals(MINI) ? 0.125f : 0.0f);
             // 采样器名必须跟 sprite.fsh 里的 SpriteMap 对上，不能叫 Sampler0：
             // VertexBuffer.drawWithShader 内部先调 ShaderInstance.setDefaultUniforms()，
@@ -1482,6 +1574,7 @@ public final class FarSpriteRenderer {
                 irisDots = builder;
                 return;
             }
+            long uploadStart = FarSpriteProfile.clock();
             int stride = DotFormat.STRIDE;
             ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * stride));
             ByteBufferBuilder indexBuilder = new ByteBufferBuilder(Math.max(1024, count * 24));
@@ -1512,6 +1605,7 @@ public final class FarSpriteRenderer {
             MeshData.DrawState drawState = new MeshData.DrawState(DotFormat.FORMAT,
                     vertexCount, count * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
             MeshData mesh = new MeshData(vertexResult, drawState);
+            long submitStart = FarSpriteProfile.clock();
             VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
             boolean uploaded = false;
             try {
@@ -1521,6 +1615,7 @@ public final class FarSpriteRenderer {
                 uploaded = true;
             } finally {
                 VertexBuffer.unbind();
+                FarSpriteProfile.duration(BUFFER_SUBMIT_NS, submitStart);
                 mesh.close();
                 indexResult.close();
                 // Result.close() 只把结果还回批次（计数递减），builder 自己那块原生内存得
@@ -1533,6 +1628,7 @@ public final class FarSpriteRenderer {
                 }
             }
             buffer = created;
+            FarSpriteProfile.duration(UPLOAD_NS, uploadStart);
         }
 
         void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
