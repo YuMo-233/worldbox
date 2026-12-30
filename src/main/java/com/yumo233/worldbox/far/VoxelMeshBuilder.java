@@ -1,12 +1,16 @@
 package com.yumo233.worldbox.far;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * 攒体素四边形：按 256×256 的区域分桶，另有一个全局桶放侧壁/底锥/虚空这类不属于任何格的东西。
  *
- * <p>每个四边形写 4 个顶点（顺序 v00,v10,v11,v01），顶点色已经是最终色（基色 × f），
+ * <p>每个四边形记 4 个顶点索引（顺序 v00,v10,v11,v01），顶点色已经是最终色（基色 × f），
  * 另外还写两个顶点属性：格子中心（vec2）和这一格固定的伪随机值（float）。
  * 后者是远景与真方块交界处「毛边」的判定输入（§3.10），CPU 只写一次，啃不啃由顶点着色器按距离算。
  * 区域登记 chunk 槽位是为留着的：远景层已经不按区块剔了，索引缓冲因此恒等于全可见（G16）。
@@ -17,6 +21,7 @@ final class VoxelMeshBuilder {
     private final int span;
     private final Region[] regions;
     private final Acc solid = new Acc();
+    private final Long2ObjectOpenHashMap<IntArrayList> wallEdges = new Long2ObjectOpenHashMap<>();
 
     VoxelMeshBuilder(int size) {
         this.chunksPerSide = (size + 15) / 16;
@@ -42,20 +47,66 @@ final class VoxelMeshBuilder {
      */
     void quad(int blockX, int blockZ, float[] p, int c0, int c1, int c2, int c3,
               float centerX, float centerZ, float hash) {
+        Acc acc = regionAt(blockX, blockZ).acc;
+        push(acc, chunkSlot(acc, blockX, blockZ), p, c0, c1, c2, c3, centerX, centerZ, hash);
+    }
+
+    /** 只登记地表侧墙的两根竖边。跨区域或层级的墙也共用这个坐标索引。 */
+    void wall(int blockX, int blockZ, float[] p, int color, float centerX, float centerZ, float hash) {
+        Acc acc = regionAt(blockX, blockZ).acc;
+        acc.walls.set(acc.quadCount);
+        int top = (int) p[1];
+        int bottom = (int) p[7];
+        rememberEdge(p, 0, bottom, top);
+        rememberEdge(p, 3, bottom, top);
+        push(acc, chunkSlot(acc, blockX, blockZ), p, color, color, color, color, centerX, centerZ, hash);
+    }
+
+    private void rememberEdge(float[] p, int i, int bottom, int top) {
+        IntArrayList heights = wallEdges.computeIfAbsent(edgeKey(p, i), key -> new IntArrayList(4));
+        if (!heights.contains(bottom)) {
+            heights.add(bottom);
+        }
+        if (!heights.contains(top)) {
+            heights.add(top);
+        }
+    }
+
+    private static long edgeKey(float[] p, int i) {
+        return ((long) (int) p[i] << 32) | Integer.toUnsignedLong((int) p[i + 2]);
+    }
+
+    int alignWallEdges() {
+        for (IntArrayList heights : wallEdges.values()) {
+            if (heights.size() > 2) {
+                heights.sort(null);
+            }
+        }
+        int addedQuads = 0;
+        for (Region region : regions) {
+            addedQuads += region.acc.alignWallEdges(wallEdges);
+        }
+        return addedQuads;
+    }
+
+    private Region regionAt(int blockX, int blockZ) {
         int rx = Math.min(regionsPerSide - 1, Math.max(0, blockX / span));
         int rz = Math.min(regionsPerSide - 1, Math.max(0, blockZ / span));
-        Region region = regions[rz * regionsPerSide + rx];
+        return regions[rz * regionsPerSide + rx];
+    }
+
+    private int chunkSlot(Acc acc, int blockX, int blockZ) {
         int chunkX = Math.max(0, Math.min(chunksPerSide - 1, blockX >> 4));
         int chunkZ = Math.max(0, Math.min(chunksPerSide - 1, blockZ >> 4));
         int chunkId = chunkZ * chunksPerSide + chunkX;
         Long key = (long) chunkId;
-        Integer slot = region.acc.chunkSlots.get(key);
+        Integer slot = acc.chunkSlots.get(key);
         if (slot == null) {
-            slot = region.acc.chunkIds.size();
-            region.acc.chunkSlots.put(key, slot);
-            region.acc.chunkIds.add(chunkId);
+            slot = acc.chunkIds.size();
+            acc.chunkSlots.put(key, slot);
+            acc.chunkIds.add(chunkId);
         }
-        push(region.acc, slot, p, c0, c1, c2, c3, centerX, centerZ, hash);
+        return slot;
     }
 
     /** 不属于任何格的几何（侧壁、底锥、海面），不参与接缝啃除。 */
@@ -77,7 +128,7 @@ final class VoxelMeshBuilder {
 
     private static void push(Acc acc, int slot, float[] p, int c0, int c1, int c2, int c3,
                              float centerX, float centerZ, float hash) {
-        acc.ensureVertex();
+        acc.ensureVertices(acc.vertexCount + 4);
         acc.ensureQuad();
         int base = acc.vertexCount;
         System.arraycopy(p, 0, acc.positions, base * 3, 12);
@@ -140,6 +191,7 @@ final class VoxelMeshBuilder {
         private int[] quadSlots = new int[1024];
         private int vertexCount;
         private int quadCount;
+        private final BitSet walls = new BitSet();
         private final Map<Long, Integer> chunkSlots = new HashMap<>();
         private final IntList chunkIds = new IntList();
         private float minX = Float.MAX_VALUE;
@@ -149,19 +201,104 @@ final class VoxelMeshBuilder {
         private float maxY = -Float.MAX_VALUE;
         private float maxZ = -Float.MAX_VALUE;
 
-        void ensureVertex() {
-            if ((vertexCount + 4) * 3 > positions.length) {
-                positions = grow(positions, positions.length * 2);
+        void ensureVertices(int needed) {
+            if (needed > colors.length) {
+                int capacity = Math.max(needed, colors.length * 2);
+                positions = grow(positions, capacity * 3);
+                colors = grow(colors, capacity);
+                cellCenters = grow(cellCenters, capacity * 2);
+                cellHashes = grow(cellHashes, capacity);
             }
-            if (vertexCount + 4 > colors.length) {
-                colors = grow(colors, colors.length * 2);
+        }
+
+        int alignWallEdges(Long2ObjectOpenHashMap<IntArrayList> edges) {
+            IntArrayList indices = null;
+            IntArrayList slots = null;
+            int unchangedFrom = 0;
+            for (int q = walls.nextSetBit(0); q >= 0; q = walls.nextSetBit(q + 1)) {
+                int a = quadVerts[q * 4];
+                int b = quadVerts[q * 4 + 1];
+                int c = quadVerts[q * 4 + 2];
+                int d = quadVerts[q * 4 + 3];
+                IntArrayList left = edges.get(edgeKey(positions, a * 3));
+                IntArrayList right = edges.get(edgeKey(positions, b * 3));
+                if (left.size() == 2 && right.size() == 2) {
+                    continue;
+                }
+                int bottom = (int) positions[c * 3 + 1];
+                int top = (int) positions[a * 3 + 1];
+                // 已登记的首尾点之间只接受其他侧墙的端点，接触和分离的边都不分片。
+                int leftFrom = Arrays.binarySearch(left.elements(), 0, left.size(), bottom) + 1;
+                int leftTo = Arrays.binarySearch(left.elements(), 0, left.size(), top);
+                int rightFrom = Arrays.binarySearch(right.elements(), 0, right.size(), bottom) + 1;
+                int rightTo = Arrays.binarySearch(right.elements(), 0, right.size(), top);
+                if (leftFrom == leftTo && rightFrom == rightTo) {
+                    continue;
+                }
+                if (indices == null) {
+                    indices = new IntArrayList(quadCount * 4);
+                    slots = new IntArrayList(quadCount);
+                }
+                indices.addElements(indices.size(), quadVerts, unchangedFrom * 4, (q - unchangedFrom) * 4);
+                slots.addElements(slots.size(), quadSlots, unchangedFrom, q - unchangedFrom);
+                unchangedFrom = q + 1;
+
+                int firstLeft = vertexCount;
+                addEdgeVertices(a, left, leftFrom, leftTo);
+                int firstRight = vertexCount;
+                addEdgeVertices(b, right, rightFrom, rightTo);
+                int lastLeft = firstLeft == firstRight ? d : firstRight - 1;
+                int lastRight = firstRight == vertexCount ? b : firstRight;
+                int slot = quadSlots[q];
+                // 沿原来的 a–c 对角线分开两侧。只有各自竖边上的断点会参与分片。
+                addQuad(indices, slots, slot, a, lastRight, c, lastLeft);
+                addFan(indices, slots, slot, a, b, vertexCount - 1, firstRight - 1, -1);
+                addFan(indices, slots, slot, c, d, firstLeft, firstRight, 1);
             }
-            if ((vertexCount + 4) * 2 > cellCenters.length) {
-                cellCenters = grow(cellCenters, cellCenters.length * 2);
+            if (indices == null) {
+                return 0;
             }
-            if (vertexCount + 4 > cellHashes.length) {
-                cellHashes = grow(cellHashes, cellHashes.length * 2);
+            indices.addElements(indices.size(), quadVerts, unchangedFrom * 4, (quadCount - unchangedFrom) * 4);
+            slots.addElements(slots.size(), quadSlots, unchangedFrom, quadCount - unchangedFrom);
+            int added = slots.size() - quadCount;
+            quadCount = slots.size();
+            quadVerts = indices.elements();
+            quadSlots = slots.elements();
+            return added;
+        }
+
+        private void addEdgeVertices(int source, IntArrayList heights, int from, int to) {
+            ensureVertices(vertexCount + to - from);
+            for (int i = from; i < to; i++) {
+                int v = vertexCount++;
+                positions[v * 3] = positions[source * 3];
+                positions[v * 3 + 1] = heights.getInt(i);
+                positions[v * 3 + 2] = positions[source * 3 + 2];
+                colors[v] = colors[source];
+                cellCenters[v * 2] = cellCenters[source * 2];
+                cellCenters[v * 2 + 1] = cellCenters[source * 2 + 1];
+                cellHashes[v] = cellHashes[source];
             }
+        }
+
+        private static void addFan(IntArrayList indices, IntArrayList slots, int slot,
+                                   int anchor, int start, int cut, int end, int step) {
+            // 两个同向三角形可共用一个四边形。剩一个时重复末点只产生零面积三角形。
+            while (cut != end) {
+                int next = cut + step;
+                int last = next == end ? cut : next;
+                addQuad(indices, slots, slot, anchor, start, cut, last);
+                start = last;
+                cut = last + step;
+            }
+        }
+
+        private static void addQuad(IntArrayList indices, IntArrayList slots, int slot, int a, int b, int c, int d) {
+            indices.add(a);
+            indices.add(b);
+            indices.add(c);
+            indices.add(d);
+            slots.add(slot);
         }
 
         void ensureQuad() {

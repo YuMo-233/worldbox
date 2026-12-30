@@ -126,6 +126,7 @@ public final class VoxelTerrainMap {
 
         emitLayer(builder, surface, map, true, cameraX, cameraZ, counters);
         emitLayer(builder, surface, map, false, cameraX, cameraZ, counters);
+        counters.walls += builder.alignWallEdges();
         buildSolidSkirt(builder, surface);
         FarGeometry solid = builder.solid();
         // 盘外不是黑虚空了，是棋盘外围一圈回字形的海（§3.9）：高度只跟 seaLevel 有关，
@@ -234,8 +235,8 @@ public final class VoxelTerrainMap {
                         float edgeZ1 = xSide ? z + end : fz1;
                         float tone = (xSide ? VoxelStyle.SIDE_X : VoxelStyle.SIDE_Z) * sun;
                         int color = VoxelStyle.ofRgb(baseRgb, tone);
-                        builder.quad(x, z, wallFace(s, edgeX, edgeZ, edgeX1, edgeZ1, h, neighbor),
-                                color, color, color, color, centerX, centerZ, hash);
+                        builder.wall(x, z, wallFace(s, edgeX, edgeZ, edgeX1, edgeZ1, h, neighbor),
+                                color, centerX, centerZ, hash);
                         counters.walls++;
                         if (fine && outsideFine) {
                             // 细层边界再往下多拉一截侧裙，把细/粗落差整个遮住。

@@ -61,8 +61,10 @@ class VoxelTerrainWallTest {
         assertEquals(65.0f, topY(mesh, 516, 532, 4));
         assertEquals(65, VoxelTerrainMap.neighborHeight(surface, 520, 532, 4, 4, SIDE_X_NEG));
         assertTrue(VoxelTerrainMap.wallsAt(surface, 520, 532, 4, 4, true)[SIDE_X_NEG]);
-        assertFace(mesh, 520, 532, 4, SIDE_X_NEG,
-                new float[]{520, 69, 536, 520, 69, 532, 520, 65, 532, 520, 65, 536});
+        List<Quad> negativeX = quads(mesh, 520, 532, 4, SIDE_X_NEG);
+        assertEquals(2, negativeX.size());
+        assertSplitFace(negativeX,
+                new float[]{520, 69, 536, 520, 69, 532, 520, 65, 532, 520, 65, 536}, 66, true);
 
         assertEquals(65, surface.height(520, 531));
         assertEquals(71.0f, topY(mesh, 520, 528, 4));
@@ -92,6 +94,35 @@ class VoxelTerrainWallTest {
         assertFalse(VoxelTerrainMap.wallsAt(surface, 41, 511, 1, 1, true)[SIDE_Z_POS]);
         assertTrue(quads(mesh, 8, 41, 1, SIDE_X_NEG).isEmpty());
         assertTrue(quads(mesh, 41, 511, 1, SIDE_Z_POS).isEmpty());
+    }
+
+    @Test
+    void alignsOnlyTheSharedVerticalEdgeAcrossMeshRegions() {
+        VoxelMeshBuilder builder = new VoxelMeshBuilder(512);
+        float[] longWall = VoxelTerrainMap.wallFace(SIDE_X_POS, 252, 252, 256, 256, 82, 67);
+        float[] shortWall = VoxelTerrainMap.wallFace(SIDE_X_POS, 252, 256, 256, 260, 82, 81);
+        float[] disjoint = VoxelTerrainMap.wallFace(SIDE_X_NEG, 256, 256, 260, 260, 66, 65);
+        int color = 0xff443322;
+        builder.wall(252, 252, longWall, color, 254, 254, 0.25f);
+        builder.wall(252, 256, shortWall, color, 254, 258, 0.75f);
+        builder.wall(256, 256, disjoint, color, 258, 258, 0.5f);
+        assertEquals(1, builder.alignWallEdges());
+
+        FarRegionMesh[] regions = builder.regions();
+        FarRegionMesh longer = regions[0];
+        assertEquals(5, longer.vertexCount());
+        assertEquals(2, longer.quadCount());
+        assertArrayEquals(new int[]{0, 4, 2, 3, 0, 1, 4, 4}, longer.quadVerts);
+        assertSplitFace(List.of(readQuad(longer, 0), readQuad(longer, 4)), longWall, 81, false);
+        assertArrayEquals(new int[]{0, 0}, longer.quadChunkSlot);
+        assertEquals(color, longer.colors[4]);
+        assertEquals(254.0f, longer.cellCenters[8]);
+        assertEquals(254.0f, longer.cellCenters[9]);
+        assertEquals(0.25f, longer.cellHashes[4]);
+        assertArrayEquals(shortWall, readQuad(regions[2], 0).positions());
+        assertEquals(1, regions[2].quadCount());
+        assertArrayEquals(disjoint, readQuad(regions[3], 0).positions());
+        assertEquals(1, regions[3].quadCount());
     }
 
     @Test
@@ -136,7 +167,8 @@ class VoxelTerrainWallTest {
         assertEquals((float) top, topY(mesh, x, z, width));
         assertTrue(VoxelTerrainMap.wallsAt(mesh.surface(), x, z, width, width, false)[side]);
         List<Quad> walls = quads(mesh, x, z, width, side);
-        assertEquals(7, walls.size());
+        assertEquals(9, walls.size());
+        int wallIndex = 0;
         for (int offset = 0; offset < width; offset++) {
             boolean xSide = side == SIDE_X_POS;
             int edgeX = xSide ? x : x + offset;
@@ -149,10 +181,16 @@ class VoxelTerrainWallTest {
             if (offset > 0) {
                 int endX = xSide ? x + width : edgeX + 1;
                 int endZ = xSide ? edgeZ + 1 : z + width;
-                assertArrayEquals(VoxelTerrainMap.wallFace(side, edgeX, edgeZ, endX, endZ, top, bottoms[offset]),
-                        walls.get(offset - 1).positions());
+                float[] face = VoxelTerrainMap.wallFace(side, edgeX, edgeZ, endX, endZ, top, bottoms[offset]);
+                if (offset == 1 || offset == 3) {
+                    assertSplitFace(walls.subList(wallIndex, wallIndex + 2), face, bottoms[2], offset == 3);
+                    wallIndex += 2;
+                } else {
+                    assertArrayEquals(face, walls.get(wallIndex++).positions());
+                }
             }
         }
+        assertEquals(walls.size(), wallIndex);
     }
 
     private static float topY(VoxelTerrainMap.Built mesh, int x, int z, int width) {
@@ -167,6 +205,19 @@ class VoxelTerrainWallTest {
         assertArrayEquals(expected, walls.getFirst().positions());
     }
 
+    private static void assertSplitFace(List<Quad> walls, float[] original, float splitY, boolean left) {
+        float[] main = original.clone();
+        main[left ? 10 : 4] = splitY;
+        float[] fan = left
+                ? new float[]{original[6], original[7], original[8], original[9], original[10], original[11],
+                    original[0], splitY, original[2], original[0], splitY, original[2]}
+                : new float[]{original[0], original[1], original[2], original[3], original[4], original[5],
+                    original[3], splitY, original[5], original[3], splitY, original[5]};
+        assertArrayEquals(main, walls.getFirst().positions());
+        assertArrayEquals(fan, walls.getLast().positions());
+        assertEquals(walls.getFirst().color(), walls.getLast().color());
+    }
+
     private static List<Quad> quads(VoxelTerrainMap.Built mesh, int x, int z, int width, int face) {
         List<Quad> matches = new ArrayList<>();
         for (FarRegionMesh region : mesh.regions()) {
@@ -176,18 +227,23 @@ class VoxelTerrainWallTest {
                         || region.cellCenters[first * 2 + 1] != z + width * 0.5f) {
                     continue;
                 }
-                float[] positions = new float[12];
-                for (int vertex = 0; vertex < 4; vertex++) {
-                    int index = region.quadVerts[offset + vertex];
-                    System.arraycopy(region.positions, index * 3, positions, vertex * 3, 3);
-                }
-                int shape = region.cellHashes[first] == SeamMask.WATER ? WATER : direction(positions);
+                Quad quad = readQuad(region, offset);
+                int shape = region.cellHashes[first] == SeamMask.WATER ? WATER : direction(quad.positions());
                 if (shape == face) {
-                    matches.add(new Quad(positions, region.colors[first]));
+                    matches.add(quad);
                 }
             }
         }
         return matches;
+    }
+
+    private static Quad readQuad(FarRegionMesh region, int offset) {
+        float[] positions = new float[12];
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int index = region.quadVerts[offset + vertex];
+            System.arraycopy(region.positions, index * 3, positions, vertex * 3, 3);
+        }
+        return new Quad(positions, region.colors[region.quadVerts[offset]]);
     }
 
     private static int direction(float[] positions) {
@@ -195,9 +251,13 @@ class VoxelTerrainWallTest {
             return GROUND;
         }
         if (positions[0] == positions[6]) {
-            return positions[5] > positions[2] ? SIDE_X_POS : SIDE_X_NEG;
+            float normalX = (positions[4] - positions[1]) * (positions[8] - positions[2])
+                    - (positions[5] - positions[2]) * (positions[7] - positions[1]);
+            return normalX > 0 ? SIDE_X_POS : SIDE_X_NEG;
         }
-        return positions[3] < positions[0] ? SIDE_Z_POS : SIDE_Z_NEG;
+        float normalZ = (positions[3] - positions[0]) * (positions[7] - positions[1])
+                - (positions[4] - positions[1]) * (positions[6] - positions[0]);
+        return normalZ > 0 ? SIDE_Z_POS : SIDE_Z_NEG;
     }
 
     private record Quad(float[] positions, int color) {}
