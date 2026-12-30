@@ -215,9 +215,10 @@ public final class OverlayRefreshQueue {
         }
         if (async) {
             IN_FLIGHT.set(true);
+            var prepare = SandboxHeightmapSender.prepareLater(sandbox);
             WORKER.execute(() -> {
                 try {
-                    READY.set(SandboxHeightmapSender.prepare(sandbox));
+                    READY.set(prepare.get());
                 } catch (RuntimeException error) {
                     WorldBoxMod.LOGGER.error("[worldbox] 远景高度图后台重算失败", error);
                 } finally {
@@ -292,7 +293,6 @@ public final class OverlayRefreshQueue {
     /** 世界停了：清状态（后台线程保留，daemon）。 */
     public static void reset() {
         READY.set(null);
-        IN_FLIGHT.set(false);
         rects.clear();
         allDirty = false;
         lastFlushAt = 0L;

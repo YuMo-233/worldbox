@@ -247,9 +247,7 @@ public final class SandboxLevels {
             BUILT.put(server, terrainSeed);
             CityBuilder.onLevelReplaced(server, !folder.isEmpty());
             OverlayRefreshQueue.reset();
-            // 换了一层新地形：高度图缓存只按边长/海平面记，不认种子，不清就会把上一张图的
-            // 高度当成这一张（远景网格、模拟地形、建城点全跟着错）。缓存只在服务启动时清过，
-            // 重建这条路必须自己清。
+            // 换局时立即清掉上一层的高度图，让排队的压缩任务也一并失效。
             SandboxHeightmapSender.invalidateCache();
             LOGGER.info("[worldbox] 沙盘已重建：种子 {}，目录 {}", terrainSeed, dir);
             wipeStale(server);

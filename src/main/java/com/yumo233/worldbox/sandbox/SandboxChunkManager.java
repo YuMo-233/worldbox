@@ -83,6 +83,7 @@ public final class SandboxChunkManager {
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
+        SandboxHeightmapSender.invalidateCache();
         reset();
     }
 

@@ -15,22 +15,18 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
- * 服务端把沙盘高度图发给客户端：{@code /worldbox enter} 时算一次、压缩一次、分片发一次。
- *
- * <p>高度图是确定性算出来的（同一个世界每次进同一个结果），所以按 {@code (size, seaLevel)}
- * 缓存，玩家反复进出沙盘只算一次；世界重启时清缓存。</p>
+ * 服务端把沙盘高度图分片发给客户端，同一版地形共享整图压缩结果。
+ * 基础地形按沙盘层、边长和海平面缓存，装饰层有变化时换一版。
  *
  * <p>M5 加了一层「地形改造补丁」：上帝工具（{@link com.yumo233.worldbox.god.SculptService}）
  * 捏过地形之后，往 {@link #setColumnOverride} 注册一个按列覆盖地表高度的回调，缓存里的
@@ -39,26 +35,22 @@ import java.util.function.Supplier;
  */
 public final class SandboxHeightmapSender {
     private static final AtomicInteger TRANSFER_IDS = new AtomicInteger();
-    /** 补丁版本号：地形每改一次就 +1，装饰过的地图按它失效重算。 */
-    private static final AtomicLong OVERLAY_VERSION = new AtomicLong();
     private static final Object CACHE_LOCK = new Object();
+    private static final HeightmapCompression COMPRESSION = new HeightmapCompression();
+    private static ServerLevel cachedLevel;
+    private static long cacheEpoch;
     private static int cachedSize = -1;
     private static int cachedSeaLevel = -1;
     private static SandboxHeightmap cached;
 
-    private static volatile ColumnOverride columnOverride;
-    private static volatile ColumnPlate cityPlate;
-    private static long decoratedVersion = -1;
+    private static ColumnOverride columnOverride;
+    private static ColumnPlate cityPlate;
     private static SandboxHeightmap decoratedBase;
     private static SandboxHeightmap decorated;
     /** 装饰层的工作数组：{@link #decorated} 与它们共用同一份数据，增量刷新就地改。 */
     private static short[] decoratedTops;
     private static byte[] decoratedColors;
     private static byte[] decoratedOverrides;
-    /** 装饰层沿用的群系 tint 工作数组（和生成器图同一份，重采时整组换掉）。 */
-    private static byte[] decoratedBiomeIndex;
-    private static int[] decoratedBiomeGrass;
-    private static int[] decoratedBiomeFoliage;
 
     /** 覆盖 id 缓存的边长（跟装饰层同一张图）。 */
     private static int overrideSize;
@@ -103,14 +95,18 @@ public final class SandboxHeightmapSender {
 
     /** 注册/替换地形补丁。传 {@code null} 取消。 */
     public static void setColumnOverride(ColumnOverride override) {
-        columnOverride = override;
-        bumpOverlayVersion();
+        synchronized (CACHE_LOCK) {
+            columnOverride = override;
+            clearDecoration();
+        }
     }
 
     /** 注册/替换城市地坪那一条。传 {@code null} 取消。 */
     public static void setCityPlate(ColumnPlate plate) {
-        cityPlate = plate;
-        bumpOverlayVersion();
+        synchronized (CACHE_LOCK) {
+            cityPlate = plate;
+            clearDecoration();
+        }
     }
 
     /** 城市地坪补丁的版本号搓一下（内容改了但不想重建整图时用增量刷新，见 {@link #refreshColumns}）。 */
@@ -120,18 +116,18 @@ public final class SandboxHeightmapSender {
 
     /** 地形补丁变了：下次取图时重算装饰层。 */
     public static void bumpOverlayVersion() {
-        OVERLAY_VERSION.incrementAndGet();
         synchronized (CACHE_LOCK) {
-            decorated = null;
-            decoratedBase = null;
-            decoratedVersion = -1L;
-            decoratedTops = null;
-            decoratedColors = null;
-            decoratedOverrides = null;
-            decoratedBiomeIndex = null;
-            decoratedBiomeGrass = null;
-            decoratedBiomeFoliage = null;
+            clearDecoration();
         }
+    }
+
+    private static void clearDecoration() {
+        COMPRESSION.clear();
+        decorated = null;
+        decoratedBase = null;
+        decoratedTops = null;
+        decoratedColors = null;
+        decoratedOverrides = null;
     }
 
     /**
@@ -152,9 +148,7 @@ public final class SandboxHeightmapSender {
         if (sandbox == null || map == null || player == null) {
             return null;
         }
-        List<ServerPlayer> players = new ArrayList<>(1);
-        players.add(player);
-        return sendMap(sandbox, map, players);
+        return sendMap(sandbox, map, List.of(player));
     }
 
     /**
@@ -170,20 +164,18 @@ public final class SandboxHeightmapSender {
 
     /** 当前整块棋盘的高度图（生成器结果 + 地形改造补丁）。 */
     public static SandboxHeightmap map(ServerLevel sandbox) {
-        int size = SandboxParams.get().size();
-        int seaLevel = SandboxParams.get().seaLevel();
-        SandboxHeightmap base = cacheGet(size, seaLevel,
-                () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
-        if (!base.hasBiomeTint() && SandboxBiomeTints.canSample(sandbox)) {
-            SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(sandbox, base);
-            if (sample != null) {
-                base = base.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
-                synchronized (CACHE_LOCK) {
+        synchronized (CACHE_LOCK) {
+            SandboxHeightmap base = baseMap(sandbox);
+            if (!base.hasBiomeTint() && SandboxBiomeTints.canSample(sandbox)) {
+                SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(sandbox, base);
+                if (sample != null) {
+                    base = base.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
                     cached = base;
+                    clearDecoration();
                 }
             }
+            return decorate(sandbox, base);
         }
-        return decorate(sandbox, base);
     }
 
     /**
@@ -198,30 +190,50 @@ public final class SandboxHeightmapSender {
      * 装饰层照旧由 {@code DisasterService} 在灾害发生时报的 markRect / markColumns 增量补。</p>
      */
     public static SandboxHeightmap mapWithoutWorldReads(ServerLevel sandbox) {
-        int size = SandboxParams.get().size();
-        int seaLevel = SandboxParams.get().seaLevel();
-        SandboxHeightmap base = cacheGet(size, seaLevel,
-                () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
-        return decorate(sandbox, base, false);
+        synchronized (CACHE_LOCK) {
+            return decorate(sandbox, baseMap(sandbox), false);
+        }
     }
 
     /** 世界重启时清缓存（尺寸可能跟着配置变）。 */
     public static void invalidateCache() {
         synchronized (CACHE_LOCK) {
-            cached = null;
-            cachedSize = -1;
-            cachedSeaLevel = -1;
-            decorated = null;
-            decoratedBase = null;
-            decoratedVersion = -1L;
-            decoratedTops = null;
-            decoratedColors = null;
-            decoratedOverrides = null;
-            decoratedBiomeIndex = null;
-            decoratedBiomeGrass = null;
-            decoratedBiomeFoliage = null;
-            clearOverrideCache();
+            resetCache();
         }
+    }
+
+    private static void resetCache() {
+        cacheEpoch++;
+        cachedLevel = null;
+        cached = null;
+        cachedSize = -1;
+        cachedSeaLevel = -1;
+        clearDecoration();
+        clearOverrideCache();
+        RESEND_PENDING.set(false);
+        RESEND_READY.set(null);
+    }
+
+    private static boolean isCacheContext(ServerLevel sandbox, SandboxParams params) {
+        return cachedLevel == sandbox && cachedSize == params.size() && cachedSeaLevel == params.seaLevel();
+    }
+
+    private static void ensureCacheContext(ServerLevel sandbox) {
+        SandboxParams params = SandboxParams.get();
+        if (!isCacheContext(sandbox, params)) {
+            resetCache();
+            cachedLevel = sandbox;
+            cachedSize = params.size();
+            cachedSeaLevel = params.seaLevel();
+        }
+    }
+
+    private static SandboxHeightmap baseMap(ServerLevel sandbox) {
+        ensureCacheContext(sandbox);
+        if (cached == null) {
+            cached = SandboxHeightmapFactory.build(sandbox, cachedSize, cachedSeaLevel);
+        }
+        return cached;
     }
 
     /**
@@ -233,24 +245,13 @@ public final class SandboxHeightmapSender {
             return null;
         }
         synchronized (CACHE_LOCK) {
-            int size = SandboxParams.get().size();
-            int seaLevel = SandboxParams.get().seaLevel();
-            SandboxHeightmap base = cacheGet(size, seaLevel,
-                    () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
+            SandboxHeightmap base = baseMap(sandbox);
             SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(sandbox, base);
             if (sample == null) {
                 return null;
             }
             cached = base.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
-            decorated = null;
-            decoratedBase = null;
-            decoratedVersion = -1L;
-            decoratedTops = null;
-            decoratedColors = null;
-            decoratedOverrides = null;
-            decoratedBiomeIndex = sample.index();
-            decoratedBiomeGrass = sample.grass();
-            decoratedBiomeFoliage = sample.foliage();
+            clearDecoration();
             StringBuilder log = new StringBuilder();
             for (int i = 0; i < sample.grass().length && i < 8; i++) {
                 if (i > 0) {
@@ -266,44 +267,42 @@ public final class SandboxHeightmapSender {
 
     private static SendReport sendMap(ServerLevel sandbox, SandboxHeightmap map, List<ServerPlayer> players) {
         long encodeStart = System.nanoTime();
-        byte[] compressed = map.encode();
+        HeightmapCompression.Version version = null;
+        synchronized (CACHE_LOCK) {
+            if (isCacheContext(sandbox, SandboxParams.get()) && map == (decorated == null ? cached : decorated)) {
+                version = COMPRESSION.select(map);
+            }
+        }
+        HeightmapCompression.Encoded encoded = version == null
+                ? HeightmapCompression.encodeMap(map) : version.encode();
         long encodeNanos = System.nanoTime() - encodeStart;
+        return sendEncoded(encoded, players, true, encodeNanos);
+    }
 
-        int rawBytes = map.rawByteSize();
-        int partCount = Math.max(1, (compressed.length + SandboxHeightmapPayload.MAX_PART_BYTES - 1)
-                / SandboxHeightmapPayload.MAX_PART_BYTES);
+    private static SendReport sendEncoded(HeightmapCompression.Encoded encoded, List<ServerPlayer> players,
+                                          boolean sendTrees, long encodeNanos) {
+        int rawBytes = encoded.rawBytes();
+        int compressedBytes = encoded.bytes().length;
+        int maxPartBytes = SandboxHeightmapPayload.MAX_PART_BYTES;
+        int partCount = encoded.partCount(maxPartBytes);
         int transferId = TRANSFER_IDS.incrementAndGet();
         for (ServerPlayer player : players) {
             for (int i = 0; i < partCount; i++) {
-                int start = i * SandboxHeightmapPayload.MAX_PART_BYTES;
-                int end = Math.min(compressed.length, start + SandboxHeightmapPayload.MAX_PART_BYTES);
-                byte[] part = new byte[end - start];
-                System.arraycopy(compressed, start, part, 0, part.length);
                 PacketDistributor.sendToPlayer(player,
-                        new SandboxHeightmapPayload(transferId, i, partCount, compressed.length, part));
+                        new SandboxHeightmapPayload(transferId, i, partCount, compressedBytes,
+                                encoded.part(i, maxPartBytes)));
             }
             WorldBoxMod.LOGGER.info("[worldbox] 高度图发给 {}：{}×{}，原始 {} 字节 → 压缩 {} 字节（{}%，{} 片），传输号 {}",
-                    player.getGameProfile().getName(), map.size(), map.size(), rawBytes, compressed.length,
+                    player.getGameProfile().getName(), encoded.size(), encoded.size(), rawBytes, compressedBytes,
                     rawBytes == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
-                            compressed.length * 100.0d / rawBytes), partCount, transferId);
+                            compressedBytes * 100.0d / rawBytes), partCount, transferId);
             // Item 332：高度图之后紧跟着整张真实树位置表；客户端收到把精灵层对齐到同一批坐标。
-            SandboxTreeIndex.sendAll(player);
-        }
-        return new SendReport(map.size(), map.seaLevel(), rawBytes, compressed.length, partCount,
-                transferId, players.size(), 0L, encodeNanos);
-    }
-
-    private static SandboxHeightmap cacheGet(int size, int seaLevel, Supplier<SandboxHeightmap> factory) {
-        synchronized (CACHE_LOCK) {
-            if (cached != null && cachedSize == size && cachedSeaLevel == seaLevel) {
-                return cached;
+            if (sendTrees) {
+                SandboxTreeIndex.sendAll(player);
             }
-            SandboxHeightmap map = factory.get();
-            cached = map;
-            cachedSize = size;
-            cachedSeaLevel = seaLevel;
-            return cached;
         }
+        return new SendReport(encoded.size(), encoded.seaLevel(), rawBytes, compressedBytes, partCount,
+                transferId, players.size(), 0L, encodeNanos);
     }
 
     /**
@@ -332,7 +331,7 @@ public final class SandboxHeightmapSender {
     }
 
     /**
-     * 装饰层的唯一实现。
+     * 装饰层的唯一实现，由调用方持有 {@link #CACHE_LOCK}。
      *
      * @param readWorld 覆盖色要不要按列真读地表方块：{@code true} 读最新的；{@code false} 只抄
      *                  {@link #overrideIds} 里的旧值（一格方块都不读，缓存没算过就是 NONE）。
@@ -345,61 +344,57 @@ public final class SandboxHeightmapSender {
             WorldBoxMod.LOGGER.info("[worldbox] [far-override] 跳过装饰层：sculpt/city 均为 null，覆盖色一律 NONE");
             return base;
         }
-        long version = OVERLAY_VERSION.get();
-        synchronized (CACHE_LOCK) {
-            if (decorated != null && decoratedBase == base && decoratedVersion == version) {
-                return decorated;
-            }
-            short[] topSolid = new short[base.cellCount()];
-            byte[] colors = new byte[base.cellCount()];
-            int size = base.size();
-            int seaLevel = base.seaLevel();
-            int width = size;
-            ensureOverrideCache(size);
-            byte[] overrides = new byte[base.cellCount()];
-            // 覆盖 id 这一项是唯一会读方块的：readWorld 为 false 时一律抄缓存旧值，一格方块都不碰。
-            // （缓存被 invalidateSurfaceOverrides 作废时只清「算过没」，旧值仍在；没算过的就是 0 = NONE。）
-            int coalCount = 0;
-            int blightCount = 0;
-            for (int z = 0; z < size; z++) {
-                int row = z * width;
-                for (int x = 0; x < size; x++) {
-                    int index = row + x;
-                    int sculptTop = sculpt == null ? -1 : sculpt.topSolid(sandbox, x, z);
-                    int plateDelta = city == null ? ColumnPlate.NO_PLATE : city.topDelta(sandbox, x, z);
-                    int top = resolveTop(base.topSolidAt(x, z), sculptTop, plateDelta);
-                    if (top < 0) {
-                        topSolid[index] = (short) base.topSolidAt(x, z);
-                        colors[index] = (byte) base.colorAt(x, z);
-                        overrides[index] = readWorld
-                                ? cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z)
-                                : overrideIds[index];
-                    } else {
-                        topSolid[index] = (short) top;
-                        colors[index] = overlayColor(sandbox, base, x, z, top);
-                        overrides[index] = readWorld
-                                ? cachedOverrideId(sandbox, index, x, top, z)
-                                : overrideIds[index];
-                    }
-                    if (overrides[index] == VoxelSurfaceOverride.COAL) {
-                        coalCount++;
-                    } else if (overrides[index] == VoxelSurfaceOverride.BLIGHT) {
-                        blightCount++;
-                    }
-                }
-            }
-            if (coalCount > 0 || blightCount > 0) {
-                WorldBoxMod.LOGGER.info("[worldbox] [far-override] 装饰层重算：COAL={} 列，BLIGHT={} 列（共 {} 列）",
-                        coalCount, blightCount, base.cellCount());
-            }
-            decoratedTops = topSolid;
-            decoratedColors = colors;
-            decoratedOverrides = overrides;
-            decorated = tinted(base, new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides));
-            decoratedBase = base;
-            decoratedVersion = version;
+        if (decorated != null && decoratedBase == base) {
             return decorated;
         }
+        short[] topSolid = new short[base.cellCount()];
+        byte[] colors = new byte[base.cellCount()];
+        int size = base.size();
+        int seaLevel = base.seaLevel();
+        int width = size;
+        ensureOverrideCache(size);
+        byte[] overrides = new byte[base.cellCount()];
+        // 覆盖 id 这一项是唯一会读方块的：readWorld 为 false 时一律抄缓存旧值，一格方块都不碰。
+        // （缓存被 invalidateSurfaceOverrides 作废时只清「算过没」，旧值仍在；没算过的就是 0 = NONE。）
+        int coalCount = 0;
+        int blightCount = 0;
+        for (int z = 0; z < size; z++) {
+            int row = z * width;
+            for (int x = 0; x < size; x++) {
+                int index = row + x;
+                int sculptTop = sculpt == null ? -1 : sculpt.topSolid(sandbox, x, z);
+                int plateDelta = city == null ? ColumnPlate.NO_PLATE : city.topDelta(sandbox, x, z);
+                int top = resolveTop(base.topSolidAt(x, z), sculptTop, plateDelta);
+                if (top < 0) {
+                    topSolid[index] = (short) base.topSolidAt(x, z);
+                    colors[index] = (byte) base.colorAt(x, z);
+                    overrides[index] = readWorld
+                            ? cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z)
+                            : overrideIds[index];
+                } else {
+                    topSolid[index] = (short) top;
+                    colors[index] = overlayColor(sandbox, base, x, z, top);
+                    overrides[index] = readWorld
+                            ? cachedOverrideId(sandbox, index, x, top, z)
+                            : overrideIds[index];
+                }
+                if (overrides[index] == VoxelSurfaceOverride.COAL) {
+                    coalCount++;
+                } else if (overrides[index] == VoxelSurfaceOverride.BLIGHT) {
+                    blightCount++;
+                }
+            }
+        }
+        if (coalCount > 0 || blightCount > 0) {
+            WorldBoxMod.LOGGER.info("[worldbox] [far-override] 装饰层重算：COAL={} 列，BLIGHT={} 列（共 {} 列）",
+                    coalCount, blightCount, base.cellCount());
+        }
+        decoratedTops = topSolid;
+        decoratedColors = colors;
+        decoratedOverrides = overrides;
+        decorated = tinted(base, new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides));
+        decoratedBase = base;
+        return decorated;
     }
 
     /**
@@ -518,8 +513,8 @@ public final class SandboxHeightmapSender {
     /**
      * 只重算给定矩形里的列（城市地坪刷新走这条路，绝不做整图 1024×1024 重算）。
      *
-     * <p>就地改装饰层数组，超时（{@code deadlineNanos}）就收手，下一 tick 从上次停的地方接着算；
-     * 全部算完才把 {@link #decorated} 换成新的包装对象（数组是同一份，换壳不费时）。</p>
+     * <p>数组就地改，每次有变化就发布新的包装对象。超时（{@code deadlineNanos}）时，
+     * 这一步已经更新的列也属于新版本。</p>
      *
      * @return true = 这一批矩形都算完了
      */
@@ -536,23 +531,22 @@ public final class SandboxHeightmapSender {
         if (rects == null || rects.isEmpty()) {
             return Refresh.NONE;
         }
-        ColumnOverride sculpt = columnOverride;
-        ColumnPlate city = cityPlate;
         synchronized (CACHE_LOCK) {
+            ensureCacheContext(sandbox);
+            ColumnOverride sculpt = columnOverride;
+            ColumnPlate city = cityPlate;
             SandboxHeightmap base = decoratedBase;
             short[] tops = decoratedTops;
             byte[] colors = decoratedColors;
             byte[] overrides = decoratedOverrides;
             if (base == null || tops == null || colors == null || overrides == null) {
                 // 还没有装饰层（没人取过图）：直接走整图那一遍，反正只发生一次。
-                SandboxHeightmap star = cacheGet(SandboxParams.get().size(), SandboxParams.get().seaLevel(),
-                        () -> SandboxHeightmapFactory.build(sandbox, SandboxParams.get().size(),
-                                SandboxParams.get().seaLevel()));
+                SandboxHeightmap star = baseMap(sandbox);
                 decorate(sandbox, star);
                 return new Refresh(true, star.cellCount(), 0, 0);
             }
             int size = base.size();
-            int seaLevel = base.seaLevel();
+            boolean changed = false;
             for (int[] rect : rects) {
                 int minX = Math.max(0, rect[0]);
                 int minZ = Math.max(0, rect[1]);
@@ -565,104 +559,83 @@ public final class SandboxHeightmapSender {
                         int sculptTop = sculpt == null ? -1 : sculpt.topSolid(sandbox, x, z);
                         int plateDelta = city == null ? ColumnPlate.NO_PLATE : city.topDelta(sandbox, x, z);
                         int top = resolveTop(base.topSolidAt(x, z), sculptTop, plateDelta);
-                        if (top < 0) {
-                            tops[index] = (short) base.topSolidAt(x, z);
-                            colors[index] = (byte) base.colorAt(x, z);
-                            overrides[index] = cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z);
-                        } else {
-                            tops[index] = (short) top;
-                            colors[index] = overlayColor(sandbox, base, x, z, top);
-                            overrides[index] = cachedOverrideId(sandbox, index, x, top, z);
+                        int nextTop = top < 0 ? base.topSolidAt(x, z) : top;
+                        byte nextColor = top < 0 ? (byte) base.colorAt(x, z) : overlayColor(sandbox, base, x, z, top);
+                        byte nextOverride = cachedOverrideId(sandbox, index, x, nextTop, z);
+                        if (tops[index] != (short) nextTop || colors[index] != nextColor
+                                || overrides[index] != nextOverride) {
+                            if (!changed) {
+                                COMPRESSION.clear();
+                                changed = true;
+                            }
+                            tops[index] = (short) nextTop;
+                            colors[index] = nextColor;
+                            overrides[index] = nextOverride;
                         }
                     }
                     if (System.nanoTime() > deadlineNanos) {
-                        decorated = tinted(base, new SandboxHeightmap(size, seaLevel, tops, colors, overrides));
+                        if (changed) {
+                            decorated = tinted(base, new SandboxHeightmap(size, base.seaLevel(), tops, colors, overrides));
+                        }
                         return new Refresh(false, 0, 0, 0);
                     }
                 }
             }
+            if (changed) {
+                decorated = tinted(base, new SandboxHeightmap(size, base.seaLevel(), tops, colors, overrides));
+            }
             int[] counted = countOverrides(overrides, rects, size);
-            decorated = tinted(base, new SandboxHeightmap(size, seaLevel, tops, colors, overrides));
             return new Refresh(true, counted[0], counted[1], counted[2]);
         }
     }
 
-    /**
-     * 后台线程用：把当前装饰层快照出来并压成字节（压缩在 worker 上做，服务端线程只换结果）。
-     *
-     * <p>此方法不碰世界，只读缓存数组，所以可以离开服务端线程调用；
-     * 用 {@code synchronized(CACHE_LOCK)} 保证拿到的是同一刻的一致快照。</p>
-     */
-    public static Prepared prepare(ServerLevel sandbox) {
-        int size;
-        int seaLevel;
-        short[] tops;
-        byte[] colors;
-        byte[] overrides;
-        byte[] biomeIndex;
-        int[] biomeGrass;
-        int[] biomeFoliage;
+    /** 在提交后台任务时记下当前沙盘。换局后，排队中的旧任务直接结束。 */
+    public static Supplier<Prepared> prepareLater(ServerLevel sandbox) {
         synchronized (CACHE_LOCK) {
-            SandboxHeightmap map = map(sandbox);
-            size = map.size();
-            seaLevel = map.seaLevel();
-            tops = decoratedTops != null ? decoratedTops.clone() : null;
-            colors = decoratedColors != null ? decoratedColors.clone() : null;
-            overrides = decoratedOverrides != null ? decoratedOverrides.clone() : null;
-            biomeIndex = map.copyBiomeIndex();
-            biomeGrass = map.copyBiomeGrass();
-            biomeFoliage = map.copyBiomeFoliage();
-            if (tops == null || colors == null || overrides == null) {
-                // 没有任何补丁（decorate 直接返回生成器图）：照样复制一份再压。
-                tops = new short[map.cellCount()];
-                colors = new byte[map.cellCount()];
-                overrides = new byte[map.cellCount()];
-                for (int z = 0; z < size; z++) {
-                    for (int x = 0; x < size; x++) {
-                        tops[z * size + x] = (short) map.topSolidAt(x, z);
-                        colors[z * size + x] = (byte) map.colorAt(x, z);
-                        overrides[z * size + x] = (byte) map.overrideAt(x, z);
-                    }
-                }
-            }
+            ensureCacheContext(sandbox);
+            long epoch = cacheEpoch;
+            return () -> prepare(sandbox, epoch);
         }
-        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors, overrides,
-                biomeIndex, biomeGrass, biomeFoliage);
-        long encodeStart = System.nanoTime();
-        byte[] compressed = snapshot.encode();
-        long encodeNanos = System.nanoTime() - encodeStart;
-        int partCount = Math.max(1, (compressed.length + SandboxHeightmapPayload.MAX_PART_BYTES - 1)
-                / SandboxHeightmapPayload.MAX_PART_BYTES);
-        return new Prepared(size, seaLevel, snapshot.rawByteSize(), compressed, partCount,
-                TRANSFER_IDS.incrementAndGet(), encodeNanos);
     }
 
-    /** 服务端线程用：把 {@link #prepare} 压好的字节分片发给沙盘里的所有玩家。 */
+    /** 供同步刷新调用，和后台任务复用同一版压缩结果。 */
+    public static Prepared prepare(ServerLevel sandbox) {
+        return prepareLater(sandbox).get();
+    }
+
+    private static Prepared prepare(ServerLevel sandbox, long epoch) {
+        long encodeStart;
+        HeightmapCompression.Version version;
+        synchronized (CACHE_LOCK) {
+            if (cacheEpoch != epoch || !isCacheContext(sandbox, SandboxParams.get())) {
+                return null;
+            }
+            SandboxHeightmap current = map(sandbox);
+            encodeStart = System.nanoTime();
+            version = COMPRESSION.select(current);
+        }
+        HeightmapCompression.Encoded encoded = version.encode();
+        long encodeNanos = System.nanoTime() - encodeStart;
+        synchronized (CACHE_LOCK) {
+            return COMPRESSION.isCurrent(version) ? new Prepared(version, encoded, encodeNanos) : null;
+        }
+    }
+
+    /** 服务端线程用：只发送仍属于当前地形版本的后台产物。 */
     public static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared) {
+        return sendPrepared(sandbox, prepared, false);
+    }
+
+    private static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared, boolean sendTrees) {
         if (sandbox == null || prepared == null) {
             return null;
         }
-        List<ServerPlayer> players = List.copyOf(sandbox.players());
-        for (ServerPlayer player : players) {
-            for (int i = 0; i < prepared.partCount(); i++) {
-                int start = i * SandboxHeightmapPayload.MAX_PART_BYTES;
-                int end = Math.min(prepared.compressed().length, start + SandboxHeightmapPayload.MAX_PART_BYTES);
-                byte[] part = new byte[end - start];
-                System.arraycopy(prepared.compressed(), start, part, 0, part.length);
-                PacketDistributor.sendToPlayer(player,
-                        new SandboxHeightmapPayload(prepared.transferId(), i, prepared.partCount(),
-                                prepared.compressed().length, part));
+        synchronized (CACHE_LOCK) {
+            if (!isCacheContext(sandbox, SandboxParams.get()) || !COMPRESSION.isCurrent(prepared.version)) {
+                return null;
             }
-            WorldBoxMod.LOGGER.info("[worldbox] 高度图发给 {}：{}×{}，原始 {} 字节 → 压缩 {} 字节（{}%，{} 片），传输号 {}",
-                    player.getGameProfile().getName(), prepared.size(), prepared.size(), prepared.rawBytes(),
-                    prepared.compressed().length,
-                    prepared.rawBytes() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
-                            prepared.compressed().length * 100.0d / prepared.rawBytes()),
-                    prepared.partCount(), prepared.transferId());
         }
-        return new SendReport(prepared.size(), prepared.seaLevel(), prepared.rawBytes(),
-                prepared.compressed().length, prepared.partCount(), prepared.transferId(),
-                players.size(), 0L, prepared.encodeNanos());
+        return sendEncoded(prepared.encoded, List.copyOf(sandbox.players()), sendTrees, prepared.encodeNanos);
     }
 
     // ---------------------------------------------------------------- 后台重发
@@ -705,9 +678,10 @@ public final class SandboxHeightmapSender {
             return;
         }
         RESEND_PENDING.set(false);
+        Supplier<Prepared> prepare = prepareLater(sandbox);
         RESEND_WORKER.execute(() -> {
             try {
-                Prepared prepared = prepare(sandbox);
+                Prepared prepared = prepare.get();
                 if (prepared != null) {
                     RESEND_READY.set(prepared);
                 }
@@ -716,9 +690,6 @@ public final class SandboxHeightmapSender {
                 WorldBoxMod.LOGGER.warn("[worldbox] 高度图后台压缩失败，下个 tick 重试：{}", error.toString());
             } finally {
                 RESEND_IN_FLIGHT.set(false);
-                if (RESEND_PENDING.get()) {
-                    pumpResend(sandbox);
-                }
             }
         });
     }
@@ -733,13 +704,7 @@ public final class SandboxHeightmapSender {
         if (sandbox == null) {
             return;
         }
-        Prepared prepared = RESEND_READY.getAndSet(null);
-        if (prepared != null) {
-            sendPrepared(sandbox, prepared);
-            for (ServerPlayer player : sandbox.players()) {
-                SandboxTreeIndex.sendAll(player);
-            }
-        }
+        sendPrepared(sandbox, RESEND_READY.getAndSet(null), true);
         pumpResend(sandbox);
     }
 
@@ -780,8 +745,17 @@ public final class SandboxHeightmapSender {
     }
 
     /** 后台压好的高度图（{@link #prepare} 的产物）。 */
-    public record Prepared(int size, int seaLevel, int rawBytes, byte[] compressed, int partCount,
-                           int transferId, long encodeNanos) {}
+    public static final class Prepared {
+        private final HeightmapCompression.Version version;
+        private final HeightmapCompression.Encoded encoded;
+        private final long encodeNanos;
+
+        private Prepared(HeightmapCompression.Version version, HeightmapCompression.Encoded encoded, long encodeNanos) {
+            this.version = version;
+            this.encoded = encoded;
+            this.encodeNanos = encodeNanos;
+        }
+    }
 
     /**
      * 一次发送的信息，日志和调试用。

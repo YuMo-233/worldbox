@@ -146,9 +146,10 @@ public final class CityPlateRefresher {
             // 没有这道闸，旧结果会塞进 READY，被下一次 flushReady 不节流地发出去
             // （CityPlateGameTest 的节流断言就被这样撞红过：async 已关，READY 却凭空多了一条）。
             long epoch = EPOCH.get();
+            var prepare = SandboxHeightmapSender.prepareLater(sandbox);
             WORKER.execute(() -> {
                 try {
-                    SandboxHeightmapSender.Prepared prepared = SandboxHeightmapSender.prepare(sandbox);
+                    SandboxHeightmapSender.Prepared prepared = prepare.get();
                     if (EPOCH.get() == epoch) {
                         READY.set(prepared);
                     }

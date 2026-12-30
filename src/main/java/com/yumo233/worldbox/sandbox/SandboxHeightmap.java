@@ -198,6 +198,13 @@ public final class SandboxHeightmap {
                 biomeIndex, biomeGrass, biomeFoliage);
     }
 
+    /** 复制各段，让整图编码可以脱离原图工作数组的锁。 */
+    public SandboxHeightmap snapshot() {
+        return new SandboxHeightmap(size, seaLevel, topSolid.clone(), colors.clone(),
+                surfaceOverride == null ? null : surfaceOverride.clone(),
+                copyBiomeIndex(), copyBiomeGrass(), copyBiomeFoliage());
+    }
+
     /** 压缩前有多少字节（头部 + 每格 3 字节，版本 2 再加每格 1 字节覆盖 id）。G12 报数用。 */
     public int rawByteSize() {
         int perCell = this.surfaceOverride == null ? 3 : 4;
