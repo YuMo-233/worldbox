@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,6 +46,7 @@ public final class ArchigenxHouses {
     }
 
     private record Bay(int tier, int width, int depth, int door) {}
+    private static volatile BlockState[][] streetColumns;
     private static final ConcurrentHashMap<Integer, List<HouseAssembly.Cell>> HIDES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Bay, HouseAssembly> BAYS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, BuildingTemplate> TEMPLATES = new ConcurrentHashMap<>();
@@ -192,6 +194,7 @@ public final class ArchigenxHouses {
             BuildingTemplate result = new BuildingTemplate(id, json);
             TemplateFiles.validate(result);
             if (id.equals("timber") && json.has("hide")) readHides(json);
+            if (id.equals("azalea")) streetColumns = readStreet(result, json);
             return result;
         } catch (IOException e) {
             throw new IllegalStateException("住宅模板读取失败 " + path, e);
@@ -224,17 +227,28 @@ public final class ArchigenxHouses {
             }
             if (c.y() == 0 || (c.z() == back && !end && c.y() <= (width == 5 ? 2 : 1))) out.add(c);
         }
+        // 中跨脚杆与后围在原下摆位置换材，保留原来的落格顺序。
+        var lining = new HashMap<BlockPos, Integer>();
+        for (int i = 0; width < 5 && i < out.size(); i++) {
+            var c = out.get(i);
+            if (c.z() > 0) lining.put(new BlockPos(c.x(), c.y(), c.z()), i);
+        }
         for (int z = 0; z <= back; z++) {
             int section = z == 0 ? 0 : z == back ? 2 : 1;
             for (var c : strip) {
                 if (c.z() != section) continue;
                 int x = c.x() - frame.left();
+                var state = c.state();
                 // 偶数面宽的门可在两条中心线上，骨脊对门、红边对帘。
                 if (width == 4 && frame.left() == 2 && (c.x() == 1 || c.x() == 2)) {
                     x = 3 - c.x() - frame.left();
+                    if (state.getBlock() instanceof StairBlock) state = state.rotate(Rotation.CLOCKWISE_180);
                 }
                 if (x == 0 && c.y() < 2 && z <= 1) throw new IllegalStateException("皮帘遮挡入口");
-                out.add(new HouseAssembly.Cell(x, c.y(), z, c.state(), true, false));
+                Integer old = lining.remove(new BlockPos(x, c.y(), z));
+                var cell = new HouseAssembly.Cell(x, c.y(), z, state, old == null, false);
+                if (old == null) out.add(cell);
+                else out.set(old, cell);
             }
         }
         return new HouseAssembly(List.copyOf(out), frame.left(), frame.right(), frame.depth());
@@ -257,6 +271,57 @@ public final class ArchigenxHouses {
             }
             HIDES.put(width, List.copyOf(strip));
         }
+    }
+
+    /** 原库按宽度选整片立面。把三个单列样件作为一片读取，只替换入口所在墙面完整的补墙列。 */
+    private static BlockState[][] readStreet(BuildingTemplate base, JsonObject root) {
+        var sample = root.deepCopy();
+        sample.remove("facadeVariants");
+        sample.addProperty("width", 3);
+        sample.getAsJsonObject("parts").add("facade", root.getAsJsonArray("street"));
+        var sheet = new BuildingTemplate(base.id, sample);
+        TemplateFiles.validate(sheet);
+        BlockState[][] columns = new BlockState[4][base.height];
+        for (var raw : Assembly.sampleComponent(base, "wall")) {
+            if (raw.x == 0 && raw.z == 0) columns[0][raw.y] = Generator.previewState(raw);
+        }
+        for (var raw : Assembly.sampleComponent(sheet, "facade")) {
+            columns[1 + raw.x][raw.y] = Generator.previewState(raw);
+        }
+        for (var column : columns) {
+            for (var block : column) {
+                if (block == null || block.isAir()) throw new IllegalStateException("高邸窗件不完整");
+            }
+        }
+        return columns;
+    }
+
+    private static List<HouseAssembly.Cell> streetFront(HouseAssembly house, int index) {
+        var columns = streetColumns;
+        var original = columns[0];
+        int left = house.left(), width = left + 1 + house.right();
+        int[] matches = new int[width];
+        for (var c : house.cells()) {
+            if (c.z() != 0 || c.roof() || c.trim() || c.y() >= original.length) continue;
+            if (c.state().equals(original[c.y()])) matches[left + c.x()]++;
+        }
+        // 窄宅保留双窗，轮换低檐小窗与错层窗。宽面每隔一列留一道实柱。
+        int style = Math.floorMod(index, 3);
+        if (width <= 5 && style == 0) return house.cells();
+        var cells = new ArrayList<HouseAssembly.Cell>(house.cells().size());
+        for (var c : house.cells()) {
+            if (c.z() == 0 && c.x() != 0 && !c.roof() && !c.trim() && c.y() < original.length
+                    && matches[left + c.x()] == original.length) {
+                int part = style == 2 && c.x() < 0 ? 0 : style;
+                if (width > 5) {
+                    int neighbor = left + c.x() - Integer.signum(c.x());
+                    part = c.x() % 2 == 0 && matches[neighbor] == original.length ? 3 : 0;
+                }
+                if (part != 0) c = new HouseAssembly.Cell(c.x(), c.y(), 0, columns[part][c.y()], false, false);
+            }
+            cells.add(c);
+        }
+        return cells;
     }
 
     private static List<HouseAssembly> generate(long seed, String id) {
@@ -352,7 +417,8 @@ public final class ArchigenxHouses {
                 });
         Rotation turn = HouseAssembly.turn(out);
         List<HouseAssembly.Cell> placed = new ArrayList<>(assembly.cells().size());
-        for (var local : assembly.cells()) {
+        var cells = tier == 4 ? streetFront(assembly, plot.index()) : assembly.cells();
+        for (var local : cells) {
             var cell = local.rotate(turn);
             int x = plot.doorX() + cell.x(), z = plot.doorZ() + cell.z();
             int y = plot.floorY() + 1 + cell.y();

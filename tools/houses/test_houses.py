@@ -114,6 +114,10 @@ class TestHouseParts(unittest.TestCase):
             for z in range(-2, 1):
                 for x in (0, width - 1):
                     y = 0 if width == 5 else 1
+                    if width < 5 and z == -1:
+                        self.assertEqual(coords[x, 0, z], ["oak_log", {"axis": "y"}])
+                        self.assertEqual(coords[x, y, z], ["bone_block", {"axis": "z"}])
+                        continue
                     self.assertEqual(coords[x, y, z], ["oak_stairs", {"facing": "east" if not x else "west",
                         "shape": "straight", "half": "bottom", "waterlogged": "false"}])
                 self.assertEqual(coords[(width-1)//2, 3 if width == 5 else 2, z][1]["axis"], "z")
@@ -133,14 +137,61 @@ class TestHouseParts(unittest.TestCase):
         self.assertEqual(DESIGNS["azalea"]["wall"], ("~", "U", "g", "g", "V", "b"))
         self.assertEqual(DESIGNS["azalea"]["door"], ("~", "g", "=", "U", "D", "d"))
 
+    def test_street_windows(self):
+        tall = json.loads((RESOURCES / "azalea.json").read_text(encoding="utf-8"))
+        actual = {(x, y, z): (m, s) for x, y, z, m, s in tall["street"]}
+        self.assertEqual(len(tall["street"]), 18)
+        self.assertEqual(set(actual), {(x, y, 0) for x in range(3) for y in range(6)})
+        for item in blueprint("azalea")["library"]["street"]["ops"][0]["items"]:
+            m, s = actual[tuple(item["pos"])]
+            block, _, props = item["block"].partition("[")
+            self.assertEqual(m, block)
+            self.assertIn(m, ALLOWED["azalea"])
+            self.assertEqual(set(s), properties(m))
+            for token in props.rstrip("]").split(",") if props else []:
+                key, value = token.split("=")
+                self.assertEqual(s[key], value)
+            if m.endswith("_stairs"):
+                self.assertEqual((s["shape"], s["waterlogged"]), ("straight", "false"))
+        self.assertEqual({p for p, (m, _) in actual.items() if m == "glass"}, {(0, 2, 0), (1, 3, 0)})
+        for x, y in ((0, 2), (1, 3)):
+            self.assertEqual(actual[x, y-1, 0][1]["half"], "bottom")
+            self.assertEqual(actual[x, y+1, 0][1]["half"], "top")
+
+    def test_hide_lining_and_offset(self):
+        data = json.loads((RESOURCES / "timber.json").read_text(encoding="utf-8"))
+        for n in (3, 4):
+            cells = data["hide"][str(n)]
+            self.assertFalse(any(m == "red_wool" and z != 0 for x, y, z, m, s in cells))
+            for door in {1, n - 2}:
+                # 只覆盖原有的中跨下摆与背面低围，前披的开口、帘边均保持原位。
+                overlap = {(0, -1), (n-1, -1)} | {(x, -2) for x in range(1, n-1)}
+                self.assertEqual({x for x, y, z, m, s in cells if z == -2 and y == 1 and x in (1, n-2)},
+                                 {1, n-2})
+                self.assertEqual({(x, z) for x, y, z, m, s in cells if z < 0 and y == 0}, overlap)
+                for x, y, z, m, s in cells:
+                    if n == 4 and y == 2 and z < 0 and x == 2:
+                        self.assertEqual((m, s["facing"], s["half"]), ("oak_stairs", "west", "bottom"))
+                    inward = s.get("facing")
+                    if n == 4 and door == 2 and x in (1, 2):
+                        x = 3 - x
+                        if m.endswith("_stairs"):
+                            inward = {"east": "west", "west": "east"}[inward]
+                    if m.endswith("_stairs"):
+                        self.assertNotEqual(x, door)
+                        self.assertEqual(inward, "east" if x < door else "west")
+                    self.assertFalse(x == door and y < 2 and z in (0, -1))
+                    if x == door and y == 2 and z == 0:
+                        self.assertEqual(m, "bone_block")
+
     def test_batch_includes_every_width_once(self):
         with tempfile.TemporaryDirectory() as work:
             prepare(Path(work))
             rows = json.loads((Path(work)/"batch.json").read_text(encoding="utf-8"))["exports"]
-            self.assertEqual(len(rows), 24)
+            self.assertEqual(len(rows), 25)
             self.assertEqual({r["name"] for r in rows},
                              {f"{key}-{role}" for key in DESIGNS for role in DESIGNS[key]}
-                             | {"timber-hide3", "timber-hide4", "timber-hide5"})
+                             | {"timber-hide3", "timber-hide4", "timber-hide5", "azalea-street"})
 
 
 if __name__ == "__main__":

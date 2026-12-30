@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from recipes import DESIGNS, HIDE, STYLES, blueprint
+from recipes import DESIGNS, HIDE, STREET, STYLES, blueprint
 
 
 def save(path, doc):
@@ -83,12 +83,17 @@ def bake(work, out):
                 role = f"hide{w}"
                 data = json.loads((work / "exports" / f"{key}-{role}.json").read_text(encoding="utf-8"))
                 doc["hide"][str(w)] = decode(data, role, w, height)
+        if key == "azalea":
+            data = json.loads((work / "exports" / "azalea-street.json").read_text(encoding="utf-8"))
+            doc["street"] = decode(data, "street", len(STREET[0]), height)
         out.mkdir(parents=True, exist_ok=True)
         # 一格一行，方便审查状态差异。
         text = json.dumps(doc, ensure_ascii=False, indent=2)
-        for array in [*doc["parts"].values(), *doc["facadeVariants"].values(), *doc.get("hide", {}).values()]:
+        for array in [*doc["parts"].values(), *doc["facadeVariants"].values(),
+                      *doc.get("hide", {}).values(), doc.get("street", [])]:
             for cell in array:
-                verbose = json.dumps(cell, indent=2).replace("\n", "\n      ")
+                indent = "    " if array is doc.get("street") else "      "
+                verbose = json.dumps(cell, indent=2).replace("\n", "\n" + indent)
                 text = text.replace(verbose, json.dumps(cell, ensure_ascii=False))
         (out / f"{key}.json").write_bytes((text + "\n").encode("utf-8"))
 

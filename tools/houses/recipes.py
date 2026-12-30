@@ -55,15 +55,18 @@ DESIGNS = {
 }
 
 
+# 依次为低窗、高窗、宽宅窗间柱。面向北侧，保持六层等高，门柱仍由原库选定。
+STREET = ("u~U", "=Uq", "UgQ", "gVQ", "VQQ", "bbb")
+
 # 北向横断面。三段依次在门前、中跨、背面，沿脊复用中跨。点不出块。
-# 前披两脚覆盖低围。中段露出骨杆，四格前披的红边始终叠在非门列。
+# 前披两脚覆盖低围。中段用骨块表现浅皮，烟色木脚承托，四格前披的红边始终叠在非门列。
 HIDE = {
     3: (("...", ".B.", ">.<", ">.r"),
-        ("...", ".l.", ">.<", "..."),
-        ("...", ".B.", ">.<", "...")),
+        ("...", ".l.", "B.B", "O.O"),
+        ("...", ".|.", ">i<", ".-.")),
     4: (("....", ".Br.", ">..<", ">..<"),
-        ("....", ".lr.", ">..<", "...."),
-        ("....", ".BB.", ">..<", "....")),
+        ("....", ".l<.", "B..B", "O..O"),
+        ("....", ".|<.", ">ii<", ".--.")),
     5: (("..|..", ".>r<.", ".O.O.", ">...<"),
         ("..l..", ".>.<.", ".i.i.", ">...<"),
         ("..|..", ".>.<.", ".l.l.", ">...<")),
@@ -88,7 +91,10 @@ def outline(key, role, rows):
 
 def blueprint(key):
     parts, library = [], {}
-    for n, (role, rows) in enumerate(DESIGNS[key].items()):
+    designs = DESIGNS[key]
+    if key == "azalea":
+        designs = dict(designs, street=STREET)
+    for n, (role, rows) in enumerate(designs.items()):
         height = len(rows)
         if any(len(row) != len(rows[0]) for row in rows):
             raise ValueError(f"{key}/{role} 行宽不一致")
