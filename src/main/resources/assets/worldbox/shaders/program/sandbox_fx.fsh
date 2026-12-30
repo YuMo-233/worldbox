@@ -103,7 +103,8 @@ void main() {
         bloom += s * l;
     }
     bloom /= 9.0;
-    vec3 c = base + bloom * 0.55;
+    // 各通道只叠加剩余亮度的一部分，保留雪地纹理和亮物周围的光晕。
+    vec3 c = base + bloom * 0.24 * max(vec3(1.0) - base, vec3(0.0));
 
     // 轻微对比度 + 暖沙色调分级
     c = (c - 0.5) * 1.08 + 0.5;
