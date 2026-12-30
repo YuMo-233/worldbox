@@ -14,8 +14,7 @@ import com.mojang.blaze3d.vertex.VertexFormatElement;
  *   <li>{@code CellHash}：1 个 float，4 字节，这一格固定的伪随机值（0..1），负数表示「永不啃」。</li>
  * </ul>
  *
- * <p>属性顺序就是着色器里 {@code in} 变量的绑定序号，名字必须一一对上（见 {@code far_voxel.json} / {@code far_voxel.vsh}）。
- * 后两个是自定义元素（id 6、7），原版没占这两个号。</p>
+ * <p>属性顺序就是着色器里 {@code in} 变量的绑定序号，名字必须一一对上（见 {@code far_voxel.json} / {@code far_voxel.vsh}）。</p>
  */
 public final class FarVoxelFormat {
     /** 位置属性名。 */
@@ -27,13 +26,10 @@ public final class FarVoxelFormat {
     /** 每格伪随机值属性名。 */
     public static final String CELL_HASH = "CellHash";
 
-    private static final int CELL_CENTER_ID = 6;
-    private static final int CELL_HASH_ID = 7;
-
     /** 格心：2 个 float。 */
-    public static final VertexFormatElement ELEMENT_CELL_CENTER = generic(CELL_CENTER_ID, 2);
+    public static final VertexFormatElement ELEMENT_CELL_CENTER = VertexElements.registerFloat(2);
     /** 每格伪随机值：1 个 float。 */
-    public static final VertexFormatElement ELEMENT_CELL_HASH = generic(CELL_HASH_ID, 1);
+    public static final VertexFormatElement ELEMENT_CELL_HASH = VertexElements.registerFloat(1);
 
     /** 上传与着色器共用的顶点格式。 */
     public static final VertexFormat FORMAT = VertexFormat.builder()
@@ -47,15 +43,5 @@ public final class FarVoxelFormat {
     public static final int STRIDE = FORMAT.getVertexSize();
 
     private FarVoxelFormat() {
-    }
-
-    private static VertexFormatElement generic(int id, int count) {
-        VertexFormatElement existing = VertexFormatElement.byId(id);
-        if (existing != null) {
-            // 号被别人占了就用它的（几乎不可能）；格式会自己算字节数，不会错位
-            return existing;
-        }
-        return VertexFormatElement.register(id, 0, VertexFormatElement.Type.FLOAT,
-                VertexFormatElement.Usage.GENERIC, count);
     }
 }

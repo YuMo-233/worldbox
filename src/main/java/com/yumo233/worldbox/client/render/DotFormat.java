@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
+import com.yumo233.worldbox.client.VertexElements;
 
 /**
  * DOT 档「一个艺术像素的点」专用顶点格式：一个顶点 20 字节。
@@ -19,7 +20,7 @@ import com.mojang.blaze3d.vertex.VertexFormatElement;
  * 尺寸天然永远是「1 格」、天然对齐艺术像素网格（G60/G61），且零重建（G58）。</p>
  *
  * <p>属性顺序就是着色器 {@code in} 的绑定序号，名字必须一一对上（见 {@code sprite_dot.json} /
- * {@code sprite_dot.vsh}）。自定义属性用 id 9（原版占 0–5，远景体素 6/7、精灵 8 已占）。</p>
+ * {@code sprite_dot.vsh}）。</p>
  */
 public final class DotFormat {
     /** 世界坐标（格）。 */
@@ -29,10 +30,8 @@ public final class DotFormat {
     /** 世界边长（格）。 */
     public static final String ANCHOR = "Anchor";
 
-    private static final int ANCHOR_ID = 9;
-
     /** 边长：1 个 float。 */
-    public static final VertexFormatElement ELEMENT_ANCHOR = generic(ANCHOR_ID, 1);
+    public static final VertexFormatElement ELEMENT_ANCHOR = VertexElements.registerFloat(1);
 
     /** 上传与着色器共用的顶点格式。 */
     public static final VertexFormat FORMAT = VertexFormat.builder()
@@ -45,14 +44,5 @@ public final class DotFormat {
     public static final int STRIDE = FORMAT.getVertexSize();
 
     private DotFormat() {
-    }
-
-    private static VertexFormatElement generic(int id, int count) {
-        VertexFormatElement existing = VertexFormatElement.byId(id);
-        if (existing != null) {
-            return existing;
-        }
-        return VertexFormatElement.register(id, 0, VertexFormatElement.Type.FLOAT,
-                VertexFormatElement.Usage.GENERIC, count);
     }
 }
