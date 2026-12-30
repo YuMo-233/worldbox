@@ -93,12 +93,23 @@ body.ya-screen #wb-tabs #wb-tab-defense.wb-current { background: var(--ya-sky); 
 body.ya-screen #wb-tabs #wb-tab-chat.wb-current { background: var(--ya-lilac); color: var(--ya-plum); }
 body.ya-screen #wb-brief { display: none; }
 body.ya-screen .wb-reading #ya-log { display: none; }
+body.ya-screen #wb-plan-slot { flex: 0 0 auto; width: 100%; }
+body.ya-screen .wb-reading #wb-plan-slot { display: none; }
 body.ya-screen .wb-reading #wb-brief {
     display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
     gap: 7px; padding: 8px 11px; background: var(--ya-bubble-other); color: var(--ore-ink);
     white-space: normal; word-break: break-all; overflow-wrap: break-word;
 }
 body.ya-screen #wb-brief > div { flex: 0 0 auto; width: 100%; }
+body.ya-screen #wb-response { display: flex; flex-direction: row; gap: 3px; }
+body.ya-screen #wb-response button {
+    flex: 1 1 auto; min-width: 24px; height: 26px; padding: 0 3px; border-radius: 3px;
+    color: var(--ore-ink); background: var(--ya-surface); font-size: 13px; white-space: nowrap;
+}
+body.ya-screen #wb-response #wb-relief { background: var(--ya-mint); color: var(--ore-green-shadow); }
+body.ya-screen #wb-response button:hover { background: var(--ya-sky); }
+body.ya-screen #wb-response.wb-off, body.ya-screen #wb-response button.wb-off { display: none; }
+body.ya-screen #wb-brief #wb-verdict, body.ya-screen #wb-brief #wb-evidence { white-space: pre-wrap; }
 body.ya-screen #wb-facts {
     display: flex; flex-direction: row; flex: 0 0 auto; align-items: stretch;
     gap: 4px; padding: 2px 6px 5px; background: var(--ya-surface);

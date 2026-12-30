@@ -16,7 +16,7 @@ public final class PlanConfirm {
     private PlanConfirm() {}
 
     /** 暂存下来的一条大动作：确认后原样执行的参数。 */
-    public sealed interface Stashed permits SendMail, ReplyMail, SetCityPolicy, OrderArmy, Orders {
+    public sealed interface Stashed permits SendMail, ReplyMail, SetCityPolicy, OrderArmy, Orders, Relief {
         /** 计划卡上给玩家看的一句话。 */
         String label();
     }
@@ -190,8 +190,17 @@ public final class PlanConfirm {
         }
     }
 
+    record Relief(OrderArmy army, ReliefWatch.Route route, long day) implements Stashed {
+        @Override public String label() { return army.label(); }
+    }
+
     static String confirmationProblem(Stashed action, SimSnapshot snapshot, int selfPolityId) {
         try {
+            if (action instanceof Relief relief) {
+                if (!relief.route().canReturn(snapshot, selfPolityId) || snapshot.day() < relief.day()
+                        || snapshot.day() - relief.day() > 3) return "军情已变或命令已过期，请重看防务";
+                action = relief.army();
+            }
             if (action instanceof OrderArmy army && army.route() != null) {
                 String problem = army.route().problem(snapshot, selfPolityId);
                 if (problem != null) return problem;
@@ -282,6 +291,11 @@ public final class PlanConfirm {
                         policy.whenDay(), policy.whenTroops(), label));
             }
             case OrderArmy army -> List.of(confirmed(AiActionService.KIND_ORDER_ARMY, army.command().args(), label));
+            case Relief relief -> {
+                var args = new ArrayList<>(relief.army().command().args());
+                args.add(relief.route().guard(relief.day()));
+                yield List.of(confirmed(AiActionService.KIND_ORDER_ARMY, args, label));
+            }
             case Orders orders -> orders.orders().stream()
                     .map(spec -> confirmed(spec.kind(), spec.args(), label)).toList();
         };

@@ -4,10 +4,12 @@ import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.yumo233.worldbox.advisor.AdvisorClient;
 import com.yumo233.worldbox.advisor.FieldBrief;
+import com.yumo233.worldbox.advisor.ReliefWatch;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.ui.PlanDetailScreen;
+import com.yumo233.yumoai.ui.TextWrap;
 import com.yumo233.yumoai.ui.YumoAiUi;
 import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -29,6 +31,8 @@ public final class CouncilPanel {
     private boolean hadError;
     private int nextRefresh;
     private String previousKey = "";
+    private ReliefWatch.Route shownRoute;
+    private ReliefWatch.Route keptRoute;
 
     /** 明确指令未经过模型，不会触发历史轮数变化。 */
     public static void showOrders() {
@@ -106,9 +110,26 @@ public final class CouncilPanel {
             }
             Element sheet = panel.insertBefore(doc.createElement("div"), log);
             sheet.setAttribute("id", "wb-brief");
-            for (String id : new String[]{"wb-verdict", "wb-evidence"}) {
-                sheet.appendChild(doc.createElement("div")).setAttribute("id", id);
+            // 问策模块会直接改卡片的内联 display。单独控制外层，保留原卡片状态。
+            Element card = doc.getElementById("ya-plan");
+            if (card != null && card.getParentNode() instanceof Element parentNode) {
+                Element slot = parentNode.insertBefore(doc.createElement("div"), card);
+                slot.setAttribute("id", "wb-plan-slot");
+                slot.appendChild(card);
             }
+            sheet.appendChild(doc.createElement("div")).setAttribute("id", "wb-verdict");
+            Element actions = sheet.appendChild(doc.createElement("div"));
+            actions.setAttribute("id", "wb-response");
+            for (String action : new String[]{"relief", "continue", "locateCity", "locateArmy"}) {
+                Element button = actions.appendChild(doc.createElement("button"));
+                button.setAttribute("id", "wb-" + action);
+                button.setTextContent(tr(action));
+                button.addEventListener("click", e -> {
+                    e.preventDefault();
+                    if (open != null && open.doc == doc) open.respond(action);
+                });
+            }
+            sheet.appendChild(doc.createElement("div")).setAttribute("id", "wb-evidence");
         }
         for (int i = 0; i < tabs.length; i++) {
             tabs[i] = doc.getElementById("wb-tab-" + TOPICS[i]);
@@ -117,13 +138,15 @@ public final class CouncilPanel {
         // 聊天文档可能重用，清除上次关窗时的选中标记。
         for (Element tab : tabs) tab.getClassList().remove("wb-current");
         turns = YumoAi.historyTurns();
-        switchPage(YumoAiUi.draftPhotoCount() > 0 || turns > 0 || YumoAiUi.isBusy() || log.querySelector(".ya-error") != null ? CHAT : 0);
+        switchPage(YumoAiUi.draftPhotoCount() > 0 || turns > 0 || YumoAiUi.isBusy() || AdvisorClient.hasReliefPlan()
+                || log.querySelector(".ya-error") != null ? CHAT : 0);
     }
 
     private void switchPage(int index) {
         if (page == index) return;
         if (page >= 0) tabs[page].getClassList().remove("wb-current");
         page = index;
+        doc.getElementById("wb-brief").setScrollTop(0);
         tabs[page].getClassList().add("wb-current");
         if (page == CHAT) {
             panel.getClassList().remove("wb-reading");
@@ -163,13 +186,30 @@ public final class CouncilPanel {
         int armyId = SimClientState.selectedKind() == SimSnapshot.SELECT_ARMY ? SimClientState.selectedId() : 0;
         SimSnapshot.ArmyInfo army = snapshot == null || armyId <= 0 ? null : snapshot.army(armyId);
         var site = SimClientState.markedSite();
-        String key = (snapshot == null ? "-" : String.valueOf(snapshot.day())) + "/" + self + "/" + focus + "/" + armyId + "/" + site;
+        var report = page == 2 ? AdvisorClient.reliefReport() : null;
+        String key = briefWidth() + "/" + self + "/" + focus + "/" + armyId + "/" + site + "/" + report;
         if (key.equals(previousKey) && snapshot == lastSnapshot) return;
         lastSnapshot = snapshot;
         previousKey = key;
         var alerts = AdvisorClient.alerts();
         String defense = alerts.isEmpty() ? tr("defense") : tr("urgent", alerts.size());
         if (!defense.equals(tabs[2].getTextContent())) tabs[2].setTextContent(defense);
+        shownRoute = report == null ? null : report.route();
+        visible("wb-response", report != null);
+        if (report != null && snapshot != null) {
+            visible("wb-relief", report.canReturn());
+            visible("wb-continue", report.canReturn());
+            visible("wb-locateCity", report.canLocateCity());
+            visible("wb-locateArmy", report.canLocateUnit());
+            text("wb-scope", tr("date", tr("defense"), snapshot.day()));
+            facts(snapshot, self, snapshot.city(shownRoute.city()));
+            text("wb-verdict", report.headline());
+            String kept = keptRoute == shownRoute && report.canReturn() ? tr("kept") + "\n" : "";
+            text("wb-evidence", kept + report.unit() + "\n" + report.news() + alerts.stream()
+                    .filter(a -> a.cityId() != shownRoute.city() || a.opponentPolityId() != shownRoute.foe())
+                    .map(a -> "\n" + a.message() + " " + a.advice()).collect(java.util.stream.Collectors.joining()));
+            return;
+        }
         if (page == 2 && !alerts.isEmpty()) {
             text("wb-scope", tr("realm"));
             facts(snapshot, self, null);
@@ -268,8 +308,57 @@ public final class CouncilPanel {
         metric(2, tr("guard"), garrison);
     }
 
+    private void visible(String id, boolean show) {
+        var classes = doc.getElementById(id).getClassList();
+        if (show) classes.remove("wb-off");
+        else classes.add("wb-off");
+    }
+
+    private void respond(String action) {
+        var report = AdvisorClient.reliefReport();
+        var s = SimClientState.snapshot();
+        if (page != 2 || s == null || report == null || shownRoute != report.route()) return;
+        var mc = Minecraft.getInstance();
+        switch (action) {
+            case "relief" -> {
+                keptRoute = null;
+                AdvisorClient.prepareRelief(shownRoute);
+            }
+            case "continue" -> {
+                if (!report.canReturn()) return;
+                AdvisorClient.keepAttack(shownRoute);
+                keptRoute = shownRoute;
+                previousKey = "";
+                nextRefresh = 0;
+            }
+            case "locateCity" -> {
+                var city = s.city(shownRoute.city());
+                if (city == null || mc.screen == null) return;
+                mc.screen.onClose();
+                SandboxInputHandler.select(SimSnapshot.SELECT_CITY, city.id());
+                SandboxInputHandler.focusCity(city);
+            }
+            case "locateArmy" -> {
+                var army = s.army(shownRoute.unit());
+                if (army == null || army.polityId() != AdvisorClient.selfPolityId() || mc.player == null || mc.screen == null) return;
+                mc.screen.onClose();
+                SandboxInputHandler.select(SimSnapshot.SELECT_ARMY, army.id());
+                mc.player.setPos(army.x() + 0.5, mc.player.getY(), army.z() + 0.5);
+            }
+        }
+    }
+
+    private int briefWidth() {
+        return Math.max(0, (int) doc.getElementById("wb-brief").getClientWidth() - 30);
+    }
+
     private void text(String id, String content) {
         Element node = doc.getElementById(id);
+        if (("wb-evidence".equals(id) || "wb-verdict".equals(id)) && briefWidth() > 0) {
+            boolean bold = "wb-verdict".equals(id);
+            content = String.join("\n", TextWrap.wrap(content, briefWidth(), part -> (int) Math.ceil(bold
+                    ? SetupPresets.boldWidth(part, 16) : SetupPresets.textWidth(part, 13))));
+        }
         if (node != null && !content.equals(node.getTextContent())) node.setTextContent(content);
     }
 

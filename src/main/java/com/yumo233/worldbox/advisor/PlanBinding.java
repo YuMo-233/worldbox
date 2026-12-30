@@ -103,6 +103,10 @@ final class PlanBinding {
         prepared = false;
     }
 
+    ReliefWatch.Route boundRelief() {
+        return bound != null && bound.action() instanceof PlanConfirm.Relief r ? r.route() : null;
+    }
+
     void clear() {
         closeDraft();
         bound = null;

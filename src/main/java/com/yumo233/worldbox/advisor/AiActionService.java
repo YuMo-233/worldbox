@@ -102,7 +102,7 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
-            return apply(sim, polityId, player.getUUID(), payload);
+            return apply(sim, polityId, player.getUUID(), payload, GameService.round(server));
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         } catch (RuntimeException e) {
@@ -128,6 +128,11 @@ public final class AiActionService {
      */
     public static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
             AiActionPayload payload) {
+        return apply(ctl, selfPolityId, playerId, payload, 0);
+    }
+
+    static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
+            AiActionPayload payload, int round) {
         SimControl sim = ctl;
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
@@ -160,7 +165,7 @@ public final class AiActionService {
                 // when:0:0 等于没条件，照普通动作立刻办（把确认标记补回去，别被自己这道闸门拦住）
                 List<String> immediate = new ArrayList<>(plain);
                 immediate.add(CONFIRMED);
-                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate));
+                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate), round);
             }
             if (playerId == null) {
                 return fail(actionId, "带条件的命令要绑定玩家，这里没有玩家身份");
@@ -175,7 +180,7 @@ public final class AiActionService {
         }
         return switch (kind) {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
-            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args);
+            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args, round);
             case KIND_POLITY_ATTACK -> orderPolityAttack(sim, selfPolityId, playerId, actionId, args);
             // send_mail 的 confirmed 按位置读（第四个参数），摘掉标记后要补回去，否则宣战闸门看不见玩家点过头。
             case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId,
@@ -361,9 +366,9 @@ public final class AiActionService {
     }
 
     private static AiActionResultPayload orderArmy(SimControl sim, int selfPolityId, UUID playerId, int actionId,
-            List<String> args) {
+            List<String> args, int round) {
         try {
-            ArmyDirective command = ArmyDirective.parse(sim, selfPolityId, args);
+            ArmyDirective command = ArmyDirective.parse(sim, selfPolityId, ReliefWatch.verify(args, sim, selfPolityId, round));
             PendingOrders.Outcome result = command.execute(sim, selfPolityId, playerId);
             return result.ok() ? ok(actionId, result.message()) : fail(actionId, result.message());
         } catch (IllegalArgumentException e) {

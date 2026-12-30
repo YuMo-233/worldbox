@@ -248,7 +248,7 @@ final class ArmyService {
                 attackerLosses, defenderLosses, captured));
         // item 104：发一条战斗事件，客户端拿它在战场上撒 10 秒血迹（破城再补一簇火）
         this.sim.emit(SimEventKind.BATTLE, attackerPolity, defenderPolity, target.x, target.z,
-                SimEvent.KEY_BATTLE, attackerLosses, defenderLosses, captured ? "1" : "0");
+                SimEvent.KEY_BATTLE, attackerLosses, defenderLosses, captured ? "1" : "0", army.id);
 
         // item 310：一场仗打完不自动停战 —— 战争按「征服 / 守方投降 / 攻方打不动 / 僵持」多回合推进
         this.sim.settleBattleWar(attackerPolity, defenderPolity, captured,
@@ -268,7 +268,7 @@ final class ArmyService {
         recordBattle(new Battle(attacker.polityId, defender.polityId, x, z,
                 losses.attacker(), losses.defender(), false));
         this.sim.emit(SimEventKind.BATTLE, attacker.polityId, defender.polityId, x, z,
-                SimEvent.KEY_FIELD_BATTLE, losses.attacker(), losses.defender());
+                SimEvent.KEY_FIELD_BATTLE, losses.attacker(), losses.defender(), attacker.id, defender.id);
     }
 
     private void addArmyLosses(Army army, int losses) {

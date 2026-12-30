@@ -199,7 +199,7 @@ public final class RealmAlert {
         }
     }
 
-    private static boolean blocksAttack(PolityInfo self, PolityInfo other, StanceInfo relation) {
+    static boolean blocksAttack(PolityInfo self, PolityInfo other, StanceInfo relation) {
         if (relation != null && switch (relation.stanceEnum()) {
             case TRUCE, ALLIANCE, VASSAL -> true;
             default -> false;

@@ -211,19 +211,28 @@ public final class AdvisorClient {
         trackThreats(snapshot, selfPolityId);
     }
 
+    private static ReliefWatch relief = new ReliefWatch();
+    private static int trackedRound;
+
+    public static ReliefWatch.Report reliefReport() { return relief.report(); }
+
     private static void trackThreats(SimSnapshot snapshot, int self) {
-        if (snapshot == trackedWorld && self == trackedPolity) return;
-        boolean reset = snapshot == null || trackedWorld == null || self != trackedPolity
+        int round = currentRound();
+        if (snapshot == trackedWorld && self == trackedPolity && round == trackedRound) return;
+        boolean reset = snapshot == null || trackedWorld == null || self != trackedPolity || round != trackedRound
                 || snapshot.day() < trackedWorld.day() || snapshot.phase() != trackedWorld.phase();
+        trackedRound = round;
         trackedWorld = snapshot;
         trackedPolity = self;
         if (reset) {
+            relief = new ReliefWatch();
             warningTracker = snapshot == null || self <= 0 ? null : new RealmAlert.Tracker(self);
             alerts = List.of();
         }
         if (warningTracker == null) return;
         var update = warningTracker.observe(snapshot);
         alerts = update.active();
+        relief.observe(snapshot, self, round, alerts);
         if (!update.newlyRaised().isEmpty()) {
             var urgent = update.newlyRaised().getFirst();
             int more = update.newlyRaised().size() - 1;
@@ -498,6 +507,37 @@ public final class AdvisorClient {
         plan.steps = steps;
     }
 
+    public static boolean hasReliefPlan() { return PLANS.boundRelief() != null; }
+
+    public static void keepAttack(ReliefWatch.Route route) {
+        if (route != null && route == PLANS.boundRelief()) {
+            PLANS.clear();
+            resetPlanStatus(null);
+            YumoAiUi.cancelCurrentPlan();
+        }
+    }
+
+    /** 防务页只准备明确的改派。点定位、关窗、查问或保留原令都不会调用这条路径。 */
+    public static void prepareRelief(ReliefWatch.Route route) {
+        var s = SimClientState.snapshot();
+        int self = resolveSelfPolity(s);
+        if (route.round() != currentRound() || !route.canReturn(s, self) || relief.report() == null
+                || route != relief.report().route() || YumoAiUi.isBusy()) {
+            showMessage("未下令，请重看防务。");
+            return;
+        }
+        var order = route.prepare(s, self);
+        ApiPlan plan = new ApiPlan();
+        plan.summary = "第" + route.unit() + "军回援" + FieldBrief.cityName(s.city(route.city()));
+        plan.steps.add(new ApiPlan.Step("改派", order.army().situation(s)));
+        plan.risk = "将中断对" + FieldBrief.cityName(s.city(route.front())) + "的进攻。途中可能遭拦截，三天后须重新核对。";
+        if (!PLANS.bind(plan, planScope(), order)) return;
+        PLANS.closeDraft();
+        resetPlanStatus(plan);
+        YumoAiUi.showPlan(plan);
+        CouncilPanel.showOrders();
+    }
+
     /** 直接给目标明确的指令出确认卡，聊天文字没有执行权。 */
     private static String localOrder(String words) {
         var level = Minecraft.getInstance().level;
@@ -578,7 +618,10 @@ public final class AdvisorClient {
             showMessage(reason);
             return;
         }
-        String problem = PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId());
+        String problem = action instanceof PlanConfirm.Relief r
+                && (relief.report() == null || relief.report().route() != r.route())
+                ? "未下令，原防务情报已失效。"
+                : PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId());
         if (problem != null) {
             setPlanStatus(scope, problem);
             showMessage(problem);
