@@ -1,0 +1,96 @@
+{
+  "formatVersion": 1,
+  "name": "溪市木楼",
+  "order": 20,
+  "width": 3,
+  "height": 4,
+  "roof": "oak",
+  "eaves": "oak",
+  "gable": "white_wool",
+  "roofStyle": "gable",
+  "floor": "oak_planks",
+  "ceiling": "oak_planks",
+  "parts": {
+    "pillar": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [0, 3, 0, "oak_log", {"axis": "y"}]
+    ],
+    "wall": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [0, 2, 0, "white_wool", {}],
+      [0, 3, 0, "oak_log", {"axis": "x"}]
+    ],
+    "door": [
+      [0, 0, 0, "oak_door", {"facing": "north", "half": "lower", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 1, 0, "oak_door", {"facing": "north", "half": "upper", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 2, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 2, 0, "stripped_oak_log", {"axis": "x"}],
+      [0, 3, 0, "oak_log", {"axis": "x"}]
+    ],
+    "facade": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [0, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 3, 0, "oak_log", {"axis": "y"}],
+      [1, 0, 0, "cobblestone", {}],
+      [1, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [1, 2, 0, "white_wool", {}],
+      [1, 3, 0, "oak_log", {"axis": "x"}],
+      [2, 0, 0, "cobblestone", {}],
+      [2, 1, 0, "oak_log", {"axis": "y"}],
+      [2, 2, 0, "oak_log", {"axis": "y"}],
+      [2, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [2, 3, 0, "oak_log", {"axis": "y"}]
+    ]
+  },
+  "facadeVariants": {
+    "4": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [0, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 3, 0, "oak_log", {"axis": "y"}],
+      [1, 0, 0, "cobblestone", {}],
+      [1, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [1, 2, 0, "white_wool", {}],
+      [1, 3, 0, "oak_log", {"axis": "x"}],
+      [2, 0, 0, "cobblestone", {}],
+      [2, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [2, 2, 0, "white_wool", {}],
+      [2, 3, 0, "oak_log", {"axis": "x"}],
+      [3, 0, 0, "cobblestone", {}],
+      [3, 1, 0, "oak_log", {"axis": "y"}],
+      [3, 2, 0, "oak_log", {"axis": "y"}],
+      [3, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [3, 3, 0, "oak_log", {"axis": "y"}]
+    ],
+    "5": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [0, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 3, 0, "oak_log", {"axis": "y"}],
+      [1, 0, 0, "cobblestone", {}],
+      [1, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [1, 2, 0, "white_wool", {}],
+      [1, 3, 0, "oak_log", {"axis": "x"}],
+      [2, 0, 0, "cobblestone", {}],
+      [2, 1, 0, "stripped_oak_log", {"axis": "y"}],
+      [2, 2, 0, "stripped_oak_log", {"axis": "y"}],
+      [2, 3, 0, "oak_log", {"axis": "x"}],
+      [3, 0, 0, "cobblestone", {}],
+      [3, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [3, 2, 0, "white_wool", {}],
+      [3, 3, 0, "oak_log", {"axis": "x"}],
+      [4, 0, 0, "cobblestone", {}],
+      [4, 1, 0, "oak_log", {"axis": "y"}],
+      [4, 2, 0, "oak_log", {"axis": "y"}],
+      [4, 3, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [4, 3, 0, "oak_log", {"axis": "y"}]
+    ]
+  }
+}

@@ -1,0 +1,80 @@
+"""原创住宅立面。按从上到下的行编辑，朝北，柱、补墙、门各占一列。"""
+
+# 纯图案与材料分开。独立外挑只出现在有上梁承托的位置。
+MATERIAL = {
+    "O": "oak_log[axis=y]", "=": "oak_log[axis=x]", "-": "stripped_oak_log[axis=x]",
+    "i": "stripped_oak_log[axis=y]", "w": "oak_planks", "h": "hay_block[axis=x]",
+    "u": "oak_stairs[half=top,facing=south]", "v": "oak_stairs[facing=south]",
+    "p": "glass_pane[east=true,west=true]", "g": "glass", "a": "white_wool",
+    "c": "cobblestone", "b": "stone_bricks", "s": "smooth_stone", "x": "chiseled_stone_bricks",
+    "U": "stone_brick_stairs[half=top,facing=south]", "V": "stone_brick_stairs[facing=south]",
+    "Q": "quartz_pillar[axis=y]", "q": "quartz_block", "~": "quartz_pillar[axis=x]",
+    "d": "oak_door[half=lower,facing=north,hinge=left]",
+    "D": "oak_door[half=upper,facing=north,hinge=left]",
+}
+
+# ID → 名字、主开间、屋顶样式、屋面、檐、山墙、地面、天花。
+STYLES = {
+    "timber": ("禾脊矮屋", 4, "hip", "oak", "oak", "oak_planks", "oak_planks", "oak_planks"),
+    "default": ("溪市木楼", 3, "gable", "oak", "oak", "white_wool", "oak_planks", "oak_planks"),
+    "brick": ("石券匠宅", 5, "hip", "stone_brick", "oak", "stone_bricks", "smooth_stone", "oak_planks"),
+    "azalea": ("霜柱高邸", 5, "gable", "stone_brick", "stone_brick", "quartz_block", "smooth_stone", "oak_planks"),
+}
+
+# 外层的点为空位。门上倒阶、窗上下檐与梁头均在门洞净空以上或窗下。
+DESIGNS = {
+    "timber": {
+        "pillar": ("O", "O", "O"), "wall": ("h", "p", "i"), "door": ("=", "D", "d"),
+        "facade": ("OhhO", "OppO", "OiiO"),
+        "facade3": ("OhO", "OpO", "OiO"),
+    },
+    "default": {
+        "pillar": ("O", "O", "O", "c"), "wall": ("=", "a", "p", "c"),
+        "door": ("=", "-", "D", "d"),
+        "facade": ("O=O", "OaO", "OpO", "ccc"),
+        "facade4": ("O==O", "OaaO", "OppO", "cccc"),
+        "facade5": ("O===O", "OaiaO", "OpipO", "ccccc"),
+    },
+    "brick": {
+        "pillar": ("x", "b", "b", "b", "c"), "wall": ("=", "s", "g", "s", "b"),
+        "door": ("=", "x", "b", "D", "d"),
+        "facade": ("x===x", "bsgsb", "bgggb", "bsssb", "cbbbc"),
+        "facade3": ("x=x", "bgb", "bgb", "bsb", "cbc"),
+    },
+    "azalea": {
+        "pillar": ("q", "Q", "Q", "Q", "q", "b"), "wall": ("~", "g", "s", "g", "q", "b"),
+        "door": ("~", "g", "q", "=", "D", "d"),
+        "facade": ("q~~~q", "QgQgQ", "QgQgQ", "QgQgQ", "qqqqq", "bbbbb"),
+        "facade3": ("q~q", "QgQ", "QgQ", "QgQ", "qqq", "bbb"),
+    },
+}
+
+
+def outline(key, role, rows):
+    """外缘倒阶不占墙体，收檐时整列舍弃，绝不靠覆盖门窗补齐。"""
+    width, height = len(rows[0]), len(rows)
+    if role == "door":
+        return [(0, 2, "u" if key in ("timber", "default") else "U")]
+    if role.startswith("facade") and key != "timber":
+        end = "u" if key == "default" else "U"
+        brackets = [(0, height - 1, end), (width - 1, height - 1, end)]
+        if key in ("brick", "azalea"):
+            brackets += [(x, 1, "V") for x in range(1, width - 1)]
+        return brackets
+    return []
+
+
+def blueprint(key):
+    parts, library = [], {}
+    for n, (role, rows) in enumerate(DESIGNS[key].items()):
+        height = len(rows)
+        if any(len(row) != len(rows[0]) for row in rows):
+            raise ValueError(f"{key}/{role} 行宽不一致")
+        cells = [{"pos": [x, height - 1 - y, 0], "block": MATERIAL[symbol]}
+                 for y, row in enumerate(rows) for x, symbol in enumerate(row)]
+        cells.extend({"pos": [x, y, -1], "block": MATERIAL[symbol]}
+                     for x, y, symbol in outline(key, role, rows))
+        library[role] = {"ops": [{"shape": "blocks", "items": cells}]}
+        parts.append({"name": role, "use": role, "at": [2 + 8 * n, 0, 3]})
+    return {"schema": "mcadb-build-v1", "name": STYLES[key][0], "anchor": [2, 0, 3],
+            "library": library, "parts": parts}

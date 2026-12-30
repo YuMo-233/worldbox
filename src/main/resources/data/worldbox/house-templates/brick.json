@@ -1,0 +1,91 @@
+{
+  "formatVersion": 1,
+  "name": "石券匠宅",
+  "order": 30,
+  "width": 5,
+  "height": 5,
+  "roof": "stone_brick",
+  "eaves": "oak",
+  "gable": "stone_bricks",
+  "roofStyle": "hip",
+  "floor": "smooth_stone",
+  "ceiling": "oak_planks",
+  "parts": {
+    "pillar": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "stone_bricks", {}],
+      [0, 2, 0, "stone_bricks", {}],
+      [0, 3, 0, "stone_bricks", {}],
+      [0, 4, 0, "chiseled_stone_bricks", {}]
+    ],
+    "wall": [
+      [0, 0, 0, "stone_bricks", {}],
+      [0, 1, 0, "smooth_stone", {}],
+      [0, 2, 0, "glass", {}],
+      [0, 3, 0, "smooth_stone", {}],
+      [0, 4, 0, "oak_log", {"axis": "x"}]
+    ],
+    "door": [
+      [0, 0, 0, "oak_door", {"facing": "north", "half": "lower", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 1, 0, "oak_door", {"facing": "north", "half": "upper", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 2, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 2, 0, "stone_bricks", {}],
+      [0, 3, 0, "chiseled_stone_bricks", {}],
+      [0, 4, 0, "oak_log", {"axis": "x"}]
+    ],
+    "facade": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "stone_bricks", {}],
+      [0, 2, 0, "stone_bricks", {}],
+      [0, 3, 0, "stone_bricks", {}],
+      [0, 4, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 4, 0, "chiseled_stone_bricks", {}],
+      [1, 0, 0, "stone_bricks", {}],
+      [1, 1, -1, "stone_brick_stairs", {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}],
+      [1, 1, 0, "smooth_stone", {}],
+      [1, 2, 0, "glass", {}],
+      [1, 3, 0, "smooth_stone", {}],
+      [1, 4, 0, "oak_log", {"axis": "x"}],
+      [2, 0, 0, "stone_bricks", {}],
+      [2, 1, -1, "stone_brick_stairs", {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}],
+      [2, 1, 0, "smooth_stone", {}],
+      [2, 2, 0, "glass", {}],
+      [2, 3, 0, "glass", {}],
+      [2, 4, 0, "oak_log", {"axis": "x"}],
+      [3, 0, 0, "stone_bricks", {}],
+      [3, 1, -1, "stone_brick_stairs", {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}],
+      [3, 1, 0, "smooth_stone", {}],
+      [3, 2, 0, "glass", {}],
+      [3, 3, 0, "smooth_stone", {}],
+      [3, 4, 0, "oak_log", {"axis": "x"}],
+      [4, 0, 0, "cobblestone", {}],
+      [4, 1, 0, "stone_bricks", {}],
+      [4, 2, 0, "stone_bricks", {}],
+      [4, 3, 0, "stone_bricks", {}],
+      [4, 4, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [4, 4, 0, "chiseled_stone_bricks", {}]
+    ]
+  },
+  "facadeVariants": {
+    "3": [
+      [0, 0, 0, "cobblestone", {}],
+      [0, 1, 0, "stone_bricks", {}],
+      [0, 2, 0, "stone_bricks", {}],
+      [0, 3, 0, "stone_bricks", {}],
+      [0, 4, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 4, 0, "chiseled_stone_bricks", {}],
+      [1, 0, 0, "stone_bricks", {}],
+      [1, 1, -1, "stone_brick_stairs", {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}],
+      [1, 1, 0, "smooth_stone", {}],
+      [1, 2, 0, "glass", {}],
+      [1, 3, 0, "glass", {}],
+      [1, 4, 0, "oak_log", {"axis": "x"}],
+      [2, 0, 0, "cobblestone", {}],
+      [2, 1, 0, "stone_bricks", {}],
+      [2, 2, 0, "stone_bricks", {}],
+      [2, 3, 0, "stone_bricks", {}],
+      [2, 4, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [2, 4, 0, "chiseled_stone_bricks", {}]
+    ]
+  }
+}

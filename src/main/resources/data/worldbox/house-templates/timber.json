@@ -1,0 +1,58 @@
+{
+  "formatVersion": 1,
+  "name": "禾脊矮屋",
+  "order": 10,
+  "width": 4,
+  "height": 3,
+  "roof": "oak",
+  "eaves": "oak",
+  "gable": "oak_planks",
+  "roofStyle": "hip",
+  "floor": "oak_planks",
+  "ceiling": "oak_planks",
+  "parts": {
+    "pillar": [
+      [0, 0, 0, "oak_log", {"axis": "y"}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}]
+    ],
+    "wall": [
+      [0, 0, 0, "stripped_oak_log", {"axis": "y"}],
+      [0, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [0, 2, 0, "hay_block", {"axis": "x"}]
+    ],
+    "door": [
+      [0, 0, 0, "oak_door", {"facing": "north", "half": "lower", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 1, 0, "oak_door", {"facing": "north", "half": "upper", "hinge": "left", "open": "false", "powered": "false"}],
+      [0, 2, -1, "oak_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
+      [0, 2, 0, "oak_log", {"axis": "x"}]
+    ],
+    "facade": [
+      [0, 0, 0, "oak_log", {"axis": "y"}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [1, 0, 0, "stripped_oak_log", {"axis": "y"}],
+      [1, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [1, 2, 0, "hay_block", {"axis": "x"}],
+      [2, 0, 0, "stripped_oak_log", {"axis": "y"}],
+      [2, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [2, 2, 0, "hay_block", {"axis": "x"}],
+      [3, 0, 0, "oak_log", {"axis": "y"}],
+      [3, 1, 0, "oak_log", {"axis": "y"}],
+      [3, 2, 0, "oak_log", {"axis": "y"}]
+    ]
+  },
+  "facadeVariants": {
+    "3": [
+      [0, 0, 0, "oak_log", {"axis": "y"}],
+      [0, 1, 0, "oak_log", {"axis": "y"}],
+      [0, 2, 0, "oak_log", {"axis": "y"}],
+      [1, 0, 0, "stripped_oak_log", {"axis": "y"}],
+      [1, 1, 0, "glass_pane", {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}],
+      [1, 2, 0, "hay_block", {"axis": "x"}],
+      [2, 0, 0, "oak_log", {"axis": "y"}],
+      [2, 1, 0, "oak_log", {"axis": "y"}],
+      [2, 2, 0, "oak_log", {"axis": "y"}]
+    ]
+  }
+}

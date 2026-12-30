@@ -1,0 +1,104 @@
+"""仅校验住宅资源，不启动 MC。直接运行或用 unittest discover。"""
+
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from bake import decode, prepare
+from recipes import DESIGNS, STYLES
+
+ROOT = Path(__file__).resolve().parents[2]
+RESOURCES = ROOT / "src/main/resources/data/worldbox/house-templates"
+BASE = {"oak_planks", "oak_log", "oak_stairs", "oak_door"}
+ALLOWED = {
+    "timber": BASE | {"stripped_oak_log", "glass_pane", "hay_block"},
+    "default": BASE | {"stripped_oak_log", "glass_pane", "cobblestone", "white_wool"},
+    "brick": BASE | {"stone_bricks", "stone_brick_stairs", "cobblestone", "chiseled_stone_bricks", "glass", "smooth_stone"},
+    "azalea": BASE | {"stone_bricks", "stone_brick_stairs", "quartz_block", "quartz_pillar", "glass", "smooth_stone"},
+}
+
+
+def properties(name):
+    if name.endswith("_stairs"):
+        return {"facing", "shape", "half", "waterlogged"}
+    if name.endswith("_log") or name in ("hay_block", "quartz_pillar"):
+        return {"axis"}
+    if name == "glass_pane":
+        return {"waterlogged", "east", "west", "south", "north"}
+    if name == "oak_door":
+        return {"facing", "half", "open", "powered", "hinge"}
+    return set()
+
+
+class TestHouseParts(unittest.TestCase):
+    def test_all_recipes_and_baked_states_match(self):
+        self.assertEqual(set(STYLES), {"timber", "default", "brick", "azalea"})
+        for key in STYLES:
+            with self.subTest(template=key):
+                doc = json.loads((RESOURCES / f"{key}.json").read_text(encoding="utf-8"))
+                self.assertEqual(doc["formatVersion"], 1)
+                self.assertEqual(tuple(doc[k] for k in ("name", "width", "roofStyle", "roof", "eaves",
+                                                       "gable", "floor", "ceiling")), STYLES[key])
+                self.assertEqual(set(doc["parts"]), {"pillar", "wall", "door", "facade"})
+                self.assertEqual(set(doc["facadeVariants"]), {"4", "5"} if key == "default" else {"3"})
+                from recipes import blueprint
+                parts = dict(doc["parts"])
+                parts.update({"facade" + w: a for w, a in doc["facadeVariants"].items()})
+                self.assertEqual(set(parts), set(DESIGNS[key]))
+                for role, cells in parts.items():
+                    expected = blueprint(key)["library"][role]["ops"][0]["items"]
+                    loc = {tuple(c[:3]): c[3:] for c in cells}
+                    self.assertEqual(len(loc), len(cells))
+                    self.assertEqual(len(loc), len(expected))
+                    for item in expected:
+                        name, _, spec = item["block"].partition("[")
+                        actual, state = loc[tuple(item["pos"])]
+                        self.assertEqual(actual, name)
+                        self.assertIn(name, ALLOWED[key])
+                        self.assertEqual(set(state), properties(name))
+                        for token in spec.rstrip("]").split(",") if spec else []:
+                            prop, value = token.split("=")
+                            self.assertEqual(state[prop], value)
+                        self.assertEqual(state.get("waterlogged", "false"), "false")
+                    width = len(DESIGNS[key][role][0])
+                    self.assertEqual({(x,y) for x,y,z in loc if z == 0},
+                                     {(x,y) for x in range(width) for y in range(doc["height"])})
+                    for x, y, z in loc:
+                        if z < 0:
+                            self.assertIn((x, y, z + 1), loc)
+                            self.assertTrue(role != "door" or y >= 2)
+                    if role.startswith("facade"):
+                        for y in range(doc["height"]):
+                            self.assertEqual(loc[0, y, 0], loc[width - 1, y, 0])
+
+    def test_door_halves_and_anchors(self):
+        for key in STYLES:
+            doc = json.loads((RESOURCES / f"{key}.json").read_text(encoding="utf-8"))
+            cells = doc["parts"]["door"]
+            sample = dict(schema="mcadb-build-blocks-v1", minecraft="1.21.1", part="door",
+                          orientation=dict(facing="north", turn=0, mirror="none"),
+                          count=len(cells), partOrigins={"door": [11, 5, -2]},
+                          blocks=[dict(pos=[x+11,y+5,z-2], id="minecraft:"+name, properties=props)
+                                  for x,y,z,name,props in cells])
+            self.assertEqual(decode(sample, "door", 1, doc["height"]), cells)
+            broken = copy.deepcopy(sample)
+            broken["blocks"][0]["properties"]["half"] = "upper"
+            with self.assertRaises(ValueError):
+                decode(broken, "door", 1, doc["height"])
+            del sample["partOrigins"]["door"]
+            with self.assertRaises(KeyError):
+                decode(sample, "door", 1, doc["height"])
+
+    def test_batch_includes_every_width_once(self):
+        with tempfile.TemporaryDirectory() as work:
+            prepare(Path(work))
+            rows = json.loads((Path(work)/"batch.json").read_text(encoding="utf-8"))["exports"]
+            self.assertEqual(len(rows), 21)
+            self.assertEqual({r["name"] for r in rows},
+                             {f"{key}-{role}" for key in DESIGNS for role in DESIGNS[key]})
+
+
+if __name__ == "__main__":
+    unittest.main()
