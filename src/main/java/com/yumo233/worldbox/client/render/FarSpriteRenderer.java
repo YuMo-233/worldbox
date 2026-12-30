@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.client.render;
 
+import static com.yumo233.worldbox.client.sprite.SpriteMath.FULL_ART_MIN_PIXELS;
+import static com.yumo233.worldbox.client.sprite.SpriteMath.TREE_ICON_MIN_PIXELS;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -21,7 +24,6 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
-import net.minecraft.Util;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -29,7 +31,9 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
@@ -38,21 +42,23 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
-import com.yumo233.worldbox.far.VoxelSurface;
-import com.yumo233.worldbox.client.render.CreatureDotSource;
+import com.yumo233.worldbox.client.IrisCompat;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.sprite.SpriteMath.CityLod;
 import com.yumo233.worldbox.client.sprite.SpriteMath.HousePlacement;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
+import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 
 /**
  * 远景建筑与树的<b>像素精灵层</b>（ADR 0010 / 工单 §3–§5）。
@@ -121,8 +127,6 @@ public final class FarSpriteRenderer {
             WorldBoxMod.MODID, "textures/sprites/art-scene.png");
     private static final ResourceLocation MINI = ResourceLocation.fromNamespaceAndPath(
             WorldBoxMod.MODID, "textures/sprites/art-mini.png");
-    private static final float TREE_ICON_MIN_PIXELS = 4.0f;
-    private static final float FULL_ART_MIN_PIXELS = 12.0f;
     private static boolean sceneReady;
     private static boolean miniReady;
 
@@ -138,6 +142,7 @@ public final class FarSpriteRenderer {
     // 野兽点（item 296）：颜色是批次级的，羊 / 狼必须两批。远景这一档精灵画不出来，只能出点。
     private static final DotBatch SHEEP_DOTS = new DotBatch("羊点");
     private static final DotBatch WOLF_DOTS = new DotBatch("狼点");
+    private static final NativeCreatureDots NATIVE_CREATURE_DOTS = new NativeCreatureDots();
     private static final SpriteGround GROUND = new SpriteGround();
 
     /** 树点颜色：树冠绿 (92,145,59)，按 ABGR 存（顶点色在内存里是小端 R,G,B,A）。 */
@@ -160,7 +165,7 @@ public final class FarSpriteRenderer {
     private static boolean irisGeometry;
 
     private static int lastTreeQuads;
-    /** 上一帧 frame() 真的把树画上屏了（画之前返回的路径一律清掉）。 */
+    /** 最近一帧向绘制路径提交了树点或树图标。 */
     private static boolean lastFrameDrewTrees;
     /** 上一次树网格重建真正摆进去的树干站点（越界的已剔除）；门禁用它数「画出来的树」。 */
     private static long[] builtTreeSites = new long[0];
@@ -293,6 +298,32 @@ public final class FarSpriteRenderer {
     }
 
     @SubscribeEvent
+    public static void onRenderFrame(RenderFrameEvent.Pre event) {
+        NATIVE_CREATURE_DOTS.clear();
+        if (irisGeometry) lastFrameDrewTrees = false;
+    }
+
+    @SubscribeEvent
+    public static void onRenderCreature(RenderLivingEvent.Post<?, ?> event) {
+        if (!(event.getEntity() instanceof CreatureEntity creature)
+                || !(event.getRenderer() instanceof CreatureMobRenderer)
+                || creature.isInvisible() || !IrisCompat.active() || IrisCompat.shadowPass()
+                || creature.level() != Minecraft.getInstance().level) {
+            return;
+        }
+        CreatureSpecies species = creature.getSpecies();
+        if (species != CreatureSpecies.SHEEP && species != CreatureSpecies.WOLF) {
+            return;
+        }
+        boolean wolf = species == CreatureSpecies.WOLF;
+        // 模型回调确认提交；实体冻结时点源与模型回调的插值时间可以不同。
+        float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        Vec3 feet = creature.getPosition(partial);
+        NATIVE_CREATURE_DOTS.submit(new CreatureDotSource.Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
+                wolf ? CreatureDotSource.WOLF_COLOR : CreatureDotSource.SHEEP_COLOR, wolf));
+    }
+
+    @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             TreeSiteStore.clear();
@@ -310,12 +341,14 @@ public final class FarSpriteRenderer {
         SHEEP_DOTS.release();
         WOLF_DOTS.release();
         CreatureDotSource.reset();
+        NATIVE_CREATURE_DOTS.clear();
         GROUND.update(null);
         LOD_BY_CITY.clear();
         invalidateAnchors();
         lastLift = Float.NaN;
         lastDotStride = Integer.MIN_VALUE;
         lastTreeQuads = 0;
+        lastFrameDrewTrees = false;
         builtTreeSites = new long[0];
         lastPileQuads = 0;
         lastPileCities = 0;
@@ -457,13 +490,9 @@ public final class FarSpriteRenderer {
         sceneReady = full;
         miniReady = mini;
 
-        // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。
-        // 俯瞰段全画；近景段只画视距线以外（近处的真方块和真建筑自己会画）。
-        int renderDistance = scene == null ? minecraft.options.renderDistance().get() : minecraft.options.getEffectiveRenderDistance();
-        float seamRadius = SeamMask.radiusInBlocks(renderDistance);
-        ViewState.Snapshot view = ViewState.get().snapshot(Util.getMillis(), seamRadius);
-        boolean overview = view.progress() >= 1.0f;
-        float nearCull = overview && scene == null ? SeamMask.NEVER_CULL : SeamMask.fadeEnd(seamRadius);
+        boolean overview = ViewState.get().progress() >= 1.0f;
+        float nearCull = scene != null || overview ? SeamMask.NEVER_CULL
+                : SeamMask.fadeEnd(SeamMask.radiusInBlocks(minecraft.options.renderDistance().get()));
 
         // 城列表一帧只取一次：树禁区、城网格、城点批都吃同一份，免得三处各取一次出现不一致
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -472,10 +501,13 @@ public final class FarSpriteRenderer {
         updateTrees(map, views);
         updateCities(views);
         updateCityDots(views);
-        updateCreatureDots();
+        List<CreatureDotSource.Dot> creatureDots = collectCreatureDots();
+        if (scene == null) {
+            updateCreatureDots(creatureDots);
+        }
 
         if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0
-                && SHEEP_DOTS.count == 0 && WOLF_DOTS.count == 0) {
+                && creatureDots.isEmpty()) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
@@ -483,14 +515,13 @@ public final class FarSpriteRenderer {
         }
 
         if (scene != null) {
-            drawWithIris(scene, pixelsPerBlock, nearCull, yawCos, yawSin, orthoDensity, minHouseArtPx);
+            lastFrameDrewTrees = drawWithIris(scene, pixelsPerBlock, yawCos, yawSin, orthoDensity, creatureDots);
         } else {
             draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
                     yawCos, yawSin, orthoDensity, minHouseArtPx, viewWidth, viewHeight);
+            lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
         }
 
-        // 树可能是四边形，也可能退成点（DOT 档），两种都算画上屏了
-        lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
         FarDebugStats.spriteHasMesh = true;
@@ -761,15 +792,11 @@ public final class FarSpriteRenderer {
         lastFrameDrewTrees = false;
     }
 
-    /** 门禁用：这一帧树到底画没画出来。 */
+    /** 门禁用的树批提交读数，实际可见像素由深度测试决定。 */
     public static boolean treeMeshReady() {
-        // 只看 lastTreeQuads 会撒谎：着色器编译失败时 frame() 直接返回不画，
-        // 上一帧留下的 quad 数还是正的，门禁就会在「树压根没上屏」时判绿。
-        // 所以连当前绘制前提（着色器）和上一帧的落笔结果一起看。
         return !disabled()
-                && SpriteShaders.shader() != null
-                && lastTreeQuads > 0
-                && lastFrameDrewTrees;
+                && lastFrameDrewTrees
+                && (irisGeometry || (SpriteShaders.shader() != null && lastTreeQuads > 0));
     }
 
     /** 点格去重用的 key。 */
@@ -953,19 +980,15 @@ public final class FarSpriteRenderer {
         lastLodNote = "";
     }
 
-    /**
-     * 城点批：DOT 档一城一个点，颜色用房子主色（工单 §4.2）。
-     *
-     * <p>只装 {@code lod == DOT} 的城，而且点批的剔除阈值给到「永不剔除」（{@code DotMaxPixels} = 1e9）
-     * —— 档位已经由带滞回的 {@link SpriteMath#cityLod} 定过了，着色器再按尺寸判一次会在滞回带里
-     * 出现「房子没了、点也不画」的空窗。</p>
-     */
+    private static List<CreatureDotSource.Dot> collectCreatureDots() {
+        return com.yumo233.worldbox.client.pixel.TerritoryArtLayer.artPathActive()
+                ? List.of() : CreatureDotSource.collect(Minecraft.getInstance());
+    }
+
     /** 野兽点（item 296）：远景精灵画不出羊 / 狼，按 1 艺术像素出点。 */
-    private static void updateCreatureDots() {
+    private static void updateCreatureDots(List<CreatureDotSource.Dot> dots) {
         DotBuilder sheep = new DotBuilder(CreatureDotSource.SHEEP_COLOR);
         DotBuilder wolf = new DotBuilder(CreatureDotSource.WOLF_COLOR);
-        List<CreatureDotSource.Dot> dots = com.yumo233.worldbox.client.pixel.TerritoryArtLayer.artPathActive()
-                ? List.of() : CreatureDotSource.collect(Minecraft.getInstance());
         for (CreatureDotSource.Dot dot : dots) {
             if (dot.wolf()) {
                 wolf.point(dot.x(), dot.y(), dot.z(), 1.0f);
@@ -977,6 +1000,7 @@ public final class FarSpriteRenderer {
         WOLF_DOTS.upload(wolf);
     }
 
+    /** 城点只取 DOT 档，由带滞回的 {@link SpriteMath#cityLod} 统一决定城点与房屋的交接。 */
     private static void updateCityDots(List<CityView> views) {
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + 7L);
         int dotCities = 0;
@@ -1018,24 +1042,34 @@ public final class FarSpriteRenderer {
 
     // ------------------------------------------------------------ 绘制
 
-    private static void drawWithIris(IrisSceneRenderer scene, float pixelsPerBlock, float radius,
-                                     float yawCos, float yawSin, float orthoDensity, float houseMin) {
-        TREE_DOTS.emit(scene, pixelsPerBlock, orthoDensity, radius, TREE_ICON_MIN_PIXELS);
-        CITY_DOTS.emit(scene, pixelsPerBlock, orthoDensity, SeamMask.NEVER_CULL, Float.MAX_VALUE);
-        SHEEP_DOTS.emit(scene, pixelsPerBlock, orthoDensity, radius, (float) SpriteMath.DOT_THRESHOLD_PX);
-        WOLF_DOTS.emit(scene, pixelsPerBlock, orthoDensity, radius, (float) SpriteMath.DOT_THRESHOLD_PX);
-        TREES.emit(scene, pixelsPerBlock, orthoDensity, radius, yawCos, yawSin, TREE_ICON_MIN_PIXELS);
-        HOUSES.emit(scene, pixelsPerBlock, orthoDensity, radius, yawCos, yawSin, Math.max(minPixels(), houseMin));
+    private static boolean drawWithIris(IrisSceneRenderer scene, float pixelsPerBlock,
+                                        float yawCos, float yawSin, float orthoDensity,
+                                        List<CreatureDotSource.Dot> creatureDots) {
+        // 方块和模型先提交，标准深度测试逐像素决定遮挡。
+        boolean treeDots = TREE_DOTS.emit(scene, pixelsPerBlock, orthoDensity, TREE_ICON_MIN_PIXELS);
+        CITY_DOTS.emit(scene, pixelsPerBlock, orthoDensity, Float.MAX_VALUE);
+        drawCreatureDots(scene, creatureDots, pixelsPerBlock, orthoDensity);
+        boolean treeIcons = TREES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, TREE_ICON_MIN_PIXELS);
+        // 房宽已按城心定档。透视下各落点距离不同，保留通用的精灵可见阈值。
+        HOUSES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, minPixels());
+        return treeDots || treeIcons;
+    }
+
+    private static void drawCreatureDots(IrisSceneRenderer scene, List<CreatureDotSource.Dot> dots,
+                                        float perspective, float ortho) {
+        if (dots.isEmpty()) return;
+        VertexConsumer out = scene.markers();
+        for (CreatureDotSource.Dot dot : dots) {
+            if (NATIVE_CREATURE_DOTS.consume(dot) || !scene.visible(dot.x(), dot.y(), dot.z())) continue;
+            float scale = density(scene.camera, dot.x(), dot.y(), dot.z(), perspective, ortho);
+            if (scale < SpriteMath.DOT_THRESHOLD_PX) {
+                scene.marker(out, dot.x(), dot.y(), dot.z(), 0.5f / scale, dot.color());
+            }
+        }
     }
 
     private static float density(Vec3 camera, float x, float y, float z, float perspective, float ortho) {
         return ortho > 0 ? ortho : perspective / (float) Math.max(1.0, Math.sqrt(camera.distanceToSqr(x, y, z)));
-    }
-
-    private static boolean outsideNear(Vec3 camera, float x, float z, float radius) {
-        double dx = x - camera.x;
-        double dz = z - camera.z;
-        return radius <= 0 || dx * dx + dz * dz >= radius * radius;
     }
 
     static float atlasUv(float uv, int tile, boolean horizontal, boolean mini) {
@@ -1266,29 +1300,31 @@ public final class FarSpriteRenderer {
             return (sceneReady ? SCENE : miniReady ? MINI : textureId) + "（" + (texture == null ? "未取" : "id " + texture.getId()) + "）";
         }
 
-        void emit(IrisSceneRenderer scene, float perspective, float ortho, float radius,
-                  float yawCos, float yawSin, float minimum) {
-            if (irisVertices == null) return;
+        boolean emit(IrisSceneRenderer scene, float perspective, float ortho,
+                     float yawCos, float yawSin, float minimum) {
+            if (irisVertices == null) return false;
+            boolean submittedMini = false;
             if (sceneReady && miniReady && minimum > 0 && minimum < FULL_ART_MIN_PIXELS) {
-                emit(scene, perspective, ortho, radius, yawCos, yawSin, minimum, FULL_ART_MIN_PIXELS, MINI);
+                submittedMini = emit(scene, perspective, ortho, yawCos, yawSin, minimum, FULL_ART_MIN_PIXELS, MINI);
                 minimum = FULL_ART_MIN_PIXELS;
             }
-            emit(scene, perspective, ortho, radius, yawCos, yawSin, minimum, Float.MAX_VALUE,
+            boolean submittedFull = emit(scene, perspective, ortho, yawCos, yawSin, minimum, Float.MAX_VALUE,
                     sceneReady ? SCENE : miniReady ? MINI : textureId);
+            return submittedMini || submittedFull;
         }
 
-        private void emit(IrisSceneRenderer scene, float perspective, float ortho, float radius,
-                          float yawCos, float yawSin, float minimum, float maximum, ResourceLocation resource) {
+        private boolean emit(IrisSceneRenderer scene, float perspective, float ortho,
+                             float yawCos, float yawSin, float minimum, float maximum, ResourceLocation resource) {
             boolean mini = resource.equals(MINI);
+            boolean submitted = false;
             VertexConsumer out = scene.cutout(resource);
             for (int quad = 0; quad < quads; quad++) {
                 int start = quad * 4 * SpriteFormat.FLOATS;
                 float x = irisVertices[start + 5];
                 float y = irisVertices[start + 6];
                 float z = irisVertices[start + 7];
-                if (!outsideNear(scene.camera, x, z, radius) || !scene.visible(x, y, z)) continue;
                 float pixels = irisVertices[start + 8] * density(scene.camera, x, y, z, perspective, ortho);
-                if (pixels < minimum || pixels >= maximum) continue;
+                if (!SpriteMath.inPixelBand(pixels, minimum, maximum) || !scene.visible(x, y, z)) continue;
                 for (int corner = 0; corner < 4; corner++) {
                     int offset = start + corner * SpriteFormat.FLOATS;
                     float right = irisVertices[offset];
@@ -1298,7 +1334,9 @@ public final class FarSpriteRenderer {
                             0xffffffff, atlasUv(irisVertices[offset + 3], tile, true, mini),
                             atlasUv(irisVertices[offset + 4], tile, false, mini));
                 }
+                submitted = true;
             }
+            return submitted;
         }
 
         void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader, ResourceLocation resource) {
@@ -1503,8 +1541,9 @@ public final class FarSpriteRenderer {
             VertexBuffer.unbind();
         }
 
-        void emit(IrisSceneRenderer scene, float perspective, float ortho, float radius, float maximum) {
-            if (irisDots == null) return;
+        boolean emit(IrisSceneRenderer scene, float perspective, float ortho, float maximum) {
+            if (irisDots == null) return false;
+            boolean submitted = false;
             VertexConsumer out = scene.markers();
             int abgr = irisDots.abgr;
             int color = (abgr & 0xff00ff00) | ((abgr & 0xff0000) >>> 16) | ((abgr & 0xff) << 16);
@@ -1513,12 +1552,14 @@ public final class FarSpriteRenderer {
                 float x = irisDots.positions[offset];
                 float y = irisDots.positions[offset + 1];
                 float z = irisDots.positions[offset + 2];
-                if (!outsideNear(scene.camera, x, z, radius) || !scene.visible(x, y, z)) continue;
+                if (!scene.visible(x, y, z)) continue;
                 float scale = density(scene.camera, x, y, z, perspective, ortho);
-                if (irisDots.anchors[vertex] * scale < maximum) {
+                if (SpriteMath.inPixelBand(irisDots.anchors[vertex] * scale, 0.0f, maximum)) {
                     scene.marker(out, x, y, z, 0.5f / scale, color);
+                    submitted = true;
                 }
             }
+            return submitted;
         }
 
         void release() {
