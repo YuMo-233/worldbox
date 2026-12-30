@@ -116,6 +116,14 @@ public final class FarSpriteRenderer {
     // 远景城现在统一是「一堆小房子」。贴图文件留着（工单里城堡精灵还在，将来城墙做细化时会用到）。
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
     private static final SpriteBatch TREES = new SpriteBatch("树", SpriteAssets.TREE);
+    private static final ResourceLocation SCENE = ResourceLocation.fromNamespaceAndPath(
+            WorldBoxMod.MODID, "textures/sprites/art-scene.png");
+    private static final ResourceLocation MINI = ResourceLocation.fromNamespaceAndPath(
+            WorldBoxMod.MODID, "textures/sprites/art-mini.png");
+    private static final float TREE_ICON_MIN_PIXELS = 4.0f;
+    private static final float FULL_ART_MIN_PIXELS = 12.0f;
+    private static boolean sceneReady;
+    private static boolean miniReady;
 
     /**
      * DOT 档的点批：树点和城点各一批（两批的「多大就交给图标」判据不一样）。
@@ -298,6 +306,7 @@ public final class FarSpriteRenderer {
         CITY_DOTS.release();
         SHEEP_DOTS.release();
         WOLF_DOTS.release();
+        CreatureDotSource.reset();
         LOD_BY_CITY.clear();
         treeStamp = Long.MIN_VALUE;
         cityStamp = Long.MIN_VALUE;
@@ -407,6 +416,18 @@ public final class FarSpriteRenderer {
                 : pixelsPerBlockOverride;
         float minHouseArtPx = Math.max(1.0f, minHouseScreenPx() / Math.max(1.0f, pixelScale));
 
+        float orthoDensity = !Float.isNaN(pixelsPerBlockOverride) ? 1.0f
+                : FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO
+                ? viewHeight / (2.0f * Math.max(1.0f, FarTerrainClient.viewHalfHeight(minecraft))) : 0.0f;
+        boolean full = minecraft.getResourceManager().getResource(SCENE).isPresent();
+        boolean mini = minecraft.getResourceManager().getResource(MINI).isPresent();
+        if ((full || mini) != (sceneReady || miniReady)) {
+            treeStamp = Long.MIN_VALUE;
+            cityStamp = Long.MIN_VALUE;
+        }
+        sceneReady = full;
+        miniReady = mini;
+
         // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。
         // 俯瞰段全画；近景段只画视距线以外（近处的真方块和真建筑自己会画）。
         float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
@@ -417,7 +438,7 @@ public final class FarSpriteRenderer {
         // 城列表一帧只取一次：树禁区、城网格、城点批都吃同一份，免得三处各取一次出现不一致
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
-        List<CityView> views = refreshCityViews(cities, cameraPos, pixelsPerBlock, minHouseArtPx);
+        List<CityView> views = refreshCityViews(cities, cameraPos, pixelsPerBlock, orthoDensity, minHouseArtPx);
         updateTrees(map, views);
         updateCities(views);
         updateCityDots(views);
@@ -432,7 +453,7 @@ public final class FarSpriteRenderer {
         }
 
         draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
-                yawCos, yawSin, minHouseArtPx, viewWidth, viewHeight);
+                yawCos, yawSin, orthoDensity, minHouseArtPx, viewWidth, viewHeight);
 
         // 树可能是四边形，也可能退成点（DOT 档），两种都算画上屏了
         lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
@@ -539,7 +560,7 @@ public final class FarSpriteRenderer {
      * 大好几倍，永远落在「散房」那侧。</p>
      */
     private static List<CityView> refreshCityViews(List<SimSnapshot.CityInfo> cities, Vec3 cameraPos,
-                                                   float pixelsPerBlock, float minHouseArtPx) {
+                                                   float pixelsPerBlock, float orthoDensity, float minHouseArtPx) {
         List<CityView> views = new ArrayList<>(cities.size());
         Set<Integer> seen = new HashSet<>();
         StringBuilder lodNote = Boolean.getBoolean(PROP_LOG) ? new StringBuilder() : null;
@@ -551,12 +572,14 @@ public final class FarSpriteRenderer {
             double dz = cz - cameraPos.z;
             double dy = groundY - cameraPos.y;
             double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double lodDistance = orthoDensity > 0.0f ? 1.0 : distance;
+            float lodDensity = orthoDensity > 0.0f ? orthoDensity : pixelsPerBlock;
             double diameterPx = SpriteMath.projectedDiameterPx(
-                    Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
+                    Math.max(1, city.territoryRadius()) * 2.0, lodDistance, lodDensity);
             CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
             // 每栋房子的世界宽度按距离抬到「屏幕上至少 minHouseArtPx 艺术像素」：原版远景没有城图标，
             // 城拉远就是房子变小；不兜底的话 800 格外每栋房子只有零点几个艺术像素，整座城什么都看不见。
-            float floorBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minHouseArtPx,
+            float floorBlocks = SpriteMath.minScreenBlocks(lodDistance, lodDensity, minHouseArtPx,
                     SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
             HOUSE_BLOCKS_BY_CITY.put(city.id(), floorBlocks);
             boolean logThisCity = lodNote != null
@@ -573,7 +596,7 @@ public final class FarSpriteRenderer {
                         city.id(), city.territoryRadius(), distance, diameterPx,
                         lod == CityLod.DOT ? "点" : (lod == CityLod.PILE ? "小房子堆" : "散房"),
                         floorBlocks,
-                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock), extra));
+                        SpriteMath.projectedDiameterPx(floorBlocks, lodDistance, lodDensity), extra));
             }
             LOD_BY_CITY.put(city.id(), lod);
             seen.add(city.id());
@@ -653,7 +676,8 @@ public final class FarSpriteRenderer {
                 if (firstTreeAnchor == null) {
                     firstTreeAnchor = new float[]{wx, wy, wz, blocks};
                 }
-                builder.centered(wx, wy, wz, blocks);
+                int tile = sceneReady || miniReady ? (int) SpriteMath.mix64(site ^ SpriteMath.TREE_SALT) & 7 : -1;
+                builder.centered(wx, wy, wz, blocks, tile);
                 int cellX = x >> DOT_CELL_SHIFT;
                 int cellZ = z >> DOT_CELL_SHIFT;
                 if (SpriteMath.dotCellKeeps(cellX, cellZ, cellMod) && dotCells.add(cellKey(cellX, cellZ))) {
@@ -859,7 +883,8 @@ public final class FarSpriteRenderer {
                     ? SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks)
                     : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
             int before = houses.quads;
-            for (HousePlacement house : placements) {
+            for (int i = 0; i < placements.size(); i++) {
+                HousePlacement house = placements.get(i);
                 float wx = cx + house.dx();
                 float wz = cz + house.dz();
                 int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
@@ -868,7 +893,9 @@ public final class FarSpriteRenderer {
                 }
                 // 屏幕兜底：自己那档（4–8 格）和整城房子的下限取大者，远看就是一排能认出来的房子。
                 float blocks = Math.max(house.blocks(), floorBlocks);
-                houses.centered(wx, houseGroundY + lift, wz, blocks);
+                int variant = (int) SpriteMath.mix64(((long) city.id() << 32) ^ i) & 3;
+                int tile = sceneReady || miniReady ? 8 + (Mth.clamp(city.tier(), 1, 4) - 1) * 4 + variant : -1;
+                houses.centered(wx, houseGroundY + lift, wz, blocks, tile);
             }
             if (view.lod() == CityLod.PILE) {
                 pileCities++;
@@ -902,7 +929,9 @@ public final class FarSpriteRenderer {
     private static void updateCreatureDots() {
         DotBuilder sheep = new DotBuilder(CreatureDotSource.SHEEP_COLOR);
         DotBuilder wolf = new DotBuilder(CreatureDotSource.WOLF_COLOR);
-        for (CreatureDotSource.Dot dot : CreatureDotSource.collect(Minecraft.getInstance())) {
+        List<CreatureDotSource.Dot> dots = com.yumo233.worldbox.client.pixel.TerritoryArtLayer.artPathActive()
+                ? List.of() : CreatureDotSource.collect(Minecraft.getInstance());
+        for (CreatureDotSource.Dot dot : dots) {
             if (dot.wolf()) {
                 wolf.point(dot.x(), dot.y(), dot.z(), 1.0f);
             } else {
@@ -958,7 +987,7 @@ public final class FarSpriteRenderer {
     private static void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
                              Vec3 cameraPos, float pixelsPerBlock, float nearCull,
                              float yawCos, float yawSin,
-                             float minHouseArtPx, int viewWidth, int viewHeight) {
+                             float orthoDensity, float minHouseArtPx, int viewWidth, int viewHeight) {
         float probe = probe();
         boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
         float iconMinPixels = probe >= 1.5f ? 0.0f : minPixels();
@@ -988,11 +1017,11 @@ public final class FarSpriteRenderer {
                 dotShader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
                 dotShader.safeGetUniform("YawCS").set(yawCos, yawSin);
                 dotShader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
+                dotShader.safeGetUniform("OrthoPixelsPerBlock").set(orthoDensity);
                 dotShader.safeGetUniform("NearCullRadius").set(radius);
                 dotShader.safeGetUniform("ArtSize").set((float) viewWidth, (float) viewHeight);
                 dotShader.safeGetUniform("DebugMode").set(probe);
-                dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
-                // 野兽色点（item 296）：远景也要有活物，尺寸与树点同级
+                dotShader.safeGetUniform("DotMaxPixels").set(TREE_ICON_MIN_PIXELS);
                 TREE_DOTS.draw(modelView, projection, dotShader);
                 // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
                 dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);
@@ -1003,7 +1032,7 @@ public final class FarSpriteRenderer {
                 WOLF_DOTS.draw(modelView, projection, dotShader);
             }
 
-            // 2) 图标批：树小于 12 艺术像素就只剩点，交给上面那批。图标要测深度（山能挡住它）。
+            // 2) 图标批：小于树图标下限的落点由上面的点批覆盖。图标参与深度测试。
             if (!noDepth) {
                 RenderSystem.enableDepthTest();
             }
@@ -1012,16 +1041,11 @@ public final class FarSpriteRenderer {
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
             shader.safeGetUniform("NearCullRadius").set(radius);
             shader.safeGetUniform("DebugMode").set(probe);
-            // 共用 sprite.vsh 的调用方必须把「最小尺寸放大」显式清零：居民纸片在俯瞰档会设成 4~8，
-            // 同一帧里本渲染器先画，残留值会把树 / 房子一起放大。
             shader.safeGetUniform("MinSpritePixels").set(0.0f);
-            // 正交口径同理：居民纸片在俯瞰档会设成正交一格的艺术像素数（不除距离），
-            // 这里不清零，树和房子就会被当成固定尺寸放大。
-            shader.safeGetUniform("OrthoPixelsPerBlock").set(0.0f);
-            shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : (float) SpriteMath.DOT_THRESHOLD_PX);
-            TREES.draw(modelView, projection, shader);
-            shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));
-            HOUSES.draw(modelView, projection, shader);
+            shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoDensity);
+            drawArt(TREES, modelView, projection, shader, probe >= 1.5f ? 0.0f : TREE_ICON_MIN_PIXELS);
+            drawArt(HOUSES, modelView, projection, shader,
+                    probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));
         } finally {
             int glErrorAfter = GL11.glGetError();
             if (noDepth) {
@@ -1042,6 +1066,19 @@ public final class FarSpriteRenderer {
      * 排查“精灵层一个像素都不出”时靠它区分三种情况：顶点数据没绑上（锚点全 0）、
      * 几何被裁到屏幕外（像素坐标跑到 0..宽高 之外）、片元被全丢（GL 错误码）。</p>
      */
+    private static void drawArt(SpriteBatch batch, Matrix4f modelView, Matrix4f projection,
+                                ShaderInstance shader, float minimum) {
+        shader.safeGetUniform("MinPixels").set(minimum);
+        shader.safeGetUniform("MaxPixels").set(Float.MAX_VALUE);
+        if (miniReady && sceneReady && minimum > 0.0f && minimum < FULL_ART_MIN_PIXELS) {
+            shader.safeGetUniform("MaxPixels").set(FULL_ART_MIN_PIXELS);
+            batch.draw(modelView, projection, shader, MINI);
+            shader.safeGetUniform("MinPixels").set(FULL_ART_MIN_PIXELS);
+            shader.safeGetUniform("MaxPixels").set(Float.MAX_VALUE);
+        }
+        batch.draw(modelView, projection, shader, sceneReady ? SCENE : miniReady ? MINI : batch.textureId);
+    }
+
     private static void logDiagnostics(Matrix4f modelView, Matrix4f projection, Vec3 cameraPos,
                                        float pixelsPerBlock, float radius, float probe,
                                        int glErrorBefore, int glErrorAfter) {
@@ -1152,17 +1189,16 @@ public final class FarSpriteRenderer {
         }
 
         String textureIdString() {
-            return textureId + "（" + (texture == null ? "未取" : "id " + texture.getId()) + "）";
+            return (sceneReady ? SCENE : miniReady ? MINI : textureId) + "（" + (texture == null ? "未取" : "id " + texture.getId()) + "）";
         }
 
-        void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
+        void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader, ResourceLocation resource) {
             if (buffer == null || quads == 0) {
                 return;
             }
             Minecraft minecraft = Minecraft.getInstance();
-            if (texture == null) {
-                texture = minecraft.getTextureManager().getTexture(textureId);
-            }
+            texture = minecraft.getTextureManager().getTexture(resource);
+            shader.safeGetUniform("AtlasInset").set(resource.equals(MINI) ? 0.125f : 0.0f);
             // 采样器名必须跟 sprite.fsh 里的 SpriteMap 对上，不能叫 Sampler0：
             // VertexBuffer.drawWithShader 内部先调 ShaderInstance.setDefaultUniforms()，
             // 那段会把 Sampler0..Sampler11 改写成 RenderSystem.getShaderTexture(i)（也就是当前
@@ -1203,20 +1239,20 @@ public final class FarSpriteRenderer {
         private int vertices;
         private int quads;
 
-        void centered(float x, float y, float z, float blocks) {
+        void centered(float x, float y, float z, float blocks, int tile) {
             float half = blocks * 0.5f;
-            quad(x, y, z, blocks, half, -half, half);
+            quad(x, y, z, blocks, half, -half, half, tile);
         }
 
         private void quad(float x, float y, float z, float blocks,
-                          float rightHalf, float awayMin, float awayMax) {
+                          float rightHalf, float awayMin, float awayMax, int tile) {
             ensure(1);
             int base = vertices;
             // TL / BL / BR / TR
-            vertex(base, rightHalf, awayMin, awayMax, x, y, z, blocks, 0);
-            vertex(base + 1, rightHalf, awayMin, awayMax, x, y, z, blocks, 1);
-            vertex(base + 2, rightHalf, awayMin, awayMax, x, y, z, blocks, 2);
-            vertex(base + 3, rightHalf, awayMin, awayMax, x, y, z, blocks, 3);
+            vertex(base, rightHalf, awayMin, awayMax, x, y, z, blocks, 0, tile);
+            vertex(base + 1, rightHalf, awayMin, awayMax, x, y, z, blocks, 1, tile);
+            vertex(base + 2, rightHalf, awayMin, awayMax, x, y, z, blocks, 2, tile);
+            vertex(base + 3, rightHalf, awayMin, awayMax, x, y, z, blocks, 3, tile);
 
             int indexBase = quads * 6;
             indices[indexBase] = base;
@@ -1230,7 +1266,7 @@ public final class FarSpriteRenderer {
         }
 
         private void vertex(int index, float rightHalf, float awayMin, float awayMax,
-                            float x, float y, float z, float blocks, int corner) {
+                            float x, float y, float z, float blocks, int corner, int tile) {
             // corner 0=图左上 1=左下 2=右下 3=右上；图片「上」= 图内远，由着色器按相机 yaw 摆到屏幕上方
             float right = (corner == 0 || corner == 1) ? -rightHalf : rightHalf;
             float away = (corner == 0 || corner == 3) ? awayMax : awayMin;
@@ -1240,7 +1276,7 @@ public final class FarSpriteRenderer {
             int offset = index * SpriteFormat.FLOATS;
             data[offset] = right;
             data[offset + 1] = away;
-            data[offset + 2] = 0.0f;
+            data[offset + 2] = tile;
             data[offset + 3] = u;
             data[offset + 4] = v;
             data[offset + 5] = x;

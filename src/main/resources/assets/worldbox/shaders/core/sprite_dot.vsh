@@ -17,6 +17,7 @@ uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform vec3 CameraPos;
 uniform float PixelsPerBlock;  // 艺术缓冲上一个世界格多少像素
+uniform float OrthoPixelsPerBlock;
 uniform float DotMaxPixels;    // 投影小于这么多艺术像素才画点（= 12）
 uniform float NearCullRadius;  // >0：这个水平距离以内的让给真方块；<0 不剔
 uniform vec2 ArtSize;          // 艺术缓冲宽高（艺术像素）
@@ -28,7 +29,7 @@ void main() {
     vColor = Color;
 
     float dist = max(length(Position - CameraPos), 1.0);
-    float px = Anchor * PixelsPerBlock / dist;
+    float px = Anchor * (OrthoPixelsPerBlock > 0.0 ? OrthoPixelsPerBlock : PixelsPerBlock / dist);
     float dxz = length(Position.xz - CameraPos.xz);
     vec4 clip = ProjMat * ModelViewMat * vec4(Position, 1.0);
 

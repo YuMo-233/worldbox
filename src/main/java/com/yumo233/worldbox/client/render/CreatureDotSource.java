@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.client.render;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
@@ -43,61 +45,76 @@ public final class CreatureDotSource {
      */
     public record Dot(float x, float y, float z, int color, boolean wolf) {}
 
+    private static ClientLevel cachedLevel;
+    private static long cachedTick = Long.MIN_VALUE;
+    private static List<CreatureEntity> cachedLive = List.of();
+
     private CreatureDotSource() {}
 
     /** 取当前要画的羊 / 狼位置；不在客户端世界且没有快照时返回空表。 */
     public static List<Dot> collect(Minecraft minecraft) {
         List<Dot> dots = new ArrayList<>();
-        // v12：先按服务端快照的野兽表出点 —— 实体只在玩家 ACTIVE_RADIUS 格内实体化，
-        // 俯瞰整张棋盘时远处的活物在客户端根本不存在，只能靠这一份。
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot != null) {
-            for (SimSnapshot.CreatureInfo info : snapshot.creatures()) {
-                if (dots.size() >= MAX_DOTS) {
-                    break;
+        List<SimSnapshot.CreatureInfo> roster = snapshot == null ? List.of() : snapshot.creatures();
+        boolean[] replaced = new boolean[roster.size()];
+        if (minecraft != null && minecraft.level != null) {
+            float partial = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
+            for (CreatureEntity creature : nearby(minecraft.level)) {
+                if (dots.size() >= MAX_DOTS) break;
+                if (creature.isRemoved()) continue;
+                boolean wolf = creature.getSpecies() == CreatureSpecies.WOLF;
+                var feet = creature.getPosition(partial);
+                // Older snapshots carry no id. Replace at most one same-species roster dot,
+                // and interpolate only the identified vanilla entity itself.
+                int match = -1;
+                double nearest = 4.0;
+                for (int i = 0; i < roster.size(); i++) {
+                    var candidate = roster.get(i);
+                    if (replaced[i] || candidate.wolf() != wolf) continue;
+                    double dx = candidate.x() - creature.getX();
+                    double dz = candidate.z() - creature.getZ();
+                    double distance = dx * dx + dz * dz;
+                    if (distance < nearest) {
+                        nearest = distance;
+                        match = i;
+                    }
                 }
-                int y = FarTerrainClient.surfaceYAt((int) Math.floor(info.x()), (int) Math.floor(info.z()));
-                dots.add(new Dot(info.x(), y + 0.5f, info.z(),
-                        info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf()));
+                if (match >= 0) replaced[match] = true;
+                dots.add(new Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
+                        wolf ? WOLF_COLOR : SHEEP_COLOR, wolf));
             }
         }
-        // 再补实体这一路：近景实体更准（y 跟着实体走），与快照点重合的跳过，免得一个活物俩点。
-        if (minecraft != null && minecraft.level instanceof ClientLevel level) {
-            for (Entity entity : level.entitiesForRendering()) {
-                if (dots.size() >= MAX_DOTS) {
-                    break;
-                }
-                if (!(entity instanceof CreatureEntity creature) || creature.isRemoved()) {
-                    continue;
-                }
-                CreatureSpecies species = creature.getSpecies();
-                boolean wolf;
-                if (species == CreatureSpecies.WOLF) {
-                    wolf = true;
-                } else if (species == CreatureSpecies.SHEEP) {
-                    wolf = false;
-                } else {
-                    continue;
-                }
-                if (nearAny(dots, creature.getX(), creature.getZ())) {
-                    continue;
-                }
-                dots.add(new Dot((float) creature.getX(), (float) creature.getY() + 0.5f,
-                        (float) creature.getZ(), wolf ? WOLF_COLOR : SHEEP_COLOR, wolf));
-            }
+        if (FarTerrainClient.heightmap() == null) return dots;
+        for (int i = 0; i < roster.size() && dots.size() < MAX_DOTS; i++) {
+            if (replaced[i]) continue;
+            var info = roster.get(i);
+            int y = FarTerrainClient.surfaceYAt((int) Math.floor(info.x()), (int) Math.floor(info.z()));
+            dots.add(new Dot(info.x(), y + 0.5f, info.z(), info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf()));
         }
         return dots;
     }
 
-    /** 已有某点离 (x,z) 很近（同一头活物的快照点 + 实体点）。 */
-    private static boolean nearAny(List<Dot> dots, double x, double z) {
-        for (Dot dot : dots) {
-            double dx = dot.x() - x;
-            double dz = dot.z() - z;
-            if (dx * dx + dz * dz < 4.0d) {
-                return true;
+    private static List<CreatureEntity> nearby(ClientLevel level) {
+        long tick = level.getGameTime();
+        if (level == cachedLevel && tick == cachedTick) return cachedLive;
+        List<CreatureEntity> found = new ArrayList<>();
+        Set<Integer> ids = new HashSet<>();
+        for (Entity entity : level.entitiesForRendering()) {
+            if (entity instanceof CreatureEntity creature && !creature.isRemoved()
+                    && (creature.getSpecies() == CreatureSpecies.WOLF || creature.getSpecies() == CreatureSpecies.SHEEP)
+                    && ids.add(creature.getCreatureId() > 0 ? creature.getCreatureId() : -entity.getId())) {
+                found.add(creature);
             }
         }
-        return false;
+        cachedLevel = level;
+        cachedTick = tick;
+        cachedLive = found;
+        return found;
+    }
+
+    static void reset() {
+        cachedLevel = null;
+        cachedTick = Long.MIN_VALUE;
+        cachedLive = List.of();
     }
 }

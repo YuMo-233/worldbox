@@ -9,6 +9,7 @@
     { "name": "CameraPos", "type": "float", "count": 3, "values": [0.0, 0.0, 0.0] },
     { "name": "YawCS", "type": "float", "count": 2, "values": [-1.0, 0.0] },
     { "name": "PixelsPerBlock", "type": "float", "count": 1, "values": [64.0] },
+    { "name": "OrthoPixelsPerBlock", "type": "float", "count": 1, "values": [0.0] },
     { "name": "DotMaxPixels", "type": "float", "count": 1, "values": [12.0] },
     { "name": "NearCullRadius", "type": "float", "count": 1, "values": [-1.0] },
     { "name": "ArtSize", "type": "float", "count": 2, "values": [213.0, 120.0] },
