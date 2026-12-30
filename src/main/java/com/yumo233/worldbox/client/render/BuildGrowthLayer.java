@@ -11,10 +11,15 @@ import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.far.FarGeometry;
+import com.yumo233.worldbox.net.BuildGrowthInbox;
+import com.yumo233.worldbox.net.BuildGrowthViewPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +27,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryUtil;
@@ -52,9 +59,58 @@ public final class BuildGrowthLayer {
     private static VanillaMeshUploader.MeshHandle handle;
     private static VertexBuffer bannerBuffer;
     private static int bannerQuads;
-    private static boolean wasInSandbox;
+    private static ClientPacketListener viewingConnection;
+    private static ClientLevel viewingLevel;
+    private static LocalPlayer viewingPlayer;
+    private static long nextViewId;
 
     private BuildGrowthLayer() {
+    }
+
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Post event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientPacketListener connection = minecraft.getConnection();
+        boolean canSend = connection != null && connection.getConnection().isConnected()
+                && connection.hasChannel(BuildGrowthViewPayload.TYPE);
+        if (!canSend || minecraft.player == null || !showsGrowth(minecraft)) {
+            if (viewingConnection != null) {
+                boolean close = canSend && connection == viewingConnection;
+                stopViewing();
+                if (close) {
+                    connection.send(new BuildGrowthViewPayload(0));
+                }
+            }
+            return;
+        }
+        if (connection != viewingConnection || minecraft.level != viewingLevel || minecraft.player != viewingPlayer) {
+            stopViewing();
+            viewingConnection = connection;
+            viewingLevel = minecraft.level;
+            viewingPlayer = minecraft.player;
+            long viewId = ++nextViewId;
+            BuildGrowthInbox.CLIENT.watch(connection.getConnection(), viewId);
+            connection.send(new BuildGrowthViewPayload(viewId));
+        }
+        BuildGrowthClient.poll();
+    }
+
+    private static boolean showsGrowth(Minecraft minecraft) {
+        return SandboxDimension.isSandbox(minecraft.level) && !IrisCompat.active();
+    }
+
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        stopViewing();
+    }
+
+    private static void stopViewing() {
+        viewingConnection = null;
+        viewingLevel = null;
+        viewingPlayer = null;
+        BuildGrowthClient.reset();
+        releaseGeometry();
+        releaseBanners();
     }
 
     @SubscribeEvent
@@ -62,28 +118,13 @@ public final class BuildGrowthLayer {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
         }
-        // Item 384：光影启用时生长动画不画；顺手释放可能残留的几何，避免关光影后旧图复活。
-        if (IrisCompat.active()) {
-            if (wasInSandbox || handle != null || bannerBuffer != null) {
-                wasInSandbox = false;
-                releaseGeometry();
-                releaseBanners();
-                BuildGrowthClient.reset();
-            }
-            return;
-        }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
-            if (wasInSandbox || handle != null || bannerBuffer != null) {
-                wasInSandbox = false;
-                releaseGeometry();
-                releaseBanners();
-                BuildGrowthClient.reset();
-            }
+        if (!showsGrowth(minecraft) || minecraft.level != viewingLevel
+                || minecraft.player != viewingPlayer) {
+            releaseGeometry();
+            releaseBanners();
             return;
         }
-        wasInSandbox = true;
-        BuildGrowthClient.poll();
         BuildGrowth.Report report = BuildGrowthClient.report();
         if (report == null || report.cities().isEmpty()) {
             releaseGeometry();

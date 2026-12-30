@@ -47,6 +47,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -123,9 +124,28 @@ public final class CityBuilder {
         State state = state(server);
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
         // 独立存档保留城建。重连前的空服帧不能先拆掉玩家脚下的路。
-        if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) return;
+        if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) {
+            state.growth.retain(player -> canReceiveGrowth(sandbox, player));
+            return;
+        }
         SimView sim = active ? SimHost.get(server) : null;
-        tick(server, sandbox, sim, state, true);
+        Stats stats = tick(server, sandbox, sim, state, true);
+        pushGrowth(sandbox, state, stats.queued());
+    }
+
+    @SubscribeEvent
+    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            forgetGrowthView(player);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player
+                && (SandboxDimension.KEY.equals(event.getFrom()) || SandboxDimension.KEY.equals(event.getTo()))) {
+            forgetGrowthView(player);
+        }
     }
 
     @SubscribeEvent
@@ -248,7 +268,6 @@ public final class CityBuilder {
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
         // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。
         CityPlateRefresher.tick(sandbox);
-        pushGrowth(server, state, stats.lastTickApplied());
         return stats;
     }
 
@@ -396,73 +415,83 @@ public final class CityBuilder {
      */
     public static BuildGrowth.Report growthReport(MinecraftServer server) {
         State state = state(server);
-        List<BuildGrowth.City> cities = new ArrayList<>();
-        if (state != null && !state.cities.isEmpty()) {
-            List<Integer> ids = new ArrayList<>(state.cities.keySet());
-            ids.sort(Integer::compare);
-            for (int id : ids) {
-                CityRecord rec = state.cities.get(id);
-                CityLayout.Plan plan = rec.plan;
-                if (plan == null) {
-                    if (rec.city != null && rec.terrain != null) {
-                        cities.add(new BuildGrowth.City(id, rec.centerX, rec.centerZ, rec.city.tier,
-                                CityLayout.buildRadius(rec.city.tier), rec.placed.size() + rec.queued(),
-                                rec.placed.size(), 0, 0, 0, 0, 0, 0, List.of(), List.of(), List.of(),
-                                rec.phase(), rec.city.wood, rec.city.stone, rec.queued()));
-                    }
-                    continue;
-                }
-                GrowthGeometry geometry = rec.growth;
-                if (geometry == null || geometry.plan != plan) {
-                    geometry = GrowthGeometry.build(rec, plan);
-                    rec.growth = geometry;
-                }
-                cities.add(geometry.snapshot(id, rec, plan));
-            }
-        }
-        return new BuildGrowth.Report(state == null ? 0L : state.growthRevision, System.currentTimeMillis(), cities);
+        return new BuildGrowth.Report(state.growth.revision(), System.currentTimeMillis(), growthCities(state));
     }
 
-    /** 只在有活干（队列非空 / 这一 tick 铺过 / 计划变过）时按节流把生长快照推给在线玩家；内容没变不推。 */
-    private static void pushGrowth(MinecraftServer server, State state, int applied) {
+    private static List<BuildGrowth.City> growthCities(State state) {
+        List<BuildGrowth.City> cities = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>(state.cities.keySet());
+        ids.sort(Integer::compare);
+        for (int id : ids) {
+            CityRecord rec = state.cities.get(id);
+            CityLayout.Plan plan = rec.plan;
+            if (plan == null) {
+                if (rec.city != null && rec.terrain != null) {
+                    int queued = rec.queued();
+                    cities.add(new BuildGrowth.City(id, rec.centerX, rec.centerZ, rec.city.tier,
+                            CityLayout.buildRadius(rec.city.tier), rec.placed.size() + queued,
+                            rec.placed.size(), 0, 0, 0, 0, 0, 0, List.of(), List.of(), List.of(),
+                            rec.phase(), rec.city.wood, rec.city.stone, queued));
+                }
+                continue;
+            }
+            GrowthGeometry geometry = rec.growth;
+            if (geometry == null || geometry.plan != plan) {
+                geometry = GrowthGeometry.build(rec, plan);
+                rec.growth = geometry;
+            }
+            cities.add(geometry.snapshot(id, rec, plan));
+        }
+        return cities;
+    }
+
+    /** 观看请求由 play 通道在服务端主线程处理，基准跟着下一次生产同步发。 */
+    public static void watchGrowth(MinecraftServer server, ServerPlayer player, long viewId) {
+        boolean allowed = canReceiveGrowth(server.getLevel(SandboxDimension.KEY), player);
+        State state = allowed && viewId > 0 ? state(server) : STATES.get(server);
+        if (state != null) {
+            state.growth.watch(player, viewId, allowed);
+        }
+    }
+
+    private static void forgetGrowthView(ServerPlayer player) {
+        State state = STATES.get(player.getServer());
+        if (state != null) {
+            state.growth.forget(player);
+        }
+    }
+
+    private static boolean canReceiveGrowth(ServerLevel sandbox, ServerPlayer player) {
+        return sandbox != null && player.level() == sandbox && player.connection != null
+                && sandbox.getServer().getPlayerList().getPlayer(player.getUUID()) == player
+                && player.connection.getConnection().isConnected()
+                && player.connection.hasChannel(BuildGrowthPayload.TYPE);
+    }
+
+    private static void pushGrowth(ServerLevel sandbox, State state, int queued) {
+        state.growth.retain(player -> canReceiveGrowth(sandbox, player));
+        if (!state.growth.hasViewers()) {
+            state.growthTimer = 0;
+            return;
+        }
         if (state.growthTimer > 0) {
             state.growthTimer--;
             return;
         }
-        boolean busy = applied > 0 || state.queued() > 0 || state.growthDirty;
-        if (busy) {
-            state.growthPending = true;
-        }
-        if (!state.growthPending) {
-            return;
-        }
-        List<ServerPlayer> players = server.getPlayerList().getPlayers();
-        if (players.isEmpty()) {
+        boolean busy = queued > 0 || state.growthDirty;
+        if (!busy && !state.growthPending && !state.growth.needsBaseline()) {
             return;
         }
         state.growthTimer = 3;
         state.growthDirty = false;
-        List<BuildGrowth.City> cities = growthReport(server).cities();
-        if (state.growthLastCities != null && state.growthLastCities.equals(cities)) {
-            state.growthPending = busy;
-            return;
-        }
-        state.growthLastCities = cities;
-        state.growthRevision++;
-        byte[] encoded = BuildGrowth.encode(new BuildGrowth.Report(state.growthRevision, server.getTickCount() * 50L, cities));
-        BuildGrowthPayload payload = new BuildGrowthPayload(encoded);
-        for (ServerPlayer player : players) {
-            PacketDistributor.sendToPlayer(player, payload);
-        }
+        state.growth.publish(growthCities(state), sandbox.getServer().getTickCount() * 50L,
+                (player, viewId, data) -> PacketDistributor.sendToPlayer(player, new BuildGrowthPayload(viewId, data)));
         // 最后一帧「铺完」快照不能被节流吃掉：忙时保持待推，闲下来的这一轮推完就清标。
         state.growthPending = busy;
     }
 
     /** 建城生长的只读几何缓存：plan 不变就一直用，重规划换了 plan 就重建。 */
     private static final class GrowthGeometry {
-        private static final int MAX_HOUSES = 48;
-        private static final int MAX_ROAD_CELLS = 360;
-
         CityLayout.Plan plan;
         int[] houseMinX;
         int[] houseMinZ;
@@ -477,9 +506,9 @@ public final class CityBuilder {
         long[] ringPos;
         int[] ringStart;
         long[] roadPos;
-        int[] roadX;
-        int[] roadZ;
-        int[] roadY;
+        List<BuildGrowth.RoadCell> roads;
+        BuildGrowth.City previous;
+        long placementRevision;
 
         static GrowthGeometry build(CityRecord rec, CityLayout.Plan plan) {
             GrowthGeometry g = new GrowthGeometry();
@@ -610,20 +639,29 @@ public final class CityBuilder {
                     .<Long>comparingInt(p -> Math.max(Math.abs(BlockPos.getX(p) - cx), Math.abs(BlockPos.getZ(p) - cz)))
                     .thenComparingInt(BlockPos::getX)
                     .thenComparingInt(BlockPos::getZ));
-            int showCells = Math.min(cells.size(), MAX_ROAD_CELLS);
-            g.roadX = new int[showCells];
-            g.roadZ = new int[showCells];
-            g.roadY = new int[showCells];
+            int showCells = Math.min(cells.size(), BuildGrowth.MAX_ROAD_CELLS);
+            List<BuildGrowth.RoadCell> roads = new ArrayList<>(showCells);
             for (int i = 0; i < showCells; i++) {
                 long pos = cells.get(i);
-                g.roadX[i] = BlockPos.getX(pos) & ~1;
-                g.roadZ[i] = BlockPos.getZ(pos) & ~1;
-                g.roadY[i] = BlockPos.getY(pos);
+                roads.add(new BuildGrowth.RoadCell(BlockPos.getX(pos) & ~1, BlockPos.getZ(pos) & ~1, BlockPos.getY(pos)));
             }
+            g.roads = List.copyOf(roads);
             return g;
         }
 
         BuildGrowth.City snapshot(int cityId, CityRecord rec, CityLayout.Plan plan) {
+            int placed = rec.placed.size();
+            int total = Math.max(1, Math.max(placed, plan.blockCount() - Math.max(0, rec.overlapped)));
+            int wood = rec.city == null ? 0 : rec.city.wood;
+            int stone = rec.city == null ? 0 : rec.city.stone;
+            int queued = rec.queued();
+            String phase = rec.phase();
+            if (previous != null && placementRevision == rec.placementRevision && previous.total() == total
+                    && previous.centerX() == rec.centerX && previous.centerZ() == rec.centerZ
+                    && previous.wood() == wood && previous.stone() == stone && previous.queued() == queued
+                    && previous.phase().equals(phase)) {
+                return previous;
+            }
             int nh = houseStart.length - 1;
             int nr = ringRadius.length;
             int houseTotalAll = houseStart[nh];
@@ -659,7 +697,7 @@ public final class CityBuilder {
                     roadPlaced++;
                 }
             }
-            int showHouses = Math.min(nh, MAX_HOUSES);
+            int showHouses = Math.min(nh, BuildGrowth.MAX_HOUSES);
             List<BuildGrowth.House> houseList = new ArrayList<>(showHouses);
             for (int i = 0; i < showHouses; i++) {
                 houseList.add(new BuildGrowth.House(houseMinX[i], houseMinZ[i], houseSize[i], houseFloorY[i],
@@ -670,23 +708,12 @@ public final class CityBuilder {
                 ringList.add(new BuildGrowth.Ring(ringRadius[i], ringBaseY[i], ringHeight[i],
                         ringStart[i + 1] - ringStart[i], ringPlacedArr[i]));
             }
-            List<BuildGrowth.RoadCell> roads = new ArrayList<>(roadX.length);
-            for (int i = 0; i < roadX.length; i++) {
-                roads.add(new BuildGrowth.RoadCell(roadX[i], roadZ[i], roadY[i]));
-            }
-            int placed = rec.placed.size();
-            int total = plan.blockCount() - Math.max(0, rec.overlapped);
-            if (total < placed) {
-                total = placed;
-            }
-            if (total < 1) {
-                total = 1;
-            }
-            return new BuildGrowth.City(cityId, rec.centerX, rec.centerZ, plan.tier(),
+            placementRevision = rec.placementRevision;
+            previous = new BuildGrowth.City(cityId, rec.centerX, rec.centerZ, plan.tier(),
                     CityLayout.buildRadius(plan.tier()), total, placed, roadTotalAll, roadPlaced,
                     wallTotalAll, ringPlacedAll, houseTotalAll, housePlacedAll, houseList, ringList, roads,
-                    rec.phase(), rec.city == null ? 0 : rec.city.wood, rec.city == null ? 0 : rec.city.stone,
-                    rec.queued());
+                    phase, wood, stone, queued);
+            return previous;
         }
     }
 
@@ -708,6 +735,9 @@ public final class CityBuilder {
         }
         enqueueClearAll(state);
         drainUntilEmpty(sandbox, state, "clearAll", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
+        // 同一沙盘重开时，新城可能在下次同步前复用旧编号。
+        state.growth.resetBaseline();
+        state.growthDirty = true;
         if (persistenceEnabled) {
             try {
                 CityBuildSavedData.get(server).clear();
@@ -808,7 +838,8 @@ public final class CityBuilder {
             if (rec != null) {
                 BlockState planned = rec.plan == null ? null
                         : rec.plan.at(pos.getX(), pos.getY(), pos.getZ());
-                rec.placed.remove(packed);
+                rec.removePlaced(packed);
+                state.growthDirty = true;
                 if (planned != null && planned != now) {
                     enqueueAddition(rec, packed, planned, rec.plan.placements().get(packed));
                 }
@@ -910,6 +941,8 @@ public final class CityBuilder {
         state.externalOriginal.clear();
         state.owner.clear();
         state.loaded = false;
+        state.growth.resetBaseline();
+        state.growthDirty = true;
     }
 
     // ---------------------------------------------------------------- 对账
@@ -1127,12 +1160,12 @@ public final class CityBuilder {
             long pos = removals[i];
             BlockState original = rec.original.get(pos);
             if (original == null) {
-                rec.placed.remove(pos);
+                rec.removePlaced(pos);
                 continue;
             }
             Integer owner = state.owner.get(pos);
             if (owner != null && owner != rec.cityId) {
-                rec.placed.remove(pos);
+                rec.removePlaced(pos);
                 rec.original.remove(pos);
                 continue;
             }
@@ -1253,6 +1286,7 @@ public final class CityBuilder {
         if (rec == null) {
             return;
         }
+        state.growthDirty = true;
         // 拆掉的城要把自己占的高度图那几列还给生成器地形，否则远景上会留一块「地坪幽灵」。
         CityPlateOverlay.remove(cityId);
         CityPlateRefresher.markDirty();
@@ -1508,6 +1542,7 @@ public final class CityBuilder {
                 Integer owner = state.owner.get(change.pos);
                 if (owner != null && owner != rec.cityId) {
                     rec.overlapped++;
+                    state.growthDirty = true;
                     continue;
                 }
                 if (mode != BuildMode.PRESET && change.stage != null && !rec.canAfford(change.stage)) {
@@ -1559,10 +1594,11 @@ public final class CityBuilder {
                 pos.set(BlockPos.getX(change.pos), BlockPos.getY(change.pos), BlockPos.getZ(change.pos));
                 BlockState actual = level.getBlockState(pos);
                 if (actual == change.state) {
-                    rec.placed.put(change.pos, change.state);
+                    rec.putPlaced(change.pos, change.state);
                     rec.original.putIfAbsent(change.pos, actual);
                     state.owner.putIfAbsent(change.pos, change.cityId);
                     state.dirty = true;
+                    state.growthDirty = true;
                     continue;
                 }
                 boolean visible = mode == BuildMode.TICK && !change.groundwork;
@@ -1587,10 +1623,11 @@ public final class CityBuilder {
                 }
                 if (first) rec.paidStages |= 1 << stage.ordinal();
                 rec.original.putIfAbsent(change.pos, actual);
-                rec.placed.put(change.pos, change.state);
+                rec.putPlaced(change.pos, change.state);
                 state.owner.put(change.pos, change.cityId);
                 applied++;
                 state.dirty = true;
+                state.growthDirty = true;
                 if (visible) {
                     ConstructionCrew.placed(level, rec.cityId, pos.immutable(), change.state);
                     break;
@@ -1607,8 +1644,9 @@ public final class CityBuilder {
                     state.dirty = true;
                 }
                 if (rec != null) {
-                    rec.placed.remove(change.pos);
+                    rec.removePlaced(change.pos);
                     rec.original.remove(change.pos);
+                    state.growthDirty = true;
                 }
                 state.owner.remove(change.pos);
             }
@@ -1684,9 +1722,10 @@ public final class CityBuilder {
             return;
         }
         rec.original.put(key, partner);
-        rec.placed.put(key, Blocks.AIR.defaultBlockState());
+        rec.putPlaced(key, Blocks.AIR.defaultBlockState());
         state.owner.putIfAbsent(key, rec.cityId);
         state.dirty = true;
+        state.growthDirty = true;
     }
 
     // ---------------------------------------------------------------- 存档
@@ -1794,12 +1833,10 @@ public final class CityBuilder {
         long slowest3;
         long maxReplanNanos;
         long totalApplied;
-        /** 建城生长快照：脏标记 / 节流计数 / 修订号 / 上次推送内容（只读账本用）。 */
+        final BuildGrowthSync<ServerPlayer> growth = new BuildGrowthSync<>();
         boolean growthDirty;
         int growthTimer;
         boolean growthPending;
-        long growthRevision;
-        List<BuildGrowth.City> growthLastCities;
 
         int queued() {
             int total = queue.size();
@@ -1834,9 +1871,19 @@ public final class CityBuilder {
         long version;
         int overlapped;
         GrowthGeometry growth;
+        long placementRevision;
 
         CityRecord(int cityId) {
             this.cityId = cityId;
+        }
+
+        // 生长几何只统计坐标是否已放置，方块本身换材质不需要重数。
+        void putPlaced(long pos, BlockState block) {
+            if (placed.put(pos, block) == null) placementRevision++;
+        }
+
+        void removePlaced(long pos) {
+            if (placed.remove(pos) != null) placementRevision++;
         }
 
         void attach(City city) {

@@ -2,12 +2,15 @@ package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
+import com.yumo233.worldbox.build.BuildGrowth;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.net.AreaSelectPayload;
 import com.yumo233.worldbox.net.BuildGrowthInbox;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
+import com.yumo233.worldbox.net.BuildGrowthViewPayload;
 import com.yumo233.worldbox.net.PlaceTribePayload;
 import com.yumo233.worldbox.net.SetupGridInbox;
 import com.yumo233.worldbox.net.SetupGridPayload;
@@ -31,13 +34,13 @@ import net.neoforged.neoforge.network.registration.HandlerThread;
 /**
  * 世界盒子自己的网络包登记处。
  *
- * <p>目前只有一个包：服务端把整张沙盘高度图（zlib 压过一次）切片发给玩家。
- * 高度图收包后拼片并交给 {@link FarTerrainInbox}。模拟快照的客户端状态入口只在收包回调中调用。</p>
+ * <p>模拟快照和建筑更新在网络线程解码。快照交给客户端主线程，建筑更新按观看编号合并。
+ * 其余消息由接收端主线程处理。高度图拼片后交给 {@link FarTerrainInbox}。</p>
  */
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
-     * 顾问：+AI 动作 / 回执 → "4"）。 */
-    private static final String VERSION = "8";
+     * 顾问：+AI 动作 / 回执 → "4"；建筑基准、增量和观看请求 → "9"）。 */
+    private static final String VERSION = "9";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -45,7 +48,7 @@ public final class WorldBoxNetwork {
 
     public static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
         var registrar = event.registrar(VERSION);
-        // 仅这个包在网络线程解码。executesOn 返回一份新 registrar。
+        // 快照单独使用网络线程，下面的注册链仍从主线程开始。
         registrar.executesOn(HandlerThread.NETWORK)
                 .playToClient(SimSnapshotPayload.TYPE, SimSnapshotPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleSnapshot);
@@ -59,11 +62,17 @@ public final class WorldBoxNetwork {
                         TreeSitesPayload.TYPE,
                         TreeSitesPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleTreeSites)
-                // Item 372 P2：建城生长快照（服务端 → 客户端），客户端拿它做纯视觉插值
+                // 建筑基准和增量在网络线程解码，观看请求及后续消息回到主线程。
+                .executesOn(HandlerThread.NETWORK)
                 .playToClient(
                         BuildGrowthPayload.TYPE,
                         BuildGrowthPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleBuildGrowth)
+                .executesOn(HandlerThread.MAIN)
+                .playToServer(
+                        BuildGrowthViewPayload.TYPE,
+                        BuildGrowthViewPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleBuildGrowthView)
                 // M4：点选（客户端 → 服务端），切到服务端主线程改选中并立刻回推快照
                 .playToServer(
                         SimSelectPayload.TYPE,
@@ -96,13 +105,29 @@ public final class WorldBoxNetwork {
                         WorldBoxNetwork::handleAiActionResult);
     }
 
-    /** 树位置表：网络线程解包后立刻丢给客户端主循环，合并逻辑在 {@link TreeSitesInbox} 下游。 */
+    /** 客户端主线程把树位置表交给 {@link TreeSitesInbox}，按收包顺序合并。 */
     private static void handleTreeSites(TreeSitesPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> TreeSitesInbox.offer(payload));
     }
 
     private static void handleBuildGrowth(BuildGrowthPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> BuildGrowthInbox.offer(payload.data()));
+        var connection = context.connection();
+        BuildGrowthInbox inbox = BuildGrowthInbox.CLIENT;
+        if (!inbox.accepts(connection, payload.viewId())) {
+            return;
+        }
+        BuildGrowth.Update update = BuildGrowth.decode(payload.data());
+        if (update == null) {
+            WorldBoxMod.LOGGER.warn("[worldbox] 建城生长包解不开（{} 字节）", payload.data().length);
+            return;
+        }
+        inbox.offer(connection, payload.viewId(), update);
+    }
+
+    private static void handleBuildGrowthView(BuildGrowthViewPayload payload, IPayloadContext context) {
+        if (context.player() instanceof ServerPlayer player && player.getServer() != null) {
+            CityBuilder.watchGrowth(player.getServer(), player, payload.viewId());
+        }
     }
 
     /**
@@ -119,12 +144,12 @@ public final class WorldBoxNetwork {
         });
     }
 
-    /** 动作回执：网络线程只丢进 inbox，顾问在客户端 tick 里取（跟快照一个套路）。 */
+    /** 客户端主线程登记动作回执，顾问在客户端刻读取。 */
     private static void handleAiActionResult(AiActionResultPayload payload, IPayloadContext context) {
         com.yumo233.worldbox.net.AiActionResultInbox.offer(payload);
     }
 
-    /** 选点栅格：网络线程只丢进 inbox，渲染帧再取（跟快照一个套路）。 */
+    /** 客户端主线程登记选点栅格，供渲染时读取。 */
     private static void handleSetupGrid(SetupGridPayload payload, IPayloadContext context) {
         SetupGridInbox.offer(payload);
     }

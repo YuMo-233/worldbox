@@ -4,6 +4,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.net.BuildGrowthInbox;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,6 +49,7 @@ public final class BuildGrowthClient {
 
     /** 一座城的显示进度（全部是视觉插值出的 0..1）。 */
     public static final class Anim {
+        private final long appearance;
         private final long bornNanos;
         private long lastNanos;
         private double roadShown;
@@ -57,7 +59,8 @@ public final class BuildGrowthClient {
         /** 建完的那一刻；0 = 还没完（仍在铺 / 还没追平）。 */
         private long doneNanos;
 
-        private Anim(long now) {
+        private Anim(long appearance, long now) {
+            this.appearance = appearance;
             this.bornNanos = now;
             this.lastNanos = now;
         }
@@ -118,31 +121,30 @@ public final class BuildGrowthClient {
     public static void reset() {
         report = null;
         ANIMS.clear();
-        BuildGrowthInbox.clear();
+        BuildGrowthInbox.CLIENT.watch(null, 0);
         lastLogNanos = 0L;
     }
 
-    /** 取走收件箱里最新的一份快照（渲染线程每帧调）。 */
+    /** 客户端 tick 接收网络线程已重建好的城市表。 */
     public static void poll() {
-        byte[] data = BuildGrowthInbox.poll();
-        if (data == null) {
-            return;
-        }
-        BuildGrowth.Report next = BuildGrowth.decode(data);
-        if (next == null) {
-            WorldBoxMod.LOGGER.warn("[worldbox] build-growth 快照解不开（{} 字节），忽略", data.length);
+        BuildGrowthInbox.Frame frame = BuildGrowthInbox.CLIENT.poll();
+        if (frame == null) {
             return;
         }
         long now = System.nanoTime();
-        report = next;
+        List<BuildGrowth.City> cities = new ArrayList<>(frame.cities().size());
         Set<Integer> live = new HashSet<>();
-        for (BuildGrowth.City c : next.cities()) {
-            live.add(c.cityId());
-            if (!ANIMS.containsKey(c.cityId())) {
-                ANIMS.put(c.cityId(), new Anim(now));
+        for (BuildGrowthInbox.CityState entry : frame.cities()) {
+            BuildGrowth.City city = entry.city();
+            cities.add(city);
+            live.add(city.cityId());
+            Anim anim = ANIMS.get(city.cityId());
+            if (anim == null || anim.appearance != entry.appearance()) {
+                ANIMS.put(city.cityId(), new Anim(entry.appearance(), now));
             }
         }
         ANIMS.keySet().removeIf(id -> !live.contains(id));
+        report = new BuildGrowth.Report(frame.revision(), frame.gameTimeMillis(), List.copyOf(cities));
     }
 
     /** 每帧推进显示进度（只读 target，不改任何服务端数据）。 */
