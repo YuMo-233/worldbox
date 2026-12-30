@@ -15,7 +15,9 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -48,6 +50,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 public final class SimHost {
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final ResourceLocation DIPLOMACY_ICONS =
+            ResourceLocation.fromNamespaceAndPath("worldbox", "diplomacy_icons");
 
     /** 每台服务器一份模拟核心。用 IdentityHashMap：服务器对象是唯一身份，不重写 equals。 */
     private static final Map<MinecraftServer, SandboxSim> SIMS = new IdentityHashMap<>();
@@ -401,10 +405,25 @@ public final class SimHost {
         for (String line : lines) {
             LOGGER.info("[worldbox] diplo: {}", line);
             if (server != null && server.getPlayerList() != null) {
-                server.getPlayerList().broadcastSystemMessage(
-                        net.minecraft.network.chat.Component.literal(line), false);
+                server.getPlayerList().broadcastSystemMessage(diplomacyMessage(line), false);
             }
         }
+    }
+
+    /** 只给外交公告的已知首标记套位图字体。空根让正文和自选名称使用默认字体。 */
+    private static Component diplomacyMessage(String line) {
+        int boundary = line.indexOf(' ');
+        if (boundary <= 0 || boundary != Character.charCount(line.codePointAt(0))) {
+            return Component.literal(line);
+        }
+        return switch (line.codePointAt(0)) {
+            case 0x1F3F7, 0x1F4DC, 0x1F3F3, 0x1F91D, 0x1F5E1,
+                    0x1F54A, 0x1F494, 0x2694, 0x1F4B0, 0x1F33E -> Component.empty()
+                    .append(Component.literal(line.substring(0, boundary))
+                            .withStyle(style -> style.withFont(DIPLOMACY_ICONS)))
+                    .append(Component.literal(line.substring(boundary)));
+            default -> Component.literal(line);
+        };
     }
 
     /**

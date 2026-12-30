@@ -1,0 +1,14 @@
+{
+  "providers": [
+    {
+      "type": "bitmap",
+      "file": "worldbox:font/diplomacy_icons.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "🏷📜🏳🤝🗡",
+        "🕊💔⚔💰🌾"
+      ]
+    }
+  ]
+}
