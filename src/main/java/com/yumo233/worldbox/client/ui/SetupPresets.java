@@ -175,6 +175,11 @@ public final class SetupPresets {
 
     private static final class BaseFont {
         private static final Font INSTANCE = new Font("Microsoft YaHei", Font.PLAIN, BASE_FONT_PX);
+        private static final Font BOLD = INSTANCE.deriveFont(Font.BOLD);
+    }
+
+    static double boldWidth(String text, int fontPx) {
+        return BaseFont.BOLD.getStringBounds(text, FRC).getWidth() * fontPx / BASE_FONT_PX;
     }
 
     /** 卡标题文案（与页面里 {@code <translation>} 同键），量宽要用。 */

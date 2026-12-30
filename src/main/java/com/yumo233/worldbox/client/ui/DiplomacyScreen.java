@@ -210,6 +210,7 @@ public class DiplomacyScreen extends ApricityScreen {
         send(DiplomacyActionPayload.ofList());
         applyViewportBudget();
         paint();
+        layoutHeader();
     }
 
     @Override
@@ -228,6 +229,7 @@ public class DiplomacyScreen extends ApricityScreen {
         applyViewportBudget();
         applyLabelWidths();
         paint();
+        layoutHeader();
         wrapHintText();
         logPanelDiagnostic();
         logLabelFit();
@@ -289,6 +291,8 @@ public class DiplomacyScreen extends ApricityScreen {
     }
 
     private void bind(Document doc) {
+        budgetApplied = "";
+        labelWidths.clear();
         if (doc.body == null) {
             LOGGER.warn("[worldbox] 外交面板没有 body，模板有问题：{}", PATH);
             return;
@@ -482,7 +486,13 @@ public class DiplomacyScreen extends ApricityScreen {
         if (rect == null) {
             return;
         }
-        boxes.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+        Element panel = document.getElementById("diplomacy");
+        if (panel == null || !element.isVisible) return;
+        var port = panel.getBoundingClientRect();
+        if (port == null) return;
+        var visible = new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height)
+                .clippedTo(port.x, port.y, port.width, port.height);
+        if (visible != null) boxes.add(visible);
     }
 
     /**
@@ -738,7 +748,6 @@ public class DiplomacyScreen extends ApricityScreen {
         painted = signature;
 
         setText("ui-day", dayText);
-        setText("label-title", text("worldbox.diplomacy.title"));
         setText("ui-pending", pendingText);
         setText("ui-role", roleText);
         boolean joined = view != null && view.polityId() > 0;
@@ -774,7 +783,6 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         setText("ui-msg", messageText);
         setRow("ui-msg", messageText != null && !messageText.isBlank() && !"-".equals(messageText), "block");
-        setText("ui-keyhint", keyHint());
         setText("ui-type", selectedType() == null ? "-" : DiplomacyText.kind(selectedType()));
 
         for (int i = 0; i < ROWS; i++) {
@@ -1044,6 +1052,28 @@ public class DiplomacyScreen extends ApricityScreen {
         }
     }
 
+    private void layoutHeader() {
+        if (document == null || document.isDisposed()) return;
+        Element title = document.getElementById("label-title");
+        Element keys = document.getElementById("ui-keyhint");
+        if (title == null || keys == null || title.parentElement == null) return;
+        String label = text("worldbox.diplomacy.title");
+        setText("label-title", label);
+        setText("ui-keyhint", keyHint());
+        var line = title.parentElement.getBoundingClientRect();
+        if (line == null || line.width <= 0) return;
+        var header = DiplomacyPanelBudget.header(line.width, label);
+        setWidth(title, header.title());
+        setWidth(keys, header.keys());
+    }
+
+    private static void setWidth(Element element, int width) {
+        String value = width + "px";
+        if (!value.equals(element.getInlineStylePropertyValue("width"))) {
+            element.setInlineStyleProperty("width", value);
+        }
+    }
+
     private static boolean isKeyLabel(Element element) {
         String className = element.getClassName();
         return className != null && className.contains("wb-key");
@@ -1071,7 +1101,8 @@ public class DiplomacyScreen extends ApricityScreen {
             }
             Element.DOMRect rect = element.getBoundingClientRect();
             String content = labelText(element);
-            double need = labelNeedWidth(element, content);
+            double need = "label-title".equals(id) ? SetupPresets.boldWidth(content, DiplomacyPanelBudget.TITLE_PX)
+                    : labelNeedWidth(element, content);
             double box = rect == null ? 0 : rect.width;
             boolean clipped = rect == null || need > box + 0.5;
             out.append("[diplo-label] 栏位=").append(id)

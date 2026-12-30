@@ -91,10 +91,11 @@ public final class MapLayerHud {
         }
         // 展开态每 tick 都要推进（hover 进 / 移出），与「内容变没变」无关。
         updateLegendReveal(rows);
-        placeLegend();
     }
 
-    private static void placeLegend() {
+    /** 等王座、选择框、工具箱和通知在同一 tick 完成显隐再读占位。 */
+    static void placeLegend() {
+        if (doc == null || !doc.isActive()) return;
         Element root = doc.getElementById("maplayer");
         if (root == null) return;
         var rect = root.getBoundingClientRect();
@@ -102,7 +103,7 @@ public final class MapLayerHud {
         var size = doc.getViewportSize();
         var layout = FieldLayout.measure((int) Math.round(size.width()), (int) Math.round(size.height()));
         var obstacles = EndingHud.toastBlockers();
-        var dock = GodPanel.dockFootprint();
+        var dock = GodPanel.openDockFootprint();
         if (dock != null) obstacles.add(dock);
         addObstacle(obstacles, AchievementToast.rootBox());
         addObstacle(obstacles, EndingPanel.rootBox());

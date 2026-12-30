@@ -441,6 +441,7 @@ public final class AuiHud {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onClientTickLate(ClientTickEvent.Post event) {
         compensateHudDocuments();
+        MapLayerHud.placeLegend();
     }
 
     /**

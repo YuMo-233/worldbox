@@ -23,6 +23,24 @@ import com.yumo233.worldbox.sim.internal.SandboxSim;
  */
 class Item304EndingTest {
 
+    @Test void compactScoreboardFitsFiveRowsAndScrollReachesTheLastAchievement() throws Exception {
+        String css = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/worldbox/pages/hud/ending.css"));
+        String compact = css.substring(css.lastIndexOf("@media (max-width: 520px)"));
+        assertTrue(compact.contains(".wb-end .wb-end-srow { padding: 0 3px; height: 17px; min-height: 17px;"));
+        assertTrue(compact.contains(".wb-end .wb-end-score-rows { gap: 0;"));
+        assertTrue(css.contains(".wb-end .wb-end-ccity { font-size: 14px; }"));
+        for (int height : new int[] {240, 360, 720}) {
+            int viewport = EndingToastBand.panelMaxHeight(height);
+            double fifthBottom = 4 + 24 + 2 + 18 + 5 * 17;
+            assertTrue(fifthBottom <= viewport - 1);
+            double content = fifthBottom + 145.5 + 7 * 22 + 4;
+            double scroll = 0;
+            for (int i = 0; i < 32; i++) scroll = EndingRows.scrollTarget(scroll, -1, content, viewport);
+            assertEquals(viewport - 4, content - scroll - 4);
+            assertTrue(content - scroll - 4 - 22 >= 0);
+        }
+    }
+
     // ---------------------------------------------------------------- 落位算式
 
     @Test

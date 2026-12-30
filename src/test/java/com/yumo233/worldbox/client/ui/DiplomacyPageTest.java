@@ -36,6 +36,41 @@ class DiplomacyPageTest {
         String html = resource("worldbox/pages/hud/diplomacy.html");
         assertTrue(html.contains("wb-letter-keys"));
         assertTrue(html.contains("label-title"));
+        assertTrue(html.contains("class=\"wb-letter-keys\" id=\"ui-keyhint\""));
+        String css = resource("worldbox/pages/hud/hud.css");
+        assertTrue(css.contains(".wb-diplo .wb-letter-head { flex: 0 0 auto;"));
+        assertTrue(css.lines().anyMatch(line -> line.contains(".wb-diplo .wb-letter-keys {")
+                && line.contains("white-space: nowrap") && line.contains("font-size: 13px")));
+    }
+
+    @Test
+    void titleAndActualLocalizedKeyHintFitOneLine() throws IOException {
+        for (String language : List.of("zh_cn", "en_us")) {
+            var strings = com.google.gson.JsonParser.parseString(resource("assets/worldbox/lang/" + language + ".json"))
+                    .getAsJsonObject();
+            String title = strings.get("worldbox.diplomacy.title").getAsString();
+            for (String key : List.of("B", "Right Control")) {
+                String hint = strings.get("worldbox.key.diplomacy.hint").getAsString().formatted(key);
+                assertTrue(hint.contains(key) && hint.contains("Esc") && hint.lines().count() == 1);
+                for (int w : new int[] {427, 1280, 640, (1280 + 2) / 3}) {
+                    int inner = w <= 655 ? Math.min(w - 12, 400) - 14 : Math.min(w * 66 / 100, 484) - 20;
+                    var header = DiplomacyPanelBudget.header(inner, title);
+                    assertTrue(header.title() >= SetupPresets.boldWidth(title, 17));
+                    assertTrue(header.keys() >= SetupPresets.textWidth(hint, 13), hint);
+                    assertTrue(header.title() + 5 + header.keys() <= inner);
+                }
+            }
+        }
+    }
+
+    @Test
+    void onlyVisiblePortionOfSendButtonReceivesInput() {
+        var send = new SetupHitTest.Box("ui-send", 292, 194, 122, 24);
+        var panel = send.clippedTo(21, 8, 400, 218);
+        org.junit.jupiter.api.Assertions.assertEquals(send, panel);
+        var partial = send.clippedTo(21, 8, 400, 202);
+        assertTrue(partial.contains(353, 209) && !partial.contains(353, 210));
+        org.junit.jupiter.api.Assertions.assertNull(send.clippedTo(21, 8, 400, 186));
     }
 
     @Test

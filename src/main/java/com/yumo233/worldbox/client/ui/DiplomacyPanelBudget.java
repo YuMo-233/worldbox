@@ -25,6 +25,18 @@ final class DiplomacyPanelBudget {
     private DiplomacyPanelBudget() {
     }
 
+    static final int TITLE_PX = 17;
+    static final int HEADER_GAP = 5;
+
+    record Header(int title, int keys) {}
+
+    /** 用标题行的内容宽，不能从上一帧被挤小的提示框反推。 */
+    static Header header(double available, String title) {
+        int room = Math.max(0, (int) Math.floor(available) - HEADER_GAP);
+        int label = Math.min(room, (int) Math.ceil(SetupPresets.boldWidth(title, TITLE_PX)) + 1);
+        return new Header(label, room - label);
+    }
+
     /**
      * 矮档（vh ≤ 400，含云端 ui-shots 的 240）贴顶 8px 省地方；高分辨率档留 20px 不顶到状态条。
      * 保底 32px 是「再挤也要留一行」的下限：视口矮到连 8 + 32 + 8 都放不下时，

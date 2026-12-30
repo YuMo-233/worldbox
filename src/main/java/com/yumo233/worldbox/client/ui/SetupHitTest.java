@@ -15,6 +15,13 @@ public final class SetupHitTest {
     /** 一个可点区域的屏幕矩形（GUI 像素，左上角原点）。 */
     public record Box(String id, double x, double y, double width, double height) {
 
+        /** 滚出表单的按钮不能隔着裁切边缘接收脚本或鼠标点击。 */
+        Box clippedTo(double left, double top, double w, double h) {
+            double x0 = Math.max(x, left), y0 = Math.max(y, top);
+            double x1 = Math.min(x + width, left + w), y1 = Math.min(y + height, top + h);
+            return x1 <= x0 || y1 <= y0 ? null : new Box(id, x0, y0, x1 - x0, y1 - y0);
+        }
+
         public boolean contains(double px, double py) {
             return px >= x && px < x + width && py >= y && py < y + height;
         }

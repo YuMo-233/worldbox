@@ -96,6 +96,9 @@ record FieldLayout(int width, int height, int ledgerWidth, int controlsWidth, in
 
     /** 优先贴底，其次贴边。每次从默认位置开始，以便选择和提示消失后自动归位。 */
     Box legend(double w, double h, List<Box> obstacles) {
+        // CSS 按整数 right / bottom 定位，向外取整后再做碰撞检测，避免小数宽高舍入回障碍内。
+        w = Math.ceil(w);
+        h = Math.ceil(h);
         double right = width - 6 - w;
         double low = height - 38 - h;
         Box best = new Box(right, low, w, h);
@@ -109,9 +112,9 @@ record FieldLayout(int width, int height, int ledgerWidth, int controlsWidth, in
                 Box candidate = new Box(x, y, w, h);
                 double cost = (low - y) * width + right - x;
                 for (Box other : obstacles) {
-                    if (!candidate.overlaps(other)) continue;
+                    if (!candidate.claims(other, 2)) continue;
                     Box shared = Box.intersection(candidate, other);
-                    cost += (1 + shared.w() * shared.h()) * width * height;
+                    cost += (shared == null ? 1 : 2 + shared.w() * shared.h()) * width * height;
                 }
                 if (cost == 0) return candidate;
                 if (cost < penalty) {

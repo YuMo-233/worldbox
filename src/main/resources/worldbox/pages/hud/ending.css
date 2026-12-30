@@ -554,11 +554,13 @@ body.wb-end-body {
 .wb-ach-toast .wb-ach-toast-row { border-radius: 4px; padding: 1px 7px; }
 .wb-ach-toast .wb-ach-toast-text { line-height: 17px; }
 @media (max-width: 520px) {
-    .wb-end { padding: 4px 6px; gap: 2px; }
+    .wb-end { padding: 3px 6px; gap: 2px; }
     .wb-end .wb-end-head { gap: 4px; padding-bottom: 2px; }
     .wb-end .wb-end-title { font-size: 15px; }
-    .wb-end .wb-end-srow { padding: 0 3px; min-height: 18px; }
-    .wb-end .wb-end-time, .wb-end .wb-end-score-rows { gap: 1px; }
+    /* 136px 里保留题头、列头和五个完整名次。数值仍为 14px，行间空白并入行高。 */
+    .wb-end .wb-end-srow { padding: 0 3px; height: 17px; min-height: 17px; line-height: 17px; flex: 0 0 auto; }
+    .wb-end .wb-end-time, .wb-end .wb-end-score-rows { gap: 0; flex: 0 0 auto; }
+    .wb-end .wb-end-srow span { line-height: 17px; }
     .wb-end .wb-end-cday { width: 42px; }
     .wb-end .wb-end-ckind { width: 74px; }
 }

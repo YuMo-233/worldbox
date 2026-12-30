@@ -63,6 +63,36 @@ class FieldLayoutTest {
         assertEquals(202, restored.bottom());
     }
 
+    @Test void visibleFootprintsAtEveryWindowAndScale() {
+        for (int[] screen : new int[][] {{854, 480, 2}, {1280, 720, 1}, {1280, 720, 2}, {1280, 720, 3}}) {
+            int width = Math.ceilDiv(screen[0], screen[2]), height = Math.ceilDiv(screen[1], screen[2]);
+            var f = FieldLayout.measure(width, height);
+            var score = new GodPanelLayout.Box(Math.max(6, width / 2.0 - 243), 38,
+                    Math.min(width - 12, 486), EndingToastBand.panelMaxHeight(height));
+            var slot = EndingHudSlot.toastSlot(width, height, 38, (int) score.h(), java.util.List.of(score));
+            assertNotNull(slot);
+            var toast = new GodPanelLayout.Box(slot[0], height - 38 - slot[1] * EndingToastBand.ROW_PITCH,
+                    220, slot[1] * EndingToastBand.ROW_PITCH);
+            var selected = new GodPanelLayout.Box(width - 6 - f.selectionWidth(), f.railTop(),
+                    f.selectionWidth(), f.selectionLimit(false));
+            var throne = new GodPanelLayout.Box(width - f.throneRight(true) - f.throneWidth(true),
+                    f.throneTop(true), f.throneWidth(true), 49.75);
+            var dock = new GodPanelLayout.Box(width / 2.0 - 187, height - 173, 374, 171);
+            var strip = GodDock.stripBox(dock, width, height);
+            var idle = f.legend(105.75, 20.25, java.util.List.of(strip));
+            assertEquals(width - 6, idle.right());
+            assertEquals(height - 38, idle.bottom());
+            for (var obstacles : java.util.List.of(java.util.List.of(selected, throne, strip),
+                    java.util.List.of(score, toast), java.util.List.of(score))) {
+                var placed = f.legend(105.75, 20.25, obstacles);
+                assertFalse(obstacles.stream().anyMatch(placed::overlaps), () -> placed + " vs " + obstacles);
+                assertTrue(placed.y() >= f.reportTop());
+            }
+            if (!f.singleRow(dock)) assertFalse(dock.overlaps(f.legend(106, 20, java.util.List.of(dock))));
+            assertEquals(idle, f.legend(105.75, 20.25, java.util.List.of(strip)));
+        }
+    }
+
     @Test void everyScaleLeavesMapSpace() {
         for (int w : new int[] {320, 360, 391, 392, 409, 410, 427, 480, 589, 590, 609, 610, 640, 743, 744, 787, 788, 854, 1280, 1920, 2560}) {
             for (int scale = 1; scale <= Math.min(8, w / 320); scale++) {
