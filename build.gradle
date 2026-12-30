@@ -85,6 +85,9 @@ neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
 
+    // 测试会加载 Minecraft 和 NeoForge 类型，编译及 JUnit 运行都用 ModDev 的依赖。
+    addModdingDependenciesTo(sourceSets.test)
+
     parchment {
         mappingsVersion = project.parchment_mappings_version
         minecraftVersion = project.parchment_minecraft_version
