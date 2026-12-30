@@ -138,6 +138,7 @@ public final class FarSpriteRenderer {
     // 野兽点（item 296）：颜色是批次级的，羊 / 狼必须两批。远景这一档精灵画不出来，只能出点。
     private static final DotBatch SHEEP_DOTS = new DotBatch("羊点");
     private static final DotBatch WOLF_DOTS = new DotBatch("狼点");
+    private static final SpriteGround GROUND = new SpriteGround();
 
     /** 树点颜色：树冠绿 (92,145,59)，按 ABGR 存（顶点色在内存里是小端 R,G,B,A）。 */
     private static final int TREE_DOT_COLOR = 0xFF3B915C;
@@ -309,10 +310,9 @@ public final class FarSpriteRenderer {
         SHEEP_DOTS.release();
         WOLF_DOTS.release();
         CreatureDotSource.reset();
+        GROUND.update(null);
         LOD_BY_CITY.clear();
-        treeStamp = Long.MIN_VALUE;
-        cityStamp = Long.MIN_VALUE;
-        dotStamp = Long.MIN_VALUE;
+        invalidateAnchors();
         lastLift = Float.NaN;
         lastDotStride = Integer.MIN_VALUE;
         lastTreeQuads = 0;
@@ -328,6 +328,12 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteQuads = 0;
         FarDebugStats.spriteTreeDots = 0;
         FarDebugStats.spriteCityDots = 0;
+    }
+
+    private static void invalidateAnchors() {
+        treeStamp = Long.MIN_VALUE;
+        cityStamp = Long.MIN_VALUE;
+        dotStamp = Long.MIN_VALUE;
     }
 
     // ------------------------------------------------------------ 主流程
@@ -386,9 +392,12 @@ public final class FarSpriteRenderer {
             CITY_DOTS.release();
             SHEEP_DOTS.release();
             WOLF_DOTS.release();
-            treeStamp = Long.MIN_VALUE;
-            cityStamp = Long.MIN_VALUE;
-            dotStamp = Long.MIN_VALUE;
+            invalidateAnchors();
+        }
+        VoxelSurface surface = scene == null ? null : FarTerrainClient.renderedSurface();
+        if (GROUND.update(surface)) {
+            // 同一份高度图可以提交不同的格宽或细化窗口。
+            invalidateAnchors();
         }
         long startNanos = System.nanoTime();
         // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
@@ -397,9 +406,7 @@ public final class FarSpriteRenderer {
         float liftNow = lift();
         if (liftNow != lastLift) {
             lastLift = liftNow;
-            treeStamp = Long.MIN_VALUE;
-            cityStamp = Long.MIN_VALUE;
-            dotStamp = Long.MIN_VALUE;
+            invalidateAnchors();
         }
         int stride = dotStride();
         if (stride != lastDotStride) {
@@ -413,7 +420,7 @@ public final class FarSpriteRenderer {
         boolean ready = minecraft.level != null
                 && SandboxDimension.isSandbox(minecraft.level)
                 && !disabled()
-                && (scene != null || shader != null)
+                && (scene == null ? shader != null : surface != null)
                 && map != null
                 && FarTerrainClient.hasMesh();
         if (!ready) {
@@ -594,7 +601,7 @@ public final class FarSpriteRenderer {
         for (SimSnapshot.CityInfo city : cities) {
             float cx = city.x() + 0.5f;
             float cz = city.z() + 0.5f;
-            int groundY = FarTerrainClient.renderedTopYAt(city.x(), city.z());
+            int groundY = GROUND.topY(city.x(), city.z());
             double dx = cx - cameraPos.x;
             double dz = cz - cameraPos.z;
             double dy = groundY - cameraPos.y;
@@ -641,13 +648,13 @@ public final class FarSpriteRenderer {
     private static String lastLodNote = "";
 
     /**
-     * 树：只在「高度图换版 / 真实树位置表换版」时重建（Item 332）。
+     * 树：高度图、真实树表或光影路径的已上传采样面变化时重建。
      *
      * <p>树点来自服务端扫描真实方块得到的表（{@link TreeSiteStore}），一格一棵；不再扫高度图
      * 按调色板 + 哈希撒树，也不再用城圈砍树 —— 世界里有没有树，表里就有没有。</p>
      *
      * <p>同一趟顺便把 DOT 档的<b>树点</b>也建了：每 8×8 格最多留一棵（{@link SpriteMath#dotCellKeeps} +
-     * 去重）。摄像机怎么动都不重建 —— 剔除条件（档位、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
+     * 去重）。树图标与树点的屏幕尺寸在绘制时判断，镜头移动沿用同一批锚点。</p>
      */
     private static void updateTrees(SandboxHeightmap map, List<CityView> views) {
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + TreeSiteStore.version());
@@ -686,7 +693,7 @@ public final class FarSpriteRenderer {
                 float wz = z + 0.5f;
                 // 贴的是「远景地形画出来的那张顶面」，不是高度图这一列 —— 粗格取 8×8 最高、
                 // 细格取格原点那列，用 map.surfaceY 会让精灵埋在凸出来的地皮里（实机零像素的根因）。
-                int renderedTop = FarTerrainClient.renderedTopYAt(x, z);
+                int renderedTop = GROUND.topY(x, z);
                 float wy = renderedTop + lift;
                 if (renderedTop > map.surfaceY(x, z)) {
                     int gap = renderedTop - map.surfaceY(x, z);
@@ -915,7 +922,7 @@ public final class FarSpriteRenderer {
                 HousePlacement house = placements.get(i);
                 float wx = cx + house.dx();
                 float wz = cz + house.dz();
-                int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
+                int houseGroundY = GROUND.topY(Mth.floor(wx), Mth.floor(wz));
                 if (houseGroundY < 0) {
                     houseGroundY = groundY;
                 }
@@ -972,7 +979,6 @@ public final class FarSpriteRenderer {
 
     private static void updateCityDots(List<CityView> views) {
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + 7L);
-        DotBuilder dots = new DotBuilder(CITY_DOT_COLOR);
         int dotCities = 0;
         for (CityView view : views) {
             SimSnapshot.CityInfo city = view.city();
@@ -983,17 +989,24 @@ public final class FarSpriteRenderer {
                     ^ (city.id() * 0x9E3779B97F4A7C15L)
                     ^ (city.x() * 131L + city.z())
                     ^ (city.territoryRadius() * 4099L));
-            if (view.groundY() < 0) {
+            if (view.groundY() >= 0) {
+                dotCities++;
+            }
+        }
+        if (stamp == dotStamp && dotCities == lastCityDots) {
+            return;
+        }
+
+        DotBuilder dots = new DotBuilder(CITY_DOT_COLOR);
+        float elevation = lift();
+        for (CityView view : views) {
+            if (view.lod() != CityLod.DOT || view.groundY() < 0) {
                 continue;
             }
-            dotCities++;
             // 世界边长填城的投影直径：顶点着色器只拿它做「该不该剔除」的尺寸判断，点永远是 1 个艺术像素，
             // 填多大都不影响屏幕上的大小（城点批的剔除阈值还给到永不剔除，见方法注释）。
-            dots.point(view.cx(), view.groundY() + lift(), view.cz(),
-                    Math.max(1, city.territoryRadius()) * 2.0f);
-        }
-        if (stamp == dotStamp && dots.count == lastCityDots) {
-            return;
+            dots.point(view.cx(), view.groundY() + elevation, view.cz(),
+                    Math.max(1, view.city().territoryRadius()) * 2.0f);
         }
         dotStamp = stamp;
         CITY_DOTS.upload(dots);
