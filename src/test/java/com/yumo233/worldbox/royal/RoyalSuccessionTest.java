@@ -108,7 +108,7 @@ class RoyalSuccessionTest {
     }
 
     @Test
-    void fallOfCapitalTransfersOnlyTheDefeatedCrown() {
+    void fallOfCapitalWithoutItsKingTransfersOnlyTheDefeatedCrown() {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
         int defender = sim.foundPolity("东岸", 0xFF112233);
         int fallen = sim.foundCityForce(defender, 100, 100, 6, "江城");
@@ -118,6 +118,7 @@ class RoyalSuccessionTest {
         sim.tick();
         Resident former = onlyKing(sim, fallen);
         Resident attackingKing = onlyKing(sim, attackingCapital);
+        sim.removeResident(former.id);
 
         sim.setMarchSpeed(32);
         sim.setStance(attacker, defender, Stance.WAR);
@@ -237,6 +238,8 @@ class RoyalSuccessionTest {
     }
 
     private static List<SimEvent> royalEvents(SandboxSim sim) {
-        return sim.recentEvents(128).stream().filter(event -> event.kind() == SimEventKind.ROYAL_SUCCESSION).toList();
+        return sim.recentEvents(128).stream().filter(event ->
+                event.messageKey().equals(SimEvent.KEY_ROYAL_SUCCESSION)
+                        || event.messageKey().equals(SimEvent.KEY_ROYAL_VACANCY)).toList();
     }
 }

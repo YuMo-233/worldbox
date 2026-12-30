@@ -3,6 +3,7 @@ package com.yumo233.worldbox.sim.internal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEnding;
@@ -291,7 +293,10 @@ public final class SandboxSim implements SimView, SimControl {
     public Resident resident(int residentId) { return this.roster.resident(residentId); }
     public Resident removeResident(int residentId) { return this.roster.removeResident(residentId); }
     public int spawnResidents(int cityId, int count) { return this.roster.spawnResidents(cityId, count); }
-    public void syncResidentDuties() { this.roster.syncResidentDuties(); }
+    public void syncResidentDuties() {
+        this.roster.syncResidentDuties();
+        this.state.royalSuccession.preserveIncumbents(this.state);
+    }
     void syncDuties(City city) { this.roster.syncDuties(city); }
     List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidents(centers, radius, limit); }
     public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidentSpots(centers, radius, limit); }
@@ -300,6 +305,34 @@ public final class SandboxSim implements SimView, SimControl {
     void addResidents(int cityId, int count) { this.roster.addResidents(cityId, count); }
     void removeResidents(int cityId, int count, String reason) { this.roster.removeResidents(cityId, count, reason); }
     void transferResidents(int fromCityId, int toCityId) { this.roster.transferResidents(fromCityId, toCityId); }
+
+    /** 换城保留居民编号、名字、出生日和伤势，同时重新核对两边人口。 */
+    Resident moveRoyalResident(Resident incumbent, City from, City to) {
+        List<Resident> fromRoster = this.state.residentsByCity.get(from.id);
+        List<Resident> toRoster = this.state.residentsByCity.computeIfAbsent(to.id, ignored -> new ArrayList<>());
+        Resident moved = new Resident(incumbent.id, to.id, incumbent.name, ResidentDuty.CITIZEN, incumbent.bornDay);
+        moved.hazardHealth = incumbent.hazardHealth;
+        fromRoster.remove(incumbent);
+        toRoster.add(moved);
+        toRoster.sort(Comparator.comparingInt(resident -> resident.id));
+        updatePopulationAfterRoyalMove(from);
+        updatePopulationAfterRoyalMove(to);
+        return moved;
+    }
+
+    private void updatePopulationAfterRoyalMove(City city) {
+        int previousPopulation = city.population;
+        int previousTier = city.tier;
+        syncPopulation(city.id);
+        city.tier = SimRules.tierForPopulation(city.population);
+        if (city.tier != previousTier) {
+            city.walls = Math.min(city.walls, SimRules.wallsForTier(city.tier));
+            this.state.growthQueue.add(new CityGrowth(city.id, previousPopulation, city.population,
+                    previousTier, city.tier));
+        }
+        city.food = (int) Math.min(city.food, (long) city.population * SimRules.FOOD_STORE_MAX_DAYS);
+    }
+
     void syncPopulation(int cityId) { this.roster.syncPopulation(cityId); }
     int rosterSize(int cityId) { return this.roster.rosterSize(cityId); }
     public CreatureLedger creatures() { return this.beasts.creatures(); }

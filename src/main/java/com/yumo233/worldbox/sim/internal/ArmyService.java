@@ -357,9 +357,13 @@ final class ArmyService {
                             rest.happiness - SimRules.CAPITAL_FALL_HAPPINESS_LOSS);
                 }
             }
-            this.sim.emit(SimEventKind.CAPITAL_FALL, oldPolity, newPolity, city.x, city.z,
-                    SimEvent.KEY_CAPITAL_FALL, city.name, oldOwner.name,
+            this.sim.emitChronicleEvent(SimEventKind.CAPITAL_FALL, oldPolity, newPolity, city.x, city.z,
+                    SimEvent.KEY_CAPITAL_FALL, ChronicleText.names(oldOwner.name, city.name), city.name, oldOwner.name,
                     this.sim.polityName(newPolity));
+            this.state.royalSuccession.capitalFell(this.sim, oldOwner, city, newPolity);
+        }
+        if (newOwner != null) {
+            this.state.royalSuccession.cityRetaken(this.sim, newOwner, city, oldPolity);
         }
     }
 

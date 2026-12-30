@@ -55,13 +55,15 @@ public final class SimStateRecord {
      *   <li>v13：把已确认计划和条件命令与当日队伍一起保存，旧档默认没有待办。</li>
      *   <li>v14：未结束的对局也保存王国年表，旧档从恢复后开始记录。</li>
      *   <li>v15：备战计时器保存进攻方，含同盟和附庸跟战。旧档可从宣战信恢复直接进攻方。</li>
+     *   <li>v16：档尾保存尚未夺回的故都编号。旧档从下一次失都开始追踪。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 15;
+    public static final int DATA_VERSION = 16;
+    public static final int LOST_CAPITAL_VERSION = 16;
     private static final int WAR_DIRECTION_VERSION = 15;
     private static final int LIVE_CHRONICLE_VERSION = 14;
     private static final int ADVISOR_VERSION = 13;
@@ -158,6 +160,10 @@ public final class SimStateRecord {
                                  int attackerLosses, int defenderLosses, int citiesTaken,
                                  int winnerPolityId, int reparationsFood, int reparationsTroops) {}
     public record VacancyRecord(int polityId, String previousName) {}
+
+    /** 王国仍然存活、故都仍在敌手时，每国最多保留一座故都。 */
+    public List<LostCapitalRecord> lostCapitals = new ArrayList<>();
+    public record LostCapitalRecord(int polityId, int cityId) {}
 
     // ---- v4（居民名册）追加 ----
     /** 全世界活着的居民。顺序 = 城创建顺序 + 城内出生顺序，编码逐字节确定。 */
@@ -642,6 +648,13 @@ public final class SimStateRecord {
                 out.writeInt(advisorOrders.length);
                 out.write(advisorOrders);
             }
+            if (dataVersion >= LOST_CAPITAL_VERSION) {
+                out.writeInt(lostCapitals.size());
+                for (LostCapitalRecord loss : lostCapitals) {
+                    out.writeInt(loss.polityId());
+                    out.writeInt(loss.cityId());
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -751,6 +764,12 @@ public final class SimStateRecord {
             if (dataVersion >= ADVISOR_VERSION) {
                 state.advisorOrders = new byte[readCount(in, MAX_ADVISOR_BYTES, "参谋待办字节")];
                 in.readFully(state.advisorOrders);
+            }
+            if (dataVersion >= LOST_CAPITAL_VERSION) {
+                int losses = readCount(in, MAX_POLITIES, "失都记录");
+                for (int i = 0; i < losses; i++) {
+                    state.lostCapitals.add(new LostCapitalRecord(in.readInt(), in.readInt()));
+                }
             }
             return state;
         } catch (IOException e) {

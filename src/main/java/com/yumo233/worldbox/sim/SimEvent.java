@@ -50,6 +50,10 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_RAID_STARTED = "worldbox.log.raid_started";
     public static final String KEY_ROYAL_SUCCESSION = "worldbox.log.royal_succession";
     public static final String KEY_ROYAL_VACANCY = "worldbox.log.royal_vacancy";
+    public static final String KEY_ROYAL_COURT_RETREAT = "worldbox.log.royal_court_retreat";
+    public static final String KEY_ROYAL_COURT_STRANDED = "worldbox.log.royal_court_stranded";
+    public static final String KEY_ROYAL_COURT_FALLEN = "worldbox.log.royal_court_fallen";
+    public static final String KEY_ROYAL_HOMELAND_RECLAIMED = "worldbox.log.royal_homeland_reclaimed";
     public static final String KEY_VASSAL_INDEPENDENCE_WARNED = "worldbox.log.vassal_independence_warned";
     public static final String KEY_VASSAL_INDEPENDENCE_GRANTED = "worldbox.log.vassal_independence_granted";
     /** ADR 0024：袭城预警，params 依次是城名、还有几天到。 */

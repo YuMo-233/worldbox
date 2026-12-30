@@ -121,6 +121,7 @@ final class SimStateCodec {
         this.sim.restoreResidents(state);
         RoyalSuccession.restore(this.sim);
         this.state.royalSuccession.restoreVacancies(state, this.state);
+        this.state.royalSuccession.restoreLostCapitals(state, this.state);
         restoreColonyTarget(state);
         restoreEmperorOrders(state);
         restoreCreatures(state);
@@ -464,6 +465,7 @@ final class SimStateCodec {
         exportCreatures(state);
         // 顺序与 SimStateRecord#encode 一致：终局 + 成就是 v9 的最后一块。
         exportEnding(state);
+        this.state.royalSuccession.exportLostCapitals(state, this.state);
         return state;
     }
 
