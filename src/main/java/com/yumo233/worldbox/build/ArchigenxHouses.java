@@ -217,6 +217,11 @@ public final class ArchigenxHouses {
                 continue;
             }
             if (width == 5 && Math.abs(c.x()) == 1) continue;
+            // 前披自带两个落地边角，各占一格。四格帐的帘边保留到门肩。
+            if (width <= 4 && c.z() == 0) {
+                if (end) continue;
+                if (width == 4 && c.x() != 0 && c.y() == 1) out.add(c);
+            }
             if (c.y() == 0 || (c.z() == back && !end && c.y() <= (width == 5 ? 2 : 1))) out.add(c);
         }
         for (int z = 0; z <= back; z++) {
@@ -224,6 +229,10 @@ public final class ArchigenxHouses {
             for (var c : strip) {
                 if (c.z() != section) continue;
                 int x = c.x() - frame.left();
+                // 偶数面宽的门可在两条中心线上，骨脊对门、红边对帘。
+                if (width == 4 && frame.left() == 2 && (c.x() == 1 || c.x() == 2)) {
+                    x = 3 - c.x() - frame.left();
+                }
                 if (x == 0 && c.y() < 2 && z <= 1) throw new IllegalStateException("皮帘遮挡入口");
                 out.add(new HouseAssembly.Cell(x, c.y(), z, c.state(), true, false));
             }

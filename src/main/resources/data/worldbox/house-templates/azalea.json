@@ -21,10 +21,10 @@
     ],
     "wall": [
       [0, 0, 0, "stone_bricks", {}],
-      [0, 1, 0, "quartz_block", {}],
-      [0, 2, 0, "quartz_pillar", {"axis": "y"}],
-      [0, 3, 0, "quartz_pillar", {"axis": "y"}],
-      [0, 4, 0, "quartz_block", {}],
+      [0, 1, 0, "stone_brick_stairs", {"facing": "south", "half": "bottom", "shape": "straight", "waterlogged": "false"}],
+      [0, 2, 0, "glass", {}],
+      [0, 3, 0, "glass", {}],
+      [0, 4, 0, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
       [0, 5, 0, "quartz_pillar", {"axis": "x"}]
     ],
     "door": [
@@ -32,7 +32,7 @@
       [0, 1, 0, "oak_door", {"facing": "north", "half": "upper", "hinge": "left", "open": "false", "powered": "false"}],
       [0, 2, -1, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
       [0, 2, 0, "stone_brick_stairs", {"facing": "south", "half": "top", "shape": "straight", "waterlogged": "false"}],
-      [0, 3, 0, "glass", {}],
+      [0, 3, 0, "oak_log", {"axis": "x"}],
       [0, 4, 0, "glass", {}],
       [0, 5, 0, "quartz_pillar", {"axis": "x"}]
     ],

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RESOURCES = ROOT / "src/main/resources/data/worldbox/house-templates"
 BASE = {"oak_planks", "oak_log", "oak_stairs", "oak_door"}
 ALLOWED = {
-    "timber": BASE | {"stripped_oak_log", "red_wool"},
+    "timber": BASE | {"stripped_oak_log", "red_wool", "bone_block"},
     "default": BASE | {"stripped_oak_log", "glass_pane", "cobblestone", "white_wool"},
     "brick": BASE | {"stone_bricks", "stone_brick_stairs", "cobblestone", "chiseled_stone_bricks", "glass", "smooth_stone"},
     "azalea": BASE | {"stone_bricks", "stone_brick_stairs", "quartz_block", "quartz_pillar", "glass", "smooth_stone"},
@@ -23,7 +23,7 @@ ALLOWED = {
 def properties(name):
     if name.endswith("_stairs"):
         return {"facing", "shape", "half", "waterlogged"}
-    if name.endswith("_log") or name in ("hay_block", "quartz_pillar"):
+    if name.endswith("_log") or name in ("hay_block", "quartz_pillar", "bone_block"):
         return {"axis"}
     if name == "glass_pane":
         return {"waterlogged", "east", "west", "south", "north"}
@@ -117,6 +117,21 @@ class TestHouseParts(unittest.TestCase):
                     self.assertEqual(coords[x, y, z], ["oak_stairs", {"facing": "east" if not x else "west",
                         "shape": "straight", "half": "bottom", "waterlogged": "false"}])
                 self.assertEqual(coords[(width-1)//2, 3 if width == 5 else 2, z][1]["axis"], "z")
+
+    def test_street_facing_parts(self):
+        data = json.loads((RESOURCES / "timber.json").read_text(encoding="utf-8"))
+        for width in (3, 4):
+            front = {(x, y): (name, state) for x, y, z, name, state in data["hide"][str(width)] if z == 0}
+            self.assertEqual(front[1, 2], ("bone_block", {"axis": "z"}))
+            self.assertEqual(front[0, 0][0], "oak_stairs")
+            self.assertEqual(front[0, 0][1]["facing"], "east")
+            self.assertIn("red_wool", {name for name, state in front.values()})
+            self.assertTrue(all(y >= 2 or x in (0, width - 1) for x, y in front))
+        self.assertEqual(front[2, 2][0], "red_wool")
+        self.assertEqual(front[3, 0][1]["facing"], "west")
+        self.assertEqual(DESIGNS["timber"]["wall"][-2:], ("r", "r"))
+        self.assertEqual(DESIGNS["azalea"]["wall"], ("~", "U", "g", "g", "V", "b"))
+        self.assertEqual(DESIGNS["azalea"]["door"], ("~", "g", "=", "U", "D", "d"))
 
     def test_batch_includes_every_width_once(self):
         with tempfile.TemporaryDirectory() as work:

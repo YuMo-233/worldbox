@@ -2,6 +2,7 @@
 
 # 纯图案与材料分开。独立外挑只出现在有上梁承托的位置。
 MATERIAL = {
+    "B": "bone_block[axis=z]", "I": "bone_block[axis=y]",
     "O": "oak_log[axis=y]", "=": "oak_log[axis=x]", "-": "stripped_oak_log[axis=x]",
     "|": "oak_log[axis=z]", "r": "red_wool", "l": "stripped_oak_log[axis=z]",
     ">": "oak_stairs[half=bottom,facing=east]", "<": "oak_stairs[half=bottom,facing=west]",
@@ -27,10 +28,10 @@ STYLES = {
 DESIGNS = {
     "timber": {
         # 原库保留门锚、角杆、后围与下摆，折起的帐面另见 HIDE。
-        "pillar": ("O", "O", "O", "O"), "wall": ("-", "i", "l", "i"),
+        "pillar": ("O", "O", "O", "I"), "wall": ("-", "i", "r", "r"),
         "door": ("|", "r", "D", "d"),
-        "facade": ("O==O", "OiiO", "OllO", "OiiO"),
-        "facade3": ("O=O", "OiO", "OlO", "OiO"),
+        "facade": ("O==O", "OiiO", "OllO", "IrrI"),
+        "facade3": ("O=O", "OiO", "OrO", "IrI"),
     },
     "default": {
         "pillar": ("=", "O", "O", "c"), "wall": ("=", "u", "p", "c"),
@@ -46,8 +47,8 @@ DESIGNS = {
         "facade3": ("bxb", "bUb", "bgb", "bVb", "cbc"),
     },
     "azalea": {
-        "pillar": ("U", "q", "Q", "Q", "Q", "b"), "wall": ("~", "q", "Q", "Q", "q", "b"),
-        "door": ("~", "g", "g", "U", "D", "d"),
+        "pillar": ("U", "q", "Q", "Q", "Q", "b"), "wall": ("~", "U", "g", "g", "V", "b"),
+        "door": ("~", "g", "=", "U", "D", "d"),
         "facade": ("q~~~q", "QgQgQ", "QgQgQ", "QgQgQ", "qVqVq", "bbbbb"),
         "facade3": ("q~q", "QgQ", "QgQ", "QgQ", "qVq", "bbb"),
     },
@@ -55,14 +56,14 @@ DESIGNS = {
 
 
 # 北向横断面。三段依次在门前、中跨、背面，沿脊复用中跨。点不出块。
-# 低围和柱脚仍取原库装配。门帘下保留两格，偶数面宽允许门锚在中间任一列。
+# 前披两脚覆盖低围。中段露出骨杆，四格前披的红边始终叠在非门列。
 HIDE = {
-    3: (("...", ".|.", ">.<", "..."),
+    3: (("...", ".B.", ">.<", ">.r"),
         ("...", ".l.", ">.<", "..."),
-        ("...", ".|.", ">.<", "...")),
-    4: (("....", ".||.", ">..<", "...."),
-        ("....", ".li.", ">..<", "...."),
-        ("....", ".|r.", ">..<", "....")),
+        ("...", ".B.", ">.<", "...")),
+    4: (("....", ".Br.", ">..<", ">..<"),
+        ("....", ".lr.", ">..<", "...."),
+        ("....", ".BB.", ">..<", "....")),
     5: (("..|..", ".>r<.", ".O.O.", ">...<"),
         ("..l..", ".>.<.", ".i.i.", ">...<"),
         ("..|..", ".>.<.", ".l.l.", ">...<")),
