@@ -12,7 +12,8 @@ import com.yumo233.worldbox.far.VoxelFarColors;
  * 而不是被平滑成一整片斜塑料。
  *
  * <p>两层：相机附近用 LOD 格宽 V∈{1,2,4,8} 的细层，其余地方固定 8×8 的粗层。
- * 粗层格高取整个足迹里最高的地表，贴细层那一圈还外扩 2 格采样，所以细/粗接缝永远不露洞。
+ * 粗层格高取整个足迹里最高的地表，贴细层那一圈还外扩 2 格采样。粗格的边与多个细格相接时，
+ * 侧壁按各细格的顶高分段落底。
  */
 public final class VoxelTerrainMap {
     /** 粗层格宽。 */
@@ -86,28 +87,34 @@ public final class VoxelTerrainMap {
         return new boolean[]{xPos < self, xNeg < self, zPos < self, zNeg < self};
     }
 
-    /** 某个方向的邻格高度（棋盘外按 seaLevel）。 */
+    /** 从给定边段起点跨过边界后，邻格实际画出的地表顶高（棋盘外按 seaLevel）。 */
     public static int neighborHeight(VoxelSurface surface, int x, int z, int w, int d, int side) {
-        return switch (side) {
-            case SIDE_X_POS -> surface.height(x + w, z);
-            case SIDE_X_NEG -> surface.height(x - 1, z);
-            case SIDE_Z_POS -> surface.height(x, z + d);
-            default -> surface.height(x, z - 1);
-        };
+        return surface.renderedTopY(neighborX(x, w, side), neighborZ(z, d, side));
     }
 
     /**
      * 这一格该立哪几面侧壁 —— 生成与门禁共用同一段判定（G26/G27 直接调它）。
+     * 粗格贴着多个细格时，这一侧只要有一个边段需要墙就返回 true。
      *
      * @param fine 这一格属于细层还是粗层
      */
     public static boolean[] wallsAt(VoxelSurface surface, int x, int z, int w, int d, boolean fine) {
         int self = fine ? surface.fineHeight(x, z) : surface.coarseHeight(x, z);
-        return walls(self,
-                neighborHeight(surface, x, z, w, d, SIDE_X_POS),
-                neighborHeight(surface, x, z, w, d, SIDE_X_NEG),
-                neighborHeight(surface, x, z, w, d, SIDE_Z_POS),
-                neighborHeight(surface, x, z, w, d, SIDE_Z_NEG));
+        boolean[] sides = new boolean[4];
+        for (int side = 0; side < sides.length; side++) {
+            boolean xSide = side <= SIDE_X_NEG;
+            int span = xSide ? d : w;
+            int step = wallStep(surface, fine, onFineBoundary(surface, x, z, w, d, side), span);
+            for (int offset = 0; offset < span; offset += step) {
+                int edgeX = xSide ? x : x + offset;
+                int edgeZ = xSide ? z + offset : z;
+                if (neighborHeight(surface, edgeX, edgeZ, w, d, side) < self) {
+                    sides[side] = true;
+                    break;
+                }
+            }
+        }
+        return sides;
     }
 
     /** 按 LOD 和相机位置建整盘几何。 */
@@ -186,10 +193,6 @@ public final class VoxelTerrainMap {
                 counters.cells++;
                 counters.tops++;
 
-                int hxPos = surface.height(x + w, z);
-                int hxNeg = surface.height(x - 1, z);
-                int hzPos = surface.height(x, z + d);
-                int hzNeg = surface.height(x, z - 1);
                 if (h < seaLevel) {
                     // Item 297 ③-3：盘内湖面与盘外海环必须同一种风格。盘外海环是一条大四边形，
                     // 顶点色只能是水基色的**单一**受光系数（没有逐格太阳因子、没有按深度分档），
@@ -201,8 +204,10 @@ public final class VoxelTerrainMap {
                     int depth = seaLevel - h;
                     boolean edgeCell = x == 0 || z == 0 || x + w >= size || z + d >= size;
                     int tier = edgeCell ? 0 : (depth <= 2 ? 0 : (depth <= 6 ? 1 : 2));
-                    boolean shore = depth <= 1 || hxPos >= seaLevel || hxNeg >= seaLevel
-                            || hzPos >= seaLevel || hzNeg >= seaLevel;
+                    // 岸线材质仍按原始列高判断。
+                    boolean shore = depth <= 1 || surface.height(x + w, z) >= seaLevel
+                            || surface.height(x - 1, z) >= seaLevel || surface.height(x, z + d) >= seaLevel
+                            || surface.height(x, z - 1) >= seaLevel;
                     int alpha = WATER_ALPHA_BASE + tier * WATER_ALPHA_TIER
                             + (shore ? WATER_ALPHA_SHORE : 0);
                     int water = (waterBase & 0x00FFFFFF) | (alpha << 24);
@@ -212,29 +217,34 @@ public final class VoxelTerrainMap {
                     counters.water++;
                 }
 
-                boolean[] sides = walls(h, hxPos, hxNeg, hzPos, hzNeg);
                 for (int s = 0; s < 4; s++) {
-                    if (!sides[s]) {
-                        continue;
-                    }
-                    int neighbor = switch (s) {
-                        case SIDE_X_POS -> hxPos;
-                        case SIDE_X_NEG -> hxNeg;
-                        case SIDE_Z_POS -> hzPos;
-                        default -> hzNeg;
-                    };
-                    float tone = (s <= SIDE_X_NEG ? VoxelStyle.SIDE_X : VoxelStyle.SIDE_Z) * sun;
-                    int color = VoxelStyle.ofRgb(baseRgb, tone);
-                    builder.quad(x, z, wallFace(s, x, z, fx1, fz1, h, neighbor), color, color, color, color,
-                            centerX, centerZ, hash);
-                    counters.walls++;
-                    if (fine && onFineBoundary(surface, x, z, w, d, s)) {
-                        // 细层边界再往下多拉一截侧裙，把细/粗落差整个遮住。
-                        int skirt = VoxelStyle.of(base, VoxelStyle.SKIRT * sun);
-                        builder.quad(x, z, wallFace(s, x, z, fx1, fz1, neighbor, neighbor - SKIRT_DEPTH),
-                                skirt, skirt, skirt, skirt, centerX, centerZ, hash);
+                    boolean xSide = s <= SIDE_X_NEG;
+                    int span = xSide ? d : w;
+                    boolean outsideFine = onFineBoundary(surface, x, z, w, d, s);
+                    int step = wallStep(surface, fine, outsideFine, span);
+                    for (int offset = 0; offset < span; offset += step) {
+                        int edgeX = xSide ? x : x + offset;
+                        int edgeZ = xSide ? z + offset : z;
+                        int neighbor = neighborHeight(surface, edgeX, edgeZ, w, d, s);
+                        if (neighbor >= h) {
+                            continue;
+                        }
+                        int end = Math.min(offset + step, span);
+                        float edgeX1 = xSide ? fx1 : x + end;
+                        float edgeZ1 = xSide ? z + end : fz1;
+                        float tone = (xSide ? VoxelStyle.SIDE_X : VoxelStyle.SIDE_Z) * sun;
+                        int color = VoxelStyle.ofRgb(baseRgb, tone);
+                        builder.quad(x, z, wallFace(s, edgeX, edgeZ, edgeX1, edgeZ1, h, neighbor),
+                                color, color, color, color, centerX, centerZ, hash);
                         counters.walls++;
-                        counters.skirts++;
+                        if (fine && outsideFine) {
+                            // 细层边界再往下多拉一截侧裙，把细/粗落差整个遮住。
+                            int skirt = VoxelStyle.of(base, VoxelStyle.SKIRT * sun);
+                            builder.quad(x, z, wallFace(s, x, z, fx1, fz1, neighbor, neighbor - SKIRT_DEPTH),
+                                    skirt, skirt, skirt, skirt, centerX, centerZ, hash);
+                            counters.walls++;
+                            counters.skirts++;
+                        }
                     }
                 }
 
@@ -253,11 +263,26 @@ public final class VoxelTerrainMap {
                 && z >= surface.fineZ0() && z + d <= surface.fineZ1();
     }
 
-    /** 这一侧的邻居是否落在细层窗口外。 */
+    /** 粗格接细层时，同一条边按相邻细格的宽度各自落底。 */
+    private static int wallStep(VoxelSurface surface, boolean fine, boolean outsideFine, int span) {
+        return !fine && !outsideFine ? surface.lod() : span;
+    }
+
+    /** 这一侧的第一个邻居是否落在细层窗口外。 */
     private static boolean onFineBoundary(VoxelSurface surface, int x, int z, int w, int d, int side) {
-        int nx = side == SIDE_X_POS ? x + w : side == SIDE_X_NEG ? x - 1 : x;
-        int nz = side == SIDE_Z_POS ? z + d : side == SIDE_Z_NEG ? z - 1 : z;
-        return nx < surface.fineX0() || nx >= surface.fineX1() || nz < surface.fineZ0() || nz >= surface.fineZ1();
+        return !surface.inFine(neighborX(x, w, side), neighborZ(z, d, side));
+    }
+
+    private static int neighborX(int x, int w, int side) {
+        return side == SIDE_X_POS ? x + w : side == SIDE_X_NEG ? x - 1 : x;
+    }
+
+    private static int neighborZ(int z, int d, int side) {
+        return switch (side) {
+            case SIDE_X_POS, SIDE_X_NEG -> z;
+            case SIDE_Z_POS -> z + d;
+            default -> z - 1;
+        };
     }
 
     /** 水平顶面，法线 +Y。 */
