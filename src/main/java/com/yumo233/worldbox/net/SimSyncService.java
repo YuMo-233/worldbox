@@ -47,8 +47,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * 快照按收包人各自组装（见 {@link #personalize(SimSnapshot, Settings)}），一个人点面板 /
  * 切图层 / 关 HUD 不会动到别人的那份。</p>
  *
- * <p>组装快照统一走 {@link SimHost#view(MinecraftServer)}（深拷贝），所以这里读数据不碰
- * 模拟主线程正在改的集合，也不会影响 tick 时长。</p>
+ * <p>服务端主线程检查实时状态，缓存已组装的世界快照。只有真实输入变化才重取样或重做深拷贝。</p>
  *
  * <p><b>注册方式</b>：{@code NeoForge.EVENT_BUS.register(SimSyncService.class)}，
  * 注册在 {@link SimHost} 之后（挂在 mod 总线会崩）。</p>
@@ -63,12 +62,12 @@ public final class SimSyncService {
     /** 每台服务器一份：按玩家分开的界面设置 + 发包记录。 */
     private static final Map<MinecraftServer, ServerState> STATES = new IdentityHashMap<>();
 
-    /** 每 tick 同步里真正做了「整份深拷贝 + 组装快照」的次数（测试判据用）。 */
+    /** 定期和主动同步真正做了「整份深拷贝 + 组装快照」的次数。 */
     private static final AtomicLong SNAPSHOT_ASSEMBLIES = new AtomicLong();
 
     private SimSyncService() {}
 
-    /** 累计做过几次整份快照组装（每 tick 同步入口计数）。 */
+    /** 累计做过几次整份快照组装。 */
     public static long snapshotAssemblies() {
         return SNAPSHOT_ASSEMBLIES.get();
     }
@@ -83,6 +82,113 @@ public final class SimSyncService {
         final PlayerSettingsStore store = new PlayerSettingsStore();
         long lastBuildMillis;
         final Map<UUID, Long> lastSentSignature = new HashMap<>();
+        final Map<UUID, PlayerView> views = new HashMap<>();
+        final SnapshotCache cache = new SnapshotCache();
+
+        SimSnapshot update(SimControl sim, List<SimControl.Point> centers, int phase, List<String> recents) {
+            if (!cache.sameSimulation(sim)) {
+                lastSentSignature.clear();
+            }
+            SimSnapshot previous = cache.world;
+            SimSnapshot world = cache.update(sim, centers, phase, recents);
+            if (world != previous) {
+                views.clear();
+            }
+            store.normalizeAll(sim);
+            return world;
+        }
+
+        PlayerView playerView(UUID id, boolean godAllowed) {
+            Settings settings = store.forPlayer(id);
+            PlayerView mine = views.get(id);
+            if (mine == null || !mine.matches(settings, godAllowed)) {
+                mine = new PlayerView(personalize(cache.world, settings).withGodAllowed(godAllowed));
+                views.put(id, mine);
+            }
+            return mine;
+        }
+
+        SimSnapshot forSend(UUID id, boolean godAllowed, boolean forced, long countdown) {
+            PlayerView mine = playerView(id, godAllowed);
+            Long last = lastSentSignature.get(id);
+            if (!forced && last != null && last == mine.signature) {
+                return null;
+            }
+            return mine.snapshot.withSamplesAndCountdown(mine.snapshot.residents(), mine.snapshot.creatures(), countdown);
+        }
+
+        void markSent(UUID id) {
+            lastSentSignature.put(id, views.get(id).signature);
+        }
+    }
+
+    static final class PlayerView {
+        final SimSnapshot snapshot;
+        final long signature;
+
+        PlayerView(SimSnapshot snapshot) {
+            this.snapshot = snapshot;
+            this.signature = snapshot.signature();
+        }
+
+        boolean matches(Settings settings, boolean godAllowed) {
+            return snapshot.selectedKind() == settings.selectedKind && snapshot.selectedId() == settings.selectedId
+                    && snapshot.hud() == settings.hud && snapshot.labels() == settings.labels
+                    && snapshot.territory() == settings.territory()
+                    && snapshot.territoryOutline() == settings.territoryOutline()
+                    && snapshot.armiesOn() == settings.armiesOn && snapshot.territoryBeam() == settings.territoryBeam
+                    && snapshot.panel() == settings.panel && snapshot.log() == settings.log
+                    && snapshot.godAllowed() == godAllowed;
+        }
+    }
+
+    /** 完整快照、居民和野兽的输入各自检查，定期与强制推送共用。只在服务端主线程调用。 */
+    static final class SnapshotCache {
+        SimSnapshot world;
+        boolean assembled;
+        private SimControl simulation;
+        private long generation;
+        private long eventCount;
+        private long residentVersion;
+        private long creatureVersion;
+        private long creaturePositionVersion;
+        private List<SimControl.Point> centers = List.of();
+
+        boolean sameSimulation(SimControl sim) {
+            return simulation == sim && generation == sim.nearby().generation();
+        }
+
+        SimSnapshot update(SimControl sim, List<SimControl.Point> centers, int phase, List<String> recents) {
+            var nearby = sim.nearby();
+            boolean sameSimulation = sameSimulation(sim);
+            long currentEventCount = sim.eventCount();
+            long currentResidentVersion = nearby.residentSampleVersion();
+            long currentCreatureVersion = sim.creatures().sampleVersion();
+            long currentCreaturePositionVersion = nearby.creaturePositionVersion();
+            assembled = !sameSimulation || eventCount != currentEventCount
+                    || !world.godRecents().equals(recents) || !world.matchesBoard(sim, phase);
+
+            // 模拟日和城市几何参与居民位置，圆心用精确坐标比较，以保住半径边界。
+            List<SimSnapshot.ResidentInfo> residents;
+            if (assembled || residentVersion != currentResidentVersion || !this.centers.equals(centers)) {
+                residents = activeResidentInfos(sim, centers);
+                this.centers = List.copyOf(centers);
+            } else {
+                residents = world.residents();
+            }
+            List<SimSnapshot.CreatureInfo> creatures = !sameSimulation || creatureVersion != currentCreatureVersion
+                    || creaturePositionVersion != currentCreaturePositionVersion
+                    ? activeCreatureInfos(sim) : world.creatures();
+            world = assembled ? baseWorld(sim.snapshot(), phase, recents, residents, creatures)
+                    : world.withSamplesAndCountdown(residents, creatures, world.nextTickInMillis());
+            simulation = sim;
+            generation = nearby.generation();
+            eventCount = currentEventCount;
+            residentVersion = currentResidentVersion;
+            creatureVersion = currentCreatureVersion;
+            creaturePositionVersion = currentCreaturePositionVersion;
+            return world;
+        }
     }
 
     /**
@@ -250,8 +356,9 @@ public final class SimSyncService {
         SimControl live = SimHost.control(server);
         List<SimSnapshot.ResidentInfo> residents = live == null
                 ? List.of()
-                : activeResidentInfos(live, sandboxPlayers(server));
-        SimSnapshot world = baseWorld(server, view, residents);
+                : activeResidentInfos(live, residentCenters(sandboxPlayers(server)));
+        SimSnapshot world = baseWorld(view, GameService.state(server).phase().ordinal(),
+                godRecents(server), residents, activeCreatureInfos(live));
         return personalize(world, st).withGodAllowed(player != null && GodPermissions.panelAllowed(server, player));
     }
 
@@ -261,30 +368,23 @@ public final class SimSyncService {
    }
 
     /** 世界内容那份「模板」快照：个人视图字段先占默认值，随后按收包人 {@link #personalize}。 */
-    private static SimSnapshot baseWorld(MinecraftServer server, SimView view,
-                                         List<SimSnapshot.ResidentInfo> residents) {
+    static SimSnapshot baseWorld(SimView view, int phase, List<String> recents,
+                                 List<SimSnapshot.ResidentInfo> residents,
+                                 List<SimSnapshot.CreatureInfo> creatures) {
         return SimSnapshot.from(view, SimSnapshot.SELECT_NONE, 0,
                 true, true, true, false, true, true, true, true,
-                GameService.state(server).phase().ordinal(), residents)
-                // v9：3D 快捷栏顺序（整世界一份，读档后照旧；老档第一次取时按世界种子确定性初填）
-                .withGodRecents(GameSavedData.get(server)
-                        .ensureGodRecents(server.overworld().getSeed()))
-                // v12：野兽位置（整张棋盘一份）
-                .withCreatures(activeCreatureInfos(SimHost.get(server)));
+                phase, residents).withGodRecents(recents).withCreatures(creatures);
     }
 
-    /**
-     * 活跃居民 = 沙盘里每个玩家周围 {@link SimControl#ACTIVE_RADIUS} 格的<b>并集</b>，
-     * 最多 {@link SimSnapshot#MAX_RESIDENTS_IN_SNAPSHOT} 个；没有玩家就是空表（不退化成全图全量）。
-     *
-     * <p>坐标由模拟核心按居民编号从城中心撒出来的固定点，同一天读几次都一样，
-     * 快照因此不会每帧抖动。</p>
-     */
+    private static List<String> godRecents(MinecraftServer server) {
+        return GameSavedData.get(server).ensureGodRecents(server.overworld().getSeed());
+    }
+
     /**
      * 野兽位置（v12）：<b>整张棋盘一份</b>，与玩家距离无关 —— 实体只在玩家周围实体化，
      * 远处活物客户端看不到。用一个足够大的圆把整张表收进来，上限 {@link SimSnapshot#MAX_CREATURES_IN_SNAPSHOT}。
      */
-    private static List<SimSnapshot.CreatureInfo> activeCreatureInfos(SimControl sim) {
+    static List<SimSnapshot.CreatureInfo> activeCreatureInfos(SimControl sim) {
         if (sim == null) {
             return List.of();
         }
@@ -303,13 +403,18 @@ public final class SimSyncService {
         return List.copyOf(out);
     }
 
-    private static List<SimSnapshot.ResidentInfo> activeResidentInfos(SimControl sim, List<ServerPlayer> players) {
-        if (players.isEmpty()) {
-            return List.of();
-        }
+    private static List<SimControl.Point> residentCenters(List<ServerPlayer> players) {
         List<SimControl.Point> centers = new ArrayList<>(players.size());
         for (ServerPlayer player : players) {
             centers.add(new SimControl.Point(player.getX(), player.getZ()));
+        }
+        return centers;
+    }
+
+    /** 活跃居民取各玩家半径内的并集，预留的名额由全盘补样。 */
+    static List<SimSnapshot.ResidentInfo> activeResidentInfos(SimControl sim, List<SimControl.Point> centers) {
+        if (centers.isEmpty()) {
+            return List.of();
         }
         List<SimControl.ResidentPin> spots = sim.activeResidentPins(centers,
                 SimControl.ACTIVE_RADIUS, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT);
@@ -371,34 +476,17 @@ public final class SimSyncService {
      * （重复点同一个选中也要有回执），其余人只在签名变了才发。
      */
     public static void pushNow(MinecraftServer server, ServerPlayer requester) {
-        SimView view = SimHost.view(server);
-        if (view == null) {
+        SimControl sim = SimHost.control(server);
+        if (sim == null) {
             return;
         }
-        ServerState state = state(server);
-        state.lastBuildMillis = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
         List<ServerPlayer> players = sandboxPlayers(server);
         if (players.isEmpty()) {
+            state(server).lastBuildMillis = now;
             return;
         }
-        state.store.normalizeAll(view);
-        SimControl live = SimHost.control(server);
-        List<SimSnapshot.ResidentInfo> residents = live == null
-                ? List.of()
-                : activeResidentInfos(live, players);
-        SimSnapshot world = baseWorld(server, view, residents);
-       for (ServerPlayer player : players) {
-           Settings st = settings(server, player);
-           SimSnapshot mine = personalize(world, st)
-                   .withGodAllowed(GodPermissions.panelAllowed(server, player));
-            long sig = mine.signature();
-           Long last = state.lastSentSignature.get(player.getUUID());
-            if (player != requester && last != null && last == sig) {
-                continue;
-            }
-            sendSnapshot(player, mine);
-            state.lastSentSignature.put(player.getUUID(), sig);
-        }
+        sync(server, sim, now, players, requester, true);
     }
 
     /** 发一份快照给某个玩家；连接没协商过本 payload（GameTest 的假连接）就跳过，别把整条链路打断。 */
@@ -460,7 +548,7 @@ public final class SimSyncService {
 
     // ---------------------------------------------------------------- 事件
 
-    /** 服务端主线程，每 tick：先判有没有沙盘玩家在线，有人且过了节流才组装快照按各自设置发。 */
+    /** 服务端主线程，每 tick：有沙盘玩家且过了节流才检查快照，按各自设置发。 */
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         tick(event.getServer(), System.currentTimeMillis());
@@ -468,22 +556,22 @@ public final class SimSyncService {
 
     /**
      * 一次每 tick 同步（正式事件与测试共用）：先判有没有沙盘玩家在线，
-     * 没人直接返回 {@code null} —— 不深拷贝模拟视图、不组装快照；有人且过了节流才组装。
+     * 有人且过了节流才检查是否需要组装快照。
      *
-     * @return 这次组装出来的世界快照；没组装返回 {@code null}
+     * @return 本次检查使用的世界快照；没有检查时返回 {@code null}
      */
     public static SimSnapshot tick(MinecraftServer server, long nowMillis) {
         SimControl sim = SimHost.control(server);
         if (sim == null) {
             return null;
         }
-        return sync(server, sim, nowMillis, sandboxPlayers(server));
+        return sync(server, sim, nowMillis, sandboxPlayers(server), null, false);
     }
 
     /**
      * 同 {@link #tick(MinecraftServer, long)}，但直接给定这次「在线的沙盘玩家」名单（测试用）。
      *
-     * @return 这次组装出来的世界快照；没组装返回 {@code null}
+     * @return 本次检查使用的世界快照；没有检查时返回 {@code null}
      */
     public static SimSnapshot tickWithPlayers(MinecraftServer server, long nowMillis,
                                               List<ServerPlayer> players) {
@@ -491,36 +579,36 @@ public final class SimSyncService {
         if (sim == null) {
             return null;
         }
-        return sync(server, sim, nowMillis, players);
+        return sync(server, sim, nowMillis, players, null, false);
     }
 
     private static SimSnapshot sync(MinecraftServer server, SimControl sim, long nowMillis,
-                                    List<ServerPlayer> players) {
+                                    List<ServerPlayer> players, ServerPlayer requester, boolean force) {
         // 先判有无沙盘玩家：没人在线就不碰快照组装（连深拷贝都不做）
         if (players == null || players.isEmpty()) {
             return null;
         }
         ServerState state = state(server);
-        if (nowMillis - state.lastBuildMillis < MIN_INTERVAL_MILLIS) {
+        if (!force && nowMillis - state.lastBuildMillis < MIN_INTERVAL_MILLIS) {
             return null;
         }
         state.lastBuildMillis = nowMillis;
-        SNAPSHOT_ASSEMBLIES.incrementAndGet();
-        SimView view = sim.snapshot();
-        state.store.normalizeAll(view);
-        SimSnapshot world = baseWorld(server, view, activeResidentInfos(sim, players));
+        SimSnapshot world = state.update(sim, residentCenters(players),
+                GameService.state(server).phase().ordinal(), godRecents(server));
+        if (state.cache.assembled) {
+            SNAPSHOT_ASSEMBLIES.incrementAndGet();
+        }
         int sent = 0;
+        long countdown = sim.nextTickInMillis();
         for (ServerPlayer player : players) {
-            Settings st = settings(server, player);
-            SimSnapshot mine = personalize(world, st)
-                    .withGodAllowed(GodPermissions.panelAllowed(server, player));
-            long sig = mine.signature();
-            Long last = state.lastSentSignature.get(player.getUUID());
-            if (last != null && last == sig) {
+            UUID id = player.getUUID();
+            boolean godAllowed = GodPermissions.panelAllowed(server, player);
+            SimSnapshot outgoing = state.forSend(id, godAllowed, player == requester, countdown);
+            if (outgoing == null) {
                 continue;
             }
-            sendSnapshot(player, mine);
-            state.lastSentSignature.put(player.getUUID(), sig);
+            sendSnapshot(player, outgoing);
+            state.markSent(id);
             sent++;
         }
         if (sent > 0) {
@@ -562,6 +650,7 @@ public final class SimSyncService {
         ServerState state = STATES.get(server);
         if (state != null) {
             state.lastSentSignature.remove(serverPlayer.getUUID());
+            state.views.remove(serverPlayer.getUUID());
         }
     }
 }

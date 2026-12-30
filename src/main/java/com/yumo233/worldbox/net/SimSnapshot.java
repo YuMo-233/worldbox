@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.logging.Logger;
 
 import com.yumo233.worldbox.game.GamePhase;
@@ -729,38 +730,81 @@ public static final int VERSION = 13;
                                    int phase, List<ResidentInfo> residents) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
-            pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
-                    p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf,
-                    view.allianceId(p.id)));
+            pol.add(polityInfo(view, p, alliesOf(view, p)));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
-            cts.add(new CityInfo(c.id, c.polityId, c.name, c.x, c.z,
-                    c.population, c.food, c.troops, c.happiness, c.tech,
-                    c.tier, c.walls, c.territoryRadius(), CityPolicy.orDefault(c.policy).id()));
+            cts.add(cityInfo(c));
         }
         List<ArmyInfo> arms = new ArrayList<>();
         for (Army a : view.armies()) {
-            arms.add(new ArmyInfo(a.id, a.polityId, a.homeCityId, a.x, a.z,
-                    a.strength, a.targetCityId, a.marching));
-        }
-        // v7：交战对由服务端导出（客户端不自己推），排序/去重/截断在构造里做
-        List<WarInfo> wars = new ArrayList<>();
-        for (SimView.War war : view.wars()) {
-            wars.add(new WarInfo(war.polityA(), war.polityB()));
-        }
-        // v10/v11：联盟名册（id + 真名 + 盟色）也从服务端导出（客户端既不猜色也不猜名），排序/去重在构造里做
-        List<AllianceInfo> alk = new ArrayList<>();
-        for (SimView.AllianceColor alliance : view.alliances()) {
-            alk.add(new AllianceInfo(alliance.id(), alliance.name(), alliance.colorArgb()));
+            arms.add(armyInfo(a));
         }
         int ordinal = Math.max(PHASE_IDLE, Math.min(PHASE_ENDED, phase));
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
                 territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
-                ordinal, stancesOf(view), wars, residents, false, List.of(), alk,
+                ordinal, stancesOf(view), warsOf(view), residents, false, List.of(), alliancesOf(view),
                 view.ending(), view.achievements());
+    }
+
+    /** 事件、取样和倒计时由服务端发送入口分别检查。这里比较城、国、军和外交的投影。 */
+    boolean matchesBoard(SimView view, int phase) {
+        if (day != view.day() || speed != view.speed() || size != view.size() || this.phase != phase
+                || marchSpeed != view.marchSpeed() || !Objects.equals(ending, view.ending())
+                || !achievements.equals(view.achievements())) return false;
+
+        var liveCities = view.cities();
+        var liveArmies = view.armies();
+        var livePolities = view.polities();
+        if (cities.size() != liveCities.size() || armies.size() != liveArmies.size()
+                || polities.size() != livePolities.size()) return false;
+        int i = 0;
+        for (City city : liveCities) {
+            if (!cities.get(i++).equals(cityInfo(city))) return false;
+        }
+        i = 0;
+        for (Army army : liveArmies) {
+            if (!armies.get(i++).equals(armyInfo(army))) return false;
+        }
+        i = 0;
+        for (Polity polity : livePolities) {
+            PolityInfo previous = polities.get(i++);
+            // 盟友名单由下面的关系表与相同的王国编号顺序确定。
+            if (!previous.equals(polityInfo(view, polity, previous.allyPolityIds()))) return false;
+        }
+        return stances.equals(stancesOf(view)) && wars.equals(normalizeWars(warsOf(view)))
+                && alliances.equals(normalizeAlliances(alliancesOf(view)));
+    }
+
+    private static PolityInfo polityInfo(SimView view, Polity p, List<Integer> allies) {
+        return new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId, p.cityIds.size(), p.totalTroops(),
+                p.race, p.playerUuid, allies, view.allianceLevel(p.id), p.vassalOf, view.allianceId(p.id));
+    }
+
+    private static CityInfo cityInfo(City c) {
+        return new CityInfo(c.id, c.polityId, c.name, c.x, c.z, c.population, c.food, c.troops,
+                c.happiness, c.tech, c.tier, c.walls, c.territoryRadius(), CityPolicy.orDefault(c.policy).id());
+    }
+
+    private static ArmyInfo armyInfo(Army a) {
+        return new ArmyInfo(a.id, a.polityId, a.homeCityId, a.x, a.z, a.strength, a.targetCityId, a.marching);
+    }
+
+    private static List<WarInfo> warsOf(SimView view) {
+        List<WarInfo> wars = new ArrayList<>();
+        for (SimView.War war : view.wars()) {
+            wars.add(new WarInfo(war.polityA(), war.polityB()));
+        }
+        return wars;
+    }
+
+    private static List<AllianceInfo> alliancesOf(SimView view) {
+        List<AllianceInfo> alliances = new ArrayList<>();
+        for (SimView.AllianceColor alliance : view.alliances()) {
+            alliances.add(new AllianceInfo(alliance.id(), alliance.name(), alliance.colorArgb()));
+        }
+        return alliances;
     }
 
     /** v6：再带对局阶段和非和平关系（AI 参谋上下文用；居民活跃集给空表，服务端要居民走上面那个重载）。 */
@@ -830,6 +874,19 @@ public static final int VERSION = 13;
     public int size() { return size; }
 
     public long nextTickInMillis() { return nextTickInMillis; }
+
+    /** 组装出的世界模板可复用。仅在需要发送时写入当前倒计时。 */
+    SimSnapshot withSamplesAndCountdown(List<ResidentInfo> residents, List<CreatureInfo> creatures, long countdown) {
+        if (this.residents.equals(residents) && this.creatures.equals(creatures) && nextTickInMillis == countdown) {
+            return this;
+        }
+        SimSnapshot copy = new SimSnapshot(day, speed, size, countdown, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
+                alliances, ending, achievements);
+        copy.creatures = List.copyOf(creatures);
+        return copy;
+    }
 
     public int selectedKind() { return selectedKind; }
 

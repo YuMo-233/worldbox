@@ -9,6 +9,16 @@ public final class NearbyActors {
     private final Map<Integer, Body> residents = new HashMap<>();
     private final Map<Integer, Body> creatures = new HashMap<>();
     private final Map<Integer, Double> reach = new HashMap<>();
+    private long generation;
+    private long residentSampleVersion;
+    private long creaturePositionVersion;
+
+    public long generation() { return generation; }
+    public long residentSampleVersion() { return residentSampleVersion; }
+    public long creaturePositionVersion() { return creaturePositionVersion; }
+
+    /** 名册内容或居民水平坐标变化后，服务端需重新取样。 */
+    public void invalidateResidentSample() { residentSampleVersion++; }
 
     private static final class Body {
         final Object source;
@@ -31,6 +41,7 @@ public final class NearbyActors {
     }
 
     public void clear() {
+        generation++;
         residents.clear();
         creatures.clear();
         reach.clear();
@@ -43,6 +54,7 @@ public final class NearbyActors {
     public boolean trackResident(Resident resident, City city, int entityId, double x, double feet, double z, float yaw) {
         if (city == null || resident.cityId != city.id) return false;
         Body body = residents.get(resident.id);
+        boolean moved = body == null || body.source != resident || body.x != x || body.z != z;
         if (body == null || body.source != resident) {
             body = new Body(resident);
             if (!body.update(entityId, x, z, yaw)) return false;
@@ -50,6 +62,7 @@ public final class NearbyActors {
         } else if (!body.update(entityId, x, z, yaw)) return false;
         body.feet = feet;
         expand(city, body);
+        if (moved) invalidateResidentSample();
         return true;
     }
 
@@ -137,6 +150,7 @@ public final class NearbyActors {
             creatures.put(creature.id, body);
         } else if (!body.update(entityId, x, z, yaw)) return false;
         body.feet = feet;
+        if (creature.x != x || creature.z != z) creaturePositionVersion++;
         creature.x = x;
         creature.z = z;
         return true;

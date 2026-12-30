@@ -188,6 +188,7 @@ final class RoyalSuccession {
                         .min(Comparator.comparingInt(resident -> resident.id)).ifPresent(replacement -> {
                             replacement.duty = ResidentDuty.SOLDIER;
                             reign.holder().duty = ResidentDuty.CITIZEN;
+                            state.nearby.invalidateResidentSample();
                         });
             }
         }

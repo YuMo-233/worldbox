@@ -91,6 +91,7 @@ final class ResidentRoster {
             for (int i = 0; i < roster.size(); i++) {
                 if (roster.get(i).id == residentId) {
                     Resident removed = roster.remove(i);
+                    this.state.nearby.invalidateResidentSample();
                     syncPopulation(entry.getKey());
                     return removed;
                 }
@@ -140,13 +141,16 @@ final class ResidentRoster {
         applyDuties(inIdOrder(roster), soldiers);
     }
 
-    private static void applyDuties(List<Resident> roster, int soldiers) {
+    private void applyDuties(List<Resident> roster, int soldiers) {
+        boolean changed = false;
         for (int i = 0; i < roster.size(); i++) {
             ResidentDuty want = i < soldiers ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
             if (roster.get(i).duty != want) {
                 roster.get(i).duty = want;
+                changed = true;
             }
         }
+        if (changed) this.state.nearby.invalidateResidentSample();
     }
 
     private static boolean isSortedById(List<Resident> roster) {
@@ -360,6 +364,7 @@ final class ResidentRoster {
             roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, id),
                     ResidentDuty.CITIZEN, this.state.day));
         }
+        this.state.nearby.invalidateResidentSample();
         syncPopulation(cityId);
     }
 
@@ -389,6 +394,7 @@ final class ResidentRoster {
         for (int i = 0; i < removable; i++) {
             roster.remove(roster.size() - 1);
         }
+        if (removable > 0) this.state.nearby.invalidateResidentSample();
         syncPopulation(cityId);
     }
 
@@ -415,6 +421,7 @@ final class ResidentRoster {
             to.add(withCity(resident, toCityId));
         }
         from.clear();
+        this.state.nearby.invalidateResidentSample();
         syncPopulation(fromCityId);
         syncPopulation(toCityId);
     }
@@ -463,6 +470,7 @@ final class ResidentRoster {
         }
         if (moved > 0) {
             to.sort(BY_ID);
+            this.state.nearby.invalidateResidentSample();
             syncPopulation(fromCity.id);
             syncPopulation(toCity.id);
         }

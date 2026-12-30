@@ -73,6 +73,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     /** key = 野兽编号，插入顺序即编号升序，遍历即确定性。 */
     private final Map<Integer, Creature> byId = new LinkedHashMap<>();
+    private long sampleVersion;
 
     /** 袭城记录，按开始顺序。 */
     private final List<CreatureRaid> raids = new ArrayList<>();
@@ -173,6 +174,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return List.copyOf(byId.values());
     }
 
+    /** 位置和名册变更，用于复用服务端的野兽点表。 */
+    public long sampleVersion() { return sampleVersion; }
+
     /** 按编号查；没有返回 {@code null}。 */
     public Creature byId(int id) {
         return byId.get(id);
@@ -216,6 +220,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         Creature creature = new Creature(nextId++, species, x, z, day);
         byId.put(creature.id, creature);
+        sampleVersion++;
         return creature;
     }
 
@@ -231,11 +236,14 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      * 免得模拟层多一条对 MC / 日志的依赖）。</p>
      */
     public boolean remove(int id, String reason) {
-        return byId.remove(id) != null;
+        if (byId.remove(id) == null) return false;
+        sampleVersion++;
+        return true;
     }
 
     /** 清空（读档 / 重开一局）。 */
     public void clear() {
+        if (!byId.isEmpty()) sampleVersion++;
         byId.clear();
         raids.clear();
         nextId = 1;
@@ -259,6 +267,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         creature.targetCreatureId = Math.max(0, targetCreatureId);
         creature.targetCityId = Math.max(0, targetCityId);
         byId.put(creature.id, creature);
+        sampleVersion++;
     }
 
     /** 读档后把发号器抬到「不小于存档里的下一个号」，防止新旧编号撞车。 */
@@ -571,8 +580,11 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                     clamp(creature.z + dirZ * length, sim.worldMinBlock() + 1.0, sim.worldMaxBlock() - 1.0));
             return;
         }
-        creature.x = clamp(creature.x + dirX * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
-        creature.z = clamp(creature.z + dirZ * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        double x = clamp(creature.x + dirX * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        double z = clamp(creature.z + dirZ * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        if (creature.x != x || creature.z != z) sampleVersion++;
+        creature.x = x;
+        creature.z = z;
     }
 
     /** 当前状态要走去的点；没有目标返回 {@code null}。 */
