@@ -42,6 +42,40 @@ class TerritoryShaderColorRestoreTest {
     }
 
     @Test
+    void scannerAcceptsSavedColorRestoreInFinally() {
+        String code = String.join("\n",
+                "void draw() {",
+                "    float[] saved = RenderSystem.getShaderColor().clone();",
+                "    try {",
+                "        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, opacity);",
+                "    } finally {",
+                "        RenderSystem.setShaderColor(saved[0], saved[1], saved[2], saved[3]);",
+                "    }",
+                "}");
+        assertTrue(problems(strip(code), "saved-color.java").isEmpty());
+    }
+
+    @Test
+    void scannerStillRejectsMissingFinallyAndMissingRestore() {
+        String noFinally = String.join("\n",
+                "void draw() {",
+                "    RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, opacity);",
+                "}");
+        String noRestore = String.join("\n",
+                "void draw() {",
+                "    try {",
+                "        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, opacity);",
+                "    } finally {",
+                "        RenderSystem.enableBlend();",
+                "    }",
+                "}");
+        assertTrue(problems(strip(noFinally), "missing-finally.java").stream()
+                .anyMatch(s -> s.contains("没有 finally")));
+        assertTrue(problems(strip(noRestore), "missing-restore.java").stream()
+                .anyMatch(s -> s.contains("没有 RGBA 恢复")));
+    }
+
+    @Test
     void everyClientRenderPathRestoresShaderColor() throws IOException {
         List<String> problems = new ArrayList<>();
         long nonDefault = 0L;
@@ -118,17 +152,46 @@ class TerritoryShaderColorRestoreTest {
                 out.add(where + " 不在任何 try 块里：没有 finally 兜底，异常路径也把全局 shaderColor 留成这个颜色");
             } else if (!block.hasFinally()) {
                 out.add(where + " 所在的 try 没有 finally：异常路径不还原，全局 shaderColor 会残留");
-            } else if (!hasDefaultCall(code, block.finallyOpen(), block.finallyClose())) {
-                out.add(where + " 的 finally 里没有 setShaderColor(1.0F, 1.0F, 1.0F, 1.0F)："
+            } else if (!hasRestoreCall(code, block.finallyOpen(), block.finallyClose())) {
+                out.add(where + " 的 finally 里没有 RGBA 恢复调用："
                         + "还原没落在 finally，GUI（文字/面板/按钮）会被再乘一遍这个 alpha");
             }
         }
         return out;
     }
 
-    private static boolean hasDefaultCall(String code, int from, int to) {
+    private static boolean hasRestoreCall(String code, int from, int to) {
         return calls(code).stream()
-                .anyMatch(c -> c.start() >= from && c.start() <= to && isDefaultColor(c.args()));
+                .anyMatch(c -> c.start() >= from && c.start() <= to && isColorRestore(c.args()));
+    }
+
+    /** 接受默认白色，或同一 RGBA 数组的 0、1、2、3 分量回写。 */
+    private static boolean isColorRestore(String args) {
+        if (isDefaultColor(args)) {
+            return true;
+        }
+        String[] parts = args.split(",");
+        if (parts.length != 4) {
+            return false;
+        }
+        String prefix = null;
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i].trim();
+            String suffix = "[" + i + "]";
+            if (!part.endsWith(suffix)) {
+                return false;
+            }
+            String current = part.substring(0, part.length() - suffix.length()).trim();
+            if (!current.matches("[A-Za-z_$][A-Za-z0-9_$]*")) {
+                return false;
+            }
+            if (prefix == null) {
+                prefix = current;
+            } else if (!prefix.equals(current)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 找包含 idx 的最内层 try 块（带着它对应的 finally），找不到返回 null。 */
