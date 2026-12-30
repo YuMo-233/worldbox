@@ -172,6 +172,10 @@ public final class CityLayout {
     @FunctionalInterface
     public interface TerrainHeight {
         int groundY(int x, int z);
+
+        default HouseFinish houseFinish(int x, int z) {
+            return HouseFinish.WARM;
+        }
     }
 
     public record House(int index, int minX, int minZ, int size, int floorY,
@@ -305,6 +309,7 @@ public final class CityLayout {
         final List<Annex> annexes = new ArrayList<>();
         final List<FarmSlot> farmSlots = new ArrayList<>();
         final Set<Long> houseCells = new HashSet<>();
+        final Set<Long> doorApproaches = new HashSet<>();
         final Set<Long> clipped = new HashSet<>();
         Platform platform;
        CityPlots.PlatformSpec platformSpec;
@@ -922,9 +927,8 @@ public final class CityLayout {
             }
 
             // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
-            // 地板平面 + 生成体统一走 put，自带棋盘/雕塑列裁剪；门外台阶照旧。
-            ArchigenxHouses.place(minX, minZ, size, floor, tier, seed, cityId,
-                    house.index(), palette.floorA(), this::put);
+            HouseFinish finish = terrain.houseFinish(house.centerX(), house.centerZ());
+            ArchigenxHouses.place(house, tier, finish, palette.floorA(), this::put);
             buildDoorSteps(house);
         }
 
@@ -954,6 +958,7 @@ public final class CityLayout {
             Direction out = house.doorFacing();
             int stepX = house.doorX() + out.getStepX();
             int stepZ = house.doorZ() + out.getStepZ();
+            doorApproaches.add(BlockPos.asLong(stepX, 0, stepZ));
             int drop = house.floorY() - ground(stepX, stepZ);
             if (drop <= 0) {
                 return;
@@ -962,10 +967,21 @@ public final class CityLayout {
             for (int i = 0; i < steps; i++) {
                 int px = stepX + out.getStepX() * i;
                 int pz = stepZ + out.getStepZ() * i;
-                int top = house.floorY() - 1 - i;
-                for (int y = ground(px, pz); y <= top; y++) {
-                    put(px, y, pz, foundationState());
+                long column = BlockPos.asLong(px, 0, pz);
+                if (!inBoard(px, pz) || houseCells.contains(column) || (i > 0 && doorApproaches.contains(column))) return;
+                for (CityPlan.Building lot : cityPlan.buildings()) {
+                    if (px >= lot.minX() && px <= lot.maxX() && pz >= lot.minZ() && pz <= lot.maxZ()) return;
+                    if (lot.index() != house.index()) {
+                        Direction facing = HORIZONTAL[Math.floorMod(lot.facing(), 4)];
+                        if (px == lot.doorX() + facing.getStepX() && pz == lot.doorZ() + facing.getStepZ()) return;
+                    }
                 }
+                int top = house.floorY() - i;
+                int base = ground(px, pz);
+                if (base >= top) return;
+                doorApproaches.add(column);
+                for (int y = base; y < top; y++) put(px, y, pz, foundationState(), true);
+                put(px, top, pz, stairState(CityMaterial.of(tier).roofStair(), out.getOpposite()));
             }
         }
 
@@ -1109,7 +1125,9 @@ public final class CityLayout {
                 for (int d = -inner; d <= inner; d += 12) {
                     for (int w : new int[] {-2, 2}) {
                         if (houseCells.contains(BlockPos.asLong(cx + d, 0, cz + w))
-                                || houseCells.contains(BlockPos.asLong(cx + w, 0, cz + d))) {
+                                || houseCells.contains(BlockPos.asLong(cx + w, 0, cz + d))
+                                || doorApproaches.contains(BlockPos.asLong(cx + d, 0, cz + w))
+                                || doorApproaches.contains(BlockPos.asLong(cx + w, 0, cz + d))) {
                             continue;
                         }
                         int y1 = ground(cx + d, cz + w);

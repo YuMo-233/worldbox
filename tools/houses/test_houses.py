@@ -7,13 +7,13 @@ import tempfile
 import unittest
 
 from bake import decode, prepare
-from recipes import DESIGNS, STYLES
+from recipes import DESIGNS, HIDE, STYLES, blueprint
 
 ROOT = Path(__file__).resolve().parents[2]
 RESOURCES = ROOT / "src/main/resources/data/worldbox/house-templates"
 BASE = {"oak_planks", "oak_log", "oak_stairs", "oak_door"}
 ALLOWED = {
-    "timber": BASE | {"stripped_oak_log", "glass_pane", "hay_block"},
+    "timber": BASE | {"stripped_oak_log", "red_wool"},
     "default": BASE | {"stripped_oak_log", "glass_pane", "cobblestone", "white_wool"},
     "brick": BASE | {"stone_bricks", "stone_brick_stairs", "cobblestone", "chiseled_stone_bricks", "glass", "smooth_stone"},
     "azalea": BASE | {"stone_bricks", "stone_brick_stairs", "quartz_block", "quartz_pillar", "glass", "smooth_stone"},
@@ -43,7 +43,6 @@ class TestHouseParts(unittest.TestCase):
                                                        "gable", "floor", "ceiling")), STYLES[key])
                 self.assertEqual(set(doc["parts"]), {"pillar", "wall", "door", "facade"})
                 self.assertEqual(set(doc["facadeVariants"]), {"4", "5"} if key == "default" else {"3"})
-                from recipes import blueprint
                 parts = dict(doc["parts"])
                 parts.update({"facade" + w: a for w, a in doc["facadeVariants"].items()})
                 self.assertEqual(set(parts), set(DESIGNS[key]))
@@ -91,13 +90,42 @@ class TestHouseParts(unittest.TestCase):
             with self.assertRaises(KeyError):
                 decode(sample, "door", 1, doc["height"])
 
+    def test_tent_profiles(self):
+        data = json.loads((RESOURCES / "timber.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(data["hide"]), {"3", "4", "5"})
+        for width, sections in HIDE.items():
+            actual = data["hide"][str(width)]
+            coords = {tuple(c[:3]): c[3:] for c in actual}
+            expected = blueprint("timber")["library"][f"hide{width}"]["ops"][0]["items"]
+            self.assertEqual(len(expected), len(coords))
+            self.assertEqual(len(actual), len(coords))
+            self.assertEqual(len(sections), 3)
+            for piece in expected:
+                x, y, z = piece["pos"]
+                name, state = coords[x, y, z]
+                block, _, props = piece["block"].partition("[")
+                self.assertEqual(name, block)
+                self.assertIn(name, ALLOWED["timber"])
+                self.assertEqual(set(state), properties(name))
+                for token in props.rstrip("]").split(",") if props else []:
+                    key, value = token.split("=")
+                    self.assertEqual(state[key], value)
+                self.assertFalse(y < 2 and z >= -1 and x in {(width-1)//2, width//2})
+            for z in range(-2, 1):
+                for x in (0, width - 1):
+                    y = 0 if width == 5 else 1
+                    self.assertEqual(coords[x, y, z], ["oak_stairs", {"facing": "east" if not x else "west",
+                        "shape": "straight", "half": "bottom", "waterlogged": "false"}])
+                self.assertEqual(coords[(width-1)//2, 3 if width == 5 else 2, z][1]["axis"], "z")
+
     def test_batch_includes_every_width_once(self):
         with tempfile.TemporaryDirectory() as work:
             prepare(Path(work))
             rows = json.loads((Path(work)/"batch.json").read_text(encoding="utf-8"))["exports"]
-            self.assertEqual(len(rows), 21)
+            self.assertEqual(len(rows), 24)
             self.assertEqual({r["name"] for r in rows},
-                             {f"{key}-{role}" for key in DESIGNS for role in DESIGNS[key]})
+                             {f"{key}-{role}" for key in DESIGNS for role in DESIGNS[key]}
+                             | {"timber-hide3", "timber-hide4", "timber-hide5"})
 
 
 if __name__ == "__main__":

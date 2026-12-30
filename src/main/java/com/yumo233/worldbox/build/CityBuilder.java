@@ -1984,6 +1984,14 @@ public final class CityBuilder {
         }
 
         @Override
+        public HouseFinish houseFinish(int x, int z) {
+            int dx = x - centerX, dz = z - centerZ;
+            if (level == null || dx < -half || dx > half || dz < -half || dz > half) return HouseFinish.WARM;
+            int top = heights[(dz + half) * (2 * half + 1) + dx + half] - 1;
+            return HouseFinish.sample(level, x, top, z);
+        }
+
+        @Override
         public int groundY(int x, int z) {
             int lx = x - centerX;
             int lz = z - centerZ;

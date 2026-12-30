@@ -1,8 +1,9 @@
 package com.yumo233.worldbox.build;
 
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -10,42 +11,24 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
 import com.archigenx.gen.Assembly;
 import com.archigenx.gen.BuildingTemplate;
 import com.archigenx.gen.Generator;
-
+import com.archigenx.gen.TemplateFiles;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
-/**
- * Item 442 P2：用 ArchiGenX 房屋生成模组替掉 CityLayout 原来的「手摆墙/屋顶」房屋实现。
- *
- * <p><b>硬依赖</b>：每栋房都直接调 {@link Generator#blueprint} → {@link Generator#plan}，没有反射、
- * 没有旧实现回退。生成失败只记 ERROR 日志并退化为「一块地基平面」，绝不悄悄改回旧房子；
- * P2 的 GameTest 会直接断言真跑产出，失败在 CI 必红。</p>
- *
- * <p>坐标口径：ArchiGenX 吐出的 {@link Assembly.McBlock} 的 {@code x/y/z} 是相对锚点的整数格。
- * 这里把整栋的外接包围盒缩到 CityPlan 给的宅基地（size×size）里，再贴到地坪 {@code floorY} 上；
- * 写方块统一走 {@link BlockSink}（CityLayout 的 {@code put}），棋盘/雕塑列边界裁剪天然生效。</p>
- *
- * <p><b>区域材料因地制宜</b>：tier1 木棚（timber）、tier2 橡木（default）、tier3 砖（brick）、
- * tier4 花簇（azalea）。每栋用 (tier, index) 派生种子，保证同档不同栋、
- * 同参数可复现。</p>
- */
+/** 自有住宅部件交由 ArchiGenX 拼装。缓存不含城号、朝向或地域饰面。 */
 public final class ArchigenxHouses {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-archigenx");
-
-    /** tier → 模板 id（下标即 tier，0 占位）。id 指向 worldbox 打包模板库
-     * （{@link WorldboxTemplates}，Item 447 P3 / ADR 0029），与锁件 jar 自带模板字节一致。 */
     private static final String[] TEMPLATE_BY_TIER = {"timber", "timber", "default", "brick", "azalea"};
-
-    /** 一格 = 一个方块。 */
-    private static final double CELL = 1.0d;
 
     private ArchigenxHouses() {}
 
@@ -55,14 +38,11 @@ public final class ArchigenxHouses {
         void put(int x, int y, int z, BlockState state);
     }
 
-    /** 相对锚点的生成结果。 */
-    private record GenBlock(int rx, int ry, int rz, BlockState state) {}
-
-    /** (tier, index, facadeWidth) → 生成结果。纯函数，可跨用例复用。 */
-    private static final ConcurrentHashMap<Long, List<GenBlock>> GENERATED = new ConcurrentHashMap<>();
-
-    /** seed → blueprint。只跟种子有关，跨栋可缓存。 */
-    private static final ConcurrentHashMap<Long, JsonArray> BLUEPRINTS = new ConcurrentHashMap<>();
+    private record Bay(int tier, int width, int depth, int door) {}
+    private static final ConcurrentHashMap<Integer, List<HouseAssembly.Cell>> HIDES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Bay, HouseAssembly> BAYS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, BuildingTemplate> TEMPLATES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, List<HouseAssembly>> GENERATED = new ConcurrentHashMap<>();
 
     /** Item 524：房屋几何并行预热用的后台线程池（守护线程，只做纯计算、不碰世界）。 */
     private static final ExecutorService GEN_POOL = Executors.newFixedThreadPool(
@@ -103,8 +83,7 @@ public final class ArchigenxHouses {
      * <p>根因：1024 档 GameTest 一帧规划 32 栋房，{@code place()} 的
      * {@code GENERATED.computeIfAbsent((tier,index,facadeWidth))} 每栋 index 递增必 miss，
      * 单栋 ONNX 推理 2~4s，32 栋全在服务端主线程同步跑，单条 tick 超过看门狗 180s 判死。
-     * 这里在摆房之前把整批 index 丢到后台线程池并行推理，主线程 join 排空后 {@code place()}
-     * 全部命中缓存；几何与逐栋串行完全一致，产品外观/生成质量不变。</p>
+     * 这里在摆房之前把整批 index 丢到后台线程池并行推理，主线程 join 排空，后续无需再执行推理。</p>
      *
      * <p>ONNX 模型装载只在首次 {@code blueprint} 发生（约 4s、129MB，且非并发安全），
      * 所以第一栋在调用线程同步生成先把 session 装好，其余栋才是对已装载 session 的并发推理
@@ -130,7 +109,7 @@ public final class ArchigenxHouses {
         // 第一栋同步生成：把 ONNX 模型装载（一次性、非并发安全）钉在调用线程上。
         int first = missing.get(0);
         GENERATED.computeIfAbsent(memoKey(tier, first, facadeWidth),
-                k -> generate(houseSeed(tier, first), templateId, tier));
+                k -> generate(houseSeed(tier, first), templateId));
         if (missing.size() == 1) {
             return;
         }
@@ -140,7 +119,7 @@ public final class ArchigenxHouses {
             long key = memoKey(tier, index, facadeWidth);
             long seed = houseSeed(tier, index);
             futures.add(GEN_POOL.submit(
-                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier))));
+                    () -> GENERATED.computeIfAbsent(key, k -> generate(seed, templateId))));
         }
         try {
             for (Future<?> f : futures) {
@@ -156,7 +135,6 @@ public final class ArchigenxHouses {
             for (Future<?> f : futures) {
                 f.cancel(true);
             }
-            // generate() 自己会吞异常返回空列表；真冒出执行期异常就当场抛出，绝不留半热缓存当成功。
             throw new IllegalStateException("[archigenx] 并行预热失败", e.getCause());
         }
     }
@@ -169,7 +147,7 @@ public final class ArchigenxHouses {
             int width = primaryFacadeWidth(template);
             for (int i = 0; i < CityPlots.HOUSE_CAP[key]; i++) {
                 long seed = houseSeed(key, i);
-                GENERATED.computeIfAbsent(memoKey(key, i, width), k -> generate(seed, template, key));
+                GENERATED.computeIfAbsent(memoKey(key, i, width), k -> generate(seed, template));
             }
         }));
     }
@@ -192,196 +170,170 @@ public final class ArchigenxHouses {
         }
     }
 
-
-    private static JsonArray blueprint(long seed) {
-        return BLUEPRINTS.computeIfAbsent(seed, s -> {
-            try {
-                return Generator.blueprint(s);
-            } catch (Throwable t) {
-                LOGGER.error("[archigenx] blueprint({}) 失败: {}", s, t.toString());
-                return null;
-            }
-        });
+    static BuildingTemplate template(int tier) {
+        return TEMPLATES.computeIfAbsent(templateId(tier), ArchigenxHouses::load);
     }
 
-    /**
-     * 生成并落一栋 ArchiGenX 房屋。{@code x0/z0} 是宅基地 minX/minZ，{@code size} 是宅基地边长，
-     * {@code floorY} 是地坪。{@code sink} 负责把方块写进 CityLayout 的账本（自带边界裁剪）。
-     *
-     * @return 生成出的方块数（不含地基平面）。
-     */
+    private static int primaryFacadeWidth(String id) {
+        return TEMPLATES.computeIfAbsent(id, ArchigenxHouses::load).width;
+    }
+
+    private static BuildingTemplate load(String id) {
+        String path = "/data/worldbox/house-templates/" + id + ".json";
+        try (var stream = ArchigenxHouses.class.getResourceAsStream(path)) {
+            if (stream == null) throw new IllegalStateException("缺住宅模板 " + path);
+            var json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+            BuildingTemplate result = new BuildingTemplate(id, json);
+            TemplateFiles.validate(result);
+            if (id.equals("timber") && json.has("hide")) readHides(json);
+            return result;
+        } catch (IOException e) {
+            throw new IllegalStateException("住宅模板读取失败 " + path, e);
+        }
+    }
+
+    /** 原库固定加墙、天花和屋顶。保留框架原点与低围，按实际进深沿脊展开皮面横断件。 */
+    private static HouseAssembly tent(Bay bay, HouseAssembly frame) {
+        int width = bay.width(), back = frame.depth() - 1;
+        var strip = HIDES.get(width);
+        if (strip == null) throw new IllegalStateException("缺少帐面开间 " + width);
+        List<HouseAssembly.Cell> out = new ArrayList<>();
+        for (var c : frame.cells()) {
+            if (c.roof() || c.trim() || c.state().getBlock() instanceof DoorBlock) continue;
+            int column = c.x() + frame.left();
+            boolean end = column == 0 || column == width - 1;
+            // 五格的外沿是落地披片，原来的两列柱脚向内退一格。
+            if (width == 5 && end) {
+                if (c.y() == 0) {
+                    int foot = c.x() + (column == 0 ? 1 : -1);
+                    out.add(new HouseAssembly.Cell(foot, 0, c.z(), c.state(), false, false));
+                }
+                continue;
+            }
+            if (width == 5 && Math.abs(c.x()) == 1) continue;
+            if (c.y() == 0 || (c.z() == back && !end && c.y() <= (width == 5 ? 2 : 1))) out.add(c);
+        }
+        for (int z = 0; z <= back; z++) {
+            int section = z == 0 ? 0 : z == back ? 2 : 1;
+            for (var c : strip) {
+                if (c.z() != section) continue;
+                int x = c.x() - frame.left();
+                if (x == 0 && c.y() < 2 && z <= 1) throw new IllegalStateException("皮帘遮挡入口");
+                out.add(new HouseAssembly.Cell(x, c.y(), z, c.state(), true, false));
+            }
+        }
+        return new HouseAssembly(List.copyOf(out), frame.left(), frame.right(), frame.depth());
+    }
+
+    private static void readHides(JsonObject root) {
+        for (int width = 3; width <= 5; width++) {
+            // 复用库的部件解析、合法性校验及状态解析，三个切片依次为前披、中披、后披。
+            var sample = root.deepCopy();
+            sample.remove("facadeVariants");
+            sample.addProperty("width", width);
+            sample.getAsJsonObject("parts").add("facade", root.getAsJsonObject("hide").get(Integer.toString(width)));
+            var sheet = new BuildingTemplate("timber", sample);
+            TemplateFiles.validate(sheet);
+            List<HouseAssembly.Cell> strip = new ArrayList<>();
+            for (var raw : Assembly.sampleComponent(sheet, "facade")) {
+                var state = Generator.previewState(raw);
+                if (state == null || state.isAir()) throw new IllegalStateException("帐面含未解析的方块");
+                strip.add(new HouseAssembly.Cell(raw.x, raw.y, -raw.z, state, true, false));
+            }
+            HIDES.put(width, List.copyOf(strip));
+        }
+    }
+
+    private static List<HouseAssembly> generate(long seed, String id) {
+        BuildingTemplate t = TEMPLATES.computeIfAbsent(id, ArchigenxHouses::load);
+        JsonArray bp = Generator.blueprint(seed);
+        if (bp == null || bp.isEmpty()) throw new IllegalStateException("空住宅蓝图 " + id + " / " + seed);
+        Generator.Plan plan = Generator.plan(bp, new Generator.Params(seed, 1.0d, t.width), t);
+        if (plan.blocks().isEmpty()) throw new IllegalStateException("空住宅装配 " + id + " / " + seed);
+        var original = HouseAssembly.read(plan);
+        if (original == null) return List.of();
+        // 至多再试一个统一格距。坐标取整、房间连通和屋面都由原库重新计算。
+        int extent = Math.max(original.left() + 1 + original.right(), original.depth());
+        if (extent <= 5) return List.of(original);
+        var fitted = Generator.plan(bp, new Generator.Params(seed, (extent - 1) / 4.0d, 3), t);
+        var small = HouseAssembly.read(fitted);
+        return small == null ? List.of(original) : List.of(original, small);
+    }
+
+    /** 只有平面过大或入口不合法才投影成一个开间，不会再跑 ONNX 或加载原来的五件。 */
+    private static HouseAssembly compact(Bay bay) {
+        BuildingTemplate t = template(bay.tier());
+        int run = Math.max(bay.width(), bay.depth()) - 2;
+        int span = bay.tier() == 2 ? Math.clamp(run, 3, 5) : run >= t.width ? t.width : 3;
+        JsonArray bp = HouseAssembly.bay(bay.width(), bay.depth(), bay.door());
+        var plan = Generator.plan(bp, new Generator.Params(houseSeed(bay.tier(), 0), 1.0d, span), t);
+        var result = HouseAssembly.read(plan);
+        if (result == null || !result.fits(bay.width(), bay.door(), bay.depth())
+                || result.left() != bay.door() || result.right() + bay.door() + 1 != bay.width()
+                || result.depth() != bay.depth()) {
+            throw new IllegalStateException("宅地开间装配失败 " + bay + " / " + t.id);
+        }
+        return bay.tier() == 1 && !HIDES.isEmpty() ? tent(bay, result) : result;
+    }
+
+    /** 兼容不带门向的独立调用，约定北向，和实际城市共用落位逻辑。 */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
-        String templateId = templateId(tier);
-        int facadeWidth = primaryFacadeWidth(templateId);
-        long seed = houseSeed(tier, index);
-        long key = memoKey(tier, index, facadeWidth);
-
-        List<GenBlock> gen = GENERATED.computeIfAbsent(key, k -> generate(seed, templateId, tier));
-        if (gen == null) {
-            gen = List.of();
-        }
-
-        // 先铺地基平面：保证任意宅基地格（含房门格、中心格）在地坪层都有方块，
-        // CityBuildGameTest 的「房屋中心/房门有方块」判据靠它兜底。
-        for (int z = z0; z < z0 + size; z++) {
-            for (int x = x0; x < x0 + size; x++) {
-                sink.put(x, floorY, z, floor);
-            }
-        }
-
-        if (!gen.isEmpty()) {
-            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            for (GenBlock b : gen) {
-                if (b.rx() < minX) minX = b.rx();
-                if (b.rx() > maxX) maxX = b.rx();
-                if (b.ry() < minY) minY = b.ry();
-                if (b.ry() > maxY) maxY = b.ry();
-                if (b.rz() < minZ) minZ = b.rz();
-                if (b.rz() > maxZ) maxZ = b.rz();
-            }
-            int w = maxX - minX + 1;
-            int d = maxZ - minZ + 1;
-            int h = maxY - minY + 1;
-            int sx = Math.max(1, ceilDiv(w, size));
-            int sz = Math.max(1, ceilDiv(d, size));
-            int maxH = Math.max(4, size * 2);
-            int sy = Math.max(1, ceilDiv(h, maxH));
-            for (GenBlock b : gen) {
-                int nx = x0 + (b.rx() - minX) / sx;
-                int ny = floorY + (b.ry() - minY) / sy;
-                int nz = z0 + (b.rz() - minZ) / sz;
-                if (b.state() != null) {
-                    sink.put(nx, ny, nz, b.state());
-                }
-            }
-        }
-        return gen.size();
+        var plot = new CityLayout.House(index, x0, z0, size, floorY, x0 + (size - 1) / 2, z0, Direction.NORTH);
+        return place(plot, tier, HouseFinish.WARM, floor, sink);
     }
 
-    private static int ceilDiv(int a, int b) {
-        return (a + b - 1) / b;
-    }
-
-    /**
-     * 真跑 ArchiGenX 生成：blueprint(seed) → plan(params, template) → 每格 previewState。
-     *
-     * <p>facadeWidth 必须命中模板实际提供的立面宽度（模板自身 {@code width}，或其 {@code facadeVariants}
-     * 的某个键），否则 ArchiGenX 抛「X has no facade of width N」而返回空。这里按候选宽度逐个尝试，
-     * 取第一个真出方块的；全部未命中才退化为「一块地基平面」。</p>
-     */
-    private static List<GenBlock> generate(long seed, String templateId, int tier) {
-        for (int w : facadeCandidates(templateId)) {
-            List<GenBlock> out = tryGenerate(seed, w, templateId, tier);
-            if (!out.isEmpty()) {
-                return out;
+    static int place(CityLayout.House plot, int tier, HouseFinish finish, BlockState floor, BlockSink sink) {
+        int size = plot.size();
+        Direction out = plot.doorFacing();
+        int door = switch (out) {
+            case NORTH -> plot.doorX() - plot.minX();
+            case EAST -> plot.doorZ() - plot.minZ();
+            case SOUTH -> plot.maxX() - plot.doorX();
+            case WEST -> plot.maxZ() - plot.doorZ();
+            default -> throw new IllegalArgumentException("非法门向 " + out);
+        };
+        if (door < 1 || door >= size - 1) throw new IllegalArgumentException("门落在墙角 " + plot);
+        String id = templateId(tier);
+        long key = memoKey(tier, plot.index(), primaryFacadeWidth(id));
+        var full = GENERATED.computeIfAbsent(key, k -> generate(houseSeed(tier, plot.index()), id));
+        boolean shelter = tier == 1 && !HIDES.isEmpty();
+        HouseAssembly assembly = full.stream().filter(a -> !shelter && a.fits(size, door, size)).findFirst()
+                .orElseGet(() -> {
+                    // 优先保留原始墙线；实在太宽时，用原平面长宽比确定单间的进深。
+                    int depth = size;
+                    if (!shelter && size >= 5) {
+                        int inset = full.stream().findFirst().map(a -> {
+                            int width = a.left() + a.right() + 1;
+                            return Math.clamp(Math.round(size * (1.0 - a.depth() / (double) width)), 0, size - 5);
+                        }).orElse(0);
+                        depth -= inset + (plot.index() & 1);
+                    }
+                    return BAYS.computeIfAbsent(new Bay(tier, size, depth, door), ArchigenxHouses::compact);
+                });
+        Rotation turn = HouseAssembly.turn(out);
+        List<HouseAssembly.Cell> placed = new ArrayList<>(assembly.cells().size());
+        for (var local : assembly.cells()) {
+            var cell = local.rotate(turn);
+            int x = plot.doorX() + cell.x(), z = plot.doorZ() + cell.z();
+            int y = plot.floorY() + 1 + cell.y();
+            if (x < plot.minX() || x > plot.maxX() || z < plot.minZ() || z > plot.maxZ()) {
+                // 只收回超出宅地的屋面外圈和模板凸饰，居室墙线与门绝不裁剪。
+                if (cell.roof() || cell.trim()) continue;
+                throw new IllegalStateException("墙线越界 " + plot + " / " + cell);
             }
-        }
-        return List.of();
-    }
-
-    /** 候选立面宽度：模板自身 {@code width} 优先，再补 5/4/3（去重保序）。 */
-    private static List<Integer> facadeCandidates(String templateId) {
-        LinkedHashSet<Integer> set = new LinkedHashSet<>();
-        set.add(primaryFacadeWidth(templateId));
-        set.add(5);
-        set.add(4);
-        set.add(3);
-        return new ArrayList<>(set);
-    }
-
-    /** 模板自身宽度即其基础立面宽度；找不到模板退到 {@link BuildingTemplate#DEFAULT}。
-     * Item 447 P3：模板取自 worldbox 打包模板库（{@link WorldboxTemplates}，见 ADR 0029）。 */
-    private static int primaryFacadeWidth(String templateId) {
-        BuildingTemplate t = WorldboxTemplates.byId(templateId);
-        if (t == null) {
-            t = BuildingTemplate.DEFAULT;
-        }
-        return Math.max(1, t.width);
-    }
-
-    private static List<GenBlock> tryGenerate(long seed, int facadeWidth, String templateId, int tier) {
-        long t0 = System.nanoTime();
-        try {
-            JsonArray bp = blueprint(seed);
-            if (bp == null) {
-                return List.of();
+            if (y > CityLayout.MAX_Y || y <= CityLayout.MIN_Y) {
+                throw new IllegalStateException("住宅超高 " + plot + " / " + y);
             }
-            // Item 447 P3：模板取自 worldbox 打包模板库（与锁件 jar 字节一致，ADR 0029）。
-            BuildingTemplate template = WorldboxTemplates.byId(templateId);
-            if (template == null) {
-                template = BuildingTemplate.DEFAULT;
-            }
-            Generator.Params params = new Generator.Params(seed, CELL, facadeWidth);
-            Generator.Plan plan = Generator.plan(bp, params, template);
-            List<Assembly.McBlock> blocks = plan.blocks();
-            if (blocks == null || blocks.isEmpty()) {
-                LOGGER.warn("[archigenx] seed={} facadeWidth={} 模板={} 生成出 0 块", seed, facadeWidth, templateId);
-                return List.of();
-            }
-            CityMaterial.Palette palette = CityMaterial.of(tier);
-            List<GenBlock> out = new ArrayList<>(blocks.size());
-            for (Assembly.McBlock b : blocks) {
-                BlockState state = null;
-                try {
-                    state = Generator.previewState(b);
-                } catch (Throwable t) {
-                    LOGGER.warn("[archigenx] seed={} previewState 单格失败，跳过: {}", seed, t.toString());
-                }
-                if (state == null) {
-                    continue;
-                }
-                // 区域材质归一：ArchiGenX 自产材质（砖石/原木/玻璃…）不在城材质族内，M5 的
-                // 「建筑方块必须落在 CityMaterial 调色板」判据会判红。几何仍由 ArchiGenX 真生成，
-                // 这里只把每格折算回该 tier 的城市材质（按结构角色：柱/门/窗/栏杆/瓦/墙）。
-                out.add(new GenBlock(b.x, b.y, b.z, paletteState(b.blockId, b.isRoof(), palette)));
-            }
-            long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.info("[archigenx] seed={} facadeWidth={} 模板={} → {} 块 ({} ms)", seed, facadeWidth,
-                    templateId, out.size(), ms);
-            return out;
-        } catch (Throwable t) {
-            long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.error("[archigenx] seed={} facadeWidth={} 模板={} 生成失败 ({} ms): {}", seed, facadeWidth,
-                    templateId, ms, t.toString());
-            return List.of();
+            placed.add(cell);
         }
-    }
-
-    /**
-     * 把 ArchiGenX 一格按结构角色折算回该 tier 的城市材质（{@link CityMaterial.Palette}）。
-     *
-     * <p>roof → 瓦；原木/柱 → post；树叶 → roofFull；门 → door；栅栏 → fence；
-     * 玻璃/玻璃板/铁栏杆/陷阱门 → window；楼梯/台阶 → 瓦；end_rod/讲台 → light；
-     * 其余砖石/木板/混凝土等一律墙面 wall。所有结果都落在调色板内，几何不变、材质归一。</p>
-     */
-    private static BlockState paletteState(String blockId, boolean roof, CityMaterial.Palette p) {
-        if (roof) {
-            return p.roofStair();
+        for (int z = plot.minZ(); z <= plot.maxZ(); z++) {
+            for (int x = plot.minX(); x <= plot.maxX(); x++) sink.put(x, plot.floorY(), z, shelter ? Blocks.DIRT.defaultBlockState() : floor);
         }
-        String id = blockId == null ? "" : blockId.toLowerCase(Locale.ROOT);
-        if (id.contains("log") || id.contains("pillar")) {
-            return p.post();
+        for (var c : placed) {
+            sink.put(plot.doorX() + c.x(), plot.floorY() + 1 + c.y(), plot.doorZ() + c.z(),
+                    finish.apply(c.state(), tier, c.roof()));
         }
-        if (id.contains("leaf")) {
-            return p.roofFull();
-        }
-        if (id.contains("door")) {
-            return p.door();
-        }
-        if (id.contains("fence")) {
-            return p.fence();
-        }
-        if (id.contains("trapdoor") || id.contains("bars") || id.contains("glass") || id.contains("pane")) {
-            return p.window();
-        }
-        if (id.contains("stairs") || id.contains("slab")) {
-            return p.roofStair();
-        }
-        if (id.contains("end_rod") || id.contains("lectern")) {
-            return p.light();
-        }
-        return p.wall();
+        return placed.size();
     }
 }

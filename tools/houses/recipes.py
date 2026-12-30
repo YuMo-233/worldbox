@@ -3,6 +3,8 @@
 # 纯图案与材料分开。独立外挑只出现在有上梁承托的位置。
 MATERIAL = {
     "O": "oak_log[axis=y]", "=": "oak_log[axis=x]", "-": "stripped_oak_log[axis=x]",
+    "|": "oak_log[axis=z]", "r": "red_wool", "l": "stripped_oak_log[axis=z]",
+    ">": "oak_stairs[half=bottom,facing=east]", "<": "oak_stairs[half=bottom,facing=west]",
     "i": "stripped_oak_log[axis=y]", "w": "oak_planks", "h": "hay_block[axis=x]",
     "u": "oak_stairs[half=top,facing=south]", "v": "oak_stairs[facing=south]",
     "p": "glass_pane[east=true,west=true]", "g": "glass", "a": "white_wool",
@@ -15,51 +17,70 @@ MATERIAL = {
 
 # ID → 名字、主开间、屋顶样式、屋面、檐、山墙、地面、天花。
 STYLES = {
-    "timber": ("禾脊矮屋", 4, "hip", "oak", "oak", "oak_planks", "oak_planks", "oak_planks"),
+    "timber": ("脊杆皮帐", 4, "gable", "oak", "oak", "oak_planks", "oak_planks", "oak_planks"),
     "default": ("溪市木楼", 3, "gable", "oak", "oak", "white_wool", "oak_planks", "oak_planks"),
-    "brick": ("石券匠宅", 5, "hip", "stone_brick", "oak", "stone_bricks", "smooth_stone", "oak_planks"),
+    "brick": ("石券匠宅", 5, "hip", "stone_brick", "stone_brick", "stone_bricks", "smooth_stone", "oak_planks"),
     "azalea": ("霜柱高邸", 5, "gable", "stone_brick", "stone_brick", "quartz_block", "smooth_stone", "oak_planks"),
 }
 
 # 外层的点为空位。门上倒阶、窗上下檐与梁头均在门洞净空以上或窗下。
 DESIGNS = {
     "timber": {
-        "pillar": ("O", "O", "O"), "wall": ("h", "p", "i"), "door": ("=", "D", "d"),
-        "facade": ("OhhO", "OppO", "OiiO"),
-        "facade3": ("OhO", "OpO", "OiO"),
+        # 原库保留门锚、角杆、后围与下摆，折起的帐面另见 HIDE。
+        "pillar": ("O", "O", "O", "O"), "wall": ("-", "i", "l", "i"),
+        "door": ("|", "r", "D", "d"),
+        "facade": ("O==O", "OiiO", "OllO", "OiiO"),
+        "facade3": ("O=O", "OiO", "OlO", "OiO"),
     },
     "default": {
-        "pillar": ("O", "O", "O", "c"), "wall": ("=", "a", "p", "c"),
-        "door": ("=", "-", "D", "d"),
-        "facade": ("O=O", "OaO", "OpO", "ccc"),
-        "facade4": ("O==O", "OaaO", "OppO", "cccc"),
-        "facade5": ("O===O", "OaiaO", "OpipO", "ccccc"),
+        "pillar": ("=", "O", "O", "c"), "wall": ("=", "u", "p", "c"),
+        "door": ("=", "u", "D", "d"),
+        "facade": ("O=O", "uau", "OpO", "ccc"),
+        "facade4": ("O==O", "uaau", "OppO", "cccc"),
+        "facade5": ("O===O", "uaiau", "OpipO", "ccccc"),
     },
     "brick": {
-        "pillar": ("x", "b", "b", "b", "c"), "wall": ("=", "s", "g", "s", "b"),
-        "door": ("=", "x", "b", "D", "d"),
-        "facade": ("x===x", "bsgsb", "bgggb", "bsssb", "cbbbc"),
-        "facade3": ("x=x", "bgb", "bgb", "bsb", "cbc"),
+        "pillar": ("x", "b", "b", "b", "c"), "wall": ("b", "U", "g", "V", "c"),
+        "door": ("x", "U", "=", "D", "d"),
+        "facade": ("bxxxb", "bUgUb", "bgggb", "bVVVb", "cbbbc"),
+        "facade3": ("bxb", "bUb", "bgb", "bVb", "cbc"),
     },
     "azalea": {
-        "pillar": ("q", "Q", "Q", "Q", "q", "b"), "wall": ("~", "g", "s", "g", "q", "b"),
-        "door": ("~", "g", "q", "=", "D", "d"),
-        "facade": ("q~~~q", "QgQgQ", "QgQgQ", "QgQgQ", "qqqqq", "bbbbb"),
-        "facade3": ("q~q", "QgQ", "QgQ", "QgQ", "qqq", "bbb"),
+        "pillar": ("U", "q", "Q", "Q", "Q", "b"), "wall": ("~", "q", "Q", "Q", "q", "b"),
+        "door": ("~", "g", "g", "U", "D", "d"),
+        "facade": ("q~~~q", "QgQgQ", "QgQgQ", "QgQgQ", "qVqVq", "bbbbb"),
+        "facade3": ("q~q", "QgQ", "QgQ", "QgQ", "qVq", "bbb"),
     },
+}
+
+
+# 北向横断面。三段依次在门前、中跨、背面，沿脊复用中跨。点不出块。
+# 低围和柱脚仍取原库装配。门帘下保留两格，偶数面宽允许门锚在中间任一列。
+HIDE = {
+    3: (("...", ".|.", ">.<", "..."),
+        ("...", ".l.", ">.<", "..."),
+        ("...", ".|.", ">.<", "...")),
+    4: (("....", ".||.", ">..<", "...."),
+        ("....", ".li.", ">..<", "...."),
+        ("....", ".|r.", ">..<", "....")),
+    5: (("..|..", ".>r<.", ".O.O.", ">...<"),
+        ("..l..", ".>.<.", ".i.i.", ">...<"),
+        ("..|..", ".>.<.", ".l.l.", ">...<")),
 }
 
 
 def outline(key, role, rows):
     """外缘倒阶不占墙体，收檐时整列舍弃，绝不靠覆盖门窗补齐。"""
     width, height = len(rows[0]), len(rows)
+    if key == "timber":
+        return []
     if role == "door":
         return [(0, 2, "u" if key in ("timber", "default") else "U")]
     if role.startswith("facade") and key != "timber":
         end = "u" if key == "default" else "U"
         brackets = [(0, height - 1, end), (width - 1, height - 1, end)]
-        if key in ("brick", "azalea"):
-            brackets += [(x, 1, "V") for x in range(1, width - 1)]
+        if key == "azalea":
+            brackets += [(x, 1, "V") for x in range(1, width - 1, 2)]
         return brackets
     return []
 
@@ -76,5 +97,13 @@ def blueprint(key):
                      for x, y, symbol in outline(key, role, rows))
         library[role] = {"ops": [{"shape": "blocks", "items": cells}]}
         parts.append({"name": role, "use": role, "at": [2 + 8 * n, 0, 3]})
+    if key == "timber":
+        for width, sections in HIDE.items():
+            role = f"hide{width}"
+            cells = [{"pos": [x, 3 - y, -z], "block": MATERIAL[symbol]}
+                     for z, rows in enumerate(sections) for y, row in enumerate(rows)
+                     for x, symbol in enumerate(row) if symbol != "."]
+            library[role] = {"ops": [{"shape": "blocks", "items": cells}]}
+            parts.append({"name": role, "use": role, "at": [2 + 8 * len(parts), 0, 3]})
     return {"schema": "mcadb-build-v1", "name": STYLES[key][0], "anchor": [2, 0, 3],
             "library": library, "parts": parts}

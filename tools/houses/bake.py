@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from recipes import DESIGNS, STYLES, blueprint
+from recipes import DESIGNS, HIDE, STYLES, blueprint
 
 
 def save(path, doc):
@@ -18,7 +18,7 @@ def prepare(work):
     for key in STYLES:
         name = f"{key}.json"
         save(work / name, blueprint(key))
-        for role in DESIGNS[key]:
+        for role in blueprint(key)["library"]:
             entries.append({"name": f"{key}-{role}", "blueprint": name, "part": role})
     save(work / "batch.json", {"schema": "mcadb-build-batch-v1", "exports": entries})
     (work / "exports").mkdir(exist_ok=True)
@@ -40,6 +40,17 @@ def decode(doc, role, width, height):
                 or not all(isinstance(v, str) for v in state.values())):
             raise ValueError(f"{role} 非法或重叠的格子 {block}")
         cells[x, y, z] = [x, y, z, name, dict(sorted(state.items()))]
+    if role in {f"hide{w}" for w in HIDE}:
+        if not cells or {p[2] for p in cells} != {0, -1, -2} or role != f"hide{width}":
+            raise ValueError(f"{role} 帐面断片缺失")
+        for (x, y, z), (_, _, _, name, props) in cells.items():
+            if z >= -1 and y < 2 and x in {(width - 1) // 2, width // 2}:
+                raise ValueError(f"{role} 入口受阻")
+            if name.endswith("_stairs") and (props.get("half") != "bottom"
+                    or props.get("facing") != ("east" if 2*x < width else "west")
+                    or props.get("shape") != "straight" or props.get("waterlogged") != "false"):
+                raise ValueError(f"{role} 披片高边未向脊线")
+        return [cells[k] for k in sorted(cells)]
     if any((x, y, 0) not in cells for x in range(width) for y in range(height)):
         raise ValueError(f"{role} 未闭合")
     if role == "door":
@@ -66,10 +77,16 @@ def bake(work, out):
                 doc["facadeVariants"][variation] = cells
             else:
                 doc["parts"][role] = cells
+        if key == "timber":
+            doc["hide"] = {}
+            for w in HIDE:
+                role = f"hide{w}"
+                data = json.loads((work / "exports" / f"{key}-{role}.json").read_text(encoding="utf-8"))
+                doc["hide"][str(w)] = decode(data, role, w, height)
         out.mkdir(parents=True, exist_ok=True)
         # 一格一行，方便审查状态差异。
         text = json.dumps(doc, ensure_ascii=False, indent=2)
-        for array in [*doc["parts"].values(), *doc["facadeVariants"].values()]:
+        for array in [*doc["parts"].values(), *doc["facadeVariants"].values(), *doc.get("hide", {}).values()]:
             for cell in array:
                 verbose = json.dumps(cell, indent=2).replace("\n", "\n      ")
                 text = text.replace(verbose, json.dumps(cell, ensure_ascii=False))
