@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
+import com.yumo233.worldbox.god.GodActionKind;
+
 /**
  * 上帝面板三处形态共用的「当前选中能力」（Item 363）。
  *
@@ -13,6 +15,18 @@ public final class GodSelection {
     private static String selected = "";
 
     private GodSelection() {}
+
+    enum Result { BLOCKED, UNCHANGED, CHANGED }
+
+    static boolean available(GodActionKind kind, boolean citySelected) {
+        return kind != null && (!kind.needsCity() || citySelected);
+    }
+
+    /** 重选可以重新进入瞄准，点灰格则必须保留原来的工具和瞄准状态。 */
+    static Result select(GodActionKind kind, boolean citySelected) {
+        if (!available(kind, citySelected)) return Result.BLOCKED;
+        return select(kind.id()) ? Result.CHANGED : Result.UNCHANGED;
+    }
 
     /** 当前选中的能力协议值；空串表示还没选过。 */
     public static String selected() {

@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import com.yumo233.worldbox.god.GodActionKind;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,27 @@ class GodSelectionTest {
     @AfterEach
     void reset() {
         GodSelection.clear();
+    }
+
+    @Test
+    @DisplayName("无城时拒绝两种下令，不干扰当前工具；有城可选且允许重选瞄准")
+    void cityOrdersRespectSelection() {
+        for (GodActionKind kind : GodActionKind.values()) {
+            GodSelection.clear();
+            if (kind == GodActionKind.ORDER_ATTACK || kind == GodActionKind.ORDER_EXPAND) {
+                assertEquals(GodSelection.Result.BLOCKED, GodSelection.select(kind, false));
+                assertEquals("", GodSelection.selected());
+                GodSelection.select("sculpt.raise");
+                assertEquals(GodSelection.Result.BLOCKED, GodSelection.select(kind, false));
+                assertEquals("sculpt.raise", GodSelection.selected());
+            } else {
+                assertEquals(GodSelection.Result.CHANGED, GodSelection.select(kind, false));
+                GodSelection.clear();
+            }
+            assertEquals(GodSelection.Result.CHANGED, GodSelection.select(kind, true));
+            assertEquals(GodSelection.Result.UNCHANGED, GodSelection.select(kind, true));
+            assertEquals(kind.id(), GodSelection.selected());
+        }
     }
 
     @Test
