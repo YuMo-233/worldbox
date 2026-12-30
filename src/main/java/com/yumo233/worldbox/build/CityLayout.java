@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.yumo233.worldbox.build.CityBuilder.Stage;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -226,7 +227,7 @@ public final class CityLayout {
                        int gates, int towers, int farms, boolean planted, int clippedBlocks, int blockCount,
                        long fingerprint, Platform platform, List<Annex> annexes, List<FarmSlot> farmSlots,
                        Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings,
-                       CityPlan cityPlan) {
+                       CityPlan cityPlan, Map<Long, Placement> placements) {
         public BlockState at(int x, int y, int z) {
             return blocks.get(BlockPos.asLong(x, y, z));
         }
@@ -269,12 +270,16 @@ public final class CityLayout {
         return builder.build();
     }
 
-    /** 只取完整布局里的广场、宫殿和脚下地基，不触发住宅生成。 */
-    static Map<Long, BlockState> capitalCenter(long seed, int id, int x, int z, int tier, int population, int food,
-                                               int size, int seaLevel, TerrainHeight terrain) {
+    record Placement(Stage stage, int structure, boolean groundwork) {}
+
+    record Center(Map<Long, BlockState> blocks, Map<Long, Placement> placements) {}
+
+    /** 只规划城心，住宅模型可以等正常施工 tick 再生成。 */
+    static Center capitalCenter(long seed, int id, int x, int z, int tier, int population, int food,
+                               int size, int seaLevel, TerrainHeight terrain) {
         Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, food, size, seaLevel, terrain);
         builder.buildCenter(true);
-        return builder.blocks;
+        return new Center(builder.blocks, builder.placements);
     }
 
     // ---------------------------------------------------------------- 具体搭建
@@ -292,6 +297,9 @@ public final class CityLayout {
         final TerrainHeight terrain;
 
         final Map<Long, BlockState> blocks = new LinkedHashMap<>();
+        final Map<Long, Placement> placements = new HashMap<>();
+        Stage stage;
+        int structure;
         final List<House> houses = new ArrayList<>();
         final List<WallRing> rings = new ArrayList<>();
         final List<Annex> annexes = new ArrayList<>();
@@ -320,8 +328,20 @@ public final class CityLayout {
         }
 
         private void buildCenter(boolean plazaOnly) {
+            stage = Stage.PLATFORM;
             buildPlatform(plazaOnly);
-            buildPalace(buildPlaza());
+            int floor = buildPlaza();
+            stage = Stage.ANNEX;
+            structure++;
+            buildPalace(floor);
+            stage = Stage.CAMPFIRE;
+            // 篝火及脚下这一列先铺，大城市外围填土可以随后再做。
+            for (long key : blocks.keySet()) {
+                if (BlockPos.getX(key) == cx && BlockPos.getZ(key) == cz && BlockPos.getY(key) <= floor) {
+                    placements.put(key, new Placement(stage, structure, true));
+                }
+            }
+            put(cx, floor + 1, cz, CAMPFIRE);
         }
 
         Plan build() {
@@ -331,18 +351,27 @@ public final class CityLayout {
             // 规划按 HOUSE_CAP 填满、与人口无关（人口涨只决定多摆前几栋），已盖的房不会被挪。
             cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population,
                     CityPlots.HOUSE_CAP[tier], plannerSpec(tier), terrain::groundY);
+            stage = Stage.ANNEX;
+            structure++;
             buildTownHall();
+            structure++;
             buildGranary();
+            stage = Stage.HOUSE;
             buildHouses(wanted);
+            stage = Stage.ROAD;
+            structure++;
             buildRoads();
+            stage = Stage.WALL;
             buildWalls();
+            stage = Stage.FARM;
             buildFarms();
+            stage = Stage.ANNEX;
             buildAnnexes();
             long fp = fingerprint(tier, population, food);
             return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
                     gates, towers, farmSlots.size(), planted, clipped.size(), blocks.size(),
                     fp, platform, List.copyOf(annexes), List.copyOf(farmSlots),
-                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings), cityPlan);
+                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings), cityPlan, Map.copyOf(placements));
         }
 
         // ------------------------------------------------------------ 平台（垫平）
@@ -478,6 +507,10 @@ public final class CityLayout {
         }
 
         private void put(int x, int y, int z, BlockState state) {
+            put(x, y, z, state, false);
+        }
+
+        private void put(int x, int y, int z, BlockState state, boolean groundwork) {
             if (y < MIN_Y || y > MAX_Y) {
                 clipped.add(columnKey(x, z));
                 return;
@@ -492,7 +525,9 @@ public final class CityLayout {
                 // 所以贴边这一圈的水一律换成石头——井沿本来就是石头，看着不突兀。
                 state = COBBLESTONE;
             }
-            blocks.put(BlockPos.asLong(x, y, z), state);
+            long key = BlockPos.asLong(x, y, z);
+            blocks.put(key, state);
+            placements.put(key, new Placement(stage, structure, groundwork || state.isAir() || stage == Stage.PLATFORM));
         }
 
         /** 这一格是不是棋盘最外圈。 */
@@ -564,6 +599,8 @@ public final class CityLayout {
                     put(x, floor, z, state);
                 }
             }
+            stage = Stage.ANNEX;
+            structure++;
             if (tier >= 3) {
                 buildWell(cx - half + 2, cz + half - 2, floor);
             }
@@ -580,8 +617,10 @@ public final class CityLayout {
                 }
             }
             buildPlazaProps(floor);
+            stage = Stage.PLATFORM;
             // 给恢复生存模式的玩家留一格实心地砖及两格净空，补齐全城时仍是同一落点。
             int entry = CityPlots.entranceZ(tier, cz);
+            buildFoundationColumn(cx, entry, floor);
             put(cx, floor, entry, CityMaterial.of(tier).plazaAccent());
             clear(cx, floor + 1, entry);
             clear(cx, floor + 2, entry);
@@ -593,8 +632,6 @@ public final class CityLayout {
             int half = plazaHalf(tier);
             CityMaterial.Palette palette = CityMaterial.of(tier);
             if (tier == 1) {
-                // 篝火：广场正中，木质/土黄暖色
-                put(cx, floor + 1, cz, CAMPFIRE);
                 // 图腾柱：广场东北角，原木柱 + 兽骨 + 雕刻南瓜
                 int tx = cx + half;
                 int tz = cz - half;
@@ -857,6 +894,7 @@ public final class CityLayout {
             int doorZ = plot.doorZ();
             House house = new House(plot.index(), minX, minZ, size, floor, doorX, doorZ, door);
             houses.add(house);
+            structure++;
             for (int z = minZ; z < minZ + size; z++) {
                 for (int x = minX; x < minX + size; x++) {
                     if (inBoard(x, z)) {
@@ -1147,6 +1185,7 @@ public final class CityLayout {
 
         /** tier1 原始部落围墙：木桩（原木）与木栅栏交替，没有石砖也没有城垛。 */
         private void buildPalisade() {
+            structure++;
             List<CityPlan.WallCell> loop = cityPlan.wallLoop();
             if (loop.isEmpty()) {
                 return;
@@ -1202,6 +1241,7 @@ public final class CityLayout {
         }
 
         private void buildRing(int radius, int height, List<CityPlan.WallCell> loop) {
+            structure++;
             int base = Integer.MIN_VALUE;
             if (loop != null) {
                 for (CityPlan.WallCell cell : loop) {
@@ -1463,6 +1503,7 @@ public final class CityLayout {
         }
 
         private void buildFarm(int minX, int minZ, int width, int depth) {
+            structure++;
             int floor = Integer.MIN_VALUE;
             for (int z = minZ; z < minZ + depth; z++) {
                 for (int x = minX; x < minX + width; x++) {
@@ -1514,6 +1555,7 @@ public final class CityLayout {
             List<CityPlots.AnnexSpec> specs =
                     CityPlots.annexes(platformSpec, tier, cx, cz, terrain::groundY, seaLevel, boardSize);
             for (CityPlots.AnnexSpec spec : specs) {
+                structure++;
                 if (spec.kind() == CityPlots.AnnexKind.DOCK) {
                     buildDock(spec);
                 } else {
@@ -1612,7 +1654,7 @@ public final class CityLayout {
             }
             int gy = ground(x, z);
             for (int y = gy; y < floor; y++) {
-                put(x, y, z, foundationState());
+                put(x, y, z, foundationState(), true);
             }
         }
 

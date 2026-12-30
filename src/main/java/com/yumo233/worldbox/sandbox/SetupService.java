@@ -151,7 +151,7 @@ public final class SetupService {
                     city.population, city.tier);
         }
         CityBuilder.forceActive(server, true);
-        int rounds = buildUntilSettled(server, sandbox, sim);
+        int rounds = buildPresetUntilSettled(server, sandbox, sim);
         // 贴边城市会惊动边缘海水/岩浆，清掉棋盘外一圈漏出的流体（M3 的 city_border 门禁扫这个）。
         SandboxHygiene.clearOutsideBand(server);
 
@@ -463,7 +463,7 @@ public final class SetupService {
      *
      * @return 一共跑了几轮 tick（日志用）
      */
-    private static int buildUntilSettled(MinecraftServer server, ServerLevel sandbox, SimView sim) {
+    private static int buildPresetUntilSettled(MinecraftServer server, ServerLevel sandbox, SimView sim) {
         int rounds = 0;
         while (rounds < FIRST_BUILD_ROUNDS) {
             CityBuilder.tick(server, sandbox, sim);

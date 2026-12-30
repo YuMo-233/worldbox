@@ -27,7 +27,14 @@ public final class CityBuildSavedData extends SavedData {
 
     /** 一座城的快照：地形高度网格 + 被改坐标及原方块。 */
     public record CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
-                               long[] positions, int[] originals) {}
+                               long[] positions, int[] originals, int[] placed,
+                               int wood, int stone, long collectionDay, int paidStages) {
+        public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
+                            long[] positions, int[] originals) {
+            this(cityId, originX, originZ, half, heights, positions, originals, new int[0],
+                    -1, -1, Long.MIN_VALUE, 0);
+        }
+    }
 
     private final Map<Integer, CitySnapshot> cities = new LinkedHashMap<>();
 
@@ -51,7 +58,12 @@ public final class CityBuildSavedData extends SavedData {
             if (positions.length != originals.length || heights.length != (2 * half + 1) * (2 * half + 1)) {
                 continue;
             }
-            data.cities.put(cityId, new CitySnapshot(cityId, originX, originZ, half, heights, positions, originals));
+            int[] placed = c.getIntArray("b");
+            int wood = c.contains("wood", Tag.TAG_INT) ? Math.max(0, c.getInt("wood")) : -1;
+            int stone = c.contains("stone", Tag.TAG_INT) ? Math.max(0, c.getInt("stone")) : -1;
+            long day = c.contains("collectionDay", Tag.TAG_LONG) ? c.getLong("collectionDay") : Long.MIN_VALUE;
+            data.cities.put(cityId, new CitySnapshot(cityId, originX, originZ, half, heights, positions, originals,
+                    placed, wood, stone, day, c.getInt("paidStages")));
         }
         return data;
     }
@@ -68,6 +80,13 @@ public final class CityBuildSavedData extends SavedData {
             c.putIntArray("h", snap.heights());
             c.putLongArray("p", snap.positions());
             c.putIntArray("o", snap.originals());
+            c.putIntArray("b", snap.placed());
+            if (snap.wood() >= 0 && snap.stone() >= 0) {
+                c.putInt("wood", snap.wood());
+                c.putInt("stone", snap.stone());
+                c.putLong("collectionDay", snap.collectionDay());
+                c.putInt("paidStages", snap.paidStages());
+            }
             list.add(c);
         }
         tag.put("cities", list);

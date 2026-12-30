@@ -18,7 +18,7 @@ import java.util.List;
 public final class BuildGrowth {
     public static final int MAX_BYTES = 1 << 20;
     private static final int MAGIC = 0x42475257;
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     public record House(int minX, int minZ, int size, int floorY, int height, int total, int placed) {}
 
@@ -32,7 +32,17 @@ public final class BuildGrowth {
                        int roadTotal, int roadPlaced,
                        int wallTotal, int wallPlaced,
                        int houseTotal, int housePlaced,
-                       List<House> houses, List<Ring> rings, List<RoadCell> roads) {
+                       List<House> houses, List<Ring> rings, List<RoadCell> roads,
+                       String phase, int wood, int stone, int queued) {
+        public City(int cityId, int centerX, int centerZ, int tier, int buildRadius,
+                    int total, int placed, int roadTotal, int roadPlaced,
+                    int wallTotal, int wallPlaced, int houseTotal, int housePlaced,
+                    List<House> houses, List<Ring> rings, List<RoadCell> roads) {
+            this(cityId, centerX, centerZ, tier, buildRadius, total, placed, roadTotal, roadPlaced,
+                    wallTotal, wallPlaced, houseTotal, housePlaced, houses, rings, roads,
+                    placed >= total ? "COMPLETE" : "PLATFORM", 0, 0, 0);
+        }
+
         public double placedRatio() {
             return total <= 0 ? 1.0 : Math.min(1.0, placed / (double) total);
         }
@@ -101,6 +111,10 @@ public final class BuildGrowth {
                     out.writeInt(r.z());
                     out.writeInt(r.y());
                 }
+                out.writeUTF(c.phase() == null ? "" : c.phase());
+                out.writeInt(c.wood());
+                out.writeInt(c.stone());
+                out.writeInt(c.queued());
             }
         } catch (IOException e) {
             throw new IllegalStateException("BuildGrowth 编码失败", e);
@@ -118,7 +132,7 @@ public final class BuildGrowth {
                 return null;
             }
             int version = in.readUnsignedByte();
-            if (version != VERSION) {
+            if (version != 1 && version != VERSION) {
                 return null;
             }
             long revision = in.readLong();
@@ -158,9 +172,13 @@ public final class BuildGrowth {
                 for (int i = 0; i < roadCount; i++) {
                     roads.add(new RoadCell(in.readInt(), in.readInt(), in.readInt()));
                 }
+                String phase = version >= 2 ? in.readUTF() : placed >= total ? "COMPLETE" : "PLATFORM";
+                int wood = version >= 2 ? in.readInt() : 0;
+                int stone = version >= 2 ? in.readInt() : 0;
+                int queued = version >= 2 ? in.readInt() : 0;
                 cities.add(new City(cityId, centerX, centerZ, tier, buildRadius, total, placed,
                         roadTotal, roadPlaced, wallTotal, wallPlaced, houseTotal, housePlaced,
-                        houses, rings, roads));
+                        houses, rings, roads, phase, wood, stone, queued));
             }
             return new Report(revision, gameTime, cities);
         } catch (IOException | RuntimeException e) {

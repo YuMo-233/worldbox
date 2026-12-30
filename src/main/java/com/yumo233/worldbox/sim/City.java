@@ -74,6 +74,13 @@ public final class City {
      */
     public double growthResidue = 0.0d;
 
+    /** 施工库存，按城市对象持有并随城市快照复制。 */
+    public int wood = 1;
+    public int stone = 1;
+
+    /** 最近一次按模拟日采集施工材料的日期。 */
+    public long lastConstructionCollectionDay = Long.MIN_VALUE;
+
     /** 模拟核心内部构造用。 */
     public City(int id, int polityId, int x, int z, String name, int population,
          int food, int happiness, int tech, long foundedDay) {
@@ -112,6 +119,26 @@ public final class City {
         this.pass = other.pass;
         this.tributeDelta = other.tributeDelta;
         this.growthResidue = other.growthResidue;
+        this.wood = other.wood;
+        this.stone = other.stone;
+        this.lastConstructionCollectionDay = other.lastConstructionCollectionDay;
+    }
+
+    /** 按城市周边林地和岩矿确定性补充一天的施工材料。 */
+    public void collectConstructionResources(SiteResources resources) {
+        SiteResources site = resources == null ? SiteResources.NONE : resources;
+        wood = Math.min(4096, wood + 2 + site.woodlandPercent() / 20);
+        stone = Math.min(4096, stone + 1 + site.mineralPercent() / 20);
+    }
+
+    /** 扣除一个施工阶段的固定材料成本，库存不足时不产生任何扣除。 */
+    public boolean consumeConstructionResources(int woodCost, int stoneCost) {
+        if (woodCost < 0 || stoneCost < 0 || wood < woodCost || stone < stoneCost) {
+            return false;
+        }
+        wood -= woodCost;
+        stone -= stoneCost;
+        return true;
     }
 
     /** 疆域半径（格），由等级决定。M3 画领土范围也用它。 */

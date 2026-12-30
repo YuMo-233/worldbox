@@ -33,6 +33,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SiteResources;
 
 /**
  * 城市建造器（M3）的 NeoForge GameTest（{@code ./gradlew runGameTestServer}）。
@@ -252,6 +253,75 @@ public class CityBuildGameTest {
         return snap;
     }
 
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void city_construction_waits_for_resources_and_builds_in_order(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SimControl sim = SimHost.control(server);
+        SimStateRecord previous = sim.currentState();
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        try {
+            int[] spot = findFreeSpot(sim, Math.min(512, sim.size()));
+            int id = forceCity(server, spot[0], spot[1], 20);
+            City city = sim.city(id);
+            city.wood = 0;
+            city.stone = 0;
+            CityBuilder.placeCapital(server, sandbox, sim, city);
+            BuildGrowth.City landing = growthOf(server, id);
+            helper.assertTrue(landing.placed() > 0 && landing.queued() > 0, "落脚返回后应有脚下方块和待施工队列");
+            helper.assertTrue("PLATFORM".equals(landing.phase()), "首个待施工阶段应为平台");
+
+            CityLayout.Plan plan = buildUntilPlanned(server, sandbox, id);
+            helper.assertTrue(plan != null && !plan.houses().isEmpty(), "测试城应规划有住宅");
+            long fire = plan.blocks().entrySet().stream().filter(e -> e.getValue().is(Blocks.CAMPFIRE))
+                    .mapToLong(Map.Entry::getKey).findFirst().orElseThrow();
+            int phaseGuard = 0;
+            for (; phaseGuard < 2400 && CityBuilder.constructionStage(server, id) != CityBuilder.Stage.HOUSE; phaseGuard++) {
+                pumpChunks(sandbox);
+                CityBuilder.tickProduction(server, sandbox, sim);
+                helper.assertTrue(growthOf(server, id).housePlaced() == 0, "点火和地基施工时不能提前盖住宅");
+            }
+            helper.assertTrue(phaseGuard < 2400, "免费阶段没有推进到住宅");
+            BuildGrowth.City waiting = growthOf(server, id);
+            helper.assertTrue("HOUSE".equals(waiting.phase()) && sandbox.getBlockState(BlockPos.of(fire)).is(Blocks.CAMPFIRE),
+                    "营火免费落地后应停在住宅阶段等料");
+            pumpChunks(sandbox);
+            CityBuilder.tickProduction(server, sandbox, sim);
+            BuildGrowth.City stillWaiting = growthOf(server, id);
+            helper.assertTrue(stillWaiting.placed() == waiting.placed() && stillWaiting.queued() == waiting.queued()
+                    && stillWaiting.housePlaced() == 0, "缺料时应停在住宅阶段");
+
+            for (int day = 0; day < 8; day++) {
+                city.collectConstructionResources(new SiteResources(1, 100, 100));
+            }
+            boolean houseComplete = false;
+            boolean wallStarted = false;
+            for (int i = 0; i < 2400 && !wallStarted; i++) {
+                pumpChunks(sandbox);
+                CityBuilder.tickProduction(server, sandbox, sim);
+                BuildGrowth.City report = growthOf(server, id);
+                if (report.wallPlaced() > 0) {
+                    helper.assertTrue(houseComplete, "城墙必须等住宅阶段完成后的帧");
+                    wallStarted = true;
+                }
+                houseComplete = report.houseTotal() > 0 && report.housePlaced() == report.houseTotal();
+            }
+            helper.assertTrue(houseComplete && wallStarted, "补料后应依次看到住宅和城墙");
+            helper.assertTrue(city.wood < 56 && city.stone < 48, "实际施工应消耗仓库里的木石");
+            helper.succeed();
+        } finally {
+            CityBuilder.clearAll(server);
+            sim.restoreState(previous);
+        }
+    }
+
+    private static BuildGrowth.City growthOf(MinecraftServer server, int cityId) {
+        return CityBuilder.growthReport(server).cities().stream()
+                .filter(report -> report.cityId() == cityId).findFirst().orElseThrow();
+    }
+
     /** M3-4：只改沙盘 —— 主世界 8 采样点不动，沙盘里的城真的长出了方块。 */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_build_only_touches_sandbox(GameTestHelper helper) {
@@ -364,6 +434,10 @@ public class CityBuildGameTest {
         try {
             // 1) 先把盘面上已有的城全部铺完，空出队列（否则大城要跟别的城分预算）。
             int settle = 0;
+            for (City existing : SimHost.control(server).cities()) {
+                existing.wood = 64;
+                existing.stone = 64;
+            }
             for (int i = 0; i < 4000; i++) {
                 pumpChunks(sandbox);
                 CityBuilder.Stats s = CityBuilder.tick(server, sandbox, SimHost.control(server));
@@ -378,6 +452,9 @@ public class CityBuildGameTest {
             //    后规划的那座会把自己被抢先占掉的格子永远跳过，量出来的进度就不对了。
             int[] spot = findFreeSpot(SimHost.control(server), params.size());
             int cityId = forceCity(server, spot[0], spot[1], 900);
+            City measured = SimHost.control(server).city(cityId);
+            measured.wood = 64;
+            measured.stone = 64;
             LOGGER.info("[worldbox-gametest] tier4 大城放在 ({}, {})，棋盘 {}²，已有城的中心：{}",
                     spot[0], spot[1], params.size(), describeCities(SimHost.control(server)));
 

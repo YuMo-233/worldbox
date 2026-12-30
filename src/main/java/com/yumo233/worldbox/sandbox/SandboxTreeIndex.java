@@ -193,6 +193,15 @@ public final class SandboxTreeIndex {
         return BY_CHUNK.size();
     }
 
+    /** 已加载区块里索引到的树干列，坐标编码与远景同步包一致。空数组表示暂无候选。 */
+    public static long[] indexedColumns(ServerLevel sandbox, int chunkX, int chunkZ) {
+        long[] columns = level == sandbox ? BY_CHUNK.get(ChunkPos.asLong(chunkX, chunkZ)) : null;
+        if (columns == null || sandbox.getChunkSource().getChunkNow(chunkX, chunkZ) == null) {
+            return new long[0];
+        }
+        return columns.clone();
+    }
+
     private static void sendChunk(ChunkPos pos, long[] sites) {
         send(false, pos.x, pos.z, sites, List.copyOf(level.players()));
     }

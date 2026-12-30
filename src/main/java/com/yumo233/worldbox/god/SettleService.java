@@ -25,8 +25,8 @@ public final class SettleService {
 
     /** 新城的开局人口（和世界开局一个口径）。 */
     public static final int SETTLE_POPULATION = 20;
-    /** 建完立刻铺第一版房屋最多铺几轮（每轮是一整份建造预算）。 */
-    private static final int FIRST_BUILD_ROUNDS = 512;
+    /** 管理员造景的快铺轮数上限。 */
+    private static final int SCENE_BUILD_ROUNDS = 512;
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -104,9 +104,9 @@ public final class SettleService {
 
         City city = sim.city(cityId);
         Polity polity = sim.polity(targetPolity);
-        // 建完立刻推一把建造器，把第一版房屋铺出来（工单要求，不等自然 tick）。
+        // 管理员造景立即摆好。玩家开拓队抵达后由正常施工 tick 建造。
         CityBuilder.tick(server, sandbox, sim);
-        CityBuilder.flush(server, FIRST_BUILD_ROUNDS);
+        CityBuilder.flush(server, SCENE_BUILD_ROUNDS);
         int blocks = CityBuilder.placedOf(server, cityId);
 
         String text = String.format(Locale.ROOT,

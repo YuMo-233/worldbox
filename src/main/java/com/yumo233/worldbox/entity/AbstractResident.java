@@ -13,6 +13,9 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.Level;
 
 /** 模拟名册中的居民。近景行为持有目的地时，名册位置只作后备。 */
@@ -54,6 +57,9 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<String> DATA_RESIDENT_NAME =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+    /** 短时施工状态，只同步给客户端渲染，不写入居民存档或模拟库存。 */
+    private static final EntityDataAccessor<Integer> DATA_CONSTRUCTION_BLOCK =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
 
     protected AbstractResident(EntityType<? extends AbstractResident> type, Level level) {
         super(type, level);
@@ -104,6 +110,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         builder.define(DATA_RACE_KEY, "");
         builder.define(DATA_OWNER_UUID, "");
         builder.define(DATA_RESIDENT_NAME, "");
+        builder.define(DATA_CONSTRUCTION_BLOCK, 0);
     }
 
     @Override
@@ -178,6 +185,29 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public void setResidentName(String residentName) {
         this.entityData.set(DATA_RESIDENT_NAME, residentName == null ? "" : residentName);
+    }
+
+    /** 设置施工工人当前要拿在主手上的方块。该字段是瞬时同步状态，不会进入居民持久化数据。 */
+    public void setConstructionHeldState(BlockState state) {
+        this.entityData.set(DATA_CONSTRUCTION_BLOCK, state == null || state.isAir() ? 0 : Block.getId(state));
+    }
+
+    /** 清掉施工手持状态。 */
+    public void clearConstructionHeldState() {
+        this.entityData.set(DATA_CONSTRUCTION_BLOCK, 0);
+    }
+
+    /** 客户端渲染器使用的瞬时施工方块状态。 */
+    public BlockState getConstructionHeldState() {
+        return Block.stateById(this.entityData.get(DATA_CONSTRUCTION_BLOCK));
+    }
+
+    /** 让原版 ItemInHandLayer 读取瞬时施工方块，不把它伪装成居民库存。 */
+    @Override
+    public ItemStack getMainHandItem() {
+        BlockState state = getConstructionHeldState();
+        return state.isAir() || state.getBlock().asItem() == net.minecraft.world.item.Items.AIR
+                ? ItemStack.EMPTY : new ItemStack(state.getBlock().asItem());
     }
 
     /**

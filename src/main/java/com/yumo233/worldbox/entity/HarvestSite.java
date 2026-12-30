@@ -1,0 +1,518 @@
+package com.yumo233.worldbox.entity;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
+import com.yumo233.worldbox.god.SculptService;
+import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.BlockEvent;
+
+/** 近景工人在沙盘主线程使用的采集地点。 */
+@EventBusSubscriber(modid = WorldBoxMod.MODID)
+public final class HarvestSite {
+    private static final int SEARCH_RADIUS = 88;
+    private static final int MAX_TREE_CHECKS = 72;
+    private static final int MAX_TREE_HEIGHT = 24;
+    private static final int MAX_TREE_WIDTH = 5;
+    private static final int MAX_LOGS = 96;
+    private static final int QUARRY_COOLDOWN = 120;
+    private static final int QUARRY_STONE = 4;
+    private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+
+    private HarvestSite() {}
+
+    /** 返回树干底格或石料点。坐标是采集目标，工人站位用 {@link #approach}。 */
+    public static BlockPos find(ServerLevel level, City city, boolean wood, BlockPos from) {
+        if (!SandboxDimension.isSandbox(level) || city == null || from == null) return null;
+        Survey survey = new Survey(level, city);
+        if (wood) return findTree(survey, from);
+        return findStone(survey, from);
+    }
+
+    /** 二次检查成功后才采集。木材按移除的原木数入账，石料取自裸岩或有冷却的露天料点。 */
+    public static int take(ServerLevel level, City city, boolean wood, BlockPos pos) {
+        if (!SandboxDimension.isSandbox(level) || city == null || pos == null || !inside(level, pos)
+                || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS * 2 || approach(level, pos, pos) == null) {
+            return 0;
+        }
+        Survey survey = new Survey(level, city);
+        if (wood) {
+            List<BlockPos> logs = tree(survey, pos);
+            Set<ChunkPos> changed = new HashSet<>();
+            int count = 0;
+            // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
+            for (int i = logs.size() - 1; i >= 0; i--) {
+                BlockPos log = logs.get(i);
+                if (level.removeBlock(log, false)) {
+                    changed.add(new ChunkPos(log));
+                    count++;
+                }
+            }
+            for (ChunkPos chunk : changed) {
+                SandboxTreeIndex.queueChunk(level, chunk);
+                SandboxChunkManager.markTreesDirty(chunk);
+            }
+            return count;
+        }
+        if (looseRock(survey, pos) && level.removeBlock(pos, false)) {
+            SculptService.recordColumnOverride(level.getServer(), pos.getX(), pos.getZ(), pos.getY() - 1);
+            OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
+            return 1;
+        }
+        if (!survey.ledger.ready(city.id, pos, level.getGameTime())) return 0;
+        if (exposedRock(survey, pos)) {
+            // 薄层裸岩不挖掉原石，按露天矿口节流出料，避免形成一格陷阱。
+            survey.ledger.cooldown(city.id, pos, level.getGameTime());
+            return QUARRY_STONE;
+        }
+        if (!mineMouth(survey, pos) && !markedQuarry(survey, pos)) {
+            if (!quarryGround(survey, pos)
+                    || !level.setBlock(pos, Blocks.COBBLED_DEEPSLATE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
+            survey.ledger.quarries.add(pos.asLong());
+            survey.ledger.setDirty();
+            OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
+        }
+        survey.ledger.cooldown(city.id, pos, level.getGameTime());
+        return QUARRY_STONE;
+    }
+
+    /** 在采集点四周找带净空和支撑的站位，交给实体导航确认实际路径。 */
+    public static BlockPos approach(ServerLevel level, BlockPos site, BlockPos from) {
+        if (!SandboxDimension.isSandbox(level) || site == null || from == null || !inside(level, site)
+                || loaded(level, site) == null) return null;
+        BlockPos best = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (Direction side : SIDES) {
+            BlockPos neighbor = site.relative(side);
+            for (int dy = 0; dy <= 1; dy++) {
+                BlockPos feet = neighbor.offset(0, dy, 0);
+                if (inside(level, feet) && standable(level, feet)) {
+                    double distance = feet.distSqr(from);
+                    if (distance < nearest) {
+                        nearest = distance;
+                        best = feet;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static BlockPos findTree(Survey survey, BlockPos from) {
+        Set<BlockPos> candidates = new HashSet<>();
+        for (int cx = (from.getX() - SEARCH_RADIUS) >> 4; cx <= (from.getX() + SEARCH_RADIUS) >> 4; cx++) {
+            for (int cz = (from.getZ() - SEARCH_RADIUS) >> 4; cz <= (from.getZ() + SEARCH_RADIUS) >> 4; cz++) {
+                long[] columns = SandboxTreeIndex.indexedColumns(survey.level, cx, cz);
+                for (long column : columns) {
+                    int x = (int) (column >> 32);
+                    int z = (int) column;
+                    BlockPos base = new BlockPos(x, survey.naturalTop(x, z) + 1, z);
+                    if (horizontalDistance(from.getX(), from.getZ(), base) <= SEARCH_RADIUS
+                            && horizontalDistance(survey.city.x, survey.city.z, base) <= SEARCH_RADIUS * 2) {
+                        candidates.add(base);
+                    }
+                }
+            }
+        }
+        return candidates.stream().sorted(Comparator.comparingDouble((BlockPos pos) -> from.distSqr(pos))
+                        .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
+                .filter(pos -> rawLog(state(survey.level, pos)) && survey.unclaimed(pos))
+                .limit(MAX_TREE_CHECKS)
+                .filter(pos -> approach(survey.level, pos, from) != null && !tree(survey, pos).isEmpty())
+                .findFirst().orElse(null);
+    }
+
+    private static List<BlockPos> tree(Survey survey, BlockPos root) {
+        ServerLevel level = survey.level;
+        BlockState trunk = state(level, root);
+        if (!inside(level, root) || !rawLog(trunk) || trunk.getValue(RotatedPillarBlock.AXIS) != Direction.Axis.Y
+                || root.getY() != survey.naturalTop(root.getX(), root.getZ()) + 1
+                || !soil(state(level, root.below()))) return List.of();
+
+        List<BlockPos> logs = new ArrayList<>();
+        Set<BlockPos> seen = new HashSet<>();
+        ArrayDeque<BlockPos> pending = new ArrayDeque<>();
+        pending.add(root);
+        seen.add(root);
+        BlockPos crown = root;
+        while (!pending.isEmpty()) {
+            BlockPos log = pending.removeFirst();
+            if (!inside(level, log) || !survey.unclaimed(log) || !neighborsLoaded(level, log) || logs.size() >= MAX_LOGS
+                    || log.getY() < root.getY() - 1 || log.getY() >= root.getY() + MAX_TREE_HEIGHT
+                    || horizontalDistance(root.getX(), root.getZ(), log) > MAX_TREE_WIDTH) return List.of();
+            if (soil(state(level, log.below())) && horizontalDistance(root.getX(), root.getZ(), log) > 1) return List.of();
+            logs.add(log);
+            if (log.getY() > crown.getY()) crown = log;
+            // 斜着相连的枝干也要一起查。碰到异种原木或人工材料时，整棵跳过。
+            for (BlockPos around : BlockPos.betweenClosed(log.offset(-1, -1, -1), log.offset(1, 1, 1))) {
+                BlockState neighbor = state(level, around);
+                if (neighbor == null) return List.of();
+                if (neighbor.is(trunk.getBlock())) {
+                    BlockPos branch = around.immutable();
+                    if (seen.add(branch)) pending.add(branch);
+                } else if (!naturalTreeNeighbor(neighbor) || survey.ledger.playerBlocks.contains(around.asLong())
+                        || CityBuilder.ownsBlock(level.getServer(), around)) {
+                    return List.of();
+                }
+            }
+        }
+        if (logs.size() < 3 || crown.getY() < root.getY() + 2) return List.of();
+        int leaves = 0;
+        for (BlockPos around : BlockPos.betweenClosed(crown.offset(-2, -1, -2), crown.offset(2, 2, 2))) {
+            BlockState neighbor = state(level, around);
+            if (neighbor != null && neighbor.is(BlockTags.LEAVES) && neighbor.hasProperty(LeavesBlock.PERSISTENT)
+                    && !neighbor.getValue(LeavesBlock.PERSISTENT) && ++leaves >= 4) return logs;
+        }
+        return List.of();
+    }
+
+    private static boolean rawLog(BlockState state) {
+        return state != null && (state.is(Blocks.OAK_LOG) || state.is(Blocks.BIRCH_LOG)
+                || state.is(Blocks.SPRUCE_LOG) || state.is(Blocks.ACACIA_LOG) || state.is(Blocks.JUNGLE_LOG)
+                || state.is(Blocks.DARK_OAK_LOG) || state.is(Blocks.CHERRY_LOG));
+    }
+
+    private static boolean naturalTreeNeighbor(BlockState state) {
+        return state.getFluidState().isEmpty() && (state.isAir() || soil(state) || stone(state)
+                || state.is(Blocks.SAND) || state.is(Blocks.SANDSTONE) || state.is(Blocks.SNOW_BLOCK)
+                || state.canBeReplaced() || state.is(BlockTags.FLOWERS)
+                || (state.is(BlockTags.LEAVES) && state.hasProperty(LeavesBlock.PERSISTENT)
+                    && !state.getValue(LeavesBlock.PERSISTENT)));
+    }
+
+    private static BlockPos findStone(Survey survey, BlockPos from) {
+        BlockPos exposed = null;
+        BlockPos ground = null;
+        BlockPos flattened = null;
+        BlockPos quarry = null;
+        long now = survey.level.getGameTime();
+        // 近处逐列查，远处每三列采样。整个搜索的候选上限随固定半径确定。
+        for (int range = 1; range <= SEARCH_RADIUS; range += range < 13 ? 1 : 3) {
+            int step = range < 13 ? 1 : 3;
+            for (int offset = -range; offset < range; offset += step) {
+                for (int side = 0; side < 4; side++) {
+                    int x = from.getX() + switch (side) { case 0 -> offset; case 1 -> range; case 2 -> -offset; default -> -range; };
+                    int z = from.getZ() + switch (side) { case 0 -> -range; case 1 -> offset; case 2 -> range; default -> -offset; };
+                    LevelChunk chunk = survey.level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+                    if (chunk == null) continue;
+                    BlockPos pos = new BlockPos(x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) - 1, z);
+                    if (!inside(survey.level, pos) || horizontalDistance(survey.city.x, survey.city.z, pos) > SEARCH_RADIUS * 2
+                            || !survey.unclaimed(pos)) continue;
+                    if (looseRock(survey, pos) && approach(survey.level, pos, from) != null) return pos;
+                    if (!survey.ledger.ready(survey.city.id, pos, now)) continue;
+                    if (quarry == null && markedQuarry(survey, pos) && approach(survey.level, pos, from) != null) quarry = pos;
+                    if (exposed == null && exposedRock(survey, pos) && approach(survey.level, pos, from) != null) exposed = pos;
+                    if (ground == null && quarryGround(survey, pos) && approach(survey.level, pos, from) != null) ground = pos;
+                    if (flattened == null && flattenedGround(survey, pos) && approach(survey.level, pos, from) != null) {
+                        flattened = pos;
+                    }
+                }
+            }
+        }
+        for (BlockPos mouth : survey.mines) {
+            if (horizontalDistance(from.getX(), from.getZ(), mouth) <= SEARCH_RADIUS
+                    && survey.ledger.ready(survey.city.id, mouth, now) && mineMouth(survey, mouth)
+                    && approach(survey.level, mouth, from) != null) return mouth;
+        }
+        if (quarry != null) return quarry;
+        if (exposed != null) return exposed;
+        return ground != null ? ground : flattened;
+    }
+
+    private static boolean flattenedGround(Survey survey, BlockPos pos) {
+        if (survey.city.tier < 3 || survey.naturalSurface(pos) || !safeDryTerrain(state(survey.level, pos))
+                || !isAir(state(survey.level, pos.above())) || !survey.safeToChange(pos)) return false;
+        int edge = Math.max(8, CityPlots.platformRadius(survey.city.tier) - 2);
+        return horizontalDistance(survey.city.x, survey.city.z, pos) >= edge;
+    }
+
+    private static boolean looseRock(Survey survey, BlockPos pos) {
+        if (!exposedRock(survey, pos) || !stone(state(survey.level, pos.below()))) return false;
+        // 至少一侧与采后地面齐平，确保采后这格连向已有低地。
+        for (Direction side : SIDES) {
+            BlockPos beside = pos.relative(side);
+            if (safeDryTerrain(state(survey.level, beside.below())) && standable(survey.level, beside)) return true;
+        }
+        return false;
+    }
+
+    private static boolean exposedRock(Survey survey, BlockPos pos) {
+        return stone(state(survey.level, pos)) && survey.naturalSurface(pos) && isAir(state(survey.level, pos.above()))
+                && survey.safeToChange(pos);
+    }
+
+    private static boolean quarryGround(Survey survey, BlockPos pos) {
+        BlockState floor = state(survey.level, pos);
+        // 材料点必须位于真正的自然地面。改同一格表面材质，工人可在相邻格站立。
+        return safeDryTerrain(floor) && survey.naturalSurface(pos)
+                && isAir(state(survey.level, pos.above())) && survey.safeToChange(pos);
+    }
+
+    private static boolean markedQuarry(Survey survey, BlockPos pos) {
+        BlockState state = state(survey.level, pos);
+        return survey.ledger.quarries.contains(pos.asLong()) && state != null && state.is(Blocks.COBBLED_DEEPSLATE)
+                && isAir(state(survey.level, pos.above())) && survey.safeToChange(pos);
+    }
+
+    private static boolean mineMouth(Survey survey, BlockPos pos) {
+        BlockState rail = state(survey.level, pos);
+        return survey.mines.contains(pos) && rail != null && rail.is(Blocks.RAIL);
+    }
+
+    private static boolean standable(ServerLevel level, BlockPos feet) {
+        BlockState foot = state(level, feet);
+        BlockState head = state(level, feet.above());
+        if (foot == null || head == null || !foot.getFluidState().isEmpty() || !head.getFluidState().isEmpty()
+                || !(foot.isAir() || foot.canBeReplaced() || foot.is(Blocks.RAIL))
+                || !head.isAir()) return false;
+        BlockPos floor = feet.below();
+        BlockState support = state(level, floor);
+        return support != null && support.getFluidState().isEmpty() && !support.is(Blocks.MAGMA_BLOCK)
+                && support.isFaceSturdy(level, floor, Direction.UP);
+    }
+
+    private static boolean safeDryTerrain(BlockState state) {
+        return soil(state) || stone(state) || (state != null && (state.is(Blocks.SAND) || state.is(Blocks.SANDSTONE)
+                || state.is(Blocks.SNOW_BLOCK)));
+    }
+
+    private static boolean soil(BlockState state) {
+        return state != null && (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.PODZOL));
+    }
+
+    private static boolean stone(BlockState state) {
+        return state != null && (state.is(Blocks.STONE) || state.is(Blocks.ANDESITE)
+                || state.is(Blocks.DIORITE) || state.is(Blocks.GRANITE));
+    }
+
+    private static boolean isAir(BlockState state) {
+        return state != null && state.isAir();
+    }
+
+    private static boolean inside(ServerLevel level, BlockPos pos) {
+        SandboxParams params = SandboxParams.get();
+        return params.containsBlock(pos.getX(), pos.getZ()) && !params.isBorderBlock(pos.getX(), pos.getZ())
+                && pos.getY() > level.getMinBuildHeight() && pos.getY() < level.getMaxBuildHeight() - 2
+                && level.getWorldBorder().isWithinBounds(pos);
+    }
+
+    private static int horizontalDistance(int x, int z, BlockPos pos) {
+        return Math.max(Math.abs(x - pos.getX()), Math.abs(z - pos.getZ()));
+    }
+
+    private static LevelChunk loaded(ServerLevel level, BlockPos pos) {
+        return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private static boolean neighborsLoaded(ServerLevel level, BlockPos pos) {
+        for (int x = (pos.getX() - 2) >> 4; x <= (pos.getX() + 2) >> 4; x++) {
+            for (int z = (pos.getZ() - 2) >> 4; z <= (pos.getZ() + 2) >> 4; z++) {
+                if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+            }
+        }
+        return true;
+    }
+
+    private static BlockState state(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = loaded(level, pos);
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
+    private static final class Survey {
+        final ServerLevel level;
+        final City city;
+        final Ledger ledger;
+        final List<CityLayout.Plan> foreignPlans = new ArrayList<>();
+        final List<BlockPos> mines = new ArrayList<>();
+
+        Survey(ServerLevel level, City city) {
+            this.level = level;
+            this.city = city;
+            this.ledger = Ledger.get(level);
+            SimView sim = SimHost.peek(level.getServer());
+            if (sim != null) {
+                for (City neighbor : sim.cities()) {
+                    if (neighbor.id != city.id) addPlan(neighbor);
+                }
+            }
+            addPlan(city);
+        }
+
+        private void addPlan(City neighbor) {
+            if (Math.max(Math.abs(neighbor.x - city.x), Math.abs(neighbor.z - city.z)) > SEARCH_RADIUS * 3) return;
+            CityLayout.Plan plan = CityBuilder.planOf(level.getServer(), neighbor.id);
+            if (plan == null) return;
+            if (neighbor.id != city.id) {
+                foreignPlans.add(plan);
+                return;
+            }
+            for (CityLayout.Annex annex : plan.annexes()) {
+                if (annex.kind() != CityPlots.AnnexKind.MINE) continue;
+                int x = annex.minX() + annex.size() / 2;
+                int z = annex.minZ() + annex.size() / 2;
+                int[] facing = CityPlots.annexFacing(city.x, city.z, x, z);
+                mines.add(new BlockPos(x - facing[0] * 2, annex.floorY(), z - facing[1] * 2));
+            }
+        }
+
+        boolean unclaimed(BlockPos pos) {
+            if (ledger.playerBlocks.contains(pos.asLong()) || CityBuilder.ownsBlock(level.getServer(), pos)) return false;
+            for (CityLayout.Plan plan : foreignPlans) {
+                BlockState planned = plan.at(pos.getX(), pos.getY(), pos.getZ());
+                if (planned != null && !planned.isAir()) return false;
+            }
+            return true;
+        }
+
+        boolean safeToChange(BlockPos pos) {
+            if (!unclaimed(pos) || !neighborsLoaded(level, pos)) return false;
+            for (BlockPos neighbor : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) {
+                BlockState state = state(level, neighbor);
+                if (state == null || !(isAir(state) || safeDryTerrain(state) || state.canBeReplaced()
+                        || (neighbor.equals(pos) && state.is(Blocks.COBBLED_DEEPSLATE)))
+                        || ledger.playerBlocks.contains(neighbor.asLong())
+                        || CityBuilder.ownsBlock(level.getServer(), neighbor)) return false;
+            }
+            return true;
+        }
+
+        boolean naturalSurface(BlockPos pos) {
+            return pos.getY() == naturalTop(pos.getX(), pos.getZ());
+        }
+
+        int naturalTop(int x, int z) {
+            var source = level.getChunkSource();
+            var generator = source.getGenerator();
+            if (generator instanceof SandboxChunkGenerator sandbox && sandbox.boardTerrain() != null) {
+                return sandbox.boardTerrain().topSolidAt(x, z);
+            }
+            return generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, source.randomState()) - 1;
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPlayerPlace(BlockEvent.EntityPlaceEvent event) {
+        if (!(event.getEntity() instanceof Player) || !(event.getLevel() instanceof ServerLevel level)
+                || !SandboxDimension.isSandbox(level)) return;
+        Ledger ledger = Ledger.get(level);
+        if (event instanceof BlockEvent.EntityMultiPlaceEvent multi) {
+            for (var snapshot : multi.getReplacedBlockSnapshots()) ledger.protect(snapshot.getPos());
+        } else {
+            ledger.protect(event.getPos());
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onPlayerBreak(BlockEvent.BreakEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level)) return;
+        Ledger ledger = Ledger.get(level);
+        long pos = event.getPos().asLong();
+        boolean changed = ledger.playerBlocks.remove(pos);
+        if (ledger.quarries.remove(pos) || changed) ledger.setDirty();
+    }
+
+    /** 放在棋盘自己的存档目录中，换棋盘不会把旧坐标带进新地图。 */
+    private static final class Ledger extends SavedData {
+        private record Cooldown(long pos, long until) {}
+
+        final Set<Long> playerBlocks = new HashSet<>();
+        final Set<Long> quarries = new HashSet<>();
+        final Map<Integer, Cooldown> cityReady = new HashMap<>();
+        final Map<Long, Long> siteReady = new HashMap<>();
+
+        static Ledger get(ServerLevel level) {
+            return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(Ledger::new, Ledger::load),
+                    "worldbox_harvest_sites");
+        }
+
+        private static Ledger load(CompoundTag tag, HolderLookup.Provider registries) {
+            Ledger ledger = new Ledger();
+            for (long pos : tag.getLongArray("playerBlocks")) ledger.playerBlocks.add(pos);
+            for (long pos : tag.getLongArray("quarries")) ledger.quarries.add(pos);
+            ListTag cooldowns = tag.getList("cooldowns", Tag.TAG_COMPOUND);
+            for (int i = 0; i < cooldowns.size(); i++) {
+                CompoundTag cooldown = cooldowns.getCompound(i);
+                long pos = cooldown.getLong("pos");
+                long until = cooldown.getLong("until");
+                ledger.cityReady.put(cooldown.getInt("city"), new Cooldown(pos, until));
+                ledger.siteReady.put(pos, until);
+            }
+            return ledger;
+        }
+
+        @Override
+        public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+            tag.putLongArray("playerBlocks", playerBlocks.stream().mapToLong(Long::longValue).toArray());
+            tag.putLongArray("quarries", quarries.stream().mapToLong(Long::longValue).toArray());
+            ListTag cooldowns = new ListTag();
+            for (Map.Entry<Integer, Cooldown> entry : cityReady.entrySet()) {
+                CompoundTag cooldown = new CompoundTag();
+                cooldown.putInt("city", entry.getKey());
+                cooldown.putLong("pos", entry.getValue().pos());
+                cooldown.putLong("until", entry.getValue().until());
+                cooldowns.add(cooldown);
+            }
+            tag.put("cooldowns", cooldowns);
+            return tag;
+        }
+
+        void protect(BlockPos pos) {
+            if (playerBlocks.add(pos.asLong())) setDirty();
+        }
+
+        boolean ready(int city, BlockPos pos, long now) {
+            Cooldown cooldown = cityReady.get(city);
+            return (cooldown == null || now >= cooldown.until()) && now >= siteReady.getOrDefault(pos.asLong(), 0L);
+        }
+
+        void cooldown(int city, BlockPos pos, long now) {
+            cityReady.values().removeIf(cooldown -> cooldown.until() <= now);
+            siteReady.values().removeIf(until -> until <= now);
+            long until = now + QUARRY_COOLDOWN;
+            cityReady.put(city, new Cooldown(pos.asLong(), until));
+            siteReady.put(pos.asLong(), until);
+            setDirty();
+        }
+    }
+}

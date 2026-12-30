@@ -132,6 +132,9 @@ public class CityPlateGameTest {
 
             int[] spot = findFreeSpot(SimHost.control(server), params.size());
             int cityId = forceCity(server, spot[0], spot[1], 900);
+            var city = SimHost.control(server).city(cityId);
+            city.wood = 64;
+            city.stone = 64;
 
             CityLayout.Plan plan = null;
             for (int i = 0; i < 400 && plan == null; i++) {

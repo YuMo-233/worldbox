@@ -12,6 +12,7 @@ import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
+import net.minecraft.client.renderer.entity.layers.ItemInHandLayer;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -52,6 +53,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorInner(), false))),
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorOuter(), true))),
                 context.getModelManager()));
+        this.addLayer(new ItemInHandLayer<>(this, context.getItemInHandRenderer()));
     }
 
     /**
