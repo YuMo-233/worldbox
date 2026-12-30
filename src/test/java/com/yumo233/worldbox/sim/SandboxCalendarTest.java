@@ -22,6 +22,8 @@ class SandboxCalendarTest {
     @Test
     void aPausedRoundReopensAtTheSameDayAndContinuesFromIt() {
         SandboxSim original = newRound(760L);
+        int polity = original.foundPolity("甲", 0xFF112233);
+        original.foundCityForce(polity, 32, 32, 60, "一城");
         original.setSpeed(8);
         serverTicks(original, 15);
         assertEquals(3L, original.day());
@@ -30,7 +32,7 @@ class SandboxCalendarTest {
         assertEquals(3L, original.day());
 
         SandboxSim reopened = newRound(760L);
-        reopened.restoreState(original.currentState());
+        reopened.restoreState(SimStateRecord.decode(original.currentState().encode()));
         assertEquals(3L, reopened.day());
         assertEquals(0, reopened.speed());
         serverTicks(reopened, 80);
@@ -50,7 +52,7 @@ class SandboxCalendarTest {
         serverTicks(previous, 19);
         assertEquals(3L, previous.day());
 
-        SandboxSim next = newRound(761L);
+        SandboxSim next = newRound(760L);
         assertEquals(0L, next.day());
         assertEquals(0, next.speed());
         serverTicks(next, 80);
