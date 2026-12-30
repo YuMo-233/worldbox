@@ -19,9 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -210,8 +208,8 @@ public final class SandboxHeightmapSender {
         cachedSeaLevel = -1;
         clearDecoration();
         clearOverrideCache();
-        RESEND_PENDING.set(false);
-        RESEND_READY.set(null);
+        COMPRESSION.reset();
+        resendReady = null;
     }
 
     private static boolean isCacheContext(ServerLevel sandbox, SandboxParams params) {
@@ -626,12 +624,18 @@ public final class SandboxHeightmapSender {
         return sendPrepared(sandbox, prepared, false);
     }
 
-    private static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared, boolean sendTrees) {
+    private static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared, boolean sculptResend) {
         if (sandbox == null || prepared == null) {
             return null;
         }
+        boolean sendTrees;
         synchronized (CACHE_LOCK) {
             if (!isCacheContext(sandbox, SandboxParams.get()) || !COMPRESSION.isCurrent(prepared.version)) {
+                return null;
+            }
+            // 城市或灾害已压好的新版也能完成本局的雕塑重发。
+            sendTrees = COMPRESSION.takeResend(prepared.version);
+            if (sculptResend && !sendTrees) {
                 return null;
             }
         }
@@ -652,12 +656,11 @@ public final class SandboxHeightmapSender {
         thread.setDaemon(true);
         return thread;
     });
-    /** 有重发在等压缩：服务端线程置位，压缩任务排进队列后清掉。 */
-    private static final AtomicBoolean RESEND_PENDING = new AtomicBoolean();
-    /** 压缩任务在跑：单线程 worker 一次只干一件。 */
-    private static final AtomicBoolean RESEND_IN_FLIGHT = new AtomicBoolean();
-    /** 压好的最新结果，等服务端线程取走发送。 */
-    private static final AtomicReference<Prepared> RESEND_READY = new AtomicReference<>();
+    // 排队和取件共用 CACHE_LOCK。换局保留在途标志，旧任务退场后才允许再次提交。
+    private static boolean resendInFlight;
+    private static ResendResult resendReady;
+
+    private record ResendResult(long epoch, Prepared prepared) {}
 
     /**
      * 仅服务端线程：把一次高度图重发交给后台，只压缩、不发送。
@@ -670,26 +673,36 @@ public final class SandboxHeightmapSender {
         // 只置脏标：压缩由服务端 tick 的 flushResend 排进后台，不在指令路径上直接排任务——
         // 一次指令能在同一个 tick 里堆几百次重发（1024 档 GameTest 实测 800+），直接排任务
         // 会让后台线程跟服务端线程抢 CACHE_LOCK（整图重装饰都在锁里），每格处理反而慢一倍。
-        RESEND_PENDING.set(true);
+        synchronized (CACHE_LOCK) {
+            ensureCacheContext(sandbox);
+            COMPRESSION.requestResend();
+        }
     }
 
     private static void pumpResend(ServerLevel sandbox) {
-        if (!RESEND_PENDING.get() || !RESEND_IN_FLIGHT.compareAndSet(false, true)) {
-            return;
+        long epoch;
+        synchronized (CACHE_LOCK) {
+            if (resendInFlight || resendReady != null || !isCacheContext(sandbox, SandboxParams.get())
+                    || !COMPRESSION.takePreparation()) {
+                return;
+            }
+            resendInFlight = true;
+            epoch = cacheEpoch;
         }
-        RESEND_PENDING.set(false);
-        Supplier<Prepared> prepare = prepareLater(sandbox);
         RESEND_WORKER.execute(() -> {
+            ResendResult result = null;
             try {
-                Prepared prepared = prepare.get();
-                if (prepared != null) {
-                    RESEND_READY.set(prepared);
-                }
+                result = new ResendResult(epoch, prepare(sandbox, epoch));
             } catch (RuntimeException error) {
-                // 压缩失败只记日志、不原地重试（持久失败会变成每个 tick 刷屏）；下一次捏地形会再触发重发。
-                WorldBoxMod.LOGGER.warn("[worldbox] 高度图后台压缩失败，下个 tick 重试：{}", error.toString());
+                // 持续失败时由下一次雕塑请求重新排队，已压好的其他广播仍可完成这次重发。
+                WorldBoxMod.LOGGER.warn("[worldbox] 高度图后台压缩失败：{}", error.toString());
             } finally {
-                RESEND_IN_FLIGHT.set(false);
+                synchronized (CACHE_LOCK) {
+                    if (cacheEpoch == epoch) {
+                        resendReady = result;
+                    }
+                    resendInFlight = false;
+                }
             }
         });
     }
@@ -704,7 +717,18 @@ public final class SandboxHeightmapSender {
         if (sandbox == null) {
             return;
         }
-        sendPrepared(sandbox, RESEND_READY.getAndSet(null), true);
+        ResendResult result;
+        synchronized (CACHE_LOCK) {
+            result = resendReady;
+            resendReady = null;
+        }
+        if (result != null && sendPrepared(sandbox, result.prepared(), true) == null) {
+            synchronized (CACHE_LOCK) {
+                if (cacheEpoch == result.epoch() && isCacheContext(sandbox, SandboxParams.get())) {
+                    COMPRESSION.retryPreparation();
+                }
+            }
+        }
         pumpResend(sandbox);
     }
 

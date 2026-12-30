@@ -4,10 +4,12 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 
 import java.util.Arrays;
 
-/** 缓存当前地图版本。选版本和清缓存由调用方持地形锁，压缩在各版本自己的锁下进行。 */
+/** 缓存当前地图版本和本局雕塑重发状态。调用方持地形锁，压缩在各版本自己的锁下进行。 */
 final class HeightmapCompression {
     private SandboxHeightmap source;
     private Version current;
+    private boolean resendPending;
+    private boolean preparationRequested;
 
     Version select(SandboxHeightmap map) {
         if (source != map) {
@@ -18,12 +20,43 @@ final class HeightmapCompression {
     }
 
     boolean isCurrent(Version version) {
-        return current == version;
+        return version != null && current == version;
     }
 
     void clear() {
         source = null;
         current = null;
+    }
+
+    void reset() {
+        clear();
+        resendPending = false;
+        preparationRequested = false;
+    }
+
+    void requestResend() {
+        // 排队标志可以消费多次，直到当前版本的广播接走树表待办。
+        resendPending = true;
+        preparationRequested = true;
+    }
+
+    boolean takePreparation() {
+        boolean requested = preparationRequested;
+        preparationRequested = false;
+        return requested;
+    }
+
+    void retryPreparation() {
+        preparationRequested = resendPending;
+    }
+
+    boolean takeResend(Version version) {
+        if (!resendPending || !isCurrent(version)) {
+            return false;
+        }
+        resendPending = false;
+        preparationRequested = false;
+        return true;
     }
 
     static Encoded encodeMap(SandboxHeightmap map) {

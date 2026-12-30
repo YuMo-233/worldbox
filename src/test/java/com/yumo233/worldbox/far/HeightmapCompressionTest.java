@@ -115,4 +115,54 @@ class HeightmapCompressionTest {
         assertEquals(2, SandboxHeightmap.decode(larger.bytes()).size());
         assertEquals(64, SandboxHeightmap.decode(larger.bytes()).seaLevel());
     }
+
+    @Test
+    void refreshedBroadcastCompletesPendingSculptTreesOnceAndReusesNewEncoding() {
+        var cache = new HeightmapCompression();
+        var original = new SandboxHeightmap(1, 66, new short[] {72}, new byte[] {3});
+        var updated = new SandboxHeightmap(1, 66, new short[] {78}, new byte[] {3});
+        cache.requestResend();
+        assertTrue(cache.takePreparation());
+        assertFalse(cache.takePreparation());
+        var sculpt = cache.select(original);
+
+        cache.clear();
+        assertEquals(72, SandboxHeightmap.decode(sculpt.encode().bytes()).topSolidAt(0, 0));
+        assertFalse(cache.takeResend(sculpt));
+        cache.retryPreparation();
+        assertTrue(cache.takePreparation());
+
+        var refreshed = cache.select(updated);
+        var prepared = refreshed.encode();
+        assertTrue(cache.takeResend(refreshed));
+        assertEquals(78, SandboxHeightmap.decode(prepared.bytes()).topSolidAt(0, 0));
+        assertSame(prepared, cache.select(updated).encode());
+        assertFalse(cache.takeResend(refreshed));
+        cache.retryPreparation();
+        assertFalse(cache.takePreparation());
+    }
+
+    @Test
+    void switchingRoundsDropsPendingSculptAndItsLateResult() {
+        var cache = new HeightmapCompression();
+        var original = new SandboxHeightmap(1, 66, new short[] {72}, new byte[] {3});
+        var nextRound = new SandboxHeightmap(1, 66, new short[] {83}, new byte[] {5});
+        cache.requestResend();
+        assertTrue(cache.takePreparation());
+        var old = cache.select(original);
+
+        cache.reset();
+        var current = cache.select(nextRound);
+        assertEquals(72, SandboxHeightmap.decode(old.encode().bytes()).topSolidAt(0, 0));
+        assertFalse(cache.takeResend(old));
+        assertFalse(cache.takeResend(current));
+        cache.retryPreparation();
+        assertFalse(cache.takePreparation());
+
+        cache.requestResend();
+        assertTrue(cache.takePreparation());
+        assertFalse(cache.takeResend(old));
+        assertTrue(cache.takeResend(current));
+        assertEquals(83, SandboxHeightmap.decode(current.encode().bytes()).topSolidAt(0, 0));
+    }
 }
