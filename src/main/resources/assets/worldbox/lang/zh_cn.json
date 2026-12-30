@@ -475,6 +475,8 @@
   "worldbox.god.tools.layers": "图层",
   "worldbox.god.tools.folded": "展开工具箱",
   "worldbox.god.tools.back": "返回工具",
+  "worldbox.god.tools.cycle.on": "昼夜循环　开",
+  "worldbox.god.tools.cycle.off": "昼夜循环　关",
   "worldbox.god.tools.motion.on": "减少动效　开",
   "worldbox.god.tools.motion.off": "减少动效　关",
   "worldbox.god.tools.display": "地图图层",

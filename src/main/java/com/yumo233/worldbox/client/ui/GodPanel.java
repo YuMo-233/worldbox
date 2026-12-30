@@ -22,6 +22,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
@@ -787,6 +788,10 @@ public final class GodPanel {
         setText(doc.getElementById("god-toggle-motion"), HudText.tr(dockMotion
                 ? "worldbox.god.tools.motion.off" : "worldbox.god.tools.motion.on"));
         setLayerSelected("god-toggle-motion", !dockMotion);
+        boolean cycle = Config.SANDBOX_DAYLIGHT_CYCLE.get();
+        setText(doc.getElementById("god-toggle-cycle"), HudText.tr(cycle
+                ? "worldbox.god.tools.cycle.on" : "worldbox.god.tools.cycle.off"));
+        setLayerSelected("god-toggle-cycle", cycle);
         String layer = currentTerritory ? MapLayerMode.current().id() : "terrain";
         String dump = layer + "|" + currentHud + "|" + currentLabels;
         if (!dump.equals(layerDump)) {
@@ -1241,7 +1246,8 @@ public final class GodPanel {
             }
         }
         if (!godActions || tray == Tray.SETTINGS) {
-            for (String id : List.of("god-toggle-hud", "god-toggle-labels", "god-btn-tutorial", "god-toggle-motion")) {
+            for (String id : List.of("god-toggle-hud", "god-toggle-labels", "god-btn-tutorial", "god-toggle-motion",
+                    "god-toggle-cycle")) {
                 addBox(id, doc.getElementById(id), dx, dy);
             }
         }
@@ -1875,6 +1881,11 @@ public final class GodPanel {
             case "god-settings-toggle", "god-map-toggle", "god-return" -> {
                 Tray next = id.equals("god-map-toggle") ? Tray.MAP : Tray.SETTINGS;
                 showTray(id.equals("god-return") || tray == next ? Tray.POWERS : next);
+                return;
+            }
+            case "god-toggle-cycle" -> {
+                Config.SANDBOX_DAYLIGHT_CYCLE.set(!Config.SANDBOX_DAYLIGHT_CYCLE.get());
+                Config.SANDBOX_DAYLIGHT_CYCLE.save();
                 return;
             }
             case "god-toggle-motion" -> { setDockMotion(!dockMotion); return; }

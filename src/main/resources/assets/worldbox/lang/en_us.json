@@ -471,6 +471,8 @@
   "worldbox.god.tools.layers": "Map",
   "worldbox.god.tools.folded": "Open tools",
   "worldbox.god.tools.back": "Tools",
+  "worldbox.god.tools.cycle.on": "Day cycle on",
+  "worldbox.god.tools.cycle.off": "Day cycle off",
   "worldbox.god.tools.motion.on": "Motion reduced",
   "worldbox.god.tools.motion.off": "Full motion",
   "worldbox.god.tools.display": "Layers",

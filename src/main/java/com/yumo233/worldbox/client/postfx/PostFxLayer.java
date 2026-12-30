@@ -89,8 +89,8 @@ public final class PostFxLayer {
             }
             // 白色暗角本身只跟交战事件走；ViewFx.shockTest 是验证口（拍对照帧用）。
             chain.setUniform("Shock", ViewFx.shockTest() >= 0 ? ViewFx.shockTest() : PostFxState.shock());
-            // Item 384 Phase B：大气 + 后处理质感开关（默认关）。时间用世界昼夜时间，场景冻结后是定值。
-            long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
+            // 晨昏着色跟随本机沙盘的太阳，不能在固定白天时仍染上夜色。
+            long dayTime = mc.level != null && Config.SANDBOX_DAYLIGHT_CYCLE.get() ? mc.level.getDayTime() : 6000L;
             chain.setUniform("AtmosHaze", ViewFx.atmosHaze() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTimeTint", ViewFx.atmosTimeTint() ? 1.0F : 0.0F);
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);

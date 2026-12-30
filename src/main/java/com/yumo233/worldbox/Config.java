@@ -387,5 +387,10 @@ public class Config {
                     "可反复开关对比效果：切换只影响后续帧，不重建渲染资源、无残留。")
             .define("client.pixelPostFx", true);
 
+    public static final ModConfigSpec.BooleanValue SANDBOX_DAYLIGHT_CYCLE = CLIENT_BUILDER
+            .comment("仅本机沙盘画面。关闭时固定正午，开启时跟随世界昼夜，不改变世界时间或沙盘日期。",
+                    "Local sandbox lighting only. Follow the world sun when enabled, otherwise show noon.")
+            .define("client.sandboxDaylightCycle", false);
+
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
 }
