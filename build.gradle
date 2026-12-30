@@ -325,19 +325,10 @@ dependencies {
         localRuntime "maven.modrinth:c2me-neoforge:${perf_c2me_version}"
     }
 
-    // 模拟核心的 JUnit 测试（M2）。测试只 new SandboxSim 跑纯数据，不起 Minecraft 服务端。
+    // JUnit 走普通 JVM，游戏类库及 Log4j 提供方由上面的 ModDev 测试源集接线统一提供。
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    // 名牌基向量那段的单测要摆 4×4 矩阵；主代码本来就通过 Minecraft 拿到 joml，测试里明说一份。
-    testImplementation 'org.joml:joml:1.10.5'
-    // 顾问工具的参数解析用 Gson（主代码里它是 Minecraft 自带的库，开发运行时不见于单测 classpath）。
-    // 只给测试加一份，不进产物 jar。
-    testImplementation 'com.google.code.gson:gson:2.11.0'
-    // yumoai 的 YumoAiTools 静态块里有 LoggerFactory（主代码运行时由 Minecraft 提供 slf4j），
-    // 单测想直接调它的注册表就得自己带一份。只给测试加。
-    testImplementation 'org.slf4j:slf4j-api:2.0.16'
-    testImplementation 'com.mojang:brigadier:1.3.10'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
