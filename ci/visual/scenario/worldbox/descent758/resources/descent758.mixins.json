@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.descent.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["Swap", "Wheel", "Step", "Eye"],
+  "injectors": {"defaultRequire": 1}
+}

@@ -1,0 +1,10 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="descent758"
+version="1.0.0"
+displayName="下沉采样 758"
+description="仅用于合成局的帧与滚轮观察器"
+[[mixins]]
+config="descent758.mixins.json"

@@ -1,0 +1,24 @@
+// 仅显式 -I 使用。编译依赖全部来自当前项目，不加入 main 或任何 run。
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    def base = p.file('ci/visual/scenario/worldbox/descent758')
+    def dest = p.layout.buildDirectory.dir('descent758')
+    def compile = p.tasks.register('compile758Probe', JavaCompile) {
+        dependsOn p.tasks.named('classes')
+        source p.fileTree(new File(base, 'src')) { include '**/*.java' }
+        classpath = p.sourceSets.main.output + p.sourceSets.main.compileClasspath
+        destinationDirectory.set(dest.map { it.dir('classes') })
+        options.encoding = 'UTF-8'
+        options.compilerArgs.add('-proc:none')
+        options.release.set(21)
+    }
+    p.tasks.register('descent758Jar', Jar) {
+        from compile
+        from new File(base, 'resources')
+        archiveFileName.set('descent758.jar')
+        destinationDirectory.set(dest)
+        def revision = p.providers.exec { commandLine 'git', 'rev-parse', 'HEAD' }.standardOutput.asText.get().trim()
+        inputs.property('revision', revision)
+        filesMatching('descent758.version') { expand(revision: revision) }
+    }
+}
