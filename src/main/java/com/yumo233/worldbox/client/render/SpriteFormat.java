@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
+import com.yumo233.worldbox.client.VertexElements;
 
 /**
  * 像素精灵专用顶点格式：一个顶点 36 字节。
@@ -17,8 +18,7 @@ import com.mojang.blaze3d.vertex.VertexFormatElement;
  * 于是<b>相机转圈时顶点一个都不用重传</b>。剔除也全在着色器里按相机判，
  * 所以网格只在高度图换版或城数据变的时候才重建（G58）。</p>
  *
- * <p>属性顺序就是着色器 {@code in} 的绑定序号，名字必须一一对上（见 {@code sprite.json} / {@code sprite.vsh}）。
- * 自定义属性用 id 8（原版和远景体素已占 0..7）。</p>
+ * <p>属性顺序就是着色器 {@code in} 的绑定序号，名字必须一一对上（见 {@code sprite.json} / {@code sprite.vsh}）。</p>
  */
 public final class SpriteFormat {
     /** 图内坐标（右、远、0）。 */
@@ -28,10 +28,8 @@ public final class SpriteFormat {
     /** 锚点 + 边长。 */
     public static final String ANCHOR = "Anchor";
 
-    private static final int ANCHOR_ID = 8;
-
     /** 锚点：4 个 float。 */
-    public static final VertexFormatElement ELEMENT_ANCHOR = generic(ANCHOR_ID, 4);
+    public static final VertexFormatElement ELEMENT_ANCHOR = VertexElements.registerFloat(4);
 
     /** 上传与着色器共用的顶点格式。 */
     public static final VertexFormat FORMAT = VertexFormat.builder()
@@ -44,8 +42,8 @@ public final class SpriteFormat {
             .add(POSITION, VertexFormatElement.POSITION)
             .add(UV, VertexFormatElement.UV0)
             .add(ANCHOR, ELEMENT_ANCHOR)
-            .add("PathTurn", generic(10, 4))
-            .add("PathEnd", generic(11, 4))
+            .add("PathTurn", VertexElements.registerFloat(4))
+            .add("PathEnd", VertexElements.registerFloat(4))
             .build();
 
     /** 一个顶点多少字节。 */
@@ -55,14 +53,5 @@ public final class SpriteFormat {
     static final int RESIDENT_FLOATS = FLOATS + 8;
 
     private SpriteFormat() {
-    }
-
-    private static VertexFormatElement generic(int id, int count) {
-        VertexFormatElement existing = VertexFormatElement.byId(id);
-        if (existing != null) {
-            return existing;
-        }
-        return VertexFormatElement.register(id, 0, VertexFormatElement.Type.FLOAT,
-                VertexFormatElement.Usage.GENERIC, count);
     }
 }

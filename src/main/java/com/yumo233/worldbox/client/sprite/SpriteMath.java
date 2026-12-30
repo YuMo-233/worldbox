@@ -24,6 +24,10 @@ public final class SpriteMath {
     /** 树的世界尺寸范围（格）。 */
     public static final int TREE_MIN_BLOCKS = 4;
     public static final int TREE_MAX_BLOCKS = 6;
+    /** 树点交给图标的屏幕边长。 */
+    public static final float TREE_ICON_MIN_PIXELS = 4.0f;
+    /** 小图集交给完整图集的屏幕边长。 */
+    public static final float FULL_ART_MIN_PIXELS = 12.0f;
     /** 散房边长范围（格）：工单 §4.3「每栋房子宽 4–8 格」。 */
     public static final int HOUSE_MIN_BLOCKS = 4;
     public static final int HOUSE_MAX_BLOCKS = 8;
@@ -197,6 +201,11 @@ public final class SpriteMath {
      */
     public static double projectedDiameterPx(double diameterBlocks, double distance, float pixelsPerBlock) {
         return diameterBlocks * pixelsPerBlock / Math.max(distance, 1.0);
+    }
+
+    /** 相邻档共用边界像素，由上面一档提交。 */
+    public static boolean inPixelBand(float pixels, float minimum, float maximum) {
+        return pixels >= minimum && pixels < maximum;
     }
 
     // ------------------------------------------------------------ 城 LOD（G53）

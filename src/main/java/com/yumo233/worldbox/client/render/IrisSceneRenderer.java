@@ -1,0 +1,126 @@
+package com.yumo233.worldbox.client.render;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.yumo233.worldbox.far.FarGeometry;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
+
+import java.util.function.Consumer;
+
+/** 在主世界通道提交已有图集几何，沿用当前场景的实体程序和深度。 */
+public final class IrisSceneRenderer {
+    private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
+    private static final int SKY_LIGHT = LightTexture.pack(0, 15);
+
+    private final MultiBufferSource.BufferSource buffers;
+    private final Matrix4f clipMatrix;
+    private final Vector4f clip = new Vector4f();
+    final Vec3 camera;
+
+    private IrisSceneRenderer(MultiBufferSource.BufferSource buffers, RenderLevelStageEvent event) {
+        this.buffers = buffers;
+        this.camera = event.getCamera().getPosition();
+        this.clipMatrix = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
+    }
+
+    public static void draw(RenderLevelStageEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) return;
+        draw(event, scene -> {
+            FarSpriteRenderer.frameWithIris(event, scene);
+            ResidentRenderer.frameWithIris(event, scene);
+        });
+    }
+
+    static void drawGrowth(RenderLevelStageEvent event, FarGeometry geometry,
+                           float[] flagPositions, int[] flagColors, int[] flagQuads, int flagIndexCount) {
+        draw(event, scene -> {
+            VertexConsumer out = scene.buffers.getBuffer(RenderType.entityTranslucentEmissive(WHITE, false));
+            scene.emitColoredQuads(out, geometry.positions, geometry.colors, geometry.quadVerts, geometry.quadVerts.length);
+            scene.emitColoredQuads(out, flagPositions, flagColors, flagQuads, flagIndexCount);
+        });
+    }
+
+    private static void draw(RenderLevelStageEvent event, Consumer<IrisSceneRenderer> draw) {
+        var view = RenderSystem.getModelViewStack();
+        try (ByteBufferBuilder storage = new ByteBufferBuilder(32 * 1024)) {
+            view.pushMatrix().set(event.getModelViewMatrix());
+            RenderSystem.applyModelViewMatrix();
+            try {
+                var scene = new IrisSceneRenderer(MultiBufferSource.immediate(storage), event);
+                draw.accept(scene);
+                scene.buffers.endBatch();
+            } finally {
+                view.popMatrix();
+                RenderSystem.applyModelViewMatrix();
+            }
+        }
+    }
+
+    VertexConsumer cutout(ResourceLocation texture) {
+        return buffers.getBuffer(RenderType.entityCutoutNoCull(texture, false));
+    }
+
+    VertexConsumer markers() {
+        return cutout(WHITE);
+    }
+
+    boolean visible(float x, float y, float z) {
+        clip.set((float) (x - camera.x), (float) (y - camera.y), (float) (z - camera.z), 1).mul(clipMatrix);
+        return clip.w > 0 && Math.abs(clip.z) <= clip.w
+                && Math.abs(clip.x) <= clip.w * 1.15f && Math.abs(clip.y) <= clip.w * 1.15f;
+    }
+
+    void vertex(VertexConsumer out, float x, float y, float z, int color, float u, float v) {
+        vertex(out, x, y, z, color, u, v, 0, 1, 0);
+    }
+
+    private void vertex(VertexConsumer out, float x, float y, float z, int color, float u, float v,
+                        float nx, float ny, float nz) {
+        out.addVertex((float) (x - camera.x), (float) (y - camera.y), (float) (z - camera.z))
+                .setColor(color).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(SKY_LIGHT).setNormal(nx, ny, nz);
+    }
+
+    void marker(VertexConsumer out, float x, float y, float z, float half, int argb) {
+        vertex(out, x - half, y, z - half, argb, 0, 0);
+        vertex(out, x - half, y, z + half, argb, 0, 1);
+        vertex(out, x + half, y, z + half, argb, 1, 1);
+        vertex(out, x + half, y, z - half, argb, 1, 0);
+    }
+
+    private void emitColoredQuads(VertexConsumer out, float[] positions, int[] colors, int[] indices, int indexCount) {
+        Vector3f normal = new Vector3f();
+        Vector3f side = new Vector3f();
+        for (int start = 0; start < indexCount; start += 4) {
+            int a = indices[start] * 3;
+            int b = indices[start + 1] * 3;
+            int d = indices[start + 3] * 3;
+            normal.set(positions[b] - positions[a], positions[b + 1] - positions[a + 1], positions[b + 2] - positions[a + 2]);
+            side.set(positions[d] - positions[a], positions[d + 1] - positions[a + 1], positions[d + 2] - positions[a + 2]);
+            normal.cross(side);
+            if (normal.lengthSquared() == 0) continue;
+            normal.normalize();
+            for (int corner = 0; corner < 4; corner++) {
+                int vertex = indices[start + corner];
+                int at = vertex * 3;
+                int abgr = colors[vertex];
+                int color = (abgr & 0xff00ff00) | ((abgr & 0xff0000) >>> 16) | ((abgr & 0xff) << 16);
+                vertex(out, positions[at], positions[at + 1], positions[at + 2], color, 0.5f, 0.5f,
+                        normal.x, normal.y, normal.z);
+            }
+        }
+    }
+}

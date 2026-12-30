@@ -31,7 +31,6 @@ import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
 import com.yumo233.worldbox.far.FarTerrainMap;
-import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.far.SeamStability;
 import com.yumo233.worldbox.far.VoxelFarColors;
@@ -103,10 +102,6 @@ public final class FarTerrainClient {
     /** 盘外那圈回字形的海（世界坐标，棋盘那块是洞；不跟相机走）。 */
     private static MeshUploader.MeshHandle oceanHandle;
     private static RenderTarget sceneDepth;
-    /** Item 428：光影下单独用的海面环几何——水面恰好压在 seaLevel（原版水体顶面），好和真水方块同高。 */
-    private static MeshUploader.MeshHandle irisOceanHandle;
-    /** 光影下「画了远景海面 LOD」这条日志只打一次。 */
-    private static long irisDrawLogAt;
 
     /** LOD 滞回跟踪器。 */
     private static final VoxelLod.Hysteresis LOD = new VoxelLod.Hysteresis();
@@ -499,30 +494,14 @@ public final class FarTerrainClient {
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
         // 远裁剪面、关雾都在 drawMeshes 里统一处理（两条渲染路径共用）。
         Matrix4f wide = wideProjection(event.getProjectionMatrix());
-        if (IrisCompat.active()) {
-            // 光影自行计算日夜。仅在包没有可用水程序时，才画自绘海环。
-            int texture = RenderSystem.getShaderTexture(0);
-            int light = RenderSystem.getShaderTexture(2);
-            float[] color = RenderSystem.getShaderColor().clone();
-            int active = GlStateManager._getActiveTexture();
-            int binding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-            boolean waterDrawn;
-            try {
-                minecraft.gameRenderer.lightTexture().turnOnLightLayer();
-                IrisLodCompat.drawTerrainLod(map, modelView, wide);
-                waterDrawn = IrisLodCompat.drawWaterLod(map, modelView, wide);
-            } finally {
-                RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
-                RenderSystem.setShaderTexture(0, texture);
-                RenderSystem.setShaderTexture(2, light);
-                RenderSystem.activeTexture(active);
-                GlStateManager._bindTexture(binding);
-            }
-            if (!waterDrawn) {
-                drawMeshesWith(modelView, wide, true, false, 0.0F, 0.0F, false);
-            }
-        } else {
-            drawMeshesWith(modelView, wide, true, true, 0.0F, 0.0F, false);
+        drawMeshesWith(modelView, wide, true, true, 0.0F, 0.0F, false);
+    }
+
+    static void drawWithIris(RenderLevelStageEvent event, boolean water) {
+        ClientLevel level = Minecraft.getInstance().level;
+        FarTerrainMap map = ready;
+        if (map != null && owner == level && SandboxDimension.isSandbox(level)) {
+            IrisTerrainRenderer.draw(map, event, water);
         }
     }
 
@@ -603,10 +582,7 @@ public final class FarTerrainClient {
 
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain,
                                        float waterPadX, float waterPadY, boolean canvas) {
-        // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时只放行「只画海环」这一种。
-        if (IrisCompat.active() && (withTerrain || !withOcean)) {
-            return;
-        }
+        if (IrisCompat.active()) return;
         MeshUploader.MeshHandle[] handles = regionHandles;
         FarTerrainMap map = ready;
         if (handles == null || map == null) {
@@ -661,19 +637,8 @@ public final class FarTerrainClient {
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
-            if (withOcean && IrisCompat.active() && irisOceanHandle == null) {
-                irisOceanHandle = UPLOADER.upload(OceanPlane.build(map.seaLevel(), map.size(), 0.0f));
-            }
-            MeshUploader.MeshHandle oceanToDraw = IrisCompat.active() ? irisOceanHandle : oceanHandle;
-            if (withOcean && oceanToDraw != null) {
-                if (IrisCompat.active() && irisDrawLogAt == 0L) {
-                    irisDrawLogAt = System.nanoTime();
-                    LOGGER.info("[worldbox] 光影下画远景海面 LOD：面数={} 水面 y={} 原版水体顶面 y={} 高度差={}",
-                            oceanToDraw.quadCount(), OceanPlane.height(map.seaLevel(), 0.0f),
-                            (float) map.seaLevel(),
-                            Math.abs(OceanPlane.height(map.seaLevel(), 0.0f) - map.seaLevel()));
-                }
-                UPLOADER.draw(oceanToDraw, modelView, wide, shader);
+            if (withOcean && oceanHandle != null) {
+                UPLOADER.draw(oceanHandle, modelView, wide, shader);
             }
             if (withTerrain) {
                 for (MeshUploader.MeshHandle handle : handles) {
@@ -809,9 +774,7 @@ public final class FarTerrainClient {
         owner = null;
         FarTerrainInbox.clear();
         releaseSceneDepth();
-        if (IrisCompat.irisLoaded()) {
-            IrisLodCompat.release();
-        }
+        IrisTerrainRenderer.release();
         if (decoding != null) {
             decoding.cancel(false);
             decoding = null;
@@ -830,7 +793,6 @@ public final class FarTerrainClient {
         requestedPaletteGeneration = -1;
         uploadedStamp = 0L;
         uploadedPaletteGeneration = -1;
-        irisDrawLogAt = 0L;
         FarDebugStats.lod = -1;
         FarDebugStats.hasMesh = false;
         FarDebugStats.rebuildCount = 0;
@@ -848,7 +810,6 @@ public final class FarTerrainClient {
         regionHandles = handles;
         solidHandle = solid;
         oceanHandle = ocean;
-        irisOceanHandle = null; // 只有光影水程序缺失时才需要这份独立几何。
         ready = map;
         renderedSurface = map.surface();
         FarDebugStats.hasMesh = true;
@@ -870,13 +831,9 @@ public final class FarTerrainClient {
         if (oceanHandle != null) {
             UPLOADER.close(oceanHandle);
         }
-        if (irisOceanHandle != null) {
-            UPLOADER.close(irisOceanHandle);
-        }
         regionHandles = null;
         solidHandle = null;
         oceanHandle = null;
-        irisOceanHandle = null;
         ready = null;
         renderedSurface = null;
         FarDebugStats.hasMesh = false;
@@ -889,6 +846,7 @@ public final class FarTerrainClient {
 
     /** 当前是否已经有网格画在屏幕上（调试用）。 */
     public static boolean hasMesh() {
-        return ready != null && owner == Minecraft.getInstance().level && FarVoxelShaders.shader() != null;
+        return ready != null && owner == Minecraft.getInstance().level
+                && (IrisCompat.active() || FarVoxelShaders.shader() != null);
     }
 }

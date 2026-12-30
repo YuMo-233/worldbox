@@ -1,17 +1,11 @@
 package com.yumo233.worldbox.client.ui;
 
-
-import java.nio.ByteBuffer;
-
 import org.joml.Matrix4f;
-import org.joml.Vector4f;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
 
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.blaze3d.vertex.VertexFormat;
-
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.IrisCompat;
@@ -20,277 +14,148 @@ import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.LayeredDraw;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
-/**
- * 光影包启用时的国界 / 领土填色屏幕层路径（Item 384 Phase D）。
- *
- * <p>Iris 会替换原版 core shader（{@code GameRenderer.getPositionColorShader} 等），
- * 世界层里用原版 POSITION_COLOR 画的疆域线在光影下会变成近黑线，填色四边形也进不了
- * 最终画面（P1 直接让整条像素管线停了，领土层于是整片消失）。这里不再和光影争世界层：
- * 在 {@code AFTER_LEVEL} 收一次主帧颜色 / 深度对应的矩阵与深度缓冲，到 GUI 层用
- * {@code RenderType.gui()}（GUI shader，光影包不接手）把同一份 {@link FarGeometry}
- * 逐顶点投到屏幕坐标画出来，颜色仍取 {@link MapLayerColors} 那一张表；遮挡用主帧
- * 深度缓冲逐顶点比对，避免穿山。</p>
- *
- * <p>无光影时 {@link #active()} 为 false，本类不画任何东西，旧世界层路径原样保留；
- * 光影下旧世界层路径在 {@link TerritoryOverlayRenderer} 入口让位（否则叠两遍）。</p>
- */
+/** 光影启用时，用世界坐标在本帧主目标上绘制领土。 */
 @OnlyIn(Dist.CLIENT)
-@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
-public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
-
-    public static final ResourceLocation LAYER_ID =
-            ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "iris_territory");
-
-    /** 深度比较容差（NDC z，0..1）：给同一张贴地几何和高低起伏留一点余量。 */
-    private static final float DEPTH_BIAS = 0.0015F;
-    /** 边界顶点 alpha 判定（填充 ART_ALPHA=140 / 边界 BORDER_ALPHA=190）。 */
+public final class IrisTerritoryOverlay {
+    /** 原版半透明位置色四边形，逐片元测深，只写颜色。 */
+    private static final RenderType TERRITORY = RenderType.debugStructureQuads();
     private static final int BORDER_ALPHA_MIN = 180;
-    /**
-     * 俯瞰段屏幕层填充 alpha 的缩放，只作用于填充顶点。
-     *
-     * <p>ART_ALPHA=140 的填充盖在光影压暗过的地形上会把地形明暗对比压掉 55%，实测把
-     * {@code edge_density} 从 0.0235 压到 0.0198（判据写死 0.02）——地形在领土里几乎看不见起伏。
-     * 世界层画法没有这个问题（它在光影后处理之前就混进画面），所以只在屏幕层这里把填充放淡。</p>
-     */
+    /** 俯瞰填充保留原有透明度，露出底下的地形明暗。 */
     private static final float OVERVIEW_FILL_ALPHA_SCALE = 0.70F;
 
-    private static final Matrix4f VIEW = new Matrix4f();
-    private static final Matrix4f PROJ = new Matrix4f();
-    private static final Vector4f SCRATCH = new Vector4f();
-    private static final float[] SX = new float[4];
-    private static final float[] SY = new float[4];
-    private static final float[] NDCZ = new float[4];
-
-    private static float[] depth;
-    private static int depthWidth;
-    private static int depthHeight;
-    private static double frameCameraY;
-    private static boolean frameReady;
+    private static FarGeometry uploadedGeometry;
+    private static float uploadedOpacity;
+    private static VertexBuffer buffer;
     private static long lastLogAt;
-    /** 深度回读节流：整帧 float 深度回读很贵，每 200ms 取一次（近景镜头动，够用）。 */
-    private static final long DEPTH_READ_INTERVAL_MS = 200L;
-    private static long depthReadAt;
-
-    /** 基础层：GUI shader（光影不接管）+ 普通半透明 + 不测深度（遮挡在 CPU 侧算，见 unoccluded）。 */
-    private static final RenderType BASE_TYPE = RenderType.create(
-            "worldbox_iris_territory_base",
-            DefaultVertexFormat.POSITION_COLOR,
-            VertexFormat.Mode.QUADS,
-            2048,
-            false,
-            false,
-            RenderType.CompositeState.builder()
-                    .setShaderState(RenderStateShard.RENDERTYPE_GUI_SHADER)
-                    .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
-                    .setCullState(RenderStateShard.NO_CULL)
-                    .setWriteMaskState(RenderStateShard.COLOR_WRITE)
-                    .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)
-                    .createCompositeState(false));
 
     private IrisTerritoryOverlay() {}
 
-    public static void register(IEventBus modBus) {
-        modBus.addListener(IrisTerritoryOverlay::onRegisterGuiLayers);
+    public static void register(IEventBus ignoredModBus) {
+        NeoForge.EVENT_BUS.register(IrisTerritoryOverlay.class);
     }
 
-    public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
-        // 必须压在最底：名牌与 AUI HUD 都比它晚注册 / 晚画，盖在领土上面。
-        event.registerBelowAll(LAYER_ID, new IrisTerritoryOverlay());
-    }
-
-    /** 屏幕层路径是否该接手：只有光影真在跑 + 开关没关 + 人在沙盘里。 */
+    /** 光影正在使用、领土开关已开且当前处于沙盘时接管绘制。 */
     public static boolean active() {
-        if (!IrisCompat.active()) {
-            return false;
-        }
-        if (!Config.IRIS_TERRITORY_SCREEN_SPACE.get()) {
+        if (!IrisCompat.active() || !Config.IRIS_TERRITORY_SCREEN_SPACE.get()) {
             return false;
         }
         Minecraft minecraft = Minecraft.getInstance();
         return minecraft.level != null && SandboxDimension.isSandbox(minecraft.level);
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             return;
         }
         if (!active()) {
-            frameReady = false;
+            release();
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.territory()) {
-            frameReady = false;
+            release();
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        int w = minecraft.getMainRenderTarget().width;
-        int h = minecraft.getMainRenderTarget().height;
-        if (w <= 0 || h <= 0) {
-            frameReady = false;
+        if (minecraft.screen != null) {
             return;
         }
-        Vec3 cam = event.getCamera().getPosition();
-        VIEW.set(event.getModelViewMatrix()).translate((float) -cam.x, (float) -cam.y, (float) -cam.z);
-        PROJ.set(event.getProjectionMatrix());
-        frameCameraY = cam.y;
-        if (depth == null || depth.length != w * h) {
-            depth = new float[w * h];
-        }
-        long now = System.currentTimeMillis();
-        boolean shouldRead = now - depthReadAt >= DEPTH_READ_INTERVAL_MS;
-        if (!shouldRead && depthWidth == w && depthHeight == h) {
-            // 回读节流期间：矩阵照收，深度沿用上一次（只影响遮挡精度，不影响画不画）
-            depthWidth = w;
-            depthHeight = h;
-            frameReady = true;
-            return;
-        }
-        ByteBuffer pixels = BufferUtils.createByteBuffer(w * h * 4);
-        GL11.glReadPixels(0, 0, w, h, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixels);
-        pixels.asFloatBuffer().get(depth);
-        depthWidth = w;
-        depthHeight = h;
-        depthReadAt = now;
-        frameReady = true;
-    }
 
-    @Override
-    public void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || !active() || !frameReady || depth == null) {
-            return;
-        }
-        SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory()) {
-            return;
-        }
         TerritoryClaim claim = TerritoryOverlayRenderer.claimFor(snapshot, MapLayerColors.current(snapshot));
-        if (claim == null) {
-            return;
-        }
         boolean overview = ViewState.get().progress() >= 0.5F;
         FarGeometry geometry = overview ? claim.artGeometry() : claim.outlineGeometry();
-        if (geometry == null || geometry.quadCount() == 0) {
+        if (geometry.quadCount() == 0) {
+            releaseBuffer();
             return;
         }
-        float alphaScale = overview ? 1.0F
-                : TerritoryOverlayRenderer.lineOpacity(minecraft, frameCameraY);
-        int guiWidth = minecraft.getWindow().getGuiScaledWidth();
-        int guiHeight = minecraft.getWindow().getGuiScaledHeight();
-        if (guiWidth <= 0 || guiHeight <= 0) {
-            return;
-        }
+        Vec3 camera = event.getCamera().getPosition();
+        float opacity = overview ? 1.0F : TerritoryOverlayRenderer.lineOpacity(minecraft, camera.y);
+        uploadIfNeeded(geometry, overview, opacity);
 
-        MultiBufferSource.BufferSource buffers = graphics.bufferSource();
-        VertexConsumer base = buffers.getBuffer(BASE_TYPE);
-        Matrix4f pose = graphics.pose().last().pose();
-        float[] positions = geometry.positions;
-        int[] colors = geometry.colors;
-        int[] quadVerts = geometry.quadVerts;
-        int quads = geometry.quadCount();
-        int drawn = 0;
+        // 世界已结束，手部和 GUI 还没清深度。事件的相机和矩阵与主目标属于同一轮绘制。
+        minecraft.getMainRenderTarget().bindWrite(true);
+        Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
+                .translate((float) -camera.x, (float) -camera.y, (float) -camera.z);
+        TERRITORY.setupRenderState();
         try {
-            graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
-            for (int q = 0; q < quads; q++) {
-                int baseIndex = q * 4;
-                boolean anyVisible = false;
-                float midZ = 0.0F;
-                for (int i = 0; i < 4; i++) {
-                    int v = quadVerts[baseIndex + i];
-                    SCRATCH.set(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], 1.0F)
-                            .mul(VIEW).mul(PROJ);
-                    float w = SCRATCH.w;
-                    if (Math.abs(w) < 1.0E-6F) {
-                        anyVisible = false;
-                        break;
-                    }
-                    float ndcX = SCRATCH.x / w;
-                    float ndcY = SCRATCH.y / w;
-                    float ndcZ = SCRATCH.z / w;
-                    SX[i] = (ndcX * 0.5F + 0.5F) * guiWidth;
-                    SY[i] = (1.0F - (ndcY * 0.5F + 0.5F)) * guiHeight;
-                    NDCZ[i] = ndcZ * 0.5F + 0.5F;
-                    midZ += NDCZ[i];
-                    if (unoccluded(ndcX, ndcY, NDCZ[i])) {
-                        anyVisible = true;
-                    }
-                    if (i == 3 && !anyVisible) {
-                        // 四角都被挡时再看一眼格心，避免细边线整条被抠掉
-                        float cx = (SX[0] + SX[1] + SX[2] + SX[3]) * 0.25F;
-                        float cy = (SY[0] + SY[1] + SY[2] + SY[3]) * 0.25F;
-                        float ndcMidX = cx / guiWidth * 2.0F - 1.0F;
-                        float ndcMidY = 1.0F - cy / guiHeight * 2.0F;
-                        anyVisible = unoccluded(ndcMidX, ndcMidY, midZ * 0.25F);
-                    }
-                }
-                if (!anyVisible) {
-                    continue;
-                }
-                drawn++;
-                for (int i = 0; i < 4; i++) {
-                    int c = colors[quadVerts[baseIndex + i]];
-                    int rawA = (c >>> 24) & 0xFF;
-                    float scale = alphaScale;
-                    if (overview && rawA < BORDER_ALPHA_MIN) {
-                        scale *= OVERVIEW_FILL_ALPHA_SCALE;
-                    }
-                    int a = (int) (rawA * scale);
-                    base.addVertex(pose, SX[i], SY[i], 0.0F)
-                            .setColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, a);
-                }
-            }
-            graphics.flush();
-            long now = System.currentTimeMillis();
-            if (now - lastLogAt >= 1000L) {
-                lastLogAt = now;
-                WorldBoxMod.LOGGER.info("[iris-territory] screen=true mode={} quads={} drawn={} gui={}x{} depth={}x{}",
-                        overview ? "fill+border" : "border", quads, drawn,
-                        guiWidth, guiHeight, depthWidth, depthHeight);
-            }
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            buffer.bind();
+            buffer.drawWithShader(modelView, event.getProjectionMatrix(), RenderSystem.getShader());
         } finally {
-            graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+            VertexBuffer.unbind();
+            TERRITORY.clearRenderState();
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastLogAt >= 1000L) {
+            lastLogAt = now;
+            // screen=true 是既有取证脚本匹配的功能开关标记。
+            WorldBoxMod.LOGGER.info("[iris-territory] screen=true mode={} quads={} depth=world",
+                    overview ? "fill+border" : "border", geometry.quadCount());
         }
     }
 
-    /** 投到屏幕上的点是否没被主帧里的地形挡住（采样主帧深度缓冲）。 */
-    private static boolean unoccluded(float ndcX, float ndcY, float depthValue) {
-        if (depth == null || depthWidth <= 0 || depthHeight <= 0) {
-            return true;
+    private static void uploadIfNeeded(FarGeometry geometry, boolean overview, float opacity) {
+        if (geometry == uploadedGeometry && opacity == uploadedOpacity) {
+            return;
         }
-        int px = (int) Math.round((ndcX * 0.5F + 0.5F) * (depthWidth - 1));
-        int py = (int) Math.round((ndcY * 0.5F + 0.5F) * (depthHeight - 1));
-        if (px < 0 || px >= depthWidth || py < 0 || py >= depthHeight) {
-            return true;
+        uploadedGeometry = null;
+        int byteCount = geometry.quadVerts.length * TERRITORY.format().getVertexSize();
+        try (ByteBufferBuilder bytes = new ByteBufferBuilder(byteCount)) {
+            BufferBuilder vertices = new BufferBuilder(bytes, TERRITORY.mode(), TERRITORY.format());
+            float[] positions = geometry.positions;
+            for (int vertex : geometry.quadVerts) {
+                int position = vertex * 3;
+                int color = geometry.colors[vertex];
+                int alpha = color >>> 24;
+                float scale = overview && alpha < BORDER_ALPHA_MIN ? OVERVIEW_FILL_ALPHA_SCALE : opacity;
+                vertices.addVertex(positions[position], positions[position + 1], positions[position + 2])
+                        .setColor(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF, (int) (alpha * scale));
+            }
+            if (buffer == null) {
+                buffer = new VertexBuffer(VertexBuffer.Usage.DYNAMIC);
+            }
+            buffer.bind();
+            try {
+                buffer.upload(vertices.buildOrThrow());
+            } finally {
+                VertexBuffer.unbind();
+            }
         }
-        float stored = depth[py * depthWidth + px];
-        if (stored <= 1.0E-5F || stored >= 0.99999F) {
-            // 深度纹理不可用 / 空背景：宁可不挡，也别把整层吞掉
-            return true;
-        }
-        return depthValue <= stored + DEPTH_BIAS;
+        uploadedGeometry = geometry;
+        uploadedOpacity = opacity;
     }
 
-    /** 探针 / 门禁：当前帧的深度缓冲是否捕获成功。 */
-    public static boolean frameReady() {
-        return frameReady;
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            release();
+        }
+    }
+
+    private static void release() {
+        releaseBuffer();
+        TerritoryOverlayRenderer.clearIrisClaim();
+    }
+
+    private static void releaseBuffer() {
+        if (buffer != null) {
+            buffer.close();
+            buffer = null;
+        }
+        uploadedGeometry = null;
     }
 }
