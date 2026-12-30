@@ -1414,6 +1414,11 @@ public final class CityLayout {
             if (!inBoard(x, z)) {
                 return;
             }
+            // 角楼比墙线宽一格，内侧边角可能压到已排好的宅地或入户台阶。
+            if (doorApproaches.contains(BlockPos.asLong(x, 0, z))) return;
+            for (House house : houses) {
+                if (x >= house.minX() && x <= house.maxX() && z >= house.minZ() && z <= house.maxZ()) return;
+            }
             buildFoundationColumn(x, z, base);
             for (int y = base; y <= base + height + 1; y++) {
                 put(x, y, z, wallState(x, z));
