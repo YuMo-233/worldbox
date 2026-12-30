@@ -29,6 +29,9 @@ public final class SpriteShaders {
     private static final ResourceLocation DOT_SHADER = ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "sprite_dot");
 
     private static volatile ShaderInstance shader;
+    private static volatile ShaderInstance residentShader;
+    private static final ResourceLocation RESIDENT_SHADER =
+            ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "resident_sprite");
 
     /** DOT 档点着色器；null 表示没加载成功（点不画，图标与地形不受影响）。 */
     private static volatile ShaderInstance dotShader;
@@ -42,6 +45,11 @@ public final class SpriteShaders {
         return shader;
     }
 
+    @Nullable
+    static ShaderInstance residentShader() {
+        return residentShader;
+    }
+
     /** DOT 档点着色器；null 表示没加载成功，点这一档不画（图标批照旧）。 */
     @Nullable
     public static ShaderInstance dotShader() {
@@ -51,8 +59,15 @@ public final class SpriteShaders {
     @SubscribeEvent
     public static void onRegisterShaders(RegisterShadersEvent event) {
         shader = null;
+        residentShader = null;
         dotShader = null;
         ResourceProvider provider = event.getResourceProvider();
+        try {
+            ShaderInstance resident = new ShaderInstance(provider, RESIDENT_SHADER, SpriteFormat.RESIDENT_FORMAT);
+            event.registerShader(resident, loaded -> residentShader = loaded);
+        } catch (Exception e) {
+            WorldBoxMod.LOGGER.error("[worldbox] 居民精灵着色器编译失败：" + RESIDENT_SHADER, e);
+        }
         try {
             ShaderInstance dot = new ShaderInstance(provider, DOT_SHADER, DotFormat.FORMAT);
             event.registerShader(dot, loaded -> {

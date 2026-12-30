@@ -40,10 +40,19 @@ public final class SpriteFormat {
             .add(ANCHOR, ELEMENT_ANCHOR)
             .build();
 
+    static final VertexFormat RESIDENT_FORMAT = VertexFormat.builder()
+            .add(POSITION, VertexFormatElement.POSITION)
+            .add(UV, VertexFormatElement.UV0)
+            .add(ANCHOR, ELEMENT_ANCHOR)
+            .add("PathTurn", generic(10, 4))
+            .add("PathEnd", generic(11, 4))
+            .build();
+
     /** 一个顶点多少字节。 */
     public static final int STRIDE = FORMAT.getVertexSize();
     /** 一个顶点多少个 float（攒批数组的步长）。 */
     public static final int FLOATS = 3 + 2 + 4;
+    static final int RESIDENT_FLOATS = FLOATS + 8;
 
     private SpriteFormat() {
     }

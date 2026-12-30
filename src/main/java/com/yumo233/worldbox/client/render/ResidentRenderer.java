@@ -17,20 +17,24 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.Util;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.pixel.PixelDotLayer;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.entity.AbstractResident;
@@ -44,6 +48,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 名册只负责中远景。近景由原版实体渲染器使用真实的朝向、光照和行走相位。
  * 进入俯瞰后用名册合并尚未同步的实体，退出时按居民编号从纸片批剔除已接管者。
  */
+@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentRenderer {
 
     /** 近景半径（格）：和 ADR 0018 的活跃半径同一个数。 */
@@ -75,12 +80,7 @@ public final class ResidentRenderer {
     public static final float OVERVIEW_TARGET_DEVICE_PX = 4.0f;
     /** 俯瞰档纸片的尺寸上限（艺术像素）：缩到最远也不许比这更大，纸片永远比同屏房子小一大圈。 */
     public static final float OVERVIEW_MAX_PIXELS = 8.0f;
-    /** 俯瞰档扫实体居民的半径（格）：和快照活跃半径同一个数，更远的本来也不在快照里。 */
-    private static final double ENTITY_SCAN_RADIUS = 96.0d;
-    /** 实体居民位置的变化检测量化（格）：小于这个的抖动不重建纸片批。 */
-    private static final double ENTITY_STAMP_STEP = 0.25d;
-    /** 实体居民重扫的最小间隔（毫秒）：实体走路时别每帧都重扫 + 重传顶点。 */
-    private static final long ENTITY_SCAN_MILLIS = 250L;
+
     /** 人物的世界高度（格）：判屏幕大小、给纸片当过尺寸用（和玩家碰撞箱一样高）。 */
     public static final float PERSON_HEIGHT = 1.8f;
 
@@ -90,7 +90,6 @@ public final class ResidentRenderer {
      */
     public static final float MID_FAR_MIN_DIST = 30.0f;
 
-    private static final float LIFT = 0.03f;
     private static final int SKIN_SIZE = 64;
 
     private static final ResourceLocation IRON_LAYER_1 =
@@ -118,6 +117,8 @@ public final class ResidentRenderer {
     private static boolean lastFrameValid;
     private static boolean lastFrameOverview = true;
     private static View[] lastViews;
+    private static float lastSeconds;
+    private static float lastPartialTick;
     private static double lastCamX;
     private static double lastCamY;
     private static double lastCamZ;
@@ -143,9 +144,11 @@ public final class ResidentRenderer {
         enabled = value;
         if (!value) {
             releaseBatches();
+            FAR_DOTS.release();
+            dotRoster = null;
         } else {
             // 重新打开：下一帧按当前快照重建纸片批（缓存里那些顶点是关掉时没建的）
-            cachedSnapshot = null;
+            cachedRoster = null;
         }
     }
 
@@ -260,9 +263,10 @@ public final class ResidentRenderer {
         int total = 0;
         int listed = 0;
         for (View v : lastViews) {
-            float dx = (float) (v.x - lastCamX);
-            float dz = (float) (v.z - lastCamZ);
-            float dy = (float) (v.feetY - lastCamY);
+            SpriteMotion.Point feet = v.at(lastSeconds, lastPartialTick);
+            float dx = (float) (feet.x() - lastCamX);
+            float dz = (float) (feet.z() - lastCamZ);
+            float dy = (float) (feet.y() - lastCamY);
             float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
             float px = lastPixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
             if (dist <= lastNearRadius && px >= NEAR_MIN_PIXELS) {
@@ -271,7 +275,7 @@ public final class ResidentRenderer {
             if (Math.sqrt(dx * dx + dz * dz) < lastNearRadius) {
                 continue;
             }
-            ANCHOR_PROBE.set(v.x + mid * basis[2], v.feetY, v.z + mid * basis[3], 1.0f);
+            ANCHOR_PROBE.set(feet.x() + mid * basis[2], feet.y(), feet.z() + mid * basis[3], 1.0f);
             ANCHOR_PROBE.mul(LAST_MODEL_VIEW).mul(LAST_PROJECTION);
             float w = ANCHOR_PROBE.w;
             if (w <= 1.0e-4f) {
@@ -295,32 +299,42 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 每帧缓存
 
-    private static SimSnapshot cachedSnapshot;
-    private static long cachedHeightmapStamp = Long.MIN_VALUE;
-    private static long cachedEntityStamp = Long.MIN_VALUE;
-    private static boolean viewsBuilt;
-
-    /** 活跃居民 + 这一档的外观；只在快照/高度图/实体集合变化时重建。 */
-    private static View[] views = new View[0];
-
-    /** 俯瞰段额外画出来的「只有实体、快照里还没有」的人数（只用于统计对账）。 */
-    private static int entityViewCount;
-
-    /** 上一次扫到的实体居民 + 扫描时间 + 指纹（{@link #ENTITY_SCAN_MILLIS} 一次）。 */
-    private static List<AbstractResident> scannedResidents = List.of();
-    private static long scannedAt = Long.MIN_VALUE;
-    private static long scannedStamp = Long.MIN_VALUE;
-
-    /** 纸片批：一张贴图一批（皮肤 / 村民 / 铁盔甲）。 */
-    private static List<Batch> batches = List.of();
-
-    private static final Set<Integer> liveIds = new HashSet<>();
-    private static ClientLevel nearLevel;
-    private static long nearTick = Long.MIN_VALUE;
-    private static long nearStamp;
+    private static final ResidentSpritePositions POSITIONS = new ResidentSpritePositions();
+    private static final Set<Integer> NATIVE_DRAWN = new HashSet<>();
+    private static Set<Integer> cachedNative = Set.of();
+    private static long renderMillis;
+    private static float renderPartial;
+    private static final SpriteMotion.TickClock ANIMATION_CLOCK = new SpriteMotion.TickClock();
+    private static Map<Integer, ResidentSpritePositions.Entry> cachedRoster;
+    private static Map<Integer, ResidentSpritePositions.Live> cachedLive;
+    private static List<SimSnapshot.CityInfo> cachedCities;
+    private static List<SimSnapshot.PolityInfo> cachedPolities;
     private static boolean cachedOverview;
+    private static long nextLookTick;
+    private static View[] batchedViews;
+    private static ResidentSprites.Tile[] batchedTiles;
+    private static View[] views = new View[0];
+    private static int entityViewCount;
+    private static List<Batch> batches = List.of();
+    private static final Batch FAR_DOTS = new Batch(null);
+    private static Map<Integer, ResidentSpritePositions.Entry> dotRoster;
+    private static Map<Integer, ResidentSpritePositions.Live> dotLive;
+    private static int dotCap;
+    private static Set<Integer> cachedDotNative = Set.of();
 
     private ResidentRenderer() {}
+
+    @SubscribeEvent
+    public static void onRenderFrame(RenderFrameEvent.Pre event) {
+        NATIVE_DRAWN.clear();
+        renderMillis = Util.getMillis();
+        renderPartial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+    }
+
+    @SubscribeEvent
+    public static void onRenderLiving(RenderLivingEvent.Post<?, ?> event) {
+        if (event.getEntity() instanceof AbstractResident resident) NATIVE_DRAWN.add(resident.getId());
+    }
 
     // ---------------------------------------------------------------- 入口一：中档纸片（艺术缓冲）
 
@@ -344,16 +358,17 @@ public final class ResidentRenderer {
             releaseBatches();
             return;
         }
-        List<SimSnapshot.ResidentInfo> residents = snapshot.residents();
-        statActive = residents.size();
+        statActive = snapshot.residents().size();
 
         float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
-        ViewState.Snapshot view = ViewState.get().snapshot(Util.getMillis(), seamRadius);
+        long now = Util.getMillis();
+        ViewState.Snapshot view = ViewState.get().snapshot(now, seamRadius);
         boolean overview = view.progress() >= 1.0f;
 
-        ensureViews(snapshot, minecraft.level, overview, Util.getMillis(), camera.getPosition());
+        ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now);
+        ensureViews(snapshot, positions, overview);
         if (!overview) {
-            statNear = liveIds.size();
+            statNear = NATIVE_DRAWN.size();
             statActive = statNear + views.length;
         }
         statPlayerSkin = skinTotalPlayer;
@@ -381,17 +396,18 @@ public final class ResidentRenderer {
         overviewMinPixels = Math.min(overviewMinPixels, Math.max(OVERVIEW_MIN_PIXELS, OVERVIEW_MAX_PIXELS));
         float spriteMinPixels = overview ? overviewMinPixels : MID_MIN_PIXELS;
         // 已接管的居民不在纸片批中。满员时保留远处纸片，镜头脚下不再补画静止假人。
-        float nearRadius = overview ? -1.0f : Math.min(24.0f, pixelsPerBlock * PERSON_HEIGHT / NEAR_MIN_PIXELS);
+        float nearRadius = -1.0f;
         Vec3 cameraPos = camera.getPosition();
         if (!overview) {
             for (View resident : views) {
-                double dx = resident.x - cameraPos.x;
-                double dz = resident.z - cameraPos.z;
-                if (dx * dx + dz * dz < nearRadius * nearRadius) {
+                SpriteMotion.Point feet = resident.at(positions.seconds(), positions.partialTick());
+                double dx = feet.x() - cameraPos.x;
+                double dz = feet.z() - cameraPos.z;
+                if (nearRadius > 0.0f && dx * dx + dz * dz < nearRadius * nearRadius) {
                     statSkipped++;
                     continue;
                 }
-                double dy = resident.feetY - cameraPos.y;
+                double dy = feet.y() - cameraPos.y;
                 float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
                 statMid++;
                 if (dist >= MID_FAR_MIN_DIST) statMidFar++;
@@ -408,6 +424,8 @@ public final class ResidentRenderer {
         LAST_MODEL_VIEW.set(modelView);
         LAST_PROJECTION.set(projection);
         lastViews = views;
+        lastSeconds = positions.seconds();
+        lastPartialTick = positions.partialTick();
         lastCamX = cameraPos.x;
         lastCamY = cameraPos.y;
         lastCamZ = cameraPos.z;
@@ -421,10 +439,11 @@ public final class ResidentRenderer {
         lastFrameValid = true;
 
         if (enabled) {
+            prepareBillboards(minecraft, camera, modelView, projection, positions, nearRadius);
             // Item 384：光影启用时只挡中档纸片层（原版实体由实体渲染器独立处理）。
             if (!IrisCompat.active()) {
                 drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
-                        orthoPixelsPerBlock, spriteMinPixels);
+                        orthoPixelsPerBlock, spriteMinPixels, lockedCanvasDensity > 0.0f, positions);
             }
         }
     }
@@ -432,18 +451,19 @@ public final class ResidentRenderer {
     /** 纸片绘制：批已经按贴图分好，这里只设 uniform + 逐批画。 */
     private static void drawBillboards(Camera camera, Matrix4f modelView, Matrix4f projection,
                                        float pixelsPerBlock, float nearRadius, boolean overview,
-                                       float orthoPixelsPerBlock, float spriteMinPixels) {
+                                       float orthoPixelsPerBlock, float spriteMinPixels, boolean boardCanvas,
+                                       ResidentSpritePositions.Frame positions) {
         if (statMid == 0 || batches.isEmpty()) {
             return;
         }
-        ShaderInstance shader = SpriteShaders.shader();
+        ShaderInstance shader = SpriteShaders.residentShader();
         if (shader == null) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
         Vec3 cameraPos = camera.getPosition();
         float[] basis = new float[4];
-        SpriteMath.uprightBasis(camera.getYRot(), basis);
+        SpriteMath.uprightBasis(boardCanvas ? 180.0f : camera.getYRot(), basis);
         float yawCos = basis[3];
         float yawSin = -basis[2];
 
@@ -460,11 +480,10 @@ public final class ResidentRenderer {
             // 着色器剔除只看近景半径（近于 nearRadius 的交给真模型）；像素阈值不再是丢弃条件，
             // 一律由 MinSpritePixels 抬到可读尺寸继续画（Item 294）。
             shader.safeGetUniform("NearCullRadius").set(overview ? -1.0f : nearRadius);
-            shader.safeGetUniform("MinPixels").set(0.0f);
             shader.safeGetUniform("MinSpritePixels").set(spriteMinPixels);
             // 正交段按「一格投多少艺术像素」算，透视段留 0（着色器退回 /dist 公式）。
             shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoPixelsPerBlock);
-            shader.safeGetUniform("DebugMode").set(0.0f);
+            setMotionUniforms(shader, positions, 0.0f);
             for (Batch batch : batches) {
                 batch.draw(minecraft, modelView, projection, shader);
             }
@@ -475,127 +494,100 @@ public final class ResidentRenderer {
         }
     }
 
-    // ---------------------------------------------------------------- 外观分配（快照变化时）
+    private static ResidentSpritePositions.Frame sample(Minecraft minecraft, SimSnapshot snapshot, long now) {
+        return POSITIONS.frame(minecraft.level, snapshot, renderMillis == 0 ? now : renderMillis,
+                renderPartial, minecraft.isPaused());
+    }
 
-    /**
-     * 重建「活跃居民 → 世界坐标 + 外观」表与纸片顶点。触发条件：快照换了、高度图换了、
-     * 模型集刚重载、俯瞰段的实体居民集合/位置变了（量化后）。相机怎么转都不重建。
-     *
-     * <p>俯瞰段的数据是两路合并的：快照名册（服务端算好的活跃居民）+ 客户端相机附近的
-     * {@link AbstractResident} 实体。后者是「已经实体化、但快照里还没有」的人（例如指令召出来的），
-     * 少了这一路，镜头拉到俯瞰档时这些人会直接消失（实体被原版 64 格剔除规则掐掉，纸片又不认识他们）。</p>
-     */
-    private static void ensureViews(SimSnapshot snapshot, ClientLevel level,
-                                    boolean overview, long nowMillis, Vec3 cameraPos) {
-        long stamp = FarTerrainClient.heightmapStamp();
-        long entityStamp = overview ? refreshEntityScan(level, cameraPos, nowMillis) : nearMembership(level);
-        if (viewsBuilt && snapshot == cachedSnapshot && stamp == cachedHeightmapStamp
-                && cachedOverview == overview && entityStamp == cachedEntityStamp) {
-            return;
+    private static void setMotionUniforms(ShaderInstance shader, ResidentSpritePositions.Frame frame,
+                                          float dotSize) {
+        shader.safeGetUniform("MotionClock").set(frame.seconds(), frame.partialTick());
+        shader.safeGetUniform("DotSize").set(dotSize);
+    }
+
+    /** FAR 的居民点和纸片取同一份身份及轨迹。缩放改变点尺寸只改 uniform。 */
+    public static int drawFarDots(SimSnapshot snapshot, Matrix4f modelView, Matrix4f projection,
+                                  int footprint, int maxDots) {
+        Minecraft minecraft = Minecraft.getInstance();
+        ShaderInstance shader = SpriteShaders.residentShader();
+        if (!enabled || minecraft.level == null || shader == null) return 0;
+        ResidentSpritePositions.Frame frame = sample(minecraft, snapshot, Util.getMillis());
+        if (dotRoster != frame.roster() || dotLive != frame.live() || dotCap != maxDots
+                || !cachedDotNative.equals(NATIVE_DRAWN)) {
+            Builder builder = new Builder(null);
+            for (ResidentSpritePositions.Entry entry : frame.roster().values()) {
+                if (builder.quads >= maxDots) break;
+                ResidentSpritePositions.Live live = frame.live().get(entry.resident().id());
+                if (live != null && live.entity().getCityId() == entry.resident().cityId()) {
+                    if (!NATIVE_DRAWN.contains(live.entity().getId())) builder.dot(live.path(), true);
+                } else if (entry.path() != null) {
+                    builder.dot(entry.path(), false);
+                }
+            }
+            for (var entry : frame.live().entrySet()) {
+                if (builder.quads >= maxDots) break;
+                if (!frame.roster().containsKey(entry.getKey()) && !NATIVE_DRAWN.contains(entry.getValue().entity().getId())) {
+                    builder.dot(entry.getValue().path(), true);
+                }
+            }
+            FAR_DOTS.upload(builder);
+            dotRoster = frame.roster();
+            dotLive = frame.live();
+            cachedDotNative = Set.copyOf(NATIVE_DRAWN);
+            dotCap = maxDots;
         }
-        cachedSnapshot = snapshot;
-        cachedHeightmapStamp = stamp;
-        cachedEntityStamp = entityStamp;
+        setMotionUniforms(shader, frame, footprint * 0.5f);
+        FAR_DOTS.draw(minecraft, modelView, projection, shader);
+        return FAR_DOTS.quads;
+    }
+
+    private static void ensureViews(SimSnapshot snapshot, ResidentSpritePositions.Frame frame, boolean overview) {
+        long tick = Minecraft.getInstance().level.getGameTime();
+        if (cachedRoster == frame.roster() && cachedLive == frame.live() && cachedOverview == overview
+                && cachedNative.equals(NATIVE_DRAWN)
+                && snapshot.cities().equals(cachedCities) && snapshot.polities().equals(cachedPolities)
+                && tick < nextLookTick) return;
+        nextLookTick = tick + 20;
+        cachedRoster = frame.roster();
+        cachedLive = frame.live();
+        cachedCities = snapshot.cities();
+        cachedPolities = snapshot.polities();
         cachedOverview = overview;
-        viewsBuilt = true;
+        cachedNative = Set.copyOf(NATIVE_DRAWN);
 
         Map<Integer, CityLook> lookByCity = buildLooks(snapshot);
-        List<View> out = new ArrayList<>(snapshot.residents().size() + (overview ? scannedResidents.size() : 0));
-        Set<Integer> known = new HashSet<>();
-        for (SimSnapshot.ResidentInfo resident : snapshot.residents()) {
-            if (!overview && liveIds.contains(resident.id())) continue;
-            CityLook cityLook = lookByCity.get(resident.cityId());
-            if (cityLook == null) {
-                continue; // 城没了的人：不画
+        List<View> out = new ArrayList<>(frame.roster().size() + (overview ? frame.live().size() : 0));
+        for (ResidentSpritePositions.Entry entry : frame.roster().values()) {
+            SimSnapshot.ResidentInfo resident = entry.resident();
+            var live = frame.live().get(resident.id());
+            if (live != null && live.entity().getCityId() == resident.cityId()) {
+                if (!NATIVE_DRAWN.contains(live.entity().getId())) out.add(entityView(resident.id(), live));
+                continue;
             }
-            int groundY = FarTerrainClient.surfaceYAt((int) Math.floor(resident.x()), (int) Math.floor(resident.z()));
-            if (groundY < 0) {
-                continue; // 高度图还没到
-            }
-            float feetY = groundY + 1.0f + LIFT;
-            // 兵民分工由服务端定（前 troops 个人是 SOLDIER），客户端只照着画：士兵换成人形 + 铁甲
-            Look look = cityLook.forResident(resident.id(), resident.duty() == 1);
-            out.add(new View(resident.id(), resident.cityId(), (float) resident.x(), (float) resident.z(),
-                    feetY, look));
-            known.add(resident.id());
-        }
-        int entityOnly = 0;
-        if (overview) {
-            for (AbstractResident resident : scannedResidents) {
-                if (known.contains(resident.getResidentId())) {
-                    continue; // 快照里已经有这个人：按名册的位置画，不重复
-                }
-                out.add(entityView(resident));
-                entityOnly++;
+            CityLook city = lookByCity.get(resident.cityId());
+            if (city != null && entry.path() != null) {
+                out.add(new View(resident.id(), resident.cityId(), entry.path(),
+                        city.forResident(resident.id(), resident.duty() == ResidentDuty.SOLDIER.ordinal()), null));
             }
         }
-        entityViewCount = entityOnly;
+        entityViewCount = 0;
+        for (var entry : frame.live().entrySet()) {
+            if (frame.roster().containsKey(entry.getKey()) || NATIVE_DRAWN.contains(entry.getValue().entity().getId())) continue;
+            out.add(entityView(entry.getKey(), entry.getValue()));
+            entityViewCount++;
+        }
         skinTotalPlayer = 0;
-        skinTotalDefault = 0;
-        for (View view : out) {
-            if (view.look.playerSkin) {
-                skinTotalPlayer++;
-            } else {
-                skinTotalDefault++;
-            }
-        }
-        views = out.toArray(new View[0]);
-        if (enabled) {
-            rebuildBatches();
-        }
+        for (View view : out) if (view.look.playerSkin) skinTotalPlayer++;
+        skinTotalDefault = out.size() - skinTotalPlayer;
+        View[] next = out.toArray(View[]::new);
+        if (!java.util.Arrays.equals(views, next)) views = next;
     }
 
-    /** 实体id决定是否交给原版，走动和转身不需要重建纸片顶点。 */
-    private static long nearMembership(ClientLevel level) {
-        long tick = level.getGameTime();
-        if (level == nearLevel && tick == nearTick) return nearStamp;
-        nearLevel = level;
-        nearTick = tick;
-        long stamp = 17L;
-        liveIds.clear();
-        for (Entity entity : level.entitiesForRendering()) {
-            if (entity instanceof AbstractResident resident && !resident.isRemoved() && resident.getResidentId() > 0
-                    && liveIds.add(resident.getResidentId())) {
-                stamp = 31L * stamp + resident.getResidentId();
-            }
-        }
-        nearStamp = stamp;
-        return stamp;
-    }
-
-    private static long refreshEntityScan(ClientLevel level, Vec3 cameraPos,
-                                          long nowMillis) {
-        if (scannedStamp != Long.MIN_VALUE && nowMillis - scannedAt < ENTITY_SCAN_MILLIS) {
-            return scannedStamp;
-        }
-        scannedAt = nowMillis;
-        if (level == null) {
-            scannedResidents = List.of();
-            scannedStamp = Long.MIN_VALUE;
-            return scannedStamp;
-        }
-        AABB box = new AABB(cameraPos.x - ENTITY_SCAN_RADIUS, cameraPos.y - ENTITY_SCAN_RADIUS,
-                cameraPos.z - ENTITY_SCAN_RADIUS, cameraPos.x + ENTITY_SCAN_RADIUS,
-                cameraPos.y + ENTITY_SCAN_RADIUS, cameraPos.z + ENTITY_SCAN_RADIUS);
-        List<AbstractResident> found = level.getEntitiesOfClass(AbstractResident.class, box);
-        long stamp = 1123L;
-        for (AbstractResident resident : found) {
-            stamp = stamp * 31L + resident.getResidentId();
-            stamp = stamp * 31L + Math.round(resident.getX() / ENTITY_STAMP_STEP);
-            stamp = stamp * 31L + Math.round(resident.getY() / ENTITY_STAMP_STEP);
-            stamp = stamp * 31L + Math.round(resident.getZ() / ENTITY_STAMP_STEP);
-        }
-        scannedResidents = found;
-        scannedStamp = stamp;
-        return stamp;
-    }
-
-    /** 一个实体居民的纸片：外观只认 {@link RaceProfile} 与 {@link ResidentSkin}，和真身渲染器同源。 */
-    private static View entityView(AbstractResident resident) {
+    private static View entityView(int id, ResidentSpritePositions.Live live) {
+        AbstractResident resident = live.entity();
         Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid())
-                .forResident(resident.getResidentId(), resident.getDuty() == ResidentDuty.SOLDIER);
-        return new View(resident.getResidentId(), resident.getCityId(), (float) resident.getX(),
-                (float) resident.getZ(), (float) resident.getY() + LIFT, look);
+                .forResident(id, resident.getDuty() == ResidentDuty.SOLDIER);
+        return new View(id, resident.getCityId(), live.path(), look, resident);
     }
 
     private static Map<Integer, CityLook> buildLooks(SimSnapshot snapshot) {
@@ -611,7 +603,7 @@ public final class ResidentRenderer {
     /** 同城的属主皮肤只查一次，离线居民用和近景相同的名册编号。 */
     private record CityLook(RaceProfile race, ResidentSkin.Skin owner) {
         CityLook(RaceProfile race, String uuid) {
-            this(race, race.usesPlayerSkin() && !ResidentSkin.usesFallback(uuid) ? ResidentSkin.skin(uuid) : null);
+            this(race, race.usesPlayerSkin() && !ResidentSkin.usesFallback(uuid) ? ResidentSprites.boundSkin(uuid) : null);
         }
 
         Look forResident(int id, boolean armored) {
@@ -625,10 +617,46 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 纸片顶点
 
-    private static void rebuildBatches() {
+    private static void prepareBillboards(Minecraft minecraft, Camera camera, Matrix4f modelView, Matrix4f projection,
+                                          ResidentSpritePositions.Frame positions, float nearRadius) {
+        if (IrisCompat.active()) return;
+        SimSnapshot snapshot = SimClientState.snapshot();
+        boolean running = !minecraft.isPaused() && snapshot != null
+                && snapshot.phase() == SimSnapshot.PHASE_RUNNING && snapshot.speed() > 0;
+        double tick = minecraft.level.getGameTime() + (double) positions.partialTick();
+        ResidentSprites.beginFrame(minecraft.level, ANIMATION_CLOCK.advance(tick, running), camera.getYRot());
+        Vec3 eye = camera.getPosition();
+        ResidentSprites.Tile[] tiles = new ResidentSprites.Tile[views.length];
+        Vector4f clip = new Vector4f();
+        for (int i = 0; i < views.length; i++) {
+            View view = views[i];
+            SpriteMotion.Point feet = view.at(positions.seconds(), positions.partialTick());
+            double dx = feet.x() - eye.x, dz = feet.z() - eye.z;
+            if (nearRadius > 0.0f && dx * dx + dz * dz < nearRadius * nearRadius) continue;
+            clip.set(feet.x(), feet.y(), feet.z(), 1.0f).mul(modelView).mul(projection);
+            if (clip.w <= 0.0f || Math.abs(clip.x) > clip.w * 1.15f || Math.abs(clip.y) > clip.w * 1.15f) continue;
+            Look look = view.look;
+            tiles[i] = ResidentSprites.frame(view.id, feet.x(), feet.z(), look.texture, look.slim,
+                    look.skeleton, look.armored, view.entity, positions.partialTick());
+        }
+        if (batchedViews == views && java.util.Arrays.equals(batchedTiles, tiles)) return;
+        rebuildBatches(tiles);
+        batchedViews = views;
+        batchedTiles = tiles;
+    }
+
+    private static void rebuildBatches(ResidentSprites.Tile[] tiles) {
         Map<ResourceLocation, Builder> builders = new LinkedHashMap<>();
-        for (View view : views) {
-            drawParts(view, builders);
+        for (int i = 0; i < views.length; i++) {
+            View view = views[i];
+            ResidentSprites.Tile tile = tiles[i];
+            if (tile == null) {
+                drawParts(view, builders);
+            } else {
+                float p = PERSON_HEIGHT / 21.0f;
+                builders.computeIfAbsent(tile.texture(), Builder::new).quad(view.path, view.entity != null,
+                        -10 * p, 10 * p, -p, 23 * p, tile.u0(), tile.v0(), tile.u1(), tile.v1(), PERSON_HEIGHT);
+            }
         }
         List<Batch> next = new ArrayList<>(builders.size());
         for (Map.Entry<ResourceLocation, Builder> entry : builders.entrySet()) {
@@ -647,15 +675,12 @@ public final class ResidentRenderer {
     /** 一个人的纸片：往对应贴图的批里塞若干正面四边形（原版皮肤 UV 布局）。 */
     private static void drawParts(View view, Map<ResourceLocation, Builder> builders) {
         Look look = view.look;
-        float ax = view.x;
-        float ay = view.feetY;
-        float az = view.z;
         float blocks = PERSON_HEIGHT;
         Builder skin = builders.computeIfAbsent(look.texture, Builder::new);
-        skin.quad(ax, ay, az, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
+        skin.quad(view.path, view.entity != null, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
         Builder body = look.armored ? builders.computeIfAbsent(IRON_LAYER_1, Builder::new) : skin;
         Builder legs = look.armored ? builders.computeIfAbsent(IRON_LAYER_2, Builder::new) : skin;
-        body.quad(ax, ay, az, -0.25f, 0.25f, 0.65f, 1.35f, 20, 20, 28, 32, blocks);
+        body.quad(view.path, view.entity != null, -0.25f, 0.25f, 0.65f, 1.35f, 20, 20, 28, 32, blocks);
         boolean bone = look.skeleton && !look.armored;
         int arm = bone ? 2 : look.slim && !look.armored ? 3 : 4;
         int leg = bone ? 2 : 4;
@@ -663,15 +688,15 @@ public final class ResidentRenderer {
         int limbV = bone ? 18 : 20;
         float cuff = 0.25f + arm * 0.05f;
         float boot = 0.02f + leg * 0.055f;
-        body.quad(ax, ay, az, -cuff, -0.25f, 0.65f, 1.35f, armU, limbV, armU + arm, limbV + 12, blocks);
-        legs.quad(ax, ay, az, -boot, -0.02f, 0, 0.70f, leg, limbV, leg * 2, limbV + 12, blocks);
+        body.quad(view.path, view.entity != null, -cuff, -0.25f, 0.65f, 1.35f, armU, limbV, armU + arm, limbV + 12, blocks);
+        legs.quad(view.path, view.entity != null, -boot, -0.02f, 0, 0.70f, leg, limbV, leg * 2, limbV + 12, blocks);
         if (look.skeleton || look.armored) {
             // 32 像素高的经典贴图左右肢共用同一个区域。
-            body.quad(ax, ay, az, 0.25f, cuff, 0.65f, 1.35f, armU + arm, limbV, armU, limbV + 12, blocks);
-            legs.quad(ax, ay, az, 0.02f, boot, 0, 0.70f, leg * 2, limbV, leg, limbV + 12, blocks);
+            body.quad(view.path, view.entity != null, 0.25f, cuff, 0.65f, 1.35f, armU + arm, limbV, armU, limbV + 12, blocks);
+            legs.quad(view.path, view.entity != null, 0.02f, boot, 0, 0.70f, leg * 2, limbV, leg, limbV + 12, blocks);
         } else {
-            body.quad(ax, ay, az, 0.25f, cuff, 0.65f, 1.35f, 36, 52, 36 + arm, 64, blocks);
-            legs.quad(ax, ay, az, 0.02f, boot, 0, 0.70f, 20, 52, 24, 64, blocks);
+            body.quad(view.path, view.entity != null, 0.25f, cuff, 0.65f, 1.35f, 36, 52, 36 + arm, 64, blocks);
+            legs.quad(view.path, view.entity != null, 0.02f, boot, 0, 0.70f, 20, 52, 24, 64, blocks);
         }
     }
 
@@ -682,22 +707,6 @@ public final class ResidentRenderer {
         lastFrameValid = false;
     }
 
-    /**
-     * FAR 档像素点层用：相机附近扫到的实体型居民（名册里还没有的那些人，例如指令召出来的）。
-     *
-     * <p>FAR 档不走 {@link #frame}，所以 {@link #ensureViews} 不会替我们刷新实体扫描缓存；
-     * 这里按主相机自己刷一次，走的是同一个 {@link #refreshEntityScan}（同样 250 ms 限频）。
-     * 返回的清单由调用方按名册 id 去重，并受同一个顶点上限约束。</p>
-     */
-    public static List<AbstractResident> farEntityResidents() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null) {
-            return List.of();
-        }
-        Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
-        refreshEntityScan(minecraft.level, cameraPos, Util.getMillis());
-        return scannedResidents;
-    }
 
     private static void resetStats() {
         statActive = 0;
@@ -714,17 +723,23 @@ public final class ResidentRenderer {
     /** 换世界 / 重进时把批和缓存扔掉（下一次 frame 重建）。 */
     public static void reset() {
         releaseBatches();
+        ResidentSprites.reset();
+        nextLookTick = 0;
         views = new View[0];
-        cachedSnapshot = null;
-        cachedHeightmapStamp = Long.MIN_VALUE;
-        cachedEntityStamp = Long.MIN_VALUE;
-        viewsBuilt = false;
+        POSITIONS.reset();
+        NATIVE_DRAWN.clear();
+        cachedNative = Set.of();
+        cachedDotNative = Set.of();
+        ANIMATION_CLOCK.reset();
+        PixelDotLayer.reset();
+        cachedRoster = null;
+        cachedLive = null;
+        cachedCities = null;
+        cachedPolities = null;
+        dotRoster = null;
+        dotLive = null;
+        FAR_DOTS.release();
         entityViewCount = 0;
-        scannedResidents = List.of();
-        nearLevel = null;
-        liveIds.clear();
-        scannedAt = Long.MIN_VALUE;
-        scannedStamp = Long.MIN_VALUE;
         resetStats();
     }
 
@@ -733,29 +748,17 @@ public final class ResidentRenderer {
             batch.release();
         }
         batches = List.of();
+        batchedViews = null;
+        batchedTiles = null;
     }
 
     // ---------------------------------------------------------------- 数据结构
 
     private record Look(ResourceLocation texture, boolean slim, boolean skeleton, boolean armored, boolean playerSkin) {}
-    /** 活跃居民 + 世界坐标 + 外观（快照变化时重建，之后只读）。 */
-    private static final class View {
-        final int id;
-        final int cityId;
-        final float x;
-        final float z;
-        final float feetY;
-        final Look look;
-
-        View(int id, int cityId, float x, float z, float feetY, Look look) {
-            this.id = id;
-            this.cityId = cityId;
-            this.x = x;
-            this.z = z;
-            this.feetY = feetY;
-            this.look = look;
+    private record View(int id, int cityId, SpriteMotion.Path path, Look look, AbstractResident entity) {
+        SpriteMotion.Point at(float seconds, float partialTick) {
+            return path.at(entity == null ? seconds : partialTick);
         }
-
     }
 
     /** 一张贴图的纸片批。 */
@@ -775,14 +778,14 @@ public final class ResidentRenderer {
                 return;
             }
             int vertexCount = builder.vertices;
-            int stride = SpriteFormat.STRIDE;
+            int stride = SpriteFormat.RESIDENT_FORMAT.getVertexSize();
             ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * stride));
             ByteBufferBuilder indexBuilder = new ByteBufferBuilder(Math.max(1024, quads * 24));
             ByteBufferBuilder.Result vertexResult;
             ByteBufferBuilder.Result indexResult;
             try {
                 long pointer = vertexBuilder.reserve(vertexCount * stride);
-                for (int i = 0; i < vertexCount * SpriteFormat.FLOATS; i++) {
+                for (int i = 0; i < vertexCount * SpriteFormat.RESIDENT_FLOATS; i++) {
                     MemoryUtil.memPutFloat(pointer + i * 4L, builder.data[i]);
                 }
                 vertexResult = vertexBuilder.build();
@@ -798,7 +801,7 @@ public final class ResidentRenderer {
                 throw e;
             }
 
-            MeshData.DrawState drawState = new MeshData.DrawState(SpriteFormat.FORMAT,
+            MeshData.DrawState drawState = new MeshData.DrawState(SpriteFormat.RESIDENT_FORMAT,
                     vertexCount, quads * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
             MeshData mesh = new MeshData(vertexResult, drawState);
             VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
@@ -818,7 +821,9 @@ public final class ResidentRenderer {
                 return;
             }
             // 采样器名必须叫 SpriteMap（和 sprite.fsh 对上），理由见 FarSpriteRenderer
-            shader.setSampler(FarSpriteRenderer.SAMPLER, minecraft.getTextureManager().getTexture(textureId));
+            if (textureId != null) {
+                shader.setSampler(FarSpriteRenderer.SAMPLER, minecraft.getTextureManager().getTexture(textureId));
+            }
             buffer.bind();
             buffer.drawWithShader(modelView, projection, shader);
             VertexBuffer.unbind();
@@ -835,18 +840,18 @@ public final class ResidentRenderer {
 
     /** 纸片顶点攒批器：UV 按像素给（0..64），Position 是图内「右 / 上」（世界方向由着色器按相机 yaw 算）。 */
     private static final class Builder {
-        private float[] data = new float[SpriteFormat.FLOATS * 4 * 256];
+        private float[] data = new float[SpriteFormat.RESIDENT_FLOATS * 4 * 256];
         private int[] indices = new int[6 * 256];
         private int vertices;
         private int quads;
         private final int textureHeight;
 
         Builder(ResourceLocation texture) {
-            textureHeight = texture.equals(IRON_LAYER_1) || texture.equals(IRON_LAYER_2)
-                    || texture.equals(RaceProfile.SKELETON.texture()) ? 32 : SKIN_SIZE;
+            textureHeight = IRON_LAYER_1.equals(texture) || IRON_LAYER_2.equals(texture)
+                    || RaceProfile.SKELETON.texture().equals(texture) ? 32 : SKIN_SIZE;
         }
 
-        void quad(float ax, float ay, float az, float x0, float x1, float y0, float y1,
+        void quad(SpriteMotion.Path path, boolean live, float x0, float x1, float y0, float y1,
                   float u0, float v0, float u1, float v1, float blocks) {
             ensure(1);
             int base = vertices;
@@ -855,10 +860,10 @@ public final class ResidentRenderer {
             float nv0 = v0 / textureHeight;
             float nv1 = v1 / textureHeight;
             // TL / BL / BR / TR
-            vertex(base, x0, y1, nu0, nv0, ax, ay, az, blocks);
-            vertex(base + 1, x0, y0, nu0, nv1, ax, ay, az, blocks);
-            vertex(base + 2, x1, y0, nu1, nv1, ax, ay, az, blocks);
-            vertex(base + 3, x1, y1, nu1, nv0, ax, ay, az, blocks);
+            vertex(base, x0, y1, nu0, nv0, path, live, blocks);
+            vertex(base + 1, x0, y0, nu0, nv1, path, live, blocks);
+            vertex(base + 2, x1, y0, nu1, nv1, path, live, blocks);
+            vertex(base + 3, x1, y1, nu1, nv0, path, live, blocks);
 
             int indexBase = quads * 6;
             indices[indexBase] = base;
@@ -871,25 +876,35 @@ public final class ResidentRenderer {
             quads++;
         }
 
+        void dot(SpriteMotion.Path path, boolean live) {
+            quad(path, live, -1, 1, -1, 1, 0, 0, 0, 0, 1);
+        }
+
         private void vertex(int index, float right, float up, float u, float v,
-                            float ax, float ay, float az, float blocks) {
-            int offset = index * SpriteFormat.FLOATS;
+                            SpriteMotion.Path path, boolean live, float blocks) {
+            int offset = index * SpriteFormat.RESIDENT_FLOATS;
             data[offset] = right;
             data[offset + 1] = up;
-            data[offset + 2] = 0.0f;
+            data[offset + 2] = live ? -1.0f : path.endAt();
             data[offset + 3] = u;
             data[offset + 4] = v;
-            data[offset + 5] = ax;
-            data[offset + 6] = ay;
-            data[offset + 7] = az;
-            data[offset + 8] = blocks;
+            point(offset + 5, path.start(), blocks);
+            point(offset + 9, path.turn(), path.startAt());
+            point(offset + 13, path.end(), path.turnAt());
+        }
+
+        private void point(int at, SpriteMotion.Point point, float w) {
+            data[at] = point.x();
+            data[at + 1] = point.y();
+            data[at + 2] = point.z();
+            data[at + 3] = w;
         }
 
         private void ensure(int extraQuads) {
             int needVertices = (quads + extraQuads) * 4;
-            if (needVertices * SpriteFormat.FLOATS > data.length) {
+            if (needVertices * SpriteFormat.RESIDENT_FLOATS > data.length) {
                 int size = data.length;
-                while (needVertices * SpriteFormat.FLOATS > size) {
+                while (needVertices * SpriteFormat.RESIDENT_FLOATS > size) {
                     size *= 2;
                 }
                 data = java.util.Arrays.copyOf(data, size);
