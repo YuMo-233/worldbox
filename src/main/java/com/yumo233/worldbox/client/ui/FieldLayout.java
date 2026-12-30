@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.util.ArrayList;
 import java.util.List;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
 
@@ -128,5 +129,48 @@ record FieldLayout(int width, int height, int ledgerWidth, int controlsWidth, in
 
     int reportTop() {
         return stacked ? railTop : 38;
+    }
+
+    record LegendAndTools(Box legend, Box tools) {}
+
+    LegendAndTools strategicLegend(double w, double h, Box tools, List<Box> obstacles) {
+        var occupied = new ArrayList<>(obstacles);
+        occupied.add(tools);
+        Box slot = legend(w, h, occupied);
+        if (slot.claims(tools, 2)) {
+            var pair = legendWithNearTools(w, h, tools, obstacles);
+            if (pair != null) return pair;
+        }
+        return new LegendAndTools(slot, tools);
+    }
+
+    /** 底带放不下两块时，将图例贴到沙盘底边，九格栏向上让出整行。 */
+    private LegendAndTools legendWithNearTools(double w, double h, Box tools, List<Box> obstacles) {
+        w = Math.ceil(w);
+        h = Math.ceil(h);
+        int gap = GodPanelLayout.GAP;
+        double bottom = height - gap - h;
+        double toolRight = width - gap - tools.w();
+        for (double legendX : new double[]{width - 6 - w, 6}) {
+            Box legend = new Box(legendX, bottom, w, h);
+            if (legendX < gap || legend.right() > width - gap || bottom < reportTop()
+                    || obstacles.stream().anyMatch(box -> legend.claims(box, gap))) continue;
+            for (double toolX : new double[]{tools.x(), toolRight, gap}) {
+                if (toolX < gap || toolX > toolRight) continue;
+                double y = Math.min(tools.y(), Math.floor(legend.y() - gap - tools.h()));
+                Box candidate = new Box(toolX, y, tools.w(), tools.h());
+                // 向上找最近的无碰撞位置，每轮至少越过一块障碍。
+                for (int i = 0; i < obstacles.size(); i++) {
+                    double next = candidate.y();
+                    for (Box box : obstacles) {
+                        if (candidate.claims(box, gap)) next = Math.min(next, box.y() - gap - tools.h());
+                    }
+                    if (next == candidate.y()) break;
+                    candidate = new Box(toolX, Math.floor(next), tools.w(), tools.h());
+                }
+                if (candidate.y() >= railTop) return new LegendAndTools(legend, candidate);
+            }
+        }
+        return null;
     }
 }

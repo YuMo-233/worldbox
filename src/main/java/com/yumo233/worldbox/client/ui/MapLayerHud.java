@@ -95,20 +95,31 @@ public final class MapLayerHud {
 
     /** 等王座、选择框、工具箱和通知在同一 tick 完成显隐再读占位。 */
     static void placeLegend() {
-        if (doc == null || !doc.isActive()) return;
-        Element root = doc.getElementById("maplayer");
-        if (root == null) return;
-        var rect = root.getBoundingClientRect();
-        if (rect == null || rect.width <= 0 || rect.height <= 0) return;
+        Element root = doc == null || !doc.isActive() ? null : doc.getElementById("maplayer");
+        var rect = root == null ? null : EndingHud.toBox(root.getBoundingClientRect());
+        if (rect == null) {
+            GodPanel.placeNearTools(null, null);
+            return;
+        }
         var size = doc.getViewportSize();
         var layout = FieldLayout.measure((int) Math.round(size.width()), (int) Math.round(size.height()));
-        var obstacles = EndingHud.toastBlockers();
+        var nearTools = GodPanel.nearToolsFootprint();
+        boolean strategicNear = nearTools != null && MapLayerMode.current() == MapLayerMode.STRATEGIC;
+        if (!strategicNear) GodPanel.placeNearTools(null, null);
+        var obstacles = EndingHud.toastBlockers(!strategicNear);
         var dock = GodPanel.openDockFootprint();
         if (dock != null) obstacles.add(dock);
         addObstacle(obstacles, AchievementToast.rootBox());
         addObstacle(obstacles, EndingPanel.rootBox());
         addObstacle(obstacles, EventLogPanel.rootBox());
-        var slot = layout.legend(rect.width, rect.height, obstacles);
+        GodPanelLayout.Box slot;
+        if (strategicNear) {
+            var pair = layout.strategicLegend(rect.w(), rect.h(), nearTools, obstacles);
+            GodPanel.placeNearTools(nearTools, pair.tools());
+            slot = pair.legend();
+        } else {
+            slot = layout.legend(rect.w(), rect.h(), obstacles);
+        }
         setInline(root, "right", Math.round(layout.width() - slot.right()) + "px");
         setInline(root, "bottom", Math.round(layout.height() - slot.bottom()) + "px");
     }

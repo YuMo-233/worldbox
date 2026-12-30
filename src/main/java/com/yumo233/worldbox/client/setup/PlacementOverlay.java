@@ -300,6 +300,23 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         if (PlacementConfirmHud.auiAvailable()) {
             return;
         }
+        drawFallback(minecraft, graphics);
+    }
+
+    /** 回执层先画。按当前窗口、文案折行和名牌求同一帧的占位，不能沿用上一帧的按钮位置。 */
+    public static PlacementHudLayout.Box placementBox(Minecraft minecraft) {
+        if (!SetupClientState.selecting()) {
+            return null;
+        }
+        if (!PlacementConfirmHud.auiAvailable()) {
+            return drawFallback(minecraft, null);
+        }
+        var root = PlacementConfirmHud.rootBox();
+        return root == null ? null : new PlacementHudLayout.Box(root.x, root.y, root.width, root.height);
+    }
+
+    /** graphics 为空时只量版面，不碰按钮命中。 */
+    private static PlacementHudLayout.Box drawFallback(Minecraft minecraft, GuiGraphics graphics) {
         int guiWidth = minecraft.getWindow().getGuiScaledWidth();
         int guiHeight = minecraft.getWindow().getGuiScaledHeight();
         boolean preview = PlacementConfirm.previewing();
@@ -342,10 +359,14 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         double resolved = PlacementHudLayout.resolveBottom(guiWidth, guiHeight, panelWidth, blockHeight,
                 PlacementHudLayout.plateBoxes(NameplateOverlay.published()), PlacementHudLayout.FALLBACK_BLOCK_BOTTOM);
         int shift = (int) Math.round(PlacementHudLayout.FALLBACK_BLOCK_BOTTOM - resolved); // 正 = 整块往上挪
+        int boxLeft = (guiWidth - panelWidth) / 2;
+        var box = new PlacementHudLayout.Box(boxLeft, blockTop + shift, panelWidth, blockHeight);
+        if (graphics == null) {
+            return box;
+        }
         // 按钮命中读 fallback*Rect，它只认一个位移量：折行长高与名牌让位一起加进去
         PlacementConfirmHud.setFallbackShift(shift - extraUp);
 
-        int boxLeft = (guiWidth - panelWidth) / 2;
         graphics.fill(boxLeft, blockTop + shift, boxLeft + panelWidth, blockBottom + shift, 0x90000000);
         for (int i = 0; i < hintLines.size(); i++) {
             String line = hintLines.get(i);
@@ -364,6 +385,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
             drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackCancelRect(guiWidth, guiHeight),
                     HudText.tr("worldbox.hud.place.cancel"), true, false);
         }
+        return box;
     }
 
     private static void drawFallbackButton(GuiGraphics graphics, Minecraft minecraft,

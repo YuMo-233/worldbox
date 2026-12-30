@@ -115,6 +115,8 @@ public final class GodPanel {
      * 否则面板明明在屏幕中间，{@link #tap} 却在左上角那片虚空里找格子，真人和脚本都点不中。
      */
     private static Box lastPlaced;
+    private static Box nearToolsDefault;
+    private static Box nearToolsOverride;
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
     /** Item 249：当前这一份快照上「上帝能力段」该不该出现（= 有 HUD 且有上帝权限）。
@@ -224,6 +226,8 @@ public final class GodPanel {
         }
         // 结算只暂停工具的显示和命中，保留选中分类、折叠与钉住状态。
         if (EndingPanel.available()) {
+            nearToolsDefault = null;
+            nearToolsOverride = null;
             if (attached && doc != null && doc.isActive()) {
                 setHidden(doc.getElementById("god"), true);
                 setHidden(doc.getElementById("god-strip"), true);
@@ -326,12 +330,11 @@ public final class GodPanel {
             return false;
         }
         // Item 299：选中能力只是「拿起来」，不立刻执行——进入瞄准态，等左键落点（右键取消）。
-        boolean changed = selectKind(selected, "key", index);
-        String name = HudText.tr("worldbox.god.action." + kindKey(id));
-        // 主人定的口径：按数字键换能力时在快捷栏上方把能力名闪出来，2 秒内淡出
-        NAME_BAR.show(name, Util.getMillis());
-        WorldBoxMod.LOGGER.info("[worldbox] [god-toast] slot={} name={}", index + 1, name);
-        return changed;
+        return selectKind(selected, "key", index);
+    }
+
+    private static boolean citySelected() {
+        return SimClientState.selectedKind() == SimSnapshot.SELECT_CITY && SimClientState.selectedId() > 0;
     }
 
     /**
@@ -344,9 +347,18 @@ public final class GodPanel {
      * @return 选中态有没有真的变
      */
     private static boolean selectKind(GodActionKind kind, String source, int slotIndex) {
+        GodSelection.Result result = GodSelection.select(kind, citySelected());
+        if (result == GodSelection.Result.BLOCKED) {
+            message = HudText.tr("worldbox.god.tools.need_city");
+            messageOk = false;
+            LOGGER.info("[worldbox] [god-blocked] id={} source={} reason=need_city", kind.id(), source);
+            return false;
+        }
+        message = "";
+        messageOk = true;
         tray = Tray.POWERS;
         if (!source.equals("panel")) allTools = false;
-        boolean changed = GodSelection.select(kind.id());
+        boolean changed = result == GodSelection.Result.CHANGED;
         boolean groupSwitch = kind.group() != activeGroup;
         if (groupSwitch) {
             activeGroup = kind.group();
@@ -360,6 +372,11 @@ public final class GodPanel {
         int slot = slotIndex >= 0 ? slotIndex + 1 : slotOf(kind.id());
         WorldBoxMod.LOGGER.info("[worldbox] [god-select] id={} group={} slot={} source={} changed={}",
                 kind.id(), kind.group().name(), slot, source, changed ? 1 : 0);
+        if (source.equals("key")) {
+            String name = HudText.tr("worldbox.god.action." + kindKey(kind.id()));
+            NAME_BAR.show(name, Util.getMillis());
+            WorldBoxMod.LOGGER.info("[worldbox] [god-toast] slot={} name={}", slot, name);
+        }
         return changed;
     }
 
@@ -396,6 +413,35 @@ public final class GodPanel {
     /** 从开始打开到完全收起，给标题按钮和工具保留完整空间。 */
     static Box openDockFootprint() {
         return dockTargetOpen || dockProgress > 0.0 ? dockFootprint() : null;
+    }
+
+    /** 九格栏及其上方回话的默认占位，用与命中框相同的落点。 */
+    static Box nearToolsFootprint() {
+        if (!visible() || nearToolsDefault == null || fullPanel()) return null;
+        var msg = doc.getElementById("god-msg");
+        var root = doc.getElementById("god");
+        Box base = nearToolsDefault;
+        if (root == null || msg == null || msg.getClassList().contains("wb-hidden")) return base;
+        Box measuredRoot = EndingHud.toBox(root.getBoundingClientRect());
+        Box measuredMsg = EndingHud.toBox(msg.getBoundingClientRect());
+        if (measuredRoot == null || measuredMsg == null) return base;
+        double overhang = Math.max(0, measuredRoot.y() - measuredMsg.y());
+        return new Box(base.x(), base.y() - overhang, base.w(), base.h() + overhang);
+    }
+
+    static void placeNearTools(Box footprint, Box slot) {
+        if (nearToolsDefault == null || !visible() || fullPanel()) return;
+        var root = doc.getElementById("god");
+        if (root == null) return;
+        var base = nearToolsDefault;
+        nearToolsOverride = slot == null || slot.equals(footprint) ? null
+                : new Box(slot.x(), base.y() + slot.y() - footprint.y(),
+                base.w(), base.h());
+        Box placed = nearToolsOverride == null ? base : nearToolsOverride;
+        if (placed.equals(lastPlaced)) return;
+        lastPlaced = placed;
+        writePlacement(root, placed, (int) Math.round(doc.getViewportSize().height()));
+        cacheBoxes(false, godActions);
     }
 
     /** 面板根元素可见没（显隐判据的证据行，门禁读它）。 */
@@ -567,6 +613,10 @@ public final class GodPanel {
             placed = GodPanelLayout.placeBeside(viewportWidth, viewportHeight, rect.width, rect.height,
                     GodPanelLayout.inventory(viewportWidth, viewportHeight));
         }
+        Box base = godActions && !fullPanel() ? placed : null;
+        if (base == null || !base.equals(nearToolsDefault)) nearToolsOverride = null;
+        nearToolsDefault = base;
+        if (nearToolsOverride != null) placed = nearToolsOverride;
         // 先记下落点：命中框（cacheBoxes）与悬停都要按这个位置平移，不能等 inline 样式生效
         lastPlaced = placed;
         String key = (isInventoryOverlay(Minecraft.getInstance()) ? "i" : "n") + viewportWidth + "x" + viewportHeight
@@ -578,6 +628,10 @@ public final class GodPanel {
             return;
         }
         placementKey = fullKey;
+        writePlacement(root, placed, viewportHeight);
+    }
+
+    private static void writePlacement(Element root, Box placed, int viewportHeight) {
         // 位置一变，上一帧的命中框就全过期了：把去抖指纹清零，让 cacheBoxes 重新打一组，
         // 云端脚本读到的才不是平移前那套坐标（不然点了就落空）。
         boxesDump = "";
@@ -611,6 +665,8 @@ public final class GodPanel {
         }
         doc = null;
         attached = false;
+        nearToolsDefault = null;
+        nearToolsOverride = null;
         generation = -1L;
         BOXES.clear();
         boxesDump = "";
@@ -673,7 +729,7 @@ public final class GodPanel {
         if (root != null) {
             root.getClassList().remove("wb-hidden");
         }
-        boolean citySelected = snapshot.selectedKind() == SimSnapshot.SELECT_CITY;
+        boolean citySelected = citySelected();
         // ── 视角段决定画什么（主人定的口径）──
         // 3D（近景）段：只画 9 格快捷栏；沙盒俯瞰段：画完整面板（分类 tab + 全部按钮 + 回话）。
         // 以前没有这道门控，3D 下面板看得见却点不到（输入层只认俯瞰段），是个真陷阱。
@@ -683,7 +739,7 @@ public final class GodPanel {
         refreshMode(full, godActions);
         if (godActions) {
             // 快捷栏永远要刷（它同时维护 slotIds 与默认选中）；完整版出来时由 refreshMode 藏起来
-            refreshHotbar(snapshot);
+            refreshHotbar(snapshot, citySelected);
         }
         if (godActions && full) {
             refreshVisibility(citySelected);
@@ -967,7 +1023,7 @@ public final class GodPanel {
      * <p>快照空表时（服务端还没填过）格子保持空格，并把选中夹到有效范围内；服务端按世界种子
      * 初填后这一 tick 就填满，不用客户端自己造随机。</p>
      */
-    private static void refreshHotbar(SimSnapshot snapshot) {
+    private static void refreshHotbar(SimSnapshot snapshot, boolean citySelected) {
         List<String> recents = snapshot.godRecents() == null ? List.of() : snapshot.godRecents();
         if (recents.size() > GodRecents.SLOTS) {
             recents = recents.subList(0, GodRecents.SLOTS);
@@ -976,7 +1032,7 @@ public final class GodPanel {
         // Item 363：选中态只有一份（GodSelection）。最近用过的那一格默认算选中，
         // 开局 / 刷新后快捷栏不至于 9 格全灭；选中别处时这里不动它（三处同步靠这一份）。
         if (GodSelection.selected().isEmpty() && !slotIds.isEmpty()) {
-            GodSelection.select(slotIds.get(0));
+            GodSelection.select(GodActionKind.fromId(slotIds.get(0)), citySelected);
         }
         for (int i = 0; i < GodRecents.SLOTS; i++) {
             Element slot = doc.getElementById("god-slot-" + i);
@@ -995,7 +1051,9 @@ public final class GodPanel {
             } else {
                 slot.getClassList().remove("wb-god-slot-empty");
             }
-            setSlotIcon(i, id.isEmpty() ? null : GodActionKind.fromId(id));
+            GodActionKind kind = id.isEmpty() ? null : GodActionKind.fromId(id);
+            toggleClass(slot, "wb-god-cell-off", kind != null && !GodSelection.available(kind, citySelected));
+            setSlotIcon(i, kind);
         }
     }
 
@@ -1130,7 +1188,7 @@ public final class GodPanel {
             } else {
                 cell.getClassList().remove("wb-god-cell-on");
             }
-            if (kind.needsCity() && !citySelected) {
+            if (!GodSelection.available(kind, citySelected)) {
                 cell.getClassList().add("wb-god-cell-off");
             } else {
                 cell.getClassList().remove("wb-god-cell-off");
@@ -1358,11 +1416,8 @@ public final class GodPanel {
         if (id.startsWith("god-brush-a-")) return HudText.tr("worldbox.god.brush.height", id.substring(12));
         if (id.equals(BRUSH_CUSTOM_ID)) return HudText.tr("worldbox.god.brush.customTip");
         GodActionKind kind = GodActionKind.fromHtmlId(id);
-        if (kind != null && kind.needsCity()) {
-            SimSnapshot snapshot = SimClientState.snapshot();
-            if (snapshot != null && snapshot.selectedKind() != SimSnapshot.SELECT_CITY) {
-                return HudText.tr("worldbox.god.tools.need_city");
-            }
+        if (kind != null && !GodSelection.available(kind, citySelected())) {
+            return HudText.tr("worldbox.god.tools.need_city");
         }
         return null;
     }
@@ -1959,7 +2014,5 @@ public final class GodPanel {
         // Item 363：点能力格 = 改「当前选中的能力」，详细面板 / 快捷栏 / 背包面板三处一起亮
         selectKind(kind, id.startsWith("god-slot-") ? "slot" : "panel",
                 id.startsWith("god-slot-") ? slotIndexOf(id) : -1);
-        message = "";
-        messageOk = true;
     }
 }

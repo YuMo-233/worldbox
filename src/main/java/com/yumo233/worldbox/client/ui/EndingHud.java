@@ -255,6 +255,10 @@ public final class EndingHud {
      * 提示不看它就会直接压上去。只有单向依赖，不会成环。</p>
      */
     public static List<GodPanelLayout.Box> toastBlockers() {
+        return toastBlockers(true);
+    }
+
+    static List<GodPanelLayout.Box> toastBlockers(boolean includeTools) {
         List<GodPanelLayout.Box> out = new ArrayList<>(blockers());
         // 聊天提示条高度会随引擎状态和缩放变化，只读当前可见区域。
         for (Document doc : Document.getAll()) {
@@ -269,7 +273,7 @@ public final class EndingHud {
         }
         GodPanelLayout.Box royal = toBox(RoyalHud.activeBox());
         if (royal != null) out.add(royal);
-        if (GodPanel.visible()) {
+        if (includeTools && GodPanel.visible()) {
             // 分类和钉住都在底板内，回话和快捷栏名称可能超出底板。
             Document tools = GodPanel.document();
             for (String id : List.of("god", "god-strip", "god-msg", "god-name")) {

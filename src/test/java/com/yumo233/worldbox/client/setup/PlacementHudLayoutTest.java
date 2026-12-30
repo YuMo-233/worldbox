@@ -136,6 +136,50 @@ class PlacementHudLayoutTest {
     }
 
     @Test
+    @DisplayName("进场三行回执避开选点说明和两颗按钮，战报下方的短行让开城牌")
+    void entryReceiptsClearPlacement() {
+        // 854×480 二档和 1280×720 三档都是 427×240 GUI。矩形含回执底衬。
+        Box panel = new Box(103.5, 161, 220, 75);
+        Box confirm = new Box(166.5, 206, 44, 24);
+        Box cancel = new Box(216.5, 206, 44, 24);
+        Box stack = new Box(2, 202, 418, 32);
+        List<Box> plates = List.of(new Box(74, 127, 74, 16), new Box(180, 146, 72, 13));
+        assertTrue(stack.overlaps(confirm) && stack.overlaps(cancel));
+        Box moved = PlacementHudLayout.receiptStack(stack, panel, 103, plates);
+        assertTrue(moved.y() > 101 && moved.bottom() < panel.y());
+        int[] widths = {418, 343, 190};
+        for (int i = 0; i < widths.length; i++) {
+            Box row = new Box(moved.x(), moved.y() + i * 10, widths[i], 12);
+            int left = PlacementHudLayout.receiptLeft(row, 427, plates);
+            Box placed = row.moved(left - row.x(), 0);
+            assertTrue(placed.x() >= 0 && placed.right() <= 427);
+            assertNull(PlacementHudLayout.firstOverlap(placed, plates));
+            assertFalse(placed.overlaps(panel) || placed.overlaps(confirm) || placed.overlaps(cancel));
+        }
+    }
+
+    @Test
+    @DisplayName("窗口和回执行数变化时重算，未撞框和退出选点时保持原位")
+    void receiptPositionFollowsCurrentViewportAndRows() {
+        for (int[] viewport : new int[][] {{427, 240}, {640, 360}, {320, 240}, {427, 240}}) {
+            int width = viewport[0], height = viewport[1];
+            for (int rows = 3; rows > 0; rows--) {
+                int h = rows * 10 + 2;
+                Box stack = new Box(2, height - 6 - h, width - 4, h);
+                Box fallback = PlacementHudLayout.panelBox(width, height, 220, 63, 8);
+                Box moved = PlacementHudLayout.receiptStack(stack, fallback, 101, List.of());
+                assertTrue(moved.y() >= 0 && moved.bottom() < fallback.y());
+                assertEquals(h, moved.height(), 0.001);
+                Box high = PlacementHudLayout.panelBox(width, height, 220, 75, 52);
+                assertEquals(stack, PlacementHudLayout.receiptStack(stack, high, 101, List.of()));
+                assertEquals(stack, PlacementHudLayout.receiptStack(stack, null, 101, List.of()));
+                Box shortLine = new Box(2, height - 18, 40, 12);
+                assertEquals(shortLine, PlacementHudLayout.receiptStack(shortLine, fallback, 101, List.of()));
+            }
+        }
+    }
+
+    @Test
     @DisplayName("名牌条目 → 屏幕矩形：宽高非正的条目丢掉，坐标原样搬")
     void plateBoxesMapsEntries() {
         NameplateTextLayout.Entry city = new NameplateTextLayout.Entry(0, "云起城", 12, 0, "", true, 0, 148,

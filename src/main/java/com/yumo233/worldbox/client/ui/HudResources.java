@@ -13,6 +13,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Function;
 
+import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.loader.ClientLoader;
 
 import net.neoforged.fml.loading.FMLPaths;
@@ -27,7 +28,7 @@ import com.yumo233.worldbox.WorldBoxMod;
  *
  * <p>图标只存一份：{@code assets/worldbox/textures/gui/icons/*.png} 既是 MC 纹理管理器给
  * 世界名牌加载的图，也在这里复制成 AUI 页面能 {@code <img src>} 的文件。图都是 72×72 的
- * 高清 Twemoji（CC-BY 4.0，见 {@code docs/reports/nameplate-hd.md}），按目标尺寸缩着画。</p>
+ * 原创像素图（绘图源在 {@code tools/paint_worldbox_icons.py}），按目标尺寸缩着画。</p>
  */
 public final class HudResources {
 
@@ -105,10 +106,20 @@ public final class HudResources {
     private static final List<String> ICON_NAMES = List.of(
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
             "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
+            "grip", "caret-down", "caret-up",
             // Item 245：上帝面板 12 个能力图标（GodActionKind#iconName 生成同样的名字）
             "god-sculpt-raise", "god-sculpt-lower", "god-sculpt-flatten", "god-sculpt-undo",
             "god-settle", "god-order-expand", "god-order-attack", "god-disaster-fire",
             "god-disaster-plague", "god-disaster-quake", "god-view-god-on", "god-view-god-off");
+
+    /** 开合图标独立于翻译文本，避免每帧重新加载相同的图片。 */
+    static void updateCaret(Element icon, boolean open) {
+        if (icon == null) return;
+        String src = open ? "/worldbox/icons/caret-up.png" : "/worldbox/icons/caret-down.png";
+        if (!src.equals(icon.getAttribute("src"))) {
+            icon.setAttribute("src", src);
+        }
+    }
 
     /** 种族数据（相对 {@code apricity/worldbox/races/}）。 */
     private static final List<String> RACE_FILES = List.of("human.json", "zombie.json", "skeleton.json",

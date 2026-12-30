@@ -129,6 +129,39 @@ public final class PlacementHudLayout {
         return bottom;
     }
 
+    /** 回执（含底衬）撞上选点框才上移。优先放在名牌上方，战报与选点框之间挤不下时保选点。 */
+    public static Box receiptStack(Box stack, Box panel, double upperHudBottom, List<Box> plates) {
+        if (!stack.overlaps(panel)) {
+            return stack;
+        }
+        double ceiling = Math.ceil(upperHudBottom);
+        double top = Math.max(VIEWPORT_PAD, Math.floor(panel.y()) - PLATE_GAP - stack.height());
+        Box moved = stack.moved(0, top - stack.y());
+        for (int step = 0; step < SHIFT_LIMIT && moved.y() > ceiling; step++) {
+            Box hit = firstOverlap(moved, plates);
+            if (hit == null) {
+                break;
+            }
+            top = Math.max(ceiling, Math.floor(hit.y()) - PLATE_GAP - stack.height());
+            moved = stack.moved(0, top - stack.y());
+        }
+        return moved;
+    }
+
+    /** 战报与名牌之间放不下整叠时，短行若能完整放在牌右侧，就不盖住牌。 */
+    public static int receiptLeft(Box row, int guiWidth, List<Box> plates) {
+        Box moved = row;
+        Box hit;
+        while ((hit = firstOverlap(moved, plates)) != null) {
+            double left = Math.ceil(hit.right()) + PLATE_GAP;
+            if (left + row.width() > guiWidth - VIEWPORT_PAD) {
+                return (int) row.x();
+            }
+            moved = row.moved(left - row.x(), 0);
+        }
+        return (int) moved.x();
+    }
+
     /** 与这个矩形相交的第一块名牌；不相交返回 null。 */
     public static Box firstOverlap(Box box, List<Box> plates) {
         if (box == null || plates == null) {
