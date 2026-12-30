@@ -1,0 +1,157 @@
+name: 907 控件云端复验
+
+on:
+  push:
+    branches:
+      - YuMo-233/field907-controls765
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建与定向单测
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出本轮分支
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 准备 Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: 准备共用依赖
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+          export VB_RUN_DIR="$GITHUB_WORKSPACE/run"
+          export VB_OUT_DIR="$GITHUB_WORKSPACE/build/controls765"
+          bash ci/visual/scenario/worldbox/prep-yumoai.sh
+      - name: assemble
+        id: assemble
+        run: |
+          set +e
+          ./gradlew assemble --console=plain 2>&1 | tee build/controls765-assemble.log
+          rc=${PIPESTATUS[0]}
+          echo "exit=$rc" | tee -a build/controls765-assemble.log
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: 定向 God 单测
+        id: tests
+        run: |
+          set +e
+          ./gradlew test --tests '*GodSelectionTest' --tests '*GodIconAssetTest' --tests '*GodPanelLayoutTest' --console=plain 2>&1 | tee build/controls765-test.log
+          rc=${PIPESTATUS[0]}
+          echo "exit=$rc" | tee -a build/controls765-test.log
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: 双重检查同一 JAR
+        id: jar
+        run: |
+          set +e
+          mkdir -p build/controls765/junit
+          jar="build/libs/worldbox-1.0.0.jar"
+          if [ ! -f "$jar" ]; then
+            echo '缺少 build/libs/worldbox-1.0.0.jar' | tee build/controls765/jar-check.log
+            echo 'rc=1' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha256sum "$jar" | tee build/controls765/jar-sha256.txt
+          echo "source=$(git rev-parse HEAD)" | tee build/controls765/jar-check.log
+          echo '--- tools/test_worldbox_icons.py --jar ---' | tee -a build/controls765/jar-check.log
+          python3 -B -X utf8 tools/test_worldbox_icons.py --jar "$jar" 2>&1 | tee -a build/controls765/jar-check.log
+          first=${PIPESTATUS[0]}
+          echo '--- 独立资源和类接线检查 ---' | tee -a build/controls765/jar-check.log
+          python3 -B - "$jar" <<'PY' 2>&1 | tee -a build/controls765/jar-check.log
+          from pathlib import Path
+          from zipfile import ZipFile
+          import subprocess, sys
+          root=Path("src/main/resources")
+          jar=Path(sys.argv[1])
+          icons="assets/worldbox/textures/gui/icons/"
+          hud="worldbox/pages/hud/"
+          tracked=subprocess.check_output(["git","ls-files",str(root/icons),str(root/hud)],text=True).splitlines()
+          tracked=[Path(x).relative_to(root).as_posix() for x in tracked]
+          if sum(x.startswith(icons) for x in tracked)!=62 or sum(x.startswith(hud) for x in tracked)!=15: raise SystemExit("资源清单不是 62 图标 / 15 HUD")
+          extras=[f"assets/worldbox/textures/sprites/{i}{s}" for i in ("house","tree","castle") for s in (".png",".png.mcmeta")]
+          extras += ["assets/worldbox/font/diplomacy_icons.json","assets/worldbox/textures/font/diplomacy_icons.png","assets/worldbox/lang/zh_cn.json","assets/worldbox/lang/en_us.json"]
+          expected={x:(root/x).read_bytes() for x in tracked+extras}
+          classes={
+              "com/yumo233/worldbox/client/ui/GodPanel.class":(b"[god-blocked]",b"GodSelection$Result"),
+              "com/yumo233/worldbox/client/ui/GodSelection.class":(b"BLOCKED",b"UNCHANGED"),
+              "com/yumo233/worldbox/client/ui/GodSelection$Result.class":(b"BLOCKED",b"CHANGED"),
+              "com/yumo233/worldbox/client/ui/AuiHud.class":(b"ctl-speed-caret",b"updateCaret"),
+              "com/yumo233/worldbox/client/ui/GameSetupScreen.class":(b"ui-advanced-caret",b"updateCaret"),
+              "com/yumo233/worldbox/client/ui/HudResources.class":(b"grip",b"caret-down.png",b"caret-up.png"),
+          }
+          with ZipFile(jar) as z:
+              names=z.namelist()
+              for n,b in expected.items():
+                  if names.count(n)!=1 or z.read(n)!=b: raise SystemExit("缺失或不符 "+n)
+              for n,markers in classes.items():
+                  if names.count(n)!=1 or not all(m in z.read(n) for m in markers): raise SystemExit("类接线不符 "+n)
+              if b"diplomacy_icons" not in z.read("com/yumo233/worldbox/sim/SimHost.class"): raise SystemExit("公告字体接线缺失")
+          print("第二套 JAR 检查通过",len(expected),"资源",len(classes),"类")
+          PY
+          second=${PIPESTATUS[0]}
+          cp "$jar" build/controls765/junit/worldbox-1.0.0.jar
+          mkdir -p build/controls765/junit/xml
+          cp -a build/test-results/test/. build/controls765/junit/xml/ 2>/dev/null || true
+          python3 -B - build/test-results/test build/controls765/junit/test-counts.txt <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          import sys
+          total=failed=skipped=0
+          for p in Path(sys.argv[1]).glob("TEST-*.xml"):
+              r=ET.parse(p).getroot(); total+=int(r.attrib.get("tests",0)); failed+=int(r.attrib.get("failures",0))+int(r.attrib.get("errors",0)); skipped+=int(r.attrib.get("skipped",0))
+          Path(sys.argv[2]).write_text(f"tests={total}\nfailed={failed}\nskipped={skipped}\n",encoding="utf-8")
+          print(Path(sys.argv[2]).read_text())
+          PY
+          printf 'source_sha=%s\nrun_id=%s\nattempt=%s\nseed=20261206\njar_sha256=%s\n' "$(git rev-parse HEAD)" "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}" "$(sha256sum "$jar" | cut -d' ' -f1)" > build/controls765/junit/provenance.txt
+          echo "rc=$((first || second))" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: 保存构建证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: controls765-build-${{ github.run_id }}
+          path: build/controls765/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: 汇总构建结果
+        if: always()
+        run: test "${{ steps.assemble.outputs.rc }}" = 0 && test "${{ steps.tests.outputs.rc }}" = 0 && test "${{ steps.jar.outputs.rc }}" = 0
+
+  visual:
+    name: 实拍 ${{ matrix.lang }} / ${{ matrix.tier }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lang: zh_cn, tier: A}
+          - {lang: zh_cn, tier: B}
+          - {lang: zh_cn, tier: C}
+          - {lang: en_us, tier: A}
+          - {lang: en_us, tier: B}
+          - {lang: en_us, tier: C}
+    uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v5
+    with:
+      scene: controls765/${{ matrix.lang }}-${{ matrix.tier }}
+      scenario: ci/visual/controls765/scene.sh
+      scenario_args: ${{ matrix.lang }} ${{ matrix.tier }}
+      prep_script: ci/visual/scenario/worldbox/prep-godpanel.sh
+      gate_script: ci/visual/controls765/gate.sh
+      seed: '20261206'
+      java_version: '21'
+      mc_major: '1.21'
+      build_task: assemble
+      timeout_minutes: 60
+      artifact_name: controls765-shot-${{ matrix.lang }}-${{ matrix.tier }}-${{ github.run_id }}
+      scaffold_ref: visual-v5
