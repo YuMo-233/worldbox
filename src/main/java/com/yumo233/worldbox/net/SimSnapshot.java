@@ -530,10 +530,12 @@ public static final int VERSION = 13;
                 && this.territoryBeam == territoryBeam && this.panel == panel && this.log == log) {
             return this;
         }
-        return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+        SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
                 alliances, ending, achievements);
+        copy.creatures = creatures;
+        return copy;
     }
 
     /**

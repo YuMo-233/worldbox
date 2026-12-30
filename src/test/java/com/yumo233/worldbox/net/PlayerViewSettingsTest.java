@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
@@ -116,6 +117,53 @@ class PlayerViewSettingsTest {
                 + " log=" + (b.log ? "on" : "off")
                 + " territory=" + b.territoryModeText()
                 + " signature=" + bAfter.signature());
+    }
+
+    @Test
+    void selectionAndLayerChangesKeepCreaturePositionsForBothPlayers() {
+        var store = new SimSyncService.PlayerSettingsStore();
+        var a = store.forPlayer(A);
+        var b = store.forPlayer(B);
+        var animals = IntStream.range(0, SimSnapshot.MAX_CREATURES_IN_SNAPSHOT)
+                .mapToObj(i -> new SimSnapshot.CreatureInfo(i % 2 == 0, i + 0.25f, 900.5f - i))
+                .toList();
+        SimSnapshot shared = world().withCreatures(animals);
+        assertSame(shared, a.applyTo(shared));
+        long baseline = shared.signature();
+
+        for (int step = 0; step < 6; step++) {
+            // 依次只选城、只关名牌、恢复默认，第二轮交换两人的面板权限。
+            boolean selected = step % 3 == 0;
+            boolean labels = step % 3 != 1;
+            boolean allowed = step >= 3;
+            a.selectedKind = selected ? SimSnapshot.SELECT_CITY : SimSnapshot.SELECT_NONE;
+            a.selectedId = selected ? 3 : 0;
+            a.setFlag("labels", labels);
+
+            SimSnapshot mine = a.applyTo(shared).withGodAllowed(allowed);
+            SimSnapshot other = b.applyTo(shared).withGodAllowed(!allowed);
+            for (SimSnapshot view : List.of(mine, other)) {
+                assertEquals(animals.size(), view.creatures().size());
+                assertEquals(animals, view.creatures());
+                SimSnapshot decoded = SimSnapshot.decode(view.encode());
+                assertEquals(animals, decoded.creatures());
+                assertEquals(view.signature(), decoded.signature());
+                assertEquals(view.godAllowed(), decoded.godAllowed());
+                assertEquals(view.selectedKind(), decoded.selectedKind());
+                assertEquals(view.selectedId(), decoded.selectedId());
+                assertEquals(view.labels(), decoded.labels());
+            }
+            assertEquals(a.selectedKind, mine.selectedKind());
+            assertEquals(a.selectedId, mine.selectedId());
+            assertEquals(labels, mine.labels());
+            assertEquals(allowed, mine.godAllowed());
+            assertEquals(SimSnapshot.SELECT_NONE, other.selectedKind());
+            assertEquals(0, other.selectedId());
+            assertTrue(other.labels());
+            assertEquals(!allowed, other.godAllowed());
+            assertEquals(baseline, shared.signature());
+            assertTrue(a.applyTo(world()).withGodAllowed(allowed).creatures().isEmpty());
+        }
     }
 
     @Test
