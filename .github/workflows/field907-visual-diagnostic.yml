@@ -1,0 +1,45 @@
+name: 907 定向视觉诊断
+on:
+  push:
+    branches:
+      - YuMo-233/field907-visual-diag/**
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      scene: ${{ steps.plan.outputs.scene }}
+      prep: ${{ steps.plan.outputs.prep }}
+      build: ${{ steps.plan.outputs.build }}
+      minutes: ${{ steps.plan.outputs.minutes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对源码与场景
+        id: plan
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 07c482ffc70a8a530798d1ca8cfeb0c2e649b647 HEAD
+          git diff --exit-code 07c482ffc70a8a530798d1ca8cfeb0c2e649b647 HEAD -- . \
+            ':(exclude).github/workflows/field907-visual-diagnostic.yml' ':(exclude)ci/visual/field907-diagnostic.sh'
+          bash ci/visual/field907-diagnostic.sh plan >> "$GITHUB_OUTPUT"
+  shot:
+    needs: plan
+    uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v5
+    with:
+      scene: worldbox/${{ needs.plan.outputs.scene }}
+      scenario: ci/visual/scenario/worldbox/${{ needs.plan.outputs.scene }}.sh
+      prep_script: ${{ needs.plan.outputs.prep }}
+      gate_script: ci/visual/field907-diagnostic.sh
+      build_task: ${{ needs.plan.outputs.build }}
+      scenario_args: 'zh_cn'
+      seed: '20261206'
+      cold: false
+      java_version: '21'
+      mc_major: '1.21'
+      scaffold_ref: 'visual-v5'
+      artifact_name: field907-diagnostic-${{ needs.plan.outputs.scene }}-${{ github.run_id }}
+      timeout_minutes: ${{ fromJSON(needs.plan.outputs.minutes) }}
