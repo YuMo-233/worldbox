@@ -69,6 +69,37 @@ class WorldboxIcons(unittest.TestCase):
         overlay = text(JAVA / "client/ui/NameplateOverlay.java")
         self.assertEqual({"crown", "army", "city"}, set(re.findall(r'icon\("([a-z]+)"\)', overlay)))
 
+    def test_control_grips_and_carets(self):
+        for page, parent, icon in (
+            ("eventlog", "log-handle", "grip"),
+            ("panel", "sel-handle", "grip"),
+            ("god", "god-strip", "caret-up"),
+            ("status", "ctl-speed-toggle", "caret-down"),
+            ("setup", "ui-advanced-toggle", "caret-down"),
+        ):
+            html = text(PAGES / (page + ".html"))
+            body = html.split(f'id="{parent}"', 1)[1].split("</div>", 1)[0]
+            self.assertIn(f'src="/worldbox/icons/{icon}.png"', body, parent)
+            self.assertNotRegex(html, "[≡▴▾]")
+            if icon == "caret-down":
+                prefix = parent.removesuffix("-toggle")
+                self.assertIn(f'id="{prefix}-label"', body)
+                self.assertIn(f'id="{prefix}-caret"', body)
+        for locale in ("zh_cn", "en_us"):
+            lang = json.loads(text(art.ROOT / "lang" / (locale + ".json")))
+            self.assertEqual(1, lang["worldbox.hud.ctl.menu"].count("%s"))
+            for key in ("ctl.menu", "setup.advanced", "setup.advanced_collapse"):
+                self.assertNotRegex(lang["worldbox.hud." + key], "[≡▴▾]")
+        client = JAVA / "client/ui"
+        status = text(client / "AuiHud.java")
+        setup = text(client / "GameSetupScreen.java")
+        self.assertNotRegex(status, r'speedControlLabel\(snapshot.speed\(\)\)\s*\+\s*"[^"\n]*[▴▾]')
+        self.assertIn('getElementById("ctl-speed-caret"), ctlSpeedOpen', status)
+        self.assertIn('getElementById("ui-advanced-caret"), advancedOpen', setup)
+        self.assertNotIn("setText(SetupButtons.ADVANCED_TOGGLE,", setup)
+        self.assertIn('open ? "/worldbox/icons/caret-up.png" : "/worldbox/icons/caret-down.png"',
+                      text(client / "HudResources.java"))
+
     def test_announcement_tiles(self):
         provider, = json.loads(text(DEFINITION))["providers"]
         self.assertEqual("bitmap", provider["type"])
@@ -93,7 +124,9 @@ class WorldboxIcons(unittest.TestCase):
 
 
 def check_jar(path):
-    paths = [DEFINITION]
+    paths = [DEFINITION, PAGES / "hud.css"]
+    paths.extend(PAGES / (page + ".html") for page in ("eventlog", "panel", "god", "status", "setup"))
+    paths.extend(art.ROOT / "lang" / (locale + ".json") for locale in ("zh_cn", "en_us"))
     for relative, _ in art.images():
         paths.append(TEXTURES / relative)
         if relative != art.FONT:
@@ -104,6 +137,14 @@ def check_jar(path):
             name = source.relative_to(MAIN / "resources").as_posix()
             if names.count(name) != 1 or archive.read(name) != source.read_bytes():
                 raise ValueError(f"缺失、重复或内容不符 {name}")
+        for cls, markers in {
+            "HudResources": (b"grip", b"caret-up.png", b"caret-down.png"),
+            "AuiHud": (b"ctl-speed-caret", b"updateCaret"),
+            "GameSetupScreen": (b"ui-advanced-caret", b"ui-advanced-label", b"updateCaret"),
+        }.items():
+            name = f"com/yumo233/worldbox/client/ui/{cls}.class"
+            if names.count(name) != 1 or not all(m in archive.read(name) for m in markers):
+                raise ValueError(f"缺失、重复或缺少控件图标接线 {name}")
         host = archive.read("com/yumo233/worldbox/sim/SimHost.class")
         if b"diplomacy_icons" not in host:
             raise ValueError("SimHost 缺少公告字体接线")

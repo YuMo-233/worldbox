@@ -136,7 +136,7 @@ public class GameSetupScreen extends ApricityScreen {
         if (!(event.target instanceof Element target)) {
             return;
         }
-        // 点到按钮里的文字节点也算（按钮里没有子元素，但 input 之类会有），统一往上找到带 id 的那层。
+        // 点到按钮里的文字节点也算（包括折叠箭头），统一往上找到带 id 的那层。
         for (String id : CLICKABLE_IDS) {
             if (target.closest("#" + id) != null) {
                 activate(id);
@@ -738,7 +738,8 @@ public class GameSetupScreen extends ApricityScreen {
             }
         }
         // 折叠按钮的两句话都在语言文件里：这里不许再写中文（工单 260 要修的就是「英文客户端高级档整块中文」）。
-        setText(SetupButtons.ADVANCED_TOGGLE,
+        HudResources.updateCaret(document == null ? null : document.getElementById("ui-advanced-caret"), advancedOpen);
+        setText("ui-advanced-label",
                 HudText.tr(advancedOpen ? "worldbox.hud.setup.advanced_collapse" : "worldbox.hud.setup.advanced"));
     }
 

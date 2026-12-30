@@ -281,7 +281,7 @@ public final class AuiHud {
         applyStatusEra(snapshot);
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         // Item 412：「速度 ▾」按钮上的当前档文本跟着 speed 走（收起时也能一眼看到当前档）。
-        String speedLabel = compact ? speedControlLabel(snapshot.speed()) + " ▾"
+        String speedLabel = compact ? speedControlLabel(snapshot.speed())
                 : HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
                 + countdown + "|" + phase + "|" + duration + "|" + speedLabel;
@@ -1176,6 +1176,7 @@ public final class AuiHud {
         if (statusDoc == null) {
             return;
         }
+        HudResources.updateCaret(statusDoc.getElementById("ctl-speed-caret"), ctlSpeedOpen);
         Element menu = statusDoc.getElementById("ctl-speed-menu");
         if (menu == null) {
             return;
