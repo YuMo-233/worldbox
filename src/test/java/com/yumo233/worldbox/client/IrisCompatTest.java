@@ -192,7 +192,6 @@ class IrisCompatTest {
         assertTrue(scene.contains("FarSpriteRenderer.frameWithIris(event, scene)"));
         assertTrue(scene.contains("ResidentRenderer.frameWithIris(event, scene)"));
         assertTrue(scene.contains("RenderType.entityCutoutNoCull(texture, false)"));
-        assertTrue(scene.contains("RenderType.entityTranslucentEmissive(WHITE, false)"));
         assertTrue(scene.contains("scene.buffers.endBatch()"));
         assertFalse(scene.contains("bindWrite("));
 

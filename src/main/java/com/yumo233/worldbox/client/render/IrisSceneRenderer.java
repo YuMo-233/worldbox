@@ -14,7 +14,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
-import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 import java.util.function.Consumer;
@@ -47,9 +46,13 @@ public final class IrisSceneRenderer {
     static void drawGrowth(RenderLevelStageEvent event, FarGeometry geometry,
                            float[] flagPositions, int[] flagColors, int[] flagQuads, int flagIndexCount) {
         draw(event, scene -> {
-            VertexConsumer out = scene.buffers.getBuffer(RenderType.entityTranslucentEmissive(WHITE, false));
-            scene.emitColoredQuads(out, geometry.positions, geometry.colors, geometry.quadVerts, geometry.quadVerts.length);
-            scene.emitColoredQuads(out, flagPositions, flagColors, flagQuads, flagIndexCount);
+            // 两组四边形共同排序，沿用场景深度测试，只写颜色。
+            VertexConsumer out = scene.buffers.getBuffer(RenderType.debugStructureQuads());
+            Vec3 camera = scene.camera;
+            GrowthQuads.emit(geometry, flagPositions, flagColors, flagQuads, flagIndexCount,
+                    (x, y, z, red, green, blue, alpha) ->
+                            out.addVertex((float) (x - camera.x), (float) (y - camera.y), (float) (z - camera.z))
+                                    .setColor(red, green, blue, alpha));
         });
     }
 
@@ -101,25 +104,32 @@ public final class IrisSceneRenderer {
         vertex(out, x + half, y, z - half, argb, 1, 0);
     }
 
-    private void emitColoredQuads(VertexConsumer out, float[] positions, int[] colors, int[] indices, int indexCount) {
-        Vector3f normal = new Vector3f();
-        Vector3f side = new Vector3f();
-        for (int start = 0; start < indexCount; start += 4) {
-            int a = indices[start] * 3;
-            int b = indices[start + 1] * 3;
-            int d = indices[start + 3] * 3;
-            normal.set(positions[b] - positions[a], positions[b + 1] - positions[a + 1], positions[b + 2] - positions[a + 2]);
-            side.set(positions[d] - positions[a], positions[d + 1] - positions[a + 1], positions[d + 2] - positions[a + 2]);
-            normal.cross(side);
-            if (normal.lengthSquared() == 0) continue;
-            normal.normalize();
-            for (int corner = 0; corner < 4; corner++) {
-                int vertex = indices[start + corner];
-                int at = vertex * 3;
-                int abgr = colors[vertex];
-                int color = (abgr & 0xff00ff00) | ((abgr & 0xff0000) >>> 16) | ((abgr & 0xff) << 16);
-                vertex(out, positions[at], positions[at + 1], positions[at + 2], color, 0.5f, 0.5f,
-                        normal.x, normal.y, normal.z);
+    static final class GrowthQuads {
+        @FunctionalInterface
+        interface VertexSink {
+            void add(float x, float y, float z, int red, int green, int blue, int alpha);
+        }
+
+        static void emit(FarGeometry geometry, float[] flagPositions, int[] flagColors, int[] flagQuads,
+                         int flagIndexCount, VertexSink out) {
+            emit(geometry.positions, geometry.colors, geometry.quadVerts, geometry.quadVerts.length, out);
+            emit(flagPositions, flagColors, flagQuads, flagIndexCount, out);
+        }
+
+        private static void emit(float[] positions, int[] colors, int[] indices, int indexCount, VertexSink out) {
+            for (int start = 0; start < indexCount; start += 4) {
+                int quadColors = colors[indices[start]] | colors[indices[start + 1]]
+                        | colors[indices[start + 2]] | colors[indices[start + 3]];
+                // 全透明面无需提交，避免影响光影包的其他输出附件。
+                if ((quadColors >>> 24) == 0) continue;
+
+                for (int corner = 0; corner < 4; corner++) {
+                    int vertex = indices[start + corner];
+                    int at = vertex * 3;
+                    int abgr = colors[vertex];
+                    out.add(positions[at], positions[at + 1], positions[at + 2],
+                            abgr & 0xff, (abgr >>> 8) & 0xff, (abgr >>> 16) & 0xff, abgr >>> 24);
+                }
             }
         }
     }
