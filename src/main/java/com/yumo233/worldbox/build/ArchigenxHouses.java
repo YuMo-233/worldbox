@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -11,11 +12,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.block.state.properties.StairsShape;
 
 import com.archigenx.gen.Assembly;
 import com.archigenx.gen.BuildingTemplate;
@@ -276,6 +282,30 @@ public final class ArchigenxHouses {
         return bay.tier() == 1 && !HIDES.isEmpty() ? tent(bay, result) : result;
     }
 
+    /** 四坡顶外圈会随地界裁掉。只在实际墙头与第一道坡阶之间的空格补檐梁。 */
+    private static void tieEaves(List<HouseAssembly.Cell> cells, int height) {
+        var walls = new HashSet<Long>();
+        var occupied = new HashSet<Long>();
+        for (var c : cells) {
+            long key = BlockPos.asLong(c.x(), 0, c.z());
+            if (c.y() == height - 1 && !c.roof() && !c.trim()) walls.add(key);
+            if (c.y() == height) occupied.add(key);
+        }
+        int count = cells.size();
+        for (int i = 0; i < count; i++) {
+            var c = cells.get(i);
+            if (!c.roof() || c.y() != height + 1 || !(c.state().getBlock() instanceof StairBlock)
+                    || c.state().getValue(StairBlock.HALF) != Half.BOTTOM) continue;
+            long key = BlockPos.asLong(c.x(), 0, c.z());
+            if (!walls.contains(key) || !occupied.add(key)) continue;
+            var axis = c.state().getValue(StairBlock.FACING).getClockWise().getAxis();
+            var beam = c.state().getValue(StairBlock.SHAPE) == StairsShape.STRAIGHT
+                    ? Blocks.OAK_LOG.defaultBlockState().setValue(RotatedPillarBlock.AXIS, axis)
+                    : Blocks.STONE_BRICKS.defaultBlockState();
+            cells.add(new HouseAssembly.Cell(c.x(), height, c.z(), beam, false, false));
+        }
+    }
+
     /** 兼容不带门向的独立调用，约定北向，和实际城市共用落位逻辑。 */
     public static int place(int x0, int z0, int size, int floorY, int tier, long layoutSeed, int cityId,
                             int index, BlockState floor, BlockSink sink) {
@@ -327,6 +357,7 @@ public final class ArchigenxHouses {
             }
             placed.add(cell);
         }
+        if (tier == 3) tieEaves(placed, template(tier).height);
         for (int z = plot.minZ(); z <= plot.maxZ(); z++) {
             for (int x = plot.minX(); x <= plot.maxX(); x++) sink.put(x, plot.floorY(), z, shelter ? Blocks.DIRT.defaultBlockState() : floor);
         }
