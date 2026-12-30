@@ -515,7 +515,8 @@ public final class FarSpriteRenderer {
         }
 
         if (scene != null) {
-            lastFrameDrewTrees = drawWithIris(scene, pixelsPerBlock, yawCos, yawSin, orthoDensity, creatureDots);
+            lastFrameDrewTrees = drawWithIris(scene, pixelsPerBlock, yawCos, yawSin, orthoDensity,
+                    minHouseArtPx, creatureDots);
         } else {
             draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
                     yawCos, yawSin, orthoDensity, minHouseArtPx, viewWidth, viewHeight);
@@ -1044,14 +1045,16 @@ public final class FarSpriteRenderer {
 
     private static boolean drawWithIris(IrisSceneRenderer scene, float pixelsPerBlock,
                                         float yawCos, float yawSin, float orthoDensity,
-                                        List<CreatureDotSource.Dot> creatureDots) {
+                                        float minHouseArtPx, List<CreatureDotSource.Dot> creatureDots) {
         // 方块和模型先提交，标准深度测试逐像素决定遮挡。
         boolean treeDots = TREE_DOTS.emit(scene, pixelsPerBlock, orthoDensity, TREE_ICON_MIN_PIXELS);
         CITY_DOTS.emit(scene, pixelsPerBlock, orthoDensity, Float.MAX_VALUE);
         drawCreatureDots(scene, creatureDots, pixelsPerBlock, orthoDensity);
-        boolean treeIcons = TREES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, TREE_ICON_MIN_PIXELS);
+        boolean treeIcons = TREES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, TREE_ICON_MIN_PIXELS, true);
         // 房宽已按城心定档。透视下各落点距离不同，保留通用的精灵可见阈值。
-        HOUSES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, minPixels());
+        float minimum = minPixels();
+        boolean splitHouseAtlas = Math.max(minimum, minHouseArtPx) < FULL_ART_MIN_PIXELS;
+        HOUSES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, minimum, splitHouseAtlas);
         return treeDots || treeIcons;
     }
 
@@ -1301,10 +1304,10 @@ public final class FarSpriteRenderer {
         }
 
         boolean emit(IrisSceneRenderer scene, float perspective, float ortho,
-                     float yawCos, float yawSin, float minimum) {
+                     float yawCos, float yawSin, float minimum, boolean splitAtlas) {
             if (irisVertices == null) return false;
             boolean submittedMini = false;
-            if (sceneReady && miniReady && minimum > 0 && minimum < FULL_ART_MIN_PIXELS) {
+            if (sceneReady && miniReady && splitAtlas) {
                 submittedMini = emit(scene, perspective, ortho, yawCos, yawSin, minimum, FULL_ART_MIN_PIXELS, MINI);
                 minimum = FULL_ART_MIN_PIXELS;
             }
