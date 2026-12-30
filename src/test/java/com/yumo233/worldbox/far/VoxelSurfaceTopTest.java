@@ -1,8 +1,10 @@
 package com.yumo233.worldbox.far;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.function.IntBinaryOperator;
 
 import org.junit.jupiter.api.Test;
@@ -135,61 +137,122 @@ class VoxelSurfaceTopTest {
         int coarseColumns = 0;
         for (int z = 0; z < size; z++) {
             for (int x = 0; x < size; x++) {
-                if (surface.inFine(x, z) || meshTop[z * size + x] < SEA) {
+                if (surface.inFine(x, z)) {
+                    continue;
+                }
+                float actual = meshTop[z * size + x];
+                assertTrue(Float.isFinite(actual), "粗层的格 (" + x + "," + z + ") 没有顶面覆盖");
+                if (actual < SEA) {
                     continue;
                 }
                 coarseColumns++;
-                assertEquals((int) Math.round(meshTop[z * size + x]), surface.renderedTopY(x, z),
+                assertEquals((int) Math.round(actual), surface.renderedTopY(x, z),
                         "粗层的格 (" + x + "," + z + ") 跟网格顶面对不上");
             }
         }
         assertTrue(coarseColumns > size * size / 10, "粗层窗口是空的：" + coarseColumns);
     }
 
+    @Test
+    void wallVerticesAtTheSameHeightDoNotMakeATop() {
+        FarGeometry geometry = new FarGeometry(new float[]{
+                0, 67, 0, 0, 67, 2, 2, 67, 2, 2, 67, 0,
+                0, 89, 0, 0, 89, 2, 0, 66, 2, 0, 66, 0,
+                2, 89, 0, 2, 89, 2, 2, 66, 2, 2, 66, 0,
+                // 连续读这四个切边顶点会把本来 Y=67 的四列误记成 Y=85。
+                0, 85, 0, 0, 85, 2, 2, 85, 0, 2, 85, 2
+        }, new int[16], new int[]{
+                0, 1, 2, 3,
+                4, 13, 6, 12, 4, 5, 13, 13, 6, 7, 12, 12,
+                8, 15, 10, 14, 8, 9, 15, 15, 10, 11, 14, 14
+        });
+        float[] tops = emptyTops(2);
+        fillTops(tops, 2, geometry);
+        assertArrayEquals(new float[]{67, 67, 67, 67}, tops);
+    }
+
+    @Test
+    void sparseIndicesUseOnlyCoveredColumnCenters() {
+        FarGeometry geometry = new FarGeometry(new float[]{
+                0, 71, 0, 0, 93, 0, 0, 71, 3, 1, 93, 1, 3, 71, 3, 3, 93, 3,
+                0, 95, 0, 3, 95, 3, 0, 95, 3
+        }, new int[9], new int[]{
+                0, 2, 4, 4, // 朝上的半块顶面，第二个三角形退化
+                1, 3, 5, 5, // 共线点组成的零面积面片
+                6, 7, 8, 8  // 朝下的面片
+        });
+        float[] tops = emptyTops(3);
+        fillTops(tops, 3, geometry);
+        float empty = Float.NEGATIVE_INFINITY;
+        assertArrayEquals(new float[]{71, empty, empty, 71, 71, empty, 71, 71, 71}, tops);
+    }
+
     // ------------------------------------------------------------------ 工具
 
-    /** 网格每一点实际画出来的地皮顶面高度（一块平顶就是一整块矩形，按列铺开）。 */
+    /** 读取覆盖各列中心的最高水平顶面。调用方沿用原来的海平面筛选。 */
     private static float[] meshTops(FarTerrainMap terrain, int size) {
-        float[] tops = new float[size * size];
-        java.util.Arrays.fill(tops, Float.NEGATIVE_INFINITY);
+        float[] tops = emptyTops(size);
         for (int i = 0; i < terrain.regionCount(); i++) {
-            fillTops(tops, size, terrain.region(i).positions);
+            fillTops(tops, size, terrain.region(i));
         }
-        fillTops(tops, size, terrain.solid().positions);
+        fillTops(tops, size, terrain.solid());
         return tops;
     }
 
-    private static void fillTops(float[] tops, int size, float[] positions) {
-        for (int i = 0; i + 11 < positions.length; i += 12) {
-            float y0 = positions[i + 1];
-            if (y0 != positions[i + 4] || y0 != positions[i + 7] || y0 != positions[i + 10]) {
-                continue; // 不是平顶（侧壁 / 裙边）
+    private static float[] emptyTops(int size) {
+        float[] tops = new float[size * size];
+        Arrays.fill(tops, Float.NEGATIVE_INFINITY);
+        return tops;
+    }
+
+    private static void fillTops(float[] tops, int size, FarGeometry geometry) {
+        float[] positions = geometry.positions;
+        int[] quadVerts = geometry.quadVerts;
+        for (int i = 0; i < quadVerts.length; i += 4) {
+            int a = quadVerts[i] * 3;
+            int b = quadVerts[i + 1] * 3;
+            int c = quadVerts[i + 2] * 3;
+            int d = quadVerts[i + 3] * 3;
+            float y = positions[a + 1];
+            if (y != positions[b + 1] || y != positions[c + 1] || y != positions[d + 1]) {
+                continue; // 侧壁、侧裙
             }
-            float minX = Float.POSITIVE_INFINITY;
-            float maxX = Float.NEGATIVE_INFINITY;
-            float minZ = Float.POSITIVE_INFINITY;
-            float maxZ = Float.NEGATIVE_INFINITY;
-            for (int v = 0; v < 4; v++) {
-                float vx = positions[i + v * 3];
-                float vz = positions[i + v * 3 + 2];
-                minX = Math.min(minX, vx);
-                maxX = Math.max(maxX, vx);
-                minZ = Math.min(minZ, vz);
-                maxZ = Math.max(maxZ, vz);
-            }
-            int x0 = Math.max(0, Math.round(minX));
-            int x1 = Math.min(size, Math.round(maxX));
-            int z0 = Math.max(0, Math.round(minZ));
-            int z1 = Math.min(size, Math.round(maxZ));
-            for (int z = z0; z < z1; z++) {
-                for (int x = x0; x < x1; x++) {
-                    int idx = z * size + x;
-                    if (tops[idx] < y0) {
-                        tops[idx] = y0;
-                    }
+            fillTriangle(tops, size, positions, a, b, c, y);
+            fillTriangle(tops, size, positions, c, d, a, y);
+        }
+    }
+
+    private static void fillTriangle(float[] tops, int size, float[] p, int a, int b, int c, float y) {
+        double ax = p[a];
+        double az = p[a + 2];
+        double bx = p[b];
+        double bz = p[b + 2];
+        double cx = p[c];
+        double cz = p[c + 2];
+        // XZ 平面有向面积为负时，三维法线朝上。零面积三角形没有覆盖。
+        if (edge(ax, az, bx, bz, cx, cz) >= 0) {
+            return;
+        }
+        int x0 = Math.max(0, (int) Math.floor(Math.min(ax, Math.min(bx, cx))));
+        int x1 = Math.min(size, (int) Math.ceil(Math.max(ax, Math.max(bx, cx))));
+        int z0 = Math.max(0, (int) Math.floor(Math.min(az, Math.min(bz, cz))));
+        int z1 = Math.min(size, (int) Math.ceil(Math.max(az, Math.max(bz, cz))));
+        for (int z = z0; z < z1; z++) {
+            for (int x = x0; x < x1; x++) {
+                double px = x + 0.5;
+                double pz = z + 0.5;
+                if (edge(ax, az, bx, bz, px, pz) <= 0
+                        && edge(bx, bz, cx, cz, px, pz) <= 0
+                        && edge(cx, cz, ax, az, px, pz) <= 0) {
+                    int index = z * size + x;
+                    tops[index] = Math.max(tops[index], y);
                 }
             }
         }
+    }
+
+    private static double edge(double ax, double az, double bx, double bz, double px, double pz) {
+        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
     }
 
     private static SandboxHeightmap board(int size, IntBinaryOperator height) {
