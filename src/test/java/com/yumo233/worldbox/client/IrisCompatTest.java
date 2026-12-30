@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Item 384：Iris 兼容开关的「无 Iris 回落」与「缓存周期」单测。
+ * Iris 可选加载、tick 采样和渲染期间的状态切换。
  *
  * <p>测试classpath 看不到 Minecraft / NeoForge，Iris 也不在依赖里，所以这里一律注入 {@link IrisCompat.Probe}，
  * 生产探测（ModList / IrisApi）只由源码钉死测试保证接线正确。</p>
@@ -104,11 +104,65 @@ class IrisCompatTest {
     }
 
     @Test
+    void renderingRefreshFollowsEachSuccessfulPipelineAndItsReload() {
+        CountingProbe probe = new CountingProbe();
+        IrisCompat.setProbeForTest(probe);
+        IrisCompat.refreshForRender();
+        assertFalse(IrisCompat.active());
+        assertEquals(0, probe.packCalls);
+
+        probe.irisLoaded = true;
+        IrisCompat.refreshForRender();
+        assertTrue(IrisCompat.irisLoaded());
+        assertFalse(IrisCompat.active());
+
+        probe.shaderPackInUse = true;
+        IrisCompat.refreshForRender();
+        assertTrue(IrisCompat.active());
+
+        // 活跃包换成另一份成功编译的包时，公开 API 仍只报告当前在使用。
+        IrisCompat.refreshForRender();
+        assertTrue(IrisCompat.active());
+        probe.shaderPackInUse = false;
+        IrisCompat.refreshForRender();
+        assertFalse(IrisCompat.active());
+        probe.shaderPackInUse = true;
+        IrisCompat.refreshForRender();
+        assertTrue(IrisCompat.active());
+
+        probe.shaderPackInUse = false;
+        IrisCompat.refreshForRender();
+        assertFalse(IrisCompat.active());
+        probe.irisLoaded = false;
+        IrisCompat.refreshForRender();
+        assertFalse(IrisCompat.irisLoaded());
+        assertEquals(6, probe.packCalls);
+    }
+
+    @Test
+    void shadowPassChecksTheCurrentInvocationAndSkipsAbsentApi() {
+        CountingProbe probe = new CountingProbe();
+        IrisCompat.setProbeForTest(probe);
+        assertFalse(IrisCompat.shadowPass());
+        assertEquals(0, probe.shadowCalls);
+
+        probe.irisLoaded = true;
+        probe.shadowPass = true;
+        assertTrue(IrisCompat.shadowPass());
+        probe.shadowPass = false;
+        assertFalse(IrisCompat.shadowPass());
+        probe.packThrowsError = true;
+        assertFalse(IrisCompat.shadowPass());
+        assertEquals(3, probe.shadowCalls);
+    }
+
+    @Test
     void productionSourceUsesModListGuardAndIrisApi() throws IOException {
         String source = Files.readString(Path.of("src/main/java/com/yumo233/worldbox/client/IrisCompat.java"),
                 StandardCharsets.UTF_8);
         assertTrue(source.contains("ModList.get().isLoaded(\"iris\")"));
         assertTrue(source.contains("IrisApi.getInstance().isShaderPackInUse()"));
+        assertTrue(source.contains("IrisApi.getInstance().isRenderingShadowPass()"));
         assertTrue(source.contains("catch (Throwable"));
         assertTrue(source.contains("LOGGER.info(\"[iris-compat]"));
     }
@@ -126,8 +180,10 @@ class IrisCompatTest {
         boolean shaderPackInUse;
         boolean packThrows;
         boolean packThrowsError;
+        boolean shadowPass;
         int loadCalls;
         int packCalls;
+        int shadowCalls;
 
         @Override
         public boolean irisLoaded() {
@@ -145,6 +201,13 @@ class IrisCompatTest {
                 throw new NoClassDefFoundError("net.irisshaders.iris.api.v0.IrisApi");
             }
             return shaderPackInUse;
+        }
+
+        @Override
+        public boolean renderingShadowPass() {
+            shadowCalls++;
+            if (packThrowsError) throw new NoClassDefFoundError("net.irisshaders.iris.api.v0.IrisApi");
+            return shadowPass;
         }
     }
 }

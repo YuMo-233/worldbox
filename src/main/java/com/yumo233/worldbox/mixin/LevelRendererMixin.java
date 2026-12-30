@@ -31,6 +31,7 @@ public abstract class LevelRendererMixin {
     /** 沙盘相机升到云层上方时，原版云片会整块挡住城市。只在该维度俯视时略过。 */
     @Inject(method = "renderClouds", at = @At("HEAD"), cancellable = true)
     private void worldbox$clearBoardView(CallbackInfo ci) {
+        IrisCompat.refreshForRender();
         if (!ViewState.MIXIN_ENABLED || IrisCompat.active()) return;
         var level = net.minecraft.client.Minecraft.getInstance().level;
         if (com.yumo233.worldbox.sandbox.SandboxDimension.isSandbox(level)
@@ -48,7 +49,9 @@ public abstract class LevelRendererMixin {
         if (!ViewState.MIXIN_ENABLED) {
             return;
         }
-        // Item 384：光影启用时本层放行，HIDE_REAL_BLOCKS 在该分支不生效（原版地形交给 Iris 受光）。
+        // 影子通道由 Iris 发起，远景相机的可见性门控只用于主场景。
+        if (IrisCompat.shadowPass()) return;
+        IrisCompat.refreshForRender();
         if (IrisCompat.active()) {
             if (isTerrainLayer(renderType)) {
                 IrisCompat.noteTerrainPassThrough();

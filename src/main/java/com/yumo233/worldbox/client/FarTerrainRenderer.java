@@ -25,11 +25,23 @@ public final class FarTerrainRenderer {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+        var stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_ENTITIES
+                && stage != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            return;
+        }
+        if (IrisCompat.shadowPass()) return;
+        if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            if (IrisCompat.active()) FarTerrainClient.drawWithIris(event, true);
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
         FarTerrainClient.frame(minecraft);
+        if (IrisCompat.active()) {
+            FarTerrainClient.drawWithIris(event, false);
+            return;
+        }
+        IrisTerrainRenderer.release();
         // 远景层走像素风（低分辨率离屏 + 调色板量化 + 抖动）；着色器/调色板加载失败时自动退回直画
         SandboxPixelRenderer.render(event);
     }

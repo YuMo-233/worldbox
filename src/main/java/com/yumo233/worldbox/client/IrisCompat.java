@@ -6,24 +6,19 @@ import com.yumo233.worldbox.sandbox.OceanGenGate;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Iris 光影兼容开关（Item 384 P1，Plan A）。
- *
- * <p>本模组远景 / 像素 / 过渡隐藏都建立在自定义全屏 shader 上，和 Iris 的帧缓冲合成不是同一套，
- * 同帧画会撕裂。这里只提供一个<strong>只读状态</strong>：光影包在用时，各自绘层统一退回原版渲染
- * （原版地形由 Iris 接管受光）；关掉光影包即恢复本模全自绘，不需要重启客户端。</p>
- *
- * <p>安全边界：Iris 是可选模组。{@code ModList.isLoaded("iris")} 守卫 + {@code catch Throwable}
- * 兜底，任何一步失败都回落 {@code false}；类静态初始化不依赖 Iris/Minecraft。</p>
+ * 通过可选的 Iris 公共 API 读取当前光影包和影子通道状态。
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -38,6 +33,7 @@ public final class IrisCompat {
     interface Probe {
         boolean irisLoaded();
         boolean shaderPackInUse();
+        boolean renderingShadowPass();
     }
 
     enum ProductionProbe implements Probe {
@@ -52,6 +48,11 @@ public final class IrisCompat {
         public boolean shaderPackInUse() {
             return IrisApi.getInstance().isShaderPackInUse();
         }
+
+        @Override
+        public boolean renderingShadowPass() {
+            return IrisApi.getInstance().isRenderingShadowPass();
+        }
     }
 
     private static final AtomicLong terrainPassThroughCalls = new AtomicLong();
@@ -64,13 +65,31 @@ public final class IrisCompat {
     private IrisCompat() {
     }
 
-    /** 光影包是否正在使用：开 → 自绘层退回原版地形渲染；关 → 恢复本模全自绘。 */
+    /** 当前场景是否有成功加载的光影包。 */
     public static boolean active() {
         return shaderPackInUse;
     }
 
     public static boolean irisLoaded() {
         return irisLoaded;
+    }
+
+    /** 逐次查询，影子渲染会在同一帧内开始和结束。 */
+    public static boolean shadowPass() {
+        try {
+            Probe current = currentProbe();
+            return current.irisLoaded() && current.renderingShadowPass();
+        } catch (LinkageError | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY
+                || event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            refreshForRender();
+        }
     }
 
     @SubscribeEvent
@@ -84,14 +103,16 @@ public final class IrisCompat {
             return;
         }
         tickCounter = REFRESH_INTERVAL_TICKS - 1;
-        refresh();
+        refreshForRender();
+        // 保留盘外原版海洋环带生成的客户端 tick 采样周期。
+        OceanGenGate.setShadersActive(active());
     }
 
-    static void refresh() {
+    public static void refreshForRender() {
         boolean loaded = false;
         boolean inUse = false;
         try {
-            Probe current = probe != null ? probe : ProductionProbe.INSTANCE;
+            Probe current = currentProbe();
             loaded = current.irisLoaded();
             // 只在 Iris 真的在时才调 API：没装 Iris 或 API 抛错（NoClassDefFoundError / 运行时异常）一律回落 false。
             if (loaded) {
@@ -105,8 +126,6 @@ public final class IrisCompat {
         boolean prevInUse = shaderPackInUse;
         irisLoaded = loaded;
         shaderPackInUse = inUse;
-        // Item 428：光影开启时棋盘外海洋环带改由原版水体生成（见 OceanGenGate）。
-        OceanGenGate.setShadersActive(inUse);
         if (!stateLogged || loaded != prevLoaded || inUse != prevInUse) {
             stateLogged = true;
             LOGGER.info("[iris-compat] irisLoaded={} shaderPackInUse={} active={}", loaded, inUse, inUse);
@@ -114,6 +133,10 @@ public final class IrisCompat {
         if (!inUse) {
             terrainPassThroughCalls.set(0);
         }
+    }
+
+    private static Probe currentProbe() {
+        return probe != null ? probe : ProductionProbe.INSTANCE;
     }
 
     /** 光影启用时 {@link com.yumo233.worldbox.mixin.LevelRendererMixin} 放行原版地形层，这里累计并周期性留痕。 */
