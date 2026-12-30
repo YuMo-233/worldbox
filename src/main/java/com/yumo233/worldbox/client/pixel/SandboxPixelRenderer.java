@@ -30,12 +30,9 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
-import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
-import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
-import com.yumo233.worldbox.client.render.WaterfallRenderer;
 import com.yumo233.worldbox.client.ui.OverviewTilt;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.far.OceanPlane;
@@ -45,19 +42,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import org.joml.Vector3f;
 
 /**
- * 沙盘远景层的像素风管线：<b>低分辨率离屏缓冲 → 最近邻放大 → 调色板量化 + 4x4 抖动</b>。
- *
- * <p>三步和 Ink Studio 的 {@code docs/pixel-look.md} 一一对应（它那边是「低分辨率 WebGL 目标 +
- * {@code image-rendering: pixelated} 放大」，我们这边用 {@link RenderTarget} + 全屏 quad）：</p>
- * <ol>
- *   <li>远景网格按 <b>窗口分辨率 / N</b> 的尺寸画进离屏 {@link RenderTarget}，纹理过滤是 NEAREST；</li>
- *   <li>把它当纹理贴回主画面，一个艺术像素对应屏幕上 N×N 个点，像素格就出现了；</li>
- *   <li>合成时按 {@link SandboxPixelLook} 的规则把颜色压到调色板槽位、按 bayer 阈值抖动。</li>
- * </ol>
- *
- * <p><b>为什么远景能单独走这条路</b>：远景网格是我们自己画的独立网格（{@code FarTerrainClient}），
- * 和区块/实体/第一人称手都不共用状态，换个帧缓冲画一遍就行，不需要把整个世界改成低分辨率。
- * 近景真方块照旧画进主帧缓冲，一点没动。</p>
+ * 沙盘远景像素画布：远景地形、领土和精灵按艺术分辨率绘制，再将颜色与深度合回主画面。
  *
  * <p><b>遮挡怎么解决</b>：合成时把艺术缓冲里的深度写进 {@code gl_FragDepth}，交给主帧缓冲<b>已经画好的
  * 深度缓冲</b>做比较（LEQUAL + 写深度），于是近景方块天然挡住远景，不用去采样正在写入的主深度纹理
@@ -69,44 +54,10 @@ public final class SandboxPixelRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * 应急开关：{@code -Dworldbox.sandboxPixelLook.off=true} 时远景层退回改动前的直画路径。
-     * 门禁 G23/G24 的「改动前」对照图就是靠它拍的，同一份构建里切换，避免比两个构建。
-     *
-     * <p>Item 384：Iris 光影包在用时同样退回旧路径 —— 自绘 / 像素 / 过渡 shader 会和 Iris 合成
-     * 打架，而旧路径里的远景 / 精灵 / 纸片层各自被 {@code IrisCompat.active()} 挡掉，
-     * 最后就是「不画自绘、原版地形交给 Iris 受光」。</p>
-     *
-     * <p>Item 446 拆分单：像素化后处理总开关 {@code client.pixelPostFx}（Config.PIXEL_POST_FX，默认开）
-     * 关掉时也走这里 —— 不开光影时回到无像素风的直画路径；光影下的像素后处理改由后期链的
-     * 最后一遍负责（见 {@code PostFxLayer} 的 Pixelate uniform），那条路在光影处理完画面之后接入。</p>
-     *
-     * <p>每帧读一次系统属性而不是存成常量：单机里 {@code /worldbox debug pixel off} 能在不重启客户端的情况下
-     * 切回改动前的观感，拍对照图省一次启动。</p>
+     * 调试时可切换为直画。Iris 光影启用时也由直画入口分派各场景层。
      */
     public static boolean disabled() {
-        return Boolean.getBoolean("worldbox.sandboxPixelLook.off") || IrisCompat.active()
-                || !Config.PIXEL_POST_FX.get();
-    }
-
-    /** 调试输出模式，见 {@code sandbox_post.fsh} 里的 {@code DebugMode}。 */
-    public static int debugMode() {
-        return Integer.getInteger("worldbox.sandboxPixelLook.debug", 0);
-    }
-
-    /**
-     * 受光系数的映射窗口，默认是 {@link SandboxPixelLook} 里写死的常量。
-     *
-     * <p>做成运行期可改（{@code /worldbox debug pixel shade <min> <max>}）是为了标定：远景网格的
-     * 顶点色是「基色 × 明暗」，到底乘出多少只有实测知道，每改一次常量就重启一次客户端太慢。</p>
-     */
-    public static float shadeMin() {
-        return Float.parseFloat(System.getProperty("worldbox.sandboxPixelLook.shadeMin",
-                Float.toString(SandboxPixelLook.SHADE_MIN)));
-    }
-
-    public static float shadeMax() {
-        return Float.parseFloat(System.getProperty("worldbox.sandboxPixelLook.shadeMax",
-                Float.toString(SandboxPixelLook.SHADE_MAX)));
+        return Boolean.getBoolean("worldbox.sandboxPixelLook.off") || IrisCompat.active();
     }
 
     /**
@@ -123,11 +74,6 @@ public final class SandboxPixelRenderer {
         return Mth.clamp(ViewState.get().pixelScale(), 1, 6);
     }
 
-    /** 调色板量化强度：近景 0（原色直出）→ 俯瞰 1（完整量化 + 抖动）。 */
-    public static float quantize() {
-        return Mth.clamp(ViewState.get().quantize(), 0.0f, 1.0f);
-    }
-
     /**
      * 艺术画面的高度（像素）。LOD 的 bpp 要用它：一个艺术像素覆盖多少方块。
      * 像素风关掉时退回窗口高度（等价于 1 倍缩放）。
@@ -142,19 +88,14 @@ public final class SandboxPixelRenderer {
 
     /** 离屏缓冲，尺寸跟着窗口走。 */
     private static RenderTarget art;
-    /** 领土层自己的缓冲：量化之后才叠到成品上，半透明王国色不会被调色板吃掉。 */
+    /** 领土层自己的缓冲，合成时按预乘 alpha 叠加。 */
     private static RenderTarget territory;
-    /** 全透明的 1×1 缓冲：精灵层合成时绑给 TerritoryColor，等价于「这一遍不叠领土」。 */
+    /** 领土缓冲尚未建立时使用的透明纹理。 */
     private static RenderTarget transparentLayer;
-    /** Item 384 Phase B：云影图（512×512 可平铺 3 阶值噪声，R 通道）。-1 = 还没烘。 */
-    private static int cloudTexture = -1;
-
     /**
      * 精灵层离屏缓冲：和 {@link #art} 同尺寸、同一套投影，单独画一遍。
      *
-     * <p><b>为什么要第二张</b>：影子/房子/树必须落在和地形<b>同一套艺术像素网格</b>上（ADR 0012
-     * 决定 1），合成时却不能跟着地形一起量化（决定 3：点与图标不入调色盘）。同一张缓冲做不到
-     * 「进去时粗、出来时不量化」，所以精灵单独画一张，合成时 {@code Quantize = 0} 原色叠上去。</p>
+     * <p>房子、树和地图标记与地形共用像素网格，单独合成可保留图标原色。</p>
      *
      * <p>深度从地形那张 {@code copyDepthFrom} 过来：山能挡住后面的精灵，精灵之间也按深度互相挡；
      * 合成时写进 {@code gl_FragDepth} 的也是这份深度，和主画面里已画的真方块继续比。</p>
@@ -231,8 +172,6 @@ public final class SandboxPixelRenderer {
                     screenWidth, screenHeight, 1.0f, 0.0f);
             return;
         }
-
-        SandboxPixelShaders.syncUniforms(shader);
 
         // ---- 像素档位（纯函数 + 迟滞，见 PixelBand）：按正交视野半高切近 / 中远 / 最远 ----
         double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
@@ -315,15 +254,12 @@ public final class SandboxPixelRenderer {
         target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
         target.clear(Minecraft.ON_OSX);
         target.bindWrite(true);
-        // 雾要关掉：position_color 会按 FogStart/FogEnd 把顶点色往雾色上混，
-        // 远景层动辄两三百格远，混完就不是「基色 × 明暗」了，量化会认错基色（实测草地灰度掉到 0.55 倍
-        // 基色以下，直接卡在色阶最低一档）。像素风本来就是平色块，不需要大气透视。
+        // 画布保留地形底色与基础光照，合成时继续用这份颜色。
         float fogStart = RenderSystem.getShaderFogStart();
         float fogEnd = RenderSystem.getShaderFogEnd();
         RenderSystem.setShaderFogStart(1.0E7F);
         RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
         try {
-            // 远景网格的颜色是「基色 × 明暗」，不能被残留的 shader color 再乘一遍，否则量化会认错基色
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             if (worldLocked) {
                 // 画布只有棋盘那么大：只画棋盘内的地形，海面「回」字环整块在棋盘外，留给主画面
@@ -344,7 +280,7 @@ public final class SandboxPixelRenderer {
             main.bindWrite(true);
         }
 
-        // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
+        // 精灵绘入同尺寸缓冲，复用地形深度后再按原色合成。
         // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
         RenderTarget spriteTarget = null;
         PixelDotLayer.Result farDots = null;
@@ -383,7 +319,7 @@ public final class SandboxPixelRenderer {
             }
         } else if (worldLocked) {
             // Item 297：最远段也走像素管线 —— 居民与城市画成 1x1 / 2x2 画布像素的点，
-            // 画进同一张精灵缓冲（合成时 Quantize=0，原色直出），不再直画主画面。
+            // 画进同一张精灵缓冲，合成时直接使用画布颜色。
             // 以前这里直画居民纸片：位置错位、不进像素管线，而且最远段没有城市点，
             // 就成了「有人没房」。
             spriteTarget = ensureSpriteTarget(artWidth, artHeight);
@@ -418,24 +354,14 @@ public final class SandboxPixelRenderer {
             FarTerrainClient.drawOceanOnly(modelView, event.getProjectionMatrix());
         }
 
-        // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
-        // Item 297 ③-3：最远段（一格不足 1 像素，已改平滑采样）关掉拜耳明暗抖动，
-        // 否则 4x4 抖动图案缩到亚像素后只剩噪点，盘内地形抖动卡不住 6.0 倍。
-        composite(shader, target, artWidth, artHeight, quantize(), true, locked, false, smooth);
+        composite(shader, target, locked, false);
         if (spriteTarget != null) {
-            // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
-            // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
-            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
+            composite(shader, spriteTarget, locked, true);
         }
         if (farDots != null) {
             // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」
             // 的结构读数 —— 正交俯视帧不做截图逐像素差分（像素级门禁只认透视干净帧）。
             logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, minecraft);
-        }
-
-        // Item 425：世界域边缘的水幕瀑布。合成之后画到主帧缓冲，不进艺术缓冲（alpha 渐隐会被合成丢弃）。
-        if (ViewFx.waterfall()) {
-            FarTerrainClient.drawWaterfall(modelView, event.getProjectionMatrix());
         }
     }
 
@@ -519,9 +445,7 @@ public final class SandboxPixelRenderer {
     }
 
     /**
-     * 一张全透明的 1×1 缓冲（惰性建一次）。{@link #composite} 的精灵层那一遍用它顶替
-     * TerritoryColor：着色器最后一行是 {@code territory.rgb + base * (1 - territory.a)}，
-     * 采样到 (0,0,0,0) 就正好原样输出 base。
+     * 领土缓冲尚未建立时，用惰性创建的 1×1 透明纹理作采样兜底。
      */
     private static int transparentColorTexture() {
         if (transparentLayer == null) {
@@ -533,134 +457,18 @@ public final class SandboxPixelRenderer {
     }
 
     /**
-     * 云影图（Item 384 Phase B）：512×512、可无缝平铺的 3 阶值噪声，值存进 R 通道（0..255）。
+     * 把画布的基本颜色和深度合回主画面。精灵原色输出，领土仅叠在地形上。
      *
-     * <p>和原来在着色器里逐像素算的是同一条曲线（每张地图 256 / 512 / 1024 格，幅度 0.5 / 0.25 /
-     * 0.125，除以 0.875 归一到 0..1），只是烘一次存成纹理：逐像素算 3 阶噪声在软件渲染下要吃一倍
-     * 帧时间（实测 53ms → 106ms），采一次纹理就回去了。格坐标按格数取模，所以整张图首尾相接。</p>
+     * @param locked 世界锁死画布的采样参数，null 表示画布铺满屏幕
      */
-    private static int cloudShadowTexture() {
-        if (cloudTexture > 0) {
-            return cloudTexture;
-        }
-        int size = 512;
-        int[] cells = {256, 512, 1024};
-        double[] amps = {0.5, 0.25, 0.125};
-        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocateDirect(size * size * 4);
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                double u = (x + 0.5) / size;
-                double v = (y + 0.5) / size;
-                double n = 0.0;
-                for (int o = 0; o < 3; o++) {
-                    n += amps[o] * periodicValueNoise(u * cells[o], v * cells[o], cells[o]);
-                }
-                int b = (int) Math.round(Math.max(0.0, Math.min(1.0, n / 0.875)) * 255.0);
-                buf.put((byte) b).put((byte) b).put((byte) b).put((byte) 255);
-            }
-        }
-        buf.flip();
-        cloudTexture = GL11.glGenTextures();
-        com.mojang.blaze3d.platform.GlStateManager._bindTexture(cloudTexture);
-        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, size, size, 0,
-                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
-        // NEAREST：软件渲染下双线性采样是每像素 4 次纹理取（llvmpipe 没缓存，实测 +53ms），
-        // NEAREST 只取 1 次（约 +12ms）。512 texel 摊到 1024 格、屏上一格约 1.8 像素，
-        // 云块本来就带像素画的粗颗粒感，和沙盘风格一致。
-        com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-        com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-        com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
-        com.mojang.blaze3d.platform.GlStateManager._texParameter(
-                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
-        com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);
-        return cloudTexture;
-    }
-
-    /** 周期值噪声：格坐标按 cells 取模，所以首尾相接、可平铺。 */
-    private static double periodicValueNoise(double x, double y, int cells) {
-        int xi = (int) Math.floor(x);
-        int yi = (int) Math.floor(y);
-        double fx = x - xi;
-        double fy = y - yi;
-        fx = fx * fx * (3.0 - 2.0 * fx);
-        fy = fy * fy * (3.0 - 2.0 * fy);
-        int x0 = Math.floorMod(xi, cells);
-        int y0 = Math.floorMod(yi, cells);
-        int x1 = (x0 + 1) % cells;
-        int y1 = (y0 + 1) % cells;
-        double a = cloudHash(x0, y0);
-        double b = cloudHash(x1, y0);
-        double c = cloudHash(x0, y1);
-        double d = cloudHash(x1, y1);
-        double top = a + (b - a) * fx;
-        double bottom = c + (d - c) * fx;
-        return top + (bottom - top) * fy;
-    }
-
-    /** 整数格点哈希，返回 [0,1)。 */
-    private static double cloudHash(int x, int y) {
-        double v = Math.sin(x * 123.34 + y * 456.21) * 43758.5453;
-        return v - Math.floor(v);
-    }
-
-    /**
-     * 合成一遍。{@code withTerritory = false} 是精灵层那一遍：精灵本来就是原色直出（量化只作用于
-     * 地形），领土再叠一次会把房子/树也染上王国色，破坏贴图原色 —— G65 就是按贴图原色（红烟囱
-     * (160,4,30)、树干棕 (102,33,19)）量的，染过就量不出来。所以那一遍绑一张全透明的 1×1 缓冲，
-     * shader 里 {@code territory.rgb + base * (1 - territory.a)} 退化成恒等。
-     *
-     * @param locked 世界锁死画布的采样参数；{@code null} 表示画布铺满屏幕（近段 / 旧路径）
-     */
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
-                                  float quantizeAmount, boolean withTerritory, LockedUv locked) {
-        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, false, false);
-    }
-
-    /**
-     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv)}，多一个
-     * 「这一遍是不是精灵层」的开关。
-     *
-     * @param spritePass true = 精灵层：颜色原样贴上去，不进地形基色分类与调色板量化
-     */
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
-                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
-                                  boolean spritePass) {
-        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, spritePass, false);
-    }
-
-    /**
-     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv, boolean)}，多一个
-     * 「这一遍关不关拜耳明暗抖动」的开关。
-     *
-     * @param ditherOff true = 关抖动（最远段一格不足 1 像素、已改平滑采样的帧）：4x4 抖动图案缩到亚像素后
-     *                  只剩噪点，关掉后地形落在基色平均色上，与盘外不抖的平色海一致（Item 297 ③-3）
-     */
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
-                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
-                                  boolean spritePass, boolean ditherOff) {
+    private static void composite(ShaderInstance shader, RenderTarget target, LockedUv locked, boolean spritePass) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
-        // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
-        // 精灵层那一遍绑透明缓冲，等价于这遍不叠领土）
-        shader.setSampler("TerritoryColor", withTerritory && territory != null
-                ? territory.getColorTextureId() : transparentColorTexture());
-        // Item 384 Phase B：云影图（3 阶值噪声烘成 512×512 可平铺纹理）。云影关时绑 1×1 透明纹理，
-        // 着色器里没开就不采它。
-        shader.setSampler("CloudTex", ViewFx.atmosCloudShadow()
-                ? cloudShadowTexture() : transparentColorTexture());
-        shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
-        shader.safeGetUniform("DebugMode").set(debugMode());
-        // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
-        shader.safeGetUniform("Quantize").set(quantizeAmount);
-        // 精灵层原色直出：居民点 / 城市点是标记，不是地形，不能被基色分类接走（见 sandbox_post.fsh）
+        if (!spritePass) {
+            shader.setSampler("TerritoryColor", territory != null
+                    ? territory.getColorTextureId() : transparentColorTexture());
+        }
         shader.safeGetUniform("SpritePass").set(spritePass ? 1 : 0);
-        // Item 297 ③-3：最远段亚像素档关掉拜耳明暗抖动（0.86 / 1.12 两档），否则盘内地形抖动收敛不了
-        shader.safeGetUniform("DitherOff").set(ditherOff ? 1 : 0);
-        shader.safeGetUniform("ShadeMin").set(shadeMin());
-        shader.safeGetUniform("ShadeMax").set(shadeMax());
         // 画布跟世界锁死时，屏幕像素要按相机 yaw / 位置换算回地图 uv（近段 WorldLocked = 0，退化成 vUv）
         shader.safeGetUniform("WorldLocked").set(locked != null ? 1.0F : 0.0F);
         if (locked != null) {
@@ -673,17 +481,6 @@ public final class SandboxPixelRenderer {
             shader.safeGetUniform("LockedUpScale").set(locked.upScale());
             shader.safeGetUniform("LockedUpShift").set(locked.upShift());
         }
-        // Item 384 Phase B：云影（量化之后叠，世界锁）。每帧都设（不放在 locked 块里，否则近段会
-        // 沿用上一帧的旧值）；近段画布是屏幕坐标、没有地图 uv，直接给 0。时间用世界昼夜时间，
-        // 场景冻结后是定值（不漂）。
-        shader.safeGetUniform("AtmosCloudShadow").set(locked != null && ViewFx.atmosCloudShadow() ? 1.0F : 0.0F);
-        shader.safeGetUniform("AtmosTime").set(
-                (float) (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getDayTime() : 0L));
-        // Item 384 Phase C：交战命中火花（默认关）。只有世界锁死的俯瞰段画（那里才有地图 uv）；
-        // Spark 强度跟 PostFxState 走（比白色暗角晚 320ms），开关在 ViewFx 上，两处都关才画。
-        shader.safeGetUniform("SparkParticles").set(locked != null && ViewFx.sparkParticles() ? 1.0F : 0.0F);
-        shader.safeGetUniform("Spark").set(locked != null ? PostFxState.spark() : 0.0F);
-        shader.safeGetUniform("SparkXZ").set(PostFxState.sparkX(), PostFxState.sparkZ());
 
         RenderSystem.disableScissor();
         RenderSystem.disableBlend();
@@ -998,10 +795,6 @@ public final class SandboxPixelRenderer {
         if (transparentLayer != null) {
             transparentLayer.destroyBuffers();
             transparentLayer = null;
-        }
-        if (cloudTexture > 0) {
-            GL11.glDeleteTextures(cloudTexture);
-            cloudTexture = -1;
         }
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;

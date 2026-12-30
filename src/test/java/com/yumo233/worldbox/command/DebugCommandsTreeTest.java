@@ -22,8 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Item 324：调试旋钮收进 {@code /worldbox debug} 前缀之后，<b>命令仍然敲得动</b>。
  *
  * <p>{@link DebugCommands} 是纯 Brigadier（不引用 net.minecraft），这里用假执行器建树，
- * 既钉「{@code debug pixel shade 0.5 1.0} 之类仍能解析并分发到对的叶子」，
- * 也钉「根下不再有 pixel / sprite」——收进去不等于删掉，但也不该在根上再留一份。</p>
+ * 断言保留的命令都能分发，移除的着色选项和旧根节点不可解析。</p>
  */
 class DebugCommandsTreeTest {
 
@@ -34,8 +33,6 @@ class DebugCommandsTreeTest {
         for (String command : List.of(
                 "debug pixel on",
                 "debug pixel off",
-                "debug pixel debug 3",
-                "debug pixel shade 0.5 1.0",
                 "debug sprite on",
                 "debug sprite off",
                 "debug sprite info",
@@ -49,8 +46,6 @@ class DebugCommandsTreeTest {
         assertEquals(List.of(
                 DebugCommands.Leaf.PIXEL_ON,
                 DebugCommands.Leaf.PIXEL_OFF,
-                DebugCommands.Leaf.PIXEL_DEBUG,
-                DebugCommands.Leaf.PIXEL_SHADE,
                 DebugCommands.Leaf.SPRITE_ON,
                 DebugCommands.Leaf.SPRITE_OFF,
                 DebugCommands.Leaf.SPRITE_INFO,
@@ -65,10 +60,15 @@ class DebugCommandsTreeTest {
     void argumentsAreRangeChecked() {
         CommandDispatcher<Object> dispatcher = dispatcher(new ArrayList<>());
         // 原有的取值范围不能因为换了前缀就放宽。
-        assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug pixel debug 5", null));
         assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug sprite debug 4", null));
-        assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug pixel shade 0.5", null));
         assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug sprite nodepth", null));
+    }
+
+    @Test
+    void removedPixelShadingKnobsNoLongerParse() {
+        CommandDispatcher<Object> dispatcher = dispatcher(new ArrayList<>());
+        assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug pixel debug 3", null));
+        assertThrows(CommandSyntaxException.class, () -> dispatcher.execute("debug pixel shade 0.5 1.0", null));
     }
 
     @Test

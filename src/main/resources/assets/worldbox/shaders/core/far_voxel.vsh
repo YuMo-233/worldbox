@@ -14,9 +14,6 @@ uniform float SeamSpan;    // 过渡带宽度（格）
 uniform float SinkDepth;   // 带内最多下压多少格
 uniform int OceanPass;
 uniform float NearWeight;  // 0 俯瞰，1 近景，不和关闭接缝的极值插值
-uniform float ViewParallax; // 俯瞰高度视差强度（Item 384 Phase A；0 = 关）
-uniform float SeaLevel;     // 海平面高度（视差基线）
-
 uniform vec2 WaterPadClip;   // Item 422：近景水格屏幕外扩（裁剪空间每边像素数）；世界锁死档为 0
 out vec4 vColor;
 out vec3 vWorld;
@@ -43,12 +40,6 @@ void main() {
     vColor = Color;
     vWorld = pos;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
-    // Item 384 Phase A（方案 A）：以投影原点为心的径向抬升。高出海平面的顶点放大 clip.xy，
-    // pos.y - SeaLevel = 0 的海面完全不动；只能乘在投影后，和纹理/光照/顶点色无关。
-    float lift = ViewParallax * max(pos.y - SeaLevel, 0.0) * (1.0 - nearCell);
-    if (lift > 0.0) {
-        gl_Position.xy *= 1.0 + lift;
-    }
     // Item 422：近景亚像素水格外扩。near 画布一格才 ~0.4 艺术像素，水方块亚像素、
     // 光栅化会随机掉格，直边水带碎成断段。给水格（顶点色 alpha<1，只有 emitLayer
     // 的水方块带非满 alpha；地形/海环 alpha=255）沿「相对格心的方向」把每个顶点外推

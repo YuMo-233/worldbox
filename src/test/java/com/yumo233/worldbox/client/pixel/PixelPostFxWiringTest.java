@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.pixel;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -7,20 +8,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
-/**
- * Item 446 渲染拆分单：像素化后处理开关（client.pixelPostFx）的接线钉死。
- *
- * <p>纯文件/源码钉死（不加载 Minecraft / NeoForge），钉四件事：</p>
- * <ol>
- *   <li>后期链 sandbox_post.json：blit → sandbox_fx → sandbox_pixel 三遍，像素 pass 是最后一遍
- *       （sandbox_fx 出到 swap2 中间缓冲，sandbox_pixel 从 swap2 读、写回 minecraft:main）；</li>
- *   <li>后期程序 sandbox_pixel：json / vsh / fsh 三件齐，Pixelate / PixelScale 在 json 里声明；</li>
- *   <li>PostFxLayer：按「开关开 且 光影在用」每帧喂 Pixelate / PixelScale uniform；</li>
- *   <li>SandboxPixelRenderer.disabled() 跟着开关走；Config.java 定义 client.pixelPostFx 且默认开。</li>
- * </ol>
- */
+/** 基础场景合成的接线，以及旧装饰程序、注册和配置已从运行路径移除。 */
 class PixelPostFxWiringTest {
 
     private static final Path RES = Path.of("src/main/resources/assets/worldbox/shaders");
@@ -48,7 +40,9 @@ class PixelPostFxWiringTest {
         String client = read(SRC.resolve("client/FarTerrainClient.java"));
         int sky = terrain.indexOf("texelFetch(Sampler2, ivec2(0, 15), 0)");
         assertTrue(terrain.indexOf("if (vAnnotation > 0.5)") >= 0 && sky > terrain.indexOf("if (vAnnotation > 0.5)"));
-        assertTrue(terrain.contains("vColor.rgb * skyLight") && terrain.contains("color * skyLight"));
+        assertTrue(terrain.contains("fragColor = vec4(vColor.rgb * skyLight, coverage);"));
+        assertTrue(terrain.indexOf("fragColor = vec4(vColor.rgb, 1.0)") < sky,
+                "世界注记应在读取天空光之前按原色输出");
         assertTrue(client.contains("lightTexture().turnOnLightLayer()") && client.contains("setShaderTexture(2, oldLight)"));
         assertTrue(client.contains("sceneDepth.copyDepthFrom(main)") && terrain.contains("texelFetch(SceneDepth"));
         assertTrue(post.contains("if (SpritePass == 0)") && post.contains("gl_FragDepth = handoff ? 1.0"));
@@ -56,49 +50,57 @@ class PixelPostFxWiringTest {
     }
 
     @Test
-    void postChainEndsWithPixelPass() throws IOException {
-        String json = read(RES.resolve("post/sandbox_post.json"));
-        assertTrue(json.contains("\"swap2\""), "post chain 缺 swap2 中间缓冲");
-        int fx = json.indexOf("worldbox:sandbox_fx");
-        int pixel = json.indexOf("worldbox:sandbox_pixel");
-        assertTrue(fx >= 0 && pixel > fx, "像素 pass 必须排在 sandbox_fx 之后（链的最后一步）");
-        String tail = json.substring(pixel);
-        assertTrue(tail.contains("\"intarget\": \"swap2\""), "像素 pass 的输入必须是 swap2");
-        assertTrue(tail.contains("\"outtarget\": \"minecraft:main\""), "像素 pass 必须写回 minecraft:main");
+    void decorativeProgramsAndRegistrationsAreAbsent() throws IOException {
+        for (String program : List.of("program/sandbox_fx", "program/sandbox_pixel",
+                "core/waterfall", "core/waterfall_particles")) {
+            for (String extension : List.of(".json", ".fsh", ".vsh")) {
+                assertFalse(Files.exists(RES.resolve(program + extension)), program + extension);
+            }
+        }
+        assertFalse(Files.exists(RES.resolve("post/sandbox_post.json")));
+        for (String source : List.of("client/postfx/PostFxLayer.java", "client/postfx/PostFxState.java",
+                "client/ViewFx.java", "client/WaterfallShaders.java", "client/WaterfallParticleShaders.java",
+                "client/render/WaterfallRenderer.java", "client/render/WaterfallParticlesRenderer.java")) {
+            assertFalse(Files.exists(SRC.resolve(source)), source);
+        }
+        for (Path root : List.of(SRC, RES)) {
+            try (var files = Files.walk(root)) {
+                for (Path path : files.filter(Files::isRegularFile).toList()) {
+                    assertAbsent(read(path), path, "new PostChain(", "sandbox_fx", "sandbox_pixel",
+                            "drawWaterfall(", "PostFxLayer", "PostFxState", "WaterRipple", "WaterFoam",
+                            "WaterParticles", "CloudTex", "SparkParticles", "GLOW_TYPE", "ToneColors");
+                }
+            }
+        }
     }
 
     @Test
-    void pixelProgramFilesAndUniforms() throws IOException {
-        String json = read(RES.resolve("program/sandbox_pixel.json"));
-        assertTrue(json.contains("\"name\": \"Pixelate\""), "sandbox_pixel.json 缺 Pixelate uniform 声明");
-        assertTrue(json.contains("\"name\": \"PixelScale\""), "sandbox_pixel.json 缺 PixelScale uniform 声明");
-        assertTrue(json.contains("\"name\": \"DiffuseSampler\""), "sandbox_pixel.json 缺 DiffuseSampler 采样器");
-        String fsh = read(RES.resolve("program/sandbox_pixel.fsh"));
-        assertTrue(fsh.contains("uniform float Pixelate"));
-        assertTrue(fsh.contains("uniform float PixelScale"));
-        assertTrue(Files.isRegularFile(RES.resolve("program/sandbox_pixel.vsh")), "缺 sandbox_pixel.vsh");
+    void removedSettingsHaveNoConfigOrCommandBindings() throws IOException {
+        Path config = SRC.resolve("Config.java");
+        assertAbsent(read(config), config, "client.pixelPostFx", "client.irisTerritoryGlow",
+                "sandbox.viewParallax", "sandbox.waterRipple", "sandbox.waterDepth", "sandbox.waterFoam",
+                "sandbox.waterfall", "sandbox.quality", "sandbox.atmos", "sandbox.post",
+                "sandbox.waterParticles", "sandbox.dustParticles", "sandbox.sparkParticles", "sandbox.godRays");
+        Path commands = SRC.resolve("client/ViewCommands.java");
+        assertAbsent(read(commands), commands, "Commands.literal(\"fx\")", "ViewFx.");
+        Path renderer = SRC.resolve("client/pixel/SandboxPixelRenderer.java");
+        assertAbsent(read(renderer), renderer, "PIXEL_POST_FX", "DebugMode", "Quantize", "syncUniforms");
     }
 
     @Test
-    void postFxLayerFeedsPixelUniformsGatedByConfigAndIris() throws IOException {
-        String src = read(SRC.resolve("client/postfx/PostFxLayer.java"));
-        assertTrue(src.contains("Config.PIXEL_POST_FX.get() && IrisCompat.active()"),
-                "像素后处理必须由「开关开 且 光影在用」决定 Pixelate");
-        assertTrue(src.contains("chain.setUniform(\"Pixelate\""), "PostFxLayer 必须每帧喂 Pixelate");
-        assertTrue(src.contains("chain.setUniform(\"PixelScale\""), "PostFxLayer 必须每帧喂 PixelScale");
+    void canvasKeepsTextureAndDepthBindings() throws IOException {
+        String renderer = read(SRC.resolve("client/pixel/SandboxPixelRenderer.java"));
+        assertTrue(renderer.contains("copyDepthFrom(target)") && renderer.contains("depthFunc(GL11.GL_LEQUAL)"));
+        assertTrue(renderer.contains("setSampler(\"ArtColor\", target.getColorTextureId())"));
+        assertTrue(renderer.contains("setSampler(\"ArtDepth\", target.getDepthTextureId())"));
+        String shader = read(RES.resolve("core/sandbox_post.fsh"));
+        assertTrue(shader.contains("texture(ArtColor, uv)") && shader.contains("texelFetch(ArtColor, cell, 0).a"));
+        assertTrue(shader.contains("texture(ArtDepth, uv).r") && shader.contains("fragColor = vec4(art.rgb, 1.0)"));
     }
 
-    @Test
-    void pixelRendererDisabledFollowsConfig() throws IOException {
-        String src = read(SRC.resolve("client/pixel/SandboxPixelRenderer.java"));
-        assertTrue(src.contains("!Config.PIXEL_POST_FX.get()"),
-                "disabled() 必须跟着 client.pixelPostFx 开关走（关 = 退回直画路径）");
-    }
-
-    @Test
-    void configDefinesPixelPostFxDefaultOn() throws IOException {
-        String src = read(SRC.resolve("Config.java"));
-        assertTrue(src.contains(".define(\"client.pixelPostFx\", true)"),
-                "Config 必须定义 client.pixelPostFx 且默认开");
+    private static void assertAbsent(String content, Path path, String... tokens) {
+        for (String token : tokens) {
+            assertFalse(content.contains(token), () -> path + " 残留 " + token);
+        }
     }
 }

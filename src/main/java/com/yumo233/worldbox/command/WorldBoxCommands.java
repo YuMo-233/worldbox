@@ -367,40 +367,11 @@ public final class WorldBoxCommands {
     // -------------------------------------------------------- 调试开关（debug 下的实现）
 
     private static final String PROP_OFF = "worldbox.sandboxPixelLook.off";
-    private static final String PROP_DEBUG = "worldbox.sandboxPixelLook.debug";
 
-    /**
-     * 远景层像素风的运行期开关（只影响渲染，不动任何几何/数据）。
-     *
-     * <p>为什么用系统属性：{@code SandboxPixelRenderer} 只活在客户端，而这条指令跑在（单机里同一个 JVM 的）
-     * 服务端线程上；走系统属性就不用在公共代码里引用 {@code @OnlyIn(CLIENT)} 的类，专职服务器也不会出事。</p>
-     */
-    private static int pixel(CommandSourceStack source, Boolean off, Integer debug) {
-        if (off != null) {
-            System.setProperty(PROP_OFF, Boolean.toString(off));
-        }
-        if (debug != null) {
-            System.setProperty(PROP_DEBUG, Integer.toString(debug));
-        }
-        String text = String.format(Locale.ROOT, "远景像素风：%s，调试输出 %d（0 正常 / 1 原色 / 2 分类 / 3 bayer / 4 ArtSize）",
-                Boolean.getBoolean(PROP_OFF) ? "关（改动前直画）" : "开", Integer.getInteger(PROP_DEBUG, 0));
-        source.sendSuccess(() -> Component.literal(text), false);
-        return 1;
-    }
-
-    private static final String PROP_SHADE_MIN = "worldbox.sandboxPixelLook.shadeMin";
-    private static final String PROP_SHADE_MAX = "worldbox.sandboxPixelLook.shadeMax";
-
-    /** 标定受光系数的映射窗口（调试用，不进最终玩法路径）。 */
-    private static int shade(CommandSourceStack source, float min, float max) {
-        if (min <= max) {
-            System.setProperty(PROP_SHADE_MIN, Float.toString(min));
-            System.setProperty(PROP_SHADE_MAX, Float.toString(max));
-        }
-        String text = String.format(Locale.ROOT, "受光窗口：%.3f ~ %.3f",
-                Float.parseFloat(System.getProperty(PROP_SHADE_MIN, "0.62")),
-                Float.parseFloat(System.getProperty(PROP_SHADE_MAX, "1.61")));
-        source.sendSuccess(() -> Component.literal(text), false);
+    /** 切换本机像素画布与直接绘制，服务端命令类通过系统属性通知客户端。 */
+    private static int pixel(CommandSourceStack source, boolean off) {
+        System.setProperty(PROP_OFF, Boolean.toString(off));
+        source.sendSuccess(() -> Component.literal("远景像素画布：" + (off ? "关（直接绘制）" : "开")), false);
         return 1;
     }
 
@@ -744,11 +715,8 @@ public final class WorldBoxCommands {
      */
     private static int debugAction(CommandSourceStack source, DebugCommands.Leaf leaf, CommandContext<CommandSourceStack> context) {
         return switch (leaf) {
-            case PIXEL_ON -> pixel(source, false, null);
-            case PIXEL_OFF -> pixel(source, true, null);
-            case PIXEL_DEBUG -> pixel(source, null, IntegerArgumentType.getInteger(context, "mode"));
-            case PIXEL_SHADE -> shade(source, FloatArgumentType.getFloat(context, "min"),
-                    FloatArgumentType.getFloat(context, "max"));
+            case PIXEL_ON -> pixel(source, false);
+            case PIXEL_OFF -> pixel(source, true);
             case SPRITE_ON -> sprite(source, false);
             case SPRITE_OFF -> sprite(source, true);
             case SPRITE_INFO -> spriteInfo(source);

@@ -21,10 +21,8 @@ public final class VoxelTerrainMap {
     public static final float WATER_DROP = 0.125f;
 
     /**
-     * 水面顶点 alpha 的编码（Item 384 Phase A）：144 + 档位×32 + 岸线 16。
-     * 值域 144..224（0.565..0.878），全部 ≥ 0.5（sandbox_post 的 alpha 阈值），
-     * 不碰 RGB（单元测试按 RGB 方向/亮度检查仍全过；着色器关着新效果时只看 RGB，零回归）。
-     * 档位 0/1/2 = 浅/中/深；岸线一格加 16，用来给泡沫白边定位。
+     * 水面顶点 alpha 编码：144 + 档位×32 + 岸线 16。远景程序按 alpha 识别水格，
+     * 以维持水面覆盖和画布合成标记。
      */
     public static final int WATER_ALPHA_BASE = 144;
     public static final int WATER_ALPHA_TIER = 32;

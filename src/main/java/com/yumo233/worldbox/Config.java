@@ -100,17 +100,6 @@ public class Config {
                     "Relative hysteresis band for the pixel bands (default 0.08, range 0-0.5; 0 = hard thresholds).")
             .defineInRange("sandbox.pixelBandHysteresis", 0.08, 0.0, 0.5);
 
-    // ---- 沙盘俯瞰画面质感（Item 384 Phase A）----
-    // 高度视差 / 水体着色 / 质量档。默认全部关闭：旧场景（pixel-bands / post-fx）零回归，
-    // 新场景用 /worldbox view fx ... 显式打开。开时的推荐值见
-    // docs/reports/sandbox-view-render-quality-research.md §7。
-    public static final ModConfigSpec.DoubleValue SANDBOX_VIEW_PARALLAX = BUILDER
-            .comment("俯瞰段高度视差强度（0 = 关，推荐开值 0.00088，范围 0 ~ 0.0020）。",
-                    "Height parallax strength for the overhead view (0 = off, recommended 0.00088, range 0-0.0020).",
-                    "只改顶点投影（screen-space radial lift）：Δpx ≈ 强度 × 高出海平面格数 × 屏幕半径。",
-                    "Vertex-only radial lift; scenes must enable it explicitly.")
-            .defineInRange("sandbox.viewParallax", 0.0, 0.0, 0.0020);
-
     // ---- 俯瞰相机视角倾角（Item 423）----
     // 俯瞰正交相机在「锁 yaw + 正俯 90°」之上叠加的视角旋转（改 view matrix，不是 2D 图像旋转）。
     // 整个俯瞰段生效（Item 437 起中远 / 最远段的世界锁死画布也把 pitch 带进采样，画布跟着倾斜不错位）。
@@ -128,87 +117,6 @@ public class Config {
                     "Overhead ortho camera yaw offset from the locked yaw (default -10 = 10 degrees left, range -180..180).",
                     "Positive = clockwise seen from above (right); negative = counter-clockwise (left).")
             .defineInRange("sandbox.overviewTiltYaw", -10.0, -180.0, 180.0);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_RIPPLE = BUILDER
-            .comment("水面波纹扰动法线 + 太阳高光（默认关；需要质量档 MID 及以上）。",
-                    "Water ripple normal perturbation + sun glints (default off; requires MID quality or above).")
-            .define("sandbox.waterRipple", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_DEPTH = BUILDER
-            .comment("水面深浅渐变（默认关；深度档在生成网格时写进水面顶点 alpha，着色器按档着色）。",
-                    "Water depth shading (default off; depth tier is baked into water vertex alpha at mesh build time).")
-            .define("sandbox.waterDepth", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_FOAM = BUILDER
-            .comment("岸线泡沫白边（默认关；需要质量档 HIGH）。",
-                    "Shoreline foam (default off; requires HIGH quality).")
-            .define("sandbox.waterFoam", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_WATERFALL = BUILDER 
-        .comment("世界域边缘水幕瀑布（默认关；打开后棋盘四条边向下垂落水幕，与海面连续过渡）。",
-                "World-edge waterfall curtain (default off; drapes down from the four board edges, continuous with the sea).")
-        .define("sandbox.waterfall", false);
-
-    /** Item 426：世界域边缘瀑布的粒子层（落点水花 / 水雾 / 丝状水束；默认开，随水幕开关生效，粒子池硬上限 2000）。 */
-    public static final ModConfigSpec.BooleanValue SANDBOX_WATERFALL_PARTICLES = BUILDER 
-        .comment("世界域边缘瀑布粒子层（默认开；随水幕开关生效：落点水花 / 水雾 / 丝状水束，粒子池硬上限 2000）。",
-                "World-edge waterfall particles (default on; gated by the waterfall curtain: splash / mist / streak, pool capped at 2000).")
-        .define("sandbox.waterfallParticles", true);
-
-    public static final ModConfigSpec.IntValue SANDBOX_QUALITY = BUILDER
-            .comment("画面质量档：0=LOW、1=MID（默认）、2=HIGH。LOW = 基础；MID 才能开水面波纹；HIGH 才能开岸线泡沫。",
-                    "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
-            .defineInRange("sandbox.quality", 1, 0, 2);
-
-    // ---- 沙盘大气 + 后处理质感（Item 384 Phase B）----
-    // 距离雾 / 云影 / 晨昏色调 / tonemap / 移轴景深。默认全部关闭：旧场景（post-fx / pixel-bands 默认关）
-    // 零回归；新场景用 /worldbox view fx atmos/post ... 显式打开。推荐值见
-    // docs/reports/sandbox-view-render-quality-research.md §4/§5。
-    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_HAZE = BUILDER
-            .comment("距离雾（近地平化）：sandbox_fx.fsh 屏幕空间径向把外圈往雾色混（默认关）。",
-                    "Distance haze for the overhead view (default off).")
-            .define("sandbox.atmosHaze", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_CLOUD_SHADOW = BUILDER
-            .comment("云影：sandbox_post.fsh 量化之后按地图 uv 叠世界锁云影（默认关；需要 MID 及以上）。",
-                    "Cloud shadow applied after quantization in sandbox_post.fsh (default off; needs MID+).")
-            .define("sandbox.atmosCloudShadow", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_ATMOS_TIME_TINT = BUILDER
-            .comment("晨昏色调：sandbox_fx.fsh 按世界时间做昼/暮/夜三段插值（默认关，回到旧固定暖调）。",
-                    "Time-of-day tint: three-segment day/dusk/night interpolation (default off, old warm tint).")
-            .define("sandbox.atmosTimeTint", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_POST_TONEMAP = BUILDER
-            .comment("tonemap：sandbox_fx.fsh 只对高光段做软压缩 x/(x+k)（默认关，保留硬边）。",
-                    "Tonemap: soft-highlight compression x/(x+k) on the bright end (default off).")
-            .define("sandbox.postTonemap", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_POST_DOF = BUILDER
-            .comment("移轴景深：sandbox_fx.fsh 屏幕中心带清晰、上下边缘模糊（默认关；需要 MID 及以上）。",
-                    "Tilt-shift depth of field: sharp center band, blurred top/bottom edges (default off; needs MID+).")
-            .define("sandbox.postDof", false);
-
-    // ---- Item 384 Phase C 粒子层 + 体积光（4 个开关，全部默认关）----
-    public static final ModConfigSpec.BooleanValue SANDBOX_FX_WATER_PARTICLES = BUILDER
-            .comment("水体浪缘水花：far_voxel.fsh 在靠岸的一圈水面上点细碎水花点（默认关）。",
-                    "Shoreline water specks on the water surface in far_voxel.fsh (default off).")
-            .define("sandbox.waterParticles", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_FX_DUST_PARTICLES = BUILDER
-            .comment("浮尘微粒：sandbox_fx.fsh 屏幕空间稀疏暖白尘点，数量有上限（默认关）。",
-                    "Sparse floating dust motes in sandbox_fx.fsh, hard-capped count (default off).")
-            .define("sandbox.dustParticles", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_FX_SPARK_PARTICLES = BUILDER
-            .comment("交战命中火花：sandbox_post.fsh 在世界锚点附近点少量暖色火花，与白色暗角错开时序（默认关）。",
-                    "Small warm hit sparks anchored in the world, staggered from the white shock vignette (default off).")
-            .define("sandbox.sparkParticles", false);
-
-    public static final ModConfigSpec.BooleanValue SANDBOX_FX_GOD_RAYS = BUILDER
-            .comment("体积光：sandbox_fx.fsh 屏幕空间几束弱光柱，纯乘加条纹、不采纹理（默认关）。",
-                    "Volumetric light shafts in sandbox_fx.fsh, multiply-add bands with no texture fetch (default off).")
-            .define("sandbox.godRays", false);
 
     // ---- 居民实体层（Item 110 B4 / G211-9）----
     // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。
@@ -365,27 +273,6 @@ public class Config {
                     "Draw territory borders and fill in screen space while an Iris shaderpack is active (default on).",
                     "When off, the legacy world-layer path is used (black lines, no fill under a shaderpack).")
             .define("client.irisTerritoryScreenSpace", true);
-
-    // 屏幕层边界线的 additive 发光强度：0 = 完全关掉发光，默认 0.25 克制一点。
-    public static final ModConfigSpec.DoubleValue IRIS_TERRITORY_GLOW = CLIENT_BUILDER
-            .comment("屏幕层国界线的 additive 发光强度，默认 0.25；0 = 关掉发光。",
-                    "只叠加一层低强度亮边，不改变底下的王国色。",
-                    "Additive glow strength for the screen-space borders, default 0.25 (0 = off).")
-            .defineInRange("client.irisTerritoryGlow", 0.25, 0.0, 1.0);
-
-    // ---- 像素化后处理（item 446 渲染拆分单）----
-    // 像素化后处理总开关。开着的时候，下面两种情况都做像素化：
-    // 不开光影包 = 现有的像素管线（低分辨率离屏缓冲 + 最近邻放大 + 调色板量化 + 抖动，
-    // 见 SandboxPixelRenderer 的类注释）；开光影包 = 光影处理完画面之后，由后期链的
-    // 最后一遍把整屏压成像素格（shaders/program/sandbox_pixel，作为最后一步接入）。
-    // 关掉 = 两种模式下都不做像素化：不开光影时回到无像素风的直画路径；光影下是纯光影画面。
-    // 开关每帧读取，来回切换只影响后续帧，不重建渲染资源、无残留。
-    public static final ModConfigSpec.BooleanValue PIXEL_POST_FX = CLIENT_BUILDER
-            .comment("像素化后处理总开关，默认开。",
-                    "开：不开光影时走现有像素管线；开光影时，在光影处理完画面之后、作为最后一步把整屏压成像素格。",
-                    "关：光影下不再叠加像素后处理（纯光影画面）；不开光影时回到无像素风的直画路径。",
-                    "可反复开关对比效果：切换只影响后续帧，不重建渲染资源、无残留。")
-            .define("client.pixelPostFx", true);
 
     public static final ModConfigSpec.BooleanValue SANDBOX_DAYLIGHT_CYCLE = CLIENT_BUILDER
             .comment("仅本机沙盘画面。关闭时固定正午，开启时跟随世界昼夜，不改变世界时间或沙盘日期。",

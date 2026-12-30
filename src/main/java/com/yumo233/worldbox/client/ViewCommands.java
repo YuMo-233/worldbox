@@ -5,7 +5,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.audio.WaterfallAudioCommands;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
-import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.render.TreeSiteStore;
@@ -156,69 +155,6 @@ public final class ViewCommands {
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
-                // Item 384 Phase A：俯瞰画面质感的开关（同一次运行里切换、同机位重拍对照图）。
-                .then(Commands.literal("fx")
-                        .then(Commands.literal("parallax")
-                                .then(Commands.literal("off").executes(context -> fxParallax(context.getSource(), 0.0)))
-                                .then(Commands.argument("value",
-                                                com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.0, 0.002))
-                                        .executes(context -> fxParallax(context.getSource(),
-                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(
-                                                        context, "value")))))
-                        .then(Commands.literal("water")
-                                .then(Commands.literal("ripple")
-                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "ripple", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "ripple", false))))
-                                .then(Commands.literal("depth")
-                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "depth", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "depth", false))))
-                                .then(Commands.literal("waterfall")
-                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "waterfall", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "waterfall", false))))
-                                .then(Commands.literal("waterfall-particles")
-                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "waterfall-particles", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "waterfall-particles", false))))
-                                .then(Commands.literal("foam")
-                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "foam", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "foam", false)))))
-                        .then(Commands.literal("quality")
-                                .then(Commands.literal("low").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_LOW)))
-                                .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
-                                .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
-                        .then(Commands.literal("status").executes(context -> fxStatus(context.getSource())))
-                        // 后期总开关（场景对照组用，默认开）：关=整帧不画后期链。
-                        .then(Commands.literal("postfx")
-                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "post", true)))
-                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "post", false))))
-                        // 诊断探针：整帧染洋红，判定后期输出有没有真的上屏。拍完立刻关。
-                        .then(Commands.literal("probe")
-                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "probe", true)))
-                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "probe", false))))
-                        .then(Commands.literal("atmos")
-                                .then(Commands.literal("haze")
-                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "haze", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "haze", false))))
-                                .then(Commands.literal("cloud")
-                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "cloud", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "cloud", false))))
-                                .then(Commands.literal("tint")
-                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "tint", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "tint", false)))))
-                        .then(Commands.literal("post")
-                                .then(Commands.literal("tonemap")
-                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "tonemap", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "tonemap", false))))
-                                .then(Commands.literal("dof")
-                                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "dof", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dof", false)))))
-                        .then(fxParticlesNode())
-                        .then(Commands.literal("rays")
-                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "rays", true)))
-                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "rays", false))))
-                        .then(Commands.literal("shock")
-                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "shock", true)))
-                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "shock", false)))
-                                .then(Commands.literal("auto").executes(context -> { ViewFx.setShockTestAuto(); return 1; }))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
                 // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
@@ -806,14 +742,13 @@ public final class ViewCommands {
         long now = System.nanoTime() / 1_000_000L;
         ViewState.Snapshot snap = ViewState.get().snapshot(now, radius);
         int scale = SandboxPixelRenderer.scale();
-        float quantize = SandboxPixelRenderer.quantize();
         String line = String.format(java.util.Locale.ROOT,
                 "视角状态：%s（progress=%.3f，%s）｜停留已挂 %d ms（需 %d ms）｜目标格宽 V=%d"
                         + "｜像素 scale=%d 量化=%.3f｜接缝 SeamStart=%.2f SinkDepth=%.3f（半径 %.1f）"
                         + "｜真方块层%s（本帧累计 cancel %d 次）｜渐变 %d ms｜force=%s",
                 snap.phase(), snap.progress(), snap.transitioning() ? "渐变中" : "静止",
                 snap.dwellHeldMillis(), FarDebugStats.viewDwellTargetMillis,
-                snap.gridWidth(), scale, quantize,
+                snap.gridWidth(), scale, snap.quantize(),
                 snap.seamStart(), snap.sinkDepth(), radius,
                 snap.hideRealBlocks() ? "隐藏" : "在画",
                 ViewState.hiddenLayerCalls.get(),
@@ -1059,119 +994,6 @@ public final class ViewCommands {
         ProjectionMorph.setOrthoDisabled(on ? Boolean.FALSE : Boolean.TRUE);
         source.sendSuccess(() -> Component.literal("正交投影：" + (on ? "开" : "关（回到纯透视）")), false);
         return 1;
-    }
-
-    private static int fxParallax(CommandSourceStack source, double value) {
-        ViewFx.setParallax(value);
-        replyFx(source);
-        return 1;
-    }
-
-    private static int fxToggle(CommandSourceStack source, String key, boolean on) {
-        switch (key) {
-            case "ripple" -> ViewFx.setRipple(on);
-            case "depth" -> ViewFx.setDepth(on);
-            case "foam" -> ViewFx.setFoam(on);
-            case "waterfall" -> ViewFx.setWaterfall(on);
-            case "waterfall-particles" -> ViewFx.setWaterfallParticles(on);
-            default -> {
-                source.sendFailure(Component.literal("未知的水体效果：" + key));
-                return 0;
-            }
-        }
-        replyFx(source);
-        return 1;
-    }
-
-    /**
-     * Item 384 Phase C：/worldbox view fx particles water|dust|spark|rays on|off 子树，
-     * 外加 spark burst 验证口（在指定地图点定格一簇火花，拍对照帧用）。
-     */
-    private static LiteralArgumentBuilder<CommandSourceStack> fxParticlesNode() {
-        return Commands.literal("particles")
-                .then(Commands.literal("water")
-                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "water", true)))
-                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "water", false))))
-                .then(Commands.literal("dust")
-                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "dust", true)))
-                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dust", false))))
-                .then(Commands.literal("spark")
-                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "spark", true)))
-                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "spark", false)))
-                        .then(Commands.literal("burst")
-                                .executes(context -> fxSparkBurst(context.getSource(), null, null))
-                                .then(Commands.argument("x", IntegerArgumentType.integer())
-                                        .then(Commands.argument("z", IntegerArgumentType.integer())
-                                                .executes(context -> fxSparkBurst(context.getSource(),
-                                                        IntegerArgumentType.getInteger(context, "x"),
-                                                        IntegerArgumentType.getInteger(context, "z")))))))
-                .then(Commands.literal("rays")
-                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "rays", true)))
-                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "rays", false))));
-    }
-
-    /**
-     * 验证口：在地图点 (x, z) 定格一簇交战命中火花（8 秒），不给坐标就用玩家脚下。
-     * 只动客户端后期状态，不写存档、不影响模拟。
-     */
-    private static int fxSparkBurst(CommandSourceStack source, Integer x, Integer z) {
-        int ax;
-        int az;
-        if (x != null && z != null) {
-            ax = x;
-            az = z;
-        } else {
-            var player = Minecraft.getInstance().player;
-            if (player == null) {
-                source.sendFailure(Component.literal("火花定格需要在客户端世界里执行"));
-                return 0;
-            }
-            ax = (int) Math.round(player.getX());
-            az = (int) Math.round(player.getZ());
-        }
-        PostFxState.burstSpark(ax, az, PostFxState.SPARK_HOLD_MILLIS);
-        replyFx(source);
-        return 1;
-    }
-
-    private static int fxToggle2(CommandSourceStack source, String key, boolean on) {
-        switch (key) {
-            case "haze" -> ViewFx.setHaze(on);
-            case "cloud" -> ViewFx.setCloud(on);
-            case "tint" -> ViewFx.setTimeTint(on);
-            case "tonemap" -> ViewFx.setTonemap(on);
-            case "dof" -> ViewFx.setDof(on);
-            case "water" -> ViewFx.setWaterParticles(on);
-            case "dust" -> ViewFx.setDustParticles(on);
-            case "spark" -> ViewFx.setSparkParticles(on);
-            case "rays" -> ViewFx.setGodRays(on);
-            case "shock" -> ViewFx.setShockTest(on);
-            case "post" -> ViewFx.setPostFx(on);
-            case "probe" -> ViewFx.setProbe(on);
-            default -> {
-                source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
-                return 0;
-            }
-        }
-        replyFx(source);
-        return 1;
-    }
-
-    private static int fxQuality(CommandSourceStack source, int quality) {
-        ViewFx.setQuality(quality);
-        replyFx(source);
-        return 1;
-    }
-
-    private static int fxStatus(CommandSourceStack source) {
-        replyFx(source);
-        return 1;
-    }
-
-    private static void replyFx(CommandSourceStack source) {
-        String line = ViewFx.statusLine();
-        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] view {}", line);
-        source.sendSuccess(() -> Component.literal(line), false);
     }
 
     private static int force(CommandSourceStack source, ViewState.Phase phase) {

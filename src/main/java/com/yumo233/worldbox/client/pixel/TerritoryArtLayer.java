@@ -43,11 +43,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *
  * <p>ADR 0012 定的是「远景一切必须落在同一套艺术像素网格」。原来领土层画在 {@code AFTER_LEVEL}
  * 的主画面上（原生分辨率），等于把混素又请回来了；这里改成在 {@code SandboxPixelRenderer} 的
- * art RT 里，远景地形之后、量化/合成之前画 —— 一个采样格就是一个艺术像素，跟地形同一个网格。</p>
- *
- * <p><b>量化</b>：领土不是地形，不做调色板量化（ADR 0012 给精灵层定的 {@code Quantize=0} 规则，
- * 领土同理），否则半透明叠加会被压成色块。art RT 的 {@code Quantize} 由
- * {@link SandboxPixelRenderer#quantize()} 统一给，这里只负责「把颜色画进去」，不碰量化。</p>
+ * 画布里先画远景地形，再画领土层，最后在同一像素网格上合成。</p>
  *
  * <p><b>和 {@link TerritoryOverlayRenderer} 的关系</b>：这里是唯一的新路径。旧类只在
  * art RT 不可用（像素风关掉 / 着色器没编译过 / 远景网格还没到）时兜底，两套不会同时画。</p>
@@ -58,18 +54,10 @@ public final class TerritoryArtLayer {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * 领土层的量化系数恒为 0：领土不是地形，不参与调色盘量化（和 ADR 0012 的精灵层同一条规则）。
-     * 本步只往 art RT 里画颜色，一个 uniform 都不碰；量化开关归 {@link SandboxPixelRenderer#quantize()} 管。
-     */
-    public static final float QUANTIZE = 0.0F;
-
-    /**
      * 用具体实现（不是 {@link MeshUploader} 接口）：光束每个城市要轻量地反复上传，需要
      * {@code upload(geometry, log=false)} 这个重载，不然每帧一条「远景网格上传」日志就刷屏了
      * （军队旗帜也是这么干的）。
      */
-    /** 诊断计数：每 120 帧打一次领土层读回。 */
-
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
     /** 领土填充 + 边界的几何缓存（跟 {@link TerritoryOverlayRenderer} 同一套签名 / 节流思路）。 */

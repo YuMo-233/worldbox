@@ -90,12 +90,10 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  * <p>不再自己挂 {@code RenderLevelStageEvent}：入口是 {@link #frame}，由
  * {@code SandboxPixelRenderer} 在远景地形<b>之后</b>调 —— 像素管线开着时，地形先画进低分辨率的
  * 艺术缓冲，精灵层紧跟着画进<b>同尺寸</b>的第二张缓冲（同样的投影、同样的每格像素数），合成时
- * 地形走调色盘、精灵层 {@code Quantize = 0}（点与图标不入调色盘，G62）。{@code -Dworldbox.sandboxPixelLook.off=true}
- * 退回直画路径时，同一个入口按 pixelScale = 1 画在主画面上。</p>
+ * 按画布原色合成。{@code -Dworldbox.sandboxPixelLook.off=true} 时，同一个入口按 pixelScale = 1
+ * 直接画在主画面上。</p>
  *
- * <p><b>为什么不能自己挂渲染阶段</b>：那样精灵画在主帧缓冲的原生分辨率上，和踩在 4 倍像素网格上的
- * 地形/方块混在一屏，最小像素单位不统一（主人原话「画面混素了」）；而且 emoji 的红/橙会被地形那套
- * 调色板量化成沙/岩石色。</p>
+ * <p>精灵和方块共用像素网格与深度，从而保留纸片、图标和地图标记的相对大小及遮挡。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)

@@ -28,8 +28,6 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.client.far.BlockAverageColors;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
-import com.yumo233.worldbox.client.render.WaterfallRenderer;
-import com.yumo233.worldbox.client.render.WaterfallParticlesRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
 import com.yumo233.worldbox.far.FarTerrainMap;
@@ -567,14 +565,6 @@ public final class FarTerrainClient {
         drawMeshesWith(modelView, wideProjection(projection), true, false, 0.0F, 0.0F, false);
     }
 
-    /** 画世界域边缘的水幕瀑布（只在 ViewFx 开关打开时由 SandboxPixelRenderer 调）。 */
-    public static void drawWaterfall(Matrix4f modelView, Matrix4f projection) {
-        Matrix4f wide = wideProjection(projection);
-        WaterfallRenderer.draw(modelView, wide);
-        // Item 426：粒子层画在水幕后面（同套 draw 规矩：主帧缓冲、合成后叠加、深度写关）。
-        WaterfallParticlesRenderer.draw(modelView, wide);
-    }
-
     /** 直画时主深度附件不可同时当纹理读。只在有近景交接时复制深度，始终留在 GPU。 */
     private static int copySceneDepth() {
         RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
@@ -740,19 +730,6 @@ public final class FarTerrainClient {
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
             shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         }
-        // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
-        shader.safeGetUniform("ViewParallax").set(view.orthoWeight() * (float) ViewFx.parallax());
-        shader.safeGetUniform("SeaLevel").set((float) seaLevel());
-        shader.safeGetUniform("BoardSize").set((float) (ready == null ? 1024 : ready.size()));
-        shader.safeGetUniform("Time").set((float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
-        shader.safeGetUniform("CameraPos").set(
-                (float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
-        shader.safeGetUniform("WaterRipple").set(ViewFx.waterRipple() ? 1.0f : 0.0f);
-        shader.safeGetUniform("WaterDepth").set(ViewFx.waterDepth() ? 1.0f : 0.0f);
-        shader.safeGetUniform("WaterFoam").set(ViewFx.waterFoam() ? 1.0f : 0.0f);
-        // Item 384 Phase C：浪缘水花（默认关）。注意 far_voxel.fsh 的早退要把这开关算进去，
-        // 否则关的时候也会走慢路径。
-        shader.safeGetUniform("WaterParticles").set(ViewFx.waterParticles() ? 1.0f : 0.0f);
         // Item 422：近景水格屏幕外扩量（裁剪空间每边像素数）。非近景档传 0，着色器此步恒等。
         shader.safeGetUniform("WaterPadClip").set(waterPadX, waterPadY);
     }
@@ -855,14 +832,11 @@ public final class FarTerrainClient {
         uploadedPaletteGeneration = -1;
         irisDrawLogAt = 0L;
         FarDebugStats.lod = -1;
-        WaterfallRenderer.release();
-        WaterfallParticlesRenderer.release();
         FarDebugStats.hasMesh = false;
         FarDebugStats.rebuildCount = 0;
     }
 
     private static void upload(FarTerrainMap map) {
-        boolean boardChanged = ready == null || ready.size() != map.size() || ready.seaLevel() != map.seaLevel();
         release();
         long start = System.nanoTime();
         MeshUploader.MeshHandle[] handles = new MeshUploader.MeshHandle[map.regionCount()];
@@ -880,10 +854,6 @@ public final class FarTerrainClient {
         FarDebugStats.hasMesh = true;
         LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 岩壁 + 海面，共 {} 四边形 / {} 顶点，上传 {} ms",
                 handles.length, map.quadCount(), map.vertexCount(), (System.nanoTime() - start) / 1_000_000L);
-        if (boardChanged) {
-            WaterfallRenderer.upload(map.seaLevel(), map.size());
-            WaterfallParticlesRenderer.upload(map.seaLevel(), map.size());
-        }
     }
 
     private static void release() {

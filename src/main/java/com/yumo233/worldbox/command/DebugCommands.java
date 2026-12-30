@@ -11,8 +11,6 @@ import com.mojang.brigadier.context.CommandContext;
  *
  * <pre>
  * /worldbox debug pixel on|off
- * /worldbox debug pixel debug &lt;0..4&gt;
- * /worldbox debug pixel shade &lt;min&gt; &lt;max&gt;
  * /worldbox debug sprite on|off|info
  * /worldbox debug sprite debug &lt;0..3&gt;
  * /worldbox debug sprite lift &lt;blocks&gt;
@@ -26,7 +24,7 @@ import com.mojang.brigadier.context.CommandContext;
  *
  * <p>这个类<b>不引用任何 {@code net.minecraft} 类型</b>（跟 {@code SandboxGodCommands.Tree} 一个路子）：
  * 纯 Brigadier 建树，真正的执行器由 {@link WorldBoxCommands} 传进来，所以单测源集里没有 MC 也能断言
- * 「{@code debug pixel shade 0.5 1.0} 仍能解析」。</p>
+ * 「{@code debug pixel on} 仍能解析」。</p>
  */
 public final class DebugCommands {
 
@@ -34,7 +32,7 @@ public final class DebugCommands {
 
     /** 每个叶子对应一个执行器分支；{@link WorldBoxCommands} 按它 switch 到真正的方法。 */
     public enum Leaf {
-        PIXEL_ON, PIXEL_OFF, PIXEL_DEBUG, PIXEL_SHADE,
+        PIXEL_ON, PIXEL_OFF,
         SPRITE_ON, SPRITE_OFF, SPRITE_INFO, SPRITE_DEBUG, SPRITE_LIFT, SPRITE_MINPX,
         SPRITE_NODEPTH_ON, SPRITE_NODEPTH_OFF
     }
@@ -72,18 +70,7 @@ public final class DebugCommands {
     private static <S> LiteralArgumentBuilder<S> pixel(Action<S> action) {
         return LiteralArgumentBuilder.<S>literal("pixel")
                 .then(leaf(action, Leaf.PIXEL_ON, "on"))
-                .then(leaf(action, Leaf.PIXEL_OFF, "off"))
-                .then(LiteralArgumentBuilder.<S>literal("debug")
-                        .then(RequiredArgumentBuilder.<S, Integer>argument("mode",
-                                        IntegerArgumentType.integer(0, 4))
-                                .executes(context -> action.run(context.getSource(), Leaf.PIXEL_DEBUG, context))))
-                .then(LiteralArgumentBuilder.<S>literal("shade")
-                        .then(RequiredArgumentBuilder.<S, Float>argument("min",
-                                        FloatArgumentType.floatArg(0.0F, 4.0F))
-                                .then(RequiredArgumentBuilder.<S, Float>argument("max",
-                                                FloatArgumentType.floatArg(0.0F, 4.0F))
-                                        .executes(context -> action.run(context.getSource(), Leaf.PIXEL_SHADE,
-                                            context)))));
+                .then(leaf(action, Leaf.PIXEL_OFF, "off"));
     }
 
     private static <S> LiteralArgumentBuilder<S> sprite(Action<S> action) {

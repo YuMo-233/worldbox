@@ -6,14 +6,13 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
  * 体素远景的着色调色板。
  *
  * <p>顶点色一律写成 {@code 基色 × f}，基色取自原版地图取色链路（见 {@link VoxelBaseColors}），
- * f 落在 [{@value #SHADE_MIN}, {@value #SHADE_MAX}]：像素管线（sandbox_post.fsh）按颜色方向把
- * 顶点归到最近的基色，再按长度比算明暗档。一旦某个通道被 255 截断，方向就会跑偏、三档面光被压平，
- * 所以这里在夹 f 的同时保证最亮通道留有余量。
+ * f 落在 [{@value #SHADE_MIN}, {@value #SHADE_MAX}]。各色彩通道在缩放后留一格余量，
+ * 以保持原始色相和几个朝向的明暗差异。
  */
 public final class VoxelStyle {
-    /** 与 sandbox_post.fsh 的 ShadeMin 一致。 */
+    /** 面光系数下限。 */
     public static final float SHADE_MIN = 0.62f;
-    /** 与 sandbox_post.fsh 的 ShadeMax 一致。 */
+    /** 面光系数上限。 */
     public static final float SHADE_MAX = 1.61f;
 
     /** 顶面。 */

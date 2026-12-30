@@ -46,8 +46,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
  * 在 {@code AFTER_LEVEL} 收一次主帧颜色 / 深度对应的矩阵与深度缓冲，到 GUI 层用
  * {@code RenderType.gui()}（GUI shader，光影包不接手）把同一份 {@link FarGeometry}
  * 逐顶点投到屏幕坐标画出来，颜色仍取 {@link MapLayerColors} 那一张表；遮挡用主帧
- * 深度缓冲逐顶点比对，避免穿山。发光另走一层 additive 的 GUI RenderType，强度由
- * {@link Config#IRIS_TERRITORY_GLOW} 控制（默认 0.25，0 = 关）。</p>
+ * 深度缓冲逐顶点比对，避免穿山。</p>
  *
  * <p>无光影时 {@link #active()} 为 false，本类不画任何东西，旧世界层路径原样保留；
  * 光影下旧世界层路径在 {@link TerritoryOverlayRenderer} 入口让位（否则叠两遍）。</p>
@@ -59,16 +58,12 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
     public static final ResourceLocation LAYER_ID =
             ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "iris_territory");
 
-    /** additive 发光层的顶点色 alpha 上限（乘上配置强度）。 */
-    private static final int GLOW_ALPHA = 110;
-    /** 发光把边线颜色往白里提的比例：只提亮不换色相。 */
-    private static final float GLOW_BRIGHTEN = 0.35F;
     /** 深度比较容差（NDC z，0..1）：给同一张贴地几何和高低起伏留一点余量。 */
     private static final float DEPTH_BIAS = 0.0015F;
-    /** 边界顶点 alpha 判定（填充 ART_ALPHA=140 / 边界 BORDER_ALPHA=190）：只给边界叠发光。 */
+    /** 边界顶点 alpha 判定（填充 ART_ALPHA=140 / 边界 BORDER_ALPHA=190）。 */
     private static final int BORDER_ALPHA_MIN = 180;
     /**
-     * 俯瞰段屏幕层填充 alpha 的缩放（只作用于 fill 顶点，边界/发光不动）。
+     * 俯瞰段屏幕层填充 alpha 的缩放，只作用于填充顶点。
      *
      * <p>ART_ALPHA=140 的填充盖在光影压暗过的地形上会把地形明暗对比压掉 55%，实测把
      * {@code edge_density} 从 0.0235 压到 0.0198（判据写死 0.02）——地形在领土里几乎看不见起伏。
@@ -104,21 +99,6 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
             RenderType.CompositeState.builder()
                     .setShaderState(RenderStateShard.RENDERTYPE_GUI_SHADER)
                     .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
-                    .setCullState(RenderStateShard.NO_CULL)
-                    .setWriteMaskState(RenderStateShard.COLOR_WRITE)
-                    .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)
-                    .createCompositeState(false));
-
-    private static final RenderType GLOW_TYPE = RenderType.create(
-            "worldbox_iris_territory_glow",
-            DefaultVertexFormat.POSITION_COLOR,
-            VertexFormat.Mode.QUADS,
-            1536,
-            false,
-            false,
-            RenderType.CompositeState.builder()
-                    .setShaderState(RenderStateShard.RENDERTYPE_GUI_SHADER)
-                    .setTransparencyState(RenderStateShard.ADDITIVE_TRANSPARENCY)
                     .setCullState(RenderStateShard.NO_CULL)
                     .setWriteMaskState(RenderStateShard.COLOR_WRITE)
                     .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)
@@ -212,7 +192,6 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
         if (geometry == null || geometry.quadCount() == 0) {
             return;
         }
-        float glowStrength = (float) Math.max(0.0, Math.min(1.0, Config.IRIS_TERRITORY_GLOW.get()));
         float alphaScale = overview ? 1.0F
                 : TerritoryOverlayRenderer.lineOpacity(minecraft, frameCameraY);
         int guiWidth = minecraft.getWindow().getGuiScaledWidth();
@@ -222,10 +201,6 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
         }
 
         MultiBufferSource.BufferSource buffers = graphics.bufferSource();
-        // 共享 ByteBufferBuilder 同一时刻只能有一个在 building 的 BufferBuilder：
-        // 不能同时 getBuffer(BASE_TYPE) 与 getBuffer(GLOW_TYPE) 再交错加顶点（第二次 getBuffer 会把前一个 end 掉，
-        // 再加顶点就 "Not building!" 崩溃）。所以先画基础层并 flush，再拿发光层画第二遍。
-        int[] borderQuads = new int[geometry.quadCount()];
         VertexConsumer base = buffers.getBuffer(BASE_TYPE);
         Matrix4f pose = graphics.pose().last().pose();
         float[] positions = geometry.positions;
@@ -233,8 +208,6 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
         int[] quadVerts = geometry.quadVerts;
         int quads = geometry.quadCount();
         int drawn = 0;
-        int borderDrawn = 0;
-
         try {
             graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
             for (int q = 0; q < quads; q++) {
@@ -284,56 +257,13 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
                     base.addVertex(pose, SX[i], SY[i], 0.0F)
                             .setColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, a);
                 }
-                int firstColor = colors[quadVerts[baseIndex]];
-                int firstAlpha = (firstColor >>> 24) & 0xFF;
-                if (firstAlpha >= BORDER_ALPHA_MIN) {
-                    borderQuads[borderDrawn++] = q;
-                }
             }
             graphics.flush();
-            if (glowStrength > 0.0F && borderDrawn > 0) {
-                // 第二遍：发光层（additive），只有首顶点 alpha 到边界阈值（140/190）的边界四边形才叠。
-                VertexConsumer glow = buffers.getBuffer(GLOW_TYPE);
-                int glowAlpha = Math.max(0, Math.min(255, Math.round(GLOW_ALPHA * glowStrength)));
-                for (int bq = 0; bq < borderDrawn; bq++) {
-                    int baseIndex = borderQuads[bq] * 4;
-                    boolean ok = true;
-                    for (int i = 0; i < 4; i++) {
-                        int v = quadVerts[baseIndex + i];
-                        SCRATCH.set(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], 1.0F)
-                                .mul(VIEW).mul(PROJ);
-                        float w = SCRATCH.w;
-                        if (Math.abs(w) < 1.0E-6F) {
-                            ok = false;
-                            break;
-                        }
-                        float ndcX = SCRATCH.x / w;
-                        float ndcY = SCRATCH.y / w;
-                        SX[i] = (ndcX * 0.5F + 0.5F) * guiWidth;
-                        SY[i] = (1.0F - (ndcY * 0.5F + 0.5F)) * guiHeight;
-                    }
-                    if (!ok) {
-                        continue;
-                    }
-                    for (int i = 0; i < 4; i++) {
-                        int c = colors[quadVerts[baseIndex + i]];
-                        int r = c & 0xFF;
-                        int g = (c >> 8) & 0xFF;
-                        int b = (c >> 16) & 0xFF;
-                        int gr = r + Math.round((255 - r) * GLOW_BRIGHTEN);
-                        int gg = g + Math.round((255 - g) * GLOW_BRIGHTEN);
-                        int gb = b + Math.round((255 - b) * GLOW_BRIGHTEN);
-                        glow.addVertex(pose, SX[i], SY[i], 0.0F).setColor(gr, gg, gb, glowAlpha);
-                    }
-                }
-                graphics.flush();
-            }
             long now = System.currentTimeMillis();
             if (now - lastLogAt >= 1000L) {
                 lastLogAt = now;
-                WorldBoxMod.LOGGER.info("[iris-territory] screen=true mode={} quads={} drawn={} borderGlow={} glow={} gui={}x{} depth={}x{}",
-                        overview ? "fill+border" : "border", quads, drawn, borderDrawn,
-                        String.format(java.util.Locale.ROOT, "%.2f", glowStrength),
+                WorldBoxMod.LOGGER.info("[iris-territory] screen=true mode={} quads={} drawn={} gui={}x{} depth={}x{}",
+                        overview ? "fill+border" : "border", quads, drawn,
                         guiWidth, guiHeight, depthWidth, depthHeight);
             }
         } finally {
