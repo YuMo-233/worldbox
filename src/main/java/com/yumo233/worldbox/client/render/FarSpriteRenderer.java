@@ -643,6 +643,7 @@ public final class FarSpriteRenderer {
         int cellMod = dotStride();
         Set<Long> dotCells = new HashSet<>();
         // Item 332：只画服务端登记的真实树干列，不再按调色板 + 哈希撒树。
+        // 每个点格完整落在一个区块内。表的区块内顺序让通过地形剔除的第一棵树稳定落点。
         long[] sites = TreeSiteStore.snapshot();
         long[] kept = new long[sites.length];
         int keptN = 0;
