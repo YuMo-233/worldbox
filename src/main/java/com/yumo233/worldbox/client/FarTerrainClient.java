@@ -876,6 +876,7 @@ public final class FarTerrainClient {
 
     /** 当前是否已经有网格画在屏幕上（调试用）。 */
     public static boolean hasMesh() {
-        return ready != null && owner == Minecraft.getInstance().level && FarVoxelShaders.shader() != null;
+        return ready != null && owner == Minecraft.getInstance().level
+                && (IrisCompat.active() || FarVoxelShaders.shader() != null);
     }
 }

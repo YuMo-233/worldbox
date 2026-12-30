@@ -59,19 +59,11 @@ public final class BuildGrowthLayer {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            return;
-        }
-        // Item 384：光影启用时生长动画不画；顺手释放可能残留的几何，避免关光影后旧图复活。
-        if (IrisCompat.active()) {
-            if (wasInSandbox || handle != null || bannerBuffer != null) {
-                wasInSandbox = false;
-                releaseGeometry();
-                releaseBanners();
-                BuildGrowthClient.reset();
-            }
-            return;
-        }
+        var stage = event.getStage();
+        if (stage != RenderLevelStageEvent.Stage.AFTER_LEVEL && stage != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
+        boolean iris = IrisCompat.active();
+        if (stage != (iris ? RenderLevelStageEvent.Stage.AFTER_PARTICLES : RenderLevelStageEvent.Stage.AFTER_LEVEL)
+                || IrisCompat.shadowPass()) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             if (wasInSandbox || handle != null || bannerBuffer != null) {
@@ -119,6 +111,13 @@ public final class BuildGrowthLayer {
 
         releaseGeometry();
         releaseBanners();
+        if (iris) {
+            if (geo.quadCount() > 0 || !banners.isEmpty()) {
+                IrisSceneRenderer.drawGrowth(event, geo.toGeometry(), banners.pos, banners.col,
+                        banners.quads, banners.quadCount() * 4);
+            }
+            return;
+        }
         if (geo.quadCount() > 0) {
             handle = UPLOADER.upload(geo.toGeometry(), false);
         }

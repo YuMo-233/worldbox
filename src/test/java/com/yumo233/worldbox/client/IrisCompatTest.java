@@ -175,6 +175,32 @@ class IrisCompatTest {
         assertTrue(source.contains("IrisCompat.noteTerrainPassThrough()"));
     }
 
+    @Test
+    void standardWorldLayersSubmitBeforeThePackFinalizes() throws IOException {
+        Path client = Path.of("src/main/java/com/yumo233/worldbox/client");
+        String stages = Files.readString(client.resolve("FarTerrainRenderer.java"));
+        int shadow = stages.indexOf("if (IrisCompat.shadowPass()) return;");
+        int terrain = stages.indexOf("if (stage == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS)");
+        int water = stages.indexOf("if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS)");
+        int entities = stages.indexOf("IrisSceneRenderer.draw(event)");
+        assertTrue(shadow >= 0 && shadow < terrain && terrain < water && water < entities);
+        assertTrue(stages.substring(terrain, water).contains("FarTerrainClient.drawWithIris(event, false)"));
+        assertTrue(stages.substring(water, entities).contains("FarTerrainClient.drawWithIris(event, true)"));
+        assertTrue(stages.indexOf("SandboxPixelRenderer.render(event)") > entities);
+
+        String scene = Files.readString(client.resolve("render/IrisSceneRenderer.java"));
+        assertTrue(scene.contains("FarSpriteRenderer.frameWithIris(event, scene)"));
+        assertTrue(scene.contains("ResidentRenderer.frameWithIris(event, scene)"));
+        assertTrue(scene.contains("RenderType.entityCutoutNoCull(texture, false)"));
+        assertTrue(scene.contains("RenderType.entityTranslucentEmissive(WHITE, false)"));
+        assertTrue(scene.contains("scene.buffers.endBatch()"));
+        assertFalse(scene.contains("bindWrite("));
+
+        String buildings = Files.readString(client.resolve("render/BuildGrowthLayer.java"));
+        assertTrue(buildings.contains("iris ? RenderLevelStageEvent.Stage.AFTER_PARTICLES"));
+        assertTrue(buildings.contains("IrisSceneRenderer.drawGrowth(event, geo.toGeometry()"));
+    }
+
     static final class CountingProbe implements IrisCompat.Probe {
         boolean irisLoaded;
         boolean shaderPackInUse;

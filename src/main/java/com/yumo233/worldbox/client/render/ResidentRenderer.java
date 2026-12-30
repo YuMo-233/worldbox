@@ -12,6 +12,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.Util;
@@ -24,6 +25,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
@@ -313,6 +315,7 @@ public final class ResidentRenderer {
     private static long nextLookTick;
     private static View[] batchedViews;
     private static ResidentSprites.Tile[] batchedTiles;
+    private static boolean batchedForIris;
     private static View[] views = new View[0];
     private static int entityViewCount;
     private static List<Batch> batches = List.of();
@@ -333,7 +336,9 @@ public final class ResidentRenderer {
 
     @SubscribeEvent
     public static void onRenderLiving(RenderLivingEvent.Post<?, ?> event) {
-        if (event.getEntity() instanceof AbstractResident resident) NATIVE_DRAWN.add(resident.getId());
+        if (event.getEntity() instanceof AbstractResident resident && !IrisCompat.shadowPass()) {
+            NATIVE_DRAWN.add(resident.getId());
+        }
     }
 
     // ---------------------------------------------------------------- 入口一：中档纸片（艺术缓冲）
@@ -349,6 +354,20 @@ public final class ResidentRenderer {
      */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                              int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
+        frame(camera, modelView, projection, viewWidth, viewHeight, pixelScale, lockedCanvasDensity, null);
+    }
+
+    static void frameWithIris(RenderLevelStageEvent event, IrisSceneRenderer scene) {
+        var window = Minecraft.getInstance().getWindow();
+        Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
+                .translate((float) -scene.camera.x, (float) -scene.camera.y, (float) -scene.camera.z);
+        frame(event.getCamera(), modelView, event.getProjectionMatrix(),
+                window.getWidth(), window.getHeight(), 1.0f, 0.0f, scene);
+    }
+
+    private static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
+                              int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity,
+                              IrisSceneRenderer scene) {
         resetStats();
 
         Minecraft minecraft = Minecraft.getInstance();
@@ -439,9 +458,14 @@ public final class ResidentRenderer {
         lastFrameValid = true;
 
         if (enabled) {
-            prepareBillboards(minecraft, camera, modelView, projection, positions, nearRadius);
-            // Item 384：光影启用时只挡中档纸片层（原版实体由实体渲染器独立处理）。
-            if (!IrisCompat.active()) {
+            prepareBillboards(minecraft, camera, modelView, projection, positions, nearRadius, scene != null);
+            if (scene != null) {
+                float[] basis = new float[4];
+                SpriteMath.uprightBasis(camera.getYRot(), basis);
+                for (Batch batch : batches) {
+                    batch.emit(scene, positions, basis, pixelsPerBlock, orthoPixelsPerBlock, spriteMinPixels);
+                }
+            } else {
                 drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
                         orthoPixelsPerBlock, spriteMinPixels, lockedCanvasDensity > 0.0f, positions);
             }
@@ -618,8 +642,7 @@ public final class ResidentRenderer {
     // ---------------------------------------------------------------- 纸片顶点
 
     private static void prepareBillboards(Minecraft minecraft, Camera camera, Matrix4f modelView, Matrix4f projection,
-                                          ResidentSpritePositions.Frame positions, float nearRadius) {
-        if (IrisCompat.active()) return;
+                                          ResidentSpritePositions.Frame positions, float nearRadius, boolean forIris) {
         SimSnapshot snapshot = SimClientState.snapshot();
         boolean running = !minecraft.isPaused() && snapshot != null
                 && snapshot.phase() == SimSnapshot.PHASE_RUNNING && snapshot.speed() > 0;
@@ -639,22 +662,23 @@ public final class ResidentRenderer {
             tiles[i] = ResidentSprites.frame(view.id, feet.x(), feet.z(), look.texture, look.slim,
                     look.skeleton, look.armored, view.entity, positions.partialTick());
         }
-        if (batchedViews == views && java.util.Arrays.equals(batchedTiles, tiles)) return;
-        rebuildBatches(tiles);
+        if (batchedForIris == forIris && batchedViews == views && java.util.Arrays.equals(batchedTiles, tiles)) return;
+        rebuildBatches(tiles, forIris);
         batchedViews = views;
         batchedTiles = tiles;
+        batchedForIris = forIris;
     }
 
-    private static void rebuildBatches(ResidentSprites.Tile[] tiles) {
+    private static void rebuildBatches(ResidentSprites.Tile[] tiles, boolean forIris) {
         Map<ResourceLocation, Builder> builders = new LinkedHashMap<>();
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
             ResidentSprites.Tile tile = tiles[i];
             if (tile == null) {
-                drawParts(view, builders);
+                drawParts(view, builders, forIris);
             } else {
                 float p = PERSON_HEIGHT / 21.0f;
-                builders.computeIfAbsent(tile.texture(), Builder::new).quad(view.path, view.entity != null,
+                builders.computeIfAbsent(tile.texture(), texture -> new Builder(texture, forIris)).quad(view.path, view.entity != null,
                         -10 * p, 10 * p, -p, 23 * p, tile.u0(), tile.v0(), tile.u1(), tile.v1(), PERSON_HEIGHT);
             }
         }
@@ -665,7 +689,11 @@ public final class ResidentRenderer {
                 continue;
             }
             Batch batch = new Batch(entry.getKey());
-            batch.upload(builder);
+            if (forIris) {
+                batch.irisVertices = builder;
+            } else {
+                batch.upload(builder);
+            }
             next.add(batch);
         }
         releaseBatches();
@@ -673,13 +701,13 @@ public final class ResidentRenderer {
     }
 
     /** 一个人的纸片：往对应贴图的批里塞若干正面四边形（原版皮肤 UV 布局）。 */
-    private static void drawParts(View view, Map<ResourceLocation, Builder> builders) {
+    private static void drawParts(View view, Map<ResourceLocation, Builder> builders, boolean forIris) {
         Look look = view.look;
         float blocks = PERSON_HEIGHT;
-        Builder skin = builders.computeIfAbsent(look.texture, Builder::new);
+        Builder skin = builders.computeIfAbsent(look.texture, texture -> new Builder(texture, forIris));
         skin.quad(view.path, view.entity != null, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
-        Builder body = look.armored ? builders.computeIfAbsent(IRON_LAYER_1, Builder::new) : skin;
-        Builder legs = look.armored ? builders.computeIfAbsent(IRON_LAYER_2, Builder::new) : skin;
+        Builder body = look.armored ? builders.computeIfAbsent(IRON_LAYER_1, texture -> new Builder(texture, forIris)) : skin;
+        Builder legs = look.armored ? builders.computeIfAbsent(IRON_LAYER_2, texture -> new Builder(texture, forIris)) : skin;
         body.quad(view.path, view.entity != null, -0.25f, 0.25f, 0.65f, 1.35f, 20, 20, 28, 32, blocks);
         boolean bone = look.skeleton && !look.armored;
         int arm = bone ? 2 : look.slim && !look.armored ? 3 : 4;
@@ -765,6 +793,7 @@ public final class ResidentRenderer {
     private static final class Batch {
         private final ResourceLocation textureId;
         private VertexBuffer buffer;
+        private Builder irisVertices;
         private int quads;
 
         Batch(ResourceLocation textureId) {
@@ -829,7 +858,31 @@ public final class ResidentRenderer {
             VertexBuffer.unbind();
         }
 
+        void emit(IrisSceneRenderer scene, ResidentSpritePositions.Frame frame, float[] basis,
+                  float perspective, float ortho, float minPixels) {
+            if (irisVertices == null) return;
+            VertexConsumer out = scene.cutout(textureId);
+            float[] data = irisVertices.data;
+            for (int quad = 0; quad < irisVertices.quads; quad++) {
+                int start = quad * 4 * SpriteFormat.RESIDENT_FLOATS;
+                SpriteMotion.Path path = irisVertices.irisMotion.get(quad);
+                SpriteMotion.Point feet = path.at(data[start + 2] < 0 ? frame.partialTick() : frame.seconds());
+                if (!scene.visible(feet.x(), feet.y(), feet.z())) continue;
+                float distance = (float) Math.max(1, Math.sqrt(scene.camera.distanceToSqr(feet.x(), feet.y(), feet.z())));
+                float pixels = data[start + 8] * (ortho > 0 ? ortho : perspective / distance);
+                float scale = Math.max(1, minPixels / Math.max(pixels, 0.0001f));
+                for (int corner = 0; corner < 4; corner++) {
+                    int at = start + corner * SpriteFormat.RESIDENT_FLOATS;
+                    float right = data[at] * scale;
+                    float up = data[at + 1] * scale;
+                    scene.vertex(out, feet.x() + right * basis[0] + up * basis[2], feet.y(),
+                            feet.z() + right * basis[1] + up * basis[3], 0xffffffff, data[at + 3], data[at + 4]);
+                }
+            }
+        }
+
         void release() {
+            irisVertices = null;
             if (buffer != null) {
                 buffer.close();
                 buffer = null;
@@ -845,14 +898,21 @@ public final class ResidentRenderer {
         private int vertices;
         private int quads;
         private final int textureHeight;
+        private final List<SpriteMotion.Path> irisMotion;
 
         Builder(ResourceLocation texture) {
+            this(texture, false);
+        }
+
+        Builder(ResourceLocation texture, boolean forIris) {
+            irisMotion = forIris ? new ArrayList<>() : null;
             textureHeight = IRON_LAYER_1.equals(texture) || IRON_LAYER_2.equals(texture)
                     || RaceProfile.SKELETON.texture().equals(texture) ? 32 : SKIN_SIZE;
         }
 
         void quad(SpriteMotion.Path path, boolean live, float x0, float x1, float y0, float y1,
                   float u0, float v0, float u1, float v1, float blocks) {
+            if (irisMotion != null) irisMotion.add(path);
             ensure(1);
             int base = vertices;
             float nu0 = u0 / SKIN_SIZE;
