@@ -1,32 +1,32 @@
 package com.yumo233.worldbox.net;
 
-import java.util.concurrent.atomic.AtomicReference;
-
 /**
- * 收包的线程 → 渲染帧的桥：网络线程把最新快照丢进 {@link #PENDING}，
- * 客户端每帧 {@link #poll()} 一次取走。
- *
- * <p>和 M1 高度图的 {@code FarTerrainInbox} 一个套路：只留最新一份，
- * 渲染线程读到的永远是新的，也不会因为收得快而排队卡帧。</p>
+ * 客户端主线程在包处理任务与刻末之间只保留一份完整快照。
+ * 连接和世界使用对象身份区分。独立回执走各自的收件箱。
  */
 public final class SimSnapshotInbox {
 
-    private static final AtomicReference<SimSnapshot> PENDING = new AtomicReference<>();
+    private record Pending(Object connection, Object world, SimSnapshot snapshot) {}
+
+    private static Pending pending;
 
     private SimSnapshotInbox() {}
 
-    public static void offer(SimSnapshot snapshot) {
-        if (snapshot != null) {
-            PENDING.set(snapshot);
+    public static void offer(Object source, Object connection, Object world, SimSnapshot snapshot) {
+        if (source != null && source == connection && world != null && snapshot != null) {
+            pending = new Pending(connection, world, snapshot);
         }
     }
 
     /** 取走最新一份，没有返回 {@code null}。 */
-    public static SimSnapshot poll() {
-        return PENDING.getAndSet(null);
+    public static SimSnapshot poll(Object connection, Object world) {
+        Pending next = pending;
+        pending = null;
+        return next != null && next.connection() == connection && next.world() == world
+                ? next.snapshot() : null;
     }
 
     public static void clear() {
-        PENDING.set(null);
+        pending = null;
     }
 }

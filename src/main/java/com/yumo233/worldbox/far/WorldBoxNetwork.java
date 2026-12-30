@@ -2,6 +2,7 @@ package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
+import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.net.AreaSelectPayload;
@@ -12,7 +13,6 @@ import com.yumo233.worldbox.net.SetupGridInbox;
 import com.yumo233.worldbox.net.SetupGridPayload;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
-import com.yumo233.worldbox.net.SimSnapshotInbox;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
 import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
 import com.yumo233.worldbox.net.TreeSitesInbox;
@@ -26,13 +26,13 @@ import com.yumo233.worldbox.net.SimSyncService;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.HandlerThread;
 
 /**
  * 世界盒子自己的网络包登记处。
  *
  * <p>目前只有一个包：服务端把整张沙盘高度图（zlib 压过一次）切片发给玩家。
- * 收包这头只做「拼片 + 丢进 {@link FarTerrainInbox}」，解包和建几何都在客户端后台线程干，
- * 所以这个类里<b>没有一行客户端专属代码</b>，专用服务器上加载也没问题。</p>
+ * 高度图收包后拼片并交给 {@link FarTerrainInbox}。模拟快照的客户端状态入口只在收包回调中调用。</p>
  */
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
@@ -44,7 +44,12 @@ public final class WorldBoxNetwork {
     private WorldBoxNetwork() {}
 
     public static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar(VERSION)
+        var registrar = event.registrar(VERSION);
+        // 仅这个包在网络线程解码。executesOn 返回一份新 registrar。
+        registrar.executesOn(HandlerThread.NETWORK)
+                .playToClient(SimSnapshotPayload.TYPE, SimSnapshotPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleSnapshot);
+        registrar
                 .playToClient(
                         SandboxHeightmapPayload.TYPE,
                         SandboxHeightmapPayload.STREAM_CODEC,
@@ -59,11 +64,6 @@ public final class WorldBoxNetwork {
                         BuildGrowthPayload.TYPE,
                         BuildGrowthPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleBuildGrowth)
-                // M4：模拟状态快照（服务端 → 客户端），网络线程解包后丢进 inbox，渲染帧再取
-                .playToClient(
-                        SimSnapshotPayload.TYPE,
-                        SimSnapshotPayload.STREAM_CODEC,
-                        WorldBoxNetwork::handleSnapshot)
                 // M4：点选（客户端 → 服务端），切到服务端主线程改选中并立刻回推快照
                 .playToServer(
                         SimSelectPayload.TYPE,
@@ -157,7 +157,7 @@ public final class WorldBoxNetwork {
             WorldBoxMod.LOGGER.error("[worldbox] 模拟快照解包失败（{} 字节）", payload.data().length, e);
             return;
         }
-        SimSnapshotInbox.offer(snapshot);
+        context.enqueueWork(() -> SimClientState.receive(context.listener(), snapshot));
     }
 
     /** 点选：必须在服务端主线程改（会读模拟 / 发包）。 */

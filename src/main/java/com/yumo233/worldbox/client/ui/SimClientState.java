@@ -7,17 +7,19 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.CouncilSite;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 /**
  * 客户端这边「最近一份模拟快照」的落脚点（渲染线程只读）。
  *
- * <p>网络线程把快照丢进 {@link SimSnapshotInbox}，这里每帧 {@link #frame()} 取一次；
+ * <p>网络线程解码后在主线程把快照放进 {@link SimSnapshotInbox}，这里每刻 {@link #frame()} 取一次；
  * 军队坐标另按军号保存进行中的插值，收到同日的选中或命令快照也可以继续走完。</p>
  *
  * <p>选中用「本地乐观更新」：点下去立刻改本地面板（不用等一个来回），
@@ -46,14 +48,23 @@ public final class SimClientState {
 
     private SimClientState() {}
 
+    /** 包回调切回客户端主线程后，按当前连接与世界登记。 */
+    public static void receive(Object source, SimSnapshot snapshot) {
+        Minecraft client = Minecraft.getInstance();
+        if (SandboxDimension.isSandbox(client.level)) {
+            SimSnapshotInbox.offer(source, client.getConnection(), client.level, snapshot);
+        }
+    }
+
     /** 客户端刻末把 inbox 里的最新快照收进来。 */
     public static void frame() {
-        ClientLevel level = Minecraft.getInstance().level;
+        Minecraft client = Minecraft.getInstance();
+        ClientLevel level = client.level;
         if (armyLevel != level) {
+            resetState();
             armyLevel = level;
-            armyMotion = ArmyMotion.EMPTY;
         }
-        SimSnapshot fresh = SimSnapshotInbox.poll();
+        SimSnapshot fresh = SimSnapshotInbox.poll(client.getConnection(), level);
         if (fresh != null) {
             accept(fresh);
         }
@@ -98,17 +109,26 @@ public final class SimClientState {
     }
 
     public static void reset() {
+        resetState();
+        armyLevel = null;
+        SimSnapshotInbox.clear();
+    }
+
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        reset();
+    }
+
+    private static void resetState() {
         current = null;
         site = null;
         previous = null;
         receivedNanos = 0L;
         armyMotion = ArmyMotion.EMPTY;
-        armyLevel = null;
         armyFrameNanos = 0L;
         overrideKind = -1;
         overrideId = 0;
         EndingClientState.reset();
-        SimSnapshotInbox.clear();
     }
 
     // ---------------------------------------------------------------- 时间 / 插值

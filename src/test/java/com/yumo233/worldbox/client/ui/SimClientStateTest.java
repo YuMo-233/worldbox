@@ -2,6 +2,8 @@ package com.yumo233.worldbox.client.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimSnapshotInbox;
 
 /**
  * {@link SimClientState} 的纯 Java 测试：时间换算、插值系数、军队坐标插值、本地选中覆盖。
@@ -98,6 +101,42 @@ class SimClientStateTest {
         SimClientState.accept(armySnapshot(2, 1, 104, 202, 7), 4_000_000_000L);
         assertArmyAt(4_000_000_000L, 102, 201);
         assertArmyAt(5_000_000_000L, 104, 202);
+    }
+
+    @Test
+    void burstUsesLatestFullStateAndKeepsSameDayInterpolation() {
+        Object connection = new Object();
+        Object level = new Object();
+        SimClientState.accept(armySnapshot(1, 1, 100, 200, 2), 1_000_000_000L);
+        SimClientState.accept(armySnapshot(2, 1, 104, 202, 2), 3_000_000_000L);
+        SimClientState.setLocalSelection(SimSnapshot.SELECT_ARMY, 5);
+        for (int target = 3; target <= 7; target++) {
+            SimSnapshotInbox.offer(connection, connection, level, armySnapshot(2, 1, 104, 202, target));
+        }
+        SimClientState.accept(SimSnapshotInbox.poll(connection, level), 3_500_000_000L);
+        assertNull(SimSnapshotInbox.poll(connection, level));
+        assertEquals(7, SimClientState.snapshot().army(5).targetCityId());
+        assertArmyAt(4_000_000_000L, 102, 201);
+        SimClientState.accept(snapshot(2, 1, SimSnapshot.SELECT_NONE, 0, List.of()), 4_000_000_000L);
+        assertEquals(SimSnapshot.SELECT_NONE, SimClientState.selectedKind());
+    }
+
+    @Test
+    void lateConnectionCannotOverwriteNewWorldAndOldWorldIsDiscarded() {
+        Object oldConnection = new Object();
+        Object connection = new Object();
+        Object oldLevel = new Object();
+        Object level = new Object();
+        SimSnapshot old = armySnapshot(10, 1, 100, 200, 2);
+        SimSnapshot current = armySnapshot(1, 1, 104, 202, 3);
+        SimSnapshotInbox.offer(connection, connection, oldLevel, old);
+        assertNull(SimSnapshotInbox.poll(connection, level));
+        SimSnapshotInbox.offer(connection, connection, level, current);
+        SimSnapshotInbox.offer(oldConnection, connection, level, old);
+        assertSame(current, SimSnapshotInbox.poll(connection, level));
+        SimSnapshotInbox.offer(connection, connection, level, current);
+        SimClientState.reset();
+        assertNull(SimSnapshotInbox.poll(connection, level));
     }
 
     @Test
