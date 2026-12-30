@@ -15,6 +15,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
 /**
  * 客户端这边「最近一份模拟快照」的落脚点（渲染线程只读）。
@@ -32,7 +33,7 @@ public final class SimClientState {
     private static volatile SimSnapshot previous;
     private static volatile long receivedNanos;
     private static volatile ArmyMotion armyMotion = ArmyMotion.EMPTY;
-    private static ClientLevel armyLevel;
+    private static Object snapshotLevel;
     private static long armyFrameNanos;
 
     /** -1 = 没有本地覆盖，跟随服务端快照。 */
@@ -50,24 +51,24 @@ public final class SimClientState {
 
     /** 包回调切回客户端主线程后，按当前连接与世界登记。 */
     public static void receive(Object source, SimSnapshot snapshot) {
-        Minecraft client = Minecraft.getInstance();
-        if (SandboxDimension.isSandbox(client.level)) {
-            SimSnapshotInbox.offer(source, client.getConnection(), client.level, snapshot);
-        }
+        ClientAccess.receive(source, snapshot);
+    }
+
+    static void receive(Object source, Object connection, Object sandboxLevel, SimSnapshot snapshot) {
+        SimSnapshotInbox.offer(source, connection, sandboxLevel, snapshot);
     }
 
     /** 客户端刻末把 inbox 里的最新快照收进来。 */
     public static void frame() {
-        Minecraft client = Minecraft.getInstance();
-        ClientLevel level = client.level;
-        if (armyLevel != level) {
+        accept(ClientAccess.pollFrame());
+    }
+
+    static SimSnapshot pollFrame(Object connection, Object level) {
+        if (snapshotLevel != level) {
             resetState();
-            armyLevel = level;
+            snapshotLevel = level;
         }
-        SimSnapshot fresh = SimSnapshotInbox.poll(client.getConnection(), level);
-        if (fresh != null) {
-            accept(fresh);
-        }
+        return SimSnapshotInbox.poll(connection, level);
     }
 
     /** 收一份新快照（网络线程之外也可以直接调，测试用）。 */
@@ -110,8 +111,40 @@ public final class SimClientState {
 
     public static void reset() {
         resetState();
-        armyLevel = null;
+        snapshotLevel = null;
         SimSnapshotInbox.clear();
+    }
+
+    @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
+    public static final class ClientAccess {
+        private ClientAccess() {}
+
+        private static void receive(Object source, SimSnapshot snapshot) {
+            Minecraft client = Minecraft.getInstance();
+            ClientLevel level = client.level;
+            if (SandboxDimension.isSandbox(level)) {
+                SimClientState.receive(source, client.getConnection(), level, snapshot);
+            }
+        }
+
+        private static SimSnapshot pollFrame() {
+            Minecraft client = Minecraft.getInstance();
+            return SimClientState.pollFrame(client.getConnection(), client.level);
+        }
+
+        @SubscribeEvent
+        public static void onLevelUnload(LevelEvent.Unload event) {
+            if (event.getLevel() instanceof ClientLevel level) {
+                unload(level, Minecraft.getInstance().level);
+            }
+        }
+    }
+
+    static void unload(Object level, Object currentLevel) {
+        // 切维度的回调可在同一渲染帧完成，该帧可能没有客户端 tick。
+        if (level != null && level == currentLevel) {
+            reset();
+        }
     }
 
     @SubscribeEvent
