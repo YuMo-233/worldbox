@@ -38,6 +38,7 @@ final class DiplomacyAI {
      */
     void updateAiDiplomacy() {
         List<Polity> all = new ArrayList<>(this.state.polities.values());
+        var history = this.state.diplomacy.memory();
         for (int i = 0; i < all.size(); i++) {
             for (int j = i + 1; j < all.size(); j++) {
                 Polity a = all.get(i);
@@ -57,9 +58,17 @@ final class DiplomacyAI {
                 boolean playerB = this.sim.isPlayerPolity(b.id);
                 // 两名君主各自决定结盟、宣战。现有战争和定时停战由外交结算照常推进。
                 if (playerA && playerB) continue;
+                var memoryA = history.between(a.id, b.id);
+                var memoryB = history.between(b.id, a.id);
+                boolean trustsA = !playerA && memoryA.remembersHelpFromOther(this.state.day);
+                boolean trustsB = !playerB && memoryB.remembersHelpFromOther(this.state.day);
+                boolean distrust = memoryA.distrusts(this.state.day)
+                        || memoryB.distrusts(this.state.day);
                 boolean playerPair = playerA || playerB;
                 if (playerPair) {
-                    proposeAllianceToPlayer(a, b);
+                    if (!distrust) {
+                        proposeAllianceToPlayer(a, b, trustsA || trustsB);
+                    }
                     if (!this.state.aiCanDeclareWarOnPlayer) {
                         continue; // 开关关：恢复 ADR 0020 v1，AI 不向玩家宣战
                     }
@@ -73,8 +82,9 @@ final class DiplomacyAI {
                     }
                     Long since = this.state.tensionSince.get(key);
                     int delay = this.state.warDelay.getOrDefault(key, SimRules.AI_WAR_DELAY_MIN);
-                    if (since != null && this.state.day - since >= delay) {
-                        if (!canPressWar(a, b) && !canPressWar(b, a)) {
+                    if (since != null && this.state.diplomacy.warStartDay(a.id, b.id) < 0
+                            && this.state.day - since >= delay) {
+                        if (trustsA || trustsB || !canPressWar(a, b) && !canPressWar(b, a)) {
                             // item 311：备战期间对方城防涨上来（升墙 / 改守城档）或自己派不出兵了 → 退回和平
                             this.state.stances.remove(key);
                             this.state.tensionSince.remove(key);
@@ -94,7 +104,7 @@ final class DiplomacyAI {
                 if (this.state.diplomacy.inTruce(a.id, b.id, this.state.day)) {
                     continue;
                 }
-                if (!playerPair && tryFormAlliance(a, b)) {
+                if (!playerPair && !distrust && tryFormAlliance(a, b, trustsA, trustsB)) {
                     continue; // 关系够好就直接结盟，不再往紧张那条路上走
                 }
                 if (a.cityIds.isEmpty() || b.cityIds.isEmpty()) {
@@ -104,7 +114,7 @@ final class DiplomacyAI {
                     continue;
                 }
                 // item 311：不再拿两国总兵力比定紧张，改看「能派出去的兵 vs 目标城实际防御」
-                if (!canPressWar(a, b) && !canPressWar(b, a)) {
+                if (trustsA || trustsB || !canPressWar(a, b) && !canPressWar(b, a)) {
                     continue;
                 }
                 this.state.stances.put(key, Stance.TENSION);
@@ -115,6 +125,7 @@ final class DiplomacyAI {
                 this.state.warDelay.put(key, delay);
             }
         }
+        this.state.diplomacy.sendEmergencyRelief(this.sim, history);
         this.state.diplomacy.updateVassalIndependence(this.sim);
     }
 
@@ -132,9 +143,8 @@ final class DiplomacyAI {
      *
      * @return 结成联盟返回 {@code true}（调用方就不必再看紧张那条路了）
      */
-    boolean tryFormAlliance(Polity a, Polity b) {
-        if (a.renown < SimRules.doctrineAllianceRenownMin(a.doctrine)
-                || b.renown < SimRules.doctrineAllianceRenownMin(b.doctrine)) {
+    private boolean tryFormAlliance(Polity a, Polity b, boolean trustsA, boolean trustsB) {
+        if (a.renown < allianceRenown(a, trustsA) || b.renown < allianceRenown(b, trustsB)) {
             return false;
         }
         if (a.cityIds.isEmpty() || b.cityIds.isEmpty() || !bordersEachOther(a, b)) {
@@ -154,6 +164,12 @@ final class DiplomacyAI {
         return true;
     }
 
+    private static int allianceRenown(Polity polity, boolean remembersHelp) {
+        int threshold = SimRules.doctrineAllianceRenownMin(polity.doctrine);
+        return remembersHelp ? Math.max(SimRules.ALLIANCE_RENOWN_MIN,
+                threshold - DiplomaticMemory.HELP_RENOWN_DISCOUNT) : threshold;
+    }
+
     /**
      * AI↔玩家结盟：AI 不直接改关系，而是往玩家信箱里递一封 {@link MailType#ALLIANCE} 信；
      * 玩家 {@code /worldbox diplo respond &lt;id&gt; accept} 才真的结盟（走 {@code DiplomacyOffice.accept}）。
@@ -162,11 +178,11 @@ final class DiplomacyAI {
      * 同一对王国有一封在路上时 {@code sendRequest} 自己会挡；被拒了也不每五天再递一次，
      * 而是等上一封过期（{@link SimRules#MAIL_EXPIRE_DAYS}）才重提，免得拒绝变成刷屏。</p>
      */
-    void proposeAllianceToPlayer(Polity a, Polity b) {
+    private void proposeAllianceToPlayer(Polity a, Polity b, boolean remembersHelp) {
         boolean playerIsA = this.sim.isPlayerPolity(a.id);
         Polity ai = playerIsA ? b : a;
         Polity playerPolity = playerIsA ? a : b;
-        if (ai.renown < SimRules.doctrineAllianceRenownMin(ai.doctrine) || ai.cityIds.isEmpty()) {
+        if (ai.renown < allianceRenown(ai, remembersHelp) || ai.cityIds.isEmpty()) {
             return;
         }
         if (this.state.stances.getOrDefault(SimRules.stanceKey(playerPolity.id, ai.id), Stance.PEACE) != Stance.PEACE) {
@@ -189,7 +205,8 @@ final class DiplomacyAI {
         if (this.state.diplomacy.allianceOf(ai.id) != null) {
             return; // 已经在联盟里了，别把玩家自动卷进去
         }
-        this.state.diplomacy.send(this.sim, ai.id, playerPolity.id, MailType.ALLIANCE, "");
+        String note = remembersHelp ? "记得贵国从前相助，愿与贵国结盟。" : "";
+        this.state.diplomacy.send(this.sim, ai.id, playerPolity.id, MailType.ALLIANCE, note);
     }
 
     /** 疆域接壤：任意一对城，距离 &le; 两城疆域半径之和（+ 余量）。 */

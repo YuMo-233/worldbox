@@ -425,19 +425,32 @@ public final class SandboxSim implements SimView, SimControl {
     void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) {
         var event = new SimEvent(state.day, kind, polityId, otherPolityId, x, z, messageKey, params);
         state.events.add(event);
-        if (state.ending != null || polityId <= 0) return;
         // 战史独立保留，漫长的和平期和野兽消息不会冲掉上一场战役。
         switch (kind) {
             case CITY_FOUNDED, CITY_CAPTURED, CITY_DESTROYED, WAR_DECLARED, WAR_ENDED, BATTLE,
                     ALLIANCE_FORMED, ALLIANCE_LEVEL_UP, CAPITAL_FALL, POLITY_DESTROYED,
                     VASSAL_INDEPENDENCE_GRANTED, PLAN_COMPLETED -> {
                 String name = kind == SimEventKind.POLITY_DESTROYED ? killedName(event) : polityName(polityId);
-                if (state.chronicle.size() >= CHRONICLE_ROWS) state.chronicle.removeFirst();
-                state.chronicle.addLast(new SimEnding.ChronicleRow(state.day, kind.ordinal(), polityId, name));
+                appendChronicle(kind, polityId, name);
             }
             default -> { }
         }
     }
+
+    /** 发布常规事件，并把带具体人名、地名或关系的摘要留给终局年表。 */
+    void emitChronicleEvent(SimEventKind kind, int polityId, int otherPolityId, int x, int z,
+                            String messageKey, String chronicleText, Object... params) {
+        state.events.add(new SimEvent(state.day, kind, polityId, otherPolityId, x, z, messageKey, params));
+        appendChronicle(kind, polityId, chronicleText);
+    }
+
+    private void appendChronicle(SimEventKind kind, int polityId, String text) {
+        if (state.ending != null || polityId <= 0) return;
+        if (state.chronicle.size() >= CHRONICLE_ROWS) state.chronicle.removeFirst();
+        state.chronicle.addLast(new SimEnding.ChronicleRow(state.day, kind.ordinal(), polityId,
+                ChronicleText.fit(text, ChronicleText.MAX_BYTES)));
+    }
+
     @Override public void recordAreaSelection(int x0, int z0, int x1, int z1) {
         int nx0 = Math.min(x0, x1);
         int nz0 = Math.min(z0, z1);

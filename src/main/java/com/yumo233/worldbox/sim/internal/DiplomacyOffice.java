@@ -67,6 +67,7 @@ public final class DiplomacyOffice {
 
     /** 全部信件，插入序 = id 升序（确定性）。收件箱 / 发件箱都是这张表的过滤视图。 */
     private final List<DiplomacyMail> mails = new ArrayList<>();
+    private final DiplomaticMemory history = new DiplomaticMemory();
 
     private long nextMailId = 1L;
 
@@ -123,6 +124,10 @@ public final class DiplomacyOffice {
 
     public List<DiplomacyMail> mails() {
         return List.copyOf(mails);
+    }
+
+    DiplomaticMemory.View memory() {
+        return history.view(mails);
     }
 
     public DiplomacyMail mail(long id) {
@@ -207,9 +212,21 @@ public final class DiplomacyOffice {
                     AlliancePalette.colorOf(allianceId), day);
             alliances.put(alliance.id, alliance);
         }
-        alliance.memberPolityIds.add(polityA);
-        alliance.memberPolityIds.add(polityB);
+        joinAlliance(alliance, polityA, day);
+        joinAlliance(alliance, polityB, day);
         return alliance;
+    }
+
+    private void joinAlliance(Alliance alliance, int polityId, long day) {
+        if (alliance.memberPolityIds.add(polityId) && day > alliance.foundedDay) {
+            history.remember(DiplomaticMemory.Kind.JOINED, polityId, alliance.id, day, 0);
+        }
+    }
+
+    private boolean isNewPact(Alliance alliance, int a, int b, long day) {
+        long joined = Math.max(history.joinedDay(a, alliance.id, alliance.foundedDay),
+                history.joinedDay(b, alliance.id, alliance.foundedDay));
+        return day >= joined && day - joined < DiplomaticMemory.NEW_PACT_DAYS;
     }
 
     /**
@@ -521,6 +538,13 @@ public final class DiplomacyOffice {
             return requestVassal(sim, from, to, note);
         }
         if (type == MailType.ALLIANCE) {
+            String distrust = allianceDistrust(sim, from, to);
+            if (distrust != null) {
+                return Result.fail(distrust);
+            }
+            if (sim.stance(from, to) != Stance.PEACE) {
+                return Result.fail("当前关系不是和平，暂时不能递结盟信");
+            }
             if (sender.renown < SimRules.ALLIANCE_RENOWN_MIN) {
                 return Result.fail("声望不够：结盟要 " + SimRules.ALLIANCE_RENOWN_MIN
                         + "，现在只有 " + sender.renown);
@@ -529,8 +553,8 @@ public final class DiplomacyOffice {
                 return Result.fail("你们已经在同一个联盟里了");
             }
         }
-        if (type == MailType.BREAK_ALLIANCE && allianceOf(from) == null) {
-            return Result.fail("不在任何联盟里，没什么可解的");
+        if (type == MailType.BREAK_ALLIANCE && !areAllies(from, to)) {
+            return Result.fail("双方不在同一个联盟，没什么可解的");
         }
         if (type == MailType.RELEASE_VASSAL) {
             // 附庸递「请求解除」，宗主递「解放附庸」：两条都走正常协商，接受才散伙。
@@ -575,6 +599,20 @@ public final class DiplomacyOffice {
             }
         }
         return false;
+    }
+
+    private boolean areAllies(int a, int b) {
+        Alliance alliance = allianceOf(a);
+        return alliance != null && alliance.has(b);
+    }
+
+    private String allianceDistrust(SandboxSim sim, int from, int to) {
+        if (sim.isPlayerPolity(from) && sim.isPlayerPolity(to)) {
+            return null;
+        }
+        var memory = memory().between(from, to);
+        return memory.distrusts(sim.day())
+                ? "旧约毁裂，重新结盟须等到第 " + memory.trustRecoversDay() + " 天" : null;
     }
 
     // ---------------------------------------------------------------- 宣战
@@ -705,8 +743,11 @@ public final class DiplomacyOffice {
             expireReleaseRequests(from, to);
         }
         if (wasAlly) {
-            leaveAlliance(from);
+            withdrawFromAlliance(sim, from, to, shared);
         }
+        int distrustDays = wasAlly && isNewPact(shared, from, to, sim.day())
+                ? DiplomaticMemory.NEW_PACT_BETRAYAL_DAYS : DiplomaticMemory.BETRAYAL_DAYS;
+        history.remember(DiplomaticMemory.Kind.RUPTURE, from, to, sim.day(), distrustDays);
         traitor.renown = Math.max(0, traitor.renown - SimRules.BETRAY_RENOWN_PENALTY);
         long key = SimRules.stanceKey(from, to);
         warStartDay.remove(key);
@@ -714,7 +755,10 @@ public final class DiplomacyOffice {
         sim.setStance(from, to, Stance.WAR);
         DiplomacyMail mail = createMailAt(sim, from, to, MailType.BETRAY, MailStatus.ACCEPTED, "");
         announce("🗡 " + traitor.name + (wasVassal ? " 造反，脱离 " : " 背叛了盟友 ") + victim.name
-                + "，当场开战（声望 -" + SimRules.BETRAY_RENOWN_PENALTY + "）");
+                + "，当场开战（声望 -" + SimRules.BETRAY_RENOWN_PENALTY
+                + "），旧怨留到第 " + (sim.day() + distrustDays) + " 天");
+        emitMemory(sim, DiplomaticMemory.KEY_BETRAYAL, traitor, victim, SimEvent.NO_POS, SimEvent.NO_POS,
+                traitor.name, victim.name, sim.day() + distrustDays);
         return Result.ok(traitor.name + (wasVassal ? " 造反" : " 背叛") + "，对 " + victim.name
                 + " 立刻开战，声望掉到 " + traitor.renown, mail);
     }
@@ -805,6 +849,11 @@ public final class DiplomacyOffice {
                         + (sim.day() + SimRules.PEACE_COOLDOWN_DAYS) + " 天");
             }
             case ALLIANCE -> {
+                String distrust = allianceDistrust(sim, sender.id, responder.id);
+                if (distrust != null) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail(distrust);
+                }
                 Alliance alliance = allianceOf(mail.fromPolityId);
                 if (alliance == null) {
                     alliance = allianceOf(mail.toPolityId);
@@ -814,9 +863,9 @@ public final class DiplomacyOffice {
                     alliance = new Alliance(allianceId, sender.name + "联盟",
                             AlliancePalette.colorOf(allianceId), sim.day());
                     alliances.put(alliance.id, alliance);
-                    alliance.memberPolityIds.add(sender.id);
                 }
-                alliance.memberPolityIds.add(responder.id);
+                joinAlliance(alliance, sender.id, sim.day());
+                joinAlliance(alliance, responder.id, sim.day());
                 sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.ALLIANCE);
                 mail.status = MailStatus.ACCEPTED;
                 announce("🤝 " + sender.name + " 与 " + responder.name + " 结盟（" + alliance.name + " Lv" + alliance.level + "）");
@@ -824,9 +873,26 @@ public final class DiplomacyOffice {
                 return Result.ok("已结盟：" + alliance.describe());
             }
             case BREAK_ALLIANCE -> {
-                leaveAlliance(mail.fromPolityId);
-                sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.PEACE);
+                Alliance shared = allianceOf(sender.id);
+                if (shared == null || !shared.has(responder.id)) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail("双方已经不在同一个联盟，旧信作废");
+                }
+                boolean early = isNewPact(shared, sender.id, responder.id, sim.day());
+                withdrawFromAlliance(sim, sender.id, 0, shared);
+                history.remember(DiplomaticMemory.Kind.PACT_ENDED, sender.id, responder.id, sim.day(), 0);
                 mail.status = MailStatus.ACCEPTED;
+                if (early) {
+                    int renownLost = Math.min(sender.renown, SimRules.BETRAY_RENOWN_PENALTY / 2);
+                    sender.renown -= renownLost;
+                    long recoverDay = sim.day() + DiplomaticMemory.EARLY_BREAK_DAYS;
+                    emitMemory(sim, DiplomaticMemory.KEY_EARLY_BREAK, sender, responder, SimEvent.NO_POS,
+                            SimEvent.NO_POS, sender.name, responder.name, renownLost, recoverDay);
+                    String cost = "新盟早退，" + sender.name + " 声望 -" + renownLost
+                            + "，旧怨留到第 " + recoverDay + " 天";
+                    announce("💔 " + sender.name + " 退出了与 " + responder.name + " 的联盟。" + cost);
+                    return Result.ok("已接受解盟。" + cost);
+                }
                 announce("💔 " + sender.name + " 退出了与 " + responder.name + " 的联盟");
                 return Result.ok("已接受解盟");
             }
@@ -887,7 +953,7 @@ public final class DiplomacyOffice {
     }
 
     /**
-     * 退出所在联盟：移出成员表，最后一人退盟时整个联盟一起删掉。
+     * 退出所在联盟：移出成员表，只剩一国时解除联盟。
      *
      * <p>Item 319：从 {@code private} 放宽到<b>包内可见</b>，好让同包的客户端 / UI 侧直接调；
      * 退盟 UI 入口留给后续单，本棒只开可见性。</p>
@@ -898,7 +964,7 @@ public final class DiplomacyOffice {
             return;
         }
         alliance.memberPolityIds.remove(polityId);
-        if (alliance.memberPolityIds.isEmpty()) {
+        if (alliance.memberPolityIds.size() < 2) {
             alliances.remove(alliance.id);
         }
     }
@@ -917,12 +983,43 @@ public final class DiplomacyOffice {
         }
         vassal.vassalOf = 0;
         lastTributeDay.remove(vassalId);
+        history.remember(DiplomaticMemory.Kind.FREEDOM, overlordId, vassalId, sim.day(), 0);
         expireReleaseRequests(vassalId, overlordId);
         if (sim.stance(vassalId, overlordId) == Stance.VASSAL) {
             sim.setStance(vassalId, overlordId, Stance.PEACE);
         }
         announce("🕊 " + overlord.name + " 与 " + vassal.name + " 解除附庸关系（没打仗，也没掉声望）");
         return Result.ok(vassal.name + " 不再是 " + overlord.name + " 的附庸了");
+    }
+
+    private void withdrawFromAlliance(SandboxSim sim, int leaving, int betrayed, Alliance alliance) {
+        leaveAlliance(leaving);
+        for (int member : alliance.memberPolityIds) {
+            if (member == betrayed || sim.polity(member) == null) {
+                continue;
+            }
+            if (sim.stance(leaving, member) == Stance.ALLIANCE) {
+                sim.setStance(leaving, member, Stance.PEACE);
+            }
+            if (isNewPact(alliance, leaving, member, sim.day())) {
+                history.remember(DiplomaticMemory.Kind.RUPTURE, leaving, member, sim.day(),
+                        DiplomaticMemory.EARLY_BREAK_DAYS);
+            }
+        }
+    }
+
+    private static void emitMemory(SandboxSim sim, String key, Polity from, Polity to,
+                                   int x, int z, Object... params) {
+        String text;
+        if (DiplomaticMemory.KEY_RELIEF.equals(key)) {
+            text = String.valueOf(params[0]) + " 向 " + params[1] + " 的 " + params[2]
+                    + " 送来救济粮 " + params[3];
+        } else if (DiplomaticMemory.KEY_EARLY_BREAK.equals(key)) {
+            text = String.valueOf(params[0]) + " 刚与 " + params[1] + " 结盟便退盟，信任冷却至第 " + params[3] + " 天";
+        } else {
+            text = String.valueOf(params[0]) + " 背叛了 " + params[1] + "，旧怨留到第 " + params[2] + " 天";
+        }
+        sim.emitChronicleEvent(SimEventKind.ALLIANCE_FORMED, from.id, to.id, x, z, key, text, params);
     }
 
     // ---------------------------------------------------------------- 附庸
@@ -1091,6 +1188,7 @@ public final class DiplomacyOffice {
      */
     void dailyTick(SandboxSim sim) {
         long day = sim.day();
+        history.expire(day);
         expireMails(sim);
         tickWarCountdowns(sim, day);
         tickAlliances(sim, day);
@@ -1245,6 +1343,68 @@ public final class DiplomacyOffice {
         return null;
     }
 
+    private record Relief(Polity donor, City source, int food, boolean repayingHelp) {}
+
+    void sendEmergencyRelief(SandboxSim sim, DiplomaticMemory.View memory) {
+        Set<Integer> sentToday = new HashSet<>();
+        for (Polity recipient : sim.state.polities.values()) {
+            City target = capitalOf(sim, recipient);
+            if (target == null || target.polityId != recipient.id || target.food > 0) {
+                continue;
+            }
+            Relief best = null;
+            for (Polity donor : sim.state.polities.values()) {
+                if (donor.id == recipient.id || sim.isPlayerPolity(donor.id) || sentToday.contains(donor.id)) {
+                    continue;
+                }
+                Relief option = reliefFrom(sim, donor, recipient, target, memory.between(donor.id, recipient.id));
+                if (option != null && (best == null || betterRelief(option, best))) {
+                    best = option;
+                }
+            }
+            if (best != null) {
+                best.source().food -= best.food();
+                target.food += best.food();
+                sentToday.add(best.donor().id);
+                sentToday.add(recipient.id);
+                history.remember(DiplomaticMemory.Kind.RELIEF, best.donor().id, recipient.id, sim.day(), best.food());
+                emitMemory(sim, DiplomaticMemory.KEY_RELIEF, best.donor(), recipient, target.x, target.z,
+                        best.donor().name, recipient.name, target.name, best.food());
+                announce("🌾 " + best.donor().name + " 向 " + recipient.name + " 的 " + target.name
+                        + " 送来救济粮 " + best.food() + (best.repayingHelp() ? "，回报旧恩" : ""));
+            }
+        }
+    }
+
+    private Relief reliefFrom(SandboxSim sim, Polity donor, Polity recipient, City target,
+                              DiplomaticMemory.Between memory) {
+        Stance stance = sim.stance(donor.id, recipient.id);
+        boolean repay = memory.remembersHelpFromOther(sim.day());
+        if (stance == Stance.WAR || stance == Stance.TENSION || memory.distrusts(sim.day())
+                || !repay && recipient.vassalOf != donor.id && !areAllies(donor.id, recipient.id)) {
+            return null;
+        }
+        long lastAid = memory.aidSent().day();
+        if (lastAid >= 0 && sim.day() - lastAid < DiplomaticMemory.RELIEF_INTERVAL_DAYS) {
+            return null;
+        }
+        City source = capitalOf(sim, donor);
+        if (source == null || source.polityId != donor.id) {
+            return null;
+        }
+        long spare = (long) source.food - 2L * SimRules.START_FOOD_DAYS * source.population;
+        long amount = Math.min(Math.min(spare, source.population), CityGrowth.seedReserve(target.population));
+        return amount > 0 ? new Relief(donor, source, (int) amount, repay) : null;
+    }
+
+    private static boolean betterRelief(Relief option, Relief best) {
+        if (option.repayingHelp() != best.repayingHelp()) {
+            return option.repayingHelp();
+        }
+        return option.food() > best.food()
+                || option.food() == best.food() && option.donor().id < best.donor().id;
+    }
+
     private void tickRenown(SandboxSim sim) {
         for (Polity polity : sim.polities()) {
             if (polity.renown < SimRules.RENOWN_MAX) {
@@ -1264,6 +1424,7 @@ public final class DiplomacyOffice {
     /** 清空到出厂状态。{@code SandboxSim.resetToEmpty()} 调。 */
     public void clear() {
         mails.clear();
+        history.clear();
         nextMailId = 1L;
         tickCount = 0L;
         alliances.clear();
@@ -1312,7 +1473,11 @@ public final class DiplomacyOffice {
                  Map<Long, WarPreparation> restoredWarStartDay, Map<Long, Long> restoredCooldown,
                  Map<Integer, Long> restoredTribute, int restoredWarPrepDays) {
         clear();
-        mails.addAll(restoredMails);
+        for (DiplomacyMail mail : restoredMails) {
+            if (!history.restoreReceipt(mail)) {
+                mails.add(mail);
+            }
+        }
         setNextMailId(restoredNextMailId);
         for (Alliance alliance : restoredAlliances) {
             alliances.put(alliance.id, alliance);
@@ -1326,7 +1491,7 @@ public final class DiplomacyOffice {
 
     /** 信件列表（包内给存档用，避免外部改）。 */
     List<DiplomacyMail> mailList() {
-        return mails;
+        return history.forSave(mails);
     }
 
     /** 联盟列表（包内给存档用）。 */
