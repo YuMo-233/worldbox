@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.client;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -8,6 +11,7 @@ import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.world.phys.Vec3;
 
@@ -16,6 +20,10 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
+
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.client.far.BlockAverageColors;
@@ -38,9 +46,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 客户端这边的远景网格总管：
@@ -49,7 +57,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>在主线程/渲染线程把几何<b>传上显卡</b>；</li>
  *   <li>按 LOD 决定细层格宽，格宽或细层窗口大改时整盘重建；</li>
  *   <li>每帧把整盘画满——<b>不按视距剔除、也不按区块剔除</b>（§2.3 / §3.10），
- *       与真方块交界处的毛边交给显卡按距离啃（{@code far_voxel} 着色器）。</li>
+ *       交界处的远景只在真实深度已写入时让位（{@code far_voxel} 与 {@code sandbox_post}）。</li>
  * </ol>
  *
  * <p>坐标全是世界坐标（棋盘左下角在 x=0, z=0），渲染时整体平移 -相机位置。</p>
@@ -76,8 +84,13 @@ public final class FarTerrainClient {
     /** 画远景期间把雾推到多远（等同关雾）。 */
     public static final float FOG_OFF = VoxelFarPlane.FOG_OFF;
 
-    /** 后台线程建好的几何，等主线程上传。 */
-    private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
+    // 只有渲染线程更换、消费任务。后台只返回结果，卸载或换请求后旧任务没有发布入口。
+    private record Decoded(SandboxHeightmap map, long nanos) {}
+    private static CompletableFuture<Decoded> decoding;
+    private static CompletableFuture<FarTerrainMap> building;
+    private static ClientLevel owner;
+    private static long uploadedStamp;
+    private static int uploadedPaletteGeneration;
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
 
@@ -91,45 +104,25 @@ public final class FarTerrainClient {
     private static MeshUploader.MeshHandle solidHandle;
     /** 盘外那圈回字形的海（世界坐标，棋盘那块是洞；不跟相机走）。 */
     private static MeshUploader.MeshHandle oceanHandle;
+    private static RenderTarget sceneDepth;
     /** Item 428：光影下单独用的海面环几何——水面恰好压在 seaLevel（原版水体顶面），好和真水方块同高。 */
     private static MeshUploader.MeshHandle irisOceanHandle;
     /** 光影下「画了远景海面 LOD」这条日志只打一次。 */
     private static long irisDrawLogAt;
 
-    /** 建网格的请求序号，避免旧请求覆盖新结果。 */
-    private static volatile int buildRequest;
     /** LOD 滞回跟踪器。 */
     private static final VoxelLod.Hysteresis LOD = new VoxelLod.Hysteresis();
     /**
      * 最后一次<b>发出去的请求</b>要的细层窗口原点（格宽 + X + Z），三者都相同才算「不漂」。
      *
-     * <p>漂移判据必须比这里，不能比 {@link #ready}：{@link #requestBuild} 每发一次就自增
-     * {@link #buildRequest} 作废上一次后台任务，若拿「已上传的窗口」当基线，后台永远建不完、
-     * 基线永远不动，于是每帧都判漂移、每帧重发（实测 1 秒 110+ 次）。
+     * <p>漂移判据必须比这里，不能比 {@link #ready}。拿旧的已上传窗口比较会每帧重发，
+     * 后台永远建不完（实测 1 秒 110+ 次）。
      */
     private static volatile int requestedLod = -1;
     private static volatile int requestedX0 = Integer.MIN_VALUE;
     private static volatile int requestedZ0 = Integer.MIN_VALUE;
     /** 最后一次重建请求发起时的调色板代数：对不上说明资源包换了色，顶点色烘在缓冲里得整盘重烘。 */
     private static volatile int requestedPaletteGeneration = -1;
-    /**
-     * 建到一半调色板换代被丢弃的那次请求参数，等主线程按当前世代重排一次（首块网格时 ready 还是 null，updateLod 会早退）。
-     *
-     * <p>带着发起时的 {@code mapStamp}：补排前要核对它还是不是最新那张高度图。
-     * <b>反证</b>：不做核对时，被拒的旧请求（图 A）排进这里，若期间新高度图 B 已到并换了
-     * {@link #heightmap}、发了新构建，主线程的补排会把 B 的请求作废、把旧图 A 的网格请回来——
-     * 画面退回上一张地形甚至一直卡在旧图。核过 stamp 后旧补排直接丢弃，B 的构建不受影响。</p>
-     */
-    private static volatile PaletteRetry pendingPaletteRetry;
-
-    private record PaletteRetry(SandboxHeightmap map, long mapStamp, int lod, double cameraX, double cameraZ, long decodeNanos) {}
-
-    /** 上一次剔除时的相机区块，没动就不用重算。 */
-    private static int lastCameraChunkX = Integer.MIN_VALUE;
-    private static int lastCameraChunkZ = Integer.MIN_VALUE;
-    /** 上一帧相机水平位置（WORKER 线程建初始网格时要用，避免从中心开始建错窗口）。 */
-    private static volatile double lastCameraX = Double.NaN;
-    private static volatile double lastCameraZ = Double.NaN;
     private static long lastIndexRefreshMillis = -1L;
 
     /** G38 的「同一格啃不啃不翻转」探针，每秒抽一批格子比对。 */
@@ -143,112 +136,123 @@ public final class FarTerrainClient {
         if (compressed == null || compressed.length == 0) {
             return;
         }
-        WORKER.execute(() -> {
+        if (decoding != null) {
+            decoding.cancel(false);
+        }
+        decoding = CompletableFuture.supplyAsync(() -> {
             try {
-                long decodeStart = System.nanoTime();
+                long start = System.nanoTime();
                 SandboxHeightmap map = SandboxHeightmap.decode(compressed);
-                long decodeNanos = System.nanoTime() - decodeStart;
-                heightmap = map;
-                heightmapStamp++;
-                // 初始网格按当前视角状态给的格宽建（以前固定 MAX_LOD=8，现在只有 V=1 / V=4 两档）
-                int lod = ViewState.get().terrainGridWidth();
-                LOD.reset(lod);
-                double cx = Double.isNaN(lastCameraX) ? map.size() * 0.5 : lastCameraX;
-                double cz = Double.isNaN(lastCameraZ) ? map.size() * 0.5 : lastCameraZ;
-                requestBuild(map, lod, cx, cz, decodeNanos);
+                return new Decoded(map, System.nanoTime() - start);
             } catch (RuntimeException e) {
-                LOGGER.error("[worldbox] 远景网格建失败", e);
+                LOGGER.error("[worldbox] 远景高度图解包失败", e);
+                return null;
             }
-        });
+        }, WORKER);
     }
 
-    /** 在 WORKER 线程上按给定 LOD 重建，结果丢进 PENDING。 */
+    /** 窗口或格宽反转时，允许回到仍在显卡上的同一张图。 */
     private static void requestBuild(SandboxHeightmap map, int lod, double cameraX, double cameraZ, long decodeNanos) {
-        int request = ++buildRequest;
+        if (building != null) {
+            building.cancel(false);
+            building = null;
+        }
         // 先记下这次请求要的窗口，windowDrifted 以此为准（见 requestedLod 的注释）。
         int span = VoxelLod.fineSpan(lod, map.size());
         requestedLod = lod;
         requestedX0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraX);
         requestedZ0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraZ);
-        int paletteGeneration = VoxelFarColors.generation();
-        requestedPaletteGeneration = paletteGeneration;
-        long mapStamp = heightmapStamp;
-        WORKER.execute(() -> {
-            if (request != buildRequest) {
-                return;
-            }
+        requestedPaletteGeneration = VoxelFarColors.generation();
+        if (ready != null && uploadedStamp == heightmapStamp && uploadedPaletteGeneration == requestedPaletteGeneration
+                && ready.lod() == lod && ready.fineX0() == requestedX0 && ready.fineZ0() == requestedZ0) {
+            return;
+        }
+        building = CompletableFuture.supplyAsync(() -> {
             try {
                 FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
-                if (request != buildRequest) {
-                    return;
-                }
-                if (paletteGeneration != VoxelFarColors.generation()) {
-                    // 建到一半调色板换了一代：这盘颜色半旧半新，整盘作废，把这次请求交给主线程按新世代重排一次。
-                    // 首块网格时 ready 还是 null，updateLod 会在 ready==null 处早退，不能指望它来重提；
-                    // 重排只针对被拒的这一次，不会每帧重提。
-                    pendingPaletteRetry = new PaletteRetry(map, mapStamp, lod, cameraX, cameraZ, decodeNanos);
-                    return;
-                }
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
                                 + "顶点 {}，解包 {} ms，建网格 {} ms",
                         map.size(), map.size(), built.lod(), built.regionCount(),
                         built.quadCount(), built.topQuads(), built.wallQuads(), built.waterQuads(),
                         built.vertexCount(), decodeNanos / 1_000_000L, built.buildNanos() / 1_000_000L);
-                FarDebugStats.lod = built.lod();
-                FarDebugStats.fineX0 = built.fineX0();
-                FarDebugStats.fineZ0 = built.fineZ0();
-                FarDebugStats.fineSpan = built.fineSpan();
-                FarDebugStats.cells = built.cellCount();
-                FarDebugStats.topQuads = built.topQuads();
-                FarDebugStats.wallQuads = built.wallQuads();
-                FarDebugStats.waterQuads = built.waterQuads();
-                FarDebugStats.quadCount = built.quadCount();
-                FarDebugStats.vertexCount = built.vertexCount();
-                FarDebugStats.buildMillis = built.buildNanos() / 1_000_000L;
-                FarDebugStats.bytes = estimateBytes(built);
-                PENDING.set(built);
+                return built;
             } catch (RuntimeException e) {
                 LOGGER.error("[worldbox] 远景网格重建失败（V={}）", lod, e);
+                return null;
             }
-        });
+        }, WORKER);
+    }
+
+    private static void publishMeshStats(FarTerrainMap built) {
+        FarDebugStats.lod = built.lod();
+        FarDebugStats.fineX0 = built.fineX0();
+        FarDebugStats.fineZ0 = built.fineZ0();
+        FarDebugStats.fineSpan = built.fineSpan();
+        FarDebugStats.cells = built.cellCount();
+        FarDebugStats.topQuads = built.topQuads();
+        FarDebugStats.wallQuads = built.wallQuads();
+        FarDebugStats.waterQuads = built.waterQuads();
+        FarDebugStats.quadCount = built.quadCount();
+        FarDebugStats.vertexCount = built.vertexCount();
+        FarDebugStats.buildMillis = built.buildNanos() / 1_000_000L;
+        FarDebugStats.bytes = estimateBytes(built);
     }
 
     private static long estimateBytes(FarTerrainMap built) {
         return built.estimatedBytes();
     }
 
-    /** 每帧渲染前调：收新图、上传待上传的几何、按 LOD 决定要不要重建、按区块更新剔除。 */
+    static void bindLevel(ClientLevel level) {
+        if (owner != level) {
+            if (owner != null) {
+                reset();
+                ViewState.get().forget();
+            }
+            owner = level;
+        }
+    }
+
+    /** 只消费当前世界已经完成的任务。getNow 不等待解包、建网格或区块编译。 */
     public static void frame(Minecraft minecraft) {
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            if (owner != null) {
+                reset();
+            }
+            return;
+        }
+        bindLevel(minecraft.level);
         // 远景基色 = 方块贴图平均色 × tint：先把活动调色板备好再去建网格（只在脏时真算）。
         BlockAverageColors.ensure();
         byte[] freshlyReceived = FarTerrainInbox.poll();
         if (freshlyReceived != null) {
             acceptCompressedHeightmap(freshlyReceived);
         }
-        FarTerrainMap toUpload = PENDING.getAndSet(null);
-        if (toUpload != null) {
-            upload(toUpload);
-        }
-        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
-            if (ready != null) {
-                release();
-                LOGGER.info("[worldbox] 不在沙盘里，远景网格已释放");
-            }
-            return;
-        }
-        // 被调色板换代作废的那次构建：主线程按当前世代补排一次（requestBuild 只从主线程调）。
-        // 只补它还代表最新高度图的那次；期间已换新图的请求由新图自己的构建负责，补排旧图会把新请求顶掉。
-        PaletteRetry retry = pendingPaletteRetry;
-        if (retry != null) {
-            pendingPaletteRetry = null;
-            if (retry.mapStamp() == heightmapStamp && retry.map() == heightmap) {
-                requestBuild(retry.map(), retry.lod(), retry.cameraX(), retry.cameraZ(), retry.decodeNanos());
-            } else {
-                LOGGER.info("[worldbox] 远景补排作废：高度图已换新（stamp {} → {}），以新图的构建为准",
-                        retry.mapStamp(), heightmapStamp);
+        Vec3 pos = minecraft.gameRenderer.getMainCamera().getPosition();
+        if (decoding != null && decoding.isDone()) {
+            Decoded decoded = decoding.getNow(null);
+            decoding = null;
+            if (decoded != null) {
+                heightmap = decoded.map();
+                heightmapStamp++;
+                int lod = ViewState.get().terrainGridWidth();
+                LOD.reset(lod);
+                requestBuild(heightmap, lod, pos.x, pos.z, decoded.nanos());
             }
         }
+        // 先判反转和窗口漂移，不为已经过时的结果再付一次整盘上传。首张图不因移动饿死。
         updateLod(minecraft);
+        if (building != null && building.isDone()) {
+            FarTerrainMap built = building.getNow(null);
+            building = null;
+            if (requestedPaletteGeneration != VoxelFarColors.generation()) {
+                requestBuild(heightmap, LOD.current(), pos.x, pos.z, 0L);
+            } else if (built != null) {
+                upload(built);
+                uploadedStamp = heightmapStamp;
+                uploadedPaletteGeneration = requestedPaletteGeneration;
+                publishMeshStats(built);
+            }
+        }
         probeSeamStability(minecraft);
         publishViewStats(minecraft);
     }
@@ -308,8 +312,7 @@ public final class FarTerrainClient {
         }
         Camera camera = minecraft.gameRenderer.getMainCamera();
         Vec3 pos = camera.getPosition();
-        lastCameraX = pos.x;
-        lastCameraZ = pos.z;
+
         // 格宽不再自己算：近景 V=1 / 俯瞰 V=4，由视角状态机的同一个 progress 给
         ViewState view = ViewState.get();
         int target = view.terrainGridWidth();
@@ -319,7 +322,7 @@ public final class FarTerrainClient {
         boolean lodChanged = LOD.update(target);
         int lod = LOD.current();
         // 注意：窗口漂移重建时**不能** reset 滞回计数器，否则目标格宽永远攒不满 10 帧。
-        boolean drifted = windowDrifted(map.size(), lod, pos.x, pos.z);
+        boolean drifted = windowDrifted(source.size(), lod, pos.x, pos.z);
         // 资源重载换了贴图平均色（没有格宽/窗口变化也要重建）：顶点色烘在 GPU 缓冲里，光换 uniform 追不回来
         boolean paletteChanged = requestedPaletteGeneration != VoxelFarColors.generation();
         if (!lodChanged && !drifted && !paletteChanged) {
@@ -497,17 +500,31 @@ public final class FarTerrainClient {
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
         // 远裁剪面、关雾都在 drawMeshes 里统一处理（两条渲染路径共用）。
-        // Item 428：光影启用时只放行海面 LOD 环（地形 LOD 继续不画），先看 Iris 的
-        // MixinShaderInstance 会不会把我们自己的 far_voxel 程序整层遮掉。
-        // Item 440 第一步：光影启用时，除海面环外，再用光影包的 TERRAIN_SOLID 程序把一小块
-        // 远景地形按 IrisVertexFormats.TERRAIN 提交、写进 Iris gbuffer，验证「真渲染」机制。
         Matrix4f wide = wideProjection(event.getProjectionMatrix());
-        drawMeshesWith(modelView, wide, true, !IrisCompat.active());
         if (IrisCompat.active()) {
-            IrisLodCompat.drawTerrainLod(map, modelView, wide);
-            // Item 522：远景水改用光影包的 gbuffers_water 程序提交 —— 自绘 LOD 与原版水
-            // 同一套水程序、同一水面高度，波浪按世界坐标算所以接缝连续，不会被切碎。
-            IrisLodCompat.drawWaterLod(map, modelView, wide);
+            // 光影自行计算日夜。仅在包没有可用水程序时，才画自绘海环。
+            int texture = RenderSystem.getShaderTexture(0);
+            int light = RenderSystem.getShaderTexture(2);
+            float[] color = RenderSystem.getShaderColor().clone();
+            int active = GlStateManager._getActiveTexture();
+            int binding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            boolean waterDrawn;
+            try {
+                minecraft.gameRenderer.lightTexture().turnOnLightLayer();
+                IrisLodCompat.drawTerrainLod(map, modelView, wide);
+                waterDrawn = IrisLodCompat.drawWaterLod(map, modelView, wide);
+            } finally {
+                RenderSystem.setShaderColor(color[0], color[1], color[2], color[3]);
+                RenderSystem.setShaderTexture(0, texture);
+                RenderSystem.setShaderTexture(2, light);
+                RenderSystem.activeTexture(active);
+                GlStateManager._bindTexture(binding);
+            }
+            if (!waterDrawn) {
+                drawMeshesWith(modelView, wide, true, false, 0.0F, 0.0F, false);
+            }
+        } else {
+            drawMeshesWith(modelView, wide, true, true, 0.0F, 0.0F, false);
         }
     }
 
@@ -529,7 +546,7 @@ public final class FarTerrainClient {
     /** 近景像素档专用：带水格屏幕外扩量（裁剪空间每边像素数）的远景绘制。 */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection,
             float waterPadX, float waterPadY) {
-        drawMeshesWith(modelView, wideProjection(projection), true, true, waterPadX, waterPadY);
+        drawMeshesWith(modelView, wideProjection(projection), true, true, waterPadX, waterPadY, true);
     }
 
     /**
@@ -542,12 +559,12 @@ public final class FarTerrainClient {
      * @param projection {@link #boardProjection} 那个棋盘正交投影（已是「远景投影」，不再套 wideProjection）
      */
     public static void drawBoardTerrain(Matrix4f modelView, Matrix4f projection) {
-        drawMeshesWith(modelView, projection, false, true, 0.0F, 0.0F);
+        drawMeshesWith(modelView, projection, false, true, 0.0F, 0.0F, true);
     }
 
     /** 只画海面「回」字环（世界锁死画布时它留在主画面里）。 */
     public static void drawOceanOnly(Matrix4f modelView, Matrix4f projection) {
-        drawMeshesWith(modelView, wideProjection(projection), true, false, 0.0F, 0.0F);
+        drawMeshesWith(modelView, wideProjection(projection), true, false, 0.0F, 0.0F, false);
     }
 
     /** 画世界域边缘的水幕瀑布（只在 ViewFx 开关打开时由 SandboxPixelRenderer 调）。 */
@@ -558,12 +575,44 @@ public final class FarTerrainClient {
         WaterfallParticlesRenderer.draw(modelView, wide);
     }
 
-    private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
-        drawMeshesWith(modelView, wide, withOcean, withTerrain, 0.0F, 0.0F);
+    /** 直画时主深度附件不可同时当纹理读。只在有近景交接时复制深度，始终留在 GPU。 */
+    private static int copySceneDepth() {
+        RenderTarget main = Minecraft.getInstance().getMainRenderTarget();
+        try {
+            if (sceneDepth == null || sceneDepth.isStencilEnabled() != main.isStencilEnabled()) {
+                releaseSceneDepth();
+                sceneDepth = new TextureTarget(main.width, main.height, true, Minecraft.ON_OSX);
+                if (main.isStencilEnabled()) {
+                    sceneDepth.enableStencil();
+                }
+            } else if (sceneDepth.width != main.width || sceneDepth.height != main.height) {
+                sceneDepth.resize(main.width, main.height, Minecraft.ON_OSX);
+            }
+            sceneDepth.copyDepthFrom(main);
+            return sceneDepth.getDepthTextureId();
+        } finally {
+            main.bindWrite(true);
+        }
+    }
+
+    private static void releaseSceneDepth() {
+        if (sceneDepth == null) {
+            return;
+        }
+        // 直画切换到像素路径时，调用方已经绑定了画布。destroyBuffers 会把读写目标都改成 0。
+        int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        try {
+            sceneDepth.destroyBuffers();
+            sceneDepth = null;
+        } finally {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+        }
     }
 
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain,
-                                    float waterPadX, float waterPadY) {
+                                       float waterPadX, float waterPadY, boolean canvas) {
         // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时只放行「只画海环」这一种。
         if (IrisCompat.active() && (withTerrain || !withOcean)) {
             return;
@@ -575,6 +624,10 @@ public final class FarTerrainClient {
         }
         FarDebugStats.farPlane = farPlane(map.size());
 
+        int depth = !canvas && withTerrain && ViewState.get().progress() < 1.0f ? copySceneDepth() : 0;
+        if (canvas && sceneDepth != null) {
+            releaseSceneDepth();
+        }
         float oldFogStart = RenderSystem.getShaderFogStart();
         float oldFogEnd = RenderSystem.getShaderFogEnd();
         RenderSystem.setShaderFogStart(FOG_OFF);
@@ -585,15 +638,29 @@ public final class FarTerrainClient {
         long start = System.nanoTime();
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
+        RenderSystem.disableBlend(); // 画布 alpha 是交接标记，不是透明度。
         // 全局投影也换成远景投影（与传给 drawWithShader 的一致）：有任何没显式传矩阵的绘制
         // （比如调试线框）也不会被 512 格的老远裁剪面切掉。画完恢复。
         Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+        VertexSorting previousSorting = RenderSystem.getVertexSorting();
+        // ShaderInstance.apply / clear 占用物理纹理单元 0、1，Sampler2 从原版逻辑槽 2 取值。
+        int active = GlStateManager._getActiveTexture();
+        int oldLight = RenderSystem.getShaderTexture(2);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE1);
+        int texture1 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        int texture0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
         try {
             ShaderInstance shader = FarVoxelShaders.shader();
             if (shader == null) {
                 shader = RenderSystem.getShader();
             } else {
+                Minecraft.getInstance().gameRenderer.lightTexture().turnOnLightLayer();
+                // 不使用深度副本时仍绑定有效纹理，避免读写同一附件或未完成的采样器。
+                shader.setSampler("SceneDepth", depth != 0 ? depth : RenderSystem.getShaderTexture(2));
+                shader.safeGetUniform("DirectDepth").set(canvas ? 0 : (depth != 0 ? 1 : 2));
+                shader.safeGetUniform("OceanPass").set(withOcean ? 1 : 0);
                 applyFarUniforms(shader, waterPadX, waterPadY);
                 long nowDiag = System.currentTimeMillis();
                 if (nowDiag - lastWaterPadDiagMillis >= 5000L) {
@@ -604,14 +671,17 @@ public final class FarTerrainClient {
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
+            if (withOcean && IrisCompat.active() && irisOceanHandle == null) {
+                irisOceanHandle = UPLOADER.upload(OceanPlane.build(map.seaLevel(), map.size(), 0.0f));
+            }
             MeshUploader.MeshHandle oceanToDraw = IrisCompat.active() ? irisOceanHandle : oceanHandle;
             if (withOcean && oceanToDraw != null) {
                 if (IrisCompat.active() && irisDrawLogAt == 0L) {
                     irisDrawLogAt = System.nanoTime();
                     LOGGER.info("[worldbox] 光影下画远景海面 LOD：面数={} 水面 y={} 原版水体顶面 y={} 高度差={}",
-                            oceanToDraw.quadCount(), OceanPlane.height(SandboxParams.SEA_LEVEL, 0.0f),
-                            (float) SandboxParams.SEA_LEVEL,
-                            Math.abs(OceanPlane.height(SandboxParams.SEA_LEVEL, 0.0f) - SandboxParams.SEA_LEVEL));
+                            oceanToDraw.quadCount(), OceanPlane.height(map.seaLevel(), 0.0f),
+                            (float) map.seaLevel(),
+                            Math.abs(OceanPlane.height(map.seaLevel(), 0.0f) - map.seaLevel()));
                 }
                 UPLOADER.draw(oceanToDraw, modelView, wide, shader);
             }
@@ -622,12 +692,22 @@ public final class FarTerrainClient {
                     }
                 }
                 if (solidHandle != null) {
+                    // 岩壁也沿用了负 hash（免接缝），不能给它套海面波纹。
+                    if (FarVoxelShaders.shader() != null) {
+                        shader.safeGetUniform("OceanPass").set(0);
+                    }
                     UPLOADER.draw(solidHandle, modelView, wide, shader);
                 }
             }
         } finally {
+            RenderSystem.setShaderTexture(2, oldLight);
+            RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+            GlStateManager._bindTexture(texture0);
+            RenderSystem.activeTexture(GL13.GL_TEXTURE1);
+            GlStateManager._bindTexture(texture1);
+            RenderSystem.activeTexture(active);
             renderType.clearRenderState();
-            RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+            RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
             RenderSystem.setShaderFogStart(oldFogStart);
             RenderSystem.setShaderFogEnd(oldFogEnd);
             FarDebugStats.drawMicros = (System.nanoTime() - start) / 1000L;
@@ -640,9 +720,10 @@ public final class FarTerrainClient {
         Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
         float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
         ViewState view = ViewState.get();
-        // 接缝开关跟 progress 走：近景 0.6R / 下压 0.15 → 俯瞰推到极大负值 / 下压 0
+        // 视角只缩放近景权重，接缝起点始终处在视距内。
         shader.safeGetUniform("CameraXZ").set((float) cameraPos.x, (float) cameraPos.z);
-        shader.safeGetUniform("SeamStart").set(view.seamStart(radius));
+        shader.safeGetUniform("SeamStart").set(SeamMask.fadeStart(radius));
+        shader.safeGetUniform("NearWeight").set(SeamMask.nearWeight(view.progress()));
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
@@ -660,7 +741,7 @@ public final class FarTerrainClient {
             shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         }
         // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
-        shader.safeGetUniform("ViewParallax").set(view.progress() > 0.5f ? (float) ViewFx.parallax() : 0.0f);
+        shader.safeGetUniform("ViewParallax").set(view.orthoWeight() * (float) ViewFx.parallax());
         shader.safeGetUniform("SeaLevel").set((float) seaLevel());
         shader.safeGetUniform("BoardSize").set((float) (ready == null ? 1024 : ready.size()));
         shader.safeGetUniform("Time").set((float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
@@ -748,19 +829,31 @@ public final class FarTerrainClient {
 
     /** 换世界 / 退出时清干净。 */
     public static void reset() {
+        owner = null;
+        FarTerrainInbox.clear();
+        releaseSceneDepth();
+        if (IrisCompat.irisLoaded()) {
+            IrisLodCompat.release();
+        }
+        if (decoding != null) {
+            decoding.cancel(false);
+            decoding = null;
+        }
+        if (building != null) {
+            building.cancel(false);
+            building = null;
+        }
         release();
         heightmap = null;
         heightmapStamp = 0L;
-        PENDING.set(null);
-        buildRequest++;
         LOD.reset(VoxelLod.MIN_LOD);
         requestedLod = -1;
         requestedX0 = Integer.MIN_VALUE;
         requestedZ0 = Integer.MIN_VALUE;
         requestedPaletteGeneration = -1;
-        pendingPaletteRetry = null;
-        lastCameraChunkX = Integer.MIN_VALUE;
-        lastCameraChunkZ = Integer.MIN_VALUE;
+        uploadedStamp = 0L;
+        uploadedPaletteGeneration = -1;
+        irisDrawLogAt = 0L;
         FarDebugStats.lod = -1;
         WaterfallRenderer.release();
         WaterfallParticlesRenderer.release();
@@ -769,6 +862,7 @@ public final class FarTerrainClient {
     }
 
     private static void upload(FarTerrainMap map) {
+        boolean boardChanged = ready == null || ready.size() != map.size() || ready.seaLevel() != map.seaLevel();
         release();
         long start = System.nanoTime();
         MeshUploader.MeshHandle[] handles = new MeshUploader.MeshHandle[map.regionCount()];
@@ -777,22 +871,19 @@ public final class FarTerrainClient {
         }
         MeshUploader.MeshHandle solid = UPLOADER.upload(map.solid());
         MeshUploader.MeshHandle ocean = UPLOADER.upload(map.ocean());
-        // 光影下海面 LOD 用「与 seaLevel 齐平」的那份几何（非光影仍用原来自绘海面，一点不变）。
-        MeshUploader.MeshHandle irisOcean = UPLOADER.upload(
-                OceanPlane.build(SandboxParams.SEA_LEVEL, map.size(), 0.0f));
         regionHandles = handles;
         solidHandle = solid;
         oceanHandle = ocean;
-        irisOceanHandle = irisOcean;
+        irisOceanHandle = null; // 只有光影水程序缺失时才需要这份独立几何。
         ready = map;
-        refreshRenderedSurface(map);
-        lastCameraChunkX = Integer.MIN_VALUE;
-        lastCameraChunkZ = Integer.MIN_VALUE;
+        renderedSurface = map.surface();
         FarDebugStats.hasMesh = true;
         LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 岩壁 + 海面，共 {} 四边形 / {} 顶点，上传 {} ms",
                 handles.length, map.quadCount(), map.vertexCount(), (System.nanoTime() - start) / 1_000_000L);
-        WaterfallRenderer.upload(seaLevel(), map.size());
-        WaterfallParticlesRenderer.upload(seaLevel(), map.size());
+        if (boardChanged) {
+            WaterfallRenderer.upload(map.seaLevel(), map.size());
+            WaterfallParticlesRenderer.upload(map.seaLevel(), map.size());
+        }
     }
 
     private static void release() {
@@ -821,30 +912,6 @@ public final class FarTerrainClient {
         FarDebugStats.hasMesh = false;
     }
 
-    /**
-     * 把「已上显卡网格」的采样面准备好，给贴地的东西用。
-     *
-     * <p>窗口 / LOD 与网格一模一样，不按当前相机重算。同一套参数重复上传时直接复用，
-     * 免得每重建一次就重算 128×128 个粗格高度。</p>
-     */
-    private static void refreshRenderedSurface(FarTerrainMap map) {
-        SandboxHeightmap source = heightmap;
-        if (source == null) {
-            renderedSurface = null;
-            return;
-        }
-        VoxelSurface current = renderedSurface;
-        if (current != null
-                && current.size() == source.size()
-                && current.lod() == map.lod()
-                && current.fineX0() == map.fineX0()
-                && current.fineZ0() == map.fineZ0()
-                && current.fineSpan() == map.fineSpan()) {
-            return;
-        }
-        renderedSurface = VoxelSurface.of(source, map.lod(), map.fineX0(), map.fineZ0(), map.fineSpan());
-    }
-
     /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */
     public static long lastIndexRefreshMillis() {
         return lastIndexRefreshMillis;
@@ -852,6 +919,6 @@ public final class FarTerrainClient {
 
     /** 当前是否已经有网格画在屏幕上（调试用）。 */
     public static boolean hasMesh() {
-        return ready != null;
+        return ready != null && owner == Minecraft.getInstance().level && FarVoxelShaders.shader() != null;
     }
 }

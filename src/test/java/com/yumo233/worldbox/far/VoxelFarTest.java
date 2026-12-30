@@ -199,6 +199,21 @@ class VoxelFarTest {
         assertEquals(70.0f, (float) Math.toDegrees(VoxelFarPlane.fovYFromM11(0.0f)), 0.01f);
     }
 
+    @Test
+    void meshKeepsTheSamplingSurfaceUsedForItsOwnLod() {
+        SandboxHeightmap map = board(64, (x, z) -> SEA + x + z);
+        for (int lod : new int[]{1, 4}) {
+            FarTerrainMap mesh = FarTerrainMap.build(map, lod, 18.5, 32.5);
+            VoxelSurface surface = mesh.surface();
+            assertTrue(surface == mesh.surface(), "贴地查询不应重新创建采样面");
+            assertEquals(mesh.lod(), surface.lod());
+            assertEquals(mesh.fineX0(), surface.fineX0());
+            assertEquals(mesh.fineZ0(), surface.fineZ0());
+            assertEquals(mesh.fineSpan(), surface.fineSpan());
+            assertEquals(surface.fineHeight(7 / lod * lod, 11 / lod * lod), surface.renderedTopY(7, 11));
+        }
+    }
+
     // ------------------------------------------------------------------ G30
 
     /** 细层外的粗层不比自己覆盖的细格矮；细层区内粗层一张四边形都不出。 */

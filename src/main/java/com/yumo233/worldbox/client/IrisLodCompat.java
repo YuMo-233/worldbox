@@ -20,6 +20,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL11;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -127,6 +128,7 @@ public final class IrisLodCompat {
         int id = whiteTexId;
         if (id == 0) {
             id = GL11.glGenTextures();
+            int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
             ByteBuffer white = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
             white.put((byte) 255).put((byte) 255).put((byte) 255).put((byte) 255).flip();
@@ -134,9 +136,9 @@ public final class IrisLodCompat {
                     GL11.GL_UNSIGNED_BYTE, white);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_CLAMP);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_CLAMP);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
             whiteTexId = id;
         }
         return id;
@@ -159,10 +161,7 @@ public final class IrisLodCompat {
     /**
      * 把 {@code map.region(0,0)}（一角地形面片）的前 {@link #MAX_QUADS} 个四边形按 TERRAIN 格式编码成 VBO。
      *
-     * <p>步长直接问 {@link IrisVertexFormats#TERRAIN} 要，不写死；只填 Position（偏移 0）和
-     * Color（紧跟其后的 4 字节），其余属性（UV2 / Normal / mc_Entity / at_tangent / at_midBlock）
-     * 全部留零 —— 光影包的 gbuffers_terrain 靠这些算光照与材质，留零等于「没有特殊材质」，
-     * 顶点色进 albedo。</p>
+     * <p>按格式寻找 UV2，远景露天地表用满天空可见度、零方块光。环境亮度交给包实时计算。</p>
      */
     private static VertexBuffer terrainBuffer(FarTerrainMap map) {
         if (terrainBuf != null && terrainBufMap == map) {
@@ -228,10 +227,8 @@ public final class IrisLodCompat {
                 // Color：紧跟 Position 的 4 个 ubyte（ABGR，原样用）
                 MemoryUtil.memPutInt(o + 12, col[i]);
                 if (uv2Offset >= 0) {
-                    // 光照贴图：原版打包成两个 0..240 的 short（方块光, 天空光）。给满亮度
-                    // （240 = 15 级 × 16），包按白天全照处理，不会被当成「零光照」。
-                    MemoryUtil.memPutShort(o + uv2Offset, (short) 240);
-                    MemoryUtil.memPutShort(o + uv2Offset + 2, (short) 240);
+                    // 露天地表不自发光。包负责按太阳角和天气换算天空光。
+                    putSurfaceLight(o + uv2Offset);
                 }
                 if (normalOffset >= 0) {
                     // 法线是 3 个 signed byte（±127）；远景是高度场，朝上即 (0, 1, 0)。
@@ -297,6 +294,16 @@ public final class IrisLodCompat {
         return buffer;
     }
 
+    private static void putSurfaceLight(long uv2) {
+        MemoryUtil.memPutShort(uv2, (short) 0);
+        MemoryUtil.memPutShort(uv2 + 2, (short) 240);
+    }
+
+    static void release() {
+        closeBuffer();
+        closeWaterBuffer();
+    }
+
     private static void closeBuffer() {
         if (terrainBuf != null) {
             try {
@@ -346,6 +353,7 @@ public final class IrisLodCompat {
             RenderSystem.setShaderFogStart(0.0F);
             RenderSystem.setShaderFogEnd(1.0E7F);
             Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+            VertexSorting previousSorting = RenderSystem.getVertexSorting();
             RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
             VertexBuffer.unbind();
             try {
@@ -353,7 +361,7 @@ public final class IrisLodCompat {
                 buffer.drawWithShader(modelView, wide, shader);
             } finally {
                 VertexBuffer.unbind();
-                RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+                RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
                 RenderSystem.setShaderFogStart(prevFogStart);
                 RenderSystem.setShaderFogEnd(prevFogEnd);
             }
@@ -438,8 +446,7 @@ public final class IrisLodCompat {
                 MemoryUtil.memPutFloat(o + 8, positions[i * 3 + 2]);
                 MemoryUtil.memPutInt(o + 12, colors[i]);
                 if (uv2Offset >= 0) {
-                    MemoryUtil.memPutShort(o + uv2Offset, (short) 240);
-                    MemoryUtil.memPutShort(o + uv2Offset + 2, (short) 240);
+                    putSurfaceLight(o + uv2Offset);
                 }
                 if (normalOffset >= 0) {
                     MemoryUtil.memPutByte(o + normalOffset, (byte) 0);
@@ -514,18 +521,19 @@ public final class IrisLodCompat {
      * <p>关键点和地形那条路不同：水要开混合、且不写深度（透明面不能占深度，否则后面的水
      * 和天空会被它挡住）。画完把深度掩码和混合恢复原样。</p>
      */
-    public static void drawWaterLod(FarTerrainMap map, Matrix4f modelView, Matrix4f wide) {
+    public static boolean drawWaterLod(FarTerrainMap map, Matrix4f modelView, Matrix4f wide) {
         if (map == null || proofDisabled()) {
-            return;
+            return false;
         }
+        boolean submitted = false;
         try {
             ShaderInstance shader = waterShader();
             if (shader == null) {
-                return;
+                return false;
             }
             VertexBuffer buffer = waterBuffer(map);
             if (buffer == null) {
-                return;
+                return false;
             }
             int white = whiteTexture();
             RenderSystem.setShaderTexture(0, white);
@@ -539,14 +547,16 @@ public final class IrisLodCompat {
             RenderSystem.setShaderFogStart(0.0F);
             RenderSystem.setShaderFogEnd(1.0E7F);
             Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+            VertexSorting previousSorting = RenderSystem.getVertexSorting();
             RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
             VertexBuffer.unbind();
             try {
                 buffer.bind();
                 buffer.drawWithShader(modelView, wide, shader);
+                submitted = true;
             } finally {
                 VertexBuffer.unbind();
-                RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+                RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
                 RenderSystem.setShaderFogStart(prevFogStart);
                 RenderSystem.setShaderFogEnd(prevFogEnd);
                 // 混合与深度掩码也放进 finally：画到一半抛异常也不能把全局状态留在「不写深度」上。
@@ -560,5 +570,6 @@ public final class IrisLodCompat {
         } catch (Throwable t) {
             LOGGER.warn("[worldbox] Iris LOD 水体渲染失败：{}", t.toString());
         }
+        return submitted;
     }
 }

@@ -6,16 +6,12 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
-/**
- * 每帧在<strong>画地形之前</strong>推进 {@link ViewState}。
- *
- * <p>挑 {@code AFTER_SKY} 这一档：它刚好在 {@code LevelRenderer} 开始逐个 section 画方块层之前，
- * 所以同一帧里 mixin 读到的 {@link ViewState#HIDE_REAL_BLOCKS} 和远景用的 {@code progress}
- * 是同一份值（放在 AFTER_ENTITIES 会晚一帧，红圈边缘会闪）。</p>
- */
+/** 在相机定向和投影取值前推进视角，地形、合成和本帧投影共用同一个进度。 */
 @OnlyIn(Dist.CLIENT)
 public final class ViewStateClient {
 
@@ -25,23 +21,46 @@ public final class ViewStateClient {
     private ViewStateClient() {
     }
 
-    @SubscribeEvent
-    public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        var camera = event.getCamera();
+        if (camera != minecraft.gameRenderer.getMainCamera() || camera.isDetached()) {
             return;
         }
+        // Camera.setup 此时只换了实体，position 还是上一帧。按本帧插值眼位先于俯瞰定向更新。
+        update(minecraft, camera.getEntity().getEyePosition((float) event.getPartialTick()).y);
+    }
+
+    @SubscribeEvent
+    public static void onFov(ViewportEvent.ComputeFov event) {
         Minecraft minecraft = Minecraft.getInstance();
+        if (event.usedConfiguredFov() && event.getCamera() == minecraft.gameRenderer.getMainCamera()
+                && event.getCamera().isDetached()) {
+            // 第三人称的碰撞退距要等 setup 完成才知道，主投影前只更新一次。
+            update(minecraft, event.getCamera().getPosition().y);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            FarTerrainClient.reset();
+            ViewState.get().forget();
+        }
+    }
+
+    private static void update(Minecraft minecraft, double cameraY) {
         if (minecraft.level == null || minecraft.player == null
                 || !SandboxDimension.KEY.equals(minecraft.level.dimension())) {
             // 不在沙盘里：状态机复位，别在别的维度把地形藏了
             ViewState.get().forget();
             return;
         }
-        double cameraY = minecraft.gameRenderer.getMainCamera().getPosition().y;
+        FarTerrainClient.bindLevel(minecraft.level);
         ViewState state = ViewState.get();
         state.update(cameraY, System.nanoTime() / 1_000_000L);
-        // 视角段切换（俯瞰↔近景）也走一遍中心渐变（ADR 0017，0.3 秒，和 ProjectionMorph 叠加）。
-        // 这里只发个信号：真正抓帧要等本帧画完（GameRenderer.render 的 TAIL），抓到的才是旧画面。
+        // 原有中心渐变只由视角段切换触发。区块到达、网格上传不会重启或延长它。
         long generation = state.transitionGeneration();
         if (generation != lastGeneration) {
             lastGeneration = generation;

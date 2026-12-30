@@ -107,11 +107,15 @@ public final class ViewTransition {
      * 千万不能等到发指令那一刻抓——那时旧维度还在画，抓到的会是更早的帧。</p>
      */
     public static void onLevelChanging(@Nullable Level oldLevel, @Nullable ClientLevel newLevel) {
+        if (oldLevel != newLevel && (running || pendingDimension || pendingViewCapture)) {
+            end("世界已更换");
+            return; // 正在过渡时主帧可能还混有之前的世界，不再截取。
+        }
         // Item 384：光影启用时不做视角过渡捕获，避免和 Iris 的全屏合成抢帧缓冲。
         if (IrisCompat.active()) {
             return;
         }
-        if (oldLevel == null || newLevel == null) {
+        if (oldLevel == null || newLevel == null || oldLevel.dimension().equals(newLevel.dimension())) {
             return;
         }
         boolean involvesSandbox = SandboxDimension.KEY.equals(oldLevel.dimension())
@@ -119,10 +123,7 @@ public final class ViewTransition {
         if (!involvesSandbox) {
             return;
         }
-        if (running || pendingDimension) {
-            // 已经在过渡：以先开始的为准，别把贴图换掉
-            return;
-        }
+
         Minecraft minecraft = Minecraft.getInstance();
         if (!captureFrame(minecraft)) {
             return;
@@ -144,6 +145,11 @@ public final class ViewTransition {
      */
     public static void beginView() {
         if (IrisCompat.active()) {
+            return;
+        }
+        if (running && reason == Reason.VIEW) {
+            // 同一次投影插值中途反向：丢掉反转前的画面，不延长输入拦截。
+            end("视角反转");
             return;
         }
         if (running || pendingDimension || pendingViewCapture) {
@@ -291,10 +297,16 @@ public final class ViewTransition {
         }
         TextureTarget target = snapshot;
         snapshot = null;
+        // 反转发生在相机定向期间。销毁快照后须把绘制目标交还给本帧世界。
+        int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         try {
             target.destroyBuffers();
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] fade 贴图释放失败", e);
+        } finally {
+            GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
         }
         releasedCount++;
         snapshotWidth = 0;

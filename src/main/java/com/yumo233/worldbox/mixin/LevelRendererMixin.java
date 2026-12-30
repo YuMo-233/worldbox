@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.mixin;
 
+import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 
@@ -54,8 +55,8 @@ public abstract class LevelRendererMixin {
             }
             return;
         }
-        // 每帧由 ViewState 写好的静态开关：真方块只在「progress 满 1 且不在渐变」时藏
-        if (!ViewState.HIDE_REAL_BLOCKS || !isTerrainLayer(renderType)) {
+        // 首次进入和切局时远景还在后台构建。当前世界有可用网格以后才能接管真实层。
+        if (!ViewState.HIDE_REAL_BLOCKS || !isTerrainLayer(renderType) || !FarTerrainClient.hasMesh()) {
             return;
         }
         ViewState.hiddenLayerCalls.incrementAndGet();

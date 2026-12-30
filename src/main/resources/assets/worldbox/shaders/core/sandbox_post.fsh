@@ -71,10 +71,8 @@ uniform int SpritePass;       // 1 = 精灵层（原色直出，只叠领土）�
 // 与盘外那片不抖的平色海一致，③-3 的相邻像素抖动才能收敛。
 uniform int DitherOff;        // 1 = 关抖动（最远段亚像素档），0 = 正常抖动
 
-// 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
-// 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
-// 配同一套 bayer 抖动。（ADR 0008：盘外是海）
-uniform int SeaIndex;         // 海面在基色表里的下标（恒为最后一个）
+// 海陆由地形画布的材质位区分。调试分类时陆地跳过海面槽，避免把夜色当成水。
+uniform int SeaIndex;
 uniform vec3 SeaLight;        // 海的亮档
 uniform vec3 SeaDark;         // 海的暗档
 
@@ -128,8 +126,17 @@ void main() {
         discard;
     }
 
-    // 远景层自己的深度：写进主深度缓冲，交给主画面里已经画好的真方块做遮挡
-    gl_FragDepth = texture(ArtDepth, uv).r;
+    // 颜色仍可平滑采样，地形的交接和水面标记只取最近的原始格，不能随颜色插值。
+    // 主缓冲 LEQUAL 下深度 1 只补未画到的像素。后画的半透明水仍能通过深度测试。
+    int flags = 0;
+    if (SpritePass == 0) {
+        ivec2 size = textureSize(ArtColor, 0);
+        ivec2 cell = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+        float tag = DitherOff == 1 ? texelFetch(ArtColor, cell, 0).a : art.a;
+        flags = int(floor((1.0 - tag) * 8.0 + 0.5));
+    }
+    bool handoff = (flags & 2) != 0;
+    gl_FragDepth = handoff ? 1.0 : texture(ArtDepth, uv).r;
 
     // PixelLook 的 4x4 bayer 矩阵（行优先，[y * 4 + x]）。放在函数里初始化，兼容性最好。
     const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -173,6 +180,7 @@ void main() {
         vec3 dir = color / len;
         float bestDot = -2.0;
         for (int i = 0; i < TerrainCount; i++) {
+            if (i == SeaIndex && (flags & 1) == 0) continue;
             vec3 base = vec3(TerrainColors[i * 3], TerrainColors[i * 3 + 1], TerrainColors[i * 3 + 2]);
             float d = dot(dir, normalize(base));
             if (d > bestDot) {
@@ -217,7 +225,7 @@ void main() {
         return;
     }
 
-    if (best == SeaIndex) {
+    if ((flags & 1) != 0) {
         // Item 297：盘内盘外统一到同一套原水色，两条路径都是 water x 受光系数 f 直出：
         //   盘内（这里）：顶点色就是 VoxelFarColors.water() x f，f 含深度分层与太阳因子，原样直出；
         //   盘外：OceanPlane 的顶点色同样来自 VoxelFarColors.water()（far_voxel 原样输出）。

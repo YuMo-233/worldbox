@@ -33,6 +33,7 @@ public final class FarTerrainMap {
     private final int chunksPerSide;
     private final FarGeometry solid;
     private final FarGeometry ocean;
+    private final VoxelSurface surface;
 
     private final int lod;
     private final int fineX0;
@@ -56,6 +57,7 @@ public final class FarTerrainMap {
         this.chunksPerSide = (size + 15) / 16;
         this.solid = built.solid();
         this.ocean = built.ocean();
+        this.surface = built.surface();
         this.lod = built.lod();
         this.fineX0 = built.fineX0();
         this.fineZ0 = built.fineZ0();
@@ -68,6 +70,11 @@ public final class FarTerrainMap {
         this.vertexCount = built.vertexCount();
         this.quadCount = built.quadCount();
         this.indexCount = quadCount * 6;
+    }
+
+    /** 直接复用建网格时的采样面，贴地查询与已上传几何永远使用同一份高度图和窗口。 */
+    public VoxelSurface surface() {
+        return surface;
     }
 
     /** 网格建了几次（G16 断言恒为 1）。 */

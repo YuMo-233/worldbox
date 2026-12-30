@@ -430,7 +430,7 @@ public final class SandboxPixelRenderer {
         if (farDots != null) {
             // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」
             // 的结构读数 —— 正交俯视帧不做截图逐像素差分（像素级门禁只认透视干净帧）。
-            logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, countBrightScreen(minecraft));
+            logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, minecraft);
         }
 
         // Item 425：世界域边缘的水幕瀑布。合成之后画到主帧缓冲，不进艺术缓冲（alpha 渐隐会被合成丢弃）。
@@ -930,15 +930,17 @@ public final class SandboxPixelRenderer {
      */
     private static long pixelFarFrames;
 
-   private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
+    private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
                                    int artWidth, int artHeight, double pixelsPerCell,
-                                   int screenBright) {
+                                   Minecraft minecraft) {
         pixelFarFrames++;
         long now = System.currentTimeMillis();
         if (now - lastPixelFarLogMillis < 5000L) {
             return;
         }
         lastPixelFarLogMillis = now;
+        // 只在输出这一条样本时同步回读。上面的累计帧数仍覆盖每个 FAR 帧。
+        int screenBright = countBrightScreen(minecraft);
         LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 落屏亮白={} 帧={}",
                 band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
                 String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), screenBright,

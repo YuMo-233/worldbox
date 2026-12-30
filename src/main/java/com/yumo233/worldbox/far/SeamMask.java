@@ -3,8 +3,8 @@ package com.yumo233.worldbox.far;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
- * 远景与真方块交界处的「毛边」判定（§3.10）：过渡带里按每格固定的伪随机值随机啃掉一部分远景格，
- * 露出底下已加载的真方块地面，于是接缝是一圈麻点而不是一条直线。
+ * 远景与真方块的交接判定。每格固定的伪随机值只选出优先显示真方块的区域，
+ * 最终让位依据是本帧已写入的深度。真方块未画到的像素仍然显示远景。
  *
  * <p>判定只看距离、只看每格自己的值：{@code d} 是格子中心到相机的水平距离，
  * {@code R} 是视距（格），{@code p(d) = clamp((d - 0.6R) / (0.4R), 0, 1)}，
@@ -33,11 +33,7 @@ public final class SeamMask {
     public static final float ANNOTATION = 2.0f;
 
     /**
-     * 水格的伪随机哨兵（1.5）：既不是海面（{@code < 0}）、也不是注记（{@code >= 2}），
-     * 但接缝带的啃除只会拿它跟 {@code eat}（0..1）比，{@code eat > 1.5} 恒不成立，
-     * 所以近景过渡带里水格永不被啃掉。1.5 落在 0..2 内，着色器的水格外扩
-     * （{@code WaterPadClip}）判据照常成立，近景直边水带不会被啃出断口。
-     * 中/远档接缝本身关断（{@code SeamStart = SEAM_OFF}，{@code eat = 0}），此哨兵不改变中/远结果。
+     * 水格的伪随机哨兵（1.5）。保留外扩判据和完整水面几何，接缝权重改由格心生成。
      */
     public static final float WATER = 1.5f;
 
@@ -54,7 +50,7 @@ public final class SeamMask {
         return FADE_START * radius;
     }
 
-    /** 过渡带终点（格），到这里远景被啃光。 */
+    /** 过渡带终点（格），到这里完全由远景覆盖。 */
     public static float fadeEnd(float radius) {
         return (FADE_START + FADE_SPAN) * radius;
     }
@@ -70,6 +66,11 @@ public final class SeamMask {
         return p < 0.0f ? 0.0f : (p > 1.0f ? 1.0f : p);
     }
 
+    /** 只缩放有限区间内的让位比例。旧视角快照中的 SEAM_OFF 是诊断哨兵，不可用于插值。 */
+    public static float nearWeight(float overviewProgress) {
+        return 1.0f - Math.max(0.0f, Math.min(1.0f, overviewProgress));
+    }
+
     /** 这一格自己的、固定的伪随机值（0..1）。只跟格子原点有关，与相机无关。 */
     public static float cellHash(int cellX, int cellZ) {
         return (float) TerrainPalette.hash01(cellX * 71 + 19, cellZ * 47 + 11);
@@ -83,7 +84,7 @@ public final class SeamMask {
         return 1.0f - progress(distance, radius);
     }
 
-    /** 这一格在 {@code distance} 处是否被啃掉（着色器里算的是同一件事）。 */
+    /** 纯近景中该格是否优先让给真方块。实际显示还要由当帧的深度测试决定。 */
     public static boolean culled(int cellX, int cellZ, double distance, float radius) {
         return eaten(distance, radius) > cellHash(cellX, cellZ);
     }

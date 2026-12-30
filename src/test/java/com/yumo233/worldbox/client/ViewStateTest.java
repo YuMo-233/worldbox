@@ -164,6 +164,30 @@ class ViewStateTest {
         assertTrue(view.transitioning(), "重新挂满 400 ms 才该再切");
     }
 
+    @Test
+    void handoffFollowsDescentAndReversalWithoutInterpolatingTheOffSentinel() {
+        ViewState view = machine();
+        view.update(at(200), 0L);
+        assertEquals(0.0f, SeamMask.nearWeight(view.progress()));
+        view.update(at(20), 1L);
+        view.update(at(20), 401L);
+        view.update(at(20), 476L);
+        assertEquals(0.25f, SeamMask.nearWeight(view.progress()), 1.0e-6f);
+        assertFalse(view.shouldHideRealBlocks());
+        view.update(at(200), 551L);
+        assertEquals(0.5f, SeamMask.nearWeight(view.progress()), 1.0e-6f);
+        view.update(at(200), 701L);
+        assertEquals(0.25f, SeamMask.nearWeight(view.progress()), 1.0e-6f);
+        view.update(at(20), 701L);
+        assertEquals(0.25f, SeamMask.nearWeight(view.progress()), 1.0e-6f);
+        view.update(at(20), 1001L);
+        assertEquals(1.0f, SeamMask.nearWeight(view.progress()));
+        view.forget();
+        view.update(at(200), 1002L);
+        assertEquals(0.0f, SeamMask.nearWeight(view.progress()));
+        assertFalse(view.transitioning());
+    }
+
     /** force 是调试手段：不等 400 ms 停留，下一帧就起渐变。 */
     @Test
     void forceSkipsTheDwell() {

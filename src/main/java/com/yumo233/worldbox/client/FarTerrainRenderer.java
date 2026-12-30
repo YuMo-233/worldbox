@@ -13,8 +13,8 @@ import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 /**
  * 远景网格的渲染钩子。
  *
- * <p>挂在 {@link RenderLevelStageEvent.Stage#AFTER_ENTITIES}：这时区块各层（含半透明）都画完了，
- * 深度缓冲已经填好，远景网格照常吃深度测试 ⇒ 真方块在渲染距离内会把网格挡掉，缝隙自动由网格补。</p>
+ * <p>挂在 {@link RenderLevelStageEvent.Stage#AFTER_ENTITIES}：此时不透明方块和实体已写深度，
+ * 半透明水面稍后才画。近景接手依据是这一帧的深度，不能根据收包或编译状态挖洞。</p>
  *
  * <p>每帧先让 {@link FarTerrainClient} 处理收包 / 上传 / 剔除，再交给
  * {@link SandboxPixelRenderer} 画（像素风；它自己会退回直画路径）。</p>

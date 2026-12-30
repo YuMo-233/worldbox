@@ -1,9 +1,6 @@
 #version 150
 
-// 远景体素：顶点色直出，另外在显卡里按距离做两件事——
-//   1) 过渡带内按每格固定的伪随机值把整格啃掉（一格 4 个顶点共用同一个值，整片一致消失，不闪）；
-//   2) 没被啃掉的整体下压一点，让同高度的真方块在深度上稳赢，不漏风。
-// 只看水平距离，不看投影，正交相机上线也不用改。
+// 地形先完整光栅化。距离和视角只决定哪些格子应让位，真正的交接看这一帧的主深度。
 in vec3 Position;
 in vec4 Color;
 in vec2 CellCenter;
@@ -15,6 +12,8 @@ uniform vec2 CameraXZ;
 uniform float SeamStart;   // 过渡带起点（格）
 uniform float SeamSpan;    // 过渡带宽度（格）
 uniform float SinkDepth;   // 带内最多下压多少格
+uniform int OceanPass;
+uniform float NearWeight;  // 0 俯瞰，1 近景，不和关闭接缝的极值插值
 uniform float ViewParallax; // 俯瞰高度视差强度（Item 384 Phase A；0 = 关）
 uniform float SeaLevel;     // 海平面高度（视差基线）
 
@@ -22,35 +21,31 @@ uniform vec2 WaterPadClip;   // Item 422：近景水格屏幕外扩（裁剪空�
 out vec4 vColor;
 out vec3 vWorld;
 out float vOcean;
+flat out float vHandoff;
+flat out float vAnnotation;
 
 void main() {
     float d = length(CellCenter - CameraXZ);
     float p = clamp((d - SeamStart) / max(SeamSpan, 1.0), 0.0, 1.0);
-    // 啃得狠的是「靠近相机」那一侧：p 小的地方整格让给真方块（那一圈区块必然已加载，不漏风），
-    // 到视距线（p=1）上一个都不啃——视距线以外区块没加载，远景体素必须顶上，不然漏出天空。
-    // 早先写成 p > hash 往远处啃，俯瞰时全盘都超出视距 → 整盘被啃光只剩海，已翻过来。
-    float eat = 1.0 - p;
+    float nearCell = (1.0 - p) * NearWeight;
     vec3 pos = Position;
     bool annotation = CellHash >= 2.0;   // 2.0 是「注记」哨兵：不进接缝带、不下压、不当海（见 SeamMask.ANNOTATION）
     bool ocean = CellHash < 0.0;
-    vOcean = ocean ? 1.0 : 0.0;
+    vOcean = ocean && OceanPass != 0 ? 1.0 : 0.0;
+    vAnnotation = annotation ? 1.0 : 0.0;
+    vHandoff = 0.0;
     if (!ocean && !annotation) {
-        if (eat > CellHash) {
-            // 啃掉：丢到裁剪空间外，四个顶点同时消失，不会留半个四边形
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            vColor = vec4(0.0, 0.0, 0.0, 0.0);
-            vWorld = pos;
-            return;
-        }
-        pos.y -= SinkDepth * eat;
+        // 水格的 1.5 是材质哨兵。它和陆地一样保留完整覆盖，只让已有真实深度的像素接手。
+        float threshold = CellHash > 1.0 ? fract(dot(CellCenter, vec2(0.75487766, 0.56984029))) : CellHash;
+        vHandoff = nearCell > threshold ? 1.0 : 0.0;
+        pos.y -= SinkDepth * (1.0 - p);
     }
     vColor = Color;
     vWorld = pos;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     // Item 384 Phase A（方案 A）：以投影原点为心的径向抬升。高出海平面的顶点放大 clip.xy，
     // pos.y - SeaLevel = 0 的海面完全不动；只能乘在投影后，和纹理/光照/顶点色无关。
-    // 接缝带乘 p（俯瞰段 p 恒 1），近景段自然淡出；ViewParallax = 0 时这一步是恒等变换。
-    float lift = ViewParallax * max(pos.y - SeaLevel, 0.0) * p;
+    float lift = ViewParallax * max(pos.y - SeaLevel, 0.0) * (1.0 - nearCell);
     if (lift > 0.0) {
         gl_Position.xy *= 1.0 + lift;
     }

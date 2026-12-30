@@ -1,10 +1,15 @@
 #version 150
 
-// 远景体素的片元：顶点色原样输出（不接光照、不接雾——雾会把颜色往雾色混，量化就认错基色）。
+// 地形和水面共用当前世界的天空光。注记保持原色，精灵、领土和 UI 在别的通道绘制。
 // 只有盘外海面在极远处按距离做抖动淡出，让海慢慢化进天空，不留一条硬边。
 in vec4 vColor;
 in vec3 vWorld;
 in float vOcean;
+flat in float vHandoff;
+flat in float vAnnotation;
+uniform sampler2D Sampler2;  // 原版 LightTexture，横轴方块光，纵轴天空光
+uniform sampler2D SceneDepth;
+uniform int DirectDepth; // 0 画布，1 直画并读主深度副本，2 直画且无近景交接
 
 // Item 428：光影下海面只当远景 LOD —— 区块渲染距离以内整块挖掉（真水方块在那儿），
 // 往外按屏幕抖动淡入；OceanInnerEnd <= 0 表示不挖（非光影的老行为，逐像素不变）。
@@ -38,7 +43,22 @@ vec3 cellHash(vec2 p) {
 }
 
 void main() {
+    if (vAnnotation > 0.5) {
+        fragColor = vec4(vColor.rgb, 1.0);
+        return;
+    }
+    bool handoff = vHandoff > 0.5;
+    // 洞内仰视不能把地表背面当作洞顶。直画只读独立深度副本，永远不采样当前写入的附件。
+    if (handoff && (!gl_FrontFacing || (DirectDepth == 1
+            && texelFetch(SceneDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0))) {
+        discard;
+    }
+    // 画布 alpha 只存两位信息。交接减 1/4，水面减 1/8，空像素仍为 0。
+    // 光照会改变颜色方向，不能再拿受光后的 RGB 判断是否应当跳过陆地上的叠层。
     bool ocean = vOcean > 0.5;
+    bool water = ocean || vColor.a < 0.98;
+    float coverage = DirectDepth == 0 ? 1.0 - (handoff ? 0.25 : 0.0) - (water ? 0.125 : 0.0) : 1.0;
+    vec3 skyLight = texelFetch(Sampler2, ivec2(0, 15), 0).rgb;
     if (ocean) {
         float d = length(vWorld.xz - CameraXZ);
         float t = (d - OceanFadeStart) / max(OceanFadeEnd - OceanFadeStart, 1.0);
@@ -52,18 +72,18 @@ void main() {
             }
         }
     }
-    // Item 384 Phase A：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
+    // 水面特效关闭时也必须经过同一张光照贴图。
     // Item 384 Phase C：早退条件要带上 WaterParticles，否则关着浪缘水花也会掉进慢路径。
     if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5 && WaterParticles < 0.5) {
-        fragColor = vec4(vColor.rgb, 1.0);
+        fragColor = vec4(vColor.rgb * skyLight, coverage);
         return;
     }
     // 水面顶点 alpha 编码（Item 384 Phase A）：144 + 档位*32 + 岸线 16；陆地 alpha = 255。
-    // 默认开关关闭时只走 color = vColor.rgb 原样直出，旧场景逐像素不变。
+    // 先按未经照明的材质数据计算水面效果，最后只乘一次光照。
     float alphaByte = floor(vColor.a * 255.0 + 0.5);
-    bool lakeWater = !ocean && alphaByte < 250.0;
+    bool lakeWater = !ocean && water;
     vec3 color = vColor.rgb;
-    if (ocean || lakeWater) {
+    if (water) {
         float tier = 0.0;
         float shore = 0.0;
         if (lakeWater) {
@@ -124,5 +144,5 @@ void main() {
             }
         }
     }
-    fragColor = vec4(color, 1.0);
+    fragColor = vec4(color * skyLight, coverage);
 }

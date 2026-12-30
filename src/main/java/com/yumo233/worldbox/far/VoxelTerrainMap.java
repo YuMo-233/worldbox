@@ -50,6 +50,7 @@ public final class VoxelTerrainMap {
             FarRegionMesh[] regions,
             FarGeometry solid,
             FarGeometry ocean,
+            VoxelSurface surface,
             int lod,
             int fineX0,
             int fineZ0,
@@ -128,7 +129,7 @@ public final class VoxelTerrainMap {
 
         long nanos = System.nanoTime() - start;
         return new Built(
-                builder.regions(), solid, ocean,
+                builder.regions(), solid, ocean, surface,
                 surface.lod(), surface.fineX0(), surface.fineZ0(), surface.fineSpan(),
                 counters.cells, counters.tops, counters.walls, counters.water,
                 surface.lowestCoarseHeight(), nanos);
@@ -207,8 +208,7 @@ public final class VoxelTerrainMap {
                     int alpha = WATER_ALPHA_BASE + tier * WATER_ALPHA_TIER
                             + (shore ? WATER_ALPHA_SHORE : 0);
                     int water = (waterBase & 0x00FFFFFF) | (alpha << 24);
-                    // 水格用 WATER 哨兵：近景接缝带里永不啃掉（直边水带不能出断口），
-                    // 且仍满足水格外扩的判据；中/远档接缝关断，不受影响。
+                    // WATER 保留完整水面与格边外扩，着色器按本帧深度交给已画出的真地表。
                     builder.quad(x, z, topFace(x, waterY, z, fx1, fz1), water, water, water, water,
                             centerX, centerZ, SeamMask.WATER);
                     counters.water++;

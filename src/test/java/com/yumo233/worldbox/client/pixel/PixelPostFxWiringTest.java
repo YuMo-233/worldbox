@@ -31,6 +31,31 @@ class PixelPostFxWiringTest {
     }
 
     @Test
+    void farReadbackIsThrottledButEveryRenderedFrameCounts() throws IOException {
+        String renderer = read(SRC.resolve("client/pixel/SandboxPixelRenderer.java"));
+        int frame = renderer.indexOf("pixelFarFrames++");
+        int gate = renderer.indexOf("now - lastPixelFarLogMillis < 5000L", frame);
+        int skipped = renderer.indexOf("return;", gate);
+        int sample = renderer.indexOf("countBrightScreen(minecraft)");
+        assertTrue(frame > 0 && frame < gate && gate < skipped && skipped < sample);
+        assertTrue(sample == renderer.lastIndexOf("countBrightScreen(minecraft)"));
+    }
+
+    @Test
+    void terrainLightAndDepthBelongToTheTerrainPass() throws IOException {
+        String terrain = read(RES.resolve("core/far_voxel.fsh"));
+        String post = read(RES.resolve("core/sandbox_post.fsh"));
+        String client = read(SRC.resolve("client/FarTerrainClient.java"));
+        int sky = terrain.indexOf("texelFetch(Sampler2, ivec2(0, 15), 0)");
+        assertTrue(terrain.indexOf("if (vAnnotation > 0.5)") >= 0 && sky > terrain.indexOf("if (vAnnotation > 0.5)"));
+        assertTrue(terrain.contains("vColor.rgb * skyLight") && terrain.contains("color * skyLight"));
+        assertTrue(client.contains("lightTexture().turnOnLightLayer()") && client.contains("setShaderTexture(2, oldLight)"));
+        assertTrue(client.contains("sceneDepth.copyDepthFrom(main)") && terrain.contains("texelFetch(SceneDepth"));
+        assertTrue(post.contains("if (SpritePass == 0)") && post.contains("gl_FragDepth = handoff ? 1.0"));
+        assertTrue(!post.contains("skyLight") && !post.contains("best == SeaIndex"));
+    }
+
+    @Test
     void postChainEndsWithPixelPass() throws IOException {
         String json = read(RES.resolve("post/sandbox_post.json"));
         assertTrue(json.contains("\"swap2\""), "post chain 缺 swap2 中间缓冲");
