@@ -843,9 +843,10 @@ public final class CityBuilder {
             if (rec != null) {
                 BlockState planned = rec.plan == null ? null
                         : rec.plan.at(pos.getX(), pos.getY(), pos.getZ());
+                boolean wasPlaced = rec.placed.containsKey(packed);
                 rec.removePlaced(packed);
                 state.growthDirty = true;
-                if (planned != null && planned != now) {
+                if (wasPlaced && planned != null && planned != now) {
                     enqueueAddition(rec, packed, planned, rec.plan.placements().get(packed));
                 }
             } else {
@@ -1026,6 +1027,10 @@ public final class CityBuilder {
         // 游标落在「下一 tick 第一个该看的城」；考虑过的城数就是本 tick 扫过的个数，
         // 被预算打断时正好停在下一个候选上，不会重复也不会漏掉。
         state.nextCityIndex = ReplanRotation.advance(cursor, total, considered);
+        if (total > 0 && (!deferHouses || sim.speed() > 0) && System.nanoTime() < deadlineNanos) {
+            City city = cities.get(Math.floorMod(state.nextInspection++, total));
+            inspectHomes(sandbox, state, state.cities.get(city.id));
+        }
     }
 
     /**
@@ -1141,7 +1146,34 @@ public final class CityBuilder {
         return state.heightmap;
     }
 
+    // 按城轮转，只读已加载的区块。一轮内发现的缺口合并成一次住宅施工。
+    private static void inspectHomes(ServerLevel level, State state, CityRecord rec) {
+        if (rec.plan == null || rec.building.containsKey(Stage.HOUSE) || rec.homeBlocks.length == 0) return;
+        int end = Math.min(rec.homeBlocks.length, rec.homeCursor + 256);
+        for (; rec.homeCursor < end; rec.homeCursor++) {
+            long key = rec.homeBlocks[rec.homeCursor];
+            if (!rec.placed.containsKey(key)) continue;
+            var chunk = level.getChunkSource().getChunkNow(BlockPos.getX(key) >> 4, BlockPos.getZ(key) >> 4);
+            if (chunk != null && chunk.getBlockState(BlockPos.of(key)).isAir()) rec.missingHomes.add(key);
+        }
+        if (end < rec.homeBlocks.length) return;
+        rec.homeCursor = 0;
+        rec.missingHomes.sort(Comparator.comparingInt(p -> BlockPos.getY(p)));
+        for (long key : rec.missingHomes) {
+            if (!rec.placed.containsKey(key) || !Integer.valueOf(rec.cityId).equals(state.owner.get(key))) continue;
+            rec.removePlaced(key);
+            enqueueAddition(rec, key, rec.plan.blocks().get(key), rec.plan.placements().get(key));
+            state.dirty = true;
+            state.growthDirty = true;
+        }
+        rec.missingHomes.clear();
+    }
     private static void applyPlan(ServerLevel level, State state, CityRecord rec, CityLayout.Plan plan) {
+        rec.homeCursor = 0;
+        rec.missingHomes.clear();
+        rec.homeBlocks = plan.placements().entrySet().stream()
+                .filter(e -> e.getValue().stage() == Stage.HOUSE && !plan.blocks().get(e.getKey()).isAir())
+                .mapToLong(Map.Entry::getKey).toArray();
         rec.plan = plan;
         rec.fingerprint = plan.fingerprint();
         state.growthDirty = true;
@@ -1606,6 +1638,14 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
+                // 等料或赶路期间有人补过该房格，保留现场。
+                if (change.stage == Stage.HOUSE && rec.original.containsKey(change.pos)
+                        && !rec.placed.containsKey(change.pos) && !actual.isAir()) {
+                    rec.putPlaced(change.pos, change.state);
+                    state.dirty = true;
+                    state.growthDirty = true;
+                    continue;
+                }
                 boolean visible = mode == BuildMode.TICK && !change.groundwork;
                 if (visible && !ConstructionCrew.ready(level, rec.cityId, pos.immutable(), change.state)) {
                     changes.addFirst(change);
@@ -1829,6 +1869,7 @@ public final class CityBuilder {
         /** 重规划轮转游标：下一 tick 从它开始挑脏城（见 {@link #reconcile}）。 */
         int nextCityIndex;
         int nextConstructionCity;
+        int nextInspection;
         int ticks;
         int lastApplied;
         int maxApplied;
@@ -1877,6 +1918,9 @@ public final class CityBuilder {
         int overlapped;
         GrowthGeometry growth;
         long placementRevision;
+        long[] homeBlocks = new long[0];
+        int homeCursor;
+        final List<Long> missingHomes = new ArrayList<>();
 
         CityRecord(int cityId) {
             this.cityId = cityId;

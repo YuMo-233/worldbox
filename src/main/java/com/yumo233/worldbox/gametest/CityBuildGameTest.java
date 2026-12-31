@@ -318,6 +318,64 @@ public class CityBuildGameTest {
     }
 
     // 同步测试在一个服务器 tick 内推进多帧，不依赖异步光照与邻块加载的速度。
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void homes_repair_and_expand(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = sandboxLevel(helper);
+        SimControl sim = SimHost.control(server);
+        SimStateRecord previous = sim.currentState();
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        try {
+            int[] spot = findFreeSpot(sim, Math.min(512, sim.size()));
+            int id = forceCity(server, spot[0], spot[1], 20);
+            City city = sim.city(id);
+            city.wood = city.stone = 100;
+            loadConstructionArea(level, city);
+            CityLayout.Plan plan = buildUntilPlanned(server, level, id);
+            finishHomes(server, level, sim, id);
+            var h = plan.house(0);
+            BlockPos a = new BlockPos(h.centerX(), h.floorY(), h.centerZ());
+            BlockPos b = a.east();
+            BlockState floor = level.getBlockState(a);
+            helper.assertTrue(!floor.isAir() && !level.getBlockState(b).isAir(), "须有两格实际地板");
+            city.wood = city.stone = 0;
+            level.setBlock(a, Blocks.AIR.defaultBlockState(), 2);
+            level.setBlock(b, Blocks.AIR.defaultBlockState(), 2);
+            for (int i = 0; i < 300; i++) CityBuilder.tick(server, level, sim);
+            helper.assertTrue(level.getBlockState(a).isAir() && growthOf(server, id).queued() == 2,
+                    "缺料时两个缺口各入队一次");
+            level.setBlock(b, Blocks.DIAMOND_BLOCK.defaultBlockState(), 2);
+            city.wood = city.stone = 50;
+            finishHomes(server, level, sim, id);
+            helper.assertTrue(level.getBlockState(a) == floor && level.getBlockState(b).is(Blocks.DIAMOND_BLOCK),
+                    "补齐缺块且保留后来放的方块");
+            helper.assertTrue(city.wood == 44 && city.stone == 48, "同批修房只付一次材料");
+            city.population = 60;
+            for (int i = 0; i < 40 && CityBuilder.planOf(server, id) == plan; i++) CityBuilder.tick(server, level, sim);
+            finishHomes(server, level, sim, id);
+            var grown = CityBuilder.planOf(server, id);
+            helper.assertTrue(grown.housesPlaced() > plan.housesPlaced(), "人口增长后应新增住宅");
+            var extra = grown.house(plan.housesPlaced());
+            BlockPos added = new BlockPos(extra.centerX(), extra.floorY(), extra.centerZ());
+            helper.assertTrue(!level.getBlockState(added).isAir() && level.getBlockState(b).is(Blocks.DIAMOND_BLOCK),
+                    "新房实际落地，旧房不重铺");
+            helper.succeed();
+        } finally {
+            CityBuilder.clearAll(server);
+            sim.restoreState(previous);
+        }
+    }
+
+    private static void finishHomes(MinecraftServer server, ServerLevel level, SimControl sim, int id) {
+        for (int i = 0; i < 2400; i++) {
+            CityBuilder.tick(server, level, sim);
+            if (growthOf(server, id).queued() == 0) return;
+        }
+        throw new AssertionError("城建未完成 " + growthOf(server, id).phase());
+    }
+
     private static void loadConstructionArea(ServerLevel level, City city) {
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
