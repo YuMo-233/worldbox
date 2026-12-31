@@ -58,6 +58,9 @@ public final class GameSetupService {
         if (!HostCheck.isHostOrGod(player)) {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
         }
+        if (GameService.isTrial(player.getServer())) {
+            return GameService.Outcome.fail(HostCheck.TRIAL_LOBBY_ONLY);
+        }
         return GameService.start(player.getServer());
     }
 
@@ -65,6 +68,9 @@ public final class GameSetupService {
     public static GameService.Outcome next(ServerPlayer player) {
         if (!HostCheck.isHostOrGod(player)) {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        if (GameService.isTrial(player.getServer())) {
+            return GameService.Outcome.fail(HostCheck.TRIAL_LOBBY_ONLY);
         }
         return GameService.next(player.getServer());
     }
@@ -103,6 +109,9 @@ public final class GameSetupService {
     public static GameService.Outcome reset(ServerPlayer player, String token) {
         if (!HostCheck.isHostOrGod(player)) {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        if (GameService.isTrial(player.getServer())) {
+            return GameService.Outcome.fail(HostCheck.TRIAL_LOBBY_ONLY);
         }
         if (!GameSetupActionPayload.RESET_TOKEN.equals(token)) {
             return GameService.Outcome.fail("清空需要二次确认，已取消");

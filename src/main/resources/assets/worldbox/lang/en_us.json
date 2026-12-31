@@ -356,6 +356,8 @@
   "worldbox.hud.setup.role_host": "You are host/god: you can change rules and start a match",
   "worldbox.hud.setup.role_player": "Only the host or god can change rules, you can only watch",
   "worldbox.hud.setup.start": "Start",
+  "worldbox.hud.setup.start_trial": "Start Trial",
+  "worldbox.hud.setup.trial_unavailable": "The trial lobby is unavailable",
   "worldbox.hud.setup.next": "Next round",
   "worldbox.hud.setup.end": "End",
   "worldbox.hud.setup.pause": "Pause",

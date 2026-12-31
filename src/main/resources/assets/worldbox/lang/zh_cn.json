@@ -357,6 +357,8 @@
   "worldbox.hud.setup.role_host": "你是房主/上帝：能改规则、能开局",
   "worldbox.hud.setup.role_player": "只有房主或上帝能改，你只能看",
   "worldbox.hud.setup.start": "开始对局",
+  "worldbox.hud.setup.start_trial": "发起试玩",
+  "worldbox.hud.setup.trial_unavailable": "当前无法连接试玩报名",
   "worldbox.hud.setup.next": "下一局",
   "worldbox.hud.setup.end": "结束",
   "worldbox.hud.setup.pause": "暂停",

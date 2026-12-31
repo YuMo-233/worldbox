@@ -52,7 +52,7 @@ public final class GameSetupKeys {
         }
         while (openSetup.consumeClick()) {
             // MC 的界面打开时按键不会进 KeyMapping，所以这里只负责开（关闭走 Esc）。
-            if (minecraft.screen == null) {
+            if (minecraft.screen == null && !TrialHallClient.openIfActive()) {
                 minecraft.setScreen(new GameSetupScreen());
             }
         }

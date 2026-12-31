@@ -42,6 +42,24 @@ public final class GameSetupNetwork {
                         GameUiStatePayload.TYPE,
                         GameUiStatePayload.STREAM_CODEC,
                         GameSetupNetwork::handleState);
+
+        // 试玩客户端各自协商新通道，既有设置包沿用原协议版本。
+        event.registrar("1").optional()
+                .playToServer(TrialAction.TYPE, TrialAction.STREAM_CODEC, GameSetupNetwork::handleTrialAction)
+                .playToClient(TrialView.TYPE, TrialView.STREAM_CODEC, GameSetupNetwork::handleTrialView);
+    }
+
+    private static void handleTrialAction(TrialAction payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer player) {
+                TrialServer.receive(player, payload);
+            }
+        });
+    }
+
+    private static void handleTrialView(TrialView payload, IPayloadContext context) {
+        var connection = context.connection();
+        context.enqueueWork(() -> TrialClient.receive(payload, connection));
     }
 
     /** 按钮动作：切回服务端主线程再动状态机（网络线程不能碰世界）。 */

@@ -153,6 +153,7 @@ public class WorldBoxMod {
         SimHost.setSettings(new ConfigSimSettings());
         SimHost.setSettleDistanceChanged(SetupSyncService::pushGrid);
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
+        com.yumo233.worldbox.net.TrialServer.setLifecycle(new com.yumo233.worldbox.game.TrialOpening());
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
         NeoForge.EVENT_BUS.register(CityBuilder.class);

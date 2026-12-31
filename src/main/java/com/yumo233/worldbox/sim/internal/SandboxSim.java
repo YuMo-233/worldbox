@@ -45,6 +45,80 @@ import com.yumo233.worldbox.sim.Stance;
 public final class SandboxSim implements SimView, SimControl {
     final SimConfig config;
     final SimState state = new SimState();
+    boolean trialFrontier;
+    private final List<FrontierNotice> frontierNotices = new ArrayList<>();
+    public record FrontierNotice(int polityId, String message) {}
+    public record FrontierSite(int x, int z) {}
+    public record FrontierWait(int armyId, int polityId, long millis, List<FrontierSite> sites) {}
+
+    public void setTrialFrontier(boolean enabled) {
+        trialFrontier = enabled;
+        if (!enabled) frontierNotices.clear();
+    }
+
+    void checkFrontier(Army army) {
+        if (!trialFrontier) return;
+        ColonyExpedition expedition = state.colonyExpeditions.get(army.id);
+        if (expedition != null) FrontierWarnings.check(this, army, expedition);
+    }
+
+    void frontierNotice(int polityId, String message) {
+        frontierNotices.add(new FrontierNotice(polityId, message));
+    }
+
+    public List<FrontierNotice> drainFrontierNotices() {
+        if (frontierNotices.isEmpty()) return List.of();
+        var result = List.copyOf(frontierNotices);
+        frontierNotices.clear();
+        return result;
+    }
+
+    public List<String> openingAdvice(int polityId) {
+        return trialFrontier ? FrontierAdvice.opportunities(this, polityId) : List.of();
+    }
+
+    public int waitingArmy(int polityId) {
+        if (!trialFrontier) return 0;
+        for (var entry : state.colonyExpeditions.entrySet()) {
+            if (entry.getValue().waitMillis <= 0) continue;
+            Army army = army(entry.getKey());
+            if (army != null && army.polityId == polityId) return army.id;
+        }
+        return 0;
+    }
+
+    public FrontierWait frontierWait(int polityId) {
+        int id = waitingArmy(polityId);
+        if (id == 0) return null;
+        var sites = expansion.alternatives(id).stream().map(p -> new FrontierSite(p.x(), p.z())).toList();
+        return new FrontierWait(id, polityId, state.colonyExpeditions.get(id).waitMillis, sites);
+    }
+
+    public String redirectColony(int polityId, int armyId, int x, int z) {
+        return expansion.redirect(polityId, armyId, x, z);
+    }
+
+    public String recallColony(int polityId, int armyId) {
+        return expansion.recall(polityId, armyId);
+    }
+
+    /** 只由服务器的真实时钟驱动。模拟日跳跃、倍速和行军格数不计入。 */
+    public void advanceFrontier(long elapsedMillis) {
+        if (!trialFrontier || speed() == 0 || elapsedMillis <= 0 || state.colonyExpeditions.isEmpty()) return;
+        for (int id : List.copyOf(state.colonyExpeditions.keySet())) {
+            var expedition = state.colonyExpeditions.get(id);
+            if (expedition == null || expedition.waitMillis <= 0) continue;
+            if (expedition.waitMillis > elapsedMillis) {
+                expedition.waitMillis -= elapsedMillis;
+                continue;
+            }
+            Army army = army(id);
+            if (army != null && recallColony(army.polityId, id).isEmpty()) {
+                frontierNotice(army.polityId, "开拓队等待超时，已自动返回母城方向。");
+            }
+        }
+    }
+
 
     final ResidentRoster roster;
     final DayLedger dayLedger;
@@ -219,6 +293,7 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public List<CityGrowth> drainGrowth() { return this.loop.daily.drainGrowth(this); }
     @Override public List<Battle> drainBattles() { return army.drainBattles(this); }
     @Override public void resetToEmpty() {
+        setTrialFrontier(false);
         this.state.nearby.clear();
         this.state.royalSuccession.clear();
         this.state.chronicle.clear();
@@ -429,6 +504,7 @@ public final class SandboxSim implements SimView, SimControl {
                           int expeditionArmyId) {
         int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing, expeditionArmyId);
         this.state.cities.get(id).pass = SimRules.isPassTile(this.config.terrain(), x, z);
+        if (trialFrontier) expansion.onCityFounded(state.cities.get(id), expeditionArmyId);
         return id;
     }
     public int formAlliance(int polityA, int polityB) { return this.state.diplomacy.formAlliance(this, polityA, polityB); }

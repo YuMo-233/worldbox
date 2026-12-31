@@ -28,6 +28,8 @@ import net.minecraft.world.entity.Entity;
  * <p>明确授予的 god 标签继续走 {@link GodTools} 的判定。</p>
  */
 public final class HostCheck {
+    public static final String TRIAL_LOBBY_ONLY = "试赛中请使用试赛大厅与对局控制";
+
 
     private HostCheck() {}
 
@@ -35,6 +37,9 @@ public final class HostCheck {
     public static boolean isHost(CommandSourceStack source) {
         if (source == null) {
             return false;
+        }
+        if (GameService.isTrial(source.getServer())) {
+            return isTrialHost(source.getPlayer());
         }
         // CommandSourceStack 只暴露「够不够某个等级」，没暴露原始等级；够 OP 就当 2，否则当 0
         int level = source.hasPermission(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
@@ -54,6 +59,9 @@ public final class HostCheck {
     public static boolean isHostOrGod(CommandSourceStack source) {
         if (source == null) {
             return false;
+        }
+        if (GameService.isTrial(source.getServer())) {
+            return isTrialHost(source.getPlayer());
         }
         int level = source.hasPermission(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
         return HostGate.isHost(level, matchesRoundHost(source.getPlayer()), isGod(source));
@@ -90,6 +98,9 @@ public final class HostCheck {
         if (player == null) {
             return false;
         }
+        if (GameService.isTrial(player.getServer())) {
+            return isTrialHost(player);
+        }
         int level = player.hasPermissions(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
         return HostGate.isHost(level, matchesRoundHost(player), hasGodTag(player));
     }
@@ -99,8 +110,23 @@ public final class HostCheck {
         if (player == null) {
             return false;
         }
+        if (GameService.isTrial(player.getServer())) {
+            return isTrialHost(player);
+        }
         int level = player.hasPermissions(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
         return HostGate.isHost(level, matchesRoundHost(player));
+    }
+
+    private static boolean isTrialHost(ServerPlayer player) {
+        return player != null && GameService.trialHost(player);
+    }
+
+    public static boolean requireLegacyControl(CommandSourceStack source) {
+        if (!GameService.isTrial(source.getServer())) {
+            return true;
+        }
+        source.sendFailure(net.minecraft.network.chat.Component.literal(TRIAL_LOBBY_ONLY));
+        return false;
     }
 
     /**

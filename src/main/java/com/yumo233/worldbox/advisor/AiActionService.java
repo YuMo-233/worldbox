@@ -98,6 +98,9 @@ public final class AiActionService {
                 return fail(actionId, "对局不在进行中（现在是 "
                         + GameService.state(server).phase() + "），臣不能动手");
             }
+            if (GameService.isTrial(server) && !GameService.trialCommander(player)) {
+                return fail(actionId, "只有本局参战者可以下令");
+            }
             int polityId = sim.playerPolityId(player.getUUID().toString());
             if (polityId <= 0 || sim.polity(polityId) == null) {
                 return fail(actionId, "陛下还没有王国，臣没法替陛下下令");

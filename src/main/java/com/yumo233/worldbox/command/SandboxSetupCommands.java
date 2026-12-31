@@ -69,6 +69,9 @@ public final class SandboxSetupCommands {
     // ---------------------------------------------------------------- setup
 
     private static int start(CommandSourceStack source) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SetupService.Outcome outcome = SetupService.start(source.getServer());
         reply(source, outcome);
         if (outcome.ok()) {
@@ -78,6 +81,9 @@ public final class SandboxSetupCommands {
     }
 
     private static int three(CommandSourceStack source, Long seed) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SetupService.Outcome outcome = SetupService.three(source.getServer(), seed);
         reply(source, outcome);
         // 三国开局是「已摆好、等 go」，不产生选点网格：推一份 off 把可能残留的高亮撤掉
@@ -87,6 +93,9 @@ public final class SandboxSetupCommands {
 
     /** item 216：外交场景开局，玩家会被绑定到宗主「甲」。 */
     private static int diplo(CommandSourceStack source, Long seed) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SetupService.Outcome outcome = SetupService.diplo(source.getServer(), source.getPlayer(), seed);
         reply(source, outcome);
         if (outcome.ok()) {
@@ -95,7 +104,8 @@ public final class SandboxSetupCommands {
         return outcome.ok() ? 1 : 0;
     }
 
-    private static int go(CommandSourceStack source) {        if (!hostAllows(source)) {
+    private static int go(CommandSourceStack source) {
+        if (!hostAllows(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.go(source.getServer());
@@ -158,7 +168,7 @@ public final class SandboxSetupCommands {
 
     /** 房主才能做的操作（{@code setup go} / {@code setup reset}），规则见 {@link HostGate}/{@link HostCheck}。 */
     private static boolean hostAllows(CommandSourceStack source) {
-        return HostCheck.requireHost(source);
+        return HostCheck.requireHost(source) && HostCheck.requireLegacyControl(source);
     }
 
     private static void reply(CommandSourceStack source, SetupService.Outcome outcome) {

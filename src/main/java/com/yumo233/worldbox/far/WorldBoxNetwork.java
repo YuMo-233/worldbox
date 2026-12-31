@@ -202,6 +202,9 @@ public final class WorldBoxNetwork {
     private static void handleAreaSelect(AreaSelectPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
+                if (GameService.isTrial(player.getServer()) && !GameService.trialCommander(player)) {
+                    return;
+                }
                 SimControl sim = SimHost.peek(player.getServer());
                 if (sim != null) {
                     sim.recordAreaSelection(payload.x0(), payload.z0(), payload.x1(), payload.z1());
