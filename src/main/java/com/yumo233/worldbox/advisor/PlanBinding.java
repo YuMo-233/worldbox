@@ -88,6 +88,11 @@ final class PlanBinding {
         return true;
     }
 
+    boolean pending(ApiPlan plan, Scope scope) {
+        return bound != null && bound.plan() == plan && bound.scope().equals(scope)
+                && bound.completed().getAsBoolean() && plan.confirmationProblem().isEmpty();
+    }
+
     PlanConfirm.Stashed take(ApiPlan plan, Scope scope) {
         if (bound == null) {
             return null;

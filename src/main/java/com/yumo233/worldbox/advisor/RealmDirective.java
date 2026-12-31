@@ -104,6 +104,18 @@ final class RealmDirective {
         };
     }
 
+    static boolean woodlandRequest(String words) {
+        return words != null && (words.contains("森林") || words.contains("林地") || words.contains("树林")
+                || words.contains("砍树") || words.contains("伐木") || words.contains("木材"))
+                && !COORDS.matcher(words).find() && !HERE.matcher(words).find();
+    }
+
+    static boolean woodlandOrder(String words) {
+        if (!woodlandRequest(words) || !FOUND.matcher(words).find() || ATTACK.matcher(words).find()) return false;
+        String request = words.replaceAll("然后(?:方便|便于|好|用于|可以)", "");
+        return !LATER.matcher(request).find() && !request.matches(".*(?:不要|别|禁止|取消|不准|暂停|不许|停止).*建.*");
+    }
+
     static boolean isConsultation(String words) {
         return words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
                 || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find();

@@ -71,8 +71,7 @@ public final class AdvisorTools {
      */
     private static final String CONFIRM_DESC =
             " 本动作需要玩家确认。每轮只准备一条，工具成功准备后系统会直接展示确认卡。"
-                    + "玩家确认后系统会提交卡片上列出的动作，结果以服务端回执为准。"
-                    + "省略旧参数 confirmed。";
+                    + "玩家确认后系统会提交卡片上列出的动作，结果以服务端回执为准。";
 
     /**
      * 工具要世界做什么。客户端实现：读本地快照 / 发包到服务端；单测实现：记下参数。
@@ -149,7 +148,11 @@ public final class AdvisorTools {
          */
         Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
 
-        /** 让自己的王国在 (x,z) 放移民建城。不支持的旧后端给一句失败。 */
+        /** 查询和派遣共用当前轮的林地勘察结果。 */
+        default Result woodland(boolean dispatch) {
+            return Result.fail("此处不能勘察林地");
+        }
+
         default Result settle(int x, int z, String name) {
             return Result.fail("这个后端还不支持建城（settle）");
         }
@@ -181,12 +184,12 @@ public final class AdvisorTools {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
                         "回答当前局势、给建议或拟指令前，按问题查最新快照。"
-                                + "scope=overview 查当务之急，scope=supply 查粮食民生，scope=defense 查来袭防务，"
+                                + "scope=woodland 查最近可达林地城址（只读，不派队），scope=overview 查当务之急，scope=supply 查粮食民生，scope=defense 查来袭防务，"
                                 + "scope=city 诊断单城。指定城市时填 city_id。"
                                 + "scope=self（默认）查自己王国的城市、军队和外交，scope=world 查全局合计及各国明细。"
                                 + "玩家无所属时按旁观者视角客观回答。",
                         "{\"type\":\"object\",\"properties\":{\"scope\":{\"type\":\"string\","
-                                + "\"enum\":[\"self\",\"world\",\"overview\",\"supply\",\"defense\",\"city\"]},"
+                                + "\"enum\":[\"self\",\"world\",\"overview\",\"supply\",\"defense\",\"city\",\"woodland\"]},"
                                 + "\"city_id\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2147483647,"
                                 + "\"description\":\"四类局势简报可指定城市编号，省略或填 0 表示未指定\"}},"
                                 + "\"required\":[]}",
@@ -204,14 +207,13 @@ public final class AdvisorTools {
                         "给自己的一座或多座城改城策。policy：muster=征兵、expand=扩张、defend=守城。"
                                 + "一次最多 64 座，只能改自己的城。"
                                 + CONDITION_DESC
-                                + CONFIRM_DESC,
+                                + "单城即时指令直接执行。批量、延迟或计划模式会展示卡片等待玩家确认。",
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"cityIds\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
                                 + "\"maxItems\":64,\"description\":\"要改的城 id，最多 64 座\"},"
                                 + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
                                 + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"},"
                                 + CONDITION_SCHEMA
-                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"旧参数，请省略。确认由计划卡负责\"}"
                                 + "},"
                                 + "\"required\":[\"cityIds\",\"policy\"]}",
                         (args, reply) -> relay(reply,
@@ -232,7 +234,6 @@ public final class AdvisorTools {
                                 + "\"description\":\"攻打或增援的城号；撤回母城或驻守请省略\"},"
                                 + "\"mode\":{\"type\":\"string\",\"enum\":[\"attack\",\"reinforce\",\"return_home\",\"hold\"]},"
                                 + CONDITION_SCHEMA
-                                + ",\"confirmed\":{\"type\":\"boolean\",\"description\":\"旧参数，请省略。确认由计划卡负责\"}"
                                 + "},"
                                 + "\"required\":[\"armyId\"]}",
                         (args, reply) -> {
@@ -259,9 +260,7 @@ public final class AdvisorTools {
                                 + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"信的类型\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
-                                + "\"description\":\"信件正文，一句人话\"},"
-                                + "\"confirmed\":{\"type\":\"boolean\","
-                                + "\"description\":\"旧参数，请省略。确认由计划卡负责\"}},"
+                                + "\"description\":\"信件正文，一句人话\"}},"
                                 + "\"required\":[\"toPolityId\",\"kind\",\"text\"]}",
                         (args, reply) -> relay(reply, backend.sendMail(
                                 AdvisorToolArgs.requireId(args, "toPolityId", "收信国家 id"),
@@ -300,11 +299,24 @@ public final class AdvisorTools {
                         "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
                         (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))),
                 new SimpleTool(SETTLE, "派开拓队",
-                        "玩家明确要在地图标记或指定坐标建城时使用。必须照抄标记的 x,z。只派本国人口、口粮与护卫走陆路。"
-                                + "开拓队可能被截，抵达并复查后才有新城。询问选址优劣时只回答。" + CONFIRM_DESC,
-                        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0},\"z\":{\"type\":\"integer\",\"minimum\":0}},\"required\":[\"x\",\"z\"]}",
-                        (args, reply) -> relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
-                                AdvisorToolArgs.coordinate(args, "z"), ""))),
+                        "派开拓队。玩家要在森林附近建城、方便伐木时只传 target=woodland，自动勘察最近可达林地。"
+                                + "指定位置则只传玩家给出的 x,z 或标记坐标。普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
+                        "{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"enum\":[\"woodland\"]},"
+                                + "\"x\":{\"type\":\"integer\",\"minimum\":0},\"z\":{\"type\":\"integer\",\"minimum\":0}},"
+                                + "\"required\":[],\"additionalProperties\":false}",
+                        (args, reply) -> {
+                            if (args.has("target")) {
+                                if (args.size() != 1 || !(args.get("target") instanceof JsonPrimitive target)
+                                        || !target.isString() || !"woodland".equals(target.getAsString())) {
+                                    throw new IllegalArgumentException("林地选址只传 target=woodland，不填坐标");
+                                }
+                                relay(reply, backend.woodland(true));
+                            } else {
+                                if (args.size() != 2) throw new IllegalArgumentException("请只传 x,z，或单独传 target=woodland");
+                                relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
+                                        AdvisorToolArgs.coordinate(args, "z"), ""));
+                            }
+                        }),
                 new SimpleTool(POLITY_ATTACK, "选兵出征",
                         "明确要求攻打一个王国或敌城，且未指定军号时用。polityId 是敌国编号，cityId 不填则自动选城。"
                                 + "自动留守并从有余力的本国城市出兵，需要时按外交规则备战。不要重复发宣战信。" + CONFIRM_DESC,
@@ -376,15 +388,16 @@ public final class AdvisorTools {
     private static void queryWorld(Backend backend, JsonObject args, ApiToolReply reply) {
         String scope = queryWorldScope(args);
         int cityId = queryWorldCityId(args);
-        if (cityId > 0 && (AdvisorToolArgs.SCOPE_SELF.equals(scope) || AdvisorToolArgs.SCOPE_WORLD.equals(scope))) {
+        if (cityId > 0 && (AdvisorToolArgs.SCOPE_SELF.equals(scope) || AdvisorToolArgs.SCOPE_WORLD.equals(scope) || "woodland".equals(scope))) {
             reply.fail("指定 city_id 时，请把 scope 设为 overview、supply、defense 或 city。");
             return;
         }
         switch (scope) {
+            case "woodland" -> relay(reply, backend.woodland(false));
             case AdvisorToolArgs.SCOPE_SELF -> reply.ok(shorten(backend.worldSummary()));
             case AdvisorToolArgs.SCOPE_WORLD -> reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS));
             case "overview", "supply", "defense", "city" -> reply.ok(backend.fieldBrief(scope, cityId));
-            default -> reply.fail("scope 只能是 self、world、overview、supply、defense 或 city。");
+            default -> reply.fail("scope 只能是 self、world、overview、supply、defense、city 或 woodland。");
         }
     }
 
@@ -394,7 +407,7 @@ public final class AdvisorTools {
             return AdvisorToolArgs.SCOPE_SELF;
         }
         if (!(element instanceof JsonPrimitive value) || !value.isString()) {
-            throw new IllegalArgumentException("scope 得是文本，能填 self、world、overview、supply、defense 或 city。");
+            throw new IllegalArgumentException("scope 得是文本，能填 self、world、overview、supply、defense、city 或 woodland。");
         }
         String scope = value.getAsString().trim().toLowerCase(Locale.ROOT);
         return scope.isEmpty() ? AdvisorToolArgs.SCOPE_SELF : scope;

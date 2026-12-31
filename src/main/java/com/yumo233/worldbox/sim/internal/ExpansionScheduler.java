@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.WoodlandSite;
+
 import com.yumo233.worldbox.sim.internal.SandboxSim.ColonyChoice;
 import com.yumo233.worldbox.sim.internal.SiteSelector.OrderedSite;
 import com.yumo233.worldbox.sim.internal.SiteSelector.Point;
@@ -108,6 +110,33 @@ final class ExpansionScheduler {
         OrderedSite route = this.site.findAutomaticColonySite(city);
         return route == null ? ColonyOrderResult.refused("母城的供给范围内没有可沿陆路抵达的合法空地")
                 : dispatchColony(route);
+    }
+
+    WoodlandSite nearestWoodland(int polityId) {
+        Polity owner = state.polities.get(polityId);
+        if (owner == null || state.pendingEliminations.containsKey(polityId)) {
+            throw new IllegalArgumentException("本国不存在或已失去领地");
+        }
+        String blocked = orderBlocked(polityId);
+        if (blocked != null) throw new IllegalArgumentException(blocked);
+        WoodlandSite best = null;
+        boolean eligible = false;
+        String reason = "本国没有能分城的城市";
+        for (int id : owner.cityIds) {
+            City city = state.cities.get(id);
+            if (city == null || city.polityId != polityId) continue;
+            String problem = dispatchBlocked(city);
+            if (problem != null) {
+                reason = city.name + "：" + problem;
+                continue;
+            }
+            eligible = true;
+            var candidate = site.nearestWoodland(city, best == null ? Integer.MAX_VALUE : best.steps() - 1);
+            if (candidate != null) best = candidate;
+        }
+        if (best == null) throw new IllegalArgumentException(eligible
+                ? "供给范围内没有陆路可达、城距合规且林地占比达标的城址" : reason);
+        return best;
     }
 
     ColonyOrderResult orderColony(int polityId, int x, int z) {

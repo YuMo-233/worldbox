@@ -327,6 +327,32 @@ class EmperorOrdersTest {
         return sim.cities().stream().filter(city -> city.x == x && city.z == z).findFirst().orElse(null);
     }
 
+    @Test void surveyIsReadOnlyAndUsesReachableWoodland() {
+        World w = world(new SimTerrain() {
+            public boolean isSettleable(int x, int z) { return x != 180; }
+            public SiteResources siteResources(int x, int z) {
+                return new SiteResources(-1, x >= SITE_X || x == 164 && z == Z ? 55 : 0, 0);
+            }
+        });
+        City home = w.sim.city(w.home);
+        int food = home.food, people = home.population;
+        var site = w.sim.nearestWoodland(w.self);
+        assertEquals(164, site.x());
+        assertEquals(Z, site.z());
+        assertEquals(100, site.steps());
+        assertEquals(food, home.food);
+        assertEquals(people, home.population);
+        assertEquals(site, WoodlandSite.decode(site.encode()));
+        assertTrue(w.sim.orderColony(w.self, site.x(), site.z()).success());
+        assertTrue(home.population < people);
+        assertThrows(IllegalArgumentException.class, () -> w.sim.nearestWoodland(w.self));
+    }
+
+    @Test void noForestNeverFallsBackToAnArbitraryPoint() {
+        World w = world(SimTerrain.allLand());
+        assertThrows(IllegalArgumentException.class, () -> w.sim.nearestWoodland(w.self));
+    }
+
     private static World world(SimTerrain terrain) {
         SandboxSim sim = new SandboxSim(SEED, SIZE, terrain);
         int self = sim.foundPolity("东", 0xFF00FF00);

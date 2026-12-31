@@ -37,6 +37,7 @@ import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.WoodlandSite;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -98,6 +99,7 @@ public final class AdvisorClient {
     private static final PlanBinding PLANS = new PlanBinding();
     private static final Set<Thread> PLAN_REQUEST_THREADS = new HashSet<>();
     private static ChatTurn activePlanTurn;
+    private static volatile AdvisorTurn toolTurn;
     private static ArmyTurn activeArmyTurn;
     private record ArmyTurn(SimSnapshot snapshot, int selectedArmyId, CouncilSite site, int selectedCity) {}
     private static RealmAlert.Tracker warningTracker;
@@ -187,6 +189,7 @@ public final class AdvisorClient {
             case UNMOUNTED -> {
                 PLANS.clear();
                 activePlanTurn = null;
+                toolTurn = null;
                 activeArmyTurn = null;
                 resetPlanStatus(null);
                 MAIL_WATCH.reset();
@@ -342,8 +345,11 @@ public final class AdvisorClient {
             CouncilSite site = SimClientState.markedSite();
             if (site != null) world += "\n" + site.context();
             if (!alerts.isEmpty()) world += "\n急报：" + alerts.getFirst().message() + alerts.getFirst().advice();
-            world += "\n下令与问策：只在玩家明确下令时调用动作工具。工具成功准备动作后，系统会直接展示确认卡。"
-                    + "每轮只准备一条，不用先发文字确认，也不用再调用 submit_plan。"
+            world += "\n本轮模式：" + AdvisorTurn.mode(question)
+                    + "。ASK 只查询。PLAN 按玩家要求拟定可执行计划，调用动作工具生成卡片后停止。"
+                    + "ACT 直接办理单次建城、单城即时城策，批量、延迟、军事和外交由工具自动出卡。"
+                    + "查林地用 query_world(scope=woodland)，要找森林建城直接 settle(target=woodland)，不要编坐标。"
+                    + "普通工具返回结果后继续完成任务。动作失败就说明具体障碍，不重复调用，不要自行请求确认。"
                     + "改城策用 set_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
                     + "在这里建城用 settle 提交地图标记坐标；王国出征用 order_polity_attack，点明军号才用 order_army。"
                     + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
@@ -415,7 +421,12 @@ public final class AdvisorClient {
         minecraft.execute(() -> {
             PlanBinding.Scope scope = planScope();
             if (scope.generation() == generation && scope.connection() == connection && scope.round() == round) {
+                if (displayedPlan != null && PLANS.pending(displayedPlan, scope)) {
+                    displayedPlan.blockConfirmation("已有新话题，旧计划未执行。");
+                }
+                resetPlanStatus(null);
                 activePlanTurn = turn;
+                toolTurn = isolated && turn != null ? new AdvisorTurn(scope, turn.userMessage()) : null;
                 activeArmyTurn = armyTurn;
                 PLANS.beginTurn(scope, isolated);
             }
@@ -452,10 +463,11 @@ public final class AdvisorClient {
         if (submission.plan() != null && displayedPlan == submission.plan() && planScope().equals(submission.scope())) {
             setPlanStatus(submission.scope(), status);
         }
-        if (submission.orderText() != null && planScope().equals(submission.scope()) && !YumoAiUi.isBusy()) {
+        if (submission.orderText() != null && planScope().equals(submission.scope())) {
             YumoAiSession.history().addUser(submission.orderText());
             YumoAiSession.history().addAssistant(status);
             YumoAiUi.clearLocalStatus("发展指示已提交。");
+            YumoAiUi.clearLocalStatus("已下令，等待回执。");
             YumoAiUi.refreshChat();
         }
         showMessage(status);
@@ -542,12 +554,38 @@ public final class AdvisorClient {
         SimSnapshot snapshot = SimClientState.snapshot();
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         int self = resolveSelfPolity(snapshot);
+        if (AdvisorTurn.accept(words)) {
+            if (PLANS.pending(displayedPlan, planScope())) {
+                toolTurn = null;
+                YumoAiUi.confirmCurrentPlan();
+                return planStatus().isEmpty() ? "计划已取消或失效，未重复下令。" : planStatus();
+            }
+            if (!planStatus().isEmpty()) return planStatus();
+            var previous = toolTurn;
+            if (previous != null && previous.submitted()) return "这条命令已提交，未重复下令。";
+            if (previous != null && previous.woodland != null && previous.claimSurvey(planScope())) {
+                return executeLocal(words, woodlandOrder(previous.woodland));
+            }
+            return "没有待执行的命令，未重复派遣。";
+        }
+        if (words.strip().matches("(?:取消|取消计划|算了|先别执行)[。！!]*")) {
+            toolTurn = null;
+            PLANS.clear();
+            resetPlanStatus(null);
+            YumoAiUi.cancelCurrentPlan();
+            return "已取消待办。";
+        }
+        toolTurn = null;
+        if (AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT) return null;
         var development = RealmDevelopment.parse(words);
         if (development != null) {
             try {
                 var scope = planScope();
                 var args = development.args(snapshot, self, city, scope.round());
                 if (!scope.canIssueOrders() || scope.polityId() != self) return "王国有变，请重新下令。";
+                toolTurn = null;
+                PLANS.clear();
+                resetPlanStatus(null);
                 submit(new PlanConfirm.Command(AiActionService.KIND_DEVELOP_REALM, args,
                         "调整发展方向为" + development.focus().displayName()), scope, null, words);
                 return "发展指示已提交。";
@@ -556,15 +594,14 @@ public final class AdvisorClient {
             }
         }
         try {
+            // 自主选址交给模型调用勘察工具。已有明确坐标的短命令也能离线完成。
+            if (RealmDirective.woodlandRequest(words)) return null;
             var orders = RealmDirective.local(snapshot, self, words, SimClientState.markedSite(), city);
             if (orders == null) return null;
+            if (new AdvisorTurn(planScope(), words).direct(orders)) return executeLocal(words, orders);
             var spec = orders.orders().getFirst();
             ApiPlan plan = new ApiPlan();
             switch (spec.kind()) {
-                case AiActionService.KIND_SETTLE -> {
-                    plan.summary = "派开拓队到 " + spec.args().getFirst() + ", " + spec.args().getLast();
-                    plan.risk = "途中可被拦截，抵达后复查城址。";
-                }
                 case AiActionService.KIND_PLAN -> {
                     plan.summary = orders.label();
                     plan.risk = "母城调出移民、口粮和护卫。开拓队途中可能被拦截。";
@@ -600,12 +637,28 @@ public final class AdvisorClient {
         }
     }
 
+    private static String executeLocal(String words, PlanConfirm.Orders orders) {
+        var scope = planScope();
+        if (!scope.canIssueOrders()) return "请先建立自己的王国。";
+        toolTurn = null;
+        PLANS.clear();
+        resetPlanStatus(null);
+        submit(PlanConfirm.commands(orders).getFirst(), scope, null, words);
+        return "已下令，等待回执。";
+    }
+
+    private static PlanConfirm.Orders woodlandOrder(WoodlandSite site) {
+        return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_SETTLE,
+                List.of(Integer.toString(site.x()), Integer.toString(site.z())))), "派开拓队前往" + site.description());
+    }
+
     /** 供已解析的批令使用。必须在客户端线程传入要展示的计划实例和明确动作。 */
     public static boolean showOrderPlan(ApiPlan plan, PlanConfirm.Orders orders) {
         if (!Minecraft.getInstance().isSameThread() || orders == null || orders.orders().isEmpty()
                 || !PLANS.bind(plan, planScope(), orders)) {
             return false;
         }
+        toolTurn = null;
         PLANS.closeDraft();
         resetPlanStatus(plan);
         YumoAiUi.showPlan(plan);
@@ -639,6 +692,7 @@ public final class AdvisorClient {
         Minecraft minecraft = Minecraft.getInstance();
         long generation = YumoAiSession.generation();
         Object connection = minecraft.getConnection();
+        AdvisorTurn turn = toolTurn;
         CompletableFuture<AdvisorTools.Result> ready = new CompletableFuture<>();
         minecraft.execute(() -> {
             if (ready.isDone()) {
@@ -649,7 +703,8 @@ public final class AdvisorClient {
                 ready.complete(AdvisorTools.Result.fail("你还没有自己的王国，未准备这条动作。"));
             } else if (scope.generation() != generation || scope.connection() != connection) {
                 ready.complete(AdvisorTools.Result.fail("会话已变更，未准备这条动作。"));
-            } else if (activePlanTurn == null || RealmDirective.isConsultation(activePlanTurn.userMessage())
+            } else if (activePlanTurn == null || turn == null || turn != toolTurn || !turn.scope.equals(scope)
+                    || turn.mode == AdvisorTurn.Mode.ASK
                     || RealmDevelopment.isDevelopmentRequest(activePlanTurn.userMessage())) {
                 ready.complete(AdvisorTools.Result.fail("本轮没有单独下达这条命令。"));
             } else {
@@ -667,14 +722,43 @@ public final class AdvisorClient {
                     if (AiActionService.KIND_SETTLE.equals(spec.kind()) || AiActionService.KIND_POLITY_ATTACK.equals(spec.kind())) {
                         try {
                             if (activePlanTurn == null || activeArmyTurn == null) throw new IllegalArgumentException("请重新下令");
-                            preparedAction = RealmDirective.prepare(activeArmyTurn.snapshot(), scope.polityId(),
-                                    activePlanTurn.userMessage(), activeArmyTurn.site(), activeArmyTurn.selectedCity(),
-                                    spec.kind(), Integer.parseInt(spec.args().getFirst()), Integer.parseInt(spec.args().getLast()));
+                            int first = Integer.parseInt(spec.args().getFirst());
+                            int second = Integer.parseInt(spec.args().getLast());
+                            WoodlandSite survey = turn.woodland;
+                            if (AiActionService.KIND_SETTLE.equals(spec.kind()) && survey != null
+                                    && survey.x() == first && survey.z() == second
+                                    && RealmDirective.woodlandOrder(activePlanTurn.userMessage())) {
+                                preparedAction = woodlandOrder(survey);
+                            } else {
+                                preparedAction = RealmDirective.prepare(activeArmyTurn.snapshot(), scope.polityId(),
+                                        activePlanTurn.userMessage(), activeArmyTurn.site(), activeArmyTurn.selectedCity(),
+                                        spec.kind(), first, second);
+                            }
                         } catch (IllegalArgumentException e) {
                             ready.complete(AdvisorTools.Result.fail(e.getMessage()));
                             return;
                         }
                     }
+                }
+                if (turn.direct(preparedAction)) {
+                    if (preparedAction instanceof PlanConfirm.SetCityPolicy policy) {
+                        var target = activeArmyTurn.snapshot().city(policy.cityIds().getFirst());
+                        if (target == null || target.polityId() != scope.polityId()
+                                || !activePlanTurn.userMessage().contains(policy.policy().displayName())
+                                || RealmDirective.woodlandRequest(activePlanTurn.userMessage())) {
+                            ready.complete(AdvisorTools.Result.fail("请核对本国城市和城策。"));
+                            return;
+                        }
+                    }
+                    if (!turn.claim(scope)) {
+                        ready.complete(AdvisorTools.Result.fail("本轮已经下令，不能重复提交。"));
+                        return;
+                    }
+                    PLANS.clear();
+                    resetPlanStatus(null);
+                    var command = PlanConfirm.commands(preparedAction).getFirst();
+                    sendDirect(command, ready);
+                    return;
                 }
                 AdvisorTools.Result result = switch (PLANS.prepare(scope, preparedAction)) {
                     case READY -> {
@@ -695,9 +779,10 @@ public final class AdvisorClient {
             return ready.get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return AdvisorTools.Result.fail("准备动作被打断，请重新下令。");
+            return AdvisorTools.Result.fail("等待被打断，请先查实况，避免重复提交。");
         } catch (TimeoutException | ExecutionException e) {
-            return AdvisorTools.Result.fail("准备动作时未收到客户端回应，请重新下令。");
+            return AdvisorTools.Result.fail(turn != null && turn.submitted()
+                    ? "服务端回执超时，执行结果未知。请先查实况，不要重复提交。" : "客户端未就绪，未准备动作。");
         } finally {
             ready.cancel(false);
         }
@@ -852,6 +937,22 @@ public final class AdvisorClient {
         }
 
         @Override
+        public AdvisorTools.Result woodland(boolean dispatch) {
+            AdvisorTurn turn = toolTurn;
+            if (!chatDrafts || turn == null) return AdvisorTools.Result.fail("当前没有可用的问策会话。");
+            WoodlandSite site = turn.woodland;
+            if (site == null) {
+                var result = send(AiActionService.QUERY_WOODLAND, List.of());
+                if (!result.ok()) return result;
+                site = WoodlandSite.decode(result.message());
+            }
+            if (turn != toolTurn) return AdvisorTools.Result.fail("会话已切换，原选址失效。");
+            turn.remember(site, dispatch);
+            return dispatch ? prepare(woodlandOrder(site))
+                    : AdvisorTools.Result.ok(site.description() + "，仅勘察，尚未派队。");
+        }
+
+        @Override
         public AdvisorTools.Result settle(int x, int z, String name) {
             return propose(AiActionService.KIND_SETTLE, x, z);
         }
@@ -868,6 +969,20 @@ public final class AdvisorClient {
     }
 
     // ---------------------------------------------------------------- 动作收发
+
+    /** 已在客户端线程核过本轮身份，立即发出，工具线程等到真实回执再继续。 */
+    private static void sendDirect(PlanConfirm.Command command, CompletableFuture<AdvisorTools.Result> ready) {
+        int id = NEXT_ACTION_ID.getAndIncrement();
+        var receipt = new CompletableFuture<AiActionResultPayload>();
+        WAITING.put(id, receipt);
+        ready.whenComplete((result, error) -> WAITING.remove(id));
+        receipt.thenAccept(result -> ready.complete(new AdvisorTools.Result(result.ok(), result.message())));
+        try {
+            PacketDistributor.sendToServer(new AiActionPayload(id, command.kind(), command.args()));
+        } catch (RuntimeException failure) {
+            ready.complete(AdvisorTools.Result.fail("发送失败，请检查当前连接。"));
+        }
+    }
 
     private static AdvisorTools.Result send(String kind, List<String> args) {
         int actionId = NEXT_ACTION_ID.getAndIncrement();

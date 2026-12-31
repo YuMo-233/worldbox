@@ -50,7 +50,7 @@ class AdvisorToolsTest {
         // 模型从 schema 与描述得知何时查数字、何时查专题简报。
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
         String worldSchema = world.inputSchemaJson();
-        for (String scope : List.of("self", "world", "overview", "supply", "defense", "city")) {
+        for (String scope : List.of("self", "world", "overview", "supply", "defense", "city", "woodland")) {
             assertTrue(worldSchema.contains("\"" + scope + "\""), "缺少 scope：" + scope);
             assertTrue(world.description().contains("scope=" + scope), "模型需要知道何时查：" + scope);
         }
@@ -380,7 +380,7 @@ class AdvisorToolsTest {
         query.execute("{\"scope\":\"all\"}", reply);
 
         assertTrue(reply.failed, "非法 scope 应失败，实际：" + reply.message);
-        assertTrue(reply.message.contains("scope 只能是 self、world、overview、supply、defense 或 city"),
+        assertTrue(reply.message.contains("scope 只能是 self、world、overview、supply、defense、city 或 woodland"),
                 "失败文案要点明合法值：" + reply.message);
         assertEquals(0, backend.worldCalls + backend.overviewCalls + backend.briefCalls, "校验没过就不该打到后端");
     }
@@ -485,6 +485,12 @@ class AdvisorToolsTest {
         AdvisorMailKind lastKind;
         String lastText = "";
         boolean lastConfirmed;
+        int surveys, expeditions;
+
+        @Override public AdvisorTools.Result woodland(boolean dispatch) {
+            if (dispatch) expeditions++; else surveys++;
+            return AdvisorTools.Result.ok(dispatch ? "已派队" : "仅勘察");
+        }
         AdvisorTools.Result mailResult = AdvisorTools.Result.ok("收到");
         ArmyOrderMode lastArmyMode;
         String mailbox = "你的信箱（0 封等你答复）\n收到：（空）\n寄出：（空）";
@@ -576,6 +582,21 @@ class AdvisorToolsTest {
     }
 
     /** 收一条回执。 */
+    @Test void woodlandToolsSeparateReadingFromDispatch() {
+        var backend = new FakeBackend();
+        var reply = new Recorder();
+        tool(backend, AdvisorTools.QUERY_WORLD).execute("{\"scope\":\"woodland\"}", reply);
+        assertEquals("仅勘察", reply.message);
+        assertEquals(0, backend.expeditions);
+        var settle = tool(backend, AdvisorTools.SETTLE);
+        settle.execute("{\"target\":\"woodland\",\"x\":34}", reply);
+        assertTrue(reply.failed);
+        assertEquals(0, backend.expeditions);
+        settle.execute("{\"target\":\"woodland\"}", reply);
+        assertEquals("已派队", reply.message);
+        assertEquals(1, backend.expeditions);
+    }
+
     private static final class Recorder implements ApiToolReply {
         boolean failed;
         String message = "";

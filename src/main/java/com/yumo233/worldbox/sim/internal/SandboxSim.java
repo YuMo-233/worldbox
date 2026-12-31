@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.WoodlandSite;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -168,6 +170,9 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public void orderExpand(int cityId) { expansion.orderExpand(this, cityId); }
     @Override public ColonyOrderResult orderColony(int selfPolityId, int x, int z) {
         return this.expansion.orderColony(selfPolityId, x, z);
+    }
+    @Override public WoodlandSite nearestWoodland(int polityId) {
+        return expansion.nearestWoodland(polityId);
     }
     @Override public ColonyOrderResult orderCityExpansion(int cityId) {
         return this.expansion.orderCityExpansion(cityId);

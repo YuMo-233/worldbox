@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.WoodlandSite;
+
 import com.yumo233.worldbox.sim.internal.SandboxSim.ColonyChoice;
 import com.yumo233.worldbox.sim.internal.SandboxSim.ColonyTarget;
 import com.yumo233.worldbox.sim.City;
@@ -238,7 +240,14 @@ final class SiteSelector {
         return access.reaches(destination) ? access.pathTo(destination) : null;
     }
 
-    private record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous) {
+    WoodlandSite nearestWoodland(City city, int limit) {
+        int range = Math.min(supplyRange(city), limit);
+        if (range < state.settleMinDistance) return null;
+        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range, true);
+        return access.woodland;
+    }
+
+    private record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous, WoodlandSite woodland) {
         boolean reaches(Point point) {
             return point.x() >= minX && point.x() < minX + width
                     && point.z() >= minZ && point.z() < minZ + height && reachable.get(indexOf(point));
@@ -264,13 +273,18 @@ final class SiteSelector {
     /** 在分城半径内沿四邻连通的可通行地形搜索，不跨水或陡坡。 */
     private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
                                   int startX, int startZ, int maxSteps) {
+        return landAccess(polityId, homeX, homeZ, radius, startX, startZ, maxSteps, false);
+    }
+
+    private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
+                                  int startX, int startZ, int maxSteps, boolean findWoodland) {
         int minX = Math.max(0, homeX - radius);
         int minZ = Math.max(0, homeZ - radius);
         int width = Math.min(this.config.size() - 1, homeX + radius) - minX + 1;
         int height = Math.min(this.config.size() - 1, homeZ + radius) - minZ + 1;
         BitSet reachable = new BitSet(width * height);
         int[] previous = new int[width * height];
-        LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous);
+        LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous, null);
         if (!isSiteLegal(startX, startZ) || squaredDistance(homeX, homeZ, startX, startZ) > (long) radius * radius) {
             return access;
         }
@@ -315,6 +329,16 @@ final class SiteSelector {
                 if (squaredDistance(worldX, worldZ, homeX, homeZ) <= maxDistance
                         && isSiteLegal(worldX, worldZ)
                         && protectedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
+                    // 队列按实际陆路长度展开，第一个合规林地就是最近的落点。
+                    if (findWoodland && steps + 1 >= state.settleMinDistance
+                            && colonyLandingOpen(worldX, worldZ, 0)) {
+                        var resources = config.terrain().siteResources(worldX, worldZ);
+                        if (resources.wallBonus() > 0) {
+                            var found = new WoodlandSite(worldX, worldZ,
+                                    resources.woodlandPercent(), steps + 1);
+                            return new LandAccess(minX, minZ, width, height, reachable, previous, found);
+                        }
+                    }
                     reachable.set(index);
                     previous[index] = queue[head];
                     queue[tail++] = index;

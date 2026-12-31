@@ -51,6 +51,7 @@ public final class AiActionService {
     public static final String KIND_RESPOND_MAIL = "respond_mail";
     /** 从自己的王国派出护送移民的开拓队。 */
     public static final String KIND_SETTLE = "settle";
+    public static final String QUERY_WOODLAND = "query_woodland";
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
@@ -144,6 +145,13 @@ public final class AiActionService {
         }
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args() == null ? List.of() : payload.args();
+        if (QUERY_WOODLAND.equals(kind)) {
+            try {
+                return ok(actionId, sim.nearestWoodland(selfPolityId).encode());
+            } catch (IllegalArgumentException unavailable) {
+                return fail(actionId, unavailable.getMessage());
+            }
+        }
         if (KIND_PLAN.equals(kind)) {
             return planAction(sim, selfPolityId, playerId, actionId, args);
         }

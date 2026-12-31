@@ -49,6 +49,8 @@ public interface SimControl extends SimView {
     /** 由本国合格母城派开拓队前往指定点或附近。调用方传入已确认归属的王国号。 */
     ColonyOrderResult orderColony(int selfPolityId, int x, int z);
 
+    WoodlandSite nearestWoodland(int polityId);
+
     /** 由指定母城按正常资源与陆路门槛派开拓队。调用方负责验证操作权限。 */
     ColonyOrderResult orderCityExpansion(int cityId);
 
