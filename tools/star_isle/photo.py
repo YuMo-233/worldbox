@@ -34,6 +34,8 @@ def atlas(names,jar):
         if n in ("deepslate","blackstone","mangrove_roots"): top=base=n+"_top"
         if n in ("basalt","polished_basalt","chiseled_tuff","chiseled_tuff_bricks") or n.endswith("froglight"): b=n+"_side" if n+"_side" in textures else n; top=base=n+"_top"
         if n=="mangrove_roots": b="mangrove_roots_side"
+        if n=="smooth_sandstone": b="sandstone_top"
+        if n=="bone_block": b="bone_block_side"; top=base="bone_block_top"
         if n=="waxed_oxidized_copper": b="oxidized_copper"
         if n=="magma_block": b="magma"
         if n=="bookshelf": top=base="oak_planks"
@@ -77,7 +79,12 @@ views={
     "cover":((58,419,900),(18,109,0),.817),
     "spawn":((5.5,86.62,127.5),(-15,136,-18),2.12),
     "root":((7.5,86.62,45),(6,103,26),2.22),
-    "dragon":((-61,24,250),(-98,9,150),1.42),
+    "dragon":((-62,14,284),(-107,9,151),1.36),
+    "skull":((-112,12,296),(-104,9,150),1.20),
+    "bones":((21,-13,309),(16,-3,108),1.47),
+    "profile":((-246,20,225),(-97,10,153),.95),
+    "coil":((174,-20,359),(22,0,95),1.39),
+    "ribs":((18,-36,213),(8,-19,116),1.35),
     "arch":((-3.5,86.62,61.5),(6,99,29),2.05),
     "court":((1.5,86.62,82),(-5,110,-16),2.18),
     "blade":((100,89,36),(146,181,-67),1.98),
@@ -111,7 +118,7 @@ def render(path,jar,out,width,samples,shots):
     for name in shots:
         start=time.time(); eye,target,fov=views[name]
         prog["eye"]=eye;prog["target"]=target;prog["fov"]=fov
-        prog["wide"]=int(name in ("cover","dragon"))
+        prog["wide"]=int(name in ("cover","dragon","skull","bones","profile","coil","ribs"))
         buf=np.zeros((h,width,3),"f4")
         for i in range(samples):
             prog["sampleID"]=i

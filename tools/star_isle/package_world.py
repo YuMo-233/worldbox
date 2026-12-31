@@ -48,8 +48,8 @@ def validate(folder):
     print("Non-air blocks", np.count_nonzero(v), "residents", len(residents), "verified buildings", len(world.plots))
 
 
-def package(folder, output):
-    archive = output / "StarIsle-Java-1.21.1.zip"
+def package(folder, output, name="StarIsle"):
+    archive = output / f"{name}-Java-1.21.1.zip"
     with TemporaryDirectory() as temp:
         icon = Path(temp) / "icon.png"
         with Image.open(output / "previews" / "cover.png") as cover:
@@ -58,12 +58,12 @@ def package(folder, output):
                  *sorted(folder.glob("entities/r.*.mca"))]
         with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
             for file in files:
-                bundle.write(file, "StarIsle/" + file.relative_to(folder).as_posix())
-            bundle.write(icon, "StarIsle/icon.png")
+                bundle.write(file, name + "/" + file.relative_to(folder).as_posix())
+            bundle.write(icon, name + "/icon.png")
         with zipfile.ZipFile(archive) as bundle:
             assert bundle.testzip() is None
             bundle.extractall(temp)
-        unpacked = Path(temp) / "StarIsle"
+        unpacked = Path(temp) / name
         for file in files:
             assert file.read_bytes() == (unpacked / file.relative_to(folder)).read_bytes()
         validate(unpacked)
@@ -71,4 +71,4 @@ def package(folder, output):
 
 
 if __name__ == "__main__":
-    package(Path(sys.argv[1]), Path(sys.argv[2]))
+    package(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

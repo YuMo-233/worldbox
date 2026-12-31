@@ -74,12 +74,12 @@ class _Sculpture:
         for x, y, z, radius in path(np.linspace(0, length, int(length * 2) + 2)):
             self.oval((x, y, z), max(1.0, radius), material)
 
-    def emit(self, put):
+    def emit(self, put, palette=_PALETTE):
         x, y, z = self.low.tolist()
         for i, plane in enumerate(self.blocks):
             j, k = plane.nonzero()
             for by, bz, mat in zip((j+y).tolist(), (k+z).tolist(), plane[j, k].tolist()):
-                put(i + x, by, bz, _PALETTE[mat])
+                put(i + x, by, bz, palette[mat])
 
 
 def _scales(model, path):
