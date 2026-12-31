@@ -9,6 +9,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -331,6 +332,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             super.applyBiomeDecoration(level, chunk, structureManager);
         } else {
             boardDecoration.apply(level, chunk, this);
+            placeSurfaceOres(chunk);
         }
         // Item 446：边缘区块的树冠会通过 WorldGenRegion 的相邻区块写入半径，把树叶落到棋盘外的相邻区块里。
         // 棋盘外区块自身不装饰，但挡不住这种“邻居写进来”的树叶，所以装饰完立刻把相邻的棋盘外区块里的树叶/原木清掉。
@@ -344,6 +346,39 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         // 任何邻居更新，流体来不及流动；等区块加载后再补，早漏出去了。
         if (boardTerrain == null) {
             sealEdgeColumns(chunk);
+        }
+    }
+
+    private void placeSurfaceOres(ChunkAccess chunk) {
+        var candidate = SandboxSurfaceOres.candidateInChunk(boardTerrain, chunk.getPos().x, chunk.getPos().z);
+        if (candidate.isEmpty()) {
+            return;
+        }
+        var cluster = candidate.get();
+        int highestSectionY = chunk.getSectionYFromSectionIndex(chunk.getHighestFilledSectionIndex());
+        int highestY = SectionPos.sectionToBlockCoord(highestSectionY + 1) - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // 整簇先检查，避免替换树根、树冠下的地面或已经被别的装饰占用的位置。
+        for (var block : cluster.blocks()) {
+            int y = block.y();
+            int color = boardTerrain.colorAt(block.x(), block.z(), y);
+            BlockState naturalTop = boardBlock(y, y, color, false);
+            if (chunk.getBlockState(pos.set(block.x(), y, block.z())) != naturalTop) {
+                return;
+            }
+            for (int above = y + 1; above <= highestY; above++) {
+                if (!chunk.getBlockState(pos.setY(above)).isAir()) {
+                    return;
+                }
+            }
+        }
+        BlockState ore = switch (cluster.ore()) {
+            case COAL -> Blocks.COAL_ORE.defaultBlockState();
+            case IRON -> Blocks.IRON_ORE.defaultBlockState();
+            case DIAMOND -> Blocks.DIAMOND_ORE.defaultBlockState();
+        };
+        for (var block : cluster.blocks()) {
+            chunk.setBlockState(pos.set(block.x(), block.y(), block.z()), ore, false);
         }
     }
 

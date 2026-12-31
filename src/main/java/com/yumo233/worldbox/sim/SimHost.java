@@ -119,6 +119,13 @@ public final class SimHost {
      */
     private static Consumer<MinecraftServer> ledgerSaveHook;
 
+    /** 旧档的木石只存在建筑账本，首次加载时合并。 */
+    private static java.util.function.BiConsumer<MinecraftServer, SimView> importMaterials = (server, sim) -> {};
+
+    public static void setMaterialImporter(java.util.function.BiConsumer<MinecraftServer, SimView> importer) {
+        importMaterials = importer;
+    }
+
     /** 注入账本落盘钩子；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setLedgerSaveHook(Consumer<MinecraftServer> hook) {
         ledgerSaveHook = hook;
@@ -226,6 +233,13 @@ public final class SimHost {
                 } else {
                     SandboxSim sim = shell(level);
                     sim.restoreState(state);
+                    if (sim.cities().stream().anyMatch(city -> !city.hasSavedMaterials)) {
+                        try {
+                            importMaterials.accept(server, sim);
+                        } catch (RuntimeException error) {
+                            LOGGER.warn("旧建造库存未能导入，保留已恢复城市", error);
+                        }
+                    }
                     SimEventSink sink = eventSinkFactory.apply(server);
                     try {
                         sink.restoreOrders(sim, state.advisorOrders);

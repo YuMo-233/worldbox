@@ -73,12 +73,14 @@ public final class SimSnapshot {
      *       {@code ACTIVE_RADIUS} 格内实体化，俯瞰时客户端看不到远处的活物 —— 这一块由
      *       服务端直接按野兽表出点。**v12 只认 v12**。
      * v13：末尾追加终局（{@link #ending()}，还没打完是 null）与 5 条成就
-     *       （{@link #achievements()}，顺序固定），item 302。**v13 只认 v13**，旧版本一律拒绝。</p>
-    */
-public static final int VERSION = 13;
+     *       （{@link #achievements()}，顺序固定），item 302；
+     * v14：flags bit11 标记选中本国城市的库存，标记存在时末尾追加五个库存值。
+     */
+    public static final int VERSION = 14;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
+    private static final int FLAG_SELECTED_CITY_STOCK = 1 << 11;
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
@@ -242,6 +244,9 @@ public static final int VERSION = 13;
         }
     }
 
+    /** 选中本国城市的材料库存，按件计。 */
+    public record CityStock(int wood, int stone, int coal, int iron, int diamond) {}
+
     /** 一支在外军队在界面上的样子。 */
     public record ArmyInfo(int id, int polityId, int homeCityId, int x, int z,
                            int strength, int targetCityId, boolean marching) {}
@@ -385,6 +390,7 @@ public static final int VERSION = 13;
      * 自己初填一排画出来，等服务端第一次填好就跟着走。</p>
      */
     private final List<String> godRecents;
+    private final CityStock selectedCityStock;
 
     /**
      * 野兽位置（v12）。<b>非 final</b>：一批既有构造不带这个字段，只由 {@link #withCreatures}
@@ -465,7 +471,7 @@ public static final int VERSION = 13;
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, List.of(),
-                alliances, null, List.of());
+                alliances, null, List.of(), null);
     }
 
     /** v7 老构造：没有上帝工具权限位（按 false）。 */
@@ -493,7 +499,7 @@ public static final int VERSION = 13;
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, allowed, godRecents,
-                alliances, ending, achievements);
+                alliances, ending, achievements, selectedCityStock);
         // v12：按人复制时把野兽表带上（它不是按人算的，但复制会走同一个构造）
         copy.creatures = creatures;
         return copy;
@@ -513,7 +519,7 @@ public static final int VERSION = 13;
         return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, clean,
-                alliances, ending, achievements);
+                alliances, ending, achievements, selectedCityStock);
     }
 
     /**
@@ -534,7 +540,7 @@ public static final int VERSION = 13;
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, achievements);
+                alliances, ending, achievements, selectedKind == SELECT_CITY ? selectedCityStock(selectedId) : null);
         copy.creatures = creatures;
         return copy;
     }
@@ -552,7 +558,7 @@ public static final int VERSION = 13;
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, achievements);
+                alliances, ending, achievements, selectedCityStock);
         copy.creatures = clean.size() > MAX_CREATURES_IN_SNAPSHOT
                 ? clean.subList(0, MAX_CREATURES_IN_SNAPSHOT) : clean;
         return copy;
@@ -569,7 +575,7 @@ public static final int VERSION = 13;
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId, hud, labels, territory,
                 territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed, polities, cities, armies,
                 events, phase, stances, wars, residents, godAllowed, List.of(), List.of(),
-                null, List.of());
+                null, List.of(), null);
     }
 
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -580,7 +586,7 @@ public static final int VERSION = 13;
                         List<EventInfo> events, int phase, List<StanceInfo> stances,
                         List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
                         List<String> godRecents, List<AllianceInfo> alliances,
-                        SimEnding ending, List<SimAchievement> achievements) {
+                        SimEnding ending, List<SimAchievement> achievements, CityStock selectedCityStock) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -607,6 +613,7 @@ public static final int VERSION = 13;
         this.residents = clipResidents(residents);
         this.godAllowed = godAllowed;
         this.godRecents = clipRecents(godRecents);
+        this.selectedCityStock = selectedCityStock;
         // item 302：终局与成就（v12）。成就顺序由服务端定死，客户端只按列表画。
         this.ending = ending;
         this.achievements = achievements == null ? List.of() : List.copyOf(achievements);
@@ -745,7 +752,7 @@ public static final int VERSION = 13;
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
                 territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
                 ordinal, stancesOf(view), warsOf(view), residents, false, List.of(), alliancesOf(view),
-                view.ending(), view.achievements());
+                view.ending(), view.achievements(), null);
     }
 
     /** 事件、取样和倒计时由服务端发送入口分别检查。这里比较城、国、军和外交的投影。 */
@@ -883,14 +890,34 @@ public static final int VERSION = 13;
         SimSnapshot copy = new SimSnapshot(day, speed, size, countdown, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, achievements);
+                alliances, ending, achievements, selectedCityStock);
         copy.creatures = List.copyOf(creatures);
+        return copy;
+    }
+
+    SimSnapshot withSelectedCityStock(CityStock stock) {
+        if (Objects.equals(selectedCityStock, stock)) {
+            return this;
+        }
+        if (stock != null && (selectedKind != SELECT_CITY || selectedId <= 0)) {
+            throw new IllegalArgumentException("库存必须对应选中城市");
+        }
+        SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
+                alliances, ending, achievements, stock);
+        copy.creatures = creatures;
         return copy;
     }
 
     public int selectedKind() { return selectedKind; }
 
     public int selectedId() { return selectedId; }
+
+    /** 收包人当前选中此城且有库存权限时返回数值，含真实的零库存。 */
+    public CityStock selectedCityStock(int cityId) {
+        return selectedKind == SELECT_CITY && selectedId == cityId ? selectedCityStock : null;
+    }
 
     public boolean hud() { return hud; }
 
@@ -1101,6 +1128,14 @@ public static final int VERSION = 13;
         for (CreatureInfo c : creatures) {
             h = mix(h, (long) (c.x() / 64.0f) * 31L + (long) (c.z() / 64.0f) * 17L + (c.wolf() ? 1L : 0L));
         }
+        if (selectedCityStock != null) {
+            h = mix(h, FLAG_SELECTED_CITY_STOCK);
+            h = mix(h, selectedCityStock.wood());
+            h = mix(h, selectedCityStock.stone());
+            h = mix(h, selectedCityStock.coal());
+            h = mix(h, selectedCityStock.iron());
+            h = mix(h, selectedCityStock.diamond());
+        }
         return h;
     }
 
@@ -1163,7 +1198,8 @@ public static final int VERSION = 13;
         writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
                 | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
                 | (panel ? 64 : 0) | (log ? 128 : 0)
-                | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0));
+                | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0)
+                | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK));
         writeVarInt(out, marchSpeed);
 
         writeVarInt(out, polities.size());
@@ -1283,7 +1319,7 @@ public static final int VERSION = 13;
             out.writeFloat(c.x());
             out.writeFloat(c.z());
         }
-        // v13：终局 + 成就（item 302，放最后）
+        // v13：终局 + 成就（item 302）
         if (ending == null) {
             out.writeBoolean(false);
         } else {
@@ -1317,6 +1353,13 @@ public static final int VERSION = 13;
             writeString(out, achievement.id());
             out.writeBoolean(achievement.unlocked());
             out.writeLong(achievement.unlockedDay());
+        }
+        if (selectedCityStock != null) {
+            writeVarInt(out, selectedCityStock.wood());
+            writeVarInt(out, selectedCityStock.stone());
+            writeVarInt(out, selectedCityStock.coal());
+            writeVarInt(out, selectedCityStock.iron());
+            writeVarInt(out, selectedCityStock.diamond());
         }
     }
 
@@ -1524,7 +1567,7 @@ public static final int VERSION = 13;
             boolean wolf = in.readBoolean();
             creatures.add(new CreatureInfo(wolf, in.readFloat(), in.readFloat()));
         }
-        // v13：终局 + 成就（item 302，放最后）
+        // v13：终局 + 成就（item 302）
         SimEnding ending = null;
         if (in.readBoolean()) {
             int kindOrdinal = readVarInt(in);
@@ -1567,12 +1610,19 @@ public static final int VERSION = 13;
         for (int i = 0; i < achievementCount; i++) {
             achievements.add(new SimAchievement(readString(in), in.readBoolean(), in.readLong()));
         }
+        CityStock stock = null;
+        if ((flags & FLAG_SELECTED_CITY_STOCK) != 0) {
+            if (selectedKind != SELECT_CITY || selectedId <= 0) {
+                throw new IllegalArgumentException("worldbox 快照库存缺少选中城市");
+            }
+            stock = new CityStock(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in));
+        }
 
         SimSnapshot decoded = new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                 (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                 (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                 marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
-                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, achievements);
+                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, achievements, stock);
         decoded.creatures = List.copyOf(creatures);
         return decoded;
     }

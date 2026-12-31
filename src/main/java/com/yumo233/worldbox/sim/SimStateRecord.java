@@ -57,13 +57,15 @@ public final class SimStateRecord {
      *   <li>v15：备战计时器保存进攻方，含同盟和附庸跟战。旧档可从宣战信恢复直接进攻方。</li>
      *   <li>v16：档尾保存尚未夺回的故都编号。旧档从下一次失都开始追踪。</li>
      *   <li>v17：城块保存独立的发展方向。旧档按均衡发展。</li>
+     *   <li>v18：城块保存木、石、煤、铁和钻石库存。旧模拟档按新城初始库存读取。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 17;
+    public static final int DATA_VERSION = 18;
+    public static final int CITY_STOCK_VERSION = 18;
     private static final int DEVELOPMENT_FOCUS_VERSION = 17;
     public static final int LOST_CAPITAL_VERSION = 16;
     private static final int WAR_DIRECTION_VERSION = 15;
@@ -290,7 +292,17 @@ public final class SimStateRecord {
     public record CityRecord(int id, int polityId, int x, int z, String name, int population,
                              int food, int troops, int happiness, int tech, int tier, int walls,
                              long foundedDay, String policy, int tributeDelta,
-                             double growthResidue, DevelopmentFocus developmentFocus) {
+                             double growthResidue, DevelopmentFocus developmentFocus,
+                             int wood, int stone, int coal, int iron, int diamond) {
+
+        public CityRecord(int id, int polityId, int x, int z, String name, int population,
+                          int food, int troops, int happiness, int tech, int tier, int walls,
+                          long foundedDay, String policy, int tributeDelta,
+                          double growthResidue, DevelopmentFocus developmentFocus) {
+            this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
+                    foundedDay, policy, tributeDelta, growthResidue, developmentFocus,
+                    City.INITIAL_WOOD, City.INITIAL_STONE, 0, 0, 0);
+        }
 
         public CityRecord(int id, int polityId, int x, int z, String name, int population,
                           int food, int troops, int happiness, int tech, int tier, int walls,
@@ -468,6 +480,13 @@ public final class SimStateRecord {
                 }
                 if (dataVersion >= DEVELOPMENT_FOCUS_VERSION) {
                     writeString(out, city.developmentFocus().name());
+                }
+                if (dataVersion >= CITY_STOCK_VERSION) {
+                    out.writeInt(city.wood());
+                    out.writeInt(city.stone());
+                    out.writeInt(city.coal());
+                    out.writeInt(city.iron());
+                    out.writeInt(city.diamond());
                 }
             }
             out.writeInt(armies.size());
@@ -727,9 +746,20 @@ public final class SimStateRecord {
                 double growthResidue = dataVersion >= CITY_GROWTH_VERSION ? in.readDouble() : 0.0d;
                 DevelopmentFocus focus = dataVersion >= DEVELOPMENT_FOCUS_VERSION
                         ? DevelopmentFocus.valueOf(readString(in)) : DevelopmentFocus.BALANCED;
-                cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
-                        happiness, tech, tier, walls, foundedDay, policy, tributeDelta,
-                        growthResidue, focus));
+                if (dataVersion >= CITY_STOCK_VERSION) {
+                    int wood = in.readInt();
+                    int stone = in.readInt();
+                    int coal = in.readInt();
+                    int iron = in.readInt();
+                    int diamond = in.readInt();
+                    cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
+                            happiness, tech, tier, walls, foundedDay, policy, tributeDelta,
+                            growthResidue, focus, wood, stone, coal, iron, diamond));
+                } else {
+                    cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
+                            happiness, tech, tier, walls, foundedDay, policy, tributeDelta,
+                            growthResidue, focus));
+                }
             }
             int armyCount = readCount(in, MAX_ARMIES, "军队");
             List<ArmyRecord> armies = new ArrayList<>(armyCount);

@@ -194,8 +194,8 @@ class SimSnapshotTest {
                 SimSnapshot.SELECT_NONE, 0, true, true, true, true,
                 List.of(), List.of(), List.of());
         byte[] bytes = snapshot.encode();
-        int versionByte = 4; // MAGIC 之后第一个字节就是 varint 版本号（10 < 128，只占一字节）
-        assertEquals(SimSnapshot.VERSION, bytes[versionByte], "版本号应是单字节的 v10");
+        int versionByte = 4; // MAGIC 后面是单字节 varint 版本号。
+        assertEquals(SimSnapshot.VERSION, bytes[versionByte]);
 
         for (int old = 6; old < SimSnapshot.VERSION; old++) {
             byte[] tampered = bytes.clone();
@@ -264,21 +264,43 @@ class SimSnapshotTest {
     }
 
     /**
-     * v13 的版本号要认得出来、旧版本要拒收。
-     *
-     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 12 就该被明确拒绝 ——
-     * 宁可拒包，也不能按 v13 的布局去读 v12 的数据、把野兽表读错位。</p>
+     * v14 的版本字节紧跟在 4 字节魔数后面，旧版本按瞬态协议拒收。
      */
     @Test
-    void versionThirteenIsAcceptedAndTwelveIsRejected() {
+    void versionFourteenIsAcceptedAndThirteenIsRejected() {
         byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
-        assertEquals(13, SimSnapshot.VERSION, "终局与成就进快照就是 v13");
-        assertEquals(13, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
-        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v13 自己写得出来也读得回去");
+        assertEquals(14, SimSnapshot.VERSION);
+        assertEquals(14, encoded[4]);
+        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name());
 
-        encoded[4] = 12;
-        assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded),
-                "v12 的包必须被明确拒绝，不许强行按 v13 读");
+        encoded[4] = 13;
+        assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded));
+    }
+
+    @Test
+    void selectedCityStockRoundTripsAndStaysWithItsSelection() {
+        SimSnapshot base = new SimSnapshot(7L, 1, 512, 10L,
+                SimSnapshot.SELECT_CITY, 1, true, true, true, true,
+                List.of(), List.of(new SimSnapshot.CityInfo(1, 2, "甲城", 3, 4, 5, 6, 7, 8, 9, 1, 0, 0)),
+                List.of());
+        assertNull(SimSnapshot.decode(base.encode()).selectedCityStock(1));
+
+        var empty = new SimSnapshot.CityStock(0, 0, 0, 0, 0);
+        SimSnapshot zeroStock = base.withSelectedCityStock(empty);
+        assertEquals(empty, SimSnapshot.decode(zeroStock.encode()).selectedCityStock(1));
+        assertNotEquals(base.signature(), zeroStock.signature());
+
+        var stock = new SimSnapshot.CityStock(1, 128, 300, 4096, Integer.MAX_VALUE);
+        SimSnapshot withStock = base.withSelectedCityStock(stock);
+        SimSnapshot decoded = SimSnapshot.decode(withStock.encode());
+        assertEquals(stock, decoded.selectedCityStock(1));
+        assertEquals(withStock.signature(), decoded.signature());
+        assertNull(decoded.selectedCityStock(2));
+        assertEquals(stock, decoded.withGodAllowed(true).selectedCityStock(1));
+        assertNull(decoded.withView(SimSnapshot.SELECT_CITY, 2, true, true, true, false,
+                true, true, true, true).selectedCityStock(2));
+        assertNull(decoded.withView(SimSnapshot.SELECT_ARMY, 1, true, true, true, false,
+                true, true, true, true).selectedCityStock(1));
     }
 
     @Test
@@ -503,10 +525,10 @@ class SimSnapshotTest {
      * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
      */
     @Test
-    void roundTripV13Bytes() {
-        byte[] v13 = {
+    void roundTripV14Bytes() {
+        byte[] v14 = {
                 0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
-                0x0D,                         // VERSION = 13
+                0x0E,                         // VERSION = 14
                 0x03,                         // day = 3
                 0x02,                         // speed = 2
                 (byte) 0x80, 0x08,            // size = 1024
@@ -529,7 +551,7 @@ class SimSnapshotTest {
                 0x00                          // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v13);
+        SimSnapshot decoded = SimSnapshot.decode(v14);
 
         assertEquals(3L, decoded.day());
         assertEquals(2, decoded.speed());
@@ -542,7 +564,7 @@ class SimSnapshotTest {
         assertNull(decoded.ending());
         assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v13, decoded.encode(), "v13 旧字节解出来再编回去必须逐字节相同");
+        assertArrayEquals(v14, decoded.encode(), "无库存字段的快照仍按金样逐字节往返");
     }
 
     /**
@@ -574,9 +596,9 @@ class SimSnapshotTest {
      * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
      */
     @Test
-    void roundTripV13BytesWithPolity() {
-        byte[] v13 = {
-                0x57, 0x42, 0x53, 0x31, 0x0D,
+    void roundTripV14BytesWithPolity() {
+        byte[] v14 = {
+                0x57, 0x42, 0x53, 0x31, 0x0E,
                 0x03, 0x02,
                 (byte) 0x80, 0x08,
                 (byte) 0xAC, 0x02,
@@ -603,7 +625,7 @@ class SimSnapshotTest {
                 0x00                                // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v13);
+        SimSnapshot decoded = SimSnapshot.decode(v14);
 
         assertEquals(1, decoded.polities().size());
         assertEquals("岩", decoded.polities().get(0).name());
@@ -612,6 +634,6 @@ class SimSnapshotTest {
         assertNull(decoded.ending());
         assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v13, decoded.encode(), "带王国与快捷栏的 v13 字节同样必须原样编回去");
+        assertArrayEquals(v14, decoded.encode(), "带王国与快捷栏的 v14 字节必须原样编回去");
     }
 }

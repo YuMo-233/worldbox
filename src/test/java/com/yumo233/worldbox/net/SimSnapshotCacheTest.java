@@ -100,6 +100,51 @@ class SimSnapshotCacheTest {
     }
 
     @Test
+    void selectedCityStockIsPrivateAndRefreshesWithoutRebuildingTheWorld() {
+        SandboxSim sim = board(20);
+        sim.bindPlayerPolity(FIRST.toString(), 1);
+        sim.bindPlayerPolity(SECOND.toString(), 2);
+        sim.setStance(1, 2, Stance.ALLIANCE);
+        var city = sim.city(1);
+        city.wood = 51;
+        city.stone = 43;
+        city.coal = 7;
+        city.iron = 0;
+        city.diamond = 2;
+        var state = new SimSyncService.ServerState();
+        UUID spectator = new UUID(0, 3);
+        for (UUID player : List.of(FIRST, SECOND, spectator)) {
+            var settings = state.store.forPlayer(player);
+            settings.selectedKind = SimSnapshot.SELECT_CITY;
+            settings.selectedId = 1;
+        }
+        SimSnapshot world = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertNull(world.selectedCityStock(1));
+        SimSnapshot owner = state.forSend(FIRST, false, false, 100);
+        assertEquals(new SimSnapshot.CityStock(51, 43, 7, 0, 2), SimSnapshot.decode(owner.encode()).selectedCityStock(1));
+        assertNull(state.forSend(SECOND, true, false, 100).selectedCityStock(1));
+        assertNull(state.forSend(spectator, false, false, 100).selectedCityStock(1));
+        state.markSent(FIRST);
+        state.markSent(SECOND);
+        state.markSent(spectator);
+
+        city.iron = 8;
+        assertSame(world, state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS));
+        assertFalse(state.cache.assembled);
+        SimSnapshot changed = state.forSend(FIRST, false, false, 100);
+        assertEquals(new SimSnapshot.CityStock(51, 43, 7, 8, 2), SimSnapshot.decode(changed.encode()).selectedCityStock(1));
+        assertNull(state.forSend(SECOND, true, false, 100));
+        assertNull(state.forSend(spectator, false, false, 100));
+        state.markSent(FIRST);
+        assertNull(state.forSend(FIRST, false, false, 100));
+
+        sim.bindPlayerPolity(FIRST.toString(), 2);
+        state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        SimSnapshot permissionRevoked = state.forSend(FIRST, false, false, 100);
+        assertNull(SimSnapshot.decode(permissionRevoked.encode()).selectedCityStock(1));
+    }
+
+    @Test
     void sameDayNewArmyOrderAndDiplomacyMatchFreshProjection() {
         SandboxSim sim = board(200);
         sim.setStance(1, 2, Stance.WAR);

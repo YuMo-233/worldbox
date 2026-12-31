@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 
@@ -15,13 +16,17 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /** 近景真实施工的短时工人协调器。远景没有合适的已激活居民时直接放行施工。 */
 public final class ConstructionCrew {
-    private static final double ACTIVE_RADIUS_SQ = SimControl.ACTIVE_RADIUS * SimControl.ACTIVE_RADIUS;
+    private static double activeRadiusSquared() {
+        int radius = com.yumo233.worldbox.Config.RESIDENT_ENTITY_RADIUS.get();
+        return (double) radius * radius;
+    }
     private static final int MIN_PLACEMENT_GAP = 6;
     private static final int MAX_PLACEMENT_GAP = 10;
     private static final int HARVEST_RETRY_TICKS = 20;
@@ -31,30 +36,39 @@ public final class ConstructionCrew {
     private ConstructionCrew() {}
 
     /** 施工方块落地前的准入检查。 */
-    public static boolean ready(ServerLevel level, int cityId, BlockPos target, BlockState state) {
+    public static boolean ready(ServerLevel level, int cityId, int house, BlockPos target, BlockState state) {
         if (!isRealConstruction(level, cityId, state) || target == null) {
             return true;
         }
+        return assign(level, cityId, house, target, state, EntityActivation.centers(level));
+    }
+
+    static boolean assign(ServerLevel level, int cityId, int house, BlockPos target, BlockState state,
+                          List<SimControl.Point> centers) {
         ServerState serverState = state(level.getServer());
-        List<SimControl.Point> centers = EntityActivation.centers(level);
+        Job key = new Job(cityId, house);
         if (ConstructionCrewRules.isRemoteFastPath(!centers.isEmpty(), near(centers, target.getX() + 0.5d, target.getZ() + 0.5d))) {
-            release(serverState, cityId);
+            release(serverState, key);
             return true;
         }
-        WorkerAssignment assignment = serverState.workers.get(cityId);
+        WorkerAssignment assignment = serverState.workers.get(key);
         if (assignment != null && !available(assignment.worker, level, cityId, centers)) {
-            release(serverState, cityId);
+            release(serverState, key);
             assignment = null;
         }
         if (assignment == null) {
-            AbstractResident worker = findWorker(level, cityId, target, centers, serverState);
+            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0);
             if (worker == null) {
-                return true;
+                // 邻栋或采集占用了唯一居民时，等待空闲，不让方块自行冒出来。
+                return serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
+                        && !serverState.gathering(cityId);
             }
             assignment = new WorkerAssignment(worker);
-            serverState.workers.put(cityId, assignment);
+            serverState.workers.put(key, assignment);
+            serverState.lastBuilder.put(cityId, worker.getResidentId());
         }
         long now = level.getGameTime();
+        assignment.lastSeen = now;
         AbstractResident worker = assignment.worker;
         if (!target.equals(assignment.target)) {
             assignment.target = target.immutable();
@@ -68,32 +82,39 @@ public final class ConstructionCrew {
                 worker.getY() - foot.getY(), worker.getZ() - (foot.getZ() + 0.5d));
         boolean ready = ConstructionCrewRules.readyToPlace(foot != null, assignment.arrived, now,
                 assignment.assignedAt, assignment.nextPlacementTick);
-        if (foot == null || (ready && !assignment.arrived)) {
+        if (foot == null || (ready && !assignment.arrived && !worker.getBoundingBox().intersects(new AABB(target)))) {
             worker.clearConstructionDestination();
         } else {
             worker.setConstructionHeldState(state);
             worker.setConstructionDestination(foot);
         }
+        if (ready && !state.getCollisionShape(level, target).isEmpty()
+                && !level.getEntitiesOfClass(AbstractResident.class, new AABB(target).deflate(0.01)).isEmpty()) {
+            assignment.foot = safeFoot(level, worker, target);
+            if (assignment.foot != null) worker.setConstructionDestination(assignment.foot);
+            return false;
+        }
         return ready;
     }
 
     /** 真实方块落地后的动作、音效和一次性反馈。 */
-    public static void placed(ServerLevel level, int cityId, BlockPos target, BlockState state) {
+    public static void placed(ServerLevel level, int cityId, int house, BlockPos target, BlockState state) {
         if (level == null || target == null || state == null || state.isAir()) {
             return;
         }
         ServerState serverState = state(level.getServer());
+        Job key = new Job(cityId, house);
         long now = level.getGameTime();
-        FeedbackKey key = new FeedbackKey(target.asLong(), Block.getId(state));
-        Long previous = serverState.feedback.get(key);
+        FeedbackKey feedback = new FeedbackKey(target.asLong(), Block.getId(state));
+        Long previous = serverState.feedback.get(feedback);
         if (ConstructionCrewRules.feedbackDue(previous, now)) {
-            serverState.feedback.put(key, now);
+            serverState.feedback.put(feedback, now);
             level.levelEvent(2001, target, Block.getId(state));
             float pitch = 0.85f + (float) ((target.asLong() & 15L) / 15.0d) * 0.20f;
             level.playSound(null, target, state.getSoundType(level, target, null).getPlaceSound(), SoundSource.BLOCKS,
                     0.85f, pitch);
         }
-        WorkerAssignment assignment = serverState.workers.get(cityId);
+        WorkerAssignment assignment = serverState.workers.get(key);
         if (assignment == null) {
             return;
         }
@@ -105,45 +126,86 @@ public final class ConstructionCrew {
                 + (Math.abs(assignment.worker.getId()) % (MAX_PLACEMENT_GAP - MIN_PLACEMENT_GAP + 1));
     }
 
-    /** 每个城市每个服务端 tick 最多尝试一个真实资源点，成功后才记入库存。 */
-    public static void gather(ServerLevel level, City city, long day, int woodCost, int stoneCost) {
-        if (level == null || city == null || (city.wood >= woodCost && city.stone >= stoneCost)) {
-            return;
+    /** 一城一次外勤。缺料优先，空闲时少量备料、采矿。 */
+    public static boolean gather(ServerLevel level, City city, long day, int woodCost, int stoneCost) {
+        ServerState state = state(level.getServer());
+        GatherState g = state.gather.computeIfAbsent(city.id, ignored -> new GatherState());
+        long now = level.getGameTime();
+        if (g.lastTick == now) return false;
+        g.lastTick = now;
+        boolean urgent = city.wood < woodCost || city.stone < stoneCost;
+        if (g.trip == null) {
+            if (now < g.retry && !(urgent && !g.urgent)) return false;
+            g.urgent = urgent;
+            g.retry = now + HARVEST_RETRY_TICKS;
+            List<SimControl.Point> centers = EntityActivation.centers(level);
+            boolean local = !centers.isEmpty() && near(centers, city.x, city.z);
+            if (!local && !urgent) {
+                g.retry = now + 100;
+                return false;
+            }
+            LevelChunk center = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
+            if (center == null) return false;
+            BlockPos from = new BlockPos(city.x, center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1, city.z);
+            AbstractResident worker = local ? findWorker(level, city.id, from, centers, state, false) : null;
+            if (local && worker == null) {
+                if (!urgent || state.workers.keySet().stream().anyMatch(job -> job.cityId == city.id)) return false;
+                if (com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
+                local = false;
+            }
+            if (state.lastSurvey == now) { g.retry = now + 1; return false; }
+            state.lastSurvey = now;
+            boolean wood = city.wood < (urgent ? woodCost : 12);
+            boolean stone = city.stone < (urgent ? stoneCost : 6);
+            GatherTrip.Kind kind;
+            if (!urgent && ((!wood && !stone) || g.turn % 3 == 2)) kind = GatherTrip.Kind.ORE;
+            else kind = wood && (!stone || g.turn % 2 == 0) ? GatherTrip.Kind.WOOD : GatherTrip.Kind.STONE;
+            g.turn++;
+            BlockPos site = kind == GatherTrip.Kind.ORE ? HarvestSite.findOre(level, city, from, g.avoid)
+                    : HarvestSite.findMaterial(level, city, kind == GatherTrip.Kind.WOOD, from, g.avoid);
+            g.avoid = null;
+            if (site == null) { g.retry = now + (urgent ? 40 : 180); return false; }
+            if (!local && !centers.isEmpty() && near(centers, site.getX(), site.getZ())
+                    && com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) {
+                worker = findWorker(level, city.id, site, centers, state, false);
+                if (worker == null) return false;
+            }
+            BlockPos foot = HarvestSite.approach(level, site, worker == null ? from : worker.blockPosition());
+            if (foot == null) return false;
+            g.trip = new GatherTrip(worker, kind, site, foot, level.getBlockState(site), now);
         }
-        ServerState serverState = state(level.getServer());
-        GatherState gather = serverState.gather.computeIfAbsent(city.id, ignored -> new GatherState());
-        long tick = level.getGameTime();
-        if (gather.lastTick == tick) {
-            return;
+        GatherTrip.Result result = g.trip.advance(level, city, day);
+        if (result == GatherTrip.Result.WORKING) return false;
+        if (result == GatherTrip.Result.FAILED) g.avoid = g.trip.site;
+        g.trip.release();
+        g.trip = null;
+        g.retry = now + (urgent ? 16 : 120);
+        return result == GatherTrip.Result.COLLECTED;
+    }
+
+    static boolean stepAside(ServerLevel level, AbstractResident resident) {
+        ServerState state = STATES.get(level.getServer());
+        if (state == null || resident.onSiteDuty() || resident.isSleeping() || resident.isPassenger()) return false;
+        for (var job : state.workers.values()) {
+            if (job.worker == resident || job.foot == null || job.target == null) continue;
+            BlockPos feet = resident.blockPosition();
+            if (!obstructs(feet, job)) continue;
+            if (resident.hasSimTask() && !obstructs(BlockPos.containing(resident.simTargetX(), feet.getY(), resident.simTargetZ()), job)) return true;
+            for (int i = 0; i < 8; i++) {
+                double angle = (resident.getResidentId() + i) * Math.PI / 4;
+                BlockPos away = feet.offset((int) Math.round(3 * Math.cos(angle)), 0, (int) Math.round(3 * Math.sin(angle)));
+                if (!obstructs(away, job) && HarvestSite.inside(level, away) && HarvestSite.standable(level, away)) {
+                    resident.setSimDestination(away.getX() + 0.5, away.getZ() + 0.5, List.of(), 1);
+                    return true;
+                }
+            }
         }
-        boolean needWood = city.wood < woodCost && tick >= gather.woodRetryTick;
-        boolean needStone = city.stone < stoneCost && tick >= gather.stoneRetryTick;
-        if (!needWood && !needStone) return;
-        gather.lastTick = tick;
-        boolean wood = needWood && (!needStone || gather.nextWood);
-        gather.nextWood = !wood;
-        LevelChunk center = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
-        int y = center == null ? level.getSeaLevel() : center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x, city.z) + 1;
-        BlockPos from = new BlockPos(city.x, y, city.z);
-        BlockPos site = HarvestSite.find(level, city, wood, from);
-        if (site == null) {
-            gather.retryLater(wood, tick);
-            return;
-        }
-        BlockState before = level.getBlockState(site);
-        int amount = HarvestSite.take(level, city, wood, site);
-        if (amount <= 0) {
-            gather.retryLater(wood, tick);
-            return;
-        }
-        if (wood) {
-            city.wood = Math.min(4096, city.wood + amount);
-        } else {
-            city.stone = Math.min(4096, city.stone + amount);
-        }
-        city.lastConstructionCollectionDay = day;
-        level.levelEvent(2001, site, Block.getId(before));
-        level.playSound(null, site, before.getSoundType(level, site, null).getBreakSound(), SoundSource.BLOCKS, 0.7f, 0.95f);
+        return false;
+    }
+
+    private static boolean obstructs(BlockPos feet, WorkerAssignment job) {
+        return feet.distSqr(job.foot) <= 2 || feet.distSqr(job.target) <= 2
+                || feet.distSqr(job.worker.blockPosition()) <= 1;
     }
 
     private static boolean isRealConstruction(ServerLevel level, int cityId, BlockState state) {
@@ -155,7 +217,8 @@ public final class ConstructionCrew {
     }
 
     private static AbstractResident findWorker(ServerLevel level, int cityId, BlockPos target,
-                                               List<SimControl.Point> centers, ServerState serverState) {
+                                               List<SimControl.Point> centers, ServerState serverState, boolean housing) {
+        var plan = housing ? CityBuilder.planOf(level.getServer(), cityId) : null;
         AbstractResident best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
@@ -163,6 +226,10 @@ public final class ConstructionCrew {
                 continue;
             }
             double distance = resident.distanceToSqr(target.getX() + 0.5d, resident.getY(), target.getZ() + 0.5d);
+            var home = homeOf(plan, resident.getResidentId());
+            if (home != null && target.getX() >= home.minX() && target.getX() <= home.maxX()
+                    && target.getZ() >= home.minZ() && target.getZ() <= home.maxZ()) distance -= 65536;
+            if (resident.getResidentId() == serverState.lastBuilder.getOrDefault(cityId, -1)) distance += 65536;
             if (distance < bestDistance) {
                 bestDistance = distance;
                 best = resident;
@@ -171,7 +238,15 @@ public final class ConstructionCrew {
         return best;
     }
 
+    // 住户与回家路线使用同一套分配，房屋数量变化时重新分配。
+    static CityLayout.House homeOf(CityLayout.Plan plan, int residentId) {
+        if (plan == null || plan.houses().isEmpty()) return null;
+        return plan.house(Math.floorMod(residentId - 1, plan.houses().size()));
+    }
+
     private static boolean inUse(AbstractResident candidate, ServerState state) {
+        GatherState gather = state.gather.get(candidate.getCityId());
+        if (gather != null && gather.trip != null && gather.trip.worker == candidate) return true;
         for (WorkerAssignment assignment : state.workers.values()) {
             if (assignment.worker == candidate) {
                 return true;
@@ -205,13 +280,17 @@ public final class ConstructionCrew {
     public static void finishTick(ServerLevel level, boolean running) {
         ServerState state = STATES.get(level.getServer());
         if (state == null) return;
-        List<SimControl.Point> centers = running && !state.workers.isEmpty() ? EntityActivation.centers(level) : List.of();
+        long tick = level.getGameTime();
+        state.gather.entrySet().removeIf(entry -> {
+            GatherState g = entry.getValue();
+            if (running && g.lastTick == tick) return false;
+            if (g.trip != null) g.trip.release();
+            state.lastBuilder.remove(entry.getKey());
+            return true;
+        });
         state.workers.entrySet().removeIf(entry -> {
-            int cityId = entry.getKey();
             AbstractResident worker = entry.getValue().worker;
-            CityBuilder.ConstructionTarget next = centers.isEmpty() ? null : CityBuilder.nextConstruction(level.getServer(), cityId);
-            if (next != null && available(worker, level, cityId, centers)
-                    && near(centers, next.pos().getX() + 0.5d, next.pos().getZ() + 0.5d)) return false;
+            if (running && entry.getValue().lastSeen == tick && worker.canWorkConstruction()) return false;
             worker.clearConstructionDestination();
             return true;
         });
@@ -224,6 +303,7 @@ public final class ConstructionCrew {
         ServerState state = STATES.remove(server);
         if (state != null) {
             state.workers.values().forEach(assignment -> assignment.worker.clearConstructionDestination());
+            state.gather.values().forEach(g -> { if (g.trip != null) g.trip.release(); });
         }
     }
 
@@ -232,15 +312,15 @@ public final class ConstructionCrew {
                 && near(centers, worker.getX(), worker.getZ());
     }
 
-    private static void release(ServerState state, int cityId) {
-        WorkerAssignment assignment = state.workers.remove(cityId);
+    private static void release(ServerState state, Job key) {
+        WorkerAssignment assignment = state.workers.remove(key);
         if (assignment != null) {
             assignment.worker.clearConstructionDestination();
         }
     }
 
     private static boolean near(List<SimControl.Point> centers, double x, double z) {
-        return EntityActivation.distanceSquared(centers, x, z) <= ACTIVE_RADIUS_SQ;
+        return EntityActivation.distanceSquared(centers, x, z) <= activeRadiusSquared();
     }
 
     private static ServerState state(MinecraftServer server) {
@@ -248,7 +328,13 @@ public final class ConstructionCrew {
     }
 
     private static final class ServerState {
-        final Map<Integer, WorkerAssignment> workers = new HashMap<>();
+        long lastSurvey = Long.MIN_VALUE;
+        final Map<Integer, Integer> lastBuilder = new HashMap<>();
+        boolean gathering(int city) {
+            GatherState g = gather.get(city);
+            return g != null && g.trip != null;
+        }
+        final Map<Job, WorkerAssignment> workers = new HashMap<>();
         final Map<FeedbackKey, Long> feedback = new HashMap<>();
         final Map<Integer, GatherState> gather = new HashMap<>();
     }
@@ -259,6 +345,7 @@ public final class ConstructionCrew {
         BlockPos foot;
         boolean arrived;
         long assignedAt;
+        long lastSeen;
         long nextPlacementTick;
 
         WorkerAssignment(AbstractResident worker) {
@@ -268,15 +355,13 @@ public final class ConstructionCrew {
 
     private static final class GatherState {
         long lastTick = Long.MIN_VALUE;
-        long woodRetryTick = Long.MIN_VALUE;
-        long stoneRetryTick = Long.MIN_VALUE;
-        boolean nextWood = true;
-
-        void retryLater(boolean wood, long tick) {
-            if (wood) woodRetryTick = tick + HARVEST_RETRY_TICKS;
-            else stoneRetryTick = tick + HARVEST_RETRY_TICKS;
-        }
+        long retry;
+        int turn;
+        boolean urgent;
+        BlockPos avoid;
+        GatherTrip trip;
     }
 
+    private record Job(int cityId, int house) {}
     private record FeedbackKey(long pos, int stateId) {}
 }

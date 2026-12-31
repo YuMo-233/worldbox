@@ -94,6 +94,14 @@ final class SimStateCodec {
             // v8 之前没有增长余量，record 侧已补 0；坏档也不能让余量超过一天的量。
             city.growthResidue = Math.max(0.0d, Math.min(0.999d, record.growthResidue()));
             city.developmentFocus = record.developmentFocus();
+            if (state.dataVersion >= SimStateRecord.CITY_STOCK_VERSION) {
+                city.wood = record.wood();
+                city.stone = record.stone();
+                city.coal = record.coal();
+                city.iron = record.iron();
+                city.diamond = record.diamond();
+                city.hasSavedMaterials = true;
+            }
             city.pass = SimRules.isPassTile(this.config.terrain(), city.x, city.z);
             this.state.cities.put(city.id, city);
             Polity owner = this.state.polities.get(city.polityId);
@@ -436,7 +444,8 @@ final class SimStateCodec {
             cityRecords.add(new SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
                     city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
-                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta, city.growthResidue, city.developmentFocus));
+                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta, city.growthResidue, city.developmentFocus,
+                    city.wood, city.stone, city.coal, city.iron, city.diamond));
         }
         List<SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(this.state.armies.size());
         for (Army army : this.state.armies.values()) {

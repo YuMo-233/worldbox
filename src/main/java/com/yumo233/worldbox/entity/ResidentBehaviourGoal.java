@@ -71,7 +71,7 @@ public class ResidentBehaviourGoal extends Goal {
     /** 当前正在执行的行为（诊断 / 测试用）。 */
     @Nullable
     private SimControl.Behaviour current;
-    private int restUntil;
+    private boolean travelling;
     private SimControl.Point destination;
     private boolean goingToEat;
 
@@ -98,12 +98,15 @@ public class ResidentBehaviourGoal extends Goal {
 
     @Override
     public void start() {
+        resident.dailyRoutine(true);
+        resident.rest(Math.floorMod(resident.getResidentId() * 37, 100));
         this.tickCounter = 0;
         this.current = null;
     }
 
     @Override
     public void stop() {
+        resident.dailyRoutine(false);
         this.resident.clearSimDestination();
         this.current = null;
     }
@@ -137,18 +140,32 @@ public class ResidentBehaviourGoal extends Goal {
         if (threat != null || resident.hurtTime > 0) {
             resident.interruptConstruction();
             destination = null;
-            restUntil = 0;
-        } else if (resident.tickCount < restUntil) {
+            travelling = false;
+        } else if (resident.onSiteDuty()) {
+            destination = null;
+            travelling = false;
+            return;
+        } else if (ConstructionCrew.stepAside(level, resident)) {
+            destination = null;
+            travelling = true;
+            return;
+        } else if (resident.resting()) {
             return;
         } else if (destination != null && !resident.hasSimTask()) {
             if (resident.distanceToSqr(destination.x(), resident.getY(), destination.z()) < 2.25) {
                 resident.gesture(goingToEat);
                 if (goingToEat) hungerTicks = HUNGER_RESET_TICKS;
-                restUntil = resident.tickCount + (goingToEat ? 30 : 24);
+                resident.rest(goingToEat ? 90 : 120 + resident.getRandom().nextInt(101));
+                travelling = false;
                 destination = null;
                 return;
             }
             destination = null;
+        }
+        if (threat == null && resident.hurtTime == 0 && travelling && !resident.hasSimTask()) {
+            travelling = false;
+            resident.rest(55 + resident.getRandom().nextInt(126));
+            return;
         }
         SimControl.BehaviourState state = snapshot(sim, threat != null);
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
@@ -169,7 +186,7 @@ public class ResidentBehaviourGoal extends Goal {
         boolean hasHome = city != null;
         boolean homeFar = false;
         if (city != null) {
-            SimControl.Point home = sim.residentHomeAnchor(city, this.resident.getResidentId());
+            SimControl.Point home = home(sim, city);
             homeFar = this.resident.distanceToSqr(home.x(), this.resident.getY(), home.z())
                     > HOME_FAR_DISTANCE * HOME_FAR_DISTANCE;
         }
@@ -210,7 +227,7 @@ public class ResidentBehaviourGoal extends Goal {
             }
             case GO_HOME -> {
                 if (city != null) {
-                    SimControl.Point home = sim.residentHomeAnchor(city, this.resident.getResidentId());
+                    SimControl.Point home = home(sim, city);
                     goTo(home.x(), home.z(), WALK_SPEED);
                 }
             }
@@ -232,7 +249,14 @@ public class ResidentBehaviourGoal extends Goal {
         }
     }
 
-    /** 相邻编号分散到工作点周围七格见方的区域。 */
+    private SimControl.Point home(SimControl sim, City city) {
+        var plan = com.yumo233.worldbox.build.CityBuilder.planOf(resident.level().getServer(), city.id);
+        var house = ConstructionCrew.homeOf(plan, resident.getResidentId());
+        if (house == null) return sim.residentHomeAnchor(city, resident.getResidentId());
+        return new SimControl.Point(house.doorX() + 0.5 + house.doorFacing().getStepX() * 2,
+                house.doorZ() + 0.5 + house.doorFacing().getStepZ() * 2);
+    }
+
     // 在工位周围挑一块能容下身体的地面，不把楼梯、门槛和别人的站位当作终点。
     private SimControl.Point station(SimControl.Point center) {
         int id = resident.getResidentId();
@@ -310,7 +334,7 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
-        if (resident.tickCount < restUntil || resident.hasSimTask() || resident.isSleeping()
+        if (resident.resting() || resident.hasSimTask() || resident.isSleeping()
                 || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
             float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
@@ -322,7 +346,7 @@ public class ResidentBehaviourGoal extends Goal {
         if (this.brain.shouldStep(nowTick, random)) {
             double tx = this.resident.getX() + this.brain.pendingDx();
             double tz = this.resident.getZ() + this.brain.pendingDz();
-            this.resident.setSimDestination(tx, tz, List.of(), WALK_SPEED);
+            goTo(tx, tz, WALK_SPEED);
             this.brain.consumeMove();
         }
     }
@@ -338,6 +362,7 @@ public class ResidentBehaviourGoal extends Goal {
 
     private void goTo(double x, double z, double speed) {
         resident.setSimDestination(x, z, List.of(), speed);
+        travelling = resident.hasSimTask();
     }
 
     /** 当前行为（诊断 / 测试用）。 */

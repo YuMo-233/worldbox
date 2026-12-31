@@ -216,7 +216,19 @@ public final class CityBuilder {
         return rec == null ? null : rec.stage();
     }
 
-    /** 采集前用账本保护城市已经铺好的方块。 */
+    /** 在首次自动保存前合并旧库存，即使没有玩家激活施工。 */
+    public static void importLegacyMaterials(MinecraftServer server, SimView sim) {
+        if (!persistenceEnabled) return;
+        for (var snapshot : CityBuildSavedData.get(server).cities()) {
+            City city = sim.city(snapshot.cityId());
+            if (city != null && !city.hasSavedMaterials && snapshot.wood() >= 0 && snapshot.stone() >= 0) {
+                city.wood = snapshot.wood();
+                city.stone = snapshot.stone();
+                city.hasSavedMaterials = true;
+            }
+        }
+    }
+
     public static boolean ownsBlock(MinecraftServer server, BlockPos pos) {
         State state = STATES.get(server);
         return state != null && state.owner.containsKey(pos.asLong());
@@ -972,17 +984,12 @@ public final class CityBuilder {
             CityRecord rec = state.cities.computeIfAbsent(city.id, CityRecord::new);
             rec.attach(city);
             Stage material = rec.materialStage();
-            if (deferHouses && sim.speed() > 0 && material != null && !rec.canAfford(material)
-                    && sim instanceof SimControl) {
-                int wood = city.wood;
-                int stone = city.stone;
-                long day = city.lastConstructionCollectionDay;
-                ConstructionCrew.gather(sandbox, city, sim.day(),
-                        material.woodCost, material.stoneCost);
-                if (wood != city.wood || stone != city.stone || day != city.lastConstructionCollectionDay) {
-                    state.dirty = true;
-                    state.growthDirty = true;
-                }
+            boolean shortfall = material != null && !rec.canAfford(material);
+            if (deferHouses && sim.speed() > 0 && sim instanceof SimControl
+                    && ConstructionCrew.gather(sandbox, city, sim.day(),
+                            shortfall ? material.woodCost : 0, shortfall ? material.stoneCost : 0)) {
+                state.dirty = true;
+                state.growthDirty = true;
             }
         }
         for (int k = 0; k < window.length; k++) {
@@ -1210,6 +1217,8 @@ public final class CityBuilder {
         }
 
         rec.building.clear();
+        rec.secondHome.clear();
+        rec.splitHomes = false;
         int skippedOwner = enqueueAdditions(state, rec, target, plan.placements());
         for (Stage stage : STAGES) {
             if (!rec.building.containsKey(stage)) rec.paidStages &= ~(1 << stage.ordinal());
@@ -1536,8 +1545,35 @@ public final class CityBuilder {
             if (mode == BuildMode.TICK && !rec.canAfford(rec.materialStage())) continue;
             ArrayDeque<Change> changes = rec.building.get(stage);
             int limit = mode == BuildMode.TICK ? Math.min(budget - applied, MAX_GROUNDWORK_PER_CITY_TICK) : budget - applied;
-            applied += drain(level, state, changes, limit, deadline, mode);
+            if (stage == Stage.HOUSE && mode == BuildMode.TICK && !rec.splitHomes) {
+                // 每栋内部仍先地基、后墙顶。第二条队列共用阶段账单和全城每刻预算。
+                rec.splitHomes = true;
+                var byHouse = new LinkedHashMap<Integer, ArrayDeque<Change>>();
+                for (var change : changes) {
+                    int house = rec.plan.placements().get(change.pos).structure();
+                    byHouse.computeIfAbsent(house, ignored -> new ArrayDeque<>()).add(change);
+                }
+                if (byHouse.size() > 1) {
+                    changes.clear();
+                    int lane = 0;
+                    for (var house : byHouse.values()) {
+                        ((lane++ & 1) == 0 ? changes : rec.secondHome).addAll(house);
+                    }
+                }
+            }
+            int used = drain(level, state, changes, limit, deadline, mode);
+            applied += used;
+            if (stage == Stage.HOUSE && !rec.secondHome.isEmpty()) {
+                if (used < limit && System.nanoTime() < deadline) {
+                    applied += drain(level, state, rec.secondHome, limit - used, deadline, mode);
+                }
+                if (changes.isEmpty()) {
+                    changes.addAll(rec.secondHome);
+                    rec.secondHome.clear();
+                }
+            }
             if (changes.isEmpty()) {
+                if (stage == Stage.HOUSE) rec.splitHomes = false;
                 rec.building.remove(stage);
                 rec.paidStages &= ~(1 << stage.ordinal());
                 state.dirty = true;
@@ -1647,7 +1683,9 @@ public final class CityBuilder {
                     continue;
                 }
                 boolean visible = mode == BuildMode.TICK && !change.groundwork;
-                if (visible && !ConstructionCrew.ready(level, rec.cityId, pos.immutable(), change.state)) {
+                int house = visible && change.stage == Stage.HOUSE
+                        ? rec.plan.placements().get(change.pos).structure() : -1;
+                if (visible && !ConstructionCrew.ready(level, rec.cityId, house, pos.immutable(), change.state)) {
                     changes.addFirst(change);
                     break;
                 }
@@ -1674,7 +1712,7 @@ public final class CityBuilder {
                 state.dirty = true;
                 state.growthDirty = true;
                 if (visible) {
-                    ConstructionCrew.placed(level, rec.cityId, pos.immutable(), change.state);
+                    ConstructionCrew.placed(level, rec.cityId, house, pos.immutable(), change.state);
                     break;
                 }
             } else {
@@ -1918,6 +1956,8 @@ public final class CityBuilder {
         int overlapped;
         GrowthGeometry growth;
         long placementRevision;
+        final ArrayDeque<Change> secondHome = new ArrayDeque<>();
+        boolean splitHomes;
         long[] homeBlocks = new long[0];
         int homeCursor;
         final List<Long> missingHomes = new ArrayList<>();
@@ -1938,8 +1978,10 @@ public final class CityBuilder {
         void attach(City city) {
             this.city = city;
             if (savedWood >= 0 && savedStone >= 0) {
-                city.wood = savedWood;
-                city.stone = savedStone;
+                if (!city.hasSavedMaterials) {
+                    city.wood = savedWood;
+                    city.stone = savedStone;
+                }
                 city.lastConstructionCollectionDay = savedCollectionDay;
                 savedWood = -1;
                 savedStone = -1;
@@ -1968,7 +2010,7 @@ public final class CityBuilder {
         }
 
         int queued() {
-            int count = 0;
+            int count = secondHome.size();
             for (ArrayDeque<Change> stage : building.values()) count += stage.size();
             return count;
         }

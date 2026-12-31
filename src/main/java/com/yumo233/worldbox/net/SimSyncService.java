@@ -17,6 +17,7 @@ import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
@@ -100,9 +101,11 @@ public final class SimSyncService {
 
         PlayerView playerView(UUID id, boolean godAllowed) {
             Settings settings = store.forPlayer(id);
+            City city = ownedSelectedCity(cache.simulation, settings, id);
             PlayerView mine = views.get(id);
-            if (mine == null || !mine.matches(settings, godAllowed)) {
-                mine = new PlayerView(personalize(cache.world, settings).withGodAllowed(godAllowed));
+            if (mine == null || !mine.matches(settings, godAllowed) || !mine.matchesStock(city)) {
+                mine = new PlayerView(personalize(cache.world, settings).withGodAllowed(godAllowed)
+                        .withSelectedCityStock(cityStock(city)));
                 views.put(id, mine);
             }
             return mine;
@@ -139,6 +142,15 @@ public final class SimSyncService {
                     && snapshot.armiesOn() == settings.armiesOn && snapshot.territoryBeam() == settings.territoryBeam
                     && snapshot.panel() == settings.panel && snapshot.log() == settings.log
                     && snapshot.godAllowed() == godAllowed;
+        }
+
+        boolean matchesStock(City city) {
+            SimSnapshot.CityStock stock = snapshot.selectedCityStock(snapshot.selectedId());
+            if (city == null || stock == null) {
+                return city == null && stock == null;
+            }
+            return stock.wood() == city.wood && stock.stone() == city.stone && stock.coal() == city.coal
+                    && stock.iron() == city.iron && stock.diamond() == city.diamond;
         }
     }
 
@@ -359,7 +371,26 @@ public final class SimSyncService {
                 : activeResidentInfos(live, residentCenters(sandboxPlayers(server)));
         SimSnapshot world = baseWorld(view, GameService.state(server).phase().ordinal(),
                 godRecents(server), residents, activeCreatureInfos(live));
-        return personalize(world, st).withGodAllowed(player != null && GodPermissions.panelAllowed(server, player));
+        City city = ownedSelectedCity(live, st, player == null ? null : player.getUUID());
+        return personalize(world, st).withGodAllowed(player != null && GodPermissions.panelAllowed(server, player))
+                .withSelectedCityStock(cityStock(city));
+    }
+
+    /** 只读当前选中城，权限以服务端当前绑定的王国为准。 */
+    private static City ownedSelectedCity(SimControl sim, Settings settings, UUID playerId) {
+        if (sim == null || playerId == null || settings.selectedKind != SimSnapshot.SELECT_CITY) {
+            return null;
+        }
+        City city = sim.city(settings.selectedId);
+        if (city == null) {
+            return null;
+        }
+        int self = sim.playerPolityId(playerId.toString());
+        return self > 0 && city.polityId == self && sim.polity(self) != null ? city : null;
+    }
+
+    private static SimSnapshot.CityStock cityStock(City city) {
+        return city == null ? null : new SimSnapshot.CityStock(city.wood, city.stone, city.coal, city.iron, city.diamond);
     }
 
    /** 同一份世界内容，换成这位玩家自己的视图设置（选中 / HUD / 面板 / 图层开关）。 */

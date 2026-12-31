@@ -21,16 +21,16 @@ import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
  * （moddev 的 unitTest 模式会跟 yumoai 撞导出包，见 build.gradle 注释）。这里借真服务端进程的
  * 类路径跑，不碰 {@code SimHost}、不开客户端。</p>
  *
- * <p>钉三件事：同一段 v13 字节，码元解出来的快照和 {@code SimSnapshot.decode} 解出来的一模一样；
+ * <p>钉三件事：同一段 v14 字节，码元解出来的快照和 {@code SimSnapshot.decode} 解出来的一模一样；
  * 码元再编回去与旧字节逐字节相同；{@link SimSnapshotPayload} 的线格式仍是「varint 长度 + 裸字节」。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public class SimSnapshotStreamCodecGameTest {
 
-    /** 带一个王国的 v13 字节字面量，和 {@code SimSnapshotTest} 里那条同源。 */
-    private static final byte[] V13_BYTES = {
-            0x57, 0x42, 0x53, 0x31, 0x0D,                 // MAGIC + VERSION = 13
+    /** 带一个王国的 v14 字节字面量，和 {@code SimSnapshotTest} 里那条同源。 */
+    private static final byte[] V14_BYTES = {
+            0x57, 0x42, 0x53, 0x31, 0x0E,                 // MAGIC + VERSION = 14
             0x03, 0x02,                                   // day = 3, speed = 2
             (byte) 0x80, 0x08,                            // size = 1024
             (byte) 0xAC, 0x02,                            // nextTickInMillis = 300
@@ -54,8 +54,8 @@ public class SimSnapshotStreamCodecGameTest {
 
     @GameTest(template = "empty", timeoutTicks = 200, batch = "g179")
     public static void snapshot_stream_codec_round_trip(GameTestHelper helper) {
-        // 1) 码元解旧字节：字段要落对
-        SimSnapshot viaStream = SimSnapshotStreamCodec.STREAM_CODEC.decode(Unpooled.wrappedBuffer(V13_BYTES));
+        // 1) 码元解金样：字段要落对
+        SimSnapshot viaStream = SimSnapshotStreamCodec.STREAM_CODEC.decode(Unpooled.wrappedBuffer(V14_BYTES));
         check(viaStream.day() == 3L, "day 解错：" + viaStream.day());
         check(viaStream.size() == 1024, "size 解错：" + viaStream.size());
         check(viaStream.marchSpeed() == 7, "marchSpeed 解错：" + viaStream.marchSpeed());
@@ -65,38 +65,38 @@ public class SimSnapshotStreamCodecGameTest {
         check(viaStream.polities().get(0).colorArgb() == 0xFF112233,
                 "王国颜色解错：" + Integer.toHexString(viaStream.polities().get(0).colorArgb()));
 
-        // 2) 码元把同一段字节编回去：与 v13 字节逐字节相同
+        // 2) 码元把同一段字节编回去：与 v14 字节逐字节相同
         ByteBuf out = Unpooled.buffer();
         SimSnapshotStreamCodec.STREAM_CODEC.encode(out, viaStream);
         byte[] reencoded = new byte[out.readableBytes()];
         out.readBytes(reencoded);
         out.release();
-        check(sameBytes(V13_BYTES, reencoded),
-                "码元编回去与 v13 字节不一致：" + hex(reencoded));
+        check(sameBytes(V14_BYTES, reencoded),
+                "码元编回去与 v14 字节不一致：" + hex(reencoded));
 
-        // 3) 码元与 byte[] 那条路必须同源：decode→encode 也等于旧字节
-        check(sameBytes(V13_BYTES, SimSnapshot.decode(V13_BYTES).encode()),
-                "byte[] 路径编回去与 v13 字节不一致");
-        check(sameBytes(V13_BYTES, SimSnapshotStreamCodec.toBytes(viaStream)),
-                "toBytes 与 v13 字节不一致");
-        check(sameBytes(V13_BYTES, SimSnapshotStreamCodec.fromBytes(V13_BYTES).encode()),
-                "fromBytes 走回来与 v13 字节不一致");
+        // 3) 码元与 byte[] 那条路必须同源：decode→encode 也等于金样
+        check(sameBytes(V14_BYTES, SimSnapshot.decode(V14_BYTES).encode()),
+                "byte[] 路径编回去与 v14 字节不一致");
+        check(sameBytes(V14_BYTES, SimSnapshotStreamCodec.toBytes(viaStream)),
+                "toBytes 与 v14 字节不一致");
+        check(sameBytes(V14_BYTES, SimSnapshotStreamCodec.fromBytes(V14_BYTES).encode()),
+                "fromBytes 走回来与 v14 字节不一致");
 
         // 4) 包的线格式还是「varint 长度 + 裸字节」，没被码元改成裸流
         RegistryFriendlyByteBuf buf =
                 new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
-        SimSnapshotPayload.STREAM_CODEC.encode(buf, new SimSnapshotPayload(V13_BYTES));
+        SimSnapshotPayload.STREAM_CODEC.encode(buf, new SimSnapshotPayload(V14_BYTES));
         byte[] wire = new byte[buf.readableBytes()];
         buf.getBytes(buf.readerIndex(), wire);
-        check(wire.length == V13_BYTES.length + 1, "包的线长度多了或少了字节：" + wire.length);
-        check(wire[0] == (byte) V13_BYTES.length, "长度前缀不对：" + wire[0]);
-        byte[] body = new byte[V13_BYTES.length];
+        check(wire.length == V14_BYTES.length + 1, "包的线长度多了或少了字节：" + wire.length);
+        check(wire[0] == (byte) V14_BYTES.length, "长度前缀不对：" + wire[0]);
+        byte[] body = new byte[V14_BYTES.length];
         System.arraycopy(wire, 1, body, 0, body.length);
-        check(sameBytes(V13_BYTES, body), "包体与 v13 字节不一致：" + hex(body));
+        check(sameBytes(V14_BYTES, body), "包体与 v14 字节不一致：" + hex(body));
         SimSnapshotPayload back = SimSnapshotPayload.STREAM_CODEC.decode(buf);
-        check(sameBytes(V13_BYTES, back.data()), "包解回来的字节与发出去的不一致");
-        check(sameBytes(V13_BYTES, SimSnapshotStreamCodec.fromBytes(back.data()).encode()),
-                "收包侧解出来的快照编回去与 v13 字节不一致");
+        check(sameBytes(V14_BYTES, back.data()), "包解回来的字节与发出去的不一致");
+        check(sameBytes(V14_BYTES, SimSnapshotStreamCodec.fromBytes(back.data()).encode()),
+                "收包侧解出来的快照编回去与 v14 字节不一致");
 
         System.out.println("[snapshot-codec] snapshot_stream_codec_round_trip ok");
         helper.succeed();

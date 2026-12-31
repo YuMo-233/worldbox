@@ -200,12 +200,15 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     /** 客户端渲染器使用的瞬时施工方块状态。 */
     public BlockState getConstructionHeldState() {
-        return Block.stateById(this.entityData.get(DATA_CONSTRUCTION_BLOCK));
+        return Block.stateById(Math.max(0, entityData.get(DATA_CONSTRUCTION_BLOCK)));
     }
 
     /** 让原版 ItemInHandLayer 读取瞬时施工方块，不把它伪装成居民库存。 */
     @Override
     public ItemStack getMainHandItem() {
+        int held = entityData.get(DATA_CONSTRUCTION_BLOCK);
+        if (held < 0) return new ItemStack(held == -1 ? net.minecraft.world.item.Items.STONE_AXE
+                : net.minecraft.world.item.Items.STONE_PICKAXE);
         BlockState state = getConstructionHeldState();
         return state.isAir() || state.getBlock().asItem() == net.minecraft.world.item.Items.AIR
                 ? ItemStack.EMPTY : new ItemStack(state.getBlock().asItem());
@@ -280,13 +283,32 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     /** 行为层是否正握着位移目标：{@code setSimDestination} 置位、{@code clearSimDestination} 清零。 */
+    private boolean dailyRoutine;
+    private int restingUntil;
+    private boolean fleeing;
+
+    void dailyRoutine(boolean enabled) { dailyRoutine = enabled; }
+
+    void rest(int ticks) {
+        restingUntil = tickCount + ticks;
+        clearSimDestination();
+    }
+
+    boolean resting() { return tickCount < restingUntil; }
+
+    boolean onSiteDuty() { return constructionFoot != null; }
+
+    void holdTool(boolean axe) {
+        entityData.set(DATA_CONSTRUCTION_BLOCK, axe ? -1 : -2);
+    }
+
     private boolean behaviourDriving;
     private BlockPos constructionFoot;
     private int constructionInterruptedUntil;
 
     boolean canWorkConstruction() {
         return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
-                && tickCount >= constructionInterruptedUntil;
+                && getDuty() == ResidentDuty.CITIZEN && getTarget() == null && tickCount >= constructionInterruptedUntil;
     }
 
     void setConstructionDestination(BlockPos feet) {
@@ -314,6 +336,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     @Override
     public void setSimDestination(double x, double z, java.util.List<SimControl.Point> path, double speed) {
         if (constructionFoot != null) return;
+        fleeing = speed > 1.2;
         walkTo(x, z, speed);
         behaviourDriving = hasSimTarget();
     }
@@ -338,7 +361,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     protected double navigationSpeed() {
-        return getRaceProfile().usesPlayerSkin() ? 3.0 : 1.25;
+        double pace = constructionFoot != null ? 0.163 : fleeing ? 0.255 : 0.136;
+        return pace / getRaceProfile().movementSpeed();
     }
 
     @Override
@@ -348,6 +372,6 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     public void setFallbackTargetIfIdle(double x, double z) {
-        if (constructionFoot == null && !behaviourDriving) setSimTarget(x, z);
+        if (!dailyRoutine && constructionFoot == null && !behaviourDriving) setSimTarget(x, z);
     }
 }

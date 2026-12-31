@@ -75,9 +75,18 @@ public final class City {
     public double growthResidue = 0.0d;
     public DevelopmentFocus developmentFocus = DevelopmentFocus.BALANCED;
 
+    static final int INITIAL_WOOD = 1;
+    static final int INITIAL_STONE = 1;
+
     /** 施工库存，按城市对象持有并随城市快照复制。 */
-    public int wood = 1;
-    public int stone = 1;
+    public int wood = INITIAL_WOOD;
+    public int stone = INITIAL_STONE;
+    public int coal = 0;
+    public int iron = 0;
+    public int diamond = 0;
+
+    /** 模拟读档已恢复库存，建造账本只需为旧档补木石。 */
+    public boolean hasSavedMaterials;
 
     /** 最近一次按模拟日采集施工材料的日期。 */
     public long lastConstructionCollectionDay = Long.MIN_VALUE;
@@ -123,6 +132,10 @@ public final class City {
         this.developmentFocus = other.developmentFocus;
         this.wood = other.wood;
         this.stone = other.stone;
+        this.coal = other.coal;
+        this.iron = other.iron;
+        this.diamond = other.diamond;
+        this.hasSavedMaterials = other.hasSavedMaterials;
         this.lastConstructionCollectionDay = other.lastConstructionCollectionDay;
     }
 

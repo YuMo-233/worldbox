@@ -187,6 +187,7 @@ final class DayLedger {
         int techInterval = harvest.resources().techIntervalDays(SimRules.techDaysPerPoint(city.happiness));
         if (cityAge > 0L && cityAge % techInterval == 0L) {
             city.tech = Math.min(techCap, city.tech + 1);
+            useResearchMaterials(city, techCap);
         } else if (cityAge > 0L && techInterval > 1 && city.tech < techCap
                 && city.developmentFocus == DevelopmentFocus.RESEARCH && cityAge % techInterval == techInterval / 2
                 && city.food - CityGrowth.seedReserve(city.population) >= city.population) {
@@ -212,5 +213,18 @@ final class DayLedger {
         this.sim.syncDuties(city);
     }
 
-void notePopulationMilestones(SandboxSim sim, City city, int populationBefore) { for (int milestone : sim.POPULATION_MILESTONES) { if (populationBefore < milestone && city.population >= milestone) { sim.emit(SimEventKind.POPULATION_MILESTONE, city.polityId, 0, city.x, city.z, SimEvent.KEY_POPULATION_MILESTONE, city.name, milestone); } } }
+    // 封顶时不再消耗，每轮正常研究最多用一批矿材。
+    static void useResearchMaterials(City city, int cap) {
+        if (city.tech >= cap) return;
+        if (city.diamond > 0 && cap - city.tech >= 3) {
+            city.diamond--;
+            city.tech += 3;
+        } else if (city.coal > 0 && city.iron > 0) {
+            city.coal--;
+            city.iron--;
+            city.tech++;
+        }
+    }
+
+    void notePopulationMilestones(SandboxSim sim, City city, int populationBefore) { for (int milestone : sim.POPULATION_MILESTONES) { if (populationBefore < milestone && city.population >= milestone) { sim.emit(SimEventKind.POPULATION_MILESTONE, city.polityId, 0, city.x, city.z, SimEvent.KEY_POPULATION_MILESTONE, city.name, milestone); } } }
 }

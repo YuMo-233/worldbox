@@ -118,11 +118,19 @@ body.ya-screen #wb-value-0, body.ya-screen #wb-value-1, body.ya-screen #wb-value
 }
 body.ya-screen #wb-value-1 { color: var(--ya-bubble-self-edge); }
 body.ya-screen #wb-value-2 { color: var(--ya-navy); }
+body.ya-screen #wb-city-stock {
+    display: flex; flex-direction: column; gap: 4px;
+    color: var(--ore-ink-muted); font-size: 13px; line-height: 17px;
+}
+body.ya-screen #wb-stock-items { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px 8px; }
+body.ya-screen #wb-stock-items .wb-stock-value { font-size: 14px; color: var(--ore-ink); }
+body.ya-screen #wb-stock-items .wb-stock-item { display: flex; flex-direction: row; gap: 4px; white-space: nowrap; }
 body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 22px; font-weight: bold; white-space: pre-wrap; }
 body.ya-screen #wb-evidence { display: flex; flex-direction: column; gap: 9px; }
 body.ya-screen .wb-detail { flex: 0 0 auto; padding-left: 8px; border-left: 2px solid var(--ore-edge); white-space: pre-wrap; line-height: 19px; }
 body.ya-screen #wb-response #wb-relief.wb-off, body.ya-screen #wb-side .wb-off, body.ya-screen #wb-side img.wb-off, body.ya-screen #wb-side .wb-stat img.wb-off,
-body.ya-screen #wb-response.wb-off, body.ya-screen #wb-response button.wb-off, body.ya-screen #wb-facts.wb-off, body.ya-screen #wb-evidence.wb-off { display: none; }
+body.ya-screen #wb-response.wb-off, body.ya-screen #wb-response button.wb-off, body.ya-screen #wb-facts.wb-off,
+body.ya-screen #wb-city-stock.wb-off, body.ya-screen #wb-evidence.wb-off { display: none; }
 @media (max-width: 563px) {
     body.ya-screen #wb-heading { display: none; }
     body.ya-screen #wb-brief { gap: 6px; padding: 6px 10px; }

@@ -17,6 +17,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 /** 只在沙盘的 V 键窗口内挂接奏报。翻阅只读快照，不会消耗模型请求或动用军队。 */
 public final class CouncilPanel {
     private static final String[] TOPICS = {"overview", "supply", "defense"};
+    private static final String[] STOCK_RESOURCES = {"wood", "stone", "coal", "iron", "diamond"};
     private static CouncilPanel open;
 
     private final Document doc;
@@ -103,6 +104,16 @@ public final class CouncilPanel {
                 icon(cell, new String[]{"population", "food", "troops"}[i]);
                 add(cell, "span", "wb-caption-" + i);
                 add(cell, "span", "wb-value-" + i);
+            }
+            Element stock = add(sheet, "div", "wb-city-stock");
+            stock.getClassList().add("wb-off");
+            add(stock, "div", "wb-stock-title").setTextContent(tr("stock"));
+            Element stockItems = add(stock, "div", "wb-stock-items");
+            for (String resource : STOCK_RESOURCES) {
+                Element item = add(stockItems, "span", "wb-stock-" + resource);
+                item.getClassList().add("wb-stock-item");
+                add(item, "span", "wb-stock-label-" + resource).setTextContent(tr("stock." + resource));
+                add(item, "span", "wb-stock-value-" + resource).getClassList().add("wb-stock-value");
             }
             add(sheet, "div", "wb-verdict");
             Element actions = add(sheet, "div", "wb-response");
@@ -198,6 +209,7 @@ public final class CouncilPanel {
         visible("wb-response", report != null && snapshot != null);
         boolean special = site != null && page == 0 || army != null && page != 1 && report == null
                 && !(page == 2 && !alerts.isEmpty());
+        cityStock(page == 0 && !special && city != null ? snapshot.selectedCityStock(focus) : null);
         visible("wb-facts", snapshot != null || special);
         for (int i = 0; i < 3; i++) visible("wb-stat-" + i + "-icon", !special);
         if (report != null && snapshot != null) {
@@ -287,6 +299,16 @@ public final class CouncilPanel {
     private void metric(int index, String label, long value) {
         text("wb-caption-" + index, label);
         text("wb-value-" + index, Long.toString(value));
+    }
+
+    private void cityStock(SimSnapshot.CityStock stock) {
+        visible("wb-city-stock", stock != null);
+        if (stock == null) return;
+        text("wb-stock-value-wood", Integer.toString(stock.wood()));
+        text("wb-stock-value-stone", Integer.toString(stock.stone()));
+        text("wb-stock-value-coal", Integer.toString(stock.coal()));
+        text("wb-stock-value-iron", Integer.toString(stock.iron()));
+        text("wb-stock-value-diamond", Integer.toString(stock.diamond()));
     }
 
     private void facts(SimSnapshot snapshot, int self, SimSnapshot.CityInfo focus) {

@@ -23,6 +23,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+import com.yumo233.worldbox.worldgen.SandboxSurfaceOres;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -65,8 +66,8 @@ public final class HarvestSite {
     public static BlockPos find(ServerLevel level, City city, boolean wood, BlockPos from) {
         if (!SandboxDimension.isSandbox(level) || city == null || from == null) return null;
         Survey survey = new Survey(level, city);
-        if (wood) return findTree(survey, from);
-        return findStone(survey, from);
+        if (wood) return findTree(survey, from, null);
+        return findStone(survey, from, null);
     }
 
     /** 二次检查成功后才采集。木材按移除的原木数入账，石料取自裸岩或有冷却的露天料点。 */
@@ -138,7 +139,12 @@ public final class HarvestSite {
         return best;
     }
 
-    private static BlockPos findTree(Survey survey, BlockPos from) {
+    static BlockPos findMaterial(ServerLevel level, City city, boolean wood, BlockPos from, BlockPos avoid) {
+        Survey survey = new Survey(level, city);
+        return wood ? findTree(survey, from, avoid) : findStone(survey, from, avoid);
+    }
+
+    private static BlockPos findTree(Survey survey, BlockPos from, BlockPos avoid) {
         Set<BlockPos> candidates = new HashSet<>();
         for (int cx = (from.getX() - SEARCH_RADIUS) >> 4; cx <= (from.getX() + SEARCH_RADIUS) >> 4; cx++) {
             for (int cz = (from.getZ() - SEARCH_RADIUS) >> 4; cz <= (from.getZ() + SEARCH_RADIUS) >> 4; cz++) {
@@ -156,7 +162,7 @@ public final class HarvestSite {
         }
         return candidates.stream().sorted(Comparator.comparingDouble((BlockPos pos) -> from.distSqr(pos))
                         .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
-                .filter(pos -> rawLog(state(survey.level, pos)) && survey.unclaimed(pos))
+                .filter(pos -> !pos.equals(avoid) && rawLog(state(survey.level, pos)) && survey.unclaimed(pos))
                 .limit(MAX_TREE_CHECKS)
                 .filter(pos -> approach(survey.level, pos, from) != null && !tree(survey, pos).isEmpty())
                 .findFirst().orElse(null);
@@ -220,7 +226,48 @@ public final class HarvestSite {
                     && !state.getValue(LeavesBlock.PERSISTENT)));
     }
 
-    private static BlockPos findStone(Survey survey, BlockPos from) {
+    static BlockPos findOre(ServerLevel level, City city, BlockPos from, BlockPos avoid) {
+        if (!(level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator)
+                || generator.boardTerrain() == null) return null;
+        Survey survey = new Survey(level, city);
+        BlockPos best = null;
+        double score = Double.MAX_VALUE;
+        for (int cx = (city.x - SEARCH_RADIUS) >> 4; cx <= (city.x + SEARCH_RADIUS) >> 4; cx++) {
+            for (int cz = (city.z - SEARCH_RADIUS) >> 4; cz <= (city.z + SEARCH_RADIUS) >> 4; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) continue;
+                var vein = SandboxSurfaceOres.candidateInChunk(generator.boardTerrain(), cx, cz);
+                if (vein.isEmpty()) continue;
+                for (var block : vein.get().blocks()) {
+                    BlockPos pos = new BlockPos(block.x(), block.y(), block.z());
+                    if (pos.equals(avoid) || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS) continue;
+                    BlockState actual = state(level, pos);
+                    int stored = actual.is(Blocks.COAL_ORE) ? city.coal : actual.is(Blocks.IRON_ORE) ? city.iron
+                            : actual.is(Blocks.DIAMOND_ORE) ? city.diamond : Integer.MAX_VALUE;
+                    double cost = pos.distSqr(from) + stored * 128.0;
+                    if (stored >= 16 || cost >= score || !survey.unclaimed(pos) || !isAir(state(level, pos.above()))
+                            || approach(level, pos, from) == null) continue;
+                    score = cost;
+                    best = pos;
+                }
+            }
+        }
+        return best;
+    }
+
+    // 顶层矿石变成母岩，不挖坑。只在真实替换成功时返回产量。
+    static int mine(ServerLevel level, City city, BlockPos pos, BlockState expected) {
+        if (!SandboxDimension.isSandbox(level) || !inside(level, pos) || state(level, pos) != expected
+                || !(expected.is(Blocks.COAL_ORE) || expected.is(Blocks.IRON_ORE) || expected.is(Blocks.DIAMOND_ORE))
+                || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS || !isAir(state(level, pos.above()))
+                || approach(level, pos, pos) == null) return 0;
+        Survey survey = new Survey(level, city);
+        if (!survey.unclaimed(pos) || !survey.naturalSurface(pos)
+                || !level.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
+        OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
+        return 1;
+    }
+
+    private static BlockPos findStone(Survey survey, BlockPos from, BlockPos avoid) {
         BlockPos exposed = null;
         BlockPos ground = null;
         BlockPos flattened = null;
@@ -237,7 +284,7 @@ public final class HarvestSite {
                     if (chunk == null) continue;
                     // 区块高度是表面实心格；只有 Level#getHeight 才返回它上面一格。
                     BlockPos pos = new BlockPos(x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15), z);
-                    if (!inside(survey.level, pos) || horizontalDistance(survey.city.x, survey.city.z, pos) > SEARCH_RADIUS * 2
+                    if (pos.equals(avoid) || !inside(survey.level, pos) || horizontalDistance(survey.city.x, survey.city.z, pos) > SEARCH_RADIUS * 2
                             || !survey.unclaimed(pos)) continue;
                     if (looseRock(survey, pos) && approach(survey.level, pos, from) != null) return pos;
                     if (!survey.ledger.ready(survey.city.id, pos, now)) continue;
@@ -251,7 +298,7 @@ public final class HarvestSite {
             }
         }
         for (BlockPos mouth : survey.mines) {
-            if (horizontalDistance(from.getX(), from.getZ(), mouth) <= SEARCH_RADIUS
+            if (!mouth.equals(avoid) && horizontalDistance(from.getX(), from.getZ(), mouth) <= SEARCH_RADIUS
                     && survey.ledger.ready(survey.city.id, mouth, now) && mineMouth(survey, mouth)
                     && approach(survey.level, mouth, from) != null) return mouth;
         }

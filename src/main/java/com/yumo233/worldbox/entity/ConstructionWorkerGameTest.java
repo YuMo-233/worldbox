@@ -3,6 +3,9 @@ package com.yumo233.worldbox.entity;
 import java.util.List;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.City;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -15,6 +18,119 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class ConstructionWorkerGameTest {
     private ConstructionWorkerGameTest() {}
+
+    @GameTest(template = "empty", timeoutTicks = 200, batch = "two_home_crews")
+    public static void two_crews_wait_for_bystanders(GameTestHelper helper) {
+        var level = com.yumo233.worldbox.gametest.SandboxLevelFixture.get(helper.getLevel().getServer());
+        int center = SandboxParams.get().size() / 2;
+        int chunk = center >> 4;
+        boolean force = level.setChunkForced(chunk, chunk, true);
+        level.getChunk(chunk, chunk);
+        helper.runAfterDelay(8, () -> {
+            try {
+                checkSites(helper, level, center);
+            } finally {
+                if (force) level.setChunkForced(chunk, chunk, false);
+            }
+        });
+    }
+
+    private static void checkSites(GameTestHelper helper, net.minecraft.server.level.ServerLevel level, int center) {
+        BlockPos base = new BlockPos(center, 155, center);
+        var centers = List.of(new com.yumo233.worldbox.sim.SimControl.Point(center, center));
+        var plank = Blocks.OAK_PLANKS.defaultBlockState();
+        var a = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+        var b = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+        var passer = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+        var floor = new java.util.HashMap<BlockPos, net.minecraft.world.level.block.state.BlockState>();
+        try {
+            for (BlockPos p : BlockPos.betweenClosed(base.offset(-5, -1, -5), base.offset(12, -1, 5))) {
+                floor.put(p.immutable(), level.getBlockState(p));
+                level.setBlock(p, Blocks.STONE.defaultBlockState(), 2);
+            }
+            int id = 700;
+            for (var person : List.of(a, b, passer)) {
+                person.setCityId(person == passer ? 92 : 91);
+                person.setResidentId(id++);
+                person.setPos(center + (person == a ? -0.5 : person == b ? 9.5 : 0.5), 155, center + 0.5);
+                helper.assertTrue(level.addFreshEntity(person), "测试居民入场");
+            }
+            helper.assertTrue(ResidentEntityService.residentsIn(level).containsAll(List.of(a, b, passer)), "三名居民应进入激活区块");
+            helper.assertTrue(!ConstructionCrew.assign(level, 91, 1, base, plank, centers), "路人占位时不能落块");
+            ConstructionCrew.assign(level, 91, 2, base.east(8), plank, centers);
+            helper.assertTrue(a.onSiteDuty() && b.onSiteDuty() && !passer.onSiteDuty(), "两栋不同工人且不征用外城路人");
+            helper.assertTrue(ConstructionCrew.stepAside(level, passer) && passer.hasSimTarget(), "路人应主动离开工位");
+            passer.setPos(center + 4.5, 155, center + 3.5);
+            helper.assertTrue(ConstructionCrew.assign(level, 91, 1, base, plank, centers), "让路后恢复施工");
+            ConstructionCrew.finishTick(level, false);
+            helper.assertTrue(!a.onSiteDuty() && !b.onSiteDuty(), "暂停释放两个施工人选");
+            a.dailyRoutine(true);
+            a.rest(120);
+            a.setFallbackTargetIfIdle(center + 10, center);
+            helper.assertTrue(a.resting() && !a.hasSimTarget(), "名册更新不打断休息");
+        } finally {
+            ConstructionCrew.reset(level.getServer());
+            a.discard(); b.discard(); passer.discard();
+            floor.forEach((pos, block) -> level.setBlock(pos, block, 2));
+        }
+        helper.succeed();
+    }
+
+
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "worker_ore")
+    public static void real_ore_requires_a_worker_and_cannot_be_mined_twice(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var previous = SandboxParams.get();
+        SandboxParams.set(new SandboxParams(512));
+        try {
+            SandboxLevels.rebuild(server, 44620261210L);
+            var level = SandboxLevels.level(server);
+            var city = new City(83, 1, 256, 256, "矿场", 25, 120, 80, 0, 1L);
+            BlockPos origin = new BlockPos(256, 75, 256);
+            for (int x = 13; x <= 19; x++) for (int z = 13; z <= 19; z++) {
+                level.getChunk(x, z);
+                com.yumo233.worldbox.sandbox.SandboxTreeIndex.queueChunk(level, new net.minecraft.world.level.ChunkPos(x, z));
+            }
+            BlockPos site = HarvestSite.findOre(level, city, origin, null);
+            helper.assertTrue(site != null, "新棋盘真实装饰后应能找到露天矿");
+            var before = level.getBlockState(site);
+            BlockPos foot = HarvestSite.approach(level, site, origin);
+            var miner = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+            miner.setCityId(city.id);
+            miner.setResidentId(501);
+            miner.setPos(256, 75, 256);
+            GatherTrip trip = new GatherTrip(miner, GatherTrip.Kind.ORE, site, foot, before, level.getGameTime());
+            for (int i = 0; i < 60; i++) trip.advance(level, city, 1);
+            helper.assertTrue(miner.getMainHandItem().is(net.minecraft.world.item.Items.STONE_PICKAXE)
+                    && level.getBlockState(site) == before && city.coal + city.iron + city.diamond == 0,
+                    "赶路期间应拿镐但不得提前入库");
+            miner.setPos(foot.getX() + 0.5, foot.getY(), foot.getZ() + 0.5);
+            for (int i = 0; i < 50; i++) trip.advance(level, city, 1);
+            helper.assertTrue(level.getBlockState(site).is(Blocks.STONE) && city.coal + city.iron + city.diamond == 1,
+                    "工人到场后应实际采掉一个矿并入库");
+            helper.assertTrue(trip.advance(level, city, 1) == GatherTrip.Result.FAILED && city.coal + city.iron + city.diamond == 1,
+                    "已采的矿不能重复产出");
+            trip.release();
+            helper.assertTrue(!miner.hasSimTask() && miner.getMainHandItem().isEmpty(), "采完放下工具");
+            for (int i = 0; i < 8; i++) com.yumo233.worldbox.sandbox.SandboxTreeIndex.processPending();
+            var tree = HarvestSite.find(level, city, true, origin);
+            helper.assertTrue(tree != null, "原生森林应有能采伐的树");
+            var stand = HarvestSite.approach(level, tree, origin);
+            int wood = city.wood;
+            var chop = new GatherTrip(miner, GatherTrip.Kind.WOOD, tree, stand, level.getBlockState(tree), level.getGameTime());
+            miner.setPos(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+            for (int i = 0; i < 39; i++) chop.advance(level, city, 1);
+            helper.assertTrue(city.wood == wood && miner.getMainHandItem().is(net.minecraft.world.item.Items.STONE_AXE), "挥斧时不预付木料");
+            helper.assertTrue(chop.advance(level, city, 1) == GatherTrip.Result.COLLECTED
+                    && city.wood > wood && level.getBlockState(tree).isAir(), "原树消失且木料入库");
+            chop.release();
+        } finally {
+            SandboxParams.set(previous);
+            SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
+        }
+        helper.succeed();
+    }
+
 
     @GameTest(template = "empty", timeoutTicks = 100, batch = "housing_worker")
     public static void walking_and_fallback_leave_the_construction_destination_in_place(GameTestHelper helper) {

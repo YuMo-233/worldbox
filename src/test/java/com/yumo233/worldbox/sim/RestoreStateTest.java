@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -87,6 +88,60 @@ class RestoreStateTest {
             assertEquals(city.troops, other.troops, "城的驻军存档值要保住");
             assertEquals(city.foundedDay, other.foundedDay);
         }
+    }
+
+    @Test
+    void city_materials_survive_snapshot_and_save_round_trip() {
+        SandboxSim original = fresh();
+        int polityId = original.foundPolity("甲", 0xFF112233);
+        int cityId = original.foundCityForce(polityId, 100, 100, 60, "一城");
+        City city = original.city(cityId);
+        assertEquals(List.of(1, 1, 0, 0, 0), materials(city));
+        assertFalse(city.hasSavedMaterials);
+
+        city.wood = 0;
+        city.stone = 21;
+        city.coal = 13;
+        city.iron = 8;
+        city.diamond = 5;
+        List<Integer> expected = List.of(0, 21, 13, 8, 5);
+        City snapshot = original.snapshot().city(cityId);
+        assertEquals(expected, materials(snapshot));
+        assertFalse(snapshot.hasSavedMaterials);
+
+        SandboxSim restored = fresh();
+        restored.restoreState(SimStateRecord.decode(original.currentState().encode()));
+        assertEquals(expected, materials(restored.city(cityId)));
+        assertTrue(restored.city(cityId).hasSavedMaterials);
+        assertTrue(restored.snapshot().city(cityId).hasSavedMaterials);
+    }
+
+    @Test
+    void v17_sim_save_defaults_missing_city_materials() {
+        SandboxSim original = populated();
+        City city = original.cities().iterator().next();
+        city.wood = 21;
+        city.stone = 13;
+        city.coal = 8;
+        city.iron = 5;
+        city.diamond = 3;
+
+        SimStateRecord legacy = original.currentState();
+        legacy.dataVersion = 17;
+        SimStateRecord decoded = SimStateRecord.decode(legacy.encode());
+        assertEquals(17, decoded.dataVersion);
+        assertEquals(legacy.armies, decoded.armies);
+
+        SandboxSim restored = fresh();
+        restored.restoreState(decoded);
+        for (City restoredCity : restored.cities()) {
+            assertEquals(List.of(1, 1, 0, 0, 0), materials(restoredCity));
+            assertFalse(restoredCity.hasSavedMaterials);
+        }
+    }
+
+    private static List<Integer> materials(City city) {
+        return List.of(city.wood, city.stone, city.coal, city.iron, city.diamond);
     }
 
     @Test
