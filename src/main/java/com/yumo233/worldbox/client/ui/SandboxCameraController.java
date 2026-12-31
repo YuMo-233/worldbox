@@ -367,7 +367,8 @@ public final class SandboxCameraController {
         double yaw = player.getYRot();
         CameraDragMath.GroundDelta delta = CameraDragMath.pan(dxPixels, dyPixels, perPixel, pitch, yaw);
         player.setPos(player.getX() + delta.dx(), player.getY(), player.getZ() + delta.dz());
-        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+        if (!LOGGER.isDebugEnabled()) return;
+        LOGGER.debug("[worldbox] {}", String.format(Locale.ROOT,
                 "拖拽平移 dx=%.1f dy=%.1f worldPerPixel=%.4f m11反解(非世界投影,仅参考)=%.4f 半高=%.2f fov=%.2f"
                         + " 世界位移=(%.2f,%.2f) 相机XZ=(%.2f,%.2f) 视角段=%s",
                 dxPixels, dyPixels, delta.worldPerPixel(), m11PerPixel, halfHeight, fovY,

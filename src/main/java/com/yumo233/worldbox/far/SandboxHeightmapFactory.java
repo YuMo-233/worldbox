@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.far;
 
+import java.util.Map;
+import java.util.WeakHashMap;
+
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
@@ -41,24 +44,39 @@ public final class SandboxHeightmapFactory {
     private static final int PROBE_Y1 = 96;
     /** 生成器设置没读到时按原版默认的 4 走。 */
     private static final int DEFAULT_CELL_WIDTH = 4;
+    private static final Map<ServerLevel, BaseMap> BASE_MAPS = new WeakHashMap<>();
 
     private SandboxHeightmapFactory() {}
 
-    /** 用世界自己的生成器算一张 {@code size × size} 的高度图。 */
+    /** 供远景发包使用，基础图上附带当前群系色。 */
     public static SandboxHeightmap build(ServerLevel level, int size, int seaLevel) {
-        ChunkGenerator generator = level.getChunkSource().getGenerator();
-        SandboxHeightmap map;
-        if (generator instanceof SandboxChunkGenerator sandbox && sandbox.boardTerrain() != null) {
-            map = build(sandbox.boardTerrain());
-        } else {
-            map = buildFromDensity(level, generator, size, seaLevel);
-        }
+        SandboxHeightmap map = baseMap(level, size, seaLevel);
         SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(level, map);
         if (sample != null) {
             map = map.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
         }
         return map;
     }
+
+    /** 同一层共用生成器地表。群系色、城市地坪和雕塑由各调用方读取或叠加。 */
+    public static synchronized SandboxHeightmap baseMap(ServerLevel level, int size, int seaLevel) {
+        var chunks = level.getChunkSource();
+        ChunkGenerator generator = chunks.getGenerator();
+        SandboxBoardTerrain board = generator instanceof SandboxChunkGenerator sandbox ? sandbox.boardTerrain() : null;
+        // 旧存档的生成器可能在同一层内换种。使用当前噪声状态的身份区分地形版本。
+        RandomState random = board == null ? SandboxChunkGenerator.randomStateFor(level, chunks.randomState()) : null;
+        Object terrain = board == null ? random : board;
+        BaseMap cached = BASE_MAPS.get(level);
+        if (cached != null && cached.terrain() == terrain && cached.size() == size && cached.seaLevel() == seaLevel) {
+            return cached.map();
+        }
+
+        SandboxHeightmap map = board == null ? buildFromDensity(generator, random, size, seaLevel) : build(board);
+        BASE_MAPS.put(level, new BaseMap(terrain, size, seaLevel, map));
+        return map;
+    }
+
+    private record BaseMap(Object terrain, int size, int seaLevel, SandboxHeightmap map) {}
 
     private static SandboxHeightmap build(SandboxBoardTerrain terrain) {
         int size = terrain.size();
@@ -75,12 +93,8 @@ public final class SandboxHeightmapFactory {
         return new SandboxHeightmap(size, SandboxParams.SEA_LEVEL, topSolid, colors, new byte[size * size]);
     }
 
-    private static SandboxHeightmap buildFromDensity(ServerLevel level, ChunkGenerator generator, int size, int seaLevel) {
-        // 沙盘生成器钉过对局种子，地形噪波就跟那份种子走（见 SandboxChunkGenerator#setGameSeed），
-        // 不再是服务器世界种子；没钉过就照旧用 ChunkMap 按世界种子建的那份。
-        // 必须问生成器拿，不能自己另建 RandomState，否则高度图和真方块会对不上。
-        RandomState randomState = SandboxChunkGenerator.randomStateFor(
-                level, level.getChunkSource().randomState());
+    private static SandboxHeightmap buildFromDensity(ChunkGenerator generator, RandomState randomState,
+                                                     int size, int seaLevel) {
         int cellWidth = DEFAULT_CELL_WIDTH;
         boolean aquifers = false;
         if (generator instanceof NoiseBasedChunkGenerator noiseGenerator) {

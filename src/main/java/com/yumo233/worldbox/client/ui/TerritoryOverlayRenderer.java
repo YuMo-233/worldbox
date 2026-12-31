@@ -92,9 +92,8 @@ public final class TerritoryOverlayRenderer {
      */
     public static final float MIN_LINE_OPACITY = 0.62F;
 
+    private static final TerritoryMeshBuild BUILD = new TerritoryMeshBuild();
     private static MeshUploader.MeshHandle handle;
-    private static long builtSignature = Long.MIN_VALUE;
-    private static long lastRebuildAtMillis = 0L;
     private static long lastBuildMillis = -1L;
     private static int lastClaimedCells = -1;
     private static int lastQuads = -1;
@@ -132,7 +131,7 @@ public final class TerritoryOverlayRenderer {
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory()) {
+        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
             release();
             return;
         }
@@ -145,12 +144,10 @@ public final class TerritoryOverlayRenderer {
         // 图层（Item 218）：这条近景兜底路径只有一层边界线，线色同样跟着图层走。
         MapLayerColors colors = MapLayerColors.current(snapshot);
         long signature = signature(snapshot, colors);
-        if (handle == null || signature != builtSignature) {
-            long now = System.currentTimeMillis();
-            // handle 为空（第一次 / 刚切出过沙盘）必须立刻重建，不等节流窗口
-            if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                rebuild(snapshot, signature, colors);
-            }
+        VoxelSurface surface = FarTerrainClient.renderedSurface();
+        long now = System.currentTimeMillis();
+        if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
+            rebuild(snapshot, signature, colors, surface, now);
         }
         if (handle == null) {
             return;
@@ -258,9 +255,9 @@ public final class TerritoryOverlayRenderer {
         return Math.max(MIN_REBUILD_INTERVAL_MS, Math.min(MAX_REBUILD_INTERVAL_MS, wanted));
     }
 
-    private static void rebuild(SimSnapshot snapshot, long signature, MapLayerColors colors) {
+    private static void rebuild(SimSnapshot snapshot, long signature, MapLayerColors colors,
+                                VoxelSurface surface, long now) {
         release();
-        lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel(), colors);
@@ -272,15 +269,17 @@ public final class TerritoryOverlayRenderer {
         if (geometry.quadCount() > 0 && !geometry.hasCells()) {
             geometry = geometry.asAnnotation();
         }
-        builtSignature = signature;
         lastClaim = claim;
         lastClaimedCells = claim.claimedCells();
         lastQuads = geometry.quadCount();
         lastOutline = true;
-        if (geometry.quadCount() == 0) {
+        if (lastQuads > 0) {
+            handle = UPLOADER.upload(geometry);
+        }
+        BUILD.remember(signature, surface, now);
+        if (handle == null) {
             return;
         }
-        handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
         // Item 218：图层诊断行（和艺术路径同一格式，门禁只认 `[map-layer]` 前缀）。
         WorldBoxMod.LOGGER.info(colors.diagnosticLine());
@@ -294,7 +293,7 @@ public final class TerritoryOverlayRenderer {
             UPLOADER.close(handle);
             handle = null;
         }
-        builtSignature = Long.MIN_VALUE;
+        BUILD.clear();
     }
 
     /** 上一次重建花了多少毫秒（调试 / 门禁用）。 */

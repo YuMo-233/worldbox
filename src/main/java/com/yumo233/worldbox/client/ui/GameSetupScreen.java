@@ -66,6 +66,8 @@ public class GameSetupScreen extends ApricityScreen {
 
     /** 上一次记到日志里的命中区指纹，布局没变就不重复刷屏。 */
     private String hitDump = "";
+    private List<SetupHitTest.Box> lastDebugBoxes = List.of();
+    private String lastDebugLayout = "";
 
     /** 「高级设置」是否展开。默认折叠；不跨界面保存。 */
     private boolean advancedOpen;
@@ -391,7 +393,13 @@ public class GameSetupScreen extends ApricityScreen {
      * 门禁用它判「所有卡牌在视口内、没有出屏」。
      */
     private void dumpHitBoxes() {
-        String dump = SetupHitTest.describe(hitBoxes()) + "\n" + layoutDump();
+        // 先比较坐标，只有变化时才为每个按钮格式化六个小数。
+        List<SetupHitTest.Box> currentBoxes = hitBoxes();
+        String layout = layoutDump();
+        if (!hitDump.isEmpty() && currentBoxes.equals(lastDebugBoxes) && layout.equals(lastDebugLayout)) return;
+        lastDebugBoxes = currentBoxes;
+        lastDebugLayout = layout;
+        String dump = SetupHitTest.describe(currentBoxes) + "\n" + layout;
         if (dump.equals(hitDump)) {
             return;
         }

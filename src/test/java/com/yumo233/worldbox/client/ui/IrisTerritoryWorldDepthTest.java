@@ -44,6 +44,16 @@ class IrisTerritoryWorldDepthTest {
     }
 
     @Test
+    void skipsTheClaimAndReleasesBuffersBeforeTheFirstCity() throws IOException {
+        String source = Files.readString(SOURCE);
+        int emptyBoard = source.indexOf("snapshot.cities().isEmpty()");
+        int release = source.indexOf("release();", emptyBoard);
+        int exit = source.indexOf("return;", release);
+        int claim = source.indexOf("TerritoryOverlayRenderer.claimFor(");
+        assertTrue(emptyBoard >= 0 && release > emptyBoard && exit > release && claim > exit);
+    }
+
+    @Test
     void geometryCannotOutliveItsWorldOrRenderedSurface() throws IOException {
         String claimSource = Files.readString(SOURCE.resolveSibling("TerritoryOverlayRenderer.java"));
         assertTrue(claimSource.contains("VoxelSurface surface = FarTerrainClient.renderedSurface()"));

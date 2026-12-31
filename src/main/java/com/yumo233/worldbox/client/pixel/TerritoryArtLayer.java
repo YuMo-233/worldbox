@@ -33,9 +33,11 @@ import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.client.ui.TerritoryBeam;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
 import com.yumo233.worldbox.client.ui.TerritoryGround;
+import com.yumo233.worldbox.client.ui.TerritoryMeshBuild;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.TerritoryOverlayRenderer;
 import com.yumo233.worldbox.far.FarGeometry;
+import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.net.SimSnapshot;
 
 /**
@@ -61,9 +63,8 @@ public final class TerritoryArtLayer {
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
     /** 领土填充 + 边界的几何缓存（跟 {@link TerritoryOverlayRenderer} 同一套签名 / 节流思路）。 */
+    private static final TerritoryMeshBuild BUILD = new TerritoryMeshBuild();
     private static MeshUploader.MeshHandle handle;
-    private static long builtSignature = Long.MIN_VALUE;
-    private static long lastRebuildAtMillis;
     private static long lastBuildMillis = -1L;
     private static boolean lastOutline;
     private static TerritoryClaim lastClaim;
@@ -107,9 +108,8 @@ public final class TerritoryArtLayer {
      * @param projection     当前地形画布已经选定的投影，世界锁定时覆盖整张方形地图
      */
     public static void render(Matrix4f modelView, Matrix4f projection) {
-        Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory()) {
+        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
             release();
             return;
         }
@@ -122,11 +122,10 @@ public final class TerritoryArtLayer {
             // 联盟色是服务端结盟时定下的（Alliance.colorArgb），跟快照一起来，客户端不自己编。
             MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
             long signature = signature(snapshot, outline, colors);
+            VoxelSurface surface = FarTerrainClient.renderedSurface();
             long now = System.currentTimeMillis();
-            if (handle == null || signature != builtSignature) {
-                if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                    rebuild(snapshot, signature, outline, colors);
-                }
+            if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
+                rebuild(snapshot, signature, outline, colors, surface, now);
             }
             if (handle != null) {
                 drawGeometry(handle, modelView, projection);
@@ -134,7 +133,7 @@ public final class TerritoryArtLayer {
         }
 
         if (snapshot.territoryBeam()) {
-            drawBeams(snapshot, minecraft, modelView, projection);
+            drawBeams(snapshot, Minecraft.getInstance(), modelView, projection);
         }
     }
 
@@ -246,9 +245,8 @@ public final class TerritoryArtLayer {
     }
 
     private static void rebuild(SimSnapshot snapshot, long signature, boolean outline,
-                               MapLayerColors colors) {
+                                MapLayerColors colors, VoxelSurface surface, long now) {
         release();
-        lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel(), colors);
@@ -262,13 +260,15 @@ public final class TerritoryArtLayer {
         if (geometry.quadCount() > 0 && !geometry.hasCells()) {
             geometry = geometry.asAnnotation();
         }
-        builtSignature = signature;
         lastClaim = claim;
         lastOutline = mode;
-        if (geometry.quadCount() == 0) {
+        if (geometry.quadCount() > 0) {
+            handle = UPLOADER.upload(geometry);
+        }
+        BUILD.remember(signature, surface, now);
+        if (handle == null) {
             return;
         }
-        handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
         // Item 218：图层诊断行。门禁抓这一行判「同联盟同色 / 异联盟异色 / 交战两侧不同色」，
         // 不靠看图。只在重建时打（切图层、换城、改色都会重建），不每帧刷屏。
@@ -343,7 +343,7 @@ public final class TerritoryArtLayer {
             UPLOADER.close(handle);
             handle = null;
         }
-        builtSignature = Long.MIN_VALUE;
+        BUILD.clear();
     }
 
     // ---------------------------------------------------------------- 门禁用

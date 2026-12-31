@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.pixel;
 
 import java.util.Locale;
+import com.yumo233.worldbox.client.setup.SetupClientState;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
@@ -154,7 +155,8 @@ public final class SandboxPixelRenderer {
         ClientLevel level = minecraft.level;
         int screenWidth = minecraft.getWindow().getWidth();
         int screenHeight = minecraft.getWindow().getHeight();
-        if (disabled() || shader == null || level == null || !SandboxDimension.isSandbox(level) || !FarTerrainClient.hasMesh()) {
+        // 选址需要看清坡面和河岸。直接提交三维几何，拾取也使用相同镜头，避免俯视画布压平高差。
+        if (SetupClientState.selecting() || disabled() || shader == null || level == null || !SandboxDimension.isSandbox(level) || !FarTerrainClient.hasMesh()) {
             // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）。
             // 精灵层也跟着直画：pixelScale = 1，尺寸口径退化成「1 设备像素 = 1 艺术像素」，
             // 所以像素风关掉时三档精灵照样对（只是没有像素格）。
@@ -745,7 +747,7 @@ public final class SandboxPixelRenderer {
         }
         lastPixelFarLogMillis = now;
         // 只在输出这一条样本时同步回读。上面的累计帧数仍覆盖每个 FAR 帧。
-        int screenBright = countBrightScreen(minecraft);
+        int screenBright = Boolean.getBoolean("worldbox.pixel.readback") ? countBrightScreen(minecraft) : -1;
         LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 落屏亮白={} 帧={}",
                 band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
                 String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), screenBright,

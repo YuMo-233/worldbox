@@ -9,7 +9,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -119,7 +118,7 @@ public final class SandboxHygiene {
         if (max <= 0) {
             return 0;
         }
-        ChunkAccess chunk = level.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
+        ChunkAccess chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
         if (chunk == null) {
             return 0;
         }
@@ -173,7 +172,7 @@ public final class SandboxHygiene {
                     continue;
                 }
                 // 没加载的区块本来就是虚空，别为了清它去加载。
-                ChunkAccess chunk = sandbox.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
+                ChunkAccess chunk = sandbox.getChunkSource().getChunkNow(x >> 4, z >> 4);
                 if (chunk == null) {
                     continue;
                 }

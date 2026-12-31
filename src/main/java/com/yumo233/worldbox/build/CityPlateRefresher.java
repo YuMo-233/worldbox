@@ -49,6 +49,7 @@ public final class CityPlateRefresher {
     private static volatile boolean async = true;
 
     private static boolean dirty;
+    private static long lastSendAttemptAt;
     private static long lastBroadcastAt = 0L;
     private static int broadcasts;
     private static long lastStepNanos;
@@ -121,7 +122,7 @@ public final class CityPlateRefresher {
         if (!dirty) {
             return;
         }
-        if (now - lastBroadcastAt < MIN_BROADCAST_GAP_NANOS) {
+        if (now - lastSendAttemptAt < MIN_BROADCAST_GAP_NANOS) {
             return;
         }
         if (IN_FLIGHT.get()) {
@@ -174,6 +175,8 @@ public final class CityPlateRefresher {
     }
 
     private static void send(ServerLevel sandbox, SandboxHeightmapSender.Prepared prepared, long now) {
+        // 图没变时不发包，下一批地坪刷新仍按同样的频率处理。
+        lastSendAttemptAt = now;
         SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.sendPrepared(sandbox, prepared);
         if (report == null) {
             return;
@@ -206,6 +209,7 @@ public final class CityPlateRefresher {
         READY.set(null);
         IN_FLIGHT.set(false);
         dirty = false;
+        lastSendAttemptAt = 0L;
         lastBroadcastAt = 0L;
         lastGapNanos = -1L;
         lastStepNanos = 0L;

@@ -72,7 +72,7 @@ public final class HudResources {
      */
     // Item 384 Phase C 没改 HUD 页面，但 Phase B 之后的行号/指纹口径照规矩再升一版，防旧包串页。
     // Item 416 改了王座栏与联盟图例的页面 / 样式，按 Item 366 的规矩手工升一版，防旧包串页。
-    public static final String UI_VERSION = "37";
+    public static final String UI_VERSION = "38";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -169,7 +169,11 @@ public final class HudResources {
                     if (VERSION_FILE.equals(file)) {
                         continue;
                     }
-                    changed |= copyClasspath(JAR_UI_PREFIX + file, hudDirectory.resolve(file));
+                    if (file.endsWith(".html")) {
+                        changed |= writeString(hudDirectory.resolve(file), styledPage(file));
+                    } else {
+                        changed |= copyClasspath(JAR_UI_PREFIX + file, hudDirectory.resolve(file));
+                    }
                 }
                 changed |= writeString(hudDirectory.resolve(VERSION_FILE), wanted);
             }
@@ -251,7 +255,23 @@ public final class HudResources {
         }
     }
 
-    /** 从 jar（classpath）里读文本；读不到返回空串。 */
+    // AUI 异步解析 link，可能在 CSS 到达前就绘制文字。只在释放本地模板时展开，
+    // 保持样式顺序，避免每次开面板重复读取外部文件。
+    static String styledPage(String file) throws IOException {
+        String page = requiredText(file);
+        for (String css : List.of("hud.css", "ending.css")) {
+            String link = "<link rel=\"stylesheet\" href=\"" + css + "\">";
+            if (page.contains(link)) page = page.replace(link, "<style>\n" + requiredText(css) + "\n</style>");
+        }
+        return page;
+    }
+
+    private static String requiredText(String file) throws IOException {
+        byte[] bytes = readClasspathBytes(JAR_UI_PREFIX + file);
+        if (bytes == null) throw new IOException("缺少界面资源 " + file);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
     private static String readString(Path path) {
         try {
             return Files.isRegularFile(path) ? Files.readString(path) : "";

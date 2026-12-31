@@ -371,7 +371,7 @@ public final class CityBuilder {
     }
 
     /**
-     * 地形被上帝工具改过了：把整盘高度图和每座城的采样缓存都作废，下一 tick 重新算。
+     * 地形被上帝工具改过了：把每座城的采样缓存作废，下一 tick 重新采样。
      *
      * <p>M5 捏地形之后必须调它，否则城还按旧地形铺，房屋会悬空 / 被埋。
      * 只清缓存，不动已铺的方块；城自己会在下一 tick 按新指纹重新规划。</p>
@@ -381,7 +381,6 @@ public final class CityBuilder {
         if (state == null) {
             return;
         }
-        state.heightmap = null;
         for (CityRecord rec : state.cities.values()) {
             rec.terrain = null;
         }
@@ -1114,11 +1113,11 @@ public final class CityBuilder {
         int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
         int size = sim.size();
-        SandboxHeightmap map = heightmap(level, sim, seaLevel);
-        if (rec.terrain == null) {
+        SandboxHeightmap map = heightmap(level, size, seaLevel);
+        if (rec.terrain == null || (rec.terrain.boardSize > 0 && rec.terrain.map != map)) {
             rec.terrain = new CachedTerrain(level, map, city.x, city.z, size, seaLevel, half);
         } else {
-            rec.terrain.ensureHalf(level, map, half);
+            rec.terrain.ensureHalf(level, half);
         }
         rec.centerX = city.x;
         rec.centerZ = city.z;
@@ -1130,27 +1129,14 @@ public final class CityBuilder {
                 sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
     }
 
-    /**
-     * 整块棋盘的高度图，每台服务器算一次（1024×1024 约 60ms）。
-     *
-     * <p>用生成器的高度图而不是逐列 {@code level.getHeight}：后者每列都要读区块，
-     * 一座城 151×151 的采样能把一帧拖到 1.3 秒（实测过）。高度图是纯生成器结果，
-     * 也天然不受「上一版自己铺的方块」影响，确定性更好。</p>
-     */
-    private static SandboxHeightmap heightmap(ServerLevel level, SimView sim, int seaLevel) {
-        State state = state(level.getServer());
-        if (state.heightmap != null) {
-            return state.heightmap;
-        }
+    /** 城市布局从共享的生成器地表取高，避免读到自己此前铺的方块。 */
+    private static SandboxHeightmap heightmap(ServerLevel level, int size, int seaLevel) {
         try {
-            long start = System.nanoTime();
-            state.heightmap = SandboxHeightmapFactory.build(level, sim.size(), seaLevel);
-            LOGGER.info("[worldbox] 城市建造高度图就绪：{}×{}，耗时 {} ms", sim.size(), sim.size(),
-                    (System.nanoTime() - start) / 1_000_000L);
+            return SandboxHeightmapFactory.baseMap(level, size, seaLevel);
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 城市建造高度图生成失败，退回逐列读世界高度", e);
+            return null;
         }
-        return state.heightmap;
     }
 
     // 按城轮转，只读已加载的区块。一轮内发现的缺口合并成一次住宅施工。
@@ -1904,7 +1890,6 @@ public final class CityBuilder {
         long explosionTracked;
         long setBlockFailures;
         int failureLogLimit;
-        SandboxHeightmap heightmap;
         boolean loaded;
         boolean forcedActive;
         boolean dirty;
@@ -2060,7 +2045,7 @@ public final class CityBuilder {
             this.centerZ = centerZ;
             this.boardSize = boardSize;
             this.seaLevel = seaLevel;
-            ensureHalf(level, map, wantedHalf);
+            ensureHalf(level, wantedHalf);
         }
 
         private CachedTerrain(ServerLevel level, SandboxHeightmap map, int centerX, int centerZ, int boardSize,
@@ -2081,7 +2066,7 @@ public final class CityBuilder {
             return new CachedTerrain(level, null, centerX, centerZ, 0, seaLevel, snap.half(), snap.heights().clone());
         }
 
-        void ensureHalf(ServerLevel level, SandboxHeightmap map, int wanted) {
+        void ensureHalf(ServerLevel level, int wanted) {
             this.level = level;
             if (this.heights != null && wanted <= half) {
                 return;

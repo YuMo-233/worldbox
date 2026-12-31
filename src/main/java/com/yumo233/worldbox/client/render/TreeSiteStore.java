@@ -27,6 +27,10 @@ public final class TreeSiteStore {
     private static int count;
     private static int version;
     private static int resetVersion;
+    private static int geometryVersion;
+
+    /** 新扫描的空区块只改变覆盖范围，不改变可画的树。 */
+    public static int geometryVersion() { return geometryVersion; }
 
     private TreeSiteStore() {}
 
@@ -39,7 +43,20 @@ public final class TreeSiteStore {
             } else {
                 long chunk = pack(payload.chunkX(), payload.chunkZ());
                 SCANNED_CHUNKS.put(chunk, version);
-                BitSet previous = SITES_BY_CHUNK.remove(chunk);
+                BitSet previous = SITES_BY_CHUNK.get(chunk);
+                if (payload.sites().length == 0 && previous == null) continue;
+                if (previous != null && previous.cardinality() == payload.sites().length) {
+                    BitSet replacement = new BitSet(CHUNK_SIZE * CHUNK_SIZE);
+                    for (long site : payload.sites()) {
+                        int x = (int) (site >> 32), z = (int) site;
+                        if (pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT) == chunk) {
+                            replacement.set(((x & CHUNK_MASK) << CHUNK_SHIFT) | (z & CHUNK_MASK));
+                        }
+                    }
+                    if (previous.equals(replacement)) continue;
+                }
+                geometryVersion++;
+                SITES_BY_CHUNK.remove(chunk);
                 if (previous != null) {
                     count -= previous.cardinality();
                 }
@@ -140,6 +157,7 @@ public final class TreeSiteStore {
         SCANNED_CHUNKS.clear();
         count = 0;
         resetVersion = version;
+        geometryVersion++;
     }
 
     private static long pack(int x, int z) {

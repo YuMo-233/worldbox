@@ -119,6 +119,7 @@ public final class GodPanel {
     private static Box nearToolsOverride;
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
+    private static List<SetupHitTest.Box> lastDebugBoxes = List.of();
     /** Item 249：当前这一份快照上「上帝能力段」该不该出现（= 有 HUD 且有上帝权限）。
      *  命中框与点一下都按它决定哪些框收进来。 */
     private static boolean godActions;
@@ -1341,7 +1342,11 @@ public final class GodPanel {
             }
         }
         double scale = doc.getViewport().renderScale();
-        String dump = SetupHitTest.describe("god-hitbox", BOXES.stream().map(b -> b.toGui(scale)).toList());
+        // 先比较坐标，只有变化时才为每个按钮格式化六个小数。
+        List<SetupHitTest.Box> currentBoxes = BOXES.stream().map(b -> b.toGui(scale)).toList();
+        if (!boxesDump.isEmpty() && currentBoxes.equals(lastDebugBoxes)) return;
+        lastDebugBoxes = currentBoxes;
+        String dump = SetupHitTest.describe("god-hitbox", currentBoxes);
         if (dump.equals(boxesDump)) {
             return;
         }

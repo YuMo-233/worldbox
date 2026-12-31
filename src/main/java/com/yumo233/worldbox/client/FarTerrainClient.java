@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.client.far.BlockAverageColors;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
+import com.yumo233.worldbox.far.FarRegionMesh;
 import com.yumo233.worldbox.far.FarTerrainInbox;
 import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.SeamMask;
@@ -43,9 +44,11 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * 客户端这边的远景网格总管：
@@ -53,7 +56,7 @@ import java.util.concurrent.Executors;
  *   <li>把服务端发来的高度图<b>解包 + 建几何</b>（放在后台线程，别卡主线程）；</li>
  *   <li>在主线程/渲染线程把几何<b>传上显卡</b>；</li>
  *   <li>按 LOD 决定细层格宽，格宽或细层窗口大改时整盘重建；</li>
- *   <li>每帧把整盘画满——<b>不按视距剔除、也不按区块剔除</b>（§2.3 / §3.10），
+ *   <li>相机画面只提交视锥内的区域，棋盘画布提交整盘。
  *       交界处的远景只在真实深度已写入时让位（{@code far_voxel} 与 {@code sandbox_post}）。</li>
  * </ol>
  *
@@ -70,6 +73,7 @@ public final class FarTerrainClient {
     /** Item 422 诊断节流：确认近景水格外扩路径真的被吃到（每 5 秒最多一条）。 */
     private static long lastWaterPadDiagMillis;
     private static final MeshUploader UPLOADER = new VanillaMeshUploader();
+    private static final FarTerrainFrustum FRUSTUM = new FarTerrainFrustum();
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "worldbox-far-mesh");
         thread.setDaemon(true);
@@ -83,8 +87,10 @@ public final class FarTerrainClient {
 
     // 只有渲染线程更换、消费任务。后台只返回结果，卸载或换请求后旧任务没有发布入口。
     private record Decoded(SandboxHeightmap map, long nanos) {}
-    private static CompletableFuture<Decoded> decoding;
-    private static java.util.concurrent.Future<FarTerrainMap> building;
+    private record Decoding(byte[] compressed, CompletableFuture<Decoded> task) {}
+    private static Decoding decoding;
+    private static byte[] decodedCompressed;
+    private static Future<FarTerrainMap> building;
     private static TerrainUpload pending;
     private static ClientLevel owner;
     private static long uploadedStamp;
@@ -131,9 +137,18 @@ public final class FarTerrainClient {
             return;
         }
         if (decoding != null) {
-            decoding.cancel(false);
+            if (Arrays.equals(compressed, decoding.compressed())
+                    && (!decoding.task().isDone() || decoding.task().getNow(null) != null)) {
+                return;
+            }
+            decoding.task().cancel(false);
+            decoding = null;
         }
-        decoding = CompletableFuture.supplyAsync(() -> {
+        // A → B → A 时，新包仍有资格取消 B。构建或上传失败后，同一份 A 可以重试。
+        if (Arrays.equals(compressed, decodedCompressed) && hasCurrentMeshWork()) {
+            return;
+        }
+        CompletableFuture<Decoded> task = CompletableFuture.supplyAsync(() -> {
             try {
                 long start = System.nanoTime();
                 SandboxHeightmap map = SandboxHeightmap.decode(compressed);
@@ -143,6 +158,27 @@ public final class FarTerrainClient {
                 return null;
             }
         }, WORKER);
+        decoding = new Decoding(compressed, task);
+    }
+
+    private static boolean hasCurrentMeshWork() {
+        if (matchesUploadedRequest() || pending != null && pending.map != ready) {
+            return true;
+        }
+        if (building == null) {
+            return false;
+        }
+        return switch (building.state()) {
+            case RUNNING -> true;
+            case SUCCESS -> building.resultNow() != null;
+            case FAILED, CANCELLED -> false;
+        };
+    }
+
+    private static boolean matchesUploadedRequest() {
+        return ready != null && uploadedStamp == heightmapStamp
+                && uploadedPaletteGeneration == requestedPaletteGeneration
+                && ready.lod() == requestedLod && ready.fineX0() == requestedX0 && ready.fineZ0() == requestedZ0;
     }
 
     /** 窗口或格宽反转时，允许回到仍在显卡上的同一张图。 */
@@ -154,8 +190,7 @@ public final class FarTerrainClient {
         requestedX0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraX);
         requestedZ0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraZ);
         requestedPaletteGeneration = VoxelFarColors.generation();
-        if (ready != null && uploadedStamp == heightmapStamp && uploadedPaletteGeneration == requestedPaletteGeneration
-                && ready.lod() == lod && ready.fineX0() == requestedX0 && ready.fineZ0() == requestedZ0) {
+        if (matchesUploadedRequest()) {
             return;
         }
         building = WORKER.submit(() -> {
@@ -221,10 +256,12 @@ public final class FarTerrainClient {
             acceptCompressedHeightmap(freshlyReceived);
         }
         Vec3 pos = minecraft.gameRenderer.getMainCamera().getPosition();
-        if (decoding != null && decoding.isDone()) {
-            Decoded decoded = decoding.getNow(null);
+        if (decoding != null && decoding.task().isDone()) {
+            Decoded decoded = decoding.task().getNow(null);
+            byte[] compressed = decoding.compressed();
             decoding = null;
             if (decoded != null) {
+                decodedCompressed = compressed;
                 heightmap = decoded.map();
                 heightmapStamp++;
                 int lod = ViewState.get().terrainGridWidth();
@@ -244,7 +281,7 @@ public final class FarTerrainClient {
             }
         }
         advanceUpload();
-        probeSeamStability(minecraft);
+        probeSeamStability(minecraft, pos);
         publishViewStats(minecraft);
     }
 
@@ -275,22 +312,20 @@ public final class FarTerrainClient {
     }
 
     /**
-     * G38 探针：每秒抽一批格子，记下「格子 + 距离档 → 啃不啃」，同键不同值就记一次翻转。
-     *
-     * <p>判定只依赖格子固定 hash 与到相机的距离，两者都没变结论就该一样，
-     * 所以这个计数只要非 0 就说明判定链路上混进了随机源。镜头来回移动 20 秒后应为 0。
+     * G38 探针：每秒比较相机附近的格子。固定视距下，同一格松开后在更远处又被啃才算翻转。
+     * 只发布诊断计数，实际交接由远景着色器依据当前帧深度处理。
      */
-    private static void probeSeamStability(Minecraft minecraft) {
+    private static void probeSeamStability(Minecraft minecraft, Vec3 pos) {
+        FarTerrainMap map = ready;
+        if (map == null) return;
         long now = System.currentTimeMillis();
         if (now - lastSeamProbeMillis < 1000L) {
             return;
         }
         lastSeamProbeMillis = now;
-        Camera camera = minecraft.gameRenderer.getMainCamera();
-        Vec3 pos = camera.getPosition();
         int renderDistance = minecraft.options.getEffectiveRenderDistance();
         float radius = SeamMask.radiusInBlocks(renderDistance);
-        SEAM_PROBE.sample(pos.x, pos.z, radius, 8);
+        SEAM_PROBE.sample(pos.x, pos.z, radius, 8, map.size());
         FarDebugStats.seamFlipCount = SEAM_PROBE.flips();
     }
 
@@ -639,8 +674,16 @@ public final class FarTerrainClient {
                 UPLOADER.draw(oceanHandle, modelView, wide, shader);
             }
             if (withTerrain) {
-                for (MeshUploader.MeshHandle handle : handles) {
-                    if (handle != null) {
+                // 棋盘画布还会在合成时被平移、旋转。只在同遍也画盘外海面的相机路径做剔除。
+                boolean cullRegions = withOcean;
+                if (cullRegions) {
+                    FRUSTUM.set(modelView, wide, waterPadX, waterPadY);
+                }
+                for (int i = 0; i < handles.length; i++) {
+                    MeshUploader.MeshHandle handle = handles[i];
+                    FarRegionMesh region = map.region(i);
+                    if (handle != null && (!cullRegions || FRUSTUM.isVisible(
+                            region.minX, region.minY, region.minZ, region.maxX, region.maxY, region.maxZ))) {
                         UPLOADER.draw(handle, modelView, wide, shader);
                     }
                 }
@@ -774,9 +817,10 @@ public final class FarTerrainClient {
         releaseSceneDepth();
         IrisTerrainRenderer.release();
         if (decoding != null) {
-            decoding.cancel(false);
+            decoding.task().cancel(false);
             decoding = null;
         }
+        decodedCompressed = null;
         cancelBuild();
         release();
         heightmap = null;
@@ -791,6 +835,9 @@ public final class FarTerrainClient {
         FarDebugStats.lod = -1;
         FarDebugStats.hasMesh = false;
         FarDebugStats.rebuildCount = 0;
+        SEAM_PROBE.reset();
+        lastSeamProbeMillis = 0L;
+        FarDebugStats.seamFlipCount = 0;
     }
 
     private static void cancelBuild() {
@@ -812,7 +859,15 @@ public final class FarTerrainClient {
             pending = new TerrainUpload(ready, UPLOADER);
         }
         if (pending == null) return;
-        if (!iris && !pending.advance()) return;
+        try {
+            if (!iris && !pending.advance()) return;
+        } catch (RuntimeException error) {
+            TerrainUpload failed = pending;
+            pending = null;
+            failed.close();
+            LOGGER.error("[worldbox] 远景网格上传失败", error);
+            return;
+        }
         TerrainUpload complete = pending;
         pending = null;
         releaseHandles();
@@ -858,7 +913,7 @@ public final class FarTerrainClient {
         oceanHandle = null;
     }
 
-    /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */
+    /** 区块索引刷新耗时。区域视锥剔除不改索引缓冲，此值恒为 -1，留给老调用方。 */
     public static long lastIndexRefreshMillis() {
         return lastIndexRefreshMillis;
     }

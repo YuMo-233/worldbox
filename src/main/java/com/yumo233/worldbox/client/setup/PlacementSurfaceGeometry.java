@@ -11,10 +11,10 @@ import com.yumo233.worldbox.sim.SimRules;
 /** 在等高的方块顶面上合并同色矩形，采样格只决定落点是否合法。 */
 final class PlacementSurfaceGeometry {
     private static final Reason[] REASONS = Reason.values();
-    static final int LEGAL = 0x7010E950;
     static final int PREVIEW = 0x7010FD58;
     static final int ANCHOR = 0xB070FF99;
     static final int INVALID = 0xBCFF504A;
+    static final int INVALID_FILL = (INVALID & 0x00FFFFFF) | (PREVIEW & 0xFF000000);
 
     private PlacementSurfaceGeometry() {}
 
@@ -46,6 +46,20 @@ final class PlacementSurfaceGeometry {
         }
     }
 
+    static int radius(java.util.List<String> rules) {
+        int population = com.yumo233.worldbox.game.GameRules.START_POPULATION_DEFAULT;
+        for (String rule : rules) {
+            if (!rule.startsWith("startPopulation|")) continue;
+            try {
+                population = Integer.parseInt(rule, rule.indexOf('|') + 1, rule.length(), 10);
+            } catch (NumberFormatException ignored) {
+                // 旧的规则文本可能没有可解析的人口，沿用默认首都。
+            }
+            break;
+        }
+        return com.yumo233.worldbox.build.CityPlots.buildRadius(SimRules.tierForPopulation(population));
+    }
+
     record Preview(int x, int z, int radius) {}
 
     @FunctionalInterface
@@ -59,25 +73,23 @@ final class PlacementSurfaceGeometry {
     }
 
     static int emit(Sites sites, Height height, int x0, int z0, int x1, int z1, Preview preview, Quad out) {
+        if (preview == null) return 0;
+        x0 = Math.max(x0, preview.x() - preview.radius());
+        z0 = Math.max(z0, preview.z() - preview.radius());
+        x1 = Math.min(x1, preview.x() + preview.radius() + 1);
+        z1 = Math.min(z1, preview.z() + preview.radius() + 1);
+        if (x1 <= x0 || z1 <= z0) return 0;
         int width = x1 - x0;
         int depth = z1 - z0;
         int[] colors = new int[width * depth];
         float[] heights = new float[colors.length];
-        boolean legalPreview = preview != null && sites.reasonAt(preview.x(), preview.z()) == Reason.OK;
+        boolean legal = sites.reasonAt(preview.x(), preview.z()) == Reason.OK;
+        int fill = legal ? PREVIEW : INVALID_FILL;
+        int center = legal ? ANCHOR : INVALID;
         for (int z = z0; z < z1; z++) {
             for (int x = x0; x < x1; x++) {
-                boolean anchor = preview != null && x == preview.x() && z == preview.z();
-                boolean legal = sites.reasonAt(x, z) == Reason.OK;
                 int at = (z - z0) * width + x - x0;
-                if (preview == null) {
-                    if (!legal) continue;
-                    colors[at] = LEGAL;
-                } else if (anchor) {
-                    colors[at] = legalPreview ? ANCHOR : INVALID;
-                } else {
-                    if (!legalPreview || !legal) continue;
-                    colors[at] = PREVIEW;
-                }
+                colors[at] = x == preview.x() && z == preview.z() ? center : fill;
                 heights[at] = height.top(x, z);
             }
         }

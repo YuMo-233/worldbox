@@ -8,12 +8,15 @@ import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -37,7 +40,7 @@ public final class SandboxTreeIndex {
     private static final int SCAN_DEPTH = 24;
 
     private static final Map<Long, long[]> BY_CHUNK = new LinkedHashMap<>();
-    private static final Set<Long> PENDING = new LinkedHashSet<>();
+    private static final LinkedHashSet<Long> PENDING = new LinkedHashSet<>();
     /**
      * 这批排队里哪些是「区块刚加载」触发的（区别于砍树等方块变动触发的）。
      *
@@ -81,17 +84,13 @@ public final class SandboxTreeIndex {
         if (level == null || PENDING.isEmpty()) {
             return 0;
         }
-        // 先摘队列再处理：getChunk 可能触发加载事件，ChunkEvent.Load 又会往 PENDING 里加。
-        List<Long> batch = new ArrayList<>(PENDING);
-        PENDING.clear();
+        // 每刻只处理入场时已有的队列项。重试排到队尾，避免反复复制整份积压。
+        int limit = Math.min(SCAN_PER_TICK, PENDING.size());
+        long start = System.nanoTime();
         int done = 0;
-        for (long packed : batch) {
-            // 配额按「本 tick 处理过的区块数」算，跳过的和重新排队的也要占：
-            // 只让扫成功的占配额的话，一堆还没升到 FULL 的区块会被每 tick 反复 getChunk。
-            if (done >= SCAN_PER_TICK) {
-                PENDING.add(packed);
-                continue;
-            }
+        while (done < limit && !PENDING.isEmpty()) {
+            if (done > 0 && System.nanoTime() - start >= 2_000_000L) break;
+            long packed = PENDING.removeFirst();
             done++;
             ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
             // 只扫已经在内存里的区块：getChunk 会同步生成+加载，方块变动时顺手排上四邻，
@@ -227,6 +226,23 @@ public final class SandboxTreeIndex {
     // ---------------------------------------------------------------- 扫区块 / 数树
 
     private static long[] scanChunk(ServerLevel level, LevelChunk chunk, ChunkPos pos) {
+        // 调色板可能还保留已移除的原木，但只要确定没有原木，就可以跳过整段。
+        LevelChunkSection[] sections = chunk.getSections();
+        int[] logSectionAtOrBelow = new int[sections.length];
+        int lastLogSection = -1;
+        // 调试世界合成方块，全空气段也可能由 getBlockState 直接返回普通空气。
+        boolean readEverySection = level.isDebug() || Blocks.AIR.defaultBlockState().is(BlockTags.LOGS);
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection section = sections[i];
+            if (readEverySection || (!section.hasOnlyAir() && section.maybeHas(state -> state.is(BlockTags.LOGS)))) {
+                lastLogSection = i;
+            }
+            logSectionAtOrBelow[i] = lastLogSection;
+        }
+        if (lastLogSection < 0) {
+            return new long[0];
+        }
+
         List<Long> found = new ArrayList<>();
         int minY = level.getMinBuildHeight();
         int maxY = level.getMaxBuildHeight();
@@ -237,7 +253,7 @@ public final class SandboxTreeIndex {
             for (int dz = 0; dz < 16; dz++) {
                 int x = minX + dx;
                 int z = minZ + dz;
-                if (columnHasTree(level, chunk, pos.x, pos.z, x, z, minY, maxY, cursor)) {
+                if (columnHasTree(level, chunk, pos.x, pos.z, x, z, minY, maxY, cursor, logSectionAtOrBelow)) {
                     found.add(pack(x, z));
                 }
             }
@@ -247,21 +263,29 @@ public final class SandboxTreeIndex {
 
     /** 一列是不是树：最高的一段原木，且原木附近有树叶（把城里的木构件排除掉）。 */
     private static boolean columnHasTree(ServerLevel level, LevelChunk chunk, int selfChunkX, int selfChunkZ,
-                                         int x, int z, int minY, int maxY, BlockPos.MutableBlockPos cursor) {
+                                         int x, int z, int minY, int maxY, BlockPos.MutableBlockPos cursor,
+                                         int[] logSectionAtOrBelow) {
         int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15);
         int floor = Math.max(minY, top - SCAN_DEPTH);
-        int logY = Integer.MIN_VALUE;
-        for (int y = Math.min(top, maxY - 1); y >= floor; y--) {
-            BlockState state = chunk.getBlockState(cursor.set(x & 15, y, z & 15));
-            if (state.is(BlockTags.LOGS)) {
-                logY = y;
-                break;
-            }
-        }
-        if (logY == Integer.MIN_VALUE) {
+        int ceiling = Math.min(top, maxY - 1);
+        if (ceiling < floor) {
             return false;
         }
-        return leavesNear(level, chunk, selfChunkX, selfChunkZ, x, logY, z, minY, maxY, cursor);
+        int floorSection = chunk.getSectionIndex(floor);
+        int section = logSectionAtOrBelow[chunk.getSectionIndex(ceiling)];
+        while (section >= floorSection) {
+            int bottom = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(section));
+            int firstY = Math.min(ceiling, bottom + 15);
+            int lastY = Math.max(floor, bottom);
+            for (int y = firstY; y >= lastY; y--) {
+                if (chunk.getBlockState(cursor.set(x & 15, y, z & 15)).is(BlockTags.LOGS)) {
+                    return leavesNear(level, chunk, selfChunkX, selfChunkZ, x, y, z, minY, maxY, cursor);
+                }
+            }
+            if (section == floorSection) break;
+            section = logSectionAtOrBelow[section - 1];
+        }
+        return false;
     }
 
     private static boolean leavesNear(ServerLevel level, LevelChunk chunk, int selfChunkX, int selfChunkZ,

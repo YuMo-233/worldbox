@@ -21,6 +21,7 @@ import java.util.List;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.far.VoxelSurfaceOverride;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
@@ -130,6 +131,8 @@ public class EnterHeightmapGameTest {
     public void enterMapSkipsWorldReadsButKeepsHeights(GameTestHelper helper) {
         ensureOverlayChain();
         ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        SandboxHeightmap base = SandboxHeightmapFactory.baseMap(sandbox, params.size(), params.seaLevel());
 
         SandboxHeightmap terrain = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         int[] spot = pickColumn(sandbox, terrain);
@@ -181,6 +184,11 @@ public class EnterHeightmapGameTest {
         SandboxHeightmap read = SandboxHeightmapSender.map(sandbox);
         GameTestSupport.check(read.overrideAt(x, z) == VoxelSurfaceOverride.COAL,
                 "map() 在焦黑列报了 NONE —— 不读世界那条口径把装饰层污染了");
+        GameTestSupport.check(SandboxHeightmapFactory.baseMap(sandbox, params.size(), params.seaLevel()) == base,
+                "覆盖层刷新后，同一地形版本应该继续复用基础高度图");
+        GameTestSupport.check(base.topSolidAt(x, z) == top && base.overrideAt(x, z) == VoxelSurfaceOverride.NONE
+                        && !base.hasBiomeTint(),
+                "基础高度图应保持生成器高度，且不带远景覆盖色和群系色");
 
         // 6) 地形高度逐列相同。
         GameTestSupport.check(read.size() == skipped.size(),

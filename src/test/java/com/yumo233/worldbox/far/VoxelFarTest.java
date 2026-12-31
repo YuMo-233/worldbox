@@ -427,10 +427,10 @@ class VoxelFarTest {
         SeamStability probe = new SeamStability();
         // 走一个来回：先在过渡带里横向平移，再原路走回来
         for (int i = 0; i <= 40; i++) {
-            probe.sample(512.0 + i * 3.0, 512.0, radius, 8);
+            probe.sample(512.0 + i * 3.0, 512.0, radius, 8, 1024);
         }
         for (int i = 40; i >= 0; i--) {
-            probe.sample(512.0 + i * 3.0, 512.0, radius, 8);
+            probe.sample(512.0 + i * 3.0, 512.0, radius, 8, 1024);
         }
         assertEquals(0, probe.flips(), "镜头来回走，同一格在同一距离档上翻了脸");
         assertTrue(probe.samples() > 0, "探针一个样本都没采到");
