@@ -114,6 +114,9 @@ public final class SculptService {
         }
 
         State state = state(server);
+        if (!state.queue.isEmpty()) {
+            return fail("上一次捏地形还剩 " + state.queue.size() + " 列，铺完再继续");
+        }
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         SculptPlan.Result plan = SculptPlan.plan(size, centerX, centerZ, radius, mode, amount,
                 GodTools.minSurfaceY(), GodTools.maxSurfaceY(), map::topSolidAt, cityGuard(sim));
@@ -199,7 +202,7 @@ public final class SculptService {
         }
         int columns = 0;
         for (int round = 0; round < maxRounds && !state.queue.isEmpty(); round++) {
-            DrainResult result = drain(state, sandbox, true);
+            DrainResult result = drain(state, sandbox, false);
             columns += result.columns;
             if (result.finished && state.lastBatch != null) {
                 if (state.lastBatch.undo()) {
@@ -304,13 +307,19 @@ public final class SculptService {
         int columnsThisCall = 0;
         int seaLevel = SandboxParams.get().seaLevel();
 
-        while (!state.queue.isEmpty() && blocksThisCall < MAX_BLOCKS_PER_CALL) {
+        // 时间预算覆盖不了随后排队的光照与客户端重建，另限每批方块数。整列提交以便撤销。
+        int limit = budgeted ? 512 : MAX_BLOCKS_PER_CALL;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        while (!state.queue.isEmpty() && blocksThisCall < limit) {
             if (budgeted && columnsThisCall > 0 && System.nanoTime() > deadline) {
                 return new DrainResult(columnsThisCall, state.queue.size(), state.queue.isEmpty());
             }
             Queued queued = state.queue.peek();
             Change change = queued.change();
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            int count = Math.abs(change.newTop - change.oldTop);
+            if (budgeted && blocksThisCall > 0 && blocksThisCall + count > limit) break;
+            // 必须在读撤销快照之前检查，否则 getBlockState 本身就会同步拉区块。
+            if (budgeted && count > 0 && !CityBuilder.ensureWriteArea(sandbox, change.x >> 4, change.z >> 4)) break;
             if (!queued.undo()) {
                 // 正着改：升就往上填，降就把上面挖掉（挖掉的方块状态存下来给撤销还原）。
                 if (change.newTop > change.oldTop) {
@@ -365,9 +374,6 @@ public final class SculptService {
             columnsThisCall++;
             state.batchApplied++;
             state.lastBatch = queued;
-            if (budgeted && blocksThisCall >= MAX_BLOCKS_PER_CALL) {
-                break;
-            }
         }
         return new DrainResult(columnsThisCall, state.queue.size(), state.queue.isEmpty());
     }
@@ -419,7 +425,9 @@ public final class SculptService {
 
     private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
                             int x, int y, int z, BlockState state) {
-        if (!sandbox.setBlock(pos.set(x, y, z), state, SET_FLAGS)) {
+        pos.set(x, y, z);
+        if (sandbox.getBlockState(pos) == state) return;
+        if (!sandbox.setBlock(pos, state, SET_FLAGS)) {
             WorldBoxMod.LOGGER.debug("[worldbox] sculpt setBlock 没生效：{},{},{}", x, y, z);
         }
     }

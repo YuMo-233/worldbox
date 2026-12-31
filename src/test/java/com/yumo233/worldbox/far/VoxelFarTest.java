@@ -19,6 +19,19 @@ class VoxelFarTest {
 
     private static final int SEA = 66;
 
+    @Test
+    void cancelledMeshLeavesNextBuildUsable() {
+        SandboxHeightmap map = rolling(128);
+        Thread.currentThread().interrupt();
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CancellationException.class,
+                    () -> VoxelTerrainMap.build(map, 1, 64, 64));
+        } finally {
+            Thread.interrupted();
+        }
+        assertTrue(VoxelTerrainMap.build(map).quadCount() > 0);
+    }
+
     // ------------------------------------------------------------------ G26
 
     /** 每格一张平顶；侧壁只出现在邻居更矮的那面，比例落在 [0.2,0.8]；没有任何一格画到 6 个面。 */

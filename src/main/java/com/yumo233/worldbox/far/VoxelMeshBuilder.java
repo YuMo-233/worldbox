@@ -2,10 +2,9 @@ package com.yumo233.worldbox.far;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * 攒体素四边形：按 256×256 的区域分桶，另有一个全局桶放侧壁/底锥/虚空这类不属于任何格的东西。
@@ -84,8 +83,10 @@ final class VoxelMeshBuilder {
         }
         int addedQuads = 0;
         for (Region region : regions) {
+            checkCancelled();
             addedQuads += region.acc.alignWallEdges(wallEdges);
         }
+        wallEdges.clear();
         return addedQuads;
     }
 
@@ -99,11 +100,10 @@ final class VoxelMeshBuilder {
         int chunkX = Math.max(0, Math.min(chunksPerSide - 1, blockX >> 4));
         int chunkZ = Math.max(0, Math.min(chunksPerSide - 1, blockZ >> 4));
         int chunkId = chunkZ * chunksPerSide + chunkX;
-        Long key = (long) chunkId;
-        Integer slot = acc.chunkSlots.get(key);
-        if (slot == null) {
+        int slot = acc.chunkSlots.getOrDefault(chunkId, -1);
+        if (slot < 0) {
             slot = acc.chunkIds.size();
-            acc.chunkSlots.put(key, slot);
+            acc.chunkSlots.put(chunkId, slot);
             acc.chunkIds.add(chunkId);
         }
         return slot;
@@ -114,10 +114,17 @@ final class VoxelMeshBuilder {
         push(solid, -1, p, c0, c1, c2, c3, 0.0f, 0.0f, SeamMask.NEVER_CULL);
     }
 
+    static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+    }
+
+    /** 一次性取走所有分区。 */
     FarRegionMesh[] regions() {
         FarRegionMesh[] out = new FarRegionMesh[regions.length];
         for (int i = 0; i < regions.length; i++) {
+            checkCancelled();
             out[i] = regions[i].finish();
+            regions[i] = null; // 分区交付后立即放掉扩容数组，不让两份整图同时存活。
         }
         return out;
     }
@@ -192,7 +199,7 @@ final class VoxelMeshBuilder {
         private int vertexCount;
         private int quadCount;
         private final BitSet walls = new BitSet();
-        private final Map<Long, Integer> chunkSlots = new HashMap<>();
+        private final Int2IntOpenHashMap chunkSlots = new Int2IntOpenHashMap();
         private final IntList chunkIds = new IntList();
         private float minX = Float.MAX_VALUE;
         private float minY = Float.MAX_VALUE;

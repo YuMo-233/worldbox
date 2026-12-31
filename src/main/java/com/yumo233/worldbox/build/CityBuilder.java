@@ -82,7 +82,7 @@ public final class CityBuilder {
      * 后者如果在本 tick 里同步生成，实测一次 60~174 ms，一帧就废了；所以改成挂票预约，
      * 让原版自己的区块管线在后续 tick 里慢慢把区块送上来，我们只负责「没就排队」。
      */
-    private static final int MAX_CHUNK_REQUESTS_PER_TICK = 24;
+    private static final int MAX_CHUNK_REQUESTS_PER_TICK = 4;
     /** 光传播会跨到上下左右四个邻块，写格子前这四个邻块也得已经在。 */
     private static final int[] NEIGHBOR_DX = {0, 0, -1, 1};
     private static final int[] NEIGHBOR_DZ = {-1, 1, 0, 0};
@@ -1753,6 +1753,12 @@ public final class CityBuilder {
      * 邻块不看的话，{@code LightEngine.checkBlock} 顺着边界往邻块传播时会摸到一个还没生成的区块，
      * 原版为了拿到它就在 tick 线程里同步生成——实测单块 60~174 ms，一帧就废了。
      */
+    public static boolean ensureWriteArea(ServerLevel level, int chunkX, int chunkZ) {
+        if (chunkReady(level, chunkX, chunkZ)) return true;
+        requestChunk(level, chunkX, chunkZ);
+        return false;
+    }
+
     private static boolean chunkReady(ServerLevel level, int chunkX, int chunkZ) {
         if (level.getChunkSource().getChunkNow(chunkX, chunkZ) == null) {
             return false;

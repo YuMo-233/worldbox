@@ -161,6 +161,7 @@ public final class VoxelTerrainMap {
         int waterBase = VoxelFarColors.packed(VoxelFarColors.water());
 
         for (int z = z0; z < z1; z += cell) {
+            VoxelMeshBuilder.checkCancelled();
             int d = Math.min(cell, z1 - z);
             for (int x = x0; x < x1; x += cell) {
                 int w = Math.min(cell, x1 - x);

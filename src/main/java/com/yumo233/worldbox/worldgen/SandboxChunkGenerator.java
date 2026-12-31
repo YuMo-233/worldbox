@@ -20,6 +20,9 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.GenerationStep;
@@ -197,16 +200,18 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         int minZ = chunk.getPos().getMinBlockZ();
         BlockState bedrock = Blocks.BEDROCK.defaultBlockState();
         BlockState water = Blocks.WATER.defaultBlockState();
-        for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
-            for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
-                int x = minX + dx;
-                int z = minZ + dz;
-                if (!inOceanBand(x, z)) {
-                    continue;
-                }
-                chunk.setBlockState(new BlockPos(x, minY, z), bedrock, false);
-                for (int y = minY + 1; y < SandboxParams.SEA_LEVEL; y++) {
-                    chunk.setBlockState(new BlockPos(x, y, z), water, false);
+        try (TerrainFill fill = new TerrainFill(chunk)) {
+            for (int dx = 0; dx < SandboxParams.CHUNK_SIZE; dx++) {
+                for (int dz = 0; dz < SandboxParams.CHUNK_SIZE; dz++) {
+                    int x = minX + dx;
+                    int z = minZ + dz;
+                    if (!inOceanBand(x, z)) {
+                        continue;
+                    }
+                    fill.put(x, minY, z, bedrock);
+                    for (int y = minY + 1; y < Math.min(SandboxParams.SEA_LEVEL, chunk.getMaxBuildHeight()); y++) {
+                        fill.put(x, y, z, water);
+                    }
                 }
             }
         }
@@ -263,17 +268,56 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         int maxX = Math.min(minX + SandboxParams.CHUNK_SIZE, boardTerrain.size());
         int maxZ = Math.min(minZ + SandboxParams.CHUNK_SIZE, boardTerrain.size());
         int minY = Math.max(getMinY(), chunk.getMinBuildHeight());
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int z = minZ; z < maxZ; z++) {
-            for (int x = minX; x < maxX; x++) {
-                int top = boardTerrain.topSolidAt(x, z);
-                boolean rim = boardTerrain.isRim(x, z);
-                int color = boardTerrain.colorAt(x, z, top);
-                int maxY = Math.min(chunk.getMaxBuildHeight(), firstAirAbove(top));
-                for (int y = minY; y < maxY; y++) {
-                    chunk.setBlockState(pos.set(x, y, z), boardBlock(y, top, color, rim), false);
+        try (TerrainFill fill = new TerrainFill(chunk)) {
+            for (int z = minZ; z < maxZ; z++) {
+                for (int x = minX; x < maxX; x++) {
+                    int top = boardTerrain.topSolidAt(x, z);
+                    boolean rim = boardTerrain.isRim(x, z);
+                    int color = boardTerrain.colorAt(x, z, top);
+                    int maxY = Math.min(chunk.getMaxBuildHeight(), firstAirAbove(top));
+                    for (int y = minY; y < maxY; y++) {
+                        fill.put(x, y, z, boardBlock(y, top, color, rim));
+                    }
                 }
             }
+        }
+    }
+
+    /** 仅用于 NOISE 阶段的无方块实体地层。和原版一样按段加锁，后续照明阶段统一算光。 */
+    static final class TerrainFill implements AutoCloseable {
+        private final ChunkAccess chunk;
+        private final LevelChunkSection[] locked;
+        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        TerrainFill(ChunkAccess chunk) {
+            this.chunk = chunk;
+            locked = chunk instanceof ProtoChunk && !chunk.getPersistedStatus().isOrAfter(ChunkStatus.NOISE)
+                    ? new LevelChunkSection[chunk.getSectionsCount()] : null;
+        }
+
+        void put(int x, int y, int z, BlockState state) {
+            if (locked == null) {
+                chunk.setBlockState(cursor.set(x, y, z), state, false);
+                return;
+            }
+            int index = chunk.getSectionIndex(y);
+            LevelChunkSection section = locked[index];
+            if (section == null) {
+                section = chunk.getSection(index);
+                section.acquire();
+                locked[index] = section;
+            }
+            section.setBlockState(x & 15, y & 15, z & 15, state, false);
+        }
+
+        @Override
+        public void close() {
+            if (locked == null) return;
+            for (LevelChunkSection section : locked) {
+                if (section != null) section.release();
+            }
+            Heightmap.primeHeightmaps(chunk, java.util.EnumSet.of(
+                    Heightmap.Types.OCEAN_FLOOR_WG, Heightmap.Types.WORLD_SURFACE_WG));
         }
     }
 

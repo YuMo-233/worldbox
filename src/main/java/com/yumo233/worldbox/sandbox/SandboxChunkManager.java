@@ -157,6 +157,12 @@ public final class SandboxChunkManager {
         pendingRimChunks.add(pos.toLong());
     }
 
+    @SubscribeEvent
+    public static void onChunkUnload(ChunkEvent.Unload event) {
+        // 下次加载会重新登记。不要为补墙反复检查已离开视距的区块。
+        if (event.getLevel() == sandboxLevel) pendingRimChunks.remove(event.getChunk().getPos().toLong());
+    }
+
     /**
      * 玩家或实体拆掉木头/树叶时，让所在区块马上重扫：不重扫的话客户端会一直画着已经没了的树。
      *
@@ -328,8 +334,7 @@ public final class SandboxChunkManager {
             reset();
             return 0;
         }
-        // 先把队列整个摘出来再处理：getChunk 会同步加载区块，加载过程中 ChunkEvent.Load
-        // 又往 pendingRimChunks 里塞新条目 —— 直接边遍历边改就是 ConcurrentModificationException。
+        // 补墙引起的方块更新可能登记新任务，先摘下这一批。
         List<Long> batch = new ArrayList<>(pendingRimChunks);
         pendingRimChunks.clear();
         int done = 0;
@@ -340,7 +345,7 @@ public final class SandboxChunkManager {
                 continue;
             }
             ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
-            LevelChunk chunk = sandboxLevel.getChunk(pos.x, pos.z);
+            LevelChunk chunk = sandboxLevel.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null || chunk.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {
                 // 还没生成完，留到下一次。
                 pendingRimChunks.add(packed);
@@ -413,14 +418,17 @@ public final class SandboxChunkManager {
         // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。所以整列从底到墙顶的
         // 非实心格（空气/水/岩浆）一并填成石砖，让棋盘是个封死的盒子。
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int y0 = level.getMinBuildHeight(); y0 <= y; y0++) {
+        for (int y0 = level.getMinBuildHeight(); y0 < y; y0++) {
             pos.set(x, y0, z);
             BlockState state = level.getBlockState(pos);
             if (state.isAir() || !state.getFluidState().isEmpty()) {
                 level.setBlock(pos, Blocks.STONE_BRICKS.defaultBlockState(), 3);
             }
         }
-        level.setBlock(new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        pos.set(x, y, z);
+        if (!level.getBlockState(pos).is(Blocks.STONE_BRICKS)) {
+            level.setBlock(pos, Blocks.STONE_BRICKS.defaultBlockState(), 3);
+        }
     }
 
     /** 周期修补一小段棋盘边缘列（Item 434）：爆炸/施工只会拦下本轮，之后岩浆/水从侧面渗进
@@ -441,7 +449,7 @@ public final class SandboxChunkManager {
             int[] column = borderColumn(size, borderRepairCursor);
             borderRepairCursor++;
             // 没加载的边区块不动：getBlockState 会把按需加载的区块硬拉进内存，白占内存。
-            if (!level.hasChunk(column[0] >> 4, column[1] >> 4)) {
+            if (level.getChunkSource().getChunkNow(column[0] >> 4, column[1] >> 4) == null) {
                 continue;
             }
             repaired += repairBorderColumn(level, column[0], column[1]);
