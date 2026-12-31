@@ -63,6 +63,9 @@ public final class DiplomacyService {
         if (GameService.state(server).phase() != GamePhase.RUNNING) {
             return GameService.Outcome.fail("对局不在进行中，先开局再发外交信");
         }
+        if (GameService.isTrial(server) && !GameService.trialCommander(player)) {
+            return GameService.Outcome.fail("只有本局参战者可以处理外交");
+        }
         int self = sim.playerPolityId(player.getUUID().toString());
         if (self == 0) {
             return GameService.Outcome.fail("你还没有王国：先在对局里选块地建城");
@@ -124,8 +127,9 @@ public final class DiplomacyService {
         if (sim == null) {
             return DiplomacyViewPayload.empty(message);
         }
-        int self = sim.playerPolityId(player.getUUID().toString());
-        return view(sim, self, HostCheck.isHostOrGod(player), message);
+        boolean trial = GameService.isTrial(server);
+        int self = trial && !GameService.trialCommander(player) ? 0 : sim.playerPolityId(player.getUUID().toString());
+        return view(sim, self, !trial && HostCheck.isHostOrGod(player), message);
     }
 
     /** 视图唯一的产地：面板和 AI 参谋读的都是它。 */

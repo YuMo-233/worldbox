@@ -1,8 +1,17 @@
 package com.yumo233.worldbox.sandbox;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 import org.slf4j.Logger;
 
@@ -10,17 +19,24 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.TrialLobby;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.PolityPalette;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimView;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * 开局流程的服务端实现：清自动开局、摆三国、投部落、解除暂停。
@@ -56,6 +72,7 @@ public final class SetupService {
     private static final int FIRST_BUILD_ROUNDS = 4096;
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Map<MinecraftServer, TrialGrid> TRIAL_GRIDS = new WeakHashMap<>();
 
     /** 三国的旗色，与 AI 王国同一套（青绿：#59C36A 在草地上 dE76 只有 10.9，看不清，见 SimHost.AI_COLORS 注释）。M6b 独立沙盘引用它，故放开为 public。 */
     public static final int[] THREE_COLORS = {
@@ -307,6 +324,190 @@ public final class SetupService {
 
     // ---------------------------------------------------------------- 投部落
 
+    /** 在已准备的暂停棋盘上一次落完试炼首都。由服务端线程调用，空字符串表示成功。 */
+    public static String placeTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants) {
+        if (server == null) {
+            return "服务端没就绪";
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return "沙盘维度没加载";
+        }
+        SimControl sim = SimHost.peek(server);
+        if (sim == null) {
+            return "模拟核心没就绪";
+        }
+        TrialGrid terrain = trialGrid(server, sandbox, sim);
+        if (terrain == null) {
+            return "选点地形还没准备好，稍等一下再试";
+        }
+        String result = placeTrial(sim, SetupSession.get(server), entrants,
+                GameService.state(server).rules().startPopulation(), terrain::reasonAt,
+                city -> placeTrialCapital(server, sandbox, sim, city),
+                cityId -> withdrawTrialCapital(server, sandbox, cityId));
+        if (result.isEmpty()) {
+            CityBuilder.forceActive(server, true);
+            try {
+                SetupSyncService.pushGrid(server);
+            } catch (RuntimeException failure) {
+                LOGGER.warn("[worldbox] 试炼首都已落定，推送选点栅格失败", failure);
+            }
+        }
+        return result;
+    }
+
+    private static void placeTrialCapital(MinecraftServer server, ServerLevel sandbox, SimView sim, City city) {
+        long previousFailures = CityBuilder.setBlockFailures(server);
+        CityBuilder.placeCapital(server, sandbox, sim, city);
+        if (CityBuilder.placedOf(server, city.id) == 0 || CityBuilder.setBlockFailures(server) != previousFailures) {
+            throw new IllegalStateException("首都 #" + city.id + " 的初始方块未能铺完");
+        }
+    }
+
+    private static void withdrawTrialCapital(MinecraftServer server, ServerLevel sandbox, int cityId) {
+        // 账本在撤回时会被移除，先保留副本，供建造队列未能排空时恢复已落笔的格子。
+        Map<Long, BlockState> originals = CityBuilder.originalOf(server, cityId);
+        long previousFailures = CityBuilder.setBlockFailures(server);
+        try {
+            CityBuilder.withdrawCapital(server, sandbox, cityId);
+            if (CityBuilder.setBlockFailures(server) == previousFailures) {
+                return;
+            }
+        } catch (RuntimeException failure) {
+            LOGGER.warn("[worldbox] 撤回试炼首都 #{} 时建造队列未能完成，按原方块补还", cityId, failure);
+        }
+        for (var entry : originals.entrySet()) {
+            BlockPos pos = BlockPos.of(entry.getKey());
+            BlockState original = entry.getValue();
+            if (sandbox.getBlockState(pos) != original) {
+                sandbox.setBlock(pos, original, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+            }
+        }
+        for (var entry : originals.entrySet()) {
+            if (sandbox.getBlockState(BlockPos.of(entry.getKey())) != entry.getValue()) {
+                throw new IllegalStateException("首都 #" + cityId + " 有原方块未能还原");
+            }
+        }
+    }
+
+    static String placeTrial(SimControl sim, SetupSession session, List<TrialLobby.Entrant> entrants,
+                             int population, BiFunction<Integer, Integer, SetupSites.Reason> siteReason,
+                             Consumer<City> placeCapital, IntConsumer withdrawCapital) {
+        if (!session.selecting() || sim.speed() != 0) {
+            return "现在不是暂停选点阶段";
+        }
+        if (session.placedCount() != 0 || !sim.polities().isEmpty() || !sim.cities().isEmpty()) {
+            return "试炼需要从空棋盘开始";
+        }
+        if (entrants == null || entrants.isEmpty() || entrants.size() > TrialLobby.MAX_PARTICIPANTS) {
+            return "试炼参战人数必须为 1 到 " + TrialLobby.MAX_PARTICIPANTS + " 人";
+        }
+        if (population < 1) {
+            return "开局人口必须至少为 1";
+        }
+        String error = validateTrialEntrants(sim, entrants, siteReason);
+        if (!error.isEmpty()) {
+            return error;
+        }
+
+        // 空局快照用来一起恢复国城、玩家绑定、建城事件与 ID。世界方块按建造账本逆序撤回。
+        SimStateRecord before = sim.currentState();
+        List<Integer> capitals = new ArrayList<>(entrants.size());
+        List<UUID> placed = new ArrayList<>(entrants.size());
+        int attemptedCapitals = 0;
+        try {
+            for (TrialLobby.Entrant entrant : entrants) {
+                TrialLobby.Start start = entrant.start();
+                int polityId = sim.foundPolity(entrant.nationName(), entrant.flagColor());
+                int cityId = sim.foundCity(polityId, start.x(), start.z(), population, entrant.capitalName());
+                sim.bindPlayerPolity(entrant.id().toString(), polityId);
+                capitals.add(cityId);
+            }
+            for (int cityId : capitals) {
+                attemptedCapitals++;
+                placeCapital.accept(sim.city(cityId));
+            }
+            for (TrialLobby.Entrant entrant : entrants) {
+                if (!session.markPlaced(entrant.id())) {
+                    throw new IllegalStateException("重复标记试炼落城：" + entrant.id());
+                }
+                placed.add(entrant.id());
+            }
+            return "";
+        } catch (RuntimeException failure) {
+            boolean rollbackFailed = false;
+            for (int cityId : capitals.subList(0, attemptedCapitals).reversed()) {
+                try {
+                    withdrawCapital.accept(cityId);
+                } catch (RuntimeException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                    rollbackFailed = true;
+                }
+            }
+            placed.forEach(session::unmarkPlaced);
+            try {
+                sim.restoreState(before);
+            } catch (RuntimeException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+                rollbackFailed = true;
+            }
+            LOGGER.error("[worldbox] 试炼批量落城失败，已尝试撤回整批首都", failure);
+            return rollbackFailed ? "试炼落城失败，回滚未完成，请房主重建棋盘" : "试炼落城失败，已撤回本次落城，请重试";
+        }
+    }
+
+    private static String validateTrialEntrants(SimControl sim, List<TrialLobby.Entrant> entrants,
+                                                BiFunction<Integer, Integer, SetupSites.Reason> siteReason) {
+        Set<UUID> players = new HashSet<>();
+        Set<Integer> flags = new HashSet<>();
+        Set<String> startIds = new HashSet<>();
+        List<TrialLobby.Start> sites = new ArrayList<>(entrants.size());
+        int distance = sim.settleMinDistance();
+        long distanceSquared = (long) distance * distance;
+        for (TrialLobby.Entrant entrant : entrants) {
+            if (entrant == null || entrant.id() == null || entrant.start() == null) {
+                return "有参战玩家尚未填写完整的开局信息";
+            }
+            if (!players.add(entrant.id()) || sim.playerPolityId(entrant.id().toString()) > 0) {
+                return "有玩家重复参战或已绑定王国";
+            }
+            if (entrant.nationName() == null || entrant.nationName().isBlank()
+                    || entrant.capitalName() == null || entrant.capitalName().isBlank()) {
+                return "王国名和首都名不能为空";
+            }
+            if (Arrays.stream(PolityPalette.COLORS).noneMatch(color -> color == entrant.flagColor())
+                    || !flags.add(entrant.flagColor())) {
+                return "有参战玩家的旗色无效或重复";
+            }
+            TrialLobby.Start start = entrant.start();
+            if (!startIds.add(start.id())) {
+                return "首都起点重复：" + start.id();
+            }
+            int x = start.x();
+            int z = start.z();
+            String reason = switch (siteReason.apply(x, z)) {
+                case OK -> sim.isSettleable(x, z) ? null : "地形无法建城";
+                case OUT_OF_BOUNDS -> "超出沙盘范围";
+                case WATER -> "位于水中";
+                case TOO_STEEP -> "坡度太陡";
+                case TOO_NEAR -> "离已有城太近";
+            };
+            if (reason != null) {
+                return "首都起点「" + start.id() + "」" + reason;
+            }
+            for (TrialLobby.Start other : sites) {
+                long dx = (long) x - other.x();
+                long dz = (long) z - other.z();
+                if ((dx == 0 && dz == 0) || dx * dx + dz * dz < distanceSquared) {
+                    return "首都起点「" + start.id() + "」和「" + other.id() + "」距离不足 "
+                            + distance + " 格";
+                }
+            }
+            sites.add(start);
+        }
+        return "";
+    }
+
     /**
      * 玩家点了一下地图：校验通过就建王国 + 建城 + 先铺广场和宫殿。
      *
@@ -482,32 +683,77 @@ public final class SetupService {
 
     // ---------------------------------------------------------------- 栅格
 
+    /** 第一张试炼地图的候选点预检。沿用采样栅格，未对齐的坐标按实际地形复核。 */
+    public static boolean trialSiteValid(MinecraftServer server, int x, int z) {
+        if (server == null) {
+            return false;
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        SimControl sim = SimHost.peek(server);
+        if (sandbox == null || sim == null) {
+            return false;
+        }
+        TrialGrid terrain = trialGrid(server, sandbox, sim);
+        return terrain != null && terrain.reasonAt(x, z) == SetupSites.Reason.OK && sim.isSettleable(x, z);
+    }
+
+    private static TrialGrid trialGrid(MinecraftServer server, ServerLevel sandbox, SimView sim) {
+        SandboxHeightmap map = setupHeightmap(sandbox);
+        if (map == null) {
+            return null;
+        }
+        int[] cities = cityCoords(sim);
+        int distance = sim.settleMinDistance();
+        TrialGrid cached = TRIAL_GRIDS.get(server);
+        if (cached == null || cached.map() != map || cached.grid().settleMinDistance() != distance
+                || !Arrays.equals(cached.cities(), cities)) {
+            cached = new TrialGrid(map, cities, SetupSites.buildGrid(map.size(), map.seaLevel(), distance,
+                    map::topSolidAt, cities));
+            TRIAL_GRIDS.put(server, cached);
+        }
+        return cached;
+    }
+
+    private record TrialGrid(SandboxHeightmap map, int[] cities, SetupSites.Grid grid) {
+        SetupSites.Reason reasonAt(int x, int z) {
+            if (x % grid.step() == 0 && z % grid.step() == 0) {
+                return grid.reasonAt(x, z);
+            }
+            return SetupSites.classify(x, z, map.size(), map.seaLevel(), grid.settleMinDistance(),
+                    map::topSolidAt, cities);
+        }
+    }
+
     /** 算一份当前世界的合法性栅格（每 8 格一格）。高度图没就绪返回 null。 */
     public static SetupSites.Grid gridOf(MinecraftServer server, SimView sim) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return null;
         }
-        SandboxHeightmap map;
+        SandboxHeightmap map = setupHeightmap(sandbox);
+        return map == null ? null : SetupSites.buildGrid(map.size(), map.seaLevel(), sim.settleMinDistance(),
+                map::topSolidAt, cityCoords(sim));
+    }
+
+    private static SandboxHeightmap setupHeightmap(ServerLevel sandbox) {
         try {
             // 只要地形高度：覆盖色（焦黑 / 病斑）要逐列真读地表方块，建城栅格用不上，
             // 而真读会把首次进入的区块全生成一遍、卡住服务端主线程（Item 252）。
-            map = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
+            return SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 算合法性栅格时高度图不可用", e);
             return null;
         }
-        if (map == null) {
-            return null;
-        }
+    }
+
+    private static int[] cityCoords(SimView sim) {
         List<City> cities = new ArrayList<>(sim.cities());
         int[] cityCoords = new int[cities.size() * 2];
         for (int i = 0; i < cities.size(); i++) {
             cityCoords[i * 2] = cities.get(i).x;
             cityCoords[i * 2 + 1] = cities.get(i).z;
         }
-        return SetupSites.buildGrid(map.size(), map.seaLevel(), sim.settleMinDistance(),
-                map::topSolidAt, cityCoords);
+        return cityCoords;
     }
 
     private static String trimName(String name, String fallback) {

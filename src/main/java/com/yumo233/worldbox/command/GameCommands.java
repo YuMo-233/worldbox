@@ -21,7 +21,7 @@ import net.minecraft.server.level.ServerPlayer;
  *
  * <p>跟 {@code setup}、{@code save} 平级挂在 {@code /worldbox} 根下。权限分工：</p>
  * <ul>
- *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：本局房主或带 god 标签；</li>
+ *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：试赛由房主管理，自由模式沿用房主或 god 标签权限；</li>
  *   <li>{@code place} / {@code withdraw}：每位玩家动自己的落点，不要房主权限；</li>
  *   <li>裸 {@code game} / {@code status} / {@code rules}：人人可看。</li>
  * </ul>
@@ -69,7 +69,7 @@ public final class GameCommands {
     // ---------------------------------------------------------------- 阶段
 
     private static int start(CommandSourceStack source) {
-        if (!HostCheck.requireHostOrGod(source)) {
+        if (!HostCheck.requireHostOrGod(source) || !HostCheck.requireLegacyControl(source)) {
             return 0;
         }
         return reply(source, GameService.start(source.getServer()));
@@ -94,7 +94,7 @@ public final class GameCommands {
      * 别的阶段（IDLE / PLACING / ENDED）照旧交给 {@link GameService#next}，文案不变。</p>
      */
     private static int next(CommandSourceStack source) {
-        if (!HostCheck.requireHostOrGod(source)) {
+        if (!HostCheck.requireHostOrGod(source) || !HostCheck.requireLegacyControl(source)) {
             return 0;
         }
         if (GameService.phase(source.getServer()) == GamePhase.RUNNING) {

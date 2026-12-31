@@ -39,6 +39,7 @@ class TrialLobbyTest {
             assertEquals(UNDECIDED, player(lobby, id(n)).role());
             assertTrue(lobby.chooseRole(id(n), PARTICIPANT));
         }
+        assertEquals(12, lobby.snapshot().players().stream().map(Player::flagColor).filter(c -> c != 0).distinct().count());
         UUID extra = id(13);
         assertTrue(lobby.upsertPlayer(extra, "额外玩家"));
         assertFalse(lobby.chooseRole(extra, PARTICIPANT));
@@ -78,7 +79,8 @@ class TrialLobbyTest {
         assertEquals("玩家甲城", player(lobby, HOST).capitalName());
         assertFalse(lobby.setReady(HOST, true));
         assertTrue(lobby.chooseStart(HOST, NORTH.id()));
-        assertFalse(lobby.setReady(HOST, true));
+        assertTrue(lobby.setReady(HOST, true));
+        assertFalse(lobby.updateProfile(HOST, "甲国", "北城", 0));
         assertFalse(lobby.updateProfile(HOST, "甲国", "", RED));
         assertFalse(lobby.updateProfile(HOST, "甲国", "北城", 0x123456));
         assertFalse(lobby.updateProfile(HOST, "甲".repeat(65), "北城", RED));
@@ -90,7 +92,8 @@ class TrialLobbyTest {
         assertEquals("玩家乙国", player(lobby, GUEST).nationName());
         assertTrue(lobby.setReady(HOST, true));
         assertFalse(lobby.moveToSpectator(HOST, HOST));
-        assertTrue(lobby.updateProfile(HOST, "甲国", "北城", GREEN));
+        assertFalse(lobby.updateProfile(HOST, "甲国", "北城", GREEN));
+        assertTrue(lobby.updateProfile(HOST, "甲国", "北城", PolityPalette.COLORS[2]));
         assertFalse(player(lobby, HOST).ready());
         assertTrue(lobby.updateProfile(GUEST, "乙国", "南城", RED));
         assertTrue(lobby.upsertPlayer(HOST, "新玩家名"));

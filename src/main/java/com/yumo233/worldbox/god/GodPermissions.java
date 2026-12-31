@@ -19,7 +19,8 @@ import net.minecraft.world.entity.Entity;
  * <p>房主以开局那一刻的存档快照为准（{@link com.yumo233.worldbox.game.GameState#hostUuid()}），
  * 存档里没有（自由模式 / 没开局 / 老存档）才按 {@link HostCheck#isFirstOp(ServerPlayer)} 现算。</p>
  *
- * <p>控制台 / 命令方块没有玩家实体，按「够 op 就当房主」处理 —— 和 {@link HostCheck} 的老口径一致。</p>
+ * <p>自由模式沿用原有的 OP、房主和共享动作权限。正式试赛的世界工具只向开启规则卡的参战房主开放，
+ * 本国命令由参战身份和实际目标归属决定。</p>
  */
 public final class GodPermissions {
 
@@ -35,7 +36,7 @@ public final class GodPermissions {
         }
         ServerPlayer player = source.getPlayer();
         if (player == null) {
-            return source.hasPermission(HostGate.OP_LEVEL);
+            return !GameService.isTrial(source.getServer()) && source.hasPermission(HostGate.OP_LEVEL);
         }
         return allowed(source.getServer(), player);
     }
@@ -44,6 +45,9 @@ public final class GodPermissions {
     public static boolean allowed(MinecraftServer server, ServerPlayer player) {
         if (server == null || player == null) {
             return false;
+        }
+        if (GameService.isTrial(server)) {
+            return trialAllowed(server, player, null);
         }
         boolean op = player.hasPermissions(HostGate.OP_LEVEL);
         return GodAccess.allowed(cardOn(server), isHost(server, player), op);
@@ -62,6 +66,9 @@ public final class GodPermissions {
         }
         ServerPlayer player = source.getPlayer();
         MinecraftServer server = source.getServer();
+        if (GameService.isTrial(server)) {
+            return trialDenial(null);
+        }
         if (player == null || server == null) {
             return GodTools.DENY_MESSAGE;
         }
@@ -109,7 +116,7 @@ public final class GodPermissions {
     }
 
     /**
-     * 带动作的显式判定：卡关着只看 op，卡开着房主 / 被开放该动作的非房主放行。
+     * 带动作的显式判定。正式试赛按本国命令和世界工具各自的权限判定。
      * 这是所有 god 服务 / 指令唯一的动作级闸门。
      */
     public static boolean allowed(CommandSourceStack source, GodActionKind kind) {
@@ -118,15 +125,18 @@ public final class GodPermissions {
         }
         ServerPlayer player = source.getPlayer();
         if (player == null) {
-            return source.hasPermission(HostGate.OP_LEVEL);
+            return !GameService.isTrial(source.getServer()) && source.hasPermission(HostGate.OP_LEVEL);
         }
         return allowed(source.getServer(), player, kind);
     }
 
-    /** 带动作的玩家判定：卡关着只看 op，卡开着房主 / 被开放该动作的非房主放行。 */
+    /** 带动作的玩家判定；自由模式沿用房主、OP 与共享动作规则。 */
     public static boolean allowed(MinecraftServer server, ServerPlayer player, GodActionKind kind) {
         if (server == null || player == null) {
             return false;
+        }
+        if (GameService.isTrial(server)) {
+            return trialAllowed(server, player, kind);
         }
         boolean op = player.hasPermissions(HostGate.OP_LEVEL);
         boolean host = isHost(server, player);
@@ -141,6 +151,9 @@ public final class GodPermissions {
         }
         ServerPlayer player = source.getPlayer();
         MinecraftServer server = source.getServer();
+        if (GameService.isTrial(server)) {
+            return trialDenial(kind);
+        }
         if (player == null || server == null) {
             return GodTools.DENY_MESSAGE;
         }
@@ -162,6 +175,20 @@ public final class GodPermissions {
         if (allowed(server, player)) {
             return true;
         }
-        return cardOn(server) && !sharedActions(server).isEmpty();
+        return !GameService.isTrial(server) && cardOn(server) && !sharedActions(server).isEmpty();
+    }
+
+    private static boolean trialAllowed(MinecraftServer server, ServerPlayer player, GodActionKind kind) {
+        return GameService.trialCommander(player)
+                && (isCountryAction(kind) || GameService.trialHost(player) && cardOn(server));
+    }
+
+    private static boolean isCountryAction(GodActionKind kind) {
+        return kind == GodActionKind.SETTLE || kind == GodActionKind.ORDER_EXPAND || kind == GodActionKind.ORDER_ATTACK;
+    }
+
+    private static String trialDenial(GodActionKind kind) {
+        return isCountryAction(kind) ? "只有本局参战者可以给自己的王国下令"
+                : "试赛中只有参战的房主在开启上帝工具后才能动这个世界";
     }
 }

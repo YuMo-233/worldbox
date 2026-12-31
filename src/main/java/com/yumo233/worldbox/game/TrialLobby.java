@@ -302,13 +302,15 @@ public final class TrialLobby {
     }
 
     private boolean canUseColor(Member member, int color) {
-        return color == 0 || FLAG_COLORS.contains(color)
+        return FLAG_COLORS.contains(color)
                 && members.values().stream().noneMatch(other -> other != member && other.flagColor == color);
     }
 
     private void changeRole(Member member, Role role) {
         member.role = role;
-        member.flagColor = 0;
+        member.flagColor = role == Role.PARTICIPANT
+                ? FLAG_COLORS.stream().filter(color -> canUseColor(member, color)).findFirst().orElseThrow()
+                : 0;
         member.startId = null;
         member.ready = false;
         clearSwap(member);

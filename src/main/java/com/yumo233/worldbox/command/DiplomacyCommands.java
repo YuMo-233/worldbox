@@ -318,11 +318,16 @@ public final class DiplomacyCommands {
         if (sim == null) {
             return 0;
         }
-        boolean mayActForOthers = GameService.isCompetitiveRound(source.getServer())
+        boolean trial = GameService.isTrial(source.getServer());
+        boolean mayActForOthers = !trial && (GameService.isCompetitiveRound(source.getServer())
                 ? GodPermissions.allowed(source)
-                : isOpOrGod(source);
+                : isOpOrGod(source));
+        int own = selfPolity(sim, source);
+        if (trial && askedPolityId != null && askedPolityId != own) {
+            return failure(source, "只能代表自己的王国答复");
+        }
         boolean askedExists = askedPolityId != null && sim.polity(askedPolityId) != null;
-        int self = DiplomacyActor.resolve(askedPolityId, mayActForOthers, selfPolity(sim, source), askedExists);
+        int self = DiplomacyActor.resolve(askedPolityId, mayActForOthers, own, askedExists);
         if (self < 0) {
             return failure(source, "没有 #" + askedPolityId + " 这个王国");
         }
@@ -342,6 +347,14 @@ public final class DiplomacyCommands {
     // ---------------------------------------------------------------- 工具
 
     private static boolean canAct(CommandSourceStack source) {
+        if (GameService.isTrial(source.getServer())) {
+            ServerPlayer player = source.getPlayer();
+            if (player != null && GameService.trialCommander(player)) {
+                return true;
+            }
+            source.sendFailure(Component.literal("只有本局参战者可以处理外交"));
+            return false;
+        }
         if (GameService.isCompetitiveRound(source.getServer())
                 && GameService.phase(source.getServer()) != GamePhase.RUNNING) {
             source.sendFailure(Component.literal("对局进行中才能处理外交"));
@@ -364,13 +377,17 @@ public final class DiplomacyCommands {
      */
     private static int selfPolity(SimControl sim, CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
+        boolean trial = GameService.isTrial(source.getServer());
+        if (trial && (player == null || !GameService.trialCommander(player))) {
+            return 0;
+        }
         if (player != null) {
             int bound = sim.playerPolityId(player.getUUID().toString());
             if (bound > 0 && sim.polity(bound) != null) {
                 return bound;
             }
         }
-        return GameService.isCompetitiveRound(source.getServer()) ? 0 : sim.playerPolityId();
+        return trial || GameService.isCompetitiveRound(source.getServer()) ? 0 : sim.playerPolityId();
     }
 
     /**
@@ -384,7 +401,8 @@ public final class DiplomacyCommands {
     }
 
     private static boolean isOpOrGod(CommandSourceStack source) {
-        return source.hasPermission(2) || GodPermissions.isGod(source);
+        return !GameService.isTrial(source.getServer())
+                && (source.hasPermission(2) || GodPermissions.isGod(source));
     }
 
     private static String describeMail(SimControl sim, DiplomacyMail mail) {

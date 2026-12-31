@@ -57,7 +57,7 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
         buf.writeVarLong(view.roundId());
         buf.writeEnum(view.phase());
         buf.writeUUID(view.viewerId());
-        buf.writeNullable(view.hostId(), FriendlyByteBuf::writeUUID);
+        buf.writeNullable(view.hostId(), (buffer, id) -> buffer.writeUUID(id));
         buf.writeVarInt(view.countdownSeconds());
         buf.writeUtf(view.message(), MESSAGE_LIMIT);
         writeList(buf, view.players(), PLAYER_LIMIT, TrialView::writePlayer);
@@ -69,7 +69,7 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
         long roundId = buf.readVarLong();
         Phase phase = TrialAction.readEnum(buf, Phase.class);
         UUID viewer = buf.readUUID();
-        UUID host = buf.readNullable(FriendlyByteBuf::readUUID);
+        UUID host = buf.readNullable(buffer -> buffer.readUUID());
         int countdown = buf.readVarInt();
         if (roundId < 0 || (phase != Phase.CLOSED && (roundId == 0 || host == null))) {
             throw new DecoderException("试玩状态的轮次或房主无效");
@@ -93,14 +93,14 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
         buf.writeInt(player.flagColor());
         buf.writeNullable(player.startId(), (output, id) -> output.writeUtf(id, START_ID_LIMIT));
         buf.writeBoolean(player.ready());
-        buf.writeNullable(player.swapTargetId(), FriendlyByteBuf::writeUUID);
+        buf.writeNullable(player.swapTargetId(), (buffer, id) -> buffer.writeUUID(id));
     }
 
     private static Player readPlayer(FriendlyByteBuf buf) {
         return new Player(buf.readUUID(), buf.readUtf(NAME_LIMIT), TrialAction.readEnum(buf, Role.class),
                 buf.readUtf(NAME_LIMIT), buf.readUtf(NAME_LIMIT), buf.readInt(),
                 buf.readNullable(input -> input.readUtf(START_ID_LIMIT)), buf.readBoolean(),
-                buf.readNullable(FriendlyByteBuf::readUUID));
+                buf.readNullable(buffer -> buffer.readUUID()));
     }
 
     private static void writeStart(FriendlyByteBuf buf, Start start) {

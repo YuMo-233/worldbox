@@ -62,6 +62,10 @@ public final class GameState {
      * <p>空串表示还没拍过（自由模式、没开局、或者老存档）：此时按「第一个 op」现算。</p>
      */
     private String hostUuid = "";
+    private boolean trial;
+
+    public boolean trial() { return trial; }
+    public void setTrial(boolean trial) { this.trial = trial; }
 
     /** 本局房主 UUID（没拍过是空串）。 */
     public String hostUuid() {
@@ -210,6 +214,7 @@ public final class GameState {
         }
         tag.put(TAG_PARTICIPANTS, roster);
         tag.putString(TAG_HOST_UUID, hostUuid);
+        tag.putBoolean("trial", trial);
         return tag;
     }
 
@@ -244,6 +249,7 @@ public final class GameState {
         }
         // 房主快照是这一批加的，老存档没有这个键：空串 = 没拍过，GodAccess 退回「第一个 op」现算。
         state.hostUuid = tag.getString(TAG_HOST_UUID);
+        state.trial = tag.getBoolean("trial");
         return state;
     }
 }

@@ -156,6 +156,10 @@ public final class GameSavedData extends SavedData {
         setDirty();
     }
 
+    GameType previousMode(UUID id) {
+        return previousModes.get(id);
+    }
+
     /** 取走并删掉某玩家的原模式（读出即消费）；没有返回 null。 */
     public GameType takePreviousMode(UUID playerId) {
         if (playerId == null) {

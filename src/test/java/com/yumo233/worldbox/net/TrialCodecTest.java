@@ -77,7 +77,7 @@ class TrialCodecTest {
             buf.writeVarLong(ROUND);
             buf.writeEnum(TrialView.Phase.ROLES);
             buf.writeUUID(GUEST);
-            buf.writeNullable(HOST, FriendlyByteBuf::writeUUID);
+            buf.writeNullable(HOST, (buffer, id) -> buffer.writeUUID(id));
             buf.writeVarInt(0);
             buf.writeUtf("");
             buf.writeVarInt(Integer.MAX_VALUE);

@@ -18,6 +18,9 @@ public final class SetupButtons {
     /** 直接开局的按钮 id。下一局/结束/暂停/恢复藏在高级区，先保留唯一入口。 */
     public static final List<String> ACTION_IDS = List.of("ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume");
 
+    /** 试炼报名使用独立网络动作。 */
+    public static final String START_TRIAL = "ui-start-trial";
+
     /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
     public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
 
@@ -52,6 +55,7 @@ public final class SetupButtons {
         ids.addAll(SetupStartPresets.ids());
         ids.add(ADVANCED_TOGGLE);
         ids.add(RESET);
+        ids.add(START_TRIAL);
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
         ids.addAll(GAME_MODE_IDS);

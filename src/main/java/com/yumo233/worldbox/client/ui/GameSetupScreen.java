@@ -17,7 +17,11 @@ import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
+import com.yumo233.worldbox.net.TrialAction;
+import com.yumo233.worldbox.net.TrialClient;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -246,6 +250,14 @@ public class GameSetupScreen extends ApricityScreen {
             if (panel != null) panel.setScrollTop(0);
             painted = "";
             paint();
+            return true;
+        }
+        if (SetupButtons.START_TRIAL.equals(id)) {
+            if (canStartTrial(GameUiClientState.snapshot())) {
+                if (!TrialClient.send(TrialAction.start())) {
+                    setHintText("ui-msg", HudText.tr("worldbox.hud.setup.trial_unavailable"));
+                }
+            }
             return true;
         }
         if (SetupButtons.RESET.equals(id)) {
@@ -495,6 +507,7 @@ public class GameSetupScreen extends ApricityScreen {
         if (state == null) {
             if (painted.isEmpty()) {
                 paintAdvanced();
+                setEnabled(SetupButtons.START_TRIAL, false, "wb-btn");
                 painted = "waiting";
             }
             return;
@@ -505,7 +518,7 @@ public class GameSetupScreen extends ApricityScreen {
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
                 + "|" + state.aiCanDeclareWarOnPlayer()
                 + "|" + String.join(",", state.fields()) + "|" + advancedOpen
-                + "|" + resetConfirm.armed(System.currentTimeMillis());
+                + "|" + resetConfirm.armed(System.currentTimeMillis()) + "|" + canStartTrial(state);
         if (signature.equals(painted)) {
             return;
         }
@@ -716,7 +729,15 @@ public class GameSetupScreen extends ApricityScreen {
             setEnabled(id, enabled, id.equals("ui-start") ? "wb-btn wb-btn-ok" : "wb-btn");
         }
         setEnabled(SetupButtons.GOD_TOOLS_TOGGLE, can, "wb-btn wb-btn-mini");
+        setEnabled(SetupButtons.START_TRIAL, canStartTrial(state), "wb-btn");
         paintResetButton(can);
+    }
+
+    private static boolean canStartTrial(GameUiStatePayload state) {
+        Minecraft client = Minecraft.getInstance();
+        return state != null && state.canControl() && client.level != null
+                && client.level.dimension().equals(Level.OVERWORLD)
+                && (state.phase() == GameUiStatePayload.PHASE_IDLE || state.phase() == GameUiStatePayload.PHASE_ENDED);
     }
 
     /**

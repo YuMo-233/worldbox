@@ -30,6 +30,7 @@ import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.net.SimSyncService;
+import com.yumo233.worldbox.net.TrialServer;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.core.Direction;
@@ -198,6 +199,7 @@ public final class GameService {
             return List.of();
         }
         List<String> roster = state(server).participants();
+        if (roster.isEmpty() && isTrial(server)) return List.of();
         List<ServerPlayer> out = new ArrayList<>();
         for (ServerPlayer player : online(server)) {
             boolean keep = roster.isEmpty()
@@ -275,6 +277,25 @@ public final class GameService {
         return true;
     }
 
+    public static boolean isTrial(MinecraftServer server) {
+        return server != null && state(server).trial();
+    }
+
+    public static boolean trialHost(ServerPlayer player) {
+        return player != null && isTrial(player.getServer())
+                && player.getUUID().toString().equals(state(player.getServer()).hostUuid());
+    }
+
+    public static boolean trialCommander(ServerPlayer player) {
+        if (player == null || !isTrial(player.getServer())) return false;
+        GameState state = state(player.getServer());
+        String id = player.getUUID().toString();
+        if (state.phase() != GamePhase.RUNNING || !state.participants().contains(id)) return false;
+        SimControl sim = SimHost.get(player.getServer());
+        Polity nation = sim == null ? null : sim.polity(sim.playerPolityId(id));
+        return nation != null && !nation.cityIds.isEmpty();
+    }
+
     private static boolean isCompetitive(GameState state) {
         return state.participants().size() > 1;
     }
@@ -319,6 +340,10 @@ public final class GameService {
     // ---------------------------------------------------------------- 阶段流转
 
     public static Outcome start(MinecraftServer server) {
+        return start(server, null);
+    }
+
+    static Outcome start(MinecraftServer server, UUID trialHost) {
         GameState state = state(server);
         GamePhase phase = state.phase();
         if (phase == GamePhase.PLACING || phase == GamePhase.RUNNING) {
@@ -358,7 +383,14 @@ public final class GameService {
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
         // 参与者名单在这里定死，之后把人切成旁观者、或玩家自己改模式，都不影响「谁要落子」。
-        snapshotParticipants(server, state);
+        state.setTrial(trialHost != null);
+        if (state.trial()) {
+            state.clearParticipants();
+            state.setHostUuid(trialHost.toString());
+            SetupSession.get(server).setCompetitiveRound(false);
+        } else {
+            snapshotParticipants(server, state);
+        }
         pauseTime(server);
         if (isCompetitive(state)) {
             SimHost.saveNowIfLoaded(server);
@@ -367,6 +399,15 @@ public final class GameService {
 
         // 3) 所有人送进沙盘高空俯瞰位 + 选点提示
         int teleported = sendToOverview(server);
+        if (state.trial()) {
+            if (teleported != online(server).size()) {
+                cancelTrial(server);
+                return Outcome.fail("有人未能进入沙盘，报名已取消");
+            }
+            SetupSyncService.pushGrid(server);
+            GameUiSyncService.pushNow(server);
+            return Outcome.ok("请选择参战或旁观");
+        }
         int total = participants(server).size();
         broadcast(server, "第 " + state.round() + " 局开始：世界暂停，进选点阶段。"
                 + (total == 0
@@ -381,6 +422,10 @@ public final class GameService {
                 + " 名玩家送到沙盘俯瞰位，点地图选落点；点错可用 /worldbox game withdraw 撤回重选。");
     }
 
+    static void cancelTrial(MinecraftServer server) {
+        finishRound(server, state(server), SimHost.get(server), "报名已取消。");
+    }
+
     public static Outcome end(MinecraftServer server) {
         GameState state = state(server);
         GamePhase phase = state.phase();
@@ -390,12 +435,19 @@ public final class GameService {
         if (phase == GamePhase.ENDED) {
             return Outcome.fail("对局已经结束了");
         }
+        if (state.trial() && TrialServer.active(server)) {
+            TrialServer.close(server);
+            return Outcome.ok("报名已取消");
+        }
         finishRound(server, state, SimHost.get(server), "第 " + state.round() + " 局结束（时间已暂停）。");
         return Outcome.ok("对局结束（时间已暂停）");
     }
 
     private static void finishRound(MinecraftServer server, GameState state, SimControl sim, String result) {
-        if (state.phase() == GamePhase.PLACING) {
+        if (state.trial()) {
+            recallFromOverview(server);
+            state.setTrial(false);
+        } else if (state.phase() == GamePhase.PLACING) {
             restoreModes(server, sim);
         }
         if (!isCompetitive(state)) {
@@ -455,6 +507,7 @@ public final class GameService {
         state.setBoardFolder(SandboxLevels.boardFolder(server));
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
+        state.setTrial(false);
         snapshotParticipants(server, state);
         pauseTime(server);
         if (isCompetitive(state)) {
@@ -485,6 +538,21 @@ public final class GameService {
 
     /** 全员选完后开跑，测试也可以直接调用。 */
     public static Outcome beginRunning(MinecraftServer server) {
+        if (isTrial(server)) return Outcome.fail("请在试玩报名中确认准备");
+        return runRound(server);
+    }
+
+    static Outcome launchTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants) {
+        GameState state = state(server);
+        if (!state.trial() || state.phase() != GamePhase.PLACING) return Outcome.fail("报名已结束");
+        String error = SetupService.placeTrial(server, entrants);
+        if (!error.isEmpty()) return Outcome.fail(error);
+        state.setParticipants(entrants.stream().map(TrialLobby.Entrant::id).toList());
+        SetupSession.get(server).setCompetitiveRound(isCompetitive(state));
+        return runRound(server);
+    }
+
+    private static Outcome runRound(MinecraftServer server) {
         GameState state = state(server);
         if (state.phase() != GamePhase.PLACING) {
             return Outcome.fail("只有选点阶段才能开始对局（当前 " + state.phase().describe() + "）");
@@ -502,7 +570,7 @@ public final class GameService {
         state.setTimeLimitPausedAtMillis(0L);
 
         int wild = 0;
-        int wantedWild = state.rules().wildAiPolities();
+        int wantedWild = state.trial() ? 0 : state.rules().wildAiPolities();
         if (wantedWild > 0) {
             // 玩家城都落定之后再撒野生王国：它们要离所有已有城至少 settleMinDistance。
             wild = SimHost.spawnWildPolities(sim, SimHost.seedOf(server), wantedWild,
@@ -522,11 +590,15 @@ public final class GameService {
             SimHost.saveNowIfLoaded(server);
         }
         // 选点时的旁观/创造飞行的模式还回去，玩家落地正常开打。
-        restoreModes(server, sim);
+        if (state.trial()) {
+            for (ServerPlayer player : online(server)) applyTrialMode(player);
+        } else {
+            restoreModes(server, sim);
+        }
         persist(server, state);
         broadcast(server, "选点完成，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
                 + "× 速度）" + (wild > 0 ? "；野生 AI 王国 " + wild + " 个" : ""));
-        broadcast(server, "俯瞰时移动鼠标查看资源，左键点选目标，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
+        if (!state.trial()) broadcast(server, "俯瞰时移动鼠标查看资源，左键点选目标，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
         SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> RUNNING（速度 {}×，野生 AI {} 个）",
@@ -551,6 +623,7 @@ public final class GameService {
             return Outcome.fail("服务端没就绪");
         }
         GameState state = state(server);
+        if (state.trial()) return Outcome.fail("请在试玩报名中选择首都");
         if (state.phase() != GamePhase.PLACING) {
             return Outcome.fail("现在不是选点阶段（" + state.phase().describe() + "）");
         }
@@ -607,6 +680,7 @@ public final class GameService {
             return Outcome.fail("服务端没就绪");
         }
         GameState state = state(server);
+        if (state.trial()) return Outcome.fail("请在试玩报名中选择首都");
         if (state.phase() != GamePhase.PLACING) {
             return Outcome.fail("对局已经开始（" + state.phase().describe()
                     + "），不能撤回落点了；只有开跑前的选点阶段可以撤回");
@@ -646,6 +720,7 @@ public final class GameService {
             return Outcome.fail("服务端没就绪");
         }
         GameState state = state(server);
+        if (state.trial()) return Outcome.fail("请在试玩报名中选择首都");
         PlacementChannels.Channel channel = PlacementChannels.channelFor(state.phase(), isCompetitive(state));
         if (channel == PlacementChannels.Channel.GAME) {
             return placePlayer(player, x, z);
@@ -714,7 +789,7 @@ public final class GameService {
         // 棋盘是正方形，站在棋盘中心上方把整张图收进视野；最高不超过建造上限。
         double y = params.overviewY(sandbox.getMaxBuildHeight());
         int teleported = 0;
-        for (ServerPlayer player : participants(server)) {
+        for (ServerPlayer player : isTrial(server) ? online(server) : participants(server)) {
             try {
                 enterOverview(sandbox, player, params.centerX(), y, params.centerZ());
                 teleported++;
@@ -729,7 +804,9 @@ public final class GameService {
         GameType current = player.gameMode.getGameModeForPlayer();
         // 创造模式也要记：选点期间一律切成旁观者看棋盘，开跑时得把创造还回去，
         // 否则进来是创造的玩家会一直挂在旁观里，落地动不了。
-        if (current != GameType.SPECTATOR) {
+        if (isTrial(sandbox.getServer())
+                ? GameSavedData.get(sandbox.getServer()).previousMode(player.getUUID()) == null
+                : current != GameType.SPECTATOR) {
             PREVIOUS_MODES.put(player.getUUID(), current);
             // Item 433 S4：同一步落盘。选点期间崩服/重开时内存里的 PREVIOUS_MODES 跟着没了，
             // 玩家存档里留着的是旁观者；没有这份记录，重开进对局时玩家永远挂在旁观里。
@@ -748,6 +825,7 @@ public final class GameService {
         player.onUpdateAbilities();
 
         sendTerrain(sandbox, player);
+        if (isTrial(sandbox.getServer())) return;
         player.sendSystemMessage(Component.literal(
                 "现在是选点阶段：左键点一下地面（或 /worldbox game place <x> <z>）立国，"
                         + "全员选完自动开跑。"));
@@ -821,7 +899,7 @@ public final class GameService {
         if (landingBoard != null && player.level() == sandbox) {
             landFromOverview(sandbox, player, landingBoard);
         }
-        if (player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR) {
+        if (player.gameMode.getGameModeForPlayer() != previous) {
             player.setGameMode(previous);
         }
         player.getAbilities().flying = false;
@@ -897,6 +975,14 @@ public final class GameService {
                 level.getChunkSource().getLightEngine(), null, null));
     }
 
+    private static void applyTrialMode(ServerPlayer player) {
+        GameType mode = trialCommander(player) ? GameType.CREATIVE : GameType.SPECTATOR;
+        if (player.gameMode.getGameModeForPlayer() == mode) return;
+        player.setGameMode(mode);
+        player.getAbilities().flying = true;
+        player.onUpdateAbilities();
+    }
+
     @SubscribeEvent
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || player.getServer() == null) {
@@ -904,6 +990,15 @@ public final class GameService {
         }
         MinecraftServer server = player.getServer();
         GameState state = state(server);
+        if (state.trial()) {
+            ServerLevel board = SandboxLevels.level(server);
+            if (board == null) return;
+            SandboxParams params = SandboxParams.get();
+            enterOverview(board, player, params.centerX(), params.overviewY(board.getMaxBuildHeight()), params.centerZ());
+            if (state.phase() == GamePhase.RUNNING) applyTrialMode(player);
+            GameUiSyncService.pushTo(player, "");
+            return;
+        }
         if (state.phase() != GamePhase.PLACING) {
             ServerLevel sandbox = SandboxLevels.level(server);
             boolean inBoard = player.level() == sandbox;
@@ -1008,6 +1103,18 @@ public final class GameService {
         SimControl sim = SimHost.get(server);
         if (sim == null) {
             return;
+        }
+        if (state.trial() && state.phase() == GamePhase.PLACING) {
+            if (sim.speed() != 0) sim.setSpeed(0);
+            if (TrialServer.active(server)) TrialServer.tick(server);
+            else end(server);
+            return;
+        }
+        if (state.trial() && state.phase() == GamePhase.RUNNING) {
+            for (ServerPlayer player : online(server)) {
+                if (player.level() == SandboxLevels.level(server) && !player.isSpectator()
+                        && !trialCommander(player)) applyTrialMode(player);
+            }
         }
         if (state.phase().pausesTime()) {
             if (sim.speed() != 0) {
@@ -1320,6 +1427,11 @@ public final class GameService {
 
     private static void broadcast(MinecraftServer server, String message) {
         server.getPlayerList().broadcastSystemMessage(Component.literal(message), false);
+    }
+
+    @SubscribeEvent
+    public static void onStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        TrialServer.close(event.getServer());
     }
 
     @SubscribeEvent

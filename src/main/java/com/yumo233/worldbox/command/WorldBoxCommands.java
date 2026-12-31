@@ -327,6 +327,9 @@ public final class WorldBoxCommands {
 
     /** 旧调试命令在多人局里修改棋盘时，也走对局阶段和上帝权限。 */
     private static boolean requireRoundMutation(CommandSourceStack source) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return false;
+        }
         if (!GameService.isCompetitiveRound(source.getServer())) {
             return true;
         }
@@ -343,6 +346,9 @@ public final class WorldBoxCommands {
 
     /** 瞬间造城和任意改开拓目标仅供管理员在自由沙盘或单人场景取证。 */
     private static boolean requireCreationDebug(CommandSourceStack source) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return false;
+        }
         if (!source.hasPermission(2)) {
             source.sendFailure(Component.literal("这条调试指令需要管理员权限"));
             return false;
@@ -514,6 +520,9 @@ public final class WorldBoxCommands {
             return 0;
         }
         if (SandboxDimension.isSandbox(player.level())) {
+            if (GameService.isTrial(source.getServer()) && !GameService.trialCommander(player)) {
+                player.setGameMode(GameType.SPECTATOR);
+            }
             // 已经在沙盘里也别急着走：客户端可能是刚重启的新进程，手上没有远景网格，
             // 而这条指令是玩家唯一能主动要高度图的入口（重进存档时玩家本来就站在沙盘里）。
             SandboxHeightmapSender.SendReport again = SandboxHeightmapSender.send((ServerLevel) player.level(), player);
@@ -537,10 +546,11 @@ public final class WorldBoxCommands {
 
         double targetY = params.overviewY(sandbox.getMaxBuildHeight());
 
-        // 进沙盘用开局页选的默认游戏模式（item 364：旁观者/创造，缺省旁观者），不再写死旁观者；
-        // 两种模式都不受摔伤，所以先切模式再传送仍然安全。游玩中玩家自己切模式不在这里管。
+        // 高空入口保留飞行模式。试赛只向已获世界工具权限的玩家提供创造模式。
         String defaultMode = GameService.state(source.getServer()).rules().defaultGameMode();
-        player.setGameMode("creative".equals(defaultMode) ? GameType.CREATIVE : GameType.SPECTATOR);
+        boolean creative = "creative".equals(defaultMode)
+                && (!GameService.isTrial(source.getServer()) || GodPermissions.allowed(source));
+        player.setGameMode(creative ? GameType.CREATIVE : GameType.SPECTATOR);
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
         // 进出沙盘后第一份快照必须重发（Item 432）：别让上一轮记下的签名把首包跳掉。
         SimSyncService.forgetSentSignature(player);
@@ -916,6 +926,9 @@ public final class WorldBoxCommands {
      */
     private static int simCreaturesSpawn(CommandSourceStack source, String speciesKey, int count,
                                          Double x, Double z) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -949,6 +962,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim creatures kill <id>}：调试用，杀掉一头。 */
     private static int simCreaturesKill(CommandSourceStack source, int id) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -968,6 +984,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim creatures raid <cityId>}：调试用，立刻对某城发起一次袭城。 */
     private static int simCreaturesRaid(CommandSourceStack source, int cityId) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         SimControl sim = sim(source);
         if (sim == null) {
             return 0;
@@ -1634,6 +1653,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox build flush [rounds]}：把排队的方块一次铺完（调试/截图用）。 */
     private static int buildFlush(CommandSourceStack source, int rounds) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         int applied = CityBuilder.flush(source.getServer(), rounds);
         String text = "建造器：铺完排队方块 " + applied + " 格（最多 " + rounds + " 轮）";
         WorldBoxMod.LOGGER.info("[worldbox] build flush: {}", text);
@@ -1665,6 +1687,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox build on|off}：沙盘里没人时也强制建造（GameTest / 截图用）。 */
     private static int buildForce(CommandSourceStack source, boolean on) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         CityBuilder.forceActive(source.getServer(), on);
         String text = "建造器：强制运行 " + (on ? "开" : "关");
         WorldBoxMod.LOGGER.info("[worldbox] build force: {}", text);
@@ -1674,6 +1699,9 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox build clear}：把铺过的方块全部还原（等同于 leave 时的清理）。 */
     private static int buildClear(CommandSourceStack source) {
+        if (!HostCheck.requireLegacyControl(source)) {
+            return 0;
+        }
         CityBuilder.clearAll(source.getServer());
         String text = "建造器：已把所有城按原样还原";
         WorldBoxMod.LOGGER.info("[worldbox] build clear: {}", text);
