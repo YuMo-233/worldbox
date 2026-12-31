@@ -47,16 +47,19 @@ public abstract class SimAgentEntity extends PathfinderMob {
     private static final double ARRIVAL_SQ = 0.42 * 0.42;
     private static final int RETRY_TICKS = 20;
     private double simTargetX = Double.NaN;
+    private double simTargetY = Double.NaN;
     private double simTargetZ = Double.NaN;
     private float simTargetYaw = Float.NaN;
     private double pace = 1.0;
     private double plannedX = Double.NaN;
+    private double plannedY = Double.NaN;
     private double plannedZ;
     private int nextAttempt;
     private int avoidUntil;
-    private double blockedX, blockedZ;
+    private double blockedX, blockedY, blockedZ;
     private int stalledSince;
     private double lastProgressX;
+    private double lastProgressY;
     private double lastProgressZ;
 
     protected SimAgentEntity(EntityType<? extends SimAgentEntity> type, Level level) {
@@ -70,11 +73,21 @@ public abstract class SimAgentEntity extends PathfinderMob {
     }
 
     public final void setSimTarget(double x, double z, float yaw) {
+        setSimTarget(x, Double.NaN, z, yaw);
+    }
+
+    protected final void setSimTarget(BlockPos feet) {
+        setSimTarget(feet.getX() + 0.5d, feet.getY(), feet.getZ() + 0.5d, Float.NaN);
+    }
+
+    private void setSimTarget(double x, double y, double z, float yaw) {
         boolean valid = Double.isFinite(x) && Double.isFinite(z);
         // 反复收到同一不可达目标时留出让路的时间，移动目标和转向不受影响。
         if (valid && !Float.isFinite(yaw) && tickCount < avoidUntil
+                && Double.compare(y, blockedY) == 0
                 && Mth.square(x - blockedX) + Mth.square(z - blockedZ) < 1.0) return;
         simTargetX = valid ? x : Double.NaN;
+        simTargetY = valid ? y : Double.NaN;
         simTargetZ = valid ? z : Double.NaN;
         simTargetYaw = Float.isFinite(yaw) ? yaw : Float.NaN;
         pace = 1.0;
@@ -102,7 +115,8 @@ public abstract class SimAgentEntity extends PathfinderMob {
         double dx = simTargetX - getX();
         double dz = simTargetZ - getZ();
         double distanceSq = dx * dx + dz * dz;
-        if (distanceSq <= ARRIVAL_SQ) {
+        boolean correctHeight = !Double.isFinite(simTargetY) || Math.abs(simTargetY - getY()) <= 0.75d;
+        if (distanceSq <= ARRIVAL_SQ && correctHeight) {
             if (!Double.isNaN(plannedX)) stopRoute();
             if (Float.isFinite(simTargetYaw)) {
                 float facing = Mth.approachDegrees(getYRot(), simTargetYaw, 12.0F);
@@ -114,12 +128,16 @@ public abstract class SimAgentEntity extends PathfinderMob {
             return;
         }
         if (!onGround() && !isInWater()) return;
-        if (stalledSince == 0 || Mth.square(getX() - lastProgressX) + Mth.square(getZ() - lastProgressZ) > 0.25) {
+        double progressSq = Mth.square(getX() - lastProgressX) + Mth.square(getZ() - lastProgressZ);
+        if (Double.isFinite(simTargetY)) progressSq += Mth.square(getY() - lastProgressY);
+        if (stalledSince == 0 || progressSq > 0.25) {
             stalledSince = tickCount;
             lastProgressX = getX();
+            lastProgressY = getY();
             lastProgressZ = getZ();
         } else if (tickCount - stalledSince > RETRY_TICKS * 3) {
             blockedX = simTargetX;
+            blockedY = simTargetY;
             blockedZ = simTargetZ;
             avoidUntil = tickCount + RETRY_TICKS * 4 + (getId() & 15);
             endTrip();
@@ -128,13 +146,16 @@ public abstract class SimAgentEntity extends PathfinderMob {
         double speed = navigationSpeed() * Math.sqrt(pace);
         navigation.setSpeedModifier(speed);
         // 同一目标沿用路径。移动中的猎物也只在明显偏移后才重算。
-        if (!navigation.isDone() && Mth.square(simTargetX - plannedX) + Mth.square(simTargetZ - plannedZ) < 2.25) return;
+        if (!navigation.isDone() && Double.compare(simTargetY, plannedY) == 0
+                && Mth.square(simTargetX - plannedX) + Mth.square(simTargetZ - plannedZ) < 2.25) return;
         if (tickCount < nextAttempt) return;
         double fraction = Math.min(1.0, 12.0 / Math.sqrt(distanceSq));
-        BlockPos target = BlockPos.containing(getX() + dx * fraction, getY(), getZ() + dz * fraction);
+        double targetY = fraction == 1.0 && Double.isFinite(simTargetY) ? simTargetY : getY();
+        BlockPos target = BlockPos.containing(getX() + dx * fraction, targetY, getZ() + dz * fraction);
         if (level().getWorldBorder().isWithinBounds(target) && level().hasChunkAt(target)
                 && navigation.moveTo(navigation.createPath(target, 0), speed)) {
             plannedX = simTargetX;
+            plannedY = simTargetY;
             plannedZ = simTargetZ;
             nextAttempt = tickCount + 6 + (getId() & 3);
         } else {

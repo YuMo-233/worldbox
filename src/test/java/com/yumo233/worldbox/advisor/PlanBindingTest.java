@@ -4,13 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.core.YumoAiTools;
 
 class PlanBindingTest {
     private final PlanBinding plans = new PlanBinding();
@@ -47,6 +51,7 @@ class PlanBindingTest {
 
         ApiPlan advisory = new ApiPlan();
         assertEquals(PlanBinding.Preparation.UNAVAILABLE, plans.bindDraft(advisory, scope, () -> true).state());
+        assertTrue(advisory.confirmationProblem().contains("没有准备可提交的动作"));
         assertNull(plans.take(advisory, scope));
     }
 
@@ -58,6 +63,7 @@ class PlanBindingTest {
                 new PlanConfirm.SendMail(9, AdvisorMailKind.DECLARE_WAR, "")));
         ApiPlan ambiguous = new ApiPlan();
         assertEquals(PlanBinding.Preparation.AMBIGUOUS, plans.bindDraft(ambiguous, scope, () -> true).state());
+        assertTrue(ambiguous.confirmationProblem().contains("多条动作"));
         assertNull(plans.take(ambiguous, scope));
 
         plans.beginTurn(scope, false);
@@ -123,5 +129,57 @@ class PlanBindingTest {
         plans.bind(card, scope, batch);
         assertSame(batch, plans.take(card, scope));
         assertNull(plans.take(card, scope));
+    }
+
+    @Test
+    void submitPlanAloneCannotSendCommandsButAPreparedCardCanSendOnce() {
+        var visiblePlan = new AtomicReference<ApiPlan>();
+        var planText = new ApiPlan();
+        planText.summary = "派兵出征";
+        planText.steps.add(new ApiPlan.Step("派兵", "向目标城进发"));
+        List<PlanConfirm.Command> sent = new ArrayList<>();
+        YumoAiTools.setPlanListener(plan -> plans.bindDraft(plan, scope, () -> true));
+        YumoAiTools.setPlanCardListener(visiblePlan::set);
+        YumoAiTools.setPlanConfirmHandler(plan -> sent.addAll(plans.confirm(plan, scope, action -> null)));
+        try {
+            plans.beginTurn(scope, true);
+            assertTrue(YumoAiTools.submitPlan(planText.toJson()).ok);
+            ApiPlan advisory = visiblePlan.get();
+            assertFalse(advisory.confirmationProblem().isEmpty());
+            assertFalse(YumoAiTools.confirmPlan(advisory));
+            assertTrue(sent.isEmpty());
+
+            plans.beginTurn(scope, true);
+            assertEquals(PlanBinding.Preparation.READY, plans.prepare(scope, order));
+            plans.notePrepared(scope);
+            assertTrue(YumoAiTools.submitPlan(planText.toJson()).ok);
+            ApiPlan executable = visiblePlan.get();
+            assertEquals("", executable.confirmationProblem());
+            assertTrue(sent.isEmpty());
+
+            assertTrue(YumoAiTools.confirmPlan(executable));
+            assertEquals(PlanConfirm.commands(order), sent);
+            assertFalse(YumoAiTools.confirmPlan(executable));
+            assertEquals(1, sent.size());
+        } finally {
+            YumoAiTools.setPlanListener(null);
+            YumoAiTools.setPlanCardListener(null);
+            YumoAiTools.setPlanConfirmHandler(null);
+        }
+    }
+
+    @Test
+    void worldRevalidationRefusesTheBoundActionAndReturnsTheReason() {
+        ApiPlan card = new ApiPlan();
+        assertTrue(plans.bind(card, scope, order));
+        String reason = "未下令，原防务情报已失效。";
+        YumoAiTools.setPlanConfirmHandler(plan -> assertTrue(plans.confirm(plan, scope, action -> reason).isEmpty()));
+        try {
+            assertFalse(YumoAiTools.confirmPlan(card));
+            assertEquals(reason, card.confirmationProblem());
+            assertNull(plans.take(card, scope));
+        } finally {
+            YumoAiTools.setPlanConfirmHandler(null);
+        }
     }
 }

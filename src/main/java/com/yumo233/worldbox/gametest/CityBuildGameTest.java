@@ -2,6 +2,7 @@ package com.yumo233.worldbox.gametest;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,6 +24,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityBuildSavedData;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.plan.CityPlan;
@@ -266,6 +268,7 @@ public class CityBuildGameTest {
             int[] spot = findFreeSpot(sim, Math.min(512, sim.size()));
             int id = forceCity(server, spot[0], spot[1], 20);
             City city = sim.city(id);
+            loadConstructionArea(sandbox, city);
             city.wood = 0;
             city.stone = 0;
             CityBuilder.placeCapital(server, sandbox, sim, city);
@@ -279,16 +282,14 @@ public class CityBuildGameTest {
                     .mapToLong(Map.Entry::getKey).findFirst().orElseThrow();
             int phaseGuard = 0;
             for (; phaseGuard < 2400 && CityBuilder.constructionStage(server, id) != CityBuilder.Stage.HOUSE; phaseGuard++) {
-                pumpChunks(sandbox);
-                CityBuilder.tickProduction(server, sandbox, sim);
+                CityBuilder.tick(server, sandbox, sim);
                 helper.assertTrue(growthOf(server, id).housePlaced() == 0, "点火和地基施工时不能提前盖住宅");
             }
             helper.assertTrue(phaseGuard < 2400, "免费阶段没有推进到住宅");
             BuildGrowth.City waiting = growthOf(server, id);
             helper.assertTrue("HOUSE".equals(waiting.phase()) && sandbox.getBlockState(BlockPos.of(fire)).is(Blocks.CAMPFIRE),
                     "营火免费落地后应停在住宅阶段等料");
-            pumpChunks(sandbox);
-            CityBuilder.tickProduction(server, sandbox, sim);
+            CityBuilder.tick(server, sandbox, sim);
             BuildGrowth.City stillWaiting = growthOf(server, id);
             helper.assertTrue(stillWaiting.placed() == waiting.placed() && stillWaiting.queued() == waiting.queued()
                     && stillWaiting.housePlaced() == 0, "缺料时应停在住宅阶段");
@@ -299,8 +300,7 @@ public class CityBuildGameTest {
             boolean houseComplete = false;
             boolean wallStarted = false;
             for (int i = 0; i < 2400 && !wallStarted; i++) {
-                pumpChunks(sandbox);
-                CityBuilder.tickProduction(server, sandbox, sim);
+                CityBuilder.tick(server, sandbox, sim);
                 BuildGrowth.City report = growthOf(server, id);
                 if (report.wallPlaced() > 0) {
                     helper.assertTrue(houseComplete, "城墙必须等住宅阶段完成后的帧");
@@ -317,9 +317,101 @@ public class CityBuildGameTest {
         }
     }
 
+    // 同步测试在一个服务器 tick 内推进多帧，不依赖异步光照与邻块加载的速度。
+    private static void loadConstructionArea(ServerLevel level, City city) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                level.getChunk((city.x >> 4) + dx, (city.z >> 4) + dz);
+            }
+        }
+    }
+
     private static BuildGrowth.City growthOf(MinecraftServer server, int cityId) {
         return CityBuilder.growthReport(server).cities().stream()
                 .filter(report -> report.cityId() == cityId).findFirst().orElseThrow();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "housing_resources")
+    public static void new_city_builds_housing_after_collecting_surface_stone(GameTestHelper helper) {
+        checkHousingCollectsSurfaceStone(helper, false);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "housing_resources")
+    public static void existing_city_resumes_housing_after_collecting_surface_stone(GameTestHelper helper) {
+        checkHousingCollectsSurfaceStone(helper, true);
+    }
+
+    private static void checkHousingCollectsSurfaceStone(GameTestHelper helper, boolean reload) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel level = sandboxLevel(helper);
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        SandboxParams board = SandboxParams.get();
+        SimControl sim = SimHost.detachedSandbox(level, 20261206L, board.size(), board.seaLevel());
+        // 两个模拟共用同一个 ServerLevel，采石冷却按城市编号记录。
+        SimStateRecord empty = sim.currentState();
+        empty.nextCityId = reload ? 12002 : 12001;
+        sim.restoreState(empty);
+        int polity = sim.foundPolity("建房测试", 0xFF05668D);
+        int x = board.centerBlockX() + (reload ? -128 : 128);
+        int z = board.centerBlockZ();
+        int id = sim.foundCityForce(polity, x, z, 20, "建房测试城");
+        City city = sim.city(id);
+        CityBuilder.Stage housing = CityBuilder.Stage.HOUSE;
+        CityBuildSavedData ledger = reload ? CityBuildSavedData.get(server) : null;
+        List<CityBuildSavedData.CitySnapshot> savedCities = ledger == null ? List.of() : List.copyOf(ledger.cities());
+        try {
+            // 木材已经运回，保留新城默认的一块石料，验证建房自动启动所缺的这一项。
+            city.wood = housing.woodCost;
+            loadConstructionArea(level, city);
+            CityBuilder.placeCapital(server, level, sim, city);
+            for (int i = 0; i < 400 && CityBuilder.constructionStage(server, id) != housing; i++) {
+                CityBuilder.tick(server, level, sim);
+            }
+            helper.assertTrue(CityBuilder.constructionStage(server, id) == housing,
+                    "地基完成后应进入住宅阶段，实际 " + CityBuilder.constructionStage(server, id));
+            helper.assertTrue(growthOf(server, id).housePlaced() == 0, "补齐石料前应等料");
+            if (reload) {
+                ledger.clear();
+                CityBuilder.setPersistenceEnabled(true);
+                helper.assertTrue(CityBuilder.saveLedgerNow(server), "待续建的旧城应已有账本");
+                CityBuilder.onLevelReplaced(server, true);
+                city.wood = 0;
+                city.stone = 0;
+                CityBuilder.tick(server, level, sim);
+                helper.assertTrue(city.wood == housing.woodCost && city.stone == 1, "应从旧城账本恢复木石库存");
+            }
+
+            // 远处按三格步长采样，东侧第 19 格、偏北 1 格是搜索路径上的候选。
+            int rockX = x + 19;
+            int rockY = HarvestSiteGameTest.naturalTop(level, rockX, z - 1);
+            BlockPos rock = HarvestSiteGameTest.prepareGround(level, rockX, z - 1, rockY).below();
+            level.setBlock(rock, Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(rock.below(), Blocks.STONE.defaultBlockState(), 3);
+            sim.setSpeed(1);
+            // 旧账本重建布局时可能先补齐地基和营火。
+            for (int i = 0; i < 1200; i++) {
+                CityBuilder.Stage stage = CityBuilder.constructionStage(server, id);
+                if (stage == null || stage.ordinal() > housing.ordinal()) break;
+                CityBuilder.tickProduction(server, level, sim);
+            }
+            BuildGrowth.City built = growthOf(server, id);
+            helper.assertTrue(built.houseTotal() > 0 && built.housePlaced() == built.houseTotal(),
+                    "实地石料应让整批住房完工，当前 " + built.housePlaced() + "/" + built.houseTotal()
+                            + " phase=" + built.phase() + " wood=" + city.wood + " stone=" + city.stone);
+            helper.assertTrue(city.wood == 0 && city.lastConstructionCollectionDay == sim.day(), "取料后应按住宅阶段扣费");
+            helper.succeed();
+        } finally {
+            CityBuilder.setPersistenceEnabled(false);
+            CityBuilder.clearAll(server);
+            if (ledger != null) {
+                ledger.clear();
+                savedCities.forEach(ledger::put);
+            }
+            CityBuilder.setPersistenceEnabled(true);
+            CityBuilder.forceActive(server, false);
+        }
     }
 
     /** M3-4：只改沙盘 —— 主世界 8 采样点不动，沙盘里的城真的长出了方块。 */

@@ -135,6 +135,7 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl sim = SimHost.peek(level.getServer());
         LivingEntity threat = nearestThreat(level, sim);
         if (threat != null || resident.hurtTime > 0) {
+            resident.interruptConstruction();
             destination = null;
             restUntil = 0;
         } else if (resident.tickCount < restUntil) {

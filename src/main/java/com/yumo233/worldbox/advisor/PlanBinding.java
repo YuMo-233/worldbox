@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.advisor;
 
+import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import com.yumo233.yumoai.api.ApiPlan;
 
@@ -60,13 +62,17 @@ final class PlanBinding {
             result = new Draft(Preparation.UNAVAILABLE, null);
         } else if (ambiguous) {
             result = new Draft(Preparation.AMBIGUOUS, null);
-        } else if (!prepared) {
-            result = new Draft(Preparation.UNAVAILABLE, null);
-        } else {
-            bind(plan, scope, draft, completed);
+        } else if (prepared && bind(plan, scope, draft, completed)) {
             result = new Draft(Preparation.READY, draft);
+        } else {
+            result = new Draft(Preparation.UNAVAILABLE, null);
         }
         closeDraft();
+        if (plan != null && result.state() != Preparation.READY && plan.confirmationProblem().isEmpty()) {
+            plan.blockConfirmation(result.state() == Preparation.AMBIGUOUS
+                    ? "这轮准备了多条动作，请逐条下令。"
+                    : "这轮没有准备可提交的动作。如需执行，请下一条明确的指令。");
+        }
         return result;
     }
 
@@ -75,7 +81,7 @@ final class PlanBinding {
     }
 
     private boolean bind(ApiPlan plan, Scope scope, PlanConfirm.Stashed action, BooleanSupplier completed) {
-        if (plan == null || !scope.canIssueOrders() || action == null) {
+        if (plan == null || !scope.canIssueOrders() || action == null || !plan.confirmationProblem().isEmpty()) {
             return false;
         }
         bound = new Bound(plan, scope, action, completed);
@@ -94,6 +100,26 @@ final class PlanBinding {
             return action;
         }
         return null;
+    }
+
+    List<PlanConfirm.Command> confirm(ApiPlan plan, Scope scope, Function<PlanConfirm.Stashed, String> validate) {
+        if (!plan.confirmationProblem().isEmpty()) {
+            return List.of();
+        }
+        PlanConfirm.Stashed action = take(plan, scope);
+        String problem;
+        if (!scope.canIssueOrders()) {
+            problem = "你还没有自己的王国，未提交任何动作。";
+        } else if (action == null) {
+            problem = "这张计划已没有可提交的动作，请重新下令。";
+        } else {
+            problem = validate.apply(action);
+        }
+        if (problem != null) {
+            plan.blockConfirmation(problem);
+            return List.of();
+        }
+        return PlanConfirm.commands(action);
     }
 
     void closeDraft() {

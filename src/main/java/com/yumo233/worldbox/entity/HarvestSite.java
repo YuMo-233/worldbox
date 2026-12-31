@@ -106,7 +106,7 @@ public final class HarvestSite {
             return QUARRY_STONE;
         }
         if (!mineMouth(survey, pos) && !markedQuarry(survey, pos)) {
-            if (!quarryGround(survey, pos)
+            if (!(quarryGround(survey, pos) || flattenedGround(survey, pos))
                     || !level.setBlock(pos, Blocks.COBBLED_DEEPSLATE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
             survey.ledger.quarries.add(pos.asLong());
             survey.ledger.setDirty();
@@ -235,7 +235,8 @@ public final class HarvestSite {
                     int z = from.getZ() + switch (side) { case 0 -> -range; case 1 -> offset; case 2 -> range; default -> -offset; };
                     LevelChunk chunk = survey.level.getChunkSource().getChunkNow(x >> 4, z >> 4);
                     if (chunk == null) continue;
-                    BlockPos pos = new BlockPos(x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) - 1, z);
+                    // 区块高度是表面实心格；只有 Level#getHeight 才返回它上面一格。
+                    BlockPos pos = new BlockPos(x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15), z);
                     if (!inside(survey.level, pos) || horizontalDistance(survey.city.x, survey.city.z, pos) > SEARCH_RADIUS * 2
                             || !survey.unclaimed(pos)) continue;
                     if (looseRock(survey, pos) && approach(survey.level, pos, from) != null) return pos;
@@ -299,7 +300,7 @@ public final class HarvestSite {
         return survey.mines.contains(pos) && rail != null && rail.is(Blocks.RAIL);
     }
 
-    private static boolean standable(ServerLevel level, BlockPos feet) {
+    static boolean standable(ServerLevel level, BlockPos feet) {
         BlockState foot = state(level, feet);
         BlockState head = state(level, feet.above());
         if (foot == null || head == null || !foot.getFluidState().isEmpty() || !head.getFluidState().isEmpty()
@@ -330,7 +331,7 @@ public final class HarvestSite {
         return state != null && state.isAir();
     }
 
-    private static boolean inside(ServerLevel level, BlockPos pos) {
+    static boolean inside(ServerLevel level, BlockPos pos) {
         SandboxParams params = SandboxParams.get();
         return params.containsBlock(pos.getX(), pos.getZ()) && !params.isBorderBlock(pos.getX(), pos.getZ())
                 && pos.getY() > level.getMinBuildHeight() && pos.getY() < level.getMaxBuildHeight() - 2

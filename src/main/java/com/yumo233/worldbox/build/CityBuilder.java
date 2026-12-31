@@ -125,6 +125,7 @@ public final class CityBuilder {
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
         // 独立存档保留城建。重连前的空服帧不能先拆掉玩家脚下的路。
         if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) {
+            ConstructionCrew.finishTick(sandbox, false);
             state.growth.retain(player -> canReceiveGrowth(sandbox, player));
             return;
         }
@@ -151,6 +152,7 @@ public final class CityBuilder {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         MinecraftServer server = event.getServer();
+        ConstructionCrew.reset(server);
         CityPlateRefresher.reset();
         plateHooked = false;
         State state = STATES.remove(server);
@@ -167,6 +169,7 @@ public final class CityBuilder {
 
     /** 维度切换后丢弃旧层引用。只有本局原区块也恢复时，才沿用对应的原方块账本。 */
     public static void onLevelReplaced(MinecraftServer server, boolean restored) {
+        ConstructionCrew.reset(server);
         CityPlateRefresher.reset();
         State old = STATES.remove(server);
         if (old != null && old.forcedActive) state(server).forcedActive = true;
@@ -265,6 +268,7 @@ public final class CityBuilder {
     private static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim, State state, boolean deferHouses) {
         ensurePlateHooked();
         Stats stats = tickCore(server, sandbox, sim, state, deferHouses);
+        if (deferHouses) ConstructionCrew.finishTick(sandbox, sim != null && sim.speed() > 0);
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
         // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。
         CityPlateRefresher.tick(sandbox);
@@ -725,6 +729,7 @@ public final class CityBuilder {
 
     /** 把当前所有城的方块按原始状态还原，并把账本从存档里删掉（{@code /worldbox leave} 用）。 */
     public static void clearAll(MinecraftServer server) {
+        ConstructionCrew.reset(server);
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return;
@@ -967,11 +972,11 @@ public final class CityBuilder {
             rec.attach(city);
             Stage material = rec.materialStage();
             if (deferHouses && sim.speed() > 0 && material != null && !rec.canAfford(material)
-                    && sim instanceof SimControl control) {
+                    && sim instanceof SimControl) {
                 int wood = city.wood;
                 int stone = city.stone;
                 long day = city.lastConstructionCollectionDay;
-                ConstructionCrew.gather(sandbox, city, control.siteResourcesAt(city.x, city.z), sim.day(),
+                ConstructionCrew.gather(sandbox, city, sim.day(),
                         material.woodCost, material.stoneCost);
                 if (wood != city.wood || stone != city.stone || day != city.lastConstructionCollectionDay) {
                     state.dirty = true;

@@ -163,7 +163,7 @@ public final class CouncilPanel {
         Element status = doc.getElementById("ya-status");
         if (status != null && !busy) {
             String actual = AdvisorClient.planStatus();
-            if (!actual.isBlank() && ("开始执行计划了。".equals(status.getTextContent())
+            if (!actual.isBlank() && ("已确认，等待处理结果。".equals(status.getTextContent())
                     || !lastReceipt.isEmpty() && lastReceipt.equals(status.getTextContent()))) {
                 text("ya-status", actual);
                 lastReceipt = actual;

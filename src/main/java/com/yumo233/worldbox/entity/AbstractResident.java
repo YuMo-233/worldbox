@@ -6,6 +6,7 @@ import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentNameplate;
 import com.yumo233.worldbox.sim.SimControl;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -280,28 +281,59 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     /** 行为层是否正握着位移目标：{@code setSimDestination} 置位、{@code clearSimDestination} 清零。 */
     private boolean behaviourDriving;
+    private BlockPos constructionFoot;
+    private int constructionInterruptedUntil;
+
+    boolean canWorkConstruction() {
+        return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
+                && tickCount >= constructionInterruptedUntil;
+    }
+
+    void setConstructionDestination(BlockPos feet) {
+        if (!feet.equals(constructionFoot)) {
+            behaviourDriving = false;
+            super.endTrip();
+            constructionFoot = feet.immutable();
+        }
+        setSimTarget(feet);
+    }
+
+    void clearConstructionDestination() {
+        clearConstructionHeldState();
+        if (constructionFoot != null) {
+            constructionFoot = null;
+            super.endTrip();
+        }
+    }
+
+    void interruptConstruction() {
+        clearConstructionDestination();
+        constructionInterruptedUntil = tickCount + 24;
+    }
 
     @Override
     public void setSimDestination(double x, double z, java.util.List<SimControl.Point> path, double speed) {
+        if (constructionFoot != null) return;
         walkTo(x, z, speed);
         behaviourDriving = hasSimTarget();
     }
 
     @Override
     public void setSimFacing(float yaw) {
+        if (constructionFoot != null) return;
         behaviourDriving = true;
         setSimTarget(getX(), getZ(), yaw);
     }
 
     @Override
     public boolean hasSimTask() {
-        return behaviourDriving && hasSimTarget();
+        return constructionFoot != null || (behaviourDriving && hasSimTarget());
     }
 
     @Override
     public void clearSimDestination() {
         behaviourDriving = false;
-        setSimTarget(Double.NaN, Double.NaN);
+        if (constructionFoot == null) super.endTrip();
     }
 
     @Override
@@ -311,10 +343,11 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     protected void endTrip() {
-        clearSimDestination();
+        behaviourDriving = false;
+        super.endTrip();
     }
 
     public void setFallbackTargetIfIdle(double x, double z) {
-        if (!behaviourDriving) setSimTarget(x, z);
+        if (constructionFoot == null && !behaviourDriving) setSimTarget(x, z);
     }
 }

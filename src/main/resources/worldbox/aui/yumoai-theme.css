@@ -59,13 +59,13 @@ body.ore-theme {
 }
 
 /* 沙盘只给一个侧栏分配宽度。高度受窗口上下沿约束，简报和对话各自滚动。 */
-body.ya-screen { justify-content: flex-end; padding: 6px; }
+body.ya-screen { --ya-font: 13px; --ya-line: 18px; justify-content: flex-end; padding: 6px; }
 body.ya-screen .ya-panel {
     border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
     box-shadow: none; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px);
 }
 body.ya-screen .wb-council {
-    width: min(378px, 48vw); height: min(398px, 88vh);
+    width: min(760px, 58vw); height: min(760px, 88vh);
     color: var(--ore-ink); font-size: 13px; line-height: 17px;
 }
 body.ya-screen .ya-header {
@@ -126,7 +126,7 @@ body.ya-screen #wb-value-1 { color: var(--ya-bubble-self-edge); }
 body.ya-screen #wb-value-2 { color: var(--ya-navy); }
 body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; font-weight: bold; }
 body.ya-screen #wb-evidence { color: var(--ore-ink); font-size: 13px; line-height: 19px; }
-body.ya-screen #ya-log { font-size: 13px; padding: 6px 8px; gap: 5px; scrollbar-color: var(--ore-edge) transparent; background: var(--ya-bubble-other); }
+body.ya-screen #ya-log { flex: 1 1 0; min-height: 0; overflow-y: auto; font-size: 13px; padding: 12px 16px; gap: 8px; scrollbar-color: var(--ore-edge) transparent; background: var(--ya-bubble-other); }
 body.ya-screen #ya-log .ya-bubble {
     max-width: 96%; min-width: 0; padding: 5px 7px; border: none; border-radius: 3px; box-shadow: none;
     white-space: normal; word-break: break-all; overflow-wrap: break-word; line-height: 18px; font-size: 13px;
@@ -150,7 +150,6 @@ body.ya-screen .ya-status-row { background: var(--ya-surface); border-color: var
 body.ya-screen #ya-latest { background: var(--ya-mint); color: var(--ore-green-shadow); font-size: 13px; }
 body.ya-screen #ya-latest:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
 body.ya-screen .wb-reading #ya-latest { display: none; }
-body.ya-screen .wb-reading .ya-status-row { display: none; }
 body.ya-screen #ya-status { color: var(--ore-ink-muted); border: none; background: var(--ya-surface); font-size: 13px; line-height: 16px; padding-top: 3px; }
 /* 军令摘要和状态固定可见。步骤与完整风险说明可点进详情查阅。 */
 body.ya-screen #ya-plan {
@@ -168,8 +167,8 @@ body.ya-screen #ya-plan-risk, body.ya-screen #ya-detail-risk {
     color: var(--ya-bubble-self-edge); font-size: 13px; line-height: 16px;
 }
 body.ya-screen .ya-detail-panel {
-    left: auto; right: 6px; top: 8px; width: min(352px, calc(100vw - 12px));
-    height: min(300px, calc(100vh - 16px)); padding: 6px; gap: 5px; overflow-y: auto;
+    left: auto; right: 6px; top: 8px; width: min(680px, 58vw);
+    height: min(720px, 88vh); padding: 12px; gap: 8px; overflow-y: auto;
     border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
     box-shadow: none; font-size: 13px; line-height: 16px;
 }
@@ -181,6 +180,7 @@ body.ya-screen .ya-detail-panel .button {
 }
 body.ya-screen #ya-detail-exec { background: var(--ore-green-shadow); color: var(--ya-bubble-other); }
 body.ya-screen .ya-detail-panel .button:hover { background: var(--ya-sky); color: var(--ya-navy); }
+body.ya-screen .ya-detail-panel .button[disabled] { background: var(--ya-chat-bg); color: var(--ore-ink-muted); cursor: default; }
 body.ya-screen #ya-detail-status { color: var(--ore-green-shadow); }
 body.ya-screen #ya-detail-status.wb-rejected { color: var(--ya-bubble-self-edge); }
 body.ya-screen #ya-detail-summary { font-size: 14px; line-height: 17px; font-weight: bold; }
@@ -205,17 +205,22 @@ body.ya-screen .ya-input-row, body.ya-screen .ya-input-row:focus-within {
     margin: 2px 6px 6px; padding: 3px 3px 3px 6px; gap: 3px; outline: none; box-shadow: none;
     border: 1px solid var(--ore-edge); background: var(--ya-bubble-other); border-radius: 3px; min-height: 30px;
 }
-body.ya-screen .ya-input-row:focus-within { border-color: var(--ore-green-shadow); }
-body.ya-screen #ya-input { color: var(--ore-ink); font-size: 13px; line-height: 17px; }
-body.ya-screen #ya-send, body.ya-screen #ya-photo, body.ya-screen #ya-close {
+body.ya-screen .ya-input-row:focus-within { border-color: var(--ore-green-shadow); outline: 1px solid var(--ore-green-shadow); }
+body.ya-screen #ya-input { padding: 0 4px; height: 24px; color: var(--ore-ink); font-size: 13px; line-height: 17px; }
+body.ya-screen #ya-send, body.ya-screen #ya-photo, body.ya-screen #ya-voice, body.ya-screen #ya-close {
     padding: 2px 5px; min-height: 24px; min-width: 30px; color: var(--ore-ink); background: var(--ya-chat-bg);
     font-size: 13px; line-height: 16px; border: none; border-radius: 3px; box-shadow: none;
 }
+body.ya-screen #ya-voice.recording { color: var(--ya-surface); background: var(--ya-fail); }
 body.ya-screen #ya-close { background: var(--ya-surface); }
 body.ya-screen #ya-send { background: var(--ore-green-shadow); color: var(--ya-surface); }
-body.ya-screen #ya-send:hover, body.ya-screen #ya-close:hover, body.ya-screen #ya-photo:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
+body.ya-screen #ya-send:hover, body.ya-screen #ya-close:hover, body.ya-screen #ya-voice:hover, body.ya-screen #ya-photo:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
+body.ya-screen #ya-send[disabled], body.ya-screen #ya-photo[disabled], body.ya-screen #ya-voice[disabled] {
+    background: var(--ya-chat-bg); color: var(--ore-ink-muted); cursor: default;
+}
 @media (max-width: 625px) {
-    body.ya-screen .wb-council { width: min(300px, max(232px, 60vw)); height: calc(100vh - 16px); }
+    body.ya-screen .wb-council { width: 80vw; height: calc(100vh - 16px); }
+    body.ya-screen .ya-detail-panel { width: 80vw; padding: 4px; }
     body.ya-screen .ya-header { padding: 1px 5px; }
     body.ya-screen #wb-tabs { padding: 2px 5px; }
     body.ya-screen #wb-verdict { font-size: 14px; line-height: 17px; }

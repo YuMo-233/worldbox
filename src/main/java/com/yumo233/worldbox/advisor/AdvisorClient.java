@@ -349,8 +349,12 @@ public final class AdvisorClient {
             CouncilSite site = SimClientState.markedSite();
             if (site != null) world += "\n" + site.context();
             if (!alerts.isEmpty()) world += "\n急报：" + alerts.getFirst().message() + alerts.getFirst().advice();
-            world += "\n玩家说在这里建城，用 settle 提交地图标记坐标。王国出征用 order_polity_attack，点明军号才用 order_army。"
-                    + "每轮只准备一个动作，再用 submit_plan 提交。尚未出发和落城时不能说已完成。";
+            world += "\n下令与问策：玩家明确下令、目标明确且动作需要确认时，先调用对应的动作工具；工具成功准备一条动作后，"
+                    + "再用 submit_plan 交给玩家确认。submit_plan 会结束本轮，计划正文只能供玩家阅读。"
+                    + "改城策用 set_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
+                    + "在这里建城用 settle 提交地图标记坐标；王国出征用 order_polity_attack，点明军号才用 order_army。"
+                    + "目标不清楚时先追问；询问国策或希望整体发展时，可以给建议或参考计划，请玩家选定第一条具体动作。"
+                    + "是否执行以服务端回执为准，开拓队尚未出发或落城时按实际进度说明。";
         }
         // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
         String mail = MailDigest.digest(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
@@ -464,13 +468,9 @@ public final class AdvisorClient {
         PlanBinding.Draft draft = PLANS.bindDraft(plan, planScope(), () -> recordedTurn(turn, historySize));
         if (draft.action() != null) {
             showBoundAction(plan, draft.action());
-        } else {
-            String reason = draft.state() == PlanBinding.Preparation.AMBIGUOUS
-                    ? "这轮准备了多条动作，请逐条下令并确认。这张卡只供参考。"
-                    : "这张卡只供参考，确认时不会下令。";
-            plan.risk = plan.risk == null || plan.risk.isBlank() ? reason : reason + " " + plan.risk;
         }
-        LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary);
+        LOGGER.info("[worldbox] 参谋交了一份计划：{}（{}）", plan.summary,
+                draft.action() == null ? plan.confirmationProblem() : "已准备动作，等待确认");
     }
 
     /** YumoAI 会先展示卡片，再给当前会话写历史。过期请求的完成回调不会写入历史。 */
@@ -608,27 +608,19 @@ public final class AdvisorClient {
             throw new IllegalStateException("确认计划需要在客户端线程执行。");
         }
         PlanBinding.Scope scope = planScope();
-        PlanConfirm.Stashed action = PLANS.take(plan, scope);
-        if (!scope.canIssueOrders() || action == null) {
-            String reason = scope.canIssueOrders() ? "这张计划没有可提交的动作。"
-                    : "你还没有自己的王国，未提交任何动作。";
-            if (displayedPlan == plan) {
-                setPlanStatus(scope, reason);
-            }
-            showMessage(reason);
-            return;
-        }
-        String problem = action instanceof PlanConfirm.Relief r
+        List<PlanConfirm.Command> commands = PLANS.confirm(plan, scope, action -> action instanceof PlanConfirm.Relief r
                 && (relief.report() == null || relief.report().route() != r.route())
                 ? "未下令，原防务情报已失效。"
-                : PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId());
-        if (problem != null) {
-            setPlanStatus(scope, problem);
-            showMessage(problem);
+                : PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId()));
+        if (!plan.confirmationProblem().isEmpty()) {
+            if (displayedPlan == plan) {
+                setPlanStatus(scope, plan.confirmationProblem());
+            }
+            showMessage(plan.confirmationProblem());
             return;
         }
         setPlanStatus(scope, "已确认，等待提交服务端。");
-        for (PlanConfirm.Command command : PlanConfirm.commands(action)) {
+        for (PlanConfirm.Command command : commands) {
             submit(command, scope, plan);
         }
     }
