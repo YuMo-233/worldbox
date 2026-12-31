@@ -18,11 +18,9 @@
 
 ### 1.1 操作通道（aiscaffold，ADB 风格）
 
-来源：`D:\app\mc-ai-scaffold` 的客户端控制层（工单 `specs/aiscaffold-client-v1.md`）。
-**状态：已合入（2026-12-04，aiscaffold v1 客户端控制层 + `mcadb` 命令行，均实测过）。**
-（mc-ai-scaffold 自己那份 `docs/debug_md/aiscaffold_debug.md` 讲「怎么测它自己」，本节讲「用它测别人」。）
+本机命令行入口是 `D:/app/mc-adb/bin/mcadb.cmd`。下文用 `mcadb` 代称，未配置 PATH 时使用完整路径。
 
-端口默认 `25599`，只绑 `127.0.0.1`；多实例按玩家登录名区分（`mcadb -s <玩家名>`）。
+直接运行 `mcadb launch --project <工作树目录>`。需要可见窗口时加 `--show-window`。同一工作树会复用已就绪的实例。需要并行启动独立客户端时，为每个工作树指定不同的 `--port <端口>`。用 `mcadb devices` 核对实例，再用 `mcadb -s <实例标识> status` 确认目标。
 
 | adb 命令 | scaffold 端点 | 说明 |
 |---|---|---|
@@ -61,7 +59,7 @@ aiscaffold 带一个「AI 接管」机制，调试时会遇到：
 ### 2.1 最小可跑集
 
 1. JDK 21 已固定在 `gradle.properties` 的 `org.gradle.java.home`，**别改**。
-2. 启动开发客户端：项目根 `./gradlew runClient --console=plain`。
+2. 在项目根运行 `mcadb launch --project .`，等待客户端就绪。
    - 首次启动要下载 Minecraft 工件与资源，慢是正常的，不是卡死。
    - 客户端窗口起来后停在标题界面。
 3. 游戏目录 = 项目根的 `run/`：
@@ -110,7 +108,7 @@ GET /api/screen/ui   → 断言：预期文本出现 / 旧屏唯一锚点消失
 2. `run/logs/latest.log` 出现 `FATAL` / `Exception` / `crash`；或 `run/crash-reports/` 新增文件。
 3. `/api/state` 里 `player` 一直为 null 但画面显示已进世界 → 状态没同步，停。
 4. 游戏窗口被最小化/失焦 → 单机暂停，tick 不动；先恢复窗口再判定失败。
-5. 端口 `25599` 被占用 / 返回 `busy` 连续 3 次 → 停，先确认是不是另一个游戏实例。
+5. 端口被占用时为新实例另选空闲端口。连续 3 次返回 `busy` 时先核对目标实例。
 6. 模组加载报 `java.lang.module.ResolutionException` 或 `NoClassDefFoundError` → 停，按 yumoai 的 jarJar 撞名坑处理（见项目记忆），不许靠删依赖绕过。
 
 ---
@@ -142,7 +140,7 @@ GET /api/screen/ui   → 断言：预期文本出现 / 旧屏唯一锚点消失
 
 | 项 | 值 |
 |---|---|
-| 开发客户端 | `./gradlew runClient --console=plain`（JDK 21） |
+| 开发客户端 | `mcadb launch --project .`（JDK 21） |
 | 游戏目录 | `run/`（config / logs / saves / crash-reports） |
 | 模组版本 | worldbox 1.0.0（modId `worldbox`），依赖 yumoai 1.1.6（`build.gradle:198` 的 `implementation "com.yumo233:yumoai:1.1.6"`；CI ref 见 `build.yml` 的 `YUMOAI_REF`） |
 | 采样日期 | 2026-12-04（M1 施工中；aiscaffold 未合入，§1.1 表未实测） |

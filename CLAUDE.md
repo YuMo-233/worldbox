@@ -4,8 +4,6 @@
 
 - **门禁以 `GATES.md` 为准**：每条门禁都要写真实命令与真实输出；不许编读数，不许"应该通过"。
   新增门禁**追加在末尾**，编号取现有最大号 +1（当前已到 G178），不改已有条目与勾选。
-- **本机同时只允许一个 MC 客户端实例**：起 `runClient` 或 GameTest 前先取机器槽位（mcgate），完事立刻释放；
-  游走/探针类调试走 mcadb 的 HTTP 接口，别另起客户端。永不并发起两个实例。
 - **提交**：每轮任务完成提交 git；标题 ≤10 字，正文写详细。
 - **截图只放 `docs/debug_shots/`**（该目录已 `.gitignore`，不入库）；报告里的截图只写路径，不贴图。
 - **临时产物不入库**，判据 = **能否从源码或构建重现**（能重现则不入库：构建日志、生成的 jar、临时脚本、导出的坐标等；不能且是人写的知识才入库）。
@@ -14,7 +12,7 @@
 ## 知识入口（查着用）
 
 - **调试地图**：入口 `docs/debug_md/INDEX.md`（入口指令、受控边界、已知坑）。
-  要做任何与 Minecraft 实例有关的调试（起客户端、跑 GameTest、用 mcadb/mcgate 驱动界面）**先读这份索引**，
+  要做任何与 Minecraft 实例有关的调试（起客户端、跑 GameTest、用 mcadb 驱动界面）**先读这份索引**，
   再打开对应手册：`common_debug.md`（通用环境与工具链）、`sandbox_debug.md`（沙盘视图与控制）。
   清洗原则见 `INDEX.md` 顶部五条。
 - **门禁与准入**：`GATES.md` 是唯一准入清单，跑之前看最近条目，别自己发明通过标准。
@@ -25,15 +23,15 @@
 
 ## 验证与调试入口
 
-- 构建：`./gradlew build` → `build/libs/worldbox-1.0.0.jar`；启动：`./gradlew runClient` / `runServer` / `runData`。
+- 构建：`./gradlew build` → `build/libs/worldbox-1.0.0.jar`；客户端用 `mcadb launch`，服务端和数据生成用 `./gradlew runServer` / `runData`。
 - 构建依赖本地 Maven 工件（`com.yumo233:yumoai`、`ApricityUI`），需先在对应工程 `publishToMavenLocal`，详见 `build.gradle` 注释。
 - 构建或启动前先在仓库根目录执行 `bash scripts/fetch-archigenx.sh`，把 ArchiGenX jar 下载并校验到 `libs/`；jar 不入库。
 - **GameTest 必须自己钉死世界尺寸**：用例按 `center ± 256` 定位，别读 run 配置（worktree 与主检出目录生成的尺寸不同，会假红）。
-- 需要起实例的验证先取 mcgate；纯静态检查（grep / `git` / 读文件）**不占**槽位。
+- 本机客户端直接用 `mcadb launch` 启动，按需并行。独立客户端使用不同工作树和端口，操作前核对目标实例。GameTest 直接运行对应测试任务。
 
-### 云端拍图（视觉槽扩容）
+### 云端拍图
 
-- **画面/截图验收一律先走云端**：`gh workflow run visual.yml -f scene=worldbox/three-cities -f seed=20261206`，别为拍图抢本机 visual 槽。
+- **画面/截图验收一律先走云端**：`gh workflow run visual.yml -f scene=worldbox/three-cities -f seed=20261206`。
   要验某条脚手架分支就加 `-f scaffold_ref=<分支名>`（默认 `visual-v1`），不用改文件。
   `visual-spike.yml` 是 **spike 存档**（同一场景的早期全量版），正式跑一律走 `visual.yml`。
   通用层落在 mc-ai-scaffold 的 reusable workflow `visual-shot.yml`，本仓库只放薄壳调用方、场景脚本与判据常量；
@@ -41,14 +39,14 @@
 - **验收分三档**：UI 观感（居中/配色/字体）只能本机人眼；UI 交互逻辑（点不点得中、状态变没变）**可以上云**——
   `/api/input/tap` 发输入、`/api/screen/ui` 取按钮包围盒、断言读游戏状态不读像素；世界内画面（名牌/地形/精灵）云端主力。
   开/关对照图必须**同机位、同一世界时间**（时间在走时两两差分 9~18%，比信号大 5 倍）。
-- **云端只跑软件渲染**（Xvfb + Mesa llvmpipe），不代表最终画面；本机槽只留人眼观感、手感调参、合并前真机终验。
+- **云端只跑软件渲染**（Xvfb + Mesa llvmpipe），不代表最终画面；本机用于人眼观感、手感调参、合并前真机终验。
 - **像素级门禁只认透视干净帧**（01 / 05 / 06）；正交（02 / 02b）与贴地（09）退**结构判据**
   （≥2 块牌、含 RECTANGLE、文字区非空、非黑帧），07 / 08 只诊断。理由见 `GATES.md` G258 与
   `docs/reports/visual-spike-cloud-runner.md`。
 - **基线取法**：同机位 `labels on` / `labels off` 两张 PNG + `tools/g167_plate_shape.py`，`hud` / `panel` 全关，
   中间不动相机；`options.txt` 抄本机（云端缺键会用内置默认值回填，一比就假红）。
 - 一轮约 7 分钟；失败时 `gh run download <run-id>` 取 artifact，看 `client.log` 与统计数字，**图只存盘不回看**。
-- **本机补拍同一套场景**：`mcgate acquire` 后起客户端，跑场景脚本时 `VB_RUN_LOG` 必须指到本机日志
+- **本机补拍同一套场景**：直接用 `mcadb launch --show-window` 启动客户端，跑场景脚本时 `VB_RUN_LOG` 必须指到本机日志
   （如 `build/visual-client-local.log`），否则「等名牌画稳定」空等 180 秒；脚本里调 Windows python
   一律 `cygpath -w` 转路径（`/c/...` 它打不开，会让非黑比例恒为 0、重拍机制失效）。本机日志是 GBK，
   读中文先 `iconv -f GBK -t UTF-8`。
@@ -62,13 +60,13 @@
 | 级别 | 存储位置 | 内容 | 何时写入 |
 |---|---|---|---|
 | **代码级** | 源代码本身 | 类名、注册名、配置键、路由、依赖、常量 | 永不写文档，直接从代码读取 |
-| **流程级** | 项目文档（`docs/`） | 构建/测试命令、起实例步骤、mcadb/mcgate 用法、门禁读法、已知坑、截图入口 | 任务完成后，仅当信息**无法从代码直接推断**时写入 |
+| **流程级** | 项目文档（`docs/`） | 构建/测试命令、起实例步骤、mcadb 用法、门禁读法、已知坑、截图入口 | 任务完成后，仅当信息**无法从代码直接推断**时写入 |
 | **会话级** | 记忆系统 | 用户偏好与协作方式、跨任务通用坑、指向 ADR/文档的薄指针 | 仅当「代码 / `docs/adr/` / `git log` 都没有、且会影响未来决策」时写入 |
 
 ### 2. 写入原则
 
 - **代码能读到的，一律不写文档**。配置项、注册项、常量、依赖版本——直接在代码里找。
-- **文档只记录"代码之外"的信息**：怎么起实例、怎么取槽位、哪个界面只能用坐标点、哪类检查会假红、卡住时怎么判定。
+- **文档只记录"代码之外"的信息**：怎么起实例、哪个界面只能用坐标点、哪类检查会假红、卡住时怎么判定。
 - **记忆只存三类**：①用户偏好与协作方式 ②跨任务可复用的通用坑 ③指向 ADR/调试地图的薄指针。
   **不存**「这个任务做了什么」的叙事与「项目现状快照」——那些查代码 / `docs/adr/` / `git log` 即得。
 - **禁止流水账**：文档与记忆一律写**结论/规则/指针**，不写"某轮干了啥"的过程叙事。
