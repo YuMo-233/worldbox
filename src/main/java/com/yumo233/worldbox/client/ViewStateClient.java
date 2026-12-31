@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client;
 
 import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.ui.SandboxCameraController;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.client.Minecraft;
@@ -29,7 +30,8 @@ public final class ViewStateClient {
             return;
         }
         // Camera.setup 此时只换了实体，position 还是上一帧。按本帧插值眼位先于俯瞰定向更新。
-        update(minecraft, camera.getEntity().getEyePosition((float) event.getPartialTick()).y);
+        update(minecraft, camera.getEntity().getEyePosition((float) event.getPartialTick()).y
+                + SandboxCameraController.cameraOffset(camera));
     }
 
     @SubscribeEvent

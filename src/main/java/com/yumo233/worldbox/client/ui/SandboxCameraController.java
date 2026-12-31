@@ -66,7 +66,15 @@ public final class SandboxCameraController {
     /** 滚轮跨阈值时立刻强制过去的那一段；渐变走完再清掉。 */
     private static ViewState.Phase wheelForced;
     private static LocalPlayer scrollPlayer;
-    private static double scrollTargetY;
+    private static final CameraScrollMath.Motion SCROLL = new CameraScrollMath.Motion();
+    private static double remoteBudget = 4.0D;
+    private static double offset;
+    private static boolean scrolling;
+
+    public static double cameraOffset(net.minecraft.client.Camera camera) {
+        return scrollPlayer != null && camera.getEntity() == scrollPlayer
+                && camera == Minecraft.getInstance().gameRenderer.getMainCamera() ? offset : 0;
+    }
     /** 俯瞰段锁住的 yaw；{@code null} = 现在没锁。 */
     private static final OverviewOrientation ORIENTATION = new OverviewOrientation();
     private static long lastTrapLogMillis;
@@ -84,10 +92,11 @@ public final class SandboxCameraController {
             leaveSandbox(minecraft);
             return;
         }
+        advanceScroll(minecraft, player);
         handoffMouse(minecraft);
         if (ViewPhase.overview(minecraft)) {
             enterOverview(player);
-            clampOverviewHeight(player);
+            clampOverviewHeight(player); // 只限制镜头，绝不传送玩家。
         } else {
             releaseRotation(player);
         }
@@ -164,11 +173,11 @@ public final class SandboxCameraController {
             return;
         }
         double delta = event.getScrollDeltaY();
-        if (delta == 0.0D) {
+        if (!Double.isFinite(delta) || delta == 0.0D) {
             return;
         }
         if (draggingPanel()) {
-            scrollPlayer = null;
+            scrolling = false;
             event.setCanceled(true);
             return;
         }
@@ -182,7 +191,7 @@ public final class SandboxCameraController {
                 || SelectionPanel.scrollWheel(layoutX, layoutY, delta)
                 || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)
                 || (net.minecraft.client.gui.screens.Screen.hasAltDown() && GodPanel.scrollBrush(delta))) {
-            scrollPlayer = null;
+            scrolling = false;
             event.setCanceled(true);
             return;
         }
@@ -199,11 +208,11 @@ public final class SandboxCameraController {
             player.onUpdateAbilities();
             // 第一次起飞时先离地，避免向下移动立刻触发原版的落地停飞。
             if (onGround && delta > 0.0D) {
-                scrollPlayer = null;
+                scrolling = false;
                 return;
             }
         }
-        scrollStep(delta > 0.0D ? -1.0D : 1.0D);
+        scrollStep(-delta);
     }
 
     // ------------------------------------------------------------------ 滚轮 / 高度
@@ -224,49 +233,59 @@ public final class SandboxCameraController {
             return;
         }
         int seaLevel = SandboxParams.get().seaLevel();
-        double fovY = LiveFov.fovY(minecraft);
-        double baseY = scrollPlayer == player ? scrollTargetY : player.getEyeY();
-        double relative = baseY - seaLevel;
-        double step = CameraScrollMath.step(relative, Config.cameraScrollSpeed());
-        double target = clampCameraY(baseY + Math.signum(direction) * step, seaLevel, fovY);
-        if (Math.abs(target - baseY) < 1.0E-6D) {
-            LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                    "滚轮 dir=%.0f 已到边界 相机高度=%.2f 离海平面=%.2f fov=%.2f 视角段=%s",
-                    direction, baseY, relative, fovY, ViewPhase.describe(minecraft)));
-            return;
-        }
+        if (scrollPlayer != player) offset = 0;
+        SCROLL.retarget(player.getEyeY() + offset, direction, Config.cameraScrollSpeed(), seaLevel,
+                LiveFov.fovY(minecraft), ViewState.get().nearBelow(), System.nanoTime(), scrolling && scrollPlayer == player);
+        scrolling = true;
         scrollPlayer = player;
-        scrollTargetY = target;
-        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "滚轮 dir=%.0f 目标高度=%.2f 离海平面=%.2f 步长=%.2f fov=%.2f 视角段=%s",
-                direction, target, target - seaLevel, step, fovY, ViewPhase.describe(minecraft)));
     }
 
-    /** 每个客户端 tick 推进一步，由玩家原版的位置包同步。 */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Pre event) {
-        if (scrollPlayer == null) {
+        // 联机仍遵守原版位置同步的单 tick 位移限制。单人房主没有这个限制。
+        remoteBudget = 4.0D;
+    }
+
+    private static void advanceScroll(Minecraft minecraft, LocalPlayer player) {
+        if (scrollPlayer == null) return;
+        if (player != scrollPlayer) {
+            resetScroll();
             return;
         }
-        Minecraft minecraft = Minecraft.getInstance();
-        LocalPlayer player = minecraft.player;
-        if (player != scrollPlayer || !ViewPhase.inSandbox(minecraft) || minecraft.screen != null
-                || minecraft.isPaused() || draggingPanel()) {
-            scrollPlayer = null;
+        if (!scrolling) return;
+        if (minecraft.screen != null || minecraft.isPaused() || draggingPanel()) {
+            scrolling = false;
             return;
         }
-        int seaLevel = SandboxParams.get().seaLevel();
-        double eyeY = player.getEyeY();
-        double targetY = clampCameraY(scrollTargetY, seaLevel, LiveFov.fovY(minecraft));
-        double nextY = CameraScrollMath.advance(eyeY, targetY);
-        double movement = nextY - eyeY;
-        if (Math.abs(movement) >= 1.0E-6D) {
+        long now = System.nanoTime();
+        int sea = SandboxParams.get().seaLevel();
+        double eye = player.getEyeY();
+        double next = clampCameraY(SCROLL.sample(now), sea, LiveFov.fovY(minecraft));
+        double floor = sea + ViewState.get().nearBelow();
+        boolean overview = ViewPhase.overview(minecraft) || offset != 0
+                || next > sea + ViewState.get().overviewAbove();
+        double body = overview ? CameraScrollMath.bodyTarget(eye, next, floor) : next;
+        double movement = body - eye;
+        boolean remote = !minecraft.hasSingleplayerServer();
+        if (remote) {
+            movement = Math.clamp(movement, -remoteBudget, remoteBudget);
+            remoteBudget -= Math.abs(movement);
+        }
+        if (Math.abs(movement) > 1.0E-6D) {
             player.move(MoverType.SELF, new Vec3(0.0D, movement, 0.0D));
-            feedImmediatePhase(player.getEyeY() - seaLevel);
+            double moved = player.getEyeY() - eye;
+            // 滚轮已经逐帧插值，只平移这部分的前帧位置，保留正常飞行与跳跃插值。
+            player.yo += moved;
+            player.yOld += moved;
+            if (Math.abs(moved - movement) > 1.0E-6D) {
+                resetScroll();
+                feedImmediatePhase(player.getEyeY() - sea);
+                return;
+            }
         }
-        if (Math.abs(nextY - targetY) < 1.0E-6D || Math.abs(player.getEyeY() - nextY) >= 1.0E-6D) {
-            scrollPlayer = null;
-        }
+        offset = overview ? CameraScrollMath.overviewOffset(player.getEyeY(), next, floor) : 0;
+        feedImmediatePhase(player.getEyeY() + offset - sea);
+        if (SCROLL.finished(now) && Math.abs(player.getEyeY() - body) <= 1.0E-6D) scrolling = false;
     }
 
     /** 相机高度的下界能越过近景线，上界取正交投影的最大视野。 */
@@ -274,15 +293,20 @@ public final class SandboxCameraController {
         return CameraScrollMath.clampY(cameraY, seaLevel, fovYDegrees, ViewState.get().nearBelow());
     }
 
-    /** 俯瞰段每帧把眼睛高度夹回界内（滚轮、传送、别的模组乱改都兜住）。 */
+    private static void resetScroll() {
+        scrollPlayer = null;
+        offset = 0;
+        scrolling = false;
+    }
+
     private static void clampOverviewHeight(LocalPlayer player) {
-        int seaLevel = SandboxParams.get().seaLevel();
-        double eyeY = player.getEyeY();
-        double clamped = clampCameraY(eyeY, seaLevel, LiveFov.fovY());
-        if (Math.abs(clamped - eyeY) < 1.0E-6D) {
-            return;
+        double eye = player.getEyeY();
+        double shown = eye + (scrollPlayer == player ? offset : 0);
+        double clamped = clampCameraY(shown, SandboxParams.get().seaLevel(), LiveFov.fovY());
+        if (Math.abs(clamped - shown) > 1.0E-6D) {
+            scrollPlayer = player;
+            offset = clamped - eye;
         }
-        player.setPos(player.getX(), player.getY() + (clamped - eyeY), player.getZ());
     }
 
     /**
@@ -335,7 +359,7 @@ public final class SandboxCameraController {
         double screenHeightPixels = Math.max(1.0D, minecraft.getWindow().getGuiScaledHeight())
                 * Math.max(1.0D, minecraft.getWindow().getGuiScale());
         double fovY = LiveFov.fovY(minecraft);
-        double halfHeight = ProjectionMorph.viewHalfHeight(player.getEyeY(), seaLevel, fovY);
+        double halfHeight = ProjectionMorph.viewHalfHeight(cameraHeight(minecraft), seaLevel, fovY);
         double perPixel = CameraDragMath.worldPerPixel(halfHeight, screenHeightPixels);
         double m11PerPixel = CameraDragMath.worldPerPixelFromM11(
                 RenderSystem.getProjectionMatrix().m11(), screenHeightPixels);
@@ -430,7 +454,7 @@ public final class SandboxCameraController {
 
     /** 离开沙盘：朝向还回去、滚轮的强制撤掉（鼠标交还原版）。 */
     private static void leaveSandbox(Minecraft minecraft) {
-        scrollPlayer = null;
+        resetScroll();
         if (ORIENTATION.isLocked()) {
             OverviewOrientation.Saved saved = ORIENTATION.saved();
             ORIENTATION.clear();
@@ -464,7 +488,7 @@ public final class SandboxCameraController {
     /** 相机眼睛高度；玩家没就绪返回 {@link Double#NaN}。 */
     public static double cameraHeight(Minecraft minecraft) {
         LocalPlayer player = minecraft == null ? null : minecraft.player;
-        return player == null ? Double.NaN : player.getEyeY();
+        return player == null ? Double.NaN : player.getEyeY() + (scrollPlayer == player ? offset : 0);
     }
 
 }

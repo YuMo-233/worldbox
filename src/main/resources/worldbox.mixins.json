@@ -10,6 +10,7 @@
     "ClientLevelMixin",
     "LevelRendererMixin",
     "GameRendererMixin",
+    "SandboxCameraMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
     "KeyboardHandlerMixin",
