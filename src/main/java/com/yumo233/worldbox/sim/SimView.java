@@ -196,12 +196,4 @@ public interface SimView {
         return null;
     }
 
-    /**
-     * 5 条成就的解锁状态（item 302），顺序固定见 {@link SimAchievement#IDS}。
-     *
-     * <p>默认空表：只有 {@link SandboxSim} 记解锁日；快照会把结果固化下来。</p>
-     */
-    default List<SimAchievement> achievements() {
-        return List.of();
-    }
 }

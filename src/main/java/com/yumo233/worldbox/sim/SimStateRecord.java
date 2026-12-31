@@ -46,9 +46,8 @@ public final class SimStateRecord {
      *   <li>v8：人口增长余量 —— 城块在 {@code tributeDelta} 之后多一个 {@code growthResidue}
      *       （{@link com.yumo233.worldbox.sim.City#growthResidue}，不足 1 人的零头）。
      *       <b>v2~v7 老档仍然能读</b>，一律补 0（＝那天刚好没有零头）。</li>
-     *   <li>v9：终局 + 成就（item 302）—— 末尾追加终局块（类型 / 日 / 胜者 / 宿敌 /
-     *       最高分 / 排行榜 / 编年史）与成就块（5 条：id / 是否解锁 / 解锁日）。
-     *       <b>v2~v8 老档仍然能读</b>，终局按「还没打完」、5 条成就全未解锁。</li>
+     *   <li>v9：追加终局块（类型 / 日 / 胜者 / 宿敌 / 最高分 / 排行榜 / 编年史）与旧成就块。
+     *       <b>v2~v8 老档仍然能读</b>，终局按「还没打完」。</li>
      *   <li>v10：保存军队增援意图、外交关系、战争进度与空缺王位的前任姓名。</li>
      *   <li>v11：档尾追加下一个居民编号，避免最高编号的居民死后读档复用其编号。</li>
      *   <li>v12：档尾追加备战军令、出兵目标归属、各国分城落点与分城冷却。</li>
@@ -59,13 +58,15 @@ public final class SimStateRecord {
      *   <li>v17：城块保存独立的发展方向。旧档按均衡发展。</li>
      *   <li>v18：城块保存木、石、煤、铁和钻石库存。旧模拟档按新城初始库存读取。</li>
      *   <li>v19：居民块保存双亲编号与最近生育日。旧档居民按初始成年人读取。</li>
+     *   <li>v20：移除成就块。读取 v9~v19 时跳过旧成就块，再读后续数据。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 19;
+    public static final int DATA_VERSION = 20;
+    private static final int NO_ACHIEVEMENTS_VERSION = 20;
     private static final int RESIDENT_FAMILY_VERSION = 19;
     public static final int CITY_STOCK_VERSION = 18;
     private static final int DEVELOPMENT_FOCUS_VERSION = 17;
@@ -78,7 +79,7 @@ public final class SimStateRecord {
     public static final int RESIDENT_CURSOR_VERSION = 11;
     public static final int CAMPAIGN_VERSION = 10;
 
-    /** 从这一版起，末尾带终局块与成就块（item 302）。v2~v8 老档没有这一段。 */
+    /** 从这一版起包含终局块。v2~v8 老档没有这一段。 */
     public static final int ENDING_VERSION = 9;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
@@ -121,8 +122,8 @@ public final class SimStateRecord {
     public static final int MAX_RAIDS = 256;
     /** 终局编年史条数上限（v9）。 */
     private static final int MAX_CHRONICLE = 512;
-    /** 成就条数上限（v9）：现在固定 5 条，留点余量给以后加的成就。 */
-    private static final int MAX_ACHIEVEMENTS = 64;
+    private static final int MAX_LEGACY_ACHIEVEMENTS = 64;
+    private static final int MAX_LEGACY_ACHIEVEMENT_ID_BYTES = 32;
     /** 物种键长度上限（字节，UTF-8）。{@code bandit} 这类键最长 6 字节，32 留足余量。 */
     private static final int MAX_SPECIES_KEY_BYTES = 32;
 
@@ -219,7 +220,7 @@ public final class SimStateRecord {
     /** 下一场袭城的编号。 */
     public int nextRaidId = 1;
 
-    // ---- v9（终局 + 成就，item 302）追加 ----
+    // ---- v9 终局 ----
     /**
      * 终局类型：{@code SimEnding.Kind} 的 ordinal；{@code -1} = 还没打完（v2~v8 老档一律如此）。
      * 下面的胜者与积分榜只在 {@code endingKind >= 0} 时有意义。
@@ -235,8 +236,6 @@ public final class SimStateRecord {
     public List<ScoreRowRecord> scoreboard = new ArrayList<>();
     /** 王国年表（日 / 事件类型 ordinal / 王国 id / 王国名），时间正序。 */
     public List<ChronicleRowRecord> chronicle = new ArrayList<>();
-    /** 5 条成就，顺序固定；老档 / 没打过是空表（读档侧一律按未解锁补）。 */
-    public List<AchievementRecord> achievements = new ArrayList<>();
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -412,10 +411,6 @@ public final class SimStateRecord {
 
     /** 终局编年史的一行（v9，item 302）；{@code kind} 是 {@code SimEventKind} 的 ordinal。 */
     public record ChronicleRowRecord(long day, int kind, int polityId, String name) {
-    }
-
-    /** 一条成就的解锁状态（v9，item 302）。 */
-    public record AchievementRecord(String id, boolean unlocked, long unlockedDay) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -606,7 +601,7 @@ public final class SimStateRecord {
                 out.writeInt(nextRaidId);
             }
 
-            // ---- v9：终局 + 成就（item 302；v8 老档写到这儿就结束了）----
+            // ---- 终局（v9 起）----
             if (dataVersion >= ENDING_VERSION) {
                 out.writeInt(endingKind);
                 if (endingKind >= 0) {
@@ -637,12 +632,8 @@ public final class SimStateRecord {
                         writeString(out, row.name() == null ? "" : row.name());
                     }
                 }
-                List<AchievementRecord> achievementList = achievements == null ? List.of() : achievements;
-                writeVarInt(out, achievementList.size());
-                for (AchievementRecord achievement : achievementList) {
-                    writeString(out, achievement.id());
-                    out.writeBoolean(achievement.unlocked());
-                    writeVarLong(out, achievement.unlockedDay());
+                if (dataVersion < NO_ACHIEVEMENTS_VERSION) {
+                    writeVarInt(out, 0); // 按旧版本编码时补一个空成就块。
                 }
             }
             if (dataVersion >= CAMPAIGN_VERSION) {
@@ -1061,14 +1052,10 @@ public final class SimStateRecord {
         state.nextRaidId = in.readInt();
     }
 
-    /**
-     * 读 v9 才有的终局块与成就块（紧跟袭城块）。
-     * v8 及以前到此结束：终局按「还没打完」（{@code endingKind = -1）、成就空表。
-     */
+    /** 读取紧跟袭城块的终局。v8 及以前的档默认按「还没打完」。 */
     private static void readEnding(DataInputStream in, SimStateRecord state) throws IOException {
         if (state.dataVersion < ENDING_VERSION) {
             state.endingKind = -1;
-            state.achievements = new ArrayList<>();
             return;
         }
         state.endingKind = in.readInt();
@@ -1108,16 +1095,20 @@ public final class SimStateRecord {
                 state.chronicle.add(new ChronicleRowRecord(day, kind, polityId, name));
             }
         }
-        int achievementCount = readVarInt(in);
-        if (achievementCount < 0 || achievementCount > MAX_ACHIEVEMENTS) {
-            throw new IllegalArgumentException("成就条数不合法：" + achievementCount);
+        if (state.dataVersion < NO_ACHIEVEMENTS_VERSION) {
+            skipLegacyAchievements(in);
         }
-        state.achievements = new ArrayList<>(achievementCount);
-        for (int i = 0; i < achievementCount; i++) {
-            String id = readString(in, MAX_SPECIES_KEY_BYTES);
-            boolean unlocked = in.readBoolean();
-            long unlockedDay = readVarLong(in);
-            state.achievements.add(new AchievementRecord(id, unlocked, unlockedDay));
+    }
+
+    private static void skipLegacyAchievements(DataInputStream in) throws IOException {
+        int count = readVarInt(in);
+        if (count < 0 || count > MAX_LEGACY_ACHIEVEMENTS) {
+            throw new IllegalArgumentException("旧档成就条数不合法：" + count);
+        }
+        for (int i = 0; i < count; i++) {
+            readString(in, MAX_LEGACY_ACHIEVEMENT_ID_BYTES);
+            in.readBoolean();
+            readVarLong(in);
         }
     }
 

@@ -16,7 +16,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
@@ -266,16 +265,16 @@ class SimSnapshotTest {
     }
 
     /**
-     * v15 的版本字节紧跟在 4 字节魔数后面，旧版本按瞬态协议拒收。
+     * v16 的版本字节紧跟在 4 字节魔数后面，旧版本按瞬态协议拒收。
      */
     @Test
-    void versionFifteenIsAcceptedAndFourteenIsRejected() {
+    void versionSixteenIsAcceptedAndFifteenIsRejected() {
         byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
-        assertEquals(15, SimSnapshot.VERSION);
-        assertEquals(15, encoded[4]);
+        assertEquals(16, SimSnapshot.VERSION);
+        assertEquals(16, encoded[4]);
         assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name());
 
-        encoded[4] = 14;
+        encoded[4] = 15;
         assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded));
     }
 
@@ -306,7 +305,7 @@ class SimSnapshotTest {
     }
 
     @Test
-    void endingAndAchievementsSurviveRoundTrip() {
+    void endingSurvivesRoundTrip() {
         SandboxSim sim = new SandboxSim(20261206L, 256);
         sim.setSettleMinDistance(16);
         sim.foundCityForce(sim.foundPolity("甲", 0xFFFF0000), 20, 20, 500, "甲城");
@@ -320,14 +319,10 @@ class SimSnapshotTest {
         SimSnapshot snapshot = SimSnapshot.from(sim, SimSnapshot.SELECT_NONE, 0,
                 true, true, true, false, false, true, true, true);
         assertEquals(SimEnding.Kind.TIME_UP, snapshot.ending().kind(), "from 要把终局读出来");
-        assertEquals(SimAchievement.COUNT, snapshot.achievements().size(), "成就 5 条都要带出来");
-        assertTrue(snapshot.achievements().get(SimAchievement.IDS.indexOf(SimAchievement.TIME_SURVIVOR)).unlocked(),
-                "熬满天数的成就应是解锁的");
 
         SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
         assertEquals(snapshot.ending(), decoded.ending(), "终局过一遍编解码要逐项一致");
-        assertEquals(snapshot.achievements(), decoded.achievements(), "成就过一遍编解码要逐项一致");
-        assertEquals(snapshot.signature(), decoded.signature(), "签名不该被 v12 尾巴扰动");
+        assertEquals(snapshot.signature(), decoded.signature(), "快照签名应在往返后保持一致");
         assertEquals(snapshot.ending().scoreboard().size(), decoded.ending().scoreboard().size(),
                 "排行榜行数要一致");
     }
@@ -497,7 +492,7 @@ class SimSnapshotTest {
         byte[] empty = withResidents(List.of()).withGodRecents(recents).encode();
         byte[] payload256 = withResidents(full).withGodRecents(recents).encode();
         byte[] payload255 = withResidents(fewer).withGodRecents(recents).encode();
-        int footerLength = 6; // 快捷栏占 3 字节，野兽数、终局标记、成就数各 1 字节。
+        int footerLength = 5; // 快捷栏占 3 字节，野兽数、终局标记各 1 字节。
         int countOffset = empty.length - footerLength - 1;
         int footerStart = payload256.length - footerLength;
         byte[] record = java.util.Arrays.copyOfRange(payload256, payload255.length - footerLength, footerStart);
@@ -534,10 +529,10 @@ class SimSnapshotTest {
      * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
      */
     @Test
-    void roundTripV15Bytes() {
-        byte[] v15 = {
+    void roundTripV16Bytes() {
+        byte[] v16 = {
                 0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
-                0x0F,                         // VERSION = 15
+                0x10,                         // VERSION = 16
                 0x03,                         // day = 3
                 0x02,                         // speed = 2
                 (byte) 0x80, 0x08,            // size = 1024
@@ -559,11 +554,10 @@ class SimSnapshotTest {
                 0x40, 0x00, 0x00, 0x00,        // z = 2
                 0x00,                         // godRecents
                 0x00,                         // creatures（v12：野兽位置表，空表）
-                0x00,                         // 没有终局（hasEnding = false）
-                0x00                          // 成就 0 条（还没打任何成就）
+                0x00                          // 没有终局（hasEnding = false）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v15);
+        SimSnapshot decoded = SimSnapshot.decode(v16);
 
         assertEquals(3L, decoded.day());
         assertEquals(2, decoded.speed());
@@ -574,10 +568,9 @@ class SimSnapshotTest {
         assertFalse(decoded.hud());
         assertTrue(decoded.polities().isEmpty());
         assertNull(decoded.ending());
-        assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
         assertEquals(List.of(new SimSnapshot.ResidentInfo(1, 1, (byte) 0, 1, 2, ResidentJob.CHILD)), decoded.residents());
-        assertArrayEquals(v15, decoded.encode(), "居民职责与职业共用一个字节");
+        assertArrayEquals(v16, decoded.encode(), "居民职责与职业共用一个字节");
     }
 
     /**
@@ -609,9 +602,9 @@ class SimSnapshotTest {
      * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
      */
     @Test
-    void roundTripV15BytesWithPolity() {
-        byte[] v15 = {
-                0x57, 0x42, 0x53, 0x31, 0x0F,
+    void roundTripV16BytesWithPolity() {
+        byte[] v16 = {
+                0x57, 0x42, 0x53, 0x31, 0x10,
                 0x03, 0x02,
                 (byte) 0x80, 0x08,
                 (byte) 0xAC, 0x02,
@@ -634,19 +627,17 @@ class SimSnapshotTest {
                 0x00, 0x00, 0x00,                   // wars / alliances / residents
                 0x01, 0x01, 0x78,                   // godRecents = ["x"]
                 0x00,                               // creatures（v12：野兽位置表，空表）
-                0x00,                               // 没有终局（hasEnding = false）
-                0x00                                // 成就 0 条（还没打任何成就）
+                0x00                                // 没有终局（hasEnding = false）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v15);
+        SimSnapshot decoded = SimSnapshot.decode(v16);
 
         assertEquals(1, decoded.polities().size());
         assertEquals("岩", decoded.polities().get(0).name());
         assertEquals(0xFF112233, decoded.polities().get(0).colorArgb());
         assertEquals(List.of("x"), decoded.godRecents());
         assertNull(decoded.ending());
-        assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v15, decoded.encode(), "带王国与快捷栏的 v15 字节必须原样编回去");
+        assertArrayEquals(v16, decoded.encode(), "带王国与快捷栏的 v16 字节必须原样编回去");
     }
 }

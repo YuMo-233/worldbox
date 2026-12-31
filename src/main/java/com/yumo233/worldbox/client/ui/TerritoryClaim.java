@@ -1143,6 +1143,29 @@ public final class TerritoryClaim {
 
     // ------------------------------------------------------------------ 查询（测试 / 门禁用）
 
+    /** 单点查询沿用领土的最近城、海岸、山脊和外缘判定，除命中的地形线外无需扫描其他地块。 */
+    static SimSnapshot.CityInfo cityAt(List<SimSnapshot.CityInfo> cities, Height height,
+                                       int seaLevel, int x, int z) {
+        int fx = x / SAMPLE, fz = z / SAMPLE;
+        int columnX = fx * SAMPLE + SAMPLE / 2, columnZ = fz * SAMPLE + SAMPLE / 2;
+        int surface = height.surfaceY(columnX, columnZ);
+        if (surface < 0 || surface <= seaLevel) return null;
+        SimSnapshot.CityInfo best = null;
+        double nearest = Double.POSITIVE_INFINITY;
+        for (SimSnapshot.CityInfo city : cities) {
+            double dx = columnX - city.x(), dz = columnZ - city.z();
+            double distance = dx * dx + dz * dz;
+            if (distance < nearest) {
+                best = city;
+                nearest = distance;
+            }
+        }
+        if (best == null || best.territoryRadius() <= 0) return null;
+        double limit = best.territoryRadius() * (1.0 + NOISE_AMPLITUDE * valueNoise(fx, fz, best.polityId()));
+        return nearest <= limit * limit && !blockedByRidge(best.x(), best.z(), columnX, columnZ, surface, height)
+                ? best : null;
+    }
+
     /** 采样格列数（= 行数）。 */
     public int gridWidth() {
         return this.gridWidth;

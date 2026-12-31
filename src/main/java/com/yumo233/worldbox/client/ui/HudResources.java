@@ -59,9 +59,7 @@ public final class HudResources {
      * 一一对应），hud.css 加图标 / 悬停名 / 快捷栏名条 / 近景详情面板的样式。
      * v23 = item 245 收回订正：4 张图标的码点改回主人指定的那四个（抹平 {@code 1f3d5}、
      * 扩地 {@code 1f310}、地震 {@code 1f30b}、关门 {@code 1f6aa}），老安装要重解包。
-     * v24 = 终局结算 / 成就（Item 304）：新增 {@code ending.html} / {@code achievements.html} /
-     * {@code ach-toast.html} 三页与独立样式 {@code ending.css}（不并进 hud.css，避免与同批改
-     * hud.css 的人撞车）。
+     * v24 = 新增终局结算页 {@code ending.html} 与独立样式 {@code ending.css}。
      * v26 = 「清空重来」二次确认（Item 328）：setup.html 高级区新增 {@code ui-reset} 按钮与
      * {@code ui-reset-confirm} 提示行，页面内容变了必须升版重解包。
      * v27 = 开局实验预设（Item 322）：setup.html 加一排 {@code scene-*} 按钮与
@@ -94,10 +92,7 @@ public final class HudResources {
             "maplayer.html",
             // Item 373 Phase 2B：王座顶栏 + 加冕演出 + 战报演出（独立文档，样式并进 hud.css）
             "royal.html",
-            // Item 304：终局结算 / 成就（三页 + 独立样式，不并进 hud.css）
             "ending.html",
-            "achievements.html",
-            "ach-toast.html",
             "ending.css",
             "hud.css",
             VERSION_FILE);

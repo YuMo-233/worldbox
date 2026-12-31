@@ -8,7 +8,6 @@ import java.util.Map;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimRules;
@@ -47,8 +46,6 @@ final class SimSnapshot implements SimView {
     private final int marchSpeed;
     /** 这一局的终局（item 302）：{@code null} = 还没打完。 */
     private final SimEnding ending;
-    /** 5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。 */
-    private final List<SimAchievement> achievements;
 
     SimSnapshot(SandboxSim sim) {
         this.day = sim.state.day;
@@ -73,9 +70,8 @@ final class SimSnapshot implements SimView {
         this.events = sim.state.events.recent(EventLog.MAX_EVENTS);
         this.eventsAdded = sim.state.events.addedCount();
         this.alliances = List.copyOf(sim.alliances());
-        // item 302：终局与成就也冻结一份（SimEnding 内部列表已不可变，直接引用不会串）
+        // 终局产生后即冻结，快照可以直接复用。
         this.ending = sim.state.ending;
-        this.achievements = List.copyOf(sim.achievements());
     }
 
     @Override
@@ -200,18 +196,11 @@ final class SimSnapshot implements SimView {
         return ending;
     }
 
-    @Override
-    public List<SimAchievement> achievements() {
-        return achievements;
-    }
-
     /** 快照自己的新城间距，测试与调试面板用。 */
     public int settleMinDistance() {
         return settleMinDistance;
     }
 
-static void unlockAchievement(SandboxSim sim, String id) { int index = sim.achievementIndex(id); if (!sim.state.achievements[index].unlocked()) { sim.state.achievements[index] = new SimAchievement(id, true, sim.state.day); } }
-static void updateAchievements(SandboxSim sim) { if (!sim.state.achievements[sim.achievementIndex(SimAchievement.GREAT_CITY)].unlocked()) { for (City city : sim.state.cities.values()) { if (city.population >= sim.GREAT_CITY_POPULATION) { sim.unlockAchievement(SimAchievement.GREAT_CITY); break; } } } if (!sim.state.achievements[sim.achievementIndex(SimAchievement.FIRST_ALLIANCE)].unlocked() && !sim.state.diplomacy.alliances().isEmpty()) { sim.unlockAchievement(SimAchievement.FIRST_ALLIANCE); } }
     static void evaluateEnding(SandboxSim sim) {
         if (sim.state.ending != null) return;
         // 单人沙盘可能从头到尾只有一个王国。对手确实灭亡后，才允许统一胜利。
@@ -222,7 +211,6 @@ static void updateAchievements(SandboxSim sim) { if (!sim.state.achievements[sim
             sim.state.ending = new SimEnding(SimEnding.Kind.LAST_POLITY, sim.state.day, survivor,
                     sim.polityName(survivor), lastKill.polityId(), sim.killedName(lastKill),
                     board.getFirst().score(), board, sim.chronicle());
-            sim.unlockAchievement(SimAchievement.WORLD_UNITED);
             sim.setSpeed(0);
         } else if (sim.state.maxGameDays > 0 && sim.state.day >= sim.state.maxGameDays) {
             List<SimEnding.ScoreRow> board = sim.scoreboard();
@@ -231,7 +219,6 @@ static void updateAchievements(SandboxSim sim) { if (!sim.state.achievements[sim
             sim.state.ending = new SimEnding(SimEnding.Kind.TIME_UP, sim.state.day, winner,
                     sim.nameOrEmpty(winner), rival, sim.nameOrEmpty(rival),
                     board.isEmpty() ? 0 : board.getFirst().score(), board, sim.chronicle());
-            sim.unlockAchievement(SimAchievement.TIME_SURVIVOR);
             sim.setSpeed(0);
         }
     }

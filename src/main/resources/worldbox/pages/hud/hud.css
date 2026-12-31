@@ -2587,7 +2587,7 @@ body.wb-era-4 {
 .wb-god .wb-god-slot, .wb-god .wb-god-cat, .wb-god .wb-god-btn { border-radius: 3px; }
 
 /* 对局页和王国页沿用同一张纸，只有主操作和选项着色。 */
-.wb-setup, .wb-diplo, .wb-place, .wb-end, .wb-ach, .wb-ach-toast, .wb-throne, .wb-bulletin, .wb-coronation {
+.wb-setup, .wb-diplo, .wb-place, .wb-end, .wb-throne, .wb-bulletin, .wb-coronation {
     background-color: var(--wb-color-bg-surface); background-image: none; box-shadow: none;
     color: var(--wb-color-text-primary); border: 1px solid var(--wb-color-text-tertiary); border-radius: 4px;
 }
@@ -2595,11 +2595,11 @@ body.wb-era-4 {
     background-color: var(--wb-color-bg-raised); background-image: none; box-shadow: none;
     border: 1px solid var(--wb-color-bg-base); border-radius: 3px; gap: 4px; padding: 6px;
 }
-.wb-setup .wb-setup-head, .wb-ach .wb-ach-head, .wb-end .wb-end-head {
+.wb-setup .wb-setup-head, .wb-end .wb-end-head {
     padding-bottom: 4px; border-bottom: 1px solid var(--wb-color-text-tertiary);
 }
 .wb-setup .wb-card-name, .wb-setup .wb-title, .wb-diplo .wb-title, .wb-end .wb-end-title,
-.wb-ach .wb-ach-title, .wb-throne .wb-throne-title, .wb-coronation .wb-coronation-line {
+.wb-throne .wb-throne-title, .wb-coronation .wb-coronation-line {
     font-weight: bold; color: var(--wb-color-accent-peach-ink); text-shadow: none;
 }
 .wb-setup .wb-btn, .wb-place .wb-btn, .wb-diplo .wb-btn {

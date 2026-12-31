@@ -17,20 +17,13 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.fml.loading.FMLPaths;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ViewPhase;
+import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.SimRules;
 
-/**
- * 右上角的选中信息面板（item 98）：纯读的 AUI 平面文档，不拦鼠标、不抢焦点，
- * 数字全部来自服务端快照 —— 不为这块面板去改模拟逻辑（缺的东西都在快照里补过了：
- * 同盟等级 v4、行军速度 v4）。
- *
- * <p>选城显示：城市名 / 所属政体 / 人口·容量 / 驻军 / 城墙 / 粮食 / 联盟等级 / 幸福 / 科技 / 等级 / 疆域；
- * 选军队显示：所属政体 / 兵力 / 来源城 / 目标城（没有目标显示「驻扎」）/ 每步行进格数。
- * 没选中就不画，只留一次例外：本次进沙盘还没选过东西时，标题下面露一行上手引导。
- * {@code /worldbox ui panel off} 可以整个关掉。</p>
- */
+/** 共用一张可拖动面板。明确点选优先于悬停，移动鼠标不改变点选。 */
 public final class SelectionPanel {
 
     private static final String PATH = "worldbox/hud/panel.html";
@@ -71,6 +64,7 @@ public final class SelectionPanel {
         AuiHud.bootstrap();
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            InspectionCard.reset();
             detach();
             return;
         }
@@ -81,13 +75,15 @@ public final class SelectionPanel {
         }
         int kind = SimClientState.selectedKind();
         int id = SimClientState.selectedId();
-        boolean hasSelection = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
-        if (hasSelection) {
+        boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
+        var individual = strategic ? null : IndividualSelection.details(minecraft);
+        InspectionCard card = null;
+        if (strategic || individual != null) {
             SelectionHintState.markSelected();
-        }
-        boolean hint = SelectionHintState.shouldShow(hasSelection);
-        // 没选中、引导也给过了：整块不画，跟 item 98 原来的行为一致。
-        if (!hasSelection && !hint) {
+            if (individual != null) card = InspectionCard.individual(individual, snapshot);
+        } else if (ViewPhase.overview(minecraft) || SetupClientState.selecting()) {
+            card = InspectionCard.hover(minecraft, dragging);
+        } else if (!SelectionHintState.shouldShow(false)) {
             detach();
             return;
         }
@@ -95,8 +91,7 @@ public final class SelectionPanel {
             return;
         }
         applySavedPosition();
-        showHint(hint);
-        update(snapshot, kind, id);
+        update(snapshot, kind, id, card);
     }
 
     /** 面板文档活着没（调试 / 截图脚本读它）。 */
@@ -104,12 +99,11 @@ public final class SelectionPanel {
         return doc != null && doc.isActive();
     }
 
-    /**
-     * 探针 / 让位用：选中面板根矩形（不在场时返回 {@code null}）。
-     *
-     * <p>成就列表接在它下面摆，小视口下它一高就会把成就往下挤（甚至挤出屏），
-     * 所以让位算式要把它的真矩形算进去（见 {@code EndingHudSlot}）。</p>
-     */
+    static boolean contains(double x, double y) {
+        var box = rootBox();
+        return box != null && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+    }
+
     public static Element.DOMRect rootBox() {
         if (doc == null || !doc.isActive()) {
             return null;
@@ -135,6 +129,7 @@ public final class SelectionPanel {
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
         hintVisible = null;
+        lastCard = null;
         dragging = false;
         appliedPosX = Double.NaN;
         appliedPosY = Double.NaN;
@@ -163,12 +158,13 @@ public final class SelectionPanel {
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
         hintVisible = null;
+        lastCard = null;
         appliedPosX = Double.NaN;
         appliedPosY = Double.NaN;
         return true;
     }
 
-    private static void update(SimSnapshot snapshot, int kind, int id) {
+    private static void update(SimSnapshot snapshot, int kind, int id, InspectionCard card) {
         long refresh = doc.getRefreshGeneration();
         if (refresh != generation) {
             generation = refresh; // 资源重载后 DOM 是新的一张白纸
@@ -176,13 +172,25 @@ public final class SelectionPanel {
             lastLabelsKey = "";
             lastKind = Integer.MIN_VALUE;
             hintVisible = null;
+            lastCard = null;
         }
         applyLabels();
-        if (kind != SimSnapshot.SELECT_CITY && kind != SimSnapshot.SELECT_ARMY) {
-            showRows(kind); // 没选中：两组明细行都藏掉，面板只留标题和那行上手引导
-            lastKind = kind;
+        boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
+        showHint(!strategic && card == null);
+        if (!strategic) {
+            if (kind != lastKind) {
+                showRows(kind);
+                resetDetailScroll();
+                lastKind = kind;
+                lastKey = "";
+            }
+            if (!java.util.Objects.equals(card, lastCard)) {
+                if (lastCard == null || card == null || lastCard.individual() != card.individual()) resetDetailScroll();
+                renderCard(card);
+            }
             return;
         }
+        if (lastCard != null) renderCard(null);
 
         boolean geometryChanged = kind != lastKind;
         if (geometryChanged || id != lastSelectedId) {
@@ -266,7 +274,26 @@ public final class SelectionPanel {
     }
 
     /** 选城只留城那几行，选军队只留军队那几行。 */
+    private static InspectionCard lastCard;
+
+    private static void renderCard(InspectionCard card) {
+        lastCard = card;
+        setText(doc, "sel-title", card == null ? tr("worldbox.panel.title") : card.title());
+        for (int i = 0; i < InspectionCard.MAX_ROWS; i++) {
+            var row = doc.getElementById("inspect-" + i);
+            if (row == null) continue;
+            if (card == null || i >= card.rows().size()) {
+                row.getClassList().add("wb-hidden");
+                continue;
+            }
+            row.getClassList().remove("wb-hidden");
+            setText(doc, "inspect-label-" + i, card.rows().get(i).label());
+            setText(doc, "inspect-value-" + i, card.rows().get(i).value());
+        }
+    }
+
     private static void showRows(int kind) {
+        toggleClass(doc, "wb-selx", kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY);
         toggleClass(doc, "wb-selcity", kind == SimSnapshot.SELECT_CITY);
         toggleClass(doc, "wb-selarmy", kind == SimSnapshot.SELECT_ARMY);
     }

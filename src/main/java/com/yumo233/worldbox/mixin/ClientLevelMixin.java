@@ -3,18 +3,21 @@ package com.yumo233.worldbox.mixin;
 import java.util.function.Supplier;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.client.ui.LandInspection;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.WritableLevelData;
 import org.spongepowered.asm.mixin.Mixin;
 
-/** 只替换客户端沙盘的太阳角度。原版天空、雾和光照贴图从同一角度取值，时钟照常走。 */
+/** 固定沙盘太阳角度，并在客户端地表方块改变时通知地块检查。 */
 @Mixin(ClientLevel.class)
 public abstract class ClientLevelMixin extends Level {
     protected ClientLevelMixin(WritableLevelData data, ResourceKey<Level> key, RegistryAccess registries,
@@ -29,5 +32,13 @@ public abstract class ClientLevelMixin extends Level {
             return dimensionType().timeOfDay(6000L);
         }
         return super.getTimeOfDay(partialTick);
+    }
+
+    @Override
+    public void onBlockStateChange(BlockPos pos, BlockState oldState, BlockState newState) {
+        super.onBlockStateChange(pos, oldState, newState);
+        if (oldState != newState) {
+            LandInspection.blockChanged(this, pos.getX(), pos.getZ());
+        }
     }
 }

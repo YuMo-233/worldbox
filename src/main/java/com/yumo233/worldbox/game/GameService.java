@@ -526,7 +526,7 @@ public final class GameService {
         persist(server, state);
         broadcast(server, "选点完成，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
                 + "× 速度）" + (wild > 0 ? "；野生 AI 王国 " + wild + " 个" : ""));
-        broadcast(server, "按 N 看王国地图，点空地或城市，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
+        broadcast(server, "俯瞰时移动鼠标查看资源，左键点选目标，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
         SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> RUNNING（速度 {}×，野生 AI {} 个）",

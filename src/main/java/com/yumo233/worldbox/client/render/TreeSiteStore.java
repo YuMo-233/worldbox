@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import java.util.BitSet;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 import net.neoforged.api.distmarker.Dist;
@@ -22,19 +23,23 @@ public final class TreeSiteStore {
     private static final int CHUNK_SIZE = 1 << CHUNK_SHIFT;
     private static final int CHUNK_MASK = CHUNK_SIZE - 1;
     private static final Long2ObjectOpenHashMap<BitSet> SITES_BY_CHUNK = new Long2ObjectOpenHashMap<>();
+    private static final Long2IntOpenHashMap SCANNED_CHUNKS = new Long2IntOpenHashMap();
     private static int count;
     private static int version;
+    private static int resetVersion;
 
     private TreeSiteStore() {}
 
     public static void poll() {
         TreeSitesPayload payload;
         while ((payload = TreeSitesInbox.poll()) != null) {
+            version++;
             if (payload.reset()) {
-                SITES_BY_CHUNK.clear();
-                count = 0;
+                clearSites();
             } else {
-                BitSet previous = SITES_BY_CHUNK.remove(pack(payload.chunkX(), payload.chunkZ()));
+                long chunk = pack(payload.chunkX(), payload.chunkZ());
+                SCANNED_CHUNKS.put(chunk, version);
+                BitSet previous = SITES_BY_CHUNK.remove(chunk);
                 if (previous != null) {
                     count -= previous.cardinality();
                 }
@@ -44,6 +49,10 @@ public final class TreeSiteStore {
                 int z = (int) site;
                 // 整表和增量都按站点实际坐标归档，包头区块只决定旧数据的删除范围。
                 long chunk = pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT);
+                // 整表省略无树区块，只有包头对应的增量能确认一个空区块。
+                if (payload.reset() || SCANNED_CHUNKS.containsKey(chunk)) {
+                    SCANNED_CHUNKS.put(chunk, version);
+                }
                 BitSet sites = SITES_BY_CHUNK.computeIfAbsent(chunk, key -> new BitSet(CHUNK_SIZE * CHUNK_SIZE));
                 int local = ((x & CHUNK_MASK) << CHUNK_SHIFT) | (z & CHUNK_MASK);
                 if (!sites.get(local)) {
@@ -51,7 +60,6 @@ public final class TreeSiteStore {
                     count++;
                 }
             }
-            version++;
         }
     }
 
@@ -61,6 +69,20 @@ public final class TreeSiteStore {
 
     public static int count() {
         return count;
+    }
+
+    public static boolean knowsChunk(int chunkX, int chunkZ) {
+        return SCANNED_CHUNKS.containsKey(pack(chunkX, chunkZ));
+    }
+
+    /** 包含整表重置的版本，供读局部区域的调用者忽略远处区块的更新。 */
+    public static int chunkVersion(int chunkX, int chunkZ) {
+        return Math.max(resetVersion, SCANNED_CHUNKS.get(pack(chunkX, chunkZ)));
+    }
+
+    public static boolean hasTreeAt(int x, int z) {
+        BitSet sites = SITES_BY_CHUNK.get(pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT));
+        return sites != null && sites.get(((x & CHUNK_MASK) << CHUNK_SHIFT) | (z & CHUNK_MASK));
     }
 
     public static int countIn(int x0, int z0, int x1, int z1) {
@@ -109,9 +131,15 @@ public final class TreeSiteStore {
     }
 
     public static void clear() {
-        SITES_BY_CHUNK.clear();
-        count = 0;
         version++;
+        clearSites();
+    }
+
+    private static void clearSites() {
+        SITES_BY_CHUNK.clear();
+        SCANNED_CHUNKS.clear();
+        count = 0;
+        resetVersion = version;
     }
 
     private static long pack(int x, int z) {

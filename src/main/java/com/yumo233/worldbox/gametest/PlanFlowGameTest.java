@@ -18,7 +18,6 @@ import com.yumo233.worldbox.order.OrderInterpreter;
 import com.yumo233.worldbox.order.OrderOutcome;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SimControl;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
@@ -109,8 +108,6 @@ public class PlanFlowGameTest {
         check(completed != null, "计划完成要进史官事件日志");
         check(completed != null && SimEvent.KEY_PLAN_COMPLETED.equals(completed.messageKey()),
                 "计划完成事件文案键不对：" + (completed == null ? null : completed.messageKey()));
-        check(sim.achievements().stream().anyMatch(a -> SimAchievement.PLAN_FINISHER.equals(a.id()) && a.unlocked()),
-                "首个长线计划全部办完应解锁 plan_finisher");
         check(sim.cities().size() == before + steps / 2,
                 "两步一城：最后该多 " + (steps / 2) + " 座城，实际 " + sim.cities().size());
         for (var city : sim.cities()) {
@@ -165,9 +162,9 @@ public class PlanFlowGameTest {
         helper.succeed();
     }
 
-    /** Item 403 Phase 5：圈地写进史官事件（坐标归一）并解锁 land_surveyor。 */
+    /** Item 403 Phase 5：圈地写进史官事件（坐标归一）。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "planflow")
-    public static void area_selection_records_event_and_unlocks_achievement(GameTestHelper helper) {
+    public static void area_selection_records_event(GameTestHelper helper) {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.recordAreaSelection(120, 80, 40, 30);
         SimEvent area = lastEvent(sim, SimEventKind.AREA_SELECTED);
@@ -180,9 +177,7 @@ public class PlanFlowGameTest {
                 && Integer.valueOf(40).equals(params[0]) && Integer.valueOf(30).equals(params[1])
                 && Integer.valueOf(120).equals(params[2]) && Integer.valueOf(80).equals(params[3]),
                 "圈地事件参数应是归一后的 x0,z0,x1,z1");
-        check(sim.achievements().stream().anyMatch(a -> SimAchievement.LAND_SURVEYOR.equals(a.id()) && a.unlocked()),
-                "首次圈地应解锁 land_surveyor");
-        pass("area_selection_records_event_and_unlocks_achievement");
+        pass("area_selection_records_event");
         helper.succeed();
     }
 

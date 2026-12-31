@@ -1,10 +1,4 @@
-/* 终局结算 / 成就 三块界面（Item 304，Item 351 阶段③-2 视觉重做）的样式。
-
-   这三块各自是独立 AUI 文档（ending.html / achievements.html / ach-toast.html），都不 link
-   hud.css —— 那份文件别人正在改，互相 import 会一改就崩一片。所以这里自带 html/body 归零、
-   字体、.wb-hidden 三条底座，自成一套；顶部再带一份自包含的 26 个 --wb-color-* token
-   （A 晨光羊皮 DawnParchment，HEX 原样抄自 docs/ui/design-language.md 第 2 节，一字不改），
-   三屏全部改走 token，正文再没有字面色值。
+/* 终局结算样式。结算页使用独立样式表，包含基础样式和晨光羊皮主题。
 
    能用和不能用的 CSS（AUI 1.3.2 实测，跟 hud.css 的注释同一批结论）：
      ✔ position:fixed / left / right / top / bottom / width / max-height(裸长度)
@@ -73,13 +67,13 @@ body.wb-end-body {
     line-height: 1.5;
 }
 
-/* 隐藏开关：三块共用。面板每 tick 只加/删这个类，不重建 DOM。 */
+/* 隐藏开关用于切换同一面板中的内容。 */
 .wb-hidden {
     display: none;
 }
 
 /* ==================== 终局结算（ending.html） ==================== */
-/* 结算、年表、成就共用卷轴，高度按视口和提示条的实际余量限制。 */
+/* 榜单与年表共用卷轴。Java 按视口设置高度上限。 */
 .wb-end {
     position: fixed;
     left: 50%;
@@ -389,153 +383,6 @@ body.wb-end-body {
     text-overflow: ellipsis;
 }
 
-/* ==================== 成就列表（achievements.html） ==================== */
-/* 落右栏，接在 #selpanel 下面：top = 26 + 40vh + 6。用裸 40vh 而不是 --wb-ov-h，
-   因为这份文档没 link hud.css，变量拿不到；40vh 是 #selpanel 的上限，
-   真实面板比它矮时只会多一条缝，绝不会压上去。
-   这里只是默认值：建城放置框（#place，右贴边、底 55）在 640×360 下会压住下半截，
-   所以 Java 每 tick 拿一次同屏弹窗的真矩形，把 top 改写成让开后的值（或整块收起），
-   见 AchievementListPanel#applyLayout / EndingHudSlot#achTop。 */
-.wb-ach {
-    position: fixed;
-    right: 6px;
-    top: calc(26px + 40vh + 6px);
-    box-sizing: border-box;
-    width: 176px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    background: var(--wb-color-bg-surface);
-    border: 1px solid var(--wb-color-text-tertiary);
-    border-radius: 10px;
-    box-shadow: var(--wb-shadow-raised);
-}
-
-.wb-ach-head {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-    padding-bottom: 4px;
-    /* 与终局面板的金线同一档：三屏（结算 / 成就 / 弹条）共用一套「羊皮纸 + 金线」 */
-    border-bottom: 1px solid var(--wb-color-god-creation);
-}
-
-.wb-ach-title {
-    font-size: 16px;
-    line-height: 1.3;
-    font-weight: bold;
-    color: var(--wb-color-text-primary);
-    white-space: nowrap;
-    flex: 0 0 auto;
-}
-
-.wb-ach-preview {
-    flex: 0 0 auto;
-    font-size: 13px;
-    line-height: 1.3;
-    color: var(--wb-color-bg-raised);
-    background: var(--wb-color-accent-warning);
-    padding: 2px 4px;
-    border-radius: 6px;
-    white-space: nowrap;
-}
-
-.wb-ach-count {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: 13px;
-    line-height: 1.3;
-    color: var(--wb-color-text-secondary);
-    text-align: right;
-    white-space: nowrap;
-}
-
-.wb-ach-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-    font-size: 13px;
-    line-height: 1.3;
-    white-space: nowrap;
-}
-
-/* 未达成：整行压暗（文字色与状态色都换掉），但保留可读性 —— 不能淡到看不见，
-   否则截图里像是「这行没渲染出来」。A 套用 text-tertiary（对 bg-surface 3.65:1，大字档）。 */
-.wb-ach-locked .wb-ach-name {
-    color: var(--wb-color-text-tertiary);
-}
-
-.wb-ach-locked .wb-ach-state {
-    color: var(--wb-color-text-tertiary);
-}
-
-.wb-ach-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--wb-color-text-primary);
-}
-
-.wb-ach-state {
-    flex: 0 0 auto;
-    color: var(--wb-color-accent-warning);
-    white-space: nowrap;
-}
-
-/* ==================== 成就提示（ach-toast.html） ==================== */
-/* 屏幕中线偏下：状态条(0~22)、横幅(34~46)、左右两块侧栏都避开了。
-   bottom 28：下沿比快捷栏上沿(视口高 - 22) 高 6px，提示不压热键条；
-   上面那句 50% + 负半宽只是默认位置：Java 每帧按「结算面板下沿 → 快捷栏上沿」算行数、
-   撞上建城放置框之类同屏弹窗还会横向顺移（见 EndingHudSlot），所以别指望这里是死值。
-   条数永远落在那条带子里，不压面板也不压快捷栏。
-   注意：提示条的 background / border-color / color 由 Java 每 tick 按淡出透明度写内联
-   （EndingToastStyle），运行时会盖过这里 —— 这里写的 token 是「满不透明时的期望值」，
-   必须与 EndingToastStyle 顶部常量块逐位相等（EndingToastStyleTest 钉住）。
-   改配色 = 改这里的 token + 跟上那份常量，别再往第三处写颜色值；
-   字号只由下面这条规则决定，Java 不碰 font-size。 */
-.wb-ach-toast {
-    position: fixed;
-    left: 50%;
-    bottom: 28px;
-    width: 220px;
-    margin-left: -110px;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.wb-ach-toast-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    padding: 6px 10px;
-    background: var(--wb-color-bg-raised);
-    border: 1px solid var(--wb-color-accent-success);
-    /* 左侧金脊 = 终局纹章那道金线的同款语汇（叠在 border 简写之后，长写法压得过） */
-    border-left: 4px solid var(--wb-color-god-creation);
-    border-radius: 10px;
-    box-shadow: var(--wb-shadow-raised);
-}
-
-.wb-ach-toast-text {
-    font-size: 13px;
-    line-height: 1.3;
-    color: var(--wb-color-text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* 级联兜底：本文件里 .wb-ach-toast / .wb-ach-toast-row / .wb-end 都写了 display，
-   与上面那条 .wb-hidden 同特异性且写在后面，会把该隐藏的节点顶回 display:flex ——
-   隐藏行就还占着高度（提示会莫名多出两三个空框，854×480 下根高 60.9px = 3 行）。
-   放文件末尾，顺序上压过它们。 */
 /* 再加一层特异性保险：{@code body .wb-hidden}（0,1,1）压得过任何单类名的 display 声明。
    实测单类名那版还不够 —— {@code .wb-end-empty{display:flex}} 照样顶回来，类表说「藏了」、
    屏幕照画（二审截图里空态句和胜者同框）。Java 那边另写内联样式，这条是另一半保险。 */
@@ -546,13 +393,6 @@ body.wb-end-body {
 .wb-end .wb-end-srow { padding: 2px 3px; min-height: 18px; }
 .wb-end .wb-end-cscore, .wb-end .wb-end-cpop, .wb-end .wb-end-ccity { font-size: 14px; }
 .wb-end .wb-end-shead { background-color: var(--wb-color-bg-base); }
-.wb-ach { padding: 6px 8px; gap: 4px; max-height: calc(100vh - 42px); overflow-y: auto; border-radius: 6px; }
-.wb-ach .wb-ach-row { gap: 5px; min-height: 19px; }
-.wb-ach .wb-ach-head { padding-bottom: 4px; }
-.wb-ach .wb-ach-count { font-size: 14px; color: var(--wb-color-accent-secondary); }
-.wb-ach-toast { bottom: 38px; left: 6px; margin-left: 0; max-width: calc(100vw - 12px); gap: 1px; }
-.wb-ach-toast .wb-ach-toast-row { border-radius: 4px; padding: 1px 7px; }
-.wb-ach-toast .wb-ach-toast-text { line-height: 17px; }
 @media (max-width: 520px) {
     .wb-end { padding: 3px 6px; gap: 2px; }
     .wb-end .wb-end-head { gap: 4px; padding-bottom: 2px; }

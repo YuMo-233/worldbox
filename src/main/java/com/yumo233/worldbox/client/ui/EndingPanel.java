@@ -48,18 +48,16 @@ public final class EndingPanel {
 
     private static final String HIDDEN = "wb-hidden";
 
-    /** 结算面板在 CSS 里的落点 / 高度上限（GUI 坐标，与 {@code ending.css} 的 left/right/top/max-height 对齐）。
-     * <p>成就提示要靠这两个数算「结算面板下面还剩多少条能塞进一条提示」，所以对外公开。
-     * 改了 CSS 这里必须跟着改，否则提示会压到面板或压到快捷栏。</p> */
-    public static final int PANEL_TOP = EndingToastBand.PANEL_TOP;
-    public static final int PANEL_MAX_HEIGHT = EndingToastBand.PANEL_CEILING;
+    /** GUI 坐标，与 {@code ending.css} 的 top / max-height 对齐。 */
+    static final int PANEL_TOP = 38;
+    private static final int PANEL_MAX_HEIGHT = 256;
+    private static final int MIN_PANEL_HEIGHT = 120;
 
-    /** 再怎么挤也不缩到这么矮（再矮连标题都放不下，不如让提示少挂一条）。 */
-    public static final int MIN_PANEL_HEIGHT = EndingToastBand.PANEL_FLOOR;
+    // 底部图例距离窗口边缘 38px，给一行图例及间距再留 28px。
+    private static final int PANEL_BOTTOM_MARGIN = 66;
 
-    /** 这一档视口下面板最多能有多高：算式在 {@link EndingToastBand#panelMaxHeight(int)}（那边可单测）。 */
-    public static int maxHeight(int viewportHeight) {
-        return EndingToastBand.panelMaxHeight(viewportHeight);
+    static int maxHeight(int viewportHeight) {
+        return Math.clamp(viewportHeight - PANEL_TOP - PANEL_BOTTOM_MARGIN, MIN_PANEL_HEIGHT, PANEL_MAX_HEIGHT);
     }
 
     private static Document doc;
@@ -125,13 +123,7 @@ public final class EndingPanel {
         tickReveal();
     }
 
-    /**
-     * 每 tick 按视口摆一次高度上限。
-     *
-     * <p>为什么要动高度而不是只动提示：面板下沿到快捷栏上沿之间是提示的地盘，小视口按 256
-     * 摆完只剩 22 px —— 三条提示挤不进去。这里把上限收到 {@link #maxHeight(int)}，让面板自己
-     * 收一点身子，提示就能整条挂在它下面。写内联值不变就跳过（每 tick 写会白重排一遍）。</p>
-     */
+    /** 按当前 GUI 视口设置结算卷轴高度，给底部图层图例和快捷栏留空间。 */
     private static void applyLayout() {
         Element root = doc.getElementById("ending");
         if (root == null) {
@@ -162,7 +154,7 @@ public final class EndingPanel {
         return doc != null && doc.isActive();
     }
 
-    /** 结算、年表和成就共用卷轴，鼠标移出后仍能控制镜头。 */
+    /** 榜单与年表共用卷轴。鼠标移到卷轴内时由结算面板处理滚动。 */
     public static boolean scrollWheel(double x, double y, double delta) {
         Element.DOMRect box = rootBox();
         if (box == null || box.width <= 0 || box.height <= 0
@@ -178,7 +170,6 @@ public final class EndingPanel {
     private static String contentKey() {
         EndingData data = EndingClientState.ending();
         return generation + "|" + HudText.language() + "|" + EndingClientState.isPreview() + "|"
-                + AchievementListPanel.mode() + "|" + EndingClientState.achievements() + "|"
                 + (data == null ? "null"
                         : data.kind() + "," + data.day() + "," + data.victorPolityId() + ","
                                 + data.victorName() + "," + data.lastRivalPolityId() + ","
@@ -277,30 +268,7 @@ public final class EndingPanel {
             chronicleReading = "";
         }
 
-        writeAchievements();
         logReadings(empty, lastPolity, timeUp);
-    }
-
-    private static void writeAchievements() {
-        boolean visible = AchievementListPanel.shouldShow();
-        show("ending-achievements", visible);
-        Element rows = doc.getElementById("ending-ach-rows");
-        if (rows == null || !visible) {
-            return;
-        }
-        rows.setTextContent("");
-        setText("ending-ach-title", HudText.tr("worldbox.ach.title") + "  "
-                + HudText.tr("worldbox.ach.count", EndingClientState.unlockedCount(), AchievementCatalog.size()));
-        for (AchievementCatalog.Entry entry : AchievementCatalog.entries()) {
-            AchievementInfo info = EndingClientState.find(entry.id());
-            Element line = rows.appendChild(doc.createElement("div"));
-            line.getClassList().add("wb-ach-row");
-            if (info == null || !info.unlocked()) {
-                line.getClassList().add("wb-ach-locked");
-            }
-            appendCell(line, "wb-ach-name", HudText.tr(entry.nameKey()));
-            appendCell(line, "wb-ach-state", AchievementListPanel.stateText(info));
-        }
     }
 
     private static void writeScoreRows(List<ScoreRow> rows) {
@@ -414,7 +382,7 @@ public final class EndingPanel {
         int viewportHeight = (int) Math.round(size.height());
         EndingData data = EndingClientState.ending();
         return String.format(Locale.ROOT,
-                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s] 年表=[%s]"
+                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 占位可见=%s 演示标=[%s] 年表=[%s]"
                         + " 纹章=%s 金线宽=%s 胜者字号=%s 胜者色=%s 胜者描边=%s 胜者字距=%s 卷面=%s 展开=%s 展开次数=%d 动效=%s",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
@@ -427,7 +395,6 @@ public final class EndingPanel {
                 countByClass("wb-end-sdata"),
                 countByClass("wb-end-crow"),
                 readText("ending-empty-main", ""),
-                EndingClientState.describeCatalog(),
                 isShown("ending-empty") ? "是" : "否",
                 readText("ending-preview", ""),
                 chronicleReading,
@@ -598,7 +565,7 @@ public final class EndingPanel {
      *
      * <p><b>为什么除类表还要写内联 style</b>：AUI 1.3.2 的层叠对「同特异性按先后」不守住 ——
      * {@code .wb-end-empty{display:flex}} 会把 {@code .wb-hidden{display:none}} 顶回去
-     * （类表说「藏了」，屏幕照画）。内联样式不参与层叠，与 {@link AchievementToast} 收空行同一招。
+     * （类表说「藏了」，屏幕照画）。内联样式优先。
      * 显示时把内联 style 清空，回到样式表里的 display。</p>
      */
     private static void show(String id, boolean visible) {
@@ -631,7 +598,6 @@ public final class EndingPanel {
             "ending-top", "inline",
             "ending-score-more", "block",
             "ending-chronicle", "flex",
-            "ending-achievements", "flex",
             "ending-chronicle-empty", "block");
 
     /** 数一类节点的个数（{@code getElementsByClassName} 只保证可遍历，不保证是 List）。 */

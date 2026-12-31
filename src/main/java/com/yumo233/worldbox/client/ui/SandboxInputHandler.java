@@ -1,7 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
 import java.util.ArrayList;
-import net.minecraft.network.chat.Component;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +32,8 @@ import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.setup.PlacementConfirm;
+import com.yumo233.worldbox.client.setup.PlacementConfirmHud;
 import com.yumo233.worldbox.client.setup.PlacementInput;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSelectPayload;
@@ -46,11 +47,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *
  * <p><b>俯瞰段</b>（{@link ViewPhase#overview}，ADR 0021）：
  * <b>右键</b>按下-拖动 = 平移相机；<b>左键</b>短按（没越过
- * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）= 点选（城 / 军队，40 像素内最近者胜，
- * 没命中就取消选中）或移动放置预览，左键拖动<b>不平移</b>（交还原版，松手也不点选）；
+ * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）= 点选名牌、个体或城区，或移动放置预览；
+ * 左键拖动用于圈地；
  * 右键短按 = 取消放置预览（没有预览时什么都不做）。</p>
  *
- * <p>上帝工具选中时接管地图左右键。其余近景输入归原版，切换视角时结束正在按住的手势。</p>
+ * <p>近景左键查看生物。上帝工具选中时接管地图左右键。切换视角时结束正在按住的手势。</p>
  *
  * <p>G：按 id 顺序循环切换城市（Tab 还给原版玩家列表，本模组不再接）。选中先本地生效（面板立刻变），同时发
  * {@link SimSelectPayload} 给服务端，让 HUD 状态跟着走。</p>
@@ -59,7 +60,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class SandboxInputHandler {
 
-    /** 点选判定半径（屏幕像素）。 */
+    /** 旧版城市投影查询半径，供视野指令和参谋读取。 */
     public static final double PICK_RADIUS_PIXELS = 40.0;
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -75,6 +76,7 @@ public final class SandboxInputHandler {
     /** 这一轮手势是调试命令打进来的，别让帧轮询拿真鼠标位置去掺和。 */
     private static boolean simulated;
     private static boolean leftPressConsumed;
+    private static boolean rightMenuPressConsumed;
     private static boolean godStrokeButtonDown;
 
     private SandboxInputHandler() {}
@@ -86,32 +88,48 @@ public final class SandboxInputHandler {
         Minecraft minecraft = Minecraft.getInstance();
         int button = event.getButton();
         boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        boolean right = button == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
         if (event.getAction() == InputConstants.PRESS) {
-            // 圈地拖框：拖着时右键取消，只清选框不动世界信息。
-            if (AreaSelectOverlay.pending()
-                    && event.getButton() == InputConstants.MOUSE_BUTTON_RIGHT) {
-                AreaSelectOverlay.cancel("右键");
-                reset();
-                event.setCanceled(true);
-                return;
-            }
             if (left) {
                 leftPressConsumed = false;
                 endGodStroke();
             }
+            if (right) rightMenuPressConsumed = false;
             if (ViewTransition.active()) {
                 reset();
                 event.setCanceled(true);
                 return;
             }
-            if ((left || (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_RIGHT && minecraft.mouseHandler.isMouseGrabbed()))
-                    && PlacementInput.placementActive(minecraft)) {
-                reset();
-                return;
-            }
             if (minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
                 double aimGuiX = GodAim.mouseGuiX(minecraft);
                 double aimGuiY = GodAim.mouseGuiY(minecraft);
+                double hudX = AuiHud.toLayout(aimGuiX);
+                double hudY = AuiHud.toLayout(aimGuiY);
+                if (left && AuiHud.speedMenuTapped(hudX, hudY)) {
+                    leftPressConsumed = true;
+                    event.setCanceled(true);
+                    return;
+                }
+                if (!left && AuiHud.coversSpeedMenu(hudX, hudY)) {
+                    rightMenuPressConsumed = right;
+                    event.setCanceled(true);
+                    return;
+                }
+                if (right && AreaSelectOverlay.pending()) {
+                    AreaSelectOverlay.cancel("右键");
+                    reset();
+                    event.setCanceled(true);
+                    return;
+                }
+                boolean grabbed = minecraft.mouseHandler.isMouseGrabbed();
+                if ((left || right && grabbed) && PlacementInput.placementActive(minecraft)) {
+                    reset();
+                    if (left && !grabbed && !placementButton(aimGuiX, aimGuiY) && tapHud(aimGuiX, aimGuiY, true)) {
+                        leftPressConsumed = true;
+                        event.setCanceled(true);
+                    }
+                    return;
+                }
                 if (left && tapHud(aimGuiX, aimGuiY, true)) {
                     leftPressConsumed = true;
                     event.setCanceled(true);
@@ -126,14 +144,23 @@ public final class SandboxInputHandler {
                         return;
                     }
                 }
-                if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && GodAim.tap(minecraft, aimGuiX, aimGuiY, button)) {
+                if (right && GodAim.tap(minecraft, aimGuiX, aimGuiY, button)) {
                     reset();
                     event.setCanceled(true);
                     return;
                 }
+                if (left && ViewPhase.near(minecraft) && !GodAim.active()) {
+                    boolean livingTarget = IndividualSelection.underCrosshair(minecraft) != null;
+                    boolean picked = pickAt(minecraft, aimGuiX, aimGuiY, grabbed);
+                    if (livingTarget || picked) {
+                        leftPressConsumed = true;
+                        event.setCanceled(true);
+                        return;
+                    }
+                }
             }
             if (!gestureAllowed(minecraft)) {
-                // 近景段 / 离开沙盘：整段交还原版，手上的手势就地作废
+                // 近景其余按键和沙盘外操作走原版。
                 reset();
                 return;
             }
@@ -145,9 +172,15 @@ public final class SandboxInputHandler {
                 return;
             }
             beginGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
+            if (left) event.setCanceled(true);
             return;
         }
         if (event.getAction() == InputConstants.RELEASE) {
+            if (right && rightMenuPressConsumed) {
+                rightMenuPressConsumed = false;
+                event.setCanceled(true);
+                return;
+            }
             boolean wasConsumed = left && leftPressConsumed;
             if (left) {
                 leftPressConsumed = false;
@@ -196,9 +229,24 @@ public final class SandboxInputHandler {
                 return;
             }
             finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
+            if (left) event.setCanceled(true);
             return;
         }
         reset();
+    }
+
+    /** 原版攻击和持续破坏还会读取按键映射。在沙盘点选时拦住该入口。 */
+    @SubscribeEvent
+    public static void onAttack(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isAttack()) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        boolean held = leftPressConsumed && GLFW.glfwGetMouseButton(
+                minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+        if (minecraft.screen == null && (ViewPhase.overview(minecraft)
+                || ViewPhase.near(minecraft) && (held || IndividualSelection.underCrosshair(minecraft) != null))) {
+            event.setSwingHand(false);
+            event.setCanceled(true);
+        }
     }
 
     /**
@@ -341,14 +389,21 @@ public final class SandboxInputHandler {
 
     /** 真人和注入点击先交给界面。只有真人按下可以开始拖动面板。 */
     public static boolean tapHud(double guiX, double guiY, boolean allowDrag) {
+        double hudX = AuiHud.toLayout(guiX);
+        double hudY = AuiHud.toLayout(guiY);
+        if (AuiHud.speedMenuTapped(hudX, hudY)) return true;
         if (GodPanel.tap(guiX, guiY)) return true;
-        guiX = AuiHud.toLayout(guiX);
-        guiY = AuiHud.toLayout(guiY);
-        return EventLogPanel.handleClick(guiX, guiY)
-                || (allowDrag && EventLogPanel.beginDrag(guiX, guiY))
-                || SelectionPanel.handleFoldClick(guiX, guiY)
-                || (allowDrag && (SelectionPanel.beginDrag(guiX, guiY) || EventLogPanel.beginResize(guiX, guiY)))
-                || AuiHud.controlTapped(guiX, guiY);
+        return EventLogPanel.handleClick(hudX, hudY)
+                || (allowDrag && EventLogPanel.beginDrag(hudX, hudY))
+                || SelectionPanel.handleFoldClick(hudX, hudY)
+                || (allowDrag && (SelectionPanel.beginDrag(hudX, hudY) || EventLogPanel.beginResize(hudX, hudY)))
+                || AuiHud.controlTapped(hudX, hudY)
+                || SelectionPanel.contains(hudX, hudY);
+    }
+
+    private static boolean placementButton(double guiX, double guiY) {
+        return PlacementConfirm.previewing()
+                && (PlacementConfirmHud.hitConfirm(guiX, guiY) || PlacementConfirmHud.hitCancel(guiX, guiY));
     }
 
     /** 仅判断地图是否被遮挡，不调用任何按钮或拖拽回调。 */
@@ -359,8 +414,7 @@ public final class SandboxInputHandler {
         guiX = AuiHud.toLayout(guiX);
         guiY = AuiHud.toLayout(guiY);
         return AuiHud.coversControls(guiX, guiY)
-                || inside(EventLogPanel.rootBox(), guiX, guiY) || inside(SelectionPanel.rootBox(), guiX, guiY)
-                || inside(AchievementListPanel.rootBox(), guiX, guiY);
+                || inside(EventLogPanel.rootBox(), guiX, guiY) || SelectionPanel.contains(guiX, guiY);
     }
 
     private static boolean inside(Element.DOMRect box, double x, double y) {
@@ -469,6 +523,9 @@ public final class SandboxInputHandler {
      */
     private static void finishGesture(int button, double releaseX, double releaseY) {
         int pressed = pressedButton;
+        if (!dragging && CameraDragMath.isDrag(releaseX - pressX, releaseY - pressY)) {
+            dragTo(releaseX, releaseY);
+        }
         boolean wasDragging = dragging;
         boolean wasSimulated = simulated;
         double x = releaseX;
@@ -486,7 +543,7 @@ public final class SandboxInputHandler {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (GodPanel.covers(guiX(minecraft, x), guiY(minecraft, y))) {
+        if (godMapCovered(minecraft, guiX(minecraft, x), guiY(minecraft, y))) {
             return;
         }
         if (SandboxDragButtons.clickSelectButton(pressed)) {
@@ -531,48 +588,67 @@ public final class SandboxInputHandler {
     /**
      * 在窗口像素 ({@code windowX}, {@code windowY}) 点一下。
      *
-     * @return 是否点中了城或军队
+     * @return 是否点中了城、军队或个体
      */
     public static boolean pickAt(Minecraft minecraft, double windowX, double windowY) {
+        return pickAt(minecraft, guiX(minecraft, windowX), guiY(minecraft, windowY), false);
+    }
+
+    private static boolean pickAt(Minecraft minecraft, double guiX, double guiY, boolean useCrosshair) {
         if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             return false;
         }
-        // 选点模式（M6）下左键归 PlacementInput 放部落，不在这里点城
-        if (com.yumo233.worldbox.client.setup.SetupClientState.selecting()) {
+        if (SetupClientState.selecting() || godMapCovered(minecraft, guiX, guiY)) {
             return false;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null) {
-            return false;
+        if (snapshot != null && snapshot.labels()) {
+            var plate = NameplateOverlay.pick(minecraft, guiX, guiY);
+            if (plate != null && (plate.kind() == SimSnapshot.SELECT_CITY && snapshot.city(plate.id()) != null
+                    || plate.kind() == SimSnapshot.SELECT_ARMY && snapshot.army(plate.id()) != null)) {
+                select(plate.kind(), plate.id());
+                return true;
+            }
         }
-        double guiX = CameraDragMath.windowToGui(windowX,
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-        double guiY = CameraDragMath.windowToGui(windowY,
-                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
         ScreenProjector.Camera camera = camera(minecraft);
-        List<ScreenProjector.Candidate> candidates = pickCandidates(snapshot, camera);
-        ScreenProjector.Candidate hit = ScreenProjector.pick(candidates, guiX, guiY, PICK_RADIUS_PIXELS);
-        if (hit == null) {
+        var individual = InspectionPicking.individual(minecraft, camera, guiX, guiY, useCrosshair);
+        if (individual != null && individual.distantWolf() != null) {
             select(SimSnapshot.SELECT_NONE, 0);
-            int[] point = GodAim.pick(camera, guiX, guiY);
-            var map = FarTerrainClient.heightmap();
-            if (point != null && map != null && snapshot.size() == map.size()) {
-                int x = point[0], z = point[1];
-                var site = RealmMap.site(map, x, z);
-                SimClientState.markSite(site);
-                if (minecraft.player != null) {
-                    minecraft.player.displayClientMessage(Component.translatable("worldbox.council.mark",
-                            x, z, CouncilPanel.siteBrief(site)), true);
+            IndividualSelection.selectSpecies(minecraft.level, individual.distantWolf());
+            return true;
+        }
+        if (individual != null && individual.entity() != null) {
+            select(SimSnapshot.SELECT_NONE, 0);
+            IndividualSelection.select(minecraft.level, individual.entity());
+            return true;
+        }
+        if (snapshot == null) return false;
+        if (individual != null) {
+            for (var resident : snapshot.residents()) {
+                if (resident.id() == individual.rosterId()) {
+                    select(SimSnapshot.SELECT_NONE, 0);
+                    IndividualSelection.select(minecraft.level, resident, snapshot);
+                    return true;
                 }
             }
-        } else {
-            select(hit.kind(), hit.id());
+        }
+        int[] point = InspectionPicking.ground(minecraft, camera, snapshot, guiX, guiY);
+        if (point != null) {
+            var city = TerritoryClaim.cityAt(snapshot.cities(), TerritoryGround.height(),
+                    FarTerrainClient.seaLevel(), point[0], point[1]);
+            if (city != null) {
+                select(SimSnapshot.SELECT_CITY, city.id());
+                return true;
+            }
+        }
+        select(SimSnapshot.SELECT_NONE, 0);
+        var map = FarTerrainClient.heightmap();
+        if (point != null && map != null && snapshot.size() == map.size()) {
+            SimClientState.markSite(RealmMap.site(map, point[0], point[1]));
         }
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "点选 screen=(%.1f,%.1f) hit=%s 视角段=%s",
-                windowX, windowY, hit == null ? "none" : (hit.kind() + "#" + hit.id()),
-                ViewPhase.describe(minecraft)));
-        return hit != null;
+                "点选 screen=(%.1f,%.1f) hit=none 视角段=%s", guiX, guiY, ViewPhase.describe(minecraft)));
+        return false;
     }
 
     static void select(int kind, int id) {
@@ -683,12 +759,20 @@ public final class SandboxInputHandler {
     /** 短按注入（GUI 逻辑像素 + GLFW 键号），包括脚手架缺少的右键。 */
     public static boolean debugTapButton(int button, double guiX, double guiY) {
         Minecraft minecraft = Minecraft.getInstance();
-        reset();
         if (ViewTransition.active()) {
             return false;
         }
+        if (minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
+            double hudX = AuiHud.toLayout(guiX);
+            double hudY = AuiHud.toLayout(guiY);
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT ? AuiHud.speedMenuTapped(hudX, hudY)
+                    : AuiHud.coversSpeedMenu(hudX, hudY)) return true;
+        }
+        reset();
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
             if (PlacementInput.placementActive(minecraft)) {
+                if (!minecraft.mouseHandler.isMouseGrabbed() && !placementButton(guiX, guiY)
+                        && tapHud(guiX, guiY, false)) return true;
                 return PlacementInput.handleClick(guiX, guiY, button);
             }
             if (tapHud(guiX, guiY, false)) {
@@ -697,6 +781,9 @@ public final class SandboxInputHandler {
         }
         if (GodAim.tap(minecraft, guiX, guiY, button)) {
             return true;
+        }
+        if (ViewPhase.near(minecraft) && button == GLFW.GLFW_MOUSE_BUTTON_LEFT && !GodAim.active()) {
+            return pickAt(minecraft, guiX, guiY, false);
         }
         if (!gestureAllowed(minecraft) || !SandboxDragButtons.gestureButton(button)) {
             LOGGER.info("[worldbox] 短按注入 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));

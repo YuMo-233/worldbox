@@ -64,9 +64,9 @@ public final class ScreenRay {
     }
 
     /** 世界锁死画布按海平面采样，把点击像素按合成器的同一规则映射回方块。 */
-    record Canvas(ScreenProjector.Camera camera, double halfHeight, double aspect,
+    public record Canvas(ScreenProjector.Camera camera, double halfHeight, double aspect,
                   double yawCos, double yawSin, double upScale, double upShift) {
-        int[] pick(double mouseX, double mouseY) {
+        public int[] pick(double mouseX, double mouseY) {
             if (camera.screenWidth() <= 0 || camera.screenHeight() <= 0) return null;
             double right = (mouseX / camera.screenWidth() * 2.0 - 1.0) * halfHeight * aspect;
             double up = (1.0 - mouseY / camera.screenHeight() * 2.0) * halfHeight * upScale + upShift;
@@ -74,7 +74,7 @@ public final class ScreenRay {
                     (int) Math.floor(camera.z() - yawSin * right + yawCos * up)};
         }
 
-        ScreenProjector.Projected project(double x, double z) {
+        public ScreenProjector.Projected project(double x, double z) {
             double dx = x - camera.x(), dz = z - camera.z();
             double right = -yawCos * dx - yawSin * dz;
             double up = (-yawSin * dx + yawCos * dz - upShift) / upScale;

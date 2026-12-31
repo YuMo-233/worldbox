@@ -86,8 +86,7 @@ public final class SimClientState {
                 || previous.phase() != snapshot.phase() || snapshot.selectedKind() != SimSnapshot.SELECT_NONE
                 && overrideKind < 0) site = null;
         current = snapshot;
-        if (previous == null || !java.util.Objects.equals(previous.ending(), snapshot.ending())
-                || !previous.achievements().equals(snapshot.achievements())) {
+        if (previous == null || !java.util.Objects.equals(previous.ending(), snapshot.ending())) {
             EndingClientState.accept(snapshot);
         }
         receivedNanos = nanos;
@@ -153,6 +152,7 @@ public final class SimClientState {
     }
 
     private static void resetState() {
+        IndividualSelection.clear();
         current = null;
         site = null;
         previous = null;
@@ -307,6 +307,7 @@ public final class SimClientState {
     // ---------------------------------------------------------------- 选中
 
     public static void setLocalSelection(int kind, int id) {
+        IndividualSelection.clear();
         site = null;
         if (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY) {
             overrideKind = kind;
@@ -318,6 +319,7 @@ public final class SimClientState {
     }
 
     public static int selectedKind() {
+        if (IndividualSelection.active()) return SimSnapshot.SELECT_NONE;
         if (overrideKind >= 0) {
             return overrideKind;
         }
@@ -326,6 +328,7 @@ public final class SimClientState {
     }
 
     public static int selectedId() {
+        if (IndividualSelection.active()) return 0;
         if (overrideKind >= 0) {
             return overrideId;
         }

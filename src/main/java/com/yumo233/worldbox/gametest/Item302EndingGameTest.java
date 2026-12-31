@@ -3,7 +3,6 @@ package com.yumo233.worldbox.gametest;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimStateRecord;
@@ -19,13 +18,13 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * item 302「轻量终局 + 成就」的 GameTest。
+ * item 302「轻量终局」的 GameTest。
  *
  * <p>纯 sim 用例：直接 {@code SimHost.detachedSandbox} 推天，不碰沙盘世界。三条用例各钉一件事：</p>
  * <ul>
- *   <li>G302a：三王国打到只剩一个 → {@code LAST_POLITY} 终局、排行榜、world_united / war_victor；</li>
- *   <li>G302b：走满天数上限 → {@code TIME_UP} 终局、排行榜排序口径、time_survivor；</li>
- *   <li>G302c：存档往返（v9）与 v8 老档补 0 路径。</li>
+ *   <li>G302a：三王国打到只剩一个 → {@code LAST_POLITY} 终局、排行榜；</li>
+ *   <li>G302b：走满天数上限 → {@code TIME_UP} 终局、排行榜排序口径；</li>
+ *   <li>G302c：存档往返与 v8 老档读入。</li>
  * </ul>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -38,7 +37,7 @@ public class Item302EndingGameTest {
 
     // ------------------------------------------------------------ G302a
 
-    /** G302a：只剩一个王国 → LAST_POLITY 终局冻结，world_united / war_victor 记解锁日。 */
+    /** G302a：只剩一个王国 → LAST_POLITY 终局冻结。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g302a")
     public static void ending_last_polity_freezes_game(GameTestHelper helper) {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
@@ -51,24 +50,16 @@ public class Item302EndingGameTest {
         sim.foundCityForce(gamma, 180, 180, 20, "丙城");
         sim.setSpeed(1);
 
-        // 还没开打：没有终局，5 条成就里只有「人口大城」够格（甲城 1000 人）
+        // 还没开打：没有终局
         check(sim.ending() == null, "三个王国都活着不该有终局：" + sim.ending());
-        check(sim.achievements().size() == SimAchievement.COUNT, "成就应固定 5 条");
         sim.tick();
         check(sim.ending() == null, "第 1 天不该有终局");
-        SimAchievement great = achievement(sim, SimAchievement.GREAT_CITY);
-        check(great.unlocked(), "甲城 1000 人应解锁大城成就");
-        check(great.unlockedDay() == sim.day(), "大城成就解锁日应是当天：" + great);
-        check(!achievement(sim, SimAchievement.WAR_VICTOR).unlocked(), "还没打仗不该有战胜成就");
 
         // 灭掉丙：只剩两个王国，仍没有终局
         assault(sim, alpha, gamma, 180, 180);
         sim.tick();
         check(sim.polity(gamma) == null, "丙应该被灭了");
         check(sim.ending() == null, "还剩两个王国不该有终局：" + sim.ending());
-        SimAchievement victor = achievement(sim, SimAchievement.WAR_VICTOR);
-        check(victor.unlocked(), "灭国应解锁战胜成就");
-        check(victor.unlockedDay() == sim.day(), "战胜成就解锁日应是灭国当天：" + victor);
 
         // 灭掉乙：只剩甲 → LAST_POLITY
         assault(sim, alpha, beta, 100, 100);
@@ -91,9 +82,6 @@ public class Item302EndingGameTest {
         check(ending.chronicle().size() > 0, "编年史不该是空的");
 
         check(sim.speed() == 0, "终局后时间应该按停（速度 0），实际 " + sim.speed());
-        check(achievement(sim, SimAchievement.WORLD_UNITED).unlocked(), "应解锁统一世界成就");
-        check(achievement(sim, SimAchievement.WORLD_UNITED).unlockedDay() == ending.day(),
-                "统一世界成就解锁日应是终局当天");
 
         // 终局冻结：再推一天也不能改掉已经定下的终局
         sim.tick();
@@ -150,9 +138,6 @@ public class Item302EndingGameTest {
         check(ending.lastRivalPolityId() == board.get(1).polityId(),
                 "TIME_UP 的宿敌应是第二名：" + ending.lastRivalPolityId());
         check(ending.topScore() == board.get(0).score(), "topScore 应是榜首分数");
-        check(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "走满天数应解锁 time_survivor");
-        check(achievement(sim, SimAchievement.TIME_SURVIVOR).unlockedDay() == ending.day(),
-                "time_survivor 解锁日应是终局当天");
         check(sim.speed() == 0, "终局后时间应该按停（速度 0）");
 
         // 上限为 0（不限）时永远不该 TIME_UP
@@ -174,13 +159,12 @@ public class Item302EndingGameTest {
 
     // ------------------------------------------------------------ G302c
 
-    /** G302c：终局 + 5 条成就过一遍存档（v9），以及 v8 老档读回来按「还没打完 + 全未解锁」补。 */
+    /** G302c：终局存档往返，v8 老档默认视为进行中。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g302c")
-    public static void ending_and_achievements_survive_save_load(GameTestHelper helper) {
+    public static void ending_survives_save_load(GameTestHelper helper) {
         SimControl sim = endingScene();
         SimEnding ending = sim.ending();
         check(ending != null, "前置场景应已经有终局");
-        check(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "前置场景应有 time_survivor");
 
         SimStateRecord record = sim.currentState();
         check(record.dataVersion == SimStateRecord.DATA_VERSION, "存档版本应是 " + SimStateRecord.DATA_VERSION);
@@ -191,32 +175,19 @@ public class Item302EndingGameTest {
         SimControl reloaded = SimHost.detachedSandbox(SEED, SIZE);
         reloaded.restoreState(decodedBytes);
         check(ending.equals(reloaded.ending()), "重载后的终局应与存档前一致：" + reloaded.ending());
-        check(reloaded.achievements().equals(sim.achievements()),
-                "重载后的 5 条成就应与存档前一致：" + reloaded.achievements());
-        check(reloaded.achievements().size() == SimAchievement.COUNT, "成就应固定 5 条");
-        for (int i = 0; i < SimAchievement.COUNT; i++) {
-            SimAchievement a = reloaded.achievements().get(i);
-            check(a.id().equals(SimAchievement.IDS.get(i)), "成就顺序应按固定表：" + a);
-        }
         check(reloaded.ending().scoreboard().equals(ending.scoreboard()), "排行榜应逐项一致");
         check(reloaded.ending().chronicle().equals(ending.chronicle()), "编年史应逐项一致");
 
-        // v8 老档：把版本写回 8 再编（encode 按 dataVersion 决定写不写 v9 块）→ 读回来应补 0
+        // v8 老档：把版本写回 8 再编（encode 按 dataVersion 决定写不写 v9 块）→ 读回来应补 -1
         record.dataVersion = 8;
         record.endingKind = -1;
         SimStateRecord legacy = SimStateRecord.decode(record.encode());
         check(legacy.dataVersion == 8, "v8 老档版本应保留：" + legacy.dataVersion);
         check(legacy.endingKind == -1, "v8 老档没有终局，应补 -1：" + legacy.endingKind);
-        check(legacy.achievements.isEmpty(), "v8 老档没有成就块，应是空表：" + legacy.achievements.size());
         SimControl legacySim = SimHost.detachedSandbox(SEED, SIZE);
         legacySim.restoreState(legacy);
         check(legacySim.ending() == null, "v8 老档读回来应按「还没打完」：" + legacySim.ending());
-        check(legacySim.achievements().size() == SimAchievement.COUNT, "老档也要有 5 条成就位");
-        for (SimAchievement a : legacySim.achievements()) {
-            check(!a.unlocked() && a.unlockedDay() == 0, "老档的成就应全部未解锁：" + a);
-        }
-
-        done(helper, "ending_and_achievements_survive_save_load");
+        done(helper, "ending_survives_save_load");
     }
 
     // ------------------------------------------------------------ 场景与助手
@@ -257,15 +228,6 @@ public class Item302EndingGameTest {
         army.z = z;
         army.targetCityId = targetCityId;
         army.marching = true;
-    }
-
-    private static SimAchievement achievement(SimControl sim, String id) {
-        for (SimAchievement achievement : sim.achievements()) {
-            if (achievement.id().equals(id)) {
-                return achievement;
-            }
-        }
-        throw new AssertionError("找不到成就：" + id);
     }
 
     private static void done(GameTestHelper helper, String name) {

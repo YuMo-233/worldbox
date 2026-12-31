@@ -12,7 +12,6 @@ import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -100,12 +99,6 @@ final class SimState {
      * item 302：这一局的终局，{@code null} = 还没打完。产生后不再变（冻结），随存档落盘。
      */
     SimEnding ending;
-
-    /**
-     * item 302：5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。
-     * 只记第一次解锁，之后条件不成立也不回退。
-     */
-    final SimAchievement[] achievements = SandboxSim.newAchievements();
 
     /**
      * 对局的天数上限（item 302 的 TIME_UP 判定）；{@code 0} = 不限。

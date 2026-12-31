@@ -29,7 +29,7 @@ class FieldLayoutTest {
         assertTrue(shortView.singleRowTop() + 24 + GodPanelLayout.GAP <= large.y());
     }
 
-    @Test void legendMovesBesideRealObstaclesAndReturnsAfterToast() {
+    @Test void legendMovesBesideRealObstaclesAndReturnsWhenTheyClose() {
         var f = FieldLayout.measure(427, 240);
         var throne = new GodPanelLayout.Box(f.width() - f.throneRight(true) - 197, f.throneTop(true), 197, 49);
         var selection = new GodPanelLayout.Box(267, 64, 154, f.selectionLimit(false));
@@ -44,15 +44,9 @@ class FieldLayoutTest {
         assertEquals(f.selectionLimit(true) - 30, f.detailLimit(f.selectionLimit(true)));
         var wide = FieldLayout.measure(1280, 720);
         assertEquals(wide.selectionLimit(true) - 35, wide.detailLimit(wide.selectionLimit(true)));
-        // 结算打开时工具栏让位，收回后才有空间显示成就。
-        assertNull(EndingHudSlot.toastSlot(427, 240, 38, 136, java.util.List.of(tools)));
-        var score = new GodPanelLayout.Box(6, 38, 415, 136);
-        double[] slot = EndingHudSlot.toastSlot(427, 240, 38, 136, java.util.List.of(score));
-        assertNotNull(slot);
-        assertTrue(slot[1] >= 1);
-        var toast = new GodPanelLayout.Box(slot[0], 180, 220, 22);
+        var score = new GodPanelLayout.Box(6, EndingPanel.PANEL_TOP, 415, EndingPanel.maxHeight(240));
         for (var blocks : java.util.List.of(java.util.List.of(throne, selection, tools, log),
-                java.util.List.of(toast, score), java.util.List.of(throne, tools))) {
+                java.util.List.of(score), java.util.List.of(throne, tools))) {
             var legend = f.legend(106, 20, blocks);
             assertTrue(legend.x() >= 4 && legend.right() <= f.width() - 4);
             assertTrue(legend.y() >= 36 && legend.bottom() <= f.height() - 36);
@@ -67,12 +61,8 @@ class FieldLayoutTest {
         for (int[] screen : new int[][] {{854, 480, 2}, {1280, 720, 1}, {1280, 720, 2}, {1280, 720, 3}}) {
             int width = Math.ceilDiv(screen[0], screen[2]), height = Math.ceilDiv(screen[1], screen[2]);
             var f = FieldLayout.measure(width, height);
-            var score = new GodPanelLayout.Box(Math.max(6, width / 2.0 - 243), 38,
-                    Math.min(width - 12, 486), EndingToastBand.panelMaxHeight(height));
-            var slot = EndingHudSlot.toastSlot(width, height, 38, (int) score.h(), java.util.List.of(score));
-            assertNotNull(slot);
-            var toast = new GodPanelLayout.Box(slot[0], height - 38 - slot[1] * EndingToastBand.ROW_PITCH,
-                    220, slot[1] * EndingToastBand.ROW_PITCH);
+            var score = new GodPanelLayout.Box(Math.max(6, width / 2.0 - 243), EndingPanel.PANEL_TOP,
+                    Math.min(width - 12, 486), EndingPanel.maxHeight(height));
             var selected = new GodPanelLayout.Box(width - 6 - f.selectionWidth(), f.railTop(),
                     f.selectionWidth(), f.selectionLimit(false));
             var throne = new GodPanelLayout.Box(width - f.throneRight(true) - f.throneWidth(true),
@@ -83,7 +73,7 @@ class FieldLayoutTest {
             assertEquals(width - 6, idle.right());
             assertEquals(height - 38, idle.bottom());
             for (var obstacles : java.util.List.of(java.util.List.of(selected, throne, strip),
-                    java.util.List.of(score, toast), java.util.List.of(score))) {
+                    java.util.List.of(score))) {
                 var placed = f.legend(105.75, 20.25, obstacles);
                 assertFalse(obstacles.stream().anyMatch(placed::overlaps), () -> placed + " vs " + obstacles);
                 assertTrue(placed.y() >= f.reportTop());

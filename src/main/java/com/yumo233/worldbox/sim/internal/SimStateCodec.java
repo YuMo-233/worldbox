@@ -17,7 +17,6 @@ import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
@@ -139,7 +138,7 @@ final class SimStateCodec {
         this.state.lastAdvanceMillis = System.currentTimeMillis();
     }
 
-    /** 把终局与成就摊平进存档（v9 块，放最后）。 */
+    /** 将结局和王国年表写入存档记录。 */
     private void exportEnding(SimStateRecord state) {
         if (this.state.ending == null) {
             state.endingKind = -1;
@@ -165,33 +164,13 @@ final class SimStateCodec {
             state.chronicle.add(new SimStateRecord.ChronicleRowRecord(row.day(), row.kind(),
                     row.polityId(), row.name()));
         }
-        state.achievements = new ArrayList<>(SimAchievement.COUNT);
-        for (SimAchievement achievement : this.state.achievements) {
-            state.achievements.add(new SimStateRecord.AchievementRecord(
-                    achievement.id(), achievement.unlocked(), achievement.unlockedDay()));
-        }
     }
 
-    /**
-     * 灌回终局与成就（v9）。
-     *
-     * <p>v8 及以前的存档没有这一段：终局按「还没打完」处理，5 条成就全未解锁。
-     * 手改档写了不认识的成就 id / 越界的终局类型，按「这条不要」处理，不影响整份存档。</p>
-     */
+    /** 恢复结局和王国年表。v8 及以前的档默认视为进行中。 */
     private void restoreEnding(SimStateRecord state) {
         if (state.dataVersion < SimStateRecord.ENDING_VERSION) {
             this.state.ending = null;
             return;
-        }
-        if (state.achievements != null) {
-            for (SimStateRecord.AchievementRecord record : state.achievements) {
-                int index = SimAchievement.IDS.indexOf(record.id());
-                if (index < 0) {
-                    continue;
-                }
-                this.state.achievements[index] = new SimAchievement(record.id(), record.unlocked(),
-                        record.unlockedDay());
-            }
         }
         if (state.endingKind == -1 && state.chronicle != null) {
             int start = Math.max(0, state.chronicle.size() - SandboxSim.CHRONICLE_ROWS);
@@ -473,7 +452,7 @@ final class SimStateCodec {
         exportColonyTarget(state);
         exportEmperorOrders(state);
         exportCreatures(state);
-        // 顺序与 SimStateRecord#encode 一致：终局 + 成就是 v9 的最后一块。
+        // 写入结局和王国年表。
         exportEnding(state);
         this.state.royalSuccession.exportLostCapitals(state, this.state);
         return state;
@@ -626,5 +605,5 @@ final class SimStateCodec {
         return max + 1;
     }
 
-public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTargets.clear(); sim.state.pendingAttacks.clear(); sim.state.orderedEnemyByArmy.clear(); sim.state.colonyExpeditions.clear(); sim.state.newColonies.clear(); sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; System.arraycopy(sim.newAchievements(), 0, sim.state.achievements, 0, SimAchievement.COUNT); sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.playerPolities.clear(); sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
+public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTargets.clear(); sim.state.pendingAttacks.clear(); sim.state.orderedEnemyByArmy.clear(); sim.state.colonyExpeditions.clear(); sim.state.newColonies.clear(); sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.playerPolities.clear(); sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
 }

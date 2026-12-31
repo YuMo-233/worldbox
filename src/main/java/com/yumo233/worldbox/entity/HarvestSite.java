@@ -22,6 +22,7 @@ import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.worldgen.NaturalOreRegrowth;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 import com.yumo233.worldbox.worldgen.SandboxSurfaceOres;
 
@@ -235,12 +236,18 @@ public final class HarvestSite {
         for (int cx = (city.x - SEARCH_RADIUS) >> 4; cx <= (city.x + SEARCH_RADIUS) >> 4; cx++) {
             for (int cz = (city.z - SEARCH_RADIUS) >> 4; cz <= (city.z + SEARCH_RADIUS) >> 4; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) continue;
-                var vein = SandboxSurfaceOres.candidateInChunk(generator.boardTerrain(), cx, cz);
-                if (vein.isEmpty()) continue;
-                for (var block : vein.get().blocks()) {
+                // 旧档没有生成记录，仍可采到旧地表矿石，但不会因此登记再生点。
+                var blocks = NaturalOreRegrowth.veinInLoadedChunk(level, cx, cz)
+                        .map(NaturalOreRegrowth.Vein::blocks);
+                if (blocks.isEmpty()) {
+                    blocks = SandboxSurfaceOres.candidateInChunk(generator.boardTerrain(), cx, cz)
+                            .map(SandboxSurfaceOres.Candidate::blocks);
+                }
+                for (var block : blocks.orElseGet(List::of)) {
                     BlockPos pos = new BlockPos(block.x(), block.y(), block.z());
                     if (pos.equals(avoid) || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS) continue;
                     BlockState actual = state(level, pos);
+                    if (actual == null) continue;
                     int stored = actual.is(Blocks.COAL_ORE) ? city.coal : actual.is(Blocks.IRON_ORE) ? city.iron
                             : actual.is(Blocks.DIAMOND_ORE) ? city.diamond : Integer.MAX_VALUE;
                     double cost = pos.distSqr(from) + stored * 128.0;
@@ -263,6 +270,7 @@ public final class HarvestSite {
         Survey survey = new Survey(level, city);
         if (!survey.unclaimed(pos) || !survey.naturalSurface(pos)
                 || !level.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
+        NaturalOreRegrowth.recordResidentMining(level, pos, expected);
         OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
         return 1;
     }

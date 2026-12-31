@@ -423,12 +423,7 @@ public final class PlacementConfirmHud {
         return Minecraft.getInstance().getWindow().getGuiScaledHeight();
     }
 
-    /**
-     * 探针 / 让位用：放置确认框根矩形（不在场、或被兜底藏起来时返回 {@code null}）。
-     *
-     * <p>成就列表 / 成就提示都在右栏那一竖列上，这块框贴右下摆着，小视口会压住它们 ——
-     * 让位算式要靠这个矩形知道框到底占了哪儿（见 {@code EndingHudSlot}）。</p>
-     */
+    /** 探针及图层图例避让用的放置确认框矩形。框隐藏时返回 {@code null}。 */
     public static Element.DOMRect rootBox() {
         if (doc == null || !doc.isActive()) {
             return null;

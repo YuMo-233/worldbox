@@ -126,6 +126,7 @@ public final class AuiHud {
         RoyalHud.detach();
         // 命中框与注入桥都跟文档走：文档拆了就别把旧矩形留着，否则关掉 HUD 之后原位还能吃世界点击。
         CONTROL_BOXES.clear();
+        speedMenuHit = SpeedMenuHitTest.CLOSED;
         AiscaffoldBridge.uninstall(controlBarBridge);
         controlBarBridge = null;
         ctlSpeedOpen = false;
@@ -185,11 +186,14 @@ public final class AuiHud {
      * 跟控制条上的直选档并存，谁也没挡谁。</p>
      */
     private static final List<String> CONTROL_IDS = List.of(
-            "chip-speed", ControlBar.MENU_TOGGLE, "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4",
-            "ctl-speed-8", "ctl-year");
+            ControlBar.CHIP_SPEED, ControlBar.MENU_TOGGLE, ControlBar.YEAR);
+    private static final String SPEED_MENU_ID = "ctl-speed-menu";
+    private static final List<String> SPEED_IDS = List.of(
+            "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8");
 
-    /** 控制条 / 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshControlBoxes()}。 */
-    private static final java.util.List<SetupHitTest.Box> CONTROL_BOXES = new java.util.ArrayList<>();
+    /** 控制条与菜单在 AUI 布局坐标中各自测量。 */
+    private static final List<SetupHitTest.Box> CONTROL_BOXES = new ArrayList<>();
+    private static SpeedMenuHitTest speedMenuHit = SpeedMenuHitTest.CLOSED;
     /** Item 412：「速度 ▾」展开态（默认收起，5 档在 #ctl-speed-menu 里挂 wb-hidden）。 */
     private static volatile boolean ctlSpeedOpen;
     /** Item 412：说明行当前是否露出（idle 时不占位）。 */
@@ -243,10 +247,11 @@ public final class AuiHud {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
             statusGeneration = generation;
             statusKey = "";
-            // 新文档里 #ctl-hint 与 #ctl-speed-menu 都是页面默认的收起态，本侧状态跟着归零再重新对账。
+            // 重载后的页面默认收起，提示行从空白重新渲染。
             hintVisible = false;
             // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
             lastHintText = "";
+            tierAppliedKey.remove(statusDoc);
             resetReveal();
         }
         boolean compact = FieldLayout.measure((int) Math.round(statusDoc.getViewportSize().width()),
@@ -265,11 +270,9 @@ public final class AuiHud {
             countdown = paused ? "–" : HudText.tr("worldbox.hud.field.seconds",
                     Math.max(0L, (SimClientState.countdownMillis() + 999L) / 1000L));
         }
-        // Item 412：折叠态先落到 DOM 上，再量命中框 —— 收起时 5 档不该进 CONTROL_BOXES。
+        // 先同步展开态，再量当帧实际显示的浮层。
         applySpeedMenuState();
-        // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
-        if (ended) CONTROL_BOXES.clear();
-        else refreshControlBoxes();
+        refreshControlBoxes();
         ensureInputBridge();
         // 速度档点亮、剩余时长、悬停说明：三样都每帧对账，量不到就空着，不编数字。
         paintControlButtons(snapshot);
@@ -402,7 +405,7 @@ public final class AuiHud {
     private static final String EVENTLOG_PATH = "worldbox/hud/eventlog.html";
     private static final String PANEL_PATH = "worldbox/hud/panel.html";
 
-    /** 8 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
+    /** 缩放补偿只应用于本 HUD 的页面。 */
     private static final List<String> HUD_PATHS = List.of(STATUS_PATH, EVENTLOG_PATH, PANEL_PATH,
             com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH,
             // Item 200：上帝面板也是我们的平面文档，zoom 必须跟着 GUI 档位补偿，
@@ -411,7 +414,7 @@ public final class AuiHud {
             // Item 242：图层行是常驻浮层，同样吃缩放补偿（色块是 GUI 像素，不补偿会偏）
             MapLayerHud.PATH,
             // Item 373 Phase 2B：王座顶栏 / 加冕 / 战报也是常驻浮层，缩放补偿要跟上
-            RoyalHud.PATH, EndingPanel.PATH, AchievementListPanel.PATH, AchievementToast.PATH);
+            RoyalHud.PATH, EndingPanel.PATH);
 
     /**
      * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
@@ -492,7 +495,8 @@ public final class AuiHud {
         int viewportHeight = (int) Math.round(toLayout(window.getGuiScaledHeight()));
         int selectedKind = SimClientState.selectedKind();
         boolean hasSelection = selectedKind == SimSnapshot.SELECT_CITY
-                || selectedKind == SimSnapshot.SELECT_ARMY;
+                || selectedKind == SimSnapshot.SELECT_ARMY
+                || SelectionPanel.available();
         // 去抖表按文档实例键，拆掉的文档不会自己消失；顺手清掉已 dispose 的条目，别让表长。
         var appliedIterator = overlayAppliedKey.keySet().iterator();
         while (appliedIterator.hasNext()) {
@@ -514,8 +518,7 @@ public final class AuiHud {
                 continue;
             }
             applyGuiScaleCompensation(document, path);
-            if (EndingPanel.PATH.equals(path) || AchievementListPanel.PATH.equals(path)
-                    || AchievementToast.PATH.equals(path)) continue;
+            if (EndingPanel.PATH.equals(path)) continue;
             applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
             applyViewportTier(document, path, layout, hasSelection, tools, tight);
         }
@@ -685,6 +688,7 @@ public final class AuiHud {
                 }
             }
         }
+        if (STATUS_PATH.equals(path) && ctlSpeedOpen) refreshControlBoxes();
         boolean counted = PANEL_PATH.equals(path);
         int rowsCity = counted ? foldTotal(document, "wb-selcity") : 0;
         int rowsArmy = counted ? foldTotal(document, "wb-selarmy") : 0;
@@ -1016,41 +1020,57 @@ public final class AuiHud {
             return;
         }
         controlBarBridge = AiscaffoldBridge.install("HUD 控制条", (guiX, guiY, button) -> {
-            if (button != 0) {
-                return false;
-            }
             // 有界面开着时注入槽该归那个界面：控制条不能抛开面板偷偷发指令（面板自己会挂桥）。
             if (Minecraft.getInstance().screen != null) {
                 return false;
             }
-            // 事件日志的 +N / 过滤 chip / 行点击和真人鼠标共用 handleClick 判定；
-            // 注入 tap 不经过 InputEvent，所以这里补上同一条入口（Item 413）。
-            if (EventLogPanel.handleClick(toLayout(guiX), toLayout(guiY))) {
+            double layoutX = toLayout(guiX);
+            double layoutY = toLayout(guiY);
+            if (button != 0) {
+                return coversSpeedMenu(layoutX, layoutY);
+            }
+            // 注入 tap 和真人按下都先问置顶的速度菜单。
+            if (speedMenuTapped(layoutX, layoutY) || EventLogPanel.handleClick(layoutX, layoutY)) {
                 return true;
             }
-            return controlTapped(toLayout(guiX), toLayout(guiY));
+            return controlTapped(layoutX, layoutY);
         });
     }
 
     private static void refreshControlBoxes() {
         CONTROL_BOXES.clear();
-        if (statusDoc == null) {
+        speedMenuHit = SpeedMenuHitTest.CLOSED;
+        if (!available() || (statusDoc.body != null && statusDoc.body.getClassList().contains("wb-round-ended"))) {
             return;
         }
-        for (String id : CONTROL_IDS) {
-            Element element = statusDoc.getElementById(id);
-            if (element == null || element.getClassList().contains("wb-hidden")) {
-                continue;
+        collectControlBoxes(CONTROL_IDS, CONTROL_BOXES);
+        if (ctlSpeedOpen) {
+            SetupHitTest.Box bounds = controlBox(SPEED_MENU_ID);
+            if (bounds != null) {
+                List<SetupHitTest.Box> buttons = new ArrayList<>(SPEED_IDS.size());
+                collectControlBoxes(SPEED_IDS, buttons);
+                speedMenuHit = new SpeedMenuHitTest(bounds, buttons);
             }
-            if ("none".equals(element.getComputedStyle().display)) {
-                continue;
-            }
-            Element.DOMRect rect = element.getBoundingClientRect();
-            if (rect == null || rect.width <= 0 || rect.height <= 0) {
-                continue;
-            }
-            CONTROL_BOXES.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
         }
+    }
+
+    private static void collectControlBoxes(List<String> ids, List<SetupHitTest.Box> boxes) {
+        for (String id : ids) {
+            SetupHitTest.Box box = controlBox(id);
+            if (box != null) boxes.add(box);
+        }
+    }
+
+    private static SetupHitTest.Box controlBox(String id) {
+        Element element = statusDoc.getElementById(id);
+        if (element == null || element.getClassList().contains("wb-hidden")) {
+            return null;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || rect.height <= 0 || "none".equals(element.getComputedStyle().display)) {
+            return null;
+        }
+        return new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height);
     }
 
     /** 控制条上当前速度那一档点亮，其余归零（每帧按快照对账，不在客户端另记一份状态）。 */
@@ -1059,11 +1079,7 @@ public final class AuiHud {
             return;
         }
         int speed = snapshot.speed();
-        for (String id : CONTROL_IDS) {
-            // 只点亮 5 个直选档；展开按钮（ctl-speed-toggle）与其它格子不参与。
-            if (ControlBar.speedOf(id) < 0) {
-                continue;
-            }
+        for (String id : SPEED_IDS) {
             Element element = statusDoc.getElementById(id);
             if (element == null) {
                 continue;
@@ -1151,7 +1167,7 @@ public final class AuiHud {
                 havePointer = true;
             }
         }
-        String id = havePointer ? SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) : null;
+        String id = havePointer ? controlIdAt(guiX, guiY) : null;
         boolean hintHovered = havePointer && insideRect(statusDoc.getElementById("ctl-hint"), guiX, guiY);
         boolean hintFocused = "ctl-hint".equals(currentRevealFocus());
         setHintVisible(id != null || hintHovered || hintFocused);
@@ -1188,16 +1204,14 @@ public final class AuiHud {
         if (statusDoc == null) {
             return;
         }
-        HudResources.updateCaret(statusDoc.getElementById("ctl-speed-caret"), ctlSpeedOpen);
-        Element menu = statusDoc.getElementById("ctl-speed-menu");
-        if (menu == null) {
-            return;
+        // ApricityUI 用文档根的 translateZ 排跨文档顺序，菜单自身的 z-index 只对状态页内部生效。
+        if (statusDoc.documentElement != null) {
+            styleFlag(statusDoc.documentElement, "wb-speed-menu-open", ctlSpeedOpen);
         }
-        boolean hidden = menu.getClassList().contains("wb-hidden");
-        if (!ctlSpeedOpen && !hidden) {
-            menu.getClassList().add("wb-hidden");
-        } else if (ctlSpeedOpen && hidden) {
-            menu.getClassList().remove("wb-hidden");
+        HudResources.updateCaret(statusDoc.getElementById("ctl-speed-caret"), ctlSpeedOpen);
+        Element menu = statusDoc.getElementById(SPEED_MENU_ID);
+        if (menu != null) {
+            styleFlag(menu, "wb-hidden", !ctlSpeedOpen);
         }
     }
 
@@ -1461,7 +1475,7 @@ public final class AuiHud {
         boolean armyHover = pointer && insideRect(statusDoc.getElementById("chip-armies"), guiX, guiY);
         // 悬停任一控制按钮也展开提示条：说明本来就是为那一格写的，只露个「?」没人看得懂。
         boolean hintHover = pointer && (insideRect(statusDoc.getElementById("ctl-hint"), guiX, guiY)
-                || SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) != null);
+                || controlIdAt(guiX, guiY) != null);
         long now = Util.getMillis();
         paintChipReveal("chip-cities", "cities-label",
                 CITIES_REVEAL.update(cityHover || "chip-cities".equals(focusId), now, hudMotion));
@@ -1554,7 +1568,24 @@ public final class AuiHud {
 
     /** 控制条命中区域，供按住地图工具经过 HUD 时拦下释放。 */
     static boolean coversControls(double guiX, double guiY) {
-        return available() && SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) != null;
+        return available() && (coversSpeedMenu(guiX, guiY) || SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) != null);
+    }
+
+    /** 展开菜单的边框、内边距及档位间隙均盖住底层 HUD。坐标已经过 {@link #toLayout}。 */
+    static boolean coversSpeedMenu(double layoutX, double layoutY) {
+        return available() && ctlSpeedOpen && speedMenuHit.covers(layoutX, layoutY);
+    }
+
+    /** 先于底层 HUD 处理。点到空隙也消费点击，只有命中档位才发指令。 */
+    static boolean speedMenuTapped(double layoutX, double layoutY) {
+        return available() && ctlSpeedOpen && speedMenuHit.tap(layoutX, layoutY, AuiHud::tapControl);
+    }
+
+    private static String controlIdAt(double layoutX, double layoutY) {
+        if (coversSpeedMenu(layoutX, layoutY)) {
+            return speedMenuHit.hit(layoutX, layoutY);
+        }
+        return SetupHitTest.hit(CONTROL_BOXES, layoutX, layoutY);
     }
 
     /**
@@ -1564,38 +1595,42 @@ public final class AuiHud {
      * 非房主会被服务端挡下并回执，玩家看到的是「只有房主能改」，不是点了没反应。</p>
      */
     public static boolean controlTapped(double guiX, double guiY) {
-        if (statusDoc == null) {
+        if (!available()) {
             // 文档不在（HUD 关掉 / 还没建）：屏幕上没有控制条，别把这一下算成命中。
             return false;
         }
+        if (speedMenuTapped(guiX, guiY)) return true;
         String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
         if (id == null) {
             return false;
         }
+        tapControl(id);
+        return true;
+    }
+
+    private static void tapControl(String id) {
         if (ControlBar.MENU_TOGGLE.equals(id)) {
             // Item 412：「速度 ▾」只切换 5 档的展开 / 收起，不推任何指令；展开后 5 档命中仍走 ControlBar.command。
             ctlSpeedOpen = !ctlSpeedOpen;
             applySpeedMenuState();
             refreshControlBoxes();
-            return true;
+            return;
         }
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
         if (minecraft == null || snapshot == null) {
-            return true;
+            return;
         }
         if (minecraft.player == null || minecraft.player.connection == null) {
             notifyPlayer("worldbox.hud.speed.host_only");
-            return true;
+            return;
         }
         String command = ControlBar.command(id, snapshot.speed());
         if (command == null) {
-            // 命中区里有映射不认识的格子：照旧吃掉，别把 HUD 上的点击漏进世界。
-            return true;
+            return;
         }
         minecraft.player.connection.sendCommand(command);
         WorldBoxMod.LOGGER.info("[worldbox] {} 当前天={}", ControlBar.logName(id, snapshot.speed()), snapshot.day());
-        return true;
     }
 
     /** 屏幕上一行玩家提示：走原版聊天栏，零依赖，不占 AUI 的地盘。 */

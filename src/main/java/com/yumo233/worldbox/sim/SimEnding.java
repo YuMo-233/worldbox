@@ -6,9 +6,8 @@ import java.util.List;
 /**
  * 一局终局的快照：一旦产生就冻结，直到本局结束。
  *
- * <p>item 302。只有 {@link #LAST_POLITY}（存活政体只剩 1 个）与 {@link #TIME_UP}
- * （走到天数上限）两种。终局判定在 {@code SandboxSim#tick()} 里做，结果连同
- * 成就一起随存档落盘，客户端只读。</p>
+ * <p>item 302。只有 {@link Kind#LAST_POLITY}（存活政体只剩 1 个）与 {@link Kind#TIME_UP}
+ * （走到天数上限）两种。{@link SandboxSim#tick()} 判定终局，结果随存档保存，供客户端读取。</p>
  */
 public record SimEnding(Kind kind, long day, int victorPolityId, String victorName,
                         int lastRivalPolityId, String lastRivalName, int topScore,
@@ -22,7 +21,7 @@ public record SimEnding(Kind kind, long day, int victorPolityId, String victorNa
         TIME_UP
     }
 
-    /** 成就排行里的一行（排序与名次在 sim 里就定死）。 */
+    /** 终局排行榜里的一行（排序与名次在 sim 里就定死）。 */
     public record ScoreRow(int rank, int polityId, String name, int score, int population, int cityCount) {
     }
 

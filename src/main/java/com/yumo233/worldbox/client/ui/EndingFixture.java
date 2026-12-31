@@ -6,13 +6,7 @@ import com.yumo233.worldbox.client.ui.EndingData.ChronicleRow;
 import com.yumo233.worldbox.client.ui.EndingData.ScoreRow;
 
 /**
- * <b>截图夹具（临时代码）</b>：造几份假结算数据，好让终局结算界面在字段接入之前也能拍到两种
- * {@code kind}。
- *
- * <p><b>删掉条件</b>：Item 302 把 {@code ending} / {@code achievements} 字段接进 payload、
- * {@link EndingClientState#accept} 有真调用方之后，整个文件连同 {@code EndingClientState} 里的
- * {@code preview} 一段、{@link EndingCommands} 的 {@code preview} / {@code demo} 子命令一起删。
- * 判据很简单：真数据能拍出同样的图，夹具就没用了。</p>
+ * 截图夹具，为两种终局结算提供可重复的预览数据。
  *
  * <p>假数据都用语言键里的占位国名（{@code worldbox.ending.demo.nameN}），不在代码里写死中文；
  * 面板上会挂「预览」角标，谁看图都知道这不是真读数。</p>
@@ -59,15 +53,5 @@ public final class EndingFixture {
                         new ChronicleRow(95, "alliance", 1, HudText.tr("worldbox.ending.demo.name1")),
                         new ChronicleRow(180, "city_captured", 2, HudText.tr("worldbox.ending.demo.name2")),
                         new ChronicleRow(300, "time_up", 1, HudText.tr("worldbox.ending.demo.name1"))));
-    }
-
-    /** 成就：达成 2 项，其余置灰。 */
-    public static List<AchievementInfo> achievements() {
-        return List.of(
-                new AchievementInfo("world_united", true, 137),
-                new AchievementInfo("time_survivor", false, 0),
-                new AchievementInfo("great_city", true, 60),
-                new AchievementInfo("first_alliance", false, 0),
-                new AchievementInfo("war_victor", false, 0));
     }
 }

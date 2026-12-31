@@ -8,7 +8,9 @@ import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.setup.PlacementConfirmHud;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.yumoai.api.AuiPaths;
 
 /**
  * 地图图层的常驻 HUD：一行「当前图层」+（只在联盟档）一张带联盟名的图例。
@@ -106,10 +108,9 @@ public final class MapLayerHud {
         var nearTools = GodPanel.nearToolsFootprint();
         boolean strategicNear = nearTools != null && MapLayerMode.current() == MapLayerMode.STRATEGIC;
         if (!strategicNear) GodPanel.placeNearTools(null, null);
-        var obstacles = EndingHud.toastBlockers(!strategicNear);
+        var obstacles = legendObstacles(!strategicNear);
         var dock = GodPanel.openDockFootprint();
         if (dock != null) obstacles.add(dock);
-        addObstacle(obstacles, AchievementToast.rootBox());
         addObstacle(obstacles, EndingPanel.rootBox());
         addObstacle(obstacles, EventLogPanel.rootBox());
         GodPanelLayout.Box slot;
@@ -122,6 +123,29 @@ public final class MapLayerHud {
         }
         setInline(root, "right", Math.round(layout.width() - slot.right()) + "px");
         setInline(root, "bottom", Math.round(layout.height() - slot.bottom()) + "px");
+    }
+
+    private static List<GodPanelLayout.Box> legendObstacles(boolean includeTools) {
+        List<GodPanelLayout.Box> obstacles = new ArrayList<>();
+        addObstacle(obstacles, PlacementConfirmHud.rootBox());
+        addObstacle(obstacles, SelectionPanel.rootBox());
+        // 聊天提示条高度随状态和缩放变化，使用当前矩形。
+        for (Document page : Document.getAll()) {
+            if (page == null || page.isDisposed() || !page.isActive() || !AuiPaths.HUD_PATH.equals(page.getPath())) continue;
+            Element hint = page.getElementById("ya-hud-panel");
+            if (hint != null) addObstacle(obstacles, hint.getBoundingClientRect());
+        }
+        addObstacle(obstacles, RoyalHud.activeBox());
+        if (includeTools && GodPanel.visible()) {
+            Document tools = GodPanel.document();
+            for (String id : List.of("god", "god-strip", "god-msg", "god-name")) {
+                Element element = tools.getElementById(id);
+                if (element != null && !element.getClassList().contains(HIDDEN)) {
+                    addObstacle(obstacles, element.getBoundingClientRect());
+                }
+            }
+        }
+        return obstacles;
     }
 
     private static void addObstacle(List<GodPanelLayout.Box> boxes, Element.DOMRect rect) {

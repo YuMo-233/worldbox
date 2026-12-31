@@ -180,10 +180,10 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
             return;
         }
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
-        var art = SandboxPixelRenderer.readout();
+        ScreenRay.Canvas locked = lockedCanvas(minecraft, camera);
         int[] hit;
-        if (!IrisCompat.active() && art != null && art.worldLocked()) {
-            hit = canvas(minecraft, camera, art.viewHalfHeight()).pick(guiX, guiY);
+        if (locked != null) {
+            hit = locked.pick(guiX, guiY);
         } else {
             var map = FarTerrainClient.heightmap();
             var surface = FarTerrainClient.renderedSurface();
@@ -199,6 +199,13 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         }
         if (hit == null) SetupClientState.clearHover();
         else setHover(grid, hit[0], hit[1]);
+    }
+
+    /** 当前世界锁定画布；其合成坐标和普通投影坐标不同。 */
+    public static ScreenRay.Canvas lockedCanvas(Minecraft minecraft, ScreenProjector.Camera camera) {
+        var art = SandboxPixelRenderer.readout();
+        return !IrisCompat.active() && art != null && art.worldLocked()
+                ? canvas(minecraft, camera, art.viewHalfHeight()) : null;
     }
 
     private static ScreenRay.Canvas canvas(Minecraft minecraft, ScreenProjector.Camera camera, double halfHeight) {

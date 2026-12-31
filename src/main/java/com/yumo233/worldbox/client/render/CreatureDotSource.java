@@ -44,10 +44,12 @@ public final class CreatureDotSource {
      * @param wolf  是不是狼
      */
     public record Dot(float x, float y, float z, int color, boolean wolf) {}
+    public record InspectionDot(Dot dot, CreatureEntity entity) {}
 
     private static ClientLevel cachedLevel;
     private static long cachedTick = Long.MIN_VALUE;
     private static List<CreatureEntity> cachedLive = List.of();
+    private static List<InspectionDot> inspectionDots = List.of();
 
     private CreatureDotSource() {}
 
@@ -57,6 +59,7 @@ public final class CreatureDotSource {
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CreatureInfo> roster = snapshot == null ? List.of() : snapshot.creatures();
         boolean[] replaced = new boolean[roster.size()];
+        List<InspectionDot> targets = new ArrayList<>();
         if (minecraft != null && minecraft.level != null) {
             float partial = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
             for (CreatureEntity creature : nearby(minecraft.level)) {
@@ -80,16 +83,21 @@ public final class CreatureDotSource {
                     }
                 }
                 if (match >= 0) replaced[match] = true;
-                dots.add(new Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
-                        wolf ? WOLF_COLOR : SHEEP_COLOR, wolf));
+                Dot dot = new Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
+                        wolf ? WOLF_COLOR : SHEEP_COLOR, wolf);
+                dots.add(dot);
+                targets.add(new InspectionDot(dot, creature));
             }
         }
+        inspectionDots = targets;
         if (FarTerrainClient.heightmap() == null) return dots;
         for (int i = 0; i < roster.size() && dots.size() < MAX_DOTS; i++) {
             if (replaced[i]) continue;
             var info = roster.get(i);
             int y = FarTerrainClient.surfaceYAt((int) Math.floor(info.x()), (int) Math.floor(info.z()));
-            dots.add(new Dot(info.x(), y + 0.5f, info.z(), info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf()));
+            Dot dot = new Dot(info.x(), y + 0.5f, info.z(), info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf());
+            dots.add(dot);
+            targets.add(new InspectionDot(dot, null));
         }
         return dots;
     }
@@ -116,5 +124,14 @@ public final class CreatureDotSource {
         cachedLevel = null;
         cachedTick = Long.MIN_VALUE;
         cachedLive = List.of();
+        clearInspectionDots();
+    }
+
+    public static void clearInspectionDots() {
+        inspectionDots = List.of();
+    }
+
+    public static List<InspectionDot> inspectionDots(ClientLevel level) {
+        return level == cachedLevel ? inspectionDots : List.of();
     }
 }

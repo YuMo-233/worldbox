@@ -23,8 +23,7 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
  * <p>跟 {@link GameSetupKeys} 同一套写法：键位名走语言键（{@code worldbox.key.diplomacy}），
  * 默认键写在这里但玩家可以在键位设置里改；界面关走 Esc。</p>
  *
- * <p>默认键不能取 L：L 那一格被原版进度界面（{@code key.key.advancements}）占着，撞上了开出来的
- * 会是成就界面，外交面板根本不会开。</p>
+ * <p>原版进度界面（{@code key.key.advancements}）使用 L。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class DiplomacyKeys {

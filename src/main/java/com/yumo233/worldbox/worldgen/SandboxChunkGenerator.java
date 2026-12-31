@@ -350,36 +350,32 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     }
 
     private void placeSurfaceOres(ChunkAccess chunk) {
-        var candidate = SandboxSurfaceOres.candidateInChunk(boardTerrain, chunk.getPos().x, chunk.getPos().z);
+        int highestSectionY = chunk.getSectionYFromSectionIndex(chunk.getHighestFilledSectionIndex());
+        int highestY = SectionPos.sectionToBlockCoord(highestSectionY + 1) - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        var candidate = SandboxSurfaceOres.candidateInChunk(boardTerrain, chunk.getPos().x, chunk.getPos().z,
+                block -> canPlaceSurfaceOre(chunk, pos, block, highestY));
         if (candidate.isEmpty()) {
             return;
         }
         var cluster = candidate.get();
-        int highestSectionY = chunk.getSectionYFromSectionIndex(chunk.getHighestFilledSectionIndex());
-        int highestY = SectionPos.sectionToBlockCoord(highestSectionY + 1) - 1;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        // 整簇先检查，避免替换树根、树冠下的地面或已经被别的装饰占用的位置。
-        for (var block : cluster.blocks()) {
-            int y = block.y();
-            int color = boardTerrain.colorAt(block.x(), block.z(), y);
-            BlockState naturalTop = boardBlock(y, y, color, false);
-            if (chunk.getBlockState(pos.set(block.x(), y, block.z())) != naturalTop) {
-                return;
-            }
-            for (int above = y + 1; above <= highestY; above++) {
-                if (!chunk.getBlockState(pos.setY(above)).isAir()) {
-                    return;
-                }
-            }
-        }
-        BlockState ore = switch (cluster.ore()) {
-            case COAL -> Blocks.COAL_ORE.defaultBlockState();
-            case IRON -> Blocks.IRON_ORE.defaultBlockState();
-            case DIAMOND -> Blocks.DIAMOND_ORE.defaultBlockState();
-        };
+        BlockState ore = NaturalOreRegrowth.oreBlock(cluster.ore());
         for (var block : cluster.blocks()) {
             chunk.setBlockState(pos.set(block.x(), block.y(), block.z()), ore, false);
         }
+        NaturalOreRegrowth.recordGeneratedVein(chunk, cluster);
+    }
+
+    private boolean canPlaceSurfaceOre(ChunkAccess chunk, BlockPos.MutableBlockPos pos,
+            SandboxSurfaceOres.Position block, int highestY) {
+        int y = block.y();
+        int color = boardTerrain.colorAt(block.x(), block.z(), y);
+        BlockState naturalTop = boardBlock(y, y, color, false);
+        if (chunk.getBlockState(pos.set(block.x(), y, block.z())) != naturalTop) return false;
+        for (int above = y + 1; above <= highestY; above++) {
+            if (!chunk.getBlockState(pos.setY(above)).isAir()) return false;
+        }
+        return true;
     }
 
     /**

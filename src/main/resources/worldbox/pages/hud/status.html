@@ -4,6 +4,11 @@
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
     <link rel="stylesheet" href="hud.css">
+    <style>
+        /* ApricityUI 用根节点的 Z 值排列各个 HUD 文档。 */
+        html.wb-speed-menu-open { transform: translateZ(1px); }
+        .wb-ctl #ctl-speed-menu .wb-ctl-btn { font-size: var(--wb-font-key); }
+    </style>
     <title>worldbox.hud.status.title</title>
 </head>
 <body class="wb-body">

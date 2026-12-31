@@ -98,6 +98,7 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     public static void clear() {
         entries = List.of();
         badges = List.of();
+        targets = List.of();
         culled = 0;
     }
 
@@ -107,7 +108,40 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
      * <p>为什么不画成飘带：牌都摆不开了，再加一块飘带只会更糊；一个方块 + 首字足够说明
      * 「这儿有个东西」，而且不吃世界几何。</p>
      */
-    public record Badge(int x, int y, int color, String label) {}
+    public record Badge(int x, int y, int color, String label, int kind, int id) {}
+
+    record Target(int kind, int id, double left, double top, double width, double height) {
+        boolean contains(double x, double y) {
+            return x >= left && x < left + width && y >= top && y < top + height;
+        }
+    }
+
+    private static List<Target> targets = List.of();
+
+    static void publishTargets(List<Target> next) {
+        targets = List.copyOf(next);
+    }
+
+    static Target pick(Minecraft minecraft, double x, double y) {
+        if (minecraft.options.hideGui || com.yumo233.yumoai.client.photo.PhotoModeClient.active()) return null;
+        for (int i = badges.size() - 1; i >= 0; i--) {
+            Badge badge = badges.get(i);
+            int textWidth = minecraft.font.width(badge.label());
+            if (x >= badge.x() - 2 && x < badge.x() + 3 + textWidth
+                    && y >= badge.y() - 2 && y < badge.y() - 2 + minecraft.font.lineHeight) {
+                return new Target(badge.kind(), badge.id(), 0, 0, 0, 0);
+            }
+        }
+        return hit(targets, x, y);
+    }
+
+    static Target hit(List<Target> shown, double x, double y) {
+        for (int i = shown.size() - 1; i >= 0; i--) {
+            Target target = shown.get(i);
+            if (target.contains(x, y)) return target;
+        }
+        return null;
+    }
 
     /** 这一帧要画的纹章点（{@link NameplateRenderer} 每帧全量换一次）。 */
     private static List<Badge> badges = List.of();

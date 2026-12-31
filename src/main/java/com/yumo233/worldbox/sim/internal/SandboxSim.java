@@ -24,7 +24,6 @@ import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
-import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -162,7 +161,6 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public List<SimView.AllianceColor> alliances() { List<SimView.AllianceColor> out = new ArrayList<>(); for (Alliance alliance : this.state.diplomacy.alliances()) { out.add(new SimView.AllianceColor(alliance.id, alliance.name, alliance.colorArgb)); } return out; }
     public DiplomacyOffice diplomacy() { return this.state.diplomacy; }
     @Override public SimEnding ending() { return this.state.ending; }
-    @Override public List<SimAchievement> achievements() { return List.of(this.state.achievements); }
     public int maxGameDays() { return this.state.maxGameDays; }
     public void setMaxGameDays(int maxGameDays) { this.state.maxGameDays = Math.max(0, maxGameDays); }
     @Override public int foundPolity(String name, int colorArgb) { return this.state.diplomacy.foundPolity(this, name, colorArgb); }
@@ -274,12 +272,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
     @Override public void restoreState(SimStateRecord state) { this.state.nearby.clear(); this.codec.restoreState(state); }
     public static final int SCORE_PER_CITY = 100;
-    public static final int GREAT_CITY_POPULATION = 1000;
     static final int CHRONICLE_ROWS = 50;
-    static SimAchievement[] newAchievements() { SimAchievement[] out = new SimAchievement[SimAchievement.COUNT]; for (int i = 0; i < out.length; i++) { out[i] = new SimAchievement(SimAchievement.IDS.get(i), false, 0L); } return out; }
-    static int achievementIndex(String id) { int index = SimAchievement.IDS.indexOf(id); if (index < 0) { throw new IllegalArgumentException("没有这条成就：" + id); } return index; }
-    void unlockAchievement(String id) { SimSnapshot.unlockAchievement(this, id); }
-     void updateAchievements() { SimSnapshot.updateAchievements(this); }
      void evaluateEnding() { SimSnapshot.evaluateEnding(this); }
     List<SimEnding.ScoreRow> scoreboard() { return SimSnapshot.scoreboard(this); }
     static int scoreOf(int population, int cityCount) { return population + cityCount * SCORE_PER_CITY; }
@@ -496,7 +489,6 @@ public final class SandboxSim implements SimView, SimControl {
         int nx1 = Math.max(x0, x1);
         int nz1 = Math.max(z0, z1);
         emit(SimEventKind.AREA_SELECTED, 0, 0, nx0, nz0, SimEvent.KEY_AREA_SELECTED, nx0, nz0, nx1, nz1);
-        unlockAchievement(SimAchievement.LAND_SURVEYOR);
     }
     @Override public void recordPlanStarted(int polityId, String title, int steps) {
         String t = title == null || title.isBlank() ? "长线计划" : title;
@@ -505,7 +497,6 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public void recordPlanCompleted(int polityId, String title, int steps) {
         String t = title == null || title.isBlank() ? "长线计划" : title;
         emit(SimEventKind.PLAN_COMPLETED, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_PLAN_COMPLETED, t, Math.max(0, steps));
-        unlockAchievement(SimAchievement.PLAN_FINISHER);
     }
     StrategicAlertScanner strategicAlerts;
     void scanStrategicAlerts() { if (this.strategicAlerts == null) { this.strategicAlerts = new StrategicAlertScanner(this); } this.strategicAlerts.tick(); }

@@ -140,7 +140,7 @@ public interface SimControl extends SimView {
 
     /**
      * 撤回一个王国（Item 325，选点阶段用）：把它名下的城、居民名册、军队、外交关系、
-     * 玩家绑定一起清掉，<b>不记灭国事件、不解锁成就、不回退 id 计数器</b>。
+     * 玩家绑定一起清掉，<b>不记灭国事件、不回退 id 计数器</b>。
      * 和 {@link #resetToEmpty()} 不同，只动这一个王国，别的玩家不受影响。
      *
      * @return 是否真的删掉了一个存在的王国
@@ -793,21 +793,18 @@ public interface SimControl extends SimView {
     /** 终局快照；还没打完时返回 {@code null}。 */
     SimEnding ending();
 
-    /** 全部成就位（固定条数）。 */
-    List<SimAchievement> achievements();
-
     /** 天数上限；{@code 0} 表示不限时。 */
     int maxGameDays();
 
     /** 灌天数上限；{@code 0} 表示不限时。 */
     void setMaxGameDays(int days);
 
-    /** Item 403 Phase 5：玩家圈定一片地（坐标已归一）→ 史官事件 + 首次圈地成就。 */
+    /** Item 403 Phase 5：玩家圈定一片地（坐标已归一），写入史官事件。 */
     default void recordAreaSelection(int x0, int z0, int x1, int z1) {}
 
     /** Item 403 Phase 5：长线计划开始 → 史官事件。 */
     default void recordPlanStarted(int polityId, String title, int steps) {}
 
-    /** Item 403 Phase 5：长线计划全部办完 → 史官事件 + 成就。 */
+    /** Item 403 Phase 5：长线计划全部办完，写入史官事件。 */
     default void recordPlanCompleted(int polityId, String title, int steps) {}
 }

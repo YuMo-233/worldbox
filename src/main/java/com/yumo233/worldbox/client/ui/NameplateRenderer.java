@@ -887,6 +887,7 @@ public final class NameplateRenderer {
             lastAvoidDropped = 0;
             lastCulled = 0;
             NameplateOverlay.publishBadges(java.util.List.of());
+            NameplateOverlay.publishTargets(List.of());
             NameplateOverlay.publish(java.util.List.of(), 0);
             return;
         }
@@ -952,6 +953,7 @@ public final class NameplateRenderer {
             lastCulled = lastPlates;
             lastScreenBoxes = List.of();
             NameplateOverlay.publishBadges(java.util.List.of());
+            NameplateOverlay.publishTargets(List.of());
             NameplateOverlay.publish(java.util.List.of(), lastPlates);
             return;
         }
@@ -1024,6 +1026,7 @@ public final class NameplateRenderer {
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
+        List<NameplateOverlay.Target> targets = new ArrayList<>(chosen.size());
         // 挤不下的牌退化成纹章点（item 296 §5），这一帧要画的点全在这
         List<NameplateOverlay.Badge> badges = badgesForDropped(realBoxes,
                 box -> !placedBoxes.contains(box));
@@ -1076,6 +1079,11 @@ public final class NameplateRenderer {
                 // 与底板 / 顶栏 / 圆盘同一个出口，名牌文字和名牌底色不再各说各话。
                 // 这块牌在屏幕上的竖向错位（设备像素，避让重叠用）：master 同一份口径，别按牌面像素算。
                 double screenOffsetY = offsetByKey.getOrDefault(plateKey, 0.0);
+                if (alpha > 0) {
+                    targets.add(new NameplateOverlay.Target(plate.kind(), plate.id(),
+                            box.centerX() - box.width() / 2.0, box.centerY() + screenOffsetY - box.height() / 2.0,
+                            box.width(), box.height()));
+                }
                 overlay.add(new NameplateTextLayout.Entry(plate.kind(), plate.name(), plate.population(),
                         plate.troops(), hasTarget(plate) ? plate.targetName() : "", plate.capital(),
                         MapLayerColors.nameplateColor(snapshot, plate.polityId()), plate.plateWidth(),
@@ -1107,6 +1115,7 @@ public final class NameplateRenderer {
         int culled = Math.max(0, lastPlates - lastDrawn);
         lastCulled = culled;
         NameplateOverlay.publishBadges(badges);
+        NameplateOverlay.publishTargets(targets);
         NameplateOverlay.publish(shown, culled);
         if (jobs.isEmpty()) {
             return;
@@ -2277,7 +2286,7 @@ public final class NameplateRenderer {
             }
         }
         return new NameplateOverlay.Badge((int) Math.round(centerX),
-                (int) Math.round(centerY), color, label);
+                (int) Math.round(centerY), color, label, kind, id);
     }
 
     private static String firstChar(String name) {

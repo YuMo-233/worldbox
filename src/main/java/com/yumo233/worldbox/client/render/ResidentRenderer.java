@@ -123,11 +123,16 @@ public final class ResidentRenderer {
     private static boolean lastFrameOverview = true;
     private static View[] lastViews;
     private static ResidentSpritePositions.Frame lastPositions;
+    private static ResidentSpritePositions.Frame lastDotPositions;
+    private static int lastDotLimit;
+    private static net.minecraft.client.multiplayer.ClientLevel inspectionLevel;
     private static double lastCamX;
     private static double lastCamY;
     private static double lastCamZ;
     private static float lastYawDeg;
     private static float lastPixelsPerBlock;
+    private static float lastOrthoPixelsPerBlock;
+    private static float lastSpriteMinPixels;
     private static float lastNearRadius;
     private static int lastWindowW;
     private static int lastWindowH;
@@ -404,6 +409,8 @@ public final class ResidentRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
         lastFrameValid = false;
+        lastDotPositions = null;
+        inspectionLevel = minecraft.level;
         if (snapshot == null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             releaseBatches();
             return;
@@ -480,6 +487,8 @@ public final class ResidentRenderer {
         lastCamZ = cameraPos.z;
         lastYawDeg = camera.getYRot();
         lastPixelsPerBlock = pixelsPerBlock;
+        lastOrthoPixelsPerBlock = orthoPixelsPerBlock;
+        lastSpriteMinPixels = spriteMinPixels;
         lastNearRadius = nearRadius;
         lastWindowW = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getWidth();
         lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
@@ -565,8 +574,12 @@ public final class ResidentRenderer {
                                   int footprint, int maxDots) {
         Minecraft minecraft = Minecraft.getInstance();
         ShaderInstance shader = SpriteShaders.residentShader();
+        lastDotPositions = null;
+        inspectionLevel = minecraft.level;
         if (!enabled || minecraft.level == null || shader == null) return 0;
         ResidentSpritePositions.Frame frame = sample(minecraft, snapshot, Util.getMillis(), false);
+        lastDotPositions = frame;
+        lastDotLimit = maxDots;
         if (dotRoster != frame.roster() || dotLive != frame.live() || dotCap != maxDots
                 || !cachedDotNative.equals(NATIVE_DRAWN.keySet())) {
             Builder builder = new Builder(null);
@@ -595,6 +608,59 @@ public final class ResidentRenderer {
         FAR_DOTS.draw(minecraft, modelView, projection, shader);
         return FAR_DOTS.quads;
     }
+
+    /** 仅点击时读取渲染器本帧使用的位置，沿用轨迹插值及纸片和原版模型的交接。 */
+    public static List<InspectionSprite> inspectionSprites(Minecraft minecraft) {
+        if (!enabled || minecraft.level == null || minecraft.level != inspectionLevel) return List.of();
+        if (lastDotPositions != null) return inspectionDots(lastDotPositions);
+        if (!lastFrameValid || lastPositions == null) return List.of();
+        List<InspectionSprite> result = new ArrayList<>(lastViews.length);
+        for (View view : lastViews) {
+            SpriteMotion.Point feet = view.at(lastPositions);
+            double dx = feet.x() - lastCamX, dy = feet.y() - lastCamY, dz = feet.z() - lastCamZ;
+            double distance = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
+            double pixels = PERSON_HEIGHT * (lastOrthoPixelsPerBlock > 0
+                    ? lastOrthoPixelsPerBlock : lastPixelsPerBlock / distance);
+            double scale = ResidentSpriteArt.scale(view.look().job())
+                    * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
+            result.add(new InspectionSprite(view.id(), view.entity(), feet.x(), feet.y(), feet.z(), false,
+                    lastFrameLockedCanvas ? 180.0f : lastYawDeg,
+                    10 * PERSON_HEIGHT / 21 * scale, -PERSON_HEIGHT / 21 * scale,
+                    (ResidentSpriteArt.HEIGHT - 1) * PERSON_HEIGHT / 21 * scale));
+        }
+        return result;
+    }
+
+    private static List<InspectionSprite> inspectionDots(ResidentSpritePositions.Frame frame) {
+        List<InspectionSprite> result = new ArrayList<>();
+        for (ResidentSpritePositions.Entry entry : frame.roster().values()) {
+            if (result.size() >= lastDotLimit) break;
+            int id = entry.resident().id();
+            ResidentSpritePositions.Live live = frame.live().get(id);
+            if (live != null && live.entity().getCityId() == entry.resident().cityId()) {
+                if (!cachedDotNative.contains(live.entity().getId())) addInspectionDot(result, frame, id, live.path(), live.entity());
+            } else if (entry.path() != null) {
+                addInspectionDot(result, frame, id, entry.path(), null);
+            }
+        }
+        for (var entry : frame.live().entrySet()) {
+            if (result.size() >= lastDotLimit) break;
+            var live = entry.getValue();
+            if (!frame.roster().containsKey(entry.getKey()) && !cachedDotNative.contains(live.entity().getId())) {
+                addInspectionDot(result, frame, entry.getKey(), live.path(), live.entity());
+            }
+        }
+        return result;
+    }
+
+    private static void addInspectionDot(List<InspectionSprite> result, ResidentSpritePositions.Frame frame, int id,
+                                         SpriteMotion.Path path, AbstractResident entity) {
+        SpriteMotion.Point feet = frame.feet(path, entity != null);
+        result.add(new InspectionSprite(id, entity, feet.x(), feet.y(), feet.z(), true, 0, 0, 0, 0));
+    }
+
+    public record InspectionSprite(int id, AbstractResident entity, double x, double y, double z, boolean dot,
+                                   float yaw, double halfWidth, double bottom, double top) {}
 
     private static void ensureViews(SimSnapshot snapshot, ResidentSpritePositions.Frame frame, boolean overview,
                                     boolean scene) {
@@ -816,6 +882,8 @@ public final class ResidentRenderer {
         cachedCities = null;
         cachedPolities = null;
         lastPositions = null;
+        lastDotPositions = null;
+        inspectionLevel = null;
         dotRoster = null;
         dotLive = null;
         FAR_DOTS.release();

@@ -8,15 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
 /**
- * item 302：终局与成就的纯 sim 单测（与 {@code Item302EndingGameTest} 同一套场景，改一处两边一起改）。
+ * item 302：终局的纯 sim 单测（与 {@code Item302EndingGameTest} 同一套场景，改一处两边一起改）。
  *
  * <p>钉死三件事：只剩一个王国 → {@code LAST_POLITY}；走满天数上限 → {@code TIME_UP} 且排行榜按
- * 「分数降序 → 人口降序 → 王国 id 升序」排；终局与 5 条成就过一遍存档（v9），v8 老档按未打完 + 全未解锁补。</p>
+ * 「分数降序 → 人口降序 → 王国 id 升序」排；终局存档往返，v8 老档视为进行中。</p>
  */
 class Item302EndingTest {
 
@@ -51,21 +52,13 @@ class Item302EndingTest {
         sim.setSpeed(1);
 
         assertNull(sim.ending(), "三个王国都活着不该有终局");
-        assertEquals(SimAchievement.COUNT, sim.achievements().size(), "成就应固定 5 条");
         sim.tick();
         assertNull(sim.ending(), "第 1 天不该有终局");
-        SimAchievement great = achievement(sim, SimAchievement.GREAT_CITY);
-        assertTrue(great.unlocked(), "甲城 1000 人应解锁大城成就");
-        assertEquals(sim.day(), great.unlockedDay(), "大城成就解锁日应是当天");
-        assertFalse(achievement(sim, SimAchievement.WAR_VICTOR).unlocked(), "还没打仗不该有战胜成就");
 
         assault(sim, alpha, gamma, 180, 180);
         sim.tick();
         assertNull(sim.polity(gamma), "丙应该被灭了");
         assertNull(sim.ending(), "还剩两个王国不该有终局");
-        SimAchievement victor = achievement(sim, SimAchievement.WAR_VICTOR);
-        assertTrue(victor.unlocked(), "灭国应解锁战胜成就");
-        assertEquals(sim.day(), victor.unlockedDay(), "战胜成就解锁日应是灭国当天");
 
         assault(sim, alpha, beta, 100, 100);
         sim.tick();
@@ -89,9 +82,6 @@ class Item302EndingTest {
         assertTrue(ending.chronicle().stream().anyMatch(row -> row.kind() == SimEventKind.POLITY_DESTROYED.ordinal()
                 && row.name().equals("乙")), "灭国后仍能查到原国名");
         assertEquals(0, sim.speed(), "终局后时间应该按停（速度 0）");
-        assertTrue(achievement(sim, SimAchievement.WORLD_UNITED).unlocked(), "应解锁统一世界成就");
-        assertEquals(ending.day(), achievement(sim, SimAchievement.WORLD_UNITED).unlockedDay(),
-                "统一世界成就解锁日应是终局当天");
 
         sim.tick();
         assertEquals(ending, sim.ending(), "终局产生后不该再变");
@@ -140,9 +130,6 @@ class Item302EndingTest {
         assertEquals(board.get(0).polityId(), ending.victorPolityId(), "TIME_UP 的胜者应是榜首");
         assertEquals(board.get(1).polityId(), ending.lastRivalPolityId(), "TIME_UP 的宿敌应是第二名");
         assertEquals(board.get(0).score(), ending.topScore(), "topScore 应是榜首分数");
-        assertTrue(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "走满天数应解锁 time_survivor");
-        assertEquals(ending.day(), achievement(sim, SimAchievement.TIME_SURVIVOR).unlockedDay(),
-                "time_survivor 解锁日应是终局当天");
         assertEquals(0, sim.speed(), "终局后时间应该按停（速度 0）");
 
         SandboxSim open = new SandboxSim(SEED, SIZE);
@@ -187,11 +174,10 @@ class Item302EndingTest {
     }
 
     @Test
-    void endingAndAchievementsSurviveSaveLoad() {
+    void endingSurvivesSaveLoad() {
         SandboxSim sim = endingScene();
         SimEnding ending = sim.ending();
         assertNotNull(ending, "前置场景应已经有终局");
-        assertTrue(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "前置场景应有 time_survivor");
 
         SimStateRecord record = sim.currentState();
         assertEquals(SimStateRecord.DATA_VERSION, record.dataVersion, "存档版本应是当前版本");
@@ -201,26 +187,60 @@ class Item302EndingTest {
         SandboxSim reloaded = new SandboxSim(SEED, SIZE);
         reloaded.restoreState(decoded);
         assertEquals(ending, reloaded.ending(), "重载后的终局应与存档前一致");
-        assertEquals(sim.achievements(), reloaded.achievements(), "重载后的 5 条成就应与存档前一致");
-        assertEquals(SimAchievement.COUNT, reloaded.achievements().size(), "成就应固定 5 条");
-        for (int i = 0; i < SimAchievement.COUNT; i++) {
-            assertEquals(SimAchievement.IDS.get(i), reloaded.achievements().get(i).id(), "成就顺序应按固定表");
-        }
 
         record.dataVersion = 8;
         record.endingKind = -1;
         SimStateRecord legacy = SimStateRecord.decode(record.encode());
         assertEquals(8, legacy.dataVersion, "v8 老档版本应保留");
         assertEquals(-1, legacy.endingKind, "v8 老档没有终局，应补 -1");
-        assertTrue(legacy.achievements.isEmpty(), "v8 老档没有成就块，应是空表");
         SandboxSim legacySim = new SandboxSim(SEED, SIZE);
         legacySim.restoreState(legacy);
         assertNull(legacySim.ending(), "v8 老档读回来应按还没打完");
-        assertEquals(SimAchievement.COUNT, legacySim.achievements().size(), "老档也要有 5 条成就位");
-        for (SimAchievement a : legacySim.achievements()) {
-            assertFalse(a.unlocked(), "老档的成就应全部未解锁");
-            assertEquals(0L, a.unlockedDay(), "未解锁的成就日应是 0");
-        }
+    }
+
+    @Test
+    void legacyV19SaveKeepsTheEndingAndReadsPastTheRemovedBlock() {
+        byte[] bytes = HexFormat.of().parseHex(
+                "57425a3100000013"                         // 魔数和版本 19
+                + "00000000000000010000000000000082"         // 种子 1，第 130 天
+                + "0000000000000010000000070000000a"         // 速度、城距、行军、科技粮食
+                + "00000000000000010000000100000001"         // 玩家王国和三个编号游标
+                + "000000000000000000000000"                 // 王国、城和军队为空
+                + "00000000000000010000000100000005"         // 外交编号游标和备战天数
+                + "00000000000000000000000000000000"         // 外交各表为空
+                + "00"                                       // 居民名册为空
+                + "0000000000000000000000000000000000000000" // 未设殖民落点
+                + "00000000000100000001"                     // 野兽和袭城为空，两个游标均为 1
+                + "00000001820100000001000141000000020001420000007b" // 限时结局，A 胜 B
+                + "0101000000010001417b1701"                 // 榜首 A，123 分、23 人、1 城
+                + "0182010000000000000001000141"             // 一条王国年表
+                + "02000d74696d655f7375727669766f72018201"   // 两条旧成就，首条解锁日占两个字节
+                + "000a67726561745f636974790000"             // 第二条未解锁
+                + "00000000000000000000000000000000"         // 外交、战争、空缺王位和玩家归属为空
+                + "00000011"                                 // 下一个居民编号
+                + "0000000000000000000000000000000000000000" // 五张军令与扩张表为空
+                + "00000000"                                 // 参谋待办为空
+                + "000000010000000100000007");               // 王国 1 的失都编号为 7
+
+        SimStateRecord legacy = SimStateRecord.decode(bytes);
+        assertEquals(19, legacy.dataVersion);
+        assertEquals(SimEnding.Kind.TIME_UP.ordinal(), legacy.endingKind);
+        assertEquals(130L, legacy.endingDay);
+        assertEquals("A", legacy.endingVictorName);
+        assertEquals(List.of(new SimStateRecord.ScoreRowRecord(1, 1, "A", 123, 23, 1)), legacy.scoreboard);
+        assertEquals(List.of(new SimStateRecord.ChronicleRowRecord(130, 0, 1, "A")), legacy.chronicle);
+        assertEquals(17, legacy.nextResidentId);
+        assertEquals(List.of(new SimStateRecord.LostCapitalRecord(1, 7)), legacy.lostCapitals);
+
+        int oldSizeWithoutEntries = legacy.encode().length;
+        legacy.dataVersion = SimStateRecord.DATA_VERSION;
+        byte[] migrated = legacy.encode();
+        assertEquals(oldSizeWithoutEntries - 1, migrated.length, "新档连旧块的空计数也不写");
+        SimStateRecord decoded = SimStateRecord.decode(migrated);
+        assertEquals(legacy.endingKind, decoded.endingKind);
+        assertEquals(legacy.scoreboard, decoded.scoreboard);
+        assertEquals(legacy.chronicle, decoded.chronicle);
+        assertEquals(legacy.lostCapitals, decoded.lostCapitals);
     }
 
     private static SandboxSim endingScene() {
@@ -256,14 +276,5 @@ class Item302EndingTest {
         army.z = z;
         army.targetCityId = targetCityId;
         army.marching = true;
-    }
-
-    private static SimAchievement achievement(SandboxSim sim, String id) {
-        for (SimAchievement achievement : sim.achievements()) {
-            if (achievement.id().equals(id)) {
-                return achievement;
-            }
-        }
-        throw new AssertionError("找不到成就：" + id);
     }
 }
