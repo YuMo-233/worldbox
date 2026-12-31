@@ -49,6 +49,7 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
         regular = getModel();
         slim = profile.usesPlayerSkin() ? new ResidentPlayerModel(context.bakeLayer(ModelLayers.PLAYER_SLIM), true) : regular;
 
+        if (profile.usesPlayerSkin()) this.addLayer(new ResidentOutfitLayer(this));
         this.addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorInner(), false))),
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorOuter(), true))),

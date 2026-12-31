@@ -39,8 +39,8 @@ import net.neoforged.neoforge.network.registration.HandlerThread;
  */
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
-     * 顾问：+AI 动作 / 回执 → "4"；建筑基准、增量和观看请求 → "9"）。 */
-    private static final String VERSION = "9";
+     * 顾问：+AI 动作 / 回执 → "4"；建筑基准、增量和观看请求 → "9"；居民职业快照 → "10"）。 */
+    private static final String VERSION = "10";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 

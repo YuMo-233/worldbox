@@ -9,6 +9,7 @@ import java.util.Set;
 
 import com.yumo233.worldbox.client.render.ResidentMotion.Action;
 import com.yumo233.worldbox.client.render.ResidentMotion.Face;
+import com.yumo233.worldbox.sim.ResidentJob;
 import org.junit.jupiter.api.Test;
 
 class ResidentSpriteArtTest {
@@ -89,12 +90,42 @@ class ResidentSpriteArtTest {
         assertThrows(IllegalArgumentException.class, () -> skin(new int[17], false));
     }
 
+    @Test void allAdultJobsHaveDistinctSpritesInEveryDirection() {
+        int[] skin = person(RED, BLUE);
+        for (Face face : Face.values()) {
+            Set<Integer> appearances = new HashSet<>();
+            for (ResidentJob job : ResidentJob.values()) {
+                if (job == ResidentJob.CHILD) continue;
+                var art = new ResidentSpriteArt(skin, false, false, false, job, Era.LINEN);
+                assertTrue(appearances.add(Arrays.hashCode(art.paint(face, Action.IDLE, 0))), face + " " + job);
+            }
+        }
+    }
+
+    @Test void eraChangesTheClothesAndChildUsesASeparateBillboardScale() {
+        int[] skin = person(RED, BLUE);
+        Set<Integer> torso = new HashSet<>();
+        for (int tier = 1; tier <= 4; tier++) {
+            var art = new ResidentSpriteArt(skin, false, false, false, ResidentJob.NONE, Era.forTier(tier));
+            int[] frame = art.paint(Face.FRONT, Action.IDLE, 0);
+            assertTrue(torso.add(frame[16 * WIDTH + 9]), "city tier " + tier);
+            if (tier == 4) {
+                int hem = frame[20 * WIDTH + 9];
+                assertTrue((hem >>> 16 & 0xFF) > (hem >>> 8 & 0xFF) && (hem >>> 8 & 0xFF) > (hem & 0xFF));
+            }
+        }
+        assertEquals(0.62f, scale(ResidentJob.CHILD));
+        assertEquals(1.0f, scale(ResidentJob.NONE));
+    }
+
     @Test void sheetsAreAddressableWithAOnePixelGutterAndAnchoredFeet() {
         int[] modern = person(RED, BLUE), old = Arrays.copyOf(modern, 2048);
         for (var art : new ResidentSpriteArt[] {skin(modern, false), skin(modern, true), skin(old, false),
                 new ResidentSpriteArt(old, false, true, false, false),
                 new ResidentSpriteArt(modern, false, false, true, false),
-                new ResidentSpriteArt(modern, false, false, false, true)}) {
+                new ResidentSpriteArt(modern, false, false, false, true),
+                new ResidentSpriteArt(modern, false, false, false, ResidentJob.COOK, Era.LINEN),
+                new ResidentSpriteArt(modern, false, false, false, ResidentJob.MAGE, Era.GILDED)}) {
             int[] sheet = art.bake();
             Set<Integer> indexes = new HashSet<>();
             for (Action action : Action.values()) {

@@ -8,6 +8,7 @@ import java.util.WeakHashMap;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 
 import net.minecraft.core.BlockPos;
@@ -57,7 +58,7 @@ public final class ConstructionCrew {
             assignment = null;
         }
         if (assignment == null) {
-            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0);
+            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0, ResidentJob.BUILDER);
             if (worker == null) {
                 // 邻栋或采集占用了唯一居民时，等待空闲，不让方块自行冒出来。
                 return serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
@@ -147,7 +148,13 @@ public final class ConstructionCrew {
             LevelChunk center = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
             if (center == null) return false;
             BlockPos from = new BlockPos(city.x, center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1, city.z);
-            AbstractResident worker = local ? findWorker(level, city.id, from, centers, state, false) : null;
+            boolean wood = city.wood < (urgent ? woodCost : 12);
+            boolean stone = city.stone < (urgent ? stoneCost : 6);
+            GatherTrip.Kind kind;
+            if (!urgent && ((!wood && !stone) || g.turn % 3 == 2)) kind = GatherTrip.Kind.ORE;
+            else kind = wood && (!stone || g.turn % 2 == 0) ? GatherTrip.Kind.WOOD : GatherTrip.Kind.STONE;
+            ResidentJob preferred = kind == GatherTrip.Kind.WOOD ? ResidentJob.WOODCUTTER : ResidentJob.MINER;
+            AbstractResident worker = local ? findWorker(level, city.id, from, centers, state, false, preferred) : null;
             if (local && worker == null) {
                 if (!urgent || state.workers.keySet().stream().anyMatch(job -> job.cityId == city.id)) return false;
                 if (com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
@@ -155,11 +162,6 @@ public final class ConstructionCrew {
             }
             if (state.lastSurvey == now) { g.retry = now + 1; return false; }
             state.lastSurvey = now;
-            boolean wood = city.wood < (urgent ? woodCost : 12);
-            boolean stone = city.stone < (urgent ? stoneCost : 6);
-            GatherTrip.Kind kind;
-            if (!urgent && ((!wood && !stone) || g.turn % 3 == 2)) kind = GatherTrip.Kind.ORE;
-            else kind = wood && (!stone || g.turn % 2 == 0) ? GatherTrip.Kind.WOOD : GatherTrip.Kind.STONE;
             g.turn++;
             BlockPos site = kind == GatherTrip.Kind.ORE ? HarvestSite.findOre(level, city, from, g.avoid)
                     : HarvestSite.findMaterial(level, city, kind == GatherTrip.Kind.WOOD, from, g.avoid);
@@ -167,7 +169,7 @@ public final class ConstructionCrew {
             if (site == null) { g.retry = now + (urgent ? 40 : 180); return false; }
             if (!local && !centers.isEmpty() && near(centers, site.getX(), site.getZ())
                     && com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) {
-                worker = findWorker(level, city.id, site, centers, state, false);
+                worker = findWorker(level, city.id, site, centers, state, false, preferred);
                 if (worker == null) return false;
             }
             BlockPos foot = HarvestSite.approach(level, site, worker == null ? from : worker.blockPosition());
@@ -217,7 +219,7 @@ public final class ConstructionCrew {
     }
 
     private static AbstractResident findWorker(ServerLevel level, int cityId, BlockPos target,
-                                               List<SimControl.Point> centers, ServerState serverState, boolean housing) {
+                                               List<SimControl.Point> centers, ServerState serverState, boolean housing, ResidentJob preferred) {
         var plan = housing ? CityBuilder.planOf(level.getServer(), cityId) : null;
         AbstractResident best = null;
         double bestDistance = Double.POSITIVE_INFINITY;
@@ -226,10 +228,11 @@ public final class ConstructionCrew {
                 continue;
             }
             double distance = resident.distanceToSqr(target.getX() + 0.5d, resident.getY(), target.getZ() + 0.5d);
+            if (resident.getJob() == preferred) distance -= 32768;
             var home = homeOf(plan, resident.getResidentId());
             if (home != null && target.getX() >= home.minX() && target.getX() <= home.maxX()
                     && target.getZ() >= home.minZ() && target.getZ() <= home.maxZ()) distance -= 65536;
-            if (resident.getResidentId() == serverState.lastBuilder.getOrDefault(cityId, -1)) distance += 65536;
+            if (preferred == ResidentJob.BUILDER && resident.getResidentId() == serverState.lastBuilder.getOrDefault(cityId, -1)) distance += 65536;
             if (distance < bestDistance) {
                 bestDistance = distance;
                 best = resident;

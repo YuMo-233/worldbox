@@ -221,6 +221,62 @@ class ResidentLedgerTest {
         assertEquals(beforeNextId + 5, restored.nextResidentId());
     }
 
+    @Test
+    void save_round_trip_keeps_parent_ids_and_birth_cooldown() {
+        SandboxSim original = fresh();
+        int polity = original.foundPolity("甲", 0xFF112233);
+        int city = original.foundCityForce(polity, 100, 100, 3, "一城");
+        List<Resident> residents = original.residentsOf(city);
+        Resident firstParent = residents.getFirst();
+        Resident secondParent = residents.get(1);
+        Resident child = residents.getLast();
+        child.parentA = firstParent.id;
+        child.parentB = secondParent.id;
+        child.job = ResidentJob.WARRIOR;
+        firstParent.lastBirthDay = original.day();
+        secondParent.lastBirthDay = original.day();
+
+        SandboxSim restored = fresh();
+        restored.restoreState(SimStateRecord.decode(original.currentState().encode()));
+
+        List<Resident> restoredResidents = restored.residentsOf(city);
+        Resident restoredChild = restoredResidents.getLast();
+        assertEquals(firstParent.id, restoredChild.parentA);
+        assertEquals(secondParent.id, restoredChild.parentB);
+        assertEquals(firstParent.lastBirthDay, restoredResidents.getFirst().lastBirthDay);
+        assertEquals(secondParent.lastBirthDay, restoredResidents.get(1).lastBirthDay);
+        assertEquals(-1L, restoredChild.lastBirthDay);
+        assertTrue(restoredChild.childAt(restored.day()));
+        assertEquals(ResidentJob.CHILD, restoredChild.job);
+    }
+
+    @Test
+    void v18_stream_restores_recent_residents_as_adults_without_birth_cooldown() {
+        SandboxSim original = fresh();
+        int polity = original.foundPolity("甲", 0xFF112233);
+        int city = original.foundCityForce(polity, 100, 100, 3, "一城");
+        List<Resident> residents = original.residentsOf(city);
+        Resident child = residents.getLast();
+        child.parentA = residents.getFirst().id;
+        child.parentB = residents.get(1).id;
+        residents.getFirst().lastBirthDay = original.day();
+        SimStateRecord legacyState = original.currentState();
+        legacyState.dataVersion = SimStateRecord.CITY_STOCK_VERSION;
+
+        SandboxSim restored = fresh();
+        restored.restoreState(SimStateRecord.decode(legacyState.encode()));
+
+        List<Resident> restoredResidents = restored.residentsOf(city);
+        assertEquals(residents.size(), restoredResidents.size());
+        assertEquals(child.bornDay, restoredResidents.getLast().bornDay);
+        for (Resident resident : restoredResidents) {
+            assertEquals(0, resident.parentA);
+            assertEquals(0, resident.parentB);
+            assertEquals(-1L, resident.lastBirthDay);
+            assertFalse(resident.childAt(restored.day()));
+        }
+    }
+
     /**
      * G200-4：v3 字节流（没有居民块）仍能读，读进来按人口补齐名册。
      *

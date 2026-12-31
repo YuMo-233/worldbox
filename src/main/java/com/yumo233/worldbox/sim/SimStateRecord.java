@@ -58,13 +58,15 @@ public final class SimStateRecord {
      *   <li>v16：档尾保存尚未夺回的故都编号。旧档从下一次失都开始追踪。</li>
      *   <li>v17：城块保存独立的发展方向。旧档按均衡发展。</li>
      *   <li>v18：城块保存木、石、煤、铁和钻石库存。旧模拟档按新城初始库存读取。</li>
+     *   <li>v19：居民块保存双亲编号与最近生育日。旧档居民按初始成年人读取。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 18;
+    public static final int DATA_VERSION = 19;
+    private static final int RESIDENT_FAMILY_VERSION = 19;
     public static final int CITY_STOCK_VERSION = 18;
     private static final int DEVELOPMENT_FOCUS_VERSION = 17;
     public static final int LOST_CAPITAL_VERSION = 16;
@@ -372,12 +374,16 @@ public final class SimStateRecord {
     }
 
     /**
-     * 一个居民（v4）。A1 只存身份：编号 / 所属城 / 名字 / 职业 / 生日；位置、装备、家人是 A2 / A3 的事。
+     * 一个居民。v19 起保存双亲编号（0 表示初始成年人）和最近生育日（-1 表示从未生育）。
      *
      * <p>{@code dutyOrdinal} 存 {@code ResidentDuty} 的 ordinal；读取时越界落回 {@code CITIZEN}，
      * 不让手改档炸掉整份存档。</p>
      */
-    public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
+    public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay,
+                                 int parentA, int parentB, long lastBirthDay) {
+        public ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
+            this(id, cityId, name, dutyOrdinal, bornDay, 0, 0, -1L);
+        }
     }
 
     /**
@@ -553,6 +559,12 @@ public final class SimStateRecord {
                     writeString(out, resident.name(), MAX_RESIDENT_NAME_BYTES);
                     out.writeByte(resident.dutyOrdinal());
                     writeVarLong(out, resident.bornDay());
+                    if (dataVersion >= RESIDENT_FAMILY_VERSION) {
+                        writeVarInt(out, resident.parentA());
+                        writeVarInt(out, resident.parentB());
+                        // 偏移一天，让“从未生育”也只占一个字节。
+                        writeVarLong(out, resident.lastBirthDay() + 1L);
+                    }
                 }
             }
 
@@ -977,13 +989,22 @@ public final class SimStateRecord {
             throw new IllegalArgumentException("居民数量不合法：" + count);
         }
         state.residents = new ArrayList<>(Math.min(count, 4096));
+        boolean hasFamily = state.dataVersion >= RESIDENT_FAMILY_VERSION;
         for (int i = 0; i < count; i++) {
             int id = in.readInt();
             int cityId = in.readInt();
             String name = readString(in, MAX_RESIDENT_NAME_BYTES);
             int dutyOrdinal = in.readUnsignedByte();
             long bornDay = readVarLong(in);
-            state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
+            if (hasFamily) {
+                int parentA = readVarInt(in);
+                int parentB = readVarInt(in);
+                long lastBirthDay = readVarLong(in) - 1L;
+                state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay,
+                        parentA, parentB, lastBirthDay));
+            } else {
+                state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
+            }
         }
     }
 

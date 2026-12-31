@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.Stance;
@@ -264,16 +266,16 @@ class SimSnapshotTest {
     }
 
     /**
-     * v14 的版本字节紧跟在 4 字节魔数后面，旧版本按瞬态协议拒收。
+     * v15 的版本字节紧跟在 4 字节魔数后面，旧版本按瞬态协议拒收。
      */
     @Test
-    void versionFourteenIsAcceptedAndThirteenIsRejected() {
+    void versionFifteenIsAcceptedAndFourteenIsRejected() {
         byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
-        assertEquals(14, SimSnapshot.VERSION);
-        assertEquals(14, encoded[4]);
+        assertEquals(15, SimSnapshot.VERSION);
+        assertEquals(15, encoded[4]);
         assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name());
 
-        encoded[4] = 13;
+        encoded[4] = 14;
         assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded));
     }
 
@@ -446,20 +448,23 @@ class SimSnapshotTest {
     @Test
     void roundTripResidents() {
         List<SimSnapshot.ResidentInfo> residents = List.of(
-                new SimSnapshot.ResidentInfo(1, 3, (byte) 0, 501.25f, 509.5f),
-                new SimSnapshot.ResidentInfo(2, 3, (byte) 1, 505.75f, 512.125f),
+                new SimSnapshot.ResidentInfo(1, 3, (byte) 0, 501.25f, 509.5f, ResidentJob.CHILD),
+                new SimSnapshot.ResidentInfo(2, 3, (byte) 1, 505.75f, 512.125f, ResidentJob.HUNTER),
                 new SimSnapshot.ResidentInfo(3, 4, (byte) 0, 798.5f, 201.0f),
                 new SimSnapshot.ResidentInfo(4, 4, (byte) 1, 801.5f, 199.0f),
-                new SimSnapshot.ResidentInfo(5, 5, (byte) 0, 640.0f, 380.0f),
+                new SimSnapshot.ResidentInfo(5, 5, (byte) ResidentDuty.KING.ordinal(), 640.0f, 380.0f, ResidentJob.FARMER),
                 new SimSnapshot.ResidentInfo(6, 5, (byte) 0, 641.0f, 381.0f));
         SimSnapshot snapshot = withResidents(residents);
         SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
 
-        assertEquals(residents, decoded.residents(), "人数 / id / cityId / duty / 坐标必须逐条一致");
+        assertEquals(residents, decoded.residents(), "人数 / id / cityId / 职责 / 职业 / 坐标必须逐条一致");
         assertEquals(6, decoded.residents().size());
         assertFalse(decoded.residents().get(0).soldier(), "duty=0 是平民");
         assertTrue(decoded.residents().get(1).soldier(), "duty=1 是士兵");
         assertEquals(3, decoded.residents().get(0).cityId());
+        assertEquals(ResidentJob.CHILD, decoded.residents().get(0).job());
+        assertEquals(ResidentJob.WARRIOR, decoded.residents().get(1).job());
+        assertEquals(ResidentJob.NONE, decoded.residents().get(4).job());
     }
 
     @Test
@@ -488,28 +493,32 @@ class SimSnapshotTest {
         List<SimSnapshot.ResidentInfo> fewer = new ArrayList<>(
                 full.subList(0, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT - 1));
 
-        byte[] empty = withResidents(List.of()).encode();
-        byte[] payload256 = withResidents(full).encode();
-        byte[] payload255 = withResidents(fewer).encode();
-        int countOffset = empty.length - 1;
-        // 编码是确定性的：255 / 256 两版只有最后一条记录不同、count varint 都是 2 字节，
-        // 所以第 256 条记录 = 256 版尾巴那一截。
-        byte[] record = java.util.Arrays.copyOfRange(payload256, payload255.length, payload256.length);
+        List<String> recents = List.of("x");
+        byte[] empty = withResidents(List.of()).withGodRecents(recents).encode();
+        byte[] payload256 = withResidents(full).withGodRecents(recents).encode();
+        byte[] payload255 = withResidents(fewer).withGodRecents(recents).encode();
+        int footerLength = 6; // 快捷栏占 3 字节，野兽数、终局标记、成就数各 1 字节。
+        int countOffset = empty.length - footerLength - 1;
+        int footerStart = payload256.length - footerLength;
+        byte[] record = java.util.Arrays.copyOfRange(payload256, payload255.length - footerLength, footerStart);
 
         // 造一个「声明 300 人、实际跟了 300 条记录」的流：解码必须只取前 256 条，且不报错
-        byte[] stream = new byte[payload255.length + 45 * record.length];
-        System.arraycopy(payload256, 0, stream, 0, payload255.length);
+        byte[] stream = new byte[payload256.length + 44 * record.length];
+        System.arraycopy(payload256, 0, stream, 0, footerStart);
         stream[countOffset] = (byte) 0xAC; // 300
         stream[countOffset + 1] = 0x02;
-        int cursor = payload255.length;
-        for (int i = 0; i < 45; i++) {
+        int cursor = footerStart;
+        for (int i = 0; i < 44; i++) {
             System.arraycopy(record, 0, stream, cursor, record.length);
             cursor += record.length;
         }
+        System.arraycopy(payload256, footerStart, stream, cursor, footerLength);
 
         SimSnapshot decoded = SimSnapshot.decode(stream);
         assertEquals(SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT, decoded.residents().size(),
                 "解码对人数做同样的硬上限，超了直接截断不报错");
+        assertEquals(full, decoded.residents());
+        assertEquals(recents, decoded.godRecents());
     }
 
     @Test
@@ -519,16 +528,16 @@ class SimSnapshotTest {
     }
     /**
      * 手写 encode 在 day=3 / speed=2 / size=1024 / nextTick=300 / 没选中 / 全开关关 /
-     * marchSpeed=7、十一块数据全空（含野兽表、终局与成就）时吐出的字节，逐位抄成字面量钉住线上格式。
+     * marchSpeed=7、一个幼儿居民、其余数据块为空时的字节。
      *
-     * <p>这 26 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
+     * <p>这份字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
      * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
      */
     @Test
-    void roundTripV14Bytes() {
-        byte[] v14 = {
+    void roundTripV15Bytes() {
+        byte[] v15 = {
                 0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
-                0x0E,                         // VERSION = 14
+                0x0F,                         // VERSION = 15
                 0x03,                         // day = 3
                 0x02,                         // speed = 2
                 (byte) 0x80, 0x08,            // size = 1024
@@ -544,14 +553,17 @@ class SimSnapshotTest {
                 0x00,                         // stances
                 0x00,                         // wars
                 0x00,                         // alliances
-                0x00,                         // residents
+                0x01,                         // residents
+                0x01, 0x01, 0x10,             // id = 1, cityId = 1, CHILD + CITIZEN
+                0x3F, (byte) 0x80, 0x00, 0x00, // x = 1
+                0x40, 0x00, 0x00, 0x00,        // z = 2
                 0x00,                         // godRecents
                 0x00,                         // creatures（v12：野兽位置表，空表）
                 0x00,                         // 没有终局（hasEnding = false）
                 0x00                          // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v14);
+        SimSnapshot decoded = SimSnapshot.decode(v15);
 
         assertEquals(3L, decoded.day());
         assertEquals(2, decoded.speed());
@@ -564,7 +576,8 @@ class SimSnapshotTest {
         assertNull(decoded.ending());
         assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v14, decoded.encode(), "无库存字段的快照仍按金样逐字节往返");
+        assertEquals(List.of(new SimSnapshot.ResidentInfo(1, 1, (byte) 0, 1, 2, ResidentJob.CHILD)), decoded.residents());
+        assertArrayEquals(v15, decoded.encode(), "居民职责与职业共用一个字节");
     }
 
     /**
@@ -596,9 +609,9 @@ class SimSnapshotTest {
      * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
      */
     @Test
-    void roundTripV14BytesWithPolity() {
-        byte[] v14 = {
-                0x57, 0x42, 0x53, 0x31, 0x0E,
+    void roundTripV15BytesWithPolity() {
+        byte[] v15 = {
+                0x57, 0x42, 0x53, 0x31, 0x0F,
                 0x03, 0x02,
                 (byte) 0x80, 0x08,
                 (byte) 0xAC, 0x02,
@@ -625,7 +638,7 @@ class SimSnapshotTest {
                 0x00                                // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v14);
+        SimSnapshot decoded = SimSnapshot.decode(v15);
 
         assertEquals(1, decoded.polities().size());
         assertEquals("岩", decoded.polities().get(0).name());
@@ -634,6 +647,6 @@ class SimSnapshotTest {
         assertNull(decoded.ending());
         assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v14, decoded.encode(), "带王国与快捷栏的 v14 字节必须原样编回去");
+        assertArrayEquals(v15, decoded.encode(), "带王国与快捷栏的 v15 字节必须原样编回去");
     }
 }

@@ -2,13 +2,15 @@ package com.yumo233.worldbox.client.render;
 
 import com.yumo233.worldbox.client.render.ResidentMotion.Action;
 import com.yumo233.worldbox.client.render.ResidentMotion.Face;
+import com.yumo233.worldbox.sim.ResidentJob;
 
 /**
- * 20×24 的手工像素骨架。每次烘焙独占一个实例，输入输出都是直通 ARGB。
- * 朝向指向屏幕上的运动方向，左右肢按角色自身区分。第 22 行接地，第 23 行留空。
+ * 手工像素骨架。每次烘焙独占一个实例，输入输出都是直通 ARGB。
+ * 朝向指向屏幕上的运动方向，上方给帽饰留四行，最末一行留空。
  */
 final class ResidentSpriteArt {
-    static final int WIDTH = 20, HEIGHT = 24;
+    private static final int HAT_ROWS = 4;
+    static final int WIDTH = 20, HEIGHT = 24 + HAT_ROWS;
     // 每一外观只烘焙一次。每行 16 格，每格透明边也在格内，无须缩小 UV。
     static final int COLUMNS = 16;
     private static final int[] OFFSETS = new int[Action.values().length];
@@ -60,23 +62,48 @@ final class ResidentSpriteArt {
     private static final int[] CHEST_COLS = {0, 2, 3, 4, 5, 7};
     private static final int[] LEG_ROWS = {0, 3, 5, 8, 11};
     private static final int[] SLEEVE_ROWS = {0, 2, 5, 7, 9, 11};
+    private static final int GOLD = 0xffe6bc62, LEATHER = 0xff855336, PALE_FUR = 0xffc2a37d;
+
+    enum Era {
+        HIDE, LINEN, WOOL, GILDED;
+
+        static Era forTier(int tier) {
+            return switch (tier) {
+                case 2 -> LINEN;
+                case 3 -> WOOL;
+                default -> tier >= 4 ? GILDED : HIDE;
+            };
+        }
+    }
+
+    static float scale(ResidentJob job) {
+        return job == ResidentJob.CHILD ? 0.62f : 1.0f;
+    }
 
     private final int[] skin;
     private final boolean slim, bone, armored, zombie, legacy, hat;
+    private final ResidentJob outfit;
+    private final Era era;
     private int[] pixels;
     private Face face;
     private Action action;
     private int frame, side, stride, lean, bob;
 
     ResidentSpriteArt(int[] skin, boolean slim, boolean bone, boolean armored, boolean zombie) {
+        this(skin, slim, bone, zombie, armored ? ResidentJob.WARRIOR : ResidentJob.NONE, Era.LINEN);
+    }
+
+    ResidentSpriteArt(int[] skin, boolean slim, boolean bone, boolean zombie, ResidentJob outfit, Era era) {
         if (skin.length != 64 * 32 && skin.length != 64 * 64) throw new IllegalArgumentException("skin");
         this.skin = skin;
         this.legacy = skin.length == 64 * 32;
         this.slim = slim && !legacy && !bone;
         this.bone = bone;
-        this.armored = armored;
+        this.armored = outfit == ResidentJob.WARRIOR;
         this.zombie = zombie;
         this.hat = !legacy || hasLegacyHat(skin);
+        this.outfit = outfit;
+        this.era = era;
     }
 
     private static boolean hasLegacyHat(int[] source) {
@@ -122,6 +149,7 @@ final class ResidentSpriteArt {
     }
 
     private void dot(int x, int y, int color) {
+        y += HAT_ROWS;
         if (x > 0 && x < WIDTH - 1 && y > 0 && y < HEIGHT - 1) pixels[y * WIDTH + x] = color;
     }
 
@@ -151,6 +179,7 @@ final class ResidentSpriteArt {
         head();
         if (face != Face.BACK) arm(nearRight);
         if (action == Action.CARRY && face != Face.BACK) block();
+        headwear();
         outline();
         return pixels;
     }
@@ -188,11 +217,134 @@ final class ResidentSpriteArt {
                     if (j < 5 && (j >= 2 || i == 0 || i == cols - 1)) {
                         c = j == 4 ? 0xff647189 : i < cols / 2 ? 0xffced7d8 : 0xff939eb2;
                     }
+                    if (era == Era.HIDE && j < 5) c = i < cols / 2 ? 0xffab703b : 0xff6c4029;
                     if (j == 5) c = i == 2 && face == Face.FRONT ? 0xfff3bb5c : 0xff513c4a;
+                } else {
+                    c = torsoClothes(c, i, j, cols);
                 }
+                if (era == Era.GILDED && j == 6) c = GOLD;
                 int shade = j < 2 ? -98 : i == 0 ? 22 : i == cols - 1 || j == 6 ? -80 : 0;
                 dot(ox + i, 10 + j + bob, light(c, shade));
             }
+        }
+    }
+
+    private int torsoClothes(int skinColor, int x, int y, int cols) {
+        int base = fabric(skinColor, x, y);
+        return switch (outfit) {
+            case HUNTER -> y < 3 && (side != 0 || (face == Face.BACK ? cols - 1 - x : x) <= 3 - y)
+                    ? (x + y) % 3 == 0 ? PALE_FUR : LEATHER : base;
+            case BUILDER -> {
+                boolean inside = side != 0 || x > 0 && x < cols - 1;
+                if (face != Face.BACK && inside && y >= 2) {
+                    yield y == 5 ? 0xff693d2e : y == 4 && x == 2 ? 0xffc08557 : LEATHER;
+                }
+                yield y == 4 || y < 2 && (x == 1 || x == cols - 2) ? LEATHER : base;
+            }
+            case COOK -> y == 1 ? 0xffaa3232 : 0xfffaf0dc;
+            case MAGE -> x == 1 ? GOLD : 0xff633684;
+            case WOODCUTTER -> plaid(x, y);
+            default -> base;
+        };
+    }
+
+    private int fabric(int source, int x, int y) {
+        int color = switch (era) {
+            case HIDE -> (x + y * 2) % 5 == 0 ? PALE_FUR : LEATHER;
+            case LINEN -> y % 3 == 0 ? 0xffd0bd9b : 0xffac9d80;
+            case WOOL -> y % 3 == 0 ? 0xffa4b3b1 : 0xff657f89;
+            case GILDED -> (x + y) % 4 == 0 ? 0xff8c7396 : 0xff605a7d;
+        };
+        return mix(source, color, era == Era.HIDE ? 205 : 176);
+    }
+
+    private static int plaid(int x, int y) {
+        if (x % 3 == 0 && y % 3 == 0) return 0xffe17a69;
+        return x % 3 == 0 || y % 3 == 0 ? 0xffae423c : 0xff692930;
+    }
+
+    private void headwear() {
+        int x = 6 + lean;
+        int y = 2 + bob;
+        switch (outfit) {
+            case HUNTER -> {
+                hatRow(x, y + 1, 8, 0xff724628);
+                int feather = x + (side < 0 ? 6 : 1);
+                for (int i = 0; i < 5; i++) {
+                    int u = feather + (side < 0 ? 1 : -1) * (i / 2);
+                    dot(u, y - i, i < 2 ? 0xffc96932 : 0xffffdb9d);
+                    if (i == 2 || i == 3) dot(u + 1, y - i, 0xffb94d2e);
+                }
+            }
+            case BUILDER -> {
+                hatRow(x, y + 1, 8, 0xffb54a1b);
+                hatRow(x, y, 8, 0xffe58d2c);
+                hatRow(x + 1, y - 1, 6, 0xffffbe56);
+                hatRow(x + (side > 0 ? -2 : 8), y + 2, 2, 0xffdb6d20);
+            }
+            case WOODCUTTER -> {
+                hatRow(x + 1, y - 1, 6, 0xffa23c34);
+                hatRow(x, y, 8, 0xff722c30);
+                hatRow(x + side * 2, y + 1, 8, 0xff4a2b22);
+            }
+            case WARRIOR -> {
+                if (era == Era.HIDE) {
+                    hatRow(x + 1, y - 1, 6, 0xffb3774b);
+                    hatRow(x, y, 8, 0xff83462a);
+                    hatRow(x, y + 1, 8, 0xff573424);
+                    dot(x + 3, y + 1, GOLD);
+                    break;
+                }
+                hatRow(x + 1, y - 1, 6, 0xffe1edf5);
+                hatRow(x, y, 8, 0xffa5b5c7);
+                hatRow(x, y + 1, 8, 0xff8897ae);
+                hatRow(x, y + 2, 8, 0xff57617c);
+                for (int row = 3; row <= 6; row++) {
+                    dot(x, y + row, 0xffcfdae1);
+                    dot(x + 7, y + row, 0xff708098);
+                }
+            }
+            case FARMER -> {
+                hatRow(x + 2, y - 2, 4, 0xffe8c86d);
+                hatRow(x + 1, y - 1, 6, 0xffb9823c);
+                hatRow(x - 2, y, 12, 0xffdbac55);
+                hatRow(x - 1, y + 1, 10, 0xffa4743c);
+            }
+            case MINER -> {
+                hatRow(x + 1, y - 1, 6, 0xff64758a);
+                hatRow(x, y, 8, 0xff4b5767);
+                hatRow(x, y + 1, 8, 0xff46393a);
+                if (face != Face.BACK) {
+                    int lens = x + 3 + side * 4;
+                    hatRow(lens, y, 2, 0xffbc8b47);
+                    hatRow(lens, y + 1, 2, 0xffffe495);
+                }
+            }
+            case COOK -> {
+                hatRow(x + 1, y - 4, 6, 0xfffff8dd);
+                hatRow(x, y - 3, 8, 0xfff7f3e7);
+                hatRow(x, y - 2, 8, 0xffede7d3);
+                hatRow(x + 1, y - 1, 6, 0xffe9e3ce);
+                hatRow(x, y, 8, 0xffc6c3b9);
+                dot(x + 2, y - 2, 0xffd0ccc7);
+                dot(x + 5, y - 2, 0xffd0ccc7);
+            }
+            case MAGE -> {
+                int bend = side == 0 ? (face == Face.FRONT ? 1 : -1) : side;
+                hatRow(x + 3 + 2 * bend, y - 4, 2, 0xffbb81db);
+                hatRow(x + 2 + bend, y - 3, 4, 0xffa86cc9);
+                hatRow(x + 1, y - 2, 6, 0xff81479c);
+                hatRow(x, y - 1, 8, 0xff66377f);
+                hatRow(x - 2, y, 12, 0xff522963);
+                if (face == Face.FRONT) dot(x + 3, y - 1, GOLD);
+            }
+            default -> { }
+        }
+    }
+
+    private void hatRow(int x, int y, int width, int color) {
+        for (int i = 0; i < width; i++) {
+            dot(x + i, y, light(color, i == 0 ? 20 : i >= width - 2 ? -48 : 0));
         }
     }
 
@@ -214,7 +366,7 @@ final class ResidentSpriteArt {
             for (int i = 0; i < cols; i++) {
                 int u = bone ? Math.min(i, 1) : i == 2 ? 3 : i;
                 int c = texel(part, face, u, LEG_ROWS[j], false);
-                if (armored) c = j == 0 ? 0xff53627b : j == 4 ? 0xff5d677e : j == 3 ? 0xffd6d9d3 : 0xff8998ab;
+                if (armored) c = era == Era.HIDE ? 0xff543426 : j == 0 ? 0xff53627b : j == 4 ? 0xff5d677e : j == 3 ? 0xffd6d9d3 : 0xff8998ab;
                 int shade = j == 0 || j == 4 ? -85 : i == 0 ? 24 : -36;
                 if (side != 0 && right != (side > 0)) shade -= 64;
                 if (side == 0 && swing < 0) shade -= 32;
@@ -266,7 +418,12 @@ final class ResidentSpriteArt {
             for (int i = 0; i < cols; i++) {
                 int u = bone ? Math.min(i, 1) : i == cols - 1 ? (slim && side == 0 ? 2 : 3) : i;
                 int c = texel(part, face, u, SLEEVE_ROWS[j], false);
-                if (armored && j < 5) c = j == 0 ? 0xffe5e7df : j == 2 ? 0xff637082 : 0xff95a7bb;
+                if (armored && j < 5) c = era == Era.HIDE ? LEATHER : j == 0 ? 0xffe5e7df : j == 2 ? 0xff637082 : 0xff95a7bb;
+                if (!armored && j < 4) {
+                    c = outfit == ResidentJob.WOODCUTTER ? plaid(i, j) : fabric(c, i, j);
+                    if (outfit == ResidentJob.HUNTER && right && j < 3) c = j == 1 ? PALE_FUR : LEATHER;
+                }
+                if (era == Era.GILDED && j == (armored ? 4 : 3)) c = GOLD;
                 int shade = j == 0 ? 48 : i == cols - 1 ? -50 : 0;
                 if (side != 0 && right != (side > 0)) shade -= 64;
                 if (side == 0 && edge > 0) shade -= 32;
@@ -297,7 +454,7 @@ final class ResidentSpriteArt {
                 if (neighbor == 0) neighbor = fill[p - 1];
                 if (neighbor == 0) neighbor = fill[p + 1];
                 if (neighbor == 0) neighbor = fill[p + WIDTH];
-                if (neighbor != 0) pixels[p] = mix(neighbor, 0xff191733, y == 22 ? 226 : 194);
+                if (neighbor != 0) pixels[p] = mix(neighbor, 0xff191733, y == HEIGHT - 2 ? 226 : 194);
             }
         }
     }

@@ -87,6 +87,8 @@ public final class ResidentEntityService {
             Resident source = sim.resident(entity.getResidentId());
             entity.setCityId(source.cityId);
             entity.setDuty(source.duty);
+            City home = sim.city(source.cityId);
+            entity.setOutfit(source.job, home == null ? 1 : home.tier);
             if (!claim(sim, entity, source)) recycle(entity, "duplicate");
         }
 
@@ -222,6 +224,7 @@ public final class ResidentEntityService {
         entity.setResidentId(resident.id);
         entity.setCityId(resident.cityId);
         entity.setDuty(resident.duty);
+        entity.setOutfit(resident.job, city == null ? 1 : city.tier);
         entity.setRaceKey(race);
         entity.setOwnerUuid(polity == null ? "" : polity.playerUuid);
         entity.setCustomName(Component.literal(resident.name));

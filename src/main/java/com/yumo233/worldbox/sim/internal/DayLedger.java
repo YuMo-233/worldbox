@@ -111,7 +111,7 @@ final class DayLedger {
                     investsInPopulation = true;
                 }
                 if (city.population < SimRules.EXPAND_MIN_POPULATION) {
-                    // 拓荒期：人口还没到分城门槛的新城，保留「每天至少 1 人」的起步条款。
+                    // 拓荒期：人口还没到分城门槛的新城，保留「每天至少 1 个生育名额」的起步条款。
                     // 只按比例涨的话，十来人的殖民地一天连 0.1 人都不到，永远长不到 50 人，
                     // 分城链就断在第一代、全图铺不开。零头清零，免得拓荒期攒下的余量在越线
                     // 那天额外跳一人。
@@ -125,8 +125,8 @@ final class DayLedger {
                     city.growthResidue -= gain;
                 }
             }
-            int added = Math.min(fedRoom, Math.max(0, gain));
-            this.sim.addResidents(city.id, added);
+            if (gain <= 0 || ResidentMigration.disasterDamage(sim, city)) return;
+            int added = sim.roster.births(city, Math.min(fedRoom, gain));
             if (investsInPopulation) city.food -= added;
         }
     }

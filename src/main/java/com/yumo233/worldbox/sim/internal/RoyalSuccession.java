@@ -160,6 +160,7 @@ final class RoyalSuccession {
             }
             if (holder != null) {
                 holder.duty = ResidentDuty.KING;
+                holder.job = com.yumo233.worldbox.sim.ResidentJob.NONE;
                 reigns.put(owner.id, new Reign(holder));
             }
         }
@@ -184,9 +185,10 @@ final class RoyalSuccession {
             }
             List<Resident> roster = state.residentsByCity.getOrDefault(polity.capitalCityId, List.of());
             if (roster.contains(reign.holder())) {
-                roster.stream().filter(resident -> resident.duty == ResidentDuty.CITIZEN)
+                roster.stream().filter(resident -> resident.duty == ResidentDuty.CITIZEN && !resident.childAt(state.day))
                         .min(Comparator.comparingInt(resident -> resident.id)).ifPresent(replacement -> {
                             replacement.duty = ResidentDuty.SOLDIER;
+                            replacement.job = com.yumo233.worldbox.sim.ResidentJob.WARRIOR;
                             reign.holder().duty = ResidentDuty.CITIZEN;
                             state.nearby.invalidateResidentSample();
                         });
@@ -227,6 +229,7 @@ final class RoyalSuccession {
             }
 
             holder.duty = ResidentDuty.KING;
+            holder.job = com.yumo233.worldbox.sim.ResidentJob.NONE;
             if (previous == null || previous.vacant() || holder != previous.holder()) {
                 reigns.put(polity.id, new Reign(holder));
                 if (previous != null) {
@@ -287,7 +290,7 @@ final class RoyalSuccession {
     }
 
     private static boolean isNamed(Resident resident) {
-        return resident.id > 0 && resident.name != null && !resident.name.isBlank();
+        return resident.job != com.yumo233.worldbox.sim.ResidentJob.CHILD && resident.id > 0 && resident.name != null && !resident.name.isBlank();
     }
 
     private static void emit(SandboxSim sim, Polity polity, City seat, String key, Object... params) {

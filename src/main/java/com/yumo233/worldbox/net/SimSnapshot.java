@@ -21,6 +21,8 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimAchievement;
@@ -75,8 +77,9 @@ public final class SimSnapshot {
      * v13：末尾追加终局（{@link #ending()}，还没打完是 null）与 5 条成就
      *       （{@link #achievements()}，顺序固定），item 302；
      * v14：flags bit11 标记选中本国城市的库存，标记存在时末尾追加五个库存值。
+     * v15：居民行的职责字节低四位保留职责，高四位携带职业。
      */
-    public static final int VERSION = 14;
+    public static final int VERSION = 15;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
@@ -287,13 +290,29 @@ public final class SimSnapshot {
     }
 
     /**
-     * 一个居民在界面上的样子（v7）。
+     * 一个居民在界面上的样子。城市时代由 {@link CityInfo#tier()} 提供。
      *
      * <p>{@link #duty()} 是 {@code ResidentDuty} 的序号（A2 只会有 CITIZEN / SOLDIER），
      * {@link #x()} / {@link #z()} 是人在世界里的位置（格，浮点）。A2 不传名字：名牌是下一步的事，
      * 256 个人名每条都要占字节，包里不划算。</p>
      */
-    public record ResidentInfo(int id, int cityId, byte duty, float x, float z) {
+    public record ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job) {
+
+        public ResidentInfo {
+            job = appearanceJob(ResidentDuty.fromOrdinal(duty), job);
+        }
+
+        public ResidentInfo(int id, int cityId, byte duty, float x, float z) {
+            this(id, cityId, duty, x, z, ResidentJob.NONE);
+        }
+
+        public static ResidentJob appearanceJob(ResidentDuty duty, ResidentJob job) {
+            return switch (duty) {
+                case SOLDIER -> ResidentJob.WARRIOR;
+                case KING, LEADER -> ResidentJob.NONE;
+                case CITIZEN -> job == null ? ResidentJob.NONE : job;
+            };
+        }
 
         /** 是不是兵（{@code ResidentDuty.SOLDIER.ordinal() == 1}）。 */
         public boolean soldier() {
@@ -1110,12 +1129,13 @@ public final class SimSnapshot {
             h = mix(h, last.kind());
             h = mix(h, last.messageKey().hashCode());
         }
-        // v6：居民挪了 / 兵民换岗 / 有人出生死亡都要重发（位置只跟 id 有关，比 id+duty 就够）
+        // 居民进出样本或换装需要重发。坐标随模拟日推进，日数已进入指纹。
         h = mix(h, residents.size());
         for (ResidentInfo r : residents) {
             h = mix(h, r.id());
             h = mix(h, r.cityId());
             h = mix(h, r.duty());
+            h = mix(h, r.job().ordinal());
         }
         // v9：快捷栏顺序变了要重发（否则用过一次栏位不动）
         h = mix(h, godRecents.size());
@@ -1296,12 +1316,12 @@ public final class SimSnapshot {
             out.writeInt(alliance.colorArgb());
         }
 
-        // v7：居民活跃集（放最后，老客户端/老服务端交界时也不影响前面的块）
+        // 居民抽样。职业与职责共用一个字节，保持居民行的大小。
         writeVarInt(out, residents.size());
         for (ResidentInfo r : residents) {
             writeVarInt(out, r.id());
             writeVarInt(out, r.cityId());
-            out.writeByte(r.duty());
+            out.writeByte((r.job().ordinal() << 4) | (r.duty() & 0x0F));
             out.writeFloat(r.x());
             out.writeFloat(r.z());
         }
@@ -1532,21 +1552,23 @@ public final class SimSnapshot {
             alliances.add(new AllianceInfo(readVarInt(in), readString(in), in.readInt()));
         }
 
-        // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
-        // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
+        // 只保留前 MAX 个，超出的行仍要消费，后面还有快捷栏等数据块。
         int residentCount = readVarInt(in);
-        if (residentCount < 0) {
+        if (residentCount < 0 || residentCount > MAX_BYTES / 11) {
             throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
         }
         int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
         List<ResidentInfo> residents = new ArrayList<>(residentKeep);
-        for (int i = 0; i < residentKeep; i++) {
+        for (int i = 0; i < residentCount; i++) {
             int id = readVarInt(in);
             int cityId = readVarInt(in);
-            byte duty = in.readByte();
+            int appearance = in.readUnsignedByte();
             float rx = in.readFloat();
             float rz = in.readFloat();
-            residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
+            if (i < residentKeep) {
+                residents.add(new ResidentInfo(id, cityId, (byte) (appearance & 0x0F), rx, rz,
+                        ResidentJob.decode(appearance >>> 4)));
+            }
         }
 
         int recentCount = readVarInt(in);

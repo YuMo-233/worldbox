@@ -253,8 +253,8 @@ public interface SimControl extends SimView {
     record Point(double x, double z) {
     }
 
-    /** 居民位置的只读投影：编号 / 所属城 / 职责 / 坐标。 */
-    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z) {
+    /** 居民抽样的只读投影：编号 / 所属城 / 职责 / 坐标 / 职业。 */
+    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job) {
     }
 
     /**
@@ -303,7 +303,7 @@ public interface SimControl extends SimView {
         List<ResidentPin> out = new ArrayList<>(spots.size());
         for (SandboxSim.ResidentSpot spot : spots) {
             Resident resident = spot.resident();
-            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z()));
+            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z(), resident.job));
         }
         return List.copyOf(out);
     }

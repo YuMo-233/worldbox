@@ -6,6 +6,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.Stance;
@@ -190,9 +191,9 @@ public class ResidentBehaviourGoal extends Goal {
             homeFar = this.resident.distanceToSqr(home.x(), this.resident.getY(), home.z())
                     > HOME_FAR_DISTANCE * HOME_FAR_DISTANCE;
         }
-        // 近似：职业非平民算「已有工作」；城存在就算「有空位可求职」。
+        // SEEK_WORK 也负责前往日常工位，儿童只在住处附近玩耍。
         boolean hasJob = this.resident.getDuty() != com.yumo233.worldbox.sim.ResidentDuty.CITIZEN;
-        boolean jobAvailable = city != null;
+        boolean jobAvailable = city != null && resident.getJob() != ResidentJob.CHILD;
         boolean hungry = this.hungerTicks >= HUNGER_THRESHOLD_TICKS;
         boolean inCombat = this.resident.getTarget() != null && this.resident.getTarget().isAlive();
         boolean hasUncancellableTask = this.resident.hasSimTask();
@@ -223,7 +224,11 @@ public class ResidentBehaviourGoal extends Goal {
             case WANDER -> {
                 // 随机移动：在城内随机挑一个点走过去（用 IDLE 的位移目标即可）。
                 this.brain.consumeMove();
-                stepRandomly(random);
+                if (city != null && resident.getJob() == ResidentJob.CHILD) {
+                    var door = home(sim, city);
+                    var yard = station(door);
+                    goTo(yard.x(), yard.z(), WALK_SPEED);
+                } else stepRandomly(random);
             }
             case GO_HOME -> {
                 if (city != null) {
@@ -233,7 +238,7 @@ public class ResidentBehaviourGoal extends Goal {
             }
             case SEEK_WORK -> {
                 if (city != null) {
-                    destination = station(sim.workAnchor(city));
+                    destination = station(workplace(sim, city));
                     goingToEat = false;
                     goTo(destination.x(), destination.z(), WALK_SPEED);
                 }
@@ -249,10 +254,40 @@ public class ResidentBehaviourGoal extends Goal {
         }
     }
 
+    private SimControl.Point workplace(SimControl sim, City city) {
+        int id = resident.getResidentId();
+        switch (resident.getJob()) {
+            case COOK: return sim.foodAnchor(city);
+            case MAGE: return new SimControl.Point(city.x + 0.5, city.z + 0.5);
+            case FARMER:
+                var plan = com.yumo233.worldbox.build.CityBuilder.planOf(resident.level().getServer(), city.id);
+                if (plan != null && !plan.farmSlots().isEmpty()) {
+                    var field = plan.farmSlots().get(Math.floorMod(id, plan.farmSlots().size()));
+                    return new SimControl.Point(field.minX() + field.width() / 2.0, field.minZ() - 1.5);
+                }
+                break;
+            case HUNTER:
+                double angle = id * 2.39996;
+                double radius = Math.min(20, city.territoryRadius());
+                return new SimControl.Point(city.x + Math.cos(angle) * radius, city.z + Math.sin(angle) * radius);
+            default: break;
+        }
+        return sim.workAnchor(city);
+    }
+
     private SimControl.Point home(SimControl sim, City city) {
         var plan = com.yumo233.worldbox.build.CityBuilder.planOf(resident.level().getServer(), city.id);
-        var house = ConstructionCrew.homeOf(plan, resident.getResidentId());
-        if (house == null) return sim.residentHomeAnchor(city, resident.getResidentId());
+        int id = resident.getResidentId();
+        if (resident.getJob() == ResidentJob.CHILD) {
+            var child = sim.resident(id);
+            if (child != null) {
+                var parent = sim.resident(child.parentA);
+                if (parent == null || parent.cityId != city.id) parent = sim.resident(child.parentB);
+                if (parent != null && parent.cityId == city.id) id = parent.id;
+            }
+        }
+        var house = ConstructionCrew.homeOf(plan, id);
+        if (house == null) return sim.residentHomeAnchor(city, id);
         return new SimControl.Point(house.doorX() + 0.5 + house.doorFacing().getStepX() * 2,
                 house.doorZ() + 0.5 + house.doorFacing().getStepZ() * 2);
     }

@@ -138,17 +138,28 @@ final class ResidentRoster {
             return;
         }
         int soldiers = Math.max(0, Math.min(city.troops, roster.size()));
-        applyDuties(inIdOrder(roster), soldiers);
+        applyDuties(inIdOrder(roster), soldiers, city);
     }
 
-    private void applyDuties(List<Resident> roster, int soldiers) {
+    private void applyDuties(List<Resident> roster, int soldiers, City city) {
         boolean changed = false;
         for (int i = 0; i < roster.size(); i++) {
-            ResidentDuty want = i < soldiers ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
+            Resident person = roster.get(i);
+            boolean conscript = soldiers > 0 && !person.childAt(state.day);
+            if (conscript) soldiers--;
+            ResidentDuty want = conscript ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
             if (roster.get(i).duty != want) {
                 roster.get(i).duty = want;
                 changed = true;
             }
+            var before = person.job;
+            person.assignJob(state.day, city.tier);
+            changed |= before != person.job;
+        }
+        // 外援计入总兵力，但不从本城幼儿中征召。反复同步不再扣减外援。
+        if (soldiers > 0) {
+            int adults = Math.min(city.troops, roster.size()) - soldiers;
+            city.troops = (int) Math.min(city.troops, adults + Math.max(0L, city.tributeDelta));
         }
         if (changed) this.state.nearby.invalidateResidentSample();
     }
@@ -225,14 +236,14 @@ final class ResidentRoster {
     }
 
     /**
-     * 全盘居民抽样：按城 id 升序，每座城取名册里 id 最小的 {@code perCity} 个人，总数不超过 {@code limit}。
+     * 全盘居民抽样：按城 id 升序，每座城优先展示各职业的 {@code perCity} 个人，总数不超过 {@code limit}。
      *
      * <p>给俯瞰段用。{@link #activeResidentSpots} 只认玩家周围 {@code ACTIVE_RADIUS} 格，镜头拉到正交俯瞰
      * 时画面覆盖整张盘、活跃集那圈外空无一人，读出来就是「整张地图只有中央一两个人」——
      * 那不是名册空了，是取数口径只取了身边。这里不做距离筛选：名册本身就是全量的，
      * 每座城抽一批人出来，俯瞰画面里才看得到一簇一簇的居民点。</p>
      *
-     * <p>取 id 最小的前 N 个（不是随机）：同一局里两次抽出来的是同一批人，快照指纹稳定，不会每帧抖。
+     * <p>每个职业先取一人，再按名册补齐：同一局里两次抽出来的是同一批人，快照指纹稳定，不会每帧抖。
      * 位置仍走 {@link ResidentPlacement}，跟活跃集同源。</p>
      */
     List<ResidentSpot> boardResidentSpots(int perCity, int limit) {
@@ -252,7 +263,7 @@ final class ResidentRoster {
                 continue;
             }
             int take = 0;
-            for (Resident resident : roster) {
+            for (Resident resident : sampleOccupations(roster, Math.min(perCity, limit - out.size()))) {
                 if (take >= perCity || out.size() >= limit) {
                     break;
                 }
@@ -262,6 +273,21 @@ final class ResidentRoster {
             }
         }
         return List.copyOf(out);
+    }
+
+    private static List<Resident> sampleOccupations(List<Resident> roster, int limit) {
+        if (roster.size() <= limit) return roster;
+        var sample = new ArrayList<Resident>(limit);
+        var seen = java.util.EnumSet.noneOf(com.yumo233.worldbox.sim.ResidentJob.class);
+        for (Resident r : roster) {
+            if (seen.add(r.job)) sample.add(r);
+            if (sample.size() == limit) return sample;
+        }
+        for (Resident r : roster) {
+            if (!sample.contains(r)) sample.add(r);
+            if (sample.size() == limit) break;
+        }
+        return sample;
     }
 
     private static boolean anyWithin(java.util.Collection<Spot> centers, double x, double z, double distanceSq) {
@@ -316,9 +342,13 @@ final class ResidentRoster {
                 if (!this.state.cities.containsKey(record.cityId())) {
                     continue; // 城没了的孤儿记录：名册里挂一个没人认领的城没有意义
                 }
-                this.state.residentsByCity.computeIfAbsent(record.cityId(), id -> new ArrayList<>())
-                        .add(new Resident(record.id(), record.cityId(), record.name(),
-                                ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay()));
+                Resident resident = new Resident(record.id(), record.cityId(), record.name(),
+                        ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay());
+                resident.parentA = record.parentA();
+                resident.parentB = record.parentB();
+                resident.lastBirthDay = record.lastBirthDay();
+                resident.assignJob(this.state.day, this.state.cities.get(record.cityId()).tier);
+                this.state.residentsByCity.computeIfAbsent(record.cityId(), id -> new ArrayList<>()).add(resident);
             }
         }
         // v3 老档、以及「v4 但某城名册空着」（手改档 / 空局）都从人口补齐；
@@ -345,6 +375,7 @@ final class ResidentRoster {
             long born = Math.max(0L, this.state.day - (serial % 20));
             roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, serial),
                     ResidentDuty.CITIZEN, born));
+            roster.getLast().assignJob(this.state.day, this.state.cities.get(cityId).tier);
         }
     }
 
@@ -363,9 +394,50 @@ final class ResidentRoster {
             int id = firstId + i;
             roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, id),
                     ResidentDuty.CITIZEN, this.state.day));
+            roster.getLast().assignJob(this.state.day, this.state.cities.get(cityId).tier);
         }
         this.state.nearby.invalidateResidentSample();
         syncPopulation(cityId);
+    }
+
+    /** 当日粮食和承载量只给名额。双亲必须在同城，直接亲属和同胞不能配对。 */
+    int births(City city, int places) {
+        var residents = state.residentsByCity.get(city.id);
+        if (places <= 0 || residents == null || residents.size() < 2) return 0;
+        int count = residents.size();
+        int start = Math.floorMod(state.day + city.id, count);
+        int born = 0;
+        Resident first = null;
+        for (int i = 0; i < count && born < places; i++) {
+            Resident next = residents.get((start + i) % count);
+            if (next.childAt(state.day) || next.hazardHealth <= 0
+                    || next.lastBirthDay >= 0 && state.day - next.lastBirthDay < Resident.BIRTH_INTERVAL) continue;
+            if (first == null || related(first, next)) {
+                first = next;
+                continue;
+            }
+            int id = reserveIds(1);
+            var child = new Resident(id, city.id, ResidentNames.name(config.seed(), city.id, id),
+                    ResidentDuty.CITIZEN, state.day);
+            child.parentA = first.id;
+            child.parentB = next.id;
+            child.assignJob(state.day, city.tier);
+            residents.add(child);
+            first.lastBirthDay = next.lastBirthDay = state.day;
+            first = null;
+            born++;
+        }
+        if (born > 0) {
+            state.nearby.invalidateResidentSample();
+            syncPopulation(city.id);
+        }
+        return born;
+    }
+
+    private static boolean related(Resident a, Resident b) {
+        return a.id == b.parentA || a.id == b.parentB || b.id == a.parentA || b.id == a.parentB
+                || a.parentA > 0 && (a.parentA == b.parentA || a.parentA == b.parentB
+                || a.parentB == b.parentA || a.parentB == b.parentB);
     }
 
     private int reserveIds(int count) {
@@ -436,7 +508,7 @@ final class ResidentRoster {
             List<Resident> byId = inIdOrder(roster);
             for (int i = byId.size() - 1; i >= garrison && candidates.size() < limit; i--) {
                 Resident resident = byId.get(i);
-                if (resident.duty == ResidentDuty.CITIZEN && resident.bornDay < this.state.day
+                if (resident.duty == ResidentDuty.CITIZEN && resident.bornDay < this.state.day && !resident.childAt(this.state.day)
                         && !protectedResident.test(resident.id)) {
                     candidates.addLast(resident);
                 }
@@ -478,9 +550,7 @@ final class ResidentRoster {
     }
 
     private static Resident withCity(Resident resident, int cityId) {
-        Resident moved = new Resident(resident.id, cityId, resident.name, resident.duty, resident.bornDay);
-        moved.hazardHealth = resident.hazardHealth;
-        return moved;
+        return resident.moveTo(cityId);
     }
 
     /** 人口只能由名册同步写：{@code population = max(1, 名册人数)}。 */

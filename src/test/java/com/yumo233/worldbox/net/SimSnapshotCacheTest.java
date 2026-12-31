@@ -15,6 +15,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.Stance;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -191,6 +192,28 @@ class SimSnapshotCacheTest {
         assertEquals(List.of(new SimSnapshot.CreatureInfo(true, 270, 250)), differentAnimal.creatures());
         assertNotEquals(bodies.signature(), differentAnimal.signature());
         assertSame(differentAnimal, cache.update(sim, movedCenters, SimSnapshot.PHASE_RUNNING, RECENTS));
+    }
+
+    @Test
+    void residentJobChangesRefreshCachedSnapshotAndSendWhilePaused() {
+        SandboxSim sim = board(20);
+        var state = new SimSyncService.ServerState();
+        var initial = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        var before = initial.residents().stream().filter(row -> row.duty() == 0).findFirst().orElseThrow();
+        state.forSend(FIRST, false, false, 100);
+        state.markSent(FIRST);
+
+        sim.resident(before.id()).job = ResidentJob.CHILD;
+        sim.nearby().invalidateResidentSample();
+        var updated = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertFalse(state.cache.assembled);
+        assertEquals(initial.day(), updated.day());
+        assertNotEquals(initial.signature(), updated.signature());
+        var sent = state.forSend(FIRST, false, false, 100);
+        var after = SimSnapshot.decode(sent.encode()).residents().stream()
+                .filter(row -> row.id() == before.id()).findFirst().orElseThrow();
+        assertEquals(new SimSnapshot.ResidentInfo(before.id(), before.cityId(), before.duty(),
+                before.x(), before.z(), ResidentJob.CHILD), after);
     }
 
     @Test

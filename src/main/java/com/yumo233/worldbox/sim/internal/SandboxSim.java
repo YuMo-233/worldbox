@@ -315,8 +315,8 @@ public final class SandboxSim implements SimView, SimControl {
     Resident moveRoyalResident(Resident incumbent, City from, City to) {
         List<Resident> fromRoster = this.state.residentsByCity.get(from.id);
         List<Resident> toRoster = this.state.residentsByCity.computeIfAbsent(to.id, ignored -> new ArrayList<>());
-        Resident moved = new Resident(incumbent.id, to.id, incumbent.name, ResidentDuty.CITIZEN, incumbent.bornDay);
-        moved.hazardHealth = incumbent.hazardHealth;
+        Resident moved = incumbent.moveTo(to.id);
+        moved.duty = ResidentDuty.CITIZEN;
         fromRoster.remove(incumbent);
         toRoster.add(moved);
         toRoster.sort(Comparator.comparingInt(resident -> resident.id));

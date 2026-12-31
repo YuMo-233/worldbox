@@ -28,6 +28,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
+import com.yumo233.worldbox.sim.ResidentJob;
 
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -49,15 +50,15 @@ import net.neoforged.neoforge.client.event.RegisterShadersEvent;
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentSprites {
-    /** 与 ResidentRenderer.Builder.quad 相同的 0..64 UV；锚点 (10,23)，一人高 21 像素。 */
+    /** 与 ResidentRenderer.Builder.quad 相同的 0..64 UV；含帽饰留白，身体仍高 21 像素。 */
     public record Tile(ResourceLocation texture, float u0, float v0, float u1, float v1) {}
 
-    private record Look(ResourceLocation source, boolean slim, boolean bone, boolean armored,
+    private record Look(ResourceLocation source, boolean slim, boolean bone, ResidentJob outfit, ResidentSpriteArt.Era era,
                         AbstractTexture registered) {}
 
 
-    private static final int MAX_SHEETS = 32;
-    private static final Map<Look, Sheet> SHEETS = new LinkedHashMap<>(32, 0.75f, true);
+    private static final int MAX_SHEETS = 96;
+    private static final Map<Look, Sheet> SHEETS = new LinkedHashMap<>(MAX_SHEETS, 0.75f, true);
     private static final Map<Integer, ResidentMotion> MOTIONS = new HashMap<>();
     private static final Map<UUID, Binding> OWNERS = new HashMap<>();
     private static final float[] BASIS = new float[4];
@@ -213,15 +214,17 @@ public final class ResidentSprites {
         }
     }
 
-    public static Tile frame(int id, double x, double z, ResourceLocation texture, boolean slim,
-                             boolean skeleton, boolean armored, AbstractResident entity, float partialTick) {
+    static Tile frame(int id, double x, double z, ResourceLocation texture, boolean slim, boolean skeleton,
+                      ResidentJob job, ResidentSpriteArt.Era era, AbstractResident entity, float partialTick) {
         ResidentMotion motion = MOTIONS.computeIfAbsent(id, key -> new ResidentMotion());
         var signals = entity != null && entity.getResidentId() == id ? signals(entity, partialTick)
                 : ResidentMotion.Signals.NONE;
         var pose = motion.sample(id, tick, x, z, BASIS[0], BASIS[1], signals);
         var manager = Minecraft.getInstance().getTextureManager();
         AbstractTexture live = manager.getTexture(texture, null);
-        Look key = new Look(texture, slim, skeleton, armored,
+        // 幼儿只缩放四边形，共用平民的图集。
+        ResidentJob outfit = job == ResidentJob.CHILD ? ResidentJob.NONE : job;
+        Look key = new Look(texture, slim, skeleton, outfit, era,
                 live instanceof DynamicTexture || live instanceof HttpTexture ? live : null);
         Sheet sheet = SHEETS.get(key);
         if (sheet == null) {
@@ -336,8 +339,8 @@ public final class ResidentSprites {
             }
         }
         if (pixels == null) return null;
-        return new ResidentSpriteArt(pixels, look.slim, look.bone, look.armored,
-                look.source.equals(RaceProfile.ZOMBIE.texture())).bake();
+        return new ResidentSpriteArt(pixels, look.slim, look.bone, look.source.equals(RaceProfile.ZOMBIE.texture()),
+                look.outfit, look.era).bake();
     }
 
     private static InputStream open(Look look, ResourceManager resources) throws IOException, ReflectiveOperationException {

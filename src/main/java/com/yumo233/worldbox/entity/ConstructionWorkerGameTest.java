@@ -19,10 +19,25 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public final class ConstructionWorkerGameTest {
     private ConstructionWorkerGameTest() {}
 
+    @GameTest(template = "empty", timeoutTicks = 80, batch = "resident_age")
+    public static void childhood_blocks_construction_until_adulthood(GameTestHelper helper) {
+        var person = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), helper.getLevel());
+        person.setResidentId(502);
+        person.setCityId(1);
+        person.setOutfit(com.yumo233.worldbox.sim.ResidentJob.CHILD, 1);
+        helper.assertTrue(!person.canWorkConstruction() && Math.abs(person.getScale() - 0.62f) < 0.01,
+                "幼儿体型和施工限制应同时生效");
+        person.setOutfit(com.yumo233.worldbox.sim.ResidentJob.BUILDER, 3);
+        helper.assertTrue(person.canWorkConstruction() && person.getScale() == 1f && person.getCivilizationTier() == 3,
+                "成年后应恢复体型并获得本城工种");
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", timeoutTicks = 200, batch = "two_home_crews")
     public static void two_crews_wait_for_bystanders(GameTestHelper helper) {
         var level = com.yumo233.worldbox.gametest.SandboxLevelFixture.get(helper.getLevel().getServer());
-        int center = SandboxParams.get().size() / 2;
+        // 固定在同一强载区块内部，避免第一个工人站在西侧未激活区块。
+        int center = 256 + 5;
         int chunk = center >> 4;
         boolean force = level.setChunkForced(chunk, chunk, true);
         level.getChunk(chunk, chunk);

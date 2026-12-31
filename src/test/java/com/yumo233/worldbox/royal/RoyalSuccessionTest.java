@@ -204,8 +204,13 @@ class RoyalSuccessionTest {
         for (int day = 0; day < 2; day++) {
             city.tributeDelta = city.population * 2;
             sim.tick();
-            assertTrue(city.troops >= city.population);
-            assertTrue(sim.residentsOf(capital).stream().allMatch(resident -> resident.duty == ResidentDuty.SOLDIER));
+            var people = sim.residentsOf(capital);
+            assertTrue(people.stream().anyMatch(r -> r.childAt(sim.day())));
+            assertTrue(city.troops >= city.population, "朝贡外援仍计入总兵力");
+            assertEquals(people.stream().filter(r -> !r.childAt(sim.day())).count(),
+                    people.stream().filter(r -> r.duty == ResidentDuty.SOLDIER).count());
+            assertTrue(people.stream().allMatch(r -> r.duty == (r.childAt(sim.day())
+                    ? ResidentDuty.CITIZEN : ResidentDuty.SOLDIER)));
         }
         assertEquals(1, royalEvents(sim).size());
         SimEvent vacancy = royalEvents(sim).getFirst();

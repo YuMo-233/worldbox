@@ -456,7 +456,7 @@ public final class SimSyncService {
         List<SimSnapshot.ResidentInfo> out = new ArrayList<>(spots.size());
         for (SimControl.ResidentPin spot : spots) {
             out.add(new SimSnapshot.ResidentInfo(spot.residentId(), spot.cityId(),
-                    (byte) spot.duty().ordinal(), (float) spot.x(), (float) spot.z()));
+                    (byte) spot.duty().ordinal(), (float) spot.x(), (float) spot.z(), spot.job()));
         }
         return List.copyOf(out);
     }

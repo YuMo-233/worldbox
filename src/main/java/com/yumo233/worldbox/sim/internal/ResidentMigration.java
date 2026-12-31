@@ -113,7 +113,7 @@ final class ResidentMigration {
         return Math.min(CITY_DAILY_LIMIT, Math.max(people, excess));
     }
 
-    private static boolean disasterDamage(SandboxSim sim, City city) {
+    static boolean disasterDamage(SandboxSim sim, City city) {
         // 涝损已经记在城墙中，正在燃烧的城可由现有地表探针识别。
         if (GrainRelief.hasWallDamage(city)) {
             return true;

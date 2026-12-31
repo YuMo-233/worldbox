@@ -459,7 +459,7 @@ final class SimStateCodec {
             for (Resident resident : roster) {
                 residentRecords.add(new SimStateRecord.ResidentRecord(
                         resident.id, resident.cityId, resident.name, resident.duty.ordinal(),
-                        resident.bornDay));
+                        resident.bornDay, resident.parentA, resident.parentB, resident.lastBirthDay));
             }
         }
         SimStateRecord state = new SimStateRecord(

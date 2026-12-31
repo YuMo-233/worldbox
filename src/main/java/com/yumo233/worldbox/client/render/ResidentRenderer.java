@@ -44,7 +44,7 @@ import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
-import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -279,7 +279,8 @@ public final class ResidentRenderer {
             if (Math.sqrt(dx * dx + dz * dz) < lastNearRadius) {
                 continue;
             }
-            ANCHOR_PROBE.set(feet.x() + mid * basis[2], feet.y(), feet.z() + mid * basis[3], 1.0f);
+            float scaledMid = mid * ResidentSpriteArt.scale(v.look.job);
+            ANCHOR_PROBE.set(feet.x() + scaledMid * basis[2], feet.y(), feet.z() + scaledMid * basis[3], 1.0f);
             ANCHOR_PROBE.mul(LAST_MODEL_VIEW).mul(LAST_PROJECTION);
             float w = ANCHOR_PROBE.w;
             if (w <= 1.0e-4f) {
@@ -619,15 +620,18 @@ public final class ResidentRenderer {
         for (ResidentSpritePositions.Entry entry : frame.roster().values()) {
             SimSnapshot.ResidentInfo resident = entry.resident();
             if (represented.contains(resident.id())) continue;
+            CityLook city = lookByCity.get(resident.cityId());
             var live = frame.live().get(resident.id());
             if (live != null && live.entity().getCityId() == resident.cityId()) {
-                if (!NATIVE_DRAWN.containsKey(live.entity().getId())) out.add(entityView(resident.id(), live));
+                if (!NATIVE_DRAWN.containsKey(live.entity().getId())) {
+                    int tier = city == null ? live.entity().getCivilizationTier() : city.tier;
+                    out.add(entityView(resident.id(), live, resident.job(), tier));
+                }
                 continue;
             }
-            CityLook city = lookByCity.get(resident.cityId());
             if (city != null && entry.path() != null) {
                 out.add(new View(resident.id(), resident.cityId(), entry.path(),
-                        city.forResident(resident.id(), resident.duty() == ResidentDuty.SOLDIER.ordinal()), null));
+                        city.forResident(resident.id(), resident.job()), null));
             }
         }
         entityViewCount = 0;
@@ -635,7 +639,10 @@ public final class ResidentRenderer {
             int entityId = entry.getValue().entity().getId();
             if (frame.roster().containsKey(entry.getKey()) || represented.contains(entry.getKey())
                     || NATIVE_DRAWN.containsKey(entityId)) continue;
-            out.add(entityView(entry.getKey(), entry.getValue()));
+            var live = entry.getValue();
+            AbstractResident resident = live.entity();
+            ResidentJob job = SimSnapshot.ResidentInfo.appearanceJob(resident.getDuty(), resident.getJob());
+            out.add(entityView(entry.getKey(), live, job, resident.getCivilizationTier()));
             entityViewCount++;
         }
         skinTotalPlayer = 0;
@@ -645,10 +652,9 @@ public final class ResidentRenderer {
         if (!java.util.Arrays.equals(views, next)) views = next;
     }
 
-    private static View entityView(int id, ResidentSpritePositions.Live live) {
+    private static View entityView(int id, ResidentSpritePositions.Live live, ResidentJob job, int tier) {
         AbstractResident resident = live.entity();
-        Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid())
-                .forResident(id, resident.getDuty() == ResidentDuty.SOLDIER);
+        Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid(), tier).forResident(id, job);
         return new View(id, resident.getCityId(), live.path(), look, resident);
     }
 
@@ -657,23 +663,25 @@ public final class ResidentRenderer {
         for (SimSnapshot.CityInfo city : snapshot.cities()) {
             SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
             RaceProfile race = polity == null ? RaceProfile.HUMAN : RaceProfile.byKey(polity.race());
-            out.put(city.id(), new CityLook(race, polity == null ? "" : polity.playerUuid()));
+            out.put(city.id(), new CityLook(race, polity == null ? "" : polity.playerUuid(), city.tier()));
         }
         return out;
     }
 
     /** 同城的属主皮肤只查一次，离线居民用和近景相同的名册编号。 */
-    private record CityLook(RaceProfile race, ResidentSkin.Skin owner) {
-        CityLook(RaceProfile race, String uuid) {
-            this(race, race.usesPlayerSkin() && !ResidentSkin.usesFallback(uuid) ? ResidentSprites.boundSkin(uuid) : null);
+    private record CityLook(RaceProfile race, ResidentSkin.Skin owner, int tier) {
+        CityLook(RaceProfile race, String uuid, int tier) {
+            this(race, race.usesPlayerSkin() && !ResidentSkin.usesFallback(uuid) ? ResidentSprites.boundSkin(uuid) : null,
+                    tier);
         }
 
-        Look forResident(int id, boolean armored) {
+        Look forResident(int id, ResidentJob job) {
+            var era = ResidentSpriteArt.Era.forTier(tier);
             if (!race.usesPlayerSkin()) {
-                return new Look(race.texture(), false, race == RaceProfile.SKELETON, armored, false);
+                return new Look(race.texture(), false, race == RaceProfile.SKELETON, false, job, era);
             }
             ResidentSkin.Skin skin = owner != null ? owner : ResidentSkin.forResident("", id);
-            return new Look(skin.texture(), skin.slim(), false, armored, skin.real());
+            return new Look(skin.texture(), skin.slim(), false, skin.real(), job, era);
         }
     }
 
@@ -698,7 +706,7 @@ public final class ResidentRenderer {
             if (clip.w <= 0.0f || Math.abs(clip.x) > clip.w * 1.15f || Math.abs(clip.y) > clip.w * 1.15f) continue;
             Look look = view.look;
             tiles[i] = ResidentSprites.frame(view.id, feet.x(), feet.z(), look.texture, look.slim,
-                    look.skeleton, look.armored, view.entity, positions.partialTick());
+                    look.skeleton, look.job, look.era, view.entity, positions.partialTick());
         }
         if (batchedForIris == forIris && batchedViews == views && java.util.Arrays.equals(batchedTiles, tiles)) return;
         rebuildBatches(tiles, forIris);
@@ -715,9 +723,11 @@ public final class ResidentRenderer {
             if (tile == null) {
                 drawParts(view, builders, forIris);
             } else {
-                float p = PERSON_HEIGHT / 21.0f;
+                float p = PERSON_HEIGHT / 21.0f * ResidentSpriteArt.scale(view.look.job);
+                // 投影下限按成人计算，幼儿在俯瞰放大时仍保留身高差。
                 builders.computeIfAbsent(tile.texture(), texture -> new Builder(texture, forIris)).quad(view.path, view.entity != null,
-                        -10 * p, 10 * p, -p, 23 * p, tile.u0(), tile.v0(), tile.u1(), tile.v1(), PERSON_HEIGHT);
+                        -10 * p, 10 * p, -p, (ResidentSpriteArt.HEIGHT - 1) * p,
+                        tile.u0(), tile.v0(), tile.u1(), tile.v1(), PERSON_HEIGHT);
             }
         }
         List<Batch> next = new ArrayList<>(builders.size());
@@ -741,28 +751,30 @@ public final class ResidentRenderer {
     /** 一个人的纸片：往对应贴图的批里塞若干正面四边形（原版皮肤 UV 布局）。 */
     private static void drawParts(View view, Map<ResourceLocation, Builder> builders, boolean forIris) {
         Look look = view.look;
-        float blocks = PERSON_HEIGHT;
+        float s = ResidentSpriteArt.scale(look.job);
+        boolean live = view.entity != null;
+        boolean armored = look.job == ResidentJob.WARRIOR && look.era != ResidentSpriteArt.Era.HIDE;
         Builder skin = builders.computeIfAbsent(look.texture, texture -> new Builder(texture, forIris));
-        skin.quad(view.path, view.entity != null, -0.25f, 0.25f, 1.30f, 1.80f, 8, 8, 16, 16, blocks);
-        Builder body = look.armored ? builders.computeIfAbsent(IRON_LAYER_1, texture -> new Builder(texture, forIris)) : skin;
-        Builder legs = look.armored ? builders.computeIfAbsent(IRON_LAYER_2, texture -> new Builder(texture, forIris)) : skin;
-        body.quad(view.path, view.entity != null, -0.25f, 0.25f, 0.65f, 1.35f, 20, 20, 28, 32, blocks);
-        boolean bone = look.skeleton && !look.armored;
-        int arm = bone ? 2 : look.slim && !look.armored ? 3 : 4;
+        skin.quad(view.path, live, -0.25f * s, 0.25f * s, 1.30f * s, 1.80f * s, 8, 8, 16, 16, PERSON_HEIGHT);
+        Builder body = armored ? builders.computeIfAbsent(IRON_LAYER_1, texture -> new Builder(texture, forIris)) : skin;
+        Builder legs = armored ? builders.computeIfAbsent(IRON_LAYER_2, texture -> new Builder(texture, forIris)) : skin;
+        body.quad(view.path, live, -0.25f * s, 0.25f * s, 0.65f * s, 1.35f * s, 20, 20, 28, 32, PERSON_HEIGHT);
+        boolean bone = look.skeleton && !armored;
+        int arm = bone ? 2 : look.slim && !armored ? 3 : 4;
         int leg = bone ? 2 : 4;
         int armU = bone ? 42 : 44;
         int limbV = bone ? 18 : 20;
         float cuff = 0.25f + arm * 0.05f;
         float boot = 0.02f + leg * 0.055f;
-        body.quad(view.path, view.entity != null, -cuff, -0.25f, 0.65f, 1.35f, armU, limbV, armU + arm, limbV + 12, blocks);
-        legs.quad(view.path, view.entity != null, -boot, -0.02f, 0, 0.70f, leg, limbV, leg * 2, limbV + 12, blocks);
-        if (look.skeleton || look.armored) {
+        body.quad(view.path, live, -cuff * s, -0.25f * s, 0.65f * s, 1.35f * s, armU, limbV, armU + arm, limbV + 12, PERSON_HEIGHT);
+        legs.quad(view.path, live, -boot * s, -0.02f * s, 0, 0.70f * s, leg, limbV, leg * 2, limbV + 12, PERSON_HEIGHT);
+        if (look.skeleton || armored) {
             // 32 像素高的经典贴图左右肢共用同一个区域。
-            body.quad(view.path, view.entity != null, 0.25f, cuff, 0.65f, 1.35f, armU + arm, limbV, armU, limbV + 12, blocks);
-            legs.quad(view.path, view.entity != null, 0.02f, boot, 0, 0.70f, leg * 2, limbV, leg, limbV + 12, blocks);
+            body.quad(view.path, live, 0.25f * s, cuff * s, 0.65f * s, 1.35f * s, armU + arm, limbV, armU, limbV + 12, PERSON_HEIGHT);
+            legs.quad(view.path, live, 0.02f * s, boot * s, 0, 0.70f * s, leg * 2, limbV, leg, limbV + 12, PERSON_HEIGHT);
         } else {
-            body.quad(view.path, view.entity != null, 0.25f, cuff, 0.65f, 1.35f, 36, 52, 36 + arm, 64, blocks);
-            legs.quad(view.path, view.entity != null, 0.02f, boot, 0, 0.70f, 20, 52, 24, 64, blocks);
+            body.quad(view.path, live, 0.25f * s, cuff * s, 0.65f * s, 1.35f * s, 36, 52, 36 + arm, 64, PERSON_HEIGHT);
+            legs.quad(view.path, live, 0.02f * s, boot * s, 0, 0.70f * s, 20, 52, 24, 64, PERSON_HEIGHT);
         }
     }
 
@@ -822,7 +834,8 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 数据结构
 
-    private record Look(ResourceLocation texture, boolean slim, boolean skeleton, boolean armored, boolean playerSkin) {}
+    private record Look(ResourceLocation texture, boolean slim, boolean skeleton, boolean playerSkin,
+                        ResidentJob job, ResidentSpriteArt.Era era) {}
     private record View(int id, int cityId, SpriteMotion.Path path, Look look, AbstractResident entity) {
         SpriteMotion.Point at(ResidentSpritePositions.Frame frame) {
             return frame.feet(path, entity != null);

@@ -3,6 +3,7 @@ package com.yumo233.worldbox.entity;
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.ResidentNameplate;
 import com.yumo233.worldbox.sim.SimControl;
 
@@ -59,6 +60,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     private static final EntityDataAccessor<String> DATA_RESIDENT_NAME =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     /** 短时施工状态，只同步给客户端渲染，不写入居民存档或模拟库存。 */
+    private static final EntityDataAccessor<Integer> DATA_OUTFIT =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_CONSTRUCTION_BLOCK =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
 
@@ -112,6 +115,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         builder.define(DATA_OWNER_UUID, "");
         builder.define(DATA_RESIDENT_NAME, "");
         builder.define(DATA_CONSTRUCTION_BLOCK, 0);
+        builder.define(DATA_OUTFIT, 0);
     }
 
     @Override
@@ -124,6 +128,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         this.setResidentId(tag.getInt(TAG_RESIDENT_ID));
         this.setCityId(tag.getInt(TAG_CITY_ID));
         this.setDuty(parseDuty(tag.getString(TAG_DUTY)));
+        setOutfit(ResidentJob.decode(tag.getInt("job")), tag.getInt("cityTier"));
         // 老档没有 raceKey 时保留子类构造器写进去的默认值，别写成空串。
         if (tag.contains(TAG_RACE_KEY)) {
             this.setRaceKey(tag.getString(TAG_RACE_KEY));
@@ -140,6 +145,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         tag.putInt(TAG_RESIDENT_ID, this.getResidentId());
         tag.putInt(TAG_CITY_ID, this.getCityId());
         tag.putString(TAG_DUTY, this.getDuty().name());
+        tag.putInt("job", getJob().ordinal());
+        tag.putInt("cityTier", getCivilizationTier());
         tag.putString(TAG_RACE_KEY, this.getRaceKey());
         tag.putString(TAG_OWNER_UUID, this.getOwnerUuid());
         tag.putString(TAG_RESIDENT_NAME, this.getResidentName());
@@ -161,6 +168,28 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public void setCityId(int cityId) {
         this.entityData.set(DATA_CITY_ID, cityId);
+    }
+
+    public ResidentJob getJob() {
+        return switch (getDuty()) {
+            case SOLDIER -> ResidentJob.WARRIOR;
+            case KING, LEADER -> ResidentJob.NONE;
+            case CITIZEN -> ResidentJob.decode(entityData.get(DATA_OUTFIT) & 255);
+        };
+    }
+
+    public int getCivilizationTier() { return 1 + (entityData.get(DATA_OUTFIT) >>> 8); }
+
+    void setOutfit(ResidentJob job, int tier) {
+        int outfit = ((Math.clamp(tier, 1, 4) - 1) << 8) | job.ordinal();
+        if (entityData.get(DATA_OUTFIT) == outfit) return;
+        boolean wasChild = (entityData.get(DATA_OUTFIT) & 255) == ResidentJob.CHILD.ordinal();
+        entityData.set(DATA_OUTFIT, outfit);
+        boolean small = job == ResidentJob.CHILD;
+        if (wasChild != small && getAttribute(Attributes.SCALE) != null) {
+            getAttribute(Attributes.SCALE).setBaseValue(small ? 0.62 : 1.0);
+            refreshDimensions();
+        }
     }
 
     public ResidentDuty getDuty() {
@@ -308,7 +337,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     boolean canWorkConstruction() {
         return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
-                && getDuty() == ResidentDuty.CITIZEN && getTarget() == null && tickCount >= constructionInterruptedUntil;
+                && getDuty() == ResidentDuty.CITIZEN && getJob() != ResidentJob.CHILD && getTarget() == null && tickCount >= constructionInterruptedUntil;
     }
 
     void setConstructionDestination(BlockPos feet) {
