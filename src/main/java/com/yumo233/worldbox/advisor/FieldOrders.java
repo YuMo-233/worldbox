@@ -36,7 +36,9 @@ final class FieldOrders {
         }
         boolean question = QUESTION.matcher(words).find();
         boolean field = FIELD.matcher(words).find();
-        if (field && REPORT.matcher(words).find() && !DISPATCH_VERB.matcher(words).find()) {
+        if (field && (words.contains("小队") || words.contains("侦察") || words.contains("巡逻")
+                || words.contains("野外") || ARMY_ID.matcher(words).find())
+                && REPORT.matcher(words).find() && !DISPATCH_VERB.matcher(words).find()) {
             int id = armyId(words, snapshot, self);
             return new CounselOrders.Draft("查看野外小队回报", "从沙盘读取小队的实际状态和现场见闻。",
                     AiActionService.KIND_FIELD_REPORT, List.of(Integer.toString(id)), true);

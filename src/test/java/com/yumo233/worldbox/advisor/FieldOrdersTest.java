@@ -20,6 +20,7 @@ class FieldOrdersTest {
         assertEquals(AiActionService.KIND_FIELD_DISPATCH, direct.kind());
         assertEquals(List.of(Integer.toString(fixture.home()), "PATROL", "68", "64", "2"), direct.args());
         var question = FieldOrders.resolve("能不能从南城派两个人去 (68,64) 巡逻？", fixture.snapshot(), fixture.self(), 0);
+        assertNull(FieldOrders.resolve("汇报林地城址的实际坐标和陆路", fixture.snapshot(), fixture.self(), 0));
         assertFalse(question.direct());
         assertEquals(direct.args(), question.args());
     }

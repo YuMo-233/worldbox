@@ -10,6 +10,29 @@ class AdvisorTurnTest {
     private final PlanConfirm.Orders settle = new PlanConfirm.Orders(List.of(
             new PlanConfirm.Orders.Spec(AiActionService.KIND_SETTLE, List.of("164", "128"))), "开拓");
 
+    @Test void enforceUpperBoundOnlyForExplicitScenarios() {
+        String question = "假设11名守军，开拓队出发后还剩多少？";
+        String range = "最多剩约6-7名守军";
+        assertTrue(TurnBrief.verifyReply(question, range).contains("最多剩 6 名守军"));
+        assertEquals(range, TurnBrief.verifyReply("当前城防？", range));
+        assertEquals("最多剩6名守军", TurnBrief.verifyReply(question, "最多剩6名守军"));
+    }
+
+    @Test void reportingTheReceiptDoesNotTurnAnOrderIntoAdvice() {
+        assertEquals(AdvisorTurn.Mode.ACT, AdvisorTurn.mode("把我首都Dev城现在的城策改成守城，立刻办，按实际回执告诉我。"));
+        assertEquals(AdvisorTurn.Mode.ASK, AdvisorTurn.mode("只查城策，按实际回执告诉我。"));
+        assertEquals(AdvisorTurn.Mode.ASK, AdvisorTurn.mode("告诉我该不该改成扩张？"));
+        assertTrue(AdvisorTurn.verifyUnconfirmed("已下达命令：改为扩张").contains("不能确认"));
+        assertEquals("建议改为扩张", AdvisorTurn.verifyUnconfirmed("建议改为扩张"));
+        assertTrue(TurnBrief.escortBrief(8).contains("最多剩 3 名守军"));
+        assertTrue(TurnBrief.escortBrief(8).contains("总人口门槛 50 人，驻军门槛至少 8 名"));
+        assertTrue(TurnBrief.escortBrief(2).contains("护卫不足"));
+        assertTrue(TurnBrief.escortBrief(6).contains("还差 2 人，禁止派队"));
+        assertTrue(TurnBrief.scenario("假设有8名守军，能派开拓队吗？").contains("最多剩 3"));
+        assertTrue(TurnBrief.scenario("假设驻军11人，分城后呢？").contains("最多剩 6"));
+        assertTrue(TurnBrief.scenario("现在有几名守军，能派开拓队吗？").isEmpty());
+    }
+
     @Test void forestRequestIsAnOrderNotASequence() {
         String request = "帮我扩张找最近的森林建一个城市然后方便砍树";
         var turn = new AdvisorTurn(scope, request);

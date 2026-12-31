@@ -27,9 +27,19 @@ final class AdvisorTurn {
         if (text.startsWith("/plan") || text.contains("计划模式") || text.contains("先做计划")
                 || text.contains("先给我方案") || text.contains("先拟计划") || text.contains("先规划") || text.contains("先出计划") || text.contains("先给我计划")
                 || text.contains("只做计划") || text.contains("先出方案")) return Mode.PLAN;
+        // 单独要求照实反馈不改变前面的命令。保留所有疑问、否定和条件。
+        text = text.replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。！!]*$", "");
         if (RealmDirective.isConsultation(text) || text.contains("先看看") || text.contains("只查")
                 || text.contains("先别执行") || text.contains("不要执行")) return Mode.ASK;
         return Mode.ACT;
+    }
+
+    private static final java.util.regex.Pattern CLAIM = java.util.regex.Pattern.compile(
+            "(?:已(?:经)?|刚刚|现已|成功)(?:为您|替您|帮您|将|把|正式|成功|向|给|完成|立即|按令|按您的要求|按要求|照办|我方|为你|经)*.{0,16}(?:下达|下令|派出|派遣|发兵|调派|调动|改为|改成|调整为|切换|设置|设为|更改|修改|执行|宣战|发出命令|提交命令|办妥)|(?:命令|指令|城策)(?:已|已经)(?:执行|下达|生效|变更)");
+
+    static String verifyUnconfirmed(String reply) {
+        String plain = reply.replace("*", "").replace(" ", "");
+        return CLAIM.matcher(plain).find() ? "本轮没有取得下令回执，不能确认已执行。请先核对现状。" : reply;
     }
 
     static boolean accept(String words) {

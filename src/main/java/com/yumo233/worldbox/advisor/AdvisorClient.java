@@ -158,6 +158,9 @@ public final class AdvisorClient {
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setStrictToolResults(true);
+        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.SET_CITY_POLICY,
+                AdvisorTools.SETTLE, AdvisorTools.ORDER_ARMY, AdvisorTools.POLITY_ATTACK, AdvisorTools.SEND_MAIL),
+                (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
         YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
@@ -339,6 +342,8 @@ public final class AdvisorClient {
     private static String contextText(String question) {
         SimSnapshot snapshot = SimClientState.snapshot();
         int self = resolveSelfPolity(snapshot);
+        String scenario = TurnBrief.scenario(question);
+        if (!scenario.isEmpty()) return scenario;
         String world = AdvisorContext.build(snapshot, self, AdvisorClient::eventText);
         if (snapshot != null) {
             String brief = TurnBrief.describe(snapshot, self, question, SimClientState.selectedKind(), SimClientState.selectedId());
@@ -353,6 +358,7 @@ public final class AdvisorClient {
                     + "ACT 直接办理单次建城、单城即时城策，批量、延迟、军事和外交由工具自动出卡。"
                     + "查林地用 query_world(scope=woodland)，要找森林建城直接 settle(target=woodland)，不要编坐标。"
                     + "普通工具返回结果后继续完成任务。动作失败就说明具体障碍，不重复调用，不要自行请求确认。"
+                    + "明确要求实行某城策时必须调用 set_city_policy，绝不以文字代替下令。未调动作工具不能报成功。"
                     + "改城策用 set_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
                     + "在这里建城用 settle 提交地图标记坐标；王国出征用 order_polity_attack，点明军号才用 order_army。"
                     + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
