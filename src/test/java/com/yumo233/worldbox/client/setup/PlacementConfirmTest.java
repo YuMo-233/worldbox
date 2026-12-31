@@ -16,6 +16,23 @@ import org.junit.jupiter.api.Test;
  */
 class PlacementConfirmTest {
 
+    @Test
+    void onlyAnotherAimedClickOnTheSameLegalBlockConfirms() {
+        assertFalse(PlacementConfirm.repeatConfirms(true, 8, 9, true));
+        PlacementConfirm.click(8, 9, true);
+        assertFalse(PlacementConfirm.repeatConfirms(false, 8, 9, true));
+        assertFalse(PlacementConfirm.repeatConfirms(true, 9, 9, true));
+        assertFalse(PlacementConfirm.repeatConfirms(true, 8, 10, true));
+        assertFalse(PlacementConfirm.repeatConfirms(true, 8, 9, false));
+        assertTrue(PlacementConfirm.repeatConfirms(true, 8, 9, true));
+        assertTrue(PlacementConfirm.confirm());
+        assertFalse(PlacementConfirm.repeatConfirms(true, 8, 9, true));
+        PlacementConfirm.click(9, 9, false);
+        assertFalse(PlacementConfirm.repeatConfirms(true, 9, 9, true));
+        PlacementConfirm.cancel();
+        assertFalse(PlacementConfirm.repeatConfirms(true, 9, 9, true));
+    }
+
     private final AtomicInteger tribes = new AtomicInteger();
 
     @BeforeEach

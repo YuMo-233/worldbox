@@ -37,6 +37,9 @@ public final class PlacementInjectHook {
         if (ViewTransition.active()) {
             return true;
         }
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && PlacementInput.placementActive(minecraft)) {
+            return PlacementInput.handleClick(guiX, guiY, button);
+        }
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             // 工具选中时右键放下，其他按钮交回已有处理器。
             return GodAim.tap(minecraft, guiX, guiY, button);

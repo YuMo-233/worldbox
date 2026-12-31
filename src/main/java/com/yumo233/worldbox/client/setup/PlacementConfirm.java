@@ -1,11 +1,11 @@
 package com.yumo233.worldbox.client.setup;
 
 /**
- * 放营地的二次确认状态机（ADR 0021）：<b>左键单击只移动预览框，点「确定」才建部落</b>。
+ * 放营地的二次确认状态机（ADR 0021）：自由鼠标点确定，准星模式再点同一方块确认。
  *
  * <p>纯状态，不引用任何 {@code net.minecraft} 类，JUnit 直接驱动。真正的发包在
  * {@link PlacementInput#confirmPending()}：只有 {@link #confirm()} 返回 {@code true}
- * 那一次才会发 {@code PlaceTribePayload}，单击路径上没有任何网络出口。</p>
+ * 那一次才会发 {@code PlaceTribePayload}，重新选点不会发包。</p>
  *
  * <pre>
  *   IDLE --单击(任何悬停格)--> PREVIEW（落点=单击格，合法性随行）
@@ -51,6 +51,11 @@ public final class PlacementConfirm {
     /** 预览落点当前合不合法（非法也能预览，但不能确定）。 */
     public static boolean legal() {
         return legal;
+    }
+
+    /** 比较实际方块坐标，同一可建栅格内的相邻方块仍是不同落点。 */
+    static boolean repeatConfirms(boolean grabbed, int hitX, int hitZ, boolean stillLegal) {
+        return grabbed && previewing() && legal && stillLegal && x == hitX && z == hitZ;
     }
 
     public static long revision() {

@@ -104,7 +104,8 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
-            if (left && PlacementInput.placementActive(minecraft)) {
+            if ((left || (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_RIGHT && minecraft.mouseHandler.isMouseGrabbed()))
+                    && PlacementInput.placementActive(minecraft)) {
                 reset();
                 return;
             }
@@ -155,10 +156,10 @@ public final class SandboxInputHandler {
             // Item 372：日志拖动把手松手 —— 落到最后指针位置并落盘记住，不交给相机手势。
             if (EventLogPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
                 EventLogPanel.moveDrag(
-                        CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
+                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
                 EventLogPanel.endDrag();
                 event.setCanceled(true);
                 return;
@@ -166,10 +167,10 @@ public final class SandboxInputHandler {
             // Item 372 评论 e4958：选中面板把手松手。
             if (SelectionPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
                 SelectionPanel.moveDrag(
-                        CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
+                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
                 SelectionPanel.endDrag();
                 event.setCanceled(true);
                 return;
@@ -177,8 +178,8 @@ public final class SandboxInputHandler {
             // Item 372 评论 e5002：底部热区拖高度松手 —— 落盘记住新高度。
             if (EventLogPanel.isResizing() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
                 EventLogPanel.moveResize(
-                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
                 EventLogPanel.endResize();
                 event.setCanceled(true);
                 return;
@@ -213,23 +214,23 @@ public final class SandboxInputHandler {
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
         }
         if (SelectionPanel.isDragging()) {
             SelectionPanel.moveDrag(
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
         }
         // Item 372 评论 e5002：底部热区拖高度跟手（只吃 Y 位移）。
         if (EventLogPanel.isResizing()) {
             EventLogPanel.moveResize(
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
         }
         if (pressedButton == null) {
             return;
@@ -340,8 +341,10 @@ public final class SandboxInputHandler {
 
     /** 真人和注入点击先交给界面。只有真人按下可以开始拖动面板。 */
     public static boolean tapHud(double guiX, double guiY, boolean allowDrag) {
-        return GodPanel.tap(guiX, guiY)
-                || EventLogPanel.handleClick(guiX, guiY)
+        if (GodPanel.tap(guiX, guiY)) return true;
+        guiX = AuiHud.toLayout(guiX);
+        guiY = AuiHud.toLayout(guiY);
+        return EventLogPanel.handleClick(guiX, guiY)
                 || (allowDrag && EventLogPanel.beginDrag(guiX, guiY))
                 || SelectionPanel.handleFoldClick(guiX, guiY)
                 || (allowDrag && (SelectionPanel.beginDrag(guiX, guiY) || EventLogPanel.beginResize(guiX, guiY)))
@@ -350,9 +353,12 @@ public final class SandboxInputHandler {
 
     /** 仅判断地图是否被遮挡，不调用任何按钮或拖拽回调。 */
     static boolean godMapCovered(Minecraft minecraft, double guiX, double guiY) {
-        return !Double.isFinite(guiX) || !Double.isFinite(guiY) || guiX < 0 || guiY < 0
+        if (!Double.isFinite(guiX) || !Double.isFinite(guiY) || guiX < 0 || guiY < 0
                 || guiX >= minecraft.getWindow().getGuiScaledWidth() || guiY >= minecraft.getWindow().getGuiScaledHeight()
-                || GodPanel.covers(guiX, guiY) || AuiHud.coversControls(guiX, guiY)
+                || GodPanel.covers(guiX, guiY)) return true;
+        guiX = AuiHud.toLayout(guiX);
+        guiY = AuiHud.toLayout(guiY);
+        return AuiHud.coversControls(guiX, guiY)
                 || inside(EventLogPanel.rootBox(), guiX, guiY) || inside(SelectionPanel.rootBox(), guiX, guiY)
                 || inside(AchievementListPanel.rootBox(), guiX, guiY);
     }

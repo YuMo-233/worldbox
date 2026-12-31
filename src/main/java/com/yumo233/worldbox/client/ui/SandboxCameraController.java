@@ -172,6 +172,8 @@ public final class SandboxCameraController {
                 minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
         double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                 minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+        guiX = AuiHud.toLayout(guiX);
+        guiY = AuiHud.toLayout(guiY);
         if (EndingPanel.scrollWheel(guiX, guiY, delta)
                 || SelectionPanel.scrollWheel(guiX, guiY, delta)
                 || (net.minecraft.client.gui.screens.Screen.hasAltDown() && GodPanel.scrollBrush(delta))) {

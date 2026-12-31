@@ -75,7 +75,7 @@ public final class SetupClientState {
         if (!hasHover()) {
             return null;
         }
-        return grid.reasonAt(hoverX, hoverZ);
+        return PlacementOverlay.reasonAt(hoverX, hoverZ);
     }
 
     /** 悬停提示文案（没有悬停返回空串）。 */
@@ -83,7 +83,7 @@ public final class SetupClientState {
         if (!hasHover()) {
             return "";
         }
-        SetupSites.Reason reason = grid.reasonAt(hoverX, hoverZ);
+        SetupSites.Reason reason = PlacementOverlay.reasonAt(hoverX, hoverZ);
         return SetupHint.of(reason, grid.settleMinDistance(), grid.settleMinDistance());
     }
 

@@ -272,7 +272,7 @@ public final class GodPanel {
         // 用上一帧的缓存会「面板明明在眼前却点不中」。真鼠标点也走这里，同样受益。
         boolean full = fullPanel();
         cacheBoxes(full, godActions);
-        String id = SetupHitTest.hit(BOXES, guiX, guiY);
+        String id = SetupHitTest.hit(BOXES, AuiHud.toLayout(guiX), AuiHud.toLayout(guiY));
         LOGGER.info("[worldbox] [god-tap] x={} y={} full={} boxes={} hit={}",
                 fmt(guiX), fmt(guiY), full, BOXES.size(), id == null ? "-" : id);
         if (id == null) {
@@ -915,6 +915,8 @@ public final class GodPanel {
 
     /** 和点击共用外框，防止鼠标放在工具上时仍在下方画地图落点。 */
     static boolean covers(double x, double y) {
+        x = AuiHud.toLayout(x);
+        y = AuiHud.toLayout(y);
         if (!attached || doc == null || !doc.isActive()) return false;
         if (GodDock.overPanel(x, y, lastPlaced, dockEnabled ? dockProgress : 1.0)) return true;
         if (!dockEnabled || lastPlaced == null || !GodDock.stripVisible(true, dockProgress)) return false;
@@ -1338,7 +1340,8 @@ public final class GodPanel {
                 addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
             }
         }
-        String dump = SetupHitTest.describe("god-hitbox", BOXES);
+        double scale = doc.getViewport().renderScale();
+        String dump = SetupHitTest.describe("god-hitbox", BOXES.stream().map(b -> b.toGui(scale)).toList());
         if (dump.equals(boxesDump)) {
             return;
         }
@@ -1432,8 +1435,8 @@ public final class GodPanel {
         if (probeTicks > 0) {
             return probeX;
         }
-        return CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        return AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()));
     }
 
     /** 指针的 GUI 纵坐标（同 {@link #pointerGuiX}）。 */
@@ -1441,8 +1444,8 @@ public final class GodPanel {
         if (probeTicks > 0) {
             return probeY;
         }
-        return CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+        return AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
     }
 
     /** 命中框里按 id 取矩形（悬停名要格子的位置）。 */
@@ -1562,8 +1565,8 @@ public final class GodPanel {
      * @return 面板文档活着返回 {@code true}（没活着注入了也没人读）
      */
     public static boolean probeHover(double guiX, double guiY) {
-        probeX = guiX;
-        probeY = guiY;
+        probeX = AuiHud.toLayout(guiX);
+        probeY = AuiHud.toLayout(guiY);
         probeTicks = PROBE_TTL;
         return attached;
     }

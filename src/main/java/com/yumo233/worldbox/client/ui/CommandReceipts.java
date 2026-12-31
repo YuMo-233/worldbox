@@ -80,7 +80,7 @@ public final class CommandReceipts {
         if (stack.overlaps(panel)) {
             plates = PlacementHudLayout.plateBoxes(NameplateOverlay.published());
             var log = EventLogPanel.rootBox();
-            double upperHudBottom = Math.max(OverlayBudget.AUI_TOP_STRIP, log == null ? 0 : log.y + log.height);
+            double upperHudBottom = Math.max(OverlayBudget.AUI_TOP_STRIP, log == null ? 0 : (log.y + log.height) * AuiHud.scale());
             stack = PlacementHudLayout.receiptStack(stack, panel, upperHudBottom + PAD_TOP, plates);
         }
         for (int i = 0; i < lines.size(); i++) {

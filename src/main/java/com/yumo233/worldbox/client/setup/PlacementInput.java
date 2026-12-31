@@ -27,12 +27,8 @@ import com.yumo233.worldbox.sandbox.SetupSites;
 /**
  * 选点模式的鼠标与键盘（M6 + ADR 0021 二次确认）。
  *
- * <p><b>左键单击 = 只把预览框挪到悬停格</b>（{@link PlacementConfirm#click}），不建任何东西；
- * 点界面上的「确定」按钮 = {@link #confirmPending()}，只有这一步才发
- * {@link PlaceTribePayload}；「取消」按钮 / ESC / 右键短按 = 丢掉预览。</p>
- *
- * <p>右键<b>拖动</b>不在这里：那是 {@code SandboxInputHandler} 的平移（ADR 0021），
- * 右键短按的取消也由它在松手时调 {@link #cancelPreview()}，所以拖视角不会误取消。</p>
+ * <p>准星模式再点同一合法方块确认，右键按下取消。自由鼠标先判按钮，
+ * 右键短按由 SandboxInputHandler 在松手时取消，拖动仍然平移。</p>
  *
  * <p>AUI 1.3.2 的平面 HUD 文档不接收鼠标分发，按钮命中是这里拿
  * {@code InputEvent.MouseButton.Pre} + 元素包围盒自己算的（先判按钮、再判世界悬停格，
@@ -51,45 +47,57 @@ public final class PlacementInput {
 
     @SubscribeEvent
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
-        if (event.getAction() != InputConstants.PRESS || event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (event.getAction() != InputConstants.PRESS) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (!placementActive(minecraft)) {
             return;
         }
+        if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT && !minecraft.mouseHandler.isMouseGrabbed()) return;
         if (handleClick(mouseGuiX(minecraft), mouseGuiY(minecraft), event.getButton())) {
             event.setCanceled(true);
         }
     }
 
-    /**
-     * 一次左键单击（GUI 坐标）的共用判定口：先按钮（确定 / 取消吃掉这一击，不再挪预览）、
-     * 再判世界悬停格挪预览。真人点击（{@code InputEvent.MouseButton.Pre}）与脚手架
-     * {@code /api/input/tap} 的注入回调（{@link PlacementInjectHook}）都走这一口，
-     * 保证两种来源同一份判定、同一个出口。
-     *
-     * <p>前置条件（调用方保证，这里不再判）：动作是按下、按钮是左键、
-     * {@link #placementActive} 为 true（没开界面、在沙盘、不在视角过渡、选点模式中）。</p>
-     *
-     * @return 这一击是否被吃掉（true = 调用方取消下游：原版不再攻击/破坏，脚手架不再走默认点击）
-     */
+    /** 原生按下和脚本点击共用。高空的右键短按由拖动处理器在松手时判定。 */
     public static boolean handleClick(double guiX, double guiY, int button) {
-        // 先按钮：确定 / 取消吃掉这一击，不再挪预览
-        if (PlacementConfirm.previewing() && PlacementConfirmHud.hitConfirm(guiX, guiY)) {
-            confirmPending();
-            return true;
-        }
-        if (PlacementConfirm.previewing() && PlacementConfirmHud.hitCancel(guiX, guiY)) {
+        Minecraft mc = Minecraft.getInstance();
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             cancelPreview();
             return true;
         }
-        if (!SetupClientState.hasHover()) {
-            return false;
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
+        boolean grabbed = mc.mouseHandler.isMouseGrabbed();
+        if (grabbed) {
+            guiX = mc.getWindow().getGuiScaledWidth() / 2.0;
+            guiY = mc.getWindow().getGuiScaledHeight() / 2.0;
+        } else if (PlacementConfirm.previewing()) {
+            if (PlacementConfirmHud.hitConfirm(guiX, guiY)) {
+                confirmPending();
+                return true;
+            }
+            if (PlacementConfirmHud.hitCancel(guiX, guiY)) {
+                cancelPreview();
+                return true;
+            }
         }
-        movePreview(SetupClientState.hoverX(), SetupClientState.hoverZ());
-        // 这一击已经变成「挪预览」，别让原版再拿它去攻击 / 破坏
+        PlacementOverlay.updateHover(mc, guiX, guiY);
+        if (!SetupClientState.hasHover()) return grabbed;
+        int x = SetupClientState.hoverX(), z = SetupClientState.hoverZ();
+        if (PlacementConfirm.repeatConfirms(grabbed, x, z, SetupClientState.hoverReason() == SetupSites.Reason.OK)) {
+            confirmPending();
+        } else {
+            movePreview(x, z);
+        }
         return true;
+    }
+
+    static String tip(boolean preview, boolean fallback) {
+        String key = preview ? "worldbox.hud.place.tip_preview" : "worldbox.hud.place.tip_idle";
+        if (Minecraft.getInstance().mouseHandler.isMouseGrabbed()) key += "_aim";
+        else if (fallback) key += "_fallback";
+        return com.yumo233.worldbox.client.ui.HudText.tr(key);
     }
 
     /**
@@ -117,7 +125,7 @@ public final class PlacementInput {
     /** 单击只挪预览：不进任何网络出口。 */
     private static void movePreview(int x, int z) {
         SetupGridPayload grid = SetupClientState.grid();
-        boolean legal = grid != null && grid.reasonAt(x, z) == SetupSites.Reason.OK;
+        boolean legal = grid != null && PlacementOverlay.reasonAt(x, z) == SetupSites.Reason.OK;
         PlacementConfirm.click(x, z, legal);
         LOGGER.info("[worldbox] 放置预览 落点=({},{}) 合法={}（只挪预览，未建城，等确定）",
                 x, z, legal ? "是" : "否");
@@ -137,7 +145,7 @@ public final class PlacementInput {
         int z = PlacementConfirm.z();
         SetupGridPayload grid = SetupClientState.grid();
         // 栅格可能在预览期间刷新过，确定前再核一次（服务端还会复核）
-        boolean legal = grid != null && grid.reasonAt(x, z) == SetupSites.Reason.OK;
+        boolean legal = grid != null && PlacementOverlay.reasonAt(x, z) == SetupSites.Reason.OK;
         if (!legal || !PlacementConfirm.confirm()) {
             LOGGER.info("[worldbox] 放置确认 落点=({},{}) 被拒（合法={}），什么都没建", x, z, legal ? "是" : "否");
             return false;
@@ -246,7 +254,7 @@ public final class PlacementInput {
                     }
                     int x = gx * grid.step() + grid.step() / 2;
                     int z = gz * grid.step() + grid.step() / 2;
-                    if (grid.reasonAt(x, z) == SetupSites.Reason.OK) {
+                    if (PlacementOverlay.reasonAt(x, z) == SetupSites.Reason.OK) {
                         return new int[] { x, z };
                     }
                 }

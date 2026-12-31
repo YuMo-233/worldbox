@@ -15,6 +15,19 @@ import org.junit.jupiter.api.Test;
 class AuiHudCompensatingZoomTest {
 
     @Test
+    void hudButtonsMatchPointerAtDefaultAndHighGuiScales() {
+        for (int scale : new int[]{1, 2, 3, 5, 6}) {
+            double factor = AuiHudScale.renderScale(scale, 1080);
+            assertEquals(Math.min(1.5, scale), factor * scale, 1e-6);
+            var box = new SetupHitTest.Box("god", 600, 270, 28, 28);
+            var drawn = box.toGui(factor);
+            assertTrue(box.contains((drawn.x() + drawn.width() / 2) / factor,
+                    (drawn.y() + drawn.height() / 2) / factor));
+            assertEquals(28 * Math.min(1.5, scale), drawn.width() * scale, 1e-6);
+        }
+    }
+
+    @Test
     @DisplayName("N ≤ 5 档：原版自己就够，放大倍数必须是 1")
     void smallScalesNeedNoZoom() {
         assertEquals(1.0d, AuiHudScale.compensatingZoom(1), 1.0e-9);

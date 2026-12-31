@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.client.setup;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yumo233.worldbox.client.ui.ScreenProjector;
@@ -79,5 +81,34 @@ class ScreenRayOrthoTest {
         double[] direction = ScreenRay.directionOf(camera, 10.0, 20.0);
         assertNotNull(direction);
         assertTrue(direction[0] < 0.0, "左边的像素要往左看");
+    }
+
+    @Test
+    void orthographicRayCanReachTheBoardFromHighAbove() {
+        var high = new ScreenProjector.Camera(256.5, 3000.0, 180.5,
+                0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 70.0, WIDTH, HEIGHT, 400.0);
+        assertArrayEquals(new int[]{256, 180}, ScreenRay.pick(high, WIDTH / 2.0, HEIGHT / 2.0, 512, (x, z) -> 65));
+        assertNull(ScreenRay.pick(high, 0.0, HEIGHT / 2.0, 512, (x, z) -> 65));
+    }
+
+    @Test
+    void perspectiveRayEntersTheBoardAndDetectsTheFirstRisingBlock() {
+        var fromOutside = new ScreenProjector.Camera(-2.5, 6.0, 2.5,
+                1.0, -0.2, 0.0, 0.0, 1.0, 0.0, 70.0, WIDTH, HEIGHT, -1.0);
+        assertArrayEquals(new int[]{0, 2}, ScreenRay.pick(fromOutside, WIDTH / 2.0, HEIGHT / 2.0, 8,
+                (x, z) -> x == 0 ? 6 : 1));
+    }
+
+    @Test
+    void lockedCanvasUsesTheSameYawAndTiltSamplingAsTheCompositor() {
+        var compass = new ScreenProjector.Camera(200.0, 100.0, 300.0,
+                0.0, -1.0, 0.0, 0.0, 0.0, -1.0, 70.0, WIDTH, HEIGHT, HALF_HEIGHT);
+        var canvas = new ScreenRay.Canvas(compass, HALF_HEIGHT, ASPECT, 0.0, 1.0, 2.0, 10.0);
+        assertArrayEquals(new int[]{90, 233}, canvas.pick(600, 150));
+        for (double yaw : new double[]{0, 0.9, 2.8, 4.1}) {
+            var rotated = new ScreenRay.Canvas(compass, HALF_HEIGHT, ASPECT, Math.cos(yaw), Math.sin(yaw), 1.4, 12);
+            var pin = rotated.project(213.5, 278.5);
+            assertArrayEquals(new int[]{213, 278}, rotated.pick(pin.screenX(), pin.screenY()));
+        }
     }
 }

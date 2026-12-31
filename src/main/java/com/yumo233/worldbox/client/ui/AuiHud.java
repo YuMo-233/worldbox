@@ -411,7 +411,7 @@ public final class AuiHud {
             // Item 242：图层行是常驻浮层，同样吃缩放补偿（色块是 GUI 像素，不补偿会偏）
             MapLayerHud.PATH,
             // Item 373 Phase 2B：王座顶栏 / 加冕 / 战报也是常驻浮层，缩放补偿要跟上
-            RoyalHud.PATH);
+            RoyalHud.PATH, EndingPanel.PATH, AchievementListPanel.PATH, AchievementToast.PATH);
 
     /**
      * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
@@ -448,6 +448,7 @@ public final class AuiHud {
      * 文档建好 / 重载后立刻补偿一次，不等 tick（重载后视口可能还是旧的，先拨到位再排版）。
      */
     private static void applyGuiScaleCompensation(Document document, String path) {
+        // 文档自身提供布局尺寸，鼠标和原版绘制则使用 GUI 单位。
         if (document == null || document.isDisposed()) {
             return;
         }
@@ -457,7 +458,7 @@ public final class AuiHud {
             return;
         }
         int guiScale = (int) Math.round(window.getGuiScale());
-        double zoom = AuiHudScale.compensatingZoom(guiScale);
+        double zoom = com.yumo233.yumoai.ui.AuiGuiScale.hudZoom(guiScale, window.getScreenHeight());
         boolean relaid = document.setViewportZoom(zoom);
         Size size = document.getViewportSize();
         // 视口尺寸也会随窗口变化（同档位下改窗口大小不换档），所以日志键带上宽高：
@@ -471,6 +472,15 @@ public final class AuiHud {
                 String.format(Locale.ROOT, "%.2f", zoom), Math.round(size.width()), Math.round(size.height()));
     }
 
+    static double scale() {
+        Window window = Minecraft.getInstance().getWindow();
+        return AuiHudScale.renderScale((int) Math.round(window.getGuiScale()), window.getScreenHeight());
+    }
+
+    static double toLayout(double gui) {
+        return gui / scale();
+    }
+
     /** 扫一遍已打开的 HUD 文档，逐个对齐 zoom（按 {@link #HUD_PATHS} 白名单，别的文档不碰）。 */
     private static void compensateHudDocuments() {
         Minecraft minecraft = Minecraft.getInstance();
@@ -478,8 +488,8 @@ public final class AuiHud {
         if (window == null) {
             return;
         }
-        int viewportWidth = window.getGuiScaledWidth();
-        int viewportHeight = window.getGuiScaledHeight();
+        int viewportWidth = (int) Math.round(toLayout(window.getGuiScaledWidth()));
+        int viewportHeight = (int) Math.round(toLayout(window.getGuiScaledHeight()));
         int selectedKind = SimClientState.selectedKind();
         boolean hasSelection = selectedKind == SimSnapshot.SELECT_CITY
                 || selectedKind == SimSnapshot.SELECT_ARMY;
@@ -504,6 +514,8 @@ public final class AuiHud {
                 continue;
             }
             applyGuiScaleCompensation(document, path);
+            if (EndingPanel.PATH.equals(path) || AchievementListPanel.PATH.equals(path)
+                    || AchievementToast.PATH.equals(path)) continue;
             applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
             applyViewportTier(document, path, layout, hasSelection, tools, tight);
         }
@@ -1013,10 +1025,10 @@ public final class AuiHud {
             }
             // 事件日志的 +N / 过滤 chip / 行点击和真人鼠标共用 handleClick 判定；
             // 注入 tap 不经过 InputEvent，所以这里补上同一条入口（Item 413）。
-            if (EventLogPanel.handleClick(guiX, guiY)) {
+            if (EventLogPanel.handleClick(toLayout(guiX), toLayout(guiY))) {
                 return true;
             }
-            return controlTapped(guiX, guiY);
+            return controlTapped(toLayout(guiX), toLayout(guiY));
         });
     }
 
@@ -1132,10 +1144,10 @@ public final class AuiHud {
         } else {
             Minecraft minecraft = Minecraft.getInstance();
             if (minecraft != null && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
-                guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-                guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+                guiX = AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()));
+                guiY = AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
                 havePointer = true;
             }
         }
@@ -1214,8 +1226,8 @@ public final class AuiHud {
 
     /** 云端悬停投递：把「指针在 GUI (x,y)」投给控制条 / 芯片的悬停判定（走同一条 SetupHitTest.hit）。 */
     public static boolean probeHover(double guiX, double guiY) {
-        hoverProbeX = guiX;
-        hoverProbeY = guiY;
+        hoverProbeX = toLayout(guiX);
+        hoverProbeY = toLayout(guiY);
         hoverProbeUntil = System.currentTimeMillis() + HOVER_PROBE_TTL_MS;
         hoverProbeOn = true;
         return statusDoc != null;
@@ -1335,10 +1347,10 @@ public final class AuiHud {
         if (minecraft != null && minecraft.screen == null
                 && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
             return new double[]{
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
+                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))
             };
         }
         return null;
@@ -1425,10 +1437,10 @@ public final class AuiHud {
             pointer = true;
         } else if (minecraft != null && minecraft.screen == null
                 && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
-            guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-            guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                    minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+            guiX = AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()));
+            guiY = AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                    minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
             pointer = true;
         }
         Element focused = statusDoc.getFocusedElement();

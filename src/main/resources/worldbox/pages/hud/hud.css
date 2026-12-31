@@ -2652,7 +2652,8 @@ body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 
 /* 开局从上至下选情景与配置，外交册在右侧留下可对照的地图。 */
 .wb-setup, .wb-diplo { box-sizing: border-box; padding: 9px; gap: 6px; border-radius: 7px; overflow-y: auto; }
-.wb-setup { top: 10px; left: 50%; width: min(1008px, calc(100vw - 24px)); margin-left: max(-504px, calc(12px - 50vw)); padding: 16px; gap: 12px; max-height: calc(100vh - 20px); }
+body.wb-setup-screen { display: flex; justify-content: center; align-items: center; width: 100vw; height: 100vh; }
+.wb-setup-screen .wb-setup { position: static; margin: 0; margin-left: 0; width: min(1008px, calc(100vw - 24px)); padding: 12px; gap: 8px; flex: 0 0 auto; }
 .wb-setup .wb-title, .wb-diplo .wb-title { font-size: 17px; line-height: 22px; }
 .wb-setup .wb-setup-head { padding: 0 2px 5px; align-items: center; gap: 6px; }
 .wb-setup .wb-start-presets, .wb-setup .wb-setup-actions, .wb-diplo .wb-setup-actions { flex-wrap: wrap; gap: 4px; }

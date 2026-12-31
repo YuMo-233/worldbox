@@ -282,7 +282,7 @@ public final class PlacementConfirmHud {
         if (preview) {
             int x = PlacementConfirm.x();
             int z = PlacementConfirm.z();
-            SetupSites.Reason reason = grid == null ? SetupSites.Reason.OUT_OF_BOUNDS : grid.reasonAt(x, z);
+            SetupSites.Reason reason = grid == null ? SetupSites.Reason.OUT_OF_BOUNDS : PlacementOverlay.reasonAt(x, z);
             legal = reason == SetupSites.Reason.OK;
             hint = SetupHint.drop(x, z, reason, grid == null ? 0 : grid.settleMinDistance(),
                     grid == null ? 0 : grid.settleMinDistance());
@@ -293,7 +293,8 @@ public final class PlacementConfirmHud {
             legal = true;
             hint = HudText.tr("worldbox.hud.place.hint_free");
         }
-        String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview" : "worldbox.hud.place.tip_idle");
+        boolean buttons = preview && !Minecraft.getInstance().mouseHandler.isMouseGrabbed();
+        String tip = PlacementInput.tip(preview, false);
 
         String key = HudText.language() + "|" + preview + "|" + legal + "|" + hint + "|" + tip;
         if (!key.equals(lastKey)) {
@@ -310,7 +311,7 @@ public final class PlacementConfirmHud {
             }
             Element actions = doc.getElementById("place-actions");
             if (actions != null) {
-                if (preview) {
+                if (buttons) {
                     actions.getClassList().remove("wb-hidden");
                 } else {
                     actions.getClassList().add("wb-hidden");
@@ -331,7 +332,7 @@ public final class PlacementConfirmHud {
         // 断词门禁读数（item 138）：换行结果紧跟布局取，写的是这一帧真正排出来的行
         refreshWrapLines();
         // 按钮命中不靠 AUI 事件分发，每 tick 把包围盒（GUI 坐标）存下来给 PlacementInput 用
-        if (preview) {
+        if (buttons) {
             Element confirm = doc.getElementById("place-confirm");
             Element cancel = doc.getElementById("place-cancel");
             AuiSwitch.setRects(rectOf(confirm), rectOf(cancel));
@@ -345,7 +346,8 @@ public final class PlacementConfirmHud {
             return null;
         }
         Element.DOMRect rect = element.getBoundingClientRect();
-        return rect == null ? null : new double[] {rect.x, rect.y, rect.width, rect.height};
+        double scale = guiScale();
+        return rect == null ? null : new double[] {rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale};
     }
 
     /**
@@ -360,8 +362,9 @@ public final class PlacementConfirmHud {
      * 免得每 tick 都把样式表标脏、触发一次无谓的重排。</p>
      */
     private static void applyLayout() {
-        int width = guiWidth();
-        int height = guiHeight();
+        int width = (int) Math.round(doc.getViewportSize().width());
+        int height = (int) Math.round(doc.getViewportSize().height());
+        double scale = guiScale();
         int panelWidth = PlacementHudLayout.panelWidth(width);
         int textWidth = PlacementHudLayout.textWidth(width);
         Element root = doc.getElementById("place");
@@ -372,7 +375,9 @@ public final class PlacementConfirmHud {
         // 高用上一帧实测值：折行后的高度只有布局过一遍才知道，晚一 tick 收敛
         double panelHeight = measuredHeight(root, PlacementConfirm.previewing() ? 34.0 : 22.0);
         double bottom = PlacementHudLayout.resolveBottom(width, height, panelWidth, panelHeight,
-                PlacementHudLayout.plateBoxes(NameplateOverlay.published()));
+                PlacementHudLayout.plateBoxes(NameplateOverlay.published()).stream()
+                        .map(b -> new PlacementHudLayout.Box(b.x() / scale, b.y() / scale,
+                                b.width() / scale, b.height() / scale)).toList());
         setInline("place", "bottom", Math.round(bottom) + "px");
     }
 
@@ -404,6 +409,10 @@ public final class PlacementConfirmHud {
         if (!value.equals(element.getTextContent())) {
             element.setTextContent(value);
         }
+    }
+
+    static double guiScale() {
+        return doc == null || doc.isDisposed() ? 1.0 : doc.getViewport().renderScale();
     }
 
     private static int guiWidth() {

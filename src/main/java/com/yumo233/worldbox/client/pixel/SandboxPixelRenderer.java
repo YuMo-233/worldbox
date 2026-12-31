@@ -33,6 +33,7 @@ import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
+import com.yumo233.worldbox.client.setup.PlacementOverlay;
 import com.yumo233.worldbox.client.ui.OverviewTilt;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.far.OceanPlane;
@@ -158,10 +159,12 @@ public final class SandboxPixelRenderer {
             // 所以像素风关掉时三档精灵照样对（只是没有像素格）。
             BAND.reset();
             lastReadout = null;
+            PlacementOverlay.drawRealTerrain(event);
             FarTerrainClient.draw(event);
             Vec3 cameraPos = event.getCamera().getPosition();
             Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                     .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+            PlacementOverlay.drawFarTerrain(modelView, FarTerrainClient.wideProjection(event.getProjectionMatrix()), false);
             FarSpriteRenderer.frame(event.getCamera(), modelView,
                     FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                     screenWidth, screenHeight, 1.0f);
@@ -199,6 +202,7 @@ public final class SandboxPixelRenderer {
         }
         lastReadout = new Readout(band, viewHalfHeight, worldLocked, artWidth, artHeight,
                 pixelsPerCell, smooth, sprites);
+        PlacementOverlay.drawRealTerrain(event);
 
         // Item 225：远景/正交模式诊断行（判据靠它确认「这一帧确实是远景，不是拿近景帧冒充」）。
         // 每 5 秒最多打一条，形如 [far-view] mode=ortho dist=<相机离海平面高度> band=<档> vhh=<正交视野半高>。
@@ -270,8 +274,9 @@ public final class SandboxPixelRenderer {
                 // 不侵入中缝），让水带盖满、覆盖确定。世界锁死档不外扩（上分支），mid/far 零回归。
                 float waterPad = 0.35F;
                 FarTerrainClient.drawMeshes(canvasView, canvasProjection,
-                        2.0F * waterPad / artWidth, 2.0F * waterPad / artHeight);
+                         2.0F * waterPad / artWidth, 2.0F * waterPad / artHeight);
             }
+            PlacementOverlay.drawFarTerrain(canvasView, layerProjection, true);
             // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
             drawTerritory(canvasView, layerProjection, target);
         } finally {

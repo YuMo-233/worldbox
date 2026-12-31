@@ -173,6 +173,8 @@
   "worldbox.hud.place.hint_free": "Move the mouse to pick a spot",
   "worldbox.hud.place.hint_drop": "Spot (%s, %s): press \"Confirm\" to found the tribe here",
   "worldbox.hud.place.hint_blocked": "Spot (%s, %s): %s",
+  "worldbox.hud.place.tip_idle_aim": "Aim at the ground and left-click to preview",
+  "worldbox.hud.place.tip_preview_aim": "Click the same block to confirm · Click elsewhere to move · Right-click to cancel",
   "worldbox.hud.place.tip_preview": "Left-click elsewhere = move preview · Right-click / ESC = cancel",
   "worldbox.hud.place.tip_idle": "Left-click only moves the preview, it does not found a city",
   "worldbox.hud.place.tip_preview_fallback": "Right-click / ESC to cancel · Left-click elsewhere to move the preview",

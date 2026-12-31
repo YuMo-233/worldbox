@@ -5,22 +5,16 @@ import com.yumo233.worldbox.client.ui.ScreenProjector;
 /**
  * 屏幕点 → 地面格的世界坐标（纯数学，不引用 {@code net.minecraft}，可单测）。
  *
- * <p>{@link ScreenProjector} 只做「世界 → 屏幕」；选点要反过来：鼠标在哪一格上。
- * 做法是从相机沿视线方向发一条射线，按固定步长往前走，第一次钻到地表以下就停，
- * 那一点投影到 xz 平面就是落点。地形高度由调用方用 {@link Height} 给（客户端拿的是
- * 远景高度图 {@code FarTerrainClient.surfaceYAt}）。</p>
+ * <p>从屏幕像素发出一条射线，依次检查穿过的方块列；高度由调用方提供。
  */
 public final class ScreenRay {
 
-    /** 射线最长走多远（格）。1024 盘对角 1448，1500 足够。 */
-    public static final double MAX_RANGE = 1500.0D;
-
-    /** 前进步长（格）。1 格一步，够细也不贵。 */
-    public static final double STEP = 1.0D;
+    /** 覆盖远景投影的最远射线距离。 */
+    public static final double MAX_RANGE = 8192.0D;
 
     /** 地形高度来源：给定 x,z 返回地表 y（没有高度图返回 -1）。 */
     public interface Height {
-        int surfaceY(int x, int z);
+        double surfaceY(int x, int z);
     }
 
     private ScreenRay() {}
@@ -31,39 +25,81 @@ public final class ScreenRay {
      * @return {@code {x, z}}；射线打到天上/越界/没有高度图时返回 {@code null}
      */
     public static int[] pick(ScreenProjector.Camera camera, double mouseX, double mouseY, Height height) {
+        return pick(camera, mouseX, mouseY, 0, height);
+    }
+
+    /** 先把射线截到棋盘范围，镜头在盘外时仍能命中盘内。 */
+    public static int[] pick(ScreenProjector.Camera camera, double mouseX, double mouseY, int size, Height height) {
         double[] direction = directionOf(camera, mouseX, mouseY);
-        if (direction == null) {
-            return null;
+        double[] origin = originOf(camera, mouseX, mouseY);
+        if (direction == null || origin == null) return null;
+        double[] interval = {0.0, MAX_RANGE};
+        if (size > 0 && (!clip(origin[0], direction[0], size, interval)
+                || !clip(origin[2], direction[2], size, interval))) return null;
+
+        double entry = interval[0];
+        int stepX = (int) Math.signum(direction[0]);
+        int stepZ = (int) Math.signum(direction[2]);
+        int x = enteredColumn(origin[0] + entry * direction[0], stepX);
+        int z = enteredColumn(origin[2] + entry * direction[2], stepZ);
+        if (size > 0) {
+            x = Math.max(0, Math.min(size - 1, x));
+            z = Math.max(0, Math.min(size - 1, z));
         }
-        double[] origin;
-        if (camera.orthographic()) {
-            // 正交是平行射线：起点按屏幕像素在近平面（同深度）上铺开，方向一律相机 forward
-            origin = originOf(camera, mouseX, mouseY);
-            if (origin == null) {
-                return null;
+        while (entry < interval[1]) {
+            if (size > 0 && (x < 0 || z < 0 || x >= size || z >= size)) return null;
+            double nextX = boundary(x, stepX, origin[0], direction[0]);
+            double nextZ = boundary(z, stepZ, origin[2], direction[2]);
+            double exit = Math.min(interval[1], Math.min(nextX, nextZ));
+            double top = height.surfaceY(x, z);
+            double y = origin[1] + entry * direction[1];
+            if (top >= 0 && (y <= top || direction[1] < 0 && (top - origin[1]) / direction[1] < exit)) {
+                return new int[]{x, z};
             }
-        } else {
-            origin = new double[]{camera.x(), camera.y(), camera.z()};
-        }
-        double px = origin[0];
-        double py = origin[1];
-        double pz = origin[2];
-        for (double travelled = 0.0D; travelled <= MAX_RANGE; travelled += STEP) {
-            double x = px + direction[0] * travelled;
-            double y = py + direction[1] * travelled;
-            double z = pz + direction[2] * travelled;
-            int cellX = (int) Math.floor(x);
-            int cellZ = (int) Math.floor(z);
-            int surface = height.surfaceY(cellX, cellZ);
-            if (surface < 0) {
-                // 已经走出有高度图的区域：再走也回不来，直接判失败
-                return null;
-            }
-            if (y <= surface) {
-                return new int[]{cellX, cellZ};
-            }
+            if (nextX <= nextZ) x += stepX;
+            if (nextZ <= nextX) z += stepZ;
+            entry = exit;
         }
         return null;
+    }
+
+    /** 世界锁死画布按海平面采样，把点击像素按合成器的同一规则映射回方块。 */
+    record Canvas(ScreenProjector.Camera camera, double halfHeight, double aspect,
+                  double yawCos, double yawSin, double upScale, double upShift) {
+        int[] pick(double mouseX, double mouseY) {
+            if (camera.screenWidth() <= 0 || camera.screenHeight() <= 0) return null;
+            double right = (mouseX / camera.screenWidth() * 2.0 - 1.0) * halfHeight * aspect;
+            double up = (1.0 - mouseY / camera.screenHeight() * 2.0) * halfHeight * upScale + upShift;
+            return new int[]{(int) Math.floor(camera.x() - yawCos * right - yawSin * up),
+                    (int) Math.floor(camera.z() - yawSin * right + yawCos * up)};
+        }
+
+        ScreenProjector.Projected project(double x, double z) {
+            double dx = x - camera.x(), dz = z - camera.z();
+            double right = -yawCos * dx - yawSin * dz;
+            double up = (-yawSin * dx + yawCos * dz - upShift) / upScale;
+            return new ScreenProjector.Projected((1 + right / (halfHeight * aspect)) * camera.screenWidth() / 2,
+                    (1 - up / halfHeight) * camera.screenHeight() / 2, 1, Math.hypot(dx, dz));
+        }
+    }
+
+    private static boolean clip(double origin, double direction, int size, double[] interval) {
+        if (direction == 0.0) return origin >= 0 && origin < size;
+        double a = -origin / direction;
+        double b = (size - origin) / direction;
+        interval[0] = Math.max(interval[0], Math.min(a, b));
+        interval[1] = Math.min(interval[1], Math.max(a, b));
+        return interval[0] < interval[1];
+    }
+
+    private static int enteredColumn(double position, int step) {
+        if (step < 0) return (int) Math.floor(Math.nextDown(position));
+        return (int) Math.floor(position);
+    }
+
+    private static double boundary(int column, int step, double origin, double direction) {
+        if (step == 0) return Double.POSITIVE_INFINITY;
+        return (column + (step > 0 ? 1 : 0) - origin) / direction;
     }
 
     /**

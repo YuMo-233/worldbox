@@ -58,14 +58,14 @@ body.ore-theme {
     --ore-green-shadow: #2F5D50; /* --wb-color-accent-secondary */
 }
 
-/* 沙盘只给一个侧栏分配宽度。高度受窗口上下沿约束，简报和对话各自滚动。 */
-body.ya-screen { --ya-font: 13px; --ya-line: 18px; justify-content: flex-end; padding: 6px; }
+/* 对话与计划详情以视口中心对齐，内容在面板内滚动。 */
+body.ya-screen { --ya-font: 13px; --ya-line: 18px; width: 100vw; height: 100vh; justify-content: center; align-items: center; padding: 6px; }
 body.ya-screen .ya-panel {
     border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
     box-shadow: none; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px);
 }
 body.ya-screen .wb-council {
-    width: min(760px, 58vw); height: min(760px, 88vh);
+    width: min(760px, 87vw); height: min(760px, calc(100vh - 24px));
     color: var(--ore-ink); font-size: 13px; line-height: 17px;
 }
 body.ya-screen .ya-header {
@@ -167,7 +167,7 @@ body.ya-screen #ya-plan-risk, body.ya-screen #ya-detail-risk {
     color: var(--ya-bubble-self-edge); font-size: 13px; line-height: 16px;
 }
 body.ya-screen .ya-detail-panel {
-    left: auto; right: 6px; top: 8px; width: min(680px, 58vw);
+    position: static; left: auto; top: auto; width: min(680px, 87vw);
     height: min(720px, 88vh); padding: 12px; gap: 8px; overflow-y: auto;
     border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
     box-shadow: none; font-size: 13px; line-height: 16px;

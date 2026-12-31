@@ -717,8 +717,8 @@ public final class SelectionPanel {
             return new double[] {Double.MAX_VALUE, Double.MAX_VALUE};
         }
         return new double[] {
-                minecraft.getWindow().getGuiScaledWidth(),
-                minecraft.getWindow().getGuiScaledHeight()
+                AuiHud.toLayout(minecraft.getWindow().getGuiScaledWidth()),
+                AuiHud.toLayout(minecraft.getWindow().getGuiScaledHeight())
         };
     }
 

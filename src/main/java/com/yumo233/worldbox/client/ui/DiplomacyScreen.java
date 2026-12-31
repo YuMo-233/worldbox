@@ -268,6 +268,9 @@ public class DiplomacyScreen extends ApricityScreen {
         if (document == null || document.isDisposed()) {
             return;
         }
+        var window = minecraft.getWindow();
+        document.setViewportZoom(com.yumo233.yumoai.ui.AuiGuiScale.hudZoom(
+                (int) Math.round(window.getGuiScale()), window.getScreenHeight()));
         Size size = document.getViewportSize();
         int vw = (int) Math.round(size.width());
         int vh = (int) Math.round(size.height());
@@ -492,7 +495,7 @@ public class DiplomacyScreen extends ApricityScreen {
         if (port == null) return;
         var visible = new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height)
                 .clippedTo(port.x, port.y, port.width, port.height);
-        if (visible != null) boxes.add(visible);
+        if (visible != null) boxes.add(visible.toGui(document.getViewport().renderScale()));
     }
 
     /**
