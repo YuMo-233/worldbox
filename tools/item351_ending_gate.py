@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-# Item 351 门禁：终局 / 成就 / 成就弹条三屏（视觉重做后的 A 晨光羊皮 token 版）。
+# Item 351 终局结算界面验收。
 #
 # 三条机械判据（每条都打印，最后按通过数打 verdict=）：
-#   a) 可点元素 ≥24px —— 这三屏都是只读展示，无交互控件；静态解析三份 HTML，
+#   a) 静态检查只读结算界面的交互元素，
 #      交互元素（button / a / input / select / onclick / tabindex / role=button）
 #      计数为 0 即判 PASS（无 24px 以下可点目标）。
 #   b) 正文最小字号 ≥13px —— 解析 ending.css 所有 font-size: Npx，最小值 ≥13。
-#   c) 关键文本存在且可见 —— 读场景探针读数（/worldbox ending probe 那 5 行）：
-#      终局（末国/时限）、成就列表、成就弹条各屏的关键文本非空、根矩形有宽高（可见）。
+#   c) 读取结算探针，
+#      检查末国胜者与时限积分榜可见。
 #
 # 另加两条静态兜底：
 #   d) ending.css 在 :root 之外无 #rrggbb / rgba 字面色值残留（token 收干净）；
@@ -16,8 +16,6 @@ import argparse, os, re, sys
 
 HTML_FILES = [
     "src/main/resources/worldbox/pages/hud/ending.html",
-    "src/main/resources/worldbox/pages/hud/achievements.html",
-    "src/main/resources/worldbox/pages/hud/ach-toast.html",
 ]
 CSS_FILE = "src/main/resources/worldbox/pages/hud/ending.css"
 
@@ -25,8 +23,6 @@ CSS_FILE = "src/main/resources/worldbox/pages/hud/ending.css"
 EXPECT_SCREENS = [
     ("last",  "终局结算", "末国结算屏"),
     ("time",  "终局结算", "时限结算屏"),
-    ("ach",   "成就列表", "成就列表屏"),
-    ("toast", "成就提示", "成就弹条屏"),
 ]
 
 
@@ -96,7 +92,7 @@ def criterion_clickable(g):
         total += len(hits)
     print("  交互控件计数：" + ", ".join("%s=%d" % (n, c) for n, c in per))
     if total == 0:
-        g.ok("三屏均为只读展示，可点元素 0 个 → 无 <24px 可点目标")
+        g.ok("结算只读展示，无过小点击目标")
     else:
         g.bad("发现 %d 个交互控件，需云端量包围盒验证 ≥24px（本门禁未接入逐元素量框）" % total)
 
@@ -189,18 +185,6 @@ def criterion_keytext(g, sections):
                 text = bracket(ln, "文案")
                 ok = bool(visible and score and int(score) >= 1)
                 detail = "积分行=%s 文案=[%s]（时限屏以积分榜为关键文本，文案可空）" % (score, text)
-            elif state == "ach":
-                done = field(ln, "已达成")
-                rows = bracket(ln, "行") or ""
-                first = rows.split("|")[0] if rows else ""
-                ok = bool(visible and done and "/" in done and int(done.split("/")[0]) >= 1 and first)
-                detail = "已达成=%s 行首=[%s]" % (done, first[:30])
-            elif state == "toast":
-                n = field(ln, "条数")
-                vis = field(ln, "可见")
-                texts = bracket(ln, "文字") or ""
-                ok = bool(visible and n and int(n) >= 1 and vis and int(vis) >= 1 and texts)
-                detail = "条数=%s 可见=%s 文字=[%s]" % (n, vis, texts[:30])
             if ok:
                 break
         if ok:
@@ -235,11 +219,7 @@ def criterion_clear(sections):
     if not clears:
         return False
     for s in clears:
-        vals = []
-        for p in ("终局结算", "成就列表", "成就提示"):
-            ln = find_line(s, p)
-            vals.append("来源=无" in ln if ln else False)
-        if all(vals):
+        if "来源=无" in (find_line(s, "终局结算") or ""):
             return True
     return False
 
@@ -264,9 +244,9 @@ def main():
     criterion_keytext(g, sections)
     criterion_shots(g, args.shots)
     if criterion_clear(sections):
-        g.ok("无数据（clear）时三块一块都不画")
+        g.ok("无数据（clear）时结算面板不显示")
     else:
-        g.bad("clear 段未观测到「三块全拆」（空态异常）")
+        g.bad("clear 段未观测到「结算面板关闭」（空态异常）")
     return g.verdict()
 
 

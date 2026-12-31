@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Item 304 门禁：终局结算 / 成就 UI。
+# Item 304 门禁：终局结算。
 #
 # 判据全在 tools/item304_ending_gate.py，本脚本只负责「找到读数 + 跑判据 + 打 verdict=」。
 # 判据（每条都在工具顶部、阈值写在工具里，本脚本一个字不改）：
-#   1. 无数据无夹具时三块一块都不画（空态不是异常，也不是报错）；
+#   1. 无数据无夹具时结算面板不显示（空态不是异常，也不是报错）；
 #   2. last_polity / time_up / empty 三种结算形态各画对（胜者对手天数 / 积分榜 8 行上限 / 空态文案）；
-#   3. 成就列表 5 行 2 达成 3 置灰；
-#   4. 成就提示弹出 + 6 秒后消失；
-#   5. 两档逻辑视口（854x480 与 640x360）下，三块都装得下、居中栏不与右栏重叠、提示不压在面板上。
+#   3. 两档逻辑视口检查布局相交与越界。
 set +e
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
@@ -20,7 +18,7 @@ SHOTS="${VB_SHOT_DIR:-$OUT_DIR/shots}"
 READINGS="$OUT_DIR/item304-ending-readings.txt"
 code=0
 
-echo "== Item 304 门禁：终局结算 / 成就 UI ==" | tee -a "$OUT"
+echo "== Item 304 门禁：终局结算 ==" | tee -a "$OUT"
 echo "   读数：$READINGS" | tee -a "$OUT"
 echo "   截图目录：$SHOTS" | tee -a "$OUT"
 echo "" | tee -a "$OUT"
@@ -65,7 +63,7 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-}"
 if [ -n "$SUMMARY" ] && [ -w "$SUMMARY" ]; then
     {
         echo ""
-        echo "### Item 304 终局结算 / 成就 UI verdict=$verdict"
+        echo "### Item 304 终局结算 verdict=$verdict"
         echo ""
         echo "~~~"
         cat "$OUT"

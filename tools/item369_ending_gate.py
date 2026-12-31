@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Item 369 门禁：成就弹条 + 终局结算统一到「A 晨光羊皮」+ 终局胜者炫酷版。
+"""Item 369 终局胜者样式与布局验收。
 
 判据分两层：
-  * 静态层 —— 直接读 ending.css / 三份 HTML / 三份 Java，判「颜色是不是只剩 token 一处」、
+  * 静态层检查结算样式、页面及渲染代码中的颜色来源，
     「胜者那一档字号够不够大、金字 / 金线 / 羊皮卷面是不是都走 token」。
-  * 运行时层 —— 读场景脚本落的探针读数（VB_ENDING_STATES=last,ach,toast 只拍六张图），
+  * 运行时读取两档视口的末国结算探针，
     判 AUI 真正算出来的字号 / 颜色 / 金线宽度 / 内联样式，以及布局有没有互相压住。
 
 每条判据打印 [有]/[缺]，末尾打印「判据汇总：PASS/FAIL/SKIP」，SKIP 必须为 0 ——
@@ -20,13 +20,9 @@ import sys
 CSS_FILE = "src/main/resources/worldbox/pages/hud/ending.css"
 HTML_FILES = [
     "src/main/resources/worldbox/pages/hud/ending.html",
-    "src/main/resources/worldbox/pages/hud/achievements.html",
-    "src/main/resources/worldbox/pages/hud/ach-toast.html",
 ]
 JAVA_FILES = [
-    "src/main/java/com/yumo233/worldbox/client/ui/EndingToastStyle.java",
     "src/main/java/com/yumo233/worldbox/client/ui/EndingPanel.java",
-    "src/main/java/com/yumo233/worldbox/client/ui/AchievementToast.java",
 ]
 
 ROOT_BLOCK_RE = re.compile(r":root\s*\{.*?\}", re.S)
@@ -34,7 +30,7 @@ TOKEN_RE = re.compile(r"(--wb-color-[a-z0-9-]+)\s*:\s*#([0-9A-Fa-f]{6})")
 HEX_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
 RGBA_RE = re.compile(r"rgba?\s*\(")
 
-STATES = ("last", "ach", "toast")
+STATES = ("last",)
 # 已知基线交叠：窄档 (640x360) 下结算面板顶到 215px 高度上限时，会压住「放置确认」那块瞬时面板。
 # 这是 master 上就有的（同机位实测 02 段 结算 高度同为 215 → 交叠 [结算-放置]），
 # 不是本工单引入的；放置确认是瞬时提示、不属于常驻 HUD，所以只允许这一对，别的交叠一律红。
@@ -217,25 +213,21 @@ def criterion_crest(g, css):
 
 
 def criterion_one_language(g, css):
-    print("== 判据 d：三屏同一套羊皮纸 + 金线（结算 / 成就列表 / 成就弹条）==")
+    print("== 判据 d：结算底色和金线 ==")
     panels = {
         "结算面板 .wb-end": css_block(css, ".wb-end"),
-        "成就列表 .wb-ach": css_block(css, ".wb-ach"),
-        "成就弹条 .wb-ach-toast-row": css_block(css, ".wb-ach-toast-row"),
     }
     ok_paper = [name for name, body in panels.items()
                 if "var(--wb-color-bg-raised)" in body or "var(--wb-color-bg-surface)" in body]
     g.check(len(ok_paper) == len(panels),
-            "三屏底色都走羊皮纸 token（bg-raised / bg-surface）：%s" % "、".join(ok_paper),
+            "结算底色都走羊皮纸 token（bg-raised / bg-surface）：%s" % "、".join(ok_paper),
             "有屏底色没走羊皮纸 token：%s" % "、".join(sorted(set(panels) - set(ok_paper))))
     gold_bits = {
         "结算胜者卡 .wb-end-victor-card": css_block(css, ".wb-end-victor-card"),
-        "成就列表头 .wb-ach-head": css_block(css, ".wb-ach-head"),
-        "成就弹条 .wb-ach-toast-row": css_block(css, ".wb-ach-toast-row"),
     }
     ok_gold = [name for name, body in gold_bits.items() if "--wb-color-god-creation" in body]
     g.check(len(ok_gold) == len(gold_bits),
-            "三屏都出现同一档金线（god-creation）：%s" % "、".join(ok_gold),
+            "结算都出现同一档金线（god-creation）：%s" % "、".join(ok_gold),
             "有屏没有金线：%s" % "、".join(sorted(set(gold_bits) - set(ok_gold))))
 
 
@@ -282,41 +274,8 @@ def criterion_victor_runtime(g, sections, tok):
                 "%s 纹章没画出来：%s" % (tag, crest))
 
 
-def criterion_toast_runtime(g, sections, tok):
-    print("== 判据 f：运行时 —— 弹条底色 / 字色 / 左脊全走 token，内联只剩 opacity ==")
-    paper = (tok.get("--wb-color-bg-raised") or "").upper()
-    gold = (tok.get("--wb-color-god-creation") or "").upper()
-    text = (tok.get("--wb-color-text-primary") or "").upper()
-    for tag in SEGMENTS:
-        body = sections.get((tag, "toast"))
-        if body is None:
-            g.bad("段 %s/toast 没有读数（场景没拍这一态）" % tag)
-            continue
-        bg = norm_color(field(body, "底色"))
-        fg = norm_color(field(body, "字色"))
-        spine = (field(body, "左脊") or "")
-        inline = (field(body, "内联") or "")
-        alpha = field(body, "不透明")
-        g.check(bg == paper,
-                "%s 弹条底色解析后 = %s（羊皮纸 token）" % (tag, bg),
-                "%s 弹条底色 %s ≠ %s" % (tag, bg, paper))
-        g.check(fg == text,
-                "%s 弹条字色解析后 = %s（正文 token）" % (tag, fg),
-                "%s 弹条字色 %s ≠ %s" % (tag, fg, text))
-        g.check(gold in spine.upper(),
-                "%s 弹条左脊金线 = %s（同档金 token）" % (tag, spine),
-                "%s 弹条左脊 %s 不是金 token" % (tag, spine))
-        g.check(bool(inline) and "opacity" in inline and HEX_RE.search(inline) is None
-                and "rgb" not in inline.lower(),
-                "%s 弹条内联样式只有透明度：%s" % (tag, inline),
-                "%s 弹条内联样式里还有颜色：%s" % (tag, inline))
-        g.check(alpha is not None and 0.0 < float(alpha) <= 1.0,
-                "%s 弹条不透明度 %s（淡出正当时）" % (tag, alpha),
-                "%s 弹条不透明度读不到：%s" % (tag, alpha))
-
-
 def criterion_layout(g, sections):
-    print("== 判据 g：不遮关键 HUD（两档 × 三态的交叠 / 越界）==")
+    print("== 判据 g：两档结算的交叠与越界 ==")
     for tag in SEGMENTS:
         for state in STATES:
             body = sections.get((tag, state))
@@ -336,14 +295,10 @@ def criterion_layout(g, sections):
 
 
 def criterion_shots(g, shot_dir):
-    print("== 判据 h：六张图各证一点（两档 × 终局 / 成就列表 / 弹条）==")
+    print("== 判据 h：宽窄两档末国结算截图 ==")
     proofs = [
         ("01-last.png", "宽档(854x480) 终局胜者：28px 金字 + 纹章金线 + 羊皮卷面 + 金框"),
-        ("01-ach.png", "宽档成就列表：同套羊皮纸 + 金色列头线（视觉语言一致）"),
-        ("01-toast.png", "宽档成就弹条：金色左脊 + 羊皮底，不压面板与快捷栏"),
         ("02-last.png", "窄档(640x360) 终局胜者：小视口下大字不溢出不压侧栏"),
-        ("02-ach.png", "窄档成就列表：同套金色列头线，行不被裁"),
-        ("02-toast.png", "窄档成就弹条：窄档下仍不压结算面板与快捷栏"),
     ]
     names = sorted(os.listdir(shot_dir)) if os.path.isdir(shot_dir) else []
     for shot, proof in proofs:
@@ -356,7 +311,7 @@ def criterion_shots(g, shot_dir):
                 "%s 太小（%d 字节），多半是黑帧" % (shot, size))
     extra = [n for n in names if n.endswith(".png") and n not in [p for p, _ in proofs]]
     if extra:
-        print("  （附：本轮还拍了 %s，不在六张判据内）" % ", ".join(extra))
+        print("  （附：本轮还拍了 %s，不在两张判据内）" % ", ".join(extra))
 
 
 def main():
@@ -385,7 +340,6 @@ def main():
         return g.summary()
     sections = parse_sections(read_text(args.readings))
     criterion_victor_runtime(g, sections, tok)
-    criterion_toast_runtime(g, sections, tok)
     criterion_layout(g, sections)
     criterion_shots(g, args.shots)
     return g.summary()

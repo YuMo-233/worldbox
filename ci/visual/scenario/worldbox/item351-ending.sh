@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Item 304 云端场景：终局结算 / 成就 UI（两档逻辑视口各拍五态，四态 + 过期）。
+# 终局结算场景，两档逻辑视口各拍四态。
 #
 # 判据不读像素，只读产品自己打的两路读数：
-#   1. `/worldbox ending probe` 写进客户端日志的那 6 行（[worldbox] 终局结算探针 + 终局结算 / 成就列表 / 成就提示 / 结算数据 / 布局）；
+#   1. 终局结算探针、界面读数、结算数据与布局；
 #   2. 每帧一张整帧 PNG（只存盘，门禁按「文件在」核，不看图）。
 #
 # 为什么要两档：hud.css 之外的这份 ending.css 也走**逻辑**视口。
@@ -10,13 +10,11 @@
 #   02 = 1280x720 + guiScale 2 → 逻辑 640x360（窄档，居中栏 268 宽，右栏只到 250 高）
 # 坐标读数是 DOM.getBoundingClientRect 的口径（GUI 逻辑 px），门禁直接拿它跟视口比装不装得下。
 #
-# 五态（每档依次）：
-#   clear → 无数据无夹具（三块全拆）
+# 四态（每档依次）：
+#   clear → 无数据无夹具（结算面板关闭）
 #   last  → 末国结算夹具（胜者 / 最后对手 / 天数 / 年表）
 #   time  → 时限结算夹具（榜首分 + 积分榜 12 行只画 8 行 + 年表）
 #   empty → 上屏但没数据（Item 304 的真实交付形态）
-#   ach   → 成就列表夹具（5 行里 2 行达成、3 行置灰）
-#   toast → 弹一条成就提示（6 秒寿命），之后再拍一次过期
 set -uo pipefail
 
 # [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
@@ -132,13 +130,13 @@ enter_sandbox() { # <世界名>
   srv '/worldbox sim speed 0'
 }
 
-# 打一次探针：客户端日志里 6 行（标记 + 三块读数 + 结算数据 + 布局）落到读数文件。
-# 布局那行是四块（结算 / 日志 / 成就 / 提示）加快捷栏的真矩形，门禁拿它自己算相交。
+# 读取标记及其后三行，避免混入下一条日志。
+# 布局包含结算、日志、放置、选中与快捷栏。
 probe() { # <标签> <态>
   local tag="$1" state="$2" text
   vb_cmd '/worldbox ending probe' >/dev/null 2>&1 || true
   sleep 2
-  text=$(log_text | grep -a '终局结算探针' -A5 | tail -6)
+  text=$(log_text | grep -a '终局结算探针' -A3 | tail -4)
   { echo "### $tag $state"; printf '%s\n' "$text"; } >>"$READINGS"
   echo "  [$tag/$state] $(printf '%s' "$text" | sed -n 2p | cut -c1-150)"
 }
@@ -148,13 +146,13 @@ snap() { # <标签> <态>
   shot_valid "$1-$2.png"
 }
 
-# 只跑指定的几个态（Item 369 复用本场景：`VB_ENDING_STATES=last,ach,toast` 只拍三张图）。
-# 夹具命令照旧全跑（无副作用、顺序固定），只挑要落盘的探针与截图 —— 不为「另一套三屏」再抄一份脚本。
-STATES="${VB_ENDING_STATES:-clear,last,time,empty,ach,toast,expired}"
+# 只跑指定的几个态（Item 369 复用本场景：`VB_ENDING_STATES=last` 只拍一张图）。
+# 夹具命令照旧全跑（无副作用、顺序固定），只挑要落盘的探针与截图 —— 不为「另一套场景」再抄一份脚本。
+STATES="${VB_ENDING_STATES:-clear,last,time,empty}"
 # 世界名后缀：同一台机器接连跑两个工单时别落到同一个世界（会重置，读数里还看得见旧夹具）。
 SUFFIX="${VB_ENDING_SUFFIX:-}"
 # 也认命令行参数（云端 visual.yml 只能传 scenario_args，env 传不进来）：
-#   --states=last,ach,toast  --suffix=-369
+#   --states=last  --suffix=-369
 for arg in "$@"; do
   case "$arg" in
     --states=*) STATES="${arg#--states=}" ;;
@@ -173,8 +171,7 @@ run_segment() { # <标签> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H
   enter_sandbox "$world"
   sleep 5
 
-  note "== $tag 01 clear：清掉一切（三块都不该在）=="
-  cli '/worldbox achievements auto' || true
+  note "== $tag 01 clear：清掉一切（结算不该在）=="
   cli '/worldbox ending preview clear' || true
   sleep 2
   if pick clear; then snap "$tag" clear; fi
@@ -194,22 +191,7 @@ run_segment() { # <标签> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H
   sleep 2
   if pick empty; then snap "$tag" empty; fi
 
-  note "== $tag 05 ach：成就列表夹具（2/5 达成）=="
-  cli '/worldbox achievements demo' || true
-  sleep 2
-  if pick ach; then snap "$tag" ach; fi
-
-  note "== $tag 06 toast：弹一条没弹过的成就 + 拿弹过的再试一次（该被去重挡下）=="
-  cli '/worldbox achievements toast war_victor' || true
-  cli '/worldbox achievements toast great_city' || true
-  sleep 1
-  if pick toast; then snap "$tag" toast; fi
-
-  note "== $tag 07 expired：等 8 秒，提示该到点消失 =="
-  sleep 8
-  if pick expired; then probe "$tag" expired; fi
-
-  cli '/worldbox ending clear' || true
+  cli '/worldbox ending preview clear' || true
   sleep 1
 }
 

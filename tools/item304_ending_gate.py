@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-# Item 304 云端门禁：终局结算 / 成就 UI 的结构判据。
-
-# 只读产品自己打的两路读数（[worldbox] 终局结算探针 那 5 行），不读像素。
-# 每行都带根矩形 + 视口 + 语义字段，门禁拿它算：
-#   1. 三块在 / 不在（数据没到就一块都不画，空态不是异常）；
-#   2. 五种形态各画对（末国 / 时限 / 空态 / 成就列表 / 提示）；
-#   3. 两块 UI 装得下且不重叠（居中栏与右栏的间隙、提示不与面板打架）。
+# Item 304 终局结算、年表和 HUD 布局验收。
 import argparse, os, re, sys
 
 RECT_RE = re.compile(r"根rect=\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)")
@@ -15,39 +9,26 @@ PREVIEW_RE = re.compile(r"预览=(\S+)")
 EMPTY_RE = re.compile(r"空态=(\S+)")
 SCORE_RE = re.compile(r"积分行=(\d+)")
 CHR_RE = re.compile(r"年表行=(\d+)")
-DONE_RE = re.compile(r"已达成=(\d+)/(\d+)")
-ROWS_RE = re.compile(r"行=\[(.*)\]\s*$")
-N_RE = re.compile(r"条数=(\d+)")
-TEXT_RE = re.compile(r"文字=\[(.*)\]\s*$")
-QUEUE_RE = re.compile(r"队列=\[(.*?)\]")
 FIELD_RE = re.compile(r"胜者=\[(.*?)\] 对手=\[(.*?)\] 天数=\[(.*?)\]")
-MSG_RE = re.compile(r"文案=\[(.*?)\]\s+成就=")
+MSG_RE = re.compile(r"文案=\[(.*?)\]\s+占位可见=")
 KIND_RE = re.compile(r"结算数据=\{(.*?)\}")
 # 布局探针（在场各块 + 快捷栏的真矩形）：门禁自己再算一遍相交，不只信 Java 报的 交叠=[]。
-# 少读一块就等于把「成就被建城放置框压住」这种事故漏过去 —— 640×360 那张截图就是这么红起来的。
 LAYOUT_RE = re.compile(r"布局 .*?结算=(\([^)]*\)|\(无\)) 日志=(\([^)]*\)|\(无\)) "
-                       r"成就=(\([^)]*\)|\(无\)) 提示=(\([^)]*\)|\(无\)) "
                        r"放置=(\([^)]*\)|\(无\)) 选中=(\([^)]*\)|\(无\)) "
                        r"快捷栏=(\([^)]*\)|\(无\))")
 BOX_RE = re.compile(r"\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)")
 PLACEHOLDER_RE = re.compile(r"占位可见=(\S+)")
 DEMO_RE = re.compile(r"演示标=\[(.*?)\]")
-LAST_BOTTOM_RE = re.compile(r"末行底=([-\d.]+)")
 # 年表逐行读数（天数/事件/政体）：事件名必须是真的译名，不能是短横或 city_founded 这种标识符
 CHRON_RE = re.compile(r"年表=\[(.*?)\]")
-BLOCKS = ("结算", "日志", "成就", "提示", "放置", "选中")
+BLOCKS = ("结算", "日志", "放置", "选中")
 # 两两全组合，不手写：加一块自动进组合，避免「加了新块忘了加对」这种假绿。
-# 例外只有一对：结算面板是终局覆盖层（游戏结束那一刻才出现），建城放置框属于进行中的建城预览 ——
-# 真实玩法里两者不会同时在场；云端场景为了验「成就 / 提示给放置框让位」，让放置框一直挂着，这一对
-# 就必然相交，所以只做诊断（打印，不判红）。其余每一对都必须为空：日志与选中面板是常驻 HUD，
-# 跟放置框撞上就是布局 bug，不许再当例外糊过去。
 PAIR_DIAGNOSTIC = {("结算", "放置")}
 PAIRS = tuple((BLOCKS[i], BLOCKS[j])
               for i in range(len(BLOCKS))
               for j in range(i + 1, len(BLOCKS))
               if (BLOCKS[i], BLOCKS[j]) not in PAIR_DIAGNOSTIC)
-# 各态都得出图：没有「这一态不截图」的例外（以前 expired 传 None 就漏了检查）。
-EXPECTED_STATES = ("clear", "last", "time", "empty", "ach", "toast", "expired")
+EXPECTED_STATES = ("clear", "last", "time", "empty")
 
 
 class Check:
@@ -124,7 +105,7 @@ def fit_check(check, name, line, vw=None, vh=None):
 
 
 def boxes_of(line):
-    """把布局探针那几块矩形拆出来（结算/日志/成就/提示/放置/选中 + 快捷栏）；缺的直接置 None。"""
+    """按当前布局探针顺序读取矩形。"""
     m = LAYOUT_RE.search(line)
     if not m:
         return None
@@ -148,7 +129,7 @@ def overlap(a, b, slack=0.5):
 
 
 def layout_checks(check, tag, state, block, vw, vh):
-    """在场各块两两不压 + 不压快捷栏 + 不出视口 + 子块末行没被自身下沿裁掉。"""
+    """检查各块相交、快捷栏遮挡与视口边界。"""
     line = grab(block, "布局 ")
     if not line:
         check.bad("%s/%s：读不到布局探针（各块矩形没打出来）" % (tag, state))
@@ -164,14 +145,12 @@ def layout_checks(check, tag, state, block, vw, vh):
         check.bad("%s/%s：布局探针格式不对（%s）" % (tag, state, line[:70]))
         return
     if state == "clear":
-        # 空态只要求「跟终局数据绑定的三块」都不在：日志是常驻事件日志、放置框是场景一直挂着的
-        # 建城预览、选中面板是选择器 —— 它们本来就在屏上，与结算数据无关，不该算「画了东西」。
-        drawn = {n: boxes[n] for n in ("结算", "成就", "提示") if boxes[n] is not None}
+        drawn = boxes["结算"]
         if drawn:
             check.bad("%s/clear：没数据却画了块（%s）" % (tag, drawn))
         else:
             check.ok(
-                "%s/clear：结算/成就/提示一块都没画（日志与放置框是常驻 HUD，不算）" % tag)
+                "%s/clear：结算未显示" % tag)
         return
     if all(boxes[n] is None for n in BLOCKS):
         check.bad("%s/%s：各块一块都没画（空态之外不该这样）" % (tag, state))
@@ -205,24 +184,6 @@ def layout_checks(check, tag, state, block, vw, vh):
     else:
         check.ok("%s/%s：在场各块都在 %dx%d 里" % (tag, state, vw, vh))
 
-    # 子块末行别被自己下沿裁掉：最后一行底 <= 容器底
-    for name, prefix in (("成就", "成就列表 "), ("提示", "成就提示 ")):
-        sub = grab(block, prefix)
-        if not sub or "来源=AUI" not in sub:
-            continue
-        rect = rect_of(sub)
-        last = LAST_BOTTOM_RE.search(sub)
-        if rect is None or last is None:
-            continue
-        bottom = float(last.group(1))
-        if bottom <= rect[1] + rect[3] + 0.5:
-            check.ok("%s/%s：%s末行底 %.1f 在容器底 %.1f 之内（没裁）"
-                     % (tag, state, name, bottom, rect[1] + rect[3]))
-        else:
-            check.bad("%s/%s：%s末行底 %.1f 越出容器底 %.1f（被裁了）"
-                      % (tag, state, name, bottom, rect[1] + rect[3]))
-
-
 def text_checks(check, tag, state, block):
     """占位句只在没数据时出现；夹具数据必须挂「演示数据」角标。"""
     line = grab(block, "终局结算 ")
@@ -251,50 +212,6 @@ def text_checks(check, tag, state, block):
         else:
             check.bad("%s/%s：夹具数据没挂演示角标（演示标=[%s]）"
                       % (tag, state, demo.group(1) if demo else "无"))
-
-
-def toast_checks(check, tag, state, block):
-    """成就提示不许重复：条数必须 = 不同成就个数（同一成就弹两遍是玩家直接看得见的 bug）。"""
-    line = grab(block, "成就提示 ")
-    if not line or "来源=无" in line:
-        return
-    n = N_RE.search(line)
-    text = TEXT_RE.search(line)
-    if not n or not text:
-        return
-    q = QUEUE_RE.search(line)
-    queue = [p for p in q.group(1).split("|") if p.strip()] if q else None
-    drawn = [p for p in text.group(1).split("|") if p.strip()]
-    count = int(n.group(1))
-    items = queue if queue is not None else drawn
-    if count != len(items):
-        check.bad("%s/%s：提示条数=%d 但队列里有 %d 项（读数自相矛盾）"
-                  % (tag, state, count, len(items)))
-        return
-    dup = sorted(set(x for x in items if items.count(x) > 1))
-    dup += sorted(set(x for x in drawn if drawn.count(x) > 1 and x not in dup))
-    if dup:
-        check.bad("%s/%s：同一个成就弹了多条（重复=%s）" % (tag, state, "、".join(dup)))
-        return
-    if queue is not None:
-        stray = [x for x in drawn if x not in queue]
-        if stray:
-            check.bad("%s/%s：屏幕上的提示不在队列里（%s）" % (tag, state, "、".join(stray)))
-        else:
-            check.ok("%s/%s：画出来的 %d 条都在队列里" % (tag, state, len(drawn)))
-    # 提示固定贴底居中，建城放置框也贴右下摆着 —— 撞上了就得横向让开，不许叠着画
-    lay = grab(block, "布局 ")
-    boxes = boxes_of(lay) if lay else None
-    rect = rect_of(line)
-    if boxes and boxes.get("放置") and rect:
-        if overlap(rect, boxes["放置"]):
-            check.bad("%s/%s：提示压在建城放置框上（提示 (%.1f,%.1f,%.1f,%.1f)，放置框 %s）"
-                      % (tag, state, rect[0], rect[1], rect[2], rect[3], boxes["放置"]))
-            return
-        check.ok("%s/%s：提示与建城放置框错开了（提示 x=%.1f..%.1f，放置框 x=%.1f..%.1f）"
-                 % (tag, state, rect[0], rect[0] + rect[2],
-                    boxes["放置"][0], boxes["放置"][0] + boxes["放置"][2]))
-    check.ok("%s/%s：提示 %d 条，条数=不同成就数（无重复）" % (tag, state, count))
 
 
 PLACEHOLDERS = ("", "-", "—")
@@ -344,12 +261,11 @@ def check_segment(check, tag, block, vw, vh, shots):
     for state in sorted(block):
         layout_checks(check, tag, state, block[state], vw, vh)
         text_checks(check, tag, state, block[state])
-        toast_checks(check, tag, state, block[state])
         if state in ("last", "time"):
             chronicle_checks(check, tag, state, block[state])
     if block:
         vp = None
-        for state in ("last", "time", "empty", "ach"):
+        for state in ("last", "time", "empty"):
             vp = VP_RE.search(block.get(state, ""))
             if vp:
                 break
@@ -359,9 +275,6 @@ def check_segment(check, tag, block, vw, vh, shots):
             check.bad("%s：逻辑视口不是 %s（读到 %s）" % (tag, expect_vp, vp.group(0) if vp else "无"))
 
     def png_exists(state):
-        # 以前这里读的是外层 for 的 png 变量（循环结束恒为 None / 漏一态），等于永远不打这个检查。
-        # 现在按 state 自己拼文件名。注意只有六个态出图（expired 只留读数、场景不存 PNG），
-        # 所以下面每个有图的态各调一次，别写成「遍历 EXPECTED_STATES」。
         png = "%s.png" % state
         path = os.path.join(shots, "%s-%s" % (tag, png))
         if not os.path.exists(path):
@@ -374,20 +287,19 @@ def check_segment(check, tag, block, vw, vh, shots):
         check.ok("%s：%s 在（%d 字节）" % (tag, png, size))
         return True
 
-    # 1. clear：没有数据、没有夹具 —— 三块一块都不该在。
+    # 1. clear：没有数据、没有夹具 —— 结算面板不该显示。
     png_exists("clear")
     b = block.get("clear", "")
-    end, ach, toast = grab(b, "终局结算 "), grab(b, "成就列表 "), grab(b, "成就提示 ")
-    if "来源=无" in end and "来源=无" in ach and "来源=无" in toast:
-        check.ok("%s/clear：无数据无夹具，三块全不画（空态不是异常）" % tag)
+    end = grab(b, "终局结算 ")
+    if "来源=无" in end:
+        check.ok("%s/clear：无结算数据时不显示" % tag)
     else:
-        check.bad("%s/clear：无数据时也画了东西（ending=%s ach=%s toast=%s）"
-                  % (tag, end[:24], ach[:24], toast[:24]))
+        check.bad("%s/clear：预期结算来源为无，实际为 %s" % (tag, end[:40]))
 
     # 2. last：末国结算夹具
     png_exists("last")
     b = block.get("last", "")
-    end, ach = grab(b, "终局结算 "), grab(b, "成就列表 ")
+    end = grab(b, "终局结算 ")
     fit_check(check, "%s/last 终局结算" % tag, end)
     mode = MODE_RE.search(end)
     empty = EMPTY_RE.search(end)
@@ -419,10 +331,6 @@ def check_segment(check, tag, block, vw, vh, shots):
         check.ok("%s/last：结算数据 = LAST_POLITY（夹具进了同一条渲染路径）" % tag)
     else:
         check.bad("%s/last：结算数据不是 LAST_POLITY（读到 %s）" % (tag, kind.group(1) if kind else "无"))
-    if "来源=AUI" in ach:
-        check.ok("%s/last：成就列表同屏也在（两块一起上屏，一张图验三块）" % tag)
-    else:
-        check.bad("%s/last：成就列表没上屏" % tag)
 
     # 3. time：时限结算夹具（积分榜 12 行只画 8 行）
     png_exists("time")
@@ -449,7 +357,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("empty")
     b = block.get("empty", "")
     end = grab(b, "终局结算 ")
-    end_rect = fit_check(check, "%s/empty 终局结算" % tag, end)
+    fit_check(check, "%s/empty 终局结算" % tag, end)
     empty = EMPTY_RE.search(end)
     mode = MODE_RE.search(end)
     msg = MSG_RE.search(end)
@@ -466,71 +374,6 @@ def check_segment(check, tag, block, vw, vh, shots):
     else:
         check.bad("%s/empty：空态文案是空的（像界面坏了）" % tag)
 
-    # 5. ach：成就列表夹具（5 行里 2 行达成）
-    png_exists("ach")
-    b = block.get("ach", "")
-    ach = grab(b, "成就列表 ")
-    ach_rect = fit_check(check, "%s/ach 成就列表" % tag, ach)
-    done = DONE_RE.search(ach)
-    rows = ROWS_RE.search(ach)
-    if done and done.group(0) == "已达成=2/5":
-        check.ok("%s/ach：已达成 = 2/5" % tag)
-    else:
-        check.bad("%s/ach：已达成不是 2/5（读到 %s）" % (tag, done.group(0) if done else "无"))
-    if rows:
-        parts = [p for p in rows.group(1).split("|") if p.strip()]
-        if len(parts) == 5:
-            check.ok("%s/ach：5 行都画出来了（名册就是 5 个）" % tag)
-        else:
-            check.bad("%s/ach：行数不是 5（%d 行：%s）" % (tag, len(parts), "|".join(parts)))
-        locked = sum(1 for p in parts if "置灰" in p)
-        if locked == 3:
-            check.ok("%s/ach：3 行置灰（未达成那 3 个）" % tag)
-        else:
-            check.bad("%s/ach：置灰行数不是 3（%d 行）" % (tag, locked))
-    else:
-        check.bad("%s/ach：读不到行列表" % tag)
-
-    # 6. toast：弹一条提示（6 秒寿命，到点消失）
-    png_exists("toast")
-    b = block.get("toast", "")
-    toast = grab(b, "成就提示 ")
-    trect = fit_check(check, "%s/toast 成就提示" % tag, toast, vw, vh)
-    # 同帧比：面板 / 成就列表的矩形都从��一态的读数里取（跨态取会在某态没画时报 None 崩掉）
-    end_rect = rect_of(grab(b, "终局结算 "))
-    ach_rect = rect_of(grab(b, "成就列表 "))
-    n = N_RE.search(toast)
-    text = TEXT_RE.search(toast)
-    if n and int(n.group(1)) >= 1:
-        check.ok("%s/toast：条数 = %s" % (tag, n.group(1)))
-    else:
-        check.bad("%s/toast：一条都没弹出来" % tag)
-    if text and text.group(1).strip():
-        check.ok("%s/toast：文字 = %s" % (tag, text.group(1)))
-    else:
-        check.bad("%s/toast：提示文字是空的" % tag)
-    if end_rect and trect and trect[1] >= end_rect[1] + end_rect[3] - 1:
-        check.ok("%s：提示没压在结算面板上（提示 y=%.1f >= 面板底 %.1f）"
-                  % (tag, trect[1], end_rect[1] + end_rect[3]))
-    else:
-        check.bad("%s：提示与结算面板打架（面板 (%.1f,%.1f,%.1f,%.1f)，提示 (%.1f,%.1f)）"
-                  % (tag, end_rect[0], end_rect[1], end_rect[2], end_rect[3], trect[0], trect[1]))
-    # 这一态没画成就列表（比如只挂了提示）就没什么好比的 —— 缺一块不等于压上了
-    if end_rect and ach_rect:
-        if end_rect[0] + end_rect[2] <= ach_rect[0] + 1:
-            check.ok("%s：居中栏与右栏没重叠（栏右缘 %.1f <= 成就列表左缘 %.1f）"
-                     % (tag, end_rect[0] + end_rect[2], ach_rect[0]))
-        else:
-            check.bad("%s：居中栏压到右栏了（栏右缘 %.1f，成就列表左缘 %.1f）"
-                      % (tag, end_rect[0] + end_rect[2], ach_rect[0]))
-
-    # 7. expired：提示寿命 6 秒，等 8 秒后该到点消失
-    b = block.get("expired", "")
-    toast = grab(b, "成就提示 ")
-    if "来源=无" in toast:
-        check.ok("%s/expired：提示到点消失了（寿命 6 秒那条规则在跑）" % tag)
-    else:
-        check.bad("%s/expired：提示没消失（寿命没生效）" % tag)
 
 
 def main():
