@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 
 /**
  * 殖民落点（item 210）：落点登记、合法性判据、自动选点与建城（ADR 0028 S6）。
@@ -26,6 +27,7 @@ import java.util.Map;
  */
 final class SiteSelector {
     static final int COLONY_SEARCH_RADIUS = 8;
+    private static final int ALTERNATIVE_SITE_LIMIT = 3;
     private static final int[] STEP_X = {1, -1, 0, 0};
     private static final int[] STEP_Z = {0, 0, 1, -1};
 
@@ -164,11 +166,15 @@ final class SiteSelector {
 
     /** 优先精确落点，其次选八格内最近的点。可抵达同一落点时，从陆路最短的母城出发。 */
     OrderedSite findOrderedSite(List<City> sources, int x, int z) {
+        return findOrderedSite(sources, x, z, 0);
+    }
+
+    OrderedSite findOrderedSite(List<City> sources, int x, int z, int competingPolityId) {
         List<Point> nearby = new ArrayList<>();
         for (int dz = -COLONY_SEARCH_RADIUS; dz <= COLONY_SEARCH_RADIUS; dz++) {
             for (int dx = -COLONY_SEARCH_RADIUS; dx <= COLONY_SEARCH_RADIUS; dx++) {
                 if (dx * dx + dz * dz <= COLONY_SEARCH_RADIUS * COLONY_SEARCH_RADIUS
-                        && colonyLandingOpen(x + dx, z + dz, 0)) {
+                        && colonyLandingOpen(x + dx, z + dz, 0, competingPolityId)) {
                     nearby.add(new Point(x + dx, z + dz));
                 }
             }
@@ -201,16 +207,40 @@ final class SiteSelector {
     }
 
     boolean colonyLandingOpen(int x, int z, int exceptArmyId) {
-        return isSiteLegal(x, z) && !tooCloseToOtherCity(x, z) && !colonySiteReserved(x, z, exceptArmyId);
+        return colonyLandingOpen(x, z, exceptArmyId, 0);
+    }
+
+    boolean colonyLandingOpen(int x, int z, int exceptArmyId, int competingPolityId) {
+        return isSiteLegal(x, z) && !tooCloseToOtherCity(x, z)
+                && !colonySiteReserved(x, z, exceptArmyId, competingPolityId);
     }
 
     private boolean colonySiteReserved(int x, int z, int exceptArmyId) {
+        return colonySiteReserved(x, z, exceptArmyId, 0);
+    }
+
+    private boolean colonySiteReserved(int x, int z, int exceptArmyId, int competingPolityId) {
         long minimum = (long) this.state.settleMinDistance * this.state.settleMinDistance;
         return this.state.colonyExpeditions.entrySet().stream().anyMatch(entry -> {
             ColonyExpedition expedition = entry.getValue();
-            return entry.getKey() != exceptArmyId && !expedition.returning
-                    && squaredDistance(x, z, expedition.siteX, expedition.siteZ) < minimum;
+            if (entry.getKey() == exceptArmyId || expedition.returning
+                    || sim.trialFrontier && expedition.waitMillis > 0) {
+                return false;
+            }
+            if (sim.trialFrontier && competingPolityId > 0) {
+                Army other = this.state.armies.get(entry.getKey());
+                if (other != null && other.polityId != competingPolityId) {
+                    return false;
+                }
+            }
+            return squaredDistance(x, z, expedition.siteX, expedition.siteZ) < minimum;
         });
+    }
+
+    boolean cityClosesColonySite(City city, int polityId, int x, int z) {
+        int spacing = this.state.settleMinDistance;
+        return squaredDistance(city.x, city.z, x, z) < (long) spacing * spacing
+                || city.polityId != polityId && withinForeignProtection(city, x, z);
     }
 
     boolean foreignProtected(int polityId, int x, int z) {
@@ -234,20 +264,61 @@ final class SiteSelector {
     }
 
     List<Point> colonyRouteFrom(Army army, ColonyExpedition expedition) {
-        LandAccess access = landAccess(army.polityId, expedition.homeX, expedition.homeZ, expedition.radius,
-                army.x, army.z, expedition.remainingSteps);
+        int maxSteps = sim.trialFrontier ? Integer.MAX_VALUE : expedition.remainingSteps;
         Point destination = new Point(expedition.destinationX(), expedition.destinationZ());
+        return colonyRouteTo(army, expedition, destination, maxSteps);
+    }
+
+    List<Point> colonyRouteTo(Army army, ColonyExpedition expedition, Point destination, int maxSteps) {
+        LandAccess access = landAccess(army.polityId, expedition.homeX, expedition.homeZ, expedition.radius,
+                army.x, army.z, maxSteps);
         return access.reaches(destination) ? access.pathTo(destination) : null;
+    }
+
+    List<Point> colonyEscapeRoute(Army army, ColonyExpedition expedition) {
+        LandAccess access = landAccess(army.polityId, expedition.homeX, expedition.homeZ, expedition.radius,
+                army.x, army.z, Integer.MAX_VALUE, LandSearch.ESCAPE);
+        return access.safeExit == null ? null : access.pathTo(access.safeExit);
+    }
+
+    boolean colonyEscapeStepOpen(Army army, Point point) {
+        return isSiteLegal(point.x(), point.z()) && this.state.cities.values().stream()
+                .noneMatch(city -> city.polityId != army.polityId && withinForeignProtection(city, point.x(), point.z())
+                        && !withinForeignProtection(city, army.x, army.z));
+    }
+
+    List<Point> colonyAlternatives(Army army, ColonyExpedition expedition) {
+        LandAccess access = landAccess(army.polityId, expedition.homeX, expedition.homeZ, expedition.radius,
+                army.x, army.z, Integer.MAX_VALUE);
+        Comparator<Point> nearest = Comparator.<Point>comparingLong(point ->
+                squaredDistance(expedition.siteX, expedition.siteZ, point.x(), point.z()))
+                .thenComparingInt(Point::x).thenComparingInt(Point::z);
+        PriorityQueue<Point> best = new PriorityQueue<>(ALTERNATIVE_SITE_LIMIT, nearest.reversed());
+        for (int i = access.reachable.nextSetBit(0); i >= 0; i = access.reachable.nextSetBit(i + 1)) {
+            Point point = access.pointAt(i);
+            if ((best.size() < ALTERNATIVE_SITE_LIMIT || nearest.compare(point, best.element()) < 0)
+                    && colonyLandingOpen(point.x(), point.z(), army.id, army.polityId)
+                    && !foreignProtected(army.polityId, point.x(), point.z())) {
+                if (best.size() == ALTERNATIVE_SITE_LIMIT) {
+                    best.remove();
+                }
+                best.add(point);
+            }
+        }
+        return best.stream().sorted(nearest).toList();
     }
 
     WoodlandSite nearestWoodland(City city, int limit) {
         int range = Math.min(supplyRange(city), limit);
         if (range < state.settleMinDistance) return null;
-        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range, true);
+        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range, LandSearch.WOODLAND);
         return access.woodland;
     }
 
-    private record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous, WoodlandSite woodland) {
+    private enum LandSearch { ROUTE, WOODLAND, ESCAPE }
+
+    record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous,
+                      WoodlandSite woodland, Point safeExit) {
         boolean reaches(Point point) {
             return point.x() >= minX && point.x() < minX + width
                     && point.z() >= minZ && point.z() < minZ + height && reachable.get(indexOf(point));
@@ -271,20 +342,20 @@ final class SiteSelector {
     }
 
     /** 在分城半径内沿四邻连通的可通行地形搜索，不跨水或陡坡。 */
-    private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
-                                  int startX, int startZ, int maxSteps) {
-        return landAccess(polityId, homeX, homeZ, radius, startX, startZ, maxSteps, false);
+    LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
+                          int startX, int startZ, int maxSteps) {
+        return landAccess(polityId, homeX, homeZ, radius, startX, startZ, maxSteps, LandSearch.ROUTE);
     }
 
     private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
-                                  int startX, int startZ, int maxSteps, boolean findWoodland) {
+                                  int startX, int startZ, int maxSteps, LandSearch search) {
         int minX = Math.max(0, homeX - radius);
         int minZ = Math.max(0, homeZ - radius);
         int width = Math.min(this.config.size() - 1, homeX + radius) - minX + 1;
         int height = Math.min(this.config.size() - 1, homeZ + radius) - minZ + 1;
         BitSet reachable = new BitSet(width * height);
         int[] previous = new int[width * height];
-        LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous, null);
+        LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous, null, null);
         if (!isSiteLegal(startX, startZ) || squaredDistance(homeX, homeZ, startX, startZ) > (long) radius * radius) {
             return access;
         }
@@ -296,6 +367,11 @@ final class SiteSelector {
                     long reach = (long) radius + Math.max(city.territoryRadius(), this.state.settleMinDistance);
                     return squaredDistance(homeX, homeZ, city.x, city.z) < reach * reach;
                 }).toList();
+        // 新城可能让开拓队当前格落在保护圈内。撤出时只允许走出已置身其中的保护圈。
+        List<City> enclosingCities = search == LandSearch.ESCAPE ? protectedCities.stream()
+                .filter(city -> withinForeignProtection(city, startX, startZ)).toList() : List.of();
+        List<City> blockedCities = enclosingCities.isEmpty() ? protectedCities : protectedCities.stream()
+                .filter(city -> !enclosingCities.contains(city)).toList();
         int start = (startZ - minZ) * width + startX - minX;
         queue[0] = start;
         previous[start] = -1;
@@ -313,6 +389,8 @@ final class SiteSelector {
             if (steps >= maxSteps) {
                 break;
             }
+            int fromX = queue[head] % width + minX;
+            int fromZ = queue[head] / width + minZ;
             for (int step = 0; step < STEP_X.length; step++) {
                 int x = queue[head] % width + STEP_X[step];
                 int z = queue[head] / width + STEP_Z[step];
@@ -323,24 +401,32 @@ final class SiteSelector {
                 if (visited.get(index)) {
                     continue;
                 }
-                visited.set(index);
                 int worldX = x + minX;
                 int worldZ = z + minZ;
+                if (!enclosingCities.isEmpty() && enclosingCities.stream().anyMatch(city ->
+                        withinForeignProtection(city, worldX, worldZ) && !withinForeignProtection(city, fromX, fromZ))) {
+                    continue;
+                }
+                visited.set(index);
                 if (squaredDistance(worldX, worldZ, homeX, homeZ) <= maxDistance
                         && isSiteLegal(worldX, worldZ)
-                        && protectedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
+                        && blockedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
                     // 队列按实际陆路长度展开，第一个合规林地就是最近的落点。
-                    if (findWoodland && steps + 1 >= state.settleMinDistance
-                            && colonyLandingOpen(worldX, worldZ, 0)) {
+                    if (search == LandSearch.WOODLAND && steps + 1 >= state.settleMinDistance
+                            && colonyLandingOpen(worldX, worldZ, 0, polityId)) {
                         var resources = config.terrain().siteResources(worldX, worldZ);
                         if (resources.wallBonus() > 0) {
                             var found = new WoodlandSite(worldX, worldZ,
                                     resources.woodlandPercent(), steps + 1);
-                            return new LandAccess(minX, minZ, width, height, reachable, previous, found);
+                            return new LandAccess(minX, minZ, width, height, reachable, previous, found, null);
                         }
                     }
                     reachable.set(index);
                     previous[index] = queue[head];
+                    if (search == LandSearch.ESCAPE && enclosingCities.stream()
+                            .noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
+                        return new LandAccess(minX, minZ, width, height, reachable, previous, null, new Point(worldX, worldZ));
+                    }
                     queue[tail++] = index;
                 }
             }

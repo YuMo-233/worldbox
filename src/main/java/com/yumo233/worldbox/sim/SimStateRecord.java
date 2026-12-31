@@ -60,13 +60,15 @@ public final class SimStateRecord {
      *   <li>v19：居民块保存双亲编号与最近生育日。旧档居民按初始成年人读取。</li>
      *   <li>v20：移除成就块。读取 v9~v19 时跳过旧成就块，再读后续数据。</li>
      *   <li>v21：居民块保存可遗传外观。旧档按居民编号生成稳定缺省。</li>
+     *   <li>v22：开拓队保存剩余等待毫秒与已预警的王国。旧档按正常行军、未预警读取。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 21;
+    public static final int DATA_VERSION = 22;
+    public static final int FRONTIER_EXPEDITION_VERSION = 22;
     private static final int RESIDENT_APPEARANCE_VERSION = 21;
     private static final int NO_ACHIEVEMENTS_VERSION = 20;
     private static final int RESIDENT_FAMILY_VERSION = 19;
@@ -204,7 +206,18 @@ public final class SimStateRecord {
     public record ColonyTargetRecord(int polityId, int x, int z, long setDay) {}
     public record ExpansionDayRecord(int cityId, long day, boolean newColony) {}
     public record ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
-                                         int population, int food, boolean returning, int remainingSteps) {}
+                                         int population, int food, boolean returning, int remainingSteps,
+                                         long waitMillis, List<Integer> warnedPolities) {
+        public ColonyExpeditionRecord {
+            warnedPolities = warnedPolities == null ? List.of() : warnedPolities.stream()
+                    .filter(id -> id != null && id > 0).distinct().sorted().toList();
+        }
+
+        public ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
+                                      int population, int food, boolean returning, int remainingSteps) {
+            this(armyId, homeX, homeZ, radius, x, z, population, food, returning, remainingSteps, 0L, List.of());
+        }
+    }
 
     // ---- v7（野兽层）追加 ----
     /**
@@ -873,6 +886,13 @@ public final class SimStateRecord {
             out.writeInt(expedition.food());
             out.writeBoolean(expedition.returning());
             out.writeInt(expedition.remainingSteps());
+            if (dataVersion >= FRONTIER_EXPEDITION_VERSION) {
+                out.writeLong(expedition.waitMillis());
+                out.writeInt(expedition.warnedPolities().size());
+                for (int polityId : expedition.warnedPolities()) {
+                    out.writeInt(polityId);
+                }
+            }
         }
     }
 
@@ -895,9 +915,33 @@ public final class SimStateRecord {
         }
         int expeditions = readCount(in, MAX_ARMIES, "开拓队");
         for (int i = 0; i < expeditions; i++) {
-            state.colonyExpeditions.add(new ColonyExpeditionRecord(in.readInt(), in.readInt(), in.readInt(),
-                    in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readBoolean(), in.readInt()));
+            state.colonyExpeditions.add(readColonyExpedition(in, state.dataVersion));
         }
+    }
+
+    private static ColonyExpeditionRecord readColonyExpedition(DataInputStream in, int dataVersion) throws IOException {
+        int armyId = in.readInt();
+        int homeX = in.readInt();
+        int homeZ = in.readInt();
+        int radius = in.readInt();
+        int siteX = in.readInt();
+        int siteZ = in.readInt();
+        int population = in.readInt();
+        int food = in.readInt();
+        boolean returning = in.readBoolean();
+        int remainingSteps = in.readInt();
+        if (dataVersion < FRONTIER_EXPEDITION_VERSION) {
+            return new ColonyExpeditionRecord(armyId, homeX, homeZ, radius, siteX, siteZ, population, food,
+                    returning, remainingSteps);
+        }
+        long waitMillis = in.readLong();
+        int warnedCount = readCount(in, MAX_POLITIES, "开拓预警王国");
+        List<Integer> warnedPolities = new ArrayList<>(warnedCount);
+        for (int i = 0; i < warnedCount; i++) {
+            warnedPolities.add(in.readInt());
+        }
+        return new ColonyExpeditionRecord(armyId, homeX, homeZ, radius, siteX, siteZ, population, food,
+                returning, remainingSteps, waitMillis, warnedPolities);
     }
 
     private static void readDiplomacy(DataInputStream in, SimStateRecord state) throws IOException {

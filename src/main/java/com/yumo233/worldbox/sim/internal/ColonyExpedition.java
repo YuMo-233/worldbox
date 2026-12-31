@@ -1,19 +1,25 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayDeque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** 一个开拓队携带的物资与领路信息，由军队负责坐标和护卫战力。 */
 final class ColonyExpedition {
+    static final long MAX_WAIT_MILLIS = 20_000L;
+
     final int homeX;
     final int homeZ;
     final int radius;
-    final int siteX;
-    final int siteZ;
+    int siteX;
+    int siteZ;
     final int population;
     final int food;
+    final Set<Integer> warnedPolities = new HashSet<>();
     boolean returning;
     int remainingSteps;
+    long waitMillis;
     ArrayDeque<SiteSelector.Point> route;
 
     ColonyExpedition(int homeX, int homeZ, int radius, int siteX, int siteZ, int population, int food,

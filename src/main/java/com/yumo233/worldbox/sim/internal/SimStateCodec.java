@@ -253,13 +253,15 @@ final class SimStateCodec {
                 }
             }
         }
+        boolean hasFrontierState = saved.dataVersion >= SimStateRecord.FRONTIER_EXPEDITION_VERSION;
         for (SimStateRecord.ColonyExpeditionRecord expedition : saved.colonyExpeditions) {
             Army army = this.state.armies.get(expedition.armyId());
             City home = army == null ? null : this.state.cities.get(army.homeCityId);
             if (army != null && army.strength > 0 && army.targetCityId == 0
                     && this.state.polities.containsKey(army.polityId)
                     && expedition.radius() > 0 && expedition.radius() <= SandboxSim.MAX_SETTLE_DISTANCE * 3 / 2
-                    && expedition.remainingSteps() >= 0 && expedition.remainingSteps() <= expedition.radius()
+                    && expedition.remainingSteps() >= 0
+                    && expedition.remainingSteps() <= maxColonySteps(expedition.radius(), hasFrontierState)
                     && expedition.population() > 0 && expedition.food() >= 0
                     && withinBoard(expedition.homeX(), expedition.homeZ()) && withinBoard(expedition.x(), expedition.z())
                     && withinBoard(army.x, army.z)) {
@@ -268,14 +270,29 @@ final class SimStateCodec {
                     this.state.armies.remove(army.id);
                     continue;
                 }
-                army.settling = true;
-                army.marching = true;
-                this.state.colonyExpeditions.putIfAbsent(army.id,
-                        new ColonyExpedition(expedition.homeX(), expedition.homeZ(), expedition.radius(),
-                                expedition.x(), expedition.z(), expedition.population(), expedition.food(),
-                                expedition.returning(), expedition.remainingSteps(), null));
+                // 目的地可能刚被建城或被另一支队伍选中，是否改道由运行时处理。
+                ColonyExpedition restored = new ColonyExpedition(expedition.homeX(), expedition.homeZ(),
+                        expedition.radius(), expedition.x(), expedition.z(), expedition.population(), expedition.food(),
+                        expedition.returning(), expedition.remainingSteps(), null);
+                if (hasFrontierState) {
+                    if (!restored.returning) {
+                        restored.waitMillis = Math.clamp(expedition.waitMillis(), 0L, ColonyExpedition.MAX_WAIT_MILLIS);
+                    }
+                    restored.warnedPolities.addAll(expedition.warnedPolities());
+                }
+                if (this.state.colonyExpeditions.putIfAbsent(army.id, restored) == null) {
+                    army.settling = true;
+                    army.marching = restored.waitMillis == 0;
+                }
             }
         }
+    }
+
+    private static long maxColonySteps(int radius, boolean hasFrontierState) {
+        if (!hasFrontierState) return radius;
+        // 改道与返程沿原供给圈寻路。最短路径最多走过外接方框中的每格一次。
+        long diameter = 2L * radius + 1;
+        return diameter * diameter - 1;
     }
 
     private boolean withinBoard(int x, int z) {
@@ -481,7 +498,8 @@ final class SimStateCodec {
         this.state.colonyExpeditions.forEach((army, expedition) -> saved.colonyExpeditions.add(
                 new SimStateRecord.ColonyExpeditionRecord(army, expedition.homeX, expedition.homeZ, expedition.radius,
                         expedition.siteX, expedition.siteZ, expedition.population, expedition.food,
-                        expedition.returning, expedition.remainingSteps)));
+                        expedition.returning, expedition.remainingSteps, expedition.waitMillis,
+                        new ArrayList<>(expedition.warnedPolities))));
     }
 
     /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */

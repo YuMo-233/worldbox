@@ -301,6 +301,7 @@ public final class WorldBoxCommands {
                 // ---- 对局框架（第一批）：game start|end|next|status|rules|rule ----
                 // start/end/next/rule 在 executor 里判「房主或上帝」；status/rules 人人可看。
                 .then(GameCommands.node())
+                .then(FrontierCommands.node())
                 // ---- 外交（第一批）：diplo inbox|send|respond|alliance|vassal ----
                 // 权限在 executor 里判：任何玩家能看自己的，op/god 能看全部（工单 §1.6）。
                 .then(DiplomacyCommands.node())

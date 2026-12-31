@@ -54,6 +54,9 @@ public final class SetupService {
      */
     public static final int SETUP_POPULATION = 60;
 
+    public static final int TRIAL_MIN_POPULATION = Math.max(SimRules.EXPAND_MIN_POPULATION,
+            (SimRules.ATTACK_MIN_STRENGTH + SimRules.MIN_HOME_GARRISON) * SimRules.GARRISON_PER_POPULATION);
+
     /** 三国开局摆几座。 */
     public static final int THREE_COUNT = 3;
 
@@ -410,6 +413,8 @@ public final class SetupService {
             return error;
         }
 
+        // 正常建城会按人口配发粮食和驻军，试玩首都只补足人口下限。
+        int capitalPopulation = Math.max(population, TRIAL_MIN_POPULATION);
         // 空局快照用来一起恢复国城、玩家绑定、建城事件与 ID。世界方块按建造账本逆序撤回。
         SimStateRecord before = sim.currentState();
         List<Integer> capitals = new ArrayList<>(entrants.size());
@@ -419,7 +424,7 @@ public final class SetupService {
             for (TrialLobby.Entrant entrant : entrants) {
                 TrialLobby.Start start = entrant.start();
                 int polityId = sim.foundPolity(entrant.nationName(), entrant.flagColor());
-                int cityId = sim.foundCity(polityId, start.x(), start.z(), population, entrant.capitalName());
+                int cityId = sim.foundCity(polityId, start.x(), start.z(), capitalPopulation, entrant.capitalName());
                 sim.bindPlayerPolity(entrant.id().toString(), polityId);
                 capitals.add(cityId);
             }

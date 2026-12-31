@@ -312,6 +312,8 @@ public final class SimRules {
 
     /** 至少这么多兵才能下攻击令（不然派 1 个人出去是送死，也容易刷小军队）。 */
     public static final int ATTACK_MIN_STRENGTH = 5;
+    /** 派出开拓队后母城必须保留的最少驻军。 */
+    public static final int MIN_HOME_GARRISON = 3;
 
     /**
      * 守城方每阵亡 1 个兵，城里跟着死几个百姓（人被抽去当兵、打没了，户口跟着掉）。

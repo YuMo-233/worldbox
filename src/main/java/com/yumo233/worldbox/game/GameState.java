@@ -33,6 +33,7 @@ public final class GameState {
     private static final String TAG_PARTICIPANTS = "participants";
     private static final String TAG_HOST_UUID = "hostUuid";
 
+    final FrontierSession frontier = new FrontierSession();
     private GamePhase phase = GamePhase.IDLE;
     private final GameRules rules = new GameRules();
     private boolean survivorAnnounced;

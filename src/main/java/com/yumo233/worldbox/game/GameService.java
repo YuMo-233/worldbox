@@ -372,7 +372,7 @@ public final class GameService {
         state.setRoundSeed(seed);
 
         // 2) 空局 + 暂停 + 进选点（复用第一批那套，别复制）
-        SetupService.Outcome setup = setupRoundBoard(server, state);
+        SetupService.Outcome setup = setupRoundBoard(server, state, trialHost != null);
         if (!setup.ok()) {
             return Outcome.fail(setup.message());
         }
@@ -382,7 +382,7 @@ public final class GameService {
         state.setBoardFolder(SandboxLevels.boardFolder(server));
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
-        // 参与者名单在这里定死，之后把人切成旁观者、或玩家自己改模式，都不影响「谁要落子」。
+        // 试赛在报名完成后写入名单，普通局沿用现有快照。
         state.setTrial(trialHost != null);
         if (state.trial()) {
             state.clearParticipants();
@@ -445,6 +445,7 @@ public final class GameService {
 
     private static void finishRound(MinecraftServer server, GameState state, SimControl sim, String result) {
         if (state.trial()) {
+            state.frontier.close(SimHost.peek(server));
             recallFromOverview(server);
             state.setTrial(false);
         } else if (state.phase() == GamePhase.PLACING) {
@@ -526,9 +527,14 @@ public final class GameService {
     }
 
     private static SetupService.Outcome setupRoundBoard(MinecraftServer server, GameState state) {
+        return setupRoundBoard(server, state, false);
+    }
+
+    private static SetupService.Outcome setupRoundBoard(MinecraftServer server, GameState state, boolean trial) {
         SetupService.Outcome setup = SetupService.startRound(server);
         if (setup.ok()) {
-            SetupService.prewarmCapital(state.rules().startPopulation());
+            int population = state.rules().startPopulation();
+            SetupService.prewarmCapital(trial ? Math.max(population, SetupService.TRIAL_MIN_POPULATION) : population);
             SimControl sim = SimHost.get(server);
             sim.setSettleMinDistance(state.rules().settleMinDistance());
             sim.setMarchSpeed(state.rules().marchSpeedBlocksPerDay());
@@ -598,7 +604,8 @@ public final class GameService {
         persist(server, state);
         broadcast(server, "选点完成，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
                 + "× 速度）" + (wild > 0 ? "；野生 AI 王国 " + wild + " 个" : ""));
-        if (!state.trial()) broadcast(server, "俯瞰时移动鼠标查看资源，左键点选目标，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
+        if (state.trial()) state.frontier.open(server, SimHost.get(server));
+        else broadcast(server, "俯瞰时移动鼠标查看资源，左键点选目标，按 V 问参谋。说“在这里建城”就能查看开拓计划。");
         SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> RUNNING（速度 {}×，野生 AI {} 个）",
@@ -1111,6 +1118,7 @@ public final class GameService {
             return;
         }
         if (state.trial() && state.phase() == GamePhase.RUNNING) {
+            state.frontier.tick(server, SimHost.get(server));
             for (ServerPlayer player : online(server)) {
                 if (player.level() == SandboxLevels.level(server) && !player.isSpectator()
                         && !trialCommander(player)) applyTrialMode(player);

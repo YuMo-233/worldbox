@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sandbox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -12,8 +13,10 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.TrialLobby;
 import com.yumo233.worldbox.sim.PolityPalette;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 
 class TrialPlacementTest {
@@ -36,7 +39,7 @@ class TrialPlacementTest {
         var second = entrant(2, 36, 16);
         List<Integer> built = new ArrayList<>();
 
-        assertEquals("", SetupService.placeTrial(sim, session, List.of(first, second), 37,
+        assertEquals("", SetupService.placeTrial(sim, session, List.of(first, second), 120,
                 (x, z) -> SetupSites.Reason.OK, city -> {
                     assertEquals(2, sim.cities().size());
                     assertEquals(0, session.placedCount());
@@ -52,10 +55,55 @@ class TrialPlacementTest {
             assertEquals(entrant.capitalName(), capital.name);
             assertEquals(entrant.start().x(), capital.x);
             assertEquals(entrant.start().z(), capital.z);
-            assertEquals(37, capital.population);
+            assertEquals(120, capital.population);
             assertTrue(session.hasPlaced(entrant.id()));
         }
         assertEquals(0, sim.speed());
+    }
+
+    @Test
+    void everyTrialCapitalCanSendAnExpeditionOnTheFirstDay() {
+        var entrants = List.of(entrant(1, 16, 16), entrant(2, 112, 16));
+        sim.setTrialFrontier(true);
+
+        assertEquals("", SetupService.placeTrial(sim, session, entrants, GameRules.START_POPULATION_DEFAULT,
+                (x, z) -> SetupSites.Reason.OK, city -> {
+                    assertEquals(80, city.population);
+                    assertEquals(400, city.food);
+                    assertEquals(8, city.troops);
+                    assertEquals(city.population, sim.residentsOf(city.id).size());
+                }, id -> fail("成功批次不应撤回首都")));
+
+        sim.setSpeed(1);
+        sim.tick();
+        assertTrue(sim.armies().isEmpty());
+        for (var entrant : entrants) {
+            var polity = sim.polity(sim.playerPolityId(entrant.id().toString()));
+            var capital = sim.city(polity.capitalCityId);
+            int population = capital.population;
+            int food = capital.food;
+            int troops = capital.troops;
+            int targetZ = capital.z + sim.settleMinDistance();
+
+            var order = sim.orderColony(polity.id, capital.x, targetZ);
+
+            assertTrue(order.success(), order.reason());
+            assertEquals(capital.id, order.sourceCityId());
+            assertEquals(capital.x, order.x());
+            assertEquals(targetZ, order.z());
+            assertEquals(population * SimRules.EXPAND_SHARE_PERCENT / 100, order.population());
+            assertEquals(order.population() * SimRules.START_FOOD_DAYS, order.food());
+            assertEquals(SimRules.ATTACK_MIN_STRENGTH, order.escortStrength());
+            assertEquals(population - order.population(), capital.population);
+            assertEquals(capital.population, sim.residentsOf(capital.id).size());
+            assertEquals(food - order.food(), capital.food);
+            assertEquals(troops - order.escortStrength(), capital.troops);
+            var army = sim.army(order.armyId());
+            assertNotNull(army);
+            assertTrue(army.settling);
+            assertEquals(order.escortStrength(), army.strength);
+        }
+        assertEquals(2, sim.armies().size());
     }
 
     @Test
