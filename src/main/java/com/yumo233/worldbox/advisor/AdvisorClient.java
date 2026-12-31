@@ -93,7 +93,7 @@ public final class AdvisorClient {
     private static final Map<Integer, Submission> SUBMISSIONS = new HashMap<>();
     private static final long RECEIPT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
-    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan, String orderText) {}
+    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan, String orderText, PlanReceipts receipts) {}
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
     private static final PlanBinding PLANS = new PlanBinding();
@@ -265,7 +265,7 @@ public final class AdvisorClient {
             try {
                 PacketDistributor.sendToServer(payload);
                 if (submission != null && submission.plan() != null) {
-                    reportSubmission(submission, "已提交 #" + actionId + "「" + submission.label() + "」，等待服务端回执。");
+                    YumoAiUi.updatePlanProgress(submission.plan(), submission.receipts().status());
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("[worldbox] 动作 #{} 发送失败", actionId, e);
@@ -299,7 +299,8 @@ public final class AdvisorClient {
             return;
         }
         if (submission.scope().equals(planScope())) {
-            reportSubmission(submission, submission.plan() == null ? result.message()
+            reportSubmission(submission, result.ok() ? PlanReceipts.Outcome.ACCEPTED : PlanReceipts.Outcome.FAILED,
+                    submission.plan() == null ? result.message()
                     : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
         }
     }
@@ -315,7 +316,7 @@ public final class AdvisorClient {
             if (now - submission.deadlineNanos() < 0L) {
                 return false;
             }
-            reportSubmission(submission, "动作 #" + entry.getKey() + "「" + submission.label()
+            reportSubmission(submission, PlanReceipts.Outcome.UNKNOWN, "动作 #" + entry.getKey() + "「" + submission.label()
                     + "」尚未收到回执，结果未知。");
             return true;
         });
@@ -460,8 +461,21 @@ public final class AdvisorClient {
     }
 
     private static void reportSubmission(Submission submission, String status) {
-        if (submission.plan() != null && displayedPlan == submission.plan() && planScope().equals(submission.scope())) {
-            setPlanStatus(submission.scope(), status);
+        reportSubmission(submission, PlanReceipts.Outcome.FAILED, status);
+    }
+
+    private static void reportSubmission(Submission submission, PlanReceipts.Outcome outcome, String status) {
+        if (!planScope().equals(submission.scope())) return;
+        if (submission.plan() != null) {
+            var batch = submission.receipts();
+            batch.record(outcome, status);
+            YumoAiUi.updatePlanProgress(submission.plan(), batch.status());
+            if (!batch.done()) return;
+            String summary = batch.summary(submission.label());
+            if (displayedPlan == submission.plan()) setPlanStatus(submission.scope(), summary);
+            YumoAiSession.history().addAssistant(summary);
+            YumoAiUi.refreshChat();
+            return;
         }
         if (submission.orderText() != null && planScope().equals(submission.scope())) {
             YumoAiSession.history().addUser(submission.orderText());
@@ -683,8 +697,9 @@ public final class AdvisorClient {
             return;
         }
         setPlanStatus(scope, "已确认，等待提交服务端。");
+        var receipts = new PlanReceipts(commands.size());
         for (PlanConfirm.Command command : commands) {
-            submit(command, scope, plan);
+            submit(command, scope, plan, null, receipts);
         }
     }
 
@@ -1006,13 +1021,14 @@ public final class AdvisorClient {
     }
 
     /** 确认回调不在客户端线程上等待服务端。 */
-    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan) {
-        submit(command, scope, plan, null);
+    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText) {
+        submit(command, scope, plan, orderText, null);
     }
 
-    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText) {
+    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText,
+                               PlanReceipts receipts) {
         int actionId = NEXT_ACTION_ID.getAndIncrement();
-        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan, orderText));
+        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan, orderText, receipts));
         OUTBOUND.add(new AiActionPayload(actionId, command.kind(), command.args()));
     }
 
