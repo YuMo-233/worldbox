@@ -93,6 +93,7 @@ public final class FarTerrainClient {
     private static Future<FarTerrainMap> building;
     private static TerrainUpload pending;
     private static ClientLevel owner;
+    private static long boardId;
     private static long uploadedStamp;
     private static int uploadedPaletteGeneration;
     /** 已经在显卡上的几何（null = 没网格）。 */
@@ -130,6 +131,19 @@ public final class FarTerrainClient {
     private static long lastSeamProbeMillis;
 
     private FarTerrainClient() {}
+
+    public static boolean acceptsBoardPackets(net.minecraft.network.Connection connection,
+                                             net.minecraft.world.entity.player.Player player) {
+        Minecraft minecraft = Minecraft.getInstance();
+        var listener = minecraft.getConnection();
+        return listener != null && listener.getConnection() == connection
+                && minecraft.level != null && minecraft.player == player
+                && SandboxDimension.isSandbox(minecraft.level);
+    }
+
+    public static long boardId() {
+        return boardId;
+    }
 
     /** 服务端发来一整张（已拼好的）压缩高度图。 */
     public static void acceptCompressedHeightmap(byte[] compressed) {
@@ -249,6 +263,12 @@ public final class FarTerrainClient {
             return;
         }
         bindLevel(minecraft.level);
+        long board = com.yumo233.worldbox.net.TreeSitesInbox.boardId();
+        if (boardId != board) {
+            reset(false);
+            owner = minecraft.level;
+            boardId = board;
+        }
         // 远景基色 = 方块贴图平均色 × tint：先把活动调色板备好再去建网格（只在脏时真算）。
         BlockAverageColors.ensure();
         byte[] freshlyReceived = FarTerrainInbox.poll();
@@ -812,8 +832,13 @@ public final class FarTerrainClient {
 
     /** 换世界 / 退出时清干净。 */
     public static void reset() {
+        reset(true);
+    }
+
+    private static void reset(boolean clearInbox) {
         owner = null;
-        FarTerrainInbox.clear();
+        boardId = 0;
+        if (clearInbox) FarTerrainInbox.clear();
         releaseSceneDepth();
         IrisTerrainRenderer.release();
         if (decoding != null) {

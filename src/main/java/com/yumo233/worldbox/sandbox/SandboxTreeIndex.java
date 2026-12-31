@@ -22,13 +22,14 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.TreeSitesPayload;
+import com.yumo233.worldbox.net.TreeSitesPayload.ChunkSites;
 
 /**
  * 沙盘真实树位置表（Item 332）。
  *
  * <p>远景精灵层原来按调色板 + 哈希自己撒树（1024 盘约 7 万棵），和世界里真有的树完全对不上。
  * 这里改成<b>只认真方块</b>：区块加载后扫一遍树干列（原木 + 附近有树叶），把坐标记下来发给客户端；
- * 客户端精灵层只画表里的树。于是「远景一棵树 = 世界里一棵树」是同一份数据，不是两套算法。</p>
+ * 已扫描区块的远景精灵和玩法资源都由真实坐标决定。</p>
  *
  * <p>扫描放在 {@link net.neoforged.neoforge.event.tick.ServerTickEvent.Post} 里做：区块加载事件发得早，
  * 那时方块还没升到 FULL；跟镶边一样先排队、下一 tick 再读。</p>
@@ -51,6 +52,11 @@ public final class SandboxTreeIndex {
      */
     private static final Set<Long> LOAD_QUEUED = new LinkedHashSet<>();
     private static ServerLevel level;
+    private static long boardId = 1;
+
+    public static long boardId() {
+        return boardId;
+    }
 
     private SandboxTreeIndex() {}
 
@@ -61,7 +67,7 @@ public final class SandboxTreeIndex {
 
     /** {@code fromLoad} 为 true 表示这次排队是区块加载触发的，扫完要刷新已索引的邻区块。 */
     public static void queueChunk(ServerLevel sandbox, ChunkPos pos, boolean fromLoad) {
-        if (pos == null) {
+        if (pos == null || !SandboxParams.get().containsChunk(pos.x, pos.z)) {
             return;
         }
         level = sandbox;
@@ -73,6 +79,7 @@ public final class SandboxTreeIndex {
     }
 
     public static void reset() {
+        boardId++;
         BY_CHUNK.clear();
         PENDING.clear();
         LOAD_QUEUED.clear();
@@ -164,21 +171,29 @@ public final class SandboxTreeIndex {
         }
     }
 
-    /** 首次进沙盘 / 重发高度图时发整表（reset=true 让客户端先清掉旧世界的树）。 */
+    /** 首次进沙盘及高度图重发都同步每个已扫描区块，包括空区块。 */
     public static void sendAll(ServerPlayer player) {
-        if (player == null) {
-            return;
-        }
-        List<Long> all = new ArrayList<>();
-        for (long[] sites : BY_CHUNK.values()) {
-            for (long site : sites) {
-                all.add(site);
+        if (player == null || player.serverLevel() != level) return;
+
+        List<ChunkSites> batch = new ArrayList<>(TreeSitesPayload.MAX_CHUNKS);
+        int count = 0;
+        for (var entry : BY_CHUNK.entrySet()) {
+            long key = entry.getKey();
+            long[] sites = entry.getValue();
+            batch.add(ChunkSites.fromSites(ChunkPos.getX(key), ChunkPos.getZ(key), sites));
+            count += sites.length;
+            if (batch.size() == TreeSitesPayload.MAX_CHUNKS) {
+                PacketDistributor.sendToPlayer(player, new TreeSitesPayload(boardId, batch));
+                batch.clear();
             }
         }
-        send(true, 0, 0, toArray(all), List.of(player));
-        WorldBoxMod.LOGGER.info("[worldbox] 树位置表发给 {}：{} 棵（已加载 {} 个区块）",
-                player.getGameProfile().getName(), all.size(), BY_CHUNK.size());
+        if (!batch.isEmpty()) {
+            PacketDistributor.sendToPlayer(player, new TreeSitesPayload(boardId, batch));
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] 树位置表发给 {}：{} 棵（已扫描 {} 个区块）",
+                player.getGameProfile().getName(), count, BY_CHUNK.size());
     }
+
 
     public static int totalSites() {
         int n = 0;
@@ -202,18 +217,13 @@ public final class SandboxTreeIndex {
     }
 
     private static void sendChunk(ChunkPos pos, long[] sites) {
-        send(false, pos.x, pos.z, sites, List.copyOf(level.players()));
-    }
-
-    private static void send(boolean reset, int chunkX, int chunkZ, long[] sites, List<ServerPlayer> players) {
-        if (players.isEmpty()) {
-            return;
-        }
-        TreeSitesPayload payload = new TreeSitesPayload(reset, chunkX, chunkZ, sites);
-        for (ServerPlayer player : players) {
+        if (level.players().isEmpty()) return;
+        TreeSitesPayload payload = new TreeSitesPayload(boardId, List.of(ChunkSites.fromSites(pos.x, pos.z, sites)));
+        for (ServerPlayer player : level.players()) {
             PacketDistributor.sendToPlayer(player, payload);
         }
     }
+
 
     private static long[] toArray(List<Long> values) {
         long[] out = new long[values.size()];

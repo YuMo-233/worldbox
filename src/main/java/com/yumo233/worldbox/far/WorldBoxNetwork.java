@@ -4,6 +4,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
@@ -40,8 +41,8 @@ import net.neoforged.neoforge.network.registration.HandlerThread;
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
      * 顾问：+AI 动作 / 回执 → "4"；建筑基准、增量和观看请求 → "9"；居民职业快照 → "10"；
-     * 移除成就同步 → "11"；居民个体外观同步 → "12"）。 */
-    private static final String VERSION = "12";
+     * 移除成就同步 → "11"；居民个体外观同步 → "12"；按区块同步树位图 → "13"）。 */
+    private static final String VERSION = "13";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -108,7 +109,9 @@ public final class WorldBoxNetwork {
 
     /** 客户端主线程把树位置表交给 {@link TreeSitesInbox}，按收包顺序合并。 */
     private static void handleTreeSites(TreeSitesPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> TreeSitesInbox.offer(payload));
+        if (acceptBoard(payload.boardId(), context)) {
+            TreeSitesInbox.offer(payload);
+        }
     }
 
     private static void handleBuildGrowth(BuildGrowthPayload payload, IPayloadContext context) {
@@ -207,7 +210,19 @@ public final class WorldBoxNetwork {
         });
     }
 
+    private static boolean acceptBoard(long board, IPayloadContext context) {
+        if (!FarTerrainClient.acceptsBoardPackets(context.connection(), context.player())) return false;
+        long previous = TreeSitesInbox.boardId();
+        if (!TreeSitesInbox.acceptBoard(board)) return false;
+        if (board != previous) {
+            ASSEMBLY.reset();
+            FarTerrainInbox.clear();
+        }
+        return true;
+    }
+
     private static void handleHeightmap(SandboxHeightmapPayload payload, IPayloadContext context) {
+        if (!acceptBoard(payload.boardId(), context)) return;
         byte[] whole;
         try {
             whole = ASSEMBLY.accept(payload.transferId(), payload.partIndex(), payload.partCount(),

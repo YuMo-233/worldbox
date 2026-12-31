@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.OptionalInt;
@@ -81,20 +82,21 @@ class LandInspectionTest {
         Cache<TestChunk> cache = new Cache<>(new TestSurface());
         SandboxHeightmap map = flatMap(SIZE);
         // (11,11) 的半径内只碰三个区块，对角区块 (1,1) 不相交。
-        trees(true, 0, 0, site(11, 11), site(5, 11), site(6, 6));
-        trees(false, 1, 0, site(17, 11));
+        trees(0, 0, site(11, 11), site(5, 11), site(6, 6));
+        trees(1, 0, site(17, 11));
         assertTrue(cache.sample(map, SIZE, 11, 11).trees().isEmpty());
 
-        trees(false, 0, 1);
+        trees(0, 1);
         var complete = cache.sample(map, SIZE, 11, 11);
         assertEquals(OptionalInt.of(3), complete.trees());
-        trees(false, 1, 1, site(16, 16));
+        trees(1, 1, site(16, 16));
         assertSame(complete, cache.sample(map, SIZE, 11, 11));
 
-        trees(false, 0, 0);
-        trees(false, 1, 0);
+        trees(0, 0);
+        trees(1, 0);
         assertEquals(OptionalInt.of(0), cache.sample(map, SIZE, 11, 11).trees());
-        trees(true, 0, 0);
+        TreeSitesInbox.acceptBoard(2);
+        TreeSiteStore.poll();
         assertTrue(cache.sample(map, SIZE, 11, 11).trees().isEmpty());
     }
 
@@ -183,8 +185,8 @@ class LandInspectionTest {
         return ((long) x << 32) | (z & 0xFFFFFFFFL);
     }
 
-    private static void trees(boolean reset, int chunkX, int chunkZ, long... sites) {
-        TreeSitesInbox.offer(new TreeSitesPayload(reset, chunkX, chunkZ, sites));
+    private static void trees(int chunkX, int chunkZ, long... sites) {
+        TreeSitesInbox.offer(new TreeSitesPayload(1, List.of(TreeSitesPayload.ChunkSites.fromSites(chunkX, chunkZ, sites))));
         TreeSiteStore.poll();
     }
 

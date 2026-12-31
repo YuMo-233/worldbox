@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.render;
 
 import java.util.BitSet;
+import java.util.function.LongConsumer;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -14,8 +15,8 @@ import com.yumo233.worldbox.net.TreeSitesPayload;
 /**
  * 客户端手里的真实树位置表（Item 332）。
  *
- * <p>网络线程把整表/增量丢进 {@link TreeSitesInbox}，渲染帧开头 {@link #poll()} 合并；
- * 树网格重建时按这张表逐棵摆精灵，所以远景树和 3D 世界里看到的树是同一份坐标。</p>
+ * <p>渲染和土地检查通过 {@link #poll()} 合并当局的完整区块结果。已扫描区块的
+ * 精灵使用这份真实坐标，未知区块的外观由独立预览提供。</p>
  */
 @OnlyIn(Dist.CLIENT)
 public final class TreeSiteStore {
@@ -27,56 +28,56 @@ public final class TreeSiteStore {
     private static int count;
     private static int version;
     private static int resetVersion;
-    private static int geometryVersion;
-
-    /** 新扫描的空区块只改变覆盖范围，不改变可画的树。 */
-    public static int geometryVersion() { return geometryVersion; }
+    private static final Long2IntOpenHashMap RENDER_VERSIONS = new Long2IntOpenHashMap();
+    private static int renderVersion;
+    private static long boardId;
 
     private TreeSiteStore() {}
 
     public static void poll() {
-        TreeSitesPayload payload;
-        while ((payload = TreeSitesInbox.poll()) != null) {
-            version++;
-            if (payload.reset()) {
-                clearSites();
-            } else {
-                long chunk = pack(payload.chunkX(), payload.chunkZ());
-                SCANNED_CHUNKS.put(chunk, version);
-                BitSet previous = SITES_BY_CHUNK.get(chunk);
-                if (payload.sites().length == 0 && previous == null) continue;
-                if (previous != null && previous.cardinality() == payload.sites().length) {
-                    BitSet replacement = new BitSet(CHUNK_SIZE * CHUNK_SIZE);
-                    for (long site : payload.sites()) {
-                        int x = (int) (site >> 32), z = (int) site;
-                        if (pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT) == chunk) {
-                            replacement.set(((x & CHUNK_MASK) << CHUNK_SHIFT) | (z & CHUNK_MASK));
-                        }
-                    }
-                    if (previous.equals(replacement)) continue;
-                }
-                geometryVersion++;
+        long nextBoard = TreeSitesInbox.boardId();
+        if (boardId != nextBoard) {
+            clear();
+            boardId = nextBoard;
+        }
+        TreeSitesPayload.ChunkSites update;
+        while ((update = TreeSitesInbox.poll()) != null) {
+            long chunk = pack(update.x(), update.z());
+            boolean scanned = SCANNED_CHUNKS.containsKey(chunk);
+            BitSet previous = SITES_BY_CHUNK.get(chunk);
+            BitSet replacement = update.bits();
+            boolean unchanged = previous == null ? replacement.isEmpty() : previous.equals(replacement);
+            if (scanned && unchanged) continue;
+
+            SCANNED_CHUNKS.put(chunk, ++version);
+            // 首次扫描的空区块也会删掉该区块的预览。
+            renderVersion = version;
+            RENDER_VERSIONS.put(pack(update.x() >> ForestPreview.REGION_CHUNK_SHIFT,
+                    update.z() >> ForestPreview.REGION_CHUNK_SHIFT), version);
+            if (previous != null) count -= previous.cardinality();
+            if (replacement.isEmpty()) {
                 SITES_BY_CHUNK.remove(chunk);
-                if (previous != null) {
-                    count -= previous.cardinality();
-                }
+            } else {
+                SITES_BY_CHUNK.put(chunk, replacement);
+                count += replacement.cardinality();
             }
-            for (long site : payload.sites()) {
-                int x = (int) (site >> 32);
-                int z = (int) site;
-                // 整表和增量都按站点实际坐标归档，包头区块只决定旧数据的删除范围。
-                long chunk = pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT);
-                // 整表省略无树区块，只有包头对应的增量能确认一个空区块。
-                if (payload.reset() || SCANNED_CHUNKS.containsKey(chunk)) {
-                    SCANNED_CHUNKS.put(chunk, version);
-                }
-                BitSet sites = SITES_BY_CHUNK.computeIfAbsent(chunk, key -> new BitSet(CHUNK_SIZE * CHUNK_SIZE));
-                int local = ((x & CHUNK_MASK) << CHUNK_SHIFT) | (z & CHUNK_MASK);
-                if (!sites.get(local)) {
-                    sites.set(local);
-                    count++;
-                }
-            }
+        }
+    }
+
+    static int renderVersion() {
+        return renderVersion;
+    }
+
+    static int regionVersion(int x, int z) {
+        return Math.max(resetVersion, RENDER_VERSIONS.get(pack(x, z)));
+    }
+
+    static void forEachTreeInChunk(int chunkX, int chunkZ, LongConsumer consumer) {
+        BitSet sites = SITES_BY_CHUNK.get(pack(chunkX, chunkZ));
+        if (sites == null) return;
+        int baseX = chunkX << CHUNK_SHIFT, baseZ = chunkZ << CHUNK_SHIFT;
+        for (int local = sites.nextSetBit(0); local >= 0; local = sites.nextSetBit(local + 1)) {
+            consumer.accept(pack(baseX + (local >> CHUNK_SHIFT), baseZ + (local & CHUNK_MASK)));
         }
     }
 
@@ -129,25 +130,8 @@ public final class TreeSiteStore {
         return n;
     }
 
-    /** 每个区块内按 X、Z 递增，远景每个 8×8 格独立选取第一棵可见树。 */
-    public static long[] snapshot() {
-        long[] out = new long[count];
-        int i = 0;
-        var chunks = SITES_BY_CHUNK.long2ObjectEntrySet().fastIterator();
-        while (chunks.hasNext()) {
-            var chunk = chunks.next();
-            long key = chunk.getLongKey();
-            int baseX = (int) (key >> 32) << CHUNK_SHIFT;
-            int baseZ = (int) key << CHUNK_SHIFT;
-            BitSet sites = chunk.getValue();
-            for (int local = sites.nextSetBit(0); local >= 0; local = sites.nextSetBit(local + 1)) {
-                out[i++] = pack(baseX + (local >> CHUNK_SHIFT), baseZ + (local & CHUNK_MASK));
-            }
-        }
-        return out;
-    }
-
     public static void clear() {
+        boardId = 0;
         version++;
         clearSites();
     }
@@ -155,9 +139,10 @@ public final class TreeSiteStore {
     private static void clearSites() {
         SITES_BY_CHUNK.clear();
         SCANNED_CHUNKS.clear();
+        RENDER_VERSIONS.clear();
         count = 0;
         resetVersion = version;
-        geometryVersion++;
+        renderVersion = version;
     }
 
     private static long pack(int x, int z) {

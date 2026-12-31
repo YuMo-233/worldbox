@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -78,6 +79,10 @@ public final class IrisSceneRenderer {
 
     VertexConsumer markers() {
         return cutout(WHITE);
+    }
+
+    FrustumIntersection forestFrustum() {
+        return new FrustumIntersection(clipMatrix);
     }
 
     boolean visible(float x, float y, float z) {

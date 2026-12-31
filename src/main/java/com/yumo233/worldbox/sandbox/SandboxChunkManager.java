@@ -109,6 +109,7 @@ public final class SandboxChunkManager {
         sandboxLevel = null;
         pendingRimChunks.clear();
         pendingExplosionBefore.clear();
+        dirtyTreeChunks.clear();
         rimPlacedChunks = 0;
         SandboxTreeIndex.reset();
     }

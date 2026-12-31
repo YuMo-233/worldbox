@@ -3,14 +3,18 @@ package com.yumo233.worldbox.client.render;
 import static com.yumo233.worldbox.client.sprite.SpriteMath.FULL_ART_MIN_PIXELS;
 import static com.yumo233.worldbox.client.sprite.SpriteMath.TREE_ICON_MIN_PIXELS;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.LongConsumer;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -36,10 +40,13 @@ import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.RenderLivingEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
+
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
@@ -87,11 +94,9 @@ import com.yumo233.worldbox.sim.CreatureSpecies;
  *
  * <h2>每帧干什么</h2>
  * <ul>
- *   <li>树网格：<b>只在高度图 / 城列表（禁区）换过时重建</b>，视野剔除、档位剔除、近景剔除全在顶点着色器里
- *       按相机算，所以相机随便动都不用重建（G58）；</li>
+ *   <li>树网格：高度图和区块树表驱动区域重建，镜头移动沿用已有锚点；</li>
  *   <li>城网格：每帧只算 20 来座城的屏幕投影直径 + 滞回判定，<b>只有某座城的画法翻转时才重建</b>；</li>
- *   <li>点批：树点 / 城点各一批，也只在高度图或城列表变过时重建；</li>
- *   <li>绘制：树点 → 城点 → 树图标 → 房子图标，一批一次 draw call，吃像素缓冲里的深度测试。</li>
+ *   <li>绘制：按区域提交视野内的树点和树图标，城点和房子沿用各自的尺寸档位。</li>
  * </ul>
  *
  * <h2>谁调、画在哪</h2>
@@ -121,7 +126,6 @@ public final class FarSpriteRenderer {
     // 城堡那张图不再画：「城图标」这一档在原版里根本不存在（官方截图 + 视频里主画面零次出现），
     // 远景城现在统一是「一堆小房子」。贴图文件留着（工单里城堡精灵还在，将来城墙做细化时会用到）。
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
-    private static final SpriteBatch TREES = new SpriteBatch("树", SpriteAssets.TREE);
     private static final ResourceLocation SCENE = ResourceLocation.fromNamespaceAndPath(
             WorldBoxMod.MODID, "textures/sprites/art-scene.png");
     private static final ResourceLocation MINI = ResourceLocation.fromNamespaceAndPath(
@@ -130,13 +134,12 @@ public final class FarSpriteRenderer {
     private static boolean miniReady;
 
     /**
-     * DOT 档的点批：树点和城点各一批（两批的「多大就交给图标」判据不一样）。
+     * DOT 档的城点批。每个森林区域也有自己的树点批（每 8×8 格最多一棵）。
      *
-     * <p>树点<b>全量都建</b>（每 8×8 格最多一棵），够大时由顶点着色器丢掉，交给图标批；城点只装
+     * <p>树点够大时由顶点着色器丢掉，交给图标批；城点只装
      * 当前真的在 DOT 档的城（城有 3~5 栋房子的堆，跳档时房子要一起消失，不能让着色器各判各的，
      * 否则滞回带里会出现「城一栋房子都没有、点也不画」的空窗）。</p>
      */
-    private static final DotBatch TREE_DOTS = new DotBatch("树点");
     private static final DotBatch CITY_DOTS = new DotBatch("城点");
     // 野兽点（item 296）：颜色是批次级的，羊 / 狼必须两批。远景这一档精灵画不出来，只能出点。
     private static final DotBatch SHEEP_DOTS = new DotBatch("羊点");
@@ -157,6 +160,15 @@ public final class FarSpriteRenderer {
 
     /** 树网格是按哪一版高度图建的。 */
     private static long treeStamp = Long.MIN_VALUE;
+    private static int treeRenderVersion = Integer.MIN_VALUE;
+    private static int treeBoardSize;
+    private static long treeBoardId;
+    private static final int TREE_REGIONS_PER_FRAME = 6;
+    private static final long TREE_BUILD_BUDGET_NS = 3_000_000L;
+    private static final List<ForestRegion> TREE_REGIONS = new ArrayList<>();
+    private static final ArrayDeque<ForestRegion> TREE_PENDING = new ArrayDeque<>();
+    private static final ArrayDeque<ForestRegion> TREE_REPLACEMENTS = new ArrayDeque<>();
+    private static boolean preferPreview;
     /** 城网格是按「哪一版高度图 + 哪一套城 + 各自什么画法」建的。 */
     private static long cityStamp = Long.MIN_VALUE;
     /** 城点批是按「哪几座城在 DOT 档」建的。 */
@@ -166,8 +178,6 @@ public final class FarSpriteRenderer {
     private static int lastTreeQuads;
     /** 最近一帧向绘制路径提交了树点或树图标。 */
     private static boolean lastFrameDrewTrees;
-    /** 上一次树网格重建真正摆进去的树干站点（越界的已剔除）；门禁用它数「画出来的树」。 */
-    private static long[] builtTreeSites = new long[0];
     private static int lastPileQuads;
     private static int lastPileCities;
     private static int lastHouseQuads;
@@ -334,8 +344,7 @@ public final class FarSpriteRenderer {
     /** 世界卸载：把显存里的几批网格放掉，滞回记忆清空。 */
     public static void reset() {
         HOUSES.release();
-        TREES.release();
-        TREE_DOTS.release();
+        releaseForest();
         CITY_DOTS.release();
         SHEEP_DOTS.release();
         WOLF_DOTS.release();
@@ -348,7 +357,6 @@ public final class FarSpriteRenderer {
         lastDotStride = Integer.MIN_VALUE;
         lastTreeQuads = 0;
         lastFrameDrewTrees = false;
-        builtTreeSites = new long[0];
         lastPileQuads = 0;
         lastPileCities = 0;
         lastHouseQuads = 0;
@@ -419,8 +427,7 @@ public final class FarSpriteRenderer {
         if (irisGeometry != (scene != null)) {
             irisGeometry = scene != null;
             HOUSES.release();
-            TREES.release();
-            TREE_DOTS.release();
+            releaseForest();
             CITY_DOTS.release();
             SHEEP_DOTS.release();
             WOLF_DOTS.release();
@@ -434,6 +441,11 @@ public final class FarSpriteRenderer {
         long startNanos = System.nanoTime();
         // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
         TreeSiteStore.poll();
+        long board = TreeSitesInbox.boardId();
+        if (treeBoardId != board) {
+            releaseForest();
+            treeBoardId = board;
+        }
         // 抬升一变（/worldbox debug sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
         if (liftNow != lastLift) {
@@ -454,6 +466,7 @@ public final class FarSpriteRenderer {
                 && !disabled()
                 && (scene == null ? shader != null : surface != null)
                 && map != null
+                && FarTerrainClient.boardId() == board
                 && FarTerrainClient.hasMesh();
         if (!ready) {
             lastFrameDrewTrees = false;
@@ -493,11 +506,11 @@ public final class FarSpriteRenderer {
         float nearCull = scene != null || overview ? SeamMask.NEVER_CULL
                 : SeamMask.fadeEnd(SeamMask.radiusInBlocks(minecraft.options.renderDistance().get()));
 
-        // 城列表一帧只取一次：树禁区、城网格、城点批都吃同一份，免得三处各取一次出现不一致
+        // 城网格和城点批共用同一份逐城视图。
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
         List<CityView> views = refreshCityViews(cities, cameraPos, pixelsPerBlock, orthoDensity, minHouseArtPx);
-        updateTrees(map, views);
+        updateTrees(map, cameraPos);
         updateCities(views);
         updateCityDots(views);
         List<CreatureDotSource.Dot> creatureDots = collectCreatureDots();
@@ -505,7 +518,7 @@ public final class FarSpriteRenderer {
             updateCreatureDots(creatureDots);
         }
 
-        if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0
+        if (HOUSES.quads == 0 && lastTreeQuads == 0 && lastTreeDots == 0 && CITY_DOTS.count == 0
                 && creatureDots.isEmpty()) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
@@ -519,17 +532,17 @@ public final class FarSpriteRenderer {
         } else {
             draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
                     yawCos, yawSin, orthoDensity, minHouseArtPx, viewWidth, viewHeight);
-            lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
+            lastFrameDrewTrees = lastTreeQuads > 0 || lastTreeDots > 0;
         }
 
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
         FarDebugStats.spriteHasMesh = true;
-        FarDebugStats.spriteQuads = HOUSES.quads + TREES.quads;
-        FarDebugStats.spriteTreeQuads = TREES.quads;
+        FarDebugStats.spriteQuads = HOUSES.quads + lastTreeQuads;
+        FarDebugStats.spriteTreeQuads = lastTreeQuads;
         FarDebugStats.spritePileQuads = lastPileQuads;
         FarDebugStats.spriteHouseQuads = lastHouseQuads;
-        FarDebugStats.spriteTreeDots = TREE_DOTS.count;
+        FarDebugStats.spriteTreeDots = lastTreeDots;
         FarDebugStats.spriteCityDots = CITY_DOTS.count;
         FarDebugStats.spriteCityCount = LOD_BY_CITY.size();
         FarDebugStats.spriteOverview = overview;
@@ -678,91 +691,169 @@ public final class FarSpriteRenderer {
     /** 上一帧的逐城读数（有日志开关时才有），城网格重建那行把它带上。 */
     private static String lastLodNote = "";
 
-    /**
-     * 树：高度图、真实树表或光影路径的已上传采样面变化时重建。
-     *
-     * <p>树点来自服务端扫描真实方块得到的表（{@link TreeSiteStore}），一格一棵；不再扫高度图
-     * 按调色板 + 哈希撒树，也不再用城圈砍树 —— 世界里有没有树，表里就有没有。</p>
-     *
-     * <p>同一趟顺便把 DOT 档的<b>树点</b>也建了：每 8×8 格最多留一棵（{@link SpriteMath#dotCellKeeps} +
-     * 去重）。树图标与树点的屏幕尺寸在绘制时判断，镜头移动沿用同一批锚点。</p>
-     */
-    private static void updateTrees(SandboxHeightmap map, List<CityView> views) {
-        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + TreeSiteStore.geometryVersion());
-        if (stamp == treeStamp) {
-            return;
-        }
-        long start = System.nanoTime();
-        treeStamp = stamp;
-
-        Builder builder = new Builder();
-        DotBuilder dots = new DotBuilder(TREE_DOT_COLOR);
-        int size = map.size();
-        float lift = lift();
-        firstTreeAnchor = null;
-        // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
-        int buriedTrees = 0;
-        int hoistedSkip = 0;
-        int buriedMax = 0;
-        int outOfBoard = 0;
-        int cellMod = dotStride();
-        Set<Long> dotCells = new HashSet<>();
-        // Item 332：只画服务端登记的真实树干列，不再按调色板 + 哈希撒树。
-        // 每个点格完整落在一个区块内。表的区块内顺序让通过地形剔除的第一棵树稳定落点。
-        long[] sites = TreeSiteStore.snapshot();
-        long[] kept = new long[sites.length];
-        int keptN = 0;
-        for (long site : sites) {
-                int x = (int) (site >> 32);
-                int z = (int) site;
-                if (x < 0 || z < 0 || x >= size || z >= size) {
-                    outOfBoard++;
-                    continue;
+    /** 高度图更新排队重建整图，真实树表只使对应区域失效。 */
+    private static void updateTrees(SandboxHeightmap map, Vec3 camera) {
+        long stamp = FarTerrainClient.heightmapStamp();
+        if (map.size() != treeBoardSize) {
+            releaseForest();
+            treeBoardSize = map.size();
+            int side = (treeBoardSize + ForestPreview.REGION_SIZE - 1) / ForestPreview.REGION_SIZE;
+            for (int z = 0; z < side; z++) {
+                for (int x = 0; x < side; x++) {
+                    TREE_REGIONS.add(new ForestRegion(x, z));
                 }
-                float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
-                float wx = x + 0.5f;
-                float wz = z + 0.5f;
-                // 贴的是「远景地形画出来的那张顶面」，不是高度图这一列 —— 粗格取 8×8 最高、
-                // 细格取格原点那列，用 map.surfaceY 会让精灵埋在凸出来的地皮里（实机零像素的根因）。
-                int renderedTop = GROUND.topY(x, z);
-                float wy = renderedTop + lift;
-                if (renderedTop > map.surfaceY(x, z)) {
-                    int gap = renderedTop - map.surfaceY(x, z);
-                    buriedTrees++;
-                    buriedMax = Math.max(buriedMax, gap);
-                    // Item 422：远景顶面比这一列真实顶面高出一整个粗格以上，说明这列已被挖成水柱 / 深沟，
-                    // 精灵贴的是相邻台面的顶面，会整棵悬在环带水面上空、在 near 档把 8 格水带盖住。
-                    // 实机正常埋深只有 0~2 格，超过一个粗格就整棵不画，把水带让出来。
-                    if (gap > VoxelSurface.COARSE) {
-                        hoistedSkip++;
-                        continue;
+            }
+        }
+        int version = TreeSiteStore.renderVersion();
+        if (treeStamp != stamp || treeRenderVersion != version) {
+            // 每轮新增的区域由近到远入队，已排队的区域保留先后顺序。
+            TREE_REGIONS.sort(Comparator.comparingDouble(region -> region.distanceSquared(camera)));
+            for (ForestRegion region : TREE_REGIONS) {
+                boolean replaced = region.version != TreeSiteStore.regionVersion(region.x, region.z);
+                if (replaced && region.version != Integer.MIN_VALUE) {
+                    if (!region.queued || TREE_PENDING.remove(region)) {
+                        TREE_REPLACEMENTS.addLast(region);
+                        region.queued = true;
                     }
+                } else if (!region.queued && (treeStamp != stamp || replaced)) {
+                    TREE_PENDING.addLast(region);
+                    region.queued = true;
                 }
-                kept[keptN++] = site;
-                if (firstTreeAnchor == null) {
-                    firstTreeAnchor = new float[]{wx, wy, wz, blocks};
-                }
-                int tile = sceneReady || miniReady ? (int) SpriteMath.mix64(site ^ SpriteMath.TREE_SALT) & 7 : -1;
-                builder.centered(wx, wy, wz, blocks, tile);
-                int cellX = x >> DOT_CELL_SHIFT;
-                int cellZ = z >> DOT_CELL_SHIFT;
-                if (SpriteMath.dotCellKeeps(cellX, cellZ, cellMod) && dotCells.add(cellKey(cellX, cellZ))) {
-                    dots.point(wx, wy, wz, blocks);
-                }
+            }
+            treeStamp = stamp;
+            treeRenderVersion = version;
         }
-        int quads = builder.quads;
-        TREES.upload(builder);
-        TREE_DOTS.upload(dots);
-        builtTreeSites = java.util.Arrays.copyOf(kept, keptN);
-        lastTreeQuads = quads;
-        lastTreeDots = dots.count;
+        if (TREE_REPLACEMENTS.isEmpty() && TREE_PENDING.isEmpty()) return;
+
+        long start = System.nanoTime();
+        int built = 0;
+        float lift = lift();
+        int stride = dotStride();
+        while (built < TREE_REGIONS_PER_FRAME) {
+            if (built > 0 && System.nanoTime() - start >= TREE_BUILD_BUDGET_NS) break;
+            // 单帧只够上传一片时也轮换，避免持续收到真实树表时远处始终空白。
+            boolean preview = !TREE_PENDING.isEmpty() && (preferPreview || TREE_REPLACEMENTS.isEmpty());
+            ForestRegion region = (preview ? TREE_PENDING : TREE_REPLACEMENTS).pollFirst();
+            if (region == null) break;
+            preferPreview = !preview;
+            region.queued = false;
+            region.rebuild(map, lift, stride);
+            built++;
+        }
+        lastTreeQuads = 0;
+        lastTreeDots = 0;
+        firstTreeAnchor = null;
+        for (ForestRegion region : TREE_REGIONS) {
+            lastTreeQuads += region.trees.quads;
+            lastTreeDots += region.dots.count;
+            if (firstTreeAnchor == null) firstTreeAnchor = region.firstAnchor;
+        }
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 真实树点 {} 棵 / 城 {} 座）{} 棵 / {} ms；"
-                        + "按远景顶面抬平 {} 棵（最多 {} 格）；悬空跳过 {} 棵；树点 {} 颗（{}×{} 格最多一颗）；越界 {}",
-                stamp, sites.length, views.size(), quads, FarDebugStats.spriteBuildMillis,
-                buriedTrees, buriedMax, hoistedSkip, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT, outOfBoard);
     }
+
+    private static void releaseForest() {
+        TREE_REGIONS.forEach(ForestRegion::release);
+        TREE_REGIONS.clear();
+        TREE_PENDING.clear();
+        TREE_REPLACEMENTS.clear();
+        preferPreview = false;
+        treeBoardSize = 0;
+        treeStamp = Long.MIN_VALUE;
+        treeRenderVersion = Integer.MIN_VALUE;
+        lastTreeQuads = 0;
+        lastTreeDots = 0;
+        firstTreeAnchor = null;
+    }
+
+    private static final class ForestRegion {
+        private static final int DOT_SIDE = ForestPreview.REGION_SIZE >> DOT_CELL_SHIFT;
+        private final int x;
+        private final int z;
+        private final SpriteBatch trees = new SpriteBatch("树", SpriteAssets.TREE);
+        private final DotBatch dots = new DotBatch("树点");
+        private final LongArrayList realSites = new LongArrayList();
+        private float[] firstAnchor;
+        private float minY;
+        private float maxY;
+        private int version = Integer.MIN_VALUE;
+        private boolean queued;
+
+        ForestRegion(int x, int z) {
+            this.x = x;
+            this.z = z;
+        }
+
+        double distanceSquared(Vec3 camera) {
+            double dx = (x + 0.5) * ForestPreview.REGION_SIZE - camera.x;
+            double dz = (z + 0.5) * ForestPreview.REGION_SIZE - camera.z;
+            return dx * dx + dz * dz;
+        }
+
+        void release() {
+            trees.release();
+            dots.release();
+            realSites.clear();
+            firstAnchor = null;
+        }
+
+        boolean visible(FrustumIntersection frustum, double offsetX, double offsetY, double offsetZ) {
+            if (trees.quads == 0) return false;
+            float left = (float) (x * ForestPreview.REGION_SIZE - offsetX);
+            float top = (float) (z * ForestPreview.REGION_SIZE - offsetZ);
+            float size = ForestPreview.REGION_SIZE;
+            float pad = SpriteMath.TREE_MAX_BLOCKS;
+            return frustum.testAab(left - pad, (float) (minY - offsetY) - 1, top - pad,
+                    left + size + pad, (float) (maxY - offsetY) + 1, top + size + pad);
+        }
+
+        void rebuild(SandboxHeightmap map, float lift, int stride) {
+            Builder icons = new Builder();
+            DotBuilder points = new DotBuilder(TREE_DOT_COLOR);
+            BitSet cells = new BitSet(DOT_SIDE * DOT_SIDE);
+            int chunkSide = 1 << ForestPreview.REGION_CHUNK_SHIFT;
+            int boardSide = (map.size() + 15) >> 4;
+            int firstX = x * chunkSide, firstZ = z * chunkSide;
+            realSites.clear();
+            firstAnchor = null;
+            minY = Float.POSITIVE_INFINITY;
+            maxY = Float.NEGATIVE_INFINITY;
+            LongConsumer real = site -> addTree(map, site, true, lift, stride, icons, points, cells);
+            LongConsumer preview = site -> addTree(map, site, false, lift, stride, icons, points, cells);
+            for (int cx = firstX; cx < Math.min(firstX + chunkSide, boardSide); cx++) {
+                for (int cz = firstZ; cz < Math.min(firstZ + chunkSide, boardSide); cz++) {
+                    ForestPreview.forChunk(map, cx, cz, real, preview);
+                }
+            }
+            trees.upload(icons);
+            dots.upload(points);
+            version = TreeSiteStore.regionVersion(x, z);
+        }
+
+        private void addTree(SandboxHeightmap map, long site, boolean real, float lift, int stride,
+                             Builder icons, DotBuilder points, BitSet cells) {
+            int x = (int) (site >> 32), z = (int) site;
+            if (x >= map.size() || z >= map.size()) return;
+            // 精灵贴远景的已绘制顶面；深沟上方的邻格顶面不能悬树。
+            int renderedTop = GROUND.topY(x, z);
+            if (renderedTop - map.surfaceY(x, z) > VoxelSurface.COARSE) return;
+            float wx = x + 0.5f, wz = z + 0.5f, wy = renderedTop + lift;
+            float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
+            minY = Math.min(wy, minY);
+            maxY = Math.max(wy, maxY);
+            if (real) realSites.add(site);
+            if (firstAnchor == null) firstAnchor = new float[]{wx, wy, wz, blocks};
+            int tile = sceneReady || miniReady ? (int) SpriteMath.mix64(site ^ SpriteMath.TREE_SALT) & 7 : -1;
+            icons.centered(wx, wy, wz, blocks, tile);
+            int cellX = x >> DOT_CELL_SHIFT, cellZ = z >> DOT_CELL_SHIFT;
+            int cell = (cellX & (DOT_SIDE - 1)) * DOT_SIDE + (cellZ & (DOT_SIDE - 1));
+            if (SpriteMath.dotCellKeeps(cellX, cellZ, stride) && !cells.get(cell)) {
+                cells.set(cell);
+                points.point(wx, wy, wz, blocks);
+            }
+        }
+    }
+
 
     /** 门禁用：真正摆进树网格的树干数（矩形内）；精灵层关掉时返回 0，挡住「表里有数但没画」的假绿。 */
     public static int builtTreeCountIn(int x0, int z0, int x1, int z1) {
@@ -774,11 +865,11 @@ public final class FarSpriteRenderer {
         int minZ = Math.min(z0, z1);
         int maxZ = Math.max(z0, z1);
         int n = 0;
-        for (long site : builtTreeSites) {
-            int x = (int) (site >> 32);
-            int z = (int) site;
-            if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
-                n++;
+        for (ForestRegion region : TREE_REGIONS) {
+            for (int i = 0; i < region.realSites.size(); i++) {
+                long site = region.realSites.getLong(i);
+                int x = (int) (site >> 32), z = (int) site;
+                if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) n++;
             }
         }
         return n;
@@ -1046,15 +1137,26 @@ public final class FarSpriteRenderer {
                                         float yawCos, float yawSin, float orthoDensity,
                                         float minHouseArtPx, List<CreatureDotSource.Dot> creatureDots) {
         // 方块和模型先提交，标准深度测试逐像素决定遮挡。
-        boolean treeDots = TREE_DOTS.emit(scene, pixelsPerBlock, orthoDensity, TREE_ICON_MIN_PIXELS);
+        boolean drewTrees = false;
+        FrustumIntersection frustum = scene.forestFrustum();
+        Vec3 camera = scene.camera;
+        for (ForestRegion region : TREE_REGIONS) {
+            if (region.visible(frustum, camera.x, camera.y, camera.z)) {
+                drewTrees |= region.dots.emit(scene, pixelsPerBlock, orthoDensity, TREE_ICON_MIN_PIXELS);
+            }
+        }
         CITY_DOTS.emit(scene, pixelsPerBlock, orthoDensity, Float.MAX_VALUE);
         drawCreatureDots(scene, creatureDots, pixelsPerBlock, orthoDensity);
-        boolean treeIcons = TREES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, TREE_ICON_MIN_PIXELS, true);
+        for (ForestRegion region : TREE_REGIONS) {
+            if (region.visible(frustum, camera.x, camera.y, camera.z)) {
+                drewTrees |= region.trees.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, TREE_ICON_MIN_PIXELS, true);
+            }
+        }
         // 房宽已按城心定档。透视下各落点距离不同，保留通用的精灵可见阈值。
         float minimum = minPixels();
         boolean splitHouseAtlas = Math.max(minimum, minHouseArtPx) < FULL_ART_MIN_PIXELS;
         HOUSES.emit(scene, pixelsPerBlock, orthoDensity, yawCos, yawSin, minimum, splitHouseAtlas);
-        return treeDots || treeIcons;
+        return drewTrees;
     }
 
     private static void drawCreatureDots(IrisSceneRenderer scene, List<CreatureDotSource.Dot> dots,
@@ -1097,6 +1199,7 @@ public final class FarSpriteRenderer {
         float iconMinPixels = probe >= 1.5f ? 0.0f : minPixels();
         float radius = probe >= 1.5f ? -1.0f : nearCull;
         ShaderInstance dotShader = SpriteShaders.dotShader();
+        FrustumIntersection forestFrustum = new FrustumIntersection(new Matrix4f(projection).mul(modelView));
 
         // 状态：深度测试开（和地形、真方块比深度）、不剔除（贴地四边形两面都看得到）、
         //      关混合（片元里 alpha < 0.5 直接丢，硬边；开了混合反而会让边缘糊）
@@ -1126,7 +1229,9 @@ public final class FarSpriteRenderer {
                 dotShader.safeGetUniform("ArtSize").set((float) viewWidth, (float) viewHeight);
                 dotShader.safeGetUniform("DebugMode").set(probe);
                 dotShader.safeGetUniform("DotMaxPixels").set(TREE_ICON_MIN_PIXELS);
-                TREE_DOTS.draw(modelView, projection, dotShader);
+                for (ForestRegion region : TREE_REGIONS) {
+                    if (region.visible(forestFrustum, 0, 0, 0)) region.dots.draw(modelView, projection, dotShader);
+                }
                 // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
                 dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);
                 CITY_DOTS.draw(modelView, projection, dotShader);
@@ -1147,7 +1252,11 @@ public final class FarSpriteRenderer {
             shader.safeGetUniform("DebugMode").set(probe);
             shader.safeGetUniform("MinSpritePixels").set(0.0f);
             shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoDensity);
-            drawArt(TREES, modelView, projection, shader, probe >= 1.5f ? 0.0f : TREE_ICON_MIN_PIXELS);
+            for (ForestRegion region : TREE_REGIONS) {
+                if (region.visible(forestFrustum, 0, 0, 0)) {
+                    drawArt(region.trees, modelView, projection, shader, probe >= 1.5f ? 0.0f : TREE_ICON_MIN_PIXELS);
+                }
+            }
             drawArt(HOUSES, modelView, projection, shader,
                     probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));
         } finally {
@@ -1218,8 +1327,8 @@ public final class FarSpriteRenderer {
                 String.format(Locale.ROOT, "%.1f", cameraPos.z),
                 String.format(Locale.ROOT, "%.1f", pixelsPerBlock), projected,
                 glErrorBefore, glErrorAfter,
-                TREES.quads, HOUSES.quads,
-                TREES.textureIdString(), HOUSES.textureIdString());
+                lastTreeQuads, HOUSES.quads,
+                sceneReady ? SCENE : miniReady ? MINI : SpriteAssets.TREE.file(), HOUSES.textureIdString());
     }
 
     // ------------------------------------------------------------ 一批网格

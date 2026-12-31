@@ -290,6 +290,7 @@ public final class SandboxHeightmapSender {
         int maxPartBytes = SandboxHeightmapPayload.MAX_PART_BYTES;
         int partCount = encoded.partCount(maxPartBytes);
         int transferId = TRANSFER_IDS.incrementAndGet();
+        long boardId = SandboxTreeIndex.boardId();
         int sent = 0;
         for (ServerPlayer player : players) {
             HeightmapCompression.Encoded previous;
@@ -299,7 +300,7 @@ public final class SandboxHeightmapSender {
             if (!skipUnchanged || !encoded.samePayload(previous)) {
                 for (int i = 0; i < partCount; i++) {
                     PacketDistributor.sendToPlayer(player,
-                            new SandboxHeightmapPayload(transferId, i, partCount, compressedBytes,
+                            new SandboxHeightmapPayload(boardId, transferId, i, partCount, compressedBytes,
                                     encoded.part(i, maxPartBytes)));
                 }
                 synchronized (CACHE_LOCK) {
