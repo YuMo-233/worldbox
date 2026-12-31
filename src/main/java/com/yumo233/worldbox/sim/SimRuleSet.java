@@ -7,7 +7,6 @@ package com.yumo233.worldbox.sim;
  * {@code game.GameRules}。按 ADR，sim 不再直接 import {@code GameRules} / {@code GameService}，
  * 改为定义本端口，由 game 适配。</p>
  *
- * <p>只暴露 {@code GameRules} 现有的只读访问器，不增不减。</p>
  */
 public interface SimRuleSet {
 
@@ -40,4 +39,9 @@ public interface SimRuleSet {
 
     /** AI 能否主动向玩家王国宣战（item 303）。默认 true，false = ADR 0020 v1 的硬关。 */
     boolean aiCanDeclareWarOnPlayer();
+
+    /** 局内选择优先，未设置时采用传入的服务端默认值。 */
+    default boolean autoDisasters(boolean configuredDefault) {
+        return configuredDefault;
+    }
 }

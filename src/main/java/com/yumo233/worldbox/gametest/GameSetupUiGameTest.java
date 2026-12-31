@@ -24,6 +24,8 @@ import com.mojang.authlib.GameProfile;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.god.DisasterKind;
+import com.yumo233.worldbox.god.DisasterService;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
@@ -174,7 +176,7 @@ public class GameSetupUiGameTest {
     public static void g293_ui_rule_change_is_hot(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SimControl sim = freshGame(server);
+        freshGame(server);
         ServerPlayer host = godReferee(server, sandbox, "host");
         ServerPlayer guest = detachedPlayer(server, sandbox, "guest");
 
@@ -189,6 +191,8 @@ public class GameSetupUiGameTest {
         check(GameService.state(server).phase() == GamePhase.RUNNING,
                 "应进 RUNNING，实际：" + GameService.state(server).phase());
 
+        // 随机种子开局会替换模拟实例，应检查当前世界。
+        SimControl sim = SimHost.control(server);
         GameService.Outcome speed = dispatch(host, "rule", "globalSpeed", "4");
         check(speed.ok(), "进局后改全局速度应成功，实际：" + speed.message());
         check(sim.speed() == 4, "全局速度应立刻热生效成 4，实际：" + sim.speed());
@@ -255,7 +259,7 @@ public class GameSetupUiGameTest {
 
     // ------------------------------------------------------------ G295
 
-    /** G295：界面状态包——阶段/天数/人数/六条规则/回执都在里面，且能原样编解码过网络。 */
+    /** G295：界面状态包须原样通过网络编解码。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g295")
     public static void g295_ui_state_payload_round_trip(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -267,11 +271,12 @@ public class GameSetupUiGameTest {
         GameUiStatePayload idle = GameUiSyncService.payloadFor(server, host, "");
         check(idle.phase() == GameUiStatePayload.PHASE_IDLE,
                 "没开局时阶段应是 idle，实际：" + idle.phase());
-        check(idle.fields().size() == 11,
-                "高级设置十条规则 + 简单档默认游戏模式都要能从状态包读到，应带十一行，实际："
-                        + idle.fields().size() + " 行：" + idle.fields());
+        check(idle.fields().size() == 12,
+                "状态包应含十条高级规则、游戏模式与自然天灾，实际：" + idle.fields());
         check("defaultGameMode|spectator".equals(idle.fields().get(10)),
-                "状态包最后一行应是默认游戏模式的当前值，缺省旁观者，实际：" + idle.fields());
+                "默认游戏模式应为旁观者，实际：" + idle.fields());
+        check("autoDisasters|false".equals(idle.fields().get(11)),
+                "自然天灾缺省应关闭，实际：" + idle.fields());
         check(idle.ruleLines().size() == 10,
                 "「当前规则」区要显示全部十条规则，实际：" + idle.ruleLines().size() + " 行");
         check(idle.canControl(), "op 玩家应拿到 canControl=true");
@@ -372,6 +377,42 @@ public class GameSetupUiGameTest {
         check(status.contains("cities=0"), "清空后沙盘应归零，实际状态行：" + status);
         check(GameService.state(server).phase() == before,
                 "清空不该顺手改对局相位，实际：" + GameService.state(server).phase() + "，原为 " + before);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "setup_auto_disasters")
+    public static void natural_disasters_setting_is_authoritative(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        var host = godReferee(server, sandbox, "host");
+        var guest = detachedPlayer(server, sandbox, "guest");
+        freshGame(server);
+        try {
+            check(!SimHost.get(server).autoDisasterEnabled(), "自然天灾默认关闭");
+            check(!dispatch(guest, "rule", "autoDisasters", "true").ok(), "普通玩家不能开启自然天灾");
+            check(!SimHost.get(server).autoDisasterEnabled(), "拒绝后自动调度仍关闭");
+
+            check(dispatch(host, "rule", "worldSize", "512").ok(), "设置测试地图尺寸");
+            check(dispatch(host, "rule", "worldSeed", "493").ok(), "设置固定种子");
+            check(dispatch(host, "rule", "autoDisasters", "true").ok(), "裁判可在开局前开启自然天灾");
+            check(SimHost.get(server).autoDisasterEnabled(), "开启后自动调度立即生效");
+            check(dispatch(host, "start", "", "").ok(), "使用选定规则开局");
+            check(GameService.beginRunning(server).ok(), "结束选点并开始模拟");
+            check(GameService.state(server).phase() == GamePhase.RUNNING, "应进入进行中");
+            check(SimHost.get(server).autoDisasterEnabled(), "地图重建后应保留自然天灾选择");
+            var guestView = GameUiSyncService.payloadFor(server, guest, "");
+            check(!guestView.canControl() && guestView.fields().contains("autoDisasters|true"),
+                    "普通玩家应同步真实状态与权限：" + guestView);
+
+            check(dispatch(host, "rule", "autoDisasters", "false").ok(), "局中可关闭自然天灾");
+            check(!SimHost.get(server).autoDisasterEnabled(), "关闭后必须停止自动调度");
+            check(GameUiSyncService.payloadFor(server, host, "").fields().contains("autoDisasters|false"),
+                    "关闭后必须同步实际状态");
+            check(DisasterService.start(server, DisasterKind.DROUGHT, 256, 256, 8, 1).ok(),
+                    "关闭自动调度时应允许手动触发旱灾");
+        } finally {
+            cleanup(server);
+        }
         helper.succeed();
     }
 

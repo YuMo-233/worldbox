@@ -7,6 +7,7 @@ import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.sim.SimRules;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 
 /**
  * 一局对局的规则。跟 {@link com.yumo233.worldbox.sim.SimRules}（公式常量）不同，这里的值
@@ -122,6 +123,7 @@ public final class GameRules {
         GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
         WAR_PREP_DAYS("warPrepDays", false, "备战天数"),
         AI_CAN_DECLARE_WAR_ON_PLAYER("aiCanDeclareWarOnPlayer", false, "AI 宣战"),
+        AUTO_DISASTERS("autoDisasters", false, "自然天灾"),
         DEFAULT_GAME_MODE("defaultGameMode", false, "默认游戏模式"),
         GOD_SHARED_ACTIONS("godSharedActions", false, "开放给非房主的动作");
 
@@ -181,6 +183,7 @@ public final class GameRules {
     private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
     private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
     private boolean aiCanDeclareWarOnPlayer = AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT;
+    private Boolean autoDisasters;
     private String defaultGameMode = DEFAULT_GAME_MODE_DEFAULT;
     private String godSharedActions = GOD_SHARED_ACTIONS_DEFAULT;
 
@@ -229,6 +232,11 @@ public final class GameRules {
     /** AI 能否主动向玩家王国宣战（item 303）。默认 true，热项。 */
     public boolean aiCanDeclareWarOnPlayer() {
         return aiCanDeclareWarOnPlayer;
+    }
+
+    /** 没有玩家选择（含旧档）时，使用服务端配置给的默认值。 */
+    public boolean autoDisasters(boolean configuredDefault) {
+        return autoDisasters == null ? configuredDefault : autoDisasters;
     }
 
     /** 进沙盘时默认用的游戏模式（item 364）：spectator 或 creative。 */
@@ -335,6 +343,13 @@ public final class GameRules {
                     }
                     aiCanDeclareWarOnPlayer = value;
                 }
+                case AUTO_DISASTERS -> {
+                    Boolean value = parseBoolean(text);
+                    if (value == null) {
+                        return Result.fail("自然天灾只能设为开或关");
+                    }
+                    autoDisasters = value;
+                }
                 case DEFAULT_GAME_MODE -> {
                     String value = text.toLowerCase(Locale.ROOT);
                     if (!DEFAULT_GAME_MODE_SPECTATOR.equals(value) && !DEFAULT_GAME_MODE_CREATIVE.equals(value)) {
@@ -370,6 +385,9 @@ public final class GameRules {
         if (field == Field.AI_CAN_DECLARE_WAR_ON_PLAYER) {
             return aiCanDeclareWarOnPlayer ? "开" : "关";
         }
+        if (field == Field.AUTO_DISASTERS) {
+            return autoDisasters == null ? "跟随配置" : autoDisasters ? "开" : "关";
+        }
         if (field == Field.DEFAULT_GAME_MODE) {
             return defaultGameModeCreative() ? "创造" : "旁观者";
         }
@@ -392,6 +410,7 @@ public final class GameRules {
             case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
             case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
             case AI_CAN_DECLARE_WAR_ON_PLAYER -> Boolean.toString(aiCanDeclareWarOnPlayer);
+            case AUTO_DISASTERS -> autoDisasters == null ? "default" : autoDisasters.toString();
             case DEFAULT_GAME_MODE -> defaultGameMode;
             case GOD_SHARED_ACTIONS -> godSharedActions;
         };
@@ -403,11 +422,11 @@ public final class GameRules {
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
                         + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameDays=%d "
                         + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d aiCanDeclareWarOnPlayer=%s "
-                        + "defaultGameMode=%s godSharedActions=%s",
+                        + "defaultGameMode=%s godSharedActions=%s autoDisasters=%s",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
                 marchSpeedBlocksPerDay, wildAiPolities, maxGameDays,
                 globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer, defaultGameMode,
-                godSharedActions);
+                godSharedActions, display(Field.AUTO_DISASTERS));
     }
 
     /**
@@ -452,6 +471,9 @@ public final class GameRules {
         tag.putBoolean("godToolsEnabled", godToolsEnabled);
         tag.putInt("warPrepDays", warPrepDays);
         tag.putBoolean("aiCanDeclareWarOnPlayer", aiCanDeclareWarOnPlayer);
+        if (autoDisasters != null) {
+            tag.putBoolean(Field.AUTO_DISASTERS.key, autoDisasters);
+        }
         tag.putString("defaultGameMode", defaultGameMode);
         tag.putString("godSharedActions", godSharedActions);
         return tag;
@@ -474,6 +496,8 @@ public final class GameRules {
         loadField(tag, Field.WAR_PREP_DAYS, Integer.toString(tag.getInt("warPrepDays")));
         loadField(tag, Field.AI_CAN_DECLARE_WAR_ON_PLAYER,
                 Boolean.toString(tag.getBoolean("aiCanDeclareWarOnPlayer")));
+        autoDisasters = tag.contains(Field.AUTO_DISASTERS.key, Tag.TAG_BYTE)
+                ? tag.getBoolean(Field.AUTO_DISASTERS.key) : null;
         loadField(tag, Field.DEFAULT_GAME_MODE, tag.getString("defaultGameMode"));
         loadField(tag, Field.GOD_SHARED_ACTIONS, tag.getString("godSharedActions"));
     }

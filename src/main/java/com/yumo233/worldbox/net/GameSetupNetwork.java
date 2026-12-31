@@ -51,14 +51,20 @@ public final class GameSetupNetwork {
                 return;
             }
             GameService.Outcome outcome = dispatch(player, payload);
-            // 回执只走聊天框（displayClientMessage），服务端日志里本来一条证据都没有：
-            // 「非房主点开始被拒」在日志里查不到，门禁只能靠猜。这里补一条，一行一事。
+            // 留下权限拒绝和动作结果，方便服务端排查。
             LOGGER.info("[worldbox] 界面动作 player={} action={} ok={} msg={}",
                     player.getGameProfile().getName(), payload.action(), outcome.ok(), outcome.message());
-            player.displayClientMessage(Component.literal(outcome.message()), false);
+            if (shouldPostChat(payload, outcome)) {
+                player.displayClientMessage(Component.literal(outcome.message()), false);
+            }
             // 不管成没成都推一份：失败要让人看到原因，成功要让所有人看到新状态。
             GameUiSyncService.pushTo(player, outcome.message());
         });
+    }
+
+    /** 保存规则的成功回执留在设置页。 */
+    static boolean shouldPostChat(GameSetupActionPayload payload, GameService.Outcome outcome) {
+        return !outcome.ok() || !GameSetupActionPayload.ACTION_RULE.equals(payload.action());
     }
 
     /**

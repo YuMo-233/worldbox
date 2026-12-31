@@ -48,7 +48,7 @@ final class AutoDisasterScheduler {
             new Rule("flood", new int[]{3, 2, 2, 1}, 8, 1),
             new Rule("swarm", new int[]{1, 3, 3, 1}, 10, 1));
 
-    /** 开关。默认关：模拟层不主动起灾，由 {@code SimHost} 按 {@code SimRules} 与 GameTest 环境决定。 */
+    /** 开关。默认关，由服务端按对局选择和配置设置。 */
     private boolean enabled = false;
     /** 上一次抽签是第几天；{@code Long.MIN_VALUE} 表示还没抽过。 */
     private long lastCheckDay = Long.MIN_VALUE;
@@ -61,6 +61,20 @@ final class AutoDisasterScheduler {
 
     void configure(boolean enabled) {
         this.enabled = enabled;
+        if (!enabled) {
+            pending.clear();
+        }
+    }
+
+    boolean enabled() {
+        return enabled;
+    }
+
+    void reset() {
+        lastCheckDay = Long.MIN_VALUE;
+        lastHitDayByCity.clear();
+        triggeredByYear.clear();
+        pending.clear();
     }
 
     /** 某座城上一次受灾的日子；没受灾过返回 {@code null}。 */

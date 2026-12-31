@@ -48,18 +48,18 @@ class SetupHitTestTest {
     }
 
     @Test
-    void click_on_rule_apply_button_returns_its_rule_id() {
+    void click_on_god_tools_toggle_returns_its_id() {
         List<SetupHitTest.Box> boxes = List.of(
                 box("ui-start", 100, 20, 96, 24),
-                box("apply-startPopulation", 60, 150, 44, 20));
-        assertEquals("apply-startPopulation", SetupHitTest.hit(boxes, 70, 160));
+                box(SetupButtons.GOD_TOOLS_TOGGLE, 60, 150, 44, 24));
+        assertEquals(SetupButtons.GOD_TOOLS_TOGGLE, SetupHitTest.hit(boxes, 70, 160));
     }
 
     @Test
     void click_outside_every_box_hits_nothing() {
         List<SetupHitTest.Box> boxes = List.of(
                 box("ui-start", 100, 20, 96, 24),
-                box("apply-worldSize", 60, 150, 44, 20));
+                box("autoDisasters-off", 60, 150, 44, 20));
         assertNull(SetupHitTest.hit(boxes, 10, 10));
         assertNull(SetupHitTest.hit(boxes, 500, 400));
         // 右／下边界是开区间，贴着右／下沿的那一像素不算命中。
@@ -71,8 +71,8 @@ class SetupHitTestTest {
     void overlapping_boxes_resolve_to_the_later_one() {
         List<SetupHitTest.Box> boxes = List.of(
                 box("ui-start", 100, 20, 96, 24),
-                box("apply-startPopulation", 120, 30, 44, 20));
-        assertEquals("apply-startPopulation", SetupHitTest.hit(boxes, 130, 40));
+                box("autoDisasters-on", 120, 30, 44, 20));
+        assertEquals("autoDisasters-on", SetupHitTest.hit(boxes, 130, 40));
     }
 
     @Test
@@ -81,8 +81,8 @@ class SetupHitTestTest {
                 box("ui-start", 100, 20, 0, 24),
                 box("ui-next", 200, 20, 96, 0),
                 null,
-                box("apply-worldSize", 60, 150, 44, 20));
-        assertEquals("apply-worldSize", SetupHitTest.hit(boxes, 70, 160));
+                box("autoDisasters-off", 60, 150, 44, 20));
+        assertEquals("autoDisasters-off", SetupHitTest.hit(boxes, 70, 160));
         assertNull(SetupHitTest.hit(List.of(), 70, 160));
         assertNull(SetupHitTest.hit(null, 70, 160));
     }
@@ -100,11 +100,11 @@ class SetupHitTestTest {
     void describe_lists_every_clickable_box_with_center() {
         String dump = SetupHitTest.describe(List.of(
                 box("ui-start", 100, 20, 96, 24),
-                box("apply-worldSize", 60, 150, 44, 20)));
+                box("autoDisasters-off", 60, 150, 44, 20)));
         String[] lines = dump.split("\n");
         assertEquals(2, lines.length);
         assertEquals("[worldbox] setup-hitbox ui-start x=100.0 y=20.0 w=96.0 h=24.0 cx=148.0 cy=32.0", lines[0]);
-        assertEquals("[worldbox] setup-hitbox apply-worldSize x=60.0 y=150.0 w=44.0 h=20.0 cx=82.0 cy=160.0", lines[1]);
+        assertEquals("[worldbox] setup-hitbox autoDisasters-off x=60.0 y=150.0 w=44.0 h=20.0 cx=82.0 cy=160.0", lines[1]);
     }
 
     @Test

@@ -92,4 +92,10 @@ public final class GameRuleSet implements SimRuleSet {
         return rules == null ? GameRules.AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT
                 : rules.aiCanDeclareWarOnPlayer();
     }
+
+    @Override
+    public boolean autoDisasters(boolean configuredDefault) {
+        GameRules rules = current();
+        return rules == null ? configuredDefault : rules.autoDisasters(configuredDefault);
+    }
 }

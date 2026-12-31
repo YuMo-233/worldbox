@@ -53,18 +53,43 @@ class GameSetupPageTest {
         }
         assertFalse(html.contains("id=\"detail-globalSpeed\""),
                 "游戏速度卡不挂明细，setup.html 不该有 detail-globalSpeed");
-        String[] fields = {"worldSize", "worldSeed", "startPopulation", "settleMinDistance",
-                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameDays", "globalSpeed",
-                "godToolsEnabled", "warPrepDays"};
-        for (String field : fields) {
-            assertTrue(html.contains("id=\"apply-" + field + "\""), "高级区缺 apply-" + field);
-            assertTrue(html.contains("id=\"input-" + field + "\""), "高级区缺 input-" + field);
-        }
         for (int i = 0; i < 10; i++) {
             assertTrue(html.contains("id=\"rule-line-" + i + "\""), "「当前规则」第 " + i + " 行没有容器");
         }
         // 键位提示不许写死在页面里（要按玩家改过的键位显示，文案在语言文件）
         assertTrue(!html.contains("按 J"), "键位提示不能硬编码在这个页面里");
+    }
+
+    @Test
+    void numeric_rules_apply_without_buttons_and_keep_the_boolean_toggle() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        for (String field : SetupButtons.RULE_FIELDS) {
+            if (SetupButtons.GOD_TOOLS_FIELD.equals(field)) continue;
+            assertTrue(html.contains("<input class=\"wb-input\" id=\"input-" + field + "\""));
+            assertFalse(html.contains("id=\"apply-" + field + "\""));
+            assertFalse(SetupButtons.clickableIds().contains("apply-" + field));
+        }
+        assertTrue(html.contains("id=\"value-godToolsEnabled\""));
+        assertTrue(html.contains("id=\"" + SetupButtons.GOD_TOOLS_TOGGLE + "\""));
+        assertTrue(SetupButtons.clickableIds().contains(SetupButtons.GOD_TOOLS_TOGGLE));
+    }
+
+    @Test
+    void natural_disasters_card_is_clickable_before_advanced_and_has_both_languages() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        String cards = html.substring(html.indexOf("id=\"ui-cards\""), html.indexOf("id=\"ui-advanced\""));
+        assertTrue(cards.contains("id=\"card-autoDisasters\""));
+        assertTrue(cards.contains("id=\"detail-autoDisasters\""));
+        for (String id : SetupButtons.AUTO_DISASTER_IDS) {
+            assertTrue(cards.contains("id=\"" + id + "\""));
+            assertTrue(SetupButtons.clickableIds().contains(id));
+        }
+        for (String key : new String[]{"worldbox.hud.setup.card.auto_disasters", "worldbox.hud.setup.note.auto_disasters"}) {
+            assertTrue(cards.contains("<translation>" + key + "</translation>"));
+            for (String language : new String[]{"zh_cn", "en_us"}) {
+                assertTrue(resource("assets/worldbox/lang/" + language + ".json").contains("\"" + key + "\":"));
+            }
+        }
     }
 
     /**

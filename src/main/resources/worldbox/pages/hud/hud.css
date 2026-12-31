@@ -663,7 +663,7 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
-/* 改规则两列：6 组输入压成 3 行 */
+/* 高级规则编辑区按两列排列。 */
 .wb-inputs {
     display: flex;
     flex-direction: row;
@@ -732,7 +732,7 @@ body.wb-body {
 /* ---------- GUI 缩放 1（逻辑屏 854×480）：整页跟着放大，别「缩没了就当没有」 ----------
    9px 字号在 GUI 缩放 2 下是 18 设备像素，读得清；缩放 1 下只剩 9 像素，真机拍图糊成一片。
    这里按文档视口高度分出两档：视口高 ≥ 300 就是缩放 1 那一档（缩放 2 是 427×240），
-   面板加宽到 720、字号抬到 13/16px、行高 20，输入框与按钮一起放大，右列「改」不再贴边。
+   面板加宽到 720、字号抬到 13/16px、行高 20，输入框与按钮一起放大。
    坑：max-height/max-width 只认裸长度，别写 calc()/min()。 */
 @media (min-height: 300px) {
     .wb-setup {
@@ -2666,8 +2666,9 @@ body.wb-setup-screen { display: flex; justify-content: center; align-items: cent
 .wb-setup .wb-card .wb-card-detail, .wb-setup .wb-setup-status, .wb-setup .wb-hint { white-space: normal; overflow: visible; text-overflow: clip; line-height: 18px; }
 .wb-setup .wb-card-opts { gap: 4px; }
 .wb-setup .wb-inputs .wb-row { min-height: 32px; height: auto; gap: 8px; padding: 4px 8px 4px 0; }
-.wb-setup .wb-inputs .wb-key { width: 36%; white-space: normal; }
+.wb-setup .wb-inputs .wb-key { width: 46%; white-space: normal; }
 .wb-setup .wb-inputs .wb-input { flex: 1 1 0; height: 24px; }
+.wb-setup .wb-inputs .wb-val { flex: 1 1 0; }
 .wb-setup .wb-inputs .wb-btn-mini { width: auto; min-width: 48px; height: 24px; }
 .wb-setup .wb-advanced .wb-title { margin: 8px 0 4px; font-size: 15px; }
 .wb-setup .wb-rule { padding: 2px 8px 2px 0; }

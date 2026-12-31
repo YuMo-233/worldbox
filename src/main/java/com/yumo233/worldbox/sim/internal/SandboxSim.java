@@ -219,6 +219,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.nearby.clear();
         this.state.royalSuccession.clear();
         this.state.chronicle.clear();
+        this.autoDisasters.reset();
         this.codec.resetToEmpty(this);
     }
     @Override
@@ -366,6 +367,7 @@ public final class SandboxSim implements SimView, SimControl {
     public void emitDisasterSwarm(int polityId, int x, int z, int radius, int deaths, int locusts) { this.disaster.emitDisasterSwarm(polityId, x, z, radius, deaths, locusts); }
     public java.util.List<com.yumo233.worldbox.sim.AutoDisaster> drainAutoDisasters() { return this.autoDisasters.drain(); }
     public int autoDisasterPending() { return this.autoDisasters.pendingCount(); }
+    public boolean autoDisasterEnabled() { return this.autoDisasters.enabled(); }
     public void setAutoDisasterEnabled(boolean enabled) { this.autoDisasters.configure(enabled); }
     int cityPolity(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.polityId; }
     int cityX(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.x; }

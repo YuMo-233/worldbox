@@ -169,8 +169,8 @@ public class Config {
             .defineInRange("sim.creatureRespawnPerDay", 2, 0, 32);
 
     public static final ModConfigSpec.BooleanValue SIM_AUTO_DISASTERS = BUILDER
-            .comment("自然发生天灾。默认关闭，不影响玩家手动触发。",
-                    "Allow natural disasters. Manual events are unaffected.")
+            .comment("自然天灾的默认值，默认关闭。对局设置中的选择优先，手动触发仍可用。",
+                    "Default for natural disasters (off). The match setting takes precedence. Manual disasters remain available.")
             .define("sim.autoDisasters", com.yumo233.worldbox.sim.SimRules.DISASTER_AUTO_ENABLED);
 
     public static final ModConfigSpec.BooleanValue SIM_BANDIT_RAID_ENABLED = BUILDER

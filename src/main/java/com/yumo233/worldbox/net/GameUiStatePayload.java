@@ -91,14 +91,15 @@ public record GameUiStatePayload(
 
     /**
      * 界面里可编辑的十个字段，按界面行顺序（口径来自 {@link GameRules#UI_FIELDS}），
-     * 末尾再带上简单档「默认游戏模式」卡的当前值（item 364，不进 UI_FIELDS 那十行）。
+     * 末尾再带上普通设置的默认游戏模式与自然天灾当前值。
      */
-    public static List<String> uiFields(GameRules rules) {
+    public static List<String> uiFields(GameRules rules, boolean autoDisasters) {
         List<String> fields = new java.util.ArrayList<>(GameRules.UI_FIELDS.stream()
                 .map(field -> field.key + "|" + rules.display(field))
                 .toList());
         fields.add(GameRules.Field.DEFAULT_GAME_MODE.key + "|"
                 + rules.display(GameRules.Field.DEFAULT_GAME_MODE));
+        fields.add(GameRules.Field.AUTO_DISASTERS.key + "|" + autoDisasters);
         return List.copyOf(fields);
     }
 

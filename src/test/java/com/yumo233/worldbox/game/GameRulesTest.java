@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
+import net.minecraft.nbt.CompoundTag;
 
 /** 对局规则：默认值（G89）与范围校验。 */
 class GameRulesTest {
@@ -40,6 +41,32 @@ class GameRulesTest {
 
         assertTrue(rules.set(GameRules.Field.MAX_GAME_DAYS, "36000").ok(), "100 年这一档要收");
         assertEquals(36000, rules.maxGameDays());
+    }
+
+    @Test
+    void natural_disasters_uses_config_for_old_saves_and_preserves_explicit_choices() {
+        GameRules rules = new GameRules();
+        GameRules.Field field = GameRules.Field.AUTO_DISASTERS;
+        CompoundTag oldSave = rules.save(new CompoundTag());
+        assertFalse(oldSave.contains(field.key));
+        rules.loadFrom(oldSave);
+        assertFalse(rules.autoDisasters(false));
+        assertTrue(rules.autoDisasters(true));
+
+        assertTrue(rules.set(field, "false").ok());
+        assertFalse(rules.set(field, "maybe").ok());
+        CompoundTag savedOff = rules.save(new CompoundTag());
+        assertTrue(savedOff.contains(field.key));
+        GameRules restored = new GameRules();
+        restored.loadFrom(savedOff);
+        assertFalse(restored.autoDisasters(true));
+
+        assertTrue(rules.set(field, "true").ok());
+        restored.loadFrom(rules.save(new CompoundTag()));
+        assertTrue(restored.autoDisasters(false));
+        restored.loadFrom(oldSave);
+        assertFalse(restored.autoDisasters(false));
+        assertTrue(restored.autoDisasters(true));
     }
 
     @Test

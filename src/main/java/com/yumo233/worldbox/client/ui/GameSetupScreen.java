@@ -150,7 +150,7 @@ public class GameSetupScreen extends ApricityScreen {
             editedField = key;
             submitAfter = net.minecraft.Util.getMillis() + 700;
         });
-        // 回车提交：焦点在哪个输入框就提交哪个，效果与点那一行的「改」完全一样（同一条服务端校验）。
+        // 回车立刻提交焦点所在的输入框，与自动提交共用字段映射。
         doc.body.addEventListener("keydown", this::onKeyDown);
     }
 
@@ -186,8 +186,7 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     /**
-     * 回车 = 点当前输入框那一行的「改」。只认焦点所在的那一行：十行输入挨在一起，猜错一行
-     * 就会把人的数字写进另一条规则，所以焦点认不出来（按钮、body、页面）就不提交。
+     * 回车立刻提交焦点所在的输入框。
      *
      * <p>数值合不合法照旧交给服务端 {@code GameSetupService} 判，回执走 {@code #ui-msg} 那行；
      * 客户端不自己校验，免得两边口径不一致。</p>
@@ -196,7 +195,7 @@ public class GameSetupScreen extends ApricityScreen {
         if (document == null || event == null || !"keydown".equals(event.type) || !(event instanceof KeyEvent key)) {
             return;
         }
-        if (!SetupEnter.isEnter(key.key) || !(event.target instanceof Element target)) {
+        if (!SetupEnter.isEnter(key.key) || !(event.target instanceof Element target) || target.isDisabled()) {
             return;
         }
         Optional<SetupEnter.Submission> submission = SetupEnter.submitFor(target.id, this::ruleValue);
@@ -205,8 +204,12 @@ public class GameSetupScreen extends ApricityScreen {
         }
         // 吃掉这次回车：原版会把回车当成「按下当前聚焦的按钮」，不拦就是一次回车发两遍动作包。
         key.preventDefault();
-        editedField = null;
         SetupEnter.Submission sent = submission.get();
+        if (sent.fieldKey().equals(editedField)) {
+            editedField = null;
+        } else {
+            flushEdit();
+        }
         send(GameSetupActionPayload.ofRule(sent.fieldKey(), sent.value()));
     }
 
@@ -235,10 +238,6 @@ public class GameSetupScreen extends ApricityScreen {
     private boolean activate(String id) {
         if (document == null || id == null) {
             return false;
-        }
-        if (editedField != null && id.equals("apply-" + editedField)) {
-            flushEdit();
-            return true;
         }
         flushEdit();
         if (SetupButtons.ADVANCED_TOGGLE.equals(id)) {
@@ -285,6 +284,10 @@ public class GameSetupScreen extends ApricityScreen {
             send(GameSetupActionPayload.ofRule("defaultGameMode", "creative"));
             return true;
         }
+        if (SetupButtons.AUTO_DISASTER_IDS.contains(id)) {
+            send(GameSetupActionPayload.ofRule("autoDisasters", Boolean.toString("autoDisasters-on".equals(id))));
+            return true;
+        }
         for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
                 send(new GameSetupActionPayload(switch (action) {
@@ -297,11 +300,12 @@ public class GameSetupScreen extends ApricityScreen {
                 return true;
             }
         }
-        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
-            if (rule.id().equals(id)) {
-                send(GameSetupActionPayload.ofRule(rule.fieldKey(), ruleValue(rule.fieldKey())));
-                return true;
-            }
+        if (SetupButtons.GOD_TOOLS_TOGGLE.equals(id)) {
+            var state = GameUiClientState.snapshot();
+            String field = SetupButtons.GOD_TOOLS_FIELD;
+            boolean enabled = state != null && Boolean.parseBoolean(fieldValue(state.fields(), field));
+            send(GameSetupActionPayload.ofRule(field, Boolean.toString(!enabled)));
+            return true;
         }
         return false;
     }
@@ -470,17 +474,8 @@ public class GameSetupScreen extends ApricityScreen {
         super.removed();
     }
 
-    /**
-     * 读出这条规则要发出去的值。
-     *
-     * <p>{@code godToolsEnabled} 没有输入框，按「取反当前值」处理；其余读 {@code #input-<key>}。</p>
-     */
+    /** 读出输入框里待提交的值。 */
     private String ruleValue(String fieldKey) {
-        if ("godToolsEnabled".equals(fieldKey)) {
-            GameUiStatePayload state = GameUiClientState.snapshot();
-            boolean now = state != null && fieldValue(state.fields(), fieldKey).equalsIgnoreCase("true");
-            return now ? "false" : "true";
-        }
         Element input = document == null ? null : document.getElementById("input-" + fieldKey);
         String value = input == null ? "" : input.getValue();
         return value == null ? "" : value.trim();
@@ -520,6 +515,7 @@ public class GameSetupScreen extends ApricityScreen {
 
         paintCards(state);
         paintDurationCard(state);
+        paintDisasterCard(state);
         paintRuleLines(state);
         paintStartPresets(state);
         paintInputs(state, state.canControl());
@@ -667,17 +663,23 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
+    private void paintDisasterCard(GameUiStatePayload state) {
+        boolean enabled = Boolean.parseBoolean(fieldValue(state.fields(), "autoDisasters"));
+        setDetailText("autoDisasters", HudText.tr(enabled ? "worldbox.hud.on" : "worldbox.hud.off"));
+        setPresetStyle("autoDisasters-off", state.canControl(), !enabled);
+        setPresetStyle("autoDisasters-on", state.canControl(), enabled);
+    }
+
     private void paintInputs(GameUiStatePayload state, boolean canControl) {
-        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
-            String fieldKey = rule.fieldKey();
+        List<String> locked = lockedFields(state);
+        for (String fieldKey : SetupButtons.RULE_FIELDS) {
             String value = fieldValue(state.fields(), fieldKey);
-            if ("godToolsEnabled".equals(fieldKey)) {
-                setText("input-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
+            if (SetupButtons.GOD_TOOLS_FIELD.equals(fieldKey)) {
+                setText("value-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
                         ? "worldbox.hud.on" : "worldbox.hud.off"));
                 continue;
             }
-            writeInput("input-" + fieldKey, value,
-                    canControl && !lockedFields(state).contains(fieldKey));
+            writeInput(SetupEnter.INPUT_PREFIX + fieldKey, value, canControl && !locked.contains(fieldKey));
         }
     }
 
@@ -713,11 +715,7 @@ public class GameSetupScreen extends ApricityScreen {
             };
             setEnabled(id, enabled, id.equals("ui-start") ? "wb-btn wb-btn-ok" : "wb-btn");
         }
-        List<String> locked = lockedFields(state);
-        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
-            boolean enabled = can && !locked.contains(rule.fieldKey());
-            setEnabled(rule.id(), enabled, "wb-btn wb-btn-mini");
-        }
+        setEnabled(SetupButtons.GOD_TOOLS_TOGGLE, can, "wb-btn wb-btn-mini");
         paintResetButton(can);
     }
 

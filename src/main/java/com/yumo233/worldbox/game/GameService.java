@@ -990,6 +990,7 @@ public final class GameService {
                     LOGGER.info("[worldbox] AI 向玩家宣战开关：{}",
                             rules.aiCanDeclareWarOnPlayer() ? "开" : "关");
                 }
+                case AUTO_DISASTERS -> sim.setAutoDisasterEnabled(rules.autoDisasters(false));
                 default -> {
                     // startPopulation / wildAiPolities 等留给各自批次接线。
                 }

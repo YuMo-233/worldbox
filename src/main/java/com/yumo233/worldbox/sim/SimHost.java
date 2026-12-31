@@ -285,8 +285,7 @@ public final class SimHost {
             existing.setSettleMinDistance(settings.settleMinDistance());
             existing.setTechFoodThreshold(settings.techFoodThreshold());
             existing.setMarchSpeed(settings.marchSpeed());
-            existing.setAutoDisasterEnabled(!(server instanceof net.minecraft.gametest.framework.GameTestServer)
-                    && settings.autoDisasters());
+            existing.setAutoDisasterEnabled(configuredAutoDisasters(server));
             return existing;
         }
         SandboxSim sim = shell(level);
@@ -337,13 +336,24 @@ public final class SimHost {
                 !gameTest && settings.banditRaidEnabled(),
                 settings.banditRaidMinDay(),
                 settings.banditRaidIntervalDays());
-        // 天灾自动调度（Item 493）：GameTest 里一律关掉（别的用例断言的是精确读数），
-        // 需要自动灾害的用例自己显式 setAutoDisasterEnabled(true)。
-        sim.setAutoDisasterEnabled(!gameTest && settings.autoDisasters());
+        sim.setAutoDisasterEnabled(configuredAutoDisasters(level == null ? null : level.getServer()));
         if (gameTest) {
             LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
         }
         return sim;
+    }
+
+    /** 已加载时返回实际调度状态，首次开局前返回服务端默认值或局内选择。 */
+    public static boolean autoDisastersEnabled(MinecraftServer server) {
+        SandboxSim sim = peek(server);
+        return sim == null ? configuredAutoDisasters(server) : sim.autoDisasterEnabled();
+    }
+
+    private static boolean configuredAutoDisasters(MinecraftServer server) {
+        // GameTest 缺省关闭，允许用例显式开启并覆盖这一默认行为。
+        boolean configuredDefault = !(server instanceof net.minecraft.gametest.framework.GameTestServer)
+                && settings.autoDisasters();
+        return server == null ? configuredDefault : ruleSetFactory.apply(server).autoDisasters(configuredDefault);
     }
 
     /** 对局规则里的备战期天数；没有服务器时退回模拟层默认值（开局前的默认值由端口实现负责）。 */

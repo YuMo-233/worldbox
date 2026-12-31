@@ -39,20 +39,19 @@ class SetupEnterTest {
         assertEquals("wildAiPolities", SetupEnter.fieldKeyForInput("input-wildAiPolities"));
         assertEquals("maxGameDays", SetupEnter.fieldKeyForInput("input-maxGameDays"));
         assertEquals("globalSpeed", SetupEnter.fieldKeyForInput("input-globalSpeed"));
-        assertEquals("godToolsEnabled", SetupEnter.fieldKeyForInput("input-godToolsEnabled"));
         assertEquals("warPrepDays", SetupEnter.fieldKeyForInput("input-warPrepDays"));
     }
 
     @Test
-    void everyRuleInputHasAnEntry() {
-        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
-            assertEquals(rule.fieldKey(), SetupEnter.fieldKeyForInput(SetupEnter.INPUT_PREFIX + rule.fieldKey()));
-        }
+    void boolean_setting_does_not_submit_as_a_numeric_input() {
+        assertNull(SetupEnter.fieldKeyForInput("value-godToolsEnabled"));
+        assertNull(SetupEnter.fieldKeyForInput("input-godToolsEnabled"));
+        assertTrue(SetupEnter.submitFor(SetupButtons.GOD_TOOLS_TOGGLE, values(Map.of())).isEmpty());
     }
 
     @Test
     void nonRuleElementsDoNotResolve() {
-        assertNull(SetupEnter.fieldKeyForInput("apply-worldSize"));
+        assertNull(SetupEnter.fieldKeyForInput("ui-start"));
         assertNull(SetupEnter.fieldKeyForInput("input-notARule"));
         assertNull(SetupEnter.fieldKeyForInput("input-"));
         assertNull(SetupEnter.fieldKeyForInput(""));
@@ -89,7 +88,7 @@ class SetupEnterTest {
     @Test
     void unrecognizedFocusDoesNotSubmit() {
         Map<String, String> box = Map.of("worldSize", "256");
-        assertTrue(SetupEnter.submitFor("apply-worldSize", values(box)).isEmpty());
+        assertTrue(SetupEnter.submitFor("ui-start", values(box)).isEmpty());
         assertTrue(SetupEnter.submitFor("body", values(box)).isEmpty());
         assertTrue(SetupEnter.submitFor("input-notARule", values(box)).isEmpty());
         assertTrue(SetupEnter.submitFor(null, values(box)).isEmpty());

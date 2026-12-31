@@ -24,6 +24,10 @@ public final class SetupButtons {
     /** 默认游戏模式的两个按钮 id（item 364，挂在简单档 {@code card-gameMode} 上）：旁观者 / 创造。 */
     public static final List<String> GAME_MODE_IDS = List.of("gameMode-spectator", "gameMode-creative");
 
+    public static final List<String> AUTO_DISASTER_IDS = List.of("autoDisasters-off", "autoDisasters-on");
+    public static final String GOD_TOOLS_FIELD = "godToolsEnabled";
+    public static final String GOD_TOOLS_TOGGLE = "apply-godToolsEnabled";
+
     /**
      * 「清空重来」按钮 id（Item 328）。
      *
@@ -34,21 +38,10 @@ public final class SetupButtons {
      */
     public static final String RESET = "ui-reset";
 
-    /** 一条高级规则：应用按钮 id 与规则字段键（顺序与 {@code GameRules.UI_FIELDS} 一致）。 */
-    public record RuleButton(String id, String fieldKey) {}
-
-    /** 高级区十项规则的应用按钮，按页面行顺序。 */
-    public static final List<RuleButton> RULES = List.of(
-            new RuleButton("apply-worldSize", "worldSize"),
-            new RuleButton("apply-worldSeed", "worldSeed"),
-            new RuleButton("apply-startPopulation", "startPopulation"),
-            new RuleButton("apply-settleMinDistance", "settleMinDistance"),
-            new RuleButton("apply-marchSpeedBlocksPerDay", "marchSpeedBlocksPerDay"),
-            new RuleButton("apply-wildAiPolities", "wildAiPolities"),
-            new RuleButton("apply-maxGameDays", "maxGameDays"),
-            new RuleButton("apply-globalSpeed", "globalSpeed"),
-            new RuleButton("apply-godToolsEnabled", "godToolsEnabled"),
-            new RuleButton("apply-warPrepDays", "warPrepDays"));
+    /** 高级区规则字段，顺序与 {@code GameRules.UI_FIELDS} 一致。 */
+    public static final List<String> RULE_FIELDS = List.of(
+            "worldSize", "worldSeed", "startPopulation", "settleMinDistance", "marchSpeedBlocksPerDay",
+            "wildAiPolities", "maxGameDays", "globalSpeed", GOD_TOOLS_FIELD, "warPrepDays");
 
     private static final List<String> CLICKABLE_IDS;
 
@@ -62,9 +55,8 @@ public final class SetupButtons {
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
         ids.addAll(GAME_MODE_IDS);
-        for (RuleButton rule : RULES) {
-            ids.add(rule.id());
-        }
+        ids.addAll(AUTO_DISASTER_IDS);
+        ids.add(GOD_TOOLS_TOGGLE);
         CLICKABLE_IDS = List.copyOf(ids);
     }
 

@@ -12,7 +12,7 @@ import java.util.Map;
  * 英文客户端展开高级档就是一整块中文（工单 260 要修的就是这个）。服务端那份原样留着（只当调试读数），
  * 界面上这十行改成「字段值 + 语言文件」在客户端拼：标签、注释、连接符全走 {@code assets/worldbox/lang}。</p>
  *
- * <p>行序与 {@link SetupButtons#RULES} 一致（页面里 {@code #rule-line-0..9} 就是那个顺序），
+ * <p>行序与 {@link SetupButtons#RULE_FIELDS} 一致（页面里 {@code #rule-line-0..9} 就是那个顺序），
  * 恒定十行——短了补空串，{@code GameSetupUiGameTest} 也按「十行」卡。</p>
  */
 public final class SetupRuleLines {
@@ -22,7 +22,7 @@ public final class SetupRuleLines {
         String tr(String key, Object... args);
     }
 
-    /** 十项规则的语言键后缀，与 {@link SetupButtons#RULES} 一一对应。 */
+    /** 十项规则的语言键后缀，与 {@link SetupButtons#RULE_FIELDS} 一一对应。 */
     private static final List<String> SUFFIXES = List.of(
             "world_size", "world_seed", "start_population", "settle_min_distance", "march_speed",
             "wild_ai_polities", "max_game_days", "global_speed", "god_tools", "war_prep_days");
@@ -64,9 +64,9 @@ public final class SetupRuleLines {
         }
         List<String> lines = new ArrayList<>(LINE_COUNT);
         for (int i = 0; i < LINE_COUNT; i++) {
-            SetupButtons.RuleButton rule = SetupButtons.RULES.get(i);
+            String field = SetupButtons.RULE_FIELDS.get(i);
             String label = phrase.tr(LABEL_PREFIX + SUFFIXES.get(i));
-            String value = display(rule.fieldKey(), values.get(rule.fieldKey()), phrase);
+            String value = display(field, values.get(field), phrase);
             String note = phrase.tr(NOTE_PREFIX + SUFFIXES.get(i));
             if (missing(note)) {
                 lines.add(phrase.tr(FORMAT, label, value));

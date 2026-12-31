@@ -6,6 +6,7 @@ import java.util.Map;
 
 import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.net.GameUiStatePayload;
+import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -101,7 +102,7 @@ public final class GameUiSyncService {
         return state.phase() + "|" + state.round() + "|" + GameService.day(server) + "|"
                 + GameService.speed(server) + "|" + GameService.participantCount(server) + "|"
                 + GameService.placedCount(server) + "|" + GameService.survivors(server) + "|"
-                + state.rules().summary();
+                + state.rules().summary() + "|" + SimHost.autoDisastersEnabled(server);
     }
 
     private static GameUiStatePayload buildPayload(MinecraftServer server, ServerPlayer player, String message) {
@@ -125,7 +126,7 @@ public final class GameUiSyncService {
                 speed == 0,
                 HostCheck.isHostOrGod(player),
                 state.rules().aiCanDeclareWarOnPlayer(),
-                GameUiStatePayload.uiFields(state.rules()),
+                GameUiStatePayload.uiFields(state.rules(), SimHost.autoDisastersEnabled(server)),
                 ruleLines,
                 message);
     }

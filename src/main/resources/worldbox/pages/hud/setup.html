@@ -146,6 +146,17 @@
             </div>
             <div class="wb-card-note"><translation>worldbox.hud.setup.note.game_mode</translation></div>
         </div>
+        <div class="wb-card wb-card-readout" id="card-autoDisasters">
+            <div class="wb-card-head">
+                <span class="wb-card-name"><translation>worldbox.hud.setup.card.auto_disasters</translation></span>
+                <span class="wb-card-detail" id="detail-autoDisasters"><translation>worldbox.hud.off</translation></span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="autoDisasters-off"><translation>worldbox.hud.off</translation></div>
+                <div class="wb-btn wb-preset" id="autoDisasters-on"><translation>worldbox.hud.on</translation></div>
+            </div>
+            <div class="wb-card-note"><translation>worldbox.hud.setup.note.auto_disasters</translation></div>
+        </div>
     </div>
 
     <div id="ui-advanced" class="wb-advanced wb-hidden">
@@ -168,52 +179,43 @@
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.world_size</translation></span>
                 <input class="wb-input" id="input-worldSize" type="text" value="1024">
-                <div class="wb-btn wb-btn-mini" id="apply-worldSize"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.world_seed</translation></span>
                 <input class="wb-input" id="input-worldSeed" type="text" value="0">
-                <div class="wb-btn wb-btn-mini" id="apply-worldSeed"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.start_population</translation></span>
                 <input class="wb-input" id="input-startPopulation" type="text" value="20">
-                <div class="wb-btn wb-btn-mini" id="apply-startPopulation"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.settle_min_distance</translation></span>
                 <input class="wb-input" id="input-settleMinDistance" type="text" value="100">
-                <div class="wb-btn wb-btn-mini" id="apply-settleMinDistance"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.march_speed</translation></span>
                 <input class="wb-input" id="input-marchSpeedBlocksPerDay" type="text" value="4">
-                <div class="wb-btn wb-btn-mini" id="apply-marchSpeedBlocksPerDay"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.wild_ai_polities</translation></span>
                 <input class="wb-input" id="input-wildAiPolities" type="text" value="0">
-                <div class="wb-btn wb-btn-mini" id="apply-wildAiPolities"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.max_game_days</translation></span>
                 <input class="wb-input" id="input-maxGameDays" type="text" value="7200">
-                <div class="wb-btn wb-btn-mini" id="apply-maxGameDays"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.global_speed</translation></span>
                 <input class="wb-input" id="input-globalSpeed" type="text" value="1">
-                <div class="wb-btn wb-btn-mini" id="apply-globalSpeed"><translation>worldbox.hud.setup.change</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.god_tools</translation></span>
-                <span class="wb-val" id="input-godToolsEnabled"><translation>worldbox.hud.off</translation></span>
+                <span class="wb-val" id="value-godToolsEnabled"><translation>worldbox.hud.off</translation></span>
                 <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled"><translation>worldbox.hud.setup.toggle</translation></div>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.war_prep_days</translation></span>
                 <input class="wb-input" id="input-warPrepDays" type="text" value="5">
-                <div class="wb-btn wb-btn-mini" id="apply-warPrepDays"><translation>worldbox.hud.setup.change</translation></div>
             </div>
         </div>
         <div class="wb-hint" id="ui-rule-hint"><translation>worldbox.hud.setup.rule_hint</translation></div>
