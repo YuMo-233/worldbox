@@ -98,8 +98,6 @@ ReplanRotationTest 5、SimClientStateTest 5、HostGateTest 5、GodToolsTest 3）
 
 ### 2. GameTest 两档棋盘
 
-跑前抢 headless 槽（`mcgate acquire --holder aui-hud-merge --kind headless --hold 30 --timeout 240`），跑完释放。
-
 1024（`run/config/worldbox-common.toml` 第 19 行 `size = 1024`）：
 
 ```

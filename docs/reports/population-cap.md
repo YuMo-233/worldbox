@@ -130,8 +130,8 @@ jvmArguments = ['-Xmx3G', '-Xms512M']
 -Xms512M
 ```
 
-实机客户端验证这次没跑（visual 槽一直被占，空闲内存不够），G-MEM-1-live 仍保持未勾选，
-等下一次有窗口时按 GATES.md 里的步骤补。GameTestServer 两档日志的 `OutOfMemoryError` 都是 0 条。
+当时无可用的实机验证环境，G-MEM-1-live 仍未勾选，待按 GATES.md 里的步骤补测。
+GameTestServer 两档日志的 `OutOfMemoryError` 都是 0 条。
 
 ## 门禁实跑（命令输出最后 5 行）
 
@@ -180,7 +180,7 @@ Configuration cache entry stored.
 
 日志关键行：`All 31 required tests passed :)`，`OutOfMemoryError` 0 条。
 
-两档 GameTest 都通过 `mcgate.cmd` 的 `headless` 槽串行跑，跑完 `release`；没有同时起两个 MC JVM。
+本轮在本机依次跑了两档 GameTest。
 
 ## jar 与打包自检
 

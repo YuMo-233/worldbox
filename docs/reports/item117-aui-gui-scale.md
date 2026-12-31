@@ -270,10 +270,8 @@ MC 报回来的值有 ±1 差（1280×548 → 1280×547、1024×768 → 1025×76
 ## 怎么复现
 
 ```bash
-# 起客户端（先拿窗口槽）
-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder aui-scale-wb --kind visual --hold 30 \
-  --run-dir "$PWD/run"
-D:/app/mc-ai-scaffold/bin/mcadb.cmd launch --project "$PWD" --no-gate --gate-holder aui-scale-wb
+# 起客户端
+D:/app/mc-adb/bin/mcadb.cmd launch --project "$PWD" --port 25630 --show-window
 
 # 一组「窗口 × 档位」取证（会改 run/options.txt 并重启客户端；SKIP_LAUNCH=1 可复用当前客户端）
 bash tools/uiscale_matrix.sh 2 854x480
@@ -286,6 +284,5 @@ PYTHONIOENCODING=utf-8 python tools/uiscale_check.py docs/debug_shots/ui-scale/r
   --expect-vw 427 --expect-vh 240
 
 # 收工
-D:/app/mc-ai-scaffold/bin/mcadb.cmd stop
-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd release --holder aui-scale-wb --kind visual
+D:/app/mc-adb/bin/mcadb.cmd stop --project "$PWD"
 ```

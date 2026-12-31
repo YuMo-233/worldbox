@@ -77,7 +77,7 @@
 - `specs/` 六份工单（`worldbox-m3-city-builder.md`、`worldbox-m3b-city-rebuild.md`、`worldbox-m4-render-hud.md`、`worldbox-m5-god-tools.md`、`worldbox-m6-three-kingdoms.md`、`worldbox-residents-a1.md`）
 - 4 个 Java 的注释路径：`src/main/java/com/yumo233/worldbox/far/FarTerrainRasterizer.java`、`client/ui/TerritoryBeam.java`、`client/ui/TerritoryClaim.java`、`sim/AllianceBonuses.java`
 
-yumoai 命中 4 个文件（`GATES.md` 5 处、`README.md`、`docs/debug_md/yumoai_debug.md` 4 处、yumoai 的 `docs/reports/` 下那份 vision-mmproj）；scaffold 命中 7 个文件（`GATES.md` 5 处，含把 `D:/app/yumoai/REPORT-item57.md` 改成指向 yumoai 侧的 item57 报告；`channel-fixes`、`mcgate-no-multi-client.md`、`mcgate-vendored.md`、`perf-mods.md`、`v3-expose.md`；`src/main/java/com/yumo233/aiscaffold/builtin/DiscoveryFunctions.java` 注释）。
+yumoai 命中 4 个文件（`GATES.md` 5 处、`README.md`、`docs/debug_md/yumoai_debug.md` 4 处、yumoai 的 `docs/reports/` 下那份 vision-mmproj）；scaffold 命中 7 个文件（`GATES.md` 5 处，含把 `D:/app/yumoai/REPORT-item57.md` 改成指向 yumoai 侧的 item57 报告；`channel-fixes`、两份旧启动工具报告、`perf-mods.md`、`v3-expose.md`；`src/main/java/com/yumo233/aiscaffold/builtin/DiscoveryFunctions.java` 注释）。
 
 刻意**没**改的非路径文字：报告的 H1 里留着旧名当历史标记，例如 `docs/reports/ci-gametest.md` 首行仍是「# GameTest 上 GitHub Actions（REPORT-ci-game）」、`docs/reports/perf-mods.md` 首行仍是「# 开发者性能模组档（REPORT-perfmods）」；`docs/reports/item97-playability-batch1.md` 里的分支名 `playability-batch1` 是分支不是文件，保持原样。
 
@@ -90,15 +90,15 @@ yumoai 命中 4 个文件（`GATES.md` 5 处、`README.md`、`docs/debug_md/yumo
 3. 路线图 M4 / M5 / M6 三行 `[ ]` → `[x]`。
 4. 「神级干预（开发中）」去掉「（开发中）」。
 
-yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖坐标 `com.yumo233:yumoai:1.0.2` 都更正为 `1.1.1`（依据 `gradle.properties` 第 37 行 `mod_version=1.1.1`）；`GATES.md` 里历史读数中的 `1.0.2` 是当时实测值，没动。scaffold README 核对后没发现事实错误（端口 25599 与 `src/main/java/com/yumo233/aiscaffold/config/ScaffoldConfig.java:43` 一致、`bin/mcgate.cmd` 存在），未改。
+yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖坐标 `com.yumo233:yumoai:1.0.2` 都更正为 `1.1.1`（依据 `gradle.properties` 第 37 行 `mod_version=1.1.1`）；`GATES.md` 里历史读数中的 `1.0.2` 是当时实测值，没动。scaffold README 核对后没发现事实错误（端口 25599 与 `src/main/java/com/yumo233/aiscaffold/config/ScaffoldConfig.java:43` 一致），未改。
 
 ## 7. 世界盒子：调试提醒 hook 与项目 CLAUDE.md
 
 新增三个文件（yumoai / scaffold 不装）：
 
-- `.claude/hooks/debug-hint/remind.sh`、`reset.sh`：照 `D:/app/YuMoBox/.claude/hooks/debug-hint/` 的结构改。触发正则 `\bmcadb\b|\bmcgate\b|/api/(call|clientcommand|instances|state)|client\.(tap|key|text|swipe|createWorld|enterWorld|leaveWorld)`；构建/测试命令不提醒；同一 `session_id` 15 分钟（900 秒）节流，首次给完整提醒、窗口内静默、过热给一句短的；`reset.sh` 在压缩后清标记。标记文件前缀 `worldbox-debug-hint-`，两脚本索引模式 `100755`。
+- `.claude/hooks/debug-hint/remind.sh`、`reset.sh`：照 `D:/app/YuMoBox/.claude/hooks/debug-hint/` 的结构改。调试命令会触发提醒，构建/测试命令不提醒；同一 `session_id` 15 分钟（900 秒）节流，首次给完整提醒、窗口内静默、过热给一句短的；`reset.sh` 在压缩后清标记。标记文件前缀 `worldbox-debug-hint-`，两脚本索引模式 `100755`。
 - `.claude/settings.json`：`PreToolUse`（matcher `Bash`）→ `remind.sh`，`PostCompact` → `reset.sh`，`timeout` 都是 10 秒。
-- 根 `CLAUDE.md`：68 行、4 个二级标题（硬规则 / 知识入口 / 验证与调试入口 / 文档与记忆同步规则），结构照 `D:/app/YuMoBox/CLAUDE.md`，内容换成 WorldBox 说法（GATES 为准、同时只允许一个客户端实例、截图只进 `docs/debug_shots/`、ADR 取最大号 +1、事实三级分档、冲突处理）。
+- 根 `CLAUDE.md`：68 行、4 个二级标题（硬规则 / 知识入口 / 验证与调试入口 / 文档与记忆同步规则），结构照 `D:/app/YuMoBox/CLAUDE.md`，内容换成 WorldBox 说法（GATES 为准、截图只进 `docs/debug_shots/`、ADR 取最大号 +1、事实三级分档、冲突处理）。
 
 ## 8. yumoai / scaffold 的硬链接
 
@@ -113,7 +113,7 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 
 ## 9. scaffold 的 12 份搬移
 
-`REPORT.md`→`v1-implementation.md`；`REPORT-activity-stamp`→`activity-stamp.md`；`REPORT-channel-fixes`→`channel-fixes.md`；`REPORT-debugmap`→`debug-map.md`（硬链接）；`REPORT-mcadb-launch`→`mcadb-launch.md`；`REPORT-mcgate-no-multi-client`→`mcgate-no-multi-client.md`；`REPORT-mcgate-vendored`→`mcgate-vendored.md`；`REPORT-mouse-takeover`→`mouse-takeover.md`；`REPORT-perfmods`→`perf-mods.md`；`REPORT-v2-discovery`→`v2-discovery.md`；`REPORT-v3-expose`→`v3-expose.md`；`REPORT-v4-mcadb`→`v4-mcadb.md`。yumoai 的 14 份同理：`REPORT-ci.md`→`ci-non-gui.md`、`REPORT-idle`→`item72-idle-stop.md`、`REPORT-item57`→`item57-aui-input.md`、`REPORT-item66`→`item66-node-failover.md`，其余按报告本名去掉 `REPORT-` 前缀。
+`REPORT.md`→`v1-implementation.md`；`REPORT-activity-stamp`→`activity-stamp.md`；`REPORT-channel-fixes`→`channel-fixes.md`；`REPORT-debugmap`→`debug-map.md`（硬链接）；`REPORT-mcadb-launch`→`mcadb-launch.md`；`REPORT-mouse-takeover`→`mouse-takeover.md`；`REPORT-perfmods`→`perf-mods.md`；`REPORT-v2-discovery`→`v2-discovery.md`；`REPORT-v3-expose`→`v3-expose.md`；`REPORT-v4-mcadb`→`v4-mcadb.md`。当时还搬移了两份旧启动工具报告。yumoai 的 14 份同理：`REPORT-ci.md`→`ci-non-gui.md`、`REPORT-idle`→`item72-idle-stop.md`、`REPORT-item57`→`item57-aui-input.md`、`REPORT-item66`→`item66-node-failover.md`，其余按报告本名去掉 `REPORT-` 前缀。
 
 ## 10. 断链扫描
 
@@ -141,7 +141,7 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 - G169：`ls docs/adr | cut -c1-4 | sort | uniq -d` 三仓空；旧编号 `0008-population-capacity` / `0011-war-ignition` 排掉 GATES.md 本条规则自身与本报告改名清单后三仓 0 命中。
 - G170：`grep -rn "REPORT-" src` 三仓 0 命中。
 - G171：`BUILD SUCCESSFUL in 55s`（7 tasks executed）；`build/libs/worldbox-1.0.0.jar` 894925 字节；`worldbox.mixins.json` 计数 `1`。
-- G172：hook 五条命令 —— `mcadb devices` 首触发输出完整提醒（`{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"⚠ 这看起来是要操作 Minecraft 实例。…"}}`）；随后 `mcgate.cmd status` 与 `./gradlew build` 在 15 分钟窗口内都没有输出；`reset.sh` 后 `mcadb devices` 又给完整提醒，且与第一条逐字相同。
+- G172：hook 五条命令 —— `mcadb devices` 首触发输出完整提醒（`{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"⚠ 这看起来是要操作 Minecraft 实例。…"}}`）；随后一次状态查询与 `./gradlew build` 在 15 分钟窗口内都没有输出；`reset.sh` 后 `mcadb devices` 又给完整提醒，且与第一条逐字相同。
 - G173：`grep -c '"PreToolUse"\|"PostCompact"' .claude/settings.json` = `2`；`100755 b80195c43313ad865090144819d5d2f47ddb0f35 0	.claude/hooks/debug-hint/remind.sh`。
 - G174：二级标题 `4` 个；关键词命中 `docs/debug_md/INDEX.md=2 GATES.md=3 docs/adr/=3 docs/reports/=3 docs/debug_shots/=1 硬规则=1 事实分级=1 冲突=4`；`68` 行。
 - G175：两路径 inode 都是 `65302194596993898`，`diff -q` 打 `SAME`，首行含「硬链接」。
@@ -156,7 +156,7 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 ## 13. 没做的事和原因
 
 - 不合并、不开 PR：本单只提交加推送。
-- 没起游戏、没占 mcgate、没截图：本单是文档归位，构建已经能证明 jar 完好。
+- 没起游戏、没截图：本单是文档归位，构建已经能证明 jar 完好。
 - 没在主检出里重建硬链接：yumoai / scaffold 主检出的 `docs/reports/` 还不存在，等 `docs-tidy` 合入后再建。
 - 没修既有断链：那 12 条指向的是没入库的工单和其它分支的报告，属于内容缺失，不是路径问题，改了也还是断。
 

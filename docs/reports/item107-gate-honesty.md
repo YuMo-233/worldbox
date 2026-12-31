@@ -83,8 +83,6 @@ run: |
    - `size = 1024` → `70 GAME TESTS COMPLETE IN 47.75 s`，`All 70 required tests passed :)`
      - 同样三条 PASS；落点 `@256,256`、`@768,768`
    - 跑完已把配置还原成 `size = 1024`
-4. MC 进程门禁：`mcgate acquire --holder gate-honesty --kind headless --hold 30` 后在
-   `slot=headless-1` 上跑，跑完 `RELEASED slot=headless-1 holder=gate-honesty`。
 
 ## 5. 改动清单
 

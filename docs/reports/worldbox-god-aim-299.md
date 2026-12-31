@@ -37,4 +37,4 @@
 
 - 仓库根目录无 `GATES.md`（`glob` 复核无），`CLAUDE.md` 提到的门禁清单文件缺失，故新增门禁 G540–G544 无法登记；本项如实记录、未新建、未虚构。
 - `CLAUDE.md` 里「当前已到 G178」的口径与仓内脚本实际编号（已用 G539 之后）不一致，未改规则文件，只报告。
-- 本机未跑 `runGameTestServer`（本会话环境无 `mcgate` 槽位工具），game-test 以 CI 运行 1107 为准。
+- 当时无可用的本机测试环境，未跑 `runGameTestServer`。GameTest 以 CI 运行 1107 为准。

@@ -124,7 +124,7 @@ FAR 档不走 `frame()`，所以这个入口自己按主相机刷一次扫描（
 
 ### 口径验证
 
-夹具生成器入库在 `ci/visual/scenario/worldbox/item297-fixtures.py`（纯 PIL，不占 MC 槽位）：
+夹具生成器入库在 `ci/visual/scenario/worldbox/item297-fixtures.py`（纯 PIL）：
 
 | 夹具 | 形态 | 期望 | 实测 |
 |---|---|---|---|
@@ -225,7 +225,7 @@ yaw=180 → 屏幕上 = 世界 -Z（北），北缘 z=0 在屏幕自顶 (vhh-cam
 ## 复现方式
 
 ```
-判据自测（纯 PIL 夹具，不占 MC 槽位）：
+判据自测（纯 PIL 夹具）：
   python ci/visual/scenario/worldbox/item297-fixtures.py --out build/item297-fixtures
   for n in red green fakegreen frozen_ok bgonly; do
       python ci/visual/scenario/worldbox/item297_gate.py \

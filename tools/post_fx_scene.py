@@ -242,7 +242,6 @@ def main():
         json.dump(readings, fh, ensure_ascii=False, indent=2)
     log('readings.json 写好')
 
-    br.close()
     return 0
 
 

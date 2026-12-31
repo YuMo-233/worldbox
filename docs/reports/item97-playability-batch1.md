@@ -102,7 +102,7 @@
 1. **历史只有 200 条 / 快照只带 60 条 / 面板只显示 12 行**：翻不到更早的战报；`/worldbox log clear` 只清本地视图，重进世界会重新拉回服务端最近的 60 条，客户端「已清空」状态不持久。
 2. **TRUCE 只拦「再宣战 / 再出兵」**：已经在外面的军队不会自动撤回；停战状态不单独进 `stances` 存档（沿用 `peaceCooldownUntil`），读档后靠它恢复，旧档没有这条记录的世界会直接是 PEACE。
 3. **信息面板的容量是「默认地形满产」**：用的是 `SimRules.capacityFor(1.0)`（1200），不按城所在地块的实际食物产出折算；军队行进格数显示全局 `marchSpeed`，单军覆写值没有单独暴露。
-4. **截图门禁依赖 GUI 客户端**：本机同一时间只允许一个客户端，和另一路工人的客户端抢过机器锁；三张图是在另一客户端退出后补拍的（见 §五 记录）。
+4. **截图门禁依赖 GUI 客户端**：三张图是在另一客户端退出后补拍的（见 §五 记录）。
 
 ## 五、下一步建议
 
@@ -129,7 +129,7 @@
 ### 踩到的坑（下次直接用）
 
 1. **`/worldbox ui select` 的 target 是 Brigadier `string()` 参数，`city:1` 不带引号解析失败**。解析失败时 Brigadier 只打错误、不触发 `withCallback`，aiscaffold 的 `mc.runCommand` 就等满 10 秒报 `command timed out after 10s`，看起来像服务端卡死。正确写法 `/worldbox ui select "city:1"`、`"army:1"`（`none` 是 literal，不用引号）。同一现象也出现在越界的整型参数上，例如 `sim march 64`（上限 32）。
-2. **`mcadb launch` 与手工持槽互斥**：手动 `mcgate acquire --kind visual` 期间再让 `mcadb launch` 自己抢槽会双向等待卡死，要 `--no-gate` 起；收工 `mcadb stop` + `mcgate release --kind visual`。
+2. **按工作树启动和停止客户端**：在验证用工作树执行 `D:/app/mc-adb/bin/mcadb.cmd launch --project . --show-window`，收尾执行 `D:/app/mc-adb/bin/mcadb.cmd stop --project .`。
 3. **客户端 `run/mods` 缺 aiscaffold jar 时没有 HTTP 接口**：日志只有一句「没安装 aiscaffold」，`mcadb devices` 里看不到实例；从已有客户端实例拷 `aiscaffold-1.0.0.jar` 过去再重启即可。
 4. 服务端过载时（`Can't keep up! ... 199 ticks behind`）指令回调也会变慢，截图前先 `/worldbox speed 0` 停自动模拟，用 `sim tick N` 手工推进，读数更稳。
 

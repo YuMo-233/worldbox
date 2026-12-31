@@ -91,7 +91,7 @@ yumoai 的 `AuiGuiScale` 补偿只作用于 yumoai 自己的页面，不外溢�
 
 ## 本地验证
 
-- mcgate：`ram total=15.7GB free=4.2GB`（≥3GB 门槛）→ 允许跑编译。
+- 编译时本机内存总量为 15.7 GB，可用 4.2 GB。
 - `./gradlew compileJava --no-build-cache --rerun-tasks` → `BUILD SUCCESSFUL in 9s`
   （`:compileJava` 真的执行了 2 个任务，不是缓存命中；只有一条 deprecation 提示「某些输入文件使用或覆盖了
   已过时的 API」）。

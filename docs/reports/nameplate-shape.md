@@ -81,7 +81,7 @@ All 80 required tests passed :)
 BUILD SUCCESSFUL in 1m 30s
 ```
 
-两条门禁的完整日志：`docs/debug_shots/nameplate-shape/gates-run.log`（headless 槽 holder=`nameplate-shape-gates`，跑完已 release）。
+两条门禁的完整日志：`docs/debug_shots/nameplate-shape/gates-run.log`。
 
 ### G167 像素判形状
 
@@ -128,8 +128,8 @@ BUILD SUCCESSFUL in 1m 30s
 
 ## 七、已知限制 / 备注
 
-1. **客户端从本工作树启动**：工单给的 `bin/mcadb.cmd launch --project D:/app/小游戏mod` 指向的是主检出（分支 master），那份代码里没有本次改动，跑起来只会看到旧矩形军牌。所以实际用 `mcadb launch --project C:/Users/Administrator/orca/workspaces/小游戏mod/kokanee --port 25633 --no-gate --gate-holder nameplate-shape`，客户端日志里的路径全部落在 `kokanee` 工作树，确认加载的是新代码。
-2. 关客户端用 `mcadb stop --project <本工作树>`，视觉槽用 `mcgate release --holder nameplate-shape --kind visual` 释放（都要显式带 `--project` / `--kind`）。
+1. **客户端从本工作树启动**：原工单指向主检出（分支 master），那份代码只会画旧矩形军牌。当时客户端日志里的路径全部落在 `kokanee` 工作树，确认加载的是新代码。复现时在包含改动的工作树运行 `D:/app/mc-adb/bin/mcadb.cmd launch --project . --port 25633 --show-window`。
+2. 在同一工作树用 `D:/app/mc-adb/bin/mcadb.cmd stop --project .` 关客户端。
 3. 透视下远处的牌会被雾吃掉（诊断里「本帧画 N 块」，但图上只有最近的几块有可见白边）。判形状只能用近处、屏幕上分得开的牌，本报告的读数都取自 100~150 格内。
 4. 重叠避让仍按**外接矩形**判定，没有按胶囊真实轮廓算。胶囊的角是空出来的，理论上两块牌在角上可以更贴近，但这一点收益不值得改避让算法（矩形判定更保守，不会让牌叠在一起），本次刻意保持原样。
 5. `docs/debug_shots/` 不入库，截图只在本地；报告里给的是绝对路径。

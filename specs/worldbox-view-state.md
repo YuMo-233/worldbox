@@ -152,9 +152,7 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 
 1. 开工前先读 `docs/adr/0009-view-state-machine.md` 与 `docs/adr/0008-ocean-and-lod-seam.md`，**不要重读整篇本工单**。
 2. 机器能判的先跑：`./gradlew test --rerun-tasks`、`./gradlew runGameTestServer`，**两种沙盘尺寸（`run/config/worldbox-common.toml` 的 size = 512 与 1024）都要绿**。
-3. 任何 MC 客户端/服务端 JVM 起之前先拿槽：
-   `C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder view-state --kind visual --hold 30`
-   完事 `release --kind visual`（放 finally）；拿不到就等，不许硬起。全机只允许一个窗口实例。
+3. 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口> --show-window` 启动客户端，验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
 4. 截图等世界加载用轮询（每 2 秒查维度非 null 且中心区块 `hasChunk`，最多 180 秒），不要固定 sleep。
 5. **截图只存盘，不许用 Read 打开 png 回看**（会把会话撑爆；看图归监工）。
 6. 交接前必须 `worker_done`，报告 ≤ 80 行，只写路径不贴图；工具输出压到 50 行内。

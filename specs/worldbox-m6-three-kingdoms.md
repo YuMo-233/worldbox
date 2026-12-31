@@ -114,9 +114,8 @@ SimStateRecord currentState();
 
 ## 六、实跑环境
 
-- 全机只允许一个 MC 窗口：`C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "m6-setup" --kind visual --hold 50`，跑完 `release --holder m6-setup --kind visual`（**release 必须带 `--kind`**）。抢不到槽就等，不许硬起第二个。
-- 端口 **25610**：`run/config/aiscaffold-common.toml` 的 `[http] port = 25610`。
-- aiscaffold jar：`D:/app/mc-ai-scaffold/build/libs/aiscaffold-1.0.0.jar` 拷进 `run/mods/`（只放运行目录，不写 `build.gradle`）。
+- 启动客户端：`D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25610 --show-window`。验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port 25610` 停止客户端。
+- 调试用 mod 只放在 `run/mods/`，不写进 `build.gradle`。
 - 截图存 `docs/debug_shots/`（已 gitignore），前缀 `m6-`。
 - 跑完 GameTest 两档之后**把 `run/config/worldbox-common.toml` 的 `sandbox.size` 改回默认值 1024**（`Config.java:44` 就是 `.defineInRange("sandbox.size", 1024, 128, 2048)`，别留在 512）。
 

@@ -17,7 +17,7 @@ Done means：远景俯瞰时能看见一座座城（城堡图标/房子）和成
 2. **服务端代码不许 import 客户端包。** 服务端只负责把「城市地坪高度」写进高度图，**绝不把建筑体积或建筑顶面颜色写进去**。跨端只用 `net/SimSnapshot` 现有字段，**不改 `SimSnapshot.VERSION`**（`CityInfo` 已有 id/x/z/population/tier/walls/territoryRadius，`PolityInfo` 已有 capitalCityId）。
 3. **不改 `sim` 的模拟计算**；本单对 `sim` 只允许加只读字段/方法。
 4. 测试必须 hermetic：512 与 1024 两种沙盘尺寸都绿。
-5. **画面问题自己跑起来看截图**，不许只靠读代码下结论。起任何 MC JVM 前先 `mcgate acquire`（全机只允许一个窗口实例），完事 finally 里 release。
+5. **画面问题自己跑起来看截图**，不许只靠读代码下结论。
 6. 不许用 AUI `WorldWindow`、原版 `TextDisplay` 实体、`BlockEntityRenderer`。精灵层是普通的贴图四边形渲染。
 
 ---
@@ -175,7 +175,7 @@ v1 不做单独墙段：PILE 档的城堡造型已带城墙轮廓。写进报告
 ## 九、验证方式（工人必须照做）
 
 1. 机器能判的全部先跑：`./gradlew test --rerun-tasks`、`./gradlew runGameTestServer`，两种沙盘尺寸（`run/config/worldbox-common.toml` 的 `size` 分别 512、1024）都要绿。
-2. 截图走 `bin/mcgate.cmd acquire --holder pixel-sprites --kind visual --hold 20`，`release --kind visual` 放回；10 分钟拿不到槽就在报告里标「未做，卡在机器窗口槽位」。
+2. 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口>` 启动客户端拍截图，验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
 3. 等世界加载要轮询（每 2 秒查维度非 null 且中心区块 `hasChunk`，最多 180 秒），不要固定 sleep。
 4. **交接前必须 `worker_done`**，报告 ≤ 80 行，截图只写路径不要贴图。
 5. 工具输出压到 50 行内，不要重读整个工单文件。

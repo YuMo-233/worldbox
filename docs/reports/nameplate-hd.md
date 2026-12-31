@@ -257,7 +257,7 @@ G243 的「被挡不画」已经随 #9 删除（`isOccluded` 删除、遮挡 `co
 `02-ortho.png` 与 `_o-*` 来自 2026-12-08 00:08 那轮（同一版文字层）：客户端由 `mcadb launch` 起在 worktree 的 `run/` 下，
 进存档后 `/execute as @a run worldbox enter` 进沙盘维度（不是所有世界都在沙盘维度里；`ViewStateClient` 在非沙盘维度
 每帧 `forget()`，会把 `forced` 一起清掉），再用客户端命令树 `/worldbox view force overview` 强制正交。
-`tools/g240_shots.sh` 已把这一整套（进世界探测、force 生效断言、冻结时间天气、机位、出图序列）固化，拿到槽位一条命令复现。
+`tools/g240_shots.sh` 已把这一整套（进世界探测、force 生效断言、冻结时间天气、机位、出图序列）固化，可用脚本复现。
 
 ## 已知限制
 
@@ -285,9 +285,7 @@ G243 的「被挡不画」已经随 #9 删除（`isOccluded` 删除、遮挡 `co
   （2026-12-07 18:54 实测，任何视觉线约 8 分钟必掉）。这是 master 既有缺陷，与本单无关；
   `tools/g240_shots.sh` / `tools/g246_sweep_shots.sh` 进沙盘后都先发 `/worldbox log off` 与
   `/worldbox ui panel off`，收尾再打开。
-- **mcgate 空闲回收会连客户端一起停**：visual 槽按 `idle-min=3` 判（180 秒没有 API 请求即回收），
-  `--idle-min` 参数压不住。所以拍照必须一条会话连着跑完（命令与截图本身就是保活），
-  中途停手超过三分钟会看到「客户端自己消失」。槽释放要带 `--kind visual`。
+- 当时的验证环境曾在客户端空闲超过三分钟时将其停止。
 - CI 的 GameTest 里 `cityPlateRefreshStepStaysWithinBudget`（`CityPlateGameTest.java:312`，G46-4 服务端
   地坪增量刷新的性能预算）偶发红：冷 JVM 第一次处理读到 26 ms，超过 10 ms 预算，rerun 即绿。
   该用例走服务端 `CityPlateRefresher`，与本单的客户端渲染改动无关，属既有 flaky。

@@ -68,8 +68,6 @@
 
 ## 七、门禁（GATES.md 新节，前缀 `G200`，编号 G200-1 ~ G200-8）
 
-跑之前先 `C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder residents-a1 --kind headless --hold 120`（GameTest 前），完事 `release`。机器只允许一个窗口/两个 headless，拿不到就等，不许硬起。
-
 1. **G200-1** `./gradlew build --console=plain` 成功。
 2. **G200-2** `./gradlew test --no-build-cache --rerun-tasks --console=plain` 全绿（不许用 `cleanTest test`，会从缓存秒还原）。
 3. **G200-3** 新增单测 `ResidentLedgerTest` 至少 6 条：名字确定性、名字差异率、出生加人、饥荒减人、`tick` 后人口 == 名册长度、存盘往返（含 `nextResidentId` 不撞）。

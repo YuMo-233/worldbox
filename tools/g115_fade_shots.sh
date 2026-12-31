@@ -9,7 +9,6 @@
 # 实例用 `mcadb devices` 里的 ID（如 Dev）；指令不带前导斜杠也行，会被补上。
 set -u
 
-GATE_ROOT="${GATE_ROOT:-C:/Users/Administrator/.orca/bots/bot/bin}"
 MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 if [ $# -lt 4 ]; then

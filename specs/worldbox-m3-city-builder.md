@@ -16,9 +16,6 @@
   读 `SimView`、收 `drainGrowth()` / `drainBattles()`，把数字变成方块。
 - 不写 `Math.random()`。布局必须只由 `(seed, city.id, city.x, city.z, tier, population)` 决定，
   同 seed 同指令跑两遍，方块逐格相同（M2 已立此规矩，M3 沿用）。
-- 起游戏前先拿机器闸：`C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder <你的名字> --kind visual|headless --hold <分钟>`，
-  收工 `release`。规则见 `C:\Users\Administrator\.orca\bots\bot\specs\machine-mc-gate.md`。
-  当前机器 15.7 GB 内存，可能同时有别的窗在跑；拿不到就等，别硬开。
 
 ## 1. 尺度定案（别再自己拍）
 
@@ -115,7 +112,7 @@ tier 由 M2 按人口给出（`TIER2_POPULATION=50`、`TIER3=200`、`TIER4=800`�
 - **M3-7 leave 清理**：`/worldbox enter` → 有城 → `/worldbox leave` → 再 enter，城内区域方块与「从没来过」时一致。
 - **M3-8 不回退**：G1–G7（M1）、M2-1~M2-7、`./gradlew test` 8/8、`runGameTestServer` 全绿、
   `./gradlew build` SUCCESSFUL 且 `build/libs/*.jar` 里 `META-INF/jarjar/` **仍然 0 条**。
-- **M3-9 实机看**：`runClient` 进沙盘（`/worldbox enter` + `/worldbox sim` 造城），
+- **M3-9 实机看**：用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口> --show-window` 启动客户端，进沙盘（`/worldbox enter` + `/worldbox sim` 造城），
   截图存档到 `docs/debug_shots/`：① 部落（tier1）② 城邦（tier3，含城墙城门）③ 走进房子里看到的室内。
   三张截图文件名写进 `docs/reports/m3-city-builder.md`。**室内那张是硬要求**——「房子能进、里面是满的」是本里程碑的核心观感。
 

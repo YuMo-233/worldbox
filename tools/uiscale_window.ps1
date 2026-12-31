@@ -5,12 +5,15 @@ Item 117 取证用：把 Minecraft 窗口调成「MC 自己报告的 WxH」。
 而 MC 的 Window.getWidth()/getHeight() 是逻辑像素（= 客户区物理 / dpi * dpi… 实测 = 客户区 * 1.25），
 所以直接 SetWindowPos(W,H) 得到的是 1262x914 这种怪数。这里按 DPI 反算客户区，再补边框。
 
-用法：powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth 854 -ScreenHeight 480
+用法：powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth 854 -ScreenHeight 480 -ClientPid 12345
 输出：pid=... target=854x480 window=700x420 client=683x384 dpi=1.25 expect=854x480
 #>
 param(
     [int]$ScreenWidth = 854,
-    [int]$ScreenHeight = 480
+    [int]$ScreenHeight = 480,
+    [Parameter(Mandatory = $true)]
+    [ValidateRange(1, 2147483647)]
+    [int]$ClientPid
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace Win32 -Name U -MemberDefinition @'
@@ -25,14 +28,10 @@ public static extern uint GetDpiForWindow(System.IntPtr hWnd);
 [StructLayout(LayoutKind.Sequential)]
 public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 '@
-# 只认 Minecraft 客户端窗口：标题含 Minecraft 的 java 进程
-$proc = Get-Process java -ErrorAction SilentlyContinue |
-    Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*Minecraft*' } |
-    Select-Object -First 1
-if ($null -eq $proc) {
-    $proc = Get-Process java -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$proc = Get-Process -Id $ClientPid -ErrorAction SilentlyContinue
+if ($null -eq $proc -or $proc.MainWindowHandle -eq 0) {
+    throw "No Minecraft window for PID $ClientPid"
 }
-if ($null -eq $proc) { 'no java window'; exit 1 }
 $h = $proc.MainWindowHandle
 
 $dpi = [Win32.U]::GetDpiForWindow($h) / 96.0
@@ -53,6 +52,7 @@ $outerH = $clientH + $borderH
 
 # SWP_NOMOVE(0x2) | SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10)
 $ok = [Win32.U]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $outerW, $outerH, 0x16)
+if (-not $ok) { throw "SetWindowPos failed for PID $ClientPid" }
 Start-Sleep -Milliseconds 900
 [void][Win32.U]::GetWindowRect($h, [ref]$wr)
 [void][Win32.U]::GetClientRect($h, [ref]$cr)

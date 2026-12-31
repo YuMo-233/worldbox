@@ -79,9 +79,8 @@ Done means（主人的原话）：能升降地形、放置移民建立新城、�
 
 ## 六、实跑环境
 
-- 全机只允许一个 MC 窗口：起客户端前 `C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "m5-god" --kind visual --hold 40`，跑完 `release --holder m5-god --kind visual`。
-- 端口用 **25609**：`run/config/aiscaffold-common.toml` 里 `[http] port = 25609`。
-- aiscaffold jar：`D:/app/mc-ai-scaffold/build/libs/aiscaffold-1.0.0.jar` 拷进 `run/mods/`（只放运行目录，不写 `build.gradle`）。
+- 启动客户端：`D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25609 --show-window`。验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port 25609` 停止客户端。
+- 调试用 mod 只放在 `run/mods/`，不写进 `build.gradle`。
 - 截图存 `docs/debug_shots/`（已 gitignore），文件名带 `m5-` 前缀。
 - 调试方法见 `docs/debug_md/sandbox_debug.md` 和 `docs/debug_md/common_debug.md`。
 

@@ -11,7 +11,6 @@
 #   [worldbox] fade start reason=DIMENSION duration=600ms texture=1920x991
 set -u
 
-GATE_ROOT="${GATE_ROOT:-C:/Users/Administrator/.orca/bots/bot/bin}"
 MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 if [ $# -lt 5 ]; then

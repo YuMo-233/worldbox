@@ -165,7 +165,7 @@ Iris 用 `@Inject(... HEAD, cancellable=true)` 拦截 `GameRenderer.getPositionS
 1. **P0（文档）**：本报告与 README 的用户向说明（Iris / Sodium 搭配、自动回落的行为与边界）。
 2. **P1（代码）**：`IrisApi` 探测 + 光影下 fallback 渲染（方案 A），配套云端 prep 和结构判据场景（见 §6）。
 3. **P2（3–8 人日，可选）**：按方案 B1 把远景（far_voxel）改成 Iris 能接管的 vanilla RenderType + 扩展格式，评估真实投影；只做远景，不动精灵/名牌。
-4. **P3（验收）**：本机单实例取槽进客户端，装 Complementary Reimagined（低配档）实拍人眼验收 + 与云端结构判据对照。
+4. **P3（验收）**：在本机客户端装 Complementary Reimagined（低配档），实拍人眼验收 + 与云端结构判据对照。
 
 ---
 

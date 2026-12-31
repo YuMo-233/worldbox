@@ -22,14 +22,11 @@ READY_BEFORE_JOIN=${READY_BEFORE_JOIN:-1}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
-ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev"
-MCADB="D:/app/mc-adb/bin/mcadb.cmd"
-GATE="C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd"
+source tools/uiscale_client.sh
 LOG=run/logs/latest.log
 SHOTS=docs/debug_shots/ui-scale
 mkdir -p "$SHOTS"
 
-adbc() { $ADB "$@"; }
 ccmd() { adbc call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1; }
 # 指令里可能有双引号（StringArgumentType.string 要求带引号，例 /worldbox ui select "city:1"），
 # 先按 JSON 规则转义再塞进 {"command":...}
@@ -61,7 +58,10 @@ wait_sandbox() {
 # 目标：让 MC 自己报告的窗口尺寸 == WxH（本机 DPI 125%，见 tools/uiscale_window.ps1）
 resize_window() {
     local out
-    out=$(powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth "$1" -ScreenHeight "$2" 2>&1 | tr -d '\r')
+    out=$(powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth "$1" -ScreenHeight "$2" -ClientPid "$CLIENT_PID" 2>&1) || {
+        say "resize 失败：$out"
+        return 1
+    }
     say "resize -> $out"
 }
 
@@ -90,14 +90,16 @@ shot() {
 
 # --- 1. 改 options.txt 并用新档位重启 -----------------------------------------
 # SKIP_LAUNCH=1：复用已在沙盘里的客户端（同档位换窗口尺寸时用，省一次重启）
+# 手动启动且没有 mcadb 启动记录时，用 MCADB_PORT 指定客户端端口。
 if [ "${SKIP_LAUNCH:-0}" = "1" ]; then
     say "跳过启动，复用当前客户端"
+    select_client "${MCADB_PORT:-}" || exit 1
     wait_api || exit 1
     wait_sandbox || { say "当前客户端不在沙盘"; exit 1; }
     say "沙盘就绪"
 else
-$MCADB stop >/dev/null 2>&1
-sleep 3
+stop_client || exit 1
+mkdir -p run
 python - "$SCALE" <<'PY'
 import sys
 scale = sys.argv[1]
@@ -121,22 +123,11 @@ with open(path, "w", encoding="utf-8", newline="\n") as f:
 PY
 say "options.txt: $(grep -E '^(guiScale|fullscreen)' run/options.txt | tr '\n' ' ')"
 
-# 起客户端：机器上可能还有别人刚释放的客户端没退干净，被拒就等一会儿再试
-for attempt in $(seq 1 40); do
-    out=$($MCADB launch --project "$ROOT" --no-gate --gate-holder aui-scale-wb --port 25630 --hold 120 2>&1)
-    if printf '%s' "$out" | grep -q '"ok"'; then
-        say "launch ok ($attempt)"
-        break
-    fi
-    say "launch 被拒（第 $attempt 次）：$(printf '%s' "$out" | tr '\n' ' ' | tail -c 160)"
-    if [ "$attempt" = "40" ]; then say "launch 放弃"; exit 1; fi
-    $GATE renew --holder aui-scale-wb --hold 30 >/dev/null 2>&1
-    sleep 15
-done
+launch_client || exit 1
 wait_api || exit 1
 say "API 就绪"
 if [ "$READY_BEFORE_JOIN" = "1" ]; then
-    resize_window "$FW" "$FH"
+    resize_window "$FW" "$FH" || exit 1
     sleep 4
 fi
 
@@ -144,6 +135,8 @@ fi
 WORLD="uiscale_s${SCALE}_${FW}x${FH}"
 adbc call client.createWorld "{\"name\":\"$WORLD\",\"seed\":\"3600154337992885270\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null 2>&1
 sleep 30
+# 入场会重新登记实例，刷新一次序列号。
+select_client || exit 1
 wait_sandbox || exit 1
 say "沙盘就绪"
 
@@ -175,7 +168,7 @@ for spec in "${WINDOWS[@]}"; do
     if [ "$READY_BEFORE_JOIN" = "1" ] && [ "$spec" = "$FIRST" ]; then
         say "窗口已在入场前调好，跳过 resize"
     else
-        resize_window "$W" "$H"
+        resize_window "$W" "$H" || exit 1
         sleep 4
     fi
     scmd "/worldbox ui select none"
@@ -188,7 +181,6 @@ for spec in "${WINDOWS[@]}"; do
     shot "$TAG" sel
     iconv -f GBK -t UTF-8 -c "$LOG" 2>/dev/null | grep -aE "AUI HUD 页面已就绪|AUI 视口" > "$SHOTS/ready-${TAG}.txt" 2>/dev/null
     say "ready -> $SHOTS/ready-${TAG}.txt"
-    $GATE renew --holder aui-scale-wb --hold 30 >/dev/null 2>&1
 done
 
 say "完成"

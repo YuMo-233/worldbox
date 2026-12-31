@@ -10,7 +10,7 @@
 
 `build.gradle` 的 `runs.client` 现在显式带 `-Xmx2G -Xms512M`，`prepareClientRun` 生成的
 `build/moddev/clientRunVmArgs.txt` 已确认这两个参数会传给客户端 JVM。静态验证全过；
-实机 `jcmd VM.flags` 与「进世界跑 60 tick」这次被机器排队挡住，留给下一次有窗口时跑（见末节）。
+当时无可用的实机验证环境，`jcmd VM.flags` 与「进世界跑 60 tick」仍待验证（见末节）。
 
 ## 改了什么
 
@@ -79,15 +79,11 @@ sed -n '/User JVM Arguments/,/^$/p' build/moddev/clientRunVmArgs.txt
 # → -Xmx2G / -Xms512M
 ```
 
-未跑（实机）：`G-MEM-1-live`。2026-12-05 10:35–10:50 排队记录：两个 `visual` 槽分别被
-`view-state`（续到约 2.5 小时）和 `pixel-sprites`（约 41 分钟）占着，机器上跑着 1–2 个客户端、
-空闲内存 0.7–5 GB，按机器闸规则（起第二个客户端要空闲 ≥6 GB）不能硬起；协调者决定这次先不做实跑，
-代码和文档照交，实机检查由鲼鲼在下一次窗口统一跑。排队循环已停，没有占着槽位，也没有 `gradlew --stop`。
+未跑（实机）：`G-MEM-1-live`。2026-12-05 10:35–10:50 本机已有 1–2 个客户端，可用内存 0.7–5 GB。
+当时无可用的实机验证环境，实机检查留给鲼鲼补跑。
 
 ## 备注
 
 - 本 worktree 的 aiscaffold 端口用 **25614**：25613 已被另一个在跑的客户端占用，25602 是主人开发端，没碰。
   配置在 `run/config/aiscaffold-common.toml`（`run/` 不进库）。
-- 机器闸：`mcgate acquire --holder heap-check --kind visual --hold 30`，没拿到，已停循环；`release` 报
-  `nothing released (holder='heap-check' holds no slot of kind visual)`，确认没占槽。
 - 未 push、未开 PR。

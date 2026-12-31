@@ -72,5 +72,6 @@
 
 ## 起客户端
 
-只用 `D:/app/mc-ai-scaffold/bin/mcadb.cmd launch --project "<本工区>" --port <端口> --hold <分钟>`（内部先抢视觉槽再起客户端），收工 `mcadb.cmd stop`。禁手 `./gradlew runClient`。跑 GameTest 前用 `mcgate.cmd acquire --holder <名> --kind headless --hold 30`，完事 release。
-机器只有 15.7GB、常年可用 2–4GB：visual 槽空 + 可用内存 ≥2GB 才起，起后 4 分钟进不去世界就杀进程并 release，然后回报。
+只用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口> --show-window` 启动客户端，验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
+
+启动客户端前确认可用内存 ≥2GB。启动后 4 分钟仍未进入世界时，结束本次客户端进程并报告。

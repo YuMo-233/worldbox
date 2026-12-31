@@ -2,7 +2,7 @@
 
 - 工单：① 修「`Right-click` 被断成 `Right-c` / `lick`」；② 把「词有没有从中间断」变成可判读的门禁读数。
 - 分支 `YuMo-233/fix-rightclick`（PR 见文末，base `master`，起点 `2bb483d`）。
-- 本机零 JVM：所有读数来自云端 `visual.yml`，本机未起客户端、未占 mcgate。
+- 本轮本机零 JVM，所有读数来自云端 `visual.yml`。
 - 范围：`hud.css` / `place.html` / `HudResources.UI_VERSION` / `PlacementConfirmHud`+`ViewCommands` 的读数 / 场景脚本断言。
   判据常量一个字未动；窄档（427×240）确认框压事件日志那条**本单不碰**（另案）。
 

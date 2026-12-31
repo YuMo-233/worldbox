@@ -103,16 +103,15 @@ Done means（主人的原话）：高空视角能看出王国疆域染色、城�
 - **M4-5** 客户端实跑截图：进沙盘 → `/worldbox sim speed 4` 跑 30 天 → 截图。EXPECT：至少 2 片不同颜色的疆域、至少 2 个城市名牌带人口数字、顶部 HUD 有「第 N 天」。
 - **M4-5b** 疆域形状必须是**按格划分的方块拼图**，不是圆：截图里疆域外轮廓是折线/锯齿，两片疆域之间有一条直的、由格拼出来的分界线；同色区域能看出一格一格的深浅。判据（机器可跑）：从 `TerritoryOverlayRenderer` 暴露的采样格数组里取一片陆地区域，统计 (a) 该片所有格子亮度级数 ≥ 3 种（→ 抖动生效），(b) 沿两片疆域分界线取样 20 个相邻格对，归属跳变位置与「垂直平分线」的偏差中位数 ≤ 2 个采样格（→ 是 Voronoi 分割不是画圆）。把这两个数字写进报告。
 - **M4-6** 军队可见：`/worldbox sim attack <城A> <城B>` 之后连拍两张间隔 5 秒的截图。EXPECT：能看到旗帜，两张里旗帜屏幕位置不同（移动可见）。
-- **M4-7** 点选：aiscaffold 点击某城市名牌的屏幕坐标 → `/worldbox ui status` 里 `selected=city:<那座城 id>`。
+- **M4-7** 点选：通过 mcadb 点击某城市名牌的屏幕坐标 → `/worldbox ui status` 里 `selected=city:<那座城 id>`。
 - **M4-8** 开关生效：`/worldbox ui hud off` 后截图与开时截图做像素差，差异像素数 > 0（写出 Diff 数字）。
 
 门禁格式照抄 GATES.md 现有写法（`CHECK:` / `EXPECT:` / `CWD: .`），实测输出原文粘在条目下面，不许编。
 
 ## 六、实跑环境
 
-- 机器全机只允许一个 MC 窗口：起客户端前 `C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "m4-hud" --kind visual --hold 40`，跑完 `release --holder m4-hud --kind visual`。
-- 端口用 **25608**：`run/config/aiscaffold-common.toml` 里 `[http] port = 25608`（文件名就是这样，写 `aiscaffold.toml` 不生效）。
-- aiscaffold jar：`D:/app/mc-ai-scaffold/build/libs/aiscaffold-1.0.0.jar` 拷进 `run/mods/`（只放运行目录，不写进 `build.gradle`）。
+- 启动客户端：`D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25608 --show-window`。验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port 25608` 停止客户端。
+- 调试用 mod 只放在 `run/mods/`，不写进 `build.gradle`。
 - 截图存 `docs/debug_shots/`（该目录已被 gitignore，不进提交），文件名带 `m4-` 前缀。
 - 调试方法见 `docs/debug_md/sandbox_debug.md` 和 `docs/debug_md/common_debug.md`，遇到 AUI/合成输入问题先读那里。
 

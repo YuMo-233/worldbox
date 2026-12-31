@@ -15,7 +15,7 @@
 五组真机图都在 `docs/debug_shots/war/gates/`，完整读数（含 `g168` / `g171` / `battle` / `state` / `measured` / `runs` / `meta`）
 在 `docs/debug_shots/war/gates/readings.json`。
 
-**这一轮不是新拍的**：协调者说视觉槽归 `mcadb:hafgufa`，本任务不起客户端，所以用 06:17 那轮
+**这一轮不是新拍的**：当时无可用的本机拍图环境，所以用 06:17 那轮
 已落盘的 10 张真机帧，按**改过的判据**离线重算 `measured.battle`（`meta.offlineRecompute` 里写明了这件事）。
 `readings.json` 骨架仍是这一轮的完整内容，只是 `measured.battle` 的火焰读数是新判据算的。
 
@@ -109,20 +109,20 @@ fire/2s 恒为 28px、13s 恒为 0px、clean 恒为 0px。
   `war_shot_stats.py`）的 flame/flame_hot 阈值已同步，改一个必须改另一个。
 - **火焰是竖直十字**，近景机位下地平贴的血迹会退化成 1~3px，别据此判「没画」。
 
-## 复跑方式（槽还回来之后）
+## 复跑方式
+
+在包含改动的工作树运行：
 
 ```sh
-# 1. 取槽 + 起客户端（只这一条，退出码 4/5/6 就等，绝不 --force，绝不并发第二个）
-D:/app/mc-ai-scaffold/bin/mcadb.cmd launch --project "C:/Users/Administrator/orca/workspaces/小游戏mod/bramble" --port 25622 --hold 45 --timeout 480
+# 1. 起客户端
+D:/app/mc-adb/bin/mcadb.cmd launch --project . --port 25622 --timeout 480 --show-window
 
 # 2. 一个世界跑完五组
-cd "C:/Users/Administrator/orca/workspaces/小游戏mod/bramble"
-set PYTHONUTF8=1
-set PYTHONIOENCODING=utf-8
-python tools/g104_war_gates.py all          # 图落 docs/debug_shots/war/gates/，读数落同目录 readings.json
+PYTHONUTF8=1 PYTHONIOENCODING=utf-8 python tools/g104_war_gates.py all --port 25622
+# 图落 docs/debug_shots/war/gates/，读数落同目录 readings.json
 
 # 3. 收工
-mcadb stop
+D:/app/mc-adb/bin/mcadb.cmd stop --project .
 ```
 
 单跑某一组用 `python tools/g104_war_gates.py setup` 留状态，再 `g168` / `g171` / `battle`；
