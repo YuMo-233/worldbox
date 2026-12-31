@@ -42,13 +42,15 @@ class ToolRegistryTest {
     }
 
     @Test
-    void allNineToolsRoundTripThroughTheGlobalRegistry() {
+    void allAdvisorToolsRoundTripThroughTheGlobalRegistry() {
         YumoAiTools.clear();
         List<ApiTool> tools = AdvisorTools.all(new QuietBackend());
         for (ApiTool tool : tools) {
             YumoAiTools.register(tool);
         }
-        assertEquals(9, YumoAiTools.snapshot().size(), "九个工具都要进快照");
+        assertEquals(10, tools.size());
+        assertEquals(tools.size(), YumoAiTools.snapshot().size(), "全部参谋工具都要进快照");
+        assertNull(YumoAiTools.find("develop"), "仅限本地玩家原话的发展指令不能作为模型工具暴露");
         for (ApiTool tool : tools) {
             assertNotNull(YumoAiTools.find(tool.name()), "注册后要能按名字找回：" + tool.name());
         }

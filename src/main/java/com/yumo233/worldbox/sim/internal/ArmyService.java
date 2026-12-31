@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
@@ -337,6 +338,7 @@ final class ArmyService {
         }
 
         city.polityId = newPolity;
+        city.developmentFocus = DevelopmentFocus.BALANCED;
         city.troops = army.strength;
         Polity newOwner = this.state.polities.get(newPolity);
         if (newOwner != null) {

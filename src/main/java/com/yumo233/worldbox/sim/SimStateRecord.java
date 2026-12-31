@@ -56,13 +56,15 @@ public final class SimStateRecord {
      *   <li>v14：未结束的对局也保存王国年表，旧档从恢复后开始记录。</li>
      *   <li>v15：备战计时器保存进攻方，含同盟和附庸跟战。旧档可从宣战信恢复直接进攻方。</li>
      *   <li>v16：档尾保存尚未夺回的故都编号。旧档从下一次失都开始追踪。</li>
+     *   <li>v17：城块保存独立的发展方向。旧档按均衡发展。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 16;
+    public static final int DATA_VERSION = 17;
+    private static final int DEVELOPMENT_FOCUS_VERSION = 17;
     public static final int LOST_CAPITAL_VERSION = 16;
     private static final int WAR_DIRECTION_VERSION = 15;
     private static final int LIVE_CHRONICLE_VERSION = 14;
@@ -288,7 +290,14 @@ public final class SimStateRecord {
     public record CityRecord(int id, int polityId, int x, int z, String name, int population,
                              int food, int troops, int happiness, int tech, int tier, int walls,
                              long foundedDay, String policy, int tributeDelta,
-                             double growthResidue) {
+                             double growthResidue, DevelopmentFocus developmentFocus) {
+
+        public CityRecord(int id, int polityId, int x, int z, String name, int population,
+                          int food, int troops, int happiness, int tech, int tier, int walls,
+                          long foundedDay, String policy, int tributeDelta, double growthResidue) {
+            this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
+                    foundedDay, policy, tributeDelta, growthResidue, DevelopmentFocus.BALANCED);
+        }
 
         public CityRecord(int id, int polityId, int x, int z, String name, int population,
                           int food, int troops, int happiness, int tech, int tier, int walls,
@@ -456,6 +465,9 @@ public final class SimStateRecord {
                 }
                 if (dataVersion >= CITY_GROWTH_VERSION) {
                     out.writeDouble(city.growthResidue());
+                }
+                if (dataVersion >= DEVELOPMENT_FOCUS_VERSION) {
+                    writeString(out, city.developmentFocus().name());
                 }
             }
             out.writeInt(armies.size());
@@ -713,9 +725,11 @@ public final class SimStateRecord {
                 int tributeDelta = dataVersion >= CITY_TRIBUTE_VERSION ? in.readInt() : 0;
                 // v8 之前没有增长余量：补 0（＝那天刚好没零头）。
                 double growthResidue = dataVersion >= CITY_GROWTH_VERSION ? in.readDouble() : 0.0d;
+                DevelopmentFocus focus = dataVersion >= DEVELOPMENT_FOCUS_VERSION
+                        ? DevelopmentFocus.valueOf(readString(in)) : DevelopmentFocus.BALANCED;
                 cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
                         happiness, tech, tier, walls, foundedDay, policy, tributeDelta,
-                        growthResidue));
+                        growthResidue, focus));
             }
             int armyCount = readCount(in, MAX_ARMIES, "军队");
             List<ArmyRecord> armies = new ArrayList<>(armyCount);

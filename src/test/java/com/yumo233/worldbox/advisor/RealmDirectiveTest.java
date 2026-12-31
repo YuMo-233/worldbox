@@ -3,18 +3,68 @@ package com.yumo233.worldbox.advisor;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
 import com.yumo233.worldbox.sim.SiteResources;
 import com.yumo233.worldbox.sim.Stance;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.DevelopmentFocus;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 
 class RealmDirectiveTest {
     private static final CouncilSite BANK = new CouncilSite(120, 85, false, new SiteResources(2, 40, 30));
     private static final SimSnapshot WORLD = snapshot(2, "松岭", List.of());
+
+    @Test
+    void developmentRecognizesExplicitSingleOrdersAndKeepsTheirTarget() {
+        assertEquals(List.of("4", "1", "RESEARCH", "0"),
+                RealmDevelopment.parse("请优先发展科技。").args(WORLD, 1, 5, 4));
+        assertEquals(List.of("4", "2", "POPULATION", "5"),
+                RealmDevelopment.parse("让这座城发展人口").args(WORLD, 2, 5, 4));
+        assertEquals(List.of("4", "2", "BALANCED", "5"),
+                RealmDevelopment.parse("让都城恢复均衡发展").args(WORLD, 2, 0, 4));
+        assertThrows(IllegalArgumentException.class, () -> RealmDevelopment.parse("让云港发展人口").args(WORLD, 1, 6, 4));
+        assertThrows(IllegalArgumentException.class, () -> RealmDevelopment.parse("让这座城发展人口").args(WORLD, 2, 0, 4));
+        for (String words : List.of("要不要发展科技", "发展人口好吗？", "先不发展人口", "如果要发展人口",
+                "明天发展科技", "想知道怎么发展人口", "和我分析发展科技", "发展科技还是人口",
+                "先发展科技再发展人口", "先攻打云港，再发展人口")) {
+            assertNull(RealmDevelopment.parse(words), words);
+            assertNull(RealmDirective.local(WORLD, 1, words, BANK, 5), words);
+        }
+    }
+
+    @Test
+    void developmentActionRequiresCurrentRoundAndAnOwnedCityWithoutChangingPolicy() {
+        var sim = new SandboxSim(20261206L, 256);
+        int mine = sim.foundPolity("山国", 0xFFFF0000);
+        int other = sim.foundPolity("海国", 0xFF0000FF);
+        int home = sim.foundCityForce(mine, 60, 60, 100, "山城");
+        int abroad = sim.foundCityForce(other, 160, 160, 100, "海城");
+        UUID player = UUID.randomUUID();
+        sim.bindPlayerPolity(player.toString(), mine);
+        sim.setCityPolicy(home, CityPolicy.MUSTER);
+        var focus = development(mine, home, 4);
+        assertFalse(AiActionService.apply(sim, mine, player, focus, 5).ok());
+        assertFalse(AiActionService.apply(sim, mine, UUID.randomUUID(), focus, 4).ok());
+        assertFalse(AiActionService.apply(sim, mine, player, development(other, home, 4), 4).ok());
+        assertFalse(AiActionService.apply(sim, mine, player, development(mine, abroad, 4), 4).ok());
+        assertEquals(DevelopmentFocus.BALANCED, sim.city(home).developmentFocus);
+        assertTrue(AiActionService.apply(sim, mine, player, development(mine, 0, 4), 4).ok());
+        assertEquals(DevelopmentFocus.RESEARCH, sim.city(home).developmentFocus);
+        assertEquals(DevelopmentFocus.BALANCED, sim.city(abroad).developmentFocus);
+        assertEquals(CityPolicy.MUSTER, sim.city(home).policy);
+    }
+
+    private static AiActionPayload development(int polity, int city, int round) {
+        return new AiActionPayload(1, AiActionService.KIND_DEVELOP_REALM,
+                List.of(Integer.toString(round), Integer.toString(polity), "RESEARCH", Integer.toString(city)));
+    }
 
     @Test
     void clearOrdersGoToConfirmationWithoutModelText() {

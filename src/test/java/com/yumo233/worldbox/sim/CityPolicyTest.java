@@ -258,6 +258,62 @@ class CityPolicyTest {
     }
 
     @Test
+    void independentDevelopmentFocusSurvivesLoadAndOldSavesDefaultToBalanced() {
+        SandboxSim sim = new SandboxSim(13L, SIZE);
+        int polity = sim.foundPolity("测", 0xFF00FF00);
+        int city = sim.foundCityForce(polity, 100, 100, 120, "甲城");
+        sim.setCityPolicy(city, CityPolicy.MUSTER);
+        sim.setDevelopmentFocus(city, DevelopmentFocus.RESEARCH);
+
+        SimStateRecord state = sim.currentState();
+        SandboxSim revived = new SandboxSim(13L, SIZE);
+        revived.restoreState(SimStateRecord.decode(state.encode()));
+        assertEquals(DevelopmentFocus.RESEARCH, revived.city(city).developmentFocus);
+        assertEquals(CityPolicy.MUSTER, revived.city(city).policy);
+
+        state.dataVersion = 16;
+        revived.restoreState(SimStateRecord.decode(state.encode()));
+        assertEquals(DevelopmentFocus.BALANCED, revived.city(city).developmentFocus);
+        assertEquals(CityPolicy.MUSTER, revived.city(city).policy);
+    }
+
+    @Test
+    void developmentInvestsSurplusGrainInResearchAndBirths() {
+        SandboxSim normal = developmentFixture(DevelopmentFocus.BALANCED);
+        SandboxSim research = developmentFixture(DevelopmentFocus.RESEARCH);
+        SandboxSim population = developmentFixture(DevelopmentFocus.POPULATION);
+        normal.tick();
+        research.tick();
+        population.tick();
+
+        City base = normal.cities().iterator().next();
+        City researching = research.cities().iterator().next();
+        City growing = population.cities().iterator().next();
+        assertEquals(base.tech + 1, researching.tech);
+        assertEquals(base.food - researching.population, researching.food);
+        assertEquals(base.population + 1, growing.population);
+        assertEquals(base.food - 1, growing.food);
+    }
+
+    private static SandboxSim developmentFixture(DevelopmentFocus focus) {
+        SandboxSim sim = new SandboxSim(13L, SIZE);
+        int polity = sim.foundPolity("测", 0xFF00FF00);
+        City city = sim.city(sim.foundCityForce(polity, 100, 100, 100, "甲城"));
+        sim.setCityPolicy(city.id, CityPolicy.DEFEND);
+        sim.setDevelopmentFocus(city.id, focus);
+        double fertility = sim.foodYieldAt(city.x, city.z);
+        city.food = city.population * 10;
+        city.happiness = SimRules.happinessCapFor(fertility);
+        double baseRate = city.population * SimRules.GROWTH_RATE * city.happiness / 100.0d
+                * (1.0d - (double) city.population / SimRules.capacityFor(fertility))
+                * SimRules.growthMultiplier(city.policy);
+        city.growthResidue = 1.0d - 1.125d * baseRate;
+        int techInterval = sim.siteResourcesAt(city.x, city.z).techIntervalDays(SimRules.techDaysPerPoint(city.happiness));
+        city.foundedDay = 1L - techInterval / 2;
+        return sim;
+    }
+
+    @Test
     void v2_save_restores_every_city_as_expand() {
         SandboxSim sim = new SandboxSim(14L, SIZE);
         int polity = sim.foundPolity("测", 0xFF00FF00);

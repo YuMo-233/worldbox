@@ -3,7 +3,7 @@ package com.yumo233.worldbox.advisor;
 import com.yumo233.worldbox.sim.MailType;
 
 /**
- * AI 参谋能发的五种信（工单 §3 的 {@code send_mail}）。
+ * AI 参谋经玩家确认后能发的五种信。
  *
  * <p>对外暴露的 {@link #kind()} 是模型写的那串小写英文，对内映射成
  * {@link DiplomacyOffice} 的 {@link MailType}（{@code sim} 包是领域层，不 import
@@ -60,11 +60,6 @@ public enum AdvisorMailKind {
             }
         }
         return null;
-    }
-
-    /** 这种信要不要先弹计划卡片给玩家点头。 */
-    public boolean needsPlan() {
-        return this == DECLARE_WAR || this == BETRAY;
     }
 
     /**

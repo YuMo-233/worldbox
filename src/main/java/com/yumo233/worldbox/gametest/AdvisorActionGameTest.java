@@ -210,10 +210,10 @@ public class AdvisorActionGameTest {
         check(sim.stance(me, enemy) == Stance.WAR,
                 "备战期满两国应转入战争，实际 " + sim.stance(me, enemy));
 
-        // 不改变世界的那几种信不需要确认
+        // 即使是威胁信也要点确认，正文中的 confirmed 不能代替卡片确认。
         AiActionResultPayload threat = AiActionService.apply(sim, me, action(
-                AiActionService.KIND_SEND_MAIL, Integer.toString(enemy), "threat", "再来就灭了你们"));
-        check(threat.ok(), "威胁信应直接发出，实际：" + threat.message());
+                AiActionService.KIND_SEND_MAIL, Integer.toString(enemy), "threat", AiActionService.CONFIRMED));
+        check(!threat.ok(), "威胁信应等待确认");
 
         pass("war_needs_confirmation");
         helper.succeed();

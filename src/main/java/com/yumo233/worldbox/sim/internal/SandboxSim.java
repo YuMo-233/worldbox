@@ -20,6 +20,7 @@ import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
@@ -202,6 +203,9 @@ public final class SandboxSim implements SimView, SimControl {
     public long lastColonyRejectDay() { return this.site.lastColonyRejectDay(); }
     String colonyRejectReason(City city, int x, int z) { return this.site.colonyRejectReason(city, x, z); }
     public void setCityPolicy(int cityId, CityPolicy policy) { site.setCityPolicy(this, cityId, policy); }
+    @Override public void setDevelopmentFocus(int cityId, DevelopmentFocus focus) {
+        requireCity(cityId).developmentFocus = java.util.Objects.requireNonNull(focus);
+    }
     @Override public void orderAttack(int cityId, int targetCityId) { army.orderAttack(this, cityId, targetCityId); }
     @Override public AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
         return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);

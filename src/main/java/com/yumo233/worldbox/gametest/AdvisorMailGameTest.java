@@ -161,7 +161,7 @@ public class AdvisorMailGameTest {
 
     private static AiActionPayload respond(long mailId, String option) {
         return new AiActionPayload(1, AiActionService.KIND_RESPOND_MAIL,
-                List.of(Long.toString(mailId), option));
+                List.of(Long.toString(mailId), option, "", "", AiActionService.CONFIRMED));
     }
 
     private static SimStateRecord.CityRecord cityOf(SimControl sim, int cityId) {

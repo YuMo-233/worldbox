@@ -60,6 +60,9 @@ public interface SimControl extends SimView {
      */
     void setCityPolicy(int cityId, CityPolicy policy);
 
+    /** 调整日结的余粮投入方向。 */
+    void setDevelopmentFocus(int cityId, DevelopmentFocus focus);
+
     /** 这座城的驻军全体变成一支军队，向目标城行军，到了就打。 */
     void orderAttack(int cityId, int targetCityId);
 

@@ -92,7 +92,7 @@ public final class AdvisorClient {
     private static final Map<Integer, Submission> SUBMISSIONS = new HashMap<>();
     private static final long RECEIPT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
-    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan) {}
+    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan, String orderText) {}
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
     private static final PlanBinding PLANS = new PlanBinding();
@@ -109,7 +109,7 @@ public final class AdvisorClient {
     private static ApiPlan displayedPlan;
     private static PlanBinding.Scope statusScope;
     private static String latestPlanStatus = "";
-    private static final String DRAFT_READY = "待玩家确认：";
+    private static final String CONFIRMATION_STEP = "确认后提交的动作";
 
     /** 新信主动汇报：只在信箱待答复数变多时报一句，还有冷却。 */
     private static final MailWatch MAIL_WATCH = new MailWatch();
@@ -166,14 +166,6 @@ public final class AdvisorClient {
 
             @Override
             public void onToolResult(String name, boolean ok, String brief) {
-                if (ok && brief.startsWith(DRAFT_READY) && switch (name) {
-                    case AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY,
-                            AdvisorTools.SEND_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.SETTLE,
-                            AdvisorTools.POLITY_ATTACK -> true;
-                    default -> false;
-                }) {
-                    PLANS.notePrepared(planScope());
-                }
                 LOGGER.info("[worldbox] 工具 {} 结束：{}（{}）", name, ok ? "成功" : "失败", brief);
             }
         });
@@ -269,7 +261,7 @@ public final class AdvisorClient {
             }
             try {
                 PacketDistributor.sendToServer(payload);
-                if (submission != null) {
+                if (submission != null && submission.plan() != null) {
                     reportSubmission(submission, "已提交 #" + actionId + "「" + submission.label() + "」，等待服务端回执。");
                 }
             } catch (RuntimeException e) {
@@ -304,7 +296,8 @@ public final class AdvisorClient {
             return;
         }
         if (submission.scope().equals(planScope())) {
-            reportSubmission(submission, (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
+            reportSubmission(submission, submission.plan() == null ? result.message()
+                    : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
         }
     }
 
@@ -349,12 +342,13 @@ public final class AdvisorClient {
             CouncilSite site = SimClientState.markedSite();
             if (site != null) world += "\n" + site.context();
             if (!alerts.isEmpty()) world += "\n急报：" + alerts.getFirst().message() + alerts.getFirst().advice();
-            world += "\n下令与问策：玩家明确下令、目标明确且动作需要确认时，先调用对应的动作工具；工具成功准备一条动作后，"
-                    + "再用 submit_plan 交给玩家确认。submit_plan 会结束本轮，计划正文只能供玩家阅读。"
+            world += "\n下令与问策：只在玩家明确下令时调用动作工具。工具成功准备动作后，系统会直接展示确认卡。"
+                    + "每轮只准备一条，不用先发文字确认，也不用再调用 submit_plan。"
                     + "改城策用 set_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
                     + "在这里建城用 settle 提交地图标记坐标；王国出征用 order_polity_attack，点明军号才用 order_army。"
-                    + "目标不清楚时先追问；询问国策或希望整体发展时，可以给建议或参考计划，请玩家选定第一条具体动作。"
-                    + "是否执行以服务端回执为准，开拓队尚未出发或落城时按实际进度说明。";
+                    + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
+                    + "这和征兵、扩张、守城是两回事。在聊天里遇到一般问策时只给简短建议；语义含糊时只核对必要信息。"
+                    + "结果以服务端回执为准。回话先说成没成和实际结果，只在玩家追问时展开。";
         }
         // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
         String mail = MailDigest.digest(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
@@ -455,8 +449,14 @@ public final class AdvisorClient {
     }
 
     private static void reportSubmission(Submission submission, String status) {
-        if (displayedPlan == submission.plan() && planScope().equals(submission.scope())) {
+        if (submission.plan() != null && displayedPlan == submission.plan() && planScope().equals(submission.scope())) {
             setPlanStatus(submission.scope(), status);
+        }
+        if (submission.orderText() != null && planScope().equals(submission.scope()) && !YumoAiUi.isBusy()) {
+            YumoAiSession.history().addUser(submission.orderText());
+            YumoAiSession.history().addAssistant(status);
+            YumoAiUi.clearLocalStatus("发展指示已提交。");
+            YumoAiUi.refreshChat();
         }
         showMessage(status);
     }
@@ -494,15 +494,12 @@ public final class AdvisorClient {
     private static void showBoundAction(ApiPlan plan, PlanConfirm.Stashed action) {
         List<ApiPlan.Step> steps = new ArrayList<>();
         String detail = action.label();
-        if (action instanceof PlanConfirm.SendMail mail && !mail.text().isBlank()) {
-            detail += "。信件正文：" + mail.text();
-        }
         if (action instanceof PlanConfirm.OrderArmy army && activeArmyTurn != null) {
             detail += "。" + army.situation(activeArmyTurn.snapshot());
         }
-        steps.add(new ApiPlan.Step("确认后提交的动作", detail));
+        steps.add(new ApiPlan.Step(CONFIRMATION_STEP, detail));
         if (plan.steps != null) {
-            steps.addAll(plan.steps);
+            plan.steps.stream().filter(step -> !CONFIRMATION_STEP.equals(step.title)).forEach(steps::add);
         }
         plan.steps = steps;
     }
@@ -538,14 +535,27 @@ public final class AdvisorClient {
         CouncilPanel.showOrders();
     }
 
-    /** 直接给目标明确的指令出确认卡，聊天文字没有执行权。 */
+    /** 识别玩家原话中的发展指示和可直接展示确认卡的命令。 */
     private static String localOrder(String words) {
         var level = Minecraft.getInstance().level;
         if (level == null || !SandboxDimension.isSandbox(level)) return null;
         SimSnapshot snapshot = SimClientState.snapshot();
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
+        int self = resolveSelfPolity(snapshot);
+        var development = RealmDevelopment.parse(words);
+        if (development != null) {
+            try {
+                var scope = planScope();
+                var args = development.args(snapshot, self, city, scope.round());
+                if (!scope.canIssueOrders() || scope.polityId() != self) return "王国有变，请重新下令。";
+                submit(new PlanConfirm.Command(AiActionService.KIND_DEVELOP_REALM, args,
+                        "调整发展方向为" + development.focus().displayName()), scope, null, words);
+                return "发展指示已提交。";
+            } catch (IllegalArgumentException e) {
+                return e.getMessage();
+            }
+        }
         try {
-            int self = resolveSelfPolity(snapshot);
             var orders = RealmDirective.local(snapshot, self, words, SimClientState.markedSite(), city);
             if (orders == null) return null;
             var spec = orders.orders().getFirst();
@@ -639,6 +649,9 @@ public final class AdvisorClient {
                 ready.complete(AdvisorTools.Result.fail("你还没有自己的王国，未准备这条动作。"));
             } else if (scope.generation() != generation || scope.connection() != connection) {
                 ready.complete(AdvisorTools.Result.fail("会话已变更，未准备这条动作。"));
+            } else if (activePlanTurn == null || RealmDirective.isConsultation(activePlanTurn.userMessage())
+                    || RealmDevelopment.isDevelopmentRequest(activePlanTurn.userMessage())) {
+                ready.complete(AdvisorTools.Result.fail("本轮没有单独下达这条命令。"));
             } else {
                 PlanConfirm.Stashed preparedAction = action;
                 if (action instanceof PlanConfirm.OrderArmy army) {
@@ -664,8 +677,14 @@ public final class AdvisorClient {
                     }
                 }
                 AdvisorTools.Result result = switch (PLANS.prepare(scope, preparedAction)) {
-                    case READY -> AdvisorTools.Result.ok(DRAFT_READY + "「" + preparedAction.label()
-                            + "」。现在用 submit_plan 交计划；玩家在卡片上点「就这么干」后才会提交，提交后以服务端回执为准。");
+                    case READY -> {
+                        PLANS.notePrepared(scope);
+                        ApiPlan plan = new ApiPlan();
+                        plan.summary = AdvisorTools.shorten(preparedAction.label(), 80);
+                        plan.steps.add(new ApiPlan.Step(CONFIRMATION_STEP, preparedAction.label()));
+                        plan.risk = "确认后提交，结果以服务端回执为准。";
+                        yield AdvisorTools.Result.confirmationRequired(plan);
+                    }
                     case AMBIGUOUS -> AdvisorTools.Result.fail("这一轮准备了多条动作，无法确认这一批。请分开下令，每轮只准备一条动作。");
                     case UNAVAILABLE -> AdvisorTools.Result.fail("当前聊天轮无法绑定动作。请重新发起一轮，单独下这条令。");
                 };
@@ -785,9 +804,9 @@ public final class AdvisorClient {
 
         @Override
         public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) {
-            if (!kind.needsPlan()) {
-                return send(AiActionService.KIND_SEND_MAIL,
-                        List.of(Integer.toString(toPolityId), kind.kind(), text));
+            SimSnapshot snapshot = SimClientState.snapshot();
+            if (snapshot == null || snapshot.polity(toPolityId) == null || toPolityId == resolveSelfPolity(snapshot)) {
+                return AdvisorTools.Result.fail("请指定实际存在的其他王国。");
             }
             return draft(new PlanConfirm.SendMail(toPolityId, kind, text));
         }
@@ -873,8 +892,12 @@ public final class AdvisorClient {
 
     /** 确认回调不在客户端线程上等待服务端。 */
     private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan) {
+        submit(command, scope, plan, null);
+    }
+
+    private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText) {
         int actionId = NEXT_ACTION_ID.getAndIncrement();
-        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan));
+        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan, orderText));
         OUTBOUND.add(new AiActionPayload(actionId, command.kind(), command.args()));
     }
 

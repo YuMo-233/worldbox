@@ -61,7 +61,7 @@ class PlanConfirmTest {
         var reply = new PlanConfirm.ReplyMail(7L, "counter", AdvisorMailKind.THREAT, "再逼我就打");
         var respond = PlanConfirm.commands(reply).getFirst();
         assertEquals(AiActionService.KIND_RESPOND_MAIL, respond.kind());
-        assertEquals(List.of("7", "counter", "threat"), respond.args());
+        assertEquals(List.of("7", "counter", "threat", "再逼我就打", AiActionService.CONFIRMED), respond.args());
         assertTrue(respond.label().contains("威胁"));
     }
 

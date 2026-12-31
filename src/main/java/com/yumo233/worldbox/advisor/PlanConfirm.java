@@ -21,11 +21,11 @@ public final class PlanConfirm {
         String label();
     }
 
-    /** 发一封新信（只有宣战 / 背叛需要玩家点头）。 */
+    /** 发一封经玩家确认的新信。 */
     public record SendMail(int toPolityId, AdvisorMailKind kind, String text) implements Stashed {
         @Override
         public String label() {
-            return "对 " + toPolityId + " 号国" + kind.displayName();
+            return "对 " + toPolityId + " 号国" + kind.displayName() + mailBody(text);
         }
     }
 
@@ -37,8 +37,12 @@ public final class PlanConfirm {
             String what = "accept".equals(option) ? "接受" : "reject".equals(option) ? "拒绝" : "反提";
             String label = what + "第 " + mailId + " 号信";
             return "counter".equals(option) && counterKind != null
-                    ? label + "（" + counterKind.displayName() + "）" : label;
+                    ? label + "（" + counterKind.displayName() + "）" + mailBody(text) : label;
         }
+    }
+
+    private static String mailBody(String text) {
+        return text == null || text.isBlank() ? "" : "。正文「" + text + "」";
     }
 
     /**
@@ -278,9 +282,9 @@ public final class PlanConfirm {
         return switch (action) {
             case SendMail send -> List.of(confirmed(AiActionService.KIND_SEND_MAIL,
                     List.of(Integer.toString(send.toPolityId()), send.kind().kind(), send.text()), label));
-            case ReplyMail reply -> List.of(new Command(AiActionService.KIND_RESPOND_MAIL,
+            case ReplyMail reply -> List.of(confirmed(AiActionService.KIND_RESPOND_MAIL,
                     List.of(Long.toString(reply.mailId()), reply.option(),
-                            reply.counterKind() == null ? "" : reply.counterKind().kind()), label));
+                            reply.counterKind() == null ? "" : reply.counterKind().kind(), reply.text()), label));
             case SetCityPolicy policy -> {
                 List<String> args = new ArrayList<>(policy.cityIds().size() + 2);
                 args.add(policy.policy().id());

@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.yumo233.worldbox.order.ArmyOrderMode;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
 
@@ -69,8 +70,8 @@ public final class AdvisorTools {
      * 共用同一套闸门 —— 先预览、玩家点头才执行。</p>
      */
     private static final String CONFIRM_DESC =
-            " 本动作需要玩家确认：每轮只准备一条动作，然后用 submit_plan 交计划。"
-                    + "玩家确认后系统会自动提交卡片上列出的动作，结果以服务端回执为准。"
+            " 本动作需要玩家确认。每轮只准备一条，工具成功准备后系统会直接展示确认卡。"
+                    + "玩家确认后系统会提交卡片上列出的动作，结果以服务端回执为准。"
                     + "省略旧参数 confirmed。";
 
     /**
@@ -155,7 +156,15 @@ public final class AdvisorTools {
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
-    public record Result(boolean ok, String message) {
+    public record Result(boolean ok, String message, ApiPlan confirmationPlan) {
+        public Result(boolean ok, String message) {
+            this(ok, message, null);
+        }
+
+        static Result confirmationRequired(ApiPlan plan) {
+            return new Result(true, "待玩家确认", plan);
+        }
+
         public static Result ok(String message) {
             return new Result(true, message);
         }
@@ -242,9 +251,8 @@ public final class AdvisorTools {
                         }),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
-                                + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"
-                                + "text 写一句人话，最多 200 字。宣战和背叛会改变两国关系。"
-                                + "如果返回待确认，" + CONFIRM_DESC,
+                                 + "declare_war=宣战、betray=背叛。text 写一句人话，最多 200 字。"
+                                 + "宣战和背叛会改变两国关系。" + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"toPolityId\":{\"type\":\"integer\",\"description\":\"收信国家 id\"},"
                                 + "\"kind\":{\"type\":\"string\","
@@ -269,7 +277,7 @@ public final class AdvisorTools {
                 new SimpleTool(DRAFT_MAIL, "起草回信",
                         "只起草回信，确认前不会发送。option：accept=接受、reject=拒绝、counter=反提（回一封同类型的信）。"
                                 + "反提时 kind 说明回哪种信：threat=威胁、negotiate=谈判（结盟）、peace=求和；省略就沿用收到的那种。"
-                                + "text 是你替玩家拟的正文，一句人话、最多 200 字。"
+                                 + "反提时 text 是拟发送的正文，一句人话、最多 200 字。"
                                 + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"mailId\":{\"type\":\"integer\",\"description\":\"信件编号，收件行里 #号后面的数字\"},"
@@ -420,7 +428,14 @@ public final class AdvisorTools {
             return;
         }
         if (result.ok()) {
-            reply.ok(shorten(result.message()));
+            if (result.confirmationPlan() == null) {
+                reply.ok(shorten(result.message()));
+            } else {
+                JsonObject receipt = new JsonObject();
+                receipt.addProperty("status", "confirmation_required");
+                receipt.add("plan", JsonParser.parseString(result.confirmationPlan().toJson()));
+                reply.ok(receipt.toString());
+            }
         } else {
             reply.fail(shorten(result.message()));
         }

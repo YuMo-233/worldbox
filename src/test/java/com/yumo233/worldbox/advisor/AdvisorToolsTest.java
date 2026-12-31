@@ -10,8 +10,10 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.JsonParser;
 import com.yumo233.worldbox.order.ArmyOrderMode;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
 
@@ -60,8 +62,8 @@ class AdvisorToolsTest {
 
         // 回信只起草、不发送：这句必须写在 draft_mail 描述里
         ApiTool draft = tool(new FakeBackend(), AdvisorTools.DRAFT_MAIL);
-        assertTrue(draft.description().contains("只起草") && draft.description().contains("submit_plan"),
-                "draft_mail 描述要写明只起草、要交计划：" + draft.description());
+        assertTrue(draft.description().contains("只起草") && draft.description().contains("直接展示确认卡"),
+                "draft_mail 描述要写明只起草、系统出确认卡：" + draft.description());
 
         // 调兵 / 改城策的确认闸门也要写在描述里（Item 495），否则模型会当成已经生效了
         ApiTool policy = tool(new FakeBackend(), AdvisorTools.SET_CITY_POLICY);
@@ -308,6 +310,24 @@ class AdvisorToolsTest {
     }
 
     @Test
+    void confirmationReceiptKeepsTheEntirePlan() {
+        FakeBackend backend = new FakeBackend();
+        ApiPlan plan = new ApiPlan();
+        plan.summary = "向邻国发信";
+        String body = "信".repeat(200);
+        plan.steps.add(new ApiPlan.Step("发信", body));
+        backend.mailResult = AdvisorTools.Result.confirmationRequired(plan);
+        Recorder reply = new Recorder();
+
+        tool(backend, AdvisorTools.SEND_MAIL).execute("{\"toPolityId\":2,\"kind\":\"peace\",\"text\":\"求和\"}", reply);
+
+        assertFalse(reply.failed);
+        var receipt = JsonParser.parseString(reply.message).getAsJsonObject();
+        assertEquals("confirmation_required", receipt.get("status").getAsString());
+        assertEquals(body, ApiPlan.parse(receipt.get("plan").toString()).steps.getFirst().detail);
+    }
+
+    @Test
     void queryWorldScopeDefaultsToSelfAndKeepsOldReply() {
         FakeBackend backend = new FakeBackend();
         backend.world = "城".repeat(900);
@@ -465,6 +485,7 @@ class AdvisorToolsTest {
         AdvisorMailKind lastKind;
         String lastText = "";
         boolean lastConfirmed;
+        AdvisorTools.Result mailResult = AdvisorTools.Result.ok("收到");
         ArmyOrderMode lastArmyMode;
         String mailbox = "你的信箱（0 封等你答复）\n收到：（空）\n寄出：（空）";
         String alliances = "联盟与停战：既没联盟也没停战";
@@ -530,7 +551,7 @@ class AdvisorToolsTest {
             lastKind = kind;
             lastText = text;
             lastConfirmed = confirmed;
-            return AdvisorTools.Result.ok("收到");
+            return mailResult;
         }
 
         @Override

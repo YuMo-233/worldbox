@@ -91,7 +91,10 @@ public class WorldBoxModClient {
         // 套「清新马卡龙」主题：覆盖层 CSS 从 jar 资源读出来交给 YumoAiTheme，运行期写进
         // <gameDir>/apricity/yumoai/ai/theme.css，页面在 chat.css / config.css 之后加载它。
         // 只在客户端初始化调一次；YumoAiTheme 内部自己切客户端线程。
-        com.yumo233.yumoai.ui.YumoAiUi.useReadingPaneScale();
+        com.yumo233.yumoai.ui.YumoAiUi.useReadingPaneScale(() -> {
+            var level = Minecraft.getInstance().level;
+            return level != null && com.yumo233.worldbox.sandbox.SandboxDimension.isSandbox(level);
+        });
         YumoAiTheme.setOverride(loadYumoAiThemeCss());
     }
 

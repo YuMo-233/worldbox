@@ -13,6 +13,7 @@ import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
@@ -42,6 +43,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class AiActionService {
 
     public static final String KIND_SET_CITY_POLICY = "set_city_policy";
+    public static final String KIND_DEVELOP_REALM = "develop_realm";
     public static final String KIND_ORDER_ARMY = "order_army";
     public static final String KIND_POLITY_ATTACK = "order_polity_attack";
     public static final String KIND_SEND_MAIL = "send_mail";
@@ -140,16 +142,28 @@ public final class AiActionService {
         if (KIND_PLAN.equals(kind)) {
             return planAction(sim, selfPolityId, playerId, actionId, args);
         }
+        if (KIND_DEVELOP_REALM.equals(kind)) {
+            return developRealm(sim, selfPolityId, playerId, actionId, args, round);
+        }
+        if (KIND_SEND_MAIL.equals(kind) || KIND_RESPOND_MAIL.equals(kind)) {
+            boolean newMail = KIND_SEND_MAIL.equals(kind);
+            int requiredArgs = newMail ? 4 : 5;
+            if (args.size() != requiredArgs || !CONFIRMED.equals(args.getLast())) {
+                return fail(actionId, "发送外交信需要先在确认卡上点头。");
+            }
+            List<String> mailArgs = args.subList(0, requiredArgs - 1);
+            return newMail ? sendMail(sim, selfPolityId, actionId, mailArgs)
+                    : respondMail(sim, selfPolityId, actionId, mailArgs);
+        }
         boolean settlement = KIND_SETTLE.equals(kind);
         boolean confirmedAction = settlement || KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind)
                 || KIND_POLITY_ATTACK.equals(kind);
         if (confirmedAction && !args.contains(CONFIRMED)) {
             return fail(actionId, kind
                     + " 要玩家在计划卡片上确认后才执行：没有 confirmed 标记，什么都没动；"
-                    + "先让模型用 submit_plan 交一份计划，玩家点「就这么干」之后系统按记下的参数执行。");
+                    + "在确认卡点「就这么干」之后系统按记下的参数执行。");
         }
         // 确认标记只是执行许可，不是动作参数：从参数里摘掉，免得条件尾巴被挤到中间解析不到。
-        boolean hadConfirmed = args.contains(CONFIRMED);
         args = Plans.withoutConfirmation(args);
         PendingOrders.Condition condition = null;
         if (settlement || KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind)) {
@@ -182,10 +196,6 @@ public final class AiActionService {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args, round);
             case KIND_POLITY_ATTACK -> orderPolityAttack(sim, selfPolityId, playerId, actionId, args);
-            // send_mail 的 confirmed 按位置读（第四个参数），摘掉标记后要补回去，否则宣战闸门看不见玩家点过头。
-            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId,
-                    hadConfirmed ? withConfirmedMark(args) : args);
-            case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
             case KIND_SETTLE -> {
                 Plans.Outcome outcome = settleAction(sim, selfPolityId, playerId, args);
                 yield outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
@@ -311,6 +321,36 @@ public final class AiActionService {
 
     private record PolicyCommand(CityPolicy policy, List<Integer> cityIds) {}
 
+    private static AiActionResultPayload developRealm(SimControl sim, int self, UUID player, int actionId,
+            List<String> args, int round) {
+        if (args.size() != 4) return fail(actionId, "发展指示参数不完整。");
+        Integer expectedRound = parseInt(args.get(0));
+        Integer expectedOwner = parseInt(args.get(1));
+        Integer cityId = parseInt(args.get(3));
+        if (expectedRound == null || expectedRound != round || expectedOwner == null || expectedOwner != self
+                || self <= 0 || player == null || sim.playerPolityId(player.toString()) != self || sim.polity(self) == null) {
+            return fail(actionId, "王国或对局已变更，发展指示未执行。");
+        }
+        if (cityId == null || cityId < 0) return fail(actionId, "发展指示的城号无效。");
+        DevelopmentFocus focus;
+        try {
+            focus = DevelopmentFocus.valueOf(args.get(2));
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, "无法识别发展方向。");
+        }
+        if (cityId > 0) {
+            City city = sim.city(cityId);
+            if (city == null || city.polityId != self) return fail(actionId, "目标城已不属于你的王国。");
+            sim.setDevelopmentFocus(city.id, focus);
+            return ok(actionId, "已将「" + city.name + "」的发展方向设为" + focus.displayName() + "。" + focus.effect() + "。");
+        }
+        var cities = sim.cities().stream().filter(c -> c.polityId == self).toList();
+        if (cities.isEmpty()) return fail(actionId, "你的王国目前没有城市。");
+        for (City city : cities) sim.setDevelopmentFocus(city.id, focus);
+        return ok(actionId, "已将本国 " + cities.size() + " 座城的发展方向设为" + focus.displayName()
+                + "。" + focus.effect() + "。");
+    }
+
     /** 校验城策参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
     private static PolicyCommand parsePolicyCommand(SimView sim, int selfPolityId, List<String> args) {
         if (args.isEmpty()) {
@@ -418,10 +458,6 @@ public final class AiActionService {
                     + args.get(1) + "」");
         }
         String text = args.size() > 2 && args.get(2) != null ? args.get(2).trim() : "";
-        boolean confirmed = args.size() > 3 && CONFIRMED.equalsIgnoreCase(args.get(3));
-        if (kind.needsPlan() && !confirmed) {
-            return fail(actionId, "宣战和背叛要玩家在计划卡片上确认，这里先不动");
-        }
         if (toPolityId == selfPolityId) {
             return fail(actionId, "不能给自己发外交信");
         }
@@ -438,15 +474,8 @@ public final class AiActionService {
         return kind.mailType();
     }
 
-    /** 把确认标记补回参数末尾（send_mail 这类按位置读 confirmed 的动作用）。 */
-    private static List<String> withConfirmedMark(List<String> args) {
-        List<String> out = new ArrayList<>(args);
-        out.add(CONFIRMED);
-        return out;
-    }
-
     /**
-     * 回信：参数是 {@code [mailId, accept|reject|counter, counterKind?]}。
+     * 回信：参数是 {@code [mailId, accept|reject|counter, counterKind, text]}。
      *
      * <p>「这封信是不是寄给我的」由 {@link SimControl#respondMail} 判 —— 那里已经有
      * 「这封信不是寄给你的」的分支，服务端不信客户端说的任何身份。</p>
@@ -479,7 +508,7 @@ public final class AiActionService {
             }
             counterType = mailType(kind);
         }
-        SimControl.MailResult result = sim.respondMail(rawId, selfPolityId, decision, counterType);
+        SimControl.MailResult result = sim.respondMail(rawId, selfPolityId, decision, counterType, args.get(3));
         return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
                 AiActionResultPayload.MAX_MESSAGE_CHARS));
     }

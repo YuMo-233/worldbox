@@ -41,7 +41,7 @@ final class RealmDirective {
     static PlanConfirm.Orders local(SimSnapshot snapshot, int self, String words, CouncilSite site, int selected) {
         if (snapshot == null || words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
                 || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find()
-                || UNIT.matcher(words).find()) return null;
+                || UNIT.matcher(words).find() || RealmDevelopment.isDevelopmentRequest(words)) return null;
         String request = words.replaceAll("[\\s。!！]", "");
         var sequence = FOUND_THEN.matcher(request);
         boolean foundThen = sequence.matches();
@@ -102,6 +102,11 @@ final class RealmDirective {
             case "征兵" -> CityPolicy.MUSTER;
             default -> CityPolicy.EXPAND;
         };
+    }
+
+    static boolean isConsultation(String words) {
+        return words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
+                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find();
     }
 
     private static int number(String value) {

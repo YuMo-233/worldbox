@@ -64,68 +64,69 @@ body.ya-screen .ya-panel {
     border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
     box-shadow: none; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px);
 }
-body.ya-screen .wb-council {
-    width: min(760px, 87vw); height: min(760px, calc(100vh - 24px));
-    color: var(--ore-ink); font-size: 13px; line-height: 17px;
-}
 body.ya-screen .ya-header {
     min-height: 28px; padding: 3px 7px; color: var(--ore-ink); background: var(--ya-chat-bg);
     border: none; border-top: 2px solid var(--ya-accent);
 }
 body.ya-screen .ya-title { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; flex: 0 0 auto; }
-body.ya-screen #wb-scope {
-    flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; white-space: nowrap;
-    text-overflow: ellipsis; color: var(--ore-ink-muted); margin: 0 4px; font-size: 13px;
+body.ya-screen.wb-chamber { flex-direction: row; gap: 8px; }
+body.ya-screen #wb-side, body.ya-screen .wb-council {
+    box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; min-height: 0;
+    overflow: hidden; border: 1px solid var(--ore-edge); border-radius: 5px; background: var(--ya-surface);
+    color: var(--ore-ink); font-size: 13px; line-height: 18px;
 }
+body.ya-screen #wb-heading {
+    display: flex; flex-direction: row; align-items: center; gap: 7px; padding: 6px 10px;
+    background: var(--ya-mint); color: var(--ore-green-shadow); border-top: 2px solid var(--ya-accent);
+    font-size: 16px; line-height: 21px; font-weight: bold; flex: 0 0 auto;
+}
+body.ya-screen #wb-side img { width: 18px; height: 18px; flex: 0 0 auto; }
+body.ya-screen #wb-scope { color: var(--ore-ink-muted); font-size: 13px; white-space: normal; }
 body.ya-screen #wb-tabs {
-    display: flex; flex-direction: row; align-items: stretch; gap: 3px; flex: 0 0 auto;
-    padding: 4px 6px; background: var(--ya-surface);
+    display: flex; flex-direction: row; gap: 4px; flex: 0 0 auto; padding: 6px;
+    border-bottom: 1px solid var(--ore-edge);
 }
 body.ya-screen #wb-tabs .wb-topic {
-    display: flex; align-items: center; justify-content: center; flex: 1 1 0; height: 25px; min-width: 24px;
-    border: none; border-radius: 3px; box-shadow: none; padding: 0 3px; color: var(--ore-ink-muted);
-    background: var(--ya-surface); font-size: 13px; white-space: nowrap; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; flex: 1 1 0; min-height: 28px; min-width: 24px;
+    border: none; border-radius: 3px; box-shadow: none; padding: 0 2px; color: var(--ore-ink);
+    background: var(--ya-chat-bg); font-size: 13px; white-space: normal; cursor: pointer;
 }
-body.ya-screen #wb-tabs .wb-topic:hover { background: var(--ya-chat-bg); }
-body.ya-screen #wb-tabs .wb-topic.wb-current { background: var(--ya-mint); color: var(--ore-green-shadow); font-weight: bold; }
-body.ya-screen #wb-tabs #wb-tab-supply.wb-current { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
-body.ya-screen #wb-tabs #wb-tab-defense.wb-current { background: var(--ya-sky); color: var(--ya-navy); }
-body.ya-screen #wb-tabs #wb-tab-chat.wb-current { background: var(--ya-lilac); color: var(--ya-plum); }
-body.ya-screen #wb-brief { display: none; }
-body.ya-screen .wb-reading #ya-log { display: none; }
-body.ya-screen #wb-plan-slot { flex: 0 0 auto; width: 100%; }
-body.ya-screen .wb-reading #wb-plan-slot { display: none; }
-body.ya-screen .wb-reading #wb-brief {
+body.ya-screen #wb-tabs .wb-topic:hover { background: var(--ya-mint); }
+body.ya-screen #wb-tabs .wb-topic:focus { outline: 2px solid var(--ore-green-shadow); }
+body.ya-screen #wb-tabs .wb-topic.wb-current { background: var(--ore-green-shadow); color: var(--ya-bubble-other); font-weight: bold; }
+body.ya-screen #wb-brief {
     display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
-    gap: 7px; padding: 8px 11px; background: var(--ya-bubble-other); color: var(--ore-ink);
+    gap: 10px; padding: 10px 12px; background: var(--ya-bubble-other); color: var(--ore-ink);
     white-space: normal; word-break: break-all; overflow-wrap: break-word;
 }
-body.ya-screen #wb-brief > div { flex: 0 0 auto; width: 100%; }
-body.ya-screen #wb-response { display: flex; flex-direction: row; gap: 3px; }
+body.ya-screen #wb-brief > div { flex: 0 0 auto; width: 100%; box-sizing: border-box; }
+body.ya-screen #wb-response { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; }
 body.ya-screen #wb-response button {
-    flex: 1 1 auto; min-width: 24px; height: 26px; padding: 0 3px; border-radius: 3px;
-    color: var(--ore-ink); background: var(--ya-surface); font-size: 13px; white-space: nowrap;
+    flex: 1 1 42%; min-width: 24px; min-height: 28px; padding: 2px 3px; border-radius: 3px;
+    color: var(--ore-ink); background: var(--ya-surface); font-size: 13px; white-space: normal;
 }
 body.ya-screen #wb-response #wb-relief { background: var(--ya-mint); color: var(--ore-green-shadow); }
 body.ya-screen #wb-response button:hover { background: var(--ya-sky); }
-body.ya-screen #wb-response.wb-off, body.ya-screen #wb-response button.wb-off { display: none; }
-body.ya-screen #wb-brief #wb-verdict, body.ya-screen #wb-brief #wb-evidence { white-space: pre-wrap; }
-body.ya-screen #wb-facts {
-    display: flex; flex-direction: row; flex: 0 0 auto; align-items: stretch;
-    gap: 4px; padding: 2px 6px 5px; background: var(--ya-surface);
-}
+body.ya-screen #wb-facts { display: flex; flex-direction: column; gap: 3px; }
 body.ya-screen .wb-stat {
-    display: flex; flex: 1 1 0; min-width: 0; gap: 3px; align-items: center; justify-content: center;
-    background: var(--ya-bubble-other); color: var(--ore-ink-muted); padding: 2px 1px; border-radius: 3px;
-    font-size: 13px; line-height: 17px; white-space: nowrap; overflow: hidden;
+    display: flex; flex-direction: row; gap: 6px; align-items: center; min-height: 28px;
+    background: var(--ya-surface); color: var(--ore-ink); padding: 4px 7px; border-radius: 3px; font-size: 13px;
 }
+body.ya-screen #wb-caption-0, body.ya-screen #wb-caption-1, body.ya-screen #wb-caption-2 { flex: 1 1 auto; }
 body.ya-screen #wb-value-0, body.ya-screen #wb-value-1, body.ya-screen #wb-value-2 {
-    color: var(--ore-green-shadow); font-size: 14px; font-weight: bold;
+    color: var(--ore-green-shadow); font-size: 16px; font-weight: bold; line-height: 21px;
 }
 body.ya-screen #wb-value-1 { color: var(--ya-bubble-self-edge); }
 body.ya-screen #wb-value-2 { color: var(--ya-navy); }
-body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 21px; font-weight: bold; }
-body.ya-screen #wb-evidence { color: var(--ore-ink); font-size: 13px; line-height: 19px; }
+body.ya-screen #wb-verdict { color: var(--ya-bubble-self-edge); font-size: 16px; line-height: 22px; font-weight: bold; white-space: pre-wrap; }
+body.ya-screen #wb-evidence { display: flex; flex-direction: column; gap: 9px; }
+body.ya-screen .wb-detail { flex: 0 0 auto; padding-left: 8px; border-left: 2px solid var(--ore-edge); white-space: pre-wrap; line-height: 19px; }
+body.ya-screen #wb-response #wb-relief.wb-off, body.ya-screen #wb-side .wb-off, body.ya-screen #wb-side img.wb-off, body.ya-screen #wb-side .wb-stat img.wb-off,
+body.ya-screen #wb-response.wb-off, body.ya-screen #wb-response button.wb-off, body.ya-screen #wb-facts.wb-off, body.ya-screen #wb-evidence.wb-off { display: none; }
+@media (max-width: 563px) {
+    body.ya-screen #wb-heading { display: none; }
+    body.ya-screen #wb-brief { gap: 6px; padding: 6px 10px; }
+}
 body.ya-screen #ya-log { flex: 1 1 0; min-height: 0; overflow-y: auto; font-size: 13px; padding: 12px 16px; gap: 8px; scrollbar-color: var(--ore-edge) transparent; background: var(--ya-bubble-other); }
 body.ya-screen #ya-log .ya-bubble {
     max-width: 96%; min-width: 0; padding: 5px 7px; border: none; border-radius: 3px; box-shadow: none;
@@ -145,11 +146,11 @@ body.ya-screen #ya-log .ya-bubble.ya-error {
     border: none; border-left: 2px solid var(--ya-fail); padding-left: 6px;
 }
 body.ya-screen #ya-log .ya-empty { color: var(--ore-ink-muted); font-size: 13px; line-height: 18px; }
+body.ya-screen .wb-council #ya-log .ya-tool-ok { display: none; }
 body.ya-screen #ya-log .ya-tool { border: none; border-left: 2px solid var(--ore-green-shadow); border-radius: 2px; }
 body.ya-screen .ya-status-row { background: var(--ya-surface); border-color: var(--ore-edge); }
 body.ya-screen #ya-latest { background: var(--ya-mint); color: var(--ore-green-shadow); font-size: 13px; }
 body.ya-screen #ya-latest:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
-body.ya-screen .wb-reading #ya-latest { display: none; }
 body.ya-screen #ya-status { color: var(--ore-ink-muted); border: none; background: var(--ya-surface); font-size: 13px; line-height: 16px; padding-top: 3px; }
 /* 军令摘要和状态固定可见。步骤与完整风险说明可点进详情查阅。 */
 body.ya-screen #ya-plan {
@@ -193,8 +194,6 @@ body.ya-screen #ya-detail-chain .ya-plan-step-detail { font-size: 13px; }
 body.ya-screen #ya-detail-risk { background: var(--ya-bubble-self); padding: 3px 5px; }
 body.ya-screen #ya-detail-hint { color: var(--ore-ink-muted); }
 @media (max-height: 304px) {
-    body.ya-screen .wb-council #wb-facts { display: none; }
-    body.ya-screen .wb-council.wb-reading #wb-facts { display: flex; }
     body.ya-screen #ya-plan { max-height: 58px; margin: 2px 5px; padding: 2px 5px; }
     body.ya-screen #ya-plan-risk { max-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     body.ya-screen #ya-plan-risk .ya-plan-risk-label { display: none; }
@@ -219,15 +218,10 @@ body.ya-screen #ya-send[disabled], body.ya-screen #ya-photo[disabled], body.ya-s
     background: var(--ya-chat-bg); color: var(--ore-ink-muted); cursor: default;
 }
 @media (max-width: 625px) {
-    body.ya-screen .wb-council { width: 80vw; height: calc(100vh - 16px); }
     body.ya-screen .ya-detail-panel { width: 80vw; padding: 4px; }
     body.ya-screen .ya-header { padding: 1px 5px; }
     body.ya-screen #wb-tabs { padding: 2px 5px; }
     body.ya-screen #wb-verdict { font-size: 14px; line-height: 17px; }
-    body.ya-screen .wb-reading #wb-brief { padding: 4px 7px; gap: 3px; }
-    body.ya-screen #wb-facts { padding: 0 4px 3px; gap: 2px; }
-    body.ya-screen .wb-stat { gap: 2px; padding: 1px 0; }
-    body.ya-screen #wb-evidence { line-height: 16px; }
     body.ya-screen #ya-log { gap: 3px; padding: 4px; }
 }
 body.ya-hud #ya-hud-panel {

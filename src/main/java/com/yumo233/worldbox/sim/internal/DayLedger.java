@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
@@ -92,6 +93,7 @@ final class DayLedger {
         if (fedRoom > 0) {
             double room = 1.0d - (double) city.population / capacity;
             int gain;
+            boolean investsInPopulation = false;
             if (room <= 0.0d) {
                 gain = 0;
                 city.growthResidue = 0.0d;
@@ -99,6 +101,15 @@ final class DayLedger {
                 double perDay = city.population * SimRules.GROWTH_RATE
                         * city.happiness / 100.0d * room
                         * SimRules.growthMultiplier(city.policy);
+                double supportedGrowth = perDay * 1.25d;
+                long plannedResidents = Math.max(1L, (long) Math.ceil(supportedGrowth + city.growthResidue));
+                // 每位新居民花一份余粮，同时为增长后的人口留齐原有种粮。
+                if (city.developmentFocus == DevelopmentFocus.POPULATION && perDay > 0.0d
+                        && city.food - CityGrowth.seedReserve(city.population)
+                                >= plannedResidents * (SimRules.EXPAND_MIN_FOOD_DAYS + 1L)) {
+                    perDay = supportedGrowth;
+                    investsInPopulation = true;
+                }
                 if (city.population < SimRules.EXPAND_MIN_POPULATION) {
                     // 拓荒期：人口还没到分城门槛的新城，保留「每天至少 1 人」的起步条款。
                     // 只按比例涨的话，十来人的殖民地一天连 0.1 人都不到，永远长不到 50 人，
@@ -114,7 +125,9 @@ final class DayLedger {
                     city.growthResidue -= gain;
                 }
             }
-            this.sim.addResidents(city.id, Math.min(fedRoom, Math.max(0, gain)));
+            int added = Math.min(fedRoom, Math.max(0, gain));
+            this.sim.addResidents(city.id, added);
+            if (investsInPopulation) city.food -= added;
         }
     }
 
@@ -174,6 +187,12 @@ final class DayLedger {
         int techInterval = harvest.resources().techIntervalDays(SimRules.techDaysPerPoint(city.happiness));
         if (cityAge > 0L && cityAge % techInterval == 0L) {
             city.tech = Math.min(techCap, city.tech + 1);
+        } else if (cityAge > 0L && techInterval > 1 && city.tech < techCap
+                && city.developmentFocus == DevelopmentFocus.RESEARCH && cityAge % techInterval == techInterval / 2
+                && city.food - CityGrowth.seedReserve(city.population) >= city.population) {
+            // 在常规研究间隔中间用一日余粮多研究一次，种粮不足时继续原来的节奏。
+            city.food -= city.population;
+            city.tech++;
         }
 
         // --- 等级 / 城墙

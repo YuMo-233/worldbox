@@ -73,6 +73,7 @@ public final class City {
      * <p>余量必须跟着城一起存盘：读档后长势要和存档前接得上，不然读一次档人口曲线就断一截。</p>
      */
     public double growthResidue = 0.0d;
+    public DevelopmentFocus developmentFocus = DevelopmentFocus.BALANCED;
 
     /** 施工库存，按城市对象持有并随城市快照复制。 */
     public int wood = 1;
@@ -119,6 +120,7 @@ public final class City {
         this.pass = other.pass;
         this.tributeDelta = other.tributeDelta;
         this.growthResidue = other.growthResidue;
+        this.developmentFocus = other.developmentFocus;
         this.wood = other.wood;
         this.stone = other.stone;
         this.lastConstructionCollectionDay = other.lastConstructionCollectionDay;
