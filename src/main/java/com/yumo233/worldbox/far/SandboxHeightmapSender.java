@@ -17,6 +17,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +37,8 @@ public final class SandboxHeightmapSender {
     private static final AtomicInteger TRANSFER_IDS = new AtomicInteger();
     private static final Object CACHE_LOCK = new Object();
     private static final HeightmapCompression COMPRESSION = new HeightmapCompression();
+    /** 每个玩家实例上次发送的地形。重登后是新实例，换棋盘时清空。 */
+    private static final Map<ServerPlayer, HeightmapCompression.Encoded> LAST_SENT = new WeakHashMap<>();
     private static ServerLevel cachedLevel;
     private static long cacheEpoch;
     private static int cachedSize = -1;
@@ -134,7 +138,7 @@ public final class SandboxHeightmapSender {
      * @return 这次实际发送的信息（给日志和调试用），没发返回 {@code null}
      */
     public static SendReport send(ServerLevel sandbox, ServerPlayer player) {
-        if (sandbox == null || player == null) {
+        if (sandbox == null || player == null || player.level() != sandbox) {
             return null;
         }
         // 正式开局和重进存档都会走这里。地表覆盖仅读缓存，避免为了第一帧同步生成整张棋盘。
@@ -143,7 +147,7 @@ public final class SandboxHeightmapSender {
 
     /** 把一张<b>已经算好的</b>高度图发给一个玩家（不重新取图，走哪条取图路径由调用方定）。 */
     public static SendReport send(ServerLevel sandbox, SandboxHeightmap map, ServerPlayer player) {
-        if (sandbox == null || map == null || player == null) {
+        if (sandbox == null || map == null || player == null || player.level() != sandbox) {
             return null;
         }
         return sendMap(sandbox, map, List.of(player));
@@ -209,6 +213,7 @@ public final class SandboxHeightmapSender {
         clearDecoration();
         clearOverrideCache();
         COMPRESSION.reset();
+        LAST_SENT.clear();
         resendReady = null;
     }
 
@@ -274,33 +279,50 @@ public final class SandboxHeightmapSender {
         HeightmapCompression.Encoded encoded = version == null
                 ? HeightmapCompression.encodeMap(map) : version.encode();
         long encodeNanos = System.nanoTime() - encodeStart;
-        return sendEncoded(encoded, players, true, encodeNanos);
+        return sendEncoded(sandbox, encoded, players, true, false, encodeNanos);
     }
 
-    private static SendReport sendEncoded(HeightmapCompression.Encoded encoded, List<ServerPlayer> players,
-                                          boolean sendTrees, long encodeNanos) {
+    private static SendReport sendEncoded(ServerLevel sandbox, HeightmapCompression.Encoded encoded,
+                                          List<ServerPlayer> players, boolean sendTrees,
+                                          boolean skipUnchanged, long encodeNanos) {
         int rawBytes = encoded.rawBytes();
         int compressedBytes = encoded.bytes().length;
         int maxPartBytes = SandboxHeightmapPayload.MAX_PART_BYTES;
         int partCount = encoded.partCount(maxPartBytes);
         int transferId = TRANSFER_IDS.incrementAndGet();
+        int sent = 0;
         for (ServerPlayer player : players) {
-            for (int i = 0; i < partCount; i++) {
-                PacketDistributor.sendToPlayer(player,
-                        new SandboxHeightmapPayload(transferId, i, partCount, compressedBytes,
-                                encoded.part(i, maxPartBytes)));
+            HeightmapCompression.Encoded previous;
+            synchronized (CACHE_LOCK) {
+                previous = cachedLevel == sandbox ? LAST_SENT.get(player) : null;
             }
-            WorldBoxMod.LOGGER.info("[worldbox] 高度图发给 {}：{}×{}，原始 {} 字节 → 压缩 {} 字节（{}%，{} 片），传输号 {}",
-                    player.getGameProfile().getName(), encoded.size(), encoded.size(), rawBytes, compressedBytes,
-                    rawBytes == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
-                            compressedBytes * 100.0d / rawBytes), partCount, transferId);
-            // Item 332：高度图之后紧跟着整张真实树位置表；客户端收到把精灵层对齐到同一批坐标。
-            if (sendTrees) {
+            if (!skipUnchanged || !encoded.samePayload(previous)) {
+                for (int i = 0; i < partCount; i++) {
+                    PacketDistributor.sendToPlayer(player,
+                            new SandboxHeightmapPayload(transferId, i, partCount, compressedBytes,
+                                    encoded.part(i, maxPartBytes)));
+                }
+                synchronized (CACHE_LOCK) {
+                    if (cachedLevel == sandbox) {
+                        LAST_SENT.put(player, encoded);
+                    }
+                }
+                sent++;
+                WorldBoxMod.LOGGER.info("[worldbox] 高度图发给 {}：{}×{}，原始 {} 字节 → 压缩 {} 字节（{}%，{} 片），传输号 {}",
+                        player.getGameProfile().getName(), encoded.size(), encoded.size(), rawBytes, compressedBytes,
+                        rawBytes == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
+                                compressedBytes * 100.0d / rawBytes), partCount, transferId);
+            }
+            // 首图附上整张树表；雕塑要求重发树表时，即使地形没变也照发。
+            if (sendTrees || previous == null) {
                 SandboxTreeIndex.sendAll(player);
             }
         }
+        if (sent == 0 && !players.isEmpty() && !sendTrees) {
+            return null;
+        }
         return new SendReport(encoded.size(), encoded.seaLevel(), rawBytes, compressedBytes, partCount,
-                transferId, players.size(), 0L, encodeNanos);
+                transferId, sent, 0L, encodeNanos);
     }
 
     /**
@@ -619,7 +641,7 @@ public final class SandboxHeightmapSender {
         }
     }
 
-    /** 服务端线程用：只发送仍属于当前地形版本的后台产物。 */
+    /** 服务端线程用：只发送当前版本，跳过已发过相同高度图的玩家。 */
     public static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared) {
         return sendPrepared(sandbox, prepared, false);
     }
@@ -639,7 +661,8 @@ public final class SandboxHeightmapSender {
                 return null;
             }
         }
-        return sendEncoded(prepared.encoded, List.copyOf(sandbox.players()), sendTrees, prepared.encodeNanos);
+        return sendEncoded(sandbox, prepared.encoded, List.copyOf(sandbox.players()), sendTrees, true,
+                prepared.encodeNanos);
     }
 
     // ---------------------------------------------------------------- 后台重发

@@ -15,18 +15,29 @@ import org.junit.jupiter.api.Test;
 
 class PlacementSurfaceGeometryTest {
     @Test
-    void flatGroundMergesWithoutLeavingAnyPartOfTheBlockTopUncovered() {
-        var sites = flat(8);
-        var quads = quads(sites, sites.map()::surfaceY, null);
-        assertEquals(List.of(new Quad(0, 0, 8, 8, 67, PlacementSurfaceGeometry.LEGAL)), quads);
+    void previewTracksCapitalTier() {
+        assertEquals(10, PlacementSurfaceGeometry.radius(List.of()));
+        assertEquals(16, PlacementSurfaceGeometry.radius(List.of("startPopulation|80")));
+        assertEquals(42, PlacementSurfaceGeometry.radius(List.of("startPopulation|250")));
     }
 
     @Test
-    void aHeightStepBuildsTwoHorizontalTopsWithNoDiagonalRamp() {
-        var sites = flat(8);
-        var quads = quads(sites, (x, z) -> x < 4 ? 67 : 69, null);
-        assertEquals(List.of(new Quad(0, 0, 4, 8, 67, PlacementSurfaceGeometry.LEGAL),
-                new Quad(4, 0, 8, 8, 69, PlacementSurfaceGeometry.LEGAL)), quads);
+    void noHoverDoesNotEvenSampleTerrain() {
+        assertTrue(quads(flat(8), (x, z) -> { throw new AssertionError(); }, null).isEmpty());
+    }
+
+    @Test
+    void aHeightStepBuildsHorizontalTopsAndClipsAtTheBoardEdge() {
+        var quads = quads(flat(8), (x, z) -> x < 4 ? 67 : 69, new PlacementSurfaceGeometry.Preview(1, 1, 3));
+        assertEquals(25, area(quads));
+        for (var q : quads) {
+            assertTrue(q.x0 >= 0 && q.z0 >= 0 && q.x1 <= 5 && q.z1 <= 5);
+            assertTrue(q.x1 <= 4 && q.y == 67 || q.x0 >= 4 && q.y == 69);
+        }
+    }
+
+    private static int area(List<Quad> quads) {
+        return quads.stream().mapToInt(q -> (q.x1 - q.x0) * (q.z1 - q.z0)).sum();
     }
 
     @Test
@@ -45,21 +56,22 @@ class PlacementSurfaceGeometryTest {
         assertEquals(Reason.OK, sites.reasonAt(9, 4));
         assertEquals(Reason.TOO_NEAR, sites.reasonAt(9, 9));
         assertEquals(Reason.OUT_OF_BOUNDS, sites.reasonAt(16, 2));
-        var quads = quads(sites, sites.map()::surfaceY, null);
-        assertTrue(quads.stream().noneMatch(quad -> quad.covers(3, 3) || quad.covers(5, 3) || quad.covers(10, 4)));
     }
 
     @Test
-    void previewFillsLegalTilesAndMarksAnInvalidAnchorByItself() {
+    void wholeFootprintUsesTheSelectedAnchorVerdict() {
         var flat = flat(8);
         var sites = new PlacementSurfaceGeometry.Sites(flat.grid(), flat.map(), new int[]{3, 3});
         var valid = quads(sites, flat.map()::surfaceY, new PlacementSurfaceGeometry.Preview(2, 2, 2));
         assertTrue(valid.contains(new Quad(2, 2, 3, 3, 67, PlacementSurfaceGeometry.ANCHOR)));
         assertTrue(valid.stream().anyMatch(quad -> quad.covers(1, 1) && quad.color() == PlacementSurfaceGeometry.PREVIEW));
-        assertTrue(valid.stream().noneMatch(quad -> quad.covers(3, 3)));
+        assertEquals(25, area(valid));
+        assertTrue(valid.stream().allMatch(q -> q.color == PlacementSurfaceGeometry.PREVIEW || q.color == PlacementSurfaceGeometry.ANCHOR));
 
         var invalid = quads(sites, flat.map()::surfaceY, new PlacementSurfaceGeometry.Preview(3, 3, 2));
-        assertEquals(List.of(new Quad(3, 3, 4, 4, 67, PlacementSurfaceGeometry.INVALID)), invalid);
+        assertEquals(25, area(invalid));
+        assertTrue(invalid.contains(new Quad(3, 3, 4, 4, 67, PlacementSurfaceGeometry.INVALID)));
+        assertTrue(invalid.stream().allMatch(q -> q.color == PlacementSurfaceGeometry.INVALID || q.color == PlacementSurfaceGeometry.INVALID_FILL));
     }
 
     private static PlacementSurfaceGeometry.Sites flat(int size) {

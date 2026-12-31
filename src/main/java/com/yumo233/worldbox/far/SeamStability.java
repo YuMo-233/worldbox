@@ -1,7 +1,6 @@
 package com.yumo233.worldbox.far;
 
-import java.util.HashMap;
-import java.util.Map;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 
 /**
  * G38 的「同一格啃不啃不翻转」探针。
@@ -12,39 +11,63 @@ import java.util.Map;
  * 若某格在更远处又被啃了，那就是翻转，说明判定链路上混进了随机源或帧间状态，
  * 玩家看到的就是远景格在脚边闪。
  *
- * <p>纯 Java，不引用任何 {@code net.minecraft} 类型，单测可直接跑。
+ * <p>只诊断棋盘上相机周边的格子。判断结果只用于统计。
  */
 public final class SeamStability {
     /** 每格的「松开点」：第一次判为不啃时的距离；之后更远处必须一直不啃。 */
-    private final Map<Long, Double> releasedAt = new HashMap<>();
+    private final Long2DoubleOpenHashMap releasedAt = new Long2DoubleOpenHashMap();
+    private float lastRadius;
+    private int lastBoardSize;
+    private int lastStep;
     private int flips;
     private int samples;
 
+    public SeamStability() {
+        releasedAt.defaultReturnValue(Double.POSITIVE_INFINITY);
+    }
+
     /**
-     * 抽样一批格子并比对结论。
+     * 抽样覆盖接缝圆的正方形，包含圆外少量对照格。格点仍按棋盘原点对齐。
      *
      * @param cameraX 相机水平 X
      * @param cameraZ 相机水平 Z
      * @param radius  视距（格）
      * @param stride  抽样步长（格），越大越快
+     * @param boardSize 棋盘边长（格）
      */
-    public void sample(double cameraX, double cameraZ, float radius, int stride) {
+    public void sample(double cameraX, double cameraZ, float radius, int stride, int boardSize) {
         int step = Math.max(1, stride);
-        for (int cellX = 0; cellX <= 4096; cellX += step) {
-            for (int cellZ = 0; cellZ <= 4096; cellZ += step) {
-                double dx = cellX + 0.5 - cameraX;
+        if (radius != lastRadius || boardSize != lastBoardSize || step != lastStep) {
+            // 视距改了会移动松开点。保留累计统计，重新建立可比较的距离基线。
+            releasedAt.clear();
+            lastRadius = radius;
+            lastBoardSize = boardSize;
+            lastStep = step;
+        }
+        if (boardSize <= 0) return;
+        int maxIndex = (boardSize - 1) / step;
+        int minX = Math.max(0, (int) Math.ceil((cameraX - radius - 0.5) / step));
+        int minZ = Math.max(0, (int) Math.ceil((cameraZ - radius - 0.5) / step));
+        int maxX = Math.min(maxIndex, (int) Math.floor((cameraX + radius - 0.5) / step));
+        int maxZ = Math.min(maxIndex, (int) Math.floor((cameraZ + radius - 0.5) / step));
+        for (int x = minX; x <= maxX; x++) {
+            int cellX = x * step;
+            double dx = cellX + 0.5 - cameraX;
+            double dxSquared = dx * dx;
+            for (int z = minZ; z <= maxZ; z++) {
+                int cellZ = z * step;
                 double dz = cellZ + 0.5 - cameraZ;
-                double distance = Math.sqrt(dx * dx + dz * dz);
+                double distance = Math.sqrt(dxSquared + dz * dz);
                 boolean culled = SeamMask.culled(cellX, cellZ, distance, radius);
                 long key = ((long) cellX << 32) | (cellZ & 0xFFFFFFFFL);
                 samples++;
-                Double released = releasedAt.get(key);
+                double released = releasedAt.get(key);
                 if (!culled) {
                     // 这一格从这个距离起松开了，记最早的一次
-                    if (released == null || distance < released) {
+                    if (distance < released) {
                         releasedAt.put(key, distance);
                     }
-                } else if (released != null && distance > released) {
+                } else if (distance > released) {
                     // 更远处又被啃了 —— 翻脸
                     flips++;
                 }
@@ -62,7 +85,7 @@ public final class SeamStability {
         return samples;
     }
 
-    /** 已记下松开点的格子数。 */
+    /** 当前采样参数下，已记下松开点的格子数。 */
     public int releasedCells() {
         return releasedAt.size();
     }

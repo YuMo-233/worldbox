@@ -559,8 +559,8 @@ public final class AuiHud {
         overlayAppliedKey.put(document, key);
         Element root = document.documentElement;
         if (root != null) {
-            root.getStyle().setProperty("--wb-ov-w", slot.width() + "px");
-            root.getStyle().setProperty("--wb-ov-h", slot.height() + "px");
+            root.setInlineStyleProperty("--wb-ov-w", slot.width() + "px");
+            root.setInlineStyleProperty("--wb-ov-h", slot.height() + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -623,9 +623,9 @@ public final class AuiHud {
         tierAppliedKey.put(document, key);
         Element root = document.documentElement;
         if (root != null) {
-            root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
-            root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
-            root.getStyle().setProperty("--wb-hud-font", font + "px");
+            root.setInlineStyleProperty("--wb-view-w", viewportWidth + "px");
+            root.setInlineStyleProperty("--wb-view-h", viewportHeight + "px");
+            root.setInlineStyleProperty("--wb-hud-font", font + "px");
         }
         // 缩放切换时，AUI 可能沿用上个视口的 CSS 变量。直接更新尺寸，保留玩家拖动的坐标。
         if (STATUS_PATH.equals(path)) {
@@ -653,13 +653,13 @@ public final class AuiHud {
             }
         }
         if (root != null) {
-            root.getStyle().setProperty("--wb-ledger", layout.ledgerWidth() + "px");
-            root.getStyle().setProperty("--wb-controls", layout.controlsWidth() + "px");
-            root.getStyle().setProperty("--wb-rail-top", layout.railTop() + "px");
-            root.getStyle().setProperty("--wb-rail-limit", layout.railLimit() + "px");
-            root.getStyle().setProperty("--wb-log-top", layout.reportTop() + "px");
-            root.getStyle().setProperty("--wb-log-width", layout.reportWidth() + "px");
-            root.getStyle().setProperty("--wb-sheet-width", layout.selectionWidth() + "px");
+            root.setInlineStyleProperty("--wb-ledger", layout.ledgerWidth() + "px");
+            root.setInlineStyleProperty("--wb-controls", layout.controlsWidth() + "px");
+            root.setInlineStyleProperty("--wb-rail-top", layout.railTop() + "px");
+            root.setInlineStyleProperty("--wb-rail-limit", layout.railLimit() + "px");
+            root.setInlineStyleProperty("--wb-log-top", layout.reportTop() + "px");
+            root.setInlineStyleProperty("--wb-log-width", layout.reportWidth() + "px");
+            root.setInlineStyleProperty("--wb-sheet-width", layout.selectionWidth() + "px");
         }
         Element body = document.body;
         if (body != null) {

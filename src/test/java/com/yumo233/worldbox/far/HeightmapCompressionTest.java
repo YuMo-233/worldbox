@@ -30,6 +30,25 @@ class HeightmapCompressionTest {
     }
 
     @Test
+    void duplicateTransfersRequireIdenticalCompressedBytes() {
+        var cache = new HeightmapCompression();
+        var firstMap = new SandboxHeightmap(1, 66, new short[] {72}, new byte[] {3});
+        var first = cache.select(firstMap).encode();
+        assertTrue(first.samePayload(first));
+        assertFalse(first.samePayload(null));
+
+        var rebuiltMap = new SandboxHeightmap(1, 66, new short[] {72}, new byte[] {3});
+        var rebuilt = cache.select(rebuiltMap).encode();
+        assertNotSame(first, rebuilt);
+        assertTrue(rebuilt.samePayload(first));
+
+        byte[] changedBytes = first.bytes().clone();
+        changedBytes[changedBytes.length - 1] ^= 1;
+        var changed = new HeightmapCompression.Encoded(1, 66, first.rawBytes(), changedBytes);
+        assertFalse(changed.samePayload(first));
+    }
+
+    @Test
     void sameVersionCanBeEncodedOnWorkerOrRequestThreadAndSplitForEachPlayer() throws Exception {
         int size = 256;
         byte[] colors = new byte[size * size];

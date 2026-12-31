@@ -785,9 +785,9 @@ public final class SelectionPanel {
         }
         appliedPosX = x;
         appliedPosY = y;
-        panel.getStyle().setProperty("left", SelectionDrag.css(x));
-        panel.getStyle().setProperty("top", SelectionDrag.css(y));
-        panel.getStyle().setProperty("right", "auto");
+        panel.setInlineStyleProperty("left", SelectionDrag.css(x));
+        panel.setInlineStyleProperty("top", SelectionDrag.css(y));
+        panel.setInlineStyleProperty("right", "auto");
     }
 
     private static Path positionFile() {

@@ -81,6 +81,10 @@ final class HeightmapCompression {
     }
 
     record Encoded(int size, int seaLevel, int rawBytes, byte[] bytes) {
+        boolean samePayload(Encoded other) {
+            return this == other || (other != null && Arrays.equals(bytes, other.bytes));
+        }
+
         int partCount(int partBytes) {
             return Math.max(1, (bytes.length + partBytes - 1) / partBytes);
         }

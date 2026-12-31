@@ -24,6 +24,23 @@ import com.yumo233.worldbox.net.TreeSitesPayload;
 class TreeSiteStoreTest {
     private static final long HEIGHTMAP_STAMP = 54;
 
+    @Test void emptyCoverageAndIdenticalReplacementsKeepTheDrawMesh() {
+        int initial = TreeSiteStore.geometryVersion();
+        TreeSitesInbox.offer(new TreeSitesPayload(false, 1, 1, new long[0]));
+        TreeSiteStore.poll();
+        assertEquals(initial, TreeSiteStore.geometryVersion());
+        assertEquals(true, TreeSiteStore.knowsChunk(1, 1));
+        long[] tree = {(18L << 32) | 19L};
+        for (int i = 0; i < 2; i++) {
+            TreeSitesInbox.offer(new TreeSitesPayload(false, 1, 1, tree));
+            TreeSiteStore.poll();
+            assertEquals(initial + 1, TreeSiteStore.geometryVersion());
+        }
+        TreeSitesInbox.offer(new TreeSitesPayload(false, 1, 1, new long[0]));
+        TreeSiteStore.poll();
+        assertEquals(initial + 2, TreeSiteStore.geometryVersion());
+    }
+
     @BeforeEach
     @AfterEach
     void clearClientTrees() {

@@ -1029,6 +1029,9 @@ public final class GameService {
             enterOverview(sandbox, player, params.centerX(), params.overviewY(sandbox.getMaxBuildHeight()),
                     params.centerZ());
             SetupSyncService.pushGridTo(player);
+        } else if (player.level() == sandbox) {
+            // 旁观者也可能在选点时留在沙盘里，重登后需要重新收地形。
+            sendTerrain(sandbox, player);
         }
         GameUiSyncService.pushTo(player, "");
     }

@@ -183,6 +183,7 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
     private String hitDump = "";
+    private List<SetupHitTest.Box> lastDebugBoxes = List.of();
 
     /** 上一次下发给 DOM 的视口预算（去抖键 = 视口宽x高），没变就不重写内联样式。 */
     private String budgetApplied = "";
@@ -287,8 +288,8 @@ public class DiplomacyScreen extends ApricityScreen {
         int maxHeight = budget.maxHeight();
         Element root = document.documentElement;
         if (root != null) {
-            root.getStyle().setProperty("--wb-diplo-top", top + "px");
-            root.getStyle().setProperty("--wb-diplo-h", maxHeight + "px");
+            root.setInlineStyleProperty("--wb-diplo-top", top + "px");
+            root.setInlineStyleProperty("--wb-diplo-h", maxHeight + "px");
         }
         LOGGER.info("[worldbox] 外交面板预算 vw={} vh={} top={} max-h={}", vw, vh, top, maxHeight);
     }
@@ -503,7 +504,11 @@ public class DiplomacyScreen extends ApricityScreen {
      * {@code /api/input/tap}，坐标照这行读，别靠看图猜。空行 / 置灰的没有宽高，会被跳过。
      */
     private void dumpHitBoxes() {
-        String dump = SetupHitTest.describe("diplo-hitbox", hitBoxes());
+        // 先比较坐标，只有变化时才为每个按钮格式化六个小数。
+        List<SetupHitTest.Box> currentBoxes = hitBoxes();
+        if (!hitDump.isEmpty() && currentBoxes.equals(lastDebugBoxes)) return;
+        lastDebugBoxes = currentBoxes;
+        String dump = SetupHitTest.describe("diplo-hitbox", currentBoxes);
         if (dump.equals(hitDump)) {
             return;
         }

@@ -5,7 +5,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -23,7 +22,6 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
@@ -44,7 +42,7 @@ import com.yumo233.worldbox.sandbox.SetupSites;
  * 选点模式的方块顶面标色、悬停预览与屏幕下方提示。
  *
  * <p>服务端选点栅格和实际方块的地形与城距共同决定填色，世界渲染沿用各路径的地表、投影和深度。
- * 预览铺满可建的部分，并在实际单击位置加重颜色。</p>
+ * 仅标出当前预览范围，整片颜色跟随落点判定。</p>
  *
  * <p><b>ADR 0021</b>：左键单击只把预览框钉到悬停格（{@link PlacementConfirm} 进预览态，
  * 之后幽灵营地跟着预览落点走、不跟鼠标），用准星再点同格或点「确定」按钮（{@link PlacementConfirmHud}）
@@ -62,8 +60,10 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
 
     private static final PlacementOverlay INSTANCE = new PlacementOverlay();
 
-    /** 初始城（tier2）建成区边长：2×BUILD_RADIUS+1 = 33。 */
-    public static final int PREVIEW_SIDE = CityPlots.buildRadius(2) * 2 + 1;
+    static int previewRadius() {
+        var state = com.yumo233.worldbox.client.ui.GameUiClientState.snapshot();
+        return PlacementSurfaceGeometry.radius(state == null ? java.util.List.of() : state.fields());
+    }
 
     private static ClientLevel owner;
 
@@ -97,8 +97,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         refreshHover(minecraft);
         // Iris 已经合成世界。这里使用最终主目标，以及和 Iris 地形一致的矩阵。
         minecraft.getMainRenderTarget().bindWrite(true);
-        PlacementWorldRenderer.draw(worldView(event), event.getProjectionMatrix(), Surface.IRIS_FAR, false,
-                bounds -> true);
+        PlacementWorldRenderer.draw(worldView(event), event.getProjectionMatrix(), Surface.IRIS_FAR, false);
         drawLoadedTerrain(event, minecraft);
     }
 
@@ -134,17 +133,13 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
     private static void drawLoadedTerrain(RenderLevelStageEvent event, Minecraft minecraft) {
         if (ViewState.MIXIN_ENABLED && ViewState.HIDE_REAL_BLOCKS && FarTerrainClient.hasMesh()) return;
         if (minecraft.player == null) return;
-        Vec3 player = minecraft.player.position();
-        int range = (minecraft.options.getEffectiveRenderDistance() + 1) * 16;
-        AABB loadedArea = new AABB(player.x - range, -65, player.z - range, player.x + range, 321, player.z + range);
-        PlacementWorldRenderer.draw(worldView(event), event.getProjectionMatrix(), Surface.REAL, false,
-                loadedArea::intersects);
+        PlacementWorldRenderer.draw(worldView(event), event.getProjectionMatrix(), Surface.REAL, false);
     }
 
     /** 在普通远景着色目标上绘制，矩阵由正在绘制地形的路径给出。 */
     public static void drawFarTerrain(Matrix4f modelView, Matrix4f projection, boolean canvas) {
         if (!selecting(Minecraft.getInstance()) || !FarTerrainClient.hasMesh()) return;
-        PlacementWorldRenderer.draw(modelView, projection, Surface.FAR, canvas, bounds -> true);
+        PlacementWorldRenderer.draw(modelView, projection, Surface.FAR, canvas);
     }
 
     private static Matrix4f worldView(RenderLevelStageEvent event) {

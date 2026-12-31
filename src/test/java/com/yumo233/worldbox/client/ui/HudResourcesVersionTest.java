@@ -28,6 +28,15 @@ import org.junit.jupiter.api.Test;
  * </ol>
  */
 class HudResourcesVersionTest {
+    @Test
+    void everyPageStartsWithItsLocalStylesBeforeTheBody() throws IOException {
+        for (String file : HudResources.UI_FILES) {
+            if (!file.endsWith(".html")) continue;
+            String page = HudResources.styledPage(file);
+            assertFalse(page.contains("rel=\"stylesheet\""), file);
+            assertTrue(page.indexOf("<style>") >= 0 && page.lastIndexOf("</style>") < page.indexOf("</head>"), file);
+        }
+    }
 
     private static final String PREFIX = "worldbox/pages/hud/";
 

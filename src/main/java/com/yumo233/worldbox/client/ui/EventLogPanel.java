@@ -449,7 +449,7 @@ public final class EventLogPanel {
         double padding = DEFAULT_PADDING_TOP;
         if (Math.abs(padding - appliedPaddingTop) > 0.5) {
             appliedPaddingTop = padding;
-            log.getStyle().setProperty("padding-top", Math.round(padding) + "px");
+            log.setInlineStyleProperty("padding-top", Math.round(padding) + "px");
         }
 
         if (rowFitPending) {
@@ -1147,8 +1147,8 @@ public final class EventLogPanel {
         }
         appliedPosX = x;
         appliedPosY = y;
-        log.getStyle().setProperty("left", EventLogDrag.css(x));
-        log.getStyle().setProperty("top", EventLogDrag.css(y));
+        log.setInlineStyleProperty("left", EventLogDrag.css(x));
+        log.setInlineStyleProperty("top", EventLogDrag.css(y));
     }
 
     // ------------------------------------------------------------- Item 372 评论 e5002：高度可拖
@@ -1231,7 +1231,7 @@ public final class EventLogPanel {
             return;
         }
         appliedHeight = height;
-        log.getStyle().setProperty("height", EventLogDrag.css(height));
+        log.setInlineStyleProperty("height", EventLogDrag.css(height));
         // 行高是实测的，面板变高/变矮后必须重新量行、重新收行：复用现成的行布局流程。
         rowFitPending = true;
         rowHeightsDirty = true;

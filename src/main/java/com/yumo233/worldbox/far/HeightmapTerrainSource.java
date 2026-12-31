@@ -11,10 +11,10 @@ import net.minecraft.server.level.ServerLevel;
  *
  * <p>模拟核心建地形要一张高度图，原先直接 import {@link SandboxHeightmapFactory}。按 ADR 改成
  * 依赖掉头：sim 只声明端口与只读投影 {@link SimHeightmap}，由本类把
- * {@code SandboxHeightmapFactory.build(level, size, seaLevel)} 的产物包一层交回去。</p>
+ * {@code SandboxHeightmapFactory.baseMap(level, size, seaLevel)} 的产物包一层交回去。</p>
  *
  * <p>端口签名不接 {@code net.minecraft} 类型，所以 {@link ServerLevel} 由本类持有——
- * 一份实例对应一个世界，跟 {@code SandboxHeightmapFactory.build} 的取图口径一致。</p>
+ * 一份实例对应一个世界。</p>
  */
 public final class HeightmapTerrainSource implements SimTerrainSource {
 
@@ -26,7 +26,7 @@ public final class HeightmapTerrainSource implements SimTerrainSource {
 
     @Override
     public SimHeightmap buildHeightmap(int size, int seaLevel) {
-        return new HeightmapView(SandboxHeightmapFactory.build(this.level, size, seaLevel));
+        return new HeightmapView(SandboxHeightmapFactory.baseMap(this.level, size, seaLevel));
     }
 
     /**

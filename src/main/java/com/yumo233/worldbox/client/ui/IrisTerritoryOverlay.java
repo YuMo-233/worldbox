@@ -65,7 +65,7 @@ public final class IrisTerritoryOverlay {
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory()) {
+        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
             release();
             return;
         }

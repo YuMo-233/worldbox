@@ -688,7 +688,7 @@ public final class FarSpriteRenderer {
      * 去重）。树图标与树点的屏幕尺寸在绘制时判断，镜头移动沿用同一批锚点。</p>
      */
     private static void updateTrees(SandboxHeightmap map, List<CityView> views) {
-        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + TreeSiteStore.version());
+        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + TreeSiteStore.geometryVersion());
         if (stamp == treeStamp) {
             return;
         }
