@@ -21,6 +21,9 @@ public final class GameUiClientState {
         if (next == null) {
             return false;
         }
+        if (com.yumo233.yumoai.memory.ChatMemory.switchWorld("worldbox/" + next.memoryId() + "/" + next.round())) {
+            com.yumo233.yumoai.YumoAi.resetConversation();
+        }
         current = next;
         return true;
     }

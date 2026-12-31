@@ -23,7 +23,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  */
 public final class GameSetupNetwork {
 
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
 
     private static final Logger LOGGER = LogUtils.getLogger();
 

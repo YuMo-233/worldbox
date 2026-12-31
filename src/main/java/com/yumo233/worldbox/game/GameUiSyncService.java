@@ -128,7 +128,7 @@ public final class GameUiSyncService {
                 state.rules().aiCanDeclareWarOnPlayer(),
                 GameUiStatePayload.uiFields(state.rules(), SimHost.autoDisastersEnabled(server)),
                 ruleLines,
-                message);
+                message, state.memoryId());
     }
 
     private static void send(ServerPlayer player, GameUiStatePayload payload) {

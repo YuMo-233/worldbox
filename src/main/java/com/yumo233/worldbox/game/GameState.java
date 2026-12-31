@@ -41,6 +41,10 @@ public final class GameState {
     private long timeLimitPausedAtMillis;
 
     /** 第几局，从 0 起；{@code /worldbox game start} 与 {@code game next} 各加一。 */
+    private UUID memoryId = UUID.randomUUID();
+
+    public UUID memoryId() { return memoryId; }
+
     private int round;
     /** 本局真正用的地形种子（0 表示还没定）。 */
     private long roundSeed;
@@ -194,6 +198,7 @@ public final class GameState {
         tag.putBoolean(TAG_TIME_LIMIT_PAUSE_APPLIED, timeLimitPauseApplied);
         tag.putLong(TAG_RUN_STARTED_AT_MILLIS, runStartedAtMillis);
         tag.putLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS, timeLimitPausedAtMillis);
+        tag.putUUID("memoryId", memoryId);
         tag.putInt(TAG_ROUND, round);
         tag.putLong(TAG_ROUND_SEED, roundSeed);
         tag.putInt(TAG_BOARD_SIZE, boardSize);
@@ -224,6 +229,7 @@ public final class GameState {
         state.runStartedAtMillis = tag.getLong(TAG_RUN_STARTED_AT_MILLIS);
         state.timeLimitPausedAtMillis = tag.getLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS);
         // 这三个键是第二批加的，老存档没有，缺了就按 0/false 起 —— 不因为缺键把整局状态丢掉。
+        if (tag.hasUUID("memoryId")) state.memoryId = tag.getUUID("memoryId");
         state.round = tag.getInt(TAG_ROUND);
         state.roundSeed = tag.getLong(TAG_ROUND_SEED);
         state.boardSize = tag.getInt(TAG_BOARD_SIZE);

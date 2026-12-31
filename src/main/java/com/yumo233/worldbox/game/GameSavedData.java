@@ -218,7 +218,9 @@ public final class GameSavedData extends SavedData {
         GameSavedData data = new GameSavedData();
         if (tag.contains(TAG_STATE)) {
             try {
-                data.state = GameState.load(tag.getCompound(TAG_STATE));
+                CompoundTag saved = tag.getCompound(TAG_STATE);
+                data.state = GameState.load(saved);
+                if (!saved.hasUUID("memoryId")) data.setDirty();
             } catch (RuntimeException e) {
                 LOGGER.warn("[worldbox] 对局存档读不出来，丢弃整份状态", e);
                 data.state = null;
