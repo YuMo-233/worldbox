@@ -2652,16 +2652,32 @@ body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 
 /* 开局从上至下选情景与配置，外交册在右侧留下可对照的地图。 */
 .wb-setup, .wb-diplo { box-sizing: border-box; padding: 9px; gap: 6px; border-radius: 7px; overflow-y: auto; }
-.wb-setup { top: 10px; left: 50%; width: min(544px, calc(100vw - 24px)); margin-left: max(-272px, calc(12px - 50vw)); max-height: calc(100vh - 20px); }
+.wb-setup { top: 10px; left: 50%; width: min(1008px, calc(100vw - 24px)); margin-left: max(-504px, calc(12px - 50vw)); padding: 16px; gap: 12px; max-height: calc(100vh - 20px); }
 .wb-setup .wb-title, .wb-diplo .wb-title { font-size: 17px; line-height: 22px; }
 .wb-setup .wb-setup-head { padding: 0 2px 5px; align-items: center; gap: 6px; }
 .wb-setup .wb-start-presets, .wb-setup .wb-setup-actions, .wb-diplo .wb-setup-actions { flex-wrap: wrap; gap: 4px; }
-.wb-setup .wb-cards { align-items: stretch; gap: 6px; }
-.wb-setup .wb-card { width: calc(50% - 3px); padding: 7px; gap: 5px; border-left: 3px solid var(--wb-color-accent-mint-ink); }
+.wb-setup .wb-cards { align-items: stretch; gap: 10px; }
+.wb-setup .wb-card { width: calc(50% - 5px); padding: 10px; gap: 6px; border-left: 3px solid var(--wb-color-accent-mint-ink); }
 .wb-setup .wb-card-name { font-size: 15px; }
 .wb-setup .wb-card .wb-card-detail, .wb-setup .wb-start-presets-label, .wb-setup .wb-card .wb-hint { font-size: 13px; color: var(--wb-color-text-secondary); line-height: 17px; }
 .wb-setup .wb-card .wb-card-note { font-size: 13px; line-height: 17px; }
 .wb-setup .wb-card .wb-card-head { align-items: center; }
+.wb-setup .wb-card .wb-card-detail, .wb-setup .wb-setup-status, .wb-setup .wb-hint { white-space: normal; overflow: visible; text-overflow: clip; line-height: 18px; }
+.wb-setup .wb-card-opts { gap: 4px; }
+.wb-setup .wb-inputs .wb-row { min-height: 32px; height: auto; gap: 8px; padding: 4px 8px 4px 0; }
+.wb-setup .wb-inputs .wb-key { width: 36%; white-space: normal; }
+.wb-setup .wb-inputs .wb-input { flex: 1 1 0; height: 24px; }
+.wb-setup .wb-inputs .wb-btn-mini { width: auto; min-width: 48px; height: 24px; }
+.wb-setup .wb-advanced .wb-title { margin: 8px 0 4px; font-size: 15px; }
+.wb-setup .wb-rule { padding: 2px 8px 2px 0; }
+.wb-setup .wb-setup-head .wb-btn { width: auto; min-height: 28px; padding: 0 12px; }
+@media (min-width: 972px) {
+    .wb-setup .wb-card { width: calc(33.333% - 7px); }
+}
+@media (max-width: 640px) {
+    .wb-setup .wb-card, .wb-setup .wb-inputs .wb-row, .wb-setup .wb-rule { width: 100%; }
+    .wb-setup .wb-setup-status { flex: 1 1 50%; }
+}
 .wb-setup .wb-setup-head .wb-adv-toggle { align-self: center; min-height: 24px; padding: 0 5px; }
 .wb-setup .wb-card .wb-readout { font-size: 14px; line-height: 18px; white-space: normal; }
 .wb-setup .wb-preset { background-color: var(--wb-color-bg-raised); border-color: var(--wb-color-text-tertiary); color: var(--wb-color-text-primary); }

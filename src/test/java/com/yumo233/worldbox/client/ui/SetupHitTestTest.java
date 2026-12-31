@@ -19,6 +19,26 @@ class SetupHitTestTest {
     }
 
     @Test
+    void advancedToggleUsesOnlyPageClickForPhysicalMouse() throws Exception {
+        // 页面在松开时派发 click，Screen 不应在按下或松开时另行提交。
+        for (String method : List.of("mouseClicked", "mouseReleased")) {
+            assertFalse(GameSetupScreen.class.getMethod(method, double.class, double.class, int.class)
+                    .getDeclaringClass() == GameSetupScreen.class);
+        }
+        assertEquals(1, SetupButtons.clickableIds().stream()
+                .filter(SetupButtons.ADVANCED_TOGGLE::equals).count());
+    }
+
+    @Test
+    void advancedButtonTracksVisibleAreaAtGuiScaleThree() {
+        var button = box(SetupButtons.ADVANCED_TOGGLE, 960, 24, 96, 28);
+        var visible = button.clippedTo(264, 30, 1008, 820).toGui(1.25 / 3);
+        assertEquals(SetupButtons.ADVANCED_TOGGLE, SetupHitTest.hit(List.of(visible), 420, 16));
+        assertNull(SetupHitTest.hit(List.of(visible), 420, 11));
+        assertNull(SetupHitTest.hit(List.of(visible), 1008, 38));
+    }
+
+    @Test
     void click_inside_start_button_hits_ui_start() {
         List<SetupHitTest.Box> boxes = List.of(
                 box("ui-start", 100, 20, 96, 24),

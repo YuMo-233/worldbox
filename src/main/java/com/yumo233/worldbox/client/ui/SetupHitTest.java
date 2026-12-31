@@ -6,9 +6,7 @@ import java.util.Locale;
 /**
  * 对局设置界面按钮的命中判定：纯几何，不碰 AUI / Minecraft 类型，纯单测就能钉死。
  *
- * <p>为什么要自己算：AUI 的 click 事件在真机上点按钮不触发（{@code mcadb tap} 走 screen-event 层返回
- * false，玩家真手点也一样），所以 {@link GameSetupScreen} 拿 DOM 包围盒自己判命中，脚本与真人鼠标
- * 走同一份判定（2026-12-08 主人拍板）。</p>
+ * <p>页面的 click 负责真人操作，脚本只提供 GUI 坐标，需要将布局矩形按绘制倍率换算。
  */
 public final class SetupHitTest {
 
@@ -20,6 +18,10 @@ public final class SetupHitTest {
             double x0 = Math.max(x, left), y0 = Math.max(y, top);
             double x1 = Math.min(x + width, left + w), y1 = Math.min(y + height, top + h);
             return x1 <= x0 || y1 <= y0 ? null : new Box(id, x0, y0, x1 - x0, y1 - y0);
+        }
+
+        Box toGui(double scale) {
+            return new Box(id, x * scale, y * scale, width * scale, height * scale);
         }
 
         public boolean contains(double px, double py) {

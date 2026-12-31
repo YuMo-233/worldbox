@@ -92,6 +92,7 @@ public class GameSetupScreen extends ApricityScreen {
         HudResources.ensureExtracted();
         super.init();
         Document linked = getLinkedDocument();
+        if (linked != null) sizePanel(linked);
         if (linked != null && linked != document) {
             document = linked;
             bind(linked);
@@ -106,15 +107,27 @@ public class GameSetupScreen extends ApricityScreen {
         super.tick();
         // 网络线程只往 inbox 塞，这里每 tick 捞一次（AuiHud 也捞，谁先拿到是谁的）。
         GameUiClientState.frame();
-        dumpHitBoxes();
-        if (document == null) {
-            Document linked = getLinkedDocument();
-            if (linked != null) {
-                document = linked;
-                bind(linked);
-            }
+        Document linked = getLinkedDocument();
+        if (linked == null || linked.isDisposed()) return;
+        if (linked != document) {
+            document = linked;
+            sizePanel(linked);
+            bind(linked);
+            painted = "";
         }
         paint();
+        dumpHitBoxes();
+    }
+
+    private void sizePanel(Document doc) {
+        var window = minecraft.getWindow();
+        doc.setViewportZoom(com.yumo233.yumoai.ui.AuiGuiScale.readingZoom(
+                (int) Math.round(window.getGuiScale()), window.getScreenHeight()));
+        Element panel = doc.getElementById("setup");
+        if (panel == null) return;
+        // AUI 对 calc() 形式的 max-height 支持不完整，直接下发布局像素。
+        int height = (int) doc.getViewportSize().height();
+        panel.setInlineStyleProperty("max-height", Math.max(1, height - 24) + "px");
     }
 
     private void bind(Document doc) {
@@ -138,8 +151,10 @@ public class GameSetupScreen extends ApricityScreen {
         }
         // 点到按钮里的文字节点也算（包括折叠箭头），统一往上找到带 id 的那层。
         for (String id : CLICKABLE_IDS) {
-            if (target.closest("#" + id) != null) {
-                activate(id);
+            Element action = target.closest("#" + id);
+            if (action != null) {
+                event.preventDefault();
+                if (!action.isDisabled()) activate(id);
                 return;
             }
         }
@@ -188,8 +203,8 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     /**
-     * 按钮 id → 动作包。命中判定（DOM 事件 / 自算包围盒 / 脚本点击桥）都从这里出去，
-     * 保证三条路发的是同一种包、走同一套服务端校验。
+     * 按钮 id → 动作包。命中判定（DOM 事件 / 脚本点击桥）都从这里出去，
+     * 保证两条路发的是同一种包、走同一套服务端校验。
      */
     private boolean activate(String id) {
         if (document == null || id == null) {
@@ -197,6 +212,8 @@ public class GameSetupScreen extends ApricityScreen {
         }
         if (SetupButtons.ADVANCED_TOGGLE.equals(id)) {
             advancedOpen = !advancedOpen;
+            Element panel = document.getElementById("setup");
+            if (panel != null) panel.setScrollTop(0);
             painted = "";
             paint();
             return true;
@@ -272,21 +289,7 @@ public class GameSetupScreen extends ApricityScreen {
         LOGGER.info("[worldbox] 开局实验预设 {} 已下发 {} 条规则", scene.id(), scene.rules().size());
     }
 
-    // ------------------------------------------------------------------ 点击输入桥（真机安全网）
-
-    /**
-     * 真机上 AUI 自己的 click 分发点不中按钮（{@code mcadb tap} 走 screen-event 层返回 false，
-     * 鼠标手点也一样），所以界面自己拿 DOM 包围盒判命中。真人鼠标走
-     * {@link #mouseClicked}，脚本走 mcadb 的注入钩子，两条都落到 {@link #handleClick}——
-     * 同一个判定，不会出现「脚本点得动、手点不动」。
-     */
-    @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (handleClick(mouseX, mouseY, button)) {
-            return true;
-        }
-        return super.mouseClicked(mouseX, mouseY, button);
-    }
+    // 真人输入只由页面在松开时派发 click。脚本没有页面事件，单独按 GUI 坐标命中。
 
     /** 命中就发动作包并吃掉这次点击；没命中返回 {@code false}，交回 AUI / 原版（输入框等还要用）。 */
     private boolean handleClick(double guiX, double guiY, int button) {
@@ -339,7 +342,12 @@ public class GameSetupScreen extends ApricityScreen {
         if (rect == null) {
             return;
         }
-        boxes.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+        Element panel = document.getElementById("setup");
+        if (panel == null) return;
+        var bounds = panel.getBoundingClientRect();
+        SetupHitTest.Box visible = new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height)
+                .clippedTo(bounds.x, bounds.y, bounds.width, bounds.height);
+        if (visible != null) boxes.add(visible.toGui(document.getViewport().renderScale()));
     }
 
     /**
@@ -458,6 +466,10 @@ public class GameSetupScreen extends ApricityScreen {
         }
         GameUiStatePayload state = GameUiClientState.snapshot();
         if (state == null) {
+            if (painted.isEmpty()) {
+                paintAdvanced();
+                painted = "waiting";
+            }
             return;
         }
         String signature = HudText.language() + "|" + state.phase() + "|" + state.round() + "|" + state.day()
@@ -516,11 +528,10 @@ public class GameSetupScreen extends ApricityScreen {
     private void paintCards(GameUiStatePayload state) {
         boolean can = state.canControl();
         List<String> locked = lockedFields(state);
-        int fontPx = cardFontPx();
         for (SetupPresets.Card card : SetupPresets.CARDS) {
             String raw = fieldValue(state.fields(), card.fieldKey());
             setDetailText(card.fieldKey(),
-                    SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr), fontPx);
+                    SetupPresets.cardDetail(card.fieldKey(), raw));
             boolean enabled = can && !locked.contains(card.fieldKey());
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
@@ -544,13 +555,8 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
-    /**
-     * 卡面那条明细的正文与字号：量宽与画出来必须是同一条译文、同一个字号，所以正文由调用方给、
-     * 字号一律按 {@link SetupPresets#detailFontPxFor} 从卡头可用宽反算。
-     */
-    private void setDetailText(String fieldKey, String detail, int fontPx) {
+    private void setDetailText(String fieldKey, String detail) {
         setText("detail-" + fieldKey, detail);
-        setDetailFont(fieldKey, SetupPresets.detailFontPxFor(SetupPresets.cardTitle(fieldKey), detail, fontPx));
     }
 
     /**
@@ -596,22 +602,20 @@ public class GameSetupScreen extends ApricityScreen {
                     Long.toString(GameDuration.remainingDays(state.day(), days)),
                     Long.toString(GameDuration.remainingMinutes(state.day(), days, speed)));
         }
-        setDetailText("duration", total, cardFontPx());
+        setDetailText("duration", total);
         setText("duration-now", now);
         // AI 宣战卡（item 303）：明细显示当前开关，两个按钮按当前值高亮；可点性与别的卡一样看 canControl。
         // AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，所以正文一律由客户端下发。
         boolean aiWarOn = state.aiCanDeclareWarOnPlayer();
         setDetailText("aiWar", HudText.tr(
-                aiWarOn ? "worldbox.hud.setup.ai_war.state.on" : "worldbox.hud.setup.ai_war.state.off"),
-                cardFontPx());
+                aiWarOn ? "worldbox.hud.setup.ai_war.state.on" : "worldbox.hud.setup.ai_war.state.off"));
         boolean can = state.canControl();
         setPresetStyle("aiWar-on", can, aiWarOn);
         setPresetStyle("aiWar-off", can, !aiWarOn);
         // 默认游戏模式卡（item 364）：明细显示当前选择，两个按钮按当前值高亮；旧存档没有字段时按旁观者。
         boolean creative = "creative".equalsIgnoreCase(fieldValue(state.fields(), "defaultGameMode"));
         setDetailText("gameMode", HudText.tr(creative
-                ? "worldbox.hud.setup.game_mode.creative" : "worldbox.hud.setup.game_mode.spectator"),
-                cardFontPx());
+                ? "worldbox.hud.setup.game_mode.creative" : "worldbox.hud.setup.game_mode.spectator"));
         setPresetStyle("gameMode-spectator", can, !creative);
         setPresetStyle("gameMode-creative", can, creative);
         // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
@@ -620,17 +624,6 @@ public class GameSetupScreen extends ApricityScreen {
             lastDurationNow = now;
             LOGGER.info("[worldbox] 时长卡 总={} 剩={}", total, now);
         }
-    }
-
-    /**
-     * 卡头字号档：与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛，
-     * 小视口 9px、大视口 13px——量宽要跟实际画出来的字号对齐。
-     */
-    private int cardFontPx() {
-        Size viewport = document == null ? null : document.getViewportSize();
-        int height = viewport == null ? 0 : (int) Math.round(viewport.height());
-        return height >= SetupPresets.LARGE_TIER_MIN_HEIGHT
-                ? SetupPresets.LARGE_FONT_PX : SetupPresets.SMALL_FONT_PX;
     }
 
     private void paintRuleLines(GameUiStatePayload state) {
@@ -753,21 +746,6 @@ public class GameSetupScreen extends ApricityScreen {
         String next = text == null ? "" : text;
         if (!next.equals(element.getTextContent())) {
             element.setTextContent(next);
-        }
-    }
-
-    /** 明细的行内字号：量宽用的档必须等于画出来的字号，否则宽窄口径对不上。 */
-    private void setDetailFont(String fieldKey, int detailPx) {
-        setStyle("detail-" + fieldKey, "font-size", detailPx + "px");
-    }
-
-    private void setStyle(String id, String property, String value) {
-        Element element = document == null ? null : document.getElementById(id);
-        if (element == null) {
-            return;
-        }
-        if (!value.equals(element.getInlineStylePropertyValue(property))) {
-            element.setInlineStyleProperty(property, value);
         }
     }
 
