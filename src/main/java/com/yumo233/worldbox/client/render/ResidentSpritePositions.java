@@ -149,7 +149,7 @@ final class ResidentSpritePositions {
 
     private void refreshLive(ClientLevel level, boolean scene) {
         long tick = level.getGameTime();
-        if (tick == liveTick && scene == liveForScene && !(scene && sceneLiveDirty)) return;
+        if (tick == liveTick && scene == liveForScene && !sceneLiveDirty) return;
         liveTick = tick;
         liveForScene = scene;
         sceneLiveDirty = false;

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -17,7 +18,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 
-/** 居民职业帽饰，挂在已经应用姿态的原版玩家头部上。 */
+/** 居民职业帽饰和冠饰，挂在已经应用姿态的原版玩家头部上。 */
 public final class ResidentHeadwear {
 
     private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath(
@@ -26,6 +27,10 @@ public final class ResidentHeadwear {
     private static final int SWATCH_WIDTH = 64;
     private static final int SWATCH_HEIGHT = 16;
     private static final String LAMP_LENS = "lamp_lens";
+    private static final String CROWN = "crown";
+    private static final String DIADEM = "diadem";
+    private static final String CROWN_JEWELS = "crown_jewels";
+    private static final String DIADEM_JEWELS = "diadem_jewels";
 
     // 每行两种材质，每格多留一圈像素，按原版盒体的 UV 布局取色。
     private enum Material {
@@ -37,16 +42,32 @@ public final class ResidentHeadwear {
 
     public ResidentHeadwear() {}
 
+    /** 空头槽时可显示的装饰，士兵头盔由服装层和护甲同时绘制。 */
+    public static boolean hasHeadwear(ResidentDuty duty, ResidentJob job) {
+        return duty != ResidentDuty.CITIZEN || job == ResidentJob.WARRIOR || MODEL.hasChild(job.name());
+    }
+
     public void render(AbstractResident entity, PoseStack pose, MultiBufferSource buffers, int light) {
+        render(entity, pose, buffers, light, -1);
+    }
+
+    void render(AbstractResident entity, PoseStack pose, MultiBufferSource buffers, int light, int jewelColor) {
         ResidentJob job = entity.getJob();
-        String partName = job.name();
+        String partName = switch (entity.getDuty()) {
+            case KING -> CROWN;
+            case LEADER -> DIADEM;
+            default -> job.name();
+        };
         if (!MODEL.hasChild(partName)) {
             return;
         }
 
         VertexConsumer vertices = buffers.getBuffer(RenderType.entityCutout(TEXTURE));
         MODEL.getChild(partName).render(pose, vertices, light, OverlayTexture.NO_OVERLAY);
-        if (job == ResidentJob.MINER) {
+        if (partName.equals(CROWN) || partName.equals(DIADEM)) {
+            String jewels = partName.equals(CROWN) ? CROWN_JEWELS : DIADEM_JEWELS;
+            MODEL.getChild(jewels).render(pose, vertices, light, OverlayTexture.NO_OVERLAY, jewelColor);
+        } else if (job == ResidentJob.MINER) {
             MODEL.getChild(LAMP_LENS).render(pose, vertices, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
         }
     }
@@ -61,6 +82,8 @@ public final class ResidentHeadwear {
         builder(root);
         hunter(root);
         woodcutter(root);
+        diadem(root);
+        crown(root);
         return LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot();
     }
 
@@ -154,6 +177,39 @@ public final class ResidentHeadwear {
         box(cubes, Material.DARK_LEATHER, -4.46F, -7.15F, 1.25F, 0.66F, 2.0F, 3.65F);
         box(cubes, Material.DARK_LEATHER, 4.46F, -7.15F, 1.25F, 0.66F, 2.0F, 3.65F);
         root.addOrReplaceChild(ResidentJob.WOODCUTTER.name(), cubes, PartPose.ZERO);
+    }
+
+    private static void diadem(PartDefinition root) {
+        CubeListBuilder cubes = CubeListBuilder.create();
+        box(cubes, Material.SLATE, 0, -8.15F, 0, 9.55F, 0.95F, 9.55F);
+        box(cubes, Material.BRASS, 0, -8.21F, -4.8F, 7.8F, 0.48F, 0.35F);
+        box(cubes, Material.BRASS, 0, -8.82F, -4.96F, 2.35F, 1.6F, 0.54F);
+        root.addOrReplaceChild(DIADEM, cubes, PartPose.ZERO);
+
+        CubeListBuilder jewel = CubeListBuilder.create();
+        box(jewel, Material.WHITE_CLOTH, 0, -8.5F, -5.29F, 1.04F, 0.85F, 0.25F);
+        root.addOrReplaceChild(DIADEM_JEWELS, jewel, PartPose.ZERO);
+    }
+
+    private static void crown(PartDefinition root) {
+        CubeListBuilder cubes = CubeListBuilder.create();
+        box(cubes, Material.BRASS, 0, -8.7F, 0, 9.75F, 1.25F, 9.75F);
+        box(cubes, Material.WINE_CLOTH, 0, -9.08F, 0, 9.3F, 0.48F, 9.3F);
+        box(cubes, Material.BRASS, 0, -10.85F, -4.62F, 2.6F, 2.5F, 1.0F);
+        box(cubes, Material.BRASS, 0, -11.58F, -4.62F, 1.3F, 0.8F, 0.95F);
+        box(cubes, Material.BRASS, 0, -10.45F, 4.62F, 2.25F, 2.05F, 1.0F);
+        for (int side : new int[] {-1, 1}) {
+            box(cubes, Material.BRASS, side * 4.62F, -10.45F, 0, 1.0F, 2.05F, 2.25F);
+            box(cubes, Material.BRASS, side * 3.65F, -10.25F, -3.95F, 1.72F, 1.92F, 1.72F);
+            box(cubes, Material.BRASS, side * 3.65F, -10.18F, 3.95F, 1.72F, 1.85F, 1.72F);
+        }
+        root.addOrReplaceChild(CROWN, cubes, PartPose.ZERO);
+
+        CubeListBuilder jewels = CubeListBuilder.create();
+        box(jewels, Material.WHITE_CLOTH, 0, -10.28F, -5.19F, 1.5F, 1.32F, 0.3F);
+        box(jewels, Material.WHITE_CLOTH, -2.65F, -8.46F, -4.98F, 0.76F, 0.64F, 0.28F);
+        box(jewels, Material.WHITE_CLOTH, 2.65F, -8.46F, -4.98F, 0.76F, 0.64F, 0.28F);
+        root.addOrReplaceChild(CROWN_JEWELS, jewels, PartPose.ZERO);
     }
 
     private static void brim(CubeListBuilder cubes, Material material, float top, float width, float depth, float height) {

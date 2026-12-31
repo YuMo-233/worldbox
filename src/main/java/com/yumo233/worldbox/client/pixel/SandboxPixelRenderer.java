@@ -33,6 +33,7 @@ import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
+import com.yumo233.worldbox.client.render.ResidentPresentation;
 import com.yumo233.worldbox.client.setup.PlacementOverlay;
 import com.yumo233.worldbox.client.ui.OverviewTilt;
 import com.yumo233.worldbox.client.ui.SimClientState;
@@ -313,10 +314,6 @@ public final class SandboxPixelRenderer {
                     FarSpriteRenderer.frame(event.getCamera(), modelView, layerProjection,
                             artWidth, artHeight, artScale);
                 }
-                // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
-                ResidentRenderer.frame(event.getCamera(), canvasView, layerProjection,
-                        artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
-                        worldLocked ? 1.0f : 0.0f);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
                 RenderSystem.setShaderFogEnd(fogEnd);
@@ -344,14 +341,7 @@ public final class SandboxPixelRenderer {
             }
             ResidentRenderer.clearStats();
         } else {
-            // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
-            // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox debug sprite info 里
-            // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
-            // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
             FarSpriteRenderer.markTreeFrameSkipped();
-            ResidentRenderer.frame(event.getCamera(), canvasView, layerProjection,
-                    artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
-                    worldLocked ? 1.0f : 0.0f);
         }
 
         // ---- 海面：世界锁死画布装不下棋盘外的「回」字海环，直接画进主画面 ----
@@ -362,6 +352,19 @@ public final class SandboxPixelRenderer {
         composite(shader, target, locked, false);
         if (spriteTarget != null) {
             composite(shader, spriteTarget, locked, true);
+        }
+        // 人物最后按屏幕分辨率绘制，读取合成后的地形和建筑深度。最远档仍只画地图点。
+        if (farDots == null) {
+            Matrix4f residentView = modelView;
+            Matrix4f residentProjection = layerProjection;
+            if (locked != null) {
+                residentView = ResidentPresentation.mapView(locked.cameraX(), (float) cameraPos.y, locked.cameraZ(),
+                        locked.yawCos(), locked.yawSin(), locked.upScale(), locked.upShift());
+                residentProjection = new Matrix4f(canvasProjection)
+                        .m00(1.0f / (locked.halfHeight() * locked.aspect())).m11(1.0f / locked.halfHeight());
+            }
+            ResidentRenderer.frame(event.getCamera(), residentView, residentProjection,
+                    main.width, main.height, 1.0f, locked == null ? 0.0f : (float) pixelsPerCell);
         }
         if (farDots != null) {
             // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」

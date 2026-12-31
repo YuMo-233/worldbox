@@ -39,7 +39,8 @@ public final class CreatureEntityService {
     }
 
     static void tick(ServerLevel level) {
-        int cap = Config.SIM_CREATURE_ENTITY_CAP.getAsInt();
+        SimControl sim = SimHost.peek(level.getServer());
+        int cap = sim != null && sim.creatureRosterCap() == 0 ? 0 : Config.SIM_CREATURE_ENTITY_CAP.getAsInt();
         List<SimControl.Point> centers = EntityActivation.centers(level);
         List<CreatureEntity> active = creaturesIn(level);
         if (cap <= 0 || centers.isEmpty()) {
@@ -49,7 +50,6 @@ public final class CreatureEntityService {
             return;
         }
 
-        SimControl sim = SimHost.peek(level.getServer());
         double radius = Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt();
         double keep = radius + EntityActivation.RECYCLE_MARGIN;
         // 旧存档的真身可能在区块重载时回来，按名册编号和稳定顺序去重。

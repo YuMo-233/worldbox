@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import com.yumo233.worldbox.client.render.ResidentMotion.Action;
 import com.yumo233.worldbox.client.render.ResidentMotion.Face;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentJob;
 
 /**
@@ -84,6 +85,7 @@ final class ResidentSpriteArt {
     private final boolean slim, bone, armored, zombie, legacy, hat;
     private final ResidentJob outfit;
     private final Era era;
+    private final ResidentAppearance appearance;
     private int[] pixels;
     private Face face;
     private Action action;
@@ -94,6 +96,11 @@ final class ResidentSpriteArt {
     }
 
     ResidentSpriteArt(int[] skin, boolean slim, boolean bone, boolean zombie, ResidentJob outfit, Era era) {
+        this(skin, slim, bone, zombie, outfit, era, null);
+    }
+
+    ResidentSpriteArt(int[] skin, boolean slim, boolean bone, boolean zombie, ResidentJob outfit, Era era,
+                      ResidentAppearance appearance) {
         if (skin.length != 64 * 32 && skin.length != 64 * 64) throw new IllegalArgumentException("skin");
         this.skin = skin;
         this.legacy = skin.length == 64 * 32;
@@ -104,6 +111,7 @@ final class ResidentSpriteArt {
         this.hat = !legacy || hasLegacyHat(skin);
         this.outfit = outfit;
         this.era = era;
+        this.appearance = bone || zombie || armored ? null : appearance;
     }
 
     private static boolean hasLegacyHat(int[] source) {
@@ -192,18 +200,28 @@ final class ResidentSpriteArt {
             int tx = face == Face.BACK ? 7 - i : i;
             int tu = side == 0 ? tx : side > 0 ? 1 : 6;
             int tv = side == 0 ? (face == Face.BACK ? 3 : 4) : (side > 0 ? i : 7 - i);
-            if (i > 0 && i < 7) dot(ox + i, oy, light(texel(HEAD, Face.FRONT, tu, tv, true), i < 5 ? 62 : 16));
+            if (i > 0 && i < 7) dot(ox + i, oy, light(headTexel(Face.FRONT, tu, tv, true), i < 5 ? 62 : 16));
             for (int j = 0; j < 8; j++) {
                 if (j == 7 && (i == 0 || i == 7)) continue;
                 boolean eye = side > 0 && i >= 5 || side < 0 && i <= 2;
                 int u = eye ? (side > 0 ? i - 5 : i + 5) : side > 0 ? i * 7 / 4 : side < 0 ? (i - 3) * 7 / 4 : i;
-                int color = texel(HEAD, eye ? Face.FRONT : face, u, j, false);
+                int color = headTexel(eye ? Face.FRONT : face, u, j, false);
                 int value = j == 7 ? -85 : i == 7 ? -80 : i == 6 ? -30 : i == 0 || j == 0 ? 33 : 0;
                 if (side != 0 && !eye) value -= 30;
                 if (action == Action.HURT && frame == 0) color = mix(color, 0xffff7151, 92);
                 dot(ox + i, oy + 1 + j, light(color, value));
             }
         }
+    }
+
+    private int headTexel(Face plane, int x, int y, boolean top) {
+        var hairPlane = top ? ResidentHairArt.Plane.TOP : switch (plane) {
+            case FRONT -> ResidentHairArt.Plane.FRONT;
+            case RIGHT -> ResidentHairArt.Plane.RIGHT;
+            case LEFT -> ResidentHairArt.Plane.LEFT;
+            case BACK -> ResidentHairArt.Plane.BACK;
+        };
+        return ResidentHairArt.color(appearance, hairPlane, x, y, texel(HEAD, plane, x, y, top));
     }
 
     private void torso() {

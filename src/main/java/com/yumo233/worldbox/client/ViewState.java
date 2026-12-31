@@ -1,9 +1,12 @@
 package com.yumo233.worldbox.client;
 
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
+import java.util.function.DoubleUnaryOperator;
+
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.sandbox.SandboxParams;
-
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 视角状态机：沙盘里只有「俯瞰段」和「近景段」两个状态。
@@ -14,8 +17,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <ul>
  *   <li>信号：相机相对海平面的高度（{@link SandboxParams#seaLevel()}）。</li>
- *   <li>候选俯瞰：{@code cameraY > sea + 120}；候选近景：{@code cameraY < sea + 80}；
- *       中间 40 格是缓冲带，什么都不算候选（保持原状态）。</li>
+ *   <li>相对高度严格超过配置阈值（默认 120 格）进入俯瞰，严格低于其 2/3 回近景。
+ *       中间是缓冲带，保持原状态。</li>
  *   <li>候选连续挂满 {@code 400 ms} 才真的切（防止上下抖动来回切）。</li>
  *   <li>切换走 {@code 300 ms} 渐变：{@code progress} 0 = 近景、1 = 俯瞰。</li>
  *   <li>渐变中途条件翻回来：从<strong>当前进度</strong>往回走，不跳回起点；停留计时清零。</li>
@@ -62,8 +65,8 @@ public final class ViewState {
      */
     public static volatile boolean MIXIN_ENABLED = !Boolean.getBoolean("worldbox.view.mixin.off");
 
-    private final int overviewAbove;
-    private final int nearBelow;
+    private final DoubleSupplier overviewAbove;
+    private final DoubleUnaryOperator nearBelow;
     private final long dwellMillis;
     private final long fadeMillis;
 
@@ -94,16 +97,23 @@ public final class ViewState {
     private long transitionGeneration;
 
     public ViewState() {
-        this(intProperty("worldbox.view.overviewAbove", SandboxParams.OVERVIEW_ABOVE),
-                intProperty("worldbox.view.nearBelow", 80),
+        this(Config::sandboxEntryThreshold,
                 intProperty("worldbox.view.dwellMillis", 400),
                 intProperty("worldbox.view.fadeMillis", 300));
     }
 
     /** 单测用：阈值与时间都给定，不读系统属性。 */
     public ViewState(int overviewAbove, int nearBelow, long dwellMillis, long fadeMillis) {
-        this.overviewAbove = Math.max(1, overviewAbove);
-        this.nearBelow = Math.max(0, nearBelow);
+        this(() -> Math.max(1, overviewAbove), ignored -> Math.max(0, nearBelow), dwellMillis, fadeMillis);
+    }
+
+    ViewState(DoubleSupplier overviewAbove, long dwellMillis, long fadeMillis) {
+        this(overviewAbove, entry -> entry * 2.0D / 3.0D, dwellMillis, fadeMillis);
+    }
+
+    private ViewState(DoubleSupplier overviewAbove, DoubleUnaryOperator nearBelow, long dwellMillis, long fadeMillis) {
+        this.overviewAbove = overviewAbove;
+        this.nearBelow = nearBelow;
         this.dwellMillis = Math.max(0L, dwellMillis);
         this.fadeMillis = Math.max(1L, fadeMillis);
     }
@@ -130,7 +140,7 @@ public final class ViewState {
             return;
         }
 
-        Phase raw = forced != null ? forced : rawPhase(relative);
+        Phase raw = forced != null ? forced : phaseAtHeight(relative);
 
         if (transitioning) {
             advanceFade(nowMillis);
@@ -176,11 +186,12 @@ public final class ViewState {
     }
 
     /** 相机相对海平面高度 → 候选状态；缓冲带返回 {@code null}（保持原状态）。 */
-    private Phase rawPhase(double relative) {
-        if (relative > overviewAbove) {
+    public Phase phaseAtHeight(double relative) {
+        double entry = overviewAbove();
+        if (relative > entry) {
             return Phase.OVERVIEW;
         }
-        if (relative < nearBelow) {
+        if (relative < nearBelow.applyAsDouble(entry)) {
             return Phase.NEAR;
         }
         return null;
@@ -188,9 +199,9 @@ public final class ViewState {
 
     /** 进世界 / 传送回来：按当前高度直接定状态，不播渐变。 */
     private void initialize(double relative) {
-        Phase guess = forced != null ? forced : (relative > (overviewAbove + nearBelow) * 0.5 ? Phase.OVERVIEW : Phase.NEAR);
-        phase = guess;
-        progress = guess == Phase.OVERVIEW ? 1.0f : 0.0f;
+        Phase initial = forced != null ? forced : phaseAtHeight(relative);
+        phase = initial == Phase.OVERVIEW ? Phase.OVERVIEW : Phase.NEAR;
+        progress = phase == Phase.OVERVIEW ? 1.0f : 0.0f;
         transitioning = false;
         fadeFrom = progress;
         fadeTo = progress;
@@ -293,12 +304,12 @@ public final class ViewState {
         return forced;
     }
 
-    public int overviewAbove() {
-        return overviewAbove;
+    public double overviewAbove() {
+        return overviewAbove.getAsDouble();
     }
 
-    public int nearBelow() {
-        return nearBelow;
+    public double nearBelow() {
+        return nearBelow.applyAsDouble(overviewAbove());
     }
 
     public long dwellMillis() {

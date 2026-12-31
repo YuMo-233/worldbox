@@ -151,6 +151,7 @@ public class WorldBoxMod {
         SimHost.setEventSinkFactory(AdvisorEventSink::new);
         // 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：只存实例不取值，Config 是静态注册表，真用到时才现读
         SimHost.setSettings(new ConfigSimSettings());
+        SimHost.setSettleDistanceChanged(SetupSyncService::pushGrid);
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
@@ -178,9 +179,8 @@ public class WorldBoxMod {
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);
 
-        // Register our mod's ModConfigSpec so that FML can create and load the config file for us
+        // 通用项包含服务端模拟参数；客户端规格包含各玩家自己的镜头与画面偏好。
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
-        // 沙盘像素风的缩放系数只在客户端读（服务端注册但不加载）
         modContainer.registerConfig(ModConfig.Type.CLIENT, Config.CLIENT_SPEC);
     }
 

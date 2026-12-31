@@ -24,7 +24,7 @@ import net.minecraft.world.phys.AABB;
  * 居民行为层的实体侧执行器（ADR 0023 决定第 1–5 节）。
  *
  * <p>把纯 Java 的行为决策（{@link SimControl.ResidentBrain} 封装的决策 / 冷却 / IDLE）接到实体上：
- * 每 {@value #DECISION_INTERVAL_TICKS} tick 收集一次状态快照、抽一条行为、执行；两次决策之间只推进
+ * 每 {@value #DECISION_INTERVAL_TICKS} 次目标更新推进当前工作或抽一条行为；两次决策之间只推进
  * IDLE 的位移 / 转身，不做状态轮询（ADR 0018 决定第 7 条）。</p>
  *
  * <p>一次决策只出一条行为；优先级层先于权重；随机源用 {@link SimControl.BehaviourRandom}（世界种子 + 居民 id +
@@ -74,7 +74,7 @@ public class ResidentBehaviourGoal extends Goal {
     private SimControl.Behaviour current;
     private boolean travelling;
     private SimControl.Point destination;
-    private boolean goingToEat;
+    private ResidentWork work;
 
     public ResidentBehaviourGoal(AbstractResident resident) {
         this.resident = resident;
@@ -110,6 +110,9 @@ public class ResidentBehaviourGoal extends Goal {
         resident.dailyRoutine(false);
         this.resident.clearSimDestination();
         this.current = null;
+        this.work = null;
+        this.destination = null;
+        this.travelling = false;
     }
 
     @Override
@@ -127,6 +130,9 @@ public class ResidentBehaviourGoal extends Goal {
 
         // 每 4 tick 做一次决策。
         if (this.tickCounter++ % DECISION_INTERVAL_TICKS == 0) {
+            this.brain.configureIdle(nowTick, Config.IDLE_MOVE_INTERVAL_MIN.getAsInt(),
+                    Config.IDLE_MOVE_INTERVAL_MAX.getAsInt(), Config.IDLE_MOVE_MAX_DISTANCE.getAsInt(),
+                    Config.IDLE_TURN_INTERVAL_MIN.getAsInt(), Config.IDLE_TURN_INTERVAL_MAX.getAsInt());
             decide(serverLevel, nowTick);
         }
 
@@ -139,24 +145,35 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl sim = SimHost.peek(level.getServer());
         LivingEntity threat = nearestThreat(level, sim);
         if (threat != null || resident.hurtTime > 0) {
+            if (work != null) resident.clearSimDestination();
+            work = null;
             resident.interruptConstruction();
             destination = null;
             travelling = false;
         } else if (resident.onSiteDuty()) {
+            work = null;
             destination = null;
             travelling = false;
             return;
         } else if (ConstructionCrew.stepAside(level, resident)) {
+            work = null;
             destination = null;
             travelling = true;
+            return;
+        } else if (work != null) {
+            boolean canContinue = !resident.isSleeping() && !resident.isPassenger()
+                    && (resident.getTarget() == null || !resident.getTarget().isAlive());
+            if (canContinue && work.advance(level, sim, nowTick)) return;
+            work = null;
+            resident.rest(55 + resident.getRandom().nextInt(46));
             return;
         } else if (resident.resting()) {
             return;
         } else if (destination != null && !resident.hasSimTask()) {
             if (resident.distanceToSqr(destination.x(), resident.getY(), destination.z()) < 2.25) {
-                resident.gesture(goingToEat);
-                if (goingToEat) hungerTicks = HUNGER_RESET_TICKS;
-                resident.rest(goingToEat ? 90 : 120 + resident.getRandom().nextInt(101));
+                resident.gesture(true);
+                hungerTicks = HUNGER_RESET_TICKS;
+                resident.rest(90);
                 travelling = false;
                 destination = null;
                 return;
@@ -178,7 +195,7 @@ public class ResidentBehaviourGoal extends Goal {
             return;
         }
         this.brain.markUsed(picked, nowTick);
-        execute(picked, threat, sim, random);
+        execute(level, picked, threat, sim, nowTick, random);
     }
 
     /** 从实体 + 模拟层收集状态快照。 */
@@ -217,8 +234,8 @@ public class ResidentBehaviourGoal extends Goal {
         }
         return VanillaThreats.isThreat(other);
     }
-    private void execute(SimControl.Behaviour behaviour, @Nullable LivingEntity threat, @Nullable SimControl sim,
-                         SimControl.BehaviourRandom random) {
+    private void execute(ServerLevel level, SimControl.Behaviour behaviour, @Nullable LivingEntity threat,
+                         @Nullable SimControl sim, long nowTick, SimControl.BehaviourRandom random) {
         City city = sim == null ? null : sim.city(this.resident.getCityId());
         switch (behaviour) {
             case WANDER -> {
@@ -227,7 +244,7 @@ public class ResidentBehaviourGoal extends Goal {
                 if (city != null && resident.getJob() == ResidentJob.CHILD) {
                     var door = home(sim, city);
                     var yard = station(door);
-                    goTo(yard.x(), yard.z(), WALK_SPEED);
+                    work = ResidentWork.start(level, resident, sim, city, yard, nowTick, random);
                 } else stepRandomly(random);
             }
             case GO_HOME -> {
@@ -238,15 +255,19 @@ public class ResidentBehaviourGoal extends Goal {
             }
             case SEEK_WORK -> {
                 if (city != null) {
-                    destination = station(workplace(sim, city));
-                    goingToEat = false;
-                    goTo(destination.x(), destination.z(), WALK_SPEED);
+                    ResidentJob job = resident.getJob();
+                    if (ResidentWork.hasWork(job)) {
+                        var lookout = job == ResidentJob.HUNTER ? station(huntingGround(city)) : null;
+                        work = ResidentWork.start(level, resident, sim, city, lookout, nowTick, random);
+                    } else {
+                        var station = station(sim.workAnchor(city));
+                        goTo(station.x(), station.z(), WALK_SPEED);
+                    }
                 }
             }
             case EAT -> {
                 if (city != null) {
                     destination = station(sim.foodAnchor(city));
-                    goingToEat = true;
                     goTo(destination.x(), destination.z(), WALK_SPEED);
                 }
             }
@@ -254,25 +275,10 @@ public class ResidentBehaviourGoal extends Goal {
         }
     }
 
-    private SimControl.Point workplace(SimControl sim, City city) {
-        int id = resident.getResidentId();
-        switch (resident.getJob()) {
-            case COOK: return sim.foodAnchor(city);
-            case MAGE: return new SimControl.Point(city.x + 0.5, city.z + 0.5);
-            case FARMER:
-                var plan = com.yumo233.worldbox.build.CityBuilder.planOf(resident.level().getServer(), city.id);
-                if (plan != null && !plan.farmSlots().isEmpty()) {
-                    var field = plan.farmSlots().get(Math.floorMod(id, plan.farmSlots().size()));
-                    return new SimControl.Point(field.minX() + field.width() / 2.0, field.minZ() - 1.5);
-                }
-                break;
-            case HUNTER:
-                double angle = id * 2.39996;
-                double radius = Math.min(20, city.territoryRadius());
-                return new SimControl.Point(city.x + Math.cos(angle) * radius, city.z + Math.sin(angle) * radius);
-            default: break;
-        }
-        return sim.workAnchor(city);
+    private SimControl.Point huntingGround(City city) {
+        double angle = resident.getResidentId() * 2.39996;
+        double radius = Math.min(20, city.territoryRadius());
+        return new SimControl.Point(city.x + Math.cos(angle) * radius, city.z + Math.sin(angle) * radius);
     }
 
     private SimControl.Point home(SimControl sim, City city) {
@@ -369,7 +375,7 @@ public class ResidentBehaviourGoal extends Goal {
         SimControl.BehaviourRandom random = new SimControl.BehaviourRandom(
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
-        if (resident.resting() || resident.hasSimTask() || resident.isSleeping()
+        if (work != null || resident.resting() || resident.hasSimTask() || resident.isSleeping()
                 || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
             float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
@@ -378,7 +384,7 @@ public class ResidentBehaviourGoal extends Goal {
                     resident.getEyeY(), resident.getZ() + Math.cos(angle) * 3, 12, 15);
         }
         // 低频随机位移（几格内的短途寻路）。
-        if (this.brain.shouldStep(nowTick, random)) {
+        if (resident.getJob() != ResidentJob.CHILD && this.brain.shouldStep(nowTick, random)) {
             double tx = this.resident.getX() + this.brain.pendingDx();
             double tz = this.resident.getZ() + this.brain.pendingDz();
             goTo(tx, tz, WALK_SPEED);

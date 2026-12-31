@@ -118,11 +118,16 @@ class FieldLayoutTest {
 
     @Test void entryDoesNotDependOnAnEmptyChunk() {
         SandboxParams params = new SandboxParams(512);
-        assertTrue(params.overviewY(320) > params.seaLevel() + 120);
+        assertTrue(params.overviewY(320) > params.seaLevel() + SandboxParams.OVERVIEW_ABOVE);
         assertEquals(188.0, params.overviewY(192));
-        assertFalse(params.nearEntities(params.overviewY(320)));
+    }
+
+    @Test void serverCoversTheHighestClientEntry() {
+        SandboxParams params = new SandboxParams(512);
+        double maxEyeY = params.seaLevel() + SandboxParams.MAX_ENTRY_THRESHOLD;
+        assertTrue(params.nearEntities(params.overviewY(320)));
+        assertTrue(params.nearEntities(maxEyeY));
+        assertFalse(params.nearEntities(Math.nextUp(maxEyeY)));
         assertFalse(params.nearEntities(Double.NaN));
-        assertTrue(params.nearEntities(params.seaLevel() + 80));
-        assertTrue(params.nearEntities(params.seaLevel() + 120));
     }
 }

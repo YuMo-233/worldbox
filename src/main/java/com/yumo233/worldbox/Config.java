@@ -1,22 +1,19 @@
 package com.yumo233.worldbox;
 
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.event.config.ModConfigEvent;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
-// An example config class. This is not required, but it's a good idea to have one to keep your config organized.
-// Demonstrates how to use Neo's config APIs
 public class Config {
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
-        // ---- 沙盘（WorldBox M1）----
+    // ---- 沙盘（WorldBox M1）----
     // 沙盘边长：只在世界创建时读一次，改这个数字不会重生成已有世界的棋盘。
     public static final ModConfigSpec.IntValue SANDBOX_SIZE = BUILDER
             .comment("沙盘边长（方块），默认 1024 -> 1024x1024 的棋盘。范围 128 ~ 2048。",
                     "Sandbox side length in blocks (default 1024 -> a 1024x1024 board). Range 128 ~ 2048.",
                     "只在新建世界时生效，改大小不会重生成已有世界。",
                     "Only applied when a world is created; changing it does not regenerate existing worlds.")
+            .translation("worldbox.configuration.sandbox.size")
             .defineInRange("sandbox.size", 1024, 128, 2048);
 
     // 上帝工具捏地形的高度夹紧区间（M5）。生成器出来的地表在 40..95 之间（M1 门禁：最高不超过 95），
@@ -24,11 +21,13 @@ public class Config {
     public static final ModConfigSpec.IntValue SANDBOX_MIN_SURFACE_Y = BUILDER
             .comment("上帝工具捏地形允许的最低地表高度（y），默认 40。范围 1 ~ 250。",
                     "Lowest terrain surface height (y) the M5 god tools may sculpt to (default 40).")
+            .translation("worldbox.configuration.sandbox.minSurfaceY")
             .defineInRange("sandbox.minSurfaceY", 40, 1, 250);
 
     public static final ModConfigSpec.IntValue SANDBOX_MAX_SURFACE_Y = BUILDER
             .comment("上帝工具捏地形允许的最高地表高度（y），默认 95（与 M1 生成地形上限一致）。范围 1 ~ 250。",
                     "Highest terrain surface height (y) the M5 god tools may sculpt to (default 95).")
+            .translation("worldbox.configuration.sandbox.maxSurfaceY")
             .defineInRange("sandbox.maxSurfaceY", 95, 1, 250);
 
     // ---- 模拟核心（WorldBox M2，纯数据层）----
@@ -38,30 +37,35 @@ public class Config {
                     "Minimum spacing between cities, in blocks (default 100). Range 20 ~ 500.",
                     "与 SandboxSim 的 MIN/MAX_SETTLE_DISTANCE 一致，改错了建城会被拒。",
                     "Must stay inside SandboxSim.MIN/MAX_SETTLE_DISTANCE or city founding is refused.")
+            .translation("worldbox.configuration.sim.settleMinDistance")
             .defineInRange("sim.settleMinDistance", 100, 20, 500);
 
     // 世界生成时除了玩家部落之外，再放几个野生 AI 王国。0 = 只有你一个部落，方便调试。
     public static final ModConfigSpec.IntValue SIM_AI_POLITIES = BUILDER
             .comment("世界生成时额外放置的野生 AI 王国数量，默认 2。范围 0 ~ 8。0 = 只有玩家部落。",
                     "How many wild AI kingdoms to place at world generation, on top of the player's (default 2). 0 = player only.")
+            .translation("worldbox.configuration.sim.aiPolities")
             .defineInRange("sim.aiPolities", 2, 0, 8);
 
     // 开局每个王国的初始人口。工单要求 15 ~ 25。
     public static final ModConfigSpec.IntValue SIM_START_POPULATION = BUILDER
             .comment("开局每个王国的初始人口，默认 20。范围 1 ~ 500。工单要求 15 ~ 25。",
                     "Starting population of each kingdom's first city (default 20). Range 1 ~ 500.")
+            .translation("worldbox.configuration.sim.startPopulation")
             .defineInRange("sim.startPopulation", 20, 1, 500);
 
     // 科技达到这个值之后粮食产出 +10%。对应 SimRules.TECH_FOOD_THRESHOLD。
     public static final ModConfigSpec.IntValue SIM_TECH_FOOD_THRESHOLD = BUILDER
             .comment("科技达到这个值之后粮食产出 +10%，默认 100。",
                     "Tech level at which food production gains +10% (default 100).")
+            .translation("worldbox.configuration.sim.techFoodThreshold")
             .defineInRange("sim.techFoodThreshold", 100, 1, 10000);
 
     // 军队每天走几格。对应 SimRules.MARCH_SPEED_*。100 格默认城距 → 25 天接敌。
     public static final ModConfigSpec.IntValue SIM_MARCH_SPEED = BUILDER
             .comment("军队每天走几格（格/天），默认 4。范围 1 ~ 16。越大接敌越快。",
                     "How many blocks an army marches per day (default 4). Range 1 ~ 16.")
+            .translation("worldbox.configuration.sim.marchSpeedBlocksPerDay")
             .defineInRange("sim.marchSpeedBlocksPerDay", 4, 1, 16);
 
     // ---- 城市建造（WorldBox M3）----
@@ -74,6 +78,7 @@ public class Config {
                     "Per-tick time budget for placing city blocks, in milliseconds (default 8, range 1-50).",
                     "Remaining blocks are queued for later ticks. A hard cap of 6000 blocks/tick also applies,",
                     "A single setBlock cannot be interrupted, so frames that hit a chunk border can run some tens of ms over.")
+            .translation("worldbox.configuration.build.tickBudgetMillis")
             .defineInRange("build.tickBudgetMillis", 8, 1, 50);
 
     // ---- 沙盘俯瞰段的像素档位（WorldBox item167）----
@@ -84,6 +89,7 @@ public class Config {
                     "近段：画布 = 屏幕分辨率 / 4（一格 4 物理像素），和改动前一致。",
                     "Near band upper bound of the ortho pixel bands: vhh in world blocks (default 240, range 8-2048).",
                     "Near: canvas = screen resolution / 4, i.e. four device pixels per art pixel (unchanged).")
+            .translation("worldbox.configuration.sandbox.pixelBandNearMax")
             .defineInRange("sandbox.pixelBandNearMax", 240.0, 8.0, 2048.0);
 
     public static final ModConfigSpec.DoubleValue PIXEL_BAND_MID_MAX = BUILDER
@@ -92,12 +98,14 @@ public class Config {
                     "最远段：vhh 再往上，同一张世界锁死画布，但精灵不画；一格投影不足 1 屏幕像素时改平滑采样。",
                     "Mid band upper bound (default 400): canvas is world-locked to the map (one pixel per cell), sprites still drawn.",
                     "Far band above it: same world-locked canvas, sprites off, smoothed when one cell projects to less than one screen pixel.")
+            .translation("worldbox.configuration.sandbox.pixelBandMidMax")
             .defineInRange("sandbox.pixelBandMidMax", 400.0, 8.0, 2048.0);
 
     public static final ModConfigSpec.DoubleValue PIXEL_BAND_HYSTERESIS = BUILDER
             .comment("像素档位的相对迟滞带，默认 0.08（8%）。范围 0 ~ 0.5；0 = 不带迟滞，按切点硬切。",
                     "往外走要越过「切点 × (1 + 这个值)」，往回走要低于「切点 × (1 - 这个值)」，相机在切点附近小抖就不会翻档。",
                     "Relative hysteresis band for the pixel bands (default 0.08, range 0-0.5; 0 = hard thresholds).")
+            .translation("worldbox.configuration.sandbox.pixelBandHysteresis")
             .defineInRange("sandbox.pixelBandHysteresis", 0.08, 0.0, 0.5);
 
     // ---- 俯瞰相机视角倾角（Item 423）----
@@ -109,6 +117,7 @@ public class Config {
                     "0 = 正俯（和改动前逐像素一致）；正值 = 抬头，能看到方块侧面/立面，产生立体感。",
                     "Overhead ortho camera tilt: degrees to raise the view from straight-down (default 15, range 0-60).",
                     "0 = straight down (pixel-identical to before); positive = raise. Applies in all overhead pixel bands.")
+            .translation("worldbox.configuration.sandbox.overviewTiltPitch")
             .defineInRange("sandbox.overviewTiltPitch", 15.0, 0.0, 60.0);
 
     public static final ModConfigSpec.DoubleValue OVERVIEW_TILT_YAW = BUILDER
@@ -116,6 +125,7 @@ public class Config {
                     "正 = 从正上方看顺时针（往右），负 = 逆时针（往左）。",
                     "Overhead ortho camera yaw offset from the locked yaw (default -10 = 10 degrees left, range -180..180).",
                     "Positive = clockwise seen from above (right); negative = counter-clockwise (left).")
+            .translation("worldbox.configuration.sandbox.overviewTiltYaw")
             .defineInRange("sandbox.overviewTiltYaw", -10.0, -180.0, 180.0);
 
     // ---- 居民实体层（Item 110 B4 / G211-9）----
@@ -126,6 +136,7 @@ public class Config {
                     "改小：更稳、更省，但近处会有纸片和实体交接时的『人突然冒出来』感。",
                     "Hard cap on materialised resident mobs around players (default 64, range 0-512; 0 = entity layer off).",
                     "Larger means more mobs on screen and more server tick + client render cost; smaller is cheaper but shows pop-in.")
+            .translation("worldbox.configuration.residentEntityCap")
             .defineInRange("residentEntityCap", 64, 0, 512);
 
     public static final ModConfigSpec.IntValue RESIDENT_ENTITY_RADIUS = BUILDER
@@ -134,6 +145,7 @@ public class Config {
                     "改小：近处才实体化，远处只剩纸片轮廓；太小（<32）会让玩家看到头顶纸片和实体穿帮。",
                     "Radius in blocks around a player where residents become real mobs (default 64, range 8-256).",
                     "Recycling uses radius + 4 blocks so mobs do not flicker in and out at the edge.")
+            .translation("worldbox.configuration.residentEntityRadius")
             .defineInRange("residentEntityRadius", 64, 8, 256);
 
     // ---- 野兽层（ADR 0024）----
@@ -143,49 +155,58 @@ public class Config {
                     "改大：世界里能同时存在更多羊与狼；改小：世界更空。强盗袭城的队伍也占这张表。",
                     "Maximum number of creatures in the sim table (default 128, range 0-1024; 0 = creature layer off).",
                     "Larger means more sheep and wolves; smaller means a quieter world.")
+            .translation("worldbox.configuration.sim.creatureRosterCap")
             .defineInRange("sim.creatureRosterCap", 128, 0, 1024);
 
     public static final ModConfigSpec.IntValue SIM_CREATURE_ENTITY_CAP = BUILDER
             .comment("同屏野兽真身上限，默认 48。范围 0 ~ 256；0 = 只跑模拟不画（纯读数验证用）。",
                     "改大：镜头周围真身更多，服务端 tick 与渲染一起变贵；改小：远处只剩位置近似。",
                     "Hard cap on materialised creature mobs around players (default 48, range 0-256; 0 = sim only).")
+            .translation("worldbox.configuration.sim.creatureEntityCap")
             .defineInRange("sim.creatureEntityCap", 48, 0, 256);
 
     public static final ModConfigSpec.IntValue SIM_CREATURE_ENTITY_RADIUS = BUILDER
             .comment("野兽真身的活跃半径（格），默认 64。范围 8 ~ 256；回收半径比它多 4 格，避免边缘反复生灭。",
                     "比居民的 96 格更小：野兽只要「在镜头附近看得见」，远处不需要真身。",
                     "Radius in blocks around a player where creatures become real mobs (default 64, range 8-256).")
+            .translation("worldbox.configuration.sim.creatureEntityRadius")
             .defineInRange("sim.creatureEntityRadius", 64, 8, 256);
 
     public static final ModConfigSpec.IntValue SIM_CREATURE_AI_PERIOD_TICKS = BUILDER
             .comment("野兽个体多久决策一次（tick），默认 8。范围 1 ~ 40。",
                     "改大更省、动作更迟钝；改小更灵敏、开销更高。这是我们的预算，不是任何外部作品的数字。",
                     "How often one creature makes a decision, in ticks (default 8, range 1-40).")
+            .translation("worldbox.configuration.sim.creatureAiPeriodTicks")
             .defineInRange("sim.creatureAiPeriodTicks", 8, 1, 40);
 
     public static final ModConfigSpec.IntValue SIM_CREATURE_RESPAWN_PER_DAY = BUILDER
             .comment("每种野兽每天繁衍与迁入的合计上限，受种群容量限制。默认 2，设 0 停止两者。",
                     "Daily cap per species for births and immigration combined. Zero disables both.")
+            .translation("worldbox.configuration.sim.creatureRespawnPerDay")
             .defineInRange("sim.creatureRespawnPerDay", 2, 0, 32);
 
     public static final ModConfigSpec.BooleanValue SIM_AUTO_DISASTERS = BUILDER
             .comment("自然天灾的默认值，默认关闭。对局设置中的选择优先，手动触发仍可用。",
                     "Default for natural disasters (off). The match setting takes precedence. Manual disasters remain available.")
+            .translation("worldbox.configuration.sim.autoDisasters")
             .define("sim.autoDisasters", com.yumo233.worldbox.sim.SimRules.DISASTER_AUTO_ENABLED);
 
     public static final ModConfigSpec.BooleanValue SIM_BANDIT_RAID_ENABLED = BUILDER
             .comment("强盗袭城开关，默认开。关掉之后只有常驻的羊与狼，世界不会自己发起袭击。",
                     "Whether the bandit raid event can fire (default on).")
+            .translation("worldbox.configuration.sim.banditRaidEnabled")
             .define("sim.banditRaidEnabled", true);
 
     public static final ModConfigSpec.IntValue SIM_BANDIT_RAID_MIN_DAY = BUILDER
             .comment("第一次袭城最早在第几天，默认 30。范围 1 ~ 1000。改小：世界一开局就可能被打。",
                     "Earliest sim day a raid may start (default 30, range 1-1000).")
+            .translation("worldbox.configuration.sim.banditRaidMinDay")
             .defineInRange("sim.banditRaidMinDay", 30, 1, 1000);
 
     public static final ModConfigSpec.IntValue SIM_BANDIT_RAID_INTERVAL_DAYS = BUILDER
             .comment("两次袭城之间的最小间隔（天），默认 60。范围 1 ~ 1000。改大：袭击更稀。",
                     "Minimum days between two raids (default 60, range 1-1000).")
+            .translation("worldbox.configuration.sim.banditRaidIntervalDays")
             .defineInRange("sim.banditRaidIntervalDays", 60, 1, 1000);
 
     // ---- 名牌距离淡出（Item 188）----
@@ -197,6 +218,7 @@ public class Config {
                     "只在近景（透视）段生效；沙盘俯瞰段不衰减。",
                     "Distance where nameplates start fading out, in blocks (default 60, range 8-512).",
                     "Plates closer than this are fully opaque; only applies to the near (perspective) view.")
+            .translation("worldbox.configuration.nameplateFadeNearBlocks")
             .defineInRange("nameplateFadeNearBlocks", 60.0, 8.0, 512.0);
 
     public static final ModConfigSpec.DoubleValue NAMEPLATE_FADE_FAR_BLOCKS = BUILDER
@@ -204,11 +226,13 @@ public class Config {
                     "从 nameplateFadeNearBlocks 到这里线性变虚，到这里之后恒为 nameplateFadeMinAlpha。",
                     "Distance where nameplates reach their minimum opacity, in blocks (default 160, range 8-1600).",
                     "Opacity decreases linearly from nameplateFadeNearBlocks to here, then stays at the minimum.")
+            .translation("worldbox.configuration.nameplateFadeFarBlocks")
             .defineInRange("nameplateFadeFarBlocks", 160.0, 8.0, 1600.0);
 
     public static final ModConfigSpec.DoubleValue NAMEPLATE_FADE_MIN_ALPHA = BUILDER
             .comment("名牌最虚时的透明度，默认 0.25（保留四分之一，不完全消失）。范围 0.05 ~ 1.0；1.0 = 关掉淡出。",
                     "Minimum nameplate opacity (default 0.25, range 0.05-1.0; 1.0 disables fading).")
+            .translation("worldbox.configuration.nameplateFadeMinAlpha")
             .defineInRange("nameplateFadeMinAlpha", 0.25, 0.05, 1.0);
 
     // ---- 居民行为层 IDLE 防站桩（ADR 0023 决定第 3 节）----
@@ -220,12 +244,14 @@ public class Config {
                     "改大更静止、改小更躁动；把上下沿都拉到很大等于关掉位移（转身仍生效）。",
                     "Minimum interval between idle random steps, in ticks (default 60 = 3s, range 1-12000).",
                     "Larger = calmer, smaller = fidgetier; pushing both bounds very high disables stepping (turning still works).")
+            .translation("worldbox.configuration.residentIdle.moveIntervalMinTicks")
             .defineInRange("residentIdle.moveIntervalMinTicks", 60, 1, 12000);
 
     public static final ModConfigSpec.IntValue IDLE_MOVE_INTERVAL_MAX = BUILDER
             .comment("IDLE 随机位移的最长间隔（tick），默认 160（8 秒）。范围 1 ~ 12000，且不小于最短间隔。",
                     "实际间隔在 [最短, 最长] 之间按居民确定性随机取。",
                     "Maximum interval between idle random steps, in ticks (default 160 = 8s, range 1-12000).")
+            .translation("worldbox.configuration.residentIdle.moveIntervalMaxTicks")
             .defineInRange("residentIdle.moveIntervalMaxTicks", 160, 1, 12000);
 
     public static final ModConfigSpec.IntValue IDLE_MOVE_MAX_DISTANCE = BUILDER
@@ -233,6 +259,7 @@ public class Config {
                     "只在这么近的范围内挑目标点，不做寻路；走不到就放弃，等下一个间隔。",
                     "改大：一次挪得更远、更活；改小：只挪一点点。",
                     "Max distance of an idle random step, in blocks (default 4, range 1-32). No pathfinding; give up if blocked.")
+            .translation("worldbox.configuration.residentIdle.moveMaxDistance")
             .defineInRange("residentIdle.moveMaxDistance", 4, 1, 32);
 
     public static final ModConfigSpec.IntValue IDLE_TURN_INTERVAL_MIN = BUILDER
@@ -241,12 +268,14 @@ public class Config {
                     "改大更少转头、改小更频繁转头；关掉位移时这条仍然生效。",
                     "Minimum interval between idle random turns, in ticks (default 80 = 4s, range 1-12000).",
                     "Turning does not depend on moving; it still works when stepping is disabled.")
+            .translation("worldbox.configuration.residentIdle.turnIntervalMinTicks")
             .defineInRange("residentIdle.turnIntervalMinTicks", 80, 1, 12000);
 
     public static final ModConfigSpec.IntValue IDLE_TURN_INTERVAL_MAX = BUILDER
             .comment("IDLE 随机转身的最长间隔（tick），默认 200（10 秒）。范围 1 ~ 12000，且不小于最短间隔。",
                     "实际间隔在 [最短, 最长] 之间按居民确定性随机取。",
                     "Maximum interval between idle random turns, in ticks (default 200 = 10s, range 1-12000).")
+            .translation("worldbox.configuration.residentIdle.turnIntervalMaxTicks")
             .defineInRange("residentIdle.turnIntervalMaxTicks", 200, 1, 12000);
 
     static final ModConfigSpec SPEC = BUILDER.build();
@@ -260,6 +289,7 @@ public class Config {
                     "Sandbox far-layer pixel look: art resolution = window resolution / N, upscaled with nearest-neighbour.",
                     "0 = 跟随视角状态机（近景 1、俯瞰 4，见 specs/worldbox-view-state.md）；1 ~ 6 = 手动固定档位。",
                     "0 = follow the view state machine (1 near, 4 overview); 1-6 pins a fixed scale.")
+            .translation("worldbox.configuration.client.sandboxPixelScale")
             .defineInRange("client.sandboxPixelScale", 0, 0, 6);
 
     // 远景建筑与树的像素精灵层（ADR 0010）：关掉就是改动前的样子（远近都不画精灵）。
@@ -268,6 +298,7 @@ public class Config {
                     "关掉之后远景只剩地形体素：城和树都不画，拍对照图用。",
                     "Sandbox far layer: draw pixel sprites for buildings and trees (ADR 0010).",
                     "When off, the far layer shows terrain voxels only; useful for before/after shots.")
+            .translation("worldbox.configuration.client.farSprites")
             .define("client.farSprites", true);
 
     // 光影包启用时国界 / 领土填色改走屏幕层（Item 384 Phase D）。
@@ -277,12 +308,38 @@ public class Config {
                     "关掉 = 回到旧世界层画法：光影下只剩黑线、不填色，拍对照帧用。",
                     "Draw territory borders and fill in screen space while an Iris shaderpack is active (default on).",
                     "When off, the legacy world-layer path is used (black lines, no fill under a shaderpack).")
+            .translation("worldbox.configuration.client.irisTerritoryScreenSpace")
             .define("client.irisTerritoryScreenSpace", true);
 
     public static final ModConfigSpec.BooleanValue SANDBOX_DAYLIGHT_CYCLE = CLIENT_BUILDER
             .comment("仅本机沙盘画面。关闭时固定正午，开启时跟随世界昼夜，不改变世界时间或沙盘日期。",
                     "Local sandbox lighting only. Follow the world sun when enabled, otherwise show noon.")
+            .translation("worldbox.configuration.client.sandboxDaylightCycle")
             .define("client.sandboxDaylightCycle", false);
 
+    private static final double DEFAULT_CAMERA_SCROLL_SPEED = 1.0;
+    private static final double DEFAULT_SANDBOX_ENTRY_THRESHOLD = SandboxParams.OVERVIEW_ABOVE;
+
+    private static final ModConfigSpec.DoubleValue CAMERA_SCROLL_SPEED = CLIENT_BUILDER
+            .comment("相机滚轮缩放速度倍率，默认 1.0。范围 0.1 ~ 10.0。",
+                    "Camera scroll zoom speed multiplier (default 1.0, range 0.1-10.0).")
+            .translation("worldbox.configuration.cameraScrollSpeed")
+            .defineInRange("cameraScrollSpeed", DEFAULT_CAMERA_SCROLL_SPEED, 0.1, 10.0);
+
+    private static final ModConfigSpec.DoubleValue SANDBOX_ENTRY_THRESHOLD = CLIENT_BUILDER
+            .comment("相机眼高超出海平面多少格时切入沙盘俯瞰，默认 120。范围 2 ~ 256。",
+                    "Camera eye height above sea level, in blocks, required to enter the sandbox overview (default 120, range 2-256).")
+            .translation("worldbox.configuration.sandboxEntryThreshold")
+            .defineInRange("sandboxEntryThreshold", DEFAULT_SANDBOX_ENTRY_THRESHOLD, 2.0,
+                    SandboxParams.MAX_ENTRY_THRESHOLD);
+
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
+
+    public static double cameraScrollSpeed() {
+        return CLIENT_SPEC.isLoaded() ? CAMERA_SCROLL_SPEED.get() : DEFAULT_CAMERA_SCROLL_SPEED;
+    }
+
+    public static double sandboxEntryThreshold() {
+        return CLIENT_SPEC.isLoaded() ? SANDBOX_ENTRY_THRESHOLD.get() : DEFAULT_SANDBOX_ENTRY_THRESHOLD;
+    }
 }

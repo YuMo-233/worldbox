@@ -13,10 +13,14 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
@@ -28,10 +32,8 @@ import org.slf4j.Logger;
  *
  * <p>分工：</p>
  * <ul>
- *   <li><b>滚轮</b>：<b>只在俯瞰段</b>归相机，只改相机高度、不动 fov。往上滚 = 降低（靠近放大），
- *       往下滚 = 抬高（拉远）。近景段整段交还原版（滚轮切手持物），回俯瞰靠飞高跨过段阈值
- *       —— 这是 Item 315 对 ADR 0016 §1「近景段也用滚轮升降相机」的修订：
- *       那样等于把原版换手持物的两个入口全吃掉。</li>
+ *   <li><b>滚轮</b>：沙盘内的近景和俯瞰都可以滚动相机高度，往上滚降低，往下滚抬高。
+ *       界面和沙盘工具优先接收各自的滚轮输入。</li>
  *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），脱离鼠标（不画准星、不抓鼠标）。</li>
  *   <li><b>近景段</b>：朝向、抓鼠标、左右键<em>完全交还原版</em>；这里只「放锁」，一个 grabMouse 都不发。</li>
  *   <li><b>光标交接</b>：只在段变 OVERVIEW 那一帧放一次光标（{@link MouseHandoff}），
@@ -50,12 +52,8 @@ import org.slf4j.Logger;
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class SandboxCameraController {
 
-    /** 相机最低能降到离海平面多少格（别贴到水面里）。 */
-    public static final double MIN_ABOVE_SEA = 2.0;
-    /** 滚轮一步 = 当前离海平面高度的这个比例。 */
-    private static final double STEP_RATIO = 0.08;
-    /** 滚轮最小步长（贴地时别挪不动）。 */
-    private static final double MIN_STEP = 0.5;
+    /** 相机通常最低能降到离海平面多少格。 */
+    public static final double MIN_ABOVE_SEA = CameraScrollMath.MIN_ABOVE_SEA;
     /** 俯瞰段钉死的俯仰角。 */
     static final float LOCKED_PITCH = 90.0F;
     /** 角度被按回去的日志间隔（防刷屏）。 */
@@ -67,6 +65,8 @@ public final class SandboxCameraController {
     private static ViewState.Phase lastPhase;
     /** 滚轮跨阈值时立刻强制过去的那一段；渐变走完再清掉。 */
     private static ViewState.Phase wheelForced;
+    private static LocalPlayer scrollPlayer;
+    private static double scrollTargetY;
     /** 俯瞰段锁住的 yaw；{@code null} = 现在没锁。 */
     private static final OverviewOrientation ORIENTATION = new OverviewOrientation();
     private static long lastTrapLogMillis;
@@ -148,18 +148,18 @@ public final class SandboxCameraController {
     }
 
     /**
-     * 滚轮：<b>沙盘内且没开界面</b>就归相机，只改高度不改 fov，不分视角段（Item 315 返工）。
+     * 沙盘地图上的滚轮在近景和俯瞰中都改相机高度。
      *
      * <p>方向（ADR 0016 §1，Item 315 保留）：{@code delta > 0}（往上滚）= 相机降低（靠近放大）；
      * {@code delta < 0}（往下滚）= 抬高（拉远）。旧实现是反的，Item 114 拍板对调。</p>
      *
-     * <p>门在 {@link ViewPhaseKeys#cameraWheel}：只有开了界面（或出了沙盘）才不拦也不 cancel，
-     * 滚轮归那个界面 / 原版；近景段同样拦下来调相机高度。</p>
+     * <p>界面、HUD 面板和画笔按各自的规则优先处理滚轮。</p>
      */
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onMouseScrolling(InputEvent.MouseScrollingEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (!ViewPhaseKeys.cameraWheel(ViewPhase.inSandbox(minecraft), minecraft.screen != null)) {
+        LocalPlayer player = minecraft.player;
+        if (player == null || !ViewPhaseKeys.cameraWheel(ViewPhase.inSandbox(minecraft), minecraft.screen != null)) {
             // 开界面 / 出了沙盘：滚轮交界面或原版
             return;
         }
@@ -167,25 +167,50 @@ public final class SandboxCameraController {
         if (delta == 0.0D) {
             return;
         }
-        // HUD 文档本身不接收滚轮。先让最上方的卷轴处理，落在地图上才改相机高度。
-        double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-        double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-        guiX = AuiHud.toLayout(guiX);
-        guiY = AuiHud.toLayout(guiY);
-        if (EndingPanel.scrollWheel(guiX, guiY, delta)
-                || SelectionPanel.scrollWheel(guiX, guiY, delta)
+        if (draggingPanel()) {
+            scrollPlayer = null;
+            event.setCanceled(true);
+            return;
+        }
+        // HUD 文档本身不接收滚轮。先让顶层菜单和卷轴处理，落在地图上才改相机高度。
+        double guiX = GodAim.mouseGuiX(minecraft);
+        double guiY = GodAim.mouseGuiY(minecraft);
+        double layoutX = AuiHud.toLayout(guiX);
+        double layoutY = AuiHud.toLayout(guiY);
+        if (AuiHud.coversSpeedMenu(layoutX, layoutY)
+                || EndingPanel.scrollWheel(layoutX, layoutY, delta)
+                || SelectionPanel.scrollWheel(layoutX, layoutY, delta)
+                || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)
                 || (net.minecraft.client.gui.screens.Screen.hasAltDown() && GodPanel.scrollBrush(delta))) {
+            scrollPlayer = null;
             event.setCanceled(true);
             return;
         }
         // 吞掉滚轮：归相机高度，别让它顺手把快捷栏格子也切了
         event.setCanceled(true);
+        var abilities = player.getAbilities();
+        boolean creative = minecraft.gameMode != null && minecraft.gameMode.getPlayerMode().isCreative();
+        if (ViewPhaseKeys.startCameraFlight(creative, abilities.mayfly, abilities.flying)) {
+            boolean onGround = player.onGround();
+            abilities.flying = true;
+            if (onGround) {
+                player.jumpFromGround();
+            }
+            player.onUpdateAbilities();
+            // 第一次起飞时先离地，避免向下移动立刻触发原版的落地停飞。
+            if (onGround && delta > 0.0D) {
+                scrollPlayer = null;
+                return;
+            }
+        }
         scrollStep(delta > 0.0D ? -1.0D : 1.0D);
     }
 
     // ------------------------------------------------------------------ 滚轮 / 高度
+
+    private static boolean draggingPanel() {
+        return SelectionPanel.isDragging() || EventLogPanel.isDragging() || EventLogPanel.isResizing();
+    }
 
     /**
      * 滚一格相机高度。
@@ -200,32 +225,53 @@ public final class SandboxCameraController {
         }
         int seaLevel = SandboxParams.get().seaLevel();
         double fovY = LiveFov.fovY(minecraft);
-        double eyeY = player.getEyeY();
-        double relative = eyeY - seaLevel;
-        double step = Math.max(MIN_STEP, Math.abs(relative) * STEP_RATIO);
-        double target = clampCameraY(eyeY + Math.signum(direction) * step, seaLevel, fovY);
-        double moved = target - eyeY;
-        if (Math.abs(moved) < 1.0E-6D) {
+        double baseY = scrollPlayer == player ? scrollTargetY : player.getEyeY();
+        double relative = baseY - seaLevel;
+        double step = CameraScrollMath.step(relative, Config.cameraScrollSpeed());
+        double target = clampCameraY(baseY + Math.signum(direction) * step, seaLevel, fovY);
+        if (Math.abs(target - baseY) < 1.0E-6D) {
             LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
                     "滚轮 dir=%.0f 已到边界 相机高度=%.2f 离海平面=%.2f fov=%.2f 视角段=%s",
-                    direction, eyeY, relative, fovY, ViewPhase.describe(minecraft)));
+                    direction, baseY, relative, fovY, ViewPhase.describe(minecraft)));
             return;
         }
-        player.setPos(player.getX(), player.getY() + moved, player.getZ());
+        scrollPlayer = player;
+        scrollTargetY = target;
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "滚轮 dir=%.0f 相机高度=%.2f 离海平面=%.2f 步长=%.2f fov=%.2f 视角段=%s",
+                "滚轮 dir=%.0f 目标高度=%.2f 离海平面=%.2f 步长=%.2f fov=%.2f 视角段=%s",
                 direction, target, target - seaLevel, step, fovY, ViewPhase.describe(minecraft)));
-        feedImmediatePhase(target - seaLevel);
     }
 
-    /** 相机高度的上下界：下界海平面 +2，上界正交半高刷满 2048 时的最大高度。 */
+    /** 每个客户端 tick 推进一步，由玩家原版的位置包同步。 */
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Pre event) {
+        if (scrollPlayer == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        LocalPlayer player = minecraft.player;
+        if (player != scrollPlayer || !ViewPhase.inSandbox(minecraft) || minecraft.screen != null
+                || minecraft.isPaused() || draggingPanel()) {
+            scrollPlayer = null;
+            return;
+        }
+        int seaLevel = SandboxParams.get().seaLevel();
+        double eyeY = player.getEyeY();
+        double targetY = clampCameraY(scrollTargetY, seaLevel, LiveFov.fovY(minecraft));
+        double nextY = CameraScrollMath.advance(eyeY, targetY);
+        double movement = nextY - eyeY;
+        if (Math.abs(movement) >= 1.0E-6D) {
+            player.move(MoverType.SELF, new Vec3(0.0D, movement, 0.0D));
+            feedImmediatePhase(player.getEyeY() - seaLevel);
+        }
+        if (Math.abs(nextY - targetY) < 1.0E-6D || Math.abs(player.getEyeY() - nextY) >= 1.0E-6D) {
+            scrollPlayer = null;
+        }
+    }
+
+    /** 相机高度的下界能越过近景线，上界取正交投影的最大视野。 */
     public static double clampCameraY(double cameraY, int seaLevel, double fovYDegrees) {
-        double min = seaLevel + MIN_ABOVE_SEA;
-        double tanHalf = Math.tan(Math.toRadians(Math.max(1.0D, Math.min(179.0D, fovYDegrees))) * 0.5D);
-        double max = tanHalf > 1.0E-6D
-                ? seaLevel + ProjectionMorph.MAX_HALF_HEIGHT / tanHalf
-                : seaLevel + ProjectionMorph.MAX_HALF_HEIGHT;
-        return Math.max(min, Math.min(max, cameraY));
+        return CameraScrollMath.clampY(cameraY, seaLevel, fovYDegrees, ViewState.get().nearBelow());
     }
 
     /** 俯瞰段每帧把眼睛高度夹回界内（滚轮、传送、别的模组乱改都兜住）。 */
@@ -245,15 +291,8 @@ public final class SandboxCameraController {
      */
     private static void feedImmediatePhase(double relative) {
         ViewState state = ViewState.get();
-        ViewState.Phase wanted;
-        if (relative > state.overviewAbove()) {
-            wanted = ViewState.Phase.OVERVIEW;
-        } else if (relative < state.nearBelow()) {
-            wanted = ViewState.Phase.NEAR;
-        } else {
-            return;
-        }
-        if (wanted == state.phase() && !state.transitioning()) {
+        ViewState.Phase wanted = state.phaseAtHeight(relative);
+        if (wanted == null || wanted == state.forced() || (wanted == state.phase() && !state.transitioning())) {
             return;
         }
         state.force(wanted);
@@ -391,6 +430,7 @@ public final class SandboxCameraController {
 
     /** 离开沙盘：朝向还回去、滚轮的强制撤掉（鼠标交还原版）。 */
     private static void leaveSandbox(Minecraft minecraft) {
+        scrollPlayer = null;
         if (ORIENTATION.isLocked()) {
             OverviewOrientation.Saved saved = ORIENTATION.saved();
             ORIENTATION.clear();

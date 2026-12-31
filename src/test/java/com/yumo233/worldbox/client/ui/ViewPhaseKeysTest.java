@@ -38,6 +38,14 @@ class ViewPhaseKeysTest {
     }
 
     @Test
+    void onlyCreativePlayersWithAvailableFlightAutoStart() {
+        assertTrue(ViewPhaseKeys.startCameraFlight(true, true, false));
+        assertFalse(ViewPhaseKeys.startCameraFlight(false, true, false));
+        assertFalse(ViewPhaseKeys.startCameraFlight(true, false, false));
+        assertFalse(ViewPhaseKeys.startCameraFlight(true, true, true));
+    }
+
+    @Test
     @DisplayName("真值表逐条：只有「沙盘 + 没界面」这一格是 true")
     void truthTable() {
         int taken = 0;

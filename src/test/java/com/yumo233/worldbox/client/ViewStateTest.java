@@ -53,11 +53,41 @@ class ViewStateTest {
         assertFalse(view.transitioning(), "换维度/进世界不许带着上一次的渐变");
         assertFalse(ViewState.HIDE_REAL_BLOCKS, "不在沙盘里，mixin 开关必须是关的");
 
-        // 落在缓冲带（相对 94）时也按「高于中点算俯瞰」定初始态，不来回抖
+        // 首帧在缓冲带高端也先用近景，直到高度超过入口。
         ViewState buffered = machine();
-        buffered.update(at(94.0), 0L);
-        assertEquals(ViewState.Phase.NEAR, buffered.phase(), "94 没到中点 100，先按近景起");
+        buffered.update(at(119.0), 0L);
+        assertEquals(ViewState.Phase.NEAR, buffered.phase());
         assertEquals(0.0f, buffered.progress(), 1.0e-6f);
+    }
+
+    @Test
+    void configuredFractionalEntryAppliesOnTheFirstFrameAndAfterReload() {
+        double[] entry = {120.5D};
+        ViewState view = new ViewState(() -> entry[0], 400L, 300L);
+        view.update(at(120.5D), 0L);
+        assertEquals(ViewState.Phase.NEAR, view.phase());
+        assertNull(view.phaseAtHeight(120.5D));
+        assertEquals(ViewState.Phase.OVERVIEW, view.phaseAtHeight(120.51D));
+
+        entry[0] = 119.25D;
+        view.update(at(120.5D), 1L);
+        assertEquals(ViewState.Phase.OVERVIEW, view.candidate());
+        assertNull(view.phaseAtHeight(79.5D));
+        assertEquals(ViewState.Phase.NEAR, view.phaseAtHeight(79.49D));
+
+        view.forget();
+        view.update(at(120.5D), 2L);
+        assertEquals(ViewState.Phase.OVERVIEW, view.phase());
+        assertFalse(view.transitioning());
+    }
+
+    @Test
+    void minimumEntryKeepsAReachableExitBelowIt() {
+        ViewState view = new ViewState(() -> 2.0D, 400L, 300L);
+        assertEquals(4.0D / 3.0D, view.nearBelow());
+        assertEquals(ViewState.Phase.NEAR, view.phaseAtHeight(1.0D));
+        assertNull(view.phaseAtHeight(1.5D));
+        assertEquals(ViewState.Phase.OVERVIEW, view.phaseAtHeight(2.01D));
     }
 
     /** G40 第一条：候选俯瞰要连续挂 400 ms 才切，399 ms 还不动。 */
@@ -320,9 +350,9 @@ class ViewStateTest {
         view.force(ViewState.Phase.OVERVIEW);
         view.forget();
 
-        // 缓冲带（相对 94）上 force 失效：交给高度判定，低于中点 100 就按近景起
-        view.update(at(94.0), 100L);
-        assertEquals(ViewState.Phase.NEAR, view.phase(), "缓冲带按中点判，不该被上一次的 forced 拉成俯瞰");
+        // 清除强制后，缓冲带未超过入口阈值，首帧使用近景。
+        view.update(at(119.0), 100L);
+        assertEquals(ViewState.Phase.NEAR, view.phase());
         assertNull(view.forced());
     }
 

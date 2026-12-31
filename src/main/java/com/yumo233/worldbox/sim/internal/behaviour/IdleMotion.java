@@ -18,13 +18,13 @@ package com.yumo233.worldbox.sim.internal.behaviour;
 public final class IdleMotion {
 
     /** 位移间隔上下沿（tick）。 */
-    private final int moveIntervalMin;
-    private final int moveIntervalMax;
+    private int moveIntervalMin;
+    private int moveIntervalMax;
     /** 位移最大距离（格）。 */
-    private final int moveMaxDistance;
+    private int moveMaxDistance;
     /** 转身间隔上下沿（tick）。 */
-    private final int turnIntervalMin;
-    private final int turnIntervalMax;
+    private int turnIntervalMin;
+    private int turnIntervalMax;
 
     private long nextMoveTick;
     private long nextTurnTick;
@@ -36,16 +36,27 @@ public final class IdleMotion {
 
     public IdleMotion(int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
                       int turnIntervalMin, int turnIntervalMax) {
-        // 防呆：上下沿写反了就交换，别让间隔算出负数。
-        this.moveIntervalMin = Math.max(1, Math.min(moveIntervalMin, moveIntervalMax));
-        this.moveIntervalMax = Math.max(this.moveIntervalMin, Math.max(moveIntervalMin, moveIntervalMax));
+        configure(0, moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
+    }
+
+    /** 间隔调整后从当前 tick 重排下一次动作，位移和转身独立计时。 */
+    public void configure(long nowTick, int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
+                          int turnIntervalMin, int turnIntervalMax) {
+        int moveMin = Math.max(1, Math.min(moveIntervalMin, moveIntervalMax));
+        int moveMax = Math.max(moveMin, Math.max(moveIntervalMin, moveIntervalMax));
+        if (this.moveIntervalMin != moveMin || this.moveIntervalMax != moveMax) {
+            this.moveIntervalMin = moveMin;
+            this.moveIntervalMax = moveMax;
+            this.nextMoveTick = nowTick + moveMin;
+        }
         this.moveMaxDistance = Math.max(1, moveMaxDistance);
-        this.turnIntervalMin = Math.max(1, Math.min(turnIntervalMin, turnIntervalMax));
-        this.turnIntervalMax = Math.max(this.turnIntervalMin, Math.max(turnIntervalMin, turnIntervalMax));
-        // 第一次位移 / 转身都要等满一个最短间隔才触发，不能在第 0 tick 立刻动
-        // （否则「把间隔拉到很大」也拦不住开局那一下，关位移就关不干净）。
-        this.nextMoveTick = this.moveIntervalMin;
-        this.nextTurnTick = this.turnIntervalMin;
+        int turnMin = Math.max(1, Math.min(turnIntervalMin, turnIntervalMax));
+        int turnMax = Math.max(turnMin, Math.max(turnIntervalMin, turnIntervalMax));
+        if (this.turnIntervalMin != turnMin || this.turnIntervalMax != turnMax) {
+            this.turnIntervalMin = turnMin;
+            this.turnIntervalMax = turnMax;
+            this.nextTurnTick = nowTick + turnMin;
+        }
     }
 
     /**

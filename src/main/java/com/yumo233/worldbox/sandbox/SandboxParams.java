@@ -62,14 +62,17 @@ public final class SandboxParams {
         return SEA_LEVEL;
     }
 
-    /** 服务端按玩家眼高释放近景实体，切换中间的缓冲区仍由原版处理。 */
+    /** 相机进入俯瞰段的默认海面相对眼高。 */
     public static final int OVERVIEW_ABOVE = 120;
+    /** 客户端允许配置的最高入口，服务端实体覆盖到这一高度。 */
+    public static final double MAX_ENTRY_THRESHOLD = 256.0;
 
     public boolean nearEntities(double eyeY) {
-        return Double.isFinite(eyeY) && eyeY <= seaLevel() + OVERVIEW_ABOVE;
+        // 每个玩家可独立调整镜头入口。服务端按共同上限筛选激活中心。
+        return Double.isFinite(eyeY) && eyeY <= seaLevel() + MAX_ENTRY_THRESHOLD;
     }
 
-    /** 初次传送时高度图可能还为空。使用海平面以上的俯瞰高度，落地观察由玩家控制。 */
+    /** 初次传送时高度图可能还为空。入场高度由海平面和维度高度决定。 */
     public double overviewY(int maxBuildHeight) {
         return Math.min(maxBuildHeight - 4.0, seaLevel() + 144.0);
     }

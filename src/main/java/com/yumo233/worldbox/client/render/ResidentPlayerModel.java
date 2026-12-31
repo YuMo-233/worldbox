@@ -5,6 +5,7 @@ import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.HumanoidArm;
 
 /** 保留原版步态、皮肤 UV 和盔甲姿势，只叠加身体重心与真正发生的动作。 */
 final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
@@ -16,25 +17,37 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         rightSleeve.copyFrom(rightArm);
         leftSleeve.copyFrom(leftArm);
         jacket.copyFrom(body);
+        rightPants.copyFrom(rightLeg);
+        leftPants.copyFrom(leftLeg);
     }
 
     static void gesture(HumanoidModel<AbstractResident> pose, AbstractResident e, float stride, float speed, float age) {
         pose.body.zRot = 0;
-        if (e.isSleeping() || e.isPassenger() || e.isSwimming() || e.isFallFlying() || e.swinging) return;
+        if (ResidentWorkPose.isBlocked(e)) return;
         float walk = Mth.clamp(speed, 0, 1);
         float clock = age + (e.getResidentId() & 31) * 4.7F;
         float meal = envelope(e.mealAge(age), 28) * (1 - walk);
-        float work = envelope(e.workAge(age), 22) * (1 - walk);
         float chew = Mth.sin(clock * 0.94F) * meal;
-        float stroke = (0.5F - 0.5F * Mth.cos(e.workAge(age) * 0.63F)) * work;
+        float workAge = e.workAge(age);
+        ResidentWorkPose work = ResidentWorkPose.NONE;
+        if (workAge >= 0 && workAge < ResidentWorkPose.MAX_TICKS) {
+            work = ResidentWorkPose.forTask(e.getJob(), e.getMainHandItem());
+        }
+        if (e.swinging && !work.active(workAge)) return;
+
         pose.body.zRot = Mth.sin(stride * 0.6662F) * walk * 0.045F;
-        pose.body.xRot += walk * 0.08F + work * 0.09F + stroke * 0.15F;
+        pose.body.xRot += walk * 0.08F;
         pose.head.xRot += 0.012F * Mth.sin(clock * 0.10F) * (1 - walk)
-                + 0.24F * meal + 0.045F * chew + 0.23F * work + stroke * 0.08F;
-        pose.rightArm.xRot -= meal * 1.93F + chew * 0.07F + 1.44F * work - 0.85F * stroke;
-        pose.rightArm.yRot -= 0.52F * meal + 0.20F * work;
-        pose.leftArm.xRot -= 0.72F * meal + 0.49F * work;
-        pose.leftArm.yRot += 0.30F * meal;
+                + 0.24F * meal + 0.045F * chew;
+        boolean left = e.getMainArm() == HumanoidArm.LEFT;
+        ModelPart main = left ? pose.leftArm : pose.rightArm;
+        ModelPart off = left ? pose.rightArm : pose.leftArm;
+        float side = left ? -1F : 1F;
+        main.xRot -= meal * 1.93F + chew * 0.07F;
+        main.yRot -= side * 0.52F * meal;
+        off.xRot -= 0.72F * meal;
+        off.yRot += side * 0.30F * meal;
+        work.apply(pose, main, off, side, workAge, walk, meal);
         pose.hat.copyFrom(pose.head);
     }
 

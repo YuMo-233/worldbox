@@ -1,0 +1,229 @@
+package com.yumo233.worldbox.entity;
+
+import java.util.List;
+
+import org.jetbrains.annotations.Nullable;
+
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.ResidentJob;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimRules;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+
+/** 一次近景工作或玩耍。只在行为层决策点推进，威胁或施工可以随时接管。 */
+final class ResidentWork {
+    private static final double HUNT_SEARCH = 18;
+    private static final double HUNT_AIM_RANGE_SQ = 5 * 5;
+    private static final double HUNT_RELEASE_RANGE_SQ = 8 * 8;
+    private static final int WORK_TIMEOUT = 320;
+    private static final int ACTION_WINDUP = 12;
+
+    private final AbstractResident worker;
+    private final ResidentJob job;
+    private final int cityId;
+    private final long deadline;
+    private ResidentWorksites.Site site;
+    private SimControl.Point destination;
+    private CreatureEntity prey;
+    private long nextPursuit;
+    private long actionAt;
+
+    private ResidentWork(AbstractResident worker, City city, long now) {
+        this.worker = worker;
+        this.job = worker.getJob();
+        this.cityId = city.id;
+        this.deadline = now + WORK_TIMEOUT;
+    }
+
+    @Nullable
+    static ResidentWork start(ServerLevel level, AbstractResident worker, SimControl sim, City city,
+                              SimControl.Point lookout, long now, SimControl.BehaviourRandom random) {
+        ResidentWork work = new ResidentWork(worker, city, now);
+        switch (work.job) {
+            case HUNTER -> {
+                work.prey = work.findPrey(level, sim, city);
+                if (work.prey == null) work.walkTo(lookout);
+                return work;
+            }
+            case CHILD -> {
+                work.walkTo(lookout);
+                return work;
+            }
+            case FARMER -> {
+                var plan = CityBuilder.planOf(level.getServer(), city.id);
+                if (plan == null) return null;
+                work.site = ResidentWorksites.farm(level, plan, worker, random.nextInt(4096));
+            }
+            case COOK -> {
+                if (!ResidentWorksites.hasCookingGrain(city)) return null;
+                work.site = ResidentWorksites.hearth(level, city, worker.getResidentId(), true);
+            }
+            case MAGE -> work.site = ResidentWorksites.hearth(level, city, worker.getResidentId(), false);
+            default -> { return null; }
+        }
+        if (work.site == null) return null;
+        worker.setWorkDestination(work.site.feet());
+        return work;
+    }
+
+    static boolean hasWork(ResidentJob job) {
+        return job == ResidentJob.HUNTER || job == ResidentJob.FARMER || job == ResidentJob.COOK || job == ResidentJob.MAGE;
+    }
+
+    /** 返回是否仍占用行为目标。完成、寻路失败和过期都由调用方收回导航。 */
+    boolean advance(ServerLevel level, @Nullable SimControl sim, long now) {
+        if (sim == null || worker.getCityId() != cityId || worker.getJob() != job || now >= deadline) return false;
+        City city = sim.city(cityId);
+        if (city == null) return false;
+        return switch (job) {
+            case HUNTER -> hunt(level, sim, city, now);
+            case CHILD -> play(level, now);
+            default -> workAtSite(level, city, now);
+        };
+    }
+
+    private boolean workAtSite(ServerLevel level, City city, long now) {
+        BlockPos feet = site.feet();
+        if (worker.hasSimTask()) return true;
+        if (!worker.onGround() || worker.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) > 1
+                || !ResidentWorksites.standable(level, feet)) return false;
+        BlockPos focus = site.focus();
+        if (job == ResidentJob.FARMER && !ResidentWorksites.canHarvest(level, focus)) return false;
+        if (job == ResidentJob.MAGE && !ResidentWorksites.hearthPresent(level, focus, false)) return false;
+        lookAt(focus);
+        if (actionAt == 0) {
+            if (job == ResidentJob.COOK && !ResidentWorksites.canCook(level, city, site)) return false;
+            worker.gesture(false);
+            actionAt = now + ACTION_WINDUP;
+            return true;
+        }
+        if (now < actionAt) return true;
+        switch (job) {
+            case FARMER -> ResidentWorksites.harvest(level, focus);
+            case COOK -> ResidentWorksites.cook(level, city, site);
+            case MAGE -> cast(level, city);
+            default -> throw new IllegalStateException("Unexpected resident work: " + job);
+        }
+        return false;
+    }
+
+    private boolean hunt(ServerLevel level, SimControl sim, City city, long now) {
+        if (prey == null) {
+            if (worker.hasSimTask()) return true;
+            if (!arrivedAtDestination()) return false;
+            prey = findPrey(level, sim, city);
+            if (prey == null) return false;
+        }
+        Creature source = sim.creatureById(prey.getCreatureId());
+        double distance = worker.distanceToSqr(prey);
+        if (source == null || source.health <= 0 || !prey.isAlive() || prey.level() != level || !prey.represents(source)
+                || distance > HUNT_SEARCH * HUNT_SEARCH || !inHuntingGround(city, prey)) return false;
+        if (actionAt != 0) {
+            if (distance > HUNT_RELEASE_RANGE_SQ || !worker.hasLineOfSight(prey)) return false;
+            worker.getLookControl().setLookAt(prey);
+            if (now < actionAt) return true;
+            shoot(level, sim, city, source);
+            return false;
+        }
+        if (distance <= HUNT_AIM_RANGE_SQ && worker.onGround() && worker.hasLineOfSight(prey)) {
+            worker.clearSimDestination();
+            worker.getLookControl().setLookAt(prey);
+            worker.gesture(false);
+            actionAt = now + ACTION_WINDUP;
+        } else if (now >= nextPursuit) {
+            worker.setSimDestination(prey.getX(), prey.getZ(), List.of(), 1.35);
+            nextPursuit = now + 12;
+        }
+        return true;
+    }
+
+    @Nullable
+    private CreatureEntity findPrey(ServerLevel level, SimControl sim, City city) {
+        CreatureEntity nearest = null;
+        double best = HUNT_SEARCH * HUNT_SEARCH;
+        for (CreatureEntity candidate : level.getEntitiesOfClass(CreatureEntity.class,
+                worker.getBoundingBox().inflate(HUNT_SEARCH, 5, HUNT_SEARCH),
+                beast -> beast.isAlive() && beast.getSpecies() == CreatureSpecies.SHEEP && inHuntingGround(city, beast)
+                        && beast.represents(sim.creatureById(beast.getCreatureId())))) {
+            double distance = worker.distanceToSqr(candidate);
+            if (distance < best) {
+                nearest = candidate;
+                best = distance;
+            }
+        }
+        return nearest;
+    }
+
+    private static boolean inHuntingGround(City city, CreatureEntity beast) {
+        double range = city.territoryRadius() + HUNT_SEARCH;
+        return beast.distanceToSqr(city.x + 0.5, beast.getY(), city.z + 0.5) <= range * range;
+    }
+
+    private void shoot(ServerLevel level, SimControl sim, City city, Creature source) {
+        level.playSound(null, worker.blockPosition(), SoundEvents.ARROW_SHOOT, SoundSource.NEUTRAL, 0.7F, 1.2F);
+        // 射击只结算视线内锁定的猎物，不把额外的箭实体留在地图上。
+        float before = Math.min(source.health, prey.getHealth());
+        prey.setHealth(before);
+        if (!prey.hurt(level.damageSources().mobAttack(worker), 8)) return;
+        source.health = Math.max(0, prey.getHealth());
+        level.sendParticles(ParticleTypes.CRIT, prey.getX(), prey.getY() + 0.6, prey.getZ(),
+                6, 0.2, 0.2, 0.2, 0.06);
+        if (!prey.isAlive() && sim.removeCreature(source.id, "hunted")) {
+            long limit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
+            if (city.food < limit && city.food < Integer.MAX_VALUE) city.food++;
+        }
+    }
+
+    private void cast(ServerLevel level, City city) {
+        var center = worker.position().add(0, 0.8, 0);
+        level.sendParticles(ParticleTypes.ENCHANT, center.x, center.y, center.z, 24, 1.1, 0.45, 1.1, 0.3);
+        level.playSound(null, worker.blockPosition(), SoundEvents.EVOKER_CAST_SPELL, SoundSource.NEUTRAL, 0.45F, 1.35F);
+        AbstractResident lowest = worker;
+        for (AbstractResident other : level.getEntitiesOfClass(AbstractResident.class, worker.getBoundingBox().inflate(5, 2, 5),
+                resident -> resident.isAlive() && resident.getCityId() == city.id)) {
+            if (wounds(other) > wounds(lowest)) lowest = other;
+        }
+        if (wounds(lowest) > 0) {
+            lowest.addEffect(new MobEffectInstance(MobEffects.REGENERATION, 70), worker);
+        }
+    }
+
+    private static float wounds(AbstractResident resident) {
+        return resident.getMaxHealth() - resident.getHealth();
+    }
+
+    private boolean play(ServerLevel level, long now) {
+        if (worker.hasSimTask()) return true;
+        if (actionAt != 0) return now < actionAt;
+        if (!arrivedAtDestination() || !worker.onGround()) return false;
+        worker.gesture(false);
+        worker.getJumpControl().jump();
+        level.sendParticles(ParticleTypes.HAPPY_VILLAGER, worker.getX(), worker.getY() + 0.8, worker.getZ(),
+                4, 0.2, 0.15, 0.2, 0.01);
+        actionAt = now + 20;
+        return true;
+    }
+
+    private void walkTo(SimControl.Point point) {
+        destination = point;
+        worker.setSimDestination(point.x(), point.z(), List.of(), ResidentBehaviourGoal.WALK_SPEED);
+    }
+
+    private boolean arrivedAtDestination() {
+        return worker.distanceToSqr(destination.x(), worker.getY(), destination.z()) <= 2.25;
+    }
+
+    private void lookAt(BlockPos focus) {
+        worker.getLookControl().setLookAt(focus.getX() + 0.5, focus.getY() + 0.5, focus.getZ() + 0.5);
+    }
+}

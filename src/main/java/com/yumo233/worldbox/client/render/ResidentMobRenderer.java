@@ -1,18 +1,20 @@
 package com.yumo233.worldbox.client.render;
 
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
 import com.yumo233.worldbox.sim.ResidentNameplate;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;
-import net.minecraft.client.renderer.entity.layers.ItemInHandLayer;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -49,12 +51,15 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
         regular = getModel();
         slim = profile.usesPlayerSkin() ? new ResidentPlayerModel(context.bakeLayer(ModelLayers.PLAYER_SLIM), true) : regular;
 
-        if (profile.usesPlayerSkin()) this.addLayer(new ResidentOutfitLayer(this));
+        if (profile.usesPlayerSkin()) {
+            addLayer(new ResidentAppearanceLayer(this));
+            addLayer(new ResidentOutfitLayer(this));
+        }
         this.addLayer(new HumanoidArmorLayer<>(this,
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorInner(), false))),
                 new HumanoidModel<>(context.bakeLayer(armorLayer(profile.armorOuter(), true))),
                 context.getModelManager()));
-        this.addLayer(new ItemInHandLayer<>(this, context.getItemInHandRenderer()));
+        addLayer(new ResidentHeldItemLayer(this, context));
     }
 
     /**
@@ -69,6 +74,13 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
             case "skeleton" -> outer ? ModelLayers.SKELETON_OUTER_ARMOR : ModelLayers.SKELETON_INNER_ARMOR;
             default -> outer ? ModelLayers.PLAYER_OUTER_ARMOR : ModelLayers.PLAYER_INNER_ARMOR;
         };
+    }
+
+    @Override
+    public boolean shouldRender(AbstractResident entity, Frustum frustum, double x, double y, double z) {
+        // 俯视近景时按水平距离判定；视锥仍使用实体实际位置。
+        double distanceY = ViewPhase.near(Minecraft.getInstance()) ? entity.getY() : y;
+        return super.shouldRender(entity, frustum, x, distanceY, z);
     }
 
     @Override

@@ -253,8 +253,12 @@ public interface SimControl extends SimView {
     record Point(double x, double z) {
     }
 
-    /** 居民抽样的只读投影：编号 / 所属城 / 职责 / 坐标 / 职业。 */
-    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job) {
+    /** 居民抽样的只读投影，包含远景所需的职业与个体外观。 */
+    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job,
+                       ResidentAppearance appearance) {
+        public ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job) {
+            this(residentId, cityId, duty, x, z, job, ResidentAppearance.founder(residentId));
+        }
     }
 
     /**
@@ -303,7 +307,8 @@ public interface SimControl extends SimView {
         List<ResidentPin> out = new ArrayList<>(spots.size());
         for (SandboxSim.ResidentSpot spot : spots) {
             Resident resident = spot.resident();
-            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z(), resident.job));
+            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z(), resident.job,
+                    resident.appearance));
         }
         return List.copyOf(out);
     }
@@ -616,6 +621,11 @@ public interface SimControl extends SimView {
 
         public void markUsed(Behaviour behaviour, long nowTick) {
             cooldowns.markUsed(behaviour.internal(), nowTick);
+        }
+
+        public void configureIdle(long nowTick, int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
+                                  int turnIntervalMin, int turnIntervalMax) {
+            idle.configure(nowTick, moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
         }
 
         public boolean shouldTurn(long nowTick, BehaviourRandom random) {

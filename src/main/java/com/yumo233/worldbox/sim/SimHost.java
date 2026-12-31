@@ -54,7 +54,46 @@ public final class SimHost {
             ResourceLocation.fromNamespaceAndPath("worldbox", "diplomacy_icons");
 
     /** 每台服务器一份模拟核心。用 IdentityHashMap：服务器对象是唯一身份，不重写 equals。 */
-    private static final Map<MinecraftServer, SandboxSim> SIMS = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, ActiveSim> SIMS = new IdentityHashMap<>();
+
+    private static final class ActiveSim {
+        private final SandboxSim sim;
+        private HotSettings lastSettings;
+
+        private ActiveSim(SandboxSim sim, HotSettings lastSettings) {
+            this.sim = sim;
+            this.lastSettings = lastSettings;
+        }
+    }
+
+    private record CreatureSettings(int rosterCap, int aiPeriodTicks, int respawnPerDay,
+                                    boolean raidEnabled, int raidMinDay, int raidIntervalDays) {
+        private void applyTo(SandboxSim sim) {
+            sim.creatures().configure(rosterCap, aiPeriodTicks, respawnPerDay, raidEnabled, raidMinDay, raidIntervalDays);
+        }
+    }
+
+    private record HotSettings(int settleMinDistance, int techFoodThreshold, int marchSpeed,
+                               boolean autoDisasters, CreatureSettings creatures) {
+        private static HotSettings read(MinecraftServer server) {
+            // GameTest 保留对自动补种、袭城与自然天灾的隔离，避免干扰用例的精确读数。
+            boolean gameTest = server instanceof net.minecraft.gametest.framework.GameTestServer;
+            CreatureSettings creatures = new CreatureSettings(settings.creatureRosterCap(),
+                    settings.creatureAiPeriodTicks(), gameTest ? 0 : settings.creatureRespawnPerDay(),
+                    !gameTest && settings.banditRaidEnabled(), settings.banditRaidMinDay(),
+                    settings.banditRaidIntervalDays());
+            return new HotSettings(settings.settleMinDistance(), settings.techFoodThreshold(),
+                    settings.marchSpeed(), !gameTest && settings.autoDisasters(), creatures);
+        }
+
+        private void initialize(MinecraftServer server, SandboxSim sim) {
+            sim.setSettleMinDistance(settleMinDistance);
+            sim.setTechFoodThreshold(techFoodThreshold);
+            sim.setMarchSpeed(marchSpeed);
+            sim.setAutoDisasterEnabled(configuredAutoDisasters(server, autoDisasters));
+            creatures.applyTo(sim);
+        }
+    }
 
     /**
      * 建高度图的端口实现（ADR 0027 第 2 节 far 行）。
@@ -150,10 +189,16 @@ public final class SimHost {
 
     /** 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：{@code Config} 是静态注册表，一份实例就够，真取值时才现读。 */
     private static SimSettings settings;
+    private static Consumer<MinecraftServer> settleDistanceChanged = server -> {};
 
     /** 注入根目录配置端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setSettings(SimSettings impl) {
         settings = impl;
+    }
+
+    /** 变更建城间距时刷新客户端已经收到的选点栅格。 */
+    public static void setSettleDistanceChanged(Consumer<MinecraftServer> callback) {
+        settleDistanceChanged = callback;
     }
 
     private SimHost() {
@@ -171,7 +216,7 @@ public final class SimHost {
         if (server == null) {
             return null;
         }
-        SandboxSim sim = SIMS.get(server);
+        SandboxSim sim = peek(server);
         if (sim != null) {
             return sim;
         }
@@ -180,14 +225,16 @@ public final class SimHost {
             return null;
         }
         dropGameTestLeftovers(server);
-        sim = restoreOrCreate(server, level);
-        SIMS.put(server, sim);
+        HotSettings hot = HotSettings.read(server);
+        sim = restoreOrCreate(server, level, hot);
+        SIMS.put(server, new ActiveSim(sim, hot));
         return sim;
     }
 
     /** 只看一眼已经建好的模拟核心，不触发初始化（{@code /worldbox info} 用）。 */
     public static SandboxSim peek(MinecraftServer server) {
-        return server == null ? null : SIMS.get(server);
+        ActiveSim active = SIMS.get(server);
+        return active == null ? null : active.sim;
     }
 
     /** 已经为它清过盘上存档的服务器（GameTest 每轮起一台新服务器，WeakHashMap 不会留垃圾）。 */
@@ -222,7 +269,7 @@ public final class SimHost {
      * 之后直接退出世界的话存档就是空的，选点进度只活在内存里，重进时接着摆一个空棋盘
      * 只会让玩家对着空世界发呆 —— 不如重新自动开局，想选点再跑一次 {@code setup start}。</p>
      */
-    private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level) {
+    private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level, HotSettings hot) {
         try {
             SimStore store = storeFactory.apply(server);
             if (store.hasState()) {
@@ -231,8 +278,9 @@ public final class SimHost {
                 if (state.cities.isEmpty() && state.polities.isEmpty()) {
                     LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
                 } else {
-                    SandboxSim sim = shell(level);
+                    SandboxSim sim = shell(level, hot);
                     sim.restoreState(state);
+                    sim.setTechFoodThreshold(hot.techFoodThreshold());
                     if (sim.cities().stream().anyMatch(city -> !city.hasSavedMaterials)) {
                         try {
                             importMaterials.accept(server, sim);
@@ -261,7 +309,7 @@ public final class SimHost {
             // 能到这儿说明是「档读出来了但套不回去」，同样按空存档开局，但日志要写明是退回自动开局。
             LOGGER.warn("[worldbox] 模拟存档恢复失败，本次退回自动开局（新建世界），盘上的旧档见 data/worldbox_sim.dat", e);
         }
-        return create(server, level);
+        return create(level, hot);
     }
 
     private static void storeState(MinecraftServer server, SandboxSim sim) {
@@ -290,39 +338,38 @@ public final class SimHost {
         }
         // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
         eventSinkFactory.apply(server).reset();
-        SandboxSim existing = SIMS.get(server);
+        ActiveSim active = SIMS.get(server);
+        HotSettings hot = HotSettings.read(server);
+        SandboxSim existing = active == null ? null : active.sim;
         int size = environmentFactory.apply(level).size();
         // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
         // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
         if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
             existing.resetToEmpty();
-            existing.setSettleMinDistance(settings.settleMinDistance());
-            existing.setTechFoodThreshold(settings.techFoodThreshold());
-            existing.setMarchSpeed(settings.marchSpeed());
-            existing.setAutoDisasterEnabled(configuredAutoDisasters(server));
+            hot.initialize(server, existing);
+            active.lastSettings = hot;
             return existing;
         }
-        SandboxSim sim = shell(level);
+        SandboxSim sim = shell(level, hot);
         sim.resetToEmpty();
-        SIMS.put(server, sim);
+        SIMS.put(server, new ActiveSim(sim, hot));
         return sim;
     }
 
     /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
-    private static SandboxSim shell(ServerLevel level) {
+    private static SandboxSim shell(ServerLevel level, HotSettings hot) {
         SimEnvironment env = environmentFactory.apply(level);
-        return shellOf(level, deriveSeed(level), env.size(), env.seaLevel());
+        return shellOf(level, deriveSeed(level), env.size(), env.seaLevel(), hot);
     }
 
     /** {@link #shell} 的本体：种子与边长由调用方给，其余照样板配置。 */
-    private static SandboxSim shellOf(ServerLevel level, long seed, int size, int seaLevel) {
+    private static SandboxSim shellOf(ServerLevel level, long seed, int size, int seaLevel, HotSettings hot) {
         // Item 435：真实世界方块探针（寻路避让 + 日结环境危害共用这一份）。
         SimWorldProbe hazardProbe = new LevelHazardProbe(level);
         SimWorldProbes.setActive(hazardProbe);
         SandboxSim sim = new SandboxSim(seed, size, buildTerrain(level, size, seaLevel), hazardProbe);
-        sim.setSettleMinDistance(settings.settleMinDistance());
-        sim.setTechFoodThreshold(settings.techFoodThreshold());
-        sim.setMarchSpeed(settings.marchSpeed());
+        MinecraftServer server = level == null ? null : level.getServer();
+        hot.initialize(server, sim);
         sim.setSpeed(0);
         // 结盟读数（a / b / via / day）走 LOGGER：判据从服务端日志抓这一行分辨联盟是怎么成的。
         sim.setAllianceLog(line -> LOGGER.info("{}", line));
@@ -332,26 +379,7 @@ public final class SimHost {
         sim.setAiCanDeclareWarOnPlayer(aiWarAllowed(level));
         // 天数上限同理（GameRules.maxGameDays，item 302）：开局先灌一次，热改动下面每次推进前再灌。
         sim.setMaxGameDays(maxGameDays(level));
-        // 野兽层（ADR 0024）：表上限 / 决策间隔 / 补种节奏 / 袭城节奏都来自配置，sim 层自己读不到。
-        //
-        // GameTest 里把「自动补种」与「自动袭城」关掉（表上限与决策间隔照配置）。
-        // 理由不是「怕测不过」，而是**别的用例断言的是精确读数**：例如外交那条
-        // diplo_vassal_tribute_persists 把人口设成 1200、断言缴纳日驻军正好 108，
-        // 而城边一头狼咬死一个兵就会变成 107 —— 那是野兽层在正常工作，但会把别人的判据打偏。
-        // 这与本类既有的 dropGameTestLeftovers（GameTest 服务器丢掉盘上旧存档）是同一条隔离思路：
-        // 测试环境不该带着「世界自己会发生的随机事件」去量别的功能。
-        // 野兽层自己的用例不受影响：它们要么用本地 SandboxSim、要么自己往表里放野兽。
-        boolean gameTest = level != null
-                && level.getServer() instanceof net.minecraft.gametest.framework.GameTestServer;
-        sim.creatures().configure(
-                settings.creatureRosterCap(),
-                settings.creatureAiPeriodTicks(),
-                gameTest ? 0 : settings.creatureRespawnPerDay(),
-                !gameTest && settings.banditRaidEnabled(),
-                settings.banditRaidMinDay(),
-                settings.banditRaidIntervalDays());
-        sim.setAutoDisasterEnabled(configuredAutoDisasters(level == null ? null : level.getServer()));
-        if (gameTest) {
+        if (server instanceof net.minecraft.gametest.framework.GameTestServer) {
             LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
         }
         return sim;
@@ -360,14 +388,51 @@ public final class SimHost {
     /** 已加载时返回实际调度状态，首次开局前返回服务端默认值或局内选择。 */
     public static boolean autoDisastersEnabled(MinecraftServer server) {
         SandboxSim sim = peek(server);
-        return sim == null ? configuredAutoDisasters(server) : sim.autoDisasterEnabled();
+        if (sim != null) {
+            return sim.autoDisasterEnabled();
+        }
+        boolean defaultsOn = !(server instanceof net.minecraft.gametest.framework.GameTestServer)
+                && settings.autoDisasters();
+        return configuredAutoDisasters(server, defaultsOn);
     }
 
-    private static boolean configuredAutoDisasters(MinecraftServer server) {
-        // GameTest 缺省关闭，允许用例显式开启并覆盖这一默认行为。
-        boolean configuredDefault = !(server instanceof net.minecraft.gametest.framework.GameTestServer)
-                && settings.autoDisasters();
+    private static boolean configuredAutoDisasters(MinecraftServer server, boolean configuredDefault) {
         return server == null ? configuredDefault : ruleSetFactory.apply(server).autoDisasters(configuredDefault);
+    }
+
+    /** 在服务端主线程只应用真正变化的配置，保留指令和对局规则已经设下的值。 */
+    private static void refreshSettings(MinecraftServer server) {
+        ActiveSim active = SIMS.get(server);
+        HotSettings old = active.lastSettings;
+        HotSettings updated = HotSettings.read(server);
+        if (updated.equals(old)) {
+            return;
+        }
+        SandboxSim sim = active.sim;
+        boolean settleChanged = updated.settleMinDistance() != old.settleMinDistance();
+        boolean marchChanged = updated.marchSpeed() != old.marchSpeed();
+        boolean defaultsApply = (settleChanged || marchChanged) && GameService.phase(server) == GamePhase.IDLE;
+        if (defaultsApply) {
+            if (settleChanged) {
+                sim.setSettleMinDistance(updated.settleMinDistance());
+            }
+            if (marchChanged) {
+                sim.setMarchSpeed(updated.marchSpeed());
+            }
+        }
+        if (updated.techFoodThreshold() != old.techFoodThreshold()) {
+            sim.setTechFoodThreshold(updated.techFoodThreshold());
+        }
+        if (updated.autoDisasters() != old.autoDisasters()) {
+            sim.setAutoDisasterEnabled(configuredAutoDisasters(server, updated.autoDisasters()));
+        }
+        if (!updated.creatures().equals(old.creatures())) {
+            updated.creatures().applyTo(sim);
+        }
+        active.lastSettings = updated;
+        if (defaultsApply && settleChanged) {
+            settleDistanceChanged.accept(server);
+        }
     }
 
     /** 对局规则里的备战期天数；没有服务器时退回模拟层默认值（开局前的默认值由端口实现负责）。 */
@@ -472,7 +537,7 @@ public final class SimHost {
      * 给 CityBuilder 的周期存档点回调用：同一 tick 把模拟和账本对齐写下去。
      */
     public static int saveNowIfLoaded(MinecraftServer server) {
-        SandboxSim sim = SIMS.get(server);
+        SandboxSim sim = peek(server);
         if (sim == null) {
             return -1;
         }
@@ -523,6 +588,7 @@ public final class SimHost {
         if (sim == null) {
             return 0;
         }
+        refreshSettings(server);
         syncDiplomacyRules(server, sim);
         return tickDays(server, sim, days);
     }
@@ -542,6 +608,7 @@ public final class SimHost {
             return 0;
         }
         int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
+        refreshSettings(server);
         syncDiplomacyRules(server, sim);
         int advanced = tickDays(server, sim, immediate);
         if (advanced == immediate && days > immediate
@@ -617,27 +684,29 @@ public final class SimHost {
     /** 服务端主线程，每 tick 一次。跳跃余量无条件补推；自动推进只看速度档。 */
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        SandboxSim sim = get(event.getServer());
+        MinecraftServer server = event.getServer();
+        SandboxSim sim = get(server);
         if (sim == null) {
             return;
         }
+        refreshSettings(server);
 
         // 跳跃余量：暂停时也照推 —— jump 是玩家显式下的指令，不该被暂停吞掉。
         int pending = sim.pendingJumpDays();
         if (pending > 0) {
             int batch = sim.takeJumpDays(JUMP_DRAIN_PER_TICK);
-            syncDiplomacyRules(event.getServer(), sim);
-            tickDays(event.getServer(), sim, batch);
-            autosave(event.getServer(), sim);
+            syncDiplomacyRules(server, sim);
+            tickDays(server, sim, batch);
+            autosave(server, sim);
         }
 
         if (sim.speed() == 0) {
             return;
         }
         if (sim.pollAdvance()) {
-            syncDiplomacyRules(event.getServer(), sim);
-            tickDays(event.getServer(), sim, 1);
-            autosave(event.getServer(), sim);
+            syncDiplomacyRules(server, sim);
+            tickDays(server, sim, 1);
+            autosave(server, sim);
         }
     }
 
@@ -677,7 +746,7 @@ public final class SimHost {
      */
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
-        SandboxSim sim = SIMS.get(event.getServer());
+        SandboxSim sim = peek(event.getServer());
         if (sim == null) {
             return;
         }
@@ -688,13 +757,13 @@ public final class SimHost {
     /** 服务器停下就把模拟扔掉（下次开档从存档恢复；没存档才重新初始化）。 */
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        SandboxSim removed = SIMS.remove(event.getServer());
+        ActiveSim removed = SIMS.remove(event.getServer());
         eventSinkFactory.apply(event.getServer()).reset();
         SimWorldProbes.clear();
         lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
-                    removed.day(), removed.cities().size());
+                    removed.sim.day(), removed.sim.cities().size());
         }
     }
 
@@ -710,16 +779,15 @@ public final class SimHost {
     /**
      * 建一个模拟核心并把开局世界放进去。同 seed 同配置 → 同一套开局。
      */
-    private static SandboxSim create(MinecraftServer server, ServerLevel level) {
+    private static SandboxSim create(ServerLevel level, HotSettings hot) {
         long seed = deriveSeed(level);
         int size = environmentFactory.apply(level).size();
 
-        int settleDistance = settings.settleMinDistance();
+        int settleDistance = hot.settleMinDistance();
         int aiPolities = settings.aiPolities();
         int startPopulation = settings.startPopulation();
 
-        SandboxSim sim = shell(level);
-        sim.setSettleMinDistance(settleDistance);
+        SandboxSim sim = shell(level, hot);
 
         // 玩家部落：世界中心附近的合法陆地
         int playerPolity = sim.foundPolity("玩家部落", 0xFF4FA3FF);
@@ -825,7 +893,8 @@ public final class SimHost {
      * 否则量到的节奏不是玩家真正会遇到的那个。</p>
      */
     public static SandboxSim detachedSandbox(ServerLevel level, long seed, int size, int seaLevel) {
-        return shellOf(level, seed, size, seaLevel);
+        MinecraftServer server = level == null ? null : level.getServer();
+        return shellOf(level, seed, size, seaLevel, HotSettings.read(server));
     }
 
     /** 纯模拟层沙盘（指定地形），供 GameTest 与工具直接构造，不依赖世界实例。 */

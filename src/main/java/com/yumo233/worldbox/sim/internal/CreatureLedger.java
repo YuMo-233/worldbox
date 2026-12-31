@@ -101,9 +101,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     // ---------------------------------------------------------------- 参数
 
-    /** 一次性灌入配置（{@code SimHost} 开局时调一次）。 */
+    /** 更新生物名册上限、决策与生成节奏，保留名册和既有袭城进度。 */
     public void configure(int rosterCap, int aiPeriodTicks, int respawnPerDay,
                           boolean raidEnabled, int raidMinDay, int raidIntervalDays) {
+        if ((this.rosterCap == 0) != (rosterCap <= 0)) {
+            sampleVersion++;
+        }
         this.rosterCap = Math.max(0, rosterCap);
         this.aiPeriodTicks = Math.max(1, aiPeriodTicks);
         this.respawnPerDay = Math.max(0, respawnPerDay);
@@ -307,7 +310,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      */
     public List<CreatureSpot> activeSpots(Collection<SandboxSim.Spot> centers, double radius, int limit,
                                           java.util.function.Predicate<Creature> accept) {
-        if (centers == null || centers.isEmpty() || limit <= 0) {
+        if (rosterCap == 0 || centers == null || centers.isEmpty() || limit <= 0) {
             return List.of();
         }
         double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
@@ -347,7 +350,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      * @param tickIndex 从开局起的 tick 序号，用来算「每 8 tick 决策一次」
      */
     public void tick(SandboxSim sim, long tickIndex) {
-        if (sim == null) {
+        if (sim == null || rosterCap == 0) {
             return;
         }
         long day = sim.day();

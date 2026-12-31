@@ -59,13 +59,15 @@ public final class SimStateRecord {
      *   <li>v18：城块保存木、石、煤、铁和钻石库存。旧模拟档按新城初始库存读取。</li>
      *   <li>v19：居民块保存双亲编号与最近生育日。旧档居民按初始成年人读取。</li>
      *   <li>v20：移除成就块。读取 v9~v19 时跳过旧成就块，再读后续数据。</li>
+     *   <li>v21：居民块保存可遗传外观。旧档按居民编号生成稳定缺省。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 20;
+    public static final int DATA_VERSION = 21;
+    private static final int RESIDENT_APPEARANCE_VERSION = 21;
     private static final int NO_ACHIEVEMENTS_VERSION = 20;
     private static final int RESIDENT_FAMILY_VERSION = 19;
     public static final int CITY_STOCK_VERSION = 18;
@@ -379,7 +381,12 @@ public final class SimStateRecord {
      * 不让手改档炸掉整份存档。</p>
      */
     public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay,
-                                 int parentA, int parentB, long lastBirthDay) {
+                                 int parentA, int parentB, long lastBirthDay, int appearanceCode) {
+        public ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay,
+                              int parentA, int parentB, long lastBirthDay) {
+            this(id, cityId, name, dutyOrdinal, bornDay, parentA, parentB, lastBirthDay, 0);
+        }
+
         public ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
             this(id, cityId, name, dutyOrdinal, bornDay, 0, 0, -1L);
         }
@@ -559,6 +566,9 @@ public final class SimStateRecord {
                         writeVarInt(out, resident.parentB());
                         // 偏移一天，让“从未生育”也只占一个字节。
                         writeVarLong(out, resident.lastBirthDay() + 1L);
+                    }
+                    if (dataVersion >= RESIDENT_APPEARANCE_VERSION) {
+                        out.writeByte(resident.appearanceCode());
                     }
                 }
             }
@@ -981,6 +991,7 @@ public final class SimStateRecord {
         }
         state.residents = new ArrayList<>(Math.min(count, 4096));
         boolean hasFamily = state.dataVersion >= RESIDENT_FAMILY_VERSION;
+        boolean hasAppearance = state.dataVersion >= RESIDENT_APPEARANCE_VERSION;
         for (int i = 0; i < count; i++) {
             int id = in.readInt();
             int cityId = in.readInt();
@@ -991,8 +1002,9 @@ public final class SimStateRecord {
                 int parentA = readVarInt(in);
                 int parentB = readVarInt(in);
                 long lastBirthDay = readVarLong(in) - 1L;
+                int appearanceCode = hasAppearance ? in.readUnsignedByte() : 0;
                 state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay,
-                        parentA, parentB, lastBirthDay));
+                        parentA, parentB, lastBirthDay, appearanceCode));
             } else {
                 state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
             }

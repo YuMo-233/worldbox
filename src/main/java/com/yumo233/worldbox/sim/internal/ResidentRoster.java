@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.function.IntPredicate;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
@@ -343,7 +344,8 @@ final class ResidentRoster {
                     continue; // 城没了的孤儿记录：名册里挂一个没人认领的城没有意义
                 }
                 Resident resident = new Resident(record.id(), record.cityId(), record.name(),
-                        ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay());
+                        ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay(),
+                        ResidentAppearance.decode(record.appearanceCode(), record.id()));
                 resident.parentA = record.parentA();
                 resident.parentB = record.parentB();
                 resident.lastBirthDay = record.lastBirthDay();
@@ -418,7 +420,7 @@ final class ResidentRoster {
             }
             int id = reserveIds(1);
             var child = new Resident(id, city.id, ResidentNames.name(config.seed(), city.id, id),
-                    ResidentDuty.CITIZEN, state.day);
+                    ResidentDuty.CITIZEN, state.day, ResidentAppearance.inherit(id, first.appearance, next.appearance));
             child.parentA = first.id;
             child.parentB = next.id;
             child.assignJob(state.day, city.tier);

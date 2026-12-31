@@ -38,53 +38,25 @@ import org.lwjgl.system.MemoryUtil;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.IrisCompat;
-import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.pixel.PixelDotLayer;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
 import com.yumo233.worldbox.sim.ResidentJob;
-import com.yumo233.worldbox.far.SeamMask;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 名册只负责中远景。近景由原版实体渲染器使用真实的朝向、光照和行走相位。
- * 进入俯瞰后用名册合并尚未同步的实体，退出时按居民编号从纸片批剔除已接管者。
+ * 近景统一画三维模型，俯瞰统一画屏幕分辨率的精灵。名册与真实体按居民编号去重。
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentRenderer {
 
-    /** 近景半径（格）：和 ADR 0018 的活跃半径同一个数。 */
-    public static final float NEAR_RADIUS = 96.0f;
-    /** 近景最低屏幕高度（艺术缓冲像素）。 */
-    public static final float NEAR_MIN_PIXELS = 24.0f;
-    /**
-     * 中档最低屏幕高度（艺术缓冲像素）：纸片最小画到这么大。
-     *
-     * <p>Item 294 从 6 压到 2：6 像素时 1.8 格高的人在 771 像素/格（1080p 透视口径）下只能看到
-     * 231 格，再远整批 {@code statSkipped}，近景远处就「有房无人」。压到 2 之后可见距离约三倍，
-     * 剩下比 2 像素还小的由 {@code MinSpritePixels} 抬到这个数继续画，不再跳过。</p>
-     */
-    public static final float MID_MIN_PIXELS = 2.0f;
-    /**
-     * 俯瞰档纸片的最低投影尺寸（艺术缓冲像素，口径同 {@code sprite.vsh} 的 {@code px}）。
-     *
-     * <p>俯瞰相机离地 120+ 格时，一个人只有一两个艺术像素；直接按真实尺寸画就是脏点。
-     * 俯瞰段把 {@code MinSpritePixels} 设成这个数，顶点着色器按锚点（脚底）等比放大，
-     * 画面上读作「一张皮肤纸片」。正交段 {@code px} 由 {@code OrthoPixelsPerBlock} 算（不含
-     * {@code / dist}），放大后的高度就恒等于这个数，<b>不再随距离变化</b>（Item 294）。
-     * 854×480、像素档 4 的门禁机位下正好 16 屏幕像素，和旧口径的期望值一致。</p>
-     */
-    public static final float OVERVIEW_MIN_PIXELS = 4.0f;
-    /**
-     * 俯瞰档纸片的目标屏幕尺寸（设备像素）：正交段按 {@code pixelScale} 反算艺术像素，
-     * 结果钉在 3–5 屏幕像素之间（{@link #OVERVIEW_MIN_PIXELS} 是下限，{@link #OVERVIEW_MAX_PIXELS} 是上限）。
-     */
-    public static final float OVERVIEW_TARGET_DEVICE_PX = 4.0f;
-    /** 俯瞰档纸片的尺寸上限（艺术像素）：缩到最远也不许比这更大，纸片永远比同屏房子小一大圈。 */
-    public static final float OVERVIEW_MAX_PIXELS = 8.0f;
+    private static ResidentPresentation presentation = ResidentPresentation.MODELS;
+    private static boolean chosen;
 
     /** 人物的世界高度（格）：判屏幕大小、给纸片当过尺寸用（和玩家碰撞箱一样高）。 */
     public static final float PERSON_HEIGHT = 1.8f;
@@ -120,7 +92,6 @@ public final class ResidentRenderer {
     private static final Matrix4f LAST_PROJECTION = new Matrix4f();
     private static final Vector4f ANCHOR_PROBE = new Vector4f();
     private static boolean lastFrameValid;
-    private static boolean lastFrameOverview = true;
     private static View[] lastViews;
     private static ResidentSpritePositions.Frame lastPositions;
     private static ResidentSpritePositions.Frame lastDotPositions;
@@ -133,11 +104,8 @@ public final class ResidentRenderer {
     private static float lastPixelsPerBlock;
     private static float lastOrthoPixelsPerBlock;
     private static float lastSpriteMinPixels;
-    private static float lastNearRadius;
     private static int lastWindowW;
     private static int lastWindowH;
-    /** 末帧画布是不是世界锁死（画布坐标 = 棋盘坐标，屏幕位置还要过合成里的相机平移 / yaw / 缩放）。 */
-    private static boolean lastFrameLockedCanvas;
     /** 锚点读数里最多列几个坐标（够门禁抽检用，别把日志撑爆）。 */
     private static final int MAX_ANCHORS = 24;
 
@@ -197,11 +165,7 @@ public final class ResidentRenderer {
     }
 
     /**
-     * 中档纸片的距离读数：纸片总数、其中 ≥{@link #MID_FAR_MIN_DIST} 格的人数、这批纸片到相机的最近 / 最远距离。
-     *
-     * <p>近景（透视）段的纸片是贴地四边形，低俯角下几乎看成一条线，靠像素差分会把云 / 水面这类
-     * 自己会动的背景当成「人」。这条读数直接来自渲染器逐人的档位判定 —— 报出来的人就是这一帧
-     * 真地交给纸片档画的人，动画背景造不出这个数，故门禁用它证明「近景远处还有人」。</p>
+     * 俯瞰纸片的距离及屏幕锚点。近景始终为零。
      */
     public static String midDistanceLine() {
         String head;
@@ -226,7 +190,7 @@ public final class ResidentRenderer {
      * 每城人数是本帧真实画出来的 {@link View} 分组结果，不是估算。</p>
      */
     public static String overviewDistributionLine() {
-        if (!lastFrameValid || !lastFrameOverview || lastViews == null || lastViews.length == 0) {
+        if (!lastFrameValid || lastViews == null || lastViews.length == 0) {
             return "居民分布 城=0 各城=- 点=0";
         }
         java.util.TreeMap<Integer, Integer> byCity = new java.util.TreeMap<>();
@@ -255,13 +219,7 @@ public final class ResidentRenderer {
      * 水平距离 {@code dxz < NearCullRadius} 的人着色器直接丢，不算。</p>
      */
     private static String anchorLine() {
-        if (!lastFrameValid || lastFrameOverview || lastViews == null || lastWindowW <= 0 || lastWindowH <= 0) {
-            return "窗口=0x0 锚点=0:";
-        }
-        if (lastFrameLockedCanvas) {
-            // 世界锁死画布投出来的是棋盘像素，屏幕上还要经 sandbox_post.fsh 的相机平移 / yaw / 缩放合成
-            // （见 SandboxPixelRenderer.LockedUv）。这里不复刻那套映射，宁可报「没有锚点」也不报错的窗口坐标；
-            // 取证机位都在近景段（画布 = 屏幕 / 像素档，直接映射成立），不受影响。
+        if (!lastFrameValid || lastViews == null || lastWindowW <= 0 || lastWindowH <= 0) {
             return "窗口=0x0 锚点=0:";
         }
         float[] basis = new float[4];
@@ -277,14 +235,9 @@ public final class ResidentRenderer {
             float dz = (float) (feet.z() - lastCamZ);
             float dy = (float) (feet.y() - lastCamY);
             float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            float px = lastPixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
-            if (dist <= lastNearRadius && px >= NEAR_MIN_PIXELS) {
-                continue;
-            }
-            if (Math.sqrt(dx * dx + dz * dz) < lastNearRadius) {
-                continue;
-            }
-            float scaledMid = mid * ResidentSpriteArt.scale(v.look.job);
+            float px = PERSON_HEIGHT * (lastOrthoPixelsPerBlock > 0 ? lastOrthoPixelsPerBlock
+                    : lastPixelsPerBlock / Math.max(1.0f, dist));
+            float scaledMid = mid * ResidentSpriteArt.scale(v.look.job) * Math.max(1, lastSpriteMinPixels / px);
             ANCHOR_PROBE.set(feet.x() + scaledMid * basis[2], feet.y(), feet.z() + scaledMid * basis[3], 1.0f);
             ANCHOR_PROBE.mul(LAST_MODEL_VIEW).mul(LAST_PROJECTION);
             float w = ANCHOR_PROBE.w;
@@ -340,6 +293,7 @@ public final class ResidentRenderer {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onRenderFrame(RenderFrameEvent.Pre event) {
         NATIVE_DRAWN.clear();
+        chosen = false;
         renderMillis = Util.getMillis();
         renderPartial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var level = Minecraft.getInstance().level;
@@ -348,10 +302,21 @@ public final class ResidentRenderer {
         }
     }
 
+    // 第一次实体绘制时相机才完成本帧的高度更新。此后锁定直到下一帧。
+    private static ResidentPresentation presentation() {
+        if (!chosen) {
+            presentation = ResidentPresentation.choose(enabled, ViewPhase.overview(Minecraft.getInstance()),
+                    SimClientState.snapshot() != null && (IrisCompat.active() || SpriteShaders.residentShader() != null));
+            chosen = true;
+        }
+        return presentation;
+    }
+
     @SubscribeEvent
     public static void onRenderLivingPre(RenderLivingEvent.Pre<?, ?> event) {
-        if (enabled && IrisCompat.active() && event.getEntity() instanceof AbstractResident resident
-                && POSITIONS.sceneRetired(resident)) {
+        if (!(event.getEntity() instanceof AbstractResident resident)
+                || resident.level() != Minecraft.getInstance().level || !SandboxDimension.isSandbox(resident.level())) return;
+        if (presentation() != ResidentPresentation.MODELS || IrisCompat.active() && POSITIONS.sceneRetired(resident)) {
             event.setCanceled(true);
         }
     }
@@ -377,17 +342,7 @@ public final class ResidentRenderer {
         }
     }
 
-    // ---------------------------------------------------------------- 入口一：中档纸片（艺术缓冲）
-
-    /**
-     * 画中档纸片 + 算三档统计。必须在艺术缓冲（或直画路径的主缓冲）绑着的时候调用。
-     *
-     * @param viewWidth  / {@code viewHeight} 这一遍渲染的画布尺寸（像素管线开着时是艺术分辨率）
-     * @param pixelScale 一个艺术像素等于几个屏幕像素（直画路径传 1）
-     * @param lockedCanvasDensity 世界锁死画布的密度（一格几个画布像素，棋盘投影恒为 1）；
-     *        &gt;0 时正交纸片口径直接用它，不再从 {@code viewHeight / 2×视野半高} 反算 —— 锁死画布是
-     *        1 画布像素 = 1 格，按相机半高反算会多出 {@code boardSize/(2×视野半高)} 倍。透视 / 非锁死传 0。
-     */
+    /** 地形合成完成后使用窗口像素绘制。锁定地图时传入每格的屏幕像素数。 */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                              int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
         frame(camera, modelView, projection, viewWidth, viewHeight, pixelScale, lockedCanvasDensity, null);
@@ -417,17 +372,19 @@ public final class ResidentRenderer {
         }
         statActive = snapshot.residents().size();
 
-        float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
         long now = Util.getMillis();
-        ViewState.Snapshot view = ViewState.get().snapshot(now, seamRadius);
-        boolean overview = view.progress() >= 1.0f;
-
-        ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now, scene != null);
-        ensureViews(snapshot, positions, overview, scene != null);
-        if (!overview) {
+        if (presentation() != ResidentPresentation.SPRITES) {
             statNear = NATIVE_DRAWN.size();
-            statActive = statNear + views.length;
+            if (presentation == ResidentPresentation.MODELS) {
+                ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now, scene != null);
+                statNear += ResidentModels.draw(minecraft, camera, modelView, projection, positions, snapshot, NATIVE_DRAWN.values());
+            }
+            statActive = statNear;
+            releaseBatches();
+            return;
         }
+        ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now, scene != null);
+        ensureViews(snapshot, positions, true, scene != null);
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
         if (views.length == 0) {
@@ -437,8 +394,6 @@ public final class ResidentRenderer {
         }
 
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
-        // 正交段「一格投多少艺术像素」= 画布高 / (2 × 正交视野半高)。透视段传 0，让着色器走原公式。
-        // 这两个数一起把俯瞰纸片钉成固定屏幕尺寸（3–5 设备像素），不再随距离放大。
         float orthoPixelsPerBlock = 0.0f;
         if (lockedCanvasDensity > 0.0f) {
             orthoPixelsPerBlock = lockedCanvasDensity;
@@ -448,35 +403,11 @@ public final class ResidentRenderer {
                 orthoPixelsPerBlock = (float) (viewHeight / (2.0 * viewHalfHeight));
             }
         }
-        float overviewMinPixels = Math.max(OVERVIEW_MIN_PIXELS,
-                OVERVIEW_TARGET_DEVICE_PX / Math.max(pixelScale, 0.05f));
-        overviewMinPixels = Math.min(overviewMinPixels, Math.max(OVERVIEW_MIN_PIXELS, OVERVIEW_MAX_PIXELS));
-        float spriteMinPixels = overview ? overviewMinPixels : MID_MIN_PIXELS;
-        // 已接管的居民不在纸片批中。满员时保留远处纸片，镜头脚下不再补画静止假人。
+        float spriteMinPixels = ResidentPresentation.minHeight(orthoPixelsPerBlock);
         float nearRadius = -1.0f;
         Vec3 cameraPos = camera.getPosition();
-        if (!overview) {
-            for (View resident : views) {
-                SpriteMotion.Point feet = resident.at(positions);
-                double dx = feet.x() - cameraPos.x;
-                double dz = feet.z() - cameraPos.z;
-                if (nearRadius > 0.0f && dx * dx + dz * dz < nearRadius * nearRadius) {
-                    statSkipped++;
-                    continue;
-                }
-                double dy = feet.y() - cameraPos.y;
-                float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-                statMid++;
-                if (dist >= MID_FAR_MIN_DIST) statMidFar++;
-                statMidNearest = Math.min(statMidNearest, dist);
-                statMidFarthest = Math.max(statMidFarthest, dist);
-            }
-        } else {
-            statActive += entityViewCount;
-            statMid = views.length;
-            statSkipped = 0;
-        }
-
+        statActive += entityViewCount;
+        statMid = views.length;
         // 记下本帧的相机 / 视口，给 midDistanceLine() 现算可见锚点（只读快照值，不参与绘制）。
         LAST_MODEL_VIEW.set(modelView);
         LAST_PROJECTION.set(projection);
@@ -489,11 +420,8 @@ public final class ResidentRenderer {
         lastPixelsPerBlock = pixelsPerBlock;
         lastOrthoPixelsPerBlock = orthoPixelsPerBlock;
         lastSpriteMinPixels = spriteMinPixels;
-        lastNearRadius = nearRadius;
         lastWindowW = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getWidth();
         lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
-        lastFrameOverview = overview;
-        lastFrameLockedCanvas = lockedCanvasDensity > 0.0f;
         lastFrameValid = true;
 
         if (enabled) {
@@ -505,8 +433,8 @@ public final class ResidentRenderer {
                     batch.emit(scene, positions, basis, pixelsPerBlock, orthoPixelsPerBlock, spriteMinPixels);
                 }
             } else {
-                drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
-                        orthoPixelsPerBlock, spriteMinPixels, lockedCanvasDensity > 0.0f, positions);
+                drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, true,
+                        orthoPixelsPerBlock, spriteMinPixels, false, positions);
             }
         }
     }
@@ -576,7 +504,7 @@ public final class ResidentRenderer {
         ShaderInstance shader = SpriteShaders.residentShader();
         lastDotPositions = null;
         inspectionLevel = minecraft.level;
-        if (!enabled || minecraft.level == null || shader == null) return 0;
+        if (presentation() != ResidentPresentation.SPRITES || minecraft.level == null || shader == null) return 0;
         ResidentSpritePositions.Frame frame = sample(minecraft, snapshot, Util.getMillis(), false);
         lastDotPositions = frame;
         lastDotLimit = maxDots;
@@ -610,6 +538,10 @@ public final class ResidentRenderer {
     }
 
     /** 仅点击时读取渲染器本帧使用的位置，沿用轨迹插值及纸片和原版模型的交接。 */
+    public static boolean showingSprites() {
+        return chosen && presentation == ResidentPresentation.SPRITES;
+    }
+
     public static List<InspectionSprite> inspectionSprites(Minecraft minecraft) {
         if (!enabled || minecraft.level == null || minecraft.level != inspectionLevel) return List.of();
         if (lastDotPositions != null) return inspectionDots(lastDotPositions);
@@ -624,7 +556,7 @@ public final class ResidentRenderer {
             double scale = ResidentSpriteArt.scale(view.look().job())
                     * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
             result.add(new InspectionSprite(view.id(), view.entity(), feet.x(), feet.y(), feet.z(), false,
-                    lastFrameLockedCanvas ? 180.0f : lastYawDeg,
+                    lastYawDeg,
                     10 * PERSON_HEIGHT / 21 * scale, -PERSON_HEIGHT / 21 * scale,
                     (ResidentSpriteArt.HEIGHT - 1) * PERSON_HEIGHT / 21 * scale));
         }
@@ -697,7 +629,7 @@ public final class ResidentRenderer {
             }
             if (city != null && entry.path() != null) {
                 out.add(new View(resident.id(), resident.cityId(), entry.path(),
-                        city.forResident(resident.id(), resident.job()), null));
+                        city.forResident(resident.id(), resident.job(), resident.appearance()), null));
             }
         }
         entityViewCount = 0;
@@ -720,7 +652,7 @@ public final class ResidentRenderer {
 
     private static View entityView(int id, ResidentSpritePositions.Live live, ResidentJob job, int tier) {
         AbstractResident resident = live.entity();
-        Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid(), tier).forResident(id, job);
+        Look look = new CityLook(resident.getRaceProfile(), resident.getOwnerUuid(), tier).forResident(id, job, resident.getAppearance());
         return new View(id, resident.getCityId(), live.path(), look, resident);
     }
 
@@ -741,13 +673,13 @@ public final class ResidentRenderer {
                     tier);
         }
 
-        Look forResident(int id, ResidentJob job) {
+        Look forResident(int id, ResidentJob job, ResidentAppearance appearance) {
             var era = ResidentSpriteArt.Era.forTier(tier);
             if (!race.usesPlayerSkin()) {
-                return new Look(race.texture(), false, race == RaceProfile.SKELETON, false, job, era);
+                return new Look(race.texture(), false, race == RaceProfile.SKELETON, false, job, era, appearance);
             }
             ResidentSkin.Skin skin = owner != null ? owner : ResidentSkin.forResident("", id);
-            return new Look(skin.texture(), skin.slim(), false, skin.real(), job, era);
+            return new Look(skin.texture(), skin.slim(), false, skin.real(), job, era, appearance);
         }
     }
 
@@ -767,12 +699,18 @@ public final class ResidentRenderer {
             View view = views[i];
             SpriteMotion.Point feet = view.at(positions);
             double dx = feet.x() - eye.x, dz = feet.z() - eye.z;
+            float distance = (float) Math.sqrt(eye.distanceToSqr(feet.x(), feet.y(), feet.z()));
+            if (distance >= MID_FAR_MIN_DIST) {
+                statMidFar++;
+                statMidNearest = Math.min(statMidNearest, distance);
+                statMidFarthest = Math.max(statMidFarthest, distance);
+            }
             if (nearRadius > 0.0f && dx * dx + dz * dz < nearRadius * nearRadius) continue;
             clip.set(feet.x(), feet.y(), feet.z(), 1.0f).mul(modelView).mul(projection);
             if (clip.w <= 0.0f || Math.abs(clip.x) > clip.w * 1.15f || Math.abs(clip.y) > clip.w * 1.15f) continue;
             Look look = view.look;
             tiles[i] = ResidentSprites.frame(view.id, feet.x(), feet.z(), look.texture, look.slim,
-                    look.skeleton, look.job, look.era, view.entity, positions.partialTick());
+                    look.skeleton, look.job, look.era, view.entity, positions.partialTick(), look.appearance);
         }
         if (batchedForIris == forIris && batchedViews == views && java.util.Arrays.equals(batchedTiles, tiles)) return;
         rebuildBatches(tiles, forIris);
@@ -870,6 +808,8 @@ public final class ResidentRenderer {
         ResidentSprites.reset();
         nextLookTick = 0;
         views = new View[0];
+        ResidentModels.reset();
+        chosen = false;
         POSITIONS.reset();
         NATIVE_DRAWN.clear();
         cachedNative = Set.of();
@@ -903,7 +843,7 @@ public final class ResidentRenderer {
     // ---------------------------------------------------------------- 数据结构
 
     private record Look(ResourceLocation texture, boolean slim, boolean skeleton, boolean playerSkin,
-                        ResidentJob job, ResidentSpriteArt.Era era) {}
+                        ResidentJob job, ResidentSpriteArt.Era era, ResidentAppearance appearance) {}
     private record View(int id, int cityId, SpriteMotion.Path path, Look look, AbstractResident entity) {
         SpriteMotion.Point at(ResidentSpritePositions.Frame frame) {
             return frame.feet(path, entity != null);

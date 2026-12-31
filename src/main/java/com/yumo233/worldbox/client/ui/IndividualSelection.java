@@ -15,7 +15,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.WaterAnimal;
-import net.minecraft.world.item.Items;
+import com.yumo233.worldbox.client.render.ResidentWorkPose;
 import net.minecraft.world.phys.EntityHitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -129,6 +129,14 @@ public final class IndividualSelection {
         }
         if (live != null && live.isRemoved()) loseContact();
         if (live == null && level.getGameTime() >= nextLookupTick) {
+            var snapshot = SimClientState.snapshot();
+            if (identity.kind() == Kind.RESIDENT && snapshot != null) {
+                for (var member : snapshot.residents()) {
+                    if (member.id() != identity.number()) continue;
+                    select(level, member, snapshot);
+                    break;
+                }
+            }
             nextLookupTick = level.getGameTime() + 10;
             for (Entity entity : level.entitiesForRendering()) {
                 if (selectable(entity) && identity.equals(Identity.of((LivingEntity) entity))) {
@@ -171,13 +179,8 @@ public final class IndividualSelection {
         if (entity instanceof AbstractResident resident) {
             cityId = resident.getCityId();
             occupation = occupation(resident.getDuty(), resident.getJob());
-            if (!resident.getConstructionHeldState().isAir()) {
-                behavior = Component.literal("建造");
-            } else if (resident.getMainHandItem().is(Items.STONE_AXE)) {
-                behavior = Component.literal("伐木");
-            } else if (resident.getMainHandItem().is(Items.STONE_PICKAXE)) {
-                behavior = Component.literal("采矿");
-            }
+            String activity = ResidentWorkPose.activity(resident);
+            if (activity != null) behavior = Component.translatable("worldbox.resident.activity." + activity);
         } else if (entity instanceof CreatureEntity creature) {
             behavior = switch (creature.getStateName()) {
                 case "IDLE" -> Component.literal("休息");
@@ -192,20 +195,9 @@ public final class IndividualSelection {
                 behavior, entity.getHealth(), entity.getMaxHealth(), true);
     }
 
-    private static Component occupation(ResidentDuty duty, ResidentJob job) {
-        if (duty == ResidentDuty.KING) return Component.literal("国王");
-        if (duty == ResidentDuty.LEADER) return Component.literal("首领");
-        return switch (job) {
-            case NONE -> null;
-            case CHILD -> Component.literal("孩童");
-            case HUNTER -> Component.literal("猎人");
-            case FARMER -> Component.literal("农夫");
-            case BUILDER -> Component.literal("建造工");
-            case WOODCUTTER -> Component.literal("伐木工");
-            case MINER -> Component.literal("矿工");
-            case COOK -> Component.literal("厨工");
-            case MAGE -> Component.literal("法师");
-            case WARRIOR -> Component.literal("士兵");
-        };
+    static Component occupation(ResidentDuty duty, ResidentJob job) {
+        String key = duty == ResidentDuty.KING ? "king" : duty == ResidentDuty.LEADER ? "leader"
+                : job.name().toLowerCase(java.util.Locale.ROOT);
+        return Component.translatable("worldbox.resident.job." + key);
     }
 }

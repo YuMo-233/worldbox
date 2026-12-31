@@ -17,6 +17,7 @@ public final class Resident {
     /** 职业。A1 只有 {@link ResidentDuty#CITIZEN}；A3 会加士兵 / 国王 / 首领。 */
     public ResidentDuty duty;
     public ResidentJob job = ResidentJob.NONE;
+    public final ResidentAppearance appearance;
     public int parentA, parentB;
     public long lastBirthDay = -1L;
     public static final int CHILD_DAYS = 18;
@@ -35,7 +36,7 @@ public final class Resident {
     }
 
     public Resident moveTo(int destination) {
-        Resident moved = new Resident(id, destination, name, duty, bornDay);
+        Resident moved = new Resident(id, destination, name, duty, bornDay, appearance);
         moved.hazardHealth = hazardHealth;
         moved.parentA = parentA;
         moved.parentB = parentB;
@@ -51,11 +52,16 @@ public final class Resident {
     public float hazardHealth = SimHazardRules.RESIDENT_ENV_HEALTH;
 
     public Resident(int id, int cityId, String name, ResidentDuty duty, long bornDay) {
+        this(id, cityId, name, duty, bornDay, ResidentAppearance.founder(id));
+    }
+
+    public Resident(int id, int cityId, String name, ResidentDuty duty, long bornDay, ResidentAppearance appearance) {
         this.id = id;
         this.cityId = cityId;
         this.name = name == null ? "" : name;
         this.duty = duty == null ? ResidentDuty.CITIZEN : duty;
         this.bornDay = bornDay;
+        this.appearance = java.util.Objects.requireNonNull(appearance);
     }
 
     /** 诊断命令用的一行：{@code #12 王芳 生于第34天}。 */

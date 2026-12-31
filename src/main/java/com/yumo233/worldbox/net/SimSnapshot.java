@@ -21,6 +21,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -76,13 +77,14 @@ public final class SimSnapshot {
      * v13：末尾追加终局（{@link #ending()}，还没打完是 null）与旧成就块。
      * v14：flags bit11 标记选中本国城市的库存，标记存在时末尾追加五个库存值。
      * v15：居民行的职责字节低四位保留职责，高四位携带职业。
-     * v16：移除成就块。
+     * v16：移除成就块。可选外观表由 flags bit12 标记并追加在包尾，旧 v16 包按编号补齐外观。
      */
     public static final int VERSION = 16;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
     private static final int FLAG_SELECTED_CITY_STOCK = 1 << 11;
+    private static final int FLAG_RESIDENT_APPEARANCE = 1 << 12;
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
@@ -293,10 +295,16 @@ public final class SimSnapshot {
      * {@link #x()} / {@link #z()} 是人在世界里的位置（格，浮点）。A2 不传名字：名牌是下一步的事，
      * 256 个人名每条都要占字节，包里不划算。</p>
      */
-    public record ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job) {
+    public record ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job,
+                               ResidentAppearance appearance) {
 
         public ResidentInfo {
             job = appearanceJob(ResidentDuty.fromOrdinal(duty), job);
+            appearance = appearance == null ? ResidentAppearance.founder(id) : appearance;
+        }
+
+        public ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job) {
+            this(id, cityId, duty, x, z, job, ResidentAppearance.founder(id));
         }
 
         public ResidentInfo(int id, int cityId, byte duty, float x, float z) {
@@ -1125,6 +1133,7 @@ public final class SimSnapshot {
             h = mix(h, r.cityId());
             h = mix(h, r.duty());
             h = mix(h, r.job().ordinal());
+            h = mix(h, r.appearance().packed());
         }
         // v9：快捷栏顺序变了要重发（否则用过一次栏位不动）
         h = mix(h, godRecents.size());
@@ -1194,6 +1203,8 @@ public final class SimSnapshot {
      * 不存在「手写一份、适配器再抄一份」的分叉。</p>
      */
     void writeTo(DataOutput out) throws IOException {
+        boolean hasResidentAppearance = residents.stream()
+                .anyMatch(resident -> resident.appearance() != ResidentAppearance.founder(resident.id()));
         out.writeInt(MAGIC);
         writeVarInt(out, VERSION);
         writeVarInt(out, Math.toIntExact(day > Integer.MAX_VALUE ? Integer.MAX_VALUE : day));
@@ -1208,7 +1219,8 @@ public final class SimSnapshot {
                 | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
                 | (panel ? 64 : 0) | (log ? 128 : 0)
                 | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0)
-                | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK));
+                | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK)
+                | (hasResidentAppearance ? FLAG_RESIDENT_APPEARANCE : 0));
         writeVarInt(out, marchSpeed);
 
         writeVarInt(out, polities.size());
@@ -1364,6 +1376,11 @@ public final class SimSnapshot {
             writeVarInt(out, selectedCityStock.iron());
             writeVarInt(out, selectedCityStock.diamond());
         }
+        if (hasResidentAppearance) {
+            for (ResidentInfo resident : residents) {
+                out.writeByte(resident.appearance().packed());
+            }
+        }
     }
 
 
@@ -1395,8 +1412,7 @@ public final class SimSnapshot {
             throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
         }
         int version = readVarInt(in);
-        // v10：版本严格相等。快照是逐帧重发的瞬态包，不做旧版本兼容 ——
-        // 版本不对就明确报错，绝不允许「按别的布局强行读完、联盟 id 读成 0」。（验收：unit 用例钉死）
+        // 快照仅接受当前布局版本。此版本包尾的可选字段以 flags 位标记。
         if (version != VERSION) {
             throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
         }
@@ -1613,6 +1629,17 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照库存缺少选中城市");
             }
             stock = new CityStock(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in));
+        }
+        if ((flags & FLAG_RESIDENT_APPEARANCE) != 0) {
+            for (int i = 0; i < residentCount; i++) {
+                int packed = in.readUnsignedByte();
+                if (i < residentKeep) {
+                    ResidentInfo resident = residents.get(i);
+                    ResidentAppearance appearance = ResidentAppearance.decode(packed, resident.id());
+                    residents.set(i, new ResidentInfo(resident.id(), resident.cityId(), resident.duty(),
+                            resident.x(), resident.z(), resident.job(), appearance));
+                }
+            }
         }
 
         SimSnapshot decoded = new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,

@@ -28,6 +28,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentJob;
 
 import net.minecraft.Util;
@@ -39,6 +40,7 @@ import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.client.resources.SkinManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -54,11 +56,17 @@ public final class ResidentSprites {
     public record Tile(ResourceLocation texture, float u0, float v0, float u1, float v1) {}
 
     private record Look(ResourceLocation source, boolean slim, boolean bone, ResidentJob outfit, ResidentSpriteArt.Era era,
-                        AbstractTexture registered) {}
+                        AbstractTexture registered, ResidentAppearance appearance) {
+        Look withAppearance(ResidentAppearance variant) {
+            return new Look(source, slim, bone, outfit, era, registered, variant);
+        }
+    }
 
 
     private static final int MAX_SHEETS = 96;
+    private static final int MAX_VARIANT_SHEETS = 24;
     private static final Map<Look, Sheet> SHEETS = new LinkedHashMap<>(MAX_SHEETS, 0.75f, true);
+    private static final Map<Look, Sheet> VARIANTS = new LinkedHashMap<>(MAX_VARIANT_SHEETS, 0.75f, true);
     private static final Map<Integer, ResidentMotion> MOTIONS = new HashMap<>();
     private static final Map<UUID, Binding> OWNERS = new HashMap<>();
     private static final float[] BASIS = new float[4];
@@ -206,44 +214,83 @@ public final class ResidentSprites {
         uploads = localUploads = 1;
         if (++pass % 60 == 0) {
             MOTIONS.values().removeIf(m -> tick - m.lastSeen() > 40);
-            SHEETS.values().removeIf(sheet -> {
-                if (pass - sheet.used <= 600) return false;
-                sheet.release();
-                return true;
-            });
+            SHEETS.values().removeIf(ResidentSprites::releaseExpired);
+            VARIANTS.values().removeIf(ResidentSprites::releaseExpired);
         }
+    }
+
+    private static boolean releaseExpired(Sheet sheet) {
+        if (pass - sheet.used <= 600) return false;
+        sheet.release();
+        return true;
     }
 
     static Tile frame(int id, double x, double z, ResourceLocation texture, boolean slim, boolean skeleton,
                       ResidentJob job, ResidentSpriteArt.Era era, AbstractResident entity, float partialTick) {
+        ResidentAppearance appearance = entity != null && entity.getResidentId() == id
+                ? entity.getAppearance() : ResidentAppearance.founder(id);
+        return frame(id, x, z, texture, slim, skeleton, job, era, entity, partialTick, appearance);
+    }
+
+    static Tile frame(int id, double x, double z, ResourceLocation texture, boolean slim, boolean skeleton,
+                      ResidentJob job, ResidentSpriteArt.Era era, AbstractResident entity, float partialTick,
+                      ResidentAppearance appearance) {
         ResidentMotion motion = MOTIONS.computeIfAbsent(id, key -> new ResidentMotion());
-        var signals = entity != null && entity.getResidentId() == id ? signals(entity, partialTick)
-                : ResidentMotion.Signals.NONE;
+        boolean liveEntity = entity != null && entity.getResidentId() == id;
+        var signals = liveEntity ? signals(entity, partialTick) : ResidentMotion.Signals.NONE;
         var pose = motion.sample(id, tick, x, z, BASIS[0], BASIS[1], signals);
         var manager = Minecraft.getInstance().getTextureManager();
         AbstractTexture live = manager.getTexture(texture, null);
         // 幼儿只缩放四边形，共用平民的图集。
         ResidentJob outfit = job == ResidentJob.CHILD ? ResidentJob.NONE : job;
         Look key = new Look(texture, slim, skeleton, outfit, era,
-                live instanceof DynamicTexture || live instanceof HttpTexture ? live : null);
-        Sheet sheet = SHEETS.get(key);
+                live instanceof DynamicTexture || live instanceof HttpTexture ? live : null, null);
+        int tile = ResidentSpriteArt.index(pose.face(), pose.action(), pose.frame());
+        Sheet base = sheet(key, false);
+        if (base == null || base.tiles == null) return null;
+        if (appearance == null || skeleton || texture.equals(RaceProfile.ZOMBIE.texture())
+                || outfit == ResidentJob.WARRIOR || liveEntity && !entity.getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
+            return base.tiles[tile];
+        }
+        Sheet exact = sheet(key.withAppearance(appearance), true);
+        if (exact != null && exact.tiles != null) return exact.tiles[tile];
+        // 变体未烘好或超出额度时，共用同一皮肤、职业、时代及发色的图集。
+        for (var style : ResidentAppearance.HairStyle.values()) {
+            if (style == appearance.hairStyle()) continue;
+            Sheet similar = VARIANTS.get(key.withAppearance(ResidentAppearance.of(style, appearance.hairColor())));
+            if (similar != null && similar.tiles != null) {
+                similar.used = pass;
+                return similar.tiles[tile];
+            }
+        }
+        return base.tiles[tile];
+    }
+
+    private static Sheet sheet(Look key, boolean variant) {
+        Map<Look, Sheet> cache = variant ? VARIANTS : SHEETS;
+        Sheet sheet = cache.get(key);
         if (sheet == null) {
             if (starts == 0) return null;
-            if (SHEETS.size() >= MAX_SHEETS) {
-                var oldest = SHEETS.entrySet().iterator();
-                Sheet victim = oldest.next().getValue();
-                // 当前/上一帧仍然可见的材质不换出，避免同帧失效和容量边界来回抖动。
-                if (pass - victim.used <= 1) return null;
-                oldest.remove();
-                victim.release();
+            if (SHEETS.size() + VARIANTS.size() >= MAX_SHEETS || variant && VARIANTS.size() >= MAX_VARIANT_SHEETS) {
+                if (!evictStale(VARIANTS) && (variant || !evictStale(SHEETS))) return null;
             }
             sheet = new Sheet();
-            SHEETS.put(key, sheet);
+            cache.put(key, sheet);
         }
         if (sheet.used != pass && (sheet.tiles == null || key.registered instanceof DynamicTexture)) sheet.prepare(key);
         sheet.used = pass;
-        if (sheet.tiles == null) return null;
-        return sheet.tiles[ResidentSpriteArt.index(pose.face(), pose.action(), pose.frame())];
+        return sheet;
+    }
+
+    private static boolean evictStale(Map<Look, Sheet> cache) {
+        var oldest = cache.values().iterator();
+        if (!oldest.hasNext()) return false;
+        Sheet victim = oldest.next();
+        // 当前/上一帧仍可见的图集不能换出，否则批中的 UV 会指向已释放的纹理。
+        if (pass - victim.used <= 1) return false;
+        oldest.remove();
+        victim.release();
+        return true;
     }
 
     private static ResidentMotion.Signals signals(AbstractResident e, float partial) {
@@ -266,11 +313,16 @@ public final class ResidentSprites {
         OWNERS.clear();
         SHEETS.values().forEach(Sheet::release);
         SHEETS.clear();
+        VARIANTS.values().forEach(Sheet::release);
+        VARIANTS.clear();
     }
 
     @SubscribeEvent
     public static void onReload(RegisterShadersEvent event) {
-        Minecraft.getInstance().execute(ResidentSprites::reset);
+        Minecraft.getInstance().execute(() -> {
+            reset();
+            ResidentAppearanceLayer.releaseTextures();
+        });
     }
 
     private static final class Sheet {
@@ -340,7 +392,7 @@ public final class ResidentSprites {
         }
         if (pixels == null) return null;
         return new ResidentSpriteArt(pixels, look.slim, look.bone, look.source.equals(RaceProfile.ZOMBIE.texture()),
-                look.outfit, look.era).bake();
+                look.outfit, look.era, look.appearance).bake();
     }
 
     private static InputStream open(Look look, ResourceManager resources) throws IOException, ReflectiveOperationException {

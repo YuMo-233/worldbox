@@ -35,6 +35,11 @@ public final class ViewPhaseKeys {
         return takeover(inSandbox, screenOpen);
     }
 
+    /** 镜头已经接管此次滚轮时，创造模式可从地面直接起飞。 */
+    static boolean startCameraFlight(boolean creative, boolean mayFly, boolean flying) {
+        return creative && mayFly && !flying;
+    }
+
     /** 两个入口共用的一条：在沙盘里、且没开界面（不分视角段）。 */
     private static boolean takeover(boolean inSandbox, boolean screenOpen) {
         return inSandbox && !screenOpen;

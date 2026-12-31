@@ -2,6 +2,7 @@ package com.yumo233.worldbox.entity;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.ResidentNameplate;
@@ -15,6 +16,8 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -44,6 +47,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     public static final String TAG_DUTY = "duty";
     public static final String TAG_RACE_KEY = "raceKey";
     public static final String TAG_OWNER_UUID = "ownerUuid";
+    private static final String TAG_APPEARANCE = "appearance";
     /** 居民名（{@code ResidentNames.name(...)} 生成的确定性中文名）；空串表示没起名，回退原版名字。 */
     public static final String TAG_RESIDENT_NAME = "residentName";
 
@@ -59,9 +63,11 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<String> DATA_RESIDENT_NAME =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
-    /** 短时施工状态，只同步给客户端渲染，不写入居民存档或模拟库存。 */
     private static final EntityDataAccessor<Integer> DATA_OUTFIT =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_APPEARANCE =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
+    /** 短时施工状态，只同步给客户端渲染，不写入居民存档或模拟库存。 */
     private static final EntityDataAccessor<Integer> DATA_CONSTRUCTION_BLOCK =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
 
@@ -93,9 +99,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     /**
      * 注册居民行为层（ADR 0023，A3）。
      *
-     * <p>只挂一个自定义 {@link ResidentBehaviourGoal}：它每 4 tick 抽一条行为（随机移动 / 回家 / 求职 /
-     * 进食 / 逃命），两次决策之间做 IDLE 防站桩（低频位移 + 随机转身）。不挂任何原版 {@code Zombie} /
-     * {@code Villager} 的 goal——居民的 AI 由模拟层下指令、我们自己写。</p>
+     * <p>{@link ResidentBehaviourGoal} 负责日常行为。厨师和法师通过原版木门目标进出篝火所在的宫殿。</p>
      *
      * <p>注意：{@code Mob} 的构造器会在字段初始化之前调到这里，所以 goal 的构造器不许读本类字段；
      * {@link ResidentBehaviourGoal} 只存 {@code this} 引用，字段都在 {@code tick()} 里才读。</p>
@@ -103,6 +107,12 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     @Override
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new ResidentBehaviourGoal(this));
+        this.goalSelector.addGoal(1, new OpenDoorGoal(this, true) {
+            @Override
+            public boolean canUse() {
+                return usesHearth(getJob()) && super.canUse();
+            }
+        });
     }
 
     @Override
@@ -116,6 +126,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         builder.define(DATA_RESIDENT_NAME, "");
         builder.define(DATA_CONSTRUCTION_BLOCK, 0);
         builder.define(DATA_OUTFIT, 0);
+        builder.define(DATA_APPEARANCE, 0);
     }
 
     @Override
@@ -128,6 +139,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         this.setResidentId(tag.getInt(TAG_RESIDENT_ID));
         this.setCityId(tag.getInt(TAG_CITY_ID));
         this.setDuty(parseDuty(tag.getString(TAG_DUTY)));
+        entityData.set(DATA_APPEARANCE, tag.getInt(TAG_APPEARANCE));
         setOutfit(ResidentJob.decode(tag.getInt("job")), tag.getInt("cityTier"));
         // 老档没有 raceKey 时保留子类构造器写进去的默认值，别写成空串。
         if (tag.contains(TAG_RACE_KEY)) {
@@ -147,6 +159,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         tag.putString(TAG_DUTY, this.getDuty().name());
         tag.putInt("job", getJob().ordinal());
         tag.putInt("cityTier", getCivilizationTier());
+        tag.putInt(TAG_APPEARANCE, getAppearance().packed());
         tag.putString(TAG_RACE_KEY, this.getRaceKey());
         tag.putString(TAG_OWNER_UUID, this.getOwnerUuid());
         tag.putString(TAG_RESIDENT_NAME, this.getResidentName());
@@ -160,6 +173,14 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public void setResidentId(int residentId) {
         this.entityData.set(DATA_RESIDENT_ID, residentId);
+    }
+
+    public ResidentAppearance getAppearance() {
+        return ResidentAppearance.decode(entityData.get(DATA_APPEARANCE), getResidentId());
+    }
+
+    public void setAppearance(ResidentAppearance appearance) {
+        entityData.set(DATA_APPEARANCE, appearance.packed());
     }
 
     public int getCityId() {
@@ -180,11 +201,12 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public int getCivilizationTier() { return 1 + (entityData.get(DATA_OUTFIT) >>> 8); }
 
-    void setOutfit(ResidentJob job, int tier) {
+    public void setOutfit(ResidentJob job, int tier) {
         int outfit = ((Math.clamp(tier, 1, 4) - 1) << 8) | job.ordinal();
         if (entityData.get(DATA_OUTFIT) == outfit) return;
         boolean wasChild = (entityData.get(DATA_OUTFIT) & 255) == ResidentJob.CHILD.ordinal();
         entityData.set(DATA_OUTFIT, outfit);
+        updateDoorNavigation();
         boolean small = job == ResidentJob.CHILD;
         if (wasChild != small && getAttribute(Attributes.SCALE) != null) {
             getAttribute(Attributes.SCALE).setBaseValue(small ? 0.62 : 1.0);
@@ -198,6 +220,15 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public void setDuty(ResidentDuty duty) {
         this.entityData.set(DATA_DUTY, (duty == null ? ResidentDuty.CITIZEN : duty).name());
+        updateDoorNavigation();
+    }
+
+    private static boolean usesHearth(ResidentJob job) {
+        return job == ResidentJob.COOK || job == ResidentJob.MAGE;
+    }
+
+    private void updateDoorNavigation() {
+        if (getNavigation() instanceof GroundPathNavigation ground) ground.setCanOpenDoors(usesHearth(getJob()));
     }
 
     public String getRaceKey() {
@@ -367,6 +398,13 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (constructionFoot != null) return;
         fleeing = speed > 1.2;
         walkTo(x, z, speed);
+        behaviourDriving = hasSimTarget();
+    }
+
+    void setWorkDestination(BlockPos feet) {
+        if (constructionFoot != null) return;
+        fleeing = false;
+        setSimTarget(feet);
         behaviourDriving = hasSimTarget();
     }
 

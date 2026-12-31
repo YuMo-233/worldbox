@@ -87,6 +87,8 @@ final class InspectionPicking {
             for (Entity entity : minecraft.level.entitiesForRendering()) {
                 if (!IndividualSelection.selectable(entity) || !entity.isAlive() || entity.isInvisible()
                         || entity.isSpectator() || spriteIds.contains(entity.getId())) continue;
+                if (entity instanceof com.yumo233.worldbox.entity.AbstractResident
+                        && ResidentRenderer.showingSprites()) continue;
                 var living = (LivingEntity) entity;
                 var position = entity.getPosition(partial);
                 double distance = position.distanceToSqr(camera.x(), camera.y(), camera.z());
