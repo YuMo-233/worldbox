@@ -3,7 +3,6 @@ package com.yumo233.worldbox.client.ui;
 import java.util.Locale;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.chat.WorldInfoSource;
 import com.yumo233.worldbox.client.setup.ScreenArea;
 
@@ -15,9 +14,8 @@ import org.slf4j.Logger;
 /**
  * 鼠标拖拽圈地选框（Item 403 Phase 5）。
  *
- * <p>左键按下开始拖矩形、松开确认：两个角点各走一次 {@code ScreenArea.box}（内部是
- * {@code ScreenRay.pick} 反投影到地面格），归一后写进 {@link WorldInfoSource#setArea}，
- * 跟 {@code /worldbox area} 写的是同一个字段。右键 / Esc 取消，只清状态不写世界信息。</p>
+ * <p>左键拖拉矩形，松开时把屏幕四角反投影到地面格，归一后写进
+ * {@link WorldInfoSource#setArea}。右键和 Esc 可取消正在拖动的矩形。</p>
  *
  * <p>样式取 {@code docs/ui/design-language.md} A 套（晨光羊皮）已登记令牌：
  * 边框与角柄描边 {@code accent-primary #8A3E14}；填充是 {@code accent-primary} 18% 透明面
@@ -120,8 +118,7 @@ public final class AreaSelectOverlay {
         int gh = minecraft.getWindow().getGuiScaledHeight();
         double ex = Math.max(0.0D, Math.min(gw, guiX));
         double ey = Math.max(0.0D, Math.min(gh, guiY));
-        int[] box = ScreenArea.box(SandboxInputHandler.camera(minecraft), sx, sy, ex, ey,
-                FarTerrainClient::surfaceYAt);
+        int[] box = worldArea(minecraft, sx, sy, ex, ey);
         if (box == null) {
             LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
                     "圈选 未落定 屏幕=(%.1f,%.1f)->(%.1f,%.1f) 原因=射线没打到地面",
@@ -162,8 +159,7 @@ public final class AreaSelectOverlay {
         drawHandle(graphics, vx0, vy1);
         drawHandle(graphics, vx1, vy1);
 
-        int[] live = ScreenArea.box(SandboxInputHandler.camera(minecraft), startX, startY,
-                currentX, currentY, FarTerrainClient::surfaceYAt);
+        int[] live = worldArea(minecraft, vx0, vy0, vx1, vy1);
         String title = live == null ? "圈地" : String.format(Locale.ROOT,
                 "圈地 (%d,%d)-(%d,%d) %dx%d", live[0], live[1], live[2], live[3],
                 live[2] - live[0] + 1, live[3] - live[1] + 1);
@@ -179,6 +175,14 @@ public final class AreaSelectOverlay {
         drawBorder(graphics, lx, ly, lx + width, ly + height, 1);
         graphics.drawString(minecraft.font, title, lx + 5, ly + 4, TEXT_PRIMARY, false);
         graphics.drawString(minecraft.font, hint, lx + 5, ly + 13, TEXT_SECONDARY, false);
+    }
+
+    private static int[] worldArea(Minecraft minecraft, double x0, double y0, double x1, double y1) {
+        var snapshot = SimClientState.snapshot();
+        if (snapshot == null) return null;
+        var camera = SandboxInputHandler.camera(minecraft);
+        return ScreenArea.frame(x0, y0, x1, y1,
+                (x, y) -> InspectionPicking.ground(minecraft, camera, snapshot, x, y));
     }
 
     private static void drawBorder(GuiGraphics graphics, int x0, int y0, int x1, int y1, int t) {

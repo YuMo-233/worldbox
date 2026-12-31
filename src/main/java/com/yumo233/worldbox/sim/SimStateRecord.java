@@ -67,7 +67,10 @@ public final class SimStateRecord {
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 22;
+    public static final int DATA_VERSION = 23;
+    private static final int MISSION_VERSION = 23;
+    private static final int MAX_MISSION_REPORT_BYTES = 1024;
+    private static final int FIELD_ORDER_VERSION = 23;
     public static final int FRONTIER_EXPEDITION_VERSION = 22;
     private static final int RESIDENT_APPEARANCE_VERSION = 21;
     private static final int NO_ACHIEVEMENTS_VERSION = 20;
@@ -198,6 +201,10 @@ public final class SimStateRecord {
     public List<ColonyTargetRecord> colonyTargets = new ArrayList<>();
     public List<ExpansionDayRecord> expansionDays = new ArrayList<>();
     public List<ColonyExpeditionRecord> colonyExpeditions = new ArrayList<>();
+    public List<Mission> missions = new ArrayList<>();
+    public List<FieldOrder.Report> fieldReports = new ArrayList<>();
+    public int nextMissionId = 1;
+    public long missionRevision;
     /** 参谋负责读写的已确认命令，模拟本身不解释。 */
     public byte[] advisorOrders = new byte[0];
 
@@ -712,6 +719,30 @@ public final class SimStateRecord {
                     out.writeInt(loss.cityId());
                 }
             }
+            if (dataVersion >= MISSION_VERSION) {
+                out.writeInt(nextMissionId);
+                out.writeLong(missionRevision);
+                out.writeInt(missions.size());
+                for (Mission mission : missions) {
+                    out.writeInt(mission.id());
+                    out.writeInt(mission.polityId());
+                    writeString(out, mission.type().name());
+                    writeString(out, mission.state().name());
+                    out.writeInt(mission.cityId());
+                    out.writeInt(mission.x());
+                    out.writeInt(mission.z());
+                    out.writeInt(mission.threshold());
+                    out.writeInt(mission.armyId());
+                    out.writeLong(mission.revision());
+                    writeString(out, mission.report(), MAX_MISSION_REPORT_BYTES);
+                }
+            }
+            if (dataVersion >= FIELD_ORDER_VERSION) {
+                out.writeInt(fieldReports.size());
+                for (FieldOrder.Report report : fieldReports) {
+                    writeFieldReport(out, report);
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -841,6 +872,22 @@ public final class SimStateRecord {
                     state.lostCapitals.add(new LostCapitalRecord(in.readInt(), in.readInt()));
                 }
             }
+            if (dataVersion >= MISSION_VERSION) {
+                state.nextMissionId = in.readInt();
+                state.missionRevision = in.readLong();
+                int count = readCount(in, MAX_POLITIES * Mission.MAX_PER_POLITY, "委托记录");
+                for (int i = 0; i < count; i++) {
+                    state.missions.add(new Mission(in.readInt(), in.readInt(), Mission.Type.valueOf(readString(in)),
+                            Mission.State.valueOf(readString(in)), in.readInt(), in.readInt(), in.readInt(),
+                            in.readInt(), in.readInt(), in.readLong(), readString(in, MAX_MISSION_REPORT_BYTES)));
+                }
+            }
+            if (dataVersion >= FIELD_ORDER_VERSION) {
+                int count = readCount(in, MAX_ARMIES + FieldOrder.MAX_FINISHED, "野外小队回报");
+                for (int i = 0; i < count; i++) {
+                    state.fieldReports.add(readFieldReport(in));
+                }
+            }
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -848,6 +895,53 @@ public final class SimStateRecord {
     }
 
     /** 读 v2 才有的外交切片，直接灌进 {@code state}（v1 的流里没有这一段，但 v1 已被版本闸门挡掉）。 */
+    private static void writeFieldReport(DataOutputStream out, FieldOrder.Report report) throws IOException {
+        out.writeInt(report.armyId());
+        out.writeInt(report.polityId());
+        out.writeInt(report.homeCityId());
+        out.writeInt(report.x());
+        out.writeInt(report.z());
+        out.writeInt(report.strength());
+        out.writeBoolean(report.marching());
+        FieldOrder order = report.order();
+        writeString(out, order.mode().name());
+        out.writeInt(order.targetX());
+        out.writeInt(order.targetZ());
+        out.writeInt(order.patrolX());
+        out.writeInt(order.patrolZ());
+        out.writeInt(order.range());
+        writeString(out, order.state().name());
+        out.writeLong(order.observedDay());
+        SiteResources site = order.observation();
+        out.writeBoolean(site != null);
+        if (site != null) {
+            out.writeInt(site.waterDistance());
+            out.writeInt(site.woodlandPercent());
+            out.writeInt(site.mineralPercent());
+        }
+    }
+
+    private static FieldOrder.Report readFieldReport(DataInputStream in) throws IOException {
+        int armyId = in.readInt();
+        int polityId = in.readInt();
+        int homeCityId = in.readInt();
+        int x = in.readInt();
+        int z = in.readInt();
+        int strength = in.readInt();
+        boolean marching = in.readBoolean();
+        FieldOrder.Mode mode = FieldOrder.Mode.valueOf(readString(in));
+        int targetX = in.readInt();
+        int targetZ = in.readInt();
+        int patrolX = in.readInt();
+        int patrolZ = in.readInt();
+        int range = in.readInt();
+        FieldOrder.State state = FieldOrder.State.valueOf(readString(in));
+        long observedDay = in.readLong();
+        SiteResources site = in.readBoolean() ? new SiteResources(in.readInt(), in.readInt(), in.readInt()) : null;
+        var order = new FieldOrder(mode, targetX, targetZ, patrolX, patrolZ, range, state, observedDay, site);
+        return new FieldOrder.Report(armyId, polityId, homeCityId, x, z, strength, marching, order);
+    }
+
     private void writeEmperorOrders(DataOutputStream out) throws IOException {
         out.writeInt(pendingAttacks.size());
         for (PendingAttackRecord order : pendingAttacks) {

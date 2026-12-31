@@ -17,6 +17,9 @@ import java.util.List;
  */
 public interface SimView {
 
+    /** 该国的委托，最近变化的排在前面。 */
+    default List<Mission> missions(int polityId) { return List.of(); }
+
     /** 世界过了多少天（1 tick = 1 天）。开局是 0。 */
     long day();
 

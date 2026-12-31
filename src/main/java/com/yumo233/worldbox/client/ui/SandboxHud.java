@@ -114,6 +114,7 @@ public final class SandboxHud implements LayeredDraw.Layer {
         SimClientState.frame();
         Minecraft minecraft = Minecraft.getInstance();
         boolean sandbox = SandboxDimension.isSandbox(minecraft.level);
+        CouncilMap.updateWorld(minecraft);
         // 新手教程提示（"Move with W, A, S and D"）是 toast，不走那 25 个 HUD 层，wrapLayer 拦不住。
         // 原版在进维度后还会补弹，时间窗堵不住；ToastComponent 1.21.1 没有查询接口，
         // 所以沙盘里直接每 tick clear（本 mod 不用 toast，清掉不会误伤自己）。
@@ -162,6 +163,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
         if (minecraft.screen != null || PhotoModeClient.active() || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
+        CouncilMap.updateWorld(minecraft);
+        CouncilMapOverlay.render(graphics, minecraft);
         renderForcedBanner(graphics, minecraft);
         // Item 299：上帝能力的瞄准态（光标处落点指示 + 落点读数日志）
         GodAim.render(graphics, minecraft);

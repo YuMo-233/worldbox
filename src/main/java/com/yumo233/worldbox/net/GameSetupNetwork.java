@@ -104,8 +104,10 @@ public final class GameSetupNetwork {
         };
     }
 
-    /** 状态包：网络线程只丢进 inbox，渲染帧再取（跟快照一个套路）。 */
+    /** 界面状态留给渲染帧读取，委托缓存随局次或阶段切换清理。 */
     private static void handleState(GameUiStatePayload payload, IPayloadContext context) {
         GameUiStateInbox.offer(payload);
+        var connection = context.connection();
+        context.enqueueWork(() -> MissionClient.receiveGameState(payload, connection));
     }
 }

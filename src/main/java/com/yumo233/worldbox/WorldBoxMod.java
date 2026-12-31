@@ -116,6 +116,7 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
         // 对局设置界面：按钮动作（C→S）+ 对局界面状态（S→C），同样单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GameSetupNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.ColonySurveyNetwork::onRegisterPayloads);
         // 外交面板（Item 123）：面板动作（C→S）+ 信箱 / 联盟 / 回执（S→C），单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
         // 上帝面板（Item 200）：面板按钮（C→S）+ 执行回话（S→C），单开一个 registrar
@@ -123,6 +124,7 @@ public class WorldBoxMod {
         // Item 249：上帝面板显示设置栏的界面开关包（C→S），单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.SimUiFlagNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.CommandReceiptNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.MissionNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
@@ -166,6 +168,7 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SetupSyncService.class);
         // 对局界面状态同步：ServerTickEvent.Pre 里查「状态指纹」，变了就给所有人推一份
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.MissionServer.class);
         // 外交面板数据（Item 123）：倒计时 / 过期公告 / 定时推面板，以及「玩家自己王国」的解析
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
         // 居民实体层（Item 110 B4）：每秒扫一次活跃集，生成 / 回收真身，压 residentEntityCap 上限

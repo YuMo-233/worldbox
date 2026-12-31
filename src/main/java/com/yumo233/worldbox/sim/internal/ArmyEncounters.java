@@ -53,7 +53,7 @@ final class ArmyEncounters {
         }
         for (Step step : steps) {
             Army army = step.army();
-            if ((step.target() == null && !army.settling) || !available(army)) {
+            if ((step.target() == null && !army.settling && army.fieldOrder == null) || !available(army)) {
                 continue;
             }
             Position position = phase.position(step);

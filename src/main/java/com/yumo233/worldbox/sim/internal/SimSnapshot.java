@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.yumo233.worldbox.sim.Mission;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
@@ -46,8 +47,10 @@ final class SimSnapshot implements SimView {
     private final int marchSpeed;
     /** 这一局的终局（item 302）：{@code null} = 还没打完。 */
     private final SimEnding ending;
+    private final List<Mission> missions;
 
     SimSnapshot(SandboxSim sim) {
+        this.missions = sim.missions.latest();
         this.day = sim.state.day;
         this.size = sim.config.size();
         this.speed = sim.state.speed;
@@ -148,6 +151,11 @@ final class SimSnapshot implements SimView {
     @Override
     public long nextTickInMillis() {
         return nextTickInMillis;
+    }
+
+    @Override
+    public List<Mission> missions(int polityId) {
+        return missions.stream().filter(mission -> mission.polityId() == polityId).toList();
     }
 
     @Override

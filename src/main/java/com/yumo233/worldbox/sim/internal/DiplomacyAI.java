@@ -243,13 +243,14 @@ final class DiplomacyAI {
         if (!SimRules.allowsAutoAttack(city.policy)) {
             return 0;
         }
-        if (city.troops < SimRules.ATTACK_MIN_STRENGTH) {
+        int available = this.sim.missions.dispatchable(city);
+        if (available < SimRules.ATTACK_MIN_STRENGTH) {
             return 0;
         }
         if (this.sim.countArmiesFrom(city.id) >= SimRules.MAX_ARMIES_PER_CITY) {
             return 0;
         }
-        return city.troops;
+        return available;
     }
 
     /**
@@ -308,7 +309,43 @@ final class DiplomacyAI {
         return false;
     }
 
-void updateAiArmies(SandboxSim sim) { for (Polity polity : sim.state.polities.values()) { if (sim.isPlayerPolity(polity.id)) { continue; } if (polity.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) { continue; } Long lastAttack = sim.state.lastAttackDay.get(polity.id); if (lastAttack != null && sim.state.day - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) { continue; } City source = null; for (int id : polity.cityIds) { City c = sim.state.cities.get(id); if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) { continue; } if (sim.expansion.newColonyMustMature(c) || !SimRules.allowsAutoAttack(c.policy)) { continue; } if (sim.countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) { continue; } if (source == null || c.troops > source.troops) { source = c; } } if (source == null) { continue; } City target = null; long bestDist = Long.MAX_VALUE; for (Polity other : sim.state.polities.values()) { if (other.id == polity.id) { continue; } if (sim.stance(polity.id, other.id) != Stance.WAR) { continue; } for (int id : other.cityIds) { City c = sim.state.cities.get(id); if (c == null) { continue; } long d = sim.squaredDistance(source.x, source.z, c.x, c.z); if (d < bestDist) { bestDist = d; target = c; } } } if (target == null) { continue; } Army army = new Army(sim.state.nextArmyId++, source.polityId, source.id, source.x, source.z, source.troops, target.id); sim.state.armies.put(army.id, army); source.troops = 0; sim.state.lastAttackDay.put(polity.id, sim.state.day); } }
+    void updateAiArmies(SandboxSim sim) {
+        for (Polity polity : sim.state.polities.values()) {
+            if (sim.isPlayerPolity(polity.id) || polity.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) continue;
+            Long lastAttack = sim.state.lastAttackDay.get(polity.id);
+            if (lastAttack != null && sim.state.day - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) continue;
+            City source = null;
+            int strength = 0;
+            for (int id : polity.cityIds) {
+                City candidate = sim.state.cities.get(id);
+                int available = dispatchableTroops(candidate);
+                if (available > strength && !sim.expansion.newColonyMustMature(candidate)) {
+                    source = candidate;
+                    strength = available;
+                }
+            }
+            if (source == null) continue;
+            City target = null;
+            long bestDistance = Long.MAX_VALUE;
+            for (Polity other : sim.state.polities.values()) {
+                if (other.id == polity.id || sim.stance(polity.id, other.id) != Stance.WAR) continue;
+                for (int id : other.cityIds) {
+                    City candidate = sim.state.cities.get(id);
+                    if (candidate == null) continue;
+                    long distance = sim.squaredDistance(source.x, source.z, candidate.x, candidate.z);
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        target = candidate;
+                    }
+                }
+            }
+            if (target == null) continue;
+            Army army = new Army(sim.state.nextArmyId++, source.polityId, source.id, source.x, source.z, strength, target.id);
+            sim.state.armies.put(army.id, army);
+            source.troops -= strength;
+            sim.state.lastAttackDay.put(polity.id, sim.state.day);
+        }
+    }
 void recomputePolityTroops(SandboxSim sim) { for (Polity polity : sim.state.polities.values()) { polity.troops = 0; } for (City city : sim.state.cities.values()) { Polity owner = sim.state.polities.get(city.polityId); if (owner != null) { owner.troops += city.troops; } } }
 boolean isAtWar(SandboxSim sim, int polityId) { if (polityId == 0) { return false; } for (Polity other : sim.state.polities.values()) { if (other.id == polityId) { continue; } if (sim.stance(polityId, other.id) == Stance.WAR) { return true; } } return false; }
 }

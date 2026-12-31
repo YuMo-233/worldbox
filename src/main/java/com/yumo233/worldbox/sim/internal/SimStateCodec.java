@@ -134,6 +134,11 @@ final class SimStateCodec {
         restoreEmperorOrders(state);
         restoreCreatures(state);
         restoreEnding(state);
+        this.sim.missions.restore(state);
+        for (Army army : this.state.armies.values()) {
+            if (army.settling && this.sim.missions.expeditionPaused(army.id)) army.marching = false;
+        }
+        this.sim.army.field.restore(state.fieldReports);
         this.sim.recomputePolityTroops();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -473,6 +478,8 @@ final class SimStateCodec {
         // 写入结局和王国年表。
         exportEnding(state);
         this.state.royalSuccession.exportLostCapitals(state, this.state);
+        this.sim.missions.save(state);
+        state.fieldReports = this.sim.army.field.savedReports();
         return state;
     }
 

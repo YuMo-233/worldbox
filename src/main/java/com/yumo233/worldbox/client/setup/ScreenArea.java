@@ -19,6 +19,28 @@ public final class ScreenArea {
         return normalize(a[0], a[1], b[0], b[1]);
     }
 
+    @FunctionalInterface
+    public interface GroundPicker {
+        int[] pick(double x, double y);
+    }
+
+    /** 用屏幕四角的外接盒圈地，旋转视角时也能纳入整个框。 */
+    public static int[] frame(double x0, double y0, double x1, double y1, GroundPicker ground) {
+        int[][] corners = {ground.pick(x0, y0), ground.pick(x0, y1),
+                ground.pick(x1, y0), ground.pick(x1, y1)};
+        if (corners[0] == null) return null;
+        int[] area = normalize(corners[0][0], corners[0][1], corners[0][0], corners[0][1]);
+        for (int i = 1; i < corners.length; i++) {
+            int[] p = corners[i];
+            if (p == null) return null;
+            area[0] = Math.min(area[0], p[0]);
+            area[1] = Math.min(area[1], p[1]);
+            area[2] = Math.max(area[2], p[0]);
+            area[3] = Math.max(area[3], p[1]);
+        }
+        return area;
+    }
+
     /** 一笔划拉出的轨迹：取所有打到地面的采样点的外接盒。 */
     public static int[] stroke(ScreenProjector.Camera camera, double[] xs, double[] ys, ScreenRay.Height height) {
         if (xs == null || ys == null || xs.length != ys.length || xs.length == 0) {

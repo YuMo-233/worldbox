@@ -22,6 +22,17 @@ import java.util.function.Predicate;
  * 客户端要这些数据时走的是活的模拟核心（{@code SimSyncService}），不是快照。</p>
  */
 public interface SimControl extends SimView {
+    /** cityId 大于零时，(-1, -1) 由母城选址，(size(), 0) 只选母城以东，盘内坐标是固定落点。 */
+    Mission createMission(int polityId, Mission.Type type, int cityId, int x, int z, int threshold);
+
+    /** 幂等地跟踪一支已由本国发出的开拓队。 */
+    Mission trackExpansion(int polityId, ColonyOrderResult expedition);
+    Mission dispatchMission(int polityId, int id);
+    Mission pauseMission(int polityId, int id);
+    Mission resumeMission(int polityId, int id);
+    Mission cancelMission(int polityId, int id);
+    Mission adjustMission(int polityId, int id, int threshold);
+
     NearbyActors nearby();
 
     /**
@@ -50,6 +61,10 @@ public interface SimControl extends SimView {
     ColonyOrderResult orderColony(int selfPolityId, int x, int z);
 
     WoodlandSite nearestWoodland(int polityId);
+
+    ColonySurvey surveyColonyCandidates(int polityId, int cityId, ColonySurvey.Preference preference);
+
+    ColonySurvey surveyColonySite(int polityId, int x, int z);
 
     /** 由指定母城按正常资源与陆路门槛派开拓队。调用方负责验证操作权限。 */
     ColonyOrderResult orderCityExpansion(int cityId);
@@ -80,6 +95,12 @@ public interface SimControl extends SimView {
      * @return 新军队 id
      */
     int spawnArmy(int cityId, int strength);
+
+    FieldOrder.Report dispatchField(int polityId, int cityId, FieldOrder.Mode mode, int x, int z, int troops);
+
+    FieldOrder.Report recallField(int polityId, int armyId);
+
+    String fieldReport(int polityId, int armyId);
 
     /**
      * 设速度档位，只接受 0 / 1 / 2 / 4 / 8（0 = 暂停）。

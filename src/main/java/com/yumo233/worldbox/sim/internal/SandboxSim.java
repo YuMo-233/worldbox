@@ -19,10 +19,13 @@ import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.ColonyOrderResult;
+import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
+import com.yumo233.worldbox.sim.FieldOrder;
+import com.yumo233.worldbox.sim.Mission;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
@@ -107,7 +110,7 @@ public final class SandboxSim implements SimView, SimControl {
         if (!trialFrontier || speed() == 0 || elapsedMillis <= 0 || state.colonyExpeditions.isEmpty()) return;
         for (int id : List.copyOf(state.colonyExpeditions.keySet())) {
             var expedition = state.colonyExpeditions.get(id);
-            if (expedition == null || expedition.waitMillis <= 0) continue;
+            if (expedition == null || expedition.waitMillis <= 0 || missions.expeditionPaused(id)) continue;
             if (expedition.waitMillis > elapsedMillis) {
                 expedition.waitMillis -= elapsedMillis;
                 continue;
@@ -124,6 +127,7 @@ public final class SandboxSim implements SimView, SimControl {
     final DayLedger dayLedger;
     final ArmyService army;
     final ExpansionScheduler expansion;
+    final MissionScheduler missions;
     final SimLoop loop;
     final DiplomacyAI aiDiplomacy;
     final SimStateCodec codec;
@@ -153,6 +157,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.army = new ArmyService(this);
         this.site = new SiteSelector(this);
         this.expansion = new ExpansionScheduler(this, this.site);
+        this.missions = new MissionScheduler(this);
         this.loop = new SimLoop(this);
         this.aiDiplomacy = new DiplomacyAI(this);
         this.codec = new SimStateCodec(this);
@@ -227,6 +232,28 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public int territoryRadius(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.territoryRadius(); }
     @Override public long nextTickInMillis() { long period = speedPeriodMillis(this.state.speed); if (period == SimRules.SPEED_PAUSED) { return Long.MAX_VALUE; } long remaining = period - (System.currentTimeMillis() - this.state.lastAdvanceMillis); return Math.max(0L, remaining); }
     @Override public SimView snapshot() { return new SimSnapshot(this); }
+    @Override public List<Mission> missions(int polityId) { return this.missions.forPolity(polityId); }
+    @Override public Mission createMission(int polityId, Mission.Type type, int cityId, int x, int z, int threshold) {
+        return missions.create(polityId, type, cityId, x, z, threshold);
+    }
+    @Override public Mission trackExpansion(int polityId, ColonyOrderResult expedition) {
+        return missions.trackExpansion(polityId, expedition);
+    }
+    @Override public Mission dispatchMission(int polityId, int id) {
+        return missions.dispatch(polityId, id);
+    }
+    @Override public Mission pauseMission(int polityId, int id) {
+        return missions.pause(polityId, id);
+    }
+    @Override public Mission resumeMission(int polityId, int id) {
+        return missions.resume(polityId, id);
+    }
+    @Override public Mission cancelMission(int polityId, int id) {
+        return missions.cancel(polityId, id);
+    }
+    @Override public Mission adjustMission(int polityId, int id, int threshold) {
+        return missions.adjust(polityId, id, threshold);
+    }
     @Override public int nextCityId() { return this.state.nextCityId; }
     @Override public int nextArmyId() { return this.state.nextArmyId; }
     @Override public int nextPolityId() { return this.state.nextPolityId; }
@@ -243,13 +270,31 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public int foundCity(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, true); }
     @Override public void orderExpand(int cityId) { expansion.orderExpand(this, cityId); }
     @Override public ColonyOrderResult orderColony(int selfPolityId, int x, int z) {
-        return this.expansion.orderColony(selfPolityId, x, z);
+        String blocked = missions.capacityBlocked(selfPolityId);
+        if (blocked != null) return ColonyOrderResult.refused(blocked);
+        ColonyOrderResult result = expansion.orderColony(selfPolityId, x, z);
+        if (result.success()) missions.trackExpansion(selfPolityId, result);
+        return result;
     }
     @Override public WoodlandSite nearestWoodland(int polityId) {
         return expansion.nearestWoodland(polityId);
     }
+    @Override public ColonySurvey surveyColonyCandidates(int polityId, int cityId, ColonySurvey.Preference preference) {
+        String blocked = missions.capacityBlocked(polityId);
+        return blocked == null ? expansion.surveyCandidates(polityId, cityId, preference) : ColonySurvey.refused(blocked);
+    }
+    @Override public ColonySurvey surveyColonySite(int polityId, int x, int z) {
+        String blocked = missions.capacityBlocked(polityId);
+        return blocked == null ? expansion.surveySite(polityId, x, z) : ColonySurvey.refused(blocked);
+    }
     @Override public ColonyOrderResult orderCityExpansion(int cityId) {
-        return this.expansion.orderCityExpansion(cityId);
+        City city = city(cityId);
+        if (city == null) return ColonyOrderResult.refused("母城不存在");
+        String blocked = missions.capacityBlocked(city.polityId);
+        if (blocked != null) return ColonyOrderResult.refused(blocked);
+        ColonyOrderResult result = expansion.orderCityExpansion(cityId);
+        if (result.success()) missions.trackExpansion(city.polityId, result);
+        return result;
     }
     public record ColonyTarget(int polityId, int x, int z, long setDay) { }
     public enum ColonyChoice {
@@ -288,6 +333,15 @@ public final class SandboxSim implements SimView, SimControl {
         return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);
     }
     @Override public int spawnArmy(int cityId, int strength) { return army.spawnArmy(this, cityId, strength); }
+    @Override public FieldOrder.Report dispatchField(int polityId, int cityId, FieldOrder.Mode mode, int x, int z, int troops) {
+        return army.field.dispatch(polityId, cityId, mode, x, z, troops);
+    }
+    @Override public FieldOrder.Report recallField(int polityId, int armyId) {
+        return army.field.recall(polityId, armyId);
+    }
+    @Override public String fieldReport(int polityId, int armyId) {
+        return army.field.report(polityId, armyId);
+    }
     public void orderArmy(int armyId, int targetCityId) { army.orderArmy(this, armyId, targetCityId); }
     @Override public void setSpeed(int speed) { loop.setSpeed(this, speed); }
     @Override public List<CityGrowth> drainGrowth() { return this.loop.daily.drainGrowth(this); }
@@ -298,6 +352,8 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.royalSuccession.clear();
         this.state.chronicle.clear();
         this.autoDisasters.reset();
+        this.missions.reset();
+        this.army.field.clear();
         this.codec.resetToEmpty(this);
     }
     @Override
@@ -347,6 +403,7 @@ public final class SandboxSim implements SimView, SimControl {
                 || battle.defenderPolityId() == polityId);
         polity.cityIds.clear();
         this.state.polities.remove(polityId);
+        this.missions.removePolity(polityId);
         this.army.pruneOrders();
         return true;
     }

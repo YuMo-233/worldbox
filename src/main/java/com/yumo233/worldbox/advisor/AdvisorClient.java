@@ -157,6 +157,7 @@ public final class AdvisorClient {
         // 光标坐标、视角这些「看世界」的读数归 client/chat/WorldInfoSource，别在这儿再拼一遍。
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
+        YumoAi.setStrictToolResults(true);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
         YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
@@ -204,6 +205,7 @@ public final class AdvisorClient {
         expireSubmissions();
         reportNewMail();
         trackThreats(snapshot, selfPolityId);
+        CounselDesk.tick(snapshot, planScope());
     }
 
     private static ReliefWatch relief = new ReliefWatch();
@@ -439,7 +441,7 @@ public final class AdvisorClient {
         return game == null ? 0 : game.round();
     }
 
-    private static PlanBinding.Scope planScope() {
+    static PlanBinding.Scope planScope() {
         return new PlanBinding.Scope(YumoAiSession.generation(), Minecraft.getInstance().getConnection(),
                 resolveSelfPolity(SimClientState.snapshot()), currentRound());
     }
@@ -453,6 +455,17 @@ public final class AdvisorClient {
         displayedPlan = plan;
         statusScope = null;
         latestPlanStatus = "";
+    }
+
+    static void missionStatus(ApiPlan plan, PlanBinding.Scope scope, String status) {
+        if (plan == displayedPlan && scope.equals(planScope())) setPlanStatus(scope, status);
+    }
+
+    static void clearPendingOrder() {
+        YumoAiUi.discardPendingPlan(displayedPlan);
+        toolTurn = null;
+        PLANS.clear();
+        resetPlanStatus(null);
     }
 
     private static void setPlanStatus(PlanBinding.Scope scope, String status) {
@@ -568,9 +581,16 @@ public final class AdvisorClient {
         SimSnapshot snapshot = SimClientState.snapshot();
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         int self = resolveSelfPolity(snapshot);
-        if (AdvisorTurn.accept(words)) {
+        CounselDesk.cancelSurvey();
+        boolean accept = AdvisorTurn.accept(words) || CounselOrders.confirms(words);
+        if (!accept && snapshot != null && self > 0) {
+            String reply = CounselDesk.handle(words, snapshot, planScope(), city);
+            if (reply != null) return reply;
+        }
+        if (accept) {
             if (PLANS.pending(displayedPlan, planScope())) {
                 toolTurn = null;
+                YumoAiSession.history().addUser(words);
                 YumoAiUi.confirmCurrentPlan();
                 return planStatus().isEmpty() ? "计划已取消或失效，未重复下令。" : planStatus();
             }
@@ -651,7 +671,7 @@ public final class AdvisorClient {
         }
     }
 
-    private static String executeLocal(String words, PlanConfirm.Orders orders) {
+    static String executeLocal(String words, PlanConfirm.Orders orders) {
         var scope = planScope();
         if (!scope.canIssueOrders()) return "请先建立自己的王国。";
         toolTurn = null;
@@ -697,6 +717,11 @@ public final class AdvisorClient {
             return;
         }
         setPlanStatus(scope, "已确认，等待提交服务端。");
+        if (commands.size() == 1 && CounselDesk.isMission(commands.getFirst().kind())) {
+            String status = CounselDesk.send(commands.getFirst(), plan, scope);
+            setPlanStatus(scope, status);
+            return;
+        }
         var receipts = new PlanReceipts(commands.size());
         for (PlanConfirm.Command command : commands) {
             submit(command, scope, plan, null, receipts);

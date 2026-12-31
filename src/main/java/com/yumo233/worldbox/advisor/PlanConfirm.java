@@ -301,7 +301,10 @@ public final class PlanConfirm {
                 yield List.of(confirmed(AiActionService.KIND_ORDER_ARMY, args, label));
             }
             case Orders orders -> orders.orders().stream()
-                    .map(spec -> confirmed(spec.kind(), spec.args(), label)).toList();
+                    .map(spec -> AiActionService.KIND_DEVELOP_REALM.equals(spec.kind())
+                            || AiActionService.KIND_FIELD_REPORT.equals(spec.kind())
+                            ? new Command(spec.kind(), spec.args(), label)
+                            : confirmed(spec.kind(), spec.args(), label)).toList();
         };
     }
 

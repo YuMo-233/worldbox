@@ -28,6 +28,16 @@ class YumoAiThemeWiringTest {
             Pattern.compile("^\\s*(--(?:ya|ore)-[a-z0-9-]+)\\s*:.*;");
 
     @Test
+    void councilControlsShareTheWorldBoxTheme() throws IOException {
+        String css = readTheme();
+        for (String selector : List.of("#ya-work-panel .button", "#ya-work-open:hover",
+                "#ya-memory-open:hover", ".ya-memory-button:focus", ".ya-task-primary",
+                ".ya-task-caution", ".ya-work-heading", "#ya-work-list")) {
+            assertTrue(css.contains(selector), selector);
+        }
+    }
+
+    @Test
     void themeResourceExistsAndIsNotEmpty() throws IOException {
         String css = readTheme();
         assertTrue(css.trim().length() > 0, "theme 资源不能是空的：" + THEME_RESOURCE);

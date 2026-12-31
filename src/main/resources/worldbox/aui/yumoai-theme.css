@@ -183,11 +183,13 @@ body.ya-screen .ya-detail-panel {
 }
 body.ya-screen .ya-detail-panel .ya-header { justify-content: space-between; padding: 0 4px; }
 body.ya-screen #ya-detail-close { flex: 0 0 auto; width: 46px; }
+body.ya-screen #ya-work-panel .button, body.ya-screen #ya-memory-panel .button,
 body.ya-screen .ya-detail-panel .button {
     padding: 2px 7px; min-height: 24px; font-size: 13px; line-height: 16px; border-radius: 3px;
     background: var(--ya-chat-bg); color: var(--ore-ink); border: 1px solid var(--ore-edge); box-shadow: none;
 }
 body.ya-screen #ya-detail-exec { background: var(--ore-green-shadow); color: var(--ya-bubble-other); }
+body.ya-screen #ya-work-panel .ya-memory-button.button:hover, body.ya-screen #ya-memory-panel .button:hover,
 body.ya-screen .ya-detail-panel .button:hover { background: var(--ya-sky); color: var(--ya-navy); }
 body.ya-screen .ya-detail-panel .button[disabled] { background: var(--ya-chat-bg); color: var(--ore-ink-muted); cursor: default; }
 body.ya-screen #ya-detail-status { color: var(--ore-green-shadow); }
@@ -214,13 +216,32 @@ body.ya-screen .ya-input-row, body.ya-screen .ya-input-row:focus-within {
 }
 body.ya-screen .ya-input-row:focus-within { border-color: var(--ore-green-shadow); outline: 1px solid var(--ore-green-shadow); }
 body.ya-screen #ya-input { padding: 0 4px; height: 24px; color: var(--ore-ink); font-size: 13px; line-height: 17px; }
+body.ya-screen #ya-memory-open, body.ya-screen #ya-work-open,
 body.ya-screen #ya-send, body.ya-screen #ya-photo, body.ya-screen #ya-voice, body.ya-screen #ya-close {
     padding: 2px 5px; min-height: 24px; min-width: 30px; color: var(--ore-ink); background: var(--ya-chat-bg);
     font-size: 13px; line-height: 16px; border: none; border-radius: 3px; box-shadow: none;
 }
 body.ya-screen #ya-voice.recording { color: var(--ya-surface); background: var(--ya-fail); }
+body.ya-screen #ya-work-open, body.ya-screen #ya-memory-open,
 body.ya-screen #ya-close { background: var(--ya-surface); }
+body.ya-screen #ya-work-open { color: var(--ore-green-shadow); font-weight: bold; }
+body.ya-screen #ya-work-panel, body.ya-screen #ya-memory-panel {
+    box-sizing: border-box; flex: 0 0 auto; min-height: 0; overflow: hidden; color: var(--ore-ink);
+}
+body.ya-screen #ya-work-title { flex: 1 1 0; min-width: 0; font-size: 14px; line-height: 18px; }
+body.ya-screen #ya-work-list { background: var(--ya-chat-bg); gap: 4px; padding: 4px; }
+body.ya-screen .ya-work-row {
+    background: var(--ya-surface); padding: 8px; border-left: 2px solid var(--ore-edge); gap: 4px;
+}
+body.ya-screen .ya-work-heading { color: var(--ore-green-shadow); font-size: 14px; line-height: 18px; }
+body.ya-screen .ya-work-row .ya-memory-text, body.ya-screen #ya-work-note {
+    color: var(--ore-ink-muted); padding: 0; font-size: 13px; line-height: 18px;
+}
+body.ya-screen #ya-work-panel .button.ya-task-primary { background: var(--ore-green-shadow); color: var(--ya-surface); }
+body.ya-screen #ya-work-panel .button.ya-task-caution { color: var(--ya-bubble-self-edge); border-color: var(--ya-bubble-self-edge); }
+body.ya-screen .ya-memory-button:focus, body.ya-screen #ya-close:focus { outline: 2px solid var(--ya-navy); }
 body.ya-screen #ya-send { background: var(--ore-green-shadow); color: var(--ya-surface); }
+body.ya-screen #ya-work-open:hover, body.ya-screen #ya-memory-open:hover,
 body.ya-screen #ya-send:hover, body.ya-screen #ya-close:hover, body.ya-screen #ya-voice:hover, body.ya-screen #ya-photo:hover { background: var(--ya-bubble-self); color: var(--ya-bubble-self-edge); }
 body.ya-screen #ya-send[disabled], body.ya-screen #ya-photo[disabled], body.ya-screen #ya-voice[disabled] {
     background: var(--ya-chat-bg); color: var(--ore-ink-muted); cursor: default;

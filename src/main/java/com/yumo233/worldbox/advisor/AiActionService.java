@@ -14,6 +14,7 @@ import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
+import com.yumo233.worldbox.sim.FieldOrder;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
@@ -52,6 +53,9 @@ public final class AiActionService {
     /** 从自己的王国派出护送移民的开拓队。 */
     public static final String KIND_SETTLE = "settle";
     public static final String QUERY_WOODLAND = "query_woodland";
+    public static final String KIND_FIELD_DISPATCH = "field_dispatch";
+    public static final String KIND_FIELD_RECALL = "field_recall";
+    public static final String KIND_FIELD_REPORT = "field_report";
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
@@ -148,6 +152,9 @@ public final class AiActionService {
         }
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args() == null ? List.of() : payload.args();
+        if (KIND_FIELD_DISPATCH.equals(kind) || KIND_FIELD_RECALL.equals(kind) || KIND_FIELD_REPORT.equals(kind)) {
+            return applyField(sim, selfPolityId, actionId, kind, args);
+        }
         if (QUERY_WOODLAND.equals(kind)) {
             try {
                 return ok(actionId, sim.nearestWoodland(selfPolityId).encode());
@@ -244,6 +251,42 @@ public final class AiActionService {
         AiActionResultPayload result = apply(sim, polityId, playerId,
                 new AiActionPayload(0, step.kind(), args));
         return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
+    }
+
+    private static AiActionResultPayload applyField(SimControl sim, int polityId, int actionId, String kind,
+            List<String> args) {
+        boolean dispatch = KIND_FIELD_DISPATCH.equals(kind);
+        boolean readOnly = KIND_FIELD_REPORT.equals(kind);
+        int size = dispatch ? 6 : readOnly ? 1 : 2;
+        if (!readOnly && (args.isEmpty() || !CONFIRMED.equals(args.getLast()))) {
+            return fail(actionId, "派遣或撤回小队前，请在确认卡上点头。");
+        }
+        if (args.size() != size) {
+            return fail(actionId, dispatch ? "派遣需要出发城、任务、坐标和兵数。" : "请给出一个野外小队编号。");
+        }
+        try {
+            int id = Integer.parseInt(args.getFirst());
+            if (readOnly) {
+                return ok(actionId, sim.fieldReport(polityId, id));
+            }
+            if (!dispatch) {
+                return ok(actionId, sim.recallField(polityId, id).message());
+            }
+            FieldOrder.Mode mode;
+            try {
+                mode = FieldOrder.Mode.valueOf(args.get(1).toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException unknownMode) {
+                return fail(actionId, "野外任务只能选择驻守、巡逻或侦察。");
+            }
+            int x = Integer.parseInt(args.get(2));
+            int z = Integer.parseInt(args.get(3));
+            int troops = Integer.parseInt(args.get(4));
+            return ok(actionId, sim.dispatchField(polityId, id, mode, x, z, troops).message());
+        } catch (NumberFormatException invalidNumber) {
+            return fail(actionId, "城号、队号、坐标和兵数需要用整数填写。");
+        } catch (IllegalArgumentException invalidOrder) {
+            return fail(actionId, invalidOrder.getMessage());
+        }
     }
 
     private record Settlement(int x, int z, String name) {}

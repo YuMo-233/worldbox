@@ -65,6 +65,15 @@ class ScreenAreaTest {
     }
 
     @Test
+    void frameIncludesAllFourCornersWhenTheMapIsRotated() {
+        int[] area = ScreenArea.frame(0, 0, 8, 8,
+                (x, y) -> new int[]{(int) (x - y), (int) (x + y)});
+        assertArrayEquals(new int[]{-8, 0, 8, 16}, area);
+        assertNull(ScreenArea.frame(0, 0, 8, 8,
+                (x, y) -> x > 0 && y == 0 ? null : new int[]{(int) x, (int) y}));
+    }
+
+    @Test
     void normalize_ordersCorners() {
         assertArrayEquals(new int[]{1, 2, 5, 9}, ScreenArea.normalize(5, 9, 1, 2));
     }

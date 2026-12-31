@@ -30,6 +30,8 @@ public final class Army {
     public boolean reinforcing;
     /** 前往空地或返回母城的开拓队，无目标城编号。 */
     public boolean settling;
+    /** 空地上的驻守、巡逻或侦察任务。 */
+    public FieldOrder fieldOrder;
 
     public Army(int id, int polityId, int homeCityId, int x, int z, int strength, int targetCityId) {
         this.id = id;
@@ -54,6 +56,7 @@ public final class Army {
         this.marching = other.marching;
         this.reinforcing = other.reinforcing;
         this.settling = other.settling;
+        this.fieldOrder = other.fieldOrder;
     }
 
     /** 一行文字描述，给调试指令、日志、测试断言用。 */

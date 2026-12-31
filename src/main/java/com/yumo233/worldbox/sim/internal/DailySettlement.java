@@ -70,6 +70,7 @@ final class DailySettlement {
         this.sim.flushEliminations();
 
         // ④ 自动分城
+        this.sim.missions.tick();
         this.sim.updateExpansion();
 
         // ⑤ AI 外交
@@ -108,6 +109,7 @@ final class DailySettlement {
         this.sim.autoDisasters.tick(this.sim, this.state.day);
 
         RoyalSuccession.settle(this.sim);
+        this.sim.missions.refresh();
 
         // ⑩ 终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
         // 同一天里不会判到半截状态。

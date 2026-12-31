@@ -304,10 +304,13 @@ public final class SandboxInputHandler {
             return;
         }
         if (event.getKey() == GLFW.GLFW_KEY_H && event.getModifiers() == 0 && GodPanel.toggleHud()) return;
-        if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && AreaSelectOverlay.pending()) {
-            AreaSelectOverlay.cancel("Esc");
-            reset();
-            return;
+        if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && Minecraft.getInstance().screen == null) {
+            if (AreaSelectOverlay.pending()) {
+                AreaSelectOverlay.cancel("Esc");
+                reset();
+                return;
+            }
+            CouncilMap.clear();
         }
         // Item 409：P 打开并聚焦上帝面板固定钮（再按失焦）；焦点在固定钮上时 Enter / 空格切换钉住。
         // 只在完整上帝面板（屏幕未开、沙盘内）且还没被别的功能占用时生效，P 不与既有热键冲突。
@@ -601,6 +604,7 @@ public final class SandboxInputHandler {
         if (SetupClientState.selecting() || godMapCovered(minecraft, guiX, guiY)) {
             return false;
         }
+        if (CouncilMapOverlay.pick(minecraft, guiX, guiY)) return true;
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot != null && snapshot.labels()) {
             var plate = NameplateOverlay.pick(minecraft, guiX, guiY);
@@ -641,14 +645,20 @@ public final class SandboxInputHandler {
                 return true;
             }
         }
-        select(SimSnapshot.SELECT_NONE, 0);
-        var map = FarTerrainClient.heightmap();
-        if (point != null && map != null && snapshot.size() == map.size()) {
-            SimClientState.markSite(RealmMap.site(map, point[0], point[1]));
-        }
+        if (point == null) select(SimSnapshot.SELECT_NONE, 0);
+        else markMapSite(point[0], point[1]);
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
                 "点选 screen=(%.1f,%.1f) hit=none 视角段=%s", guiX, guiY, ViewPhase.describe(minecraft)));
         return false;
+    }
+
+    static void markMapSite(int x, int z) {
+        select(SimSnapshot.SELECT_NONE, 0);
+        var snapshot = SimClientState.snapshot();
+        var map = FarTerrainClient.heightmap();
+        if (snapshot != null && map != null && snapshot.size() == map.size()) {
+            SimClientState.markSite(RealmMap.site(map, x, z));
+        }
     }
 
     static void select(int kind, int id) {
@@ -884,11 +894,15 @@ public final class SandboxInputHandler {
         if (minecraft.player == null) {
             return;
         }
-        endGodStroke();
-        minecraft.player.setPos(city.x() + 0.5d, minecraft.player.getY(), city.z() + 0.5d);
+        focusPoint(minecraft, city.x(), city.z());
         com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] G 切城 镜头跟到 #{}({},{}) 玩家=({},{})",
                 city.id(), city.x(), city.z(), Math.round(minecraft.player.getX()),
                 Math.round(minecraft.player.getZ()));
+    }
+
+    static void focusPoint(Minecraft minecraft, int x, int z) {
+        endGodStroke();
+        minecraft.player.setPos(x + 0.5d, minecraft.player.getY(), z + 0.5d);
     }
 
     /** 数字键 1~9 对应的上帝面板槽位下标，不在范围返回 -1（跟 {@link #godHotbarKey(int)} 同一套算法）。 */

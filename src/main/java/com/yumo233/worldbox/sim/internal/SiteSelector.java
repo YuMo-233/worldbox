@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.WoodlandSite;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim.ColonyChoice;
@@ -164,6 +165,36 @@ final class SiteSelector {
         return chosen == null ? null : new OrderedSite(city, chosen.x(), chosen.z(), access.pathTo(chosen));
     }
 
+    List<OrderedSite> surveyCandidates(City city, ColonySurvey.Preference preference) {
+        int range = supplyRange(city);
+        int competingPolityId = sim.trialFrontier ? city.polityId : 0;
+        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range);
+        Comparator<Point> nearest = Comparator.comparingLong((Point point) ->
+                squaredDistance(city.x, city.z, point.x(), point.z()))
+                .thenComparingInt(Point::z).thenComparingInt(Point::x);
+        int limit = ColonySurvey.CANDIDATE_LIMIT;
+        PriorityQueue<Point> best = new PriorityQueue<>(limit, nearest.reversed());
+        long minimum = (long) state.settleMinDistance * state.settleMinDistance;
+        for (int i = access.reachable.nextSetBit(0); i >= 0; i = access.reachable.nextSetBit(i + 1)) {
+            Point point = access.pointAt(i);
+            int x = point.x();
+            int z = point.z();
+            if (squaredDistance(city.x, city.z, x, z) < minimum
+                    || preference == ColonySurvey.Preference.EAST && x <= city.x
+                    || best.size() == limit && nearest.compare(point, best.element()) >= 0
+                    || !colonyLandingOpen(x, z, 0, competingPolityId)
+                    || foreignProtected(city.polityId, x, z)
+                    || preference == ColonySurvey.Preference.WOODLAND
+                    && config.terrain().siteResources(x, z).wallBonus() <= 0) {
+                continue;
+            }
+            if (best.size() == limit) best.remove();
+            best.add(point);
+        }
+        return best.stream().sorted(nearest)
+                .map(point -> new OrderedSite(city, point.x(), point.z(), access.pathTo(point))).toList();
+    }
+
     /** 优先精确落点，其次选八格内最近的点。可抵达同一落点时，从陆路最短的母城出发。 */
     OrderedSite findOrderedSite(List<City> sources, int x, int z) {
         return findOrderedSite(sources, x, z, 0);
@@ -315,6 +346,12 @@ final class SiteSelector {
         return access.woodland;
     }
 
+    List<Point> fieldRoute(City home, int range, int startX, int startZ, Point destination, boolean withdrawing) {
+        LandAccess access = landAccess(home.polityId, home.x, home.z, range, startX, startZ,
+                Integer.MAX_VALUE, withdrawing ? LandSearch.ESCAPE : LandSearch.ROUTE, destination);
+        return access.reaches(destination) ? access.pathTo(destination) : null;
+    }
+
     private enum LandSearch { ROUTE, WOODLAND, ESCAPE }
 
     record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous,
@@ -349,6 +386,11 @@ final class SiteSelector {
 
     private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
                                   int startX, int startZ, int maxSteps, LandSearch search) {
+        return landAccess(polityId, homeX, homeZ, radius, startX, startZ, maxSteps, search, null);
+    }
+
+    private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
+                                  int startX, int startZ, int maxSteps, LandSearch search, Point destination) {
         int minX = Math.max(0, homeX - radius);
         int minZ = Math.max(0, homeZ - radius);
         int width = Math.min(this.config.size() - 1, homeX + radius) - minX + 1;
@@ -377,6 +419,9 @@ final class SiteSelector {
         previous[start] = -1;
         visited.set(start);
         reachable.set(start);
+        if (destination != null && destination.x() == startX && destination.z() == startZ) {
+            return access;
+        }
         int tail = 1;
         int layerEnd = 1;
         int steps = 0;
@@ -423,7 +468,10 @@ final class SiteSelector {
                     }
                     reachable.set(index);
                     previous[index] = queue[head];
-                    if (search == LandSearch.ESCAPE && enclosingCities.stream()
+                    if (destination != null && destination.x() == worldX && destination.z() == worldZ) {
+                        return access;
+                    }
+                    if (search == LandSearch.ESCAPE && destination == null && enclosingCities.stream()
                             .noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
                         return new LandAccess(minX, minZ, width, height, reachable, previous, null, new Point(worldX, worldZ));
                     }

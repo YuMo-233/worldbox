@@ -160,6 +160,12 @@ public final class CouncilPanel {
         side.setInlineStyleProperty("height", layout.sideHeight() + "px");
         panel.setInlineStyleProperty("width", layout.chat() + "px");
         panel.setInlineStyleProperty("height", layout.chatHeight() + "px");
+        for (String id : new String[]{"ya-work-panel", "ya-memory-panel"}) {
+            Element page = doc.getElementById(id);
+            if (page == null) continue;
+            page.setInlineStyleProperty("width", layout.chat() + "px");
+            page.setInlineStyleProperty("height", layout.chatHeight() + "px");
+        }
         previousKey = "";
         nextRefresh = 0;
     }
