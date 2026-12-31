@@ -168,6 +168,11 @@ public class Config {
                     "Daily cap per species for births and immigration combined. Zero disables both.")
             .defineInRange("sim.creatureRespawnPerDay", 2, 0, 32);
 
+    public static final ModConfigSpec.BooleanValue SIM_AUTO_DISASTERS = BUILDER
+            .comment("自然发生天灾。默认关闭，不影响玩家手动触发。",
+                    "Allow natural disasters. Manual events are unaffected.")
+            .define("sim.autoDisasters", com.yumo233.worldbox.sim.SimRules.DISASTER_AUTO_ENABLED);
+
     public static final ModConfigSpec.BooleanValue SIM_BANDIT_RAID_ENABLED = BUILDER
             .comment("强盗袭城开关，默认开。关掉之后只有常驻的羊与狼，世界不会自己发起袭击。",
                     "Whether the bandit raid event can fire (default on).")

@@ -69,6 +69,8 @@ public class GameSetupScreen extends ApricityScreen {
 
     /** 「高级设置」是否展开。默认折叠；不跨界面保存。 */
     private boolean advancedOpen;
+    private String editedField;
+    private long submitAfter;
 
     /** mcadb 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     @Nullable
@@ -115,6 +117,10 @@ public class GameSetupScreen extends ApricityScreen {
             bind(linked);
             painted = "";
         }
+        if (editedField != null && (net.minecraft.Util.getMillis() >= submitAfter
+                || document.getActiveElement() != document.getElementById("input-" + editedField))) {
+            flushEdit();
+        }
         paint();
         dumpHitBoxes();
     }
@@ -136,11 +142,30 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         doc.body.addEventListener("click", this::onClick);
+        doc.body.addEventListener("input", event -> {
+            if (!(event.target instanceof Element field) || field.isDisabled() || doc.getActiveElement() != field) return;
+            String key = SetupEnter.fieldKeyForInput(field.id);
+            if (key == null) return;
+            if (!key.equals(editedField)) flushEdit();
+            editedField = key;
+            submitAfter = net.minecraft.Util.getMillis() + 700;
+        });
         // 回车提交：焦点在哪个输入框就提交哪个，效果与点那一行的「改」完全一样（同一条服务端校验）。
         doc.body.addEventListener("keydown", this::onKeyDown);
     }
 
     // ------------------------------------------------------------------ 点击 → 动作包
+
+    private void flushEdit() {
+        if (editedField == null) return;
+        String key = editedField;
+        editedField = null;
+        if (document == null || document.isDisposed()) return;
+        Element input = document.getElementById("input-" + key);
+        if (input == null || input.isDisabled()) return;
+        SetupEnter.submitFor(input.id, this::ruleValue).ifPresent(edit ->
+                send(GameSetupActionPayload.ofRule(edit.fieldKey(), edit.value())));
+    }
 
     private void onClick(Event event) {
         if (document == null || event == null || !"click".equals(event.type)) {
@@ -180,6 +205,7 @@ public class GameSetupScreen extends ApricityScreen {
         }
         // 吃掉这次回车：原版会把回车当成「按下当前聚焦的按钮」，不拦就是一次回车发两遍动作包。
         key.preventDefault();
+        editedField = null;
         SetupEnter.Submission sent = submission.get();
         send(GameSetupActionPayload.ofRule(sent.fieldKey(), sent.value()));
     }
@@ -210,6 +236,11 @@ public class GameSetupScreen extends ApricityScreen {
         if (document == null || id == null) {
             return false;
         }
+        if (editedField != null && id.equals("apply-" + editedField)) {
+            flushEdit();
+            return true;
+        }
+        flushEdit();
         if (SetupButtons.ADVANCED_TOGGLE.equals(id)) {
             advancedOpen = !advancedOpen;
             Element panel = document.getElementById("setup");
@@ -430,6 +461,7 @@ public class GameSetupScreen extends ApricityScreen {
 
     @Override
     public void removed() {
+        flushEdit();
         unregisterBridge();
         // 脚手架输入槽是单例（见 AiscaffoldBridge 类注释）：本页关掉只撤了自己那份，
         // 槽空着就没人接了。放置确认那条钩子（客户端初始化时装过一次）在这里交还回去，
@@ -656,7 +688,7 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         input.setDisabled(!enabled);
-        if (document.getActiveElement() == input) {
+        if (document.getActiveElement() == input || id.equals("input-" + editedField)) {
             return;
         }
         if (value != null && !value.equals(input.getValue())) {

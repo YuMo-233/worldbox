@@ -54,6 +54,9 @@ public final class ConfigSimSettings implements SimSettings {
     }
 
     @Override
+    public boolean autoDisasters() { return Config.SIM_AUTO_DISASTERS.get(); }
+
+    @Override
     public boolean banditRaidEnabled() {
         return Config.SIM_BANDIT_RAID_ENABLED.get();
     }

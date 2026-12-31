@@ -37,6 +37,8 @@ public interface SimSettings {
     /** {@code Config.SIM_BANDIT_RAID_ENABLED}：匪帮袭击开关。 */
     boolean banditRaidEnabled();
 
+    default boolean autoDisasters() { return false; }
+
     /** {@code Config.SIM_BANDIT_RAID_MIN_DAY}：匪帮袭击最早开始的天数。 */
     int banditRaidMinDay();
 

@@ -212,7 +212,7 @@
   "worldbox.hud.setup.rules_edit": "改规则（点「改」立刻生效）",
   "worldbox.hud.setup.change": "改",
   "worldbox.hud.setup.toggle": "切",
-  "worldbox.hud.setup.rule_hint": "世界大小在开局后固定。结算后可改种子，填 0 随机。下一局会重建地图并清空旧城。",
+  "worldbox.hud.setup.rule_hint": "输入后自动应用。种子默认随机（0），填其他数字可固定。下一局会重建地图并清空旧城。",
   "worldbox.hud.setup.rule.world_size": "世界大小",
   "worldbox.hud.setup.rule.world_seed": "种子",
   "worldbox.hud.setup.rule.start_population": "开局人口",

@@ -50,6 +50,10 @@ class RealmDirectiveTest {
         sim.bindPlayerPolity(player.toString(), mine);
         sim.setCityPolicy(home, CityPolicy.MUSTER);
         var focus = development(mine, home, 4);
+        assertFalse(AiActionService.apply(sim, other, player, new AiActionPayload(1,
+                "set_city_policy", java.util.List.of(Integer.toString(abroad), "MUSTER", "confirmed")), 4).ok());
+        assertFalse(AiActionService.apply(sim, mine, player,
+                new AiActionPayload(2, "god_disaster", java.util.List.of("confirmed")), 4).ok());
         assertFalse(AiActionService.apply(sim, mine, player, focus, 5).ok());
         assertFalse(AiActionService.apply(sim, mine, UUID.randomUUID(), focus, 4).ok());
         assertFalse(AiActionService.apply(sim, mine, player, development(other, home, 4), 4).ok());

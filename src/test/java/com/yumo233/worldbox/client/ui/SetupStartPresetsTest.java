@@ -58,6 +58,7 @@ class SetupStartPresetsTest {
                 assertTrue(result.ok(), scene.id() + " 的 " + rule.fieldKey() + "=" + rule.value()
                         + " 不被 GameRules 接受：" + result.message());
             }
+            assertTrue(rules.worldSeed() == 0L, scene.id() + " 应默认随机种子");
             Set<String> keys = seen;
             assertTrue(keys.contains("worldSize") && keys.contains("worldSeed"),
                     scene.id() + " 缺地形（worldSize + worldSeed）");

@@ -41,8 +41,7 @@ import java.util.List;
  * <ul>
  *   <li><b>落城网格浮现</b>：贴地网格线由内向外散开（{@link BuildGrowthClient.Anim#gridReveal}），
  *       显形后留一会儿淡出；</li>
- *   <li><b>建造生长</b>：道路按已铺占比铺开、围墙绕方环一段段长出、每栋房屋按自己的已铺占比
- *       从地基往上冒；</li>
+ *   <li><b>建造生长</b>：道路按已铺占比铺开、围墙绕方环一段段长出，住宅只显示真实方块；</li>
  *   <li><b>旗帜摆动</b>：外环四角插旗，走 {@code worldbox:banner} 顶点着色器（{@link BannerShaders}），
  *       旗杆端固定、自由端随时间摆。</li>
  * </ul>
@@ -147,13 +146,12 @@ public final class BuildGrowthLayer {
             if (gridAlpha > 0.01) {
                 addGrid(geo, city, anim, now, gridAlpha);
             }
-            // 覆盖层（道路/围墙/房屋盒）建完就淡出并停画：纯色盒和真墙共面（深度相等），
+            // 覆盖层（道路/围墙）建完就淡出并停画：纯色盒和真墙共面（深度相等），
             // 一直挂着会压在石砖纹理上打架。
             double overlayAlpha = anim.overlayAlpha(now);
             if (overlayAlpha > 0.01) {
                 addRoads(geo, city, anim, overlayAlpha);
                 addWalls(geo, city, anim, overlayAlpha);
-                addHouses(geo, city, anim, overlayAlpha);
             }
             if (anim.wallShown() > 0.2) {
                 addBanners(banners, city);
@@ -336,26 +334,6 @@ public final class BuildGrowthLayer {
             if (budget <= 0.02) {
                 break;
             }
-        }
-    }
-
-    private static void addHouses(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim, double alpha) {
-        double shown = anim.houseShown();
-        List<BuildGrowth.House> houses = city.houses();
-        if (shown <= 0.001 || houses.isEmpty()) {
-            return;
-        }
-        int colNS = pack(206, 156, 104, scaled(236, alpha));
-        int colEW = pack(166, 120, 78, scaled(236, alpha));
-        for (int i = 0; i < houses.size(); i++) {
-            BuildGrowth.House h = houses.get(i);
-            double f = anim.houseFrac(i);
-            if (f <= 0.02) {
-                continue;
-            }
-            float yBottom = h.floorY();
-            float yTop = h.floorY() + Math.max(0.3f, (float) (h.height() * f));
-            box(geo, h.minX(), h.minZ(), h.minX() + h.size(), h.minZ() + h.size(), yBottom, yTop, colNS, colEW);
         }
     }
 

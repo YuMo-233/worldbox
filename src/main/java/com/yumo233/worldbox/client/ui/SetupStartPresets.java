@@ -40,14 +40,13 @@ public final class SetupStartPresets {
     }
 
     /**
-     * 四组开局参数。种子写成固定值：所谓「地形预设」就是「同一种子算出来的同一张地貌」，
-     * 想随机就把高级档的种子改回 0（那是「自定义」入口，不在预设里）。
+     * 四组预设默认随机生成地形。要复现地图，可在选择预设后输入固定种子。
      */
     public static final List<Scene> SCENES = List.of(
             // 空盘演练：只有玩家一个部落，慢慢造城看布局
             new Scene("scene-empty", "empty", List.of(
                     rule("worldSize", "1024"),
-                    rule("worldSeed", "20260101"),
+                    rule("worldSeed", "0"),
                     rule("wildAiPolities", "0"),
                     rule("startPopulation", "20"),
                     rule("maxGameDays", "0"),
@@ -56,7 +55,7 @@ public final class SetupStartPresets {
             // 双雄对峙：小棋盘 + 两个野生部落，接敌快、一局短
             new Scene("scene-duel", "duel", List.of(
                     rule("worldSize", "512"),
-                    rule("worldSeed", "20260102"),
+                    rule("worldSeed", "0"),
                     rule("wildAiPolities", "2"),
                     rule("startPopulation", "20"),
                     rule("settleMinDistance", "64"),
@@ -67,7 +66,7 @@ public final class SetupStartPresets {
             // 三足鼎立：默认规格的三国局（标准世界 + 三个部落 + 标准备战）
             new Scene("scene-triple", "triple", List.of(
                     rule("worldSize", "1024"),
-                    rule("worldSeed", "20260103"),
+                    rule("worldSeed", "0"),
                     rule("wildAiPolities", "3"),
                     rule("startPopulation", "20"),
                     rule("settleMinDistance", "100"),
@@ -78,7 +77,7 @@ public final class SetupStartPresets {
             // 八王混战：满编部落 + 快节奏 + 上帝工具对所有 OP 开放，压性能与外交
             new Scene("scene-chaos", "chaos", List.of(
                     rule("worldSize", "1024"),
-                    rule("worldSeed", "20260104"),
+                    rule("worldSeed", "0"),
                     rule("wildAiPolities", "8"),
                     rule("startPopulation", "40"),
                     rule("settleMinDistance", "64"),

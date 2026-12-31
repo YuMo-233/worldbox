@@ -329,7 +329,8 @@ public final class GameService {
         }
 
         // 第一次正式开局同样使用河湖棋盘。老维度即使种子相同，也需要换生成器。
-        long seed = resolveStartSeed(server, state);
+        boolean random = state.rules().worldSeed() == 0L || state.randomSeed() && state.rules().worldSeed() == state.roundSeed();
+        long seed = random ? freshSeed() : state.rules().worldSeed();
         if (seed != SandboxLevels.builtSeed(server) || !SandboxLevels.hasRiverBoard(server)) {
             if (recallFromOverview(server) < 0) {
                 return Outcome.fail("还有玩家未离开旧沙盘，换图已取消，请稍后重试");
@@ -341,7 +342,8 @@ public final class GameService {
             // 仅比较种子和尺寸不能识别旧生成器。旧模拟的地形和危险探测仍指向已关闭的层。
             SimHost.reset(server);
         }
-        if (state.rules().worldSeed() == 0L && state.roundSeed() == 0L) state.setRandomSeed(false);
+        state.setRandomSeed(random);
+        if (random) state.rules().set(GameRules.Field.WORLD_SEED, Long.toString(seed));
         state.setRoundSeed(seed);
 
         // 2) 空局 + 暂停 + 进选点（复用第一批那套，别复制）
@@ -654,15 +656,13 @@ public final class GameService {
 
     // ---------------------------------------------------------------- 种子
 
-    /**
-     * {@code start} 用的种子口径：规则指定了就是它；没指定就沿用场上这层实际的地形种子。
-     * 不在 start 里掷随机种子 —— 换图必须重建整层，那是 {@code next} 的活。
-     */
-    private static long resolveStartSeed(MinecraftServer server, GameState state) {
-        // 玩家仍在旧地图时有可能撤离失败。先只读种子，重建成功后再修改本局记录。
-        long ruleSeed = state.rules().worldSeed();
-        if (ruleSeed != 0L) return ruleSeed;
-        return state.roundSeed() == 0L ? SandboxLevels.builtSeed(server) : state.roundSeed();
+    private static long freshSeed() {
+        long seed;
+        Random random = new Random();
+        do {
+            seed = random.nextLong();
+        } while (seed == 0L);
+        return seed;
     }
 
     /**
@@ -691,11 +691,7 @@ public final class GameService {
             persist(server, state);
             return wanted;
         }
-        long seed;
-        Random random = new Random();
-        do {
-            seed = random.nextLong();
-        } while (seed == 0L);
+        long seed = freshSeed();
         state.setRandomSeed(true);
         state.setRoundSeed(seed);
         GameRules.Result written = state.rules().set(GameRules.Field.WORLD_SEED, Long.toString(seed));

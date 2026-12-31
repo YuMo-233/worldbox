@@ -137,6 +137,11 @@ public final class AiActionService {
             AiActionPayload payload, int round) {
         SimControl sim = ctl;
         int actionId = payload.actionId();
+        // 真实请求和延迟执行一律按当前玩家绑定核验，不继承 OP 权限。
+        if (selfPolityId <= 0 || sim.polity(selfPolityId) == null
+                || playerId != null && sim.playerPolityId(playerId.toString()) != selfPolityId) {
+            return fail(actionId, "参谋只能管理你当前所属的王国。");
+        }
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args() == null ? List.of() : payload.args();
         if (KIND_PLAN.equals(kind)) {

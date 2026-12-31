@@ -211,7 +211,7 @@
   "worldbox.hud.setup.rules_edit": "Edit rules (click \"Set\" to apply at once)",
   "worldbox.hud.setup.change": "Set",
   "worldbox.hud.setup.toggle": "Flip",
-  "worldbox.hud.setup.rule_hint": "Map size is fixed after the match starts. Set a new seed after the match or use 0 for random. The next round replaces the map and all cities.",
+  "worldbox.hud.setup.rule_hint": "Edits apply automatically. Seed 0 is random. Other values use a fixed map. The next round replaces the map and all cities.",
   "worldbox.hud.setup.rule.world_size": "World size",
   "worldbox.hud.setup.rule.world_seed": "Seed",
   "worldbox.hud.setup.rule.start_population": "Start pop.",
