@@ -34,7 +34,7 @@
 
 ## 验证读数
 
-- `./gradlew build`：**BUILD SUCCESSFUL in 34s**（mcgate free=3.7GB ≥ 3GB，满足 G185；build 只含纯 JVM 单测，未起 MC 实例）。
+- `./gradlew build`：**BUILD SUCCESSFUL in 34s**（当时本机可用内存 3.7 GB。build 只含纯 JVM 单测，未起 MC 实例）。
 - `python tools/uiscale_check.py --selftest`：**SELFTEST PASS：8 个合成用例全部符合预期**，exit=0。
 - 端到端合成探针输出三份（`.tmp-item137/`，已删，可按本节矩形重造）：
   - 主档 769×432 新布局（eventlog 296.5,76,176,106）→ 全判据 OK，PASS，exit=0；
@@ -47,9 +47,9 @@
 - 主档 vw<540 且信息面板 `#panel` 实高 > `0.5vh-166` 时，展开的 #panel 与居中日志水平重叠（实测档位最小主档 vw=769，无实机档命中）。
 - 320×240 地板档（无实测）：矮档日志 [8..184] 与准星方块 x [136..184] 相交，CROSSHAIR 判挂，属 item 117 既有边界。
 
-## 实机拍图清单（待补，视觉槽归位后）
+## 实机拍图清单（待补）
 
-- 谁拍：主人（本工单不占视觉槽）。
+- 谁拍：主人。
 - 三档：769×432（主档代表）、513×384（中间档）、427×240（矮档代表）；可加 1537×864 对照。
 - 每档要 `/worldbox ui rects` 输出（跑 `python tools/uiscale_check.py <rects> --expect-vw … --expect-vh …`）。
 - **拍图前必须清解压副本**：`HudResources.ensureExtracted()`（UI_VERSION="4"）是「version.txt 相同且 UI_FILES 齐全就跳过不覆盖」——本次不改 .java 即不改 UI_VERSION，实机默认加载旧副本。删除 `<gameDir>/apricity/worldbox/version.txt`（或整个 `hud/`）触发重拷，缺文件校验会逐文件补拷（先写 `.tmp` 再原子替换）。

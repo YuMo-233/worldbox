@@ -257,7 +257,7 @@ wait_plates_stable() {
 #   <name>-clean-dup.png          隔 3 s 连拍一张     —— 量同状态噪声（frame_diff 的 A 图）
 #   <name>-clean-labels-off.png   名牌关             —— G167 的 B 图（差分底图）
 #   <name>-full.png               浮层全开            —— 只进 artifact，不进门禁
-# 只跑指定画面组：VB_SCENES="01 06" 时其余组整组跳过（本机槽只有 15 分钟时用）。
+# 只跑指定画面组：VB_SCENES="01 06" 时其余组整组跳过。
 # 默认 all，行为与之前完全一致。
 want() { [[ "${VB_SCENES:-all}" == "all" || " ${VB_SCENES} " == *" $1 "* ]]; }
 

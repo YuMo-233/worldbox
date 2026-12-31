@@ -14,7 +14,7 @@ Item：104
 - 所有图形都画进 `SandboxPixelRenderer` 的 **art RT**（跟 `client/pixel/TerritoryArtLayer.java` 同一条路），量化系数 0，不许画到主画面原生分辨率上（那是 ADR 0012 要消灭的「混素」）。
 - 不改动 `FarSpriteRenderer` / `NameplateRenderer` / AUI HUD 的既有行为。
 - 服务端只加「导出战争关系 + 发战斗事件」，不改战斗、外交、行军的既有规则与数值；`WarBaselineUnchangedTest` 那种「不打仗的世界 200 天基线逐项一致」必须继续绿。
-- 起任何 MC JVM 前必须拿槽：`C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "<名>" --kind headless|visual --hold <分钟>`，放 `finally` 里 `release`。起客户端**只能** `D:/app/mc-ai-scaffold/bin/mcadb.cmd launch --project <本工区> --port 25614 --hold <分> --timeout 5400`（内部先拿槽），收工 `mcadb.cmd stop`；**禁止手动 `./gradlew runClient`**。get 槽前先看 `mcgate.cmd status`，visual 只有 1 个槽、别人在用就等。
+- 只用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25614 --timeout 5400` 启动客户端。
 - 截图只落盘到 `docs/debug_shots/war/`，交付只列路径与读数；不许 `Read` 图片、不许贴图到 Item。
 - 不自己开 PR。
 
@@ -85,4 +85,4 @@ Item：104
 - 分支从 `origin/master` 开：`YuMo/war-visuals`，推 origin，不开 PR。
 - 报告 `docs/reports/item104-war-visuals.md`：改了什么、v6 兼容怎么选、七条门禁的实测读数、截图清单、已知局限。
 - 工作区 `run/config/worldbox-common.toml` 只允许临时改 `size`，跑完还原 1024。
-- 收工前释放 mcgate 槽（`mcadb.cmd stop` + `mcgate.cmd release --holder <你的名> --kind visual`）。
+- 验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port 25614` 停止客户端。

@@ -18,15 +18,11 @@ H=${WINDOW#*x}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
-ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev"
-MCADB="D:/app/mc-adb/bin/mcadb.cmd"
-GATE="C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd"
-HOLDER=wb-overlay-audit
+source tools/uiscale_client.sh
 LOG=run/logs/latest.log
 SHOTS=docs/debug_shots/overlay-audit
 mkdir -p "$SHOTS"
 
-adbc() { $ADB "$@"; }
 ccmd() { adbc call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1; }
 jsonesc() { local x=${1//\/\\}; printf '%s' "${x//\"/\\\"}"; }
 scmd() { adbc call mc.runCommand "{\"command\":\"$(jsonesc "$1")\"}" >/dev/null 2>&1; }
@@ -53,7 +49,10 @@ wait_sandbox() {
 
 resize_window() {
     local out
-    out=$(powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth "$1" -ScreenHeight "$2" 2>&1 | tr -d '\r')
+    out=$(powershell -NoProfile -File tools/uiscale_window.ps1 -ScreenWidth "$1" -ScreenHeight "$2" -ClientPid "$CLIENT_PID" 2>&1) || {
+        say "resize 失败：$out"
+        return 1
+    }
     say "resize -> $out"
 }
 
@@ -89,8 +88,7 @@ shot() {
 }
 
 # --- 1. 改 options.txt 并用新档位重启 -----------------------------------------
-$MCADB stop --project "$ROOT" --keep-gate >/dev/null 2>&1
-sleep 3
+stop_client || exit 1
 mkdir -p run
 python - "$SCALE" <<'PY'
 import sys
@@ -115,26 +113,18 @@ with open(path, "w", encoding="utf-8", newline="\n") as f:
 PY
 say "options.txt: $(grep -E '^(guiScale|fullscreen)' run/options.txt | tr '\n' ' ')"
 
-for attempt in $(seq 1 40); do
-    out=$($MCADB launch --project "$ROOT" --no-gate --gate-holder "$HOLDER" --port 25733 --hold 120 2>&1)
-    if printf '%s' "$out" | grep -q '"ok"'; then
-        say "launch ok ($attempt)"
-        break
-    fi
-    say "launch 被拒（第 $attempt 次）：$(printf '%s' "$out" | tr '\n' ' ' | tail -c 160)"
-    if [ "$attempt" = "40" ]; then say "launch 放弃"; exit 1; fi
-    $GATE renew --holder "$HOLDER" --hold 90 >/dev/null 2>&1
-    sleep 15
-done
+launch_client || exit 1
 wait_api || exit 1
 say "API 就绪"
-resize_window "$W" "$H"
+resize_window "$W" "$H" || exit 1
 sleep 4
 
 # --- 2. 新世界 + 沙盘 ---------------------------------------------------------
 WORLD="overlay_s${SCALE}_${W}x${H}"
 adbc call client.createWorld "{\"name\":\"$WORLD\",\"seed\":\"3600154337992885270\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null 2>&1
 sleep 30
+# 入场会重新登记实例，刷新一次序列号。
+select_client || exit 1
 wait_sandbox || exit 1
 say "沙盘就绪"
 
@@ -156,7 +146,7 @@ scmd "/worldbox ui hud on"
 scmd "/worldbox ui panel on"
 scmd "/worldbox ui select none"
 sleep 4
-resize_window "$W" "$H"
+resize_window "$W" "$H" || exit 1
 sleep 6
 
 # --- 3. 三状态取证 -----------------------------------------------------------
@@ -180,5 +170,4 @@ scmd "/worldbox ui panel on"
 sleep 2
 iconv -f GBK -t UTF-8 -c "$LOG" 2>/dev/null | grep -aE "AUI HUD 页面已就绪|AUI 视口" > "$SHOTS/ready-s${SCALE}-${W}x${H}.txt" 2>/dev/null
 say "ready -> $SHOTS/ready-s${SCALE}-${W}x${H}.txt"
-$GATE renew --holder "$HOLDER" --hold 90 >/dev/null 2>&1
 say "完成"

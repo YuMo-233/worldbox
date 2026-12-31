@@ -12,7 +12,7 @@
 
 ## 取证方法
 
-- 本机视觉槽实拍（云端 `visual.yml` 的 Xvfb 固定 1280×800，做不了 1536×864，且云端无窗口/档位运行时接口）。
+- 本机客户端实拍（云端 `visual.yml` 的 Xvfb 固定 1280×800，做不了 1536×864，且云端无窗口/档位运行时接口）。
 - 3 组「窗口 × GUI 档位」：1536×864@1、1536×864@3、854×480@2；每组三张图（存 `docs/debug_shots/overlay-audit/`，gitignore，不读回）：
   - `s<档>-<W>x<H>-hud.png`：状态条 + 事件日志 + 左侧信息面板，无选中；
   - `s<档>-<W>x<H>-sel.png`：同上 + 右侧选中面板（`/worldbox ui select "city:1"`）；
@@ -69,7 +69,7 @@
 ## 复现
 
 ```bash
-bash tools/overlay_audit_driver.sh        # 取槽 → 三组取证 → 还槽（截图与 rects 落 docs/debug_shots/overlay-audit/）
+bash tools/overlay_audit_driver.sh        # 三组取证（截图与 rects 落 docs/debug_shots/overlay-audit/）
 java -Dfile.encoding=UTF-8 -cp build/overlay-audit com.yumo233.worldbox.audit.OverlayAuditProbe docs/debug_shots/overlay-audit
 bash tools/overlay_audit_gate.sh          # G-AUDIT-01..05
 ```

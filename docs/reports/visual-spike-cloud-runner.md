@@ -1,6 +1,6 @@
 # 云端拍图 spike：GitHub Actions + Xvfb + Mesa llvmpipe
 
-**性质**：可行性 spike（工单：视觉槽扩容）。不是最终实现。
+**性质**：云端拍图可行性 spike。
 **分支/入口**：`YuMo-233/visual-spike`，PR #9，workflow `.github/workflows/visual-spike.yml`（手动触发）。
 **日期**：2026-12-07。
 
@@ -310,14 +310,15 @@ G167（本机，`python tools/g167_plate_shape.py <on> --off <off> --json`）：
 ### 6.6 这套读数怎么复跑（给别人用的口径）
 
 ```bash
-# 本机（真 GPU）：先 mcgate acquire 占槽，再起客户端，然后跑场景
-mcgate acquire -Holder <名字> -Kind visual -RunDir "$PWD/run" -Hold 60
-ci/visual/client.sh start                                   # VB_RUN_TIMEOUT=900
-bash ci/visual/scenario/worldbox/three-cities.sh docs/debug_shots/<输出目录>
-python ci/visual/png_stats.py docs/debug_shots/<输出目录>/01-city-and-army-perspective.png
+# 本机（真 GPU），在要验证的工作树运行
+out=docs/debug_shots/local-three-cities
+D:/app/mc-adb/bin/mcadb.cmd launch --project . --port 25640 --show-window
+VB_PORT=25640 VB_RUN_LOG=run/mcadb-launch.log bash ci/visual/scenario/worldbox/three-cities.sh "$out"
+python ci/visual/png_stats.py "$out/01-city-and-army-perspective.png"
 python tools/g167_plate_shape.py \
-  docs/debug_shots/<输出目录>/01-city-and-army-perspective.png \
-  --off docs/debug_shots/<输出目录>/01-city-and-army-perspective-labels-off.png --json
+  "$out/01-city-and-army-perspective.png" \
+  --off "$out/01-city-and-army-perspective-labels-off.png" --json
+D:/app/mc-adb/bin/mcadb.cmd stop --project .
 ```
 
 - **三个统计数字**的口径（`ci/visual/png_stats.py`，只用标准库）：`unique_colors` = 全图不同 RGB 三元组数；
@@ -452,7 +453,7 @@ run22（head `3693ca4`，09 俯仰 4°→8°）逐条 exit：
    「找牌 → 判形状 → 数文字像素」的结构化判据，方向是对的；它这次挂是因为**牌根本没画**（透视）或**少一块 + 文字区空**（正交），
    不是阈值抖动。也就是说：**先解决 llvmpipe 下的深度/渲染差异，再谈对齐阈值**。
 3. 短期可用的降级口径：云端只跑一级（854×480 + 非黑 + 三个统计数字 + unique 下界），
-   人眼看 artifact 里的 PNG；像素门禁继续留本机 visual 槽。
+   人眼看 artifact 里的 PNG。像素门禁继续留本机验证。
 
 ## 环境自证（run10 日志原文）
 
@@ -480,7 +481,7 @@ run22（head `3693ca4`，09 俯仰 4°→8°）逐条 exit：
 - llvmpipe 是 CPU 渲染，帧率低；场景里所有 `sleep` 都按"慢"给足，代价是三轮里拍图这一段占比高。
 - 二级判据只跑了一条（G167）。要当日常门禁用，还得给它做成 reusable + 每轮必跑 + 与本机红绿对齐的判定规则。
 - **透视名牌 0 像素的根因只做到「定性」**：受硬约束（不许 Read png 回看）限制，没有做逐像素深度缓冲比对；
-  要坐实是深度精度问题，下一步可以（本机做、不占云槽位）把 `NameplateRenderer` 的透视路径临时改成 `NO_DEPTH_TEST`
+  要坐实是深度精度问题，下一步可以在本机把 `NameplateRenderer` 的透视路径临时改成 `NO_DEPTH_TEST`
   再拍一次对照——但那要改产品代码，超出 spike 范围，没做。
 - 没做导航/输入类验证（点击、拖拽、UI 交互），只验证了「命令下发 + 拍图」这条最短链路。
 ## 7. 搬到 mc-ai-scaffold 的方案（只出方案，未动 mc-ai-scaffold 仓库）
@@ -585,7 +586,7 @@ mc-ai-scaffold PR：<https://github.com/YuMo-233/mc-ai-scaffold/pull/10>（分�
 
 ### 6.9 本机新基线（local-nodp7，2026-12-07 15:30–15:47）与黑带定性
 
-取法：本机 mcgate holder=`visual-spike-nodp`，`run/` 用本工区；场景脚本同云端（种子 20261206、
+取法：本机客户端使用本工作树的 `run/`。场景脚本同云端（种子 20261206、
 `/worldbox setup three` → `sim attack 1 2` → `sim tick 40`、冻结时间天气、spectator），
 28 张图全 854×480，39 条指令零非 ok。图只存盘不回看，以下全部是工具读数。
 
@@ -610,12 +611,8 @@ mc-ai-scaffold PR：<https://github.com/YuMo-233/mc-ai-scaffold/pull/10>（分�
 - `CLAUDE.md`「云端拍图」里的 `gh workflow run visual-spike.yml -f seed=20261206` 要在薄壳上线后
   改成 `gh workflow run visual.yml -f scene=<场景>`（主控 2026-12-07 指令）。薄壳已在临时分支
   `temp/visual-thin-shell` 验证，不进 PR #9。
-- reusable 侧 job 级 `JAVA_TOOL_OPTIONS=-Daiscaffold.gateGuard=off`：runner 上没有 mcgate，
-  GateGuard 会让 aiscaffold 在 FMLClientSetupEvent 加载失败，并把 c2me/sodium 的 NPE 伪装成根因。
-  排查这类崩溃先看第一条 `Description: Mod loading failures have occurred`，别看最后一条 NPE。
-- 后续可选（本轮不做，归 mcadb 线）：脚手架 GateGuard 在「检测不到槽目录」时直接放行并打警告，
-  云端就不必再设 `JAVA_TOOL_OPTIONS`。在那之前，**任何升级脚手架版本的动作都要同步检查
-  gateGuard 在云端的处置**——spike 一直用的 `3f0784a` 早于 GateGuard，所以从没踩过。
+- 旧版脚手架的实例检查曾使 aiscaffold 在 `FMLClientSetupEvent` 加载失败，后续又出现 c2me/sodium 的 NPE。
+  当时 spike 使用的 `3f0784a` 早于该检查，未触发此问题。排查类似崩溃时，先看第一条 `Description: Mod loading failures have occurred`。
 
 ### 6.10 端到端薄壳验证与本机 01/06 补拍（2026-12-07 16:39–16:58）
 

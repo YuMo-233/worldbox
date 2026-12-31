@@ -17,7 +17,7 @@ Item：64（同一个单子，接在正交相机之后）
 - 不许动 `src/main/java/com/yumo233/worldbox/client/ui/SandboxHud.java`（AUI HUD 归 Item 65）。HUD 本来就是鼠标穿透（不写 `aui-mouse-events` meta），本单不需要改它。
 - 离开沙盒维度必须回到原版行为：鼠标重新被抓、准星回来、俯仰自由。
 - 截图只存盘到 `docs/debug_shots/`，**不许 `Read` 回看图片**，也不要把图贴到 Item，交付只列路径（看图归监工）。
-- 起任何 MC JVM 前必须 `C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "<名>" --kind visual|headless --hold <分钟>`，放 `finally` 里 `release`；客户端端口用 **25614**（25609 是别的工区遗留）。
+- 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25614 --show-window` 启动客户端（25609 是别的工区遗留），验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port 25614` 停止客户端。
 
 ## 2. 鼠标释放（把指针还给玩家）
 

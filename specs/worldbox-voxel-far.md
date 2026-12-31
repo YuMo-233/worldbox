@@ -240,7 +240,7 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 ## 7. 验证方式（工人必须照做）
 
 1. 机器能判的全部先跑：`./gradlew test --rerun-tasks`、`./gradlew runGameTestServer`，两种沙盘尺寸（`run/config/worldbox-common.toml` 的 `size` 分别 512、1024）都要绿 —— M3-10 立过的规矩。
-2. 截图走 `bin/mcgate.cmd acquire --holder voxel-far --kind visual --hold 20`，`release --kind visual` 放回；10 分钟拿不到槽就在报告里标「未做，卡在机器窗口槽位」。
+2. 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口>` 启动客户端拍截图，验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
 3. 等世界加载要轮询（每 2 秒查维度非 null 且中心区块 `hasChunk`，最多 180 秒），不要固定 sleep。
 4. **交接前必须 `worker_done`**，报告 ≤ 80 行，截图只写路径不要贴图。
 5. 工具输出压到 50 行内，不要重读整个工单文件。

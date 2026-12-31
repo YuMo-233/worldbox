@@ -3,7 +3,6 @@
 工单：`specs/worldbox-m3b-city-rebuild.md`、设计 `docs/adr/0005-city-growth-and-foundation.md`（均已定案，未改）
 分支：`YuMo/m3b-city-rebuild`（基线 master 4e18843）
 日期：2026-12-05
-机器闸：visual 槽 `m3b-city` 持有至 2026-12-04T17:41:02Z；跑完已 release。
 
 ## 1. 一句话
 

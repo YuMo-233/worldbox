@@ -176,7 +176,7 @@ BUILD SUCCESSFUL in 13s
 
 单测汇总（`build/test-results/test/TEST-*.xml` 求和）：22 个测试类、**185 条，failures=0，errors=0**。
 
-GameTest（mcgate headless-1，holder `item64-ortho`）：
+本机 GameTest：
 
 ```
 ./gradlew runGameTestServer -Dsandbox.size=512
@@ -236,19 +236,19 @@ G1–G69 既有测试均为上述 185 条单测与 72 条 GameTest 的一部分�
 ./gradlew build
 ./gradlew test --no-build-cache --rerun-tasks
 
-# GameTest（先拿 mcgate 槽）
-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder "item64-ortho" --kind headless --hold 60
+# GameTest
 ./gradlew runGameTestServer -Dsandbox.size=512
 ./gradlew runGameTestServer -Dsandbox.size=1024
-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd release --holder "item64-ortho" --kind headless
 
-# 实机（先拿 visual 槽）
-./gradlew runClient --console=plain
-mcadb -s Dev command "/worldbox enter"
-mcadb -s Dev command "/tp @s 512 950 512 0 90"
-mcadb -s Dev command "/worldbox view force overview"
-mcadb -s Dev command "/worldbox view info"
-mcadb -s Dev shot -o docs/debug_shots/ortho-overview-1.png
+# 实机
+MCADB=D:/app/mc-adb/bin/mcadb.cmd
+serial=$("$MCADB" launch --project . --port 25614 --show-window --json |
+  python -c 'import json, sys; print(json.load(sys.stdin)["data"]["serial"])')
+"$MCADB" -s "$serial" command "/worldbox enter"
+"$MCADB" -s "$serial" command "/tp @s 512 950 512 0 90"
+"$MCADB" -s "$serial" command "/worldbox view force overview"
+"$MCADB" -s "$serial" command "/worldbox view info"
+"$MCADB" -s "$serial" shot -o docs/debug_shots/ortho-overview-1.png
 ```
 
 
@@ -300,7 +300,7 @@ BUILD SUCCESSFUL in 13s
 
 单测：22 个测试类、185 条，failures=0、errors=0、skipped=0。
 
-GameTest（mcgate `headless-2`，holder `item64-ortho`）：
+本机 GameTest：
 
 ```
 ./gradlew runGameTestServer -Dsandbox.size=512
@@ -329,4 +329,4 @@ GRADLE_EXIT=0
 | `g63-on.png` | 57605 | y=950 全景名牌开（5 城） |
 | `g63-off.png` | 49403 | y=950 全景名牌关 |
 
-实机客户端端口 `25614`（aiscaffold `Dev`）；mcgate visual 槽 `visual-1` 与 headless 槽 `headless-2` 均已 release。
+实机客户端端口为 `25614`（aiscaffold `Dev`）。

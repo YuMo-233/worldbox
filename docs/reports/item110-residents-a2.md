@@ -57,9 +57,9 @@
 | G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | CI run 47738005765（PR #12）：512 与 1024 两档都 `All 86 required tests passed :)`，`game-test` job `success`（4m44s）；更早基于 `0ffb293` 的本机读数是 81 条 / `1m 27s` |
 | G210-4 GameTest 512 | `-Dsandbox.size=512` | 同上 CI：`All 86 required tests passed :)`；更早本机读数 81 条 / `1m 24s`，跑完 `run/config/worldbox-common.toml:19: size = 1024` |
 | G210-5 快照往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿（v7 统一底座，`versionSixDataStillDecodesWithEmptyWarsAndResidents` 同时验 v6 补双空表） |
-| G210-6 命令读数 | `/worldbox view residents` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
-| G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
-| G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
+| G210-6 命令读数 | `/worldbox view residents` | **待补：当时无可用的本机拍图环境** |
+| G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：当时无可用的本机拍图环境** |
+| G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：当时无可用的本机拍图环境** |
 
 新增 11 条单测：`net/SimSnapshotTest`（6→10）——`roundTripResidents`、`clipsResidentsToHardLimit`、`decodeTruncatesOversizedResidentBlock`、`emptyResidentsRoundTrip`；新建 `sim/ResidentDutyTest`（7 条）——兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12。
 
@@ -84,9 +84,9 @@ master `5c688da` 先合了「AI 参谋接线」，它把快照升到 v6（flags 
 
 ### 待补：代码已实现、视觉未取证
 
-G210-6/7/8 三条都是**真机取证**，需要 `mcadb.cmd launch` 起沙盘客户端。2026-12-07 协调人下令：本机 visual 槽这段时间归「视觉槽扩容」任务独占（`mcgate status` 实测 10:27 `holder=visual-spike-nodp`，机器上 1 个客户端、可用内存 0.9GB），其他人不许起客户端、不许抢槽，命令到就停拍；本轮因此**没有跑，也没有编造读数**，`GATES.md` 里明确标成未勾选的待补项，槽释放后再补。此前 01:09–01:41 也曾被 `mcadb:sculpin` / `mcadb:bonefish` 依次占满。取证脚本已经写死流程（进沙盘 → `setup three`+`go` → 三档机位各拍「居民关/开」一对 → 抓 `view residents` 与 `view info` 的 fps → 量像素），槽一空直接 `bash tools/g210_residents_shots.sh <serial>` 补拍即可。
+G210-6/7/8 三条都是**真机取证**。2026-12-07 当时无可用的本机拍图环境，10:27 本机已有 1 个客户端、可用内存 0.9 GB，三条门禁都未跑，`GATES.md` 里仍是未勾选的待补项。补拍时可用 `D:/app/mc-adb/bin/mcadb.cmd launch --project . --show-window` 启动沙盘客户端，再跑 `bash tools/g210_residents_shots.sh <serial>`。脚本流程是进沙盘 → `setup three`+`go` → 三档机位各拍「居民关/开」一对 → 抓 `view residents` 与 `view info` 的 fps → 量像素。
 
-涉及的部分是**代码已实现、编译与单测通过、视觉上尚未取证**：近景（原版生物模型 + 玩家皮肤/村民/僵尸 + 士兵铁甲）、中档（皮肤正面纸片走 `SandboxPixelRenderer` 艺术缓冲、`QUANTIZE = 0`）、俯瞰不画。取证脚本已经写好并自测过判定逻辑（合成图：30 px 判定 near PASS、3 个 10 px 判定 mid PASS、全等图判定 far PASS），槽位一空跑一遍即可。
+涉及的部分是**代码已实现、编译与单测通过、视觉上尚未取证**：近景（原版生物模型 + 玩家皮肤/村民/僵尸 + 士兵铁甲）、中档（皮肤正面纸片走 `SandboxPixelRenderer` 艺术缓冲、`QUANTIZE = 0`）、俯瞰不画。取证脚本已自测判定逻辑（合成图：30 px 判定 near PASS、3 个 10 px 判定 mid PASS、全等图判定 far PASS）。
 
 ## 3. 截图取证（不用肉眼看图，脚本量像素）
 

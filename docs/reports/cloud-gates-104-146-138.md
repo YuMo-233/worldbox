@@ -1,7 +1,7 @@
 # 三条门禁上云：Item 104 / 146 / 138
 
 本机只剩 1.6–2.0 GB 可用内存、起一个客户端窗口要 2.6 GB，这三条门禁剩下的活全是「要开真客户端才读得出数」，
-所以整体搬到 GitHub Actions 的 `visual.yml` 上跑。**本轮全程没有起本机客户端**，没用 mcgate 槽位，
+所以整体搬到 GitHub Actions 的 `visual.yml` 上跑。**本轮全程没有起本机客户端**，
 没跑本机 gradle，图只留在 artifact 里没回看。
 
 - 分支：`YuMo-233/cloud-gates-3`，PR **#36 → master**。这个 PR 的 19 个改动文件里 9 个是 **PR #25（Item 104）**

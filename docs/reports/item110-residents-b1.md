@@ -57,7 +57,7 @@ G211-1 与 G211-2 已实测通过（读数见下）。G211-3 的**画面**部分
 
 ## 门禁读数
 
-### G211-1 实体类型注册齐（静态，不占槽）
+### G211-1 实体类型注册齐（静态核对）
 
 命令与**真实输出**：
 
@@ -117,10 +117,7 @@ BUILD SUCCESSFUL in 2m 28s
 
 ### G211-3 外观沿用原版模型
 
-**状态：未执行·等槽。** 视觉槽 `visual-1` 全程被 `handfish` 持有（`mcgate status` 读数：BUSY holder=handfish
-pid=43296 client=35268 alive），本机 free 内存 1.7GB；`mcadb launch` 按唯一客户端保护直接拒绝
-（`another Minecraft client is already running (pid 35268...)`）。按工单要求记「未执行·等槽」，没有抢槽、
-也没有拿无窗口读数冒充截图。
+**状态：未执行。** 当时无可用的本机拍图环境，机器已有一个客户端，可用内存为 1.7 GB，未取得截图。
 
 已做的是**代码侧**的保证与静态核对，不能替代画面：
 
@@ -130,14 +127,16 @@ pid=43296 client=35268 alive），本机 free 内存 1.7GB；`mcadb launch` 按�
 * 渲染器注册走 `EntityRenderersEvent.RegisterRenderers.registerEntityRenderer`，`LivingEntityRenderer` 基类会处理
   `getTextureLocation` 与 `setupAnim`，没有手写顶点。
 
-补跑命令（拿到槽后一条龙）：
+补跑命令：
 
 ```bash
-"$MCADB" launch --project "$PWD" --hold 60          # 拿视觉槽 + 起客户端
-"$MCADB" call mc.runCommand command="time set day"
-"$MCADB" call mc.runCommand command="summon worldbox:zombie_resident ~ ~ ~3"
-"$MCADB" call mc.runCommand command="data get entity @e[type=worldbox:zombie_resident,limit=1,sort=nearest] Pos"
-"$MCADB" shot -o docs/debug_shots/item110-b1-zombie.png
+MCADB=D:/app/mc-adb/bin/mcadb.cmd
+serial=$("$MCADB" launch --project "$PWD" --show-window --json |
+  python -c 'import json, sys; print(json.load(sys.stdin)["data"]["serial"])')
+"$MCADB" -s "$serial" call mc.runCommand command="time set day"
+"$MCADB" -s "$serial" call mc.runCommand command="summon worldbox:zombie_resident ~ ~ ~3"
+"$MCADB" -s "$serial" call mc.runCommand command="data get entity @e[type=worldbox:zombie_resident,limit=1,sort=nearest] Pos"
+"$MCADB" -s "$serial" shot -o docs/debug_shots/item110-b1-zombie.png
 ```
 
 > G211-3 草稿里还带着一条「`ResidentRenderer` 的 `grep -c "NEAR"` 读数下降」，**与本期工单冲突**

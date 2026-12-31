@@ -35,7 +35,7 @@
 | L5 runData | 过 | 默认档 `BUILD SUCCESSFUL in 17s`，`-PnoPerfMods` `16s` |
 | L6 jarjar | 过 | `META-INF/jarjar/` **0** 条 |
 | L7 不掉帧 | 过 | tier4 最慢单 tick **12.6343 ms**（1024）/ **8.7512 ms**（512），限 60 ms |
-| L8 截图 | 过 | 三张实机图存 `docs/debug_shots/`（见下节；visual 槽等到空出后才开，没硬抢） |
+| L8 截图 | 过 | 三张实机图存 `docs/debug_shots/`（见下节） |
 
 平台探针（`.tmp-m3b/GateLook.java`，seed 20260401 / cityId 7 / cx=cz=500 / SEA=66）：
 
@@ -53,7 +53,7 @@
 
 ## 没做到的 / 要注意的
 
-- **L8 三张截图已拍**（visual 槽空出后开的客户端，1024² 沙盘、`sim tick 400`、112 座城，拍完已 release）。
+- **L8 三张截图已拍**（1024² 沙盘、`sim tick 400`、112 座城）。
   文件都在 `docs/debug_shots/`（该目录在 `.gitignore` 里，只留在本地）：
   - `m3b-look-overhead.png` — tier4 云起城（城#1 @512,512）俯视 y=190：地面是**草**不是整片石，石砖只走
     路网与房基；城墙下面是**实心石砖**填到地面；没有黑白条纹地基；平台外缘是**斜坡/挡土墙**逐级下沉，

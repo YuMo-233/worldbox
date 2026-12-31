@@ -4,7 +4,7 @@
 - 范围：**只补证据，不改产品行为**。分支 `YuMo-233/item138-evidence`（PR [#77](https://github.com/YuMo-233/worldbox/pull/77)，base `master` —— 本仓库默认分支就是 `master`，没有 `main`）相对 origin/master（`274b978`）只动两个文件：
   `ci/visual/scenario/worldbox/place-confirm-look.sh`、`ci/visual/scenario/worldbox/place-look-gate.sh`；
   `git diff --name-only origin/master...HEAD | grep -E '^src/'` 无命中。
-- 本机零 JVM：本轮所有拍图与 GameTest 全在云端（不占 mcgate，本机未起任何客户端）。
+- 本轮本机零 JVM，所有拍图与 GameTest 全在云端。
 
 > **复测口径**：下文的 `#panel` 矩形、`panel off` 构造步骤与 PASS/FAIL 属于本次取证。左侧 `#panel` 已退役；`place-confirm-look.sh` 的 G-PCF-07 检查确认框与 `#eventlog`、右上 `#selpanel` 是否相交，不再先执行 `/worldbox ui panel off`。该开关只会隐藏右上面板。旧窄档交叠结果不能代替按实际日志顶边重新取数。
 

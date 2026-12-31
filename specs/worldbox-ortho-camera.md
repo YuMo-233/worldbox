@@ -36,7 +36,7 @@
 4. `sandbox_post.fsh` / 像素后处理 / 接缝 shader 一律不碰。
 5. 所有门禁必须 512 与 1024 两种沙盘尺寸各跑一遍（改 `run/config/worldbox-common.toml` 第 19 行 `size`，跑完还原 1024）。
 6. 实机截图只存 `docs/debug_shots/`，**不许 `Read` 回看图片、不许把图贴到 Item**（看图归监工）。
-7. 起任何 MC JVM 前必须 `C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder "<名>" --kind visual|headless --hold <分钟>` 拿槽，`finally` 里 `release`；拿不到就等，不许硬起。全机只允许一个窗口实例。
+7. 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口> --show-window` 启动实机验收的客户端，验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
 8. 不碰 `docs/adr/`、`CONTEXT.md`（已由监工写好）；工单、GATES.md、代码、报告是你的地盘。
 
 ## 3. 投影：ProjectionMorph（纯数学，可单测）
@@ -132,7 +132,7 @@ public class GameRendererMixin {
 
 额外要求：
 - 截图清单：`ortho-overview-1.png`（全盘俯视，标尺用两座城）、`ortho-overview-2.png`（海/远景/精灵/名牌）、`ortho-near-1.png`（近景透视对照）、`ortho-transition-1/2/3.png`（weight 0.2/0.5/0.9）、`ortho-pick-1.png`（选中城高亮）、`ortho-sodium-off-1.png`。
-- 报告 `docs/reports/item64-ortho-camera.md`：每条门禁的原始输出/读数、截图路径、commit 号、端口号、mcgate holder 名。
+- 报告 `docs/reports/item64-ortho-camera.md`：每条门禁的原始输出/读数、截图路径、commit 号、端口号。
 
 ## 10. 不能自动验的（报告里明说）
 

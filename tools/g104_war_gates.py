@@ -7,7 +7,7 @@
 「造一个确定世界 → 同机位拍 → 差分/几何读数」的全流程，坐标、机位、读数
 全写进 docs/debug_shots/war/gates/readings.json，重跑一遍能得到同样的数。
 
-前提：客户端已由 mcadb launch --project <本工区> --port 25622 起好（护栏要求）。
+前提：客户端已由 mcadb launch --project <本工区> --port 25622 启动并就绪。
 用法：
     python tools/g104_war_gates.py all        # 造世界 + 拍五组 + 读数
     python tools/g104_war_gates.py setup      # 只造世界（写 gates/_state.json）
@@ -33,7 +33,6 @@ import re
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -156,27 +155,9 @@ class LogTail:
 class Bridge:
     """直连 mcadb 的调试 HTTP（与 docs/debug_shots/war/capture.py 同一套接口）。"""
 
-    #: mcgate 会把「连续 240 秒没有 HTTP 活动」的槽位连客户端一起强杀（Clear-Expired），
-    #: 而脚本跑长阶段（快进 60 天、等血迹 13 秒淡出）时自己是不发请求的 —— 所以自带心跳。
-    HEARTBEAT_SEC = 20.0
-
-    def __init__(self, port: int, heartbeat: bool = True):
+    def __init__(self, port: int):
         self.base = "http://127.0.0.1:%d" % port
         self.log = LogTail(LOG_PATH)
-        self._hb_stop = threading.Event()
-        if heartbeat:
-            self._hb = threading.Thread(target=self._heartbeat, name="hb", daemon=True)
-            self._hb.start()
-
-    def _heartbeat(self) -> None:
-        while not self._hb_stop.wait(self.HEARTBEAT_SEC):
-            try:
-                self._req("/api/state", timeout=15)
-            except Exception:
-                pass  # 客户端还没起来/正在退，别把心跳线程搞崩
-
-    def close(self) -> None:
-        self._hb_stop.set()
 
     def _req(self, path: str, body: dict | None = None, raw: bool = False, timeout: float = 180.0):
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")

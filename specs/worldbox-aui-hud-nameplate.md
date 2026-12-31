@@ -13,7 +13,7 @@ Done means（主人原话）：「模组的所有 HUD 都用 AUI 做前端，3D 
 2. **服务端代码不许 import 客户端包。** 客户端专属类放 `com.yumo233.worldbox.client.ui`（和 `client.render`），跨端纯数据放 `com.yumo233.worldbox.net`（纯 Java，无 `net.minecraft`）。AUI 相关类只在客户端侧引用。
 3. 不改 `sim` 包的模拟数学与既有断言。本单对 `sim` 只允许**加字段**（种族、玩家归属），不许改任何现有计算。
 4. 测试必须 hermetic：不读 `run/config` 里的值，512 与 1024 两种沙盘尺寸都要绿。
-5. **客户端画面问题自己跑起来看截图**，不许只靠读代码下结论。起任何 MC JVM 前必须先 `mcgate acquire`（全机只允许一个窗口实例），完事在 finally 里 release。
+5. **客户端画面问题自己跑起来看截图**，不许只靠读代码下结论。
 6. 不许用 AUI 的 `WorldWindow` 挂城市名牌（理由见 ADR 0006）；不许用原版 `TextDisplay` 实体当名牌。
 
 ---
@@ -108,13 +108,14 @@ Done means（主人原话）：「模组的所有 HUD 都用 AUI 做前端，3D 
 
 1. `./gradlew build` 绿。
 2. `./gradlew runGameTestServer` 绿，512 与 1024 两种尺寸都要过（既有断言一条不许改）。
-3. **进游戏截图**（`mcgate acquire --holder "<你的名>" --kind visual --hold 20`，完事 release）：
+3. 用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port <空闲端口> --show-window` 启动客户端并**进游戏截图**：
    - 正交俯瞰全景：名牌是正对屏幕的 2D 感，字清楚，聚在山后的城被挡掉，选中的那座穿透显示。
    - 飞到近景 3D：名牌有体积感、会随视角歪，字体硬边不模糊。
    - 顶部条 + 左上选中面板是 AUI 渲染的（不是原版字体），挑一座城切换，面板内容跟着变。
    - 原版 HUD（物品栏/血条/准星）在沙盘维度里不出现。
    - 打开背包：AUI 面板隐起，关掉回来。
    - 截图存到 `docs/debug_shots/`，**只存盘：不许 `Read` 回看图片，也不要把图贴到 Item**（看图归监工）。交付时只列路径。
+   - 验完用 `D:/app/mc-adb/bin/mcadb.cmd stop --project "<本工区>" --port <启动时的端口>` 停止客户端。
 4. `/worldbox ui hud off|on` 之类的既有开关仍然有效。
 
 ## 六、交活时报告什么

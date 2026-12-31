@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """item297 判据自测夹具：合成读数 + 图，验证判据的红绿翻转。
 
-不占 MC 槽位、不进构建，纯 PIL 合成。跑法与期望见 docs/reports/item297-scale-pixel-consistency.md。
+夹具独立于构建运行，只用 PIL 合成数据。跑法与期望见 docs/reports/item297-scale-pixel-consistency.md。
 
 五套夹具各管一条判据的行为：
 

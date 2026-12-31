@@ -229,5 +229,5 @@ git diff --stat
 4. **G138 字面全包 grep 有 4 条基线命中**：`SimHost` / `SimSyncService` 是第一批就有的桥接层。
    本批改动文件 0 命中；没有为了过门禁去动桥接层。
 5. **首次 GameTest 尝试未出总结行**：第一次 `runGameTestServer` 在 10:34 左右被后台时限杀掉，
-   日志停在 `defaultBatch` 中途（`g132` 还没轮到），不是用例失败。拿到机器锁后完整重跑一次，
+   日志停在 `defaultBatch` 中途（`g132` 还没轮到），不是用例失败。随后完整重跑一次，
    51s 出 `All 70 required tests passed :)`，`failed at` 0；上面所有 GameTest 数字都来自这次完整重跑。

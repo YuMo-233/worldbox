@@ -76,4 +76,4 @@
   整条线的云端读数（PR #42，CI run 48134343873）：`build pass 1m9s`、单测 531 例全过、
   `game-test pass 5m33s`、512 与 1024 两档各 `All 98 required tests passed :)`，
   新四条 GameTest 在两档都 ok；rebase 到 master `9bfd91e` 后终态 run 48137894944 同样双绿
-  （`build pass 1m20s`、`game-test pass 5m47s`）。本轮不拍真机截图（视觉槽被 item 122 占用）。
+  （`build pass 1m20s`、`game-test pass 5m47s`）。当时无可用的本机拍图环境，本轮未拍真机截图。

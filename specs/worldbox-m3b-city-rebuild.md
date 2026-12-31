@@ -14,8 +14,6 @@
 - **`com.yumo233.worldbox.sim` 包一行都不改**。M3b 是模拟核心的消费者。
 - 不写 `Math.random()`。布局只由 `(seed, cityId, tier)` 决定；同 seed 同指令跑两遍，方块逐格相同。
   随机一律走 `SimRules.mix`。
-- 起游戏前拿机器闸：`C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder <你的名字> --kind visual|headless --hold <分钟>`，收工 `release`。规则见 `C:\Users\Administrator\.orca\bots\bot\specs\machine-mc-gate.md`。
-  拿不到就等，别硬开；10 分钟拿不到就在报告里标「未做，卡在机器窗口槽位」。
 - **不许改别人正在改的文件**。M4 工人在改 `client/` 与 `net/`，M5 在改 `god/`，体素远景在改 `far/` + `client/FarTerrainClient.java` + `client/pixel/`。
   你只动 `build/` 包（可新增类）、`WorldBoxCommands.java` 的 `build` 子树、`GATES.md` 的 M3 一节、你自己的 `docs/reports/m3b-city-rebuild.md`。
 
@@ -145,7 +143,7 @@ java.util.Arrays.sort(additions, 0, additionCount);
   报告里给出最慢一 tick 的毫秒数与耗时最长的三帧。
 - **M3b-11 不回退**：JUnit 8/8 全过；`runGameTestServer` 两档（默认 512、纯净）全绿；`runData` 两档 SUCCESSFUL；
   jar 里 `META-INF/jarjar/` 条数不变（0）。
-- **M3b-12 实机三张截图**（走 aiscaffold HTTP，端口 25606，见 `GATES.md` 末尾那段）：
+- **M3b-12 实机三张截图**：用 `D:/app/mc-adb/bin/mcadb.cmd launch --project "<本工区>" --port 25606` 启动客户端，通过调试 HTTP 截图（见 `GATES.md` 末尾那段）：
   ① tier1 村落：仍起伏地形、茅屋、无平台；② tier3 城邦：整片平地基 + 街道连通 + 城墙；③ tier4 城邦俯视：
   房屋不重叠、田在城外。三张图存 `docs/debug_shots/`，报告里给路径。
 

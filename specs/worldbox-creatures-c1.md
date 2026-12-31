@@ -297,13 +297,9 @@ CREATURE_SPAWNED          // 补种（低频，别每头一条刷屏——同一
 
 ## 十、验收
 
-### 10.1 需要起实例的步骤先取槽位
+### 10.1 实例运行
 
-```
-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder creatures-c1 --kind headless --hold 180
-```
-
-完事 `release`。拿不到就等，不许硬起第二个实例。
+本地客户端和 GameTest 可按需并发。并发时各实例使用独立工作树，客户端使用不同的 HTTP 端口。
 
 ### 10.2 门禁条目
 

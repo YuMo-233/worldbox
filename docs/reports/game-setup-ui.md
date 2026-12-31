@@ -54,7 +54,7 @@
 六条 GameTest 在 `gametest/GameSetupUiGameTest.java`（batch `g290`…`g295`），九条纯单测在
 `game/GameRulesUiFieldsTest.java`（5 条）与 `client/ui/GameSetupPageTest.java`（4 条）。
 
-本轮读数（2026-12-08，本机 headless 槽）：
+本轮读数（2026-12-08，本机）：
 
 - `./gradlew compileJava` → `BUILD SUCCESSFUL`
 - `./gradlew clean test build` → `BUILD SUCCESSFUL in 31s`；`GameRulesUiFieldsTest` 5 条、`GameSetupPageTest` 4 条，0 失败
