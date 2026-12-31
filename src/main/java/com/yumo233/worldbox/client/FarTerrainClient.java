@@ -84,7 +84,8 @@ public final class FarTerrainClient {
     // 只有渲染线程更换、消费任务。后台只返回结果，卸载或换请求后旧任务没有发布入口。
     private record Decoded(SandboxHeightmap map, long nanos) {}
     private static CompletableFuture<Decoded> decoding;
-    private static CompletableFuture<FarTerrainMap> building;
+    private static java.util.concurrent.Future<FarTerrainMap> building;
+    private static TerrainUpload pending;
     private static ClientLevel owner;
     private static long uploadedStamp;
     private static int uploadedPaletteGeneration;
@@ -146,10 +147,7 @@ public final class FarTerrainClient {
 
     /** 窗口或格宽反转时，允许回到仍在显卡上的同一张图。 */
     private static void requestBuild(SandboxHeightmap map, int lod, double cameraX, double cameraZ, long decodeNanos) {
-        if (building != null) {
-            building.cancel(false);
-            building = null;
-        }
+        cancelBuild();
         // 先记下这次请求要的窗口，windowDrifted 以此为准（见 requestedLod 的注释）。
         int span = VoxelLod.fineSpan(lod, map.size());
         requestedLod = lod;
@@ -160,7 +158,7 @@ public final class FarTerrainClient {
                 && ready.lod() == lod && ready.fineX0() == requestedX0 && ready.fineZ0() == requestedZ0) {
             return;
         }
-        building = CompletableFuture.supplyAsync(() -> {
+        building = WORKER.submit(() -> {
             try {
                 FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
@@ -169,11 +167,13 @@ public final class FarTerrainClient {
                         built.quadCount(), built.topQuads(), built.wallQuads(), built.waterQuads(),
                         built.vertexCount(), decodeNanos / 1_000_000L, built.buildNanos() / 1_000_000L);
                 return built;
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                return null;
             } catch (RuntimeException e) {
                 LOGGER.error("[worldbox] 远景网格重建失败（V={}）", lod, e);
                 return null;
             }
-        }, WORKER);
+        });
     }
 
     private static void publishMeshStats(FarTerrainMap built) {
@@ -235,17 +235,15 @@ public final class FarTerrainClient {
         // 先判反转和窗口漂移，不为已经过时的结果再付一次整盘上传。首张图不因移动饿死。
         updateLod(minecraft);
         if (building != null && building.isDone()) {
-            FarTerrainMap built = building.getNow(null);
+            FarTerrainMap built = building.resultNow();
             building = null;
             if (requestedPaletteGeneration != VoxelFarColors.generation()) {
                 requestBuild(heightmap, LOD.current(), pos.x, pos.z, 0L);
             } else if (built != null) {
-                upload(built);
-                uploadedStamp = heightmapStamp;
-                uploadedPaletteGeneration = requestedPaletteGeneration;
-                publishMeshStats(built);
+                pending = new TerrainUpload(built, UPLOADER);
             }
         }
+        advanceUpload();
         probeSeamStability(minecraft);
         publishViewStats(minecraft);
     }
@@ -779,10 +777,7 @@ public final class FarTerrainClient {
             decoding.cancel(false);
             decoding = null;
         }
-        if (building != null) {
-            building.cancel(false);
-            building = null;
-        }
+        cancelBuild();
         release();
         heightmap = null;
         heightmapStamp = 0L;
@@ -798,26 +793,53 @@ public final class FarTerrainClient {
         FarDebugStats.rebuildCount = 0;
     }
 
-    private static void upload(FarTerrainMap map) {
-        release();
-        long start = System.nanoTime();
-        MeshUploader.MeshHandle[] handles = new MeshUploader.MeshHandle[map.regionCount()];
-        for (int i = 0; i < handles.length; i++) {
-            handles[i] = UPLOADER.upload(map.region(i));
+    private static void cancelBuild() {
+        if (building != null) {
+            building.cancel(true);
+            building = null;
         }
-        MeshUploader.MeshHandle solid = UPLOADER.upload(map.solid());
-        MeshUploader.MeshHandle ocean = UPLOADER.upload(map.ocean());
-        regionHandles = handles;
-        solidHandle = solid;
-        oceanHandle = ocean;
-        ready = map;
-        renderedSurface = map.surface();
+        if (pending != null) {
+            pending.close();
+            pending = null;
+        }
+    }
+
+    private static void advanceUpload() {
+        boolean iris = IrisCompat.active();
+        // 光影路径自行上传可见区域，避免同时保留整套原版缓冲。
+        if (iris && regionHandles != null) releaseHandles();
+        if (pending == null && !iris && ready != null && regionHandles == null && building == null) {
+            pending = new TerrainUpload(ready, UPLOADER);
+        }
+        if (pending == null) return;
+        if (!iris && !pending.advance()) return;
+        TerrainUpload complete = pending;
+        pending = null;
+        releaseHandles();
+        if (iris) {
+            complete.close();
+        } else {
+            regionHandles = complete.regions;
+            solidHandle = complete.solid;
+            oceanHandle = complete.ocean;
+        }
+        if (ready == complete.map) return;
+        ready = complete.map;
+        renderedSurface = ready.surface();
+        uploadedStamp = heightmapStamp;
+        uploadedPaletteGeneration = requestedPaletteGeneration;
         FarDebugStats.hasMesh = true;
-        LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 岩壁 + 海面，共 {} 四边形 / {} 顶点，上传 {} ms",
-                handles.length, map.quadCount(), map.vertexCount(), (System.nanoTime() - start) / 1_000_000L);
+        publishMeshStats(ready);
     }
 
     private static void release() {
+        releaseHandles();
+        ready = null;
+        renderedSurface = null;
+        FarDebugStats.hasMesh = false;
+    }
+
+    private static void releaseHandles() {
         if (regionHandles != null) {
             for (MeshUploader.MeshHandle handle : regionHandles) {
                 if (handle != null) {
@@ -834,9 +856,6 @@ public final class FarTerrainClient {
         regionHandles = null;
         solidHandle = null;
         oceanHandle = null;
-        ready = null;
-        renderedSurface = null;
-        FarDebugStats.hasMesh = false;
     }
 
     /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */
