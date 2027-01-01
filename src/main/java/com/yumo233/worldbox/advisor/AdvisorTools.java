@@ -29,12 +29,17 @@ public final class AdvisorTools {
     public static final String QUERY_WORLD = "query_world";
     public static final String QUERY_POLITY = "query_polity";
     public static final String SET_CITY_POLICY = "set_city_policy";
+    public static final String SCHEDULE_CITY_POLICY = "schedule_city_policy";
     public static final String ORDER_ARMY = "order_army";
+    public static final String SCHEDULE_ARMY = "schedule_army";
     public static final String SEND_MAIL = "send_mail";
     public static final String READ_MAIL = "read_mail";
     public static final String DRAFT_MAIL = "draft_mail";
     public static final String LIST_ALLIANCES = "list_alliances";
-    /** 由本国城市派遣，实际结果以服务端日结为准。 */
+    public static final String SETTLE_AT_POSITION = "settle_at_position";
+    public static final String SETTLE_NEAR_WOODLAND = "settle_near_woodland";
+    public static final String PREVIEW_COLONY = "preview_colony";
+    /** 内部计划步骤的类型。 */
     public static final String SETTLE = "settle";
     public static final String POLITY_ATTACK = "order_polity_attack";
 
@@ -49,17 +54,15 @@ public final class AdvisorTools {
      */
     public static final int MAX_BULK_REPLY_CHARS = 900;
 
-    /** 两个可选条件参数的 schema（不含外面 properties 的收尾大括号），两个动作工具共用。 */
-    private static final String CONDITION_SCHEMA =
-            "\"when_day\":{\"type\":\"integer\",\"minimum\":0,"
+    private static final String CONDITION_PROPERTIES =
+            ",\"when_day\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2147483647,"
                     + "\"description\":\"不早于这一天再执行，绝对天数，当前天数见查家底；0 或省略 = 不限日期\"},"
-                    + "\"when_troops\":{\"type\":\"integer\",\"minimum\":0,"
+                    + "\"when_troops\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2147483647,"
                     + "\"description\":\"城里的兵至少到这个数再执行；0 或省略 = 不限兵力\"}";
 
-    /** 条件待办的说明，接在工具描述后面。 */
     private static final String CONDITION_DESC =
-            " 也可以带上条件：when_day=不早于第几天（绝对天数），when_troops=城里兵至少多少。"
-                    + "带了条件就先记下来、当天不动，每天日结算一次，两个条件都满足才执行；"
+            " 至少填一个正整数条件：when_day=不早于第几天（绝对天数），when_troops=城里兵至少多少。"
+                    + "先记下来、当天不动，每天日结算一次，所填条件都满足才执行；"
                     + "兵数条件从 when_day 当天（没给就按下单当天）起 60 天没满足就作废；"
                     + "城没了或易主也作废。返回的话会说明记下了什么，照原话转告玩家。";
 
@@ -156,6 +159,11 @@ public final class AdvisorTools {
         default Result settle(int x, int z, String name) {
             return Result.fail("这个后端还不支持建城（settle）");
         }
+
+        /** 查看指定城市派遣开拓队的出发影响。 */
+        default Result previewColony(int cityId) {
+            return Result.fail("此处不能查看开拓队出发影响");
+        }
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -203,53 +211,10 @@ public final class AdvisorTools {
                             int polityId = AdvisorToolArgs.requireId(args, "polityId", "国家 id");
                             reply.ok(shorten(backend.politySummary(polityId)));
                         }),
-                new SimpleTool(SET_CITY_POLICY, "批量改城策",
-                        "给自己的一座或多座城改城策。policy：muster=征兵、expand=扩张、defend=守城。"
-                                + "一次最多 64 座，只能改自己的城。"
-                                + CONDITION_DESC
-                                + "单城即时指令直接执行。批量、延迟或计划模式会展示卡片等待玩家确认。",
-                        "{\"type\":\"object\",\"properties\":{"
-                                + "\"cityIds\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
-                                + "\"maxItems\":64,\"description\":\"要改的城 id，最多 64 座\"},"
-                                + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
-                                + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"},"
-                                + CONDITION_SCHEMA
-                                + "},"
-                                + "\"required\":[\"cityIds\",\"policy\"]}",
-                        (args, reply) -> relay(reply,
-                                backend.setCityPolicy(AdvisorToolArgs.cityIds(args), AdvisorToolArgs.policy(args),
-                                        AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
-                                        AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
-                                        AdvisorToolArgs.confirmed(args)))),
-                new SimpleTool(ORDER_ARMY, "调兵",
-                        "只在玩家明确下令时准备军令。询问可否撤回、是否该增援或问战况时，用查询工具。"
-                                + "armyId 必须来自实际在外军队的编号。mode=return_home 撤回母城并省略目标城；"
-                                + "reinforce 增援同国城，attack 攻打或改道去敌方城，hold 停止行军、原地驻守。"
-                                + "增援和攻打须提供准确的 targetCityId。省略 mode 时有目标城则攻打，否则驻守。"
-                                + CONDITION_DESC
-                                + CONFIRM_DESC,
-                        "{\"type\":\"object\",\"properties\":{"
-                                + "\"armyId\":{\"type\":\"integer\",\"description\":\"军队 id\"},"
-                                + "\"targetCityId\":{\"type\":\"integer\","
-                                + "\"description\":\"攻打或增援的城号；撤回母城或驻守请省略\"},"
-                                + "\"mode\":{\"type\":\"string\",\"enum\":[\"attack\",\"reinforce\",\"return_home\",\"hold\"]},"
-                                + CONDITION_SCHEMA
-                                + "},"
-                                + "\"required\":[\"armyId\"]}",
-                        (args, reply) -> {
-                            int targetCityId = AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id");
-                            JsonElement modeArg = args.get("mode");
-                            if (modeArg != null && !modeArg.isJsonNull()
-                                    && (!(modeArg instanceof JsonPrimitive primitive) || !primitive.isString())) {
-                                throw new IllegalArgumentException("军令类型须为字符串");
-                            }
-                            ArmyOrderMode mode = modeArg == null || modeArg.isJsonNull()
-                                    ? ArmyOrderMode.legacy(targetCityId) : ArmyOrderMode.parse(modeArg.getAsString());
-                            relay(reply, backend.orderArmy(AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
-                                    targetCityId, AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
-                                    AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数"),
-                                    AdvisorToolArgs.confirmed(args), mode, 0));
-                        }),
+                cityPolicyTool(backend, false),
+                armyTool(backend, false),
+                cityPolicyTool(backend, true),
+                armyTool(backend, true),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
                                  + "declare_war=宣战、betray=背叛。text 写一句人话，最多 200 字。"
@@ -298,24 +263,39 @@ public final class AdvisorTools {
                                 + "不需要参数。",
                         "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
                         (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))),
-                new SimpleTool(SETTLE, "派开拓队",
-                        "派开拓队。玩家要在森林附近建城、方便伐木时只传 target=woodland，自动勘察最近可达林地。"
-                                + "指定位置则只传玩家给出的 x,z 或标记坐标。普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
-                        "{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\",\"enum\":[\"woodland\"]},"
-                                + "\"x\":{\"type\":\"integer\",\"minimum\":0},\"z\":{\"type\":\"integer\",\"minimum\":0}},"
-                                + "\"required\":[],\"additionalProperties\":false}",
+                new SimpleTool(SETTLE_AT_POSITION, "按坐标开拓",
+                        "在指定坐标派开拓队。只传玩家给出的 x,z 或标记坐标。"
+                                + "普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
+                        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0},"
+                                + "\"z\":{\"type\":\"integer\",\"minimum\":0}},"
+                                + "\"required\":[\"x\",\"z\"],\"additionalProperties\":false}",
                         (args, reply) -> {
-                            if (args.has("target")) {
-                                if (args.size() != 1 || !(args.get("target") instanceof JsonPrimitive target)
-                                        || !target.isString() || !"woodland".equals(target.getAsString())) {
-                                    throw new IllegalArgumentException("林地选址只传 target=woodland，不填坐标");
-                                }
-                                relay(reply, backend.woodland(true));
-                            } else {
-                                if (args.size() != 2) throw new IllegalArgumentException("请只传 x,z，或单独传 target=woodland");
-                                relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
-                                        AdvisorToolArgs.coordinate(args, "z"), ""));
+                            if (args.size() != 2 || !args.has("x") || !args.has("z")) {
+                                throw new IllegalArgumentException("按坐标开拓只传 x、z");
                             }
+                            relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
+                                    AdvisorToolArgs.coordinate(args, "z"), ""));
+                        }),
+                new SimpleTool(SETTLE_NEAR_WOODLAND, "林地附近开拓",
+                        "玩家明确要求在林地附近建城、方便伐木时，自动勘察最近可达林地并派开拓队。"
+                                + "无需参数。普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
+                        "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}",
+                        (args, reply) -> {
+                            if (args.size() != 0) {
+                                throw new IllegalArgumentException("林地附近开拓无需参数");
+                            }
+                            relay(reply, backend.woodland(true));
+                        }),
+                new SimpleTool(PREVIEW_COLONY, "查开拓出发影响",
+                        "查询指定城市派遣开拓队的出发影响。city_id 填本国出发城市编号。只读查询。",
+                        "{\"type\":\"object\",\"properties\":{\"city_id\":{\"type\":\"integer\",\"minimum\":1,"
+                                + "\"maximum\":2147483647}},\"required\":[\"city_id\"],\"additionalProperties\":false}",
+                        (args, reply) -> {
+                            if (args.size() != 1 || !args.has("city_id")) {
+                                throw new IllegalArgumentException("查询开拓影响只传 city_id");
+                            }
+                            int cityId = AdvisorToolArgs.requireId(args, "city_id", "出发城市");
+                            relay(reply, backend.previewColony(cityId), MAX_BULK_REPLY_CHARS);
                         }),
                 new SimpleTool(POLITY_ATTACK, "选兵出征",
                         "明确要求攻打一个王国或敌城，且未指定军号时用。polityId 是敌国编号，cityId 不填则自动选城。"
@@ -324,6 +304,76 @@ public final class AdvisorTools {
                         (args, reply) -> relay(reply, backend.attackPolity(
                                 AdvisorToolArgs.requireId(args, "polityId", "对方王国"),
                                 AdvisorToolArgs.optionalId(args, "cityId", "目标城")))));
+    }
+
+    private static ApiTool cityPolicyTool(Backend backend, boolean scheduled) {
+        return new SimpleTool(scheduled ? SCHEDULE_CITY_POLICY : SET_CITY_POLICY,
+                scheduled ? "按条件改城策" : "立即改城策",
+                "给自己的一座或多座城改城策。policy：muster=征兵、expand=扩张、defend=守城。"
+                        + "一次最多 64 座，只能改自己的城。"
+                        + (scheduled ? CONDITION_DESC + CONFIRM_DESC
+                                : "单城即时指令直接执行。批量或计划模式会等待玩家确认。"),
+                actionSchema("\"cityIds\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
+                                + "\"maxItems\":64,\"description\":\"要改的城 id，最多 64 座\"},"
+                                + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
+                                + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"}",
+                        "\"cityIds\",\"policy\"", scheduled),
+                (args, reply) -> {
+                    Timing timing = timing(args, scheduled, SCHEDULE_CITY_POLICY);
+                    relay(reply, backend.setCityPolicy(AdvisorToolArgs.cityIds(args), AdvisorToolArgs.policy(args),
+                            timing.day(), timing.troops(), AdvisorToolArgs.confirmed(args)));
+                });
+    }
+
+    private static ApiTool armyTool(Backend backend, boolean scheduled) {
+        return new SimpleTool(scheduled ? SCHEDULE_ARMY : ORDER_ARMY, scheduled ? "按条件调兵" : "立即调兵",
+                "只在玩家明确下令时准备军令。询问可否撤回、是否该增援或问战况时，用查询工具。"
+                        + "armyId 必须来自实际在外军队的编号。mode=return_home 撤回母城并省略目标城；"
+                        + "reinforce 增援同国城，attack 攻打或改道去敌方城，hold 停止行军、原地驻守。"
+                        + "增援和攻打须提供准确的 targetCityId。省略 mode 时有目标城则攻打，否则驻守。"
+                        + (scheduled ? CONDITION_DESC : "") + CONFIRM_DESC,
+                actionSchema("\"armyId\":{\"type\":\"integer\",\"description\":\"军队 id\"},"
+                                + "\"targetCityId\":{\"type\":\"integer\","
+                                + "\"description\":\"攻打或增援的城号；撤回母城或驻守请省略\"},"
+                                + "\"mode\":{\"type\":\"string\",\"enum\":[\"attack\",\"reinforce\",\"return_home\",\"hold\"]}",
+                        "\"armyId\"", scheduled),
+                (args, reply) -> {
+                    Timing timing = timing(args, scheduled, SCHEDULE_ARMY);
+                    int targetCityId = AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id");
+                    JsonElement modeArg = args.get("mode");
+                    if (modeArg != null && !modeArg.isJsonNull()
+                            && (!(modeArg instanceof JsonPrimitive primitive) || !primitive.isString())) {
+                        throw new IllegalArgumentException("军令类型须为字符串");
+                    }
+                    ArmyOrderMode mode = modeArg == null || modeArg.isJsonNull()
+                            ? ArmyOrderMode.legacy(targetCityId) : ArmyOrderMode.parse(modeArg.getAsString());
+                    relay(reply, backend.orderArmy(AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
+                            targetCityId, timing.day(), timing.troops(), AdvisorToolArgs.confirmed(args), mode, 0));
+                });
+    }
+
+    private static String actionSchema(String properties, String required, boolean scheduled) {
+        return "{\"type\":\"object\",\"properties\":{" + properties + (scheduled ? CONDITION_PROPERTIES : "")
+                + "},\"required\":[" + required + "]}";
+    }
+
+    private record Timing(int day, int troops) {
+        private static final Timing IMMEDIATE = new Timing(0, 0);
+    }
+
+    private static Timing timing(JsonObject args, boolean scheduled, String scheduleName) {
+        if (!scheduled) {
+            if (args.has("when_day") || args.has("when_troops")) {
+                throw new IllegalArgumentException("即时指令不填条件；按条件执行请用 " + scheduleName);
+            }
+            return Timing.IMMEDIATE;
+        }
+        int day = AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天");
+        int troops = AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数");
+        if (day == 0 && troops == 0) {
+            throw new IllegalArgumentException("按条件执行至少需要一个正整数条件：when_day 或 when_troops");
+        }
+        return new Timing(day, troops);
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */
@@ -436,13 +486,17 @@ public final class AdvisorTools {
 
     /** 把 {@link Result} 变成工具回执。 */
     static void relay(ApiToolReply reply, Result result) {
+        relay(reply, result, MAX_REPLY_CHARS);
+    }
+
+    private static void relay(ApiToolReply reply, Result result, int maxChars) {
         if (result == null) {
             reply.fail("没有拿到结果");
             return;
         }
         if (result.ok()) {
             if (result.confirmationPlan() == null) {
-                reply.ok(shorten(result.message()));
+                reply.ok(shorten(result.message(), maxChars));
             } else {
                 JsonObject receipt = new JsonObject();
                 receipt.addProperty("status", "confirmation_required");
@@ -450,7 +504,7 @@ public final class AdvisorTools {
                 reply.ok(receipt.toString());
             }
         } else {
-            reply.fail(shorten(result.message()));
+            reply.fail(shorten(result.message(), maxChars));
         }
     }
 

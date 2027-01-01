@@ -18,7 +18,7 @@ import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
- * 九个工具的注册面与参数校验（工单 §3、§5，G322）。
+ * 参谋工具的注册面与参数校验（工单 §3、§5，G322）。
  *
  * <p>全部走假 {@link AdvisorTools.Backend}：工具层不碰 Minecraft，直接喂 JSON 字符串，
  * 断言「谁被拒、拒的理由里有没有能给模型看的数字」。</p>
@@ -43,9 +43,11 @@ class AdvisorToolsTest {
             assertTrue(schema.contains("\"required\""), tool.name() + " 的 schema 缺 required：" + schema);
         }
         assertEquals(List.of(AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY,
-                AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL,
+                AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY,
+                AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
-                AdvisorTools.SETTLE, AdvisorTools.POLITY_ATTACK), names);
+                AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
+                AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK), names);
 
         // 模型从 schema 与描述得知何时查数字、何时查专题简报。
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
@@ -242,49 +244,80 @@ class AdvisorToolsTest {
     }
 
     @Test
-    void conditionParamsReachBackend() {
+    void scheduledToolsForwardEachValidCombination() {
         FakeBackend backend = new FakeBackend();
         Recorder reply = new Recorder();
-
-        tool(backend, AdvisorTools.ORDER_ARMY).execute(
+        tool(backend, AdvisorTools.SCHEDULE_ARMY).execute(
                 "{\"armyId\":7,\"targetCityId\":3,\"when_day\":30,\"when_troops\":60}", reply);
-
-        assertFalse(reply.failed, "带条件是合法的，实际：" + reply.message);
+        assertFalse(reply.failed, reply.message);
         assertEquals(7, backend.lastArmyId);
         assertEquals(3, backend.lastTargetCityId);
-        assertEquals(30, backend.lastWhenDay, "when_day 要原样传给后端");
-        assertEquals(60, backend.lastWhenTroops, "when_troops 要原样传给后端");
+        assertEquals(30, backend.lastWhenDay);
+        assertEquals(60, backend.lastWhenTroops);
 
-        Recorder onlyDay = new Recorder();
-        tool(backend, AdvisorTools.SET_CITY_POLICY).execute(
-                "{\"cityIds\":[1,2],\"policy\":\"muster\",\"when_day\":30}", onlyDay);
-        assertFalse(onlyDay.failed, "只给日期也合法，实际：" + onlyDay.message);
+        ApiTool policy = tool(backend, AdvisorTools.SCHEDULE_CITY_POLICY);
+        policy.execute("{\"cityIds\":[1,2],\"policy\":\"muster\",\"when_day\":30}", reply);
+        assertFalse(reply.failed, reply.message);
         assertEquals(30, backend.lastWhenDay);
         assertEquals(0, backend.lastWhenTroops);
+
+        policy.execute("{\"cityIds\":[1],\"policy\":\"muster\",\"when_troops\":25}", reply);
+        assertFalse(reply.failed, reply.message);
+        assertEquals(0, backend.lastWhenDay);
+        assertEquals(25, backend.lastWhenTroops);
     }
 
     @Test
-    void negativeConditionIsRejected() {
+    void scheduledToolsRejectMissingZeroOrMalformedConditions() {
         FakeBackend backend = new FakeBackend();
         Recorder reply = new Recorder();
-
-        tool(backend, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"when_day\":-1}", reply);
-
-        assertTrue(reply.failed, "负天数要拒，实际：" + reply.message);
-        assertTrue(reply.message.contains("when_day"), "失败文案要点名字段：" + reply.message);
-        assertEquals(0, backend.lastWhenDay, "校验没过就不该打到后端");
+        ApiTool army = tool(backend, AdvisorTools.SCHEDULE_ARMY);
+        for (String input : List.of("{\"armyId\":7}", "{\"armyId\":7,\"when_day\":0,\"when_troops\":0}",
+                "{\"armyId\":7,\"when_day\":-1}", "{\"armyId\":7,\"when_troops\":2.5}",
+                "{\"armyId\":7,\"when_day\":2147483648}")) {
+            army.execute(input, reply);
+            assertTrue(reply.failed, input);
+            assertTrue(reply.message.contains("when_day") || reply.message.contains("when_troops"), reply.message);
+        }
+        tool(backend, AdvisorTools.SCHEDULE_CITY_POLICY).execute(
+                "{\"cityIds\":[1],\"policy\":\"muster\",\"when_day\":null}", reply);
+        assertTrue(reply.failed, reply.message);
+        assertEquals(0, backend.lastArmyId);
+        assertEquals(0, backend.cityPolicyCalls);
     }
 
     @Test
-    void conditionIsDeclaredInBothToolSchemas() {
+    void immediateToolsRejectConditionKeysBeforeCallingBackend() {
+        FakeBackend backend = new FakeBackend();
+        Recorder reply = new Recorder();
+        tool(backend, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"when_day\":20}", reply);
+        assertTrue(reply.failed, reply.message);
+        assertTrue(reply.message.contains(AdvisorTools.SCHEDULE_ARMY), reply.message);
+        tool(backend, AdvisorTools.SET_CITY_POLICY).execute(
+                "{\"cityIds\":[1],\"policy\":\"muster\",\"when_troops\":0}", reply);
+        assertTrue(reply.failed, reply.message);
+        assertTrue(reply.message.contains(AdvisorTools.SCHEDULE_CITY_POLICY), reply.message);
+        assertEquals(0, backend.lastArmyId);
+        assertEquals(0, backend.cityPolicyCalls);
+    }
+
+    @Test
+    void onlyScheduledToolsDeclareConditions() {
+        FakeBackend backend = new FakeBackend();
         for (String name : List.of(AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY)) {
-            ApiTool tool = tool(new FakeBackend(), name);
-            String schema = tool.inputSchemaJson();
-            assertTrue(schema.contains("when_day"), name + " 的 schema 要声明 when_day：" + schema);
-            assertTrue(schema.contains("when_troops"), name + " 的 schema 要声明 when_troops：" + schema);
-            assertTrue(tool.description().contains("条件"), name + " 的描述要讲清可以带条件：" + tool.description());
-            assertFalse(schema.matches("(?s).*\"required\":\\[[^]]*\"when_day\"[^]]*].*"),
-                    name + " 的条件参数不该进 required（0 / 省略都合法）：" + schema);
+            var properties = JsonParser.parseString(tool(backend, name).inputSchemaJson())
+                    .getAsJsonObject().getAsJsonObject("properties");
+            assertFalse(properties.has("when_day"), name);
+            assertFalse(properties.has("when_troops"), name);
+        }
+        for (String name : List.of(AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SCHEDULE_CITY_POLICY)) {
+            ApiTool tool = tool(backend, name);
+            var schema = JsonParser.parseString(tool.inputSchemaJson()).getAsJsonObject();
+            var properties = schema.getAsJsonObject("properties");
+            assertTrue(properties.has("when_day"), name);
+            assertTrue(properties.has("when_troops"), name);
+            assertFalse(schema.has("anyOf"), "本地模板须保留属性列表，条件交执行端检查");
+            assertTrue(tool.description().contains("正整数条件"), name);
         }
     }
 
@@ -486,10 +519,29 @@ class AdvisorToolsTest {
         String lastText = "";
         boolean lastConfirmed;
         int surveys, expeditions;
+        int positionSettles;
+        int lastSettleX;
+        int lastSettleZ;
+        int previews;
+        int lastPreviewCityId;
+        String preview = "出发影响".repeat(60) + "出发门槛和限制";
 
         @Override public AdvisorTools.Result woodland(boolean dispatch) {
             if (dispatch) expeditions++; else surveys++;
             return AdvisorTools.Result.ok(dispatch ? "已派队" : "仅勘察");
+        }
+
+        @Override public AdvisorTools.Result settle(int x, int z, String name) {
+            positionSettles++;
+            lastSettleX = x;
+            lastSettleZ = z;
+            return AdvisorTools.Result.ok("按坐标开拓");
+        }
+
+        @Override public AdvisorTools.Result previewColony(int cityId) {
+            previews++;
+            lastPreviewCityId = cityId;
+            return AdvisorTools.Result.ok(preview);
         }
         AdvisorTools.Result mailResult = AdvisorTools.Result.ok("收到");
         ArmyOrderMode lastArmyMode;
@@ -581,20 +633,52 @@ class AdvisorToolsTest {
         }
     }
 
-    /** 收一条回执。 */
-    @Test void woodlandToolsSeparateReadingFromDispatch() {
+    @Test
+    void colonyToolsSeparateSurveyDispatchAndPreview() {
         var backend = new FakeBackend();
         var reply = new Recorder();
         tool(backend, AdvisorTools.QUERY_WORLD).execute("{\"scope\":\"woodland\"}", reply);
         assertEquals("仅勘察", reply.message);
+        assertEquals(1, backend.surveys);
         assertEquals(0, backend.expeditions);
-        var settle = tool(backend, AdvisorTools.SETTLE);
-        settle.execute("{\"target\":\"woodland\",\"x\":34}", reply);
-        assertTrue(reply.failed);
+
+        ApiTool woodland = tool(backend, AdvisorTools.SETTLE_NEAR_WOODLAND);
+        ApiTool position = tool(backend, AdvisorTools.SETTLE_AT_POSITION);
+        for (String input : List.of("{\"x\":34,\"z\":56}", "{\"target\":\"woodland\"}")) {
+            woodland.execute(input, reply);
+            assertTrue(reply.failed, input);
+        }
+        for (String input : List.of("{\"x\":34}", "{\"x\":34,\"z\":56,\"target\":\"woodland\"}",
+                "{\"x\":34,\"z\":-1}")) {
+            position.execute(input, reply);
+            assertTrue(reply.failed, input);
+        }
         assertEquals(0, backend.expeditions);
-        settle.execute("{\"target\":\"woodland\"}", reply);
+        assertEquals(0, backend.positionSettles);
+
+        woodland.execute("{}", reply);
+        assertFalse(reply.failed, reply.message);
         assertEquals("已派队", reply.message);
         assertEquals(1, backend.expeditions);
+        position.execute("{\"x\":34,\"z\":56}", reply);
+        assertFalse(reply.failed, reply.message);
+        assertEquals(1, backend.positionSettles);
+        assertEquals(34, backend.lastSettleX);
+        assertEquals(56, backend.lastSettleZ);
+
+        ApiTool preview = tool(backend, AdvisorTools.PREVIEW_COLONY);
+        for (String input : List.of("{}", "{\"city_id\":0}", "{\"city_id\":2,\"x\":34}")) {
+            preview.execute(input, reply);
+            assertTrue(reply.failed, input);
+        }
+        assertEquals(0, backend.previews);
+        preview.execute("{\"city_id\":2}", reply);
+        assertFalse(reply.failed, reply.message);
+        assertEquals(backend.preview, reply.message);
+        assertEquals(1, backend.previews);
+        assertEquals(2, backend.lastPreviewCityId);
+        assertEquals(1, backend.expeditions);
+        assertEquals(1, backend.positionSettles);
     }
 
     private static final class Recorder implements ApiToolReply {

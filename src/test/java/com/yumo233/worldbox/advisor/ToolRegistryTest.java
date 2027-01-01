@@ -22,7 +22,7 @@ import com.yumo233.yumoai.api.ApiTool;
  *
  * <p>要钉两件事：①不进对局时 worldbox 一个工具都不注册，yumoai 的工具快照是空表，
  * 请求体因此不带 {@code tools} 字段（yumoai 侧 {@code ToolAbilitiesTest} 钉过
- * 「空表 → JSON 里没有 tools」，这里钉 worldbox 侧的「空」）；②八个工具注册后能按名字找回、
+ * 「空表 → JSON 里没有 tools」，这里钉 worldbox 侧的「空」）；②参谋工具注册后能按名字找回、
  * 注销后不留残渣。</p>
  *
  * <p>{@link YumoAiTools} 引用了 {@code net.minecraft.client.Minecraft}，但只在方法体里用，
@@ -48,8 +48,9 @@ class ToolRegistryTest {
         for (ApiTool tool : tools) {
             YumoAiTools.register(tool);
         }
-        assertEquals(10, tools.size());
+        assertEquals(14, tools.size());
         assertEquals(tools.size(), YumoAiTools.snapshot().size(), "全部参谋工具都要进快照");
+        assertNull(YumoAiTools.find("settle"), "旧建城入口只保留内部计划步骤类型");
         assertNull(YumoAiTools.find("develop"), "仅限本地玩家原话的发展指令不能作为模型工具暴露");
         for (ApiTool tool : tools) {
             assertNotNull(YumoAiTools.find(tool.name()), "注册后要能按名字找回：" + tool.name());

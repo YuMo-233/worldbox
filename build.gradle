@@ -248,7 +248,7 @@ dependencies.registerTransform(StableAiJar) {
     from.attribute(stableAi, "jar")
     to.attribute(stableAi, "worldbox-stable-ai")
 }
-def aiCoordinate = "com.yumo233:yumoai:1.2.4"
+def aiCoordinate = "com.yumo233:yumoai:1.2.5"
 def aiSource = configurations.detachedConfiguration(dependencies.create(aiCoordinate))
 aiSource.transitive = false
 def aiRuntime = aiSource.incoming.artifactView {

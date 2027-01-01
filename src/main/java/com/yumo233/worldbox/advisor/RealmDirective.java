@@ -116,6 +116,10 @@ final class RealmDirective {
         return !LATER.matcher(request).find() && !request.matches(".*(?:不要|别|禁止|取消|不准|暂停|不许|停止).*建.*");
     }
 
+    static boolean hasTiming(String words) {
+        return LATER.matcher(words).find() || words.matches(".*(?:再过|过了?).{1,6}[天日].*");
+    }
+
     static boolean isConsultation(String words) {
         return words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
                 || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find();

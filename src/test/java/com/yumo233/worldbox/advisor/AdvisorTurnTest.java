@@ -10,6 +10,18 @@ class AdvisorTurnTest {
     private final PlanConfirm.Orders settle = new PlanConfirm.Orders(List.of(
             new PlanConfirm.Orders.Spec(AiActionService.KIND_SETTLE, List.of("164", "128"))), "开拓");
 
+    @Test void timingCannotBeInventedOrDropped() {
+        var policy = com.yumo233.worldbox.sim.CityPolicy.fromIdOrDefault("expand");
+        var now = new PlanConfirm.SetCityPolicy(List.of(1), policy, 0, 0);
+        var later = new PlanConfirm.SetCityPolicy(List.of(1), policy, 25, 0);
+        assertNotNull(AdvisorTurn.timingProblem("马上改成扩张", later));
+        assertNotNull(AdvisorTurn.timingProblem("再过五天改成扩张", now));
+        assertNull(AdvisorTurn.timingProblem("再过五天改成扩张", later));
+        assertNotNull(AdvisorTurn.timingProblem("第27天改成扩张", later));
+        assertNotNull(AdvisorTurn.timingProblem("第25天兵够12人再改成扩张", later));
+        assertNull(AdvisorTurn.timingProblem("现在改成扩张", now));
+    }
+
     @Test void enforceUpperBoundOnlyForExplicitScenarios() {
         String question = "假设11名守军，开拓队出发后还剩多少？";
         String range = "最多剩约6-7名守军";

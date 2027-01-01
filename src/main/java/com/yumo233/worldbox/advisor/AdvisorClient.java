@@ -158,8 +158,9 @@ public final class AdvisorClient {
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setStrictToolResults(true);
-        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.SET_CITY_POLICY,
-                AdvisorTools.SETTLE, AdvisorTools.ORDER_ARMY, AdvisorTools.POLITY_ATTACK, AdvisorTools.SEND_MAIL),
+        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.PREVIEW_COLONY, AdvisorTools.SET_CITY_POLICY,
+                AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
+                AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.ORDER_ARMY, AdvisorTools.POLITY_ATTACK, AdvisorTools.SEND_MAIL),
                 (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
@@ -189,8 +190,12 @@ public final class AdvisorClient {
         // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
         switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot),
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
-            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（10 个）");
+            case MOUNTED -> {
+                com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(CouncilHistory::discussion);
+                LOGGER.info("[worldbox] 参谋工具已注册");
+            }
             case UNMOUNTED -> {
+                com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(null);
                 PLANS.clear();
                 activePlanTurn = null;
                 toolTurn = null;
@@ -348,7 +353,7 @@ public final class AdvisorClient {
         if (snapshot != null) {
             String brief = TurnBrief.describe(snapshot, self, question, SimClientState.selectedKind(), SimClientState.selectedId());
             world += "\n本轮实况（以此为准）" + brief
-                    + " 只报实况中的数字。存粮是数量，不是天数。未见来军时不要声称来袭。"
+                    + " 历史讨论保留目标和约束，旧读数已过期。只报本轮实况或刚查询的数字。存粮是数量，不是天数。未见来军时不要声称来袭。"
                     + "缺少事实请用查询工具核实。下令以服务端回执为准。";
             CouncilSite site = SimClientState.markedSite();
             if (site != null) world += "\n" + site.context();
@@ -356,11 +361,11 @@ public final class AdvisorClient {
             world += "\n本轮模式：" + AdvisorTurn.mode(question)
                     + "。ASK 只查询。PLAN 按玩家要求拟定可执行计划，调用动作工具生成卡片后停止。"
                     + "ACT 直接办理单次建城、单城即时城策，批量、延迟、军事和外交由工具自动出卡。"
-                    + "查林地用 query_world(scope=woodland)，要找森林建城直接 settle(target=woodland)，不要编坐标。"
+                    + "只传玩家明确要求的参数。只核算本国开拓成本用 preview_colony（直接返回账单，不会派兵），查林地用 query_world(scope=woodland)。找林地建城用 settle_near_woodland，不填坐标。"
                     + "普通工具返回结果后继续完成任务。动作失败就说明具体障碍，不重复调用，不要自行请求确认。"
-                    + "明确要求实行某城策时必须调用 set_city_policy，绝不以文字代替下令。未调动作工具不能报成功。"
-                    + "改城策用 set_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
-                    + "在这里建城用 settle 提交地图标记坐标；王国出征用 order_polity_attack，点明军号才用 order_army。"
+                    + "明确要求立即实行某城策时必须调用 set_city_policy，绝不以文字代替下令。未调动作工具不能报成功。"
+                    + "延迟改城策用 schedule_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
+                    + "有明确坐标或标记用 settle_at_position，不编坐标。仅玩家指定日期或兵力条件才用 schedule_city_policy 或 schedule_army，不从规则自行添加等待条件。王国出征用 order_polity_attack，点明军号才用 order_army（即时）或 schedule_army（有条件）。"
                     + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
                     + "这和征兵、扩张、守城是两回事。在聊天里遇到一般问策时只给简短建议；语义含糊时只核对必要信息。"
                     + "结果以服务端回执为准。回话先说成没成和实际结果，只在玩家追问时展开。";
@@ -754,6 +759,11 @@ public final class AdvisorClient {
                     || RealmDevelopment.isDevelopmentRequest(activePlanTurn.userMessage())) {
                 ready.complete(AdvisorTools.Result.fail("本轮没有单独下达这条命令。"));
             } else {
+                String timing = AdvisorTurn.timingProblem(activePlanTurn.userMessage(), action);
+                if (timing != null) {
+                    ready.complete(AdvisorTools.Result.fail(timing));
+                    return;
+                }
                 PlanConfirm.Stashed preparedAction = action;
                 if (action instanceof PlanConfirm.OrderArmy army) {
                     try {
@@ -980,6 +990,40 @@ public final class AdvisorClient {
                 }
             }
             return null;
+        }
+
+        @Override
+        public AdvisorTools.Result previewColony(int cityId) {
+            var turn = toolTurn;
+            if (turn == null) return AdvisorTools.Result.fail("请在本局问策中核算开拓成本。");
+            var result = new CompletableFuture<AdvisorTools.Result>();
+            Minecraft.getInstance().execute(() -> {
+                if (turn != toolTurn || !turn.scope.equals(planScope())) {
+                    result.complete(AdvisorTools.Result.fail("对局已变化，请重新查询。"));
+                    return;
+                }
+                try {
+                    var snapshot = SimClientState.snapshot();
+                    var city = snapshot == null ? null : snapshot.city(cityId);
+                    if (city == null || city.polityId() != turn.scope.polityId() || !turn.scope.canIssueOrders()) {
+                        result.complete(AdvisorTools.Result.fail("请选择本国现有城市作为预览对象。"));
+                        return;
+                    }
+                    var view = com.yumo233.worldbox.net.MissionClient.view();
+                    result.complete(AdvisorTools.Result.ok(ColonyPreview.describe(snapshot,
+                            turn.scope.polityId(), cityId, view == null ? null : view.missions())));
+                } catch (IllegalArgumentException ex) {
+                    result.complete(AdvisorTools.Result.fail(ex.getMessage()));
+                }
+            });
+            try {
+                return result.get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return AdvisorTools.Result.fail("核算已中断，未派队。");
+            } catch (TimeoutException | ExecutionException ex) {
+                return AdvisorTools.Result.fail("没收到核算结果，未派队。");
+            }
         }
 
         @Override

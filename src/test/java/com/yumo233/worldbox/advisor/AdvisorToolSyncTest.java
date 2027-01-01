@@ -30,7 +30,7 @@ import com.yumo233.yumoai.api.ApiTool;
  * 所以把判据与注册循环抽到 {@link AdvisorToolSync}。这里驱动的是<b>生产代码本身</b> ——
  * {@code AdvisorClient} 每 tick 调的就是 {@code TOOLS.sync(AdvisorToolSync.shouldMount(snapshot), …)}，
  * 落点就是 {@link AdvisorToolSync#yumoAiSink()}（真往 yumoai 的全局工具表里塞），
- * 所以「沙盘 phase=IDLE 下八个工具真注册」是可断言的，不是只看常量。</p>
+ * 所以「沙盘 phase=IDLE 下参谋工具真注册」是可断言的，不是只看常量。</p>
  *
  * <p>写类工具（改城策 / 调兵 / 送信）在沙盘里<b>照样挂上</b>，但真动手时会被服务端
  * {@code AiActionService} 的 phase 校验拒掉 —— 见下面 {@code sandboxWriteToolsAreRejectedByPhaseCheck}。</p>
@@ -50,13 +50,13 @@ class AdvisorToolSyncTest {
     // ------------------------------------------------------------ G447 沙盘也算有快照
 
     /**
-     * 沙盘（{@code phase == IDLE}）快照在手上 ⇒ 八个工具<b>真注册进全局表</b>。
+     * 沙盘（{@code phase == IDLE}）快照在手上 ⇒ 所有参谋工具<b>真注册进全局表</b>。
      *
      * <p>改之前判据是 {@code phase == RUNNING}，沙盘里一个工具都没有 —— 模型看不见城、
      * 也出不了计划卡，等于沙盘里参谋是瞎的。</p>
      */
     @Test
-    void sandboxSnapshotMountsAllEightTools() {
+    void sandboxSnapshotMountsAllAdvisorTools() {
         SimSnapshot sandbox = snapshot(SimSnapshot.PHASE_IDLE);
         assertEquals(SimSnapshot.PHASE_IDLE, sandbox.phase(), "前提：这是沙盘快照");
 
@@ -68,8 +68,7 @@ class AdvisorToolSyncTest {
                         () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink()));
         assertTrue(sync.mounted());
 
-        // 真看全局表：不是一个常量，是 8 个能按名找到的工具
-        assertEquals(10, YumoAiTools.snapshot().size(), "沙盘里该挂 10 个工具");
+        assertEquals(TOOL_NAMES.size(), YumoAiTools.snapshot().size(), "沙盘里应挂齐所有参谋工具");
         for (String name : TOOL_NAMES) {
             assertNotNull(YumoAiTools.find(name), "沙盘里缺工具：" + name);
         }
@@ -90,7 +89,7 @@ class AdvisorToolSyncTest {
     void losingTheSnapshotUnmountsEverything() {
         AdvisorToolSync sync = new AdvisorToolSync();
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink());
-        assertEquals(10, YumoAiTools.snapshot().size());
+        assertEquals(TOOL_NAMES.size(), YumoAiTools.snapshot().size());
 
         assertFalse(AdvisorToolSync.shouldMount(null), "没有快照就不该挂");
         assertEquals(AdvisorToolSync.Change.UNMOUNTED,
@@ -101,14 +100,14 @@ class AdvisorToolSyncTest {
         assertNull(YumoAiTools.find(AdvisorTools.QUERY_WORLD));
     }
 
-    /** 每 tick 都会调一次：状态没变就该什么都不做（不能每 tick 重注册 8 个工具）。 */
+    /** 每 tick 都会调一次：状态没变就该什么都不做（不能每 tick 重注册工具）。 */
     @Test
     void steadyStateDoesNothing() {
         AdvisorToolSync sync = new AdvisorToolSync();
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink());
         assertEquals(AdvisorToolSync.Change.NONE,
                 sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), AdvisorToolSync.yumoAiSink()));
-        assertEquals(10, YumoAiTools.snapshot().size());
+        assertEquals(TOOL_NAMES.size(), YumoAiTools.snapshot().size());
     }
 
     /** 挂载 / 摘下的顺序与次数都对得上（sink 记账）。 */
@@ -132,9 +131,9 @@ class AdvisorToolSyncTest {
         sync.sync(true, () -> AdvisorTools.all(new QuietBackend()), sink);
         sync.sync(false, () -> AdvisorTools.all(new QuietBackend()), sink);
 
-        assertEquals(20, calls.size(), "10 挂 + 10 摘，中间那次稳态不动作：" + calls);
+        assertEquals(TOOL_NAMES.size() * 2, calls.size(), "每个工具挂摘各一次：" + calls);
         assertEquals("+" + AdvisorTools.QUERY_WORLD, calls.get(0));
-        assertEquals("-" + AdvisorTools.QUERY_WORLD, calls.get(10));
+        assertEquals("-" + AdvisorTools.QUERY_WORLD, calls.get(TOOL_NAMES.size()));
     }
 
     /**
@@ -184,9 +183,10 @@ class AdvisorToolSyncTest {
     // ------------------------------------------------------------ 工具
 
     private static final List<String> TOOL_NAMES = List.of(
-            AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY, AdvisorTools.SET_CITY_POLICY,
-            AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL, AdvisorTools.READ_MAIL,
-            AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES, AdvisorTools.SETTLE, AdvisorTools.POLITY_ATTACK);
+            AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY, AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY,
+            AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SEND_MAIL,
+            AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES, AdvisorTools.SETTLE_AT_POSITION,
+            AdvisorTools.SETTLE_NEAR_WOODLAND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK);
 
     private static SimSnapshot snapshot(int phase) {
         List<PolityInfo> polities = List.of(new PolityInfo(1, "我方", 0xFFFF0000, 1, 1, 10),
