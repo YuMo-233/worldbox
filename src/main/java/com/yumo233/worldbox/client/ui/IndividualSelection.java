@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.UUID;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -51,6 +52,8 @@ public final class IndividualSelection {
     private static Identity identity;
     private static LivingEntity live;
     private static Details details;
+    private static ScreenRay.Hit distantPoint;
+    private static boolean distantWolf;
     private static long nextLookupTick;
 
     private IndividualSelection() {}
@@ -75,15 +78,34 @@ public final class IndividualSelection {
         return null;
     }
 
-    // 远景动物快照没有个体编号。保留物种，不能把附近另一只的血量当成它的。
-    static void selectSpecies(ClientLevel clientLevel, boolean wolf) {
+    static LivingEntity liveEntity() { return live; }
+    static ScreenRay.Hit distantPoint() { return distantPoint; }
+    static int residentId() {
+        return identity != null && identity.kind() == Kind.RESIDENT ? identity.number() : 0;
+    }
+
+    static boolean matches(InspectionPicking.Individual target) {
+        if (target.distantWolf() != null) {
+            return distantPoint != null && distantWolf == target.distantWolf()
+                    && distantPoint.blockX() == target.site().blockX() && distantPoint.blockZ() == target.site().blockZ();
+        }
+        if (target.entity() != null) return identity != null && identity.equals(Identity.of(target.entity()));
+        return target.rosterId() > 0 && target.rosterId() == residentId();
+    }
+
+    // 纯远景动物没有编号，只记住点到的位置和物种。
+    static void selectSpecies(ClientLevel clientLevel, boolean wolf, ScreenRay.Hit point) {
         clear();
         level = clientLevel;
+        distantPoint = point;
+        distantWolf = wolf;
         Component species = Component.translatable(wolf ? "worldbox.species.wolf" : "worldbox.species.sheep");
-        details = new Details(null, species, 0, null, null, null, null, false);
+        // 这是已知物种的小点，不是与已选个体失联。
+        details = new Details(null, species, 0, null, null, null, null, true);
     }
 
     static void select(ClientLevel clientLevel, LivingEntity entity) {
+        distantPoint = null;
         level = clientLevel;
         identity = Identity.of(entity);
         live = entity;
@@ -92,6 +114,7 @@ public final class IndividualSelection {
     }
 
     static void select(ClientLevel clientLevel, SimSnapshot.ResidentInfo resident, SimSnapshot snapshot) {
+        distantPoint = null;
         level = clientLevel;
         identity = new Identity(Kind.RESIDENT, resident.id(), null);
         live = null;
@@ -113,6 +136,7 @@ public final class IndividualSelection {
         identity = null;
         live = null;
         details = null;
+        distantPoint = null;
     }
 
     @SubscribeEvent

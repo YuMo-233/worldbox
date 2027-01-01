@@ -11,7 +11,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
-/** 悬停只读地面，既不发送点选命令，也不改变参谋的目标。 */
+/** 选中地块、个体和营地选址的只读详情。 */
 record InspectionCard(String title, List<Row> rows, boolean individual) {
     static final int MAX_ROWS = 6;
     record Row(String label, String value) {}
@@ -25,12 +25,12 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         cached = null;
     }
 
-    static InspectionCard hover(Minecraft mc, boolean dragging) {
+    static InspectionCard hover(Minecraft mc) {
         double x = GodAim.mouseGuiX(mc), y = GodAim.mouseGuiY(mc);
         if (SetupClientState.selecting() && PlacementConfirm.previewing()) {
             return at(PlacementConfirm.x(), PlacementConfirm.z());
         }
-        if (dragging || mc.screen != null || SandboxInputHandler.godMapCovered(mc, x, y)) {
+        if (mc.screen != null || SandboxInputHandler.godMapCovered(mc, x, y)) {
             if (cached != null) return cached;
         } else if (SetupClientState.hasHover()) {
             return at(SetupClientState.hoverX(), SetupClientState.hoverZ());
@@ -43,7 +43,7 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         return new InspectionCard(text("resource"), List.of(new Row(text("location"), text("point"))), false);
     }
 
-    private static InspectionCard at(int x, int z) {
+    static InspectionCard at(int x, int z) {
         var reading = LandInspection.sample(x, z);
         String lang = HudText.language();
         if (reading.equals(last) && lang.equals(language)) return cached;
@@ -58,29 +58,46 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         var rows = new ArrayList<Row>();
         if (reading.terrain() == LandInspection.Terrain.WATER) {
             rows.add(new Row(terrain, text("nocamp")));
+            addStock(rows, "tree", reading.trees());
         } else {
-            rows.add(new Row(terrain, text("tree") + " " + count(reading.trees())));
+            int trees = reading.trees().orElse(0);
+            rows.add(new Row(terrain, trees > 0 ? text("tree") + " " + trees : ""));
         }
-        boolean unknown = reading.coal().isEmpty() && reading.iron().isEmpty() && reading.diamond().isEmpty();
-        rows.add(new Row(text("ores"), unknown ? text("unknown")
-                : count(reading.coal()) + "/" + count(reading.iron()) + "/" + count(reading.diamond())));
+        addStock(rows, "coal", reading.coal());
+        addStock(rows, "iron", reading.iron());
+        addStock(rows, "diamond", reading.diamond());
+        // 采样结果中的水域没有可用于落营的地利。
         reading.siteResources().ifPresent(site -> {
-            rows.add(new Row(text("land"), site.woodlandPercent() + "% / " + site.mineralPercent() + "%"));
-            String water = site.waterDistance() < 0 ? text("none") : text("blocks", site.waterDistance());
-            rows.add(new Row(text("food"), water));
+            int woods = site.woodlandPercent();
+            int rock = site.mineralPercent();
+            if (woods > 0 && rock > 0) {
+                rows.add(new Row(text("land"), woods + "% / " + rock + "%"));
+            } else if (woods > 0) {
+                rows.add(new Row(text("woodland"), woods + "%"));
+            } else if (rock > 0) {
+                rows.add(new Row(text("mineral"), rock + "%"));
+            }
+            if (site.waterDistance() >= 0) {
+                String water = text("blocks", site.waterDistance());
+                int bonus = (int) Math.round((site.foodMultiplier() - 1) * 100);
+                if (bonus > 0) water += " · " + text("food_bonus") + " +" + bonus + "%";
+                rows.add(new Row(text("food"), water));
+            }
         });
         return new InspectionCard(reading.x() + ", " + reading.z(), List.copyOf(rows), false);
     }
 
     static InspectionCard individual(IndividualSelection.Details d, SimSnapshot snapshot) {
         var rows = new ArrayList<Row>();
-        add(rows, "name", d.name());
-        if (!java.util.Objects.equals(d.name(), d.species())) add(rows, "species", d.species());
-        var city = d.cityId() > 0 ? snapshot.city(d.cityId()) : null;
-        if (city != null) rows.add(new Row(text("city"), city.name()));
-        add(rows, "job", d.occupation());
+        String name = display(d.name());
+        String species = display(d.species());
+        add(rows, "name", name);
+        if (!name.equals(species)) add(rows, "species", species);
+        var city = d.cityId() > 0 && snapshot != null ? snapshot.city(d.cityId()) : null;
+        if (city != null) add(rows, "city", city.name());
+        add(rows, "job", display(d.occupation()));
         if (d.available()) {
-            add(rows, "action", d.behavior());
+            add(rows, "action", display(d.behavior()));
             if (d.health() != null && d.maxHealth() != null) {
                 rows.add(new Row(text("health"), hp(d.health()) + " / " + hp(d.maxHealth())));
             }
@@ -94,12 +111,17 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         return value == (int) value ? Integer.toString((int) value) : String.format(Locale.ROOT, "%.1f", value);
     }
 
-    private static void add(List<Row> rows, String label, Component value) {
-        if (value != null && !value.getString().isBlank()) rows.add(new Row(text(label), value.getString()));
+    private static String display(Component value) {
+        return value == null ? "" : value.getString();
     }
 
-    private static String count(OptionalInt count) {
-        return count.isPresent() ? Integer.toString(count.getAsInt()) : text("unknown");
+    private static void add(List<Row> rows, String label, String value) {
+        if (value != null && !value.isBlank()) rows.add(new Row(text(label), value));
+    }
+
+    private static void addStock(List<Row> rows, String label, OptionalInt count) {
+        int amount = count.orElse(0);
+        if (amount > 0) rows.add(new Row(text(label), Integer.toString(amount)));
     }
 
     private static String text(String id, Object... args) {

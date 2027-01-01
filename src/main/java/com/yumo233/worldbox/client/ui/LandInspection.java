@@ -51,6 +51,18 @@ public final class LandInspection {
     public record Reading(int x, int z, Terrain terrain, Optional<SiteResources> siteResources,
                           OptionalInt trees, OptionalInt coal, OptionalInt iron, OptionalInt diamond) {}
 
+    /** 城里只有直接点到树或露天矿才优先看资源，不用周边六格的统计值代替。 */
+    static boolean resourceAt(ClientLevel level, int x, int z) {
+        TreeSiteStore.poll();
+        return resourceAt(new ClientSurface(level), x, z);
+    }
+
+    static <T> boolean resourceAt(Surface<T> surface, int x, int z) {
+        if (TreeSiteStore.hasTreeAt(x, z)) return true;
+        var chunk = surface.loadedChunk(x >> 4, z >> 4);
+        return chunk != null && surface.surfaceOre(chunk, x, z) != Ore.NONE;
+    }
+
     /** 棋盘从 (0, 0) 起，调用方传未夹紧的整数坐标。 */
     public static Reading sample(int x, int z) {
         ClientLevel level = Minecraft.getInstance().level;

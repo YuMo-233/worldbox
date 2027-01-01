@@ -35,6 +35,7 @@ import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.setup.PlacementConfirm;
 import com.yumo233.worldbox.client.setup.PlacementConfirmHud;
 import com.yumo233.worldbox.client.setup.PlacementInput;
+import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -197,17 +198,6 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
-            // Item 372 评论 e4958：选中面板把手松手。
-            if (SelectionPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
-                SelectionPanel.moveDrag(
-                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
-                        AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
-                SelectionPanel.endDrag();
-                event.setCanceled(true);
-                return;
-            }
             // Item 372 评论 e5002：底部热区拖高度松手 —— 落盘记住新高度。
             if (EventLogPanel.isResizing() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
                 EventLogPanel.moveResize(
@@ -262,13 +252,6 @@ public final class SandboxInputHandler {
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
-                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
-                    AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight())));
-        }
-        if (SelectionPanel.isDragging()) {
-            SelectionPanel.moveDrag(
                     AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth())),
                     AuiHud.toLayout(CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
@@ -390,7 +373,7 @@ public final class SandboxInputHandler {
 
     // ------------------------------------------------------------------ 手势状态机
 
-    /** 真人和注入点击先交给界面。只有真人按下可以开始拖动面板。 */
+    /** 真人和注入点击先交给界面。只有真人按下可以开始拖动事件日志。 */
     public static boolean tapHud(double guiX, double guiY, boolean allowDrag) {
         double hudX = AuiHud.toLayout(guiX);
         double hudY = AuiHud.toLayout(guiY);
@@ -399,7 +382,7 @@ public final class SandboxInputHandler {
         return EventLogPanel.handleClick(hudX, hudY)
                 || (allowDrag && EventLogPanel.beginDrag(hudX, hudY))
                 || SelectionPanel.handleFoldClick(hudX, hudY)
-                || (allowDrag && (SelectionPanel.beginDrag(hudX, hudY) || EventLogPanel.beginResize(hudX, hudY)))
+                || (allowDrag && EventLogPanel.beginResize(hudX, hudY))
                 || AuiHud.controlTapped(hudX, hudY)
                 || SelectionPanel.contains(hudX, hudY);
     }
@@ -578,7 +561,6 @@ public final class SandboxInputHandler {
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
         EventLogPanel.endResize();
-        SelectionPanel.endDrag();
     }
 
     /** 现在有没有按着手势（调试打印用）。 */
@@ -591,7 +573,7 @@ public final class SandboxInputHandler {
     /**
      * 在窗口像素 ({@code windowX}, {@code windowY}) 点一下。
      *
-     * @return 是否点中了城、军队或个体
+     * @return 是否点中了地块、城、军队或个体
      */
     public static boolean pickAt(Minecraft minecraft, double windowX, double windowY) {
         return pickAt(minecraft, guiX(minecraft, windowX), guiY(minecraft, windowY), false);
@@ -610,15 +592,19 @@ public final class SandboxInputHandler {
             var plate = NameplateOverlay.pick(minecraft, guiX, guiY);
             if (plate != null && (plate.kind() == SimSnapshot.SELECT_CITY && snapshot.city(plate.id()) != null
                     || plate.kind() == SimSnapshot.SELECT_ARMY && snapshot.army(plate.id()) != null)) {
-                select(plate.kind(), plate.id());
+                toggleStrategic(plate.kind(), plate.id(), null);
                 return true;
             }
         }
         ScreenProjector.Camera camera = camera(minecraft);
         var individual = InspectionPicking.individual(minecraft, camera, guiX, guiY, useCrosshair);
+        if (individual != null && IndividualSelection.matches(individual)) {
+            select(SimSnapshot.SELECT_NONE, 0);
+            return true;
+        }
         if (individual != null && individual.distantWolf() != null) {
             select(SimSnapshot.SELECT_NONE, 0);
-            IndividualSelection.selectSpecies(minecraft.level, individual.distantWolf());
+            IndividualSelection.selectSpecies(minecraft.level, individual.distantWolf(), individual.site());
             return true;
         }
         if (individual != null && individual.entity() != null) {
@@ -636,24 +622,43 @@ public final class SandboxInputHandler {
                 }
             }
         }
-        int[] point = InspectionPicking.ground(minecraft, camera, snapshot, guiX, guiY);
+        var point = InspectionPicking.selectedGround(minecraft, camera, snapshot, guiX, guiY, useCrosshair);
         if (point != null) {
             var city = TerritoryClaim.cityAt(snapshot.cities(), TerritoryGround.height(),
-                    FarTerrainClient.seaLevel(), point[0], point[1]);
-            if (city != null) {
-                select(SimSnapshot.SELECT_CITY, city.id());
+                    FarTerrainClient.seaLevel(), point.blockX(), point.blockZ());
+            if (city != null && !LandInspection.resourceAt(minecraft.level, point.blockX(), point.blockZ())) {
+                toggleStrategic(SimSnapshot.SELECT_CITY, city.id(), point);
                 return true;
             }
+            markMapSite(point);
+            return true;
         }
-        if (point == null) select(SimSnapshot.SELECT_NONE, 0);
-        else markMapSite(point[0], point[1]);
-        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "点选 screen=(%.1f,%.1f) hit=none 视角段=%s", guiX, guiY, ViewPhase.describe(minecraft)));
+        select(SimSnapshot.SELECT_NONE, 0);
         return false;
     }
 
     static void markMapSite(int x, int z) {
+        double y = Math.max(FarTerrainClient.surfaceYAt(x, z), FarTerrainClient.seaLevel());
+        markMapSite(new ScreenRay.Hit(x, z, x + 0.5, y, z + 0.5));
+    }
+
+    private static void toggleStrategic(int kind, int id, ScreenRay.Hit site) {
+        if (kind == SimClientState.selectedKind() && id == SimClientState.selectedId()) {
+            select(SimSnapshot.SELECT_NONE, 0);
+            return;
+        }
+        select(kind, id);
+        if (site != null) SimClientState.pinGround(id, site);
+    }
+
+    private static void markMapSite(ScreenRay.Hit point) {
+        int x = point.blockX(), z = point.blockZ();
+        var old = SimClientState.groundHit();
+        boolean same = SimClientState.selectedKind() == SimSnapshot.SELECT_NONE && old != null
+                && old.blockX() == x && old.blockZ() == z;
         select(SimSnapshot.SELECT_NONE, 0);
+        if (same) return;
+        SimClientState.pinGround(0, point);
         var snapshot = SimClientState.snapshot();
         var map = FarTerrainClient.heightmap();
         if (snapshot != null && map != null && snapshot.size() == map.size()) {

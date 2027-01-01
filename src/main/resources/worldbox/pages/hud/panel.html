@@ -8,9 +8,7 @@
 </head>
 <body class="wb-body">
     <div id="selpanel" class="wb-sel">
-        <!-- Item 372 评论 e4958：顶端把手可以按住拖动整块面板（跟事件日志 #log-handle 同一套做法）。
-             标题元素仍是 #sel-title，SelectionPanel.applyLabels 写文字的口子不变。 -->
-        <div class="wb-sel-handle" id="sel-handle"><img class="wb-sel-grip" src="/worldbox/icons/grip.png" alt=""><div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div></div>
+        <div class="wb-sel-header"><div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div></div>
         <!-- 小视口档（GUI 视口高度 ≤ OverlayBudget.SMALL_VIEWPORT_HEIGHT）的 #selpanel 装不下全部城/军行：
              Item 411：默认就按「主次分层」收起 —— 常态只留核心 ≤5 行（城：城市/政体/人口/驻军/粮食；
              军：所属政体/兵力/来源城/目标城/每步格数），其余行挂 wb-folded 折进标题行右端这个
@@ -20,8 +18,6 @@
         <div class="wb-sel-more wb-selcity" id="sel-more-city">+0</div>
         <div class="wb-sel-more wb-selarmy" id="sel-more-army">+0</div>
         <div id="sel-details">
-        <div class="wb-hint wb-selhint wb-hidden" id="sel-hint"><translation>worldbox.hud.selection.hint</translation></div>
-
         <div class="wb-row wb-hidden" id="inspect-0"><span class="wb-key" id="inspect-label-0"></span><span class="wb-val" id="inspect-value-0"></span></div>
         <div class="wb-row wb-hidden" id="inspect-1"><span class="wb-key" id="inspect-label-1"></span><span class="wb-val" id="inspect-value-1"></span></div>
         <div class="wb-row wb-hidden" id="inspect-2"><span class="wb-key" id="inspect-label-2"></span><span class="wb-val" id="inspect-value-2"></span></div>

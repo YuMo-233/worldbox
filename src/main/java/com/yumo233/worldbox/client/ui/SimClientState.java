@@ -5,6 +5,7 @@ import java.util.Map;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.CouncilSite;
+import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -39,7 +40,28 @@ public final class SimClientState {
     /** -1 = 没有本地覆盖，跟随服务端快照。 */
     private static volatile int overrideKind = -1;
     private static volatile int overrideId;
+    private static long selectionRevision;
+
+    /** 地块和个体共用 SELECT_NONE，靠本地点选次数区分换目标与原目标刷新。 */
+    static long selectionRevision() { return selectionRevision; }
+
     private static volatile CouncilSite site;
+    private static GroundSelection ground;
+
+    record GroundSelection(int cityId, ScreenRay.Hit hit) {
+        boolean matches(int kind, int id) {
+            return cityId == 0 ? kind == SimSnapshot.SELECT_NONE : kind == SimSnapshot.SELECT_CITY && id == cityId;
+        }
+    }
+
+    static void pinGround(int cityId, ScreenRay.Hit hit) {
+        ground = new GroundSelection(cityId, hit);
+    }
+
+    static ScreenRay.Hit groundHit() {
+        return ground != null && !IndividualSelection.active() && ground.matches(selectedKind(), selectedId())
+                ? ground.hit() : null;
+    }
 
     public static void markSite(CouncilSite choice) { site = choice; }
 
@@ -82,9 +104,11 @@ public final class SimClientState {
         }
         previous = current;
         updateArmyMotion(previous, snapshot, nanos);
-        if (previous == null || previous.size() != snapshot.size() || snapshot.day() < previous.day()
-                || previous.phase() != snapshot.phase() || snapshot.selectedKind() != SimSnapshot.SELECT_NONE
-                && overrideKind < 0) site = null;
+        boolean newGame = previous == null || previous.size() != snapshot.size() || snapshot.day() < previous.day()
+                || previous.phase() != snapshot.phase();
+        if (newGame || snapshot.selectedKind() != SimSnapshot.SELECT_NONE && overrideKind < 0) site = null;
+        if (newGame || ground != null && overrideKind < 0
+                && !ground.matches(snapshot.selectedKind(), snapshot.selectedId())) ground = null;
         current = snapshot;
         if (previous == null || !java.util.Objects.equals(previous.ending(), snapshot.ending())) {
             EndingClientState.accept(snapshot);
@@ -155,6 +179,7 @@ public final class SimClientState {
         IndividualSelection.clear();
         current = null;
         site = null;
+        ground = null;
         previous = null;
         receivedNanos = 0L;
         armyMotion = ArmyMotion.EMPTY;
@@ -309,8 +334,10 @@ public final class SimClientState {
     // ---------------------------------------------------------------- 选中
 
     public static void setLocalSelection(int kind, int id) {
+        selectionRevision++;
         IndividualSelection.clear();
         site = null;
+        ground = null;
         if (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY) {
             overrideKind = kind;
             overrideId = id;

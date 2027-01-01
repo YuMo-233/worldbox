@@ -218,7 +218,7 @@ public final class SandboxCameraController {
     // ------------------------------------------------------------------ 滚轮 / 高度
 
     private static boolean draggingPanel() {
-        return SelectionPanel.isDragging() || EventLogPanel.isDragging() || EventLogPanel.isResizing();
+        return EventLogPanel.isDragging() || EventLogPanel.isResizing();
     }
 
     /**

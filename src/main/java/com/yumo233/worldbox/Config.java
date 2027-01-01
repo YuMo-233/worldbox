@@ -317,6 +317,14 @@ public class Config {
             .translation("worldbox.configuration.client.sandboxDaylightCycle")
             .define("client.sandboxDaylightCycle", false);
 
+    private static final boolean DEFAULT_SELECTION_PREFER_RIGHT = true;
+
+    private static final ModConfigSpec.BooleanValue SELECTION_PREFER_RIGHT = CLIENT_BUILDER
+            .comment("选中面板优先右弹（默认）。设为 false 优先左弹。",
+                    "Prefer opening the selection panel on the right (default). Set to false to prefer the left.")
+            .translation("worldbox.configuration.client.selectionPreferRight")
+            .define("client.selectionPreferRight", DEFAULT_SELECTION_PREFER_RIGHT);
+
     private static final double DEFAULT_CAMERA_SCROLL_SPEED = 1.0;
     private static final double DEFAULT_SANDBOX_ENTRY_THRESHOLD = SandboxParams.OVERVIEW_ABOVE;
 
@@ -334,6 +342,10 @@ public class Config {
                     SandboxParams.MAX_ENTRY_THRESHOLD);
 
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
+
+    public static boolean selectionPreferRight() {
+        return CLIENT_SPEC.isLoaded() ? SELECTION_PREFER_RIGHT.get() : DEFAULT_SELECTION_PREFER_RIGHT;
+    }
 
     public static double cameraScrollSpeed() {
         return CLIENT_SPEC.isLoaded() ? CAMERA_SCROLL_SPEED.get() : DEFAULT_CAMERA_SCROLL_SPEED;

@@ -14,6 +14,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
@@ -108,6 +109,12 @@ public final class SandboxHud implements LayeredDraw.Layer {
         event.registerAboveAll(LAYER_ID, INSTANCE);
     }
 
+    /** 每帧按刚画出的目标位置移动详情。 */
+    @SubscribeEvent
+    public static void beforeGui(RenderGuiEvent.Pre event) {
+        SelectionPanel.follow(Minecraft.getInstance());
+    }
+
     /** 每 tick 把网络线程收到的快照搬进 {@link SimClientState}，再驱动 AUI 页面。 */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
@@ -123,7 +130,6 @@ public final class SandboxHud implements LayeredDraw.Layer {
         }
         if (sandbox && !wasSandbox) {
             WorldBoxMod.LOGGER.info("worldbox: 进沙盘维度，清掉原版提示弹窗（toast）");
-            SelectionHintState.reset();
         }
         if (!sandbox) {
             // 离开沙盘：瞄准态不该留着（回来也不该还拿着上一次的能力）

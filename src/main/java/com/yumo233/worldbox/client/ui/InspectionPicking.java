@@ -16,6 +16,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -34,8 +35,8 @@ final class InspectionPicking {
         CreatureDotSource.clearInspectionDots();
     }
 
-    record Individual(LivingEntity entity, int rosterId, Boolean distantWolf) {
-        Individual(LivingEntity entity, int rosterId) { this(entity, rosterId, null); }
+    record Individual(LivingEntity entity, int rosterId, Boolean distantWolf, ScreenRay.Hit site) {
+        Individual(LivingEntity entity, int rosterId) { this(entity, rosterId, null, null); }
     }
 
     record Hit(Individual target, double left, double top, double right, double bottom, double depth) {
@@ -78,7 +79,11 @@ final class InspectionPicking {
                 var dot = inspectionDot.dot();
                 var point = project(camera, canvas, dot.x(), dot.y(), dot.z());
                 if (!ScreenProjector.visible(camera, point, Double.POSITIVE_INFINITY)) continue;
-                Hit candidate = dot(new Individual(entity, 0, entity == null ? dot.wolf() : null), point);
+                var target = entity == null
+                        ? new Individual(null, 0, dot.wolf(), new ScreenRay.Hit((int) Math.floor(dot.x()),
+                                (int) Math.floor(dot.z()), dot.x(), dot.y(), dot.z()))
+                        : new Individual(entity, 0);
+                Hit candidate = dot(target, point);
                 if (better(candidate, best, x, y)) best = candidate;
             }
         }
@@ -100,7 +105,7 @@ final class InspectionPicking {
         return best == null ? null : best.target();
     }
 
-    private static Hit sprite(ScreenProjector.Camera camera, ScreenRay.Canvas canvas, ResidentRenderer.InspectionSprite sprite) {
+    static Hit sprite(ScreenProjector.Camera camera, ScreenRay.Canvas canvas, ResidentRenderer.InspectionSprite sprite) {
         var feet = project(camera, canvas, sprite.x(), sprite.y(), sprite.z());
         if (feet == null) return null;
         Individual target = new Individual(sprite.entity(), sprite.id());
@@ -135,7 +140,7 @@ final class InspectionPicking {
         return canvas == null ? ScreenProjector.project(camera, x, y, z) : canvas.project(x, z);
     }
 
-    private static Hit model(ScreenProjector.Camera camera, LivingEntity entity, AABB box) {
+    static Hit model(ScreenProjector.Camera camera, LivingEntity entity, AABB box) {
         double left = Double.POSITIVE_INFINITY, top = Double.POSITIVE_INFINITY;
         double right = Double.NEGATIVE_INFINITY, bottom = Double.NEGATIVE_INFINITY;
         double depth = Double.POSITIVE_INFINITY;
@@ -165,13 +170,36 @@ final class InspectionPicking {
     }
 
     static int[] ground(Minecraft minecraft, ScreenProjector.Camera camera, SimSnapshot snapshot, double x, double y) {
+        var hit = groundHit(minecraft, camera, snapshot, x, y);
+        return hit == null ? null : new int[]{hit.blockX(), hit.blockZ()};
+    }
+
+    static ScreenRay.Hit selectedGround(Minecraft mc, ScreenProjector.Camera camera, SimSnapshot snapshot,
+                                        double x, double y, boolean useCrosshair) {
+        if (useCrosshair && !ViewPhase.overview(mc) && mc.hitResult instanceof BlockHitResult hit
+                && hit.getType() == HitResult.Type.BLOCK) {
+            var block = hit.getBlockPos();
+            var pos = hit.getLocation();
+            if (block.getX() < 0 || block.getZ() < 0 || block.getX() >= snapshot.size()
+                    || block.getZ() >= snapshot.size()) return null;
+            return new ScreenRay.Hit(block.getX(), block.getZ(), pos.x, pos.y, pos.z);
+        }
+        return groundHit(mc, camera, snapshot, x, y);
+    }
+
+    static ScreenRay.Hit groundHit(Minecraft minecraft, ScreenProjector.Camera camera, SimSnapshot snapshot,
+                                   double x, double y) {
         ScreenRay.Canvas canvas = ViewPhase.overview(minecraft) ? PlacementOverlay.lockedCanvas(minecraft, camera) : null;
         int size = snapshot.size();
-        int[] point = canvas != null ? canvas.pick(x, y)
-                : ScreenRay.pick(camera, x, y, size, (bx, bz) -> {
+        var point = canvas != null ? canvas.trace(x, y, FarTerrainClient.seaLevel())
+                : ScreenRay.trace(camera, x, y, size, (bx, bz) -> {
                     int surface = FarTerrainClient.surfaceYAt(bx, bz);
                     return surface < 0 ? -1 : Math.max(surface, FarTerrainClient.seaLevel());
                 });
-        return point != null && point[0] >= 0 && point[1] >= 0 && point[0] < size && point[1] < size ? point : null;
+        if (point == null || point.blockX() < 0 || point.blockZ() < 0
+                || point.blockX() >= size || point.blockZ() >= size) return null;
+        if (canvas == null) return point;
+        int surface = FarTerrainClient.surfaceYAt(point.blockX(), point.blockZ());
+        return new ScreenRay.Hit(point.blockX(), point.blockZ(), point.x(), Math.max(surface, point.y()), point.z());
     }
 }

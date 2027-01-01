@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
-# Item 372 评论 e4958 云端场景：选中信息面板（#selpanel）可读配色 + 顶端把手拖动 + 位置持久化。
-#
-# 读数写进 build/item372-selpanel-readings.txt，由 item372-selpanel-gate.sh 离线判：
-#   01 默认位置（配色/把手读数 + 整帧/特写）
-#   02 按住把手拖到左下方（位移读数 + 整帧/特写）
-#   03 重开客户端后仍在拖到的位置（持久化）
-# 固定 guiScale=1（逻辑 854×480）。$1 = 语言（默认 zh_cn）。
-set -uo pipefail
+# Item 372 选中面板门禁场景：真左键点城 → 镜头移动 → 移出画面 → 回来，无需重选。
+# 在仓库根执行 bash ci/visual/scenario/worldbox/item372-selpanel.sh [zh_cn|en_us]
+# 云端参数：scene=worldbox/item372-selpanel，prep_script=ci/visual/scenario/worldbox/prep-item372-parchment.sh。
+# gate_script=ci/visual/scenario/worldbox/item372-selpanel-gate.sh；AUI 远程调试用于取色。
+# 场景重启受管客户端三次，分别用 GUI 1/2/3 档；离线门禁读取探针日志和 1 档整帧。
+set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${VB_LIB_DIR:-$HERE/../../../}/lib.sh"
 
-LANG_IN="${1:-zh_cn}"
-case "$LANG_IN" in en_us|zh_cn) CLIENT_LANG="$LANG_IN" ;; *) CLIENT_LANG="zh_cn" ;; esac
+CLIENT_LANG="${1:-zh_cn}"
+case "$CLIENT_LANG" in en_us|zh_cn) ;; *) CLIENT_LANG=zh_cn ;; esac
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-item372-selpanel}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/item372-selpanel}"
@@ -19,180 +17,153 @@ RUN_DIR="${VB_RUN_DIR:-run}"
 BUILD_DIR="${VB_OUT_DIR:-build}"
 RESULT="$BUILD_DIR/item372-selpanel-readings.txt"
 AUI_PY="$HERE/../../../aui_dom.py"
-CROP_PY="$HERE/../../../crop_png.py"
+CLIENT_SH="${VB_LIB_DIR:-$HERE/../../../}/client.sh"
+export VB_RUN_LOG="${VB_RUN_LOG:-build/visual-client.log}"
 OPTS="$RUN_DIR/options.txt"
-mkdir -p "$OUT" "$BUILD_DIR"
+FML_CFG="$RUN_DIR/config/fml.toml"
+# Minecraft 的 3 档要求至少 960×720；同时设置原版和 NeoForge 的早期窗口尺寸。
+WIDTH=1280
+HEIGHT=720
+CAMERA_Y=220
+mkdir -p "$OUT" "$BUILD_DIR" "$RUN_DIR/config"
 : >"$RESULT"
 
 note() { echo "$*" | tee -a "$RESULT"; }
-srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
-cli() { local r; r=$(vb_cmd "$1"); note "> [C] $1 => $r"; }
+srv() { local result; result=$(vb_server_cmd "$1"); note "> $1 => $result"; }
+cli() { local result; result=$(vb_cmd "$1"); note "> [C] $1 => $result"; }
+log_mark() { wc -l <"$VB_RUN_LOG"; }
+log_after() { tail -n "+$(($1 + 1))" "$VB_RUN_LOG"; }
 
 shot() {
     local file="$OUT/$1"
     vb_shot "$file"
-    local size=$(stat -c%s "$file" 2>/dev/null || echo 0)
-    note "  shot $1 ${size} 字节"
-}
-crop() {
-    local src="$1" dst="$2" x="$3" y="$4" w="$5" h="$6" scale="$7" resample="${8:-nearest}"
-    [ "$w" -lt 8 ] && w=8
-    [ "$h" -lt 8 ] && h=8
-    [ "$x" -lt 0 ] && { w=$((w + x)); x=0; }
-    [ "$y" -lt 0 ] && { h=$((h + y)); y=0; }
-    [ $((x + w)) -gt 854 ] && w=$((854 - x))
-    [ $((y + h)) -gt 480 ] && h=$((480 - y))
-    note "  特写 $dst 裁 $x,$y,$w,$h ×$scale"
-    python3 "$CROP_PY" --in "$OUT/$src" --out "$OUT/$dst" --rect "$x,$y,$w,$h" --scale "$scale" --filter "$resample" >>"$RESULT" 2>&1 || note "  【失败】裁 $dst"
+    note "  shot $1 $(wc -c <"$file") 字节"
 }
 
-dom_box() {
-    local tag="$1" sel="$2" out
-    out=$(python3 "$AUI_PY" borderbox "$sel" 2>/dev/null)
-    if [ $? -eq 0 ] && [ -n "$out" ]; then note "  $tag 框 $sel $out"; else note "  $tag 框 $sel 没量到"; fi
-}
 dom_css() {
-    local tag="$1" prop="$2" sel="$3" out val
-    out=$(python3 "$AUI_PY" css "$sel" 2>/dev/null)
-    val=$(printf "%s" "$out" | tr ";{}" "\n\n\n" | sed -n "s/^ *$prop *: *//p" | head -1)
-    if [ -n "$val" ]; then note "  $tag $prop $sel $val"; else note "  $tag $prop $sel 没读到"; fi
+    local prop="$1" sel="$2" out val
+    out=$(python3 "$AUI_PY" css "$sel" 2>/dev/null || true)
+    val=$(printf '%s' "$out" | tr ';{}' '\n\n\n' | sed -n "s/^ *$prop *: *//p" | head -1 || true)
+    note "  01 $prop $sel ${val:-没读到}"
 }
 
-wait_box() {
-    local sel="$1" i out
-    for i in $(seq 1 25); do
-        out=$(python3 "$AUI_PY" borderbox "$sel" 2>/dev/null)
-        if [ $? -eq 0 ] && [ -n "$out" ]; then return 0; fi
-        sleep 1
-    done
-    return 1
+set_option() {
+    local file="$1" key="$2" separator="$3" value="$4"
+    touch "$file"
+    if grep -q "^${key}[[:space:]]*$separator" "$file"; then
+        sed -i -E "s/^${key}[[:space:]]*$separator.*/$key$separator$value/" "$file"
+    else
+        printf '%s%s%s\n' "$key" "$separator" "$value" >>"$file"
+    fi
 }
 
-stop_game() {
-    local baseline="$BUILD_DIR/java-before.txt" pid
-    for pid in $(pgrep -f "java" 2>/dev/null || true); do
-        grep -q "GradleDaemon" "/proc/$pid/cmdline" 2>/dev/null && continue
-        if [ -f "$baseline" ] && grep -qx "$pid" "$baseline"; then continue; fi
-        kill "$pid" 2>/dev/null || true
-    done
-    local i
-    for i in $(seq 1 30); do curl -s --max-time 2 "$VB_BASE/api/health" >/dev/null 2>&1 || return 0; sleep 1; done
+start_scale() {
+    local scale="$1"
+    # 使用脚手架记录的本次启动信息，并保留后续档位需要的显示服务。
+    test -s "${VB_PIDFILE:-$BUILD_DIR/visual-client.pid}"
+    test -f "${VB_JAVA_BEFORE:-$BUILD_DIR/java-before.txt}"
+    VB_XVFB_PID= bash "$CLIENT_SH" stop >>"$RESULT" 2>&1
+    set_option "$OPTS" guiScale : "$scale"
+    set_option "$OPTS" lang : "$CLIENT_LANG"
+    set_option "$OPTS" overrideWidth : "$WIDTH"
+    set_option "$OPTS" overrideHeight : "$HEIGHT"
+    set_option "$FML_CFG" earlyWindowWidth = " $WIDTH"
+    set_option "$FML_CFG" earlyWindowHeight = " $HEIGHT"
+    bash "$CLIENT_SH" start 2>&1 | tee -a "$RESULT"
 }
 
 enter_sandbox() {
-    local resp
-    resp=$(VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
-        "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}")
-    note "  建世界 返回=$resp"
+    local scale="$1" mark city
+    local response
+    response=$(VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+        "{\"name\":\"$WORLD-gui$scale\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}")
+    note "  建世界 返回=$response"
     sleep 12
-    srv "/gamerule fallDamage false"
-    srv "/execute as @a at @s run worldbox enter"
+    srv '/gamerule fallDamage false'
+    srv '/execute as @a at @s run worldbox enter'
     sleep 10
-    srv "/worldbox setup start"
+    srv '/worldbox setup start'
     sleep 2
-    srv "/execute in worldbox:sandbox run gamerule doDaylightCycle false"
-    srv "/execute in worldbox:sandbox run gamerule doWeatherCycle false"
-    srv "/execute in worldbox:sandbox run time set 6000"
-    srv "/execute in worldbox:sandbox run weather clear"
+    srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+    srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+    srv '/execute in worldbox:sandbox run time set 6000'
+    srv '/execute in worldbox:sandbox run weather clear'
+    cli '/yumoai hud off'
+    srv "/worldbox setup three $SEED"
+    sleep 8
+    srv '/worldbox setup go'
+    sleep 14
+    srv '/worldbox sim speed 0'
+    srv '/worldbox game status'
+    mark=$(log_mark)
+    srv '/execute in worldbox:sandbox run worldbox sim city list'
+    sleep 1
+    city=$(log_after "$mark" | sed -nE 's/^.*\[worldbox\] sim city: #1 [^@]*@(-?[0-9]+),(-?[0-9]+).*/\1 \2/p' | tail -1)
+    if [ -z "$city" ]; then note '【失败】找不到 #1 城坐标'; return 1; fi
+    read -r CITY_X CITY_Z <<<"$city"
+    note "city $scale id=1 x=$CITY_X z=$CITY_Z"
 }
 
-start_client() {
-    bash "${VB_LIB_DIR:-$HERE/../../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
-    vb_wait_client || note "  【失败】客户端健康检查没通过"
-    sleep 20
+# 俯瞰段锁定朝向，通过横移相机让同一座城移动、离屏、回屏。重复发两次以等相机锁稳定。
+view_at() {
+    local x="$1"
+    srv "/execute as @a at @s run tp @s $x.5 $CAMERA_Y $CITY_Z.5 0 90"
+    sleep 1
+    srv "/execute as @a at @s run tp @s $x.5 $CAMERA_Y $CITY_Z.5 0 90"
+    sleep 2
 }
 
-note "==== Item 372 e4958：选中信息面板可读配色 + 拖动 ===="
+follow() {
+    local scale="$1" stage="$2" expected="$3" mark attempt line=''
+    for attempt in 1 2 3 4 5; do
+        mark=$(log_mark)
+        vb_cmd '/worldbox view selfollow' >/dev/null
+        sleep 1
+        line=$(log_after "$mark" | sed -n 's/^.*\[worldbox\] \(selfollow visible=.*\)/\1/p' | tail -1 | tr -d '\r')
+        case "$line" in "$expected"|"$expected "*) break ;; esac
+    done
+    note "follow $scale $stage ${line:-MISSING}"
+}
 
-note "---- 段 A：重启客户端（guiScale=1 / lang=$CLIENT_LANG） ----"
-stop_game
-mkdir -p "$RUN_DIR"
-if [ -f "$OPTS" ]; then
-    sed -i "s/^guiScale:.*/guiScale:1/" "$OPTS"
-    grep -q "^guiScale:" "$OPTS" || echo "guiScale:1" >>"$OPTS"
-else
-    echo "guiScale:1" >"$OPTS"
-fi
-sed -i "s/^lang:.*/lang:$CLIENT_LANG/" "$OPTS" 2>/dev/null || true
-grep -q "^lang:" "$OPTS" || echo "lang:$CLIENT_LANG" >>"$OPTS"
-note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2) lang=$(grep "^lang:" "$OPTS" | cut -d: -f2)"
-start_client
+layout_viewport() {
+    local scale="$1" mark="$2" line
+    line=$(log_after "$mark" | sed -nE 's/^.*AUI 视口 doc=worldbox\/hud\/panel\.html (guiScale=[0-9]+) zoom=[0-9.]+ (viewport=[0-9]+x[0-9]+).*$/\1 \2/p' | tail -1)
+    note "layout $scale ${line:-MISSING}"
+}
 
-note "---- 段 B：进沙盘 + 铺三城 + 选中城市 0 ----"
-enter_sandbox
-cli "/yumoai hud off"
-sleep 1
-srv "/worldbox setup three $SEED"
-sleep 8
-srv "/worldbox setup go"
-sleep 14
-cli "/worldbox probe296 select 0"
-sleep 4
-srv "/worldbox game status"
-cli "/worldbox probe296 log"
+for scale in 1 2 3; do
+    note "==== GUI $scale / $CLIENT_LANG ===="
+    start_scale "$scale"
+    enter_sandbox "$scale"
+    view_at "$CITY_X"
+    follow "$scale" before 'selfollow visible=false kind=0 id=0'
 
-note "---- 段 C：选中信息面板默认位置（配色 + 把手） ----"
-if wait_box "#selpanel"; then note "  #selpanel 已在 DOM"; else note "  【失败】#selpanel 没出来"; fi
-if wait_box "#sel-handle"; then note "  #sel-handle 已在 DOM"; else note "  【失败】#sel-handle 没出来"; fi
-sleep 1
-dom_box 01 "#selpanel"
-dom_box 01 "#sel-handle"
-dom_box 01 "#sel-title"
-dom_css 01 "background-color" "#selpanel"
-dom_css 01 "color" "#sel-title"
-dom_css 01 "color" ".wb-sel .wb-key"
-dom_css 01 "color" ".wb-sel .wb-val"
-dom_css 01 "background-color" "#sel-handle"
-dom_css 01 "color" ".wb-sel-grip"
-dom_css 01 "border-radius" "#sel-handle"
-dom_css 01 "cursor" "#sel-handle"
-shot "01-sel-default.png"
-SEL_BOX=$(python3 "$AUI_PY" borderbox "#selpanel" 2>/dev/null)
-read -r sx sy sw sh <<<"${SEL_BOX:-680 26 176 160}"
-crop "01-sel-default.png" "01b-sel-default-closeup.png" "$((sx - 6))" "$((sy - 6))" "$((sw + 12))" "$((sh + 12))" 3 smooth
+    # 省略坐标时，aim tap 按当前 GUI 档取屏幕中心，走真实左键的世界命中路径。
+    mark=$(log_mark)
+    cli '/worldbox view aim tap 0'
+    follow "$scale" clicked 'selfollow visible=true kind=1 id=1'
+    layout_viewport "$scale" "$mark"
+    if [ "$scale" -eq 1 ]; then
+        dom_css 'background-color' '#selpanel'
+        dom_css 'color' '#sel-title'
+        dom_css 'color' '.wb-sel .wb-key'
+        dom_css 'color' '.wb-sel .wb-val'
+        shot '01-sel-after-click.png'
+    fi
 
-note "---- 段 D：按住把手拖到左下方（同场景对比） ----"
-HANDLE_BOX=$(python3 "$AUI_PY" borderbox "#sel-handle" 2>/dev/null)
-read -r hx hy hw hh <<<"${HANDLE_BOX:-680 28 168 15}"
-DX=-220; DY=120
-note "  把手框 $HANDLE_BOX 抓点 $((hx + hw / 2)),$((hy + hh / 2)) 位移 $DX,$DY"
-cli "/worldbox view seldrag $((hx + hw / 2)) $((hy + hh / 2)) $DX $DY"
-sleep 2
-dom_box 02 "#selpanel"
-dom_box 02 "#sel-handle"
-dom_css 02 "background-color" "#selpanel"
-dom_css 02 "color" "#sel-title"
-dom_css 02 "color" ".wb-sel .wb-key"
-dom_css 02 "color" ".wb-sel .wb-val"
-note "  selection-pos.txt = $(cat "$RUN_DIR/apricity/worldbox/selection-pos.txt" 2>/dev/null || echo 缺)"
-shot "02-sel-after-drag.png"
-SEL2=$(python3 "$AUI_PY" borderbox "#selpanel" 2>/dev/null)
-read -r s2x s2y s2w s2h <<<"${SEL2:-0 0 1 1}"
-crop "02-sel-after-drag.png" "02b-sel-after-drag-closeup.png" "$((s2x - 6))" "$((s2y - 6))" "$((s2w + 12))" "$((s2h + 12))" 3 smooth
+    # 朝沙盘中心那一侧横移，先保留城在视口内，再用足够大的位移让它离屏。
+    direction=1
+    if [ "$CITY_X" -gt 512 ]; then direction=-1; fi
+    view_at "$((CITY_X + direction * 64))"
+    follow "$scale" moved 'selfollow visible=true kind=1 id=1'
+    if [ "$scale" -eq 1 ]; then shot '02-sel-camera-moved.png'; fi
 
-note "---- 段 E：重开客户端验证位置记住 ----"
-stop_game
-start_client
-WORLD="${WORLD}-r"
-enter_sandbox
-cli "/yumoai hud off"
-sleep 1
-srv "/worldbox setup three $SEED"
-sleep 8
-srv "/worldbox setup go"
-sleep 14
-cli "/worldbox probe296 select 0"
-sleep 4
-if wait_box "#selpanel"; then note "  重开后 #selpanel 已在 DOM"; else note "  【失败】重开后 #selpanel 没出来"; fi
-sleep 2
-dom_box 03 "#selpanel"
-dom_css 03 "background-color" "#selpanel"
-dom_css 03 "color" "#sel-title"
-shot "03-sel-after-restart.png"
-SEL3=$(python3 "$AUI_PY" borderbox "#selpanel" 2>/dev/null)
-read -r s3x s3y s3w s3h <<<"${SEL3:-0 0 1 1}"
-crop "03-sel-after-restart.png" "03b-sel-after-restart-closeup.png" "$((s3x - 6))" "$((s3y - 6))" "$((s3w + 12))" "$((s3h + 12))" 3 smooth
+    view_at "$((CITY_X + direction * 448))"
+    follow "$scale" offscreen 'selfollow visible=false kind=1 id=1'
+    view_at "$CITY_X"
+    follow "$scale" returned 'selfollow visible=true kind=1 id=1'
+    if [ "$scale" -eq 1 ]; then shot '03-sel-back-in-view.png'; fi
+done
 
-note "==== 场景结束 ===="
+note '==== 场景结束 ===='
 vb_timing_summary 2>/dev/null | tee -a "$RESULT" || true
-exit 0

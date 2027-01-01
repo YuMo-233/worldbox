@@ -106,16 +106,12 @@ public final class ViewCommands {
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"),
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dx"),
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dy"))))))))
-                .then(Commands.literal("seldrag")
-                        .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                                .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                                        .then(Commands.argument("dx", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                                                .then(Commands.argument("dy", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                                                        .executes(context -> selDrag(context.getSource(),
-                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
-                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"),
-                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dx"),
-                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dy"))))))))
+                .then(Commands.literal("selfollow").executes(context -> {
+                    String line = com.yumo233.worldbox.client.ui.SelectionPanel.probeFollow();
+                    LOGGER.info("[worldbox] {}", line);
+                    context.getSource().sendSuccess(() -> Component.literal(line), false);
+                    return 1;
+                }))
                 .then(Commands.literal("logresize")
                         .then(Commands.argument("rows", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
                                 .executes(context -> logResize(context.getSource(),
@@ -664,16 +660,6 @@ public final class ViewCommands {
      */
     private static int logDrag(CommandSourceStack source, int x, int y, int dx, int dy) {
         String line = com.yumo233.worldbox.client.ui.EventLogPanel.debugDrag(x, y, dx, dy);
-        source.sendSuccess(() -> Component.literal(line), false);
-        return 1;
-    }
-
-    /**
-     * 选中信息面板拖动调试口（Item 372 评论 e4958）：走产品同一条拖动状态机 ——
-     * 按下 (x,y) → 移到 (x+dx,y+dy) → 松手落盘。坐标是真实 GUI 像素。
-     */
-    private static int selDrag(CommandSourceStack source, int x, int y, int dx, int dy) {
-        String line = com.yumo233.worldbox.client.ui.SelectionPanel.debugDrag(x, y, dx, dy);
         source.sendSuccess(() -> Component.literal(line), false);
         return 1;
     }

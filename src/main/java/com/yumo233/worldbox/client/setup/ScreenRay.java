@@ -28,8 +28,15 @@ public final class ScreenRay {
         return pick(camera, mouseX, mouseY, 0, height);
     }
 
-    /** 先把射线截到棋盘范围，镜头在盘外时仍能命中盘内。 */
     public static int[] pick(ScreenProjector.Camera camera, double mouseX, double mouseY, int size, Height height) {
+        Hit hit = trace(camera, mouseX, mouseY, size, height);
+        return hit == null ? null : new int[]{hit.blockX(), hit.blockZ()};
+    }
+
+    /** 保留实际命中点。放大后，点在方块边缘与点在中心可相差数十像素。 */
+    public record Hit(int blockX, int blockZ, double x, double y, double z) {}
+
+    public static Hit trace(ScreenProjector.Camera camera, double mouseX, double mouseY, int size, Height height) {
         double[] direction = directionOf(camera, mouseX, mouseY);
         double[] origin = originOf(camera, mouseX, mouseY);
         if (direction == null || origin == null) return null;
@@ -54,7 +61,9 @@ public final class ScreenRay {
             double top = height.surfaceY(x, z);
             double y = origin[1] + entry * direction[1];
             if (top >= 0 && (y <= top || direction[1] < 0 && (top - origin[1]) / direction[1] < exit)) {
-                return new int[]{x, z};
+                double t = y <= top ? entry : (top - origin[1]) / direction[1];
+                return new Hit(x, z, origin[0] + t * direction[0], origin[1] + t * direction[1],
+                        origin[2] + t * direction[2]);
             }
             if (nextX <= nextZ) x += stepX;
             if (nextZ <= nextX) z += stepZ;
@@ -67,11 +76,17 @@ public final class ScreenRay {
     public record Canvas(ScreenProjector.Camera camera, double halfHeight, double aspect,
                   double yawCos, double yawSin, double upScale, double upShift) {
         public int[] pick(double mouseX, double mouseY) {
+            Hit hit = trace(mouseX, mouseY, 0);
+            return hit == null ? null : new int[]{hit.blockX(), hit.blockZ()};
+        }
+
+        public Hit trace(double mouseX, double mouseY, double surfaceY) {
             if (camera.screenWidth() <= 0 || camera.screenHeight() <= 0) return null;
             double right = (mouseX / camera.screenWidth() * 2.0 - 1.0) * halfHeight * aspect;
             double up = (1.0 - mouseY / camera.screenHeight() * 2.0) * halfHeight * upScale + upShift;
-            return new int[]{(int) Math.floor(camera.x() - yawCos * right - yawSin * up),
-                    (int) Math.floor(camera.z() - yawSin * right + yawCos * up)};
+            double x = camera.x() - yawCos * right - yawSin * up;
+            double z = camera.z() - yawSin * right + yawCos * up;
+            return new Hit((int) Math.floor(x), (int) Math.floor(z), x, surfaceY, z);
         }
 
         public ScreenProjector.Projected project(double x, double z) {

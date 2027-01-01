@@ -537,58 +537,102 @@ public final class ResidentRenderer {
         return FAR_DOTS.quads;
     }
 
-    /** 仅点击时读取渲染器本帧使用的位置，沿用轨迹插值及纸片和原版模型的交接。 */
     public static boolean showingSprites() {
         return chosen && presentation == ResidentPresentation.SPRITES;
     }
 
+    /** 读取本帧可供点选的纸片和远景点。 */
     public static List<InspectionSprite> inspectionSprites(Minecraft minecraft) {
-        if (!enabled || minecraft.level == null || minecraft.level != inspectionLevel) return List.of();
-        if (lastDotPositions != null) return inspectionDots(lastDotPositions);
+        if (!hasInspectionLevel(minecraft)) return List.of();
+        if (lastDotPositions != null) {
+            var frame = lastDotPositions;
+            List<InspectionSprite> result = new ArrayList<>();
+            findInspectionDot(frame, (id, path, entity) -> {
+                result.add(inspectionDot(frame, id, path, entity));
+                return null;
+            });
+            return result;
+        }
         if (!lastFrameValid || lastPositions == null) return List.of();
         List<InspectionSprite> result = new ArrayList<>(lastViews.length);
         for (View view : lastViews) {
-            SpriteMotion.Point feet = view.at(lastPositions);
-            double dx = feet.x() - lastCamX, dy = feet.y() - lastCamY, dz = feet.z() - lastCamZ;
-            double distance = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
-            double pixels = PERSON_HEIGHT * (lastOrthoPixelsPerBlock > 0
-                    ? lastOrthoPixelsPerBlock : lastPixelsPerBlock / distance);
-            double scale = ResidentSpriteArt.scale(view.look().job())
-                    * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
-            result.add(new InspectionSprite(view.id(), view.entity(), feet.x(), feet.y(), feet.z(), false,
-                    lastYawDeg,
-                    10 * PERSON_HEIGHT / 21 * scale, -PERSON_HEIGHT / 21 * scale,
-                    (ResidentSpriteArt.HEIGHT - 1) * PERSON_HEIGHT / 21 * scale));
+            result.add(inspectionBillboard(view));
         }
         return result;
     }
 
-    private static List<InspectionSprite> inspectionDots(ResidentSpritePositions.Frame frame) {
-        List<InspectionSprite> result = new ArrayList<>();
+    /** 读取本帧指定居民的纸片或远景点位置。 */
+    public static InspectionSprite inspectionSprite(Minecraft minecraft, int residentId) {
+        if (!hasInspectionLevel(minecraft)) return null;
+        if (lastDotPositions != null) {
+            var frame = lastDotPositions;
+            return findInspectionDot(frame, (id, path, entity) ->
+                    id == residentId ? inspectionDot(frame, id, path, entity) : null);
+        }
+        if (!lastFrameValid || lastPositions == null) return null;
+        for (View view : lastViews) {
+            if (view.id() == residentId) return inspectionBillboard(view);
+        }
+        return null;
+    }
+
+    private static boolean hasInspectionLevel(Minecraft minecraft) {
+        return enabled && minecraft.level != null && minecraft.level == inspectionLevel;
+    }
+
+    private static InspectionSprite inspectionBillboard(View view) {
+        SpriteMotion.Point feet = view.at(lastPositions);
+        double dx = feet.x() - lastCamX, dy = feet.y() - lastCamY, dz = feet.z() - lastCamZ;
+        double distance = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
+        double pixels = PERSON_HEIGHT * (lastOrthoPixelsPerBlock > 0
+                ? lastOrthoPixelsPerBlock : lastPixelsPerBlock / distance);
+        double scale = ResidentSpriteArt.scale(view.look().job())
+                * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
+        return new InspectionSprite(view.id(), view.entity(), feet.x(), feet.y(), feet.z(), false,
+                lastYawDeg,
+                10 * PERSON_HEIGHT / 21 * scale, -PERSON_HEIGHT / 21 * scale,
+                (ResidentSpriteArt.HEIGHT - 1) * PERSON_HEIGHT / 21 * scale);
+    }
+
+    private static InspectionSprite findInspectionDot(ResidentSpritePositions.Frame frame, InspectionDotVisitor visitor) {
+        int remaining = lastDotLimit;
         for (ResidentSpritePositions.Entry entry : frame.roster().values()) {
-            if (result.size() >= lastDotLimit) break;
+            if (remaining <= 0) return null;
             int id = entry.resident().id();
             ResidentSpritePositions.Live live = frame.live().get(id);
+            SpriteMotion.Path path = entry.path();
+            AbstractResident entity = null;
             if (live != null && live.entity().getCityId() == entry.resident().cityId()) {
-                if (!cachedDotNative.contains(live.entity().getId())) addInspectionDot(result, frame, id, live.path(), live.entity());
-            } else if (entry.path() != null) {
-                addInspectionDot(result, frame, id, entry.path(), null);
+                entity = live.entity();
+                if (cachedDotNative.contains(entity.getId())) continue;
+                path = live.path();
+            } else if (path == null) {
+                continue;
             }
+            remaining--;
+            InspectionSprite match = visitor.visit(id, path, entity);
+            if (match != null) return match;
         }
         for (var entry : frame.live().entrySet()) {
-            if (result.size() >= lastDotLimit) break;
+            if (remaining <= 0) return null;
             var live = entry.getValue();
             if (!frame.roster().containsKey(entry.getKey()) && !cachedDotNative.contains(live.entity().getId())) {
-                addInspectionDot(result, frame, entry.getKey(), live.path(), live.entity());
+                remaining--;
+                InspectionSprite match = visitor.visit(entry.getKey(), live.path(), live.entity());
+                if (match != null) return match;
             }
         }
-        return result;
+        return null;
     }
 
-    private static void addInspectionDot(List<InspectionSprite> result, ResidentSpritePositions.Frame frame, int id,
-                                         SpriteMotion.Path path, AbstractResident entity) {
+    private interface InspectionDotVisitor {
+        InspectionSprite visit(int id, SpriteMotion.Path path, AbstractResident entity);
+    }
+
+    private static InspectionSprite inspectionDot(ResidentSpritePositions.Frame frame, int id,
+                                                  SpriteMotion.Path path, AbstractResident entity) {
         SpriteMotion.Point feet = frame.feet(path, entity != null);
-        result.add(new InspectionSprite(id, entity, feet.x(), feet.y(), feet.z(), true, 0, 0, 0, 0));
+        return new InspectionSprite(id, entity, feet.x(), feet.y(), feet.z(), true, 0, 0, 0, 0);
     }
 
     public record InspectionSprite(int id, AbstractResident entity, double x, double y, double z, boolean dot,

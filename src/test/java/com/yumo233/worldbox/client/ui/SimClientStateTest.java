@@ -11,6 +11,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 
@@ -28,6 +29,27 @@ class SimClientStateTest {
         return new SimSnapshot(day, speed, 512, 1000L,
                 selectedKind, selectedId, true, true, true, true,
                 List.of(), List.of(), armies);
+    }
+
+    @Test
+    void pinnedLocationSurvivesSelectionAckButNeverMovesToAnotherTarget() {
+        SimClientState.accept(snapshot(1, 1, 0, 0, List.of()));
+        var point = new ScreenRay.Hit(5, 8, 5.75, 66, 8.1);
+        SimClientState.setLocalSelection(0, 0);
+        SimClientState.pinGround(0, point);
+        SimClientState.accept(snapshot(2, 1, 0, 0, List.of()));
+        assertSame(point, SimClientState.groundHit());
+        SimClientState.setLocalSelection(SimSnapshot.SELECT_CITY, 12);
+        assertNull(SimClientState.groundHit());
+        SimClientState.pinGround(12, point);
+        SimClientState.accept(snapshot(3, 1, SimSnapshot.SELECT_CITY, 12, List.of()));
+        assertSame(point, SimClientState.groundHit());
+        SimClientState.accept(snapshot(4, 1, SimSnapshot.SELECT_CITY, 11, List.of()));
+        assertNull(SimClientState.groundHit());
+        SimClientState.setLocalSelection(0, 0);
+        SimClientState.pinGround(0, point);
+        SimClientState.reset();
+        assertNull(SimClientState.groundHit());
     }
 
     @Test

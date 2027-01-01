@@ -78,6 +78,20 @@ class LandInspectionTest {
     }
 
     @Test
+    void cityGroundRequiresATreeOrExposedOreExactlyAtTheClick() {
+        var surface = new TestSurface();
+        assertFalse(LandInspection.resourceAt(surface, 8, 8));
+        var chunk = surface.load(0, 0);
+        chunk.set(8, 70, 8, IRON);
+        trees(0, 0, site(12, 8));
+        assertTrue(LandInspection.resourceAt(surface, 8, 8));
+        assertTrue(LandInspection.resourceAt(surface, 12, 8));
+        assertFalse(LandInspection.resourceAt(surface, 10, 8));
+        chunk.set(8, 71, 8, NONE);
+        assertFalse(LandInspection.resourceAt(surface, 8, 8));
+    }
+
+    @Test
     void distinguishesTreeCoverageFromConfirmedEmptyAndKeepsLocalVersion() {
         Cache<TestChunk> cache = new Cache<>(new TestSurface());
         SandboxHeightmap map = flatMap(SIZE);

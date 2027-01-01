@@ -122,6 +122,13 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         targets = List.copyOf(next);
     }
 
+    static Target displayed(int kind, int id) {
+        for (var target : targets) {
+            if (target.kind() == kind && target.id() == id) return target;
+        }
+        return null;
+    }
+
     static Target pick(Minecraft minecraft, double x, double y) {
         if (minecraft.options.hideGui || com.yumo233.yumoai.client.photo.PhotoModeClient.active()) return null;
         for (int i = badges.size() - 1; i >= 0; i--) {

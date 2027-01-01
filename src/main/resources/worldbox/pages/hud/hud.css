@@ -8,10 +8,9 @@
        状态条 [0,22) → 控制条 .wb-ctl [24,44)（left:6，只占左边 20px 高，**所有档位统一**）
        → 事件日志从 50 起（left:6 / top:50，避开控制条那条带；Item 414 起左上只剩它一块）：顶边 = 面板底 + 4 = 50 + 档位高 + 4
        主档 160（= 50+106+4）/ 紧凑 127（= 50+73+4）/ 窄档 98（= 50+44+4），同一算法。
-       右侧 #selpanel 不动，仍在 [26, ...)。横幅带 [34,46] 在矮档与日志重叠，无解
+       横幅带 [34,46] 在矮档与日志重叠，无解
        （forced 调试态提示、AUI 层级在上），探针判据对 vh<400 豁免。
-   日志吃覆盖层预算（Item 414 起左侧旧选择面板已退役，左栏只剩事件日志与右栏 #selpanel）：
-   （没选中 / 右面板在场）时日志也停在档位锚点上，**不随选中态上下跳**。
+   事件日志独立于选中详情的位置，不随选中态上下跳。
    事件日志绝不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它（item 117）；
    窄档底边 118 也在 vh-100=140 以内。
    装不下的旧事件由 Java 按剩余高度隐藏（不是省略号），最少保留 3 行；窄档 44px 装不满
@@ -259,13 +258,12 @@ body.wb-body {
     color: var(--wb-color-accent-primary);
 }
 
-/* ==================== 右 #selpanel（panel.html；Item 414 起全屏唯一的选择面板） ==================== */
-/* 宽 176px（= 背包宽），贴右 6px，顶边 26px。高度上限在文件末尾「预算下发」段里被换成
-   --wb-ov-h（= 本档位高）。左侧旧选择面板（Item 414 退役）已删除，同一时刻全屏只有这一套选择面板。 */
+/* ==================== 选中详情 #selpanel ==================== */
+/* 选中面板由当前目标定位。第一帧排版完成前先放在画布外。 */
 
 .wb-sel {
     position: fixed;
-    top: 26px;
+    left: -100vw;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -279,7 +277,6 @@ body.wb-body {
 }
 
 .wb-sel {
-    right: 6px;
     width: 176px;
     max-height: 40vh;
 }
@@ -543,7 +540,7 @@ body.wb-body {
 
 .wb-god-strip-icon { width: 17px; height: 17px; }
 /* 图像只负责显示，拖动或点击仍由原有父控件处理。 */
-.wb-god-strip-grip, .wb-caret, .wb-log-grip, .wb-sel-grip {
+.wb-god-strip-grip, .wb-caret, .wb-log-grip {
     width: 11px; height: 11px; flex: 0 0 auto; pointer-events: none;
 }
 .wb-caret { margin-left: 3px; }
@@ -1051,7 +1048,7 @@ body.wb-body {
 
 /* ==================== 预算下发（item 160：OverlayBudget 接线；三块浮层都吃预算） ==================== */
 /* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进**各份文档自己的**根元素的自定义属性
-   --wb-ov-w / --wb-ov-h（左 #eventlog、右 #selpanel 两块接预算，Item 414 起左侧旧选择面板已退役；2026-12-09 主人拍板：
+   --wb-ov-w / --wb-ov-h（事件日志与选中详情共用尺寸预算；2026-12-09 主人拍板：
    城市信息贴左上、日志顺延到它下面，日志顶边 = 26 + 同一档位高 + 4），并给 <body> 挂
    form-<形态> 类（rail-full / rail-compact / rail-narrow / hidden）。
    这里用 **id 选择器**（特指度 1,0,0）：预算要压过上面同特指度的固定值，也要压过下面
@@ -1441,7 +1438,7 @@ body.form-hidden #selpanel {
 }
 
 /* ---------------------------------------------------------------- 地图图层（常驻一行 + 联盟图例） */
-/* 右下一角是唯一还空着的一角：左上状态条与事件日志、右上选中框与面板、左下上帝面板、下中建造确认。 */
+/* 图层图例默认靠右下，在布局时避开当前详情。 */
 .wb-maplayer {
     position: fixed;
     right: 6px;
@@ -1624,8 +1621,8 @@ body.form-hidden #selpanel {
 .wb-sel-more:active {
     background: rgba(255, 210, 74, 0.46);
 }
-/* 标题行（拖动把手）让出按钮那一格、并抬到 24 高，按钮才不压住标题字、命中区也装得下。 */
-#selpanel .wb-sel-handle {
+/* 标题行给展开按钮留出点击空间。 */
+#selpanel .wb-sel-header {
     min-height: 24px;
     padding-right: 34px;
 }
@@ -2191,9 +2188,7 @@ body.wb-era-4 {
     cursor: ns-resize;
 }
 
-/* Item 372 评论 e4958：选中信息面板顶端把手（#sel-handle），外观照事件日志把手，
-   不动事件日志那套样式本身。 */
-.wb-sel-handle {
+.wb-sel-header {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -2203,14 +2198,10 @@ body.wb-era-4 {
     background-image: var(--wb-paper-fiber);
     border-radius: 10px;
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
-    cursor: move;
     white-space: nowrap;
     overflow: hidden;
 }
-.wb-sel-grip {
-    margin-right: 4px;
-}
-.wb-sel-handle .wb-title {
+.wb-sel-header .wb-title {
     flex: 1 1 auto;
     margin-bottom: 0;
     color: var(--wb-color-text-primary);
@@ -2265,7 +2256,7 @@ body.wb-era-4 {
 /* ==================== 王座顶栏 + 加冕演出 + 战报演出（Item 373 Phase 2B） ==================== */
 /* 纯客户端只读快照：国号 / 年号 / 在位天数 / 兵·粮·民心（常驻数字只有这三个，不许再添别的读数）。
    位置：右锚 188px（给右侧 #selpanel 的 176px + 6px 贴边留位），顶边 26 与 #selpanel 同排；
-   三行紧凑块宽约 190，左边缘不会被左侧控制条压到，也不与右面板重叠。 */
+   位置由可用宽度和其他浮层决定。
 .wb-throne {
     position: fixed;
     right: 188px;
@@ -2504,15 +2495,14 @@ body.wb-era-4 {
 .wb-stacked .wb-ctl .wb-ctl-hint { top: 94px; }
 .wb-stacked .wb-ctl .wb-ctl-dur { left: 6px; right: auto; top: 36px; max-width: calc(100vw - 120px); }
 
-/* 战报与选中目标分居两侧，标题与数据行共用同一纸面。 */
+/* 战报和选中详情共用同一纸面。 */
 #eventlog, #selpanel {
     top: var(--wb-rail-top, 62px); background-image: none;
     background-color: var(--wb-color-bg-surface); border: 1px solid var(--wb-color-text-tertiary);
     border-radius: 4px; box-shadow: var(--wb-shadow-raised); padding: 2px 3px;
 }
 #eventlog { left: 6px; mask-image: none; backdrop-filter: none; height: min(var(--wb-ov-h, 73px), var(--wb-rail-limit, 106px)); }
-#selpanel { right: 6px; }
-#eventlog .wb-log-handle, #selpanel .wb-sel-handle {
+#eventlog .wb-log-handle, #selpanel .wb-sel-header {
     background-image: none; background-color: var(--wb-color-accent-mint);
     border: none; border-radius: 2px; box-shadow: none; min-height: 21px; padding: 0 3px;
 }
@@ -2634,7 +2624,7 @@ body.wb-sel-expanded #sel-details { padding-bottom: 5px; }
 body.wb-sel-dense #selpanel { padding: 2px 4px; gap: 0; }
 body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 #selpanel .wb-sel-more { font-size: var(--wb-font-body); }
-#selpanel .wb-sel-handle { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
+#selpanel .wb-sel-header { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
 #selpanel .wb-row { height: 19px; gap: 5px; padding: 0 3px; font-size: var(--wb-font-body); }
 #selpanel .wb-key { color: var(--wb-color-text-secondary); font-size: var(--wb-font-body); }
 #selpanel .wb-val { color: var(--wb-color-text-primary); font-size: var(--wb-font-key); text-align: right; }

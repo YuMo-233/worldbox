@@ -36,7 +36,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.api.AuiPaths;
 
 /**
- * 沙盘 HUD 的 AUI 实现（工单 §2）：顶部状态条 + 左上角选中面板都由 HTML/CSS 排版，
+ * 沙盘 HUD 的 AUI 实现（工单 §2）：顶部状态条和随目标移动的选中面板都由 HTML/CSS 排版，
  * 数值由 sim 快照驱动；图标是 Twemoji 风格的 PNG，不用 emoji 字符。
  *
  * <p>两份页面都是<b>非 persistent 平面文档</b>（{@link Document#create}）：AUI 只在
@@ -533,8 +533,8 @@ public final class AuiHud {
      * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h}），
      * 并给 {@code <body>} 挂 {@code form-<形态>} 类。
      *
-     * <p>两块浮层都接预算（Item 414 起左侧旧选择面板已退役）：左 {@code #eventlog}、
-     * 右 {@code #selpanel} 都吃 {@code --wb-ov-w} / {@code --wb-ov-h}（见 hud.css 的
+     * <p>事件日志 {@code #eventlog} 和详情 {@code #selpanel} 都使用尺寸预算
+     * {@code --wb-ov-w} / {@code --wb-ov-h}（见 hud.css 的
      * {@code .wb-log} / {@code .wb-sel}）。</p>
      *
      * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
@@ -632,7 +632,7 @@ public final class AuiHud {
             root.setInlineStyleProperty("--wb-view-h", viewportHeight + "px");
             root.setInlineStyleProperty("--wb-hud-font", font + "px");
         }
-        // 缩放切换时，AUI 可能沿用上个视口的 CSS 变量。直接更新尺寸，保留玩家拖动的坐标。
+        // 缩放切换时直接更新尺寸。事件日志保留拖动位置，详情位置由目标决定。
         if (STATUS_PATH.equals(path)) {
             setInline(document.getElementById("status"), "width", layout.ledgerWidth() + "px");
         } else if (EVENTLOG_PATH.equals(path)) {

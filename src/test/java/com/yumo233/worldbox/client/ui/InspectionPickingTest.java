@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
+import com.yumo233.worldbox.client.setup.ScreenRay;
 import net.minecraft.world.entity.Entity;
 import org.junit.jupiter.api.Test;
 
@@ -15,8 +16,13 @@ class InspectionPickingTest {
     @Test
     void distantAnimalOnlyShowsItsKnownSpecies() {
         try {
-            IndividualSelection.selectSpecies(null, true);
+            var spot = new ScreenRay.Hit(10, 23, 10.2, 66, 23.1);
+            IndividualSelection.selectSpecies(null, true, spot);
+            assertSame(spot, IndividualSelection.distantPoint());
+            assertTrue(IndividualSelection.matches(new InspectionPicking.Individual(null, 0, true, spot)));
+            assertFalse(IndividualSelection.matches(new InspectionPicking.Individual(null, 0, false, spot)));
             assertTrue(IndividualSelection.active());
+            assertNull(IndividualSelection.liveEntity());
             IndividualSelection.clear();
             assertFalse(IndividualSelection.active());
         } finally {

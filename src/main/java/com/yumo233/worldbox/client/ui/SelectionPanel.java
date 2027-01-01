@@ -1,8 +1,5 @@
 package com.yumo233.worldbox.client.ui;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
@@ -14,16 +11,15 @@ import com.sighs.apricityui.layout.Size;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.neoforged.fml.loading.FMLPaths;
 
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.SimRules;
 
-/** 共用一张可拖动面板。明确点选优先于悬停，移动鼠标不改变点选。 */
+/** 选中的是世界目标。详情按游戏刻更新，位置按画面帧更新。 */
 public final class SelectionPanel {
 
     private static final String PATH = "worldbox/hud/panel.html";
@@ -36,26 +32,17 @@ public final class SelectionPanel {
     private static boolean warned;
     private static int lastKind = Integer.MIN_VALUE;
     private static int lastSelectedId = Integer.MIN_VALUE;
-
-    /** 引导行当前显隐；{@code null} = 这张文档还没写过。 */
-    private static Boolean hintVisible;
+    private static long lastSelection;
 
     // ---- Item 411：主次分层（常态默认收起核心 ≤5 行 + 可点「+N」展开；展开态只在会话内记） ----
     /** 会话内的展开记忆：{@code false} = 默认收起（核心 ≤5 行），{@code true} = 点过「+N」展开过。 */
     private static boolean foldExpanded;
 
-    // ---- Item 372 评论 e4958：顶端把手拖动（状态机在下面，纯数学在 SelectionDrag） ----
-    /** 拖动把手元素 id（panel.html 的 {@code #sel-handle}：选中信息面板顶端那一条）。 */
-    public static final String HANDLE_ID = "sel-handle";
-    /** 拖过之后记住的位置（GUI 像素左上角）；{@code null} = 还没拖过，走 hud.css 的默认锚点。 */
-    private static double[] customPos;
-    private static boolean dragging;
-    private static double grabDx;
-    private static double grabDy;
-    private static boolean stateLoaded;
-    /** 上一次写进 inline style 的位置：值没变就不重复写，省得每 tick 触发重排。 */
-    private static double appliedPosX = Double.NaN;
-    private static double appliedPosY = Double.NaN;
+    private static SelectionPlacement.Anchor anchor;
+    private static boolean onRight;
+    private static long openedAt;
+    private static int appliedPosX = Integer.MIN_VALUE;
+    private static int appliedPosY = Integer.MIN_VALUE;
 
     private SelectionPanel() {}
 
@@ -78,19 +65,20 @@ public final class SelectionPanel {
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
         var individual = strategic ? null : IndividualSelection.details(minecraft);
         InspectionCard card = null;
-        if (strategic || individual != null) {
-            SelectionHintState.markSelected();
-            if (individual != null) card = InspectionCard.individual(individual, snapshot);
-        } else if (ViewPhase.overview(minecraft) || SetupClientState.selecting()) {
-            card = InspectionCard.hover(minecraft, dragging);
-        } else if (!SelectionHintState.shouldShow(false)) {
+        var ground = SimClientState.groundHit();
+        if (individual != null) {
+            card = InspectionCard.individual(individual, snapshot);
+        } else if (!strategic && SetupClientState.selecting()) {
+            card = InspectionCard.hover(minecraft);
+        } else if (!strategic && ground != null) {
+            card = InspectionCard.at(ground.blockX(), ground.blockZ());
+        } else if (!strategic) {
             detach();
             return;
         }
         if (!ensureDocument()) {
             return;
         }
-        applySavedPosition();
         update(snapshot, kind, id, card);
     }
 
@@ -105,7 +93,7 @@ public final class SelectionPanel {
     }
 
     public static Element.DOMRect rootBox() {
-        if (doc == null || !doc.isActive()) {
+        if (!available() || anchor == null && !SetupClientState.selecting()) {
             return null;
         }
         Element root = doc.getElementById("selpanel");
@@ -128,11 +116,8 @@ public final class SelectionPanel {
         lastLabelsKey = "";
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
-        hintVisible = null;
         lastCard = null;
-        dragging = false;
-        appliedPosX = Double.NaN;
-        appliedPosY = Double.NaN;
+        anchor = null;
     }
 
     private static boolean ensureDocument() {
@@ -157,10 +142,7 @@ public final class SelectionPanel {
         lastLabelsKey = "";
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
-        hintVisible = null;
         lastCard = null;
-        appliedPosX = Double.NaN;
-        appliedPosY = Double.NaN;
         return true;
     }
 
@@ -171,21 +153,24 @@ public final class SelectionPanel {
             lastKey = "";
             lastLabelsKey = "";
             lastKind = Integer.MIN_VALUE;
-            hintVisible = null;
+            appliedPosX = appliedPosY = Integer.MIN_VALUE;
             lastCard = null;
         }
         applyLabels();
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
-        showHint(!strategic && card == null);
+        if (kind != lastKind || id != lastSelectedId || lastSelection != SimClientState.selectionRevision()) {
+            lastSelection = SimClientState.selectionRevision();
+            openedAt = System.nanoTime();
+            resetDetailScroll();
+        }
         if (!strategic) {
             if (kind != lastKind) {
                 showRows(kind);
-                resetDetailScroll();
+                lastSelectedId = id;
                 lastKind = kind;
                 lastKey = "";
             }
             if (!java.util.Objects.equals(card, lastCard)) {
-                if (lastCard == null || card == null || lastCard.individual() != card.individual()) resetDetailScroll();
                 renderCard(card);
             }
             return;
@@ -193,10 +178,7 @@ public final class SelectionPanel {
         if (lastCard != null) renderCard(null);
 
         boolean geometryChanged = kind != lastKind;
-        if (geometryChanged || id != lastSelectedId) {
-            resetDetailScroll();
-            lastSelectedId = id;
-        }
+        lastSelectedId = id;
         StringBuilder key = new StringBuilder().append(kind).append(':').append(id);
         if (kind == SimSnapshot.SELECT_CITY) {
             SimSnapshot.CityInfo city = snapshot.city(id);
@@ -273,7 +255,7 @@ public final class SelectionPanel {
         setText(doc, "lb-report", tr("worldbox.panel.report"));
     }
 
-    /** 选城只留城那几行，选军队只留军队那几行。 */
+    /** 内容不变时只移动面板，不改写各行。 */
     private static InspectionCard lastCard;
 
     private static void renderCard(InspectionCard card) {
@@ -296,20 +278,6 @@ public final class SelectionPanel {
         toggleClass(doc, "wb-selx", kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY);
         toggleClass(doc, "wb-selcity", kind == SimSnapshot.SELECT_CITY);
         toggleClass(doc, "wb-selarmy", kind == SimSnapshot.SELECT_ARMY);
-    }
-
-    /**
-     * 引导行的显隐，跟数值一样只在状态真变了的时候写一次 DOM。
-     *
-     * <p>{@code null} = 这张文档还没写过：文档刚建出来、或资源重载换了新 DOM 时
-     * 缓存是空的，必须重新写一遍。</p>
-     */
-    private static void showHint(boolean visible) {
-        if (hintVisible != null && hintVisible == visible) {
-            return;
-        }
-        hintVisible = visible;
-        toggleClass(doc, "wb-selhint", visible);
     }
 
     private static void applyValues(SimSnapshot snapshot, int kind, int id) {
@@ -551,17 +519,7 @@ public final class SelectionPanel {
      * AUI 自己不会给这张页面派滚轮，所以滚轮只能由这里接管。</p>
      */
     public static boolean scrollWheel(double guiX, double guiY, double delta) {
-        if (doc == null || !doc.isActive()) {
-            return false;
-        }
-        Element panel = doc.getElementById("selpanel");
-        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
-        if (rect == null || rect.width <= 0 || rect.height <= 0) {
-            return false;
-        }
-        if (guiX < rect.x || guiX > rect.x + rect.width || guiY < rect.y || guiY > rect.y + rect.height) {
-            return false;
-        }
+        if (!contains(guiX, guiY)) return false;
         // delta < 0 = 滚轮往下拨（方向约定见 SandboxCameraController#onMouseScrolling）；
         // 往下拨要露出下面的行 = scrollTop 变大，所以减。
         Element details = doc.getElementById("sel-details");
@@ -652,171 +610,55 @@ public final class SelectionPanel {
         return trimmed.isEmpty() ? "-" : trimmed;
     }
 
-    // ---------------------------------------------------------------- Item 372 评论 e4958：拖动把手
-
-    /** 按住选中面板顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
-    public static boolean beginDrag(double guiX, double guiY) {
-        if (doc == null || !doc.isActive()) {
-            return false;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft != null && minecraft.screen != null) {
-            return false;
-        }
-        Element handle = doc.getElementById(HANDLE_ID);
-        Element.DOMRect head = handle == null ? null : handle.getBoundingClientRect();
-        if (!hit(head, guiX, guiY)) {
-            return false;
-        }
-        Element panel = doc.getElementById("selpanel");
-        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
-        if (rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
-            return false;
-        }
-        grabDx = guiX - rect.x;
-        grabDy = guiY - rect.y;
-        dragging = true;
-        return true;
-    }
-
-    /** 现在是不是正在拖（输入层每帧问它要不要跟手 / 要不要吞松手）。 */
-    public static boolean isDragging() {
-        return dragging;
-    }
-
-    /** 拖动中每帧调一次：面板左上角 = 指针 − 抓点偏移，按视口夹边。 */
-    public static boolean moveDrag(double guiX, double guiY) {
-        if (!dragging || doc == null || !doc.isActive()) {
-            return false;
-        }
-        Element panel = doc.getElementById("selpanel");
-        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
-        if (panel == null || rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
-            return false;
-        }
-        double[] view = viewport();
-        double[] next = SelectionDrag.follow(guiX, guiY, grabDx, grabDy, rect.width, rect.height, view[0], view[1]);
-        customPos = next;
-        applyPosition(panel, next[0], next[1]);
-        return true;
-    }
-
-    /** 松手：结束拖动 + 落盘记住。返回之前是不是在拖（给输入层决定要不要吞这一下）。 */
-    public static boolean endDrag() {
-        if (!dragging) {
-            return false;
-        }
-        dragging = false;
-        savePosition();
-        return true;
-    }
-
-    /** 云端脚本 / 探针：走跟真鼠标同一条状态机（按下 → 4 步移动 → 松手落盘），返回一行读数。 */
-    public static String debugDrag(double guiX, double guiY, double dx, double dy) {
-        Element.DOMRect before = rootBox();
-        if (!beginDrag(guiX, guiY)) {
-            return String.format(Locale.ROOT, "seldrag miss 按下=(%.1f,%.1f) 框前=%s 存=%s",
-                    guiX, guiY, rectText(before), positionText());
-        }
-        int steps = 4;
-        for (int i = 1; i <= steps; i++) {
-            moveDrag(guiX + dx * i / steps, guiY + dy * i / steps);
-        }
-        endDrag();
-        Element.DOMRect after = rootBox();
-        return String.format(Locale.ROOT, "seldrag hit 按下=(%.1f,%.1f) 位移=(%.1f,%.1f) 框前=%s 框后=%s 存=%s",
-                guiX, guiY, dx, dy, rectText(before), rectText(after), positionText());
-    }
-
-    private static String rectText(Element.DOMRect rect) {
-        return rect == null ? "null"
-                : String.format(Locale.ROOT, "(%.1f,%.1f,%.1fx%.1f)", rect.x, rect.y, rect.width, rect.height);
-    }
-
-    private static String positionText() {
-        return customPos == null ? "none" : SelectionDrag.format(customPos[0], customPos[1]);
-    }
-
-    /** 视口 GUI 尺寸；拿不到窗口时给个不夹边的大数。 */
-    private static double[] viewport() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft == null || minecraft.getWindow() == null) {
-            return new double[] {Double.MAX_VALUE, Double.MAX_VALUE};
-        }
-        return new double[] {
-                AuiHud.toLayout(minecraft.getWindow().getGuiScaledWidth()),
-                AuiHud.toLayout(minecraft.getWindow().getGuiScaledHeight())
-        };
-    }
-
-    /** 把记住的位置写进 inline style；每 tick 调一次，视口变了自动重新夹边。 */
-    private static void applySavedPosition() {
-        if (doc == null || !doc.isActive()) {
+    /** 世界已渲染，此时相机和角色位置都属于同一帧，AUI 还未绘制。 */
+    static void follow(Minecraft mc) {
+        if (!available() || mc.level == null) return;
+        var panel = doc.getElementById("selpanel");
+        if (panel == null) return;
+        var snapshot = SimClientState.snapshot();
+        if (snapshot == null) return;
+        double scale = AuiHud.scale();
+        double width = mc.getWindow().getGuiScaledWidth() / scale;
+        double height = mc.getWindow().getGuiScaledHeight() / scale;
+        var rect = panel.getBoundingClientRect();
+        if (rect == null) return;
+        if (SetupClientState.selecting()) {
+            // 选址还没落点时，保留原有资源预览，避免预览追逐鼠标。
+            anchor = null;
+            position(panel, (int) (width - rect.width - 6), FieldLayout.measure((int) width, (int) height).railTop());
             return;
         }
-        if (!stateLoaded) {
-            stateLoaded = true;
-            customPos = loadPosition();
+        int kind = SimClientState.selectedKind(), id = SimClientState.selectedId();
+        anchor = SelectionAnchor.current(mc, snapshot, kind, id, scale);
+        double progress = AuiHud.hudMotionEnabled() ? (System.nanoTime() - openedAt) / 120_000_000.0 : 1;
+        var next = SelectionPlacement.place(anchor, rect.width, rect.height, width, height,
+                Config.selectionPreferRight(), progress);
+        if (next == null) {
+            // 移离画布但保留排版尺寸，转回来的第一帧即可摆正，也不会残留点击区。
+            anchor = null;
+            position(panel, -(int) Math.ceil(width + rect.width), 0);
+        } else {
+            onRight = next.right();
+            position(panel, next.left(), next.top());
         }
-        if (customPos == null) {
-            return;
-        }
-        Element panel = doc.getElementById("selpanel");
-        if (panel == null) {
-            return;
-        }
-        Element.DOMRect rect = panel.getBoundingClientRect();
-        if (rect.width <= 0.5 || rect.height <= 0.5) {
-            return;
-        }
-        double[] view = viewport();
-        if (view[0] <= 0 || view[1] <= 0 || rect.width > view[0] || rect.height > view[1]) {
-            return;
-        }
-        // 夹边只决定这一帧画在哪儿，别覆盖记住的位置：下次视口大了还能回到原位。
-        double x = SelectionDrag.clampX(customPos[0], rect.width, view[0]);
-        double y = SelectionDrag.clampY(customPos[1], rect.height, view[1]);
-        applyPosition(panel, x, y);
     }
 
-    private static void applyPosition(Element panel, double x, double y) {
-        if (x == appliedPosX && y == appliedPosY) {
-            return;
-        }
+    private static void position(Element panel, int x, int y) {
+        if (appliedPosX != x) panel.setInlineStyleProperty("left", x + "px");
+        if (appliedPosY != y) panel.setInlineStyleProperty("top", y + "px");
         appliedPosX = x;
         appliedPosY = y;
-        panel.setInlineStyleProperty("left", SelectionDrag.css(x));
-        panel.setInlineStyleProperty("top", SelectionDrag.css(y));
-        panel.setInlineStyleProperty("right", "auto");
     }
 
-    private static Path positionFile() {
-        return FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(SelectionDrag.FILE);
-    }
-
-    private static double[] loadPosition() {
-        try {
-            Path file = positionFile();
-            if (!Files.isRegularFile(file)) {
-                return null;
-            }
-            return SelectionDrag.parse(Files.readString(file));
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static void savePosition() {
-        if (customPos == null) {
-            return;
-        }
-        try {
-            Path file = positionFile();
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, SelectionDrag.format(customPos[0], customPos[1]));
-        } catch (IOException | RuntimeException e) {
-            // 落盘失败不影响这一次拖动，下次重开回到默认锚点而已。
-        }
+    public static String probeFollow() {
+        var box = rootBox();
+        boolean visible = box != null && anchor != null;
+        String line = "selfollow visible=" + visible + " kind=" + SimClientState.selectedKind()
+                + " id=" + SimClientState.selectedId();
+        if (!visible) return line;
+        return line + " anchor=" + num(anchor.x()) + "," + num(anchor.y())
+                + " box=" + num(box.x) + "," + num(box.y) + "," + num(box.width) + "," + num(box.height)
+                + " right=" + onRight;
     }
 
     private static boolean hit(Element.DOMRect rect, double guiX, double guiY) {
@@ -899,7 +741,7 @@ public final class SelectionPanel {
 
     /**
      * 点「+N」按钮：落在按钮包围盒里就切换展开 / 收起并返回 {@code true}（输入层吃掉这一下，
-     * 不再传给拖动把手 / 世界选城）。命中区由 CSS 定死 ≥24×24（{@code .wb-sel-more}）。
+     * 不再传给世界选城）。命中区由 CSS 定死 ≥24×24（{@code .wb-sel-more}）。
      */
     public static boolean handleFoldClick(double guiX, double guiY) {
         if (doc == null || !doc.isActive()) {
