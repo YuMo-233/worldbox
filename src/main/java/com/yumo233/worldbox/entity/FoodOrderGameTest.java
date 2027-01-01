@@ -66,8 +66,8 @@ public final class FoodOrderGameTest {
             double z = origin.getZ() + 0.5;
             var source = sim.addCreature(sheep.getSpecies(), x, z);
             sheep.setCreatureId(source.id);
-            sheep.bindPosition(source, () -> true, () -> {});
             sheep.setPos(x, origin.getY(), z);
+            helper.assertTrue(sheep.claim(sim, source), "派猎前必须先绑定实际猎物名册");
             helper.assertTrue(level.addFreshEntity(sheep), "真羊应进入激活区块");
             String receipt = FoodOrder.run(level, sim, city, "hunt");
             helper.assertTrue(receipt.contains("已派猎人追猎") && sheep.isAlive() && city.food == 0,
