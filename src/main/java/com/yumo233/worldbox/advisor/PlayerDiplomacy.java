@@ -24,7 +24,7 @@ public final class PlayerDiplomacy {
     private static final Pattern DECLARE = Pattern.compile(
             "(?:(?:向|对|跟|和|与)\\s*(.+?)\\s*(?:正式)?(?:宣战|开战)|(?:宣战|开战)(?:\\s*(?:对|向)?\\s*(.+))?)");
     private static final Pattern ALLIANCE = Pattern.compile(
-            "(?:(?:跟|和|与|同|找|向|邀请)\\s*(.+?)\\s*(?:结盟|缔结盟约|签订盟约|组建联盟)|(?:派人去|给|向)\\s*(.+?)\\s*(?:发结盟邀请|送结盟信|递结盟信|提出结盟)|(?:结盟|邀请结盟|发结盟邀请)(?:\\s*(.+))?)");
+            "(?:(?:跟|和|与|同|找|向|邀请)\\s*(.+?)\\s*(?:结(?:个|成同)?盟|缔结盟约|签订盟约|组建联盟)|(?:派人去|给|向)\\s*(.+?)\\s*(?:发结盟邀请|送结盟信|递结盟信|提出结盟)|(?:结盟|邀请结盟|发结盟邀请)(?:\\s*(.+))?)");
     private static final Pattern VASSAL = Pattern.compile(
             "(?:(?:要求|让|要|命令|叫|逼)\\s*(.+?)\\s*(?:(?:向(?:我们|我方|我国|我))?(?:称臣|臣服|归顺|归降)|(?:成为|做|当)(?:我们|我方|我国|我)?(?:的)?附庸(?:国)?)|(?:收|把)\\s*(.+?)\\s*(?:为|收为|当作)附庸(?:国)?|(?:要求附庸|收附庸)(?:\\s*(.+))?)");
     private static final Pattern ATTACK = Pattern.compile(
@@ -53,12 +53,42 @@ public final class PlayerDiplomacy {
 
     private static final Pattern DETACHMENT = Pattern.compile("(?:从|让|由)([^，,。]{1,24}?)派(?:出)?([0-9零一两二三四五六七八九十百千]+)(?:个|名)?(?:兵|士兵|人)(?:去)?(?:进攻|攻打|打)([^，,。！!？?]+)(?:[，,](?:其余|剩下的)人?留守)?");
 
+    private static final Pattern ENVOY = Pattern.compile(
+            "(?:派|差)(?:一)?(?:个|位|名)?(?:人|使者|使臣)(?:去|到)([^，,。！？!?]{1,18}?)(?:问问|问一下|谈谈)[，,]?(?:看看?)?"
+            + "(?:他们|对方|人家)?(?:愿不愿意|肯不肯|愿否)(?:(?:和|跟|向|与)(?:咱们|我们|我方|我国|我))?(结个?盟|称臣|归顺|臣服)");
+
     private PlayerDiplomacy() {}
 
     private static final Pattern DECISION = Pattern.compile("(?:回信告诉|接受|同意)([^，,。！!？?]{1,20}?)(?:的结盟(?:请求|来信|邀请|信)|[，,]我同意和他们结盟)[。！!]*");
 
     public static boolean matches(String words) {
         return words != null && (DECISION.matcher(words.strip()).matches() || parse(words) != null);
+    }
+
+    /** 只核对对外发出的请求，来信不能当成对方已接受。 */
+    static String report(SimControl sim, int self, String words) {
+        boolean all = words.contains("结盟") || words.contains("盟友") || words.contains("结个盟");
+        boolean sub = requestsSubmission(words);
+        var names = sim.polities().stream().filter(p -> p.id != self && words.contains(p.name)).toList();
+        if (names.size() > 1)
+            return "提到了多个国家，请说清要查哪一个。";
+        var answers = new java.util.ArrayList<String>();
+        var outbox = sim.outbox(self);
+        for (var other : sim.polities()) {
+            if (other.id == self || !names.isEmpty() && !names.contains(other)) continue;
+            if (all && sim.stance(self, other.id) == Stance.ALLIANCE) answers.add(other.name + "已和我们结盟。");
+            else if (sub && other.vassalOf == self) answers.add(other.name + "已成为我们的附庸。");
+            else {
+                var sent = outbox.stream().filter(m -> m.toPolityId == other.id
+                        && (all && m.type == MailType.ALLIANCE || sub && m.type == MailType.VASSAL)).findFirst();
+                if (sent.isPresent()) {
+                    var letter = sent.get();
+                    answers.add("发给" + other.name + "的" + letter.type.label() + "信" + letter.status.label()
+                            + "，目前尚无这项关系。");
+                }
+            }
+        }
+        return answers.isEmpty() ? "没有查到对应的盟约、附庸关系或发出的请求。" : String.join("", answers);
     }
 
     public static boolean needsConfirmation(String words) {
@@ -229,9 +259,13 @@ public final class PlayerDiplomacy {
         }
         String raw = words.strip().replaceFirst("[。！!]+$", "");
         if (raw.matches(".*(?:[?？]|如果|暂缓|不要|先别|拒绝|不让|先不|不要再|先等等|不想|算了|能否|能不能|怎么样|会怎样|可以吗|该不该|怎么|为什么|是否|考虑|只拟|先拟|草拟|起草|先写|别发|之后再|以后再).*")) return null;
+        raw = ORDER_END.matcher(raw).replaceFirst("");
+        var envoy = ENVOY.matcher(raw);
+        if (envoy.matches()) return new Order(envoy.group(2).startsWith("结") ? Kind.ALLIANCE : Kind.VASSAL, envoy.group(1));
         var letter = LETTER.matcher(raw);
         if (letter.matches()) {
             String body = letter.group(2);
+            if (body.replace("愿不愿意", "愿否").replace("肯不肯", "愿否").matches(".*(?:无意|不愿|不会|无法|不再|拒绝|解除|不肯|别|先不|不结盟|我们向|我方向|咱们向|我们愿意称臣|咱们愿意称臣|我方愿意称臣|只写|先拟|不发|不要发).*")) return null;
             if (body.contains("结盟") && !requestsSubmission(body)) return new Order(Kind.ALLIANCE, letter.group(1));
             if (!body.contains("结盟") && requestsSubmission(body)) return new Order(Kind.VASSAL, letter.group(1));
         }
@@ -244,6 +278,7 @@ public final class PlayerDiplomacy {
         String text = ORDER_PREFIX.matcher(words.strip()).replaceFirst("");
         text = text.replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。！!]*$", "");
         text = ORDER_END.matcher(text).replaceFirst("");
+        text = text.replaceFirst("[，,](?:你)?(?:帮我|替我)?(?:去)?(?:(?:跟|和)(?:他们|对方))?(?:谈谈|谈一下|谈一谈|联系一下|说一声)$", "");
         if (NON_ORDER.matcher(text).find()) {
             return null;
         }

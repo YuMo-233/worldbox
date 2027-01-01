@@ -8,6 +8,11 @@ import static com.yumo233.worldbox.advisor.PlayerGoals.*;
 
 class PlayerGoalsTest {
     @Test void ordinarySpeechKeepsLocalWorkSeparateFromSettling() {
+        assertTrue(AdvisorTurn.verifyUnconfirmed("臣已在您城里安排开始伐木作业，无需外出，材料即刻产出。").contains("没有取得"));
+        assertEquals(WOOD, parse("帮我备一批造房用的原料，先从城外的林子里弄些来。"));
+        assertEquals(ADVICE, parse("水边不行就往内陆看看，有没有走得到的地方能让咱们建个新村？"));
+        assertEquals(MINE_REPORT, parse("从雷鸣堡出发的小队到铁矿了吗，矿现在归咱们了吗？"));
+        assertEquals(MINE, parse("现在再找找城附近有没有能占的矿，有的话就占下来。"));
         assertEquals(WOOD, parse("伐木"));
         assertEquals(HUNT, parse("打猎"));
         assertEquals(FARM, parse("种田"));

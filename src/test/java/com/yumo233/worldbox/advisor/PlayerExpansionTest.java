@@ -148,6 +148,18 @@ class PlayerExpansionTest {
         assertTrue(sim.missions(mother.polityId).isEmpty());
     }
 
+    @Test void everydayWordsDoNotBecomePartOfTheCityName() {
+        for (String order : List.of("从咱们首都挑一批人出去建座新城吧。", "就从「Dev的城」派一批人出去建新城吧。",
+                "我选Dev的城，让那里的居民出去建一座新城。")) {
+            var sim = world(SimTerrain.allLand());
+            var home = sim.cities().iterator().next();
+            home.name = "Dev的城";
+            assertEquals(PlayerGoals.EXPAND, PlayerGoals.parse(order), order);
+            assertTrue(PlayerExpansion.run(sim, home.polityId, order, 0).contains("开拓队已出发"), order);
+            assertEquals(CityPolicy.DEFEND, home.policy);
+        }
+    }
+
     private static SandboxSim world(SimTerrain terrain) {
         SandboxSim sim = new SandboxSim(20261206L, 256, terrain);
         int polity = sim.foundPolity("本国", 0xFF00FF00);

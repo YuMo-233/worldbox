@@ -80,7 +80,7 @@ final class TurnBrief {
         while (remaining.find()) {
             int high = Integer.parseInt(remaining.group(remaining.group(2) == null ? 1 : 2));
             if (limit >= SimRules.MIN_HOME_GARRISON && high > limit) {
-                return "按题设推演，守城期间禁止分城。允许开拓且其他条件满足时，"
+                return "按题设推演，守城暂停自动分城。直接下令且其他条件满足时，"
                         + troops + " 名守军减去 " + escort + " 名护卫，最多剩 " + limit + " 名守军。未下令。";
             }
         }
@@ -91,7 +91,7 @@ final class TurnBrief {
         Integer troops = assumedTroops(words);
         if (troops == null) return "";
         return "本轮为假设推演，只回答假设，不使用存档实况，不下令。按题设守军 " + troops + " 人计算。"
-                + escortBrief(troops) + "仅说明城策限制与换策后剩余守军，不额外列门槛，不查当前城。";
+                + escortBrief(troops) + "说明主动派遣后剩余守军，不额外列门槛，不查当前城。";
     }
 
     static String escortBrief(int troops) {
@@ -104,6 +104,6 @@ final class TurnBrief {
                 + " 人，禁止派队，守军仍为 " + troops + " 人。"
                 : "当前驻军 " + troops + " 人，派一队后最多剩 " + (troops - escort)
                 + " 名守军，实际人数以迁出后成年人口和选址预演为准。")
-                + "守城城策禁止分城。";
+                + "守城只暂停自动分城。玩家可以直接要求开一座新城。";
     }
 }

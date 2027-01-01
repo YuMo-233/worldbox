@@ -13,7 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 /** 玩家说出目标，双方独立核对原话。就地生产与开拓、城策没有前置关系。 */
 enum PlayerGoals {
     MINE_REPORT("核对驻矿"), HUNT_REPORT("核对猎获"), WOOD("就近伐木"), HUNT("出门打猎"), FARM("增加收成"), RELIEF("先救饥荒"), MINE("占领矿点"),
-    EXPAND("派人安家"), DIPLOMACY("国事"), HELP("眼下能做什么"), ADVICE("询问办法"), CLARIFY("核对意图");
+    EXPAND("派人安家"), DIPLOMACY("国事"), DIPLOMACY_REPORT("查外交进展"), HELP("眼下能做什么"), ADVICE("询问办法"), CLARIFY("核对意图");
 
     static final String ACTION = "player_goal";
     static final java.util.Set<String> jobs = java.util.Set.of("伐木", "打猎", "种田", "救荒", "占矿");
@@ -21,7 +21,7 @@ enum PlayerGoals {
     PlayerGoals(String label) { this.label = label; }
 
     private static final Pattern HELP_ME = Pattern.compile("救(?:救|一下|下)?(?:我们|咱们|大家|百姓|居民|人|命|城)|赈灾|救荒|救急|解决(?:一下)?(?:饥荒|断粮|缺粮)|赶紧.{0,5}(?:吃的|口粮|粮食)|快.{0,5}救");
-    private static final Pattern WOODCUT = Pattern.compile("伐木|砍伐|(?:清|砍|锯|采集|收集|收拾|弄|搞|攒|剁|移除|铲|拔).{0,16}(?:树|木头|木材|林子|树林)|(?:树|林子|这片林).{0,8}(?:砍|伐|清掉|清理|锯|移除|清空|清除)");
+    private static final Pattern WOODCUT = Pattern.compile("伐木|砍伐|(?:林子|树林).{0,6}(?:弄些|取材|采木)|(?:清|砍|锯|采集|收集|收拾|弄|搞|攒|剁|移除|铲|拔).{0,16}(?:树|木头|木材|林子|树林)|(?:树|林子|这片林).{0,8}(?:砍|伐|清掉|清理|锯|移除|清空|清除)");
     private static final Pattern GAME = Pattern.compile("狩猎|打猎|捕猎|猎杀|猎取|打点野味|(?:打|猎|抓|捉|杀|宰|捕|逮).{0,7}(?:羊|野猪|兔|猎物|动物|野味|野兽|鹿|鼠)|(?:羊|野猪|猎物).{0,8}(?:打几只|宰|抓|猎杀)");
     private static final Pattern CROPS = Pattern.compile("(?:庄稼|粮食|田里|农田|地里|小麦|麦子).{0,8}(?:多收|多产|丰收|增产|收得多|产得多)|农业强国|开垦|开荒|垦荒|开田|扩种|增产|增收|种地|种田|多种|种粮|种麦|种小麦|收麦|收割|(?:扩|造|开|修|建|加|多|搞|弄|增加).{0,8}(?:农田|田地|耕地|粮田|麦田|块田|粮食产量|粮食生产)|(?:提高|提升|发展|增加|多产|多收|多打|多生产|多弄).{0,4}(?:粮|农业|收成)|(?:粮食|粮产|产粮|收成).{0,6}(?:提高|多点|提升|多些|增加|翻倍)");
     private static final Pattern MINERAL = Pattern.compile("(?:占|夺|拿|抢|守住|控制|驻扎|驻守|派兵|进驻).{0,15}矿|矿(?:脉|山|点|区|场)?.{0,10}(?:拿下|占|抢|守住|驻军|驻扎|控制)");
@@ -35,6 +35,9 @@ enum PlayerGoals {
         String s = compact(words);
         if (s.matches("(?:军师[，,]?)?(?:那|现在|眼下|所以|你说|我说|到底|我们|咱们|你|还|接下来|先|这会儿|能|可以|该)*(?:干什么|干啥|做什么|做啥|干嘛|怎么办|咋办)(?:好|呀|呢|啊|了|吧|吗|[。！？?!，,])*")
                 || s.matches(".*城(?:市)?策略?.*(?:有啥用|有什么用|干嘛|干什么|有必要|啥意思|什么意思).*")) return HELP;
+        if (s.matches(".*(?:结盟|结个盟|盟友|称臣|附庸|归顺|臣服).*")
+                && s.matches(".*(?:答应|答复|回应|回信了|接受了|成为了|同意了|怎么样了|成功了|[了]没|[了]吗|是.{0,5}盟友吗|是.{0,5}附庸吗).*")
+                && s.matches(".*(?:[？?吗没]|没有|如何|怎样|进展|怎么样).*")) return DIPLOMACY_REPORT;
         boolean wood = WOODCUT.matcher(s).find(), hunt = GAME.matcher(s).find();
         boolean farm = CROPS.matcher(s).find(), mine = MINERAL.matcher(s).find();
         if (s.matches(".*(?:打猎|猎人|出猎|狩猎|上次派|猎物|猎到|带回肉|打到肉|猎获|打到羊).*(?:回来|入库|带回|结果|收获|进展|怎样|怎么样|多少|到没|了吗|了没|成功|有没有打到|了么).*")
@@ -54,7 +57,7 @@ enum PlayerGoals {
         if (holds || RealmDirective.hasTiming(words) || s.matches(".*(?:想问|只想了解|[第]?[零一二三四五六七八九十0-9]+天后|要等|等到|确认前|先别|等下|再说).*")) return null;
         if (rescue && !s.matches(".*(?:怎么救|如何救|能救|能不能救|可以救|救得了|有没有办法救).*")) return RELIEF;
         boolean polite = s.matches(".*(?:能不能|可以|能|可不可以)(?:先)?(?:想办法让|想个办法让|帮我|替我|给我|请人|派人|多造|多种|多建|多开).*");
-        if (s.matches(".*(?:讲讲|说说|解释|介绍|为什么|为何|代价|需要什么|能干什么|合适吗|有用吗|代我问|想知道|考虑|怎样|后果|好处|有没有|靠不靠谱|问问|教我|[做干]过|可不可以不|值得|刚才|刚刚|上次|昨天|刚给|有没有|打算|听说|据说).*")) return ADVICE;
+        if (s.matches(".*(?:讲讲|说说|解释|介绍|为什么|为何|代价|需要什么|能干什么|合适吗|有用吗|代我问|想知道|考虑|怎样|后果|好处|有没有|靠不靠谱|问问|教我|[做干]过|可不可以不|值得|刚才|刚刚|上次|昨天|刚给|打算|听说|据说).*")) return ADVICE;
         if (hunt && s.matches(".*(?:叫|让|派).{0,14}(?:打猎|猎人|狩猎).{0,8}(?:去|出城|出发|走一趟)[^，,]*[，,]看看能不能.{0,8}(?:肉|猎物|野味).*")) return HUNT;
         if (DISCUSS.matcher(s).find() && !polite) return ADVICE;
         if (s.matches(".*(?:扩城|开拓|移民|建新城|宣战|攻打|结盟|附庸|进攻|占领土地|占地|占了|然后|或者|二选一).*")) return CLARIFY;
@@ -96,6 +99,7 @@ enum PlayerGoals {
         String words = args.get(3);
         PlayerGoals goal = parse(words);
         if (goal == null) throw new IllegalArgumentException("这句话没有明确要办的事。");
+        if (goal == DIPLOMACY_REPORT) return PlayerDiplomacy.report(sim, self, words);
         if (goal == DIPLOMACY) return PlayerDiplomacy.run(sim, self, words, selected);
         if (goal == EXPAND) return PlayerExpansion.run(sim, self, words, selected);
         if (goal == CLARIFY) return "这涉及几件不同的事。请先指定一件，比如就地种田、采木，或派人到外地安家。还没有派人。";

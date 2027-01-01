@@ -11,7 +11,7 @@ import com.yumo233.worldbox.sim.SimControl;
 public final class PlayerExpansion {
     private static final String EXPANSION = "(?:扩张(?:城市|领土|领地|地盘)?|向外扩张|分(?:出)?(?:一[座个])?(?:新)?城"
             + "|(?:开|建|建立|开辟|开拓|造|盖)(?:一)?(?:座|个)?新(?:城|村|村子|城镇)|扩城|拓地|扩建城市|建(?:一)?(?:座|个)?城"
-            + "|派(?:一支)?开拓队|派(?:些|点|几个|一队)?人(?:出去|去)?(?:找(?:个|块)(?:地方|地))?(?:再)?(?:建|盖|开)(?:一)?(?:座|个)?(?:新)?(?:城|村|村子)|往外扩(?:一扩|扩|张)?(?:地盘|领土)?)";
+            + "|派(?:一支)?开拓队|(?:派|挑|安排|带)(?:出)?(?:些|点|几个|一队|一批|一拨|一些|一群)?(?:居民|人|百姓|乡亲)(?:出去|去|出城)?(?:找(?:个|块)(?:地方|地))?(?:再)?(?:建|盖|开)(?:一)?(?:座|个)?(?:新)?(?:城|村|村子)|往外扩(?:一扩|扩|张)?(?:地盘|领土)?)";
     private static final String FERTILE_LAND = "(?:最近的?)?(?:(?:一)?(?:块|片|处))?"
             + "(?:肥沃(?:的)?(?:土地|土弟|地块|地|空地)|肥地|良田|好田)";
     private static final String TAKE_FARMLAND = "(?:(?:去)?(?:抢占|占领|占下|占|开拓)" + FERTILE_LAND
@@ -20,7 +20,7 @@ public final class PlayerExpansion {
     private static final String FIND_FARMLAND = "(?:去)?(?:找|选)" + FERTILE_LAND;
     private static final Pattern ORDER = Pattern.compile(
             "(?:军师[，,：:]?)?(?:那就|就|请|你帮我|帮我|给我|替我|麻烦你?|我想要?|我要|我们要|现在|马上|立刻|先|再|接着|继续)*"
-            + "(?:(?:从|由|让)(?<mother>[^，,。！!？?；;]{1,24}?)(?:出发)?[，,]?)?"
+            + "(?:(?:从|由|让|我选)(?<mother>[^，,。！!？?；;]{1,24}?)(?:出发)?[，,]?(?:让(?:那里|城里)的居民出去)?)?"
             + "(?:去)?(?:" + EXPANSION + "(?:[，,]?" + "(?<farmlandAfter>" + TAKE_FARMLAND + "|" + FIND_FARMLAND + "))?"
             + "|(?<farmlandFirst>" + TAKE_FARMLAND + "(?:[，,]?" + EXPANSION + "|" + FARM_THERE + ")?|"
             + FIND_FARMLAND + "(?:来|去|用来)?" + EXPANSION + "))"
@@ -77,9 +77,11 @@ public final class PlayerExpansion {
 
     private static City motherCity(SimControl sim, Polity owner, String source, int selectedCityId) {
         if (source == null) return sim.city(selectedCityId > 0 ? selectedCityId : owner.capitalCityId);
-        if (SELECTED.matcher(source).matches()) return sim.city(selectedCityId);
-        if ("首都".equals(source) || "都城".equals(source) || "母城".equals(source)) return sim.city(owner.capitalCityId);
-        Matcher number = CITY_NUMBER.matcher(source);
+        String name = source.replaceFirst("^(?:咱们|我们|本国|我国|我方)的?(?=首都|都城|母城)", "")
+                .replaceFirst("^[「“](.+)[」”]$", "$1");
+        if (SELECTED.matcher(name).matches()) return sim.city(selectedCityId);
+        if ("首都".equals(name) || "都城".equals(name) || "母城".equals(name)) return sim.city(owner.capitalCityId);
+        Matcher number = CITY_NUMBER.matcher(name);
         if (number.matches()) {
             try {
                 return sim.city(Integer.parseInt(number.group(1) == null ? number.group(2) : number.group(1)));
@@ -87,7 +89,7 @@ public final class PlayerExpansion {
                 return null;
             }
         }
-        var named = sim.cities().stream().filter(city -> source.equals(city.name)).limit(2).toList();
+        var named = sim.cities().stream().filter(city -> name.equals(city.name)).limit(2).toList();
         return named.size() == 1 ? named.getFirst() : null;
     }
 }

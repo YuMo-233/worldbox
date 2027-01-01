@@ -161,6 +161,27 @@ class PlayerDiplomacyTest {
         assertEquals(0, sim.polity(south).vassalOf);
     }
 
+    @Test void envoysAndQuestionsMustRespectDirectionAndStatus() {
+        var w = world();
+        String ally = "我想和西国结个盟，你帮我去跟他们谈谈吧。";
+        String report = "西国答应跟咱们结盟了吗？";
+        assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(ally));
+        assertEquals(PlayerGoals.DIPLOMACY_REPORT, PlayerGoals.parse(report));
+        PlayerDiplomacy.run(w.sim, w.self, ally, 0);
+        assertTrue(PlayerDiplomacy.report(w.sim, w.self, report).contains("待答复"));
+        assertEquals(1, w.sim.outbox(w.self).size());
+        PlayerDiplomacy.run(w.sim, w.enemy, "接受东国的结盟来信。", 0);
+        assertTrue(PlayerDiplomacy.report(w.sim, w.self, report).contains("已和我们结盟"));
+        for (String order : List.of("劝西国称臣吧。", "派个人去西国问问，看他们愿不愿意向咱们称臣。")) {
+            var fresh = world();
+            assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(order), order);
+            PlayerDiplomacy.run(fresh.sim, fresh.self, order, 0);
+            assertEquals(MailType.VASSAL, fresh.sim.outbox(fresh.self).getFirst().type);
+        }
+        assertFalse(PlayerDiplomacy.matches("给西国写信，我们向他们称臣。"));
+        assertFalse(PlayerDiplomacy.matches("给西国写信说我们不愿结盟。"));
+    }
+
     @Test void namedHomeAndHeadcountAreBinding() {
         var world = world();
         var sim = world.sim;

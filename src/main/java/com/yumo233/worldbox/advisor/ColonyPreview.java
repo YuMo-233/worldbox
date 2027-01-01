@@ -40,7 +40,6 @@ final class ColonyPreview {
 
         List<String> blockers = new ArrayList<>();
         if (snapshot.ending() != null) blockers.add("本局已经结束");
-        if (!SimRules.allowsAutoExpand(policy)) blockers.add("守城城策禁止分城");
         int populationGap = SimRules.EXPAND_MIN_POPULATION - city.population();
         if (populationGap > 0) blockers.add("人口还差 " + populationGap + " 人");
         long foodGap = foodRequired - Math.max(0, city.food());
@@ -52,6 +51,7 @@ final class ColonyPreview {
         String floorNote = missions == null ? "（规则最低值，委托留守下限待核）" : "（含生效委托）";
         String status = blockers.isEmpty() ? "快照所列门槛已满足" : String.join("、", blockers);
         return "第 " + snapshot.day() + " 天 · " + city.name() + "（#" + cityId + "）开拓预览，当前城策为" + policy.displayName()
+                + (SimRules.allowsAutoExpand(policy) ? "" : "，可直接下令开新城")
                 + "。 已知：若达到出发门槛，预计迁出 " + migrants + " 人，母城账面余 " + populationAfter
                 + " 人，携粮 " + foodCost + "，派出护卫 " + escort + " 人。当前驻军 " + city.troops()
                 + " 人，扣除护卫后账面最多留 " + troopsAfter + " 人。"

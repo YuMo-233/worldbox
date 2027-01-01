@@ -192,7 +192,7 @@ final class ExpansionScheduler {
         for (int id : owner.cityIds) {
             City city = state.cities.get(id);
             if (city == null || city.polityId != polityId) continue;
-            String problem = dispatchBlocked(city);
+            String problem = dispatchBlocked(city, true);
             if (problem != null) {
                 reason = city.name + "：" + problem;
                 continue;
@@ -295,7 +295,7 @@ final class ExpansionScheduler {
         List<City> eligible = new ArrayList<>();
         String nearestRejection = "本国没有能分城的城市";
         for (City city : homeCities) {
-            String cityBlocked = dispatchBlocked(city);
+            String cityBlocked = dispatchBlocked(city, true);
             if (cityBlocked == null) {
                 eligible.add(city);
             } else if (city == homeCities.getFirst()) {
