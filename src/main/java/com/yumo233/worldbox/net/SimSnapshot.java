@@ -20,7 +20,10 @@ import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
@@ -78,6 +81,7 @@ public final class SimSnapshot {
      * v14：flags bit11 标记选中本国城市的库存，标记存在时末尾追加五个库存值。
      * v15：居民行的职责字节低四位保留职责，高四位携带职业。
      * v16：移除成就块。可选外观表由 flags bit12 标记并追加在包尾，旧 v16 包按编号补齐外观。
+     *       bit22 和 bit23 在外观之后追加可选的居民行动、动物详情，未携带时仍按原布局解码。
      */
     public static final int VERSION = 16;
 
@@ -85,6 +89,8 @@ public final class SimSnapshot {
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
     private static final int FLAG_SELECTED_CITY_STOCK = 1 << 11;
     private static final int FLAG_RESIDENT_APPEARANCE = 1 << 12;
+    private static final int FLAG_RESIDENT_ACTIVITY = 1 << 22;
+    private static final int FLAG_CREATURE_DETAILS = 1 << 23;
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
@@ -110,13 +116,13 @@ public final class SimSnapshot {
      */
     public static final int MAX_RESIDENTS_IN_SNAPSHOT = 256;
     /**
-     * 一份快照最多带多少头野兽的位置（v12）。野兽表自己有上限（{@code sim.creatureRosterCap}），
-     * 这里再兜一道：一头 9 字节，512 头也就 4.5KB。
+     * 一份快照最多带多少只动物。动物名册自己有上限（{@code sim.creatureRosterCap}），
+     * 这里再限制网络包的行数。
      */
     public static final int MAX_CREATURES_IN_SNAPSHOT = 512;
 
     /**
-     * 一头野兽的位置（v12，{@link #creatures()}）。
+     * 一只动物的状态和位置（{@link #creatures()}）。
      *
      * <p>为什么位置要进快照：野兽在客户端是<b>真实体</b>，而实体只在玩家 {@code ACTIVE_RADIUS}
      * 格内实体化；俯瞰整张棋盘时远处的活物在客户端根本不存在，远景就只剩空世界。这一块由服务端
@@ -124,11 +130,25 @@ public final class SimSnapshot {
      *
      * <p>只存平面坐标：模拟层本来就只有 x / z，y 由客户端按地形补。</p>
      *
-     * @param wolf 是不是狼（客户端配色用：羊 {@code #EDEDED}、狼 {@code #6E6E6E}）
+     * @param id 模拟层编号，旧包未提供时为 0
      * @param x    世界 X（格）
      * @param z    世界 Z（格）
      */
-    public record CreatureInfo(boolean wolf, float x, float z) {}
+    public record CreatureInfo(int id, CreatureSpecies species, CreatureState state, float health, float x, float z) {
+        public CreatureInfo(boolean wolf, float x, float z) {
+            this(0, wolf ? CreatureSpecies.WOLF : CreatureSpecies.SHEEP, CreatureState.IDLE,
+                    wolf ? CreatureSpecies.WOLF.maxHealth() : CreatureSpecies.SHEEP.maxHealth(), x, z);
+        }
+
+        public boolean wolf() {
+            return species == CreatureSpecies.WOLF;
+        }
+
+        private boolean hasDetails() {
+            return id != 0 || (species != CreatureSpecies.SHEEP && !wolf())
+                    || state != CreatureState.IDLE || health != species.maxHealth();
+        }
+    }
 
     /**
      * 俯瞰段每座城抽多少居民补进快照（{@code SandboxSim#boardResidentSpots}）。
@@ -296,11 +316,17 @@ public final class SimSnapshot {
      * 256 个人名每条都要占字节，包里不划算。</p>
      */
     public record ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job,
-                               ResidentAppearance appearance) {
+                               ResidentAppearance appearance, ResidentActivity activity) {
 
         public ResidentInfo {
             job = appearanceJob(ResidentDuty.fromOrdinal(duty), job);
             appearance = appearance == null ? ResidentAppearance.founder(id) : appearance;
+            activity = activity == null ? ResidentActivity.UNKNOWN : activity;
+        }
+
+        public ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job,
+                            ResidentAppearance appearance) {
+            this(id, cityId, duty, x, z, job, appearance, ResidentActivity.UNKNOWN);
         }
 
         public ResidentInfo(int id, int cityId, byte duty, float x, float z, ResidentJob job) {
@@ -1148,17 +1174,22 @@ public final class SimSnapshot {
             h = mix(h, r.duty());
             h = mix(h, r.job().ordinal());
             h = mix(h, r.appearance().packed());
+            h = mix(h, r.activity().ordinal());
         }
         // v9：快捷栏顺序变了要重发（否则用过一次栏位不动）
         h = mix(h, godRecents.size());
         for (String id : godRecents) {
             h = mix(h, id.hashCode());
         }
-        // v12：野兽点数与 64 格粗坐标进指纹 —— 多了少了、窜出 64 格要重发；精确坐标不进：
-        // 野兽每 tick 都在动，进指纹等于整包按 tick 全量重发。
+        // 动物换了、状态或血量变化就要重发。位置沿用 64 格分桶，避免每次走动都发整包。
         h = mix(h, creatures.size());
         for (CreatureInfo c : creatures) {
-            h = mix(h, (long) (c.x() / 64.0f) * 31L + (long) (c.z() / 64.0f) * 17L + (c.wolf() ? 1L : 0L));
+            h = mix(h, c.id());
+            h = mix(h, CreatureSpecies.ALL.indexOf(c.species()));
+            h = mix(h, c.state().ordinal());
+            h = mix(h, Float.floatToIntBits(c.health()));
+            h = mix(h, (long) (c.x() / 64.0f));
+            h = mix(h, (long) (c.z() / 64.0f));
         }
         if (selectedCityStock != null) {
             h = mix(h, FLAG_SELECTED_CITY_STOCK);
@@ -1219,6 +1250,8 @@ public final class SimSnapshot {
     void writeTo(DataOutput out) throws IOException {
         boolean hasResidentAppearance = residents.stream()
                 .anyMatch(resident -> resident.appearance() != ResidentAppearance.founder(resident.id()));
+        boolean hasResidentActivity = residents.stream().anyMatch(resident -> resident.activity() != ResidentActivity.UNKNOWN);
+        boolean hasCreatureDetails = creatures.stream().anyMatch(CreatureInfo::hasDetails);
         out.writeInt(MAGIC);
         writeVarInt(out, VERSION);
         writeVarInt(out, Math.toIntExact(day > Integer.MAX_VALUE ? Integer.MAX_VALUE : day));
@@ -1234,7 +1267,9 @@ public final class SimSnapshot {
                 | (panel ? 64 : 0) | (log ? 128 : 0)
                 | ((trialTime + 1) << 13) | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0)
                 | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK)
-                | (hasResidentAppearance ? FLAG_RESIDENT_APPEARANCE : 0));
+                | (hasResidentAppearance ? FLAG_RESIDENT_APPEARANCE : 0)
+                | (hasResidentActivity ? FLAG_RESIDENT_ACTIVITY : 0)
+                | (hasCreatureDetails ? FLAG_CREATURE_DETAILS : 0));
         writeVarInt(out, marchSpeed);
 
         writeVarInt(out, polities.size());
@@ -1395,6 +1430,18 @@ public final class SimSnapshot {
                 out.writeByte(resident.appearance().packed());
             }
         }
+        if (hasResidentActivity) {
+            for (ResidentInfo resident : residents) out.writeByte(resident.activity().ordinal());
+        }
+        if (hasCreatureDetails) {
+            // 与旧位置表同序，坐标继续复用旧表。物种按 CreatureSpecies.ALL 的追加顺序编号。
+            for (CreatureInfo creature : creatures) {
+                writeVarInt(out, creature.id());
+                out.writeByte(CreatureSpecies.ALL.indexOf(creature.species()));
+                out.writeByte(creature.state().ordinal());
+                out.writeFloat(creature.health());
+            }
+        }
     }
 
 
@@ -1426,7 +1473,7 @@ public final class SimSnapshot {
             throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
         }
         int version = readVarInt(in);
-        // 快照仅接受当前布局版本。此版本包尾的可选字段以 flags 位标记。
+        // v17 追加在包尾。v16 的基础行布局和外观表仍可读取。
         if (version != VERSION) {
             throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
         }
@@ -1653,6 +1700,33 @@ public final class SimSnapshot {
                     residents.set(i, new ResidentInfo(resident.id(), resident.cityId(), resident.duty(),
                             resident.x(), resident.z(), resident.job(), appearance));
                 }
+            }
+        }
+        if ((flags & FLAG_RESIDENT_ACTIVITY) != 0) {
+            for (int i = 0; i < residentCount; i++) {
+                ResidentActivity activity = ResidentActivity.decode(in.readUnsignedByte());
+                if (i < residentKeep) {
+                    ResidentInfo r = residents.get(i);
+                    residents.set(i, new ResidentInfo(r.id(), r.cityId(), r.duty(), r.x(), r.z(), r.job(),
+                            r.appearance(), activity));
+                }
+            }
+        }
+
+        if ((flags & FLAG_CREATURE_DETAILS) != 0) {
+            CreatureState[] states = CreatureState.values();
+            for (int i = 0; i < creatureCount; i++) {
+                CreatureInfo position = creatures.get(i);
+                int id = readVarInt(in);
+                int speciesIndex = in.readUnsignedByte();
+                int stateIndex = in.readUnsignedByte();
+                float health = in.readFloat();
+                if (id < 0 || speciesIndex >= CreatureSpecies.ALL.size() || stateIndex >= states.length
+                        || !Float.isFinite(health) || health < 0.0f) {
+                    throw new IllegalArgumentException("worldbox 快照动物详情无效: " + i);
+                }
+                creatures.set(i, new CreatureInfo(id, CreatureSpecies.ALL.get(speciesIndex), states[stateIndex],
+                        health, position.x(), position.z()));
             }
         }
 

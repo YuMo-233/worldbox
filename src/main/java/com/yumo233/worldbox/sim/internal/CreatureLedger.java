@@ -177,8 +177,22 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return List.copyOf(byId.values());
     }
 
-    /** 位置和名册变更，用于复用服务端的野兽点表。 */
+    /** 名册、模拟位置、状态或血量变化时递增，用于复用服务端的动物样本。 */
     public long sampleVersion() { return sampleVersion; }
+
+    void setState(Creature creature, CreatureState state) {
+        if (creature.state != state) {
+            creature.state = state;
+            sampleVersion++;
+        }
+    }
+
+    public void setHealth(Creature creature, float health) {
+        if (creature.health != health) {
+            creature.health = health;
+            sampleVersion++;
+        }
+    }
 
     /** 按编号查；没有返回 {@code null}。 */
     public Creature byId(int id) {
@@ -305,8 +319,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     /**
      * 同上，但只收 {@code accept} 认的活物（{@code null} = 全收）。
      *
-     * <p>筛选必须发生在<b>名额截断之前</b>：发给客户端的快照只画羊和狼，而袭城事件会往同一张
-     * 名册里塞强盗。名额先被强盗吃掉再筛，画面上就会少羊少狼（读数看着像「野兽没了」）。</p>
+     * <p>筛选发生在名额截断之前，保证被过滤的物种不会占用名额。</p>
      */
     public List<CreatureSpot> activeSpots(Collection<SandboxSim.Spot> centers, double radius, int limit,
                                           java.util.function.Predicate<Creature> accept) {
@@ -434,7 +447,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private void decide(SandboxSim sim, Creature creature, long tickIndex, WildlifeEcology ecology) {
         if (creature.species.raider()) {
             // 强盗不听候选表：它只有一个任务——朝目标城走。
-            creature.state = creature.targetCityId > 0 ? CreatureState.MARCH : CreatureState.WANDER;
+            setState(creature, creature.targetCityId > 0 ? CreatureState.MARCH : CreatureState.WANDER);
             return;
         }
         if (creature.state == CreatureState.MARCH) {
@@ -465,11 +478,11 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         switch (pick) {
             case "HUNT" -> {
                 if (prey != null) {
-                    creature.state = CreatureState.HUNT;
+                    setState(creature, CreatureState.HUNT);
                     creature.targetCreatureId = prey.id;
                     creature.targetCityId = 0;
                 } else if (residentNear != null) {
-                    creature.state = CreatureState.HUNT;
+                    setState(creature, CreatureState.HUNT);
                     creature.targetCreatureId = 0;
                     creature.targetCityId = residentNear.resident().cityId;
                 } else {
@@ -477,13 +490,13 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                 }
             }
             case "FLEE" -> {
-                creature.state = CreatureState.FLEE;
+                setState(creature, CreatureState.FLEE);
                 creature.targetCreatureId = 0;
                 creature.targetCityId = 0;
             }
             case "WANDER" -> setWander(sim, creature, tickIndex);
             default -> {
-                creature.state = CreatureState.IDLE;
+                setState(creature, CreatureState.IDLE);
                 creature.targetCreatureId = 0;
                 creature.targetCityId = 0;
             }
@@ -491,7 +504,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     }
 
     private void setWander(SandboxSim sim, Creature creature, long tickIndex) {
-        creature.state = CreatureState.WANDER;
+        setState(creature, CreatureState.WANDER);
         creature.targetCreatureId = 0;
         creature.targetCityId = 0;
         creature.heading = SimRandom.unit(sim.seed(), creature.id, PURPOSE_WANDER,
@@ -659,14 +672,14 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         if (creature.targetCreatureId > 0 && creature.state == CreatureState.HUNT) {
             Creature prey = byId.get(creature.targetCreatureId);
             if (prey != null && withinReach(creature, prey.x, prey.z)) {
-                prey.health = SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE);
+                setHealth(prey, SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE));
                 if (prey.isDead()) {
                     // 死因走语言键（item 372）：捕食物种名由 zh_cn / en_us 翻译，别把 species.key()
                     // 直接拼进中文串（那样中文界面里会冒出「被wolf吃掉」这种中英混排）。
                     String cause = "worldbox.log.cause.eaten_by." + creature.species.key();
                     remove(prey.id, cause);
-                    creature.health = Math.min(creature.species.maxHealth(),
-                            creature.health + SimRules.CREATURE_HIT_DAMAGE);
+                    setHealth(creature, Math.min(creature.species.maxHealth(),
+                            creature.health + SimRules.CREATURE_HIT_DAMAGE));
                     sim.emitCreatureKilled(prey, cause, creature.x, creature.z);
                     creature.targetCreatureId = 0;
                 }
@@ -694,7 +707,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         if (city == null || city.troops <= 0) {
             return;
         }
-        creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
+        setHealth(creature, SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE));
         if (creature.isDead()) {
             sim.emitCreatureKilled(creature, "worldbox.log.cause.soldier", city.x, city.z);
             sim.killSoldier(city.id);
@@ -841,7 +854,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             if (bandit == null) {
                 break;
             }
-            bandit.state = CreatureState.MARCH;
+            setState(bandit, CreatureState.MARCH);
             bandit.targetCityId = city.id;
             spawned++;
         }
@@ -936,7 +949,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                 continue;
             }
             if (city.troops > 0) {
-                creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
+                setHealth(creature, SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE));
             }
             if (creature.isDead()) {
                 sim.emitCreatureKilled(creature, "worldbox.log.cause.garrison", city.x, city.z);

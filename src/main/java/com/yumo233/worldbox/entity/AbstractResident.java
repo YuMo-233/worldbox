@@ -4,6 +4,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
@@ -74,11 +75,14 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     boolean lostFooting() { return lostFooting; }
 
     // 仅短时动作使用实体事件，未旁观的客户端无需补播。
+    private static final int MEAL_TICKS = 28;
     private static final byte MEAL = -61, WORK = -62;
     private int mealStart = -100, workStart = -100;
 
     void gesture(boolean eating) {
-        level().broadcastEntityEvent(this, eating ? MEAL : WORK);
+        byte event = eating ? MEAL : WORK;
+        handleEntityEvent(event);
+        level().broadcastEntityEvent(this, event);
     }
 
     @Override public void handleEntityEvent(byte event) {
@@ -118,6 +122,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     /** 短时施工状态，只同步给客户端渲染，不写入居民存档或模拟库存。 */
     private static final EntityDataAccessor<Integer> DATA_CONSTRUCTION_BLOCK =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Byte> DATA_ACTIVITY =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.BYTE);
 
     protected AbstractResident(EntityType<? extends AbstractResident> type, Level level) {
         super(type, level);
@@ -154,7 +160,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
      */
     @Override
     protected void registerGoals() {
-        this.goalSelector.addGoal(0, new ResidentBehaviourGoal(this));
+        behaviour = new ResidentBehaviourGoal(this);
+        this.goalSelector.addGoal(0, behaviour);
         this.goalSelector.addGoal(1, new OpenDoorGoal(this, true) {
             @Override
             public boolean canUse() {
@@ -175,6 +182,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         builder.define(DATA_CONSTRUCTION_BLOCK, 0);
         builder.define(DATA_OUTFIT, 0);
         builder.define(DATA_APPEARANCE, 0);
+        builder.define(DATA_ACTIVITY, (byte) ResidentActivity.RESTING.ordinal());
     }
 
     @Override
@@ -392,8 +400,40 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     /** 行为层是否正握着位移目标：{@code setSimDestination} 置位、{@code clearSimDestination} 清零。 */
     private boolean dailyRoutine;
+    private ResidentBehaviourGoal behaviour;
     private int restingUntil;
     private boolean fleeing;
+    private ResidentActivity travelActivity = ResidentActivity.WANDERING;
+
+    public ResidentActivity getActivity() {
+        return ResidentActivity.decode(entityData.get(DATA_ACTIVITY));
+    }
+
+    @Override
+    protected void customServerAiStep() {
+        super.customServerAiStep();
+        entityData.set(DATA_ACTIVITY, (byte) currentActivity().ordinal());
+    }
+
+    private ResidentActivity currentActivity() {
+        if (isSleeping()) return ResidentActivity.SLEEPING;
+        if (!onSiteDuty() && hasSimTask() && travelActivity == ResidentActivity.FLEEING) return ResidentActivity.FLEEING;
+        if (getTarget() != null && getTarget().isAlive()) return ResidentActivity.FIGHTING;
+        if (mealAge(tickCount) < MEAL_TICKS && mealStart >= workStart) return ResidentActivity.EATING;
+        if (onSiteDuty()) {
+            return switch (entityData.get(DATA_CONSTRUCTION_BLOCK)) {
+                case -1 -> ResidentActivity.WOODCUTTING;
+                case -2 -> ResidentActivity.MINING;
+                case 0 -> workAge(tickCount) < 18 ? ResidentActivity.BUILDING : ResidentActivity.WORKING;
+                default -> ConstructionCrewRules.arrived(getX() - constructionFoot.getX() - 0.5,
+                        getY() - constructionFoot.getY(), getZ() - constructionFoot.getZ() - 0.5)
+                        ? ResidentActivity.BUILDING : ResidentActivity.CARRYING;
+            };
+        }
+        ResidentActivity work = behaviour == null ? null : behaviour.workActivity();
+        if (work != null) return work;
+        return hasSimTask() ? travelActivity : ResidentActivity.RESTING;
+    }
 
     void dailyRoutine(boolean enabled) { dailyRoutine = enabled; }
 
@@ -443,8 +483,13 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     public void setSimDestination(double x, double z, java.util.List<SimControl.Point> path, double speed) {
+        setSimDestination(x, z, speed, ResidentActivity.WANDERING);
+    }
+
+    void setSimDestination(double x, double z, double speed, ResidentActivity activity) {
         if (constructionFoot != null) return;
         fleeing = speed > 1.2;
+        travelActivity = activity;
         walkTo(x, z, speed);
         behaviourDriving = hasSimTarget();
     }
@@ -452,6 +497,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     void setWorkDestination(BlockPos feet) {
         if (constructionFoot != null) return;
         fleeing = false;
+        travelActivity = ResidentActivity.SEEKING_WORK;
         setSimTarget(feet);
         behaviourDriving = hasSimTarget();
     }
@@ -459,6 +505,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     @Override
     public void setSimFacing(float yaw) {
         if (constructionFoot != null) return;
+        travelActivity = ResidentActivity.RESTING;
         behaviourDriving = true;
         setSimTarget(getX(), getZ(), yaw);
     }

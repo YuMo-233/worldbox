@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.client.render;
 
+import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.List;
 import java.util.function.LongConsumer;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -11,6 +13,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 
 import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.net.TreeSitesPayload;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 
 /**
  * 客户端手里的真实树位置表（Item 332）。
@@ -29,6 +32,11 @@ public final class TreeSiteStore {
     private static int version;
     private static int resetVersion;
     private static final Long2IntOpenHashMap RENDER_VERSIONS = new Long2IntOpenHashMap();
+    private static final Long2ObjectOpenHashMap<List<SurfaceOre.Site>> ORES_BY_CHUNK = new Long2ObjectOpenHashMap<>();
+    private static final Long2ObjectOpenHashMap<List<SurfaceOre.Site>> ORES_BY_REGION = new Long2ObjectOpenHashMap<>();
+    private static final Long2IntOpenHashMap ORE_VERSIONS = new Long2IntOpenHashMap();
+    private static int oreVersion;
+    private static int oreResetVersion;
     private static int renderVersion;
     private static long boardId;
 
@@ -43,6 +51,9 @@ public final class TreeSiteStore {
         TreeSitesPayload.ChunkSites update;
         while ((update = TreeSitesInbox.poll()) != null) {
             long chunk = pack(update.x(), update.z());
+            long region = pack(update.x() >> ForestPreview.REGION_CHUNK_SHIFT,
+                    update.z() >> ForestPreview.REGION_CHUNK_SHIFT);
+            updateOres(chunk, region, update.ores());
             boolean scanned = SCANNED_CHUNKS.containsKey(chunk);
             BitSet previous = SITES_BY_CHUNK.get(chunk);
             BitSet replacement = update.bits();
@@ -52,8 +63,7 @@ public final class TreeSiteStore {
             SCANNED_CHUNKS.put(chunk, ++version);
             // 首次扫描的空区块也会删掉该区块的预览。
             renderVersion = version;
-            RENDER_VERSIONS.put(pack(update.x() >> ForestPreview.REGION_CHUNK_SHIFT,
-                    update.z() >> ForestPreview.REGION_CHUNK_SHIFT), version);
+            RENDER_VERSIONS.put(region, version);
             if (previous != null) count -= previous.cardinality();
             if (replacement.isEmpty()) {
                 SITES_BY_CHUNK.remove(chunk);
@@ -62,6 +72,47 @@ public final class TreeSiteStore {
                 count += replacement.cardinality();
             }
         }
+    }
+
+    private static void updateOres(long chunk, long region, List<SurfaceOre.Site> ores) {
+        if (ores.equals(ORES_BY_CHUNK.getOrDefault(chunk, List.of()))) return;
+        if (ores.isEmpty()) ORES_BY_CHUNK.remove(chunk);
+        else ORES_BY_CHUNK.put(chunk, ores);
+        ORE_VERSIONS.put(region, ++oreVersion);
+        ORES_BY_REGION.remove(region);
+    }
+
+    public static int oreVersion(int regionX, int regionZ) {
+        return Math.max(oreResetVersion, ORE_VERSIONS.get(pack(regionX, regionZ)));
+    }
+
+    public static SurfaceOre.Site oreAt(int x, int z) {
+        var sites = ORES_BY_CHUNK.get(pack(x >> CHUNK_SHIFT, z >> CHUNK_SHIFT));
+        if (sites != null) for (var site : sites) {
+            if (site.x() == x && site.z() == z) return site;
+        }
+        return null;
+    }
+
+    static List<SurfaceOre.Site> oresInRegion(int regionX, int regionZ) {
+        long region = pack(regionX, regionZ);
+        if (!ORE_VERSIONS.containsKey(region)) return List.of();
+        List<SurfaceOre.Site> cached = ORES_BY_REGION.get(region);
+        if (cached != null) return cached;
+
+        int chunkSide = 1 << ForestPreview.REGION_CHUNK_SHIFT;
+        int baseX = regionX << ForestPreview.REGION_CHUNK_SHIFT;
+        int baseZ = regionZ << ForestPreview.REGION_CHUNK_SHIFT;
+        List<SurfaceOre.Site> ores = new ArrayList<>();
+        for (int dx = 0; dx < chunkSide; dx++) {
+            for (int dz = 0; dz < chunkSide; dz++) {
+                List<SurfaceOre.Site> chunk = ORES_BY_CHUNK.get(pack(baseX + dx, baseZ + dz));
+                if (chunk != null) ores.addAll(chunk);
+            }
+        }
+        List<SurfaceOre.Site> snapshot = List.copyOf(ores);
+        ORES_BY_REGION.put(region, snapshot);
+        return snapshot;
     }
 
     static int renderVersion() {
@@ -140,6 +191,10 @@ public final class TreeSiteStore {
         SITES_BY_CHUNK.clear();
         SCANNED_CHUNKS.clear();
         RENDER_VERSIONS.clear();
+        ORES_BY_CHUNK.clear();
+        ORES_BY_REGION.clear();
+        ORE_VERSIONS.clear();
+        oreResetVersion = ++oreVersion;
         count = 0;
         resetVersion = version;
         renderVersion = version;

@@ -51,29 +51,6 @@ public enum ResidentWorkPose {
                 || entity.isFallFlying() || entity.isUsingItem();
     }
 
-    /** 详情卡跟随实际工具及动作时间，不从职业猜测当前工作。 */
-    public static String activity(AbstractResident entity) {
-        if (isBlocked(entity)) return null;
-        float meal = entity.mealAge(entity.tickCount);
-        float work = entity.workAge(entity.tickCount);
-        if (meal >= 0 && meal < 28 && (work < 0 || meal <= work)) return "eating";
-        ItemStack held = entity.getMainHandItem();
-        ResidentWorkPose pose = forTask(entity.getJob(), held);
-        if (!entity.getConstructionHeldState().isAir()) return pose.active(work) ? "building" : "carrying";
-        if (!pose.active(work) && held.isEmpty()) return null;
-        return switch (pose) {
-            case HUNT -> "hunting";
-            case FARM -> "farming";
-            case BUILD -> "building";
-            case CHOP -> "woodcutting";
-            case MINE -> "mining";
-            case COOK -> "cooking";
-            case CAST -> "casting";
-            case PLAY -> "playing";
-            case NONE -> null;
-        };
-    }
-
     boolean active(float age) {
         return age >= 0 && age < ticks;
     }

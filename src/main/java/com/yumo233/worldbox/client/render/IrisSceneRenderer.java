@@ -2,12 +2,16 @@ package com.yumo233.worldbox.client.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -19,7 +23,7 @@ import org.joml.Vector4f;
 
 import java.util.function.Consumer;
 
-/** 在主世界通道提交已有图集几何，沿用当前场景的实体程序和深度。 */
+/** 在主世界通道提交已有图集几何，俯瞰精灵只写颜色。 */
 public final class IrisSceneRenderer {
     private static final ResourceLocation WHITE = ResourceLocation.withDefaultNamespace("textures/misc/white.png");
     private static final int SKY_LIGHT = LightTexture.pack(0, 15);
@@ -27,10 +31,12 @@ public final class IrisSceneRenderer {
     private final MultiBufferSource.BufferSource buffers;
     private final Matrix4f clipMatrix;
     private final Vector4f clip = new Vector4f();
+    private final boolean overlay;
     final Vec3 camera;
 
     private IrisSceneRenderer(MultiBufferSource.BufferSource buffers, RenderLevelStageEvent event) {
         this.buffers = buffers;
+        this.overlay = ViewPhase.overview(Minecraft.getInstance());
         this.camera = event.getCamera().getPosition();
         this.clipMatrix = new Matrix4f(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
     }
@@ -38,10 +44,16 @@ public final class IrisSceneRenderer {
     public static void draw(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) return;
-        draw(event, scene -> {
-            FarSpriteRenderer.frameWithIris(event, scene);
-            ResidentRenderer.frameWithIris(event, scene);
-        });
+        boolean overlay = ViewPhase.overview(minecraft);
+        if (overlay) RenderSystem.disableDepthTest();
+        try {
+            draw(event, scene -> {
+                FarSpriteRenderer.frameWithIris(event, scene);
+                ResidentRenderer.frameWithIris(event, scene);
+            });
+        } finally {
+            if (overlay) RenderSystem.enableDepthTest();
+        }
     }
 
     static void drawGrowth(RenderLevelStageEvent event, FarGeometry geometry,
@@ -74,7 +86,25 @@ public final class IrisSceneRenderer {
     }
 
     VertexConsumer cutout(ResourceLocation texture) {
-        return buffers.getBuffer(RenderType.entityCutoutNoCull(texture, false));
+        return buffers.getBuffer(overlay ? overlayType(texture) : RenderType.entityCutoutNoCull(texture, false));
+    }
+
+    // 动态皮肤图集会被回收，不能长期持有所有历史纹理。
+    private static final java.util.Map<ResourceLocation, RenderType> OVERLAYS = new java.util.LinkedHashMap<>();
+
+    private static RenderType overlayType(ResourceLocation texture) {
+        if (OVERLAYS.size() >= 256 && !OVERLAYS.containsKey(texture)) OVERLAYS.clear();
+        return OVERLAYS.computeIfAbsent(texture, id -> RenderType.create("worldbox_map_cutout",
+                DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS, 8192, false, false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RenderStateShard.RENDERTYPE_ENTITY_CUTOUT_NO_CULL_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(id, false, false))
+                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .setOverlayState(RenderStateShard.OVERLAY)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setDepthTestState(RenderStateShard.NO_DEPTH_TEST)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .createCompositeState(false)));
     }
 
     VertexConsumer markers() {

@@ -6,6 +6,13 @@ import org.joml.Matrix4f;
 public enum ResidentPresentation {
     ENTITIES, SPRITES, HIDDEN;
 
+    // 只放大纸片的局部顶点，屏幕最小尺寸和自然比例都乘同一倍率。
+    static final float SPRITE_SCALE = 1.5f;
+
+    static float pixelSize() {
+        return ResidentRenderer.PERSON_HEIGHT * SPRITE_SCALE / 21;
+    }
+
     static ResidentPresentation choose(boolean enabled, boolean overview, boolean ready) {
         if (!enabled) return HIDDEN;
         return overview && ready ? SPRITES : ENTITIES;
@@ -15,7 +22,7 @@ public enum ResidentPresentation {
         return this == ENTITIES && tracked && !retired;
     }
 
-    /** 反解地图着色器的屏幕采样。XY 跟随地图，Z 沿用俯视画布深度，避免山后的居民透出。 */
+    /** XY 反解地图着色器的屏幕采样，Z 只参与视锥裁剪。 */
     public static Matrix4f mapView(float x, float y, float z, float cos, float sin, float scale, float shift) {
         float up = 1.0f / scale;
         return new Matrix4f()

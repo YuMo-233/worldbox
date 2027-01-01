@@ -602,9 +602,9 @@ public final class SandboxInputHandler {
             select(SimSnapshot.SELECT_NONE, 0);
             return true;
         }
-        if (individual != null && individual.distantWolf() != null) {
+        if (individual != null && individual.creature() != null) {
             select(SimSnapshot.SELECT_NONE, 0);
-            IndividualSelection.selectSpecies(minecraft.level, individual.distantWolf(), individual.site());
+            IndividualSelection.select(minecraft.level, individual.creature(), individual.site());
             return true;
         }
         if (individual != null && individual.entity() != null) {

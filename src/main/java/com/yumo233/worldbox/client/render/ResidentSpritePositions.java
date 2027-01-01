@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** One position source for resident paper sprites and the far zoom dots. */
 final class ResidentSpritePositions {
-    private static final float FEET_LIFT = 0.03f;
+    static final float FEET_LIFT = 0.03f;
     private static final float MAX_DAY_STEP = 2.01f;
     private static final float MAX_PACKET_STEP = 1.5f;
     private static final float MAX_LIVE_TICK_STEP = 2.0f;
@@ -129,8 +129,7 @@ final class ResidentSpritePositions {
                             : Math.max(0.05f, Math.min(0.15f, seconds - old.movedAt));
                     path = SpriteMotion.observe(old.path, target, running ? seconds : old.path.endAt(),
                             running ? duration : 0, days == 1 ? MAX_DAY_STEP : MAX_PACKET_STEP,
-                            (from, to) -> SpriteMotion.followsGround(from, to, FarTerrainClient::surfaceYAt,
-                                    FarTerrainClient.seaLevel()));
+                            ResidentSpritePositions::followsGround);
                     if (path == old.path) movedAt = old.movedAt;
                     if (path != old.path && path.start().equals(path.end())) ResidentSprites.forget(resident.id());
                 } else {
@@ -158,13 +157,20 @@ final class ResidentSpritePositions {
             if (!(entity instanceof AbstractResident resident) || resident.isRemoved()) continue;
             if (scene && !identities.eligible(resident.getId())) continue;
             int id = resident.getResidentId() > 0 ? resident.getResidentId() : -resident.getId();
-            SpriteMotion.Point end = feet(resident.position());
-            SpriteMotion.Point start = feet(resident.getPosition(0.0f));
-            SpriteMotion.Path path = start.distanceXZ(end) > MAX_LIVE_TICK_STEP || Math.abs(start.y() - end.y()) > 2
-                    ? SpriteMotion.Path.still(end) : SpriteMotion.Path.step(start, end, 0, 1);
-            found.putIfAbsent(id, new Live(resident, path));
+            found.putIfAbsent(id, new Live(resident, livePath(resident)));
         }
         if (!found.equals(live)) live = found;
+    }
+
+    static boolean followsGround(SpriteMotion.Point from, SpriteMotion.Point to) {
+        return SpriteMotion.followsGround(from, to, FarTerrainClient::surfaceYAt, FarTerrainClient.seaLevel());
+    }
+
+    static SpriteMotion.Path livePath(net.minecraft.world.entity.Entity entity) {
+        SpriteMotion.Point end = feet(entity.position());
+        SpriteMotion.Point start = feet(entity.getPosition(0.0f));
+        return start.distanceXZ(end) > MAX_LIVE_TICK_STEP || Math.abs(start.y() - end.y()) > 2
+                ? SpriteMotion.Path.still(end) : SpriteMotion.Path.step(start, end, 0, 1);
     }
 
     private static SpriteMotion.Point feet(Vec3 point) {

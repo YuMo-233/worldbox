@@ -2,10 +2,13 @@ package com.yumo233.worldbox.client.render;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -19,6 +22,7 @@ import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.net.TreeSitesPayload;
 import com.yumo233.worldbox.net.TreeSitesPayload.ChunkSites;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 class TreeSiteStoreTest {
@@ -90,6 +94,46 @@ class TreeSiteStoreTest {
         apply(1, chunk(0, 0), chunk(1, 0));
         assertTrue(TreeSiteStore.regionVersion(0, 0) > region0);
         assertEquals(region1, TreeSiteStore.regionVersion(1, 0));
+    }
+
+    @Test
+    void replacesOresAtTrueHeightWithoutInvalidatingForestOrOtherRegions() {
+        var coal = new SurfaceOre.Site(4, 77, 5, SurfaceOre.COAL);
+        var copper = new SurfaceOre.Site(256, 42, 1, SurfaceOre.COPPER);
+        var emerald = new SurfaceOre.Site(4, 76, 5, SurfaceOre.EMERALD);
+        var forest = chunk(0, 0, site(5, 6)).bits();
+        apply(1, new ChunkSites(0, 0, forest, List.of(coal)),
+                new ChunkSites(16, 0, new BitSet(), List.of(copper)));
+        int forestRevision = TreeSiteStore.regionVersion(0, 0);
+        int oreRevision = TreeSiteStore.oreVersion(0, 0);
+        int otherRegion = TreeSiteStore.oreVersion(1, 0);
+        assertEquals(List.of(coal), TreeSiteStore.oresInRegion(0, 0));
+        assertEquals(List.of(copper), TreeSiteStore.oresInRegion(1, 0));
+        assertEquals(copper, TreeSiteStore.oreAt(256, 1));
+        assertNull(TreeSiteStore.oreAt(255, 1));
+        assertEquals(coal, TreeSiteStore.oreAt(4, 5));
+        var cached = TreeSiteStore.oresInRegion(0, 0);
+        apply(1, new ChunkSites(0, 0, forest, List.of(coal)));
+        assertEquals(oreRevision, TreeSiteStore.oreVersion(0, 0));
+        assertSame(cached, TreeSiteStore.oresInRegion(0, 0));
+
+        apply(1, new ChunkSites(0, 0, forest));
+        assertEquals(List.of(), TreeSiteStore.oresInRegion(0, 0));
+        assertNull(TreeSiteStore.oreAt(4, 5));
+        assertTrue(TreeSiteStore.oreVersion(0, 0) > oreRevision);
+        apply(1, new ChunkSites(0, 0, forest, List.of(emerald)));
+        assertEquals(List.of(emerald), TreeSiteStore.oresInRegion(0, 0));
+        assertEquals(emerald, TreeSiteStore.oreAt(4, 5));
+        assertEquals(forestRevision, TreeSiteStore.regionVersion(0, 0));
+        assertEquals(otherRegion, TreeSiteStore.oreVersion(1, 0));
+
+        int revisionBeforeReset = TreeSiteStore.oreVersion(1, 0);
+        assertTrue(TreeSitesInbox.acceptBoard(2));
+        TreeSitesInbox.offer(new TreeSitesPayload(1, List.of(new ChunkSites(0, 0, forest, List.of(coal)))));
+        TreeSiteStore.poll();
+        assertEquals(List.of(), TreeSiteStore.oresInRegion(0, 0));
+        assertEquals(List.of(), TreeSiteStore.oresInRegion(1, 0));
+        assertTrue(TreeSiteStore.oreVersion(1, 0) > revisionBeforeReset);
     }
 
     @Test

@@ -18,7 +18,6 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
@@ -419,16 +418,14 @@ public final class SimSyncService {
         if (sim == null) {
             return List.of();
         }
-        // 快照只给客户端画羊和狼：先筛物种，再让名额生效（强盗是袭城生成的，不算常驻种群）
         List<SimControl.CreaturePin> spots = sim.creaturePins(
-                species -> species == CreatureSpecies.SHEEP || species == CreatureSpecies.WOLF,
-                0.0d, 0.0d, Double.MAX_VALUE, SimSnapshot.MAX_CREATURES_IN_SNAPSHOT);
+                species -> true, 0.0d, 0.0d, Double.MAX_VALUE, SimSnapshot.MAX_CREATURES_IN_SNAPSHOT);
         if (spots.isEmpty()) {
             return List.of();
         }
         List<SimSnapshot.CreatureInfo> out = new ArrayList<>(spots.size());
         for (SimControl.CreaturePin spot : spots) {
-            out.add(new SimSnapshot.CreatureInfo(spot.species() == CreatureSpecies.WOLF,
+            out.add(new SimSnapshot.CreatureInfo(spot.id(), spot.species(), spot.state(), spot.health(),
                     (float) spot.x(), (float) spot.z()));
         }
         return List.copyOf(out);
@@ -456,7 +453,7 @@ public final class SimSyncService {
         List<SimSnapshot.ResidentInfo> out = new ArrayList<>(spots.size());
         for (SimControl.ResidentPin spot : spots) {
             out.add(new SimSnapshot.ResidentInfo(spot.residentId(), spot.cityId(),
-                    (byte) spot.duty().ordinal(), (float) spot.x(), (float) spot.z(), spot.job(), spot.appearance()));
+                    (byte) spot.duty().ordinal(), (float) spot.x(), (float) spot.z(), spot.job(), spot.appearance(), spot.activity()));
         }
         return List.copyOf(out);
     }

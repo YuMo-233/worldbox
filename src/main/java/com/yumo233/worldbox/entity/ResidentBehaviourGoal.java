@@ -1,11 +1,10 @@
 package com.yumo233.worldbox.entity;
 
-import java.util.List;
-
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
@@ -250,7 +249,7 @@ public class ResidentBehaviourGoal extends Goal {
             case GO_HOME -> {
                 if (city != null) {
                     SimControl.Point home = home(sim, city);
-                    goTo(home.x(), home.z(), WALK_SPEED);
+                    goTo(home.x(), home.z(), WALK_SPEED, ResidentActivity.GOING_HOME);
                 }
             }
             case SEEK_WORK -> {
@@ -261,14 +260,14 @@ public class ResidentBehaviourGoal extends Goal {
                         work = ResidentWork.start(level, resident, sim, city, lookout, nowTick, random);
                     } else {
                         var station = station(sim.workAnchor(city));
-                        goTo(station.x(), station.z(), WALK_SPEED);
+                        goTo(station.x(), station.z(), WALK_SPEED, ResidentActivity.SEEKING_WORK);
                     }
                 }
             }
             case EAT -> {
                 if (city != null) {
                     destination = station(sim.foodAnchor(city));
-                    goTo(destination.x(), destination.z(), WALK_SPEED);
+                    goTo(destination.x(), destination.z(), WALK_SPEED, ResidentActivity.SEEKING_FOOD);
                 }
             }
             case FLEE -> flee(threat, random);
@@ -350,7 +349,7 @@ public class ResidentBehaviourGoal extends Goal {
         }
         double tx = this.resident.getX() + awayX / len * FLEE_DISTANCE;
         double tz = this.resident.getZ() + awayZ / len * FLEE_DISTANCE;
-        goTo(tx, tz, FLEE_SPEED);
+        goTo(tx, tz, FLEE_SPEED, ResidentActivity.FLEEING);
     }
 
     @Nullable
@@ -387,7 +386,7 @@ public class ResidentBehaviourGoal extends Goal {
         if (resident.getJob() != ResidentJob.CHILD && this.brain.shouldStep(nowTick, random)) {
             double tx = this.resident.getX() + this.brain.pendingDx();
             double tz = this.resident.getZ() + this.brain.pendingDz();
-            goTo(tx, tz, WALK_SPEED);
+            goTo(tx, tz, WALK_SPEED, ResidentActivity.WANDERING);
             this.brain.consumeMove();
         }
     }
@@ -398,12 +397,17 @@ public class ResidentBehaviourGoal extends Goal {
         double dist = 2.0 + random.nextDouble() * Config.IDLE_MOVE_MAX_DISTANCE.get();
         double tx = this.resident.getX() + Math.cos(angle) * dist;
         double tz = this.resident.getZ() + Math.sin(angle) * dist;
-        goTo(tx, tz, WALK_SPEED);
+        goTo(tx, tz, WALK_SPEED, ResidentActivity.WANDERING);
     }
 
-    private void goTo(double x, double z, double speed) {
-        resident.setSimDestination(x, z, List.of(), speed);
+    private void goTo(double x, double z, double speed, ResidentActivity activity) {
+        resident.setSimDestination(x, z, speed, activity);
         travelling = resident.hasSimTask();
+    }
+
+    @Nullable
+    ResidentActivity workActivity() {
+        return work == null ? null : work.activity();
     }
 
     /** 当前行为（诊断 / 测试用）。 */

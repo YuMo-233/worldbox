@@ -17,6 +17,10 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimRules;
@@ -597,6 +601,32 @@ class SimSnapshotTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> SimSnapshot.decode(v11));
         assertTrue(e.getMessage().contains("版本不支持"), "应说明是版本不对：" + e.getMessage());
+    }
+
+    @Test
+    void trialTimeAppearanceActivityAndCreatureDetailsCoexist() {
+        var appearance = ResidentAppearance.of(ResidentAppearance.HairStyle.CURLY, ResidentAppearance.HairColor.COPPER);
+        int id = 1;
+        while (ResidentAppearance.founder(id) == appearance) id++;
+        var resident = new SimSnapshot.ResidentInfo(id, 1, (byte) 0, 3, 4,
+                ResidentJob.FARMER, appearance, ResidentActivity.FARMING);
+        var animal = new SimSnapshot.CreatureInfo(137, CreatureSpecies.BOAR, CreatureState.FLEE, 3.5f, 4, 5);
+        var board = withResidents(List.of(resident)).withCreatures(List.of(animal)).withTrialTime(300);
+        var decoded = SimSnapshot.decode(board.encode());
+        assertEquals(300, decoded.trialTime());
+        assertEquals(List.of(resident), decoded.residents());
+        assertEquals(List.of(animal), decoded.creatures());
+        assertArrayEquals(board.encode(), decoded.encode());
+    }
+
+    @Test
+    void residentActivityRoundTripsAndChangesSignature() {
+        var resting = new SimSnapshot.ResidentInfo(1, 1, (byte) 0, 1, 2, ResidentJob.CHILD, null, ResidentActivity.RESTING);
+        var playing = new SimSnapshot.ResidentInfo(1, 1, (byte) 0, 1, 2, ResidentJob.CHILD, null, ResidentActivity.PLAYING);
+        var unknown = new SimSnapshot.ResidentInfo(2, 1, (byte) 0, 3, 4, ResidentJob.FARMER);
+        SimSnapshot snapshot = withResidents(List.of(playing, unknown));
+        assertEquals(List.of(playing, unknown), SimSnapshot.decode(snapshot.encode()).residents());
+        assertNotEquals(withResidents(List.of(resting, unknown)).signature(), snapshot.signature());
     }
 
     /**

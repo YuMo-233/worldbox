@@ -30,6 +30,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.IrisCompat;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
@@ -45,11 +46,10 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import org.joml.Vector3f;
 
 /**
- * 沙盘远景像素画布：远景地形、领土和精灵按艺术分辨率绘制，再将颜色与深度合回主画面。
+ * 沙盘远景像素画布。地形合成使用场景深度，俯瞰精灵与最远档色点只覆盖颜色。
  *
- * <p><b>遮挡怎么解决</b>：合成时把艺术缓冲里的深度写进 {@code gl_FragDepth}，交给主帧缓冲<b>已经画好的
- * 深度缓冲</b>做比较（LEQUAL + 写深度），于是近景方块天然挡住远景，不用去采样正在写入的主深度纹理
- * （那样会形成采样-写入反馈环）。</p>
+ * <p>地形合成时把艺术缓冲里的深度写进 {@code gl_FragDepth}，由主帧缓冲做深度比较，
+ * 避免采样正在写入的深度纹理。俯瞰精灵独立合成，以绘制次序决定覆盖关系。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = com.yumo233.worldbox.WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -100,8 +100,7 @@ public final class SandboxPixelRenderer {
      *
      * <p>房子、树和地图标记与地形共用像素网格，单独合成可保留图标原色。</p>
      *
-     * <p>深度从地形那张 {@code copyDepthFrom} 过来：山能挡住后面的精灵，精灵之间也按深度互相挡；
-     * 合成时写进 {@code gl_FragDepth} 的也是这份深度，和主画面里已画的真方块继续比。</p>
+     * <p>俯瞰图标按提交顺序叠放。近景仍复用地形深度，与真方块一起遮挡。</p>
      */
     private static RenderTarget spriteArt;
 
@@ -281,14 +280,14 @@ public final class SandboxPixelRenderer {
             }
             PlacementOverlay.drawFarTerrain(canvasView, layerProjection, true);
             // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
-            drawTerritory(canvasView, layerProjection, target);
+            drawTerritory(canvasView, layerProjection, target, sprites);
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
             main.bindWrite(true);
         }
 
-        // 精灵绘入同尺寸缓冲，复用地形深度后再按原色合成。
+        boolean overlay = ViewPhase.overview(minecraft);
         // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
         RenderTarget spriteTarget = null;
         PixelDotLayer.Result farDots = null;
@@ -297,8 +296,7 @@ public final class SandboxPixelRenderer {
             try {
                 spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
                 spriteTarget.clear(Minecraft.ON_OSX);
-                // 地形的深度搬过来：精灵被山挡住、精灵之间也按深度互相挡（搬运会解绑帧缓冲，所以随后重新 bindWrite）
-                spriteTarget.copyDepthFrom(target);
+                if (!overlay) spriteTarget.copyDepthFrom(target);
                 spriteTarget.bindWrite(true);
                 RenderSystem.setShaderFogStart(1.0E7F);
                 RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
@@ -330,11 +328,12 @@ public final class SandboxPixelRenderer {
             try {
                 spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
                 spriteTarget.clear(Minecraft.ON_OSX);
-                spriteTarget.copyDepthFrom(target);
+                if (!overlay) spriteTarget.copyDepthFrom(target);
                 spriteTarget.bindWrite(true);
                 RenderSystem.setShaderFogStart(1.0E7F);
                 RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                CreaturePixelLayer.render(canvasView, canvasProjection, artWidth, artHeight);
                 farDots = PixelDotLayer.render(canvasView, canvasProjection, pixelsPerCell);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
@@ -355,7 +354,7 @@ public final class SandboxPixelRenderer {
         if (spriteTarget != null) {
             composite(shader, spriteTarget, locked, true);
         }
-        // 人物最后按屏幕分辨率绘制，读取合成后的地形和建筑深度。最远档仍只画地图点。
+        // 矿石、动物和居民最后按屏幕分辨率绘制。最远档仍只画地图点。
         if (farDots == null) {
             Matrix4f residentView = modelView;
             Matrix4f residentProjection = layerProjection;
@@ -422,7 +421,7 @@ public final class SandboxPixelRenderer {
      * 这样既按地形正确遮挡，又能在 {@link #composite} 里<b>量化之后</b>再叠上去 —— 30% 的半透明
      * 王国色如果先混进 art RT 再走调色板，会被最近的调色板槽整个吃掉（俯瞰段实测等于没画）。</p>
      */
-    private static void drawTerritory(Matrix4f modelView, Matrix4f projection, RenderTarget artTarget) {
+    private static void drawTerritory(Matrix4f modelView, Matrix4f projection, RenderTarget artTarget, boolean sprites) {
         RenderTarget layer = ensureTerritoryTarget(artTarget.width, artTarget.height);
         layer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
         layer.clear(Minecraft.ON_OSX);
@@ -437,8 +436,9 @@ public final class SandboxPixelRenderer {
             TerritoryArtLayer.render(modelView, projection);
             // 战争层（ADR 0015）：战线 / 血迹 / 行军虚线，同一张领土缓冲、量化之后叠加
             WarArtLayer.render(modelView, projection);
-            // 野兽色点（item 296）：羊 #EDEDED / 狼 #6E6E6E，一格艺术像素
-            CreaturePixelLayer.render(modelView, projection, artTarget.width, artTarget.height);
+            if (sprites && !ResidentRenderer.mapSprites()) {
+                CreaturePixelLayer.render(modelView, projection, artTarget.width, artTarget.height);
+            }
         } finally {
             artTarget.bindWrite(true);
         }
@@ -495,9 +495,15 @@ public final class SandboxPixelRenderer {
         RenderSystem.disableScissor();
         RenderSystem.disableBlend();
         RenderSystem.disableCull();
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthMask(true);
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        boolean overlay = spritePass && ViewPhase.overview(Minecraft.getInstance());
+        if (overlay) {
+            RenderSystem.disableDepthTest();
+            RenderSystem.depthMask(false);
+        } else {
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        }
 
         shader.apply();
         try {
@@ -509,17 +515,15 @@ public final class SandboxPixelRenderer {
             BufferUploader.draw(builder.buildOrThrow());
         } finally {
             shader.clear();
+            RenderSystem.enableDepthTest();
+            RenderSystem.depthMask(true);
+            RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.enableCull();
+            RenderSystem.defaultBlendFunc();
         }
-
-        // 交还给后面的渲染阶段：深度照旧、剔除开回来、混合关着（MC 的默认状态）
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        RenderSystem.depthMask(true);
     }
 
-    /** 精灵层缓冲：和地形缓冲同尺寸，深度也要（copyDepthFrom + 合成时写 gl_FragDepth）。 */
+    /** 与地形画布同尺寸，近景才需要深度比较。 */
     private static RenderTarget ensureSpriteTarget(int width, int height) {
         if (spriteArt == null) {
             spriteArt = new TextureTarget(width, height, true, Minecraft.ON_OSX);

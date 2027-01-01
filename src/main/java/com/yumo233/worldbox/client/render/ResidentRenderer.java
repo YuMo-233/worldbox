@@ -2,10 +2,11 @@ package com.yumo233.worldbox.client.render;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -20,6 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.EventPriority;
@@ -32,7 +34,6 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -43,11 +44,13 @@ import com.yumo233.worldbox.client.pixel.PixelDotLayer;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.entity.RaceProfile;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 
 /**
  * 近景只让世界中已加载的居民走原版实体渲染。俯瞰精灵和远景点才使用名册坐标。
@@ -225,7 +228,7 @@ public final class ResidentRenderer {
         float[] basis = new float[4];
         SpriteMath.uprightBasis(lastYawDeg, basis);
         // 纸片贴地沿屏幕「上」方向铺 1.85 格（sprite.vsh：world.y = Anchor.y），锚点取纸片中间。
-        final float mid = 0.925f;
+        final float mid = 0.925f * ResidentPresentation.SPRITE_SCALE;
         StringBuilder coords = new StringBuilder();
         int total = 0;
         int listed = 0;
@@ -305,19 +308,26 @@ public final class ResidentRenderer {
     // 第一次实体绘制时相机才完成本帧的高度更新。此后锁定直到下一帧。
     private static ResidentPresentation presentation() {
         if (!chosen) {
-            presentation = ResidentPresentation.choose(enabled, ViewPhase.overview(Minecraft.getInstance()),
+            presentation = ResidentPresentation.choose(true, ViewPhase.overview(Minecraft.getInstance()),
                     SimClientState.snapshot() != null && (IrisCompat.active() || SpriteShaders.residentShader() != null));
             chosen = true;
         }
         return presentation;
     }
 
+    public static boolean mapSprites() {
+        return presentation() == ResidentPresentation.SPRITES;
+    }
+
     @SubscribeEvent
     public static void onRenderLivingPre(RenderLivingEvent.Pre<?, ?> event) {
-        if (!(event.getEntity() instanceof AbstractResident resident)
-                || resident.level() != Minecraft.getInstance().level || !SandboxDimension.isSandbox(resident.level())) return;
-        boolean tracked = resident.level().getEntity(resident.getId()) == resident;
-        if (!presentation().drawsEntity(tracked, IrisCompat.active() && POSITIONS.sceneRetired(resident))) {
+        var entity = event.getEntity();
+        if (entity.level() != Minecraft.getInstance().level || !SandboxDimension.isSandbox(entity.level())) return;
+        if (entity instanceof CreatureEntity && mapSprites()) {
+            event.setCanceled(true);
+        } else if (entity instanceof AbstractResident resident) {
+            boolean tracked = resident.level().getEntity(resident.getId()) == resident;
+            if (enabled && presentation().drawsEntity(tracked, IrisCompat.active() && POSITIONS.sceneRetired(resident))) return;
             event.setCanceled(true);
         }
     }
@@ -383,11 +393,6 @@ public final class ResidentRenderer {
         ensureViews(snapshot, positions, true, scene != null);
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
-        if (views.length == 0) {
-            lastFrameValid = false;
-            releaseBatches();
-            return;
-        }
 
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
         float orthoPixelsPerBlock = 0.0f;
@@ -407,7 +412,7 @@ public final class ResidentRenderer {
         // 记下本帧的相机 / 视口，给 midDistanceLine() 现算可见锚点（只读快照值，不参与绘制）。
         LAST_MODEL_VIEW.set(modelView);
         LAST_PROJECTION.set(projection);
-        lastViews = views;
+        lastViews = enabled ? views : new View[0];
         lastPositions = positions;
         lastCamX = cameraPos.x;
         lastCamY = cameraPos.y;
@@ -420,18 +425,19 @@ public final class ResidentRenderer {
         lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
         lastFrameValid = true;
 
-        if (enabled) {
-            prepareBillboards(minecraft, camera, modelView, projection, positions, nearRadius, scene != null);
-            if (scene != null) {
-                float[] basis = new float[4];
-                SpriteMath.uprightBasis(camera.getYRot(), basis);
-                for (Batch batch : batches) {
-                    batch.emit(scene, positions, basis, pixelsPerBlock, orthoPixelsPerBlock, spriteMinPixels);
-                }
-            } else {
-                drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, true,
-                        orthoPixelsPerBlock, spriteMinPixels, false, positions);
+        if (enabled) prepareBillboards(minecraft, camera, modelView, projection, positions, nearRadius, scene != null);
+        var visible = new ArrayList<Batch>();
+        MapSprites.collect(visible, minecraft.level, snapshot, positions, modelView, projection, scene != null);
+        if (enabled) visible.addAll(batches);
+        if (scene != null) {
+            float[] basis = new float[4];
+            SpriteMath.uprightBasis(camera.getYRot(), basis);
+            for (Batch batch : visible) {
+                batch.emit(scene, positions, basis, pixelsPerBlock, orthoPixelsPerBlock, spriteMinPixels);
             }
+        } else {
+            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, true,
+                    orthoPixelsPerBlock, spriteMinPixels, false, positions, visible);
         }
     }
 
@@ -439,8 +445,8 @@ public final class ResidentRenderer {
     private static void drawBillboards(Camera camera, Matrix4f modelView, Matrix4f projection,
                                        float pixelsPerBlock, float nearRadius, boolean overview,
                                        float orthoPixelsPerBlock, float spriteMinPixels, boolean boardCanvas,
-                                       ResidentSpritePositions.Frame positions) {
-        if (statMid == 0 || batches.isEmpty()) {
+                                        ResidentSpritePositions.Frame positions, List<Batch> visible) {
+        if (visible.isEmpty()) {
             return;
         }
         ShaderInstance shader = SpriteShaders.residentShader();
@@ -454,8 +460,9 @@ public final class ResidentRenderer {
         float yawCos = basis[3];
         float yawSin = -basis[2];
 
-        RenderSystem.enableDepthTest();
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        // 仅俯瞰纸片走这里。高度决定屏幕位置，不再参与图标的前后顺序。
+        RenderSystem.disableDepthTest();
+        RenderSystem.depthMask(false);
         RenderSystem.disableCull();
         RenderSystem.disableBlend();
         RenderSystem.defaultBlendFunc();
@@ -471,10 +478,12 @@ public final class ResidentRenderer {
             // 正交段按「一格投多少艺术像素」算，透视段留 0（着色器退回 /dist 公式）。
             shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoPixelsPerBlock);
             setMotionUniforms(shader, positions, 0.0f);
-            for (Batch batch : batches) {
+            for (Batch batch : visible) {
                 batch.draw(minecraft, modelView, projection, shader);
             }
         } finally {
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
             RenderSystem.enableBlend();
             RenderSystem.enableCull();
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -500,7 +509,7 @@ public final class ResidentRenderer {
         ShaderInstance shader = SpriteShaders.residentShader();
         lastDotPositions = null;
         inspectionLevel = minecraft.level;
-        if (presentation() != ResidentPresentation.SPRITES || minecraft.level == null || shader == null) return 0;
+        if (!enabled || !mapSprites() || minecraft.level == null || shader == null) return 0;
         ResidentSpritePositions.Frame frame = sample(minecraft, snapshot, Util.getMillis(), false);
         lastDotPositions = frame;
         lastDotLimit = maxDots;
@@ -550,16 +559,25 @@ public final class ResidentRenderer {
             return result;
         }
         if (!lastFrameValid || lastPositions == null) return List.of();
-        List<InspectionSprite> result = new ArrayList<>(lastViews.length);
-        for (View view : lastViews) {
-            result.add(inspectionBillboard(view));
+        List<InspectionSprite> result = new ArrayList<>(lastViews.length + MapSprites.animals().size());
+        for (var animal : MapSprites.animals()) result.add(inspectionAnimal(animal));
+        // 仅点击时取本帧批序。不同贴图按批次、同一批按居民编号，和绘制完全同序。
+        if (enabled && batchedViews == lastViews) {
+            var ordered = new TreeMap<ResourceLocation, List<View>>();
+            for (int i = 0; i < lastViews.length; i++) {
+                var tile = batchedTiles[i];
+                var view = lastViews[i];
+                var texture = tile == null ? view.look.texture : tile.texture();
+                ordered.computeIfAbsent(texture, key -> new ArrayList<>()).add(view);
+            }
+            for (var group : ordered.values()) for (View view : group) result.add(inspectionBillboard(view));
         }
         return result;
     }
 
     /** 读取本帧指定居民的纸片或远景点位置。 */
     public static InspectionSprite inspectionSprite(Minecraft minecraft, int residentId) {
-        if (!hasInspectionLevel(minecraft)) return null;
+        if (!enabled || !hasInspectionLevel(minecraft)) return null;
         if (lastDotPositions != null) {
             var frame = lastDotPositions;
             return findInspectionDot(frame, (id, path, entity) ->
@@ -572,22 +590,54 @@ public final class ResidentRenderer {
         return null;
     }
 
+    public static InspectionSprite inspectionCreature(Minecraft minecraft, int id, LivingEntity live) {
+        if (!hasInspectionLevel(minecraft) || !lastFrameValid || lastPositions == null || lastDotPositions != null) return null;
+        for (var animal : MapSprites.animals()) {
+            if (live != null && animal.entity() == live || id > 0 && animal.id() == id) return inspectionAnimal(animal);
+        }
+        return null;
+    }
+
     private static boolean hasInspectionLevel(Minecraft minecraft) {
-        return enabled && minecraft.level != null && minecraft.level == inspectionLevel;
+        return minecraft.level != null && minecraft.level == inspectionLevel;
+    }
+
+    /** 只在点击时逆序检查已画出的分区，从最上层的矿石开始。 */
+    public static SurfaceOre.Site pickOre(Minecraft minecraft, Predicate<InspectionSprite> hit) {
+        if (!hasInspectionLevel(minecraft) || !lastFrameValid || lastDotPositions != null) return null;
+        for (var region : MapSprites.visibleOres().reversed()) {
+            for (var site : region.reversed()) {
+                var feet = MapSprites.oreFeet(site);
+                var tile = MapSprites.tile(site.ore());
+                double unit = inspectionUnit(feet);
+                if (hit.test(new InspectionSprite(0, null, null, feet.x(), feet.y(), feet.z(), false,
+                        lastYawDeg, tile.width() * 0.5 * unit, 0, tile.height() * unit))) return site;
+            }
+        }
+        return null;
+    }
+
+    private static InspectionSprite inspectionAnimal(CreatureDotSource.Animal animal) {
+        var feet = lastPositions.feet(animal.path(), animal.live());
+        var tile = MapSprites.tile(animal.species());
+        double unit = inspectionUnit(feet);
+        return new InspectionSprite(0, animal.entity(), animal.info(), feet.x(), feet.y(), feet.z(), false,
+                lastYawDeg, tile.width() * 0.5 * unit, 0, tile.height() * unit);
     }
 
     private static InspectionSprite inspectionBillboard(View view) {
         SpriteMotion.Point feet = view.at(lastPositions);
+        double unit = inspectionUnit(feet) * ResidentSpriteArt.scale(view.look().job());
+        return new InspectionSprite(view.id(), view.entity(), null, feet.x(), feet.y(), feet.z(), false,
+                lastYawDeg, 10 * unit, -unit, (ResidentSpriteArt.HEIGHT - 1) * unit);
+    }
+
+    private static double inspectionUnit(SpriteMotion.Point feet) {
         double dx = feet.x() - lastCamX, dy = feet.y() - lastCamY, dz = feet.z() - lastCamZ;
         double distance = Math.max(1, Math.sqrt(dx * dx + dy * dy + dz * dz));
         double pixels = PERSON_HEIGHT * (lastOrthoPixelsPerBlock > 0
                 ? lastOrthoPixelsPerBlock : lastPixelsPerBlock / distance);
-        double scale = ResidentSpriteArt.scale(view.look().job())
-                * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
-        return new InspectionSprite(view.id(), view.entity(), feet.x(), feet.y(), feet.z(), false,
-                lastYawDeg,
-                10 * PERSON_HEIGHT / 21 * scale, -PERSON_HEIGHT / 21 * scale,
-                (ResidentSpriteArt.HEIGHT - 1) * PERSON_HEIGHT / 21 * scale);
+        return ResidentPresentation.pixelSize() * Math.max(1, lastSpriteMinPixels / Math.max(pixels, 0.0001));
     }
 
     private static InspectionSprite findInspectionDot(ResidentSpritePositions.Frame frame, InspectionDotVisitor visitor) {
@@ -628,10 +678,11 @@ public final class ResidentRenderer {
     private static InspectionSprite inspectionDot(ResidentSpritePositions.Frame frame, int id,
                                                   SpriteMotion.Path path, AbstractResident entity) {
         SpriteMotion.Point feet = frame.feet(path, entity != null);
-        return new InspectionSprite(id, entity, feet.x(), feet.y(), feet.z(), true, 0, 0, 0, 0);
+        return new InspectionSprite(id, entity, null, feet.x(), feet.y(), feet.z(), true, 0, 0, 0, 0);
     }
 
-    public record InspectionSprite(int id, AbstractResident entity, double x, double y, double z, boolean dot,
+    public record InspectionSprite(int id, LivingEntity entity, SimSnapshot.CreatureInfo creature,
+                                   double x, double y, double z, boolean dot,
                                    float yaw, double halfWidth, double bottom, double top) {}
 
     private static void ensureViews(SimSnapshot snapshot, ResidentSpritePositions.Frame frame, boolean overview,
@@ -683,6 +734,8 @@ public final class ResidentRenderer {
             out.add(entityView(entry.getKey(), live, job, resident.getCivilizationTier()));
             entityViewCount++;
         }
+        // 只有真身和名册合并时才需要排序。实体移入或移出追踪范围不改变同批前后顺序。
+        if (entityViewCount != 0) out.sort(java.util.Comparator.comparingInt(View::id));
         skinTotalPlayer = 0;
         for (View view : out) if (view.look.playerSkin) skinTotalPlayer++;
         skinTotalDefault = out.size() - skinTotalPlayer;
@@ -760,14 +813,15 @@ public final class ResidentRenderer {
     }
 
     private static void rebuildBatches(ResidentSprites.Tile[] tiles, boolean forIris) {
-        Map<ResourceLocation, Builder> builders = new LinkedHashMap<>();
+        // 批次按纹理固定排序，避免某个首先出现的居民走出画面时整批交换顺序。
+        Map<ResourceLocation, Builder> builders = new TreeMap<>();
         for (int i = 0; i < views.length; i++) {
             View view = views[i];
             ResidentSprites.Tile tile = tiles[i];
             if (tile == null) {
                 drawParts(view, builders, forIris);
             } else {
-                float p = PERSON_HEIGHT / 21.0f * ResidentSpriteArt.scale(view.look.job);
+                float p = ResidentPresentation.pixelSize() * ResidentSpriteArt.scale(view.look.job);
                 // 投影下限按成人计算，幼儿在俯瞰放大时仍保留身高差。
                 builders.computeIfAbsent(tile.texture(), texture -> new Builder(texture, forIris)).quad(view.path, view.entity != null,
                         -10 * p, 10 * p, -p, (ResidentSpriteArt.HEIGHT - 1) * p,
@@ -780,13 +834,7 @@ public final class ResidentRenderer {
             if (builder.quads == 0) {
                 continue;
             }
-            Batch batch = new Batch(entry.getKey());
-            if (forIris) {
-                batch.irisVertices = builder;
-            } else {
-                batch.upload(builder);
-            }
-            next.add(batch);
+            next.add(builder.bake(entry.getKey()));
         }
         releaseBatches();
         batches = List.copyOf(next);
@@ -795,7 +843,7 @@ public final class ResidentRenderer {
     /** 一个人的纸片：往对应贴图的批里塞若干正面四边形（原版皮肤 UV 布局）。 */
     private static void drawParts(View view, Map<ResourceLocation, Builder> builders, boolean forIris) {
         Look look = view.look;
-        float s = ResidentSpriteArt.scale(look.job);
+        float s = ResidentPresentation.SPRITE_SCALE * ResidentSpriteArt.scale(look.job);
         boolean live = view.entity != null;
         boolean armored = look.job == ResidentJob.WARRIOR && look.era != ResidentSpriteArt.Era.HIDE;
         Builder skin = builders.computeIfAbsent(look.texture, texture -> new Builder(texture, forIris));
@@ -845,6 +893,7 @@ public final class ResidentRenderer {
     /** 换世界 / 重进时把批和缓存扔掉（下一次 frame 重建）。 */
     public static void reset() {
         releaseBatches();
+        MapSprites.reset();
         ResidentSprites.reset();
         nextLookTick = 0;
         views = new View[0];
@@ -890,7 +939,7 @@ public final class ResidentRenderer {
     }
 
     /** 一张贴图的纸片批。 */
-    private static final class Batch {
+    static final class Batch {
         private final ResourceLocation textureId;
         private VertexBuffer buffer;
         private Builder irisVertices;
@@ -992,13 +1041,20 @@ public final class ResidentRenderer {
     }
 
     /** 纸片顶点攒批器：UV 按像素给（0..64），Position 是图内「右 / 上」（世界方向由着色器按相机 yaw 算）。 */
-    private static final class Builder {
+    static final class Builder {
         private float[] data = new float[SpriteFormat.RESIDENT_FLOATS * 4 * 256];
         private int[] indices = new int[6 * 256];
         private int vertices;
         private int quads;
         private final int textureHeight;
         private final List<SpriteMotion.Path> irisMotion;
+
+        Batch bake(ResourceLocation texture) {
+            Batch batch = new Batch(texture);
+            if (irisMotion != null) batch.irisVertices = this;
+            else batch.upload(this);
+            return batch;
+        }
 
         Builder(ResourceLocation texture) {
             this(texture, false);

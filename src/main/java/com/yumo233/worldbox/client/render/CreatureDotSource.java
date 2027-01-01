@@ -1,9 +1,11 @@
 package com.yumo233.worldbox.client.render;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Set;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -11,119 +13,128 @@ import net.minecraft.world.entity.Entity;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.client.ui.TerritoryClaim;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 
-/**
- * 野兽色点（Item 296）：远景 / 像素两层共用的取点口。
- *
- * <p>野兽在沙盘里是<b>真实体</b>（{@link CreatureEntity} 的子类），近景画得出来、一拉到远景就只剩
- * 几个像素、再远就整个消失 —— 玩家读到的是「世界是空的」。这里把羊 / 狼的实时位置整理成
- * 色点列表，两层各画一遍：远景层按树点同级的艺术像素画，像素层按画布像素画。</p>
- *
- * <p>颜色写死（工单 §3）：羊 {@code #EDEDED}、狼 {@code #6E6E6E}。不放配置项、不跟着王国色走 ——
- * 这是「有活物」的读数标记，不是势力信息。强盗不画（它只在袭城时存在，事件日志已经说得很清楚）。</p>
- */
+/** 纸片和地图点共用名册与真实体。只有旧版无编号的快照才需按距离配对。 */
 public final class CreatureDotSource {
-
-    /** 羊点颜色（ARGB），写死。 */
     public static final int SHEEP_COLOR = 0xFFEDEDED;
-    /** 狼点颜色（ARGB），写死。 */
     public static final int WOLF_COLOR = 0xFF6E6E6E;
-    /** 一帧最多取多少点：野兽表本身有上限，这里只是渲染侧的护栏。 */
-    public static final int MAX_DOTS = 512;
+    public static final int MAX_DOTS = SimSnapshot.MAX_CREATURES_IN_SNAPSHOT;
 
-    /**
-     * 一个色点。
-     *
-     * @param x     世界 X
-     * @param y     世界 Y（实体脚底 + 一点抬高，免得埋进地皮）
-     * @param z     世界 Z
-     * @param color ARGB 色（羊 / 狼二选一）
-     * @param wolf  是不是狼
-     */
-    public record Dot(float x, float y, float z, int color, boolean wolf) {}
-    public record InspectionDot(Dot dot, CreatureEntity entity) {}
+    public record Dot(float x, float y, float z, int color, boolean wolf) {
+        /** Iris 使用原始 ARGB，两种原生顶点缓冲均按 ABGR 存放。 */
+        public int abgr() { return TerritoryClaim.packColor(color, 255); }
+    }
+    public record InspectionDot(Dot dot, CreatureEntity entity, SimSnapshot.CreatureInfo creature) {}
+    record Animal(CreatureEntity entity, SimSnapshot.CreatureInfo info, SpriteMotion.Path path) {
+        int id() { return entity != null ? entity.getCreatureId() : info.id(); }
+        CreatureSpecies species() { return entity != null ? entity.getSpecies() : info.species(); }
+        boolean live() { return entity != null; }
+    }
 
     private static ClientLevel cachedLevel;
     private static long cachedTick = Long.MIN_VALUE;
-    private static List<CreatureEntity> cachedLive = List.of();
+    private static long heightStamp;
+    private static SimSnapshot cachedSnapshot;
+    private static List<Animal> animals = List.of();
     private static List<InspectionDot> inspectionDots = List.of();
 
     private CreatureDotSource() {}
 
-    /** 取当前要画的羊 / 狼位置；不在客户端世界且没有快照时返回空表。 */
-    public static List<Dot> collect(Minecraft minecraft) {
-        List<Dot> dots = new ArrayList<>();
-        SimSnapshot snapshot = SimClientState.snapshot();
+    static List<Animal> sample(ClientLevel level, SimSnapshot snapshot, float seconds) {
+        long tick = level.getGameTime();
+        long stamp = FarTerrainClient.heightmapStamp();
+        if (level == cachedLevel && tick == cachedTick && snapshot == cachedSnapshot && stamp == heightStamp) {
+            return animals;
+        }
         List<SimSnapshot.CreatureInfo> roster = snapshot == null ? List.of() : snapshot.creatures();
-        boolean[] replaced = new boolean[roster.size()];
-        List<InspectionDot> targets = new ArrayList<>();
-        if (minecraft != null && minecraft.level != null) {
-            float partial = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
-            for (CreatureEntity creature : nearby(minecraft.level)) {
-                if (dots.size() >= MAX_DOTS) break;
-                if (creature.isRemoved()) continue;
-                boolean wolf = creature.getSpecies() == CreatureSpecies.WOLF;
-                var feet = creature.getPosition(partial);
-                // Older snapshots carry no id. Replace at most one same-species roster dot,
-                // and interpolate only the identified vanilla entity itself.
-                int match = -1;
-                double nearest = 4.0;
-                for (int i = 0; i < roster.size(); i++) {
-                    var candidate = roster.get(i);
-                    if (replaced[i] || candidate.wolf() != wolf) continue;
-                    double dx = candidate.x() - creature.getX();
-                    double dz = candidate.z() - creature.getZ();
-                    double distance = dx * dx + dz * dz;
-                    if (distance < nearest) {
-                        nearest = distance;
-                        match = i;
-                    }
-                }
-                if (match >= 0) replaced[match] = true;
-                Dot dot = new Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
-                        wolf ? WOLF_COLOR : SHEEP_COLOR, wolf);
-                dots.add(dot);
-                targets.add(new InspectionDot(dot, creature));
+        boolean legacy = !roster.isEmpty() && roster.getFirst().id() <= 0;
+        boolean[] replaced = legacy ? new boolean[roster.size()] : null;
+        Set<Integer> ids = new HashSet<>();
+        List<Animal> next = new ArrayList<>(roster.size());
+        for (Entity entity : level.entitiesForRendering()) {
+            if (!(entity instanceof CreatureEntity creature) || creature.isRemoved()) continue;
+            int id = creature.getCreatureId() > 0 ? creature.getCreatureId() : -creature.getId();
+            if (!ids.add(id)) continue;
+            if (legacy) replaceLegacy(roster, replaced, creature);
+            if (!creature.isAlive() || creature.isInvisible()) continue;
+            next.add(new Animal(creature, null, ResidentSpritePositions.livePath(creature)));
+            if (next.size() >= MAX_DOTS) break;
+        }
+        if (snapshot != null && FarTerrainClient.heightmap() != null) {
+            Map<Integer, Animal> previous = new HashMap<>();
+            if (!legacy && level == cachedLevel && stamp == heightStamp && cachedSnapshot != null
+                    && snapshot.day() >= cachedSnapshot.day() && snapshot.day() - cachedSnapshot.day() <= 1
+                    && snapshot.phase() == cachedSnapshot.phase() && snapshot.size() == cachedSnapshot.size()) {
+                for (Animal old : animals) if (!old.live()) previous.put(old.info.id(), old);
+            }
+            for (int i = 0; i < roster.size() && next.size() < MAX_DOTS; i++) {
+                var info = roster.get(i);
+                if (legacy ? replaced[i] : !ids.add(info.id())) continue;
+                if (!(info.x() >= 0 && info.z() >= 0 && info.x() < snapshot.size() && info.z() < snapshot.size())) continue;
+                int y = FarTerrainClient.surfaceYAt((int) info.x(), (int) info.z());
+                var point = new SpriteMotion.Point(info.x(), y + 1 + ResidentSpritePositions.FEET_LIFT, info.z());
+                Animal old = previous.get(info.id());
+                SpriteMotion.Path path = old == null || old.species() != info.species() ? SpriteMotion.Path.still(point)
+                        : SpriteMotion.observe(old.path, point, seconds, snapshot.speed() > 0 ? 0.15f : 0,
+                                (float) info.species().moveSpeed() + 0.1f, ResidentSpritePositions::followsGround);
+                next.add(new Animal(null, info, path));
             }
         }
-        inspectionDots = targets;
-        if (FarTerrainClient.heightmap() == null) return dots;
-        for (int i = 0; i < roster.size() && dots.size() < MAX_DOTS; i++) {
-            if (replaced[i]) continue;
+        cachedTick = tick;
+        cachedLevel = level;
+        cachedSnapshot = snapshot;
+        heightStamp = stamp;
+        if (!next.equals(animals)) animals = List.copyOf(next);
+        return animals;
+    }
+
+    private static void replaceLegacy(List<SimSnapshot.CreatureInfo> roster, boolean[] replaced, CreatureEntity entity) {
+        int match = -1;
+        double nearest = 4.0;
+        for (int i = 0; i < roster.size(); i++) {
             var info = roster.get(i);
-            int y = FarTerrainClient.surfaceYAt((int) Math.floor(info.x()), (int) Math.floor(info.z()));
-            Dot dot = new Dot(info.x(), y + 0.5f, info.z(), info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf());
-            dots.add(dot);
-            targets.add(new InspectionDot(dot, null));
+            if (replaced[i] || info.species() != entity.getSpecies()) continue;
+            double dx = info.x() - entity.getX(), dz = info.z() - entity.getZ();
+            double distance = dx * dx + dz * dz;
+            if (distance < nearest) {
+                nearest = distance;
+                match = i;
+            }
         }
+        if (match >= 0) replaced[match] = true;
+    }
+
+    public static List<Dot> collect(Minecraft minecraft) {
+        if (minecraft == null || minecraft.level == null) return List.of();
+        float partial = minecraft.getTimer().getGameTimeDeltaPartialTick(false);
+        List<Dot> dots = new ArrayList<>();
+        List<InspectionDot> targets = new ArrayList<>();
+        for (var animal : sample(minecraft.level, SimClientState.snapshot(), 0)) {
+            var feet = animal.live() ? animal.path.at(partial) : animal.path.end();
+            Dot dot = dot(animal.species(), feet.x(), feet.y() - ResidentSpritePositions.FEET_LIFT, feet.z());
+            dots.add(dot);
+            targets.add(new InspectionDot(dot, animal.entity, animal.info));
+        }
+        inspectionDots = targets;
         return dots;
     }
 
-    private static List<CreatureEntity> nearby(ClientLevel level) {
-        long tick = level.getGameTime();
-        if (level == cachedLevel && tick == cachedTick) return cachedLive;
-        List<CreatureEntity> found = new ArrayList<>();
-        Set<Integer> ids = new HashSet<>();
-        for (Entity entity : level.entitiesForRendering()) {
-            if (entity instanceof CreatureEntity creature && !creature.isRemoved()
-                    && (creature.getSpecies() == CreatureSpecies.WOLF || creature.getSpecies() == CreatureSpecies.SHEEP)
-                    && ids.add(creature.getCreatureId() > 0 ? creature.getCreatureId() : -entity.getId())) {
-                found.add(creature);
-            }
-        }
-        cachedLevel = level;
-        cachedTick = tick;
-        cachedLive = found;
-        return found;
+    static Dot dot(CreatureSpecies species, float x, float y, float z) {
+        int color = species == CreatureSpecies.SHEEP ? SHEEP_COLOR : species == CreatureSpecies.WOLF ? WOLF_COLOR
+                : species == CreatureSpecies.LOCUST ? 0xffafc351 : species == CreatureSpecies.BOAR ? 0xff9f6343
+                : species == CreatureSpecies.RAT ? 0xffb79a9b : 0xffd55049;
+        return new Dot(x, y + 0.5f, z, color, species == CreatureSpecies.WOLF);
     }
 
     static void reset() {
         cachedLevel = null;
+        cachedSnapshot = null;
         cachedTick = Long.MIN_VALUE;
-        cachedLive = List.of();
+        animals = List.of();
         clearInspectionDots();
     }
 

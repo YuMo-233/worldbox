@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.pixel;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -85,6 +86,22 @@ class PixelPostFxWiringTest {
         assertAbsent(read(commands), commands, "Commands.literal(\"fx\")", "ViewFx.");
         Path renderer = SRC.resolve("client/pixel/SandboxPixelRenderer.java");
         assertAbsent(read(renderer), renderer, "PIXEL_POST_FX", "DebugMode", "Quantize", "syncUniforms");
+    }
+
+    @Test
+    void overviewOverlaysSkipTerrainDepthInBothPasses() throws IOException {
+        String canvas = read(SRC.resolve("client/pixel/SandboxPixelRenderer.java"));
+        assertEquals(2, canvas.lines().filter(line -> line.contains("if (!overlay) spriteTarget.copyDepthFrom(target)")).count());
+        assertTrue(canvas.contains("spritePass && ViewPhase.overview(") && canvas.contains("RenderSystem.disableDepthTest()"));
+        String trees = read(SRC.resolve("client/render/FarSpriteRenderer.java"));
+        assertTrue(trees.contains("boolean noDepth = ViewPhase.overview("));
+        String people = read(SRC.resolve("client/render/ResidentRenderer.java"));
+        String draw = people.substring(people.indexOf("private static void drawBillboards"),
+                people.indexOf("private static ResidentSpritePositions.Frame sample"));
+        assertTrue(draw.indexOf("disableDepthTest()") >= 0 && draw.indexOf("disableDepthTest()") < draw.indexOf("batch.draw("));
+        assertTrue(draw.indexOf("enableDepthTest()") > draw.indexOf("batch.draw("));
+        String iris = read(SRC.resolve("client/render/IrisSceneRenderer.java"));
+        assertTrue(iris.contains("RenderStateShard.NO_DEPTH_TEST") && iris.contains("RenderStateShard.COLOR_WRITE"));
     }
 
     @Test

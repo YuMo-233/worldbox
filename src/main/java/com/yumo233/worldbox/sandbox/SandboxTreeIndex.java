@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sandbox;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,7 +42,9 @@ public final class SandboxTreeIndex {
     private static final int SCAN_DEPTH = 24;
 
     private static final Map<Long, long[]> BY_CHUNK = new LinkedHashMap<>();
+    private static final Map<Long, List<SurfaceOre.Site>> ORES_BY_CHUNK = new LinkedHashMap<>();
     private static final LinkedHashSet<Long> PENDING = new LinkedHashSet<>();
+    private static final Set<Long> ORE_ONLY_QUEUED = new LinkedHashSet<>();
     /**
      * 这批排队里哪些是「区块刚加载」触发的（区别于砍树等方块变动触发的）。
      *
@@ -73,15 +76,37 @@ public final class SandboxTreeIndex {
         level = sandbox;
         long packed = pos.toLong();
         PENDING.add(packed);
+        ORE_ONLY_QUEUED.remove(packed);
         if (fromLoad) {
             LOAD_QUEUED.add(packed);
+        }
+    }
+
+    /** 高度图已更新，只处理本列地表矿石可能发生变化的方块写入。 */
+    public static void surfaceChanged(LevelChunk chunk, BlockPos pos) {
+        if (chunk.getLevel() != level || level == null || !level.getServer().isSameThread()) return;
+        long packed = chunk.getPos().toLong();
+        // 未索引区块等加载队列首次扫描。已在队列里的区块会读到最终状态。
+        if (!BY_CHUNK.containsKey(packed) || PENDING.contains(packed)) return;
+        int x = pos.getX();
+        int z = pos.getZ();
+        int y = SurfaceOre.topY(chunk, x, z);
+        if (pos.getY() < y) return;
+
+        var previous = ORES_BY_CHUNK.getOrDefault(packed, List.of());
+        var ore = SurfaceOre.at(chunk, x, y, z, new BlockPos.MutableBlockPos());
+        if (ore != null || previous.stream().anyMatch(site -> site.x() == x && site.z() == z)) {
+            PENDING.add(packed);
+            ORE_ONLY_QUEUED.add(packed);
         }
     }
 
     public static void reset() {
         boardId++;
         BY_CHUNK.clear();
+        ORES_BY_CHUNK.clear();
         PENDING.clear();
+        ORE_ONLY_QUEUED.clear();
         LOAD_QUEUED.clear();
         level = null;
     }
@@ -112,6 +137,7 @@ public final class SandboxTreeIndex {
                 } else {
                     // 这次没扫成：加载标记也一并丢掉，等它真加载时会重新排（并重新打标记）
                     LOAD_QUEUED.remove(packed);
+                    ORE_ONLY_QUEUED.remove(packed);
                 }
                 continue;
             }
@@ -122,10 +148,17 @@ public final class SandboxTreeIndex {
             // 首次进表，或这次扫描是区块重新加载触发的：都要回头刷新已索引的邻区块
             boolean refreshNeighbors = !BY_CHUNK.containsKey(packed) || LOAD_QUEUED.contains(packed);
             LOAD_QUEUED.remove(packed);
-            long[] sites = scanChunk(level, chunk, pos);
-            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
+            long[] previousSites = BY_CHUNK.get(packed);
+            long[] sites = ORE_ONLY_QUEUED.remove(packed) ? previousSites : scanChunk(level, chunk, pos);
+            List<SurfaceOre.Site> previousOres = ORES_BY_CHUNK.getOrDefault(packed, List.of());
+            List<SurfaceOre.Site> ores = scanOres(chunk, pos);
             BY_CHUNK.put(packed, sites);
-            sendChunk(pos, sites);
+            if (ores.isEmpty()) ORES_BY_CHUNK.remove(packed);
+            else ORES_BY_CHUNK.put(packed, ores);
+            // 有变化就发送完整区块。空结果会清掉旧位置。
+            if (!Arrays.equals(previousSites, sites) || !previousOres.equals(ores)) {
+                sendChunk(pos, sites, ores);
+            }
             if (refreshNeighbors) {
                 // 这个区块刚进表 / 刚重新加载：它的叶子可能会补上邻区块树干缺的判定，
                 // 所以把「已加载且已在表里」的邻区块重扫一遍。
@@ -168,6 +201,7 @@ public final class SandboxTreeIndex {
             // 邻区块这次重扫是「被刷新」，不是「刚加载」，所以不往 LOAD_QUEUED 里加：
             // 加了就会一路传下去，刷新沿着链子跑遍全盘。
             PENDING.add(packed);
+            ORE_ONLY_QUEUED.remove(packed);
         }
     }
 
@@ -180,7 +214,8 @@ public final class SandboxTreeIndex {
         for (var entry : BY_CHUNK.entrySet()) {
             long key = entry.getKey();
             long[] sites = entry.getValue();
-            batch.add(ChunkSites.fromSites(ChunkPos.getX(key), ChunkPos.getZ(key), sites));
+            batch.add(ChunkSites.fromSites(ChunkPos.getX(key), ChunkPos.getZ(key), sites,
+                    ORES_BY_CHUNK.getOrDefault(key, List.of())));
             count += sites.length;
             if (batch.size() == TreeSitesPayload.MAX_CHUNKS) {
                 PacketDistributor.sendToPlayer(player, new TreeSitesPayload(boardId, batch));
@@ -216,9 +251,9 @@ public final class SandboxTreeIndex {
         return columns.clone();
     }
 
-    private static void sendChunk(ChunkPos pos, long[] sites) {
+    private static void sendChunk(ChunkPos pos, long[] sites, List<SurfaceOre.Site> ores) {
         if (level.players().isEmpty()) return;
-        TreeSitesPayload payload = new TreeSitesPayload(boardId, List.of(ChunkSites.fromSites(pos.x, pos.z, sites)));
+        TreeSitesPayload payload = new TreeSitesPayload(boardId, List.of(ChunkSites.fromSites(pos.x, pos.z, sites, ores)));
         for (ServerPlayer player : level.players()) {
             PacketDistributor.sendToPlayer(player, payload);
         }
@@ -234,6 +269,19 @@ public final class SandboxTreeIndex {
     }
 
     // ---------------------------------------------------------------- 扫区块 / 数树
+
+    private static List<SurfaceOre.Site> scanOres(LevelChunk chunk, ChunkPos pos) {
+        List<SurfaceOre.Site> found = new ArrayList<>();
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (int x = pos.getMinBlockX(); x <= pos.getMaxBlockX(); x++) {
+            for (int z = pos.getMinBlockZ(); z <= pos.getMaxBlockZ(); z++) {
+                int y = SurfaceOre.topY(chunk, x, z);
+                SurfaceOre ore = SurfaceOre.at(chunk, x, y, z, cursor);
+                if (ore != null) found.add(new SurfaceOre.Site(x, y, z, ore));
+            }
+        }
+        return found;
+    }
 
     private static long[] scanChunk(ServerLevel level, LevelChunk chunk, ChunkPos pos) {
         // 调色板可能还保留已移除的原木，但只要确定没有原木，就可以跳过整段。

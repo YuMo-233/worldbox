@@ -214,7 +214,7 @@ final class WildlifeEcology {
                 city.food -= loss;
                 float fed = 0.5f * loss / feeders.size();
                 for (Creature rat : feeders) {
-                    rat.health = Math.min(rat.species.maxHealth(), rat.health + fed);
+                    ledger.setHealth(rat, Math.min(rat.species.maxHealth(), rat.health + fed));
                 }
             }
         }
@@ -286,8 +286,8 @@ final class WildlifeEcology {
                 && sim.hazard.hazardAt(bx, bz) == SimHazardRules.Kind.SAFE;
     }
 
-    private static void setCourse(Creature creature, CreatureState state, double heading) {
-        creature.state = state;
+    private void setCourse(Creature creature, CreatureState state, double heading) {
+        ledger.setState(creature, state);
         creature.targetCreatureId = 0;
         creature.targetCityId = 0;
         creature.heading = heading;
@@ -307,25 +307,25 @@ final class WildlifeEcology {
             if (hazard != SimHazardRules.Kind.SAFE) {
                 // 有真身时由方块碰撞和原版伤害冷却决定扣血，避免同一处营火再扣一次。
                 if (sim.nearby().hasCreature(c)) continue;
-                c.health = SimRules.applyHit(c.health, SimHazardRules.hitDamage(hazard));
+                ledger.setHealth(c, SimRules.applyHit(c.health, SimHazardRules.hitDamage(hazard)));
                 cause = hazard.label();
             } else if (c.species.eatsCrops()) {
                 // 灾害投放的蝗群即使有粮也会衰退。老存档里蝗虫的出生日可能恒为 0。
                 City city = sim.nearestCity(c.x, c.z, SimRules.CREATURE_LOCUST_EAT_RADIUS);
                 boolean fed = city != null && city.food > 0;
-                c.health = SimRules.applyHit(c.health, fed && !winter ? 0.25f : 1.0f);
+                ledger.setHealth(c, SimRules.applyHit(c.health, fed && !winter ? 0.25f : 1.0f));
                 cause = "worldbox.log.cause.swarm_end";
             } else if (!c.species.prey().isEmpty()) {
                 // 失去附近猎物后逐渐挨饿，成功捕食才回血。
                 if (!hasPrey(c, population)) {
-                    c.health = SimRules.applyHit(c.health, winter ? 1.0f : 0.5f);
+                    ledger.setHealth(c, SimRules.applyHit(c.health, winter ? 1.0f : 0.5f));
                 }
             } else {
                 int grass = pasture(x, z);
                 if (grass == 0 || crowded(c.species, c.x, c.z, population, (long) grass + 1)) {
-                    c.health = SimRules.applyHit(c.health, 0.5f);
+                    ledger.setHealth(c, SimRules.applyHit(c.health, 0.5f));
                 } else if (c.health > 0) {
-                    c.health = Math.min(c.species.maxHealth(), c.health + 0.5f);
+                    ledger.setHealth(c, Math.min(c.species.maxHealth(), c.health + 0.5f));
                 }
             }
             if (c.isDead() && ledger.remove(c.id, cause)) {

@@ -1,13 +1,12 @@
 package com.yumo233.worldbox.entity;
 
-import java.util.List;
-
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
@@ -82,6 +81,18 @@ final class ResidentWork {
         return job == ResidentJob.HUNTER || job == ResidentJob.FARMER || job == ResidentJob.COOK || job == ResidentJob.MAGE;
     }
 
+    ResidentActivity activity() {
+        if (site != null && worker.hasSimTask()) return ResidentActivity.SEEKING_WORK;
+        return switch (job) {
+            case HUNTER -> ResidentActivity.HUNTING;
+            case FARMER -> ResidentActivity.FARMING;
+            case COOK -> ResidentActivity.COOKING;
+            case MAGE -> ResidentActivity.CASTING;
+            case CHILD -> ResidentActivity.PLAYING;
+            default -> ResidentActivity.WORKING;
+        };
+    }
+
     /** 返回是否仍占用行为目标。完成、寻路失败和过期都由调用方收回导航。 */
     boolean advance(ServerLevel level, @Nullable SimControl sim, long now) {
         if (sim == null || worker.getCityId() != cityId || worker.getJob() != job || now >= deadline) return false;
@@ -150,7 +161,7 @@ final class ResidentWork {
             worker.gesture(false);
             actionAt = now + ACTION_WINDUP;
         } else if (now >= nextPursuit) {
-            worker.setSimDestination(prey.getX(), prey.getZ(), List.of(), 1.35);
+            worker.setSimDestination(prey.getX(), prey.getZ(), 1.35, ResidentActivity.HUNTING);
             nextPursuit = now + 12;
         }
         return true;
@@ -234,7 +245,7 @@ final class ResidentWork {
 
     private void walkTo(SimControl.Point point) {
         destination = point;
-        worker.setSimDestination(point.x(), point.z(), List.of(), ResidentBehaviourGoal.WALK_SPEED);
+        worker.setSimDestination(point.x(), point.z(), ResidentBehaviourGoal.WALK_SPEED, activity());
     }
 
     private boolean arrivedAtDestination() {

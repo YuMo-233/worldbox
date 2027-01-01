@@ -142,11 +142,12 @@ public final class ResidentEntityService {
         City city = sim.city(resident.cityId);
         var nearby = sim.nearby();
         int owner = entity.getId();
-        if (!nearby.trackResident(resident, city, owner, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot())) return false;
+        if (!nearby.trackResident(resident, city, owner, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(),
+                entity.getActivity())) return false;
         if (!entity.hasOwner()) {
             entity.bindPosition(resident, () -> sim.resident(resident.id) == resident
                     && sim.city(resident.cityId) == city && nearby.trackResident(resident, city, owner,
-                    entity.getX(), entity.getY(), entity.getZ(), entity.getYRot()),
+                    entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getActivity()),
                     () -> {
                         if (entity.lostFooting()) nearby.forgetResidentPosition(resident.id, owner);
                         else nearby.releaseResident(resident.id, owner);

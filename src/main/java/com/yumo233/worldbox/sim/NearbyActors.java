@@ -6,6 +6,8 @@ import java.util.Map;
 
 /** 单局、仅服务端。近景由原版实体报告脚下位置，日结只给方向，不再挪动同一个身体。 */
 public final class NearbyActors {
+    private static final double RESIDENT_RETURN_STEP = 2;
+
     private final Map<Integer, Body> residents = new HashMap<>();
     private final Map<Integer, Body> creatures = new HashMap<>();
     private final Map<Integer, Double> reach = new HashMap<>();
@@ -17,7 +19,7 @@ public final class NearbyActors {
     public long residentSampleVersion() { return residentSampleVersion; }
     public long creaturePositionVersion() { return creaturePositionVersion; }
 
-    /** 名册内容或居民水平坐标变化后，服务端需重新取样。 */
+    /** 名册内容、居民水平坐标或行动变化后，服务端需重新取样。 */
     public void invalidateResidentSample() { residentSampleVersion++; }
 
     private static final class Body {
@@ -27,6 +29,7 @@ public final class NearbyActors {
         double feet = Double.NaN;
         float yaw;
         SimControl.Point goal;
+        ResidentActivity residentActivity = ResidentActivity.UNKNOWN;
 
         Body(Object source) { this.source = source; }
 
@@ -52,17 +55,24 @@ public final class NearbyActors {
     }
 
     public boolean trackResident(Resident resident, City city, int entityId, double x, double feet, double z, float yaw) {
+        return trackResident(resident, city, entityId, x, feet, z, yaw, ResidentActivity.RESTING);
+    }
+
+    public boolean trackResident(Resident resident, City city, int entityId, double x, double feet, double z, float yaw,
+                                 ResidentActivity activity) {
         if (city == null || resident.cityId != city.id) return false;
         Body body = residents.get(resident.id);
-        boolean moved = body == null || body.source != resident || body.x != x || body.z != z;
+        boolean changed = body == null || body.source != resident || body.x != x || body.z != z
+                || body.owner == 0 || body.residentActivity != activity;
         if (body == null || body.source != resident) {
             body = new Body(resident);
             if (!body.update(entityId, x, z, yaw)) return false;
             residents.put(resident.id, body);
         } else if (!body.update(entityId, x, z, yaw)) return false;
         body.feet = feet;
+        body.residentActivity = activity;
         expand(city, body);
-        if (moved) invalidateResidentSample();
+        if (changed) invalidateResidentSample();
         return true;
     }
 
@@ -108,7 +118,18 @@ public final class NearbyActors {
 
     public void releaseResident(int id, int owner) {
         Body body = residents.get(id);
-        if (body != null && body.owner == owner) body.owner = 0;
+        if (body != null && body.owner == owner) {
+            body.owner = 0;
+            invalidateResidentSample();
+        }
+    }
+
+    public ResidentActivity residentActivity(City city, Resident resident) {
+        Body body = residents.get(resident.id);
+        if (body == null || body.source != resident || city == null) return ResidentActivity.RESTING;
+        if (body.owner != 0) return body.residentActivity;
+        return distanceToResidentAnchor(city, resident, body) > RESIDENT_RETURN_STEP
+                ? ResidentActivity.GOING_HOME : ResidentActivity.RESTING;
     }
 
     /** 脚下已无安全落位，下一次激活从名册位置重新找地面。 */
@@ -118,6 +139,11 @@ public final class NearbyActors {
             residents.remove(id);
             invalidateResidentSample();
         }
+    }
+
+    private static double distanceToResidentAnchor(City city, Resident resident, Body body) {
+        return Math.hypot(ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius()) - body.x,
+                ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius()) - body.z);
     }
 
     /** 离场后的居民每模拟日最多走两格回家。暂停时从任何视角看都停在离场位置。 */
@@ -132,10 +158,10 @@ public final class NearbyActors {
                 double dx = ResidentPlacement.x(city.id, r.id, city.x, city.territoryRadius()) - body.x;
                 double dz = ResidentPlacement.z(city.id, r.id, city.z, city.territoryRadius()) - body.z;
                 double distance = Math.hypot(dx, dz);
-                if (distance <= 2) return true;
+                if (distance <= RESIDENT_RETURN_STEP) return true;
                 body.feet = Double.NaN;
-                body.x += 2 * dx / distance;
-                body.z += 2 * dz / distance;
+                body.x += RESIDENT_RETURN_STEP * dx / distance;
+                body.z += RESIDENT_RETURN_STEP * dz / distance;
                 body.yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
             }
             expand(city, body);

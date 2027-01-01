@@ -283,9 +283,14 @@ public interface SimControl extends SimView {
     record Point(double x, double z) {
     }
 
-    /** 居民抽样的只读投影，包含远景所需的职业与个体外观。 */
+    /** 居民抽样的只读投影，包含远景所需的职业、个体外观和行动。 */
     record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job,
-                       ResidentAppearance appearance) {
+                       ResidentAppearance appearance, ResidentActivity activity) {
+        public ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job,
+                           ResidentAppearance appearance) {
+            this(residentId, cityId, duty, x, z, job, appearance, ResidentActivity.UNKNOWN);
+        }
+
         public ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z, ResidentJob job) {
             this(residentId, cityId, duty, x, z, job, ResidentAppearance.founder(residentId));
         }
@@ -330,7 +335,7 @@ public interface SimControl extends SimView {
         return residentPins(boardResidentSpots(perCity, limit));
     }
 
-    private static List<ResidentPin> residentPins(List<SandboxSim.ResidentSpot> spots) {
+    private List<ResidentPin> residentPins(List<SandboxSim.ResidentSpot> spots) {
         if (spots == null || spots.isEmpty()) {
             return List.of();
         }
@@ -338,7 +343,7 @@ public interface SimControl extends SimView {
         for (SandboxSim.ResidentSpot spot : spots) {
             Resident resident = spot.resident();
             out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z(), resident.job,
-                    resident.appearance));
+                    resident.appearance, nearby().residentActivity(city(resident.cityId), resident)));
         }
         return List.copyOf(out);
     }
@@ -502,8 +507,8 @@ public interface SimControl extends SimView {
         return creatures().startRaid(this, cityId, size);
     }
 
-    /** 野兽位置的只读投影：物种 + 坐标。 */
-    record CreaturePin(CreatureSpecies species, double x, double z) {
+    /** 动物状态和位置的只读投影。 */
+    record CreaturePin(int id, CreatureSpecies species, CreatureState state, float health, double x, double z) {
     }
 
     /**
@@ -520,7 +525,8 @@ public interface SimControl extends SimView {
         }
         List<CreaturePin> out = new ArrayList<>(spots.size());
         for (CreatureLedger.CreatureSpot spot : spots) {
-            out.add(new CreaturePin(spot.creature().species, spot.x(), spot.z()));
+            Creature creature = spot.creature();
+            out.add(new CreaturePin(creature.id, creature.species, creature.state, creature.health, spot.x(), spot.z()));
         }
         return List.copyOf(out);
     }

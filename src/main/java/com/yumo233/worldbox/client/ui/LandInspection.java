@@ -12,13 +12,13 @@ import com.yumo233.worldbox.client.render.TreeSiteStore;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.sim.SiteResources;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -58,7 +58,7 @@ public final class LandInspection {
     }
 
     static <T> boolean resourceAt(Surface<T> surface, int x, int z) {
-        if (TreeSiteStore.hasTreeAt(x, z)) return true;
+        if (TreeSiteStore.hasTreeAt(x, z) || TreeSiteStore.oreAt(x, z) != null) return true;
         var chunk = surface.loadedChunk(x >> 4, z >> 4);
         return chunk != null && surface.surfaceOre(chunk, x, z) != Ore.NONE;
     }
@@ -123,14 +123,13 @@ public final class LandInspection {
 
         @Override
         public Ore surfaceOre(LevelChunk chunk, int x, int z) {
-            // WORLD_SURFACE 是最高非空气方块，矿石被方块或水盖住时自然不在这一层。
-            int y = chunk.getHeight(SURFACE, x, z);
-            if (y < chunk.getMinBuildHeight()) return Ore.NONE;
-            var block = chunk.getBlockState(cursor.set(x, y, z));
-            if (block.is(BlockTags.COAL_ORES)) return Ore.COAL;
-            if (block.is(BlockTags.IRON_ORES)) return Ore.IRON;
-            if (block.is(BlockTags.DIAMOND_ORES)) return Ore.DIAMOND;
-            return Ore.NONE;
+            var ore = SurfaceOre.at(chunk, x, SurfaceOre.topY(chunk, x, z), z, cursor);
+            return switch (ore) {
+                case COAL -> Ore.COAL;
+                case IRON -> Ore.IRON;
+                case DIAMOND -> Ore.DIAMOND;
+                case null, default -> Ore.NONE;
+            };
         }
     }
 

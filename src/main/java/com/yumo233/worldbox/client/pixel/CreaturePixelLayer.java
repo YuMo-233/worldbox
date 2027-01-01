@@ -20,8 +20,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 /**
  * 野兽色点 —— <b>像素层</b>（Item 296）。
  *
- * <p>画在艺术像素画布那一趟（{@code SandboxPixelRenderer#drawTerritory}），每个色点是一个
- * <b>画布像素</b>大的四边形，颜色写死（羊 {@code #EDEDED}、狼 {@code #6E6E6E}）。</p>
+ * <p>最远档和图集未就绪时按物种落点，每个色点是一个画布像素大的四边形。</p>
 
  * <p>点大小按<b>真实画布</b>算：把世界坐标经 projection × modelView 投到裁剪空间，四角在 NDC 上
  * 各扩 {@code 1/画布宽}、{@code 1/画布高}，再用单位矩阵画。这样「一格画布像素」是拿画布尺寸量
@@ -129,14 +128,15 @@ public final class CreaturePixelLayer {
             put(positions, base + 1, ndcX + halfX, ndcY - halfY, 0.0f);
             put(positions, base + 2, ndcX + halfX, ndcY + halfY, 0.0f);
             put(positions, base + 3, ndcX - halfX, ndcY + halfY, 0.0f);
+            int color = dot.abgr();
             for (int i = 0; i < 4; i++) {
-                colors[base + i] = dot.color();
+                colors[base + i] = color;
                 quadVerts[base + i] = base + i;
             }
             quads++;
             if (dot.wolf()) {
                 wolf++;
-            } else {
+            } else if (dot.color() == CreatureDotSource.SHEEP_COLOR) {
                 sheep++;
             }
         }

@@ -15,6 +15,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.Stance;
@@ -73,15 +75,42 @@ class SimSnapshotCacheTest {
     }
 
     @Test
+    void stationaryResidentActionRefreshesCachedPositionsAndReleaseShowsReturnHome() {
+        SandboxSim sim = board(20);
+        var city = sim.city(1);
+        var resident = sim.residentsOf(1).getFirst();
+        var state = new SimSyncService.ServerState();
+        assertTrue(sim.nearby().trackResident(resident, city, 5, 245, 64, 150, 0, ResidentActivity.RESTING));
+        SimSnapshot resting = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertEquals(ResidentActivity.RESTING, activityOf(resting, resident.id));
+
+        assertTrue(sim.nearby().trackResident(resident, city, 5, 245, 64, 150, 0, ResidentActivity.COOKING));
+        SimSnapshot cooking = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertNotEquals(resting.signature(), cooking.signature());
+        assertEquals(ResidentActivity.COOKING, activityOf(cooking, resident.id));
+
+        sim.nearby().releaseResident(resident.id, 5);
+        SimSnapshot released = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertEquals(ResidentActivity.GOING_HOME, activityOf(released, resident.id));
+    }
+
+    private static ResidentActivity activityOf(SimSnapshot snapshot, int residentId) {
+        return snapshot.residents().stream().filter(row -> row.id() == residentId).findFirst().orElseThrow().activity();
+    }
+
+    @Test
     void repeatedPausedRequestsSendOnlyToTheRequesterAndKeepExactAnimalRows() {
         SandboxSim sim = board(20);
         sim.creatures().configure(512, 8, 0, false, 1, 1);
+        List<CreatureSpecies> species = CreatureSpecies.ALL;
         for (int i = 0; i < 512; i++) {
-            sim.creatures().add(i % 2 == 0 ? CreatureSpecies.SHEEP : CreatureSpecies.WOLF, i, i + 1);
+            sim.creatures().add(species.get(i % species.size()), i, i + 1);
         }
         var state = new SimSyncService.ServerState();
         SimSnapshot world = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
         assertEquals(512, world.creatures().size());
+        assertEquals(species, world.creatures().stream().map(SimSnapshot.CreatureInfo::species).distinct().toList());
+        assertEquals(512, world.creatures().getLast().id());
         var settings = state.store.forPlayer(FIRST);
         settings.selectedKind = SimSnapshot.SELECT_CITY;
         settings.selectedId = 1;
@@ -183,15 +212,53 @@ class SimSnapshotCacheTest {
         assertTrue(sim.nearby().trackCreature(sheep, 5, 270, 250, 0));
         SimSnapshot bodies = cache.update(sim, movedCenters, SimSnapshot.PHASE_RUNNING, RECENTS);
         assertFalse(cache.assembled);
-        assertEquals(List.of(new SimSnapshot.CreatureInfo(false, 270, 250)), bodies.creatures());
+        assertEquals(List.of(new SimSnapshot.CreatureInfo(sheep.id, CreatureSpecies.SHEEP,
+                CreatureState.IDLE, sheep.health, 270, 250)), bodies.creatures());
         assertArrayEquals(fresh(sim, movedCenters, SimSnapshot.PHASE_RUNNING, RECENTS).encode(), bodies.encode());
 
         sim.removeCreature(sheep.id, "test");
-        sim.addCreature(CreatureSpecies.WOLF, 270, 250);
+        var wolf = sim.addCreature(CreatureSpecies.WOLF, 270, 250);
         SimSnapshot differentAnimal = cache.update(sim, movedCenters, SimSnapshot.PHASE_RUNNING, RECENTS);
-        assertEquals(List.of(new SimSnapshot.CreatureInfo(true, 270, 250)), differentAnimal.creatures());
+        assertEquals(List.of(new SimSnapshot.CreatureInfo(wolf.id, CreatureSpecies.WOLF,
+                CreatureState.IDLE, wolf.health, 270, 250)), differentAnimal.creatures());
         assertNotEquals(bodies.signature(), differentAnimal.signature());
         assertSame(differentAnimal, cache.update(sim, movedCenters, SimSnapshot.PHASE_RUNNING, RECENTS));
+    }
+
+    @Test
+    void animalHealthAndStateRefreshAndSendWithoutMovementOrNewDay() {
+        SandboxSim sim = board(20);
+        sim.creatures().configure(512, 8, 0, false, 1, 1);
+        var locust = sim.addCreature(CreatureSpecies.LOCUST, 900, 900);
+        var bandit = sim.addCreature(CreatureSpecies.BANDIT, 840, 840);
+        assertTrue(sim.nearby().trackCreature(bandit, 5, 840, 840, 0));
+        var state = new SimSyncService.ServerState();
+        SimSnapshot initial = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        state.forSend(FIRST, false, false, 100);
+        state.markSent(FIRST);
+
+        // 0 与两只动物的编号不同相，蝗虫自然衰退，不做移动决策。
+        sim.creatures().tick(sim, 0);
+        SimSnapshot injured = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        var injuredLocust = injured.creatures().getFirst();
+        assertFalse(state.cache.assembled);
+        assertEquals(initial.day(), injured.day());
+        assertEquals(new SimSnapshot.CreatureInfo(locust.id, CreatureSpecies.LOCUST,
+                CreatureState.IDLE, locust.health, 900, 900), injuredLocust);
+        assertTrue(injuredLocust.health() < initial.creatures().getFirst().health());
+        assertEquals(injured.creatures(), SimSnapshot.decode(state.forSend(FIRST, false, false, 100).encode()).creatures());
+        state.markSent(FIRST);
+
+        // 强盗进入游荡，真身位置不变。
+        sim.creatures().tick(sim, bandit.id);
+        SimSnapshot wandering = state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS);
+        assertFalse(state.cache.assembled);
+        assertEquals(injured.day(), wandering.day());
+        assertEquals(injuredLocust, wandering.creatures().getFirst());
+        assertEquals(new SimSnapshot.CreatureInfo(bandit.id, CreatureSpecies.BANDIT,
+                CreatureState.WANDER, bandit.health, 840, 840), wandering.creatures().getLast());
+        assertEquals(wandering.creatures(), SimSnapshot.decode(state.forSend(FIRST, false, false, 100).encode()).creatures());
+        assertSame(wandering, state.update(sim, CENTERS, SimSnapshot.PHASE_RUNNING, RECENTS));
     }
 
     @Test
@@ -213,7 +280,7 @@ class SimSnapshotCacheTest {
         var after = SimSnapshot.decode(sent.encode()).residents().stream()
                 .filter(row -> row.id() == before.id()).findFirst().orElseThrow();
         assertEquals(new SimSnapshot.ResidentInfo(before.id(), before.cityId(), before.duty(),
-                before.x(), before.z(), ResidentJob.CHILD), after);
+                before.x(), before.z(), ResidentJob.CHILD, before.appearance(), before.activity()), after);
     }
 
     @Test

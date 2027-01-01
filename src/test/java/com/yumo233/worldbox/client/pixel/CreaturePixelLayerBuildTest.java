@@ -41,6 +41,16 @@ class CreaturePixelLayerBuildTest {
     }
 
     @Test
+    void coloredWildlifeRetainsRedAndBlueAndIsNotCountedAsSheep() {
+        var dot = new CreatureDotSource.Dot(0, 0, -10, 0xff9f6343, false);
+        var built = CreaturePixelLayer.build(List.of(dot), IDENTITY, perspective(), 640, 360);
+        assertEquals(1, built.geometry().quadCount());
+        assertEquals(0, built.sheep());
+        assertEquals(0, built.wolf());
+        for (int color : built.geometry().colors) assertEquals(0xff43639f, color);
+    }
+
+    @Test
     void 全都画不出来时几何为空() {
         List<CreatureDotSource.Dot> dots = List.of(
                 new CreatureDotSource.Dot(0.0f, 0.0f, 100.0f, 0xFFEDEDED, false)

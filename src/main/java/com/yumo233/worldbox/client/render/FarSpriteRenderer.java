@@ -52,6 +52,7 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.IrisCompat;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
@@ -141,9 +142,7 @@ public final class FarSpriteRenderer {
      * 否则滞回带里会出现「城一栋房子都没有、点也不画」的空窗）。</p>
      */
     private static final DotBatch CITY_DOTS = new DotBatch("城点");
-    // 野兽点（item 296）：颜色是批次级的，羊 / 狼必须两批。远景这一档精灵画不出来，只能出点。
-    private static final DotBatch SHEEP_DOTS = new DotBatch("羊点");
-    private static final DotBatch WOLF_DOTS = new DotBatch("狼点");
+    private static final DotBatch CREATURE_DOTS = new DotBatch("动物点");
     private static final NativeCreatureDots NATIVE_CREATURE_DOTS = new NativeCreatureDots();
     private static final SpriteGround GROUND = new SpriteGround();
 
@@ -321,15 +320,11 @@ public final class FarSpriteRenderer {
             return;
         }
         CreatureSpecies species = creature.getSpecies();
-        if (species != CreatureSpecies.SHEEP && species != CreatureSpecies.WOLF) {
-            return;
-        }
-        boolean wolf = species == CreatureSpecies.WOLF;
         // 模型回调确认提交；实体冻结时点源与模型回调的插值时间可以不同。
         float partial = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
-        Vec3 feet = creature.getPosition(partial);
-        NATIVE_CREATURE_DOTS.submit(new CreatureDotSource.Dot((float) feet.x, (float) feet.y + 0.5f, (float) feet.z,
-                wolf ? CreatureDotSource.WOLF_COLOR : CreatureDotSource.SHEEP_COLOR, wolf));
+        var feet = ResidentSpritePositions.livePath(creature).at(partial);
+        NATIVE_CREATURE_DOTS.submit(CreatureDotSource.dot(species, feet.x(),
+                feet.y() - ResidentSpritePositions.FEET_LIFT, feet.z()));
     }
 
     @SubscribeEvent
@@ -346,8 +341,7 @@ public final class FarSpriteRenderer {
         HOUSES.release();
         releaseForest();
         CITY_DOTS.release();
-        SHEEP_DOTS.release();
-        WOLF_DOTS.release();
+        CREATURE_DOTS.release();
         CreatureDotSource.reset();
         NATIVE_CREATURE_DOTS.clear();
         GROUND.update(null);
@@ -429,8 +423,7 @@ public final class FarSpriteRenderer {
             HOUSES.release();
             releaseForest();
             CITY_DOTS.release();
-            SHEEP_DOTS.release();
-            WOLF_DOTS.release();
+            CREATURE_DOTS.release();
             invalidateAnchors();
         }
         VoxelSurface surface = scene == null ? null : FarTerrainClient.renderedSurface();
@@ -1072,23 +1065,23 @@ public final class FarSpriteRenderer {
     }
 
     private static List<CreatureDotSource.Dot> collectCreatureDots() {
-        return com.yumo233.worldbox.client.pixel.TerritoryArtLayer.artPathActive()
+        return ResidentRenderer.mapSprites() || com.yumo233.worldbox.client.pixel.TerritoryArtLayer.artPathActive()
                 ? List.of() : CreatureDotSource.collect(Minecraft.getInstance());
     }
 
-    /** 野兽点（item 296）：远景精灵画不出羊 / 狼，按 1 艺术像素出点。 */
+    /** 直画回退路径使用一批带颜色的点。常规俯瞰已经由图集接手。 */
     private static void updateCreatureDots(List<CreatureDotSource.Dot> dots) {
-        DotBuilder sheep = new DotBuilder(CreatureDotSource.SHEEP_COLOR);
-        DotBuilder wolf = new DotBuilder(CreatureDotSource.WOLF_COLOR);
-        for (CreatureDotSource.Dot dot : dots) {
-            if (dot.wolf()) {
-                wolf.point(dot.x(), dot.y(), dot.z(), 1.0f);
-            } else {
-                sheep.point(dot.x(), dot.y(), dot.z(), 1.0f);
-            }
+        if (dots.isEmpty()) {
+            if (CREATURE_DOTS.count > 0) CREATURE_DOTS.release();
+            return;
         }
-        SHEEP_DOTS.upload(sheep);
-        WOLF_DOTS.upload(wolf);
+        DotBuilder points = new DotBuilder(0);
+        points.colors = new int[dots.size()];
+        for (CreatureDotSource.Dot dot : dots) {
+            points.colors[points.count] = dot.abgr();
+            points.point(dot.x(), dot.y(), dot.z(), 1.0f);
+        }
+        CREATURE_DOTS.upload(points);
     }
 
     /** 城点只取 DOT 档，由带滞回的 {@link SpriteMath#cityLod} 统一决定城点与房屋的交接。 */
@@ -1195,18 +1188,18 @@ public final class FarSpriteRenderer {
                              float yawCos, float yawSin,
                              float orthoDensity, float minHouseArtPx, int viewWidth, int viewHeight) {
         float probe = probe();
-        boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
+        boolean noDepth = ViewPhase.overview(Minecraft.getInstance()) || Boolean.getBoolean(PROP_NO_DEPTH);
         float iconMinPixels = probe >= 1.5f ? 0.0f : minPixels();
         float radius = probe >= 1.5f ? -1.0f : nearCull;
         ShaderInstance dotShader = SpriteShaders.dotShader();
         FrustumIntersection forestFrustum = new FrustumIntersection(new Matrix4f(projection).mul(modelView));
 
-        // 状态：深度测试开（和地形、真方块比深度）、不剔除（贴地四边形两面都看得到）、
-        //      关混合（片元里 alpha < 0.5 直接丢，硬边；开了混合反而会让边缘糊）
+        // 俯瞰图标不与地形比较深度。两种视角都用不透明的像素边缘。
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         if (noDepth) {
             RenderSystem.disableDepthTest();
+            RenderSystem.depthMask(false);
         }
         RenderSystem.disableCull();
         RenderSystem.disableBlend();
@@ -1237,11 +1230,10 @@ public final class FarSpriteRenderer {
                 CITY_DOTS.draw(modelView, projection, dotShader);
                 // 野兽点：ArtSize 已是画布像素（viewWidth,viewHeight），阈值退回树点同级 = 一点一像素
                 dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
-                SHEEP_DOTS.draw(modelView, projection, dotShader);
-                WOLF_DOTS.draw(modelView, projection, dotShader);
+                CREATURE_DOTS.draw(modelView, projection, dotShader);
             }
 
-            // 2) 图标批：小于树图标下限的落点由上面的点批覆盖。图标参与深度测试。
+            // 2) 图标批：小于树图标下限的落点由上面的点批覆盖。只在近景恢复深度。
             if (!noDepth) {
                 RenderSystem.enableDepthTest();
             }
@@ -1263,6 +1255,7 @@ public final class FarSpriteRenderer {
             int glErrorAfter = GL11.glGetError();
             if (noDepth) {
                 RenderSystem.enableDepthTest();
+                RenderSystem.depthMask(true);
             }
             RenderSystem.enableBlend();
             RenderSystem.enableCull();
@@ -1603,7 +1596,7 @@ public final class FarSpriteRenderer {
                     MemoryUtil.memPutFloat(base + 4L, builder.positions[i * 3 + 1]);
                     MemoryUtil.memPutFloat(base + 8L, builder.positions[i * 3 + 2]);
                     // COLOR 是 UBYTE4（normalized），内存里按 R,G,B,A 排；builder 里存的就是这个字节序
-                    MemoryUtil.memPutInt(base + 12L, builder.abgr);
+                    MemoryUtil.memPutInt(base + 12L, builder.colors == null ? builder.abgr : builder.colors[i / 4]);
                     MemoryUtil.memPutFloat(base + 16L, builder.anchors[i]);
                 }
                 vertexResult = vertexBuilder.build();
@@ -1686,6 +1679,7 @@ public final class FarSpriteRenderer {
     /** 点批的顶点拼装（位置 + 顶点色 + 世界边长，见 {@link DotFormat}）。 */
     private static final class DotBuilder {
         private final int abgr;
+        private int[] colors;
         private float[] positions = new float[3 * 4 * 256];
         private float[] anchors = new float[4 * 256];
         private int[] indices = new int[6 * 256];

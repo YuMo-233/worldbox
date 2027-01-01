@@ -14,8 +14,7 @@ import com.yumo233.worldbox.client.render.IrisSceneRenderer;
 /**
  * 远景网格的渲染钩子。
  *
- * <p>光影路径在方块阶段提交远景地面，在实体阶段提交精灵，进入透明阶段后提交水面。
- * 近景与远景共用当前投影和深度。</p>
+ * <p>光影路径先提交地面和近景实体，俯瞰图层等水面提交后再画，避免光影水面覆盖图标。</p>
  *
  * <p>每帧先让 {@link FarTerrainClient} 处理收包 / 上传 / 剔除，再交给
  * {@link SandboxPixelRenderer} 画（像素风；它自己会退回直画路径）。</p>
@@ -42,11 +41,14 @@ public final class FarTerrainRenderer {
             return;
         }
         if (stage == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
-            if (iris) FarTerrainClient.drawWithIris(event, true);
+            if (iris) {
+                FarTerrainClient.drawWithIris(event, true);
+                if (ViewPhase.overview(Minecraft.getInstance())) IrisSceneRenderer.draw(event);
+            }
             return;
         }
         if (iris) {
-            IrisSceneRenderer.draw(event);
+            if (!ViewPhase.overview(Minecraft.getInstance())) IrisSceneRenderer.draw(event);
             return;
         }
         FarTerrainClient.frame(Minecraft.getInstance());

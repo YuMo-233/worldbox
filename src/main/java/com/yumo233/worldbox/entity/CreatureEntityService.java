@@ -221,6 +221,9 @@ public final class CreatureEntityService {
             case "sheep" -> "羊";
             case "wolf" -> "狼";
             case "bandit" -> "强盗";
+            case "boar" -> "野猪";
+            case "rat" -> "鼠";
+            case "locust" -> "蝗虫";
             default -> species.key();
         };
     }

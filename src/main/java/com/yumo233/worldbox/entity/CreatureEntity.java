@@ -71,7 +71,7 @@ public abstract class CreatureEntity extends SimAgentEntity {
         super.setHealth(value);
         Creature source = currentCreature();
         // 零血之后仍可能触发不死图腾或取消死亡，等原版确认再摘除。
-        if (source != null && !source.isDead() && getHealth() > 0) source.health = getHealth();
+        if (source != null && !source.isDead() && getHealth() > 0) simulation.creatures().setHealth(source, getHealth());
     }
 
     @Override public void die(DamageSource cause) {

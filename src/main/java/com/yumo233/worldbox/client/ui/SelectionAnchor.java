@@ -24,25 +24,28 @@ final class SelectionAnchor {
 
         if (IndividualSelection.active()) {
             int resident = IndividualSelection.residentId();
-            if (resident > 0) {
-                var sprite = ResidentRenderer.inspectionSprite(mc, resident);
-                if (sprite != null) {
-                    var box = InspectionPicking.sprite(camera, canvas, sprite);
-                    if (box == null) return null;
-                    return new Anchor((box.left() + box.right()) / (2 * scale),
-                            (box.top() + box.bottom()) / (2 * scale), (box.right() - box.left()) / (2 * scale));
-                }
-            }
+            int creature = IndividualSelection.creatureId();
             var entity = IndividualSelection.liveEntity();
-            if (entity == null || entity.isRemoved() || !entity.isAlive() || entity.isInvisible()) return null;
+            var sprite = resident > 0 ? ResidentRenderer.inspectionSprite(mc, resident)
+                    : ResidentRenderer.inspectionCreature(mc, creature, entity);
+            if (sprite != null) {
+                var box = InspectionPicking.sprite(camera, canvas, sprite);
+                if (box == null) return null;
+                return new Anchor((box.left() + box.right()) / (2 * scale),
+                        (box.top() + box.bottom()) / (2 * scale), (box.right() - box.left()) / (2 * scale));
+            }
             if (overview) {
                 for (var item : CreatureDotSource.inspectionDots(mc.level)) {
-                    if (item.entity() == entity) {
+                    boolean match = item.entity() != null
+                            ? item.entity() == entity || creature > 0 && item.entity().getCreatureId() == creature
+                            : creature > 0 && item.creature() != null && item.creature().id() == creature;
+                    if (match) {
                         var dot = item.dot();
                         return project(camera, canvas, dot.x(), dot.y(), dot.z(), scale);
                     }
                 }
             }
+            if (entity == null || entity.isRemoved() || !entity.isAlive() || entity.isInvisible()) return null;
             var pos = entity.getPosition(mc.getTimer().getGameTimeDeltaPartialTick(false));
             var head = project(camera, null, pos.x, pos.y + entity.getBbHeight() * 0.85, pos.z, scale);
             if (head == null) return null;

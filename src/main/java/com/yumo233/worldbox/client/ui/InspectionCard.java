@@ -5,9 +5,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
 
+import com.yumo233.worldbox.client.render.TreeSiteStore;
 import com.yumo233.worldbox.client.setup.PlacementConfirm;
 import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -17,11 +19,13 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
     record Row(String label, String value) {}
 
     private static LandInspection.Reading last;
+    private static SurfaceOre lastOre;
     private static InspectionCard cached;
     private static String language;
 
     static void reset() {
         last = null;
+        lastOre = null;
         cached = null;
     }
 
@@ -45,18 +49,26 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
 
     static InspectionCard at(int x, int z) {
         var reading = LandInspection.sample(x, z);
+        var site = TreeSiteStore.oreAt(x, z);
+        var ore = site == null ? null : site.ore();
         String lang = HudText.language();
-        if (reading.equals(last) && lang.equals(language)) return cached;
+        if (reading.equals(last) && ore == lastOre && lang.equals(language)) return cached;
         last = reading;
+        lastOre = ore;
         language = lang;
-        cached = land(reading);
+        cached = land(reading, ore);
         return cached;
     }
 
     static InspectionCard land(LandInspection.Reading reading) {
-        String terrain = text(reading.terrain().name().toLowerCase(Locale.ROOT));
+        return land(reading, null);
+    }
+
+    static InspectionCard land(LandInspection.Reading reading, SurfaceOre ore) {
+        String terrain = ore == null ? text(reading.terrain().name().toLowerCase(Locale.ROOT))
+                : Component.translatable("block.minecraft." + ore.name().toLowerCase(Locale.ROOT) + "_ore").getString();
         var rows = new ArrayList<Row>();
-        if (reading.terrain() == LandInspection.Terrain.WATER) {
+        if (ore == null && reading.terrain() == LandInspection.Terrain.WATER) {
             rows.add(new Row(terrain, text("nocamp")));
             addStock(rows, "tree", reading.trees());
         } else {

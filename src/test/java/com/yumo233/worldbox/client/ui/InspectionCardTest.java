@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 import com.yumo233.worldbox.sim.SiteResources;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,17 @@ import static org.junit.jupiter.api.Assertions.*;
 class InspectionCardTest {
     private static final OptionalInt UNKNOWN = OptionalInt.empty();
     private static final OptionalInt ZERO = OptionalInt.of(0);
+
+    @Test void exposedOreNamesTheSelectedBlockEvenWithoutLocalStockCounts() {
+        var point = new LandInspection.Reading(12, 7, LandInspection.Terrain.ROCK, Optional.empty(),
+                UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN);
+        for (var ore : SurfaceOre.values()) {
+            var card = InspectionCard.land(point, ore);
+            var block = "block.minecraft." + ore.name().toLowerCase(java.util.Locale.ROOT) + "_ore";
+            assertEquals("12, 7", card.title());
+            assertEquals(List.of(new InspectionCard.Row(Component.translatable(block).getString(), "")), card.rows());
+        }
+    }
 
     @Test void miningAndRegrowthChangeStockWithoutChangingLandBonuses() {
         var unknown = reading(UNKNOWN);

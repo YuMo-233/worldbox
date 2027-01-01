@@ -7,6 +7,8 @@ import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import net.minecraft.client.Minecraft;
@@ -16,7 +18,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.WaterAnimal;
-import com.yumo233.worldbox.client.render.ResidentWorkPose;
 import net.minecraft.world.phys.EntityHitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -84,24 +85,43 @@ public final class IndividualSelection {
         return identity != null && identity.kind() == Kind.RESIDENT ? identity.number() : 0;
     }
 
+    static int creatureId() {
+        return identity != null && identity.kind() == Kind.CREATURE ? identity.number() : 0;
+    }
+
     static boolean matches(InspectionPicking.Individual target) {
-        if (target.distantWolf() != null) {
-            return distantPoint != null && distantWolf == target.distantWolf()
-                    && distantPoint.blockX() == target.site().blockX() && distantPoint.blockZ() == target.site().blockZ();
+        var creature = target.creature();
+        if (creature != null) {
+            if (creature.id() > 0) return creature.id() == creatureId();
+            return distantPoint != null && distantWolf == creature.wolf()
+                    && distantPoint.blockX() == (int) Math.floor(creature.x())
+                    && distantPoint.blockZ() == (int) Math.floor(creature.z());
         }
         if (target.entity() != null) return identity != null && identity.equals(Identity.of(target.entity()));
         return target.rosterId() > 0 && target.rosterId() == residentId();
     }
 
-    // 纯远景动物没有编号，只记住点到的位置和物种。
-    static void selectSpecies(ClientLevel clientLevel, boolean wolf, ScreenRay.Hit point) {
+    static void select(ClientLevel clientLevel, SimSnapshot.CreatureInfo creature, ScreenRay.Hit point) {
         clear();
         level = clientLevel;
-        distantPoint = point;
-        distantWolf = wolf;
-        Component species = Component.translatable(wolf ? "worldbox.species.wolf" : "worldbox.species.sheep");
-        // 这是已知物种的小点，不是与已选个体失联。
-        details = new Details(null, species, 0, null, null, null, null, true);
+        if (creature.id() > 0) identity = new Identity(Kind.CREATURE, creature.id(), null);
+        else {
+            distantPoint = point;
+            distantWolf = creature.wolf();
+        }
+        details = creatureDetails(creature);
+    }
+
+    static Details creatureDetails(SimSnapshot.CreatureInfo creature) {
+        Component species = Component.translatable("entity.worldbox." + creature.species().entityId());
+        // 旧快照只有物种和位置，不能借用附近另一只的血量或行为。
+        if (creature.id() <= 0) return new Details(null, species, 0, null, null, null, null, true);
+        return new Details(species, species, 0, null, activity(creature.state()),
+                creature.health(), creature.species().maxHealth(), true);
+    }
+
+    private static Component activity(CreatureState state) {
+        return Component.translatable("worldbox.creature.activity." + state.name().toLowerCase(java.util.Locale.ROOT));
     }
 
     static void select(ClientLevel clientLevel, LivingEntity entity) {
@@ -118,6 +138,11 @@ public final class IndividualSelection {
         level = clientLevel;
         identity = new Identity(Kind.RESIDENT, resident.id(), null);
         live = null;
+        details = residentDetails(resident, snapshot);
+        nextLookupTick = 0L;
+    }
+
+    static Details residentDetails(SimSnapshot.ResidentInfo resident, SimSnapshot snapshot) {
         SimSnapshot.CityInfo city = snapshot.city(resident.cityId());
         SimSnapshot.PolityInfo polity = city == null ? null : snapshot.polity(city.polityId());
         Component species = polity == null ? null : switch (polity.race()) {
@@ -126,9 +151,9 @@ public final class IndividualSelection {
             case "skeleton" -> Component.translatable("entity.worldbox.skeleton_resident");
             default -> null;
         };
-        details = new Details(null, species, resident.cityId(),
-                occupation(ResidentDuty.fromOrdinal(resident.duty()), resident.job()), null, null, null, false);
-        nextLookupTick = 0L;
+        return new Details(null, species, resident.cityId(),
+                occupation(ResidentDuty.fromOrdinal(resident.duty()), resident.job()),
+                activity(resident.activity()), null, null, true);
     }
 
     static void clear() {
@@ -154,10 +179,21 @@ public final class IndividualSelection {
         if (live != null && live.isRemoved()) loseContact();
         if (live == null && level.getGameTime() >= nextLookupTick) {
             var snapshot = SimClientState.snapshot();
-            if (identity.kind() == Kind.RESIDENT && snapshot != null) {
-                for (var member : snapshot.residents()) {
-                    if (member.id() != identity.number()) continue;
-                    select(level, member, snapshot);
+            if (identity.kind() == Kind.RESIDENT) {
+                details = details.unavailable();
+                if (snapshot != null) {
+                    for (var member : snapshot.residents()) {
+                        if (member.id() != identity.number()) continue;
+                        details = residentDetails(member, snapshot);
+                        break;
+                    }
+                }
+            }
+            if (identity.kind() == Kind.CREATURE) {
+                details = details.unavailable();
+                if (snapshot != null) for (var creature : snapshot.creatures()) {
+                    if (creature.id() != identity.number()) continue;
+                    details = creatureDetails(creature);
                     break;
                 }
             }
@@ -203,20 +239,21 @@ public final class IndividualSelection {
         if (entity instanceof AbstractResident resident) {
             cityId = resident.getCityId();
             occupation = occupation(resident.getDuty(), resident.getJob());
-            String activity = ResidentWorkPose.activity(resident);
-            if (activity != null) behavior = Component.translatable("worldbox.resident.activity." + activity);
+            behavior = activity(resident.getActivity());
         } else if (entity instanceof CreatureEntity creature) {
-            behavior = switch (creature.getStateName()) {
-                case "IDLE" -> Component.literal("休息");
-                case "WANDER" -> Component.literal("游荡");
-                case "HUNT" -> Component.literal("捕猎");
-                case "FLEE" -> Component.literal("逃离");
-                case "MARCH" -> Component.literal("行军");
-                default -> null;
-            };
+            for (var state : CreatureState.values()) {
+                if (state.name().equals(creature.getStateName())) {
+                    behavior = activity(state);
+                    break;
+                }
+            }
         }
         return new Details(entity.getName(), entity.getType().getDescription(), cityId, occupation,
                 behavior, entity.getHealth(), entity.getMaxHealth(), true);
+    }
+
+    private static Component activity(ResidentActivity activity) {
+        return Component.translatable(activity.translationKey());
     }
 
     static Component occupation(ResidentDuty duty, ResidentJob job) {

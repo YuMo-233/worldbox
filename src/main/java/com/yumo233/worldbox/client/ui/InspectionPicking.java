@@ -35,11 +35,21 @@ final class InspectionPicking {
         CreatureDotSource.clearInspectionDots();
     }
 
-    record Individual(LivingEntity entity, int rosterId, Boolean distantWolf, ScreenRay.Hit site) {
+    record Individual(LivingEntity entity, int rosterId, SimSnapshot.CreatureInfo creature, ScreenRay.Hit site) {
         Individual(LivingEntity entity, int rosterId) { this(entity, rosterId, null, null); }
+
+        static Individual animal(LivingEntity entity, SimSnapshot.CreatureInfo info, double x, double y, double z) {
+            ScreenRay.Hit site = info != null && info.id() <= 0
+                    ? new ScreenRay.Hit((int) Math.floor(x), (int) Math.floor(z), x, y, z) : null;
+            return new Individual(entity, 0, info, site);
+        }
     }
 
-    record Hit(Individual target, double left, double top, double right, double bottom, double depth) {
+    record Hit(Individual target, double left, double top, double right, double bottom, double depth, int layer) {
+        Hit(Individual target, double left, double top, double right, double bottom, double depth) {
+            this(target, left, top, right, bottom, depth, 0);
+        }
+
         double distance(double x, double y) {
             double dx = Math.max(0, Math.max(left - x, x - right));
             double dy = Math.max(0, Math.max(top - y, y - bottom));
@@ -64,12 +74,13 @@ final class InspectionPicking {
         ScreenRay.Canvas canvas = overview ? PlacementOverlay.lockedCanvas(minecraft, camera) : null;
         Hit best = null;
         Set<Integer> spriteIds = new HashSet<>();
+        int layer = 0;
         for (var sprite : ResidentRenderer.inspectionSprites(minecraft)) {
             if (sprite.entity() != null) {
                 spriteIds.add(sprite.entity().getId());
                 if (!sprite.entity().isAlive() || sprite.entity().isInvisible()) continue;
             }
-            Hit candidate = sprite(camera, canvas, sprite);
+            Hit candidate = sprite(camera, canvas, sprite, ++layer);
             if (candidate != null && candidate.depth() < blockDepth && better(candidate, best, x, y)) best = candidate;
         }
         if (overview) {
@@ -79,11 +90,7 @@ final class InspectionPicking {
                 var dot = inspectionDot.dot();
                 var point = project(camera, canvas, dot.x(), dot.y(), dot.z());
                 if (!ScreenProjector.visible(camera, point, Double.POSITIVE_INFINITY)) continue;
-                var target = entity == null
-                        ? new Individual(null, 0, dot.wolf(), new ScreenRay.Hit((int) Math.floor(dot.x()),
-                                (int) Math.floor(dot.z()), dot.x(), dot.y(), dot.z()))
-                        : new Individual(entity, 0);
-                Hit candidate = dot(target, point);
+                Hit candidate = dot(Individual.animal(entity, inspectionDot.creature(), dot.x(), dot.y(), dot.z()), point);
                 if (better(candidate, best, x, y)) best = candidate;
             }
         }
@@ -92,8 +99,8 @@ final class InspectionPicking {
             for (Entity entity : minecraft.level.entitiesForRendering()) {
                 if (!IndividualSelection.selectable(entity) || !entity.isAlive() || entity.isInvisible()
                         || entity.isSpectator() || spriteIds.contains(entity.getId())) continue;
-                if (entity instanceof com.yumo233.worldbox.entity.AbstractResident
-                        && ResidentRenderer.showingSprites()) continue;
+                if (ResidentRenderer.showingSprites() && (entity instanceof com.yumo233.worldbox.entity.AbstractResident
+                        || entity instanceof com.yumo233.worldbox.entity.CreatureEntity)) continue;
                 var living = (LivingEntity) entity;
                 var position = entity.getPosition(partial);
                 double distance = position.distanceToSqr(camera.x(), camera.y(), camera.z());
@@ -106,9 +113,15 @@ final class InspectionPicking {
     }
 
     static Hit sprite(ScreenProjector.Camera camera, ScreenRay.Canvas canvas, ResidentRenderer.InspectionSprite sprite) {
+        return sprite(camera, canvas, sprite, 0);
+    }
+
+    private static Hit sprite(ScreenProjector.Camera camera, ScreenRay.Canvas canvas,
+                              ResidentRenderer.InspectionSprite sprite, int layer) {
         var feet = project(camera, canvas, sprite.x(), sprite.y(), sprite.z());
         if (feet == null) return null;
-        Individual target = new Individual(sprite.entity(), sprite.id());
+        Individual target = sprite.creature() == null ? new Individual(sprite.entity(), sprite.id())
+                : Individual.animal(null, sprite.creature(), sprite.x(), sprite.y(), sprite.z());
         if (sprite.dot()) {
             return ScreenProjector.visible(camera, feet, Double.POSITIVE_INFINITY) ? dot(target, feet) : null;
         }
@@ -128,7 +141,7 @@ final class InspectionPicking {
             }
         }
         if (right < 0 || bottom < 0 || left >= camera.screenWidth() || top >= camera.screenHeight()) return null;
-        return new Hit(target, left, top, right, bottom, canvas == null ? feet.depth() : feet.distance());
+        return new Hit(target, left, top, right, bottom, canvas == null ? feet.depth() : feet.distance(), layer);
     }
 
     private static Hit dot(Individual target, ScreenProjector.Projected point) {
@@ -166,7 +179,9 @@ final class InspectionPicking {
         if (distance > DOT_RADIUS * DOT_RADIUS) return false;
         if (best == null) return true;
         double previous = best.distance(x, y);
-        return distance < previous || distance == previous && candidate.depth() < best.depth();
+        if (distance != previous) return distance < previous;
+        if (candidate.layer() != best.layer()) return candidate.layer() > best.layer();
+        return candidate.depth() < best.depth();
     }
 
     static int[] ground(Minecraft minecraft, ScreenProjector.Camera camera, SimSnapshot snapshot, double x, double y) {
@@ -176,7 +191,14 @@ final class InspectionPicking {
 
     static ScreenRay.Hit selectedGround(Minecraft mc, ScreenProjector.Camera camera, SimSnapshot snapshot,
                                         double x, double y, boolean useCrosshair) {
-        if (useCrosshair && !ViewPhase.overview(mc) && mc.hitResult instanceof BlockHitResult hit
+        if (ViewPhase.overview(mc)) {
+            var canvas = PlacementOverlay.lockedCanvas(mc, camera);
+            var ore = ResidentRenderer.pickOre(mc, icon -> {
+                var bounds = sprite(camera, canvas, icon);
+                return bounds != null && bounds.distance(x, y) == 0;
+            });
+            if (ore != null) return new ScreenRay.Hit(ore.x(), ore.z(), ore.x() + 0.5, ore.y() + 1, ore.z() + 0.5);
+        } else if (useCrosshair && mc.hitResult instanceof BlockHitResult hit
                 && hit.getType() == HitResult.Type.BLOCK) {
             var block = hit.getBlockPos();
             var pos = hit.getLocation();

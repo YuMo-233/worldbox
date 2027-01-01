@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -26,6 +27,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.client.ui.LogText;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.ResidentActivity;
 
 /**
  * 语言键防漂移（Item 175）：{@code zh_cn.json} 与 {@code en_us.json} 的键集合必须一模一样，
@@ -96,7 +100,30 @@ class LangKeysTest {
     }
 
     @Test
-    void unusedKeysAreOnlyWarned() throws IOException {        Set<String> used = new TreeSet<>();
+    void creatureNamesAndActivitiesHaveTranslations() throws IOException {
+        Set<String> required = new TreeSet<>();
+        for (CreatureSpecies species : CreatureSpecies.ALL) {
+            required.add("entity.worldbox." + species.entityId());
+            required.add("worldbox.species." + species.key());
+        }
+        for (CreatureState state : CreatureState.values()) {
+            required.add("worldbox.creature.activity." + state.name().toLowerCase(Locale.ROOT));
+        }
+        for (ResidentActivity activity : ResidentActivity.values()) required.add(activity.translationKey());
+
+        for (String language : LANGUAGES) {
+            Map<String, String> values = langValues(language);
+            for (String key : required) {
+                String translation = values.getOrDefault(key, "");
+                assertFalse(translation.isBlank() || translation.equals(key),
+                        language + " 缺少可显示的名称或行动翻译：" + key);
+            }
+        }
+    }
+
+    @Test
+    void unusedKeysAreOnlyWarned() throws IOException {
+        Set<String> used = new TreeSet<>();
         used.addAll(javaKeyReferences());
         used.addAll(pageKeyReferences());
         Set<String> unused = new TreeSet<>(langKeys("zh_cn"));
