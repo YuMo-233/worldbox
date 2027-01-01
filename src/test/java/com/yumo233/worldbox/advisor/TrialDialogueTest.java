@@ -39,9 +39,15 @@ class TrialDialogueTest {
         String facts = TrialDialogue.city(city);
         assertTrue(facts.contains("能吃6整天"));
         assertTrue(facts.contains("留种需要160粮"));
+        assertTrue(facts.contains("至少有224粮才能在扣掉口粮后仍够留种"));
+        String example = "按你说的量，够吃一天。吃完不够留种，也不会因此扣幸福。";
+        assertFalse(TrialDialogue.grounded(facts, example));
+        assertTrue(TrialDialogue.grounded(facts + TrialDialogue.estimate(city, "只有一百粮"), example));
         assertTrue(TrialDialogue.grounded(facts, "不算新收成，够吃6整天。"));
         assertTrue(TrialDialogue.grounded(facts, "目前存粮 400，够吃 6 天。"));
         assertFalse(TrialDialogue.grounded(facts, "目前存粮 160，够吃 6 天。"));
+        assertFalse(TrialDialogue.grounded(facts, "留种线为224粮。"));
+        assertTrue(TrialDialogue.grounded(facts, "留种线是160粮。"));
         assertFalse(TrialDialogue.grounded(facts, "立刻执行守城令。"));
         assertFalse(TrialDialogue.grounded(facts, "幸福值卡在50点涨不上去。"));
         assertFalse(TrialDialogue.grounded(facts, "尚未达到留种标准。"));
@@ -69,6 +75,34 @@ class TrialDialogueTest {
         assertEquals("", TrialDialogue.ledger(result, 2, 2, 2));
         assertEquals("", TrialDialogue.ledger(result, 1, 1, 2));
         assertEquals("", TrialDialogue.ledger(null, 1, 2, 2));
+        String trend = TrialDialogue.trend(result, 1, 2, 1);
+        assertTrue(trend.contains("第 2 天") && trend.contains("产粮 128"));
+        assertFalse(trend.contains("312") || trend.contains("336"));
+        assertEquals("", TrialDialogue.trend(result, 2, 2, 1));
+    }
+
+    @Test void grainComparisonUsesTheClosingBalanceWithoutChangingTheSnapshot() {
+        var c = new SimSnapshot.CityInfo(1, 1, "南城", 21, 40, 80, 400, 8, 50, 0, 2, 2, 5);
+        var sample = TrialDialogue.estimate(c, "要是只有一百粮，够这八十口人吃一天吗？");
+        assertTrue(sample.contains("够吃一天，余36粮，未达留种线，粮食项幸福不变"));
+        assertFalse(TrialDialogue.grounded(sample, "够吃一天，但会因口粮不足扣掉两点幸福。"));
+        assertTrue(TrialDialogue.grounded(sample, "够吃一天，余36粮，不扣幸福。"));
+        assertTrue(TrialDialogue.estimate(c, "63 份粮").contains("缺1粮"));
+        assertTrue(TrialDialogue.estimate(c, "64粮").contains("余0粮，未达留种线"));
+        assertTrue(TrialDialogue.estimate(c, "224粮").contains("余160粮，够留种"));
+        assertEquals("", TrialDialogue.estimate(c, "我有100粮还是120粮？"));
+        assertEquals("", TrialDialogue.estimate(c, "-20粮"));
+        assertEquals("", TrialDialogue.estimate(c, "八十口人"));
+        assertEquals(400, c.food());
+    }
+
+    @Test void clockIsAutomaticAndSeedShortfallDoesNotImplyFamine() {
+        String facts = TrialDialogue.clock(1) + "不足留种不等于断粮";
+        assertTrue(TrialDialogue.clock(0).contains("继续游戏"));
+        assertFalse(TrialDialogue.grounded(facts, "点 Dev 城即可推进一天。"));
+        assertFalse(TrialDialogue.grounded(facts, "我会明天告诉你。"));
+        assertFalse(TrialDialogue.grounded(facts, "若不足则断粮。"));
+        assertTrue(TrialDialogue.grounded(facts, "等时钟走到明天，再问我收了多少就行。"));
     }
 
     @Test void distinguishesNearbyWaterFromConfirmedIrrigation() {

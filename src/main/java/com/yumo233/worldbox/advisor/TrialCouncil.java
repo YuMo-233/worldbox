@@ -11,6 +11,7 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.*;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.WoodlandSite;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.ui.YumoAiUi;
@@ -31,6 +32,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private Object awaitingPlan;
     private long speechId;
     private View currentReceipt;
+    private boolean requestedTrend;
 
     void offered(Object plan, String label, PlanConfirm.Stashed action) {
         orders.sync(input.identity());
@@ -43,6 +45,9 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         View view = orders.update(plan, state, detail);
         if (view == null) return;
         AdvisorDispatch.trace(plan, "game", view.state().name());
+        if (view.state() == State.APPLIED && plan instanceof ApiPlan card) {
+            YumoAiUi.updatePlanProgress(card, "城策已生效");
+        }
         if (state == State.WAITING) {
             stop();
             awaitingPlan = plan;
@@ -117,6 +122,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         speechId++;
         awaitingPlan = null;
         currentReceipt = null;
+        requestedTrend = false;
         active = null;
         if (speech != null) speech.cancel();
         speech = null;
@@ -286,9 +292,13 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         if (topic.equals("woodland")) return woodland(turn, false);
         if (topic.equals("trend")) {
             int days = TrendQuestion.requestedDays(turn.words(), 12);
-            return CityTrendClient.request(city, days).thenApply(result ->
-                    result.polityId() == self && self > 0 ? new Receipt(Result.ADVANCE, TrendQuestion.report(result.describe()))
-                            : new Receipt(Result.BLOCKED, "没有取得本国的统计。"));
+            requestedTrend = true;
+            return CityTrendClient.request(city, Math.min(days + 1, com.yumo233.worldbox.sim.CityTrend.HISTORY_DAYS))
+                    .thenApply(result -> {
+                        String trend = TrialDialogue.trend(result, self, snapshot.day(), days);
+                        return trend.isEmpty() ? new Receipt(Result.BLOCKED, "没有取得本国的统计。")
+                                : new Receipt(Result.ADVANCE, trend);
+                    });
         }
         if (topic.equals("civic") || topic.equals("hunt")) return civic(turn, city,
                 topic.equals("hunt") ? "hunt_report" : "status", turn.words(), false);
@@ -342,13 +352,24 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         int target = turn.binding().cityId();
         if (target == 0 && own.size() == 1) target = own.getFirst().id();
         var city = turn.snapshot().city(target);
+        if (city != null && city.polityId() == self && turn.cityProblem().isEmpty()) {
+            String estimate = TrialDialogue.estimate(city, turn.words());
+            if (!estimate.isEmpty()) {
+                respond(turn, context + estimate, "");
+                return;
+            }
+        }
+        if (requestedTrend) {
+            respond(turn, context, "");
+            return;
+        }
         if (city == null || city.polityId() != self || turn.snapshot().day() == 0) {
             respond(turn, context + "\n本次没有取得单城日结，不能推测收成。", "");
             return;
         }
         // 日结与发话时的即时库存不同。即使跨日，也只给模型看发话前已有的记录。
         final String evidence = context;
-        CityTrendClient.request(city.id(), 7).completeOnTimeout(null, 1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        CityTrendClient.request(city.id(), 8).completeOnTimeout(null, 1200, java.util.concurrent.TimeUnit.MILLISECONDS)
                 .whenComplete((result, error) -> Minecraft.getInstance().execute(() -> {
                     if (!current(turn)) return;
                     String ledger = TrialDialogue.ledger(result, self, city.id(), turn.snapshot().day());
@@ -403,11 +424,20 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     private void respond(Turn turn, String context, String correction) {
         String instruction = TrialDialogue.ROLE;
-        if (!correction.isEmpty()) instruction += "复核后重新作答。" + correction;
+        String material = context;
+        if (!correction.isEmpty()) {
+            instruction += "复核后重新作答。" + correction;
+            int example = context.indexOf("\n仅供比较的试算");
+            if (example >= 0) {
+                instruction += "只解释本轮试算，避免混入实际库存。";
+                material = context.substring(example);
+            }
+        }
         if (!turn.photos().isEmpty()) instruction += "只回答本次照片和问题。区分目测和核实情况，不推断灌溉效率。";
         var recent = turn.photos().isEmpty() ? orders.recent() : List.<View>of();
+        final String checkedMaterial = material;
         String prompt = TrialDialogue.prompt(turn.photos().isEmpty() && correction.isEmpty() ? previous : "",
-                context + "\n本次为只读答复。上次办没办看游戏凭据，不能从本次没有新命令推断。"
+                material + "\n本次为只读答复。上次办没办看游戏凭据，不能从本次没有新命令推断。"
                         + TrialReply.history(recent), turn.words());
         long id = ++speechId;
         try {
@@ -419,7 +449,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                         respond(turn, context, "凭据已更新，以新结果为准。");
                         return;
                     }
-                    var checked = TrialReply.check(context, text, recent, false);
+                    var checked = TrialReply.check(checkedMaterial, text, recent, false);
                     String issue = truncated ? "请用一句话回答。" : checked.issue();
                     if (issue.isEmpty()) {
                         reply(turn, checked.text(), true);

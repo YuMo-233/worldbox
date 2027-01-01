@@ -111,6 +111,7 @@ public final class AdvisorClient {
     private static ApiPlan displayedPlan;
     private static PlanBinding.Scope statusScope;
     private static String latestPlanStatus = "";
+    private static final String QUEUED = "已确认，等待提交服务端。";
     private static final String CONFIRMATION_STEP = "确认后提交的动作";
 
     /** 新信主动汇报：只在信箱待答复数变多时报一句，还有冷却。 */
@@ -297,7 +298,7 @@ public final class AdvisorClient {
             try {
                 PacketDistributor.sendToServer(payload);
                 if (submission != null && submission.plan() != null) {
-                    YumoAiUi.updatePlanProgress(submission.plan(), submission.receipts().status());
+                    updateCard(submission);
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("[worldbox] 动作 #{} 发送失败", actionId, e);
@@ -547,6 +548,15 @@ public final class AdvisorClient {
         latestPlanStatus = status;
     }
 
+    /** 文字确认会在按钮的等待提示上再写入排队状态。出队或发送失败时只清这张卡的提示。 */
+    private static void updateCard(Submission submission) {
+        if (submission.plan() == displayedPlan && submission.scope().equals(statusScope) && QUEUED.equals(latestPlanStatus)) {
+            YumoAiUi.clearLocalStatus(QUEUED);
+            setPlanStatus(submission.scope(), submission.receipts().status());
+        }
+        YumoAiUi.updatePlanProgress(submission.plan(), submission.receipts().status());
+    }
+
     private static void reportSubmission(Submission submission, String status) {
         reportSubmission(submission, PlanReceipts.Outcome.FAILED, status);
     }
@@ -556,7 +566,7 @@ public final class AdvisorClient {
         if (submission.plan() != null) {
             var batch = submission.receipts();
             batch.record(outcome, status);
-            YumoAiUi.updatePlanProgress(submission.plan(), batch.status());
+            updateCard(submission);
             if (!batch.done()) return;
             String summary = batch.summary(submission.label());
             if (displayedPlan == submission.plan()) setPlanStatus(submission.scope(), summary);
@@ -777,7 +787,7 @@ public final class AdvisorClient {
             CouncilPanel.showOrders();
             TRIAL.offered(plan, plan.summary, action);
             result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.CONFIRMATION,
-                    "待确认，尚未下令。" + plan.summary));
+                    "待确认，尚未下令。" + plan.summary + "。发送“确认执行”或展开计划点“执行计划”。"));
         });
         return result;
     }
@@ -995,7 +1005,7 @@ public final class AdvisorClient {
                 return;
             }
         }
-        setPlanStatus(scope, "已确认，等待提交服务端。");
+        setPlanStatus(scope, QUEUED);
         if (TrialCouncil.running(SimClientState.snapshot())) TRIAL.changed(plan, TrialReceipts.State.WAITING, "", false);
         if (commands.size() == 1 && CounselDesk.isMission(commands.getFirst().kind())) {
             String status = CounselDesk.send(commands.getFirst(), plan, scope);

@@ -33,6 +33,13 @@ class AdvisorDispatchTest {
         assertNull(AdvisorDispatch.control("如果粮够了，就继续"));
     }
 
+    @Test void onlyExplicitApprovalCanConfirmTheDisplayedPlan() {
+        for (String phrase : List.of("确认执行", "那就这么做。", "同意", "按你说的办吧"))
+            assertEquals(AdvisorDispatch.Control.CONFIRM, AdvisorDispatch.control(phrase), phrase);
+        for (String phrase : List.of("好", "可以", "可以吗", "确认执行？", "先别确认", "好，但先别下令", "确认执行后会怎样"))
+            assertNull(AdvisorDispatch.control(phrase), phrase);
+    }
+
     @Test void verifiesTheWholeSequenceAndWaitsForEachReceipt() {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");
