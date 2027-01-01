@@ -2,7 +2,6 @@ package com.yumo233.worldbox.game;
 
 import com.yumo233.worldbox.sim.PolityPalette;
 
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,7 +17,12 @@ public final class TrialLobby {
 
     private static final int MAX_NAME_LENGTH = 64;
     private static final int MAX_START_ID_LENGTH = 128;
-    private static final List<Integer> FLAG_COLORS = Arrays.stream(PolityPalette.COLORS).boxed().toList();
+    // 试炼前八色按报名顺序分配，其余沿用通用色板。
+    private static final List<Integer> FLAG_COLORS = List.of(
+            0xFFE81B17, 0xFF0FF021, 0xFFF0C20F, 0xFF2740D8,
+            0xFF720EB1, 0xFFFAB0F4, 0xFF9B650B, 0xFFFFFFF9,
+            PolityPalette.COLORS[8], PolityPalette.COLORS[9], PolityPalette.COLORS[10], PolityPalette.COLORS[11],
+            PolityPalette.COLORS[12], PolityPalette.COLORS[13], PolityPalette.COLORS[14], PolityPalette.COLORS[15]);
 
     public enum Role { UNDECIDED, PARTICIPANT, SPECTATOR }
 

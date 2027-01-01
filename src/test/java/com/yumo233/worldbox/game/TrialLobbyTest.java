@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yumo233.worldbox.game.TrialLobby.Entrant;
 import com.yumo233.worldbox.game.TrialLobby.Player;
 import com.yumo233.worldbox.game.TrialLobby.Start;
-import com.yumo233.worldbox.sim.PolityPalette;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -28,8 +27,23 @@ class TrialLobbyTest {
     private static final Start NORTH = new Start("north", 10, 20);
     private static final Start SOUTH = new Start("south", 30, 40);
     private static final Start WEST = new Start("west", -20, 0);
-    private static final int RED = PolityPalette.COLORS[0];
-    private static final int GREEN = PolityPalette.COLORS[1];
+    private static final int RED = 0xFFE81B17;
+    private static final int GREEN = 0xFF0FF021;
+
+    @Test
+    void trialFlagsAreOfferedAndAssignedInOrder() {
+        TrialLobby lobby = new TrialLobby(HOST);
+        List<Integer> flags = lobby.snapshot().flagColors();
+        assertEquals(16, flags.stream().distinct().count());
+        assertEquals(List.of(RED, GREEN, 0xFFF0C20F, 0xFF2740D8,
+                0xFF720EB1, 0xFFFAB0F4, 0xFF9B650B, 0xFFFFFFF9), flags.subList(0, 8));
+        assertEquals(16, flags.size());
+        for (int n = 1; n <= 8; n++) {
+            assertTrue(lobby.upsertPlayer(id(n), "玩家" + n));
+            assertTrue(lobby.chooseRole(id(n), PARTICIPANT));
+            assertEquals(flags.get(n - 1).intValue(), player(lobby, id(n)).flagColor());
+        }
+    }
 
     @Test
     void reservingTheLastSeatAndSpectatingAreIndependent() {
@@ -93,7 +107,7 @@ class TrialLobbyTest {
         assertTrue(lobby.setReady(HOST, true));
         assertFalse(lobby.moveToSpectator(HOST, HOST));
         assertFalse(lobby.updateProfile(HOST, "甲国", "北城", GREEN));
-        assertTrue(lobby.updateProfile(HOST, "甲国", "北城", PolityPalette.COLORS[2]));
+        assertTrue(lobby.updateProfile(HOST, "甲国", "北城", 0xFFF0C20F));
         assertFalse(player(lobby, HOST).ready());
         assertTrue(lobby.updateProfile(GUEST, "乙国", "南城", RED));
         assertTrue(lobby.upsertPlayer(HOST, "新玩家名"));
