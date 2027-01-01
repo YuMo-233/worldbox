@@ -152,6 +152,9 @@ final class SimStateCodec {
         if (state.dataVersion >= SimStateRecord.CITY_TREND_VERSION) {
             this.state.cityTrends.restore(state.cityTrends, this.state.cities, this.state.day);
         }
+        if (state.dataVersion >= SimStateRecord.CIVIC_JOBS_VERSION) {
+            this.sim.civic().restore(state.civicJobs);
+        }
         this.sim.recomputePolityTroops();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -500,6 +503,7 @@ final class SimStateCodec {
         }
         state.deliveries.addAll(this.sim.deliveries.values());
         state.cityTrends = this.state.cityTrends.save(this.state.cities.values());
+        state.civicJobs = this.sim.civic().encode();
         return state;
     }
 

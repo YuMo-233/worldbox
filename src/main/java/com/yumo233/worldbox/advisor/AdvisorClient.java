@@ -164,7 +164,8 @@ public final class AdvisorClient {
                 (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
-        YumoAiUi.setImmediateTextHandler(AdvisorClient::reliefOrder);
+        YumoAiUi.setImmediateTextHandler(words -> civicOrder(words, List.of()));
+        YumoAiUi.setImmediatePhotoHandler(AdvisorClient::civicOrder);
         YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
         YumoAi.setToolObserver(new ApiToolObserver() {
             @Override
@@ -223,6 +224,7 @@ public final class AdvisorClient {
         trackThreats(snapshot, selfPolityId);
         CounselDesk.tick(snapshot, planScope());
         ReliefBriefs.tick(planScope());
+        CivicCounsel.tick();
     }
 
     private static ReliefWatch relief = new ReliefWatch();
@@ -602,6 +604,59 @@ public final class AdvisorClient {
         resetPlanStatus(plan);
         YumoAiUi.showPlan(plan);
         CouncilPanel.showOrders();
+    }
+
+    private static String civicOrder(String words, List<com.yumo233.yumoai.PhotoAttachment> photos) {
+        var level = Minecraft.getInstance().level;
+        SimSnapshot snap = SimClientState.snapshot();
+        if (level == null || !SandboxDimension.isSandbox(level) || snap == null || snap.trialTime() < 0)
+            return photos.isEmpty() ? reliefOrder(words) : null;
+        CivicCounsel.flush();
+        var parts = CivicIntent.parse(words);
+        if (parts.isEmpty()) return null;
+        var scope = planScope();
+        if (!scope.canIssueOrders()) return null;
+        CounselDesk.cancelSurvey();
+        clearPendingOrder();
+        long sent = System.nanoTime();
+        int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
+        YumoAiSession.history().addUserWithImages(words, photos.stream().map(p -> p.imagePath()).toList());
+        if (words.length() > 256) {
+            CivicCounsel.show("这条指令太长，请拆开说。未下令。");
+            return "";
+        }
+        boolean targeted = parts.stream().anyMatch(p -> switch (p.action()) {
+            case ORE, WOOD, FARM, HARVEST, EXPAND_FIELD -> true; default -> false;
+        });
+        com.yumo233.worldbox.sim.CivicArea area = null;
+        if (targeted) {
+            try { area = CivicTarget.capture(words, photos); }
+            catch (IllegalArgumentException uncertain) {
+                CivicCounsel.show(uncertain.getMessage() + "本次未派人。");
+                return "";
+            }
+        }
+        int id = NEXT_ACTION_ID.getAndIncrement();
+        var args = CivicOrders.pack(scope.round(), scope.polityId(), city, words, area);
+        var receipt = new CompletableFuture<AiActionResultPayload>();
+        WAITING.put(id, receipt);
+        receipt.orTimeout(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).whenComplete((result, error) ->
+                Minecraft.getInstance().execute(() -> {
+                    WAITING.remove(id);
+                    if (!scope.equals(planScope())) return;
+                    String outcome = error != null ? "未收到回执，结果未知。请查询工单。" : result.message();
+                    LOGGER.info("[worldbox] 民生回执 #{} 往返 {} ms：{}", id,
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent), outcome);
+                    var action = parts.getFirst().action();
+                    boolean ambiguous = action == CivicIntent.Action.CLARIFY;
+                    if (error == null && result.ok() && parts.size() == 1 && words.equals(YumoAiSession.history().lastUser())
+                            && (ambiguous || action == CivicIntent.Action.ADVICE)) {
+                        CivicCounsel.answer(scope, words, outcome, ambiguous);
+                    } else CivicCounsel.show(outcome);
+                }));
+        try { PacketDistributor.sendToServer(new AiActionPayload(id, CivicOrders.KIND, args)); }
+        catch (RuntimeException failed) { receipt.complete(new AiActionResultPayload(id, false, "未能发送，请检查连接。")); }
+        return "正在核对安排…";
     }
 
     /** 先把原话交给服务端。模型只看事后回执，无法提交第二遍。 */

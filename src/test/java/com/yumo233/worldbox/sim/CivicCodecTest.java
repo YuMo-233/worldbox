@@ -1,0 +1,173 @@
+package com.yumo233.worldbox.sim;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+class CivicCodecTest {
+    @Test
+    void preserves_the_job_site_in_transit_cargo_and_town_state() {
+        var book = new CivicBook();
+        book.nextId = 12;
+        var job = job(3, 7);
+        job.area = new CivicArea("NEAR", -88, -81, 88, 95);
+        job.stage = CivicJob.Stage.RETURNING;
+        job.x = 2; job.y = -4; job.z = 5;
+        job.footX = 3; job.footY = -3; job.footZ = 5;
+        job.amount = 2; job.progress = 61; job.waitTicks = 5; job.remaining = 3;
+        job.revision = 6; job.delivered = 11; job.failures = 1; job.lastWorker = 8;
+        job.item = "IRON"; job.preferred = "IRON"; job.reason = "雪后返程";
+        job.locked = true; job.automatic = true; job.stopAfterDelivery = true; job.urgent = true;
+        job.sourceBlocks = new long[] {3L, -5L, Long.MIN_VALUE};
+        job.lastX = 2.5; job.lastY = -3.75; job.lastZ = Double.NaN;
+        book.entries.put(job.id, job);
+        var cancelled = job(4, 0);
+        cancelled.stage = CivicJob.Stage.CANCELLED;
+        cancelled.lastWorker = job.worker;
+        cancelled.area = new CivicArea("PHOTO", 13, 14, 13, 14);
+        book.entries.put(cancelled.id, cancelled);
+        var town = new CivicBook.Town();
+        town.owner = 2; town.fields = 1; town.coal = 2; town.iron = 3; town.diamond = 4;
+        town.wood = 5; town.stone = 6; town.grain = 7; town.game = 8;
+        town.industry = true; town.conserve = true; town.stopHunt = true;
+        town.stopWood = true; town.stopOre = true; town.relief = true;
+        town.lastDay = 9; town.issue = "缺粮";
+        book.towns.put(1, town);
+        book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 9, 20, true, 6.25, -2.0, 7.5));
+        book.cargo.put(2, new CivicFood.HuntCargo(2, 2, 10, 4, false));
+
+        byte[] bytes = CivicCodec.encode(book);
+        var result = new CivicBook();
+        result.restore(bytes);
+
+        assertEquals(12, result.nextId);
+        assertEquals(2, result.entries.size());
+        var saved = result.entries.get(3);
+        assertEquals(saved, result.worker(7));
+        assertEquals(job.area, saved.area);
+        assertEquals(List.of(2, -4, 5, 3, -3, 5),
+                List.of(saved.x, saved.y, saved.z, saved.footX, saved.footY, saved.footZ));
+        assertEquals(List.of(job.kind, job.stage), List.of(saved.kind, saved.stage));
+        assertEquals(List.of(7, 2, 61, 5, 3, 6, 11, 1, 8), List.of(saved.worker, saved.amount,
+                saved.progress, saved.waitTicks, saved.remaining, saved.revision, saved.delivered,
+                saved.failures, saved.lastWorker));
+        assertEquals(List.of("IRON", "IRON", "雪后返程"), List.of(saved.item, saved.preferred, saved.reason));
+        assertTrue(saved.locked && saved.automatic && saved.stopAfterDelivery && saved.urgent);
+        assertArrayEquals(job.sourceBlocks, saved.sourceBlocks);
+        assertEquals(2.5, saved.lastX);
+        assertEquals(-3.75, saved.lastY);
+        assertTrue(Double.isNaN(saved.lastZ));
+        assertEquals(cancelled.area, result.entries.get(4).area);
+        assertEquals(0, result.entries.get(4).worker);
+        var savedTown = result.towns.get(1);
+        assertEquals(List.of(2, 1, 2, 3, 4, 5, 6, 7, 8), List.of(savedTown.owner, savedTown.fields,
+                savedTown.coal, savedTown.iron, savedTown.diamond, savedTown.wood, savedTown.stone,
+                savedTown.grain, savedTown.game));
+        assertTrue(savedTown.industry && savedTown.conserve && savedTown.stopHunt
+                && savedTown.stopWood && savedTown.stopOre && savedTown.relief);
+        assertEquals(9L, savedTown.lastDay);
+        assertEquals("缺粮", savedTown.issue);
+        assertEquals(book.cargo, result.cargo);
+        assertArrayEquals(bytes, CivicCodec.encode(result));
+
+        result.restore(new byte[0]);
+        assertEquals(1, result.nextId);
+        assertTrue(result.entries.isEmpty() && result.towns.isEmpty() && result.cargo.isEmpty());
+    }
+
+    @Test
+    void v1_hunt_cargo_loads_with_unknown_position() {
+        byte[] v1 = ByteBuffer.allocate(9 * Integer.BYTES + 1)
+                .putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
+                .putInt(1).putInt(2).putInt(9).putInt(20).put((byte) 1).array();
+        var book = new CivicBook();
+        book.restore(v1);
+        assertEquals(new CivicFood.HuntCargo(1, 2, 9, 20, true), book.huntCargo(1));
+        assertTrue(Double.isNaN(book.huntCargo(1).lastX()));
+        assertTrue(Double.isNaN(book.huntCargo(1).lastY()));
+        assertTrue(Double.isNaN(book.huntCargo(1).lastZ()));
+    }
+
+    @Test
+    void rejects_duplicate_jobs_and_worker_assignments() {
+        var book = new CivicBook();
+        book.nextId = 3;
+        book.entries.put(1, job(1, 7));
+        book.entries.put(2, job(1, 8));
+        assertInvalid(book);
+
+        book.entries.put(2, job(2, 7));
+        assertInvalid(book);
+
+        book.entries.remove(2);
+        book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 7, 20, false));
+        assertInvalid(book);
+    }
+
+    @Test
+    void rejects_negative_cargo_and_a_load_without_its_worker() {
+        var book = new CivicBook();
+        book.nextId = 2;
+        var job = job(1, 0);
+        job.stage = CivicJob.Stage.RETURNING;
+        book.entries.put(job.id, job);
+        job.amount = -1;
+        assertInvalid(book);
+        job.amount = 4;
+        assertInvalid(book);
+
+        book.entries.clear();
+        book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 8, -1, false));
+        assertInvalid(book);
+    }
+
+    @Test
+    void rejects_truncation_trailing_data_and_counts_over_the_limit() {
+        var book = new CivicBook();
+        book.nextId = 2;
+        var job = job(1, 7);
+        book.entries.put(job.id, job);
+        byte[] bytes = CivicCodec.encode(book);
+        assertInvalid(Arrays.copyOf(bytes, bytes.length - 1));
+        assertInvalid(Arrays.copyOf(bytes, bytes.length + 1));
+
+        // 版本和后续编号各占一个 int，第三个 int 为工单数。
+        ByteBuffer.wrap(bytes).putInt(2 * Integer.BYTES, 4097);
+        assertInvalid(bytes);
+
+        job.sourceBlocks = new long[4097];
+        assertThrows(IllegalArgumentException.class, () -> CivicCodec.encode(book));
+    }
+
+    private static CivicJob job(int id, int worker) {
+        var job = new CivicJob();
+        job.id = id;
+        job.cityId = 1;
+        job.owner = 2;
+        job.worker = worker;
+        job.kind = CivicJob.Kind.ORE;
+        job.area = new CivicArea("POINT", 2, 5, 2, 5);
+        return job;
+    }
+
+    private static void assertInvalid(CivicBook book) {
+        assertInvalid(CivicCodec.encode(book));
+    }
+
+    private static void assertInvalid(byte[] bytes) {
+        var target = new CivicBook();
+        target.nextId = 2;
+        var existing = job(1, 19);
+        target.entries.put(existing.id, existing);
+        assertThrows(IllegalArgumentException.class, () -> target.restore(bytes));
+        assertEquals(2, target.nextId);
+        assertEquals(List.of(existing), List.copyOf(target.entries.values()));
+    }
+}

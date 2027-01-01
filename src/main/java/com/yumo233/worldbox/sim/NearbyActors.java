@@ -88,8 +88,12 @@ public final class NearbyActors {
     }
 
     public boolean hasResident(int id) {
+        return residentEntityId(id) != 0;
+    }
+
+    public int residentEntityId(int id) {
         Body body = residents.get(id);
-        return body != null && body.owner != 0;
+        return body == null ? 0 : body.owner;
     }
 
     public double residentX(City city, Resident resident) {
@@ -154,7 +158,9 @@ public final class NearbyActors {
             Resident r = (Resident) body.source;
             City city = sim.city(r.cityId);
             if (city == null || sim.resident(r.id) != r) return true;
-            if (body.owner == 0) {
+            var cargo = sim.civic().huntCargo(city.id);
+            boolean carryingHunt = cargo != null && cargo.owner() == city.polityId && cargo.worker() == r.id;
+            if (body.owner == 0 && sim.civic().worker(r.id) == null && !carryingHunt) {
                 double dx = ResidentPlacement.x(city.id, r.id, city.x, city.territoryRadius()) - body.x;
                 double dz = ResidentPlacement.z(city.id, r.id, city.z, city.territoryRadius()) - body.z;
                 double distance = Math.hypot(dx, dz);

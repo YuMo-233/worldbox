@@ -1,0 +1,107 @@
+package com.yumo233.worldbox.entity;
+
+import org.jetbrains.annotations.Nullable;
+
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CivicJob;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentJob;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+
+/** 居民选单与近景移动。派工、进度及交付由工单驱动。 */
+final class CivicLabour {
+    private CivicLabour() {}
+
+    @Nullable
+    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job) {
+        if (job.cityId != city.id || job.owner != city.polityId) return null;
+        ResidentJob vocation = switch (job.kind) {
+            case WOOD -> ResidentJob.WOODCUTTER;
+            case ORE, STONE -> ResidentJob.MINER;
+            case FARM -> ResidentJob.FARMER;
+        };
+        double x = city.x + 0.5;
+        double z = city.z + 0.5;
+        if (job.locked) {
+            x = job.x + 0.5;
+            z = job.z + 0.5;
+        } else if (job.area != null && !"NEAR".equals(job.area.source())) {
+            x = ((double) job.area.x0() + job.area.x1()) / 2 + 0.5;
+            z = ((double) job.area.z0() + job.area.z1()) / 2 + 0.5;
+        }
+        AbstractResident best = null;
+        double bestCost = Double.POSITIVE_INFINITY;
+        for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
+            if (resident.getCityId() != city.id || resident.resting() || resident.fleeing()
+                    || resident.onCivicDuty() || resident.onSiteDuty() || assigned(sim, resident)
+                    || ConstructionCrew.employs(level, resident)) continue;
+            if (CivicPresence.find(level, resident.getResidentId()) != resident) continue;
+            var person = sim.resident(resident.getResidentId());
+            if (person == null || person.cityId != city.id || person.duty != ResidentDuty.CITIZEN
+                    || person.childAt(sim.day())) continue;
+            var behaviour = resident.behaviourGoal();
+            if (behaviour == null || !behaviour.canAcceptCivicWork() || !fit(resident, level, sim)) continue;
+            double cost = Math.sqrt(resident.distanceToSqr(x, resident.getY(), z));
+            if (person.job != vocation) cost += 12;
+            if (resident.hasSimTarget()) cost += 20;
+            if (cost < bestCost || (cost == bestCost && best != null
+                    && resident.getResidentId() < best.getResidentId())) {
+                best = resident;
+                bestCost = cost;
+            }
+        }
+        return best;
+    }
+
+    static boolean fit(AbstractResident resident) {
+        return resident.level() instanceof ServerLevel level
+                && fit(resident, level, SimHost.peek(level.getServer()));
+    }
+
+    private static boolean fit(AbstractResident resident, ServerLevel level, @Nullable SimControl sim) {
+        if (!resident.isAlive() || resident.isRemoved() || resident.isNoAi() || resident.isSleeping()
+                || resident.isPassenger() || resident.hurtTime > 0 || resident.getTarget() != null
+                || resident.onSiteDuty() || resident.getDuty() != ResidentDuty.CITIZEN
+                || resident.getJob() == ResidentJob.CHILD || resident.getJob() == ResidentJob.WARRIOR
+                || FoodOrder.busyHunter(resident)) return false;
+        var behaviour = resident.behaviourGoal();
+        return behaviour != null && !behaviour.hasOrderedHunt() && behaviour.nearestThreat(level, sim) == null;
+    }
+
+    static void move(AbstractResident resident, BlockPos foot, boolean axe) {
+        if (!(resident.level() instanceof ServerLevel level)) return;
+        SimControl sim = SimHost.peek(level.getServer());
+        CivicJob job = sim == null ? null : sim.civic().worker(resident.getResidentId());
+        if (job == null) return;
+        ResidentActivity activity = switch (job.stage) {
+            case OUTBOUND -> ResidentActivity.SEEKING_WORK;
+            case WORKING -> switch (job.kind) {
+                case WOOD -> ResidentActivity.WOODCUTTING;
+                case ORE, STONE -> ResidentActivity.MINING;
+                case FARM -> ResidentActivity.FARMING;
+            };
+            case RETURNING -> job.hasCargo() ? ResidentActivity.CARRYING : ResidentActivity.GOING_HOME;
+            default -> ResidentActivity.WORKING;
+        };
+        boolean usingTool = job.kind != CivicJob.Kind.FARM && job.stage != CivicJob.Stage.RETURNING;
+        resident.setCivicDestination(foot, activity, axe, usingTool);
+    }
+
+    static void release(AbstractResident resident) {
+        resident.clearCivicDestination();
+    }
+
+    static boolean assigned(AbstractResident resident) {
+        return resident.level() instanceof ServerLevel level
+                && assigned(SimHost.peek(level.getServer()), resident);
+    }
+
+    static boolean assigned(@Nullable SimControl sim, AbstractResident resident) {
+        return sim != null && sim.civic().worker(resident.getResidentId()) != null;
+    }
+}

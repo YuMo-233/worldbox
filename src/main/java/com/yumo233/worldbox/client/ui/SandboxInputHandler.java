@@ -26,6 +26,7 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.advisor.CivicTarget;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
@@ -628,6 +629,7 @@ public final class SandboxInputHandler {
                     FarTerrainClient.seaLevel(), point.blockX(), point.blockZ());
             if (city != null && !LandInspection.resourceAt(minecraft.level, point.blockX(), point.blockZ())) {
                 toggleStrategic(SimSnapshot.SELECT_CITY, city.id(), point);
+                CivicTarget.recordPoint(point.blockX(), point.blockZ());
                 return true;
             }
             markMapSite(point);
@@ -657,6 +659,7 @@ public final class SandboxInputHandler {
         boolean same = SimClientState.selectedKind() == SimSnapshot.SELECT_NONE && old != null
                 && old.blockX() == x && old.blockZ() == z;
         select(SimSnapshot.SELECT_NONE, 0);
+        CivicTarget.recordPoint(x, z);
         if (same) return;
         SimClientState.pinGround(0, point);
         var snapshot = SimClientState.snapshot();
@@ -667,6 +670,7 @@ public final class SandboxInputHandler {
     }
 
     static void select(int kind, int id) {
+        CivicTarget.clearPoint();
         SimClientState.setLocalSelection(kind, id);
         PacketDistributor.sendToServer(new SimSelectPayload(kind, id));
     }

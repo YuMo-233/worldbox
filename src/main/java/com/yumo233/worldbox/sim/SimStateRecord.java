@@ -65,13 +65,16 @@ public final class SimStateRecord {
      *   <li>v24：档尾追加近 30 个模拟日的城市账目。旧档从下一次日结开始记录。</li>
      *   <li>v27：开拓队保存迁出居民的身份、发起方式和原因。</li>
      *   <li>v28：档尾保存暂停派出开拓队的王国。旧档默认未暂停。</li>
+     *   <li>v29：档尾追加民生工单账本。旧档默认账本为空。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 28;
+    public static final int DATA_VERSION = 29;
+    public static final int CIVIC_JOBS_VERSION = 29;
+    public static final int MAX_CIVIC_JOBS_BYTES = 4 * 1024 * 1024;
     private static final int EXPANSION_PAUSE_VERSION = 28;
     public final java.util.Set<Integer> expansionPauses = new java.util.LinkedHashSet<>();
     public static final int COLONY_RESIDENT_VERSION = 27;
@@ -230,6 +233,8 @@ public final class SimStateRecord {
     public long missionRevision;
     /** 参谋负责读写的已确认命令，模拟本身不解释。 */
     public byte[] advisorOrders = new byte[0];
+    /** 民生工单账本自行读写的内容。 */
+    public byte[] civicJobs = new byte[0];
 
     public record PendingAttackRecord(int selfPolityId, int targetPolityId, int targetCityId, long warStartDay) {}
     public record ArmyTargetRecord(int armyId, int targetPolityId) {}
@@ -781,6 +786,11 @@ public final class SimStateRecord {
                 out.writeInt(expansionPauses.size());
                 for (int id : expansionPauses) out.writeInt(id);
             }
+            if (dataVersion >= CIVIC_JOBS_VERSION) {
+                if (civicJobs.length > MAX_CIVIC_JOBS_BYTES) throw new IllegalArgumentException("民生工单账本过大");
+                out.writeInt(civicJobs.length);
+                out.write(civicJobs);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -946,6 +956,10 @@ public final class SimStateRecord {
             if (dataVersion >= EXPANSION_PAUSE_VERSION) {
                 int pauses = readCount(in, MAX_POLITIES, "暂停开拓王国");
                 for (int i = 0; i < pauses; i++) state.expansionPauses.add(in.readInt());
+            }
+            if (dataVersion >= CIVIC_JOBS_VERSION) {
+                state.civicJobs = new byte[readCount(in, MAX_CIVIC_JOBS_BYTES, "民生工单账本字节")];
+                in.readFully(state.civicJobs);
             }
             return state;
         } catch (IOException e) {

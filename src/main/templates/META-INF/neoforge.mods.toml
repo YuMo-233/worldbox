@@ -91,7 +91,7 @@ config="${mod_id}.mixins.json"
 [[dependencies.${mod_id}]]
     modId="yumoai"
     type="required"
-    versionRange="[1.2.7,)"
+versionRange="[1.2.8,)"
     ordering="AFTER"
     side="CLIENT"
 

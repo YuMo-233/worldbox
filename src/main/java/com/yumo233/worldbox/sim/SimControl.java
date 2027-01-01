@@ -29,6 +29,11 @@ public interface SimControl extends SimView {
     /** 已完成的收割或狩猎。入库一次，日结仅统计。 */
     default boolean deliverFood(int cityId, int amount, boolean hunt) { return false; }
 
+    /** 本局的民生工单，由服务端主线程读写。 */
+    CivicBook civic();
+    boolean foreignProtected(int polityId, int x, int z);
+    boolean entersForeignProtection(int owner, int fromX, int fromZ, int x, int z);
+
     /** cityId 大于零时，(-1, -1) 由母城选址，(size(), 0) 只选母城以东，盘内坐标是固定落点。 */
     Mission createMission(int polityId, Mission.Type type, int cityId, int x, int z, int threshold);
 

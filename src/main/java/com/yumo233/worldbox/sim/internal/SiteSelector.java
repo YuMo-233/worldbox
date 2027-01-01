@@ -348,10 +348,17 @@ final class SiteSelector {
         return access.safeExit == null ? null : access.pathTo(access.safeExit);
     }
 
+    boolean entersForeignProtection(int owner, int fromX, int fromZ, int x, int z) {
+        for (City city : state.cities.values()) {
+            if (city.polityId != owner && withinForeignProtection(city, x, z)
+                    && !withinForeignProtection(city, fromX, fromZ)) return true;
+        }
+        return false;
+    }
+
     boolean colonyEscapeStepOpen(Army army, Point point) {
-        return isSiteLegal(point.x(), point.z()) && this.state.cities.values().stream()
-                .noneMatch(city -> city.polityId != army.polityId && withinForeignProtection(city, point.x(), point.z())
-                        && !withinForeignProtection(city, army.x, army.z));
+        return isSiteLegal(point.x(), point.z())
+                && !entersForeignProtection(army.polityId, army.x, army.z, point.x(), point.z());
     }
 
     List<Point> colonyAlternatives(Army army, ColonyExpedition expedition) {

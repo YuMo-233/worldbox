@@ -19,6 +19,7 @@ import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CityTrend;
+import com.yumo233.worldbox.sim.CivicBook;
 import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.Creature;
@@ -157,6 +158,7 @@ public final class SandboxSim implements SimView, SimControl {
     final ArmyService army;
     final ExpansionScheduler expansion;
     final MissionScheduler missions;
+    private final CivicBook civic = new CivicBook();
     final SimLoop loop;
     final DiplomacyAI aiDiplomacy;
     final SimStateCodec codec;
@@ -266,6 +268,11 @@ public final class SandboxSim implements SimView, SimControl {
         return Math.max(0L, period - (System.currentTimeMillis() - state.lastAdvanceMillis));
     }
     @Override public SimView snapshot() { return new SimSnapshot(this); }
+    @Override public CivicBook civic() { return this.civic; }
+    @Override public boolean foreignProtected(int owner, int x, int z) { return site.foreignProtected(owner, x, z); }
+    @Override public boolean entersForeignProtection(int owner, int fromX, int fromZ, int x, int z) {
+        return site.entersForeignProtection(owner, fromX, fromZ, x, z);
+    }
     @Override public List<Mission> missions(int polityId) { return this.missions.forPolity(polityId); }
     @Override public List<CityTrend> cityTrends(int polityId) {
         return CityTrendLedger.query(polityId, this.state.cities.values(), this.state.cityTrends.history());
@@ -404,6 +411,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.chronicle.clear();
         this.autoDisasters.reset();
         this.missions.reset();
+        this.civic.restore(new byte[0]);
         this.state.cityTrends.clear();
         this.army.field.clear();
         this.codec.resetToEmpty(this);

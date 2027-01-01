@@ -146,6 +146,9 @@ public class ResidentBehaviourGoal extends Goal {
 
     void decide(ServerLevel level, @Nullable SimControl sim, long nowTick) {
         LivingEntity threat = nearestThreat(level, sim);
+        if (sim != null && FoodOrder.advanceCargo(level, sim, resident, threat == null && resident.hurtTime == 0)) {
+            return;
+        }
         City base = returningHunt == null || sim == null ? null : sim.city(resident.getCityId());
         if (returningHunt != null && (base == null || base.id != returningHunt.cityId
                 || base.polityId != returningHunt.owner || resident.onSiteDuty() || nowTick > returningHunt.deadline)) {
@@ -163,9 +166,10 @@ public class ResidentBehaviourGoal extends Goal {
             if (work != null) resident.clearSimDestination();
             work = null;
             resident.interruptConstruction();
+            resident.clearCivicDestination();
             destination = null;
             travelling = false;
-        } else if (resident.onSiteDuty()) {
+        } else if (resident.onSiteDuty() || resident.onCivicDuty() || CivicLabour.assigned(sim, resident)) {
             work = null;
             destination = null;
             travelling = false;
@@ -428,7 +432,7 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     @Nullable
-    private LivingEntity nearestThreat(ServerLevel level, @Nullable SimControl sim) {
+    LivingEntity nearestThreat(ServerLevel level, @Nullable SimControl sim) {
         City home = sim == null ? null : sim.city(resident.getCityId());
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
         LivingEntity best = null;
@@ -450,7 +454,7 @@ public class ResidentBehaviourGoal extends Goal {
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
         if (work != null || resident.resting() || resident.hasSimTask() || resident.isSleeping()
-                || !resident.getNavigation().isDone()) return;
+                || CivicLabour.assigned(resident) || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
             float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
             double angle = Math.toRadians(newYaw);
@@ -483,6 +487,10 @@ public class ResidentBehaviourGoal extends Goal {
     @Nullable
     ResidentActivity workActivity() {
         return work == null ? null : work.activity();
+    }
+
+    boolean canAcceptCivicWork() {
+        return work == null && destination == null && hungerTicks < HUNGER_THRESHOLD_TICKS;
     }
 
     /** 当前行为（诊断 / 测试用）。 */

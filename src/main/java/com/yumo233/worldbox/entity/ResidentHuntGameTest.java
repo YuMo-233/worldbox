@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -42,10 +43,16 @@ public final class ResidentHuntGameTest {
         int polityId = sim.foundPolity("试验王国", 0xff4488ff);
         City city = sim.city(sim.foundCityForce(polityId, origin.getX(), origin.getZ(), 20, "试验猎场"));
         city.food = 0;
+        var town = sim.civic().manage(city);
+        BlockPos ground = origin.below();
+        var oldGround = level.getBlockState(ground);
+        level.setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
 
         var hunter = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
         hunter.setCityId(city.id);
-        hunter.setResidentId(1);
+        var originalHunter = sim.residentsOf(city.id).getFirst();
+        hunter.setResidentId(originalHunter.id);
+        hunter.bindPosition(originalHunter, () -> true, () -> {});
         hunter.setOutfit(ResidentJob.HUNTER, 1);
         hunter.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
         hunter.setOnGround(true);
@@ -75,14 +82,20 @@ public final class ResidentHuntGameTest {
             ResidentWork hit = startHunt(level, hunter, sim, city, now + 40);
             helper.assertTrue(hit.advance(level, sim, now + 40) && city.food == 0, "瞄准时没有猎获");
             helper.assertTrue(!hit.advance(level, sim, now + 52) && !sheep.isAlive()
-                    && sim.creatureById(sheepSource.id) == null && city.food == 16, "击毙羊后才应入库十六份");
-            helper.assertTrue(!hit.advance(level, sim, now + 53) && city.food == 16, "同一头羊只能结算一次");
+                    && sim.creatureById(sheepSource.id) == null && city.food == 0
+                    && sim.civic().huntCargo(city.id).worker() == hunter.getResidentId(), "击毙羊后只确认猎获在途");
+            helper.assertTrue(FoodOrder.advanceCargo(level, sim, hunter, true) && city.food == 16
+                    && town.game == 16, "原猎人在交粮点核实入库十六份");
+            helper.assertTrue(!FoodOrder.advanceCargo(level, sim, hunter, true) && city.food == 16,
+                    "同一份猎获只能交一次");
 
             Creature ratSource = spawn(helper, level, sim, rat, origin.east(3));
             ResidentWork smallGame = startHunt(level, hunter, sim, city, now + 60);
             helper.assertTrue(smallGame.advance(level, sim, now + 60), "鼠也可以作为试玩猎物");
             helper.assertTrue(!smallGame.advance(level, sim, now + 72) && !rat.isAlive()
-                    && sim.creatureById(ratSource.id) == null && city.food == 18, "击毙鼠后入库两份");
+                    && sim.creatureById(ratSource.id) == null && city.food == 16, "击毙鼠后还未入库");
+            helper.assertTrue(FoodOrder.advanceCargo(level, sim, hunter, true) && city.food == 18
+                    && town.game == 18, "原猎人交回鼠的两份猎获");
             var deliveries = sim.currentState().deliveries;
             helper.assertTrue(deliveries.size() == 1 && deliveries.getFirst().cityId() == city.id
                     && deliveries.getFirst().game() == 18 && deliveries.getFirst().crops() == 0,
@@ -92,6 +105,7 @@ public final class ResidentHuntGameTest {
             wolf.discard();
             sheep.discard();
             rat.discard();
+            level.setBlockAndUpdate(ground, oldGround);
         }
     }
 

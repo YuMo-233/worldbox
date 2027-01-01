@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.ResidentNameplate;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -32,12 +33,17 @@ import net.minecraft.world.phys.Vec3;
 
 /** 模拟名册中的居民。近景行为持有目的地时，名册位置只作后备。 */
 public abstract class AbstractResident extends SimAgentEntity implements SimAgentTarget {
+    private static final int CIVIC_BORDER_PAUSE_TICKS = SimControl.TRIAL_HOUR_TICKS;
+    private static final int CIVIC_BORDER_REJECTION_GAP = 6;
     private Vec3 lastGrounded;
     private boolean lostFooting;
+    private BlockPos civicBorderCell;
+    private int civicBorderSince;
+    private int civicBorderLast;
 
     @Override
     public void move(MoverType type, Vec3 movement) {
-        if (level() instanceof ServerLevel && SandboxDimension.isSandbox(level())) {
+        if (level() instanceof ServerLevel level && SandboxDimension.isSandbox(level)) {
             var bounds = getBoundingBox();
             if (EntityActivation.withinBoard(bounds)) {
                 int size = SandboxParams.get().size();
@@ -45,8 +51,64 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
                 double dz = Mth.clamp(movement.z, -bounds.minZ, size - bounds.maxZ);
                 if (dx != movement.x || dz != movement.z) movement = new Vec3(dx, movement.y, dz);
             }
+            if (type == MoverType.SELF && (movement.x != 0 || movement.z != 0)
+                    && !isPassenger() && hurtTime == 0 && !steppingOffHeat()
+                    && !(behaviourDriving && hasSimTarget() && travelActivity == ResidentActivity.FLEEING)) {
+                movement = limitCivicStep(level, movement);
+            }
         }
         super.move(type, movement);
+    }
+
+    private Vec3 limitCivicStep(ServerLevel level, Vec3 movement) {
+        int x = Mth.floor(getX()), z = Mth.floor(getZ());
+        int nextX = Mth.floor(getX() + movement.x), nextZ = Mth.floor(getZ() + movement.z);
+        if (x == nextX && z == nextZ) return movement;
+        SimControl sim = SimHost.peek(level.getServer());
+        var job = sim == null ? null : sim.civic().worker(getResidentId());
+        if (job == null) return movement;
+
+        // 碰墙时原版可能只沿一个轴滑动，因此也要检查单轴落脚。
+        boolean xOpen = civicAxisOpen(sim, job.owner, x, z, nextX, z);
+        boolean zOpen = civicAxisOpen(sim, job.owner, x, z, x, nextZ);
+        if (xOpen && zOpen && (x == nextX || z == nextZ
+                || civicDiagonalOpen(sim, job.owner, x, z, nextX, nextZ))) return movement;
+
+        if (civicFoot != null) {
+            BlockPos cell = blockPosition();
+            if (!cell.equals(civicBorderCell) || tickCount - civicBorderLast > CIVIC_BORDER_REJECTION_GAP) {
+                civicBorderCell = cell;
+                civicBorderSince = tickCount;
+            }
+            civicBorderLast = tickCount;
+        }
+        if (xOpen && (!zOpen || Math.abs(movement.x) >= Math.abs(movement.z))) {
+            return new Vec3(movement.x, movement.y, 0);
+        }
+        return new Vec3(0, movement.y, zOpen ? movement.z : 0);
+    }
+
+    private static boolean civicDiagonalOpen(SimControl sim, int owner, int x, int z, int endX, int endZ) {
+        // 两轴都跨格时，先动的轴可能被地形截短，另一轴从该格继续滑动。
+        int dx = Integer.compare(endX, x), dz = Integer.compare(endZ, z);
+        for (int column = x + dx; column != endX + dx; column += dx) {
+            if (!civicAxisOpen(sim, owner, column, z, column, endZ)) return false;
+        }
+        for (int row = z + dz; row != endZ + dz; row += dz) {
+            if (!civicAxisOpen(sim, owner, x, row, endX, row)) return false;
+        }
+        return true;
+    }
+
+    private static boolean civicAxisOpen(SimControl sim, int owner, int x, int z, int endX, int endZ) {
+        int dx = Integer.compare(endX, x), dz = Integer.compare(endZ, z);
+        while (x != endX || z != endZ) {
+            int nextX = x + dx, nextZ = z + dz;
+            if (sim.entersForeignProtection(owner, x, z, nextX, nextZ)) return false;
+            x = nextX;
+            z = nextZ;
+        }
+        return true;
     }
 
     @Override
@@ -54,6 +116,12 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (!(level() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level) || isPassenger()) return;
         if (!EntityActivation.withinBoard(getBoundingBox()) || getY() < level.getMinBuildHeight()
                 || (fallDistance > 3.0f && EntityActivation.overVoid(level, getBoundingBox()))) {
+            if (CivicPresence.assigned(level, getResidentId())) {
+                // 工单工人的落点由在途记录恢复，防止坠落直接跳过回仓路程。
+                lostFooting = true;
+                discard();
+                return;
+            }
             EntityActivation activation = new EntityActivation(level, null);
             var landing = lastGrounded == null ? null
                     : activation.resume(this, lastGrounded.x, lastGrounded.y, lastGrounded.z);
@@ -422,6 +490,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (isSleeping()) return ResidentActivity.SLEEPING;
         if (!onSiteDuty() && hasSimTask() && travelActivity == ResidentActivity.FLEEING) return ResidentActivity.FLEEING;
         if (getTarget() != null && getTarget().isAlive()) return ResidentActivity.FIGHTING;
+        if (civicFoot != null) return civicActivity;
         if (mealAge(tickCount) < MEAL_TICKS && mealStart >= workStart) return ResidentActivity.EATING;
         if (onSiteDuty()) {
             return switch (entityData.get(DATA_CONSTRUCTION_BLOCK)) {
@@ -448,6 +517,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     boolean resting() { return tickCount < restingUntil; }
 
     boolean onSiteDuty() { return constructionFoot != null; }
+    boolean onCivicDuty() { return civicFoot != null; }
+    boolean fleeing() { return fleeing && hasSimTask(); }
 
     void holdTool(boolean axe) {
         entityData.set(DATA_CONSTRUCTION_BLOCK, axe ? -1 : -2);
@@ -455,12 +526,15 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     private boolean behaviourDriving;
     private BlockPos constructionFoot;
+    private BlockPos civicFoot;
+    private ResidentActivity civicActivity;
     private int constructionInterruptedUntil;
 
     boolean canWorkConstruction() {
         return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
                 && getDuty() == ResidentDuty.CITIZEN && getJob() != ResidentJob.CHILD && getTarget() == null
-                && tickCount >= constructionInterruptedUntil && (behaviour == null || !behaviour.hasOrderedHunt());
+                && tickCount >= constructionInterruptedUntil && (behaviour == null || !behaviour.hasOrderedHunt())
+                && !onCivicDuty() && !CivicLabour.assigned(this) && !FoodOrder.busyHunter(this);
     }
 
     void setConstructionDestination(BlockPos feet) {
@@ -485,13 +559,43 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         constructionInterruptedUntil = tickCount + 24;
     }
 
+    void setCivicDestination(BlockPos feet, ResidentActivity activity, boolean axe, boolean usingTool) {
+        if (!feet.equals(civicFoot)) {
+            behaviourDriving = false;
+            super.endTrip();
+            civicFoot = feet.immutable();
+            civicBorderCell = null;
+        }
+        fleeing = false;
+        civicActivity = activity;
+        if (usingTool) holdTool(axe);
+        else clearConstructionHeldState();
+        boolean atFeet = Math.abs(getY() - feet.getY()) <= 0.75
+                && distanceToSqr(feet.getX() + 0.5, getY(), feet.getZ() + 0.5) <= 0.42 * 0.42;
+        if (!atFeet && !hasSimTarget()) setSimTarget(feet);
+    }
+
+    void clearCivicDestination() {
+        if (civicFoot == null) return;
+        civicFoot = null;
+        civicBorderCell = null;
+        clearConstructionHeldState();
+        super.endTrip();
+    }
+
+    boolean civicRouteBlocked(BlockPos foot) {
+        return foot.equals(civicFoot) && blockPosition().equals(civicBorderCell)
+                && tickCount - civicBorderLast <= CIVIC_BORDER_REJECTION_GAP
+                && tickCount - civicBorderSince >= CIVIC_BORDER_PAUSE_TICKS;
+    }
+
     @Override
     public void setSimDestination(double x, double z, java.util.List<SimControl.Point> path, double speed) {
         setSimDestination(x, z, speed, ResidentActivity.WANDERING);
     }
 
     void setSimDestination(double x, double z, double speed, ResidentActivity activity) {
-        if (constructionFoot != null) return;
+        if (onSiteDuty() || onCivicDuty()) return;
         fleeing = speed > 1.2;
         travelActivity = activity;
         walkTo(x, z, speed);
@@ -499,7 +603,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     void setWorkDestination(BlockPos feet) {
-        if (constructionFoot != null) return;
+        if (onSiteDuty() || onCivicDuty()) return;
         fleeing = false;
         travelActivity = ResidentActivity.SEEKING_WORK;
         setSimTarget(feet);
@@ -508,7 +612,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     public void setSimFacing(float yaw) {
-        if (constructionFoot != null) return;
+        if (onSiteDuty() || onCivicDuty()) return;
         travelActivity = ResidentActivity.RESTING;
         behaviourDriving = true;
         setSimTarget(getX(), getZ(), yaw);
@@ -516,18 +620,18 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     public boolean hasSimTask() {
-        return constructionFoot != null || (behaviourDriving && hasSimTarget());
+        return onSiteDuty() || onCivicDuty() || (behaviourDriving && hasSimTarget());
     }
 
     @Override
     public void clearSimDestination() {
         behaviourDriving = false;
-        if (constructionFoot == null) super.endTrip();
+        if (!onSiteDuty() && !onCivicDuty()) super.endTrip();
     }
 
     @Override
     protected double navigationSpeed() {
-        double pace = constructionFoot != null ? 0.163 : fleeing ? 0.255 : 0.136;
+        double pace = onSiteDuty() || onCivicDuty() ? 0.163 : fleeing ? 0.255 : 0.136;
         return pace / getRaceProfile().movementSpeed();
     }
 
@@ -538,6 +642,6 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     public void setFallbackTargetIfIdle(double x, double z) {
-        if (!dailyRoutine && constructionFoot == null && !behaviourDriving) setSimTarget(x, z);
+        if (!dailyRoutine && !onSiteDuty() && !onCivicDuty() && !behaviourDriving) setSimTarget(x, z);
     }
 }

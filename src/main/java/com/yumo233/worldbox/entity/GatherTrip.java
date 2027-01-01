@@ -36,7 +36,8 @@ final class GatherTrip {
     }
 
     Result advance(ServerLevel level, City city, long day) {
-        if (level.getChunkSource().getChunkNow(site.getX() >> 4, site.getZ() >> 4) == null
+        if (HarvestSite.reserved(level, site)
+                || level.getChunkSource().getChunkNow(site.getX() >> 4, site.getZ() >> 4) == null
                 || level.getBlockState(site) != expected) return Result.FAILED;
         if (worker != null) {
             if (!worker.canWorkConstruction() || worker.level() != level || worker.getCityId() != city.id

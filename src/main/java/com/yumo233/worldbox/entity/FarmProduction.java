@@ -12,6 +12,7 @@ import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -30,7 +31,7 @@ import net.minecraft.world.level.material.Fluids;
 public final class FarmProduction {
     private static final CropBlock WHEAT = (CropBlock) Blocks.WHEAT;
     private static final int AGE_PER_DAY = 2;
-    private static final int GRAIN_PER_CROP = 6;
+    static final int GRAIN_PER_CROP = 6;
     private static final int IRRIGATION_REACH = 4;
     private static final int FIELD_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
     private static final Map<City, Long> LAST_TENDING_DAY = Collections.synchronizedMap(new WeakHashMap<>());
@@ -51,6 +52,7 @@ public final class FarmProduction {
         var server = level.getServer();
         var fields = CityBuilder.farmSlotsOf(server, city.id);
         if (fields.isEmpty()) return 0;
+        boolean managed = isManaged(level, city);
         Set<ChunkPos> requested = new HashSet<>();
         int grain = 0;
         for (var field : fields) {
@@ -64,7 +66,8 @@ public final class FarmProduction {
                     if (!CityBuilder.ownsFarmCrop(server, city.id, crop)) continue;
                     request(level, requested, crop);
                     if (water != null) request(level, requested, water);
-                    grain += growAndHarvest(level, crop, canalPresent && Math.abs(z - canalZ) <= IRRIGATION_REACH);
+                    boolean irrigated = canalPresent && Math.abs(z - canalZ) <= IRRIGATION_REACH;
+                    grain += growAndHarvest(level, crop, irrigated, !managed);
                 }
             }
         }
@@ -75,7 +78,9 @@ public final class FarmProduction {
 
     /** 先收真正成熟的麦子，再补种或照料有水、有光的田。每个模拟日只能额外照料一遍。 */
     static FieldWork workField(ServerLevel level, SimControl sim, City city, boolean improve) {
-        if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level)) return new FieldWork(0, 0, 0);
+        if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level) || sim.civic().managed(city.id)) {
+            return new FieldWork(0, 0, 0);
+        }
         var server = level.getServer();
         boolean tend = improve && LAST_TENDING_DAY.getOrDefault(city, -1L) != sim.day();
         int grain = 0;
@@ -122,6 +127,7 @@ public final class FarmProduction {
 
     /** 居民只收本城已经落地的田，采收动作使用与日结相同的单株入口。 */
     static int harvestByResident(ServerLevel level, City city, BlockPos crop) {
+        if (isManaged(level, city)) return 0;
         var server = level.getServer();
         if (!CityBuilder.ownsFarmCrop(server, city.id, crop)) return 0;
         for (var field : CityBuilder.farmSlotsOf(server, city.id)) {
@@ -161,7 +167,16 @@ public final class FarmProduction {
         return chunk == null ? Fluids.EMPTY.defaultFluidState() : chunk.getFluidState(pos);
     }
 
+    private static boolean isManaged(ServerLevel level, City city) {
+        SimControl sim = SimHost.peek(level.getServer());
+        return sim != null && sim.usesPhysicalFood() && sim.civic().managed(city.id);
+    }
+
     static int growAndHarvest(ServerLevel level, BlockPos crop, boolean irrigated) {
+        return growAndHarvest(level, crop, irrigated, true);
+    }
+
+    private static int growAndHarvest(ServerLevel level, BlockPos crop, boolean irrigated, boolean harvest) {
         var chunk = level.getChunkSource().getChunkNow(crop.getX() >> 4, crop.getZ() >> 4);
         if (chunk == null || !chunk.getBlockState(crop.below()).is(Blocks.FARMLAND)) return 0;
         var state = chunk.getBlockState(crop);
@@ -170,7 +185,34 @@ public final class FarmProduction {
             int nextAge = Math.min(WHEAT.getMaxAge(), WHEAT.getAge(state) + AGE_PER_DAY);
             level.setBlock(crop, WHEAT.getStateForAge(nextAge), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         }
-        return take(level, crop);
+        return harvest ? take(level, crop) : 0;
+    }
+
+    static boolean canPlant(ServerLevel level, CityLayout.FarmSlot field, BlockPos crop) {
+        var chunk = level.getChunkSource().getChunkNow(crop.getX() >> 4, crop.getZ() >> 4);
+        if (chunk == null || !chunk.getBlockState(crop).isAir()) return false;
+        BlockState soil = chunk.getBlockState(crop.below());
+        int canalZ = field.minZ() + field.depth() / 2;
+        return (soil.is(Blocks.FARMLAND) || soil.is(Blocks.DIRT))
+                && Math.abs(crop.getZ() - canalZ) <= IRRIGATION_REACH
+                && waterPresent(level, field.waterSource()) && hasCanalWater(level, field, crop.getX(), canalZ)
+                && level.getRawBrightness(crop, 0) >= 9;
+    }
+
+    static boolean plant(ServerLevel level, CityLayout.FarmSlot field, BlockPos crop) {
+        if (!canPlant(level, field, crop)) return false;
+        BlockPos ground = crop.below();
+        if (level.getBlockState(ground).is(Blocks.DIRT) && !level.setBlock(ground,
+                Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7), FIELD_UPDATE)) return false;
+        return level.setBlock(crop, WHEAT.defaultBlockState(), FIELD_UPDATE);
+    }
+
+    static int reap(ServerLevel level, BlockPos crop) {
+        if (!ResidentWorksites.canHarvest(level, crop)) return 0;
+        BlockState mature = level.getBlockState(crop);
+        if (!level.setBlock(crop, Blocks.AIR.defaultBlockState(), FIELD_UPDATE)) return 0;
+        level.levelEvent(2001, crop, Block.getId(mature));
+        return GRAIN_PER_CROP;
     }
 
     static int take(ServerLevel level, BlockPos crop) {

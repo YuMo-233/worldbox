@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
@@ -20,6 +21,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.worldgen.NaturalOreRegrowth;
@@ -52,11 +54,11 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 /** 近景工人在沙盘主线程使用的采集地点。 */
 @EventBusSubscriber(modid = WorldBoxMod.MODID)
 public final class HarvestSite {
-    private static final int SEARCH_RADIUS = 88;
+    static final int SEARCH_RADIUS = 88;
     static final int MIN_TREE_LOGS = 3;
     private static final int MAX_TREE_CHECKS = 72;
     private static final int MAX_TREE_HEIGHT = 24;
-    private static final int MAX_TREE_WIDTH = 5;
+    static final int MAX_TREE_WIDTH = 5;
     private static final int MAX_LOGS = 96;
     private static final int QUARRY_COOLDOWN = 120;
     private static final int QUARRY_STONE = 4;
@@ -82,11 +84,7 @@ public final class HarvestSite {
         if (wood) {
             return removeLogs(level, tree(survey, pos));
         }
-        if (looseRock(survey, pos) && level.removeBlock(pos, false)) {
-            SculptService.recordColumnOverride(level.getServer(), pos.getX(), pos.getZ(), pos.getY() - 1);
-            OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
-            return 1;
-        }
+        if (looseRock(survey, pos) && removeLooseRock(level, pos) > 0) return 1;
         if (!survey.ledger.ready(city.id, pos, level.getGameTime())) return 0;
         if (exposedRock(survey, pos)) {
             // 薄层裸岩不挖掉原石，按露天矿口节流出料，避免形成一格陷阱。
@@ -106,6 +104,10 @@ public final class HarvestSite {
 
     /** 在采集点四周找带净空和支撑的站位，交给实体导航确认实际路径。 */
     public static BlockPos approach(ServerLevel level, BlockPos site, BlockPos from) {
+        return approach(level, site, from, ignored -> true);
+    }
+
+    static BlockPos approach(ServerLevel level, BlockPos site, BlockPos from, Predicate<BlockPos> allowed) {
         if (!SandboxDimension.isSandbox(level) || site == null || from == null || !inside(level, site)
                 || loaded(level, site) == null) return null;
         BlockPos best = null;
@@ -114,7 +116,7 @@ public final class HarvestSite {
             BlockPos neighbor = site.relative(side);
             for (int dy = 0; dy <= 1; dy++) {
                 BlockPos feet = neighbor.offset(0, dy, 0);
-                if (inside(level, feet) && standable(level, feet)) {
+                if (inside(level, feet) && standable(level, feet) && allowed.test(feet)) {
                     double distance = feet.distSqr(from);
                     if (distance < nearest) {
                         nearest = distance;
@@ -196,13 +198,17 @@ public final class HarvestSite {
     }
 
     private static Set<BlockPos> treeRoots(Survey survey, int centerX, int centerZ, int radius) {
+        return treeRoots(survey, centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
+    }
+
+    static Set<BlockPos> treeRoots(Survey survey, int minX, int minZ, int maxX, int maxZ) {
         Set<BlockPos> candidates = new HashSet<>();
-        for (int cx = (centerX - radius) >> 4; cx <= (centerX + radius) >> 4; cx++) {
-            for (int cz = (centerZ - radius) >> 4; cz <= (centerZ + radius) >> 4; cz++) {
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
                 for (long column : SandboxTreeIndex.indexedColumns(survey.level, cx, cz)) {
                     int x = (int) (column >> 32);
                     int z = (int) column;
-                    if (Math.max(Math.abs(centerX - x), Math.abs(centerZ - z)) <= radius) {
+                    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
                         candidates.add(new BlockPos(x, survey.naturalTop(x, z) + 1, z));
                     }
                 }
@@ -211,7 +217,7 @@ public final class HarvestSite {
         return candidates;
     }
 
-    private static int removeLogs(ServerLevel level, List<BlockPos> logs) {
+    static int removeLogs(ServerLevel level, List<BlockPos> logs) {
         Set<ChunkPos> changed = new HashSet<>();
         int count = 0;
         // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
@@ -229,7 +235,7 @@ public final class HarvestSite {
         return count;
     }
 
-    private static List<BlockPos> tree(Survey survey, BlockPos root) {
+    static List<BlockPos> tree(Survey survey, BlockPos root) {
         ServerLevel level = survey.level;
         BlockState trunk = state(level, root);
         if (!inside(level, root) || !rawLog(trunk) || trunk.getValue(RotatedPillarBlock.AXIS) != Direction.Axis.Y
@@ -296,14 +302,7 @@ public final class HarvestSite {
         for (int cx = (city.x - SEARCH_RADIUS) >> 4; cx <= (city.x + SEARCH_RADIUS) >> 4; cx++) {
             for (int cz = (city.z - SEARCH_RADIUS) >> 4; cz <= (city.z + SEARCH_RADIUS) >> 4; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) continue;
-                // 旧档没有生成记录，仍可采到旧地表矿石，但不会因此登记再生点。
-                var blocks = NaturalOreRegrowth.veinInLoadedChunk(level, cx, cz)
-                        .map(NaturalOreRegrowth.Vein::blocks);
-                if (blocks.isEmpty()) {
-                    blocks = SandboxSurfaceOres.candidateInChunk(generator.boardTerrain(), cx, cz)
-                            .map(SandboxSurfaceOres.Candidate::blocks);
-                }
-                for (var block : blocks.orElseGet(List::of)) {
+                for (var block : oreFootprint(level, cx, cz)) {
                     BlockPos pos = new BlockPos(block.x(), block.y(), block.z());
                     if (pos.equals(avoid) || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS) continue;
                     BlockState actual = state(level, pos);
@@ -321,15 +320,34 @@ public final class HarvestSite {
         return best;
     }
 
-    // 顶层矿石变成母岩，不挖坑。只在真实替换成功时返回产量。
+    static List<SandboxSurfaceOres.Position> oreFootprint(ServerLevel level, int chunkX, int chunkZ) {
+        if (level.getChunkSource().getChunkNow(chunkX, chunkZ) == null
+                || !(level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator)
+                || generator.boardTerrain() == null) return List.of();
+        // 旧档仍可采到真实地表矿石，但候选矿脉不会因此登记再生。
+        return NaturalOreRegrowth.veinInLoadedChunk(level, chunkX, chunkZ)
+                .map(NaturalOreRegrowth.Vein::blocks)
+                .or(() -> SandboxSurfaceOres.candidateInChunk(generator.boardTerrain(), chunkX, chunkZ)
+                        .map(SandboxSurfaceOres.Candidate::blocks))
+                .orElseGet(List::of);
+    }
+
+    static boolean mineable(Survey survey, BlockPos pos, BlockState expected) {
+        return expected != null && inside(survey.level, pos) && state(survey.level, pos) == expected
+                && (expected.is(Blocks.COAL_ORE) || expected.is(Blocks.IRON_ORE) || expected.is(Blocks.DIAMOND_ORE))
+                && horizontalDistance(survey.city.x, survey.city.z, pos) <= SEARCH_RADIUS
+                && isAir(state(survey.level, pos.above())) && survey.unclaimed(pos) && survey.naturalSurface(pos);
+    }
+
     static int mine(ServerLevel level, City city, BlockPos pos, BlockState expected) {
-        if (!SandboxDimension.isSandbox(level) || !inside(level, pos) || state(level, pos) != expected
-                || !(expected.is(Blocks.COAL_ORE) || expected.is(Blocks.IRON_ORE) || expected.is(Blocks.DIAMOND_ORE))
-                || horizontalDistance(city.x, city.z, pos) > SEARCH_RADIUS || !isAir(state(level, pos.above()))
+        if (!SandboxDimension.isSandbox(level) || !mineable(new Survey(level, city), pos, expected)
                 || approach(level, pos, pos) == null) return 0;
-        Survey survey = new Survey(level, city);
-        if (!survey.unclaimed(pos) || !survey.naturalSurface(pos)
-                || !level.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
+        return removeOre(level, pos, expected);
+    }
+
+    // 顶层矿石变成母岩，不挖坑。只在真实替换成功时返回产量。
+    static int removeOre(ServerLevel level, BlockPos pos, BlockState expected) {
+        if (!level.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL)) return 0;
         NaturalOreRegrowth.recordResidentMining(level, pos, expected);
         OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
         return 1;
@@ -382,7 +400,14 @@ public final class HarvestSite {
         return horizontalDistance(survey.city.x, survey.city.z, pos) >= edge;
     }
 
-    private static boolean looseRock(Survey survey, BlockPos pos) {
+    static int removeLooseRock(ServerLevel level, BlockPos pos) {
+        if (!level.removeBlock(pos, false)) return 0;
+        SculptService.recordColumnOverride(level.getServer(), pos.getX(), pos.getZ(), pos.getY() - 1);
+        OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
+        return 1;
+    }
+
+    static boolean looseRock(Survey survey, BlockPos pos) {
         if (!exposedRock(survey, pos) || !stone(state(survey.level, pos.below()))) return false;
         // 至少一侧与采后地面齐平，确保采后这格连向已有低地。
         for (Direction side : SIDES) {
@@ -437,7 +462,7 @@ public final class HarvestSite {
                 || state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.PODZOL));
     }
 
-    private static boolean stone(BlockState state) {
+    static boolean stone(BlockState state) {
         return state != null && (state.is(Blocks.STONE) || state.is(Blocks.ANDESITE)
                 || state.is(Blocks.DIORITE) || state.is(Blocks.GRANITE));
     }
@@ -470,15 +495,27 @@ public final class HarvestSite {
         return true;
     }
 
-    private static BlockState state(ServerLevel level, BlockPos pos) {
+    static BlockState state(ServerLevel level, BlockPos pos) {
         LevelChunk chunk = loaded(level, pos);
         return chunk == null ? null : chunk.getBlockState(pos);
     }
 
-    private static final class Survey {
+    static boolean reserved(ServerLevel level, BlockPos pos) {
+        return reserved(SimHost.peek(level.getServer()), pos, -1);
+    }
+
+    private static boolean reserved(SimView sim, BlockPos pos, int excludingJobId) {
+        if (!(sim instanceof SimControl control)) return false;
+        var book = control.civic();
+        return book != null && book.reserved(pos.getX(), pos.getZ(), excludingJobId);
+    }
+
+    static final class Survey {
         final ServerLevel level;
         final City city;
         final Ledger ledger;
+        private final SimView sim;
+        private final int excludingJobId;
         final List<CityLayout.Plan> foreignPlans = new ArrayList<>();
         final List<BlockPos> mines = new ArrayList<>();
 
@@ -487,8 +524,14 @@ public final class HarvestSite {
         }
 
         Survey(ServerLevel level, City city, SimView sim) {
+            this(level, city, sim, -1);
+        }
+
+        Survey(ServerLevel level, City city, SimView sim, int excludingJobId) {
             this.level = level;
             this.city = city;
+            this.sim = sim;
+            this.excludingJobId = excludingJobId;
             this.ledger = Ledger.get(level);
             if (sim != null) {
                 for (City neighbor : sim.cities()) {
@@ -516,7 +559,8 @@ public final class HarvestSite {
         }
 
         boolean unclaimed(BlockPos pos) {
-            if (ledger.playerBlocks.contains(pos.asLong()) || CityBuilder.ownsBlock(level.getServer(), pos)) return false;
+            if (reserved(sim, pos, excludingJobId) || ledger.playerBlocks.contains(pos.asLong())
+                    || CityBuilder.ownsBlock(level.getServer(), pos)) return false;
             for (CityLayout.Plan plan : foreignPlans) {
                 BlockState planned = plan.at(pos.getX(), pos.getY(), pos.getZ());
                 if (planned != null && !planned.isAir()) return false;

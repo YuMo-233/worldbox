@@ -12,6 +12,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.sim.Mission;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
 
@@ -106,14 +107,14 @@ public final class StrategicBrief {
             }
         }
         for (CityInfo city : cities) {
-            addCityRisks(risks, city, floors.get(city.id()));
+            addCityRisks(risks, ctx.snapshot(), city, floors.get(city.id()));
         }
         addRelations(risks, ctx);
         risks.sort(Comparator.comparing(Risk::urgency).thenComparingDouble(Risk::measure).thenComparing(Risk::key));
         return risks;
     }
 
-    private static void addCityRisks(List<Risk> risks, CityInfo city, Mission floor) {
+    private static void addCityRisks(List<Risk> risks, SimSnapshot snapshot, CityInfo city, Mission floor) {
         long reserve = (long) Math.max(1, city.population()) * SimRules.EXPAND_MIN_FOOD_DAYS;
         if (city.food() < reserve) {
             Urgency urgency = city.food() < 0 ? Urgency.FAMINE
@@ -124,8 +125,9 @@ public final class StrategicBrief {
                 default -> "余粮偏少，存粮 " + city.food();
             };
             String fact = FieldBrief.cityName(city) + condition + "。";
+            // 试玩的托管粮警在服务端日结发送，客户端只在玩家问策时展示。
             risks.add(new Risk("food:" + city.id(), urgency, (double) city.food() / reserve, fact,
-                    "先收熟粮或打猎救急，也可以在城边多种些粮。", true));
+                    foodAdvice(snapshot, city), snapshot.trialTime() < 0));
         }
         if (floor != null && city.troops() < floor.threshold()) {
             String fact = FieldBrief.cityName(city) + "驻军 " + city.troops() + "，低于委托 #" + floor.id()
@@ -133,6 +135,21 @@ public final class StrategicBrief {
             risks.add(new Risk("floor:" + city.id(), Urgency.GARRISON_FLOOR, (long) city.troops() - floor.threshold(), fact,
                     "先保留守军，可检查可调兵力。", true));
         }
+    }
+
+    private static String foodAdvice(SimSnapshot snapshot, CityInfo city) {
+        if (snapshot.trialTime() < 0) return "先收熟粮或打猎救急，也可以在城边多种些粮。";
+
+        var advice = new StringBuilder("先保口粮，暂缓征兵和开拓。");
+        boolean farming = false, hunting = false;
+        for (var resident : snapshot.residents()) {
+            if (resident.cityId() != city.id()) continue;
+            farming |= resident.activity() == ResidentActivity.FARMING;
+            hunting |= resident.activity() == ResidentActivity.HUNTING;
+        }
+        if (farming) advice.append("看到有居民正在做农活，可核对工单进展。");
+        if (hunting) advice.append("看到有居民正在打猎，可等猎获入库后再核算。");
+        return advice.append("选中这座城后，可问「农田工单进展」，核对田况和已入库的粮食。").toString();
     }
 
     private static void addRelations(List<Risk> risks, CounselOrders.Context ctx) {

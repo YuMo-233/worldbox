@@ -47,14 +47,15 @@ public final class ResidentEntityService {
         int cap = Config.RESIDENT_ENTITY_CAP.get();
         List<SimControl.Point> centers = EntityActivation.centers(level);
         List<AbstractResident> active = residentsIn(level);
-        if (cap <= 0 || centers.isEmpty()) {
+        SimControl sim = SimHost.peek(level.getServer());
+        Map<Integer, CivicPresence.Slot> civic = sim == null ? Map.of() : CivicPresence.slots(level);
+        if (cap <= 0 || (centers.isEmpty() && civic.isEmpty())) {
             for (AbstractResident entity : active) {
                 recycle(entity, cap <= 0 ? "cap0" : "despawn");
             }
             return;
         }
 
-        SimControl sim = SimHost.peek(level.getServer());
         double radius = Config.RESIDENT_ENTITY_RADIUS.get();
         double keep = radius + EntityActivation.RECYCLE_MARGIN;
         List<SimControl.ResidentPin> spots = sim == null ? List.of()
@@ -68,7 +69,7 @@ public final class ResidentEntityService {
             if (sim != null && !entity.represents(sim.resident(id))) {
                 recycle(entity, "gone");
                 it.remove();
-            } else if (distanceSquared(centers, entity, byId.get(id)) > keep * keep) {
+            } else if (!civic.containsKey(id) && distanceSquared(centers, entity, byId.get(id)) > keep * keep) {
                 recycle(entity, "despawn");
                 it.remove();
             } else if (!ids.add(id)) {
@@ -76,21 +77,51 @@ public final class ResidentEntityService {
                 it.remove();
             }
         }
-        enforceCap(active, centers, cap, byId);
+        enforceCap(active, centers, cap, byId, civic);
         if (sim == null) {
             return;
         }
 
         EntityActivation activation = new EntityActivation(level, sim);
         active.sort(Comparator.comparingInt(AbstractResident::getResidentId));
-        for (AbstractResident entity : active) {
+        ids.clear();
+        for (var it = active.iterator(); it.hasNext();) {
+            AbstractResident entity = it.next();
             Resident source = sim.resident(entity.getResidentId());
             entity.setCityId(source.cityId);
             entity.setDuty(source.duty);
             entity.setAppearance(source.appearance);
             City home = sim.city(source.cityId);
             entity.setOutfit(source.job, home == null ? 1 : home.tier);
-            if (!claim(sim, entity, source)) recycle(entity, "duplicate");
+            if (claim(sim, entity, source)) {
+                ids.add(source.id);
+            } else {
+                recycle(entity, "duplicate");
+                it.remove();
+            }
+        }
+
+        for (int id : civic.keySet()) {
+            if (ids.contains(id) || sim.nearby().hasResident(id)) continue;
+            var slot = CivicPresence.spawnSlot(level, sim, id);
+            if (slot == null || !EntityActivation.entityTicking(level, slot.x(), slot.z())) continue;
+            boolean exact = slot.worker() && Double.isFinite(slot.y());
+            var entity = prepareSpawn(level, sim, activation, slot.resident(), slot.x(), slot.y(), slot.z(), exact);
+            if (entity == null) continue;
+            if (active.size() >= cap) {
+                var victim = active.stream().filter(candidate -> !civic.containsKey(candidate.getResidentId()))
+                        .max(Comparator.comparingDouble(candidate ->
+                                distanceSquared(centers, candidate, byId.get(candidate.getResidentId()))))
+                        .orElse(null);
+                if (victim == null) continue;
+                recycle(victim, "civic");
+                active.remove(victim);
+                ids.remove(victim.getResidentId());
+            }
+            if (addSpawn(level, sim, slot.resident(), entity)) {
+                active.add(entity);
+                ids.add(id);
+            }
         }
 
         int budget = cap - active.size();
@@ -103,7 +134,7 @@ public final class ResidentEntityService {
                 .thenComparingInt(SimControl.ResidentPin::residentId));
         // 先让最近一批离场居民各自回到原位，再让受阻的居民和新来者分配空地。
         // 按剩余名额分批，既保留距离优先级，也不会让一次避让挤掉后面整排居民。
-        targets.removeIf(spot -> ids.contains(spot.residentId())
+        targets.removeIf(spot -> ids.contains(spot.residentId()) || CivicPresence.assigned(sim, spot.residentId())
                 || EntityActivation.distanceSquared(centers, spot.x(), spot.z()) > radius * radius);
         for (int start = 0; budget > 0 && start < targets.size();) {
             int end = Math.min(start + budget, targets.size());
@@ -117,7 +148,10 @@ public final class ResidentEntityService {
             }
             for (int i = start; i < end; i++) {
                 var spot = targets.get(i);
-                if (!ids.contains(spot.residentId()) && spawn(level, sim, activation, spot, false)) budget--;
+                if (budget > 0 && !ids.contains(spot.residentId()) && spawn(level, sim, activation, spot, false)) {
+                    ids.add(spot.residentId());
+                    budget--;
+                }
             }
             start = end;
         }
@@ -166,18 +200,19 @@ public final class ResidentEntityService {
 
     /** 超出上限时优先回收离所有沙盘玩家最远的真身。 */
     public static int enforceCap(ServerLevel level, int cap) {
-        return enforceCap(residentsIn(level), EntityActivation.centers(level), cap, Map.of());
+        return enforceCap(residentsIn(level), EntityActivation.centers(level), cap, Map.of(), CivicPresence.slots(level));
     }
 
     private static int enforceCap(List<AbstractResident> active, List<SimControl.Point> centers, int cap,
-                                  Map<Integer, SimControl.ResidentPin> byId) {
+                                  Map<Integer, SimControl.ResidentPin> byId, Map<Integer, CivicPresence.Slot> civic) {
         int excess = active.size() - cap;
         if (cap < 0 || excess <= 0) {
             return 0;
         }
         active.sort(Comparator
-                .comparingDouble((AbstractResident entity) -> distanceSquared(centers, entity, byId.get(entity.getResidentId())))
-                .reversed()
+                .comparingInt((AbstractResident entity) -> presencePriority(civic.get(entity.getResidentId())))
+                .thenComparing(Comparator.comparingDouble((AbstractResident entity) ->
+                        distanceSquared(centers, entity, byId.get(entity.getResidentId()))).reversed())
                 .thenComparingInt(AbstractResident::getResidentId)
                 .thenComparing(AbstractResident::getUUID));
         List<AbstractResident> removed = active.subList(0, excess);
@@ -186,6 +221,11 @@ public final class ResidentEntityService {
         }
         removed.clear();
         return excess;
+    }
+
+    private static int presencePriority(CivicPresence.Slot slot) {
+        if (slot == null) return 0;
+        return slot.worker() ? 2 : 1;
     }
 
     public static List<AbstractResident> residentsIn(ServerLevel level) {
@@ -200,30 +240,27 @@ public final class ResidentEntityService {
 
     private static boolean spawn(ServerLevel level, SimControl sim, EntityActivation activation,
                                  SimControl.ResidentPin spot, boolean exact) {
-        double x = exact ? spot.x() : EntityActivation.residentColumn(level, spot.x());
-        double z = exact ? spot.z() : EntityActivation.residentColumn(level, spot.z());
-        if (!EntityActivation.hasLoadedColumn(level, x, z)) {
-            return false;
-        }
         Resident resident = sim.resident(spot.residentId());
-        if (resident == null) {
-            return false;
-        }
+        if (resident == null || sim.nearby().hasResident(resident.id)) return false;
+        double y = sim.nearby().residentFeet(resident);
+        var entity = prepareSpawn(level, sim, activation, resident, spot.x(), y, spot.z(), exact);
+        return entity != null && addSpawn(level, sim, resident, entity);
+    }
+
+    private static AbstractResident prepareSpawn(ServerLevel level, SimControl sim, EntityActivation activation,
+                                                 Resident resident, double x, double y, double z, boolean exact) {
+        if (!EntityActivation.hasLoadedColumn(level, exact ? x : EntityActivation.residentColumn(level, x),
+                exact ? z : EntityActivation.residentColumn(level, z))) return null;
         City city = sim.city(resident.cityId);
         Polity polity = city == null ? null : sim.polity(city.polityId);
         String race = polity == null || polity.race.isEmpty() ? RaceProfile.HUMAN.key() : polity.race;
         EntityType<? extends AbstractResident> type = ResidentEntityTypes.typeFor(race);
         AbstractResident entity = type.create(level);
-        if (entity == null) {
-            return false;
-        }
+        if (entity == null) return null;
         entity.setOutfit(resident.job, city == null ? 1 : city.tier);
-        double y = sim.nearby().residentFeet(resident);
-        var landing = exact ? activation.resume(entity, spot.x(), y, spot.z())
-                : activation.residentLanding(entity, spot.x(), y, spot.z(), true);
-        if (landing == null) {
-            return false;
-        }
+        var landing = exact ? activation.resume(entity, x, y, z)
+                : activation.residentLanding(entity, x, y, z, true);
+        if (landing == null) return null;
         float facing = sim.nearby().facing(resident, EntityActivation.facing(resident.id));
         entity.moveTo(landing.x(), landing.y(), landing.z(), facing, 0.0f);
         entity.setYBodyRot(facing);
@@ -236,6 +273,10 @@ public final class ResidentEntityService {
         entity.setRaceKey(race);
         entity.setOwnerUuid(polity == null ? "" : polity.playerUuid);
         entity.setCustomName(Component.literal(resident.name));
+        return entity;
+    }
+
+    private static boolean addSpawn(ServerLevel level, SimControl sim, Resident resident, AbstractResident entity) {
         if (!level.addFreshEntity(entity)) {
             return false;
         }
@@ -244,7 +285,7 @@ public final class ResidentEntityService {
             return false;
         }
         WorldBoxMod.LOGGER.debug("[worldbox] 实体生成 residentId={} race={} city={} @{},{}",
-                resident.id, race, resident.cityId, landing.x(), landing.z());
+                resident.id, entity.getRaceKey(), resident.cityId, entity.getX(), entity.getZ());
         return true;
     }
 

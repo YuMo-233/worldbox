@@ -10,6 +10,7 @@ import java.util.Set;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -87,6 +88,12 @@ final class EntityActivation {
     static boolean hasLoadedColumn(ServerLevel level, double x, double z) {
         return Double.isFinite(x) && Double.isFinite(z) && level.getWorldBorder().isWithinBounds(x, z)
                 && loadedChunk(level, Mth.floor(x), Mth.floor(z)) != null;
+    }
+
+    static boolean entityTicking(ServerLevel level, double x, double z) {
+        if (!Double.isFinite(x) || !Double.isFinite(z) || !level.getWorldBorder().isWithinBounds(x, z)) return false;
+        LevelChunk chunk = loadedChunk(level, Mth.floor(x), Mth.floor(z));
+        return chunk != null && chunk.getFullStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING);
     }
 
     static double residentColumn(ServerLevel level, double coordinate) {

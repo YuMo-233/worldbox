@@ -2,9 +2,11 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.List;
 import java.util.regex.Pattern;
+import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.entity.CivicWork;
 import com.yumo233.worldbox.entity.FoodOrder;
 import com.yumo233.worldbox.entity.TimberOrder;
 import com.yumo233.worldbox.entity.MineOrder;
@@ -12,11 +14,11 @@ import net.minecraft.server.level.ServerLevel;
 
 /** 玩家说出目标，双方独立核对原话。就地生产与开拓、城策没有前置关系。 */
 enum PlayerGoals {
-    MINE_REPORT("核对驻矿"), HUNT_REPORT("核对猎获"), WOOD("就近伐木"), HUNT("出门打猎"), FARM("增加收成"), RELIEF("先救饥荒"), MINE("占领矿点"),
+    MINE_REPORT("核对驻矿"), HUNT_REPORT("核对猎获"), WOOD("就近伐木"), HUNT("出门打猎"), FARM("增加收成"), RELIEF("先救饥荒"), ORE("就近采矿"), MINE("占领矿点"),
     EXPAND("派人安家"), DIPLOMACY("国事"), DIPLOMACY_REPORT("查外交进展"), HELP("眼下能做什么"), ADVICE("询问办法"), CLARIFY("核对意图");
 
     static final String ACTION = "player_goal";
-    static final java.util.List<String> jobs = List.of("伐木", "打猎", "种田", "救荒", "占矿", "建城", "结盟", "要求附庸",
+    static final java.util.List<String> jobs = List.of("伐木", "打猎", "种田", "救荒", "采矿", "占矿", "建城", "结盟", "要求附庸",
             "宣战", "攻城", "接受结盟", "查猎获", "查驻矿", "查外交", "查选址", "问计");
 
     /** 只识别处理范围。模型看到同一份完整选择，原话单独用于校验授权。 */
@@ -32,6 +34,7 @@ enum PlayerGoals {
             case HUNT -> "打猎";
             case FARM -> "种田";
             case RELIEF -> "救荒";
+            case ORE -> "采矿";
             case MINE -> "占矿";
             case EXPAND -> "建城";
             case DIPLOMACY -> PlayerDiplomacy.job(words);
@@ -53,7 +56,8 @@ enum PlayerGoals {
     private static final Pattern WOODCUT = Pattern.compile("伐木|砍伐|(?:林子|树林).{0,6}(?:弄些|取材|采木)|(?:清|砍|锯|采集|收集|收拾|弄|搞|攒|剁|移除|铲|拔).{0,16}(?:树|木头|木材|林子|树林)|(?:树|林子|这片林).{0,8}(?:砍|伐|清掉|清理|锯|移除|清空|清除)");
     private static final Pattern GAME = Pattern.compile("狩猎|打猎|捕猎|猎杀|猎取|打点野味|(?:打|猎|抓|捉|杀|宰|捕|逮).{0,7}(?:羊|野猪|兔|猎物|动物|野味|野兽|鹿|鼠)|(?:羊|野猪|猎物).{0,8}(?:打几只|宰|抓|猎杀)");
     private static final Pattern CROPS = Pattern.compile("(?:庄稼|粮食|田里|农田|地里|小麦|麦子).{0,8}(?:多收|多产|丰收|增产|收得多|产得多)|农业强国|开垦|开荒|垦荒|开田|扩种|增产|增收|种地|种田|多种|种粮|种麦|种小麦|收麦|收割|(?:扩|造|开|修|建|加|多|搞|弄|增加).{0,8}(?:农田|田地|耕地|粮田|麦田|块田|粮食产量|粮食生产)|(?:提高|提升|发展|增加|多产|多收|多打|多生产|多弄).{0,4}(?:粮|农业|收成)|(?:粮食|粮产|产粮|收成).{0,6}(?:提高|多点|提升|多些|增加|翻倍)");
-    private static final Pattern MINERAL = Pattern.compile("(?:占|夺|拿|抢|守住|控制|驻扎|驻守|派兵|进驻).{0,15}矿|矿(?:脉|山|点|区|场)?.{0,10}(?:拿下|占|抢|守住|驻军|驻扎|控制)");
+    private static final Pattern ORE_WORK = Pattern.compile("采(?:矿|煤|铁|钻石)|(?:挖|采集|开采|采掘|采(?:点|些|一[些点批])).{0,8}(?:矿|煤|铁|钻石)");
+    private static final Pattern MINERAL = Pattern.compile("(?:占|夺|拿|抢|守住|控制|驻扎|驻守|进驻).{0,15}矿|矿(?:脉|山|点|区|场)?.{0,10}(?:拿下|占|抢|守住|驻军|驻扎|控制)");
     private static final Pattern HOLD = Pattern.compile("别|不要|不想|不准|不用|不许|不能再|不必|禁止|停止|取消|撤销|暂不|先不|不去|打住|不能.{0,3}砍|不砍|不打|无需|不需要|还没|没让|不要动|别动|不希望|不允许|不再|放弃");
     private static final Pattern LATER = Pattern.compile("假如|如果|要是|等到|等有|等.{0,10}再|假设|等会|明天|以后|过几天|之前|过些天|到时候|下次|一旦|等粮|打算|计划|方案|再考虑|考虑一下|提醒我|先看看|只查|模拟一下|暂缓|要不要|能否|是否|不如|先问|比如");
     private static final Pattern REQUEST = Pattern.compile("请|帮|给我|替我|麻烦|让|叫|派|组织|现在|立刻|赶紧|快点|马上|去|我要|我想|多|把|安排|下令|先|来点|来些|来一|一下|一点|试试|吧|开工|准备点");
@@ -70,19 +74,21 @@ enum PlayerGoals {
                 && s.matches(".*(?:答应|答复|回应|回信了|接受了|成为了|同意了|怎么样了|成功了|[了]没|[了]吗|是.{0,5}盟友吗|是.{0,5}附庸吗).*")
                 && s.matches(".*(?:[？?吗没]|没有|如何|怎样|进展|怎么样).*")) return DIPLOMACY_REPORT;
         boolean wood = WOODCUT.matcher(s).find(), hunt = GAME.matcher(s).find();
-        boolean farm = CROPS.matcher(s).find(), mine = MINERAL.matcher(s).find();
+        boolean farm = CROPS.matcher(s).find(), ore = ORE_WORK.matcher(s).find();
+        boolean mine = MINERAL.matcher(s).find() || !ore && s.matches(".*派兵.{0,15}矿.*");
         if (s.matches(".*(?:猎人|派去打猎|上次出猎).*(?:这趟|上趟|带回了|打到啥|打着了|打到没|猎获多少).*")) return HUNT_REPORT;
         if (s.matches(".*(?:打猎|猎人|出猎|狩猎|上次派|猎物|猎到|带回肉|打到肉|猎获|打到羊).*(?:回来|入库|带回|结果|收获|进展|怎样|怎么样|多少|到没|了吗|了没|成功|有没有打到|了么).*")
                 && !s.matches(".*(?:派人|派几个|打几只|叫|劳烦|帮我|请你|帮咱|去一趟).*")) return HUNT_REPORT;
-        if (s.matches(".*矿.*(?:归咱们|归我们|占住没|占下没|占到了|到了吗|守住了|到了没|驻守了吗|归谁|了吗|占好没).*")) return MINE_REPORT;
-        if (mine && !HOLD.matcher(s).find() && !LATER.matcher(s).find() && !RealmDirective.hasTiming(words)
+        if (s.matches(".*矿.*(?:归咱们|归我们|占住没|占下没|占到了|守住了|驻守了吗|归谁|占好没).*")
+                || !ore && s.matches(".*矿.*(?:到了吗|到了没|了吗).*")) return MINE_REPORT;
+        if (mine && !ore && !HOLD.matcher(s).find() && !LATER.matcher(s).find() && !RealmDirective.hasTiming(words)
                 && s.matches(".*(?:有没有|找找).{0,12}矿(?:点|脉)?[，,]?(?:有的话|找到就|有就)(?:就)?(?:占下来|拿下|占领|派人去占)[。！!]*")) return MINE;
         boolean rescue = HELP_ME.matcher(s).find() && s.matches(".*(?:粮|饿|饥|口饭|吃的|赈灾|救荒).*");
         boolean holds = HOLD.matcher(s).find() || LATER.matcher(s).find();
         if (!holds && PlayerExpansion.matches(words)) return EXPAND;
         if (siteQuestion(s) && !s.contains("城策")
                 && s.matches(".*(?:有没有|怎么|能不能|适合|该不该|能让|[?？吗]).*")) return ADVICE;
-        if (!(wood || hunt || farm || mine || rescue)) {
+        if (!(wood || hunt || farm || mine || ore || rescue)) {
             if (holds || AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT || RealmDirective.hasTiming(words)) return null;
             return PlayerDiplomacy.matches(words) ? DIPLOMACY : null;
         }
@@ -93,9 +99,9 @@ enum PlayerGoals {
         if (hunt && s.matches(".*(?:叫|让|派).{0,14}(?:打猎|猎人|狩猎).{0,8}(?:去|出城|出发|走一趟)[^，,]*[，,]看看能不能.{0,8}(?:肉|猎物|野味).*")) return HUNT;
         if (DISCUSS.matcher(s).find() && !polite) return ADVICE;
         if (s.matches(".*(?:扩城|开拓|移民|建新城|宣战|攻打|结盟|附庸|进攻|占领土地|占地|占了|然后|或者|二选一).*")) return CLARIFY;
-        if ((wood?1:0)+(hunt?1:0)+(farm?1:0)+(mine?1:0) > 1) return CLARIFY;
-        if (!polite && !REQUEST.matcher(s).find() && !s.matches("(?:砍树|伐木|打猎|狩猎|开垦|种田|种地|增产|粮食增产|开荒|清除|占领|拿下|清理|砍掉|打几只|开采|抢占|猎杀|捕猎|收割|清空|清掉|提高|增加|提升|扩大|多种|开发|清一清|砍|占|打点|抓几只).*")) return ADVICE;
-        return wood ? WOOD : hunt ? HUNT : mine ? MINE : FARM;
+        if ((wood?1:0)+(hunt?1:0)+(farm?1:0)+(mine?1:0)+(ore?1:0) > 1) return CLARIFY;
+        if (!polite && !REQUEST.matcher(s).find() && !s.matches("(?:砍树|伐木|打猎|狩猎|开垦|种田|种地|增产|粮食增产|开荒|清除|占领|拿下|清理|砍掉|打几只|挖|采|开采|抢占|猎杀|捕猎|收割|清空|清掉|提高|增加|提升|扩大|多种|开发|清一清|砍|占|打点|抓几只).*")) return ADVICE;
+        return wood ? WOOD : hunt ? HUNT : ore ? ORE : mine ? MINE : FARM;
     }
 
     private static String compact(String text) { return text.replaceAll("[\\s　]", ""); }
@@ -141,10 +147,15 @@ enum PlayerGoals {
         if (level == null) throw new IllegalArgumentException("沙盘尚未加载，请稍后再试。");
         return switch (goal) {
             case HUNT_REPORT -> FoodOrder.report(city);
-            case WOOD -> TimberOrder.run(level, sim, city);
+            case WOOD -> sim.usesPhysicalFood() ? TimberOrder.run(level, sim, city, words) : TimberOrder.run(level, sim, city);
             case HUNT -> FoodOrder.run(level, sim, city, "hunt");
-            case FARM -> FoodOrder.run(level, sim, city, "farm");
+            case FARM -> sim.usesPhysicalFood() ? CivicWork.request(level, sim, city, CivicJob.Kind.FARM, null, words)
+                    : FoodOrder.run(level, sim, city, "farm");
             case RELIEF -> FoodOrder.run(level, sim, city, "relief");
+            case ORE -> {
+                if (!sim.usesPhysicalFood()) throw new IllegalArgumentException("这局没有启用居民采矿。");
+                yield CivicWork.request(level, sim, city, CivicJob.Kind.ORE, null, words);
+            }
             case MINE -> MineOrder.run(level, sim, city);
             default -> throw new IllegalArgumentException("请说明要办的事。");
         };
@@ -163,11 +174,14 @@ enum PlayerGoals {
             return stock + "沿陆路走 " + site.steps() + " 格可到（" + site.landing().x() + "，" + site.landing().z()
                     + "），建城要带走 " + site.migrants() + " 人、" + site.food() + " 粮和 " + site.escort() + " 名护卫。尚未派人。";
         }
-        if (WOODCUT.matcher(words).find()) return stock + "就近伐木不用带开拓口粮，只采天然树，仓库要有空位。";
+        if (WOODCUT.matcher(words).find()) return stock + "就近伐木不用带开拓口粮，只采天然树，仓库要有空位。"
+                + (sim.usesPhysicalFood() ? "居民把木材带回后才入库。" : "");
+        if (ORE_WORK.matcher(words).find()) return stock + (sim.usesPhysicalFood()
+                ? "可派居民去安全可达的露天矿采集，带回城后才入库。" : "这局没有启用居民采矿。");
         if (MINERAL.matcher(words).find()) return stock + "占矿要有可达的露天矿和可抽调的驻军，部队赶到后才算守住。";
         if (GAME.matcher(words).find()) return stock + "能抽调的人手会去追附近的猎物，猎获后才能补粮。";
         if (CROPS.matcher(words).find()) return stock + (sim.usesPhysicalFood()
-                ? "可以照料有水的麦田、补种空地，成熟的小麦能直接收割。想在外地开垦，得先找到能住人的肥地。"
+                ? "可以派居民照料有水的麦田、补种和收熟麦，带回城后才入库。想在外地开垦，得先找到能住人的肥地。"
                 : "这里按每日收成供粮，试玩模式可以直接打理麦田。");
         if (c.food < (long)c.population * SimRules.EXPAND_MIN_FOOD_DAYS)
             return stock + "先找吃的。可以让我打猎救急、在城边增种粮食。有猎物或成熟庄稼才能马上补粮。";

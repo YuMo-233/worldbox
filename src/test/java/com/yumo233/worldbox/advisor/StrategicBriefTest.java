@@ -15,9 +15,12 @@ import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.ResidentInfo;
 import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
 import com.yumo233.worldbox.net.SimSnapshot.WarInfo;
 import com.yumo233.worldbox.sim.Mission;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -112,6 +115,25 @@ class StrategicBriefTest {
         assertNull(tracker.poll(readings(14, 1, FOOD, 20, List.of(), List.of(tense)), 4 * MINUTE));
         assertEquals("food:5", tracker.poll(readings(15, 1, FOOD - 1, 20, List.of(), List.of(tense)), 4 * MINUTE).key());
         assertEquals("food:5", tracker.poll(readings(1, 2, FOOD - 1, 20, List.of(), List.of()), 4 * MINUTE).key());
+    }
+
+    @Test
+    void trialFoodAdviceUsesObservedWorkWithoutPushingASecondNotice() throws ReflectiveOperationException {
+        var ownHunter = new ResidentInfo(1, 5, (byte) 0, 120, 80, ResidentJob.HUNTER, null, ResidentActivity.HUNTING);
+        var foreignFarmer = new ResidentInfo(2, 8, (byte) 0, 120, 80, ResidentJob.FARMER, null, ResidentActivity.FARMING);
+        var snapshot = new SimSnapshot(10, 1, 256, 0, SimSnapshot.SELECT_CITY, 5, true, true, true, false,
+                true, true, true, true, 4, POLITIES, List.of(city(5, 1, "云港", 0, 20), city(8, 2, "山城", 0, 20)),
+                List.of(), List.of(), SimSnapshot.PHASE_RUNNING, List.of(), List.of(), List.of(ownHunter, foreignFarmer));
+        var method = SimSnapshot.class.getDeclaredMethod("withTrialTime", int.class);
+        method.setAccessible(true);
+        var trial = new CounselOrders.Context((SimSnapshot) method.invoke(snapshot, 0), 1, 1, 5, null,
+                List.of(), List.of(), null);
+        String advice = StrategicBrief.priority(trial);
+        assertTrue(advice.contains("粮仓见底") && advice.contains("正在打猎") && advice.contains("农田工单进展"));
+        assertFalse(advice.contains("做农活") || advice.contains("收熟粮") || advice.contains("打猎救急"));
+        assertNull(new StrategicBrief.Tracker().poll(trial, 0));
+        assertTrue(new StrategicBrief.Tracker().poll(readings(10, 1, 0, 20, List.of(), List.of()), 0)
+                .message().contains("先收熟粮或打猎救急"));
     }
 
     @Test

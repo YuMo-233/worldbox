@@ -9,9 +9,11 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimTerrain;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -99,6 +101,38 @@ public final class TimberOrderGameTest {
                     && level.getBlockState(outOfRange).is(Blocks.OAK_LOG), "入库后仍应保留邻城和远处的树");
             expectReject(helper, level, sim, city, "没找到");
             helper.assertTrue(city.wood == before + 3, "树索引尚未刷新时重试也不能重复入库");
+        });
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "timber_order")
+    public static void timber_order_trial_queues_directional_work_before_harvest(GameTestHelper helper) {
+        withBoard(helper, level -> {
+            SandboxSim sim = new SandboxSim(1L, BOARD_SIZE);
+            sim.resetToEmpty();
+            sim.setTrialFrontier(true);
+            int polity = sim.foundPolity("本国", 0xFF123456);
+            City city = sim.city(sim.foundCity(polity, CENTER + 7, CENTER + 7, 8, "木城"));
+            ChunkPos chunk = new ChunkPos(city.x >> 4, city.z >> 4);
+            clearGeneratedLogs(level, chunk);
+            BlockPos east = tree(level, city.x + 5, city.z);
+            BlockPos west = tree(level, city.x - 5, city.z);
+            indexFixture(level, chunk);
+            int before = city.wood;
+
+            TimberOrder.run(level, sim, city, "派人去城东砍树");
+
+            helper.assertTrue(sim.civic().jobs().size() == 1, "应登记一份伐木工单");
+            CivicJob job = sim.civic().jobs().iterator().next();
+            helper.assertTrue(job.cityId == city.id && job.owner == polity && job.kind == CivicJob.Kind.WOOD
+                    && job.active() && !job.hasCargo(), "工单应归本城且尚未取得原木");
+            helper.assertTrue(job.area.contains(east.getX(), east.getZ()) && !job.area.contains(west.getX(), west.getZ()),
+                    "城东限制应保存在工单里");
+            helper.assertTrue(city.wood == before && sim.armies().isEmpty(), "下单当下应保持库存，也不应出兵");
+            for (BlockPos root : new BlockPos[] {east, west}) {
+                for (int i = 0; i < 3; i++) {
+                    helper.assertTrue(level.getBlockState(root.above(i)).is(Blocks.OAK_LOG), "到场前应保留原木");
+                }
+            }
         });
     }
 

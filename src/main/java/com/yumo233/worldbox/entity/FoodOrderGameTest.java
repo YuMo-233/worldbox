@@ -23,71 +23,101 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public final class FoodOrderGameTest {
-    @GameTest(template = "empty", batch = "food_order", timeoutTicks = 80)
+    @GameTest(template = "empty", batch = "food_order", timeoutTicks = 240)
     public static void food_order_hunt_waits_for_real_kill(GameTestHelper helper) {
         var level = helper.getLevel();
         int center = 256 + 5;
         int chunk = center >> 4;
         boolean forced = level.setChunkForced(chunk, chunk, true);
         level.getChunk(chunk, chunk);
-        helper.runAfterDelay(8, () -> {
-            try {
-                checkHunt(helper, level, new BlockPos(center, 155, center));
-            } finally {
-                if (forced) level.setChunkForced(chunk, chunk, false);
-            }
-            helper.succeed();
-        });
+        helper.runAfterDelay(8, () -> checkHunt(helper, level, new BlockPos(center, 155, center),
+                () -> { if (forced) level.setChunkForced(chunk, chunk, false); }));
     }
 
-    private static void checkHunt(GameTestHelper helper, ServerLevel level, BlockPos origin) {
+    private static void checkHunt(GameTestHelper helper, ServerLevel level, BlockPos origin, Runnable releaseChunk) {
         var sim = new SandboxSim(56L, 512);
         sim.setTrialFrontier(true);
         int polityId = sim.foundPolity("猎场王国", 0xff4488ff);
         City city = sim.city(sim.foundCityForce(polityId, origin.getX(), origin.getZ(), 20, "猎场"));
         city.food = 0;
+        var town = sim.civic().manage(city);
         var hunter = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
         hunter.setCityId(city.id);
-        hunter.setResidentId(1);
+        var originalHunter = sim.residentsOf(city.id).getFirst();
+        hunter.setResidentId(originalHunter.id);
+        hunter.bindPosition(originalHunter, () -> true, () -> {});
         hunter.setOutfit(ResidentJob.HUNTER, 1);
-        hunter.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+        hunter.setPos(origin.getX() + 8.5, origin.getY(), origin.getZ() + 0.5);
         hunter.setOnGround(true);
         var sheep = new SheepCreature(CreatureEntityTypes.SHEEP_CREATURE.get(), level);
+        var floor = new java.util.LinkedHashMap<BlockPos, net.minecraft.world.level.block.state.BlockState>();
+        for (int x = 0; x <= 10; x++) {
+            for (int z = -1; z <= 1; z++) {
+                BlockPos ground = origin.offset(x, -1, z);
+                floor.put(ground, level.getBlockState(ground));
+                level.setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
+            }
+        }
+        Runnable cleanup = () -> {
+            hunter.discard();
+            sheep.discard();
+            floor.forEach(level::setBlockAndUpdate);
+            releaseChunk.run();
+        };
+        boolean started = false;
         try {
             helper.assertTrue(level.addFreshEntity(hunter), "猎人应进入激活区块");
-            try {
-                FoodOrder.run(level, sim, city, "relief");
-                helper.fail("没有成熟农田或猎物时应明确失败");
-            } catch (IllegalArgumentException expected) {
-                helper.assertTrue(city.food == 0 && sim.currentState().deliveries.isEmpty(), "断粮救急失败不能发空粮");
-            }
-
-            double x = origin.getX() + 2.5;
+            double x = origin.getX() + 10.5;
             double z = origin.getZ() + 0.5;
             var source = sim.addCreature(sheep.getSpecies(), x, z);
             sheep.setCreatureId(source.id);
             sheep.setPos(x, origin.getY(), z);
+            sheep.setNoAi(true);
             helper.assertTrue(sheep.claim(sim, source), "派猎前必须先绑定实际猎物名册");
             helper.assertTrue(level.addFreshEntity(sheep), "真羊应进入激活区块");
             String receipt = FoodOrder.run(level, sim, city, "hunt");
             helper.assertTrue(receipt.contains("已派猎人追猎") && sheep.isAlive() && city.food == 0,
-                    "实际派猎时，回执只确认派出，不提前报猎获");
-            helper.assertTrue(FoodOrder.report(city).contains("还在打猎"), "出猎后还没入库");
-            long now = level.getGameTime();
-            hunter.behaviourGoal().decide(level, sim, now + 12);
-            helper.assertTrue(FoodOrder.report(city).contains("入库 16 份"), "只能回报这一次实际猎获");
-            var deliveries = sim.currentState().deliveries;
-            helper.assertTrue(!sheep.isAlive() && sim.creatureById(source.id) == null && city.food == 16
-                    && deliveries.size() == 1 && deliveries.getFirst().game() == 16,
-                    "羊在居民行为中真正被击毙后才入库十六份");
+                    "实际派猎时只确认派出");
+            helper.assertTrue(FoodOrder.report(sim, city).contains("还在打猎"), "出猎后尚未入库");
+            // 单独的模拟账不挂到全局服务器。推进瞄准，再由后续游戏刻执行原版返程导航。
+            hunter.behaviourGoal().decide(level, sim, level.getGameTime() + 12);
+            helper.assertTrue(!sheep.isAlive() && sim.creatureById(source.id) == null
+                    && city.food == 0 && town.game == 0 && sim.currentState().deliveries.isEmpty(),
+                    "已击毙并摘除真羊，但原猎人还没到交粮点，不能入账");
+            helper.assertTrue(FoodOrder.recall(sim, city).contains("已停猎"), "停猎应保留在途猎获");
+            awaitDelivery(helper, level, sim, city, hunter, cleanup, 160);
+            started = true;
         } finally {
-            hunter.discard();
-            sheep.discard();
+            if (!started) cleanup.run();
         }
     }
 
+    private static void awaitDelivery(GameTestHelper helper, ServerLevel level, SandboxSim sim, City city,
+                                      AbstractResident hunter, Runnable cleanup, int remaining) {
+        helper.runAfterDelay(4, () -> {
+            try {
+                FoodOrder.advanceCargo(level, sim, hunter, true);
+                if (city.food == 0 && remaining > 0) {
+                    awaitDelivery(helper, level, sim, city, hunter, cleanup, remaining - 4);
+                    return;
+                }
+                var deliveries = sim.currentState().deliveries;
+                helper.assertTrue(city.food == 16 && sim.civic().town(city.id).game == 16
+                        && deliveries.size() == 1 && deliveries.getFirst().game() == 16
+                        && sim.civic().huntCargo(city.id) == null
+                        && FoodOrder.report(sim, city).contains("入库 16 份"),
+                        "原猎人实际回到交粮点后才实收十六份");
+                helper.succeed();
+            } catch (RuntimeException | Error error) {
+                cleanup.run();
+                throw error;
+            }
+            cleanup.run();
+        });
+    }
+
     @GameTest(template = "empty", batch = "food_order_farm", timeoutTicks = 900)
-    public static void food_order_farm_repairs_and_relief_harvests(GameTestHelper helper) {
+    public static void food_order_farm_and_relief_wait_for_resident_work(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         var previous = SandboxParams.get();
         SandboxParams.set(new SandboxParams(512));
@@ -114,24 +144,14 @@ public final class FoodOrderGameTest {
             city.food = 0;
             level.setBlock(bare, Blocks.AIR.defaultBlockState(), flags);
             level.setBlock(bare.below(), Blocks.DIRT.defaultBlockState(), flags);
-            FoodOrder.run(level, sim, city, "farm");
-            helper.assertTrue(wheat.getAge(level.getBlockState(mature)) == 1, "照料应使有水有光的麦苗长一阶");
-            helper.assertTrue(level.getBlockState(bare).is(Blocks.WHEAT)
-                    && level.getBlockState(bare.below()).is(Blocks.FARMLAND) && city.food == 0,
-                    "农业增产应补回实际的麦苗和耕地，幼苗不能入库");
-            try {
-                FoodOrder.run(level, sim, city, "farm");
-                helper.fail("同一模拟日的重复指令不能凭空加速");
-            } catch (IllegalArgumentException expected) {
-                helper.assertTrue(wheat.getAge(level.getBlockState(mature)) == 1 && city.food == 0,
-                        "重复照料不能继续改变小麦年龄或粮库");
-            }
-
             level.setBlock(mature, wheat.getStateForAge(wheat.getMaxAge()), flags);
+            FoodOrder.run(level, sim, city, "farm");
             FoodOrder.run(level, sim, city, "relief");
-            helper.assertTrue(wheat.getAge(level.getBlockState(mature)) == 0 && city.food == 6
-                    && sim.currentState().deliveries.getFirst().crops() == 6,
-                    "断粮时应真正收割成熟麦子并登记粮库");
+            helper.assertTrue(level.getBlockState(bare).isAir()
+                    && level.getBlockState(bare.below()).is(Blocks.DIRT)
+                    && wheat.getAge(level.getBlockState(mature)) == wheat.getMaxAge()
+                    && city.food == 0 && sim.currentState().deliveries.isEmpty(),
+                    "下达耕作和救急请求后，须等居民实际劳动，不能当场修田、扫田或入库");
         } finally {
             SandboxParams.set(previous);
             SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());

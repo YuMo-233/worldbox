@@ -126,6 +126,7 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.SimUiFlagNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.CommandReceiptNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.MissionNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.CivicNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.CityTrendNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
@@ -140,6 +141,7 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
         // 模拟核心：ServerTickEvent.Post 里推进 /worldbox sim 的数据（静态方法，挂 NeoForge 总线）
         NeoForge.EVENT_BUS.register(SimHost.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.CivicWork.class);
         // 建高度图的端口实现（ADR 0027 第 2 节 far 行）：sim 只认 SimTerrainSource，具体怎么建图由 far 定
         SimHost.setTerrainSourceFactory(HeightmapTerrainSource::new);
         // 对局规则端口（ADR 0027 第 2 节 game 行）：规则是热项，game 侧每次现读，sim 只认 SimRuleSet
@@ -172,6 +174,7 @@ public class WorldBoxMod {
         // 对局界面状态同步：ServerTickEvent.Pre 里查「状态指纹」，变了就给所有人推一份
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.MissionServer.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.CivicNetwork.class);
         // 外交面板数据（Item 123）：倒计时 / 过期公告 / 定时推面板，以及「玩家自己王国」的解析
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
         // 居民实体层（Item 110 B4）：每秒扫一次活跃集，生成 / 回收真身，压 residentEntityCap 上限

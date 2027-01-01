@@ -66,6 +66,7 @@ public abstract class SimAgentEntity extends PathfinderMob {
     private double lastProgressX;
     private double lastProgressY;
     private double lastProgressZ;
+    private int heatEscapeTick = -1;
 
     protected SimAgentEntity(EntityType<? extends SimAgentEntity> type, Level level) {
         super(type, level);
@@ -118,7 +119,10 @@ public abstract class SimAgentEntity extends PathfinderMob {
             if (!navigation.isDone()) stopRoute();
             return;
         }
-        if (onGround() && stepOffHeat()) return;
+        if (onGround() && stepOffHeat()) {
+            heatEscapeTick = tickCount;
+            return;
+        }
         if (!hasSimTarget()) {
             if (!navigation.isDone()) stopRoute();
             return;
@@ -213,6 +217,8 @@ public abstract class SimAgentEntity extends PathfinderMob {
     }
 
     protected double navigationSpeed() { return 1.0; }
+
+    protected final boolean steppingOffHeat() { return heatEscapeTick == tickCount; }
 
     protected void endTrip() {
         setSimTarget(Double.NaN, Double.NaN);

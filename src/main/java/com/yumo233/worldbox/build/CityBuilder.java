@@ -420,6 +420,77 @@ public final class CityBuilder {
         return rec == null ? List.of() : rec.farmSlots;
     }
 
+    /** 批准一块新田，只登记需求，由 FARM 队列按原流程施工。 */
+    public static String requestFarmExpansion(ServerLevel level, SimControl sim, City city) {
+        int count = sim.civic().extraFields(city.id);
+        if (count >= 3) return "本城已批准三块扩建农田。";
+        State state = STATES.get(level.getServer());
+        CityRecord rec = state == null ? null : state.cities.get(city.id);
+        if (rec == null || rec.plan == null || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, city.population, count)) {
+            return "本城正在更新布局或还有一块扩田未排进施工，请稍后再申请。";
+        }
+        if (rec.plan.farmSlots().stream().filter(field -> field.index() < 0).count() < count) {
+            return "有已批准的扩田尚无合适地块，请先等规划处理。";
+        }
+        var queue = rec.building.get(Stage.FARM);
+        if (count > 0 && queue != null && queue.stream().anyMatch(change -> isExpansion(rec, change))) {
+            return "上一块扩田仍在施工，请完工后再开下一块。";
+        }
+        var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
+                count + 1, site -> outsideOtherTowns(sim, city, site));
+        if (field == null) return "城外无合适空地。开田需要平缓肥土、附近天然水源并避开其他城市保护区。";
+        if (!farmChunksReady(level, field)) return "已预约载入候选田块和水源，请稍后再申请开田。";
+        var source = level.getFluidState(field.waterSource());
+        if (!source.isSource() || !source.is(FluidTags.WATER)) return "候选田块的天然供水已失效。";
+        for (int x = field.minX(); x <= field.maxX(); x++) {
+            for (int z = field.minZ(); z <= field.maxZ(); z++) {
+                int ground = rec.terrain.groundY(x, z) - 1;
+                if (!level.getBlockState(new BlockPos(x, ground, z)).is(BlockTags.DIRT)) return "拟开田地块的表土已改变。";
+                for (int y = ground; y <= field.cropY() + 1; y++) {
+                    var pos = new BlockPos(x, y, z);
+                    if (state.owner.containsKey(pos.asLong()) || (y > ground && !level.getBlockState(pos).canBeReplaced())) {
+                        return "拟开田地块已有施工、建筑或地面障碍。";
+                    }
+                }
+            }
+        }
+        sim.civic().manage(city);
+        sim.civic().extraFields(city.id, count + 1);
+        return "已登记开田，位置（" + field.minX() + "，" + field.minZ() + "），共 " + field.cropCapacity()
+                + " 个规划麦格，待居民施工和作物成熟。";
+    }
+
+    private static boolean isExpansion(CityRecord rec, Change change) {
+        var field = rec.farmAt(BlockPos.getX(change.pos), BlockPos.getZ(change.pos));
+        return field != null && field.index() < 0;
+    }
+
+    private static boolean outsideOtherTowns(SimView sim, City city, CityLayout.FarmSlot field) {
+        for (City other : sim.cities()) {
+            if (other.id == city.id) continue;
+            int dx = Math.max(0, Math.max(field.minX() - other.x, other.x - field.maxX()));
+            int dz = Math.max(0, Math.max(field.minZ() - other.z, other.z - field.maxZ()));
+            long radius = other.territoryRadius();
+            if ((long) dx * dx + (long) dz * dz <= radius * radius) return false;
+        }
+        return true;
+    }
+
+    private static boolean farmChunksReady(ServerLevel level, CityLayout.FarmSlot field) {
+        boolean ready = true;
+        for (int cx = field.minX() >> 4; cx <= field.maxX() >> 4; cx++) {
+            for (int cz = field.minZ() >> 4; cz <= field.maxZ() >> 4; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) != null) continue;
+                requestChunk(level, cx, cz);
+                ready = false;
+            }
+        }
+        var source = field.waterSource();
+        if (level.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) != null) return ready;
+        requestChunk(level, source.getX() >> 4, source.getZ() >> 4);
+        return false;
+    }
+
     /** 只有本城铺过的麦苗和耕地才登记为本城可收的农田。 */
     public static boolean ownsFarmCrop(MinecraftServer server, int cityId, BlockPos crop) {
         State state = STATES.get(server);
@@ -1032,7 +1103,7 @@ public final class CityBuilder {
             City city = cities.get(window[k]);
             considered++;
             CityRecord rec = state.cities.get(city.id);
-            long fp = CityLayout.fingerprint(city.tier, city.population);
+            long fp = CityLayout.fingerprint(city.tier, city.population, extraFields(sim, city));
             if (rec.plan == null || rec.terrain == null || rec.fingerprint != fp) {
                 // 普通帧不能在 ONNX 冷启动时卡住区块发送。下一轮再认领此城。
                 if (deferHouses && !ArchigenxHouses.readyForTick(city.tier)) continue;
@@ -1176,8 +1247,14 @@ public final class CityBuilder {
 
     private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
         prepareTerrain(level, sim, city, rec);
-        return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population, city.food,
-                sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
+        return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
+                sim.size(), SandboxParams.get().seaLevel(), rec.terrain, extraFields(sim, city), rec.farmSlots,
+                site -> outsideOtherTowns(sim, city, site));
+    }
+
+    private static int extraFields(SimView sim, City city) {
+        return sim instanceof SimControl control && control.usesPhysicalFood()
+                ? control.civic().extraFields(city.id) : 0;
     }
 
     /** 城市布局从共享的生成器地表取高，避免读到自己此前铺的方块。 */
@@ -1728,6 +1805,8 @@ public final class CityBuilder {
                     if (change.state.is(Blocks.WHEAT) && !level.getBlockState(pos.below()).is(Blocks.FARMLAND)) continue;
                 }
                 BlockState actual = level.getBlockState(pos);
+                if (field != null && field.index() < 0 && actual != change.state
+                        && !rec.placed.containsKey(change.pos) && !actual.canBeReplaced()) continue;
                 if (actual == change.state) {
                     rec.putPlaced(change.pos, change.state);
                     rec.original.putIfAbsent(change.pos, actual);

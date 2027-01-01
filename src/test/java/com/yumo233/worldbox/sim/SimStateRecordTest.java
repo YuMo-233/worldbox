@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
@@ -151,6 +153,50 @@ class SimStateRecordTest {
         assertEquals(0, previous.advisorOrders.length);
         assertEquals(state.cities, previous.cities);
         assertEquals(state.armies, previous.armies);
+    }
+
+    @Test
+    void civic_jobs_follow_v28_sections_and_default_to_empty_in_the_previous_format() {
+        var state = sample();
+        state.civicJobs = new byte[] {11, 12, 13};
+        state.advisorOrders = new byte[] {21, 22};
+        state.expansionPauses.add(1);
+        state.pendingAttacks.add(new SimStateRecord.PendingAttackRecord(1, 2, 1, 1234L));
+        state.trialTime = SimControl.TRIAL_DAY_TICKS - 1;
+        byte[] current = state.encode();
+
+        var restored = SimStateRecord.decode(current);
+        assertArrayEquals(state.civicJobs, restored.civicJobs);
+        assertArrayEquals(state.advisorOrders, restored.advisorOrders);
+        assertEquals(state.expansionPauses, restored.expansionPauses);
+        assertEquals(state.pendingAttacks, restored.pendingAttacks);
+        assertEquals(state.trialTime, restored.trialTime);
+
+        state.dataVersion = 28;
+        byte[] previous = state.encode();
+        byte[] expectedPrefix = Arrays.copyOf(current, current.length - Integer.BYTES - state.civicJobs.length);
+        ByteBuffer.wrap(expectedPrefix).putInt(Integer.BYTES, 28);
+        assertArrayEquals(expectedPrefix, previous);
+
+        var legacy = SimStateRecord.decode(previous);
+        assertEquals(0, legacy.civicJobs.length);
+        assertArrayEquals(state.advisorOrders, legacy.advisorOrders);
+        assertEquals(state.expansionPauses, legacy.expansionPauses);
+        assertEquals(state.pendingAttacks, legacy.pendingAttacks);
+        assertEquals(state.trialTime, legacy.trialTime);
+    }
+
+    @Test
+    void civic_jobs_reject_an_invalid_length_or_a_truncated_payload() {
+        var state = sample();
+        state.civicJobs = new byte[] {11, 12, 13};
+        byte[] bytes = state.encode();
+        assertThrows(IllegalArgumentException.class,
+                () -> SimStateRecord.decode(Arrays.copyOf(bytes, bytes.length - 1)));
+
+        int lengthOffset = bytes.length - Integer.BYTES - state.civicJobs.length;
+        ByteBuffer.wrap(bytes).putInt(lengthOffset, SimStateRecord.MAX_CIVIC_JOBS_BYTES + 1);
+        assertThrows(IllegalArgumentException.class, () -> SimStateRecord.decode(bytes));
     }
 
     @Test

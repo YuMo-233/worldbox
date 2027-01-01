@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.chat;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AdvisorClient;
+import com.yumo233.worldbox.advisor.CivicTarget;
 import com.yumo233.worldbox.advisor.TargetLocator;
 import com.yumo233.worldbox.advisor.WhoAt;
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -87,6 +88,7 @@ public final class WorldInfoSource implements ContextSource {
     /** 断开 / 登出时把来源摘掉，免得下一个世界还挂着上一个世界的读数。 */
     public static void uninstall() {
         YumoAi.unregisterContextSource(ID);
+        CivicTarget.clearWorld();
         captured = null;
         lastAim = null;
         lastArea = null;
@@ -151,6 +153,7 @@ public final class WorldInfoSource implements ContextSource {
     public static void setArea(int x0, int z0, int x1, int z1) {
         int[] area = com.yumo233.worldbox.client.setup.ScreenArea.normalize(x0, z0, x1, z1);
         lastArea = area;
+        CivicTarget.recordBox(area[0], area[1], area[2], area[3]);
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft != null && minecraft.getConnection() != null) {
             PacketDistributor.sendToServer(new AreaSelectPayload(area[0], area[1], area[2], area[3]));
@@ -158,6 +161,7 @@ public final class WorldInfoSource implements ContextSource {
     }
 
     public static void clearArea() {
+        CivicTarget.clearBox();
         lastArea = null;
     }
 
@@ -188,6 +192,7 @@ public final class WorldInfoSource implements ContextSource {
      */
     @SubscribeEvent
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        CivicTarget.clearWorld();
         captured = null;
         lastAim = null;
         lastArea = null;
@@ -217,7 +222,7 @@ public final class WorldInfoSource implements ContextSource {
         }
         WorldView view = currentView();
         ScreenProjector.Candidate candidate = cursorCandidate(minecraft, snapshot);
-        PhotoAim point = probePoint(minecraft, snapshot, view, candidate);
+        PhotoAim point = probePoint(minecraft, snapshot, view, candidate, false);
         return new WorldInfo(snapshot.day(), snapshot.speed(), view,
                 point.hasPoint(), point.x(), point.y(), point.z(), point.blockCoordinates(),
                 describeCandidate(snapshot, candidate),
@@ -269,7 +274,7 @@ public final class WorldInfoSource implements ContextSource {
         if (snapshot == null) {
             return null;
         }
-        return probePoint(minecraft, snapshot, currentView(), cursorCandidate(minecraft, snapshot));
+        return probePoint(minecraft, snapshot, currentView(), cursorCandidate(minecraft, snapshot), true);
     }
 
     /**
@@ -278,13 +283,15 @@ public final class WorldInfoSource implements ContextSource {
      * @param candidate 光标命中的城/军队，可以是 {@code null}
      */
     private static PhotoAim probePoint(Minecraft minecraft, SimSnapshot snapshot, WorldView view,
-                                       ScreenProjector.Candidate candidate) {
+                                       ScreenProjector.Candidate candidate, boolean shutter) {
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
         double[] mouse = guiMouse(minecraft);
         int[] flat = ScreenRay.pick(camera, mouse[0], mouse[1], FarTerrainClient::surfaceYAt);
         int[] entityXZ = flat == null ? entityXZ(snapshot, candidate) : null;
-        return WorldInfo.pickAim(view, blockUnderCursor(minecraft, view), flat, entityXZ,
-                FarTerrainClient::surfaceYAt);
+        PhotoAim block = blockUnderCursor(minecraft, view);
+        PhotoAim aim = WorldInfo.pickAim(view, block, flat, entityXZ, FarTerrainClient::surfaceYAt);
+        if (shutter && (block != null || flat != null)) CivicTarget.recordPhoto(aim);
+        return aim;
     }
 
     /** 近景 3D 时准星打到的真方块；俯瞰段一律不给（正交画面底下没有「准星方块」这回事）。 */

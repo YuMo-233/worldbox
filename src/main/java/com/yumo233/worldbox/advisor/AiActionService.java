@@ -83,7 +83,9 @@ public final class AiActionService {
         AiActionResultPayload result;
         try {
             var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
-            String text = ReliefOrders.run(level, sim, polityId, GameService.round(server), payload.args());
+            String text = CivicOrders.KIND.equals(payload.kind())
+                    ? CivicOrders.run(level, sim, polityId, GameService.round(server), payload.args())
+                    : ReliefOrders.run(level, sim, polityId, GameService.round(server), payload.args());
             int limit = AiActionResultPayload.MAX_MESSAGE_CHARS;
             result = new AiActionResultPayload(id, true, text.length() <= limit ? text : text.substring(0, limit - 1) + "…");
         } catch (IllegalArgumentException ex) {
@@ -135,7 +137,8 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
-            if (ReliefOrders.KIND.equals(payload.kind())) return relief(server, player, sim, polityId, payload);
+            if (ReliefOrders.KIND.equals(payload.kind()) || CivicOrders.KIND.equals(payload.kind()))
+                return relief(server, player, sim, polityId, payload);
             if (PlayerGoals.ACTION.equals(payload.kind())) {
                 var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
                 String response = PlayerGoals.run(level, sim, polityId, GameService.round(server), payload.args());

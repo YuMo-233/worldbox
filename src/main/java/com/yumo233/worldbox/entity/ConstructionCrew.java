@@ -10,6 +10,7 @@ import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
@@ -38,6 +39,8 @@ public final class ConstructionCrew {
 
     /** 施工方块落地前的准入检查。 */
     public static boolean ready(ServerLevel level, int cityId, int house, BlockPos target, BlockState state) {
+        SimControl sim = SimHost.peek(level.getServer());
+        if (target != null && reserved(sim, target)) return false;
         if (!isRealConstruction(level, cityId, state) || target == null) {
             return true;
         }
@@ -48,6 +51,8 @@ public final class ConstructionCrew {
                           List<SimControl.Point> centers) {
         ServerState serverState = state(level.getServer());
         Job key = new Job(cityId, house);
+        SimControl sim = SimHost.peek(level.getServer());
+        boolean physical = sim != null && sim.usesPhysicalFood();
         if (ConstructionCrewRules.isRemoteFastPath(!centers.isEmpty(), near(centers, target.getX() + 0.5d, target.getZ() + 0.5d))) {
             release(serverState, key);
             return true;
@@ -61,7 +66,7 @@ public final class ConstructionCrew {
             AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0, false, ResidentJob.BUILDER);
             if (worker == null) {
                 // 邻栋或采集占用了唯一居民时，等待空闲，不让方块自行冒出来。
-                return serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
+                return !physical && serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
                         && !serverState.gathering(cityId);
             }
             assignment = new WorkerAssignment(worker);
@@ -75,14 +80,15 @@ public final class ConstructionCrew {
             assignment.target = target.immutable();
             assignment.assignedAt = now;
             assignment.foot = safeFoot(level, worker, target);
-        } else if (assignment.foot != null && !HarvestSite.standable(level, assignment.foot)) {
+        } else if (assignment.foot == null ? physical : !HarvestSite.standable(level, assignment.foot)) {
             assignment.foot = safeFoot(level, worker, target);
         }
         BlockPos foot = assignment.foot;
         assignment.arrived = foot != null && ConstructionCrewRules.arrived(worker.getX() - (foot.getX() + 0.5d),
                 worker.getY() - foot.getY(), worker.getZ() - (foot.getZ() + 0.5d));
-        boolean ready = ConstructionCrewRules.readyToPlace(foot != null, assignment.arrived, now,
-                assignment.assignedAt, assignment.nextPlacementTick);
+        boolean ready = physical ? assignment.arrived && worker.onGround() && now >= assignment.nextPlacementTick
+                : ConstructionCrewRules.readyToPlace(foot != null, assignment.arrived, now,
+                        assignment.assignedAt, assignment.nextPlacementTick);
         if (foot == null || (ready && !assignment.arrived && !worker.getBoundingBox().intersects(new AABB(target)))) {
             worker.clearConstructionDestination();
         } else {
@@ -135,6 +141,20 @@ public final class ConstructionCrew {
         if (g.lastTick == now) return false;
         g.lastTick = now;
         boolean urgent = city.wood < woodCost || city.stone < stoneCost;
+        boolean wood = city.wood < (urgent ? woodCost : 12);
+        boolean stone = city.stone < (urgent ? stoneCost : 6);
+        SimControl sim = SimHost.peek(level.getServer());
+        boolean physical = sim != null && sim.usesPhysicalFood();
+        boolean managed = sim != null && sim.civic().managed(city.id);
+        if (g.trip != null && (managed || (physical && g.trip.worker == null) || reserved(sim, g.trip.site))) {
+            g.trip.release();
+            g.avoid = g.trip.site;
+            g.trip = null;
+        }
+        if (managed) {
+            CivicWork.stock(level, sim, city, wood, stone, urgent);
+            return false;
+        }
         boolean housingWood = needsHousingWood(city.wood, woodCost, stoneCost);
         boolean newHousingNeed = housingWood && !g.housingWood;
         g.housingWood = housingWood;
@@ -149,15 +169,13 @@ public final class ConstructionCrew {
             g.retry = now + HARVEST_RETRY_TICKS;
             List<SimControl.Point> centers = EntityActivation.centers(level);
             boolean local = !centers.isEmpty() && near(centers, city.x, city.z);
-            if (!local && !urgent) {
+            if (!local && (physical || !urgent)) {
                 g.retry = now + 100;
                 return false;
             }
             LevelChunk center = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
             if (center == null) return false;
             BlockPos from = new BlockPos(city.x, center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1, city.z);
-            boolean wood = city.wood < (urgent ? woodCost : 12);
-            boolean stone = city.stone < (urgent ? stoneCost : 6);
             GatherTrip.Kind kind = gatherKind(wood, stone, urgent, g.turn, housingWood && g.preferHousingWood);
             boolean woodForHome = housingWood && kind == GatherTrip.Kind.WOOD;
             ResidentJob preferred = kind == GatherTrip.Kind.WOOD ? ResidentJob.WOODCUTTER : ResidentJob.MINER;
@@ -165,7 +183,7 @@ public final class ConstructionCrew {
                     ? findWorker(level, city.id, from, centers, state, false, woodForHome, preferred) : null;
             if (local && worker == null) {
                 if (!urgent || state.workers.keySet().stream().anyMatch(job -> job.cityId == city.id)) return false;
-                if (com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
+                if (physical || com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
                 local = false;
             }
             if (state.lastSurvey == now) { g.retry = now + 1; return false; }
@@ -175,7 +193,11 @@ public final class ConstructionCrew {
             BlockPos site = kind == GatherTrip.Kind.ORE ? HarvestSite.findOre(level, city, from, g.avoid)
                     : HarvestSite.findMaterial(level, city, kind == GatherTrip.Kind.WOOD, from, g.avoid);
             g.avoid = null;
-            if (site == null) { g.retry = now + (urgent ? 40 : 180); return false; }
+            if (site == null || reserved(sim, site)) {
+                g.avoid = site;
+                g.retry = now + (urgent ? 40 : 180);
+                return false;
+            }
             if (!local && !centers.isEmpty() && near(centers, site.getX(), site.getZ())
                     && com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) {
                 worker = findWorker(level, city.id, site, centers, state, false, woodForHome, preferred);
@@ -288,9 +310,19 @@ public final class ConstructionCrew {
         return plan.house(Math.floorMod(residentId - 1, plan.houses().size()));
     }
 
+    static boolean employs(ServerLevel level, AbstractResident resident) {
+        ServerState state = STATES.get(level.getServer());
+        return state != null && inUse(resident, state);
+    }
+
+    private static boolean reserved(SimControl sim, BlockPos pos) {
+        return sim != null && sim.civic().reserved(pos.getX(), pos.getZ());
+    }
+
     private static boolean inUse(AbstractResident candidate, ServerState state) {
-        GatherState gather = state.gather.get(candidate.getCityId());
-        if (gather != null && gather.trip != null && gather.trip.worker == candidate) return true;
+        for (GatherState gather : state.gather.values()) {
+            if (gather.trip != null && gather.trip.worker == candidate) return true;
+        }
         for (WorkerAssignment assignment : state.workers.values()) {
             if (assignment.worker == candidate) {
                 return true;
