@@ -146,15 +146,15 @@ public final class AdvisorToolArgs {
         throw new IllegalArgumentException("scope 只能是 self 或 world，收到「" + raw + "」");
     }
 
-    /** {@code kind}：五种信之一。 */
+    /** {@code kind}：外交信种。 */
     public static AdvisorMailKind mailKind(JsonObject args) {
         JsonElement element = args.get("kind");
         if (element == null || element.isJsonNull()) {
-            throw new IllegalArgumentException("缺少参数 kind（threat / negotiate / peace / declare_war / betray）");
+            throw new IllegalArgumentException("缺少参数 kind（威胁、结盟、要求称臣、求和、宣战或背叛）");
         }
         AdvisorMailKind kind = AdvisorMailKind.parse(element.getAsString());
         if (kind == null) {
-            throw new IllegalArgumentException("kind 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+            throw new IllegalArgumentException("kind 只能是 威胁、结盟、要求称臣、求和、宣战或背叛，收到「"
                     + element.getAsString() + "」");
         }
         return kind;
@@ -248,7 +248,7 @@ public final class AdvisorToolArgs {
         }
         AdvisorMailKind kind = AdvisorMailKind.parse(raw);
         if (kind == null) {
-            throw new IllegalArgumentException(field + " 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+            throw new IllegalArgumentException(field + " 只能是 威胁、结盟、要求称臣、求和、宣战或背叛，收到「"
                     + raw + "」");
         }
         return kind;

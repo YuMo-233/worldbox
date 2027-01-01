@@ -150,6 +150,9 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         this.getAttributes().getInstance(Attributes.ATTACK_DAMAGE);
     }
 
+
+    ResidentBehaviourGoal behaviourGoal() { return behaviour; }
+
     /**
      * 注册居民行为层（ADR 0023，A3）。
      *
@@ -456,7 +459,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     boolean canWorkConstruction() {
         return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
-                && getDuty() == ResidentDuty.CITIZEN && getJob() != ResidentJob.CHILD && getTarget() == null && tickCount >= constructionInterruptedUntil;
+                && getDuty() == ResidentDuty.CITIZEN && getJob() != ResidentJob.CHILD && getTarget() == null
+                && tickCount >= constructionInterruptedUntil && (behaviour == null || !behaviour.hasOrderedHunt());
     }
 
     void setConstructionDestination(BlockPos feet) {

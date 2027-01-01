@@ -419,7 +419,8 @@ final class ArmyService {
         AttackChoice choice = chooseAttack(self, enemy, targetCityId);
         if (choice == null) {
             return AttackOrderResult.refused("目标国无可攻城市，或本国无可出兵城市。出兵至少 "
-                    + SimRules.ATTACK_MIN_STRENGTH + " 人，须留守军，守城档及已有军队在外的城市不参与代选");
+                    + SimRules.ATTACK_MIN_STRENGTH + " 人，也要留下守军。可以先补足兵力或等在外的军队回来。"
+                    + (targetCityId == 0 ? "自动择城时会跳过守城档。" : ""));
         }
         if (this.state.nextArmyId == Integer.MAX_VALUE) {
             return AttackOrderResult.refused("军队编号已经用尽");
@@ -527,7 +528,12 @@ final class ArmyService {
             if (source == null || source.polityId != self || this.sim.expansion.newColonyMustMature(source)) {
                 continue;
             }
-            int available = this.sim.aiDiplomacy.dispatchableTroops(source);
+            // 点名攻打一座城是玩家明令。自动择城沿用守城城策的限制。
+            if ((targetCityId == 0 && !SimRules.allowsAutoAttack(source.policy))
+                    || this.sim.countArmiesFrom(source.id) >= SimRules.MAX_ARMIES_PER_CITY) {
+                continue;
+            }
+            int available = this.sim.missions.dispatchable(source);
             // 至少留三人，兵多时留约三分之一。
             int strength = available - (int) Math.max(3L, (available + 2L) / 3L);
             if (strength < SimRules.ATTACK_MIN_STRENGTH || best != null && strength < best.strength()) {
@@ -544,6 +550,24 @@ final class ArmyService {
             }
         }
         return best;
+    }
+
+    AttackOrderResult orderDetachment(int self, int homeId, int targetId, int troops) {
+        City home = sim.city(homeId), target = sim.city(targetId);
+        if (home == null || home.polityId != self || target == null) return AttackOrderResult.refused("请核对出发城和目标城。");
+        String blocked = attackBlocked(self, target.polityId);
+        if (blocked != null) return AttackOrderResult.refused(blocked);
+        if (sim.stance(self, target.polityId) != Stance.WAR)
+            return AttackOrderResult.refused("还未正式开战。指定人数的军令须等开战后再下，未宣战或派人。");
+        if (state.pendingAttacks.containsKey(self) || sim.countArmiesFrom(home.id) >= SimRules.MAX_ARMIES_PER_CITY
+                || sim.expansion.newColonyMustMature(home) || state.nextArmyId == Integer.MAX_VALUE)
+            return AttackOrderResult.refused("还有军令在执行，或这座城暂时不能出兵。");
+        int usable = sim.missions.dispatchable(home);
+        int available = usable - Math.max(3, Math.ceilDiv(usable, 3));
+        if (troops < SimRules.ATTACK_MIN_STRENGTH || troops > available)
+            return AttackOrderResult.refused("出兵至少 " + SimRules.ATTACK_MIN_STRENGTH + " 人，扣除留守后最多可派 " + Math.max(0, available) + " 人。");
+        var order = new AttackChoice(home, target, troops, Math.max(Math.abs(home.x - target.x), Math.abs(home.z - target.z)));
+        return order.result(launchOrderedAttack(order), false, -1L);
     }
 
     private int launchOrderedAttack(AttackChoice choice) {

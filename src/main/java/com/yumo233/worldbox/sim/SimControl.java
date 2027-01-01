@@ -76,6 +76,9 @@ public interface SimControl extends SimView {
     /** 由指定母城按正常资源与陆路门槛派开拓队。调用方负责验证操作权限。 */
     ColonyOrderResult orderCityExpansion(int cityId);
 
+    /** 本国玩家主动派出开拓队，按需寻找可耕作的城址。 */
+    ColonyOrderResult orderPlayerExpansion(int polityId, int cityId, boolean farmland);
+
     /**
      * 改这座城的城策（征兵 / 扩张 / 守城）。只换一个枚举，系数全在 {@link SimRules}；
      * 驻军会立刻按新系数重算一次，其余状态不动。
@@ -95,6 +98,9 @@ public interface SimControl extends SimView {
      * 调用方传入已确认归属的王国号。拒绝原因由结果返回。
      */
     AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId);
+    default AttackOrderResult orderDetachment(int self, int city, int target, int troops) {
+        return AttackOrderResult.refused("当前对局不能指定出兵人数。");
+    }
 
     /**
      * 从城里抽兵单独成军（不带目标，原地待命）。v0 调试用，M3 的「派兵」也走它。

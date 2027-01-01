@@ -46,7 +46,7 @@ class AdvisorToolsTest {
                 AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY,
                 AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
-                AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
+                AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.LOCAL_WORK, AdvisorTools.SETTLE_NEAR_WOODLAND,
                 AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK), names);
 
         // 模型从 schema 与描述得知何时查数字、何时查专题简报。

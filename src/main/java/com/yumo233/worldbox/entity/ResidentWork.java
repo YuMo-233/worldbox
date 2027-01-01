@@ -7,6 +7,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
@@ -21,7 +22,7 @@ import net.minecraft.world.effect.MobEffects;
 
 /** 一次近景工作或玩耍。只在行为层决策点推进，威胁或施工可以随时接管。 */
 final class ResidentWork {
-    private static final double HUNT_SEARCH = 18;
+    static final double HUNT_SEARCH = 18;
     private static final double HUNT_AIM_RANGE_SQ = 5 * 5;
     private static final double HUNT_RELEASE_RANGE_SQ = 8 * 8;
     private static final int SHEEP_HUNT_FOOD = 16;
@@ -31,7 +32,10 @@ final class ResidentWork {
 
     private final AbstractResident worker;
     private final ResidentJob job;
+    private final ResidentJob regularJob;
+    private final boolean orderedHunt;
     private final int cityId;
+    private final int polityId;
     private final long deadline;
     private ResidentWorksites.Site site;
     private SimControl.Point destination;
@@ -39,17 +43,20 @@ final class ResidentWork {
     private long nextPursuit;
     private long actionAt;
 
-    private ResidentWork(AbstractResident worker, City city, long now) {
+    private ResidentWork(AbstractResident worker, City city, long now, boolean orderedHunt) {
         this.worker = worker;
-        this.job = worker.getJob();
+        this.regularJob = worker.getJob();
+        this.job = orderedHunt ? ResidentJob.HUNTER : regularJob;
+        this.orderedHunt = orderedHunt;
         this.cityId = city.id;
+        this.polityId = city.polityId;
         this.deadline = now + WORK_TIMEOUT;
     }
 
     @Nullable
     static ResidentWork start(ServerLevel level, AbstractResident worker, SimControl sim, City city,
                               SimControl.Point lookout, long now, SimControl.BehaviourRandom random) {
-        ResidentWork work = new ResidentWork(worker, city, now);
+        ResidentWork work = new ResidentWork(worker, city, now, false);
         switch (work.job) {
             case HUNTER -> {
                 work.prey = work.findPrey(level, sim, city);
@@ -77,6 +84,27 @@ final class ResidentWork {
         return work;
     }
 
+    static ResidentWork prepareHunt(ServerLevel level, AbstractResident worker, SimControl sim, City city) {
+        ResidentWork work = new ResidentWork(worker, city, level.getGameTime(), true);
+        work.prey = work.findPrey(level, sim, city);
+        return work;
+    }
+
+    // 每次派猎的独立收据。不会把别的猎人或麦田的收成归给这次行动。
+    static final class HuntReceipt { int delivered; }
+    final HuntReceipt receipt = new HuntReceipt();
+    boolean hasHuntPrey() { return prey != null; }
+
+    boolean isOrderedHunt() { return orderedHunt; }
+
+    boolean startHunt(ServerLevel level, SimControl sim, City city, SimControl.Point lookout) {
+        if (prey == null) {
+            walkTo(lookout);
+            return worker.hasSimTask();
+        }
+        return hunt(level, sim, city, level.getGameTime());
+    }
+
     static boolean hasWork(ResidentJob job) {
         return job == ResidentJob.HUNTER || job == ResidentJob.FARMER || job == ResidentJob.COOK || job == ResidentJob.MAGE;
     }
@@ -95,9 +123,9 @@ final class ResidentWork {
 
     /** 返回是否仍占用行为目标。完成、寻路失败和过期都由调用方收回导航。 */
     boolean advance(ServerLevel level, @Nullable SimControl sim, long now) {
-        if (sim == null || worker.getCityId() != cityId || worker.getJob() != job || now >= deadline) return false;
+        if (sim == null || worker.getCityId() != cityId || worker.getJob() != regularJob || now >= deadline) return false;
         City city = sim.city(cityId);
-        if (city == null) return false;
+        if (city == null || orderedHunt && (worker.getDuty() != ResidentDuty.CITIZEN || city.polityId != polityId)) return false;
         return switch (job) {
             case HUNTER -> hunt(level, sim, city, now);
             case CHILD -> play(level, now);
@@ -206,10 +234,14 @@ final class ResidentWork {
         if (!source.isDead() || prey.isAlive() || sim.creatureById(source.id) != null) return;
         if (sim.usesPhysicalFood()) {
             int food = source.species == CreatureSpecies.SHEEP ? SHEEP_HUNT_FOOD : RAT_HUNT_FOOD;
-            sim.deliverFood(city.id, food, true);
+            int stock = Math.max(0, city.food);
+            if (sim.deliverFood(city.id, food, true)) receipt.delivered = city.food - stock;
         } else {
             long limit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
-            if (city.food < limit && city.food < Integer.MAX_VALUE) city.food++;
+            if (city.food < limit && city.food < Integer.MAX_VALUE) {
+                city.food++;
+                receipt.delivered = 1;
+            }
         }
     }
 

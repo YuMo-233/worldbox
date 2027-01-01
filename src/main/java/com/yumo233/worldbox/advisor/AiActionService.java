@@ -112,6 +112,11 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
+            if (PlayerGoals.ACTION.equals(payload.kind())) {
+                var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+                String response = PlayerGoals.run(level, sim, polityId, GameService.round(server), payload.args());
+                return ok(actionId, response);
+            }
             return apply(sim, polityId, player.getUUID(), payload, GameService.round(server));
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
@@ -513,7 +518,7 @@ public final class AiActionService {
         }
         AdvisorMailKind kind = AdvisorMailKind.parse(args.get(1));
         if (kind == null) {
-            return fail(actionId, "kind 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+            return fail(actionId, "kind 只能是 威胁、结盟、要求称臣、求和、宣战或背叛，收到「"
                     + args.get(1) + "」");
         }
         String text = args.size() > 2 && args.get(2) != null ? args.get(2).trim() : "";

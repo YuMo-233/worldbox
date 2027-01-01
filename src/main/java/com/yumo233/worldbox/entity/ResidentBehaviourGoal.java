@@ -141,7 +141,10 @@ public class ResidentBehaviourGoal extends Goal {
 
     /** 一次决策：收集状态 → 抽一条 → 执行。 */
     private void decide(ServerLevel level, long nowTick) {
-        SimControl sim = SimHost.peek(level.getServer());
+        decide(level, SimHost.peek(level.getServer()), nowTick);
+    }
+
+    void decide(ServerLevel level, @Nullable SimControl sim, long nowTick) {
         LivingEntity threat = nearestThreat(level, sim);
         if (threat != null || resident.hurtTime > 0) {
             if (work != null) resident.clearSimDestination();
@@ -155,7 +158,7 @@ public class ResidentBehaviourGoal extends Goal {
             travelling = false;
             return;
         } else if (ConstructionCrew.stepAside(level, resident)) {
-            work = null;
+            if (!hasOrderedHunt()) work = null;
             destination = null;
             travelling = true;
             return;
@@ -295,6 +298,25 @@ public class ResidentBehaviourGoal extends Goal {
         if (house == null) return sim.residentHomeAnchor(city, id);
         return new SimControl.Point(house.doorX() + 0.5 + house.doorFacing().getStepX() * 2,
                 house.doorZ() + 0.5 + house.doorFacing().getStepZ() * 2);
+    }
+
+    boolean hasOrderedHunt() { return work != null && work.isOrderedHunt(); }
+    boolean tracking(ResidentWork order) { return work == order && resident.isAlive() && !resident.isRemoved(); }
+
+    boolean canOrderHunt(ServerLevel level, SimControl sim) {
+        return !hasOrderedHunt() && resident.canWorkConstruction() && !resident.onSiteDuty() && !resident.isNoAi()
+                && nearestThreat(level, sim) == null;
+    }
+
+    boolean orderHunt(ServerLevel level, SimControl sim, City city, ResidentWork hunt) {
+        resident.clearSimDestination();
+        work = null;
+        destination = null;
+        travelling = false;
+        if (!hunt.startHunt(level, sim, city, station(huntingGround(city)))) return false;
+        work = hunt;
+        current = SimControl.Behaviour.SEEK_WORK;
+        return true;
     }
 
     // 在工位周围挑一块能容下身体的地面，不把楼梯、门槛和别人的站位当作终点。

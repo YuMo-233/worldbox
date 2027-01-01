@@ -26,6 +26,7 @@ import com.yumo233.yumoai.api.ApiToolReply;
  */
 public final class AdvisorTools {
 
+    public static final String LOCAL_WORK = "local_work";
     public static final String QUERY_WORLD = "query_world";
     public static final String QUERY_POLITY = "query_polity";
     public static final String SET_CITY_POLICY = "set_city_policy";
@@ -152,6 +153,8 @@ public final class AdvisorTools {
          */
         Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
 
+        default Result localWork(String job) { return Result.blocked("请在本局问策里安排本城工作。"); }
+
         /** 查询和派遣共用当前轮的林地勘察结果。 */
         default Result woodland(boolean dispatch) {
             return Result.fail("此处不能勘察林地");
@@ -226,13 +229,13 @@ public final class AdvisorTools {
                 cityPolicyTool(backend, true),
                 armyTool(backend, true),
                 new SimpleTool(SEND_MAIL, "发外交信",
-                        "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
+                        "给别的国家发一封信。kind：threat=威胁、negotiate=结盟请求、vassal=要求对方称臣或成为附庸、peace=求和、"
                                  + "declare_war=宣战、betray=背叛。text 写一句人话，最多 200 字。"
                                  + "宣战和背叛会改变两国关系。" + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"toPolityId\":{\"type\":\"integer\",\"description\":\"收信国家 id\"},"
                                 + "\"kind\":{\"type\":\"string\","
-                                + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
+                                + "\"enum\":[\"threat\",\"negotiate\",\"vassal\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"信的类型\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
                                 + "\"description\":\"信件正文，一句人话\"}},"
@@ -258,7 +261,7 @@ public final class AdvisorTools {
                                 + "\"option\":{\"type\":\"string\",\"enum\":[\"accept\",\"reject\",\"counter\"],"
                                 + "\"description\":\"接受 / 拒绝 / 反提\"},"
                                 + "\"kind\":{\"type\":\"string\","
-                                + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
+                                + "\"enum\":[\"threat\",\"negotiate\",\"vassal\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"反提时回哪种信；其它情况省略\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
                                 + "\"description\":\"回复正文，一句人话\"}},"
@@ -286,8 +289,18 @@ public final class AdvisorTools {
                             relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
                                     AdvisorToolArgs.coordinate(args, "z"), ""));
                         }),
+                new SimpleTool(LOCAL_WORK, "安排本城工作",
+                        "普通话要求本城伐木、打猎、增产、救荒、驻矿时优先用此项。无需开拓或改城策，交由玩家确认。",
+                        "{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"enum\":[\"伐木\",\"打猎\",\"种田\",\"救荒\",\"占矿\"]}},\"required\":[\"job\"],\"additionalProperties\":false}",
+                        (args, reply) -> {
+                            var job = args.get("job");
+                            if (args.size() != 1 || job == null || !job.isJsonPrimitive()
+                                    || !job.getAsJsonPrimitive().isString() || !PlayerGoals.jobs.contains(job.getAsString()))
+                                throw new IllegalArgumentException("请只选一件本城能办的工作。");
+                            relay(reply, backend.localWork(job.getAsString()));
+                        }),
                 new SimpleTool(SETTLE_NEAR_WOODLAND, "林地附近开拓",
-                        "玩家明确要求在林地附近建城、方便伐木时，自动勘察最近可达林地并派开拓队。"
+                        "仅限明确要求在林地附近建立新城。伐木、种田和打猎一律不能用它。"
                                 + "无需参数。普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
                         "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}",
                         (args, reply) -> {

@@ -375,6 +375,8 @@ public final class AdvisorClient {
                     + "有明确坐标或标记用 settle_at_position，不编坐标。仅玩家指定日期或兵力条件才用 schedule_city_policy 或 schedule_army，不从规则自行添加等待条件。王国出征用 order_polity_attack，点明军号才用 order_army（即时）或 schedule_army（有条件）。"
                     + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
                     + "这和征兵、扩张、守城是两回事。在聊天里遇到一般问策时只给简短建议；语义含糊时只核对必要信息。"
+                    + "伐木、清树、打猎、种田和占矿用 local_work。不得为此派开拓队或改变城策。"
+                    + "不向玩家说工具名、调用步骤和参数。移民从母城扣除，建城不会立刻增加全国人口。"
                     + "结果以服务端回执为准。回话先说成没成和实际结果，只在玩家追问时展开。";
         }
         // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
@@ -600,6 +602,24 @@ public final class AdvisorClient {
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         int self = resolveSelfPolity(snapshot);
         CounselDesk.cancelSurvey();
+        var goal = PlayerGoals.parse(words);
+        if (goal != null && snapshot != null && self > 0) {
+            var scope = planScope();
+            if (!scope.canIssueOrders() || self != scope.polityId()) return CounselDesk.explain(words, "王国已变，请重新下令。");
+            clearPendingOrder();
+            String label = goal == PlayerGoals.DIPLOMACY ? words.strip() : goal.label;
+            var spec = new PlanConfirm.Orders.Spec(PlayerGoals.ACTION, List.of(Integer.toString(scope.round()),
+                    Integer.toString(self), Integer.toString(city), words));
+            var orders = new PlanConfirm.Orders(List.of(spec), label);
+            if (goal != PlayerGoals.DIPLOMACY || !PlayerDiplomacy.needsConfirmation(words))
+                return executeLocal(words, orders);
+            ApiPlan plan = new ApiPlan();
+            plan.summary = label;
+            plan.risk = "可能引发战争。备战结束后还要复核兵力和留守。";
+            plan.steps.add(new ApiPlan.Step("确认后", label));
+            if (!showOrderPlan(plan, orders)) return CounselDesk.explain(words, "王国已变，未下令。");
+            return CounselDesk.explain(words, "你要“" + label + "”。这可能引发战争，还没下令。要执行请回复“确认”，或说“取消”。");
+        }
         if (toolTurn != null && toolTurn.colonyBlocked && toolTurn.scope.equals(planScope())
                 && words.matches(".*(?:咋办|怎么办|咋整|怎么解决|还有什么办法|那该怎么|那我们怎么).*")) {
             var view = com.yumo233.worldbox.net.MissionClient.view();
@@ -699,8 +719,7 @@ public final class AdvisorClient {
             resetPlanStatus(null);
             YumoAiUi.cancelCurrentPlan();
             CouncilPanel.showOrders();
-            showMessage("未下令。" + e.getMessage());
-            return "未下令。" + e.getMessage();
+            return CounselDesk.explain(words, "未下令。" + e.getMessage());
         }
     }
 
@@ -798,6 +817,27 @@ public final class AdvisorClient {
                 }
                 if (action instanceof PlanConfirm.Orders o && o.orders().size() == 1) {
                     var spec = o.orders().getFirst();
+                    if (PlayerGoals.ACTION.equals(spec.kind())) {
+                        var context = activeArmyTurn;
+                        String job = spec.args().getFirst();
+                        if (context == null || !PlayerGoals.jobs.contains(job)) {
+                            ready.complete(AdvisorTools.Result.blocked("没有可核对的城市和工作。"));
+                            return;
+                        }
+                        int self = scope.polityId();
+                        var city = context.snapshot().city(context.selectedCity());
+                        if (context.selectedCity() <= 0) {
+                            var homes = context.snapshot().cities().stream().filter(c -> c.polityId() == self).toList();
+                            if (homes.size() == 1) city = homes.getFirst();
+                        }
+                        if (city == null || city.polityId() != self) {
+                            ready.complete(AdvisorTools.Result.blocked("请选中要办事的本国城市。"));
+                            return;
+                        }
+                        var work = new PlanConfirm.Orders.Spec(PlayerGoals.ACTION, List.of(Integer.toString(scope.round()),
+                                Integer.toString(self), Integer.toString(city.id()), job));
+                        preparedAction = new PlanConfirm.Orders(List.of(work), "从" + city.name() + "安排" + job);
+                    }
                     if (AiActionService.KIND_SETTLE.equals(spec.kind()) || AiActionService.KIND_POLITY_ATTACK.equals(spec.kind())) {
                         try {
                             if (activePlanTurn == null || activeArmyTurn == null) throw new IllegalArgumentException("请重新下令");
@@ -977,6 +1017,11 @@ public final class AdvisorClient {
             if (snapshot == null || snapshot.polity(toPolityId) == null || toPolityId == resolveSelfPolity(snapshot)) {
                 return AdvisorTools.Result.fail("请指定实际存在的其他王国。");
             }
+            var turn = activePlanTurn;
+            if (chatDrafts && turn != null && PlayerDiplomacy.requestsSubmission(turn.userMessage())
+                    && kind != AdvisorMailKind.VASSAL) {
+                return AdvisorTools.Result.blocked("称臣需要正式的附庸要求，未代发结盟信或威胁信。");
+            }
             return draft(new PlanConfirm.SendMail(toPolityId, kind, text));
         }
 
@@ -1077,6 +1122,13 @@ public final class AdvisorClient {
         }
 
         @Override
+        public AdvisorTools.Result localWork(String job) {
+            if (!chatDrafts || !PlayerGoals.jobs.contains(job)) return AdvisorTools.Result.blocked("请指定一件本城工作。");
+            return prepare(new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(
+                    PlayerGoals.ACTION, List.of(job))), job));
+        }
+
+        @Override
         public AdvisorTools.Result woodland(boolean dispatch) {
             AdvisorTurn turn = toolTurn;
             if (!chatDrafts || turn == null) return AdvisorTools.Result.fail("当前没有可用的问策会话。");
@@ -1089,7 +1141,7 @@ public final class AdvisorClient {
                     if (result.blocked()) {
                         turn.colonyBlocked = true;
                         return AdvisorTools.Result.blocked("林地勘察受阻，未派队。" + result.message()
-                                + " 请改查 preview_colony 核算征兵方案或 city_trend 查粮食。不要重复勘察。");
+                                + " 可以先在本城种田、狩猎或伐木，无需派开拓队。");
                     }
                     return result;
                 }

@@ -121,11 +121,11 @@ public final class StrategicBrief {
             String condition = switch (urgency) {
                 case FAMINE -> "已断粮，口粮缺口 " + -(long) city.food();
                 case EMPTY_STORE -> "粮仓见底，存粮 0";
-                default -> "种粮不足，存粮 " + city.food();
+                default -> "余粮偏少，存粮 " + city.food();
             };
-            String fact = FieldBrief.cityName(city) + condition + "，种粮线 " + reserve + "。";
+            String fact = FieldBrief.cityName(city) + condition + "。";
             risks.add(new Risk("food:" + city.id(), urgency, (double) city.food() / reserve, fact,
-                    "先稳粮，暂缓外派，可核对下次日结的产粮和同国余粮。", true));
+                    "先收熟粮或打猎救急，也可以在城边多种些粮。", true));
         }
         if (floor != null && city.troops() < floor.threshold()) {
             String fact = FieldBrief.cityName(city) + "驻军 " + city.troops() + "，低于委托 #" + floor.id()

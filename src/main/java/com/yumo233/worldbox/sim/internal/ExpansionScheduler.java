@@ -65,7 +65,7 @@ final class ExpansionScheduler {
                     continue;
                 }
             }
-            if (expansionBlocked(city, 0) != null) {
+            if (expansionBlocked(city, 0, false) != null) {
                 continue;
             }
             // 有真人参与的棋盘上，野生王国也必须出队走陆路。纯模拟旧基准保留原有规则。
@@ -135,6 +135,14 @@ final class ExpansionScheduler {
     }
 
     private ColonyOrderResult orderCityExpansion(int cityId, boolean explicit) {
+        return dispatchFromCity(cityId, explicit, false, false);
+    }
+
+    ColonyOrderResult orderPlayerExpansion(int cityId, boolean farmland) {
+        return dispatchFromCity(cityId, true, true, farmland);
+    }
+
+    private ColonyOrderResult dispatchFromCity(int cityId, boolean explicit, boolean playerOrdered, boolean farmland) {
         City city = this.state.cities.get(cityId);
         if (city == null || !this.state.polities.containsKey(city.polityId)
                 || this.state.pendingEliminations.containsKey(city.polityId)) {
@@ -142,13 +150,18 @@ final class ExpansionScheduler {
         }
         String blocked = orderBlocked(city.polityId);
         if (blocked == null) {
-            blocked = dispatchBlocked(city);
+            blocked = dispatchBlocked(city, playerOrdered);
         }
         if (blocked != null) {
             return ColonyOrderResult.refused(blocked);
         }
         if (!canAllocateCity(migrantsFrom(city)) || this.state.nextArmyId == Integer.MAX_VALUE) {
             return ColonyOrderResult.refused("城市、居民或军队编号已经用尽");
+        }
+        if (farmland) {
+            OrderedSite route = this.site.findFarmlandColonySite(city, migrantsFrom(city));
+            return route == null ? ColonyOrderResult.refused("母城供给范围内未找到陆路可达、可建城的肥沃土地")
+                    : dispatchColony(route);
         }
         SandboxSim.ColonyTarget preferred = this.state.colonyTargets.get(city.polityId);
         if (preferred != null && inRange(city, preferred.x(), preferred.z())
@@ -214,7 +227,7 @@ final class ExpansionScheduler {
             return ColonySurvey.refused("请选择本国母城");
         }
         String blocked = orderBlocked(polityId);
-        if (blocked == null) blocked = dispatchBlocked(city);
+        if (blocked == null) blocked = dispatchBlocked(city, true);
         if (blocked != null) return ColonySurvey.refused(blocked);
         if (!canAllocateCity(migrantsFrom(city)) || state.nextArmyId == Integer.MAX_VALUE) {
             return ColonySurvey.refused("城市、居民或军队编号已经用尽");
@@ -334,7 +347,11 @@ final class ExpansionScheduler {
     }
 
     String dispatchBlocked(City city) {
-        String blocked = expansionBlocked(city, migrantsFrom(city));
+        return dispatchBlocked(city, false);
+    }
+
+    private String dispatchBlocked(City city, boolean playerOrdered) {
+        String blocked = expansionBlocked(city, migrantsFrom(city), playerOrdered);
         if (blocked != null) {
             return blocked;
         }
@@ -662,8 +679,8 @@ final class ExpansionScheduler {
         return (long) this.state.nextResidentId + population <= Integer.MAX_VALUE;
     }
 
-    private String expansionBlocked(City city, int migrants) {
-        if (!SimRules.allowsAutoExpand(city.policy)) {
+    private String expansionBlocked(City city, int migrants, boolean playerOrdered) {
+        if (!playerOrdered && !SimRules.allowsAutoExpand(city.policy)) {
             return "守城城策禁止分城";
         }
         if (city.population < SimRules.EXPAND_MIN_POPULATION) {
@@ -672,6 +689,10 @@ final class ExpansionScheduler {
         long requiredFood = (long) (city.population - migrants) * SimRules.EXPAND_MIN_FOOD_DAYS
                 + (long) migrants * SimRules.START_FOOD_DAYS;
         if (city.food < requiredFood) {
+            if (playerOrdered) {
+                int stock = Math.max(0, city.food);
+                return "粮库至少需要 " + requiredFood + " 粮，库存 " + stock + "，还差 " + (requiredFood - stock) + " 粮";
+            }
             return "粮库至少需要 " + requiredFood + "，当前 " + city.food;
         }
         Long last = this.state.lastExpandDay.get(city.id);
