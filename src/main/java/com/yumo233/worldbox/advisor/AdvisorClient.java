@@ -170,6 +170,7 @@ public final class AdvisorClient {
         YumoAiUi.setCheckingRevision(() -> TrialCouncil.running(SimClientState.snapshot()) && TRIAL.input.checkingTurn());
         YumoAiUi.setRevisionHandler(words -> {
             if (!TrialCouncil.running(SimClientState.snapshot())) return null;
+            TRIAL.consent.clear();
             var reply = TRIAL.input.submit(words, List.of());
             return reply == null ? "当前不能核对新安排，旧计划仍待确认。" : reply;
         });
@@ -334,7 +335,8 @@ public final class AdvisorClient {
         if (submission.scope().equals(planScope())) {
             reportSubmission(submission, result.ok() ? PlanReceipts.Outcome.ACCEPTED : PlanReceipts.Outcome.FAILED,
                     submission.plan() == null ? result.message()
-                    : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
+                    : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message(),
+                    result.ok() ? PolicyReceipt.parse(result.message()) : null);
         }
     }
 
@@ -562,6 +564,11 @@ public final class AdvisorClient {
     }
 
     private static void reportSubmission(Submission submission, PlanReceipts.Outcome outcome, String status) {
+        reportSubmission(submission, outcome, status, null);
+    }
+
+    private static void reportSubmission(Submission submission, PlanReceipts.Outcome outcome, String status,
+                                         PolicyReceipt policy) {
         if (!planScope().equals(submission.scope())) return;
         if (submission.plan() != null) {
             var batch = submission.receipts();
@@ -570,10 +577,10 @@ public final class AdvisorClient {
             if (!batch.done()) return;
             String summary = batch.summary(submission.label());
             if (displayedPlan == submission.plan()) setPlanStatus(submission.scope(), summary);
+            if (TrialCouncil.running(SimClientState.snapshot())
+                    && TRIAL.changed(submission.plan(), batch.result(), summary, true, policy)) return;
             YumoAiSession.history().addAssistant(summary);
             YumoAiUi.refreshChat();
-            if (TrialCouncil.running(SimClientState.snapshot()))
-                TRIAL.changed(submission.plan(), batch.result(), summary, true);
             return;
         }
         if (submission.orderText() != null && planScope().equals(submission.scope())) {
@@ -683,10 +690,19 @@ public final class AdvisorClient {
         return "正在核对上一条定时命令。";
     }
 
-    static String confirmPending(PlanBinding.Scope scope) {
+    static PlanConfirm.Stashed pendingAction(ApiPlan card, PlanBinding.Scope scope) {
+        return card == displayedPlan && YumoAiUi.pendingPlan(card) && TICKETS.holds(card)
+                ? PLANS.pendingAction(card, scope) : null;
+    }
+
+    static String confirmPending(AdvisorDispatch.Turn turn, boolean shortAnswer) {
+        var action = pendingAction(displayedPlan, turn.scope());
+        boolean adjacent = shortAnswer && TRIAL.consent.take(turn, displayedPlan, action, YumoAiSession.history().snapshot());
         if (TRIAL.input.checkingTurn()) return "正在核对新说法，暂时不能确认旧计划。";
-        if (!PLANS.pending(displayedPlan, scope) || !YumoAiUi.pendingPlan(displayedPlan))
-            return "当前没有待确认的命令。";
+        if (action == null) return shortAnswer ? "" : "当前没有待确认的命令。";
+        if (!TrialConsent.permits(action, turn.words(), adjacent))
+            return "还没下令。请核对计划后说“确认执行”，或在详情里点“执行计划”。";
+        if (shortAnswer && (!TRIAL.writesEnabled() || !turn.scope().canIssueOrders())) return "当前不能下令。";
         YumoAiUi.confirmCurrentPlan();
         return planStatus().isBlank() ? "没有提交动作，请重新核对。" : planStatus();
     }
@@ -736,6 +752,12 @@ public final class AdvisorClient {
         ApiPlan plan = new ApiPlan();
         plan.summary = trialPlanSummary(snapshot, action);
         plan.risk = "请核对对象、成本和生效条件。确认后才会下令。";
+        if (TrialConsent.immediate(action) && action instanceof PlanConfirm.SetCityPolicy policy) {
+            var city = snapshot.city(policy.cityIds().getFirst());
+            if (city != null) plan.risk = PolicyAdvice.effect(AdvisorContext.policyOf(city), policy.policy()) + "。";
+        } else if (TrialConsent.dangerous(action)) {
+            plan.risk = "可能引发战斗。请说“确认执行”，或点“执行计划”。";
+        }
         showBoundAction(plan, action, plan.summary);
         return bindTrialPlan(scope, plan, action, valid);
     }

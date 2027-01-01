@@ -75,6 +75,24 @@ class FieldBriefTest {
     }
 
     @Test
+    void trialFoodShortageSuggestsFoodWorkWithoutChangingPolicy() throws ReflectiveOperationException {
+        var board = snapshot(List.of(city(1, 1, "东关", 0, -7, 10, "muster"),
+                city(2, 2, "西关", 15, -7, 10, "expand")), List.of());
+        var markTrial = SimSnapshot.class.getDeclaredMethod("withTrialTime", int.class);
+        markTrial.setAccessible(true);
+        var trial = (SimSnapshot) markTrial.invoke(board, 1);
+
+        for (String topic : List.of("supply", "overview", "city")) {
+            String brief = FieldBrief.describe(trial, 1, topic, 1);
+            assertTrue(brief.contains("熟麦") && brief.contains("打猎"));
+            assertFalse(brief.contains("改用守城") || brief.contains("同国余粮"));
+        }
+        String city = FieldBrief.describe(trial, 1, "city", 1);
+        assertTrue(city.contains("驻军 10") && city.contains("城策为征兵"));
+        assertFalse(FieldBrief.describe(trial, 1, "supply", 2).contains("安排打猎"));
+    }
+
+    @Test
     void defenseUsesActualMarchesAndCurrentGarrisonAcrossWarAndPeace() {
         CityInfo home = city(1, 1, "东关", 15, 200, 5, "expand");
         CityInfo other = city(2, 2, "西关", 0, 200, 15, "expand");

@@ -63,7 +63,7 @@ final class TrialActions {
         if (RealmDirective.isConsultation(order)) throw unclear();
         order = order.replaceFirst("(?:一下|吧)?[。.!\\s]*$", "").strip();
         return switch (action.intent().tool()) {
-            case "policy" -> policy(turn, order, action);
+            case "policy" -> policy(turn, order, action, TrialPolicyWords.parse(words));
             case "army" -> army(turn, order, action);
             case "diplomacy" -> diplomacy(turn, order, action);
             case "settle" -> settle(turn, order, action);
@@ -71,7 +71,8 @@ final class TrialActions {
         };
     }
 
-    private static PlanConfirm.Stashed policy(AdvisorDispatch.Turn turn, String order, FunctionIntentBinding.Bound action) {
+    private static PlanConfirm.Stashed policy(AdvisorDispatch.Turn turn, String order, FunctionIntentBinding.Bound action,
+                                              TrialPolicyWords.Order spoken) {
         order = order.replaceFirst("^军师\\s*[,、:]\\s*", "");
         SimSnapshot snapshot = turn.snapshot();
         int self = turn.scope().polityId();
@@ -90,7 +91,10 @@ final class TrialActions {
         var match = POLICY.matcher(order);
         String target;
         String namedPolicy;
-        if (DEFEND.matcher(order).matches()) {
+        if (spoken != null) {
+            target = spoken.target();
+            namedPolicy = spoken.policy();
+        } else if (DEFEND.matcher(order).matches()) {
             target = "";
             namedPolicy = "守城";
         } else if (match.matches()) {
@@ -112,7 +116,12 @@ final class TrialActions {
         var city = snapshot.city(action.cityId());
         if (city == null || city.polityId() != self) throw new IllegalArgumentException("请指定一座本国城市。");
         var immediate = new PlanConfirm.SetCityPolicy(List.of(city.id()), setting, 0, 0);
-        RealmDirective.validateImmediatePolicy(snapshot, self, order, turn.binding().cityId(), immediate);
+        if (spoken == null) {
+            RealmDirective.validateImmediatePolicy(snapshot, self, order, turn.binding().cityId(), immediate);
+        } else {
+            if (timed(action)) throw unclear();
+            RealmDirective.validateTrialPolicyTarget(snapshot, self, target, turn.binding().cityId(), city.id());
+        }
         return new PlanConfirm.SetCityPolicy(immediate.cityIds(), setting, action.whenDay(), action.whenTroops());
     }
 

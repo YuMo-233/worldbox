@@ -47,7 +47,7 @@ final class AdvisorDispatch {
     private static final Pattern MAIL_ID = Pattern.compile("(?:信件?|国书)\\s*#\\s*([0-9]+)|#\\s*([0-9]+)\\s*(?:号信件?|号国书)");
     private static final Pattern ORDERED = Pattern.compile("[，,；;。]\\s*(?:再|接着|然后)|先.{1,80}再(?:叫|派|帮|让)");
 
-    enum Control { PAUSE, RESUME, CLOCK, CONFIRM, CANCEL, CANCEL_SCHEDULED, RECALL_HUNTERS }
+    enum Control { PAUSE, RESUME, CLOCK, CONFIRM, ASSENT, CANCEL, CANCEL_SCHEDULED, RECALL_HUNTERS }
     enum Result { ADVANCE, BLOCKED, UNKNOWN, CONFIRMATION }
     record Receipt(Result result, String message) {}
 
@@ -145,6 +145,8 @@ final class AdvisorDispatch {
 
     String submit(Turn turn) {
         Control control = turn.photos().isEmpty() ? control(turn.words()) : null;
+        // 简短答应仅能消费上一句明确的提问，绝不给选招模型当成新命令。
+        if (TrialConsent.shortAnswer(turn.words())) control = Control.ASSENT;
         if (control != null) {
             if (control == Control.CANCEL) cancel();
             client.record(turn);
@@ -255,7 +257,7 @@ final class AdvisorDispatch {
         Step step = pending.steps.get(pending.checked.size());
         Turn turn = pending.turn;
         try {
-            var inference = complete.apply(FunctionIntentTemplate.render(step.words(), turn.binding()));
+            var inference = complete.apply(FunctionIntentTemplate.render(TrialPolicyWords.forModel(step.words()), turn.binding()));
             pending.inference = inference;
             inference.whenComplete((raw, failure) -> client.execute(() -> selected(pending, step, raw, failure)));
         } catch (RuntimeException failure) {
@@ -286,6 +288,10 @@ final class AdvisorDispatch {
         if (intent.writes()) {
             if (!hooks.writesEnabled() || !turn.scope().canIssueOrders()) {
                 finish(pending, "本轮未提交动作。当前试玩的模型下令功能未启用或没有可用王国。");
+                return;
+            }
+            if (!intent.tool().equals("policy") && TrialPolicyWords.parse(step.words()) != null) {
+                finish(pending, "这句话只涉及一座城的长期安排，未核对到对应城策。本轮没有下令。");
                 return;
             }
             if (AdvisorTurn.mode(turn.words()) == AdvisorTurn.Mode.ASK

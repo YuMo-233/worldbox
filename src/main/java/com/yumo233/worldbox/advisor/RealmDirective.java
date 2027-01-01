@@ -190,6 +190,12 @@ final class RealmDirective {
         }
     }
 
+    static void validateTrialPolicyTarget(SimSnapshot snapshot, int self, String target, int selected, int cityId) {
+        if (policyCity(snapshot, self, target, selected).id() != cityId) {
+            throw new IllegalArgumentException("请核对原话指定的本国城市。");
+        }
+    }
+
     private static SimSnapshot.CityInfo policyCity(SimSnapshot snapshot, int self, String words, int selected) {
         var ownCities = snapshot.cities().stream().filter(city -> city.polityId() == self).toList();
         boolean onlyCity = ONLY_CITY.matcher(words).find();

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.yumo233.worldbox.advisor.AdvisorDispatch.Identity;
+import com.yumo233.worldbox.sim.CityPolicy;
 
 /** 客户端线程的只读凭据。用卡片实例跟踪同一笔操作，绝不从聊天文本还原执行状态。 */
 final class TrialReceipts {
@@ -17,13 +18,21 @@ final class TrialReceipts {
         State(String text) { this.text = text; }
     }
 
-    record View(String label, State state, String detail) {
+    record Applied(String city, CityPolicy policy, Integer troops) {
+        String sentence() {
+            return city + "已改成" + policy.displayName() + (troops == null ? "。" : "，改完时有 " + troops + " 名驻军。");
+        }
+    }
+
+    record View(String label, State state, String detail, Applied applied) {
+        View(String label, State state, String detail) { this(label, state, detail, null); }
+
         String describe() {
             return label + "。进度为“" + state.text + "”。" + (detail.isBlank() ? "" : "凭据“" + detail + "”。");
         }
     }
 
-    private record Entry(Object key, boolean immediatePolicy, View view, String explanation) {}
+    private record Entry(Object key, PlanConfirm.SetCityPolicy immediate, String city, View view, String explanation) {}
     private static final int LIMIT = 5;
     private final List<Entry> orders = new ArrayList<>();
     private Identity scope;
@@ -34,22 +43,30 @@ final class TrialReceipts {
     }
 
     View offer(Object plan, String label, PlanConfirm.Stashed action) {
-        boolean immediate = action instanceof PlanConfirm.SetCityPolicy p && p.whenDay() == 0 && p.whenTroops() == 0;
-        return add(plan, label, immediate, State.PENDING);
+        return offer(plan, label, action, "");
     }
 
-    void sent(Object key, String label) { add(key, label, false, State.WAITING); }
+    View offer(Object plan, String label, PlanConfirm.Stashed action, String city) {
+        var immediate = action instanceof PlanConfirm.SetCityPolicy p && p.whenDay() == 0 && p.whenTroops() == 0 ? p : null;
+        return add(plan, label, immediate, city, State.PENDING);
+    }
 
-    private View add(Object key, String label, boolean immediate, State state) {
+    void sent(Object key, String label) { add(key, label, null, "", State.WAITING); }
+
+    private View add(Object key, String label, PlanConfirm.SetCityPolicy immediate, String city, State state) {
         if (scope == null || !scope.scope().canIssueOrders() || key == null
                 || orders.stream().anyMatch(e -> e.key() == key)) return null;
-        orders.addFirst(new Entry(key, immediate, new View(brief(label), state, ""), ""));
+        orders.addFirst(new Entry(key, immediate, city, new View(brief(label), state, ""), ""));
         if (orders.size() > LIMIT) orders.removeLast();
         return orders.getFirst().view();
     }
 
     /** 迟到回执只更新原来那一笔，不能抢走新命令的“刚才”。终态不能被重复确认或撤回重写。 */
     View update(Object key, State state, String detail) {
+        return update(key, state, detail, null);
+    }
+
+    View update(Object key, State state, String detail, PolicyReceipt receipt) {
         for (int i = 0; i < orders.size(); i++) {
             var entry = orders.get(i);
             if (entry.key() != key) continue;
@@ -61,9 +78,23 @@ final class TrialReceipts {
                 default -> false;
             };
             if (!valid) return null;
-            if (state == State.ACCEPTED && entry.immediatePolicy()) state = State.APPLIED;
-            var view = new View(entry.view().label(), state, brief(detail));
-            orders.set(i, new Entry(key, entry.immediatePolicy(), view, ""));
+            Applied applied = null;
+            var policy = entry.immediate();
+            if (state == State.ACCEPTED && policy != null) {
+                state = State.APPLIED;
+                if (TrialConsent.immediate(policy) && !entry.city().isBlank()) {
+                    if (receipt != null && (receipt.cityId() != policy.cityIds().getFirst() || receipt.policy() != policy.policy())) {
+                        state = State.UNKNOWN;
+                        detail = "回执与目标不符，请核对当前城况。";
+                    } else {
+                        applied = new Applied(entry.city(), policy.policy(), receipt == null ? null : receipt.troops());
+                        // 回执编号和城号不能充当驻军数。只把此单核实过的内容交给军师。
+                        detail = applied.sentence();
+                    }
+                }
+            }
+            var view = new View(entry.view().label(), state, brief(detail), applied);
+            orders.set(i, new Entry(key, policy, entry.city(), view, ""));
             return view;
         }
         return null;
@@ -74,7 +105,7 @@ final class TrialReceipts {
         for (int i = 0; i < orders.size(); i++) {
             var entry = orders.get(i);
             if (entry.view() != view) continue;
-            orders.set(i, new Entry(entry.key(), entry.immediatePolicy(), view, text));
+            orders.set(i, new Entry(entry.key(), entry.immediate(), entry.city(), view, text));
             return;
         }
     }

@@ -12,7 +12,8 @@ final class TrialReply {
             case PENDING -> "这张单还没执行。请说清要办什么，用‘等你确认’提醒玩家。";
             case WITHDRAWN -> "先说‘已撤回’，再说明是哪一项提议，没有执行这项安排。";
             case WAITING -> "已经在等回执。结果还不知道，只能说正在等待。";
-            case APPLIED -> "明确说出哪座城的城策已改成什么，用‘已改成’说明结果。";
+            case APPLIED -> view.applied() == null ? "明确说出哪座城的城策已改成什么，用‘已改成’说明结果。"
+                    : "用城名开头，说‘已改成’和城策。凭据有驻军就说改完时有几名驻军，照用阿拉伯数字。没有则不报人数。";
             case ACCEPTED -> "用‘已受理’说明游戏接到了哪项命令，不要声称任务做完了。";
             case UNKNOWN -> "说明此事结果未知，先查现状。";
             case PARTIAL -> "只说部分已受理，说明具体是哪部分。";
@@ -76,8 +77,18 @@ final class TrialReply {
             case FAILED -> !done && !accepted && !cancelled && (negative || text.matches(".*(?:拒绝|失败|未获|未能|没能|不能).*"));
             case PARTIAL -> text.contains("部分") && !text.contains("全部");
             case ACCEPTED -> !done && !pending && !cancelled && accepted;
-            case APPLIED -> !negative && !cancelled && !pending && done && policyMatches(view.label(), text);
+            case APPLIED -> !negative && !cancelled && !pending && done && (view.applied() != null
+                    ? matchesApplied(view.applied(), text) : policyMatches(view.label(), text));
         };
+    }
+
+    private static boolean matchesApplied(TrialReceipts.Applied result, String reply) {
+        String city = result.city().replaceAll("[\\s*`_#]", "");
+        String prefix = "[「“]?" + Pattern.quote(city) + "[」”]?(?:的?城策)?(?:已|已经)(?:改成|改为|切换为)"
+                + result.policy().displayName();
+        String count = result.troops() == null ? "" : "[，,。](?:改完时|调整后|当时|改后|改完后)?(?:有?"
+                + result.troops() + "[名人]驻军|驻军(?:为|有)?" + result.troops() + "[名人])";
+        return reply.matches(prefix + count + "[。！!]?");
     }
 
     private static boolean policyMatches(String label, String reply) {

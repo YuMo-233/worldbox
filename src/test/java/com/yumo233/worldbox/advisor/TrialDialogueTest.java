@@ -25,6 +25,84 @@ class TrialDialogueTest {
         assertTrue(TrialDialogue.grounded("幸福53，存粮143", "幸福53，先看看这轮收成。"));
     }
 
+    @Test void namesAnyOwnCityEvenWhenAnotherCityIsSelected() {
+        var cities = List.of(policyCity(1, "东关", "expand", 8), policyCity(2, "西关", "expand", 6),
+                policyCity(3, "南关", "expand", 5), policyCity(4, "北关", "expand", 7),
+                policyCity(5, "北关新城", "defend", 11), policyCity(6, "河口", "muster", 9));
+        var board = new SimSnapshot(42, 1, 256, 0, SimSnapshot.SELECT_CITY, 1, true, true, true, true,
+                List.of(new SimSnapshot.PolityInfo(1, "山国", 0, 1, cities.size(), 46)), cities, List.of());
+        var identity = new AdvisorDispatch.Identity(new PlanBinding.Scope(1, new Object(), 1, 1),
+                new Object(), 1, 42);
+        var binding = new FunctionIntentBinding.Context(1, 0, 1, 0, null, List.of(), List.of(), 42, 1);
+        var named = new AdvisorDispatch.Turn(identity, board, SimSnapshot.SELECT_CITY, 1, null, null, "",
+                "北关新城和河口现在各是什么城策，有多少驻军？", List.of(), binding);
+        assertEquals(List.of(cities.get(4), cities.get(5)), TrialDialogue.namedCities(cities, named.words()));
+        var facts = TrialDialogue.state(named);
+        assertTrue(facts.contains("玩家点名本国北关新城"));
+        assertTrue(facts.contains("当前长期城策守城，当前驻军11人"));
+        assertTrue(facts.contains("当前长期城策征兵，当前驻军9人"));
+        assertFalse(facts.contains("东关") || facts.contains("北关（"));
+        assertTrue(facts.contains("扩张档才允许居民自行迁居分城"));
+        assertTrue(facts.contains("守城和征兵档都不触发此行为"));
+        assertTrue(facts.contains("不自动出击") && facts.contains("无需先改城策"));
+        assertTrue(facts.contains("全国停建开关和当前临时任务是否存在未从快照核实"));
+
+        var referred = new AdvisorDispatch.Turn(identity, board, SimSnapshot.SELECT_CITY, 1, null, null, "",
+                "这城的驻军多少？", List.of(), binding);
+        assertTrue(TrialDialogue.state(referred).contains("本轮所指首都东关"));
+        assertEquals("不确定", TrialDialogue.fallback(named, "不确定"));
+        assertTrue(TrialDialogue.fallback(referred, "不确定").startsWith("东关现在是扩张，有8名驻军"));
+        var question = new AdvisorDispatch.Turn(identity, board, SimSnapshot.SELECT_CITY, 1, null, null, "",
+                "咱们这城现在什么情况啊，我想让守军平时就留在城里，你会怎么安排？", List.of(), binding);
+        assertTrue(TrialDialogue.fallback(question, "不确定").contains("可以改成守城"));
+    }
+
+    @Test void aHistoricalPolicyChangeAndTheCurrentPolicyAreSeparate() {
+        var oldChange = TrialDialogue.history(List.of(new YumoAiHistory.Entry(true, "上次请把北关改成守城。")));
+        var latest = TrialDialogue.city(policyCity(3, "北关", "expand", 7));
+        var prompt = TrialDialogue.prompt(oldChange, latest, "现在还是守城吗？");
+        assertTrue(prompt.contains("前几轮对话，仅供理解追问"));
+        assertTrue(prompt.contains("现在还是守城吗？"));
+        assertTrue(latest.contains("当前长期城策扩张，当前驻军7人"));
+        assertFalse(latest.contains("守城"));
+        assertTrue(TrialDialogue.ROLE.contains("问上次有没有改、改了什么，用对应游戏凭据"));
+    }
+
+    private static SimSnapshot.CityInfo policyCity(int id, String name, String policy, int troops) {
+        return new SimSnapshot.CityInfo(id, 1, name, id, 0, 80, 400, troops, 53, 0, 2, 2, 5, policy);
+    }
+
+    @Test void automaticSortiesDoNotDependOnColonization() {
+        var city = policyCity(3, "北关", "defend", 10);
+        String facts = TrialDialogue.sortieFacts(city, "这座城还会自己出兵吗？");
+        assertTrue(facts.contains("守军不自动出击"));
+        assertTrue(TrialDialogue.grounded(facts, "不会，北关守军不会自动出击。"));
+        assertFalse(TrialDialogue.grounded(facts, "不会，主动出击要满足分城条件。"));
+        assertFalse(TrialDialogue.grounded(facts, "这座城会自己派兵。"));
+        assertEquals("", TrialDialogue.sortieFacts(city, "自己出兵和分城都停了吗？"));
+        assertEquals("", TrialDialogue.sortieFacts(city, "如果改成扩张会自己出兵吗？"));
+    }
+
+    @Test void comparesTheSameCityAndSeparatesFoodBeforeAndAfterDinner() {
+        var city = new SimSnapshot.CityInfo(1, 1, "南城", 21, 40, 80, 272, 8, 53, 0, 2, 2, 5);
+        String facts = TrialDialogue.city(city) + TrialDialogue.comparison(city, "改成守城会多耗多少？留种还够吗？");
+        assertTrue(facts.contains("扩张每天耗粮64，假如改成守城则每天耗粮60，每天少4粮"));
+        assertTrue(facts.contains("扣一天口粮64后剩208粮。扣粮后留种线是160粮，扣粮前总量才是224粮"));
+        assertFalse(TrialDialogue.grounded(facts, "若需留种，需确保扣口粮后剩余至少224粮。"));
+        assertFalse(TrialDialogue.grounded(facts, "可以考虑守城，请确认是否接受。"));
+        assertFalse(TrialDialogue.grounded(facts + "守城加强城防", "建议改成守城，但会多耗粮。"));
+        assertTrue(TrialDialogue.grounded(facts, "改成守城后每天能少吃4粮。"));
+        assertEquals("", TrialDialogue.comparison(city, "现在几点了？"));
+        String current = facts + TrialDialogue.holdingFacts(city);
+        assertTrue(current.contains("整天数不变"));
+        assertFalse(TrialDialogue.grounded(current, "改守城能多撑1天。"));
+        assertFalse(TrialDialogue.grounded(current, "守城模式已锁定。"));
+        assertFalse(TrialDialogue.grounded(current, "当前城策为扩张，守军不会自动出击。"));
+        assertTrue(TrialDialogue.grounded(current, "改成守城后守军不会自动出击。"));
+        assertFalse(PolicyAdvice.clarification("让北关自己守着，别派兵出去打").isEmpty());
+        assertTrue(PolicyAdvice.clarification("想让城里的人守着，别出击，该怎么安排？").isEmpty());
+    }
+
     @Test void distinguishesReserveFromHungerAndFutureFromPast() {
         var city = new SimSnapshot.CityInfo(1, 1, "南城", 21, 40, 80, 143, 8, 53, 0, 2, 2, 5);
         String facts = TrialDialogue.city(city);

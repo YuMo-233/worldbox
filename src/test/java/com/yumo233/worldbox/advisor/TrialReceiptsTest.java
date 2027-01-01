@@ -46,6 +46,40 @@ class TrialReceiptsTest {
         assertEquals(1, book.recent().size());
     }
 
+    private TrialReceipts.View apply(PolicyReceipt raw) {
+        book.sync(identity(1, 2));
+        book.offer(card, LABEL, new PlanConfirm.SetCityPolicy(List.of(1), CityPolicy.DEFEND, 0, 0), "南城");
+        book.update(card, State.WAITING, "");
+        return book.update(card, State.ACCEPTED, "回执 #17 · 城 #1", raw);
+    }
+
+    @Test void receiptNumbersAndOldHeadcountsCannotBecomeGarrison() {
+        var view = apply(new PolicyReceipt(1, CityPolicy.DEFEND, 10));
+        assertEquals("南城已改成守城，改完时有 10 名驻军。", view.detail());
+        assertTrue(ok(view.detail()));
+        assertFalse(ok("南城已改成守城，驻军17人。"));
+        assertFalse(ok("北关已改成守城，驻军10人。"));
+        assertFalse(ok("南城已改成征兵，驻军10人。"));
+        assertFalse(ok("南城已改成守城，驻军1人。"));
+        assertTrue(PolicyAdvice.asksCurrent("南城现在还有多少驻军？"));
+        assertFalse(PolicyAdvice.asksCurrent("南城改完时有多少驻军？"));
+    }
+
+    @Test void missingNumbersAreNotInferredFromTheSummary() {
+        var view = apply(null);
+        assertEquals("南城已改成守城。", view.detail());
+        assertTrue(ok(view.detail()));
+        assertFalse(ok("南城已改成守城，驻军17人。"));
+    }
+
+    @Test void aReceiptForAnotherCityOrPolicyIsNotSuccess() {
+        for (var raw : List.of(new PolicyReceipt(3, CityPolicy.DEFEND, 10), new PolicyReceipt(1, CityPolicy.MUSTER, 10))) {
+            book.sync(null);
+            assertEquals(State.UNKNOWN, apply(raw).state());
+            assertFalse(ok("南城已改成守城，驻军10人。"));
+        }
+    }
+
     @Test void cancelledCardCannotBeRevivedOrBorrowedByNextRequest() {
         offer(0);
         book.update(card, State.WITHDRAWN, "");

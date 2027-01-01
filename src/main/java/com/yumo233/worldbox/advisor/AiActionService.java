@@ -234,8 +234,11 @@ public final class AiActionService {
 
     private record PlanPart(String kind, List<String> args) {}
 
-    private static BooleanSupplier orderWitness(SimControl sim, int owner, int round, AiActionPayload order) {
+    static BooleanSupplier orderWitness(SimControl sim, int owner, int round, AiActionPayload order) {
         var args = order.args();
+        if (KIND_SET_CITY_POLICY.equals(order.kind())) {
+            return policyWitness(sim, owner, Plans.withoutConfirmation(args));
+        }
         if (KIND_PLAN.equals(order.kind())) {
             Plans.Start plan = Plans.decodePayload(args);
             var seen = new HashSet<PlanPart>();
@@ -257,6 +260,23 @@ public final class AiActionService {
             return current != null && current.homeCityId == home && current.targetCityId == target
                     && current.marching == marching && directive.problem(sim, owner) == null;
         };
+    }
+
+    private static BooleanSupplier policyWitness(SimControl sim, int owner, List<String> args) {
+        var condition = PendingOrders.peekCondition(args);
+        if (condition != null) {
+            if (!condition.none()) return () -> true;
+            args = PendingOrders.argsWithoutCondition(args);
+        }
+        if (args.size() != 2) return () -> true;
+
+        int cityId = parsePolicyCommand(sim, owner, args).cityIds().getFirst();
+        City city = sim.city(cityId);
+        int x = city.x;
+        int z = city.z;
+        CityPolicy policy = city.policy;
+        return () -> sim.city(cityId) == city && city.polityId == owner
+                && city.x == x && city.z == z && city.policy == policy;
     }
 
     private static boolean isOrderEnvelope(String kind) {
@@ -326,6 +346,11 @@ public final class AiActionService {
 
     static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
             AiActionPayload payload, int round) {
+        return apply(ctl, selfPolityId, playerId, payload, round, true);
+    }
+
+    private static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
+            AiActionPayload payload, int round, boolean immediateReceipt) {
         SimControl sim = ctl;
         int actionId = payload.actionId();
         // 真实请求和延迟执行一律按当前玩家绑定核验，不继承 OP 权限。
@@ -385,7 +410,8 @@ public final class AiActionService {
                 // when:0:0 等于没条件，照普通动作立刻办（把确认标记补回去，别被自己这道闸门拦住）
                 List<String> immediate = new ArrayList<>(plain);
                 immediate.add(CONFIRMED);
-                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate), round);
+                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate),
+                        round, immediateReceipt);
             }
             if (playerId == null) {
                 return fail(actionId, "带条件的命令要绑定玩家，这里没有玩家身份");
@@ -399,7 +425,7 @@ public final class AiActionService {
             };
         }
         return switch (kind) {
-            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
+            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args, immediateReceipt);
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args, round);
             case KIND_POLITY_ATTACK -> orderPolityAttack(sim, selfPolityId, playerId, actionId, args);
             case KIND_SETTLE -> {
@@ -419,7 +445,7 @@ public final class AiActionService {
         List<String> args = new ArrayList<>(order.args());
         args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, order.polityId(), order.playerId(),
-                new AiActionPayload(0, order.kind(), args));
+                new AiActionPayload(0, order.kind(), args), 0, false);
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
     }
 
@@ -432,7 +458,7 @@ public final class AiActionService {
         List<String> args = new ArrayList<>(step.args() == null ? List.of() : step.args());
         args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, polityId, playerId,
-                new AiActionPayload(0, step.kind(), args));
+                new AiActionPayload(0, step.kind(), args), 0, false);
         return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
     }
 
@@ -633,7 +659,7 @@ public final class AiActionService {
     }
 
     private static AiActionResultPayload setCityPolicy(SimControl sim, int selfPolityId, int actionId,
-            List<String> args) {
+            List<String> args, boolean immediateReceipt) {
         PolicyCommand command;
         try {
             command = parsePolicyCommand(sim, selfPolityId, args);
@@ -642,6 +668,10 @@ public final class AiActionService {
         }
         for (int cityId : command.cityIds()) {
             sim.setCityPolicy(cityId, command.policy());
+        }
+        if (immediateReceipt && args.size() == 2) {
+            City city = sim.city(command.cityIds().getFirst());
+            return ok(actionId, new PolicyReceipt(city.id, city.policy, city.troops).message());
         }
         return ok(actionId, "已把 " + command.cityIds().size() + " 座城改成" + command.policy().displayName()
                 + "：" + idList(command.cityIds()));

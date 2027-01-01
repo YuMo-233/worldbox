@@ -14,6 +14,44 @@ import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CivicArea;
 
 class TrialActionsTest {
+    @Test void conversationalCityPoliciesConfirmTheNamedOrFrozenCity() {
+        var cities = List.of(city(10, 1, "王城"), city(11, 1, "北关"), city(20, 2, "南关"));
+        var selected = turn(11, 0, cities);
+        var defend = new PlanConfirm.SetCityPolicy(List.of(11), CityPolicy.DEFEND, 0, 0);
+        var expand = new PlanConfirm.SetCityPolicy(List.of(11), CityPolicy.EXPAND, 0, 0);
+        var namedDefense = intent("policy", "defend", "named_city", "now");
+        var namedExpansion = intent("policy", "expand", "named_city", "now");
+        assertEquals(defend, plan(turn(0, 0, cities), "北关的人先留在家里", namedDefense));
+        assertEquals(defend, plan(selected, "让这座城留守", intent("policy", "defend", "city", "now")));
+        assertEquals(expand, plan(selected, "这座城恢复自主扩张", intent("policy", "expand", "city", "now")));
+        assertEquals(expand, plan(selected, "让北关自己往外开拓", namedExpansion));
+        assertEquals(expand, plan(selected, "北关放手让居民自己开拓", namedExpansion));
+        assertThrows(IllegalArgumentException.class, () -> plan(selected, "北关的人先留在家里", namedExpansion));
+        assertThrows(IllegalArgumentException.class, () -> plan(selected, "让南关留守", namedDefense));
+        assertThrows(IllegalArgumentException.class, () -> plan(turn(10, 0, cities), "北关的人先留在家里",
+                intent("policy", "defend", "city", "now")));
+        assertThrows(IllegalArgumentException.class, () -> plan(turn(0, 0, cities), "让这座城留守",
+                intent("policy", "defend", "city", "now")));
+        var duplicate = turn(11, 0, List.of(city(11, 1, "北关"), city(20, 2, "北关")));
+        assertThrows(IllegalArgumentException.class, () -> plan(duplicate, "北关的人先留在家里", namedDefense));
+    }
+
+    @Test void conversationalPolicyFragmentsAndTimedOrdersCannotStageACityPolicy() {
+        var turn = turn(11, 0, List.of(city(10, 1, "王城"), city(11, 1, "北关")));
+        var defend = intent("policy", "defend", "city", "now");
+        var expand = intent("policy", "expand", "city", "now");
+        for (String words : List.of("先留在家里", "让这座城留守吗", "别让这座城留守",
+                "全国恢复自主扩张", "全国暂停开拓", "这座城派人往外建城", "这座城留三十人守城",
+                "让这座城留守，顺便征兵", "我在想这座城恢复自主扩张的事")) {
+            assertThrows(IllegalArgumentException.class, () -> plan(turn, words, defend), words);
+            assertThrows(IllegalArgumentException.class, () -> plan(turn, words, expand), words);
+        }
+        assertThrows(IllegalArgumentException.class, () -> plan(turn, "明天让这座城留守",
+                intent("policy", "defend", "city", "day")));
+        assertThrows(IllegalArgumentException.class, () -> plan(turn, "等兵力达到30，再让这座城自己往外开拓",
+                intent("policy", "expand", "city", "troops")));
+    }
+
     @Test void stagesTheSpokenCityPolicyWithoutMapSelection() {
         var turn = turn(0, 0);
         String words = "军师，帮我把 Dev 城的城策改成守城吧。";

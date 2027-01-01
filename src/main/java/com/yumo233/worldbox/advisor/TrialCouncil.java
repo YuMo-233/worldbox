@@ -29,24 +29,43 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     final AdvisorDispatch input = new AdvisorDispatch(this);
 
     private final TrialReceipts orders = new TrialReceipts();
+    final TrialConsent consent = new TrialConsent();
+    private ApiPlan offeredPlan;
+    private boolean uninterrupted;
     private Object awaitingPlan;
     private long speechId;
     private View currentReceipt;
     private boolean requestedTrend;
 
-    void offered(Object plan, String label, PlanConfirm.Stashed action) {
+    void offered(ApiPlan plan, String label, PlanConfirm.Stashed action) {
+        consent.clear();
+        offeredPlan = plan;
         orders.sync(input.identity());
-        currentReceipt = orders.offer(plan, label, action);
+        var city = action instanceof PlanConfirm.SetCityPolicy p && TrialConsent.immediate(p) && active != null
+                ? active.snapshot().city(p.cityIds().getFirst()) : null;
+        currentReceipt = orders.offer(plan, label, action, city == null ? "" : PolicyAdvice.name(city));
     }
 
     void changed(Object plan, State state, String detail, boolean announce) {
+        changed(plan, state, detail, announce, null);
+    }
+
+    /** 单城改策把凭据留在卡片上，对话中只回一句。 */
+    boolean changed(Object plan, State state, String detail, boolean announce, PolicyReceipt receipt) {
+        if (plan == offeredPlan) consent.clear();
         Identity now = input.identity();
         orders.sync(now);
-        View view = orders.update(plan, state, detail);
-        if (view == null) return;
+        View view = orders.update(plan, state, detail, receipt);
+        if (view == null) return false;
         AdvisorDispatch.trace(plan, "game", view.state().name());
         if (view.state() == State.APPLIED && plan instanceof ApiPlan card) {
-            YumoAiUi.updatePlanProgress(card, "城策已生效");
+            var result = view.applied();
+            YumoAiUi.updatePlanProgress(card, result == null || result.troops() == null ? "城策已生效"
+                    : result.policy().displayName() + "已生效 · 驻军 " + result.troops() + " 人");
+        } else if (state == State.ACCEPTED && view.state() == State.UNKNOWN && plan instanceof ApiPlan card) {
+            YumoAiUi.updatePlanProgress(card, "结果待核对");
+            show(view.detail());
+            return true;
         }
         if (state == State.WAITING) {
             stop();
@@ -54,7 +73,15 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         } else if (announce && (awaitingPlan == plan || state == State.WITHDRAWN || state == State.FAILED && !input.checkingTurn() && active == null)) {
             stop();
             explain(plan, now, view, "");
+            return view.applied() != null;
         }
+        if (view.applied() != null) show(view.applied().sentence());
+        return view.applied() != null;
+    }
+
+    private static void receiptOnly(Object key, View view) {
+        AdvisorDispatch.trace(key, "game", "receipt_only");
+        if (view.applied() != null) show(view.applied().sentence());
     }
 
     private void explain(Object key, Identity owner, View view, String correction) {
@@ -72,7 +99,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                         if (correction.isEmpty()) {
                             AdvisorDispatch.trace(key, "Qwen", "retry");
                             explain(key, owner, view, truncated ? "用一句话。" : checked.issue());
-                        } else AdvisorDispatch.trace(key, "game", "receipt_only");
+                        } else receiptOnly(key, view);
                         return;
                     }
                     orders.remember(view, checked.text());
@@ -81,11 +108,11 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                     YumoAiUi.refreshChat();
                 }
                 @Override public void onError(String reason) {
-                    if (id == speechId) AdvisorDispatch.trace(key, "game", "receipt_only");
+                    if (id == speechId) receiptOnly(key, view);
                 }
             });
         } catch (RuntimeException unavailable) {
-            AdvisorDispatch.trace(key, "game", "receipt_only");
+            receiptOnly(key, view);
         }
     }
 
@@ -110,6 +137,8 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     void tick() {
         input.tick();
         Identity current = input.identity();
+        consent.check(current, SimClientState.snapshot(), SimClientState.selectedKind(),
+                SimClientState.selectedId(), SimClientState.markedSite());
         orders.sync(current);
         if (active != null && !current(active)) stop();
         if (conversation != null && (current == null || !current.accepts(conversation))) {
@@ -121,6 +150,8 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private void stop() {
         speechId++;
         awaitingPlan = null;
+        consent.clear();
+        offeredPlan = null;
         currentReceipt = null;
         requestedTrend = false;
         active = null;
@@ -132,6 +163,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         stop();
         orders.sync(turn.identity());
         active = turn;
+        uninterrupted = true;
         var entries = YumoAiSession.history().snapshot();
         if (conversation == null || !turn.identity().accepts(conversation) || generation != YumoAiSession.generation()) {
             historyStart = entries.size();
@@ -149,8 +181,10 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     @Override public String control(Control control, Turn turn) {
         var snapshot = turn.snapshot();
+        uninterrupted = false;
+        if (control != Control.ASSENT) consent.clear();
         return switch (control) {
-            case CONFIRM -> AdvisorClient.confirmPending(turn.scope());
+            case CONFIRM, ASSENT -> AdvisorClient.confirmPending(turn, control == Control.ASSENT);
             case CANCEL_SCHEDULED -> AdvisorClient.cancelScheduled(turn.scope());
             case CANCEL -> {
                 stop();
@@ -279,6 +313,13 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private CompletableFuture<Receipt> offer(Turn turn, PlanConfirm.Stashed action) {
         if (!canPropose(turn)) return blocked("安排已过期，未下令。");
         replacePendingOrder();
+        if (TrialConsent.immediate(action) && action instanceof PlanConfirm.SetCityPolicy policy) {
+            var city = turn.snapshot().city(policy.cityIds().getFirst());
+            if (city != null && AdvisorContext.policyOf(city) == policy.policy()) {
+                return CompletableFuture.completedFuture(new Receipt(Result.ADVANCE, PolicyAdvice.name(city)
+                        + "已经在" + policy.policy().displayName() + "，现有驻军 " + city.troops() + " 人。无需再改。"));
+            }
+        }
         return AdvisorClient.offerTrialPlan(turn.scope(), action, turn.snapshot(), () -> canPropose(turn));
     }
 
@@ -287,7 +328,8 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         var snapshot = turn.snapshot();
         var backend = AdvisorClient.orderBackend();
         var topic = bound.intent().argument("topic");
-        int city = bound.cityId();
+        var named = TrialDialogue.namedCities(snapshot.cities(), turn.words());
+        int city = named.size() == 1 ? named.getFirst().id() : bound.cityId();
         if (city == 0 && TrialFocus.pointsToCity(turn.words())) city = turn.binding().cityId();
         if (topic.equals("woodland")) return woodland(turn, false);
         if (topic.equals("trend")) {
@@ -331,13 +373,33 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         YumoAiUi.clearLocalStatus("召回请求已提交，等待回执。");
         YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
         AdvisorDispatch.trace(turn, "game", "receipt");
+        if (uninterrupted && offeredPlan != null && currentReceipt != null && currentReceipt.state() == State.PENDING
+                && turn.photos().isEmpty() && AdvisorClient.pendingAction(offeredPlan, turn.scope())
+                instanceof PlanConfirm.SetCityPolicy policy && TrialConsent.immediate(policy)) {
+            var city = turn.snapshot().city(policy.cityIds().getFirst());
+            if (city != null) {
+                var history = YumoAiSession.history();
+                history.addAssistant(PolicyAdvice.question(city, policy.policy()));
+                consent.asked(turn, offeredPlan, policy, history.snapshot().getLast());
+                YumoAiUi.refreshChat();
+                return;
+            }
+        }
         show(facts);
+        if (currentReceipt == null && facts.endsWith("无需再改。")) return;
         var result = currentReceipt != null ? currentReceipt : new View("本次请求", State.UNKNOWN, facts);
         explain(turn, turn.identity(), result, "");
     }
 
     @Override public void answer(Turn turn, String facts, boolean queried) {
         if (!current(turn)) return;
+        if (!queried && turn.photos().isEmpty() && writesEnabled() && turn.scope().canIssueOrders()) {
+            String clarification = PolicyAdvice.clarification(turn.words());
+            if (!clarification.isEmpty()) {
+                reply(turn, clarification, false);
+                return;
+            }
+        }
         String extra = turn.photos().isEmpty() && queried ? TrialDialogue.limit(facts, 850) : "";
         String context = frozen + (extra.isBlank() ? "" : "\n补充查询，仅在切题时参考。\n" + extra);
         if (!queried && turn.photos().isEmpty()) context += "\n如属下令，当前未获执行许可，原因是“" + TrialDialogue.limit(facts, 120) + "”。若只是聊天或咨询则忽略此条。";
@@ -348,11 +410,17 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
             return;
         }
         int self = turn.scope().polityId();
-        var own = turn.snapshot().cities().stream().filter(c -> c.polityId() == self).toList();
-        int target = turn.binding().cityId();
-        if (target == 0 && own.size() == 1) target = own.getFirst().id();
-        var city = turn.snapshot().city(target);
+        var city = TrialDialogue.subject(turn);
         if (city != null && city.polityId() == self && turn.cityProblem().isEmpty()) {
+            String sortie = TrialDialogue.sortieFacts(city, turn.words());
+            if (!sortie.isEmpty()) {
+                respond(turn, sortie, "");
+                return;
+            }
+            String comparison = TrialDialogue.comparison(city, turn.words());
+            if (!comparison.isEmpty() || PolicyAdvice.asksCurrent(turn.words())) {
+                context += "\n" + TrialDialogue.holdingFacts(city) + comparison;
+            }
             String estimate = TrialDialogue.estimate(city, turn.words());
             if (!estimate.isEmpty()) {
                 respond(turn, context + estimate, "");
@@ -389,7 +457,8 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         if (!current(turn)) return;
         String prior = orders.explanation(view);
         if (prior.isEmpty()) {
-            reply(turn, "这条安排的进度我没说清，请以游戏回执为准。", false);
+            reply(turn, view.applied() != null ? view.applied().sentence()
+                    : "这条安排的进度我没说清，请以游戏回执为准。", false);
             return;
         }
         AdvisorDispatch.trace(turn, "Qwen", "reuse");
@@ -434,9 +503,10 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
             }
         }
         if (!turn.photos().isEmpty()) instruction += "只回答本次照片和问题。区分目测和核实情况，不推断灌溉效率。";
-        var recent = turn.photos().isEmpty() ? orders.recent() : List.<View>of();
+        boolean livePolicy = PolicyAdvice.asksCurrent(turn.words()) || context.contains("只回答守军会不会自己出兵");
+        var recent = turn.photos().isEmpty() && !livePolicy ? orders.recent() : List.<View>of();
         final String checkedMaterial = material;
-        String prompt = TrialDialogue.prompt(turn.photos().isEmpty() && correction.isEmpty() ? previous : "",
+        String prompt = TrialDialogue.prompt(turn.photos().isEmpty() && !livePolicy && correction.isEmpty() ? previous : "",
                 material + "\n本次为只读答复。上次办没办看游戏凭据，不能从本次没有新命令推断。"
                         + TrialReply.history(recent), turn.words());
         long id = ++speechId;
@@ -445,7 +515,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                 @Override public void onDelta(String text) {}
                 @Override public void onDone(String text, boolean truncated) {
                     if (!current(turn) || id != speechId) return;
-                    if (turn.photos().isEmpty() && !recent.equals(orders.recent())) {
+                    if (turn.photos().isEmpty() && !livePolicy && !recent.equals(orders.recent())) {
                         respond(turn, context, "凭据已更新，以新结果为准。");
                         return;
                     }
@@ -458,17 +528,17 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                         if (checked.retry() != null) retryProgress(turn, checked.retry(), recent);
                         else respond(turn, context, issue);
                     } else {
-                        reply(turn, "这次我没核对清楚，暂时不能给你可靠的判断。", false);
+                        reply(turn, TrialDialogue.fallback(turn, "这次我没核对清楚，暂时不能给你可靠的判断。"), false);
                     }
                 }
                 @Override public void onError(String reason) {
                     if (id != speechId) return;
-                    reply(turn, turn.photos().isEmpty() ? AdvisorDispatch.UNAVAILABLE
+                    reply(turn, turn.photos().isEmpty() ? TrialDialogue.fallback(turn, AdvisorDispatch.UNAVAILABLE)
                             : "我这次没能看清照片，不能据此判断。这次没下令。", false);
                 }
             });
         } catch (RuntimeException unavailable) {
-            reply(turn, AdvisorDispatch.UNAVAILABLE, false);
+            reply(turn, TrialDialogue.fallback(turn, AdvisorDispatch.UNAVAILABLE), false);
         }
     }
 }
