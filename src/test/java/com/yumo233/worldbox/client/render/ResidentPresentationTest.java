@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.client.render;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,6 +29,21 @@ class ResidentPresentationTest {
                 assertEquals(17, p.y, 0.0001);
                 assertEquals(-151, p.z, 0.0001);
             }
+        }
+    }
+
+    @Test void nearbyModelKeepsLocalFogDistanceAndWorldProjection() {
+        var eye = new Vec3(420.25, 82.5, -391.75);
+        var pose = new PoseStack();
+        ResidentModels.placeModel(pose, eye, 423.25, 81.5, -387.75);
+        var vertex = pose.last().pose().transformPosition(new Vector3f(0, 1, 0));
+        assertEquals(5f, vertex.length(), 0.0001f);
+        var perspective = new Matrix4f().rotateX(0.3f).rotateY(1.2f).translate(-420.25f, -82.5f, 391.75f);
+        for (var view : new Matrix4f[]{perspective, mapView(420, 82.5f, -392, 0.8f, 0.6f, 1.2f, 31)}) {
+            var expected = view.transformPosition(new Vector3f(423.25f, 82.5f, -387.75f));
+            var local = new Matrix4f();
+            ResidentModels.setModelView(local, view, eye);
+            assertTrue(expected.equals(local.transformPosition(new Vector3f(vertex)), 0.0001f));
         }
     }
 

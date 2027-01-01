@@ -12,6 +12,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -26,6 +27,15 @@ final class ResidentModels {
         level = null;
     }
 
+    // 原版实体着色器在乘视图矩阵前用顶点坐标算雾距。把相机平移移到模型上，保留视图中的倾角和偏移。
+    static void setModelView(Matrix4f target, Matrix4f view, Vec3 eye) {
+        target.set(view).translate((float) eye.x, (float) eye.y, (float) eye.z);
+    }
+
+    static void placeModel(PoseStack pose, Vec3 eye, double x, double y, double z) {
+        pose.translate(x - eye.x, y - eye.y, z - eye.z);
+    }
+
     static int draw(Minecraft mc, Camera camera, Matrix4f view, Matrix4f projection,
                     ResidentSpritePositions.Frame frame, SimSnapshot snapshot, Collection<Integer> drawn) {
         if (mc.level != level) { reset(); level = mc.level; }
@@ -37,7 +47,7 @@ final class ResidentModels {
         var eye = camera.getPosition();
         var stack = RenderSystem.getModelViewStack();
         try (var storage = new ByteBufferBuilder(32768)) {
-            stack.pushMatrix().set(view);
+            setModelView(stack.pushMatrix(), view, eye);
             RenderSystem.applyModelViewMatrix();
             try {
                 var buffers = MultiBufferSource.immediate(storage);
@@ -76,7 +86,7 @@ final class ResidentModels {
                     float yaw = dx == 0 && dz == 0 ? info.id() * 137 % 360 : (float) Math.toDegrees(Math.atan2(-dx, dz));
                     model.yBodyRotO = model.yBodyRot = model.yHeadRotO = model.yHeadRot = yaw;
                     pose.pushPose();
-                    pose.translate(feet.x(), feet.y(), feet.z());
+                    placeModel(pose, eye, feet.x(), feet.y(), feet.z());
                     var renderer = mc.getEntityRenderDispatcher().getRenderer(model);
                     renderer.render(model, yaw, frame.partialTick(), pose, buffers,
                             renderer.getPackedLightCoords(model, frame.partialTick()));
