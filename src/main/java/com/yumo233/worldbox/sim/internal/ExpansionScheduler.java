@@ -44,6 +44,7 @@ final class ExpansionScheduler {
         List<City> candidates = new ArrayList<>(this.state.cities.values());
         for (City city : candidates) {
             if (this.sim.trialFrontier && this.sim.isPlayerPolity(city.polityId)) {
+                considerHomestead(city);
                 continue;
             }
             // 守城档永不自动分城；顺手把之前排进来的分城令也撤掉，免得以后改成扩张时突然补一次旧账。
@@ -84,6 +85,28 @@ final class ExpansionScheduler {
                 this.state.colonyTargets.remove(city.polityId);
             }
         }
+    }
+
+    private void considerHomestead(City city) {
+        int nation = city.polityId;
+        if (city.policy != com.yumo233.worldbox.sim.CityPolicy.EXPAND || state.day - city.foundedDay < 12
+                || (state.day + city.id) % 6 != 0 || sim.homestead == null
+                || state.colonyTargets.containsKey(nation) || state.pendingEliminations.containsKey(nation)
+                || sim.isAtWar(nation) || orderBlocked(nation) != null || dispatchBlocked(city) != null
+                || state.nextArmyId == Integer.MAX_VALUE || state.nextCityId == Integer.MAX_VALUE) return;
+        var raid = sim.activeCreatureRaid();
+        if (raid != null && raid.targetCityId == city.id) return;
+        if (sim.missions.forPolity(nation).stream().anyMatch(m -> !m.state().terminal()
+                && m.type() != com.yumo233.worldbox.sim.Mission.Type.GARRISON_FLOOR)) return;
+        int count = migrantsFrom(city);
+        if (city.food < (long) city.population * SimRules.START_FOOD_DAYS
+                || garrisonAfterMigration(city, count) < Math.max(SimRules.MIN_HOME_GARRISON, sim.missions.floor(city))) return;
+        var idea = Homestead.find(sim, city, count);
+        if (idea == null) return;
+        var order = dispatchColony(idea.site(), idea.leader().id, idea.reason());
+        if (order.success()) sim.frontierNotice(nation, "「" + city.name + "」的" + idea.leader().name
+                + "和乡亲们自发迁居，" + order.population() + " 人带上 " + order.food() + " 粮，"
+                + order.escortStrength() + " 人护送，正往（" + order.x() + "，" + order.z() + "）去。" + idea.reason());
     }
 
     ColonyOrderResult orderMissionExpansion(City city, int x, int z) {
@@ -133,8 +156,9 @@ final class ExpansionScheduler {
             int competingPolityId = explicit && this.sim.trialFrontier ? city.polityId : 0;
             OrderedSite route = this.site.findOrderedSite(List.of(city), preferred.x(), preferred.z(), competingPolityId);
             if (route != null) {
-                this.state.colonyTargets.remove(city.polityId);
-                return dispatchColony(route);
+                var result = dispatchColony(route);
+                if (result.success()) this.state.colonyTargets.remove(city.polityId);
+                return result;
             }
         }
         OrderedSite route = this.site.findAutomaticColonySite(city);
@@ -220,11 +244,11 @@ final class ExpansionScheduler {
         int troops = city.troops - ESCORT_STRENGTH;
         var roster = state.residentsByCity.get(city.id);
         if (roster == null || roster.isEmpty()) return troops;
-        // 派遣从名册尾端迁出居民，然后只把成年居民编入本城守军。
+        // 队员只从平民中选择，已编入守军的成年人不会迁出。
         int remaining = Math.max(1, roster.size() - migrants);
         int local = Math.min(troops, remaining);
         int adults = 0;
-        for (int i = 0; i < remaining && adults < local; i++) {
+        for (int i = 0; i < roster.size() && adults < local; i++) {
             if (!roster.get(i).childAt(state.day)) adults++;
         }
         return adults < local ? (int) Math.min(troops, adults + Math.max(0L, city.tributeDelta)) : troops;
@@ -326,20 +350,25 @@ final class ExpansionScheduler {
     }
 
     private ColonyOrderResult dispatchColony(OrderedSite choice) {
+        return dispatchColony(choice, 0, "");
+    }
+
+    private ColonyOrderResult dispatchColony(OrderedSite choice, int leader, String reason) {
         City mother = choice.source();
         int migrants = migrantsFrom(mother);
         int food = migrants * SimRules.START_FOOD_DAYS;
         int radius = this.site.supplyRange(mother);
+        var passengers = sim.roster.departExpedition(mother.id, migrants, leader);
+        if (passengers.isEmpty()) return ColonyOrderResult.refused("没有足够的居民组成开拓队");
         Army army = new Army(this.state.nextArmyId++, mother.polityId, mother.id, mother.x, mother.z, ESCORT_STRENGTH, 0);
         army.settling = true;
         army.marching = true;
         this.state.armies.put(army.id, army);
         this.state.colonyExpeditions.put(army.id, new ColonyExpedition(mother.x, mother.z, radius,
-                choice.x(), choice.z(), migrants, food, false, radius, choice.route()));
-        int previousPopulation = mother.population;
+                choice.x(), choice.z(), migrants, food, false, radius, choice.route(), passengers, leader != 0, reason));
+        int previousPopulation = mother.population + migrants;
         mother.food -= food;
         mother.troops -= ESCORT_STRENGTH;
-        this.sim.removeResidents(mother.id, migrants, "开拓迁出");
         this.state.cityTrends.expansion(mother);
         refreshAfterPopulationChange(mother, previousPopulation);
         this.state.lastExpandDay.put(mother.id, this.state.day);
@@ -547,9 +576,11 @@ final class ExpansionScheduler {
             return;
         }
         if (expedition.returning) {
-            if (hasResidentIds(expedition.population)) {
+            if (!expedition.residents.isEmpty() || hasResidentIds(expedition.population)) {
                 int previousPopulation = home.population;
-                this.sim.addResidents(home.id, expedition.population);
+                this.sim.roster.settleExpedition(home, expedition);
+                if (expedition.autonomous) sim.frontierNotice(army.polityId,
+                        expedition.residents.getFirst().name + "带着迁居的乡亲回到了「" + home.name + "」。");
                 this.state.cityTrends.expansion(home);
                 home.food = (int) Math.min((long) home.food + expedition.food, Integer.MAX_VALUE);
                 home.troops += army.strength;
@@ -562,7 +593,7 @@ final class ExpansionScheduler {
             return;
         }
         if (this.state.ending != null || this.state.pendingEliminations.containsKey(army.polityId)
-                || this.state.cities.size() >= maxCities() || !canAllocateCity(expedition.population)) {
+                || this.state.cities.size() >= maxCities() || !canAllocateCity(expedition.residents.isEmpty() ? expedition.population : 0)) {
             turnColonyBack(army, expedition);
             return;
         }
@@ -586,6 +617,9 @@ final class ExpansionScheduler {
         this.state.cityTrends.expansion(city);
         this.state.growthQueue.add(new CityGrowth(cityId, 0, city.population, 0, city.tier));
         this.state.lastExpansionChoice = ColonyChoice.COLONY;
+        if (expedition.autonomous) sim.frontierNotice(city.polityId,
+                "「" + home.name + "」的" + expedition.residents.getFirst().name + "一行 " + expedition.population
+                        + " 人在（" + city.x + "，" + city.z + "）建起了「" + city.name + "」。" + expedition.reason);
         this.sim.missions.expeditionLanded(army.id, city);
         finishColony(army);
     }

@@ -114,7 +114,7 @@ public final class ConstructionWorkerGameTest {
             miner.setCityId(city.id);
             miner.setResidentId(501);
             miner.setPos(256, 75, 256);
-            GatherTrip trip = new GatherTrip(miner, GatherTrip.Kind.ORE, site, foot, before, level.getGameTime());
+            GatherTrip trip = new GatherTrip(miner, GatherTrip.Kind.ORE, site, foot, before, level.getGameTime(), false);
             for (int i = 0; i < 60; i++) trip.advance(level, city, 1);
             helper.assertTrue(miner.getMainHandItem().is(net.minecraft.world.item.Items.STONE_PICKAXE)
                     && level.getBlockState(site) == before && city.coal + city.iron + city.diamond == 0,
@@ -132,8 +132,21 @@ public final class ConstructionWorkerGameTest {
             helper.assertTrue(tree != null, "原生森林应有能采伐的树");
             var stand = HarvestSite.approach(level, tree, origin);
             int wood = city.wood;
-            var chop = new GatherTrip(miner, GatherTrip.Kind.WOOD, tree, stand, level.getBlockState(tree), level.getGameTime());
+            var trunk = level.getBlockState(tree);
+            var chop = new GatherTrip(miner, GatherTrip.Kind.WOOD, tree, stand, trunk, level.getGameTime(), true);
+            miner.setPos(stand.getX() + 4.5, stand.getY(), stand.getZ() + 0.5);
+            for (int i = 0; i < 40; i++) chop.advance(level, city, 1);
+            helper.assertTrue(city.wood == wood && level.getBlockState(tree) == trunk
+                    && miner.simTargetX() == stand.getX() + 0.5 && miner.simTargetZ() == stand.getZ() + 0.5,
+                    "为住房备木的居民应先走到树边，赶路时保留树和库存");
             miner.setPos(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+            city.wood = 4096;
+            var fullStock = new GatherTrip(miner, GatherTrip.Kind.WOOD, tree, stand, trunk, level.getGameTime(), true);
+            for (int i = 0; i < 39; i++) fullStock.advance(level, city, 1);
+            helper.assertTrue(fullStock.advance(level, city, 1) == GatherTrip.Result.FAILED
+                    && city.wood == 4096 && level.getBlockState(tree) == trunk, "库存满时保留原树");
+            fullStock.release();
+            city.wood = wood;
             for (int i = 0; i < 39; i++) chop.advance(level, city, 1);
             helper.assertTrue(city.wood == wood && miner.getMainHandItem().is(net.minecraft.world.item.Items.STONE_AXE), "挥斧时不预付木料");
             helper.assertTrue(chop.advance(level, city, 1) == GatherTrip.Result.COLLECTED

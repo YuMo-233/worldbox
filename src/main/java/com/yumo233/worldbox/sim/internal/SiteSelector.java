@@ -580,7 +580,9 @@ final class SiteSelector {
             polity.capitalCityId = id;
         }
         // 建城即有人：名册一次性落位，之后的出生 / 死亡都走 addResidents / removeResidents
-        this.sim.addResidents(id, pop);
+        ColonyExpedition arrivals = state.colonyExpeditions.get(expeditionArmyId);
+        if (arrivals == null) this.sim.addResidents(id, pop);
+        else this.sim.roster.settleExpedition(city, arrivals);
         // item 97：建城（含自动分城）都在这儿记账，事件顺序 = 建城顺序
         if (expeditionArmyId > 0) {
             this.sim.emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,

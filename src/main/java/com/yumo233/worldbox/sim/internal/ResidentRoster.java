@@ -311,18 +311,18 @@ final class ResidentRoster {
             missingByCity.put(city.id(), Math.max(1, city.population()));
         }
         int maxId = 0;
+        var usedIds = new HashSet<Integer>();
         if (state.dataVersion >= SimStateRecord.RESIDENT_VERSION && state.residents != null) {
-            var usedIds = new HashSet<Integer>();
             for (SimStateRecord.ResidentRecord record : state.residents) {
-                int id = record.id();
-                if (id <= 0 || id == Integer.MAX_VALUE) {
-                    throw new IllegalArgumentException("居民编号超出范围：" + id);
-                }
-                if (!usedIds.add(id)) {
-                    throw new IllegalArgumentException("居民编号重复：" + id);
-                }
-                maxId = Math.max(maxId, id);
+                maxId = Math.max(maxId, checkedId(record.id(), usedIds));
                 missingByCity.computeIfPresent(record.cityId(), (cityId, missing) -> missing - 1);
+            }
+        }
+        if (state.dataVersion >= SimStateRecord.COLONY_RESIDENT_VERSION) {
+            for (SimStateRecord.ColonyExpeditionRecord expedition : state.colonyExpeditions) {
+                for (SimStateRecord.ResidentRecord record : expedition.residents()) {
+                    maxId = Math.max(maxId, checkedId(record.id(), usedIds));
+                }
             }
         }
         int savedNextId = state.dataVersion >= SimStateRecord.RESIDENT_CURSOR_VERSION ? state.nextResidentId : 1;
@@ -337,6 +337,16 @@ final class ResidentRoster {
         return nextId;
     }
 
+    private static int checkedId(int id, HashSet<Integer> usedIds) {
+        if (id <= 0 || id == Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("居民编号超出范围：" + id);
+        }
+        if (!usedIds.add(id)) {
+            throw new IllegalArgumentException("居民编号重复：" + id);
+        }
+        return id;
+    }
+
     /** 灌居民名册。丢弃未知城的记录，缺少居民的城市按人口补齐。 */
     void restoreResidents(SimStateRecord state) {
         boolean hasBlock = state.dataVersion >= SimStateRecord.RESIDENT_VERSION;
@@ -345,12 +355,7 @@ final class ResidentRoster {
                 if (!this.state.cities.containsKey(record.cityId())) {
                     continue; // 城没了的孤儿记录：名册里挂一个没人认领的城没有意义
                 }
-                Resident resident = new Resident(record.id(), record.cityId(), record.name(),
-                        ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay(),
-                        ResidentAppearance.decode(record.appearanceCode(), record.id()));
-                resident.parentA = record.parentA();
-                resident.parentB = record.parentB();
-                resident.lastBirthDay = record.lastBirthDay();
+                Resident resident = restoreResident(record);
                 resident.assignJob(this.state.day, this.state.cities.get(record.cityId()).tier);
                 this.state.residentsByCity.computeIfAbsent(record.cityId(), id -> new ArrayList<>()).add(resident);
             }
@@ -364,6 +369,16 @@ final class ResidentRoster {
             }
             syncPopulation(city.id);
         }
+    }
+
+    static Resident restoreResident(SimStateRecord.ResidentRecord record) {
+        Resident resident = new Resident(record.id(), record.cityId(), record.name(),
+                ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay(),
+                ResidentAppearance.decode(record.appearanceCode(), record.id()));
+        resident.parentA = record.parentA();
+        resident.parentB = record.parentB();
+        resident.lastBirthDay = record.lastBirthDay();
+        return resident;
     }
 
     /** 按人数补齐一座城的空名册（旧档迁移用）。名字用 0 起的城内序号算，生日取 {@code day - (序号 % 20)}。 */
@@ -477,6 +492,70 @@ final class ResidentRoster {
             if ("被野兽咬死".equals(reason)) this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BEAST_LOSS);
         }
         syncPopulation(cityId);
+    }
+
+    /** 先凑齐队员再迁出，发起人及其近亲优先占名额。 */
+    List<Resident> departExpedition(int cityId, int count, int initiatorId) {
+        City city = state.cities.get(cityId);
+        List<Resident> roster = state.residentsByCity.get(cityId);
+        if (city == null || roster == null || count <= 0 || count > roster.size() - Math.max(1, city.troops)) {
+            return List.of();
+        }
+        Resident initiator = null;
+        List<Resident> candidates = new ArrayList<>();
+        List<Resident> byId = inIdOrder(roster);
+        for (int i = byId.size() - 1; i >= 0; i--) {
+            Resident person = byId.get(i);
+            if (person.duty == ResidentDuty.CITIZEN && person.hazardHealth > 0) {
+                candidates.add(person);
+                if (person.id == initiatorId) initiator = person;
+            }
+        }
+        if (initiatorId != 0 && (initiator == null || initiator.childAt(state.day))) return List.of();
+
+        var departing = new HashSet<Resident>();
+        List<Resident> passengers = new ArrayList<>(count);
+        if (initiator != null) {
+            passengers.add(initiator);
+            departing.add(initiator);
+            var coParents = new HashSet<Integer>();
+            for (Resident person : roster) {
+                if (person.parentA == initiatorId) coParents.add(person.parentB);
+                if (person.parentB == initiatorId) coParents.add(person.parentA);
+            }
+            for (Resident person : candidates) {
+                if (passengers.size() == count) break;
+                if ((related(initiator, person) || coParents.contains(person.id)) && departing.add(person)) {
+                    passengers.add(person);
+                }
+            }
+        }
+        for (Resident person : candidates) {
+            if (passengers.size() == count) break;
+            if (!person.childAt(state.day) && departing.add(person)) passengers.add(person);
+        }
+        if (passengers.size() != count) return List.of();
+        roster.removeAll(departing);
+        state.nearby.invalidateResidentSample();
+        syncPopulation(cityId);
+        return List.copyOf(passengers);
+    }
+
+    /** 老档的开拓队只有人数，落户时按原规则补发编号。 */
+    void settleExpedition(City city, ColonyExpedition expedition) {
+        if (expedition.residents.isEmpty()) {
+            addResidents(city.id, expedition.population);
+            return;
+        }
+        List<Resident> roster = state.residentsByCity.computeIfAbsent(city.id, id -> new ArrayList<>());
+        for (Resident passenger : expedition.residents) {
+            Resident resident = withCity(passenger, city.id);
+            resident.assignJob(state.day, city.tier);
+            roster.add(resident);
+        }
+        roster.sort(BY_ID);
+        state.nearby.invalidateResidentSample();
+        syncPopulation(city.id);
     }
 
     /**

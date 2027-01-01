@@ -17,10 +17,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 
 /** 近景真实施工的短时工人协调器。远景没有合适的已激活居民时直接放行施工。 */
 public final class ConstructionCrew {
@@ -58,7 +58,7 @@ public final class ConstructionCrew {
             assignment = null;
         }
         if (assignment == null) {
-            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0, ResidentJob.BUILDER);
+            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0, false, ResidentJob.BUILDER);
             if (worker == null) {
                 // 邻栋或采集占用了唯一居民时，等待空闲，不让方块自行冒出来。
                 return serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
@@ -135,8 +135,16 @@ public final class ConstructionCrew {
         if (g.lastTick == now) return false;
         g.lastTick = now;
         boolean urgent = city.wood < woodCost || city.stone < stoneCost;
+        boolean housingWood = needsHousingWood(city.wood, woodCost, stoneCost);
+        boolean newHousingNeed = housingWood && !g.housingWood;
+        g.housingWood = housingWood;
+        if (newHousingNeed) g.preferHousingWood = true;
+        if (g.trip != null && ((newHousingNeed && !g.urgent) || (g.trip.housingWood && !housingWood))) {
+            g.trip.release();
+            g.trip = null;
+        }
         if (g.trip == null) {
-            if (now < g.retry && !(urgent && !g.urgent)) return false;
+            if (now < g.retry && !newHousingNeed && !(urgent && !g.urgent)) return false;
             g.urgent = urgent;
             g.retry = now + HARVEST_RETRY_TICKS;
             List<SimControl.Point> centers = EntityActivation.centers(level);
@@ -150,11 +158,11 @@ public final class ConstructionCrew {
             BlockPos from = new BlockPos(city.x, center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1, city.z);
             boolean wood = city.wood < (urgent ? woodCost : 12);
             boolean stone = city.stone < (urgent ? stoneCost : 6);
-            GatherTrip.Kind kind;
-            if (!urgent && ((!wood && !stone) || g.turn % 3 == 2)) kind = GatherTrip.Kind.ORE;
-            else kind = wood && (!stone || g.turn % 2 == 0) ? GatherTrip.Kind.WOOD : GatherTrip.Kind.STONE;
+            GatherTrip.Kind kind = gatherKind(wood, stone, urgent, g.turn, housingWood && g.preferHousingWood);
+            boolean woodForHome = housingWood && kind == GatherTrip.Kind.WOOD;
             ResidentJob preferred = kind == GatherTrip.Kind.WOOD ? ResidentJob.WOODCUTTER : ResidentJob.MINER;
-            AbstractResident worker = local ? findWorker(level, city.id, from, centers, state, false, preferred) : null;
+            AbstractResident worker = local
+                    ? findWorker(level, city.id, from, centers, state, false, woodForHome, preferred) : null;
             if (local && worker == null) {
                 if (!urgent || state.workers.keySet().stream().anyMatch(job -> job.cityId == city.id)) return false;
                 if (com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
@@ -163,18 +171,19 @@ public final class ConstructionCrew {
             if (state.lastSurvey == now) { g.retry = now + 1; return false; }
             state.lastSurvey = now;
             g.turn++;
+            if (woodForHome) g.preferHousingWood = false;
             BlockPos site = kind == GatherTrip.Kind.ORE ? HarvestSite.findOre(level, city, from, g.avoid)
                     : HarvestSite.findMaterial(level, city, kind == GatherTrip.Kind.WOOD, from, g.avoid);
             g.avoid = null;
             if (site == null) { g.retry = now + (urgent ? 40 : 180); return false; }
             if (!local && !centers.isEmpty() && near(centers, site.getX(), site.getZ())
                     && com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) {
-                worker = findWorker(level, city.id, site, centers, state, false, preferred);
+                worker = findWorker(level, city.id, site, centers, state, false, woodForHome, preferred);
                 if (worker == null) return false;
             }
             BlockPos foot = HarvestSite.approach(level, site, worker == null ? from : worker.blockPosition());
             if (foot == null) return false;
-            g.trip = new GatherTrip(worker, kind, site, foot, level.getBlockState(site), now);
+            g.trip = new GatherTrip(worker, kind, site, foot, level.getBlockState(site), now, woodForHome);
         }
         GatherTrip.Result result = g.trip.advance(level, city, day);
         if (result == GatherTrip.Result.WORKING) return false;
@@ -183,6 +192,17 @@ public final class ConstructionCrew {
         g.trip = null;
         g.retry = now + (urgent ? 16 : 120);
         return result == GatherTrip.Result.COLLECTED;
+    }
+
+    static boolean needsHousingWood(int storedWood, int woodCost, int stoneCost) {
+        // 建造器传来当前缺料阶段的完整成本。大城在整地时也会先传住宅成本。
+        CityBuilder.Stage house = CityBuilder.Stage.HOUSE;
+        return storedWood < woodCost && woodCost == house.woodCost && stoneCost == house.stoneCost;
+    }
+
+    static GatherTrip.Kind gatherKind(boolean wood, boolean stone, boolean urgent, int turn, boolean preferHousingWood) {
+        if (!urgent && ((!wood && !stone) || turn % 3 == 2)) return GatherTrip.Kind.ORE;
+        return wood && (preferHousingWood || !stone || turn % 2 == 0) ? GatherTrip.Kind.WOOD : GatherTrip.Kind.STONE;
     }
 
     static boolean stepAside(ServerLevel level, AbstractResident resident) {
@@ -219,9 +239,12 @@ public final class ConstructionCrew {
     }
 
     private static AbstractResident findWorker(ServerLevel level, int cityId, BlockPos target,
-                                               List<SimControl.Point> centers, ServerState serverState, boolean housing, ResidentJob preferred) {
-        var plan = housing ? CityBuilder.planOf(level.getServer(), cityId) : null;
+                                               List<SimControl.Point> centers, ServerState serverState,
+                                               boolean buildingHome, boolean gatheringForHome, ResidentJob preferred) {
+        var plan = buildingHome || gatheringForHome ? CityBuilder.planOf(level.getServer(), cityId) : null;
+        Map<CityLayout.House, Boolean> unfinished = new HashMap<>();
         AbstractResident best = null;
+        boolean bestNeedsHome = false;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
             if (!available(resident, level, cityId, centers) || inUse(resident, serverState)) {
@@ -230,15 +253,33 @@ public final class ConstructionCrew {
             double distance = resident.distanceToSqr(target.getX() + 0.5d, resident.getY(), target.getZ() + 0.5d);
             if (resident.getJob() == preferred) distance -= 32768;
             var home = homeOf(plan, resident.getResidentId());
-            if (home != null && target.getX() >= home.minX() && target.getX() <= home.maxX()
+            boolean needsHome = gatheringForHome && home != null
+                    && unfinished.computeIfAbsent(home, house -> hasMissingHomeWall(level, plan, house));
+            if (buildingHome && home != null && target.getX() >= home.minX() && target.getX() <= home.maxX()
                     && target.getZ() >= home.minZ() && target.getZ() <= home.maxZ()) distance -= 65536;
             if (preferred == ResidentJob.BUILDER && resident.getResidentId() == serverState.lastBuilder.getOrDefault(cityId, -1)) distance += 65536;
-            if (distance < bestDistance) {
+            if ((needsHome && !bestNeedsHome) || (needsHome == bestNeedsHome && distance < bestDistance)) {
+                bestNeedsHome = needsHome;
                 bestDistance = distance;
                 best = resident;
             }
         }
         return best;
+    }
+
+    private static boolean hasMissingHomeWall(ServerLevel level, CityLayout.Plan plan, CityLayout.House home) {
+        int y = home.floorY() + 1;
+        // 检查规划中的临街一面，帐篷和没有放门的住宅模板也适用。
+        boolean alongX = home.doorFacing().getStepZ() != 0;
+        for (int i = 0; i < home.size(); i++) {
+            int x = alongX ? home.minX() + i : home.doorX();
+            int z = alongX ? home.doorZ() : home.minZ() + i;
+            BlockState expected = plan.at(x, y, z);
+            if (expected == null || expected.isAir()) continue;
+            LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk != null && !chunk.getBlockState(new BlockPos(x, y, z)).is(expected.getBlock())) return true;
+        }
+        return false;
     }
 
     // 住户与回家路线使用同一套分配，房屋数量变化时重新分配。
@@ -361,6 +402,8 @@ public final class ConstructionCrew {
         long retry;
         int turn;
         boolean urgent;
+        boolean housingWood;
+        boolean preferHousingWood;
         BlockPos avoid;
         GatherTrip trip;
     }

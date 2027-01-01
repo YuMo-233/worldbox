@@ -13,19 +13,24 @@ import net.minecraft.world.level.block.state.BlockState;
 final class GatherTrip {
     enum Kind { WOOD, STONE, ORE }
     enum Result { WORKING, COLLECTED, FAILED }
+    private static final int MATERIAL_CAPACITY = 4096;
+
     final AbstractResident worker;
     final Kind kind;
     final BlockPos site;
     final BlockPos foot;
+    final boolean housingWood;
     private final BlockState expected;
     private final long started;
     private int strokes;
 
-    GatherTrip(AbstractResident worker, Kind kind, BlockPos site, BlockPos foot, BlockState expected, long now) {
+    GatherTrip(AbstractResident worker, Kind kind, BlockPos site, BlockPos foot, BlockState expected, long now,
+               boolean housingWood) {
         this.worker = worker;
         this.kind = kind;
         this.site = site;
         this.foot = foot;
+        this.housingWood = housingWood;
         this.expected = expected;
         this.started = now;
     }
@@ -52,12 +57,14 @@ final class GatherTrip {
             }
             if (++strokes < (kind == Kind.WOOD ? 40 : 50)) return Result.WORKING;
         }
+        if ((kind == Kind.WOOD && city.wood >= MATERIAL_CAPACITY)
+                || (kind == Kind.STONE && city.stone >= MATERIAL_CAPACITY)) return Result.FAILED;
         int amount = kind == Kind.ORE ? HarvestSite.mine(level, city, site, expected)
                 : HarvestSite.take(level, city, kind == Kind.WOOD, site);
         if (amount <= 0) return Result.FAILED;
         switch (kind) {
-            case WOOD -> city.wood = Math.min(4096, city.wood + amount);
-            case STONE -> city.stone = Math.min(4096, city.stone + amount);
+            case WOOD -> city.wood = Math.min(MATERIAL_CAPACITY, city.wood + amount);
+            case STONE -> city.stone = Math.min(MATERIAL_CAPACITY, city.stone + amount);
             case ORE -> {
                 if (expected.is(Blocks.COAL_ORE)) city.coal++;
                 else if (expected.is(Blocks.IRON_ORE)) city.iron++;

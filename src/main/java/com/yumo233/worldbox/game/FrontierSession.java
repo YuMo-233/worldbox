@@ -13,8 +13,19 @@ final class FrontierSession {
     private final Map<ServerPlayer, Integer> prompted = new IdentityHashMap<>();
     private long previous = -1;
 
-    void open(MinecraftServer server, SandboxSim sim) {
+    private void configure(MinecraftServer server, SandboxSim sim) {
         sim.setTrialFrontier(true);
+        var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+        if (level == null) {
+            sim.setHomesteadCheck(null);
+            return;
+        }
+        sim.setHomesteadCheck((x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
+                .homesteadSuitable(level, sim, x, z, people));
+    }
+
+    void open(MinecraftServer server, SandboxSim sim) {
+        configure(server, sim);
         for (ServerPlayer player : GameService.participants(server)) {
             if (!GameService.trialCommander(player)) continue;
             int nation = sim.playerPolityId(player.getUUID().toString());
@@ -42,7 +53,7 @@ final class FrontierSession {
     }
 
     void tick(MinecraftServer server, SandboxSim sim) {
-        sim.setTrialFrontier(true); // 从存档恢复时不会再走开局流程。
+        configure(server, sim); // 从存档恢复时不会再走开局流程。
         boolean paused = sim.speed() == 0 || server.tickRateManager().isFrozen();
         sim.advanceFrontier(elapsed(net.minecraft.Util.getMillis(), paused));
         var notices = sim.drainFrontierNotices();

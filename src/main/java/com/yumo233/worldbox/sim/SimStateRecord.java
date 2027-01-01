@@ -63,13 +63,16 @@ public final class SimStateRecord {
      *   <li>v22：开拓队保存剩余等待毫秒与已预警的王国。旧档按正常行军、未预警读取。</li>
      *   <li>v23：档尾追加委托与野外小队回报。</li>
      *   <li>v24：档尾追加近 30 个模拟日的城市账目。旧档从下一次日结开始记录。</li>
+     *   <li>v27：开拓队保存迁出居民的身份、发起方式和原因。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 26;
+    public static final int DATA_VERSION = 27;
+    public static final int COLONY_RESIDENT_VERSION = 27;
+    private static final int MAX_COLONY_REASON_BYTES = 1024;
     private static final int TRIAL_CLOCK_VERSION = 26;
     public int trialTime = -1;
     public static final int FOOD_DELIVERY_VERSION = 25;
@@ -231,10 +234,23 @@ public final class SimStateRecord {
     public record ExpansionDayRecord(int cityId, long day, boolean newColony) {}
     public record ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
                                          int population, int food, boolean returning, int remainingSteps,
-                                         long waitMillis, List<Integer> warnedPolities) {
+                                         long waitMillis, List<Integer> warnedPolities,
+                                         List<ResidentRecord> residents, boolean autonomous, String reason) {
         public ColonyExpeditionRecord {
             warnedPolities = warnedPolities == null ? List.of() : warnedPolities.stream()
                     .filter(id -> id != null && id > 0).distinct().sorted().toList();
+            residents = List.copyOf(residents);
+            reason = reason == null ? "" : reason;
+            if ((autonomous || !residents.isEmpty()) && residents.size() != population) {
+                throw new IllegalArgumentException("开拓队队员数量与迁出人口不符");
+            }
+        }
+
+        public ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
+                                      int population, int food, boolean returning, int remainingSteps,
+                                      long waitMillis, List<Integer> warnedPolities) {
+            this(armyId, homeX, homeZ, radius, x, z, population, food, returning, remainingSteps,
+                    waitMillis, warnedPolities, List.of(), false, "");
         }
 
         public ColonyExpeditionRecord(int armyId, int homeX, int homeZ, int radius, int x, int z,
@@ -593,20 +609,7 @@ public final class SimStateRecord {
                 List<ResidentRecord> people = residents == null ? List.of() : residents;
                 writeVarInt(out, people.size());
                 for (ResidentRecord resident : people) {
-                    out.writeInt(resident.id());
-                    out.writeInt(resident.cityId());
-                    writeString(out, resident.name(), MAX_RESIDENT_NAME_BYTES);
-                    out.writeByte(resident.dutyOrdinal());
-                    writeVarLong(out, resident.bornDay());
-                    if (dataVersion >= RESIDENT_FAMILY_VERSION) {
-                        writeVarInt(out, resident.parentA());
-                        writeVarInt(out, resident.parentB());
-                        // 偏移一天，让“从未生育”也只占一个字节。
-                        writeVarLong(out, resident.lastBirthDay() + 1L);
-                    }
-                    if (dataVersion >= RESIDENT_APPEARANCE_VERSION) {
-                        out.writeByte(resident.appearanceCode());
-                    }
+                    writeResident(out, resident, dataVersion);
                 }
             }
 
@@ -1102,6 +1105,14 @@ public final class SimStateRecord {
                     out.writeInt(polityId);
                 }
             }
+            if (dataVersion >= COLONY_RESIDENT_VERSION) {
+                out.writeBoolean(expedition.autonomous());
+                writeString(out, expedition.reason(), MAX_COLONY_REASON_BYTES);
+                out.writeInt(expedition.residents().size());
+                for (ResidentRecord resident : expedition.residents()) {
+                    writeResident(out, resident, dataVersion);
+                }
+            }
         }
     }
 
@@ -1123,12 +1134,16 @@ public final class SimStateRecord {
             state.expansionDays.add(new ExpansionDayRecord(in.readInt(), in.readLong(), in.readBoolean()));
         }
         int expeditions = readCount(in, MAX_ARMIES, "开拓队");
+        int residentBudget = MAX_RESIDENTS;
         for (int i = 0; i < expeditions; i++) {
-            state.colonyExpeditions.add(readColonyExpedition(in, state.dataVersion));
+            ColonyExpeditionRecord expedition = readColonyExpedition(in, state.dataVersion, residentBudget);
+            residentBudget -= expedition.residents().size();
+            state.colonyExpeditions.add(expedition);
         }
     }
 
-    private static ColonyExpeditionRecord readColonyExpedition(DataInputStream in, int dataVersion) throws IOException {
+    private static ColonyExpeditionRecord readColonyExpedition(DataInputStream in, int dataVersion, int residentBudget)
+            throws IOException {
         int armyId = in.readInt();
         int homeX = in.readInt();
         int homeZ = in.readInt();
@@ -1149,8 +1164,22 @@ public final class SimStateRecord {
         for (int i = 0; i < warnedCount; i++) {
             warnedPolities.add(in.readInt());
         }
+        if (dataVersion < COLONY_RESIDENT_VERSION) {
+            return new ColonyExpeditionRecord(armyId, homeX, homeZ, radius, siteX, siteZ, population, food,
+                    returning, remainingSteps, waitMillis, warnedPolities);
+        }
+        boolean autonomous = in.readBoolean();
+        String reason = readString(in, MAX_COLONY_REASON_BYTES);
+        int residentCount = readCount(in, residentBudget, "在途居民");
+        if ((autonomous || residentCount != 0) && residentCount != population) {
+            throw new IllegalArgumentException("开拓队队员数量与迁出人口不符");
+        }
+        List<ResidentRecord> residents = new ArrayList<>(residentCount);
+        for (int i = 0; i < residentCount; i++) {
+            residents.add(readResident(in, dataVersion));
+        }
         return new ColonyExpeditionRecord(armyId, homeX, homeZ, radius, siteX, siteZ, population, food,
-                returning, remainingSteps, waitMillis, warnedPolities);
+                returning, remainingSteps, waitMillis, warnedPolities, residents, autonomous, reason);
     }
 
     private static void readDiplomacy(DataInputStream in, SimStateRecord state) throws IOException {
@@ -1243,25 +1272,42 @@ public final class SimStateRecord {
             throw new IllegalArgumentException("居民数量不合法：" + count);
         }
         state.residents = new ArrayList<>(Math.min(count, 4096));
-        boolean hasFamily = state.dataVersion >= RESIDENT_FAMILY_VERSION;
-        boolean hasAppearance = state.dataVersion >= RESIDENT_APPEARANCE_VERSION;
         for (int i = 0; i < count; i++) {
-            int id = in.readInt();
-            int cityId = in.readInt();
-            String name = readString(in, MAX_RESIDENT_NAME_BYTES);
-            int dutyOrdinal = in.readUnsignedByte();
-            long bornDay = readVarLong(in);
-            if (hasFamily) {
-                int parentA = readVarInt(in);
-                int parentB = readVarInt(in);
-                long lastBirthDay = readVarLong(in) - 1L;
-                int appearanceCode = hasAppearance ? in.readUnsignedByte() : 0;
-                state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay,
-                        parentA, parentB, lastBirthDay, appearanceCode));
-            } else {
-                state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
-            }
+            state.residents.add(readResident(in, state.dataVersion));
         }
+    }
+
+    private static void writeResident(DataOutputStream out, ResidentRecord resident, int dataVersion) throws IOException {
+        out.writeInt(resident.id());
+        out.writeInt(resident.cityId());
+        writeString(out, resident.name(), MAX_RESIDENT_NAME_BYTES);
+        out.writeByte(resident.dutyOrdinal());
+        writeVarLong(out, resident.bornDay());
+        if (dataVersion >= RESIDENT_FAMILY_VERSION) {
+            writeVarInt(out, resident.parentA());
+            writeVarInt(out, resident.parentB());
+            // 偏移一天，让“从未生育”也只占一个字节。
+            writeVarLong(out, resident.lastBirthDay() + 1L);
+        }
+        if (dataVersion >= RESIDENT_APPEARANCE_VERSION) {
+            out.writeByte(resident.appearanceCode());
+        }
+    }
+
+    private static ResidentRecord readResident(DataInputStream in, int dataVersion) throws IOException {
+        int id = in.readInt();
+        int cityId = in.readInt();
+        String name = readString(in, MAX_RESIDENT_NAME_BYTES);
+        int dutyOrdinal = in.readUnsignedByte();
+        long bornDay = readVarLong(in);
+        if (dataVersion < RESIDENT_FAMILY_VERSION) {
+            return new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay);
+        }
+        int parentA = readVarInt(in);
+        int parentB = readVarInt(in);
+        long lastBirthDay = readVarLong(in) - 1L;
+        int appearanceCode = dataVersion >= RESIDENT_APPEARANCE_VERSION ? in.readUnsignedByte() : 0;
+        return new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay, parentA, parentB, lastBirthDay, appearanceCode);
     }
 
     /** 读 v7 才有的野兽块。v2~v5 的流里没有这一段，留空即可。 */

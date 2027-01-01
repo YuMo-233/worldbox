@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.Resident;
+
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.List;
@@ -16,6 +18,9 @@ final class ColonyExpedition {
     int siteZ;
     final int population;
     final int food;
+    final List<Resident> residents;
+    final boolean autonomous;
+    final String reason;
     final Set<Integer> warnedPolities = new HashSet<>();
     boolean returning;
     int remainingSteps;
@@ -24,6 +29,13 @@ final class ColonyExpedition {
 
     ColonyExpedition(int homeX, int homeZ, int radius, int siteX, int siteZ, int population, int food,
                      boolean returning, int remainingSteps, List<SiteSelector.Point> route) {
+        this(homeX, homeZ, radius, siteX, siteZ, population, food, returning, remainingSteps, route,
+                List.of(), false, "");
+    }
+
+    ColonyExpedition(int homeX, int homeZ, int radius, int siteX, int siteZ, int population, int food,
+                     boolean returning, int remainingSteps, List<SiteSelector.Point> route,
+                     List<Resident> residents, boolean autonomous, String reason) {
         this.homeX = homeX;
         this.homeZ = homeZ;
         this.radius = radius;
@@ -31,6 +43,9 @@ final class ColonyExpedition {
         this.siteZ = siteZ;
         this.population = population;
         this.food = food;
+        this.residents = List.copyOf(residents);
+        this.autonomous = autonomous;
+        this.reason = reason == null ? "" : reason;
         this.returning = returning;
         this.remainingSteps = remainingSteps;
         this.route = route == null ? null : new ArrayDeque<>(route);

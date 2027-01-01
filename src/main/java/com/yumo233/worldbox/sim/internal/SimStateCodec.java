@@ -271,6 +271,7 @@ final class SimStateCodec {
             }
         }
         boolean hasFrontierState = saved.dataVersion >= SimStateRecord.FRONTIER_EXPEDITION_VERSION;
+        boolean hasResidentIdentity = saved.dataVersion >= SimStateRecord.COLONY_RESIDENT_VERSION;
         for (SimStateRecord.ColonyExpeditionRecord expedition : saved.colonyExpeditions) {
             Army army = this.state.armies.get(expedition.armyId());
             City home = army == null ? null : this.state.cities.get(army.homeCityId);
@@ -288,9 +289,12 @@ final class SimStateCodec {
                     continue;
                 }
                 // 目的地可能刚被建城或被另一支队伍选中，是否改道由运行时处理。
+                List<Resident> residents = hasResidentIdentity
+                        ? expedition.residents().stream().map(ResidentRoster::restoreResident).toList() : List.of();
                 ColonyExpedition restored = new ColonyExpedition(expedition.homeX(), expedition.homeZ(),
                         expedition.radius(), expedition.x(), expedition.z(), expedition.population(), expedition.food(),
-                        expedition.returning(), expedition.remainingSteps(), null);
+                        expedition.returning(), expedition.remainingSteps(), null, residents,
+                        hasResidentIdentity && expedition.autonomous(), hasResidentIdentity ? expedition.reason() : "");
                 if (hasFrontierState) {
                     if (!restored.returning) {
                         restored.waitMillis = Math.clamp(expedition.waitMillis(), 0L, ColonyExpedition.MAX_WAIT_MILLIS);
@@ -470,10 +474,7 @@ final class SimStateCodec {
                 new ArrayList<>(this.sim.residentCount());
         for (List<Resident> roster : this.state.residentsByCity.values()) {
             for (Resident resident : roster) {
-                residentRecords.add(new SimStateRecord.ResidentRecord(
-                        resident.id, resident.cityId, resident.name, resident.duty.ordinal(),
-                        resident.bornDay, resident.parentA, resident.parentB, resident.lastBirthDay,
-                        resident.appearance.packed()));
+                residentRecords.add(saveResident(resident));
             }
         }
         SimStateRecord state = new SimStateRecord(
@@ -521,7 +522,14 @@ final class SimStateCodec {
                 new SimStateRecord.ColonyExpeditionRecord(army, expedition.homeX, expedition.homeZ, expedition.radius,
                         expedition.siteX, expedition.siteZ, expedition.population, expedition.food,
                         expedition.returning, expedition.remainingSteps, expedition.waitMillis,
-                        new ArrayList<>(expedition.warnedPolities))));
+                        new ArrayList<>(expedition.warnedPolities),
+                        expedition.residents.stream().map(SimStateCodec::saveResident).toList(),
+                        expedition.autonomous, expedition.reason)));
+    }
+
+    private static SimStateRecord.ResidentRecord saveResident(Resident resident) {
+        return new SimStateRecord.ResidentRecord(resident.id, resident.cityId, resident.name, resident.duty.ordinal(),
+                resident.bornDay, resident.parentA, resident.parentB, resident.lastBirthDay, resident.appearance.packed());
     }
 
     /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */

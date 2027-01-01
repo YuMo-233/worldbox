@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.entity;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +31,22 @@ class ConstructionCrewTest {
     void roofWithoutAStandingPlaceKeepsPlacementPacing() {
         assertFalse(ConstructionCrewRules.readyToPlace(false, false, 105L, 100L, 106L));
         assertTrue(ConstructionCrewRules.readyToPlace(false, false, 106L, 100L, 106L));
+    }
+
+    @Test
+    void onlyAnActualHousingWoodShortfallTriggersHomeGathering() {
+        assertTrue(ConstructionCrew.needsHousingWood(5, 6, 2));
+        assertFalse(ConstructionCrew.needsHousingWood(6, 6, 2));
+        assertFalse(ConstructionCrew.needsHousingWood(0, 6, 8));
+        assertFalse(ConstructionCrew.needsHousingWood(0, 0, 0));
+    }
+
+    @Test
+    void newHousingNeedPrioritizesWoodThenLetsStoneTakeItsTurn() {
+        assertEquals(GatherTrip.Kind.WOOD, ConstructionCrew.gatherKind(true, true, true, 1, true));
+        assertEquals(GatherTrip.Kind.STONE, ConstructionCrew.gatherKind(true, true, true, 3, false));
+        assertEquals(GatherTrip.Kind.STONE, ConstructionCrew.gatherKind(false, true, true, 3, false));
+        assertEquals(GatherTrip.Kind.ORE, ConstructionCrew.gatherKind(true, true, false, 2, false));
     }
 
     @Test

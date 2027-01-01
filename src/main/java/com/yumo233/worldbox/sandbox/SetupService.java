@@ -779,6 +779,18 @@ public final class SetupService {
         return best;
     }
 
+    /** 只核对少量陆路候选，不加载远处区块。 */
+    public static boolean homesteadSuitable(ServerLevel level, SimView sim, int x, int z, int population) {
+        SandboxHeightmap map = setupHeightmap(level);
+        if (map == null) return false;
+        int tier = SimRules.tierForPopulation(population);
+        if (TrialCapitalSites.centerReason(map, trialCapitalMargin(tier, map.size()), CityPlots.plazaHalf(tier), x, z)
+                != SetupSites.Reason.OK) return false;
+        int crops = CityLayout.starterFarmCapacity(sim.seed(), sim.nextCityId(), x, z, tier, map);
+        return crops > 0 && FarmProduction.averageDailyYield(crops)
+                >= Math.floor(population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
+    }
+
     private static TrialGrid trialGrid(MinecraftServer server, ServerLevel sandbox, SimView sim) {
         SandboxHeightmap map = setupHeightmap(sandbox);
         if (map == null) {

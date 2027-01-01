@@ -50,6 +50,11 @@ public final class SandboxSim implements SimView, SimControl {
     final SimConfig config;
     final SimState state = new SimState();
     boolean trialFrontier;
+    @FunctionalInterface public interface HomesteadCheck {
+        boolean suitable(int x, int z, int population);
+    }
+    HomesteadCheck homestead;
+    public void setHomesteadCheck(HomesteadCheck check) { homestead = check; }
     private final List<FrontierNotice> frontierNotices = new ArrayList<>();
     public record FrontierNotice(int polityId, String message) {}
     public record FrontierSite(int x, int z) {}
@@ -80,7 +85,7 @@ public final class SandboxSim implements SimView, SimControl {
     public void setTrialFrontier(boolean enabled) {
         if (!enabled && trialFrontier) state.advanceUnits = 0;
         trialFrontier = enabled;
-        if (!enabled) { frontierNotices.clear(); deliveries.clear(); }
+        if (!enabled) { frontierNotices.clear(); deliveries.clear(); homestead = null; }
     }
 
     void checkFrontier(Army army) {
