@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.EventLog;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -154,7 +155,12 @@ class Item302EndingTest {
         sim.foundCityForce(first, 20, 20, 100, "北城");
         sim.foundCityForce(second, 180, 180, 100, "南城");
         sim.setStance(first, second, Stance.WAR);
-        for (int i = 0; i < 250; i++) sim.recordAreaSelection(0, 0, 10, 10);
+        for (int i = 0; i < 250; i++) {
+            sim.recordPlanStarted(first, "军务筹备", 2);
+        }
+        var recent = sim.recentEvents(250);
+        assertEquals(EventLog.MAX_EVENTS, recent.size());
+        assertTrue(recent.stream().allMatch(event -> event.kind() == SimEventKind.PLAN_STARTED));
         var state = sim.currentState();
         assertEquals(-1, state.endingKind);
         var loaded = new SandboxSim(SEED, SIZE);
@@ -166,11 +172,27 @@ class Item302EndingTest {
         assertTrue(history.stream().anyMatch(row -> row.kind() == SimEventKind.WAR_DECLARED.ordinal()
                 && row.name().equals("北国")));
         assertEquals(2, history.stream().filter(row -> row.kind() == SimEventKind.CITY_FOUNDED.ordinal()).count());
-        assertFalse(history.stream().anyMatch(row -> row.kind() == SimEventKind.AREA_SELECTED.ordinal()));
+        assertFalse(history.stream().anyMatch(row -> row.kind() == SimEventKind.PLAN_STARTED.ordinal()));
         loaded.resetToEmpty();
         assertTrue(loaded.currentState().chronicle.isEmpty());
         state.dataVersion = 13;
         assertTrue(SimStateRecord.decode(state.encode()).chronicle.isEmpty());
+    }
+
+    @Test
+    void legacyAreaSelectionKeepsItsEventTypeAfterReload() {
+        int legacyKind = 20;
+        SandboxSim sim = endingScene();
+        var state = sim.currentState();
+        state.chronicle.add(new SimStateRecord.ChronicleRowRecord(state.endingDay, legacyKind, 0, ""));
+
+        var loaded = new SandboxSim(SEED, SIZE);
+        loaded.restoreState(SimStateRecord.decode(state.encode()));
+
+        var row = loaded.ending().chronicle().getLast();
+        assertEquals(legacyKind, row.kind());
+        assertEquals(SimEventKind.AREA_SELECTED, SimEventKind.values()[row.kind()]);
+        assertEquals("worldbox.log.area_selected", SimEvent.defaultKey(SimEventKind.AREA_SELECTED));
     }
 
     @Test

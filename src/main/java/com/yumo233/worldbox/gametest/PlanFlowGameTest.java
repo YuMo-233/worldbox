@@ -28,7 +28,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 /**
- * 长线多步计划走真 sim：一句「把这片地发展起来」→ 圈框 → 派开拓队 → 抵达建城后设城策；
+ * 长线多步计划走真 sim：指明落点发展 → 派开拓队 → 抵达建城后设城策；
  * 另验叫停（剩下不办）与撤销（已改城策改回原样）。独占 batch，不碰服务器资源。
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -59,7 +59,7 @@ public class PlanFlowGameTest {
         var backend = new OrderFlowGameTest.SimBackend(sim, me, PLAYER);
         var interpreter = new OrderInterpreter(llm, backend, requests::add);
 
-        OrderOutcome outcome = interpreter.handle(snapshot, me, "把这片地发展起来", Aim.box(204, 128, 208, 128));
+        OrderOutcome outcome = interpreter.handle(snapshot, me, "把这片地发展起来", Aim.point(206, 128));
         check(outcome.status() == OrderOutcome.Status.NEED_CONFIRM && requests.size() == 1,
                 "发展计划应先让玩家确认，实际 " + outcome.status() + " / " + outcome.message());
         var card = requests.getFirst();
@@ -159,25 +159,6 @@ public class PlanFlowGameTest {
         check(sim.city(home).policy == CityPolicy.DEFAULT, "撤销后剩下的步不许再执行");
         Plans.clear();
         pass("interrupt_stops_remaining_and_undo_restores_policy");
-        helper.succeed();
-    }
-
-    /** Item 403 Phase 5：圈地写进史官事件（坐标归一）。 */
-    @GameTest(template = "empty", timeoutTicks = 400, batch = "planflow")
-    public static void area_selection_records_event(GameTestHelper helper) {
-        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
-        sim.recordAreaSelection(120, 80, 40, 30);
-        SimEvent area = lastEvent(sim, SimEventKind.AREA_SELECTED);
-        check(area != null, "圈地要记一条 AREA_SELECTED 史官事件");
-        check(area != null && SimEvent.KEY_AREA_SELECTED.equals(area.messageKey()),
-                "圈地事件文案键不对：" + (area == null ? null : area.messageKey()));
-        check(area != null && area.x() == 40 && area.z() == 30, "圈地事件坐标要归一");
-        Object[] params = area == null ? new Object[0] : area.params();
-        check(params.length == 4
-                && Integer.valueOf(40).equals(params[0]) && Integer.valueOf(30).equals(params[1])
-                && Integer.valueOf(120).equals(params[2]) && Integer.valueOf(80).equals(params[3]),
-                "圈地事件参数应是归一后的 x0,z0,x1,z1");
-        pass("area_selection_records_event");
         helper.succeed();
     }
 

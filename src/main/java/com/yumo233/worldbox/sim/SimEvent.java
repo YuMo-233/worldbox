@@ -71,7 +71,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_DISASTER_PLAGUE = "worldbox.log.disaster_plague";
     /** Item 373：战略急报，params 依次是城名、战略价值、剩余天数。 */
     public static final String KEY_STRATEGIC_ALERT = "worldbox.log.strategic_alert";
-    /** Item 403 Phase 5：圈地，params 依次是 x0、z0、x1、z1。 */
+    /** 旧圈地事件的翻译键，params 依次是 x0、z0、x1、z1。 */
     public static final String KEY_AREA_SELECTED = "worldbox.log.area_selected";
     /** Item 403 Phase 5：长线计划开始，params 依次是标题、总步数。 */
     public static final String KEY_PLAN_STARTED = "worldbox.log.plan_started";

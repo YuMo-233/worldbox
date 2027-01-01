@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 /** 将封闭指代绑定到发话时冻结的数据。绑定成功后，写入仍需要游戏审核。 */
@@ -17,6 +18,10 @@ public final class FunctionIntentBinding {
     private static final Pattern ARMY_ID = Pattern.compile(
             "第\\s*(" + ARMY_NUMBER + ")\\s*军|(?:军队|部队)\\s*#?\\s*("
                     + ARMY_NUMBER + ")(?![0-9零〇一二两兩三四五六七八九十百千万萬亿億]|\\s*[名个人兵])");
+
+    private static final Pattern MIXED_SCRIPT_SPACE = Pattern.compile(
+            "(?<=\\p{IsLatin})\\s+(?=\\p{IsHan})|(?<=\\p{IsHan})\\s+(?=\\p{IsLatin})",
+            Pattern.UNICODE_CHARACTER_CLASS);
 
     public record Point(int x, int z) {}
 
@@ -68,7 +73,7 @@ public final class FunctionIntentBinding {
                 && COORDINATES.matcher(normalize(words)).find()) {
             throw new IllegalArgumentException("原话所指的坐标未绑定");
         }
-        int city = switch (target) {
+        int city = intent.tool().equals("policy") ? policyCity(words, context, target) : switch (target) {
             case "city" -> selected(words, context.cities(), context.cityId());
             case "named_city" -> required(named(words, context.cities()).orElse(0));
             case "capital" -> selected(words, context.cities(), context.capitalId());
@@ -137,10 +142,32 @@ public final class FunctionIntentBinding {
     }
 
     private static OptionalInt named(String words, List<Named> candidates) {
-        String text = normalize(words);
+        return named(words, candidates, FunctionIntentBinding::normalize);
+    }
+
+    private static int policyCity(String words, Context context, String target) {
+        if (target.equals("local")) return 0;
+        int number = RealmDirective.explicitCityId(normalize(words));
+        int name = named(words, context.cities(), FunctionIntentBinding::cityNameText).orElse(0);
+        if (number != 0 && name != 0 && number != name) {
+            throw new IllegalArgumentException("城名和编号不符");
+        }
+        if (target.equals("named_city")) return required(name);
+        int explicit = number == 0 ? name : number;
+        int selected = target.equals("capital") ? context.capitalId() : context.cityId();
+        if (explicit != 0 && selected != 0 && explicit != selected) {
+            throw new IllegalArgumentException("原话所指城市和选中对象不符");
+        }
+        if (target.equals("city") && selected == 0 && explicit != 0
+                && context.cities().stream().anyMatch(city -> city.id() == explicit)) return explicit;
+        return required(selected);
+    }
+
+    private static OptionalInt named(String words, List<Named> candidates, UnaryOperator<String> normalizeName) {
+        String text = normalizeName.apply(words);
         int match = 0;
         for (Named candidate : candidates) {
-            if (!text.contains(normalize(candidate.name()))) continue;
+            if (!text.contains(normalizeName.apply(candidate.name()))) continue;
             if (match != 0 && match != candidate.id()) throw new IllegalArgumentException("原话所指对象不唯一");
             match = candidate.id();
         }
@@ -150,6 +177,10 @@ public final class FunctionIntentBinding {
     private static int required(int id) {
         if (id <= 0) throw new IllegalArgumentException("没有可用的对象编号");
         return id;
+    }
+
+    static String cityNameText(String text) {
+        return MIXED_SCRIPT_SPACE.matcher(normalize(text)).replaceAll("");
     }
 
     private static String normalize(String text) {

@@ -27,10 +27,10 @@ import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.client.setup.PlacementWorldRenderer.Surface;
-import com.yumo233.worldbox.client.ui.AreaSelectOverlay;
 import com.yumo233.worldbox.client.ui.OverviewTilt;
 import com.yumo233.worldbox.client.ui.HudText;
 import com.yumo233.worldbox.client.ui.NameplateOverlay;
+import com.yumo233.worldbox.client.ui.OverlayPalette;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.far.OceanPlane;
@@ -266,7 +266,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         int cx = (int) Math.round(point.screenX());
         int cy = (int) Math.round(point.screenY());
         boolean valid = reasonAt(x, z) == SetupSites.Reason.OK;
-        int ink = AreaSelectOverlay.TEXT_PRIMARY;
+        int ink = OverlayPalette.TEXT_PRIMARY;
         int color = (valid ? PlacementSurfaceGeometry.ANCHOR : PlacementSurfaceGeometry.INVALID) | 0xff000000;
         // 悬停是空心菱形，点选后加实心和短针，尖端指向所选方块。
         int r = pinned ? 4 : 3;
@@ -279,7 +279,7 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
             if (half > 0) graphics.fill(cx - half + 1, py, cx + half, py + 1, color);
             if (!pinned && half > 1) graphics.fill(cx - half + 2, py, cx + half - 1, py + 1, ink);
         }
-        if (pinned) graphics.fill(cx, center - 1, cx + 1, center + 2, AreaSelectOverlay.BG_RAISED);
+        if (pinned) graphics.fill(cx, center - 1, cx + 1, center + 2, OverlayPalette.BG_RAISED);
     }
 
     /** 回执层先画。按当前窗口、文案折行和名牌求同一帧的占位，不能沿用上一帧的按钮位置。 */

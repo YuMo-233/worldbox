@@ -65,9 +65,10 @@ class BattleCommandTest {
     }
 
     @Test
-    void boxFiltersArmiesAndExplicitIdOverridesSelection() {
-        var snapshot = battle(7, List.of(first, second, incoming(9, 20, 30)), List.of());
-        var hold = issue(snapshot, Intent.hold("", ""), Aim.box(17, 17, 24, 24));
+    void pointFiltersArmiesAndExplicitIdOverridesSelection() {
+        var enemy = new ArmyInfo(9, 2, 2, 20, 20, 30, 0, false);
+        var snapshot = battle(7, List.of(first, second, enemy), List.of());
+        var hold = issue(snapshot, Intent.hold("", ""), Aim.point(20, 20));
         assertEquals(OrderOutcome.Status.NEED_CONFIRM, hold.status(), hold.message());
         issue(snapshot, Intent.hold("#8", ""), Aim.none());
         assertEquals(List.of("orderArmy(8,0,0,0,false)", "orderArmy(8,0,0,0,false)"), backend.calls);
@@ -79,7 +80,7 @@ class BattleCommandTest {
         assertEquals(OrderOutcome.Status.REFUSED,
                 issue(snapshot, Intent.attack("柳城", ""), Aim.point(400, 400)).status());
         assertEquals(OrderOutcome.Status.REFUSED,
-                issue(snapshot, Intent.hold("", ""), Aim.box(400, 400, 412, 412)).status());
+                issue(snapshot, Intent.hold("", ""), Aim.point(400, 400)).status());
         assertTrue(backend.calls.isEmpty());
     }
 

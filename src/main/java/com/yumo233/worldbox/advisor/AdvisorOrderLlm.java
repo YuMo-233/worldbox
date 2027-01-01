@@ -112,7 +112,7 @@ public final class AdvisorOrderLlm implements LlmPort {
         sb.append("\"whenDay\":0,\"whenTroops\":0}\n");
         sb.append("规则：action 只准填上面列的词，听不懂填 UNKNOWN；不要输出任何 id；不要编城名国名；");
         sb.append("whenDay = 玩家说的「第几天以后」，whenTroops = 「兵到多少再动」，没提就是 0。\n");
-        sb.append("「把这片地发展起来 / 把这一片经营起来」这种要整体发展一块地的，action 填 DEVELOP。\n");
+        sb.append("「把这里发展起来」这类要求在指定落点建城并发展的，action 填 DEVELOP。\n");
         String ctx = context == null ? "" : context.trim();
         if (!ctx.isEmpty()) {
             if (ctx.length() > MAX_CONTEXT_CHARS) {

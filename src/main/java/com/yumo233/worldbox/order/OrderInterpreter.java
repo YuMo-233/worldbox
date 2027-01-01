@@ -65,7 +65,7 @@ public final class OrderInterpreter {
     // ------------------------------------------------------------------ 入口
 
     /**
-     * 五段管线入口：玩家一句话 + 快照 + 自己国家 id + 拍照/圈框（没拍给 {@link Aim#none()}）。
+     * 五段管线入口：玩家一句话 + 快照 + 自己国家 id + 拍下的格子（没拍给 {@link Aim#none()}）。
      */
     public OrderOutcome handle(SimSnapshot snapshot, int selfPolityId, String text, Aim aim) {
         int selectedArmyId = snapshot != null && snapshot.selectedKind() == SimSnapshot.SELECT_ARMY
@@ -121,97 +121,24 @@ public final class OrderInterpreter {
             case DECLARE_WAR, BETRAY -> bigMail(snapshot, selfPolityId, intent, aim);
             case MAKE_PEACE, ALLY, THREAT -> mail(snapshot, selfPolityId, intent, aim);
             case SCOUT -> scout(snapshot, selfPolityId, intent, aim);
-            case DEVELOP -> develop(snapshot, selfPolityId, intent, aim);
+            case DEVELOP -> develop(aim);
             case WORLD_OVERVIEW -> overview();
             case LIST_ALLIANCES -> alliances();
             default -> new OrderOutcome(OrderOutcome.Status.UNPARSED, "这句我没把握，没动手。", null, List.of(), List.of(), List.of());
         };
     }
 
-    /** 把一片地发展起来：圈框/拍格 → 挑 1–2 个落点 → 确认一条 2–4 步长线计划（先建城、再设扩张）。 */
-    private OrderOutcome develop(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
-        int[] area;
-        if (aim instanceof Aim.Box box) {
-            area = new int[]{box.x0(), box.z0(), box.x1(), box.z1()};
-        } else if (aim instanceof Aim.Point point) {
-            area = new int[]{point.x(), point.z(), point.x(), point.z()};
-        } else {
-            return new OrderOutcome(OrderOutcome.Status.REFUSED,
-                    "还没圈定范围：先在沙盘上圈一片地（或 /worldbox area <x0> <z0> <x1> <z1>），再说「把这片地发展起来」。",
-                    null, List.of(), List.of(), List.of());
+    /** 按拍下的格子拟定两步发展计划：先建城，再给新城设城策。 */
+    private OrderOutcome develop(Aim aim) {
+        if (!(aim instanceof Aim.Point point)) {
+            return refused("请先在沙盘上拍下要发展的格子，再下令。", null);
         }
-        List<int[]> spots = pickDevelopSpots(snapshot, area);
-        if (spots.isEmpty()) {
-            return new OrderOutcome(OrderOutcome.Status.REFUSED, "这片地里挑不出能落子的格，换一片大点的地再试。",
-                    null, List.of(), List.of(), List.of());
-        }
-        List<Plans.Step> steps = new ArrayList<>();
-        for (int[] spot : spots) {
-            steps.addAll(Plans.develop(spot[0], spot[1], CityPolicy.EXPAND));
-        }
-        String title = "把这片地发展起来";
+        List<Plans.Step> steps = Plans.develop(point.x(), point.z(), CityPolicy.EXPAND);
+        String title = "发展所拍位置";
         var command = new EmperorCommand(AiActionService.KIND_PLAN, Plans.encodePayload(title, steps));
         return confirmGated(title, "母城调出移民、口粮和护卫。队伍可能被拦截，抵达建城后才改城策。",
                 steps.stream().map(Plans.Step::label).toList(), List.of(command), List.of(), null,
                 "已拟好 " + steps.size() + " 步发展计划，请核对落点和城策。确认后才会派队。");
-    }
-
-    /** 在圈选范围内按网格挑离已有城最远、彼此隔开的 1–2 个落点（纯快照启发式，不含地形高度）。 */
-    private static List<int[]> pickDevelopSpots(SimSnapshot snapshot, int[] area) {
-        int x0 = Math.min(area[0], area[2]);
-        int x1 = Math.max(area[0], area[2]);
-        int z0 = Math.min(area[1], area[3]);
-        int z1 = Math.max(area[1], area[3]);
-        List<CityInfo> cities = snapshot.cities();
-        int minGap = 100;
-        int grid = 5;
-        List<int[]> candidates = new ArrayList<>();
-        for (int ix = 0; ix < grid; ix++) {
-            for (int iz = 0; iz < grid; iz++) {
-                int x = x0 + (x1 - x0) * ix / (grid - 1);
-                int z = z0 + (z1 - z0) * iz / (grid - 1);
-                candidates.add(new int[]{x, z});
-            }
-        }
-        List<int[]> picked = new ArrayList<>();
-        while (picked.size() < 2 && !candidates.isEmpty()) {
-            int[] best = null;
-            long bestScore = Long.MIN_VALUE;
-            for (int[] c : candidates) {
-                long cityDist = 1_000_000L;
-                for (CityInfo city : cities) {
-                    long dx = city.x() - c[0];
-                    long dz = city.z() - c[1];
-                    cityDist = Math.min(cityDist, dx * dx + dz * dz);
-                }
-                if (cityDist < 32L * 32L) {
-                    continue;
-                }
-                long pickDist = 1_000_000L;
-                for (int[] p : picked) {
-                    long dx = p[0] - c[0];
-                    long dz = p[1] - c[1];
-                    pickDist = Math.min(pickDist, dx * dx + dz * dz);
-                }
-                if (pickDist < (long) minGap * minGap) {
-                    continue;
-                }
-                long score = Math.min(cityDist, pickDist * 4);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = c;
-                }
-            }
-            if (best == null) {
-                break;
-            }
-            candidates.remove(best);
-            picked.add(best);
-        }
-        if (picked.isEmpty()) {
-            picked.add(new int[]{(x0 + x1) / 2, (z0 + z1) / 2});
-        }
-        return picked;
     }
 
     // ------------------------------------------------------------------ ③④ 各动作
@@ -353,12 +280,6 @@ public final class OrderInterpreter {
         if (aim instanceof Aim.Point point) {
             for (ArmyInfo army : mine) {
                 if (army.x() == point.x() && army.z() == point.z()) {
-                    picked.add(army);
-                }
-            }
-        } else if (aim instanceof Aim.Box box) {
-            for (ArmyInfo army : mine) {
-                if (box.contains(army.x(), army.z())) {
                     picked.add(army);
                 }
             }
@@ -643,7 +564,7 @@ public final class OrderInterpreter {
     }
 
     /**
-     * 城目标定位。优先级写死：圈框 / 拍照 aim &gt; 当前选中 &gt; 文字（#id → 城名 → 方位）。
+     * 城目标定位。优先级写死：拍下的格子 &gt; 当前选中 &gt; 文字（#id → 城名 → 方位）。
      * 所有 id 都从快照里取；不确定就给出候选反问，绝不造 id。
      *
      * @param own               true = 要自己的城（改城策 / 征兵），false = 要别人的城（打）
@@ -662,37 +583,6 @@ public final class OrderInterpreter {
                         : "你拍的是「" + hit.name() + "」，那是咱自己的城，不能打自己。");
             }
             return Located.refuse("这个位置不在任何城的疆域内，请重新指定城市。");
-        } else if (aim instanceof Aim.Box b) {
-            List<CityInfo> inside = new ArrayList<>();
-            for (CityInfo c : snapshot.cities()) {
-                if (b.contains(c.x(), c.z()) && matchesSide(c, selfPolityId, own)) {
-                    inside.add(c);
-                }
-            }
-            if (inside.size() == 1) {
-                return Located.ok(new Target.City(inside.get(0).id()));
-            }
-            if (inside.size() > 1) {
-                CityInfo sel = selectedCity(snapshot);
-                if (sel != null) {
-                    for (CityInfo c : inside) {
-                        if (c.id() == sel.id()) {
-                            return Located.ok(new Target.City(c.id()));
-                        }
-                    }
-                }
-                return Located.ask("你圈的地里有好几座城，", choices(inside, MAX_CHOICES));
-            }
-            CityInfo hit = whoAt(snapshot, (b.x0() + b.x1()) / 2, (b.z0() + b.z1()) / 2);
-            if (hit != null) {
-                if (matchesSide(hit, selfPolityId, own)) {
-                    return Located.ok(new Target.City(hit.id()));
-                }
-                return Located.refuse(own
-                        ? "你圈的这块主要是「" + hit.name() + "」，那是别的国家的城。"
-                        : "你圈的这块主要是「" + hit.name() + "」，那是咱自己的城。");
-            }
-            return Located.refuse("圈内没有符合条件的城，请重新指定城市。");
         }
         // 当前选中：只认符合这一侧的城市（选中自己的城多半是随手选的，不拿来挡攻打）
         CityInfo sel = selectedCity(snapshot);
@@ -772,34 +662,6 @@ public final class OrderInterpreter {
             if (hit != null) {
                 if (hit.polityId() == selfPolityId) {
                     return Located.refuse("你拍的是咱自己的城「" + hit.name() + "」。");
-                }
-                return Located.ok(new Target.Polity(hit.polityId()));
-            }
-        } else if (aim instanceof Aim.Box b) {
-            List<PolityInfo> inside = new ArrayList<>();
-            for (CityInfo c : snapshot.cities()) {
-                if (b.contains(c.x(), c.z()) && c.polityId() != selfPolityId) {
-                    addPolity(inside, snapshot.polity(c.polityId()));
-                }
-            }
-            if (inside.size() == 1) {
-                return Located.ok(new Target.Polity(inside.get(0).id()));
-            }
-            if (inside.size() > 1) {
-                PolityInfo selP = selectedPolity(snapshot, selfPolityId);
-                if (selP != null) {
-                    for (PolityInfo p : inside) {
-                        if (p.id() == selP.id()) {
-                            return Located.ok(new Target.Polity(p.id()));
-                        }
-                    }
-                }
-                return Located.ask("你圈的这块里有几个国家，", polityChoices(inside));
-            }
-            CityInfo hit = whoAt(snapshot, (b.x0() + b.x1()) / 2, (b.z0() + b.z1()) / 2);
-            if (hit != null) {
-                if (hit.polityId() == selfPolityId) {
-                    return Located.refuse("你圈的这块在咱自己国家的「" + hit.name() + "」。");
                 }
                 return Located.ok(new Target.Polity(hit.polityId()));
             }
@@ -1326,9 +1188,6 @@ public final class OrderInterpreter {
             sb.append("\n玩家刚拍了格子 (").append(p.x()).append(", ").append(p.z()).append(")，");
             CityInfo hit = whoAt(snapshot, p.x(), p.z());
             sb.append(hit == null ? "不在任何城的疆域里" : "在「" + hit.name() + "」疆域里");
-        } else if (aim instanceof Aim.Box b) {
-            sb.append("\n玩家刚圈了框 (").append(b.x0()).append(",").append(b.z0())
-                    .append(")-(").append(b.x1()).append(",").append(b.z1()).append(")");
         }
         CityInfo sel = selectedCity(snapshot);
         if (sel != null) {

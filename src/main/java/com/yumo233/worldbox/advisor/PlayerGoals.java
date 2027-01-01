@@ -102,26 +102,51 @@ enum PlayerGoals {
 
     private static String compact(String text) { return text.replaceAll("[\\s　]", ""); }
 
+    static final Pattern CITY_REFERENCE = Pattern.compile("(?:我(?:刚)?(?:点击|点选|点)(?:过)?的)?(?:" + TrialFocus.CITY + ")");
+    private static final Pattern UNKNOWN_CITY = Pattern.compile("[A-Za-z0-9]+城|[零一二三四五六七八九十0-9]+号城|城[#＃0-9]"
+            + "|[在到去让从给][^，。]{1,6}城(?=的|里|外|附近|周围|旁边|先|暂时|暂停|停止|恢复|继续|别|不要)"
+            + "|(?:^|[，,。])[^，,。]{1,8}城(?:池|市)?(?:先|暂时)?(?:暂停|停止|恢复|继续|别再|不要再)(?:开拓|分城|建新城)");
+    private static final String PICK_CITY = "没认出你指的是哪座城。在地图上点一下那座城就行。";
+
+    static boolean mentionsCity(SimControl sim, String words) {
+        String s = compact(words);
+        return CITY_REFERENCE.matcher(s).find() || s.contains("首都") || UNKNOWN_CITY.matcher(s).find()
+                || RealmDirective.explicitCityId(s) != 0 || sim.cities().stream().anyMatch(c -> namedIn(c, s));
+    }
+
+    private static boolean namedIn(City city, String compactWords) {
+        return city.name != null && !city.name.isBlank() && compactWords.contains(compact(city.name));
+    }
+
     static City home(SimControl sim, int self, String words, int selected) {
         String s = compact(words);
+        var references = CITY_REFERENCE.matcher(s);
+        boolean pointsToCity = references.find();
+        if (pointsToCity && (selected <= 0 || references.find())) throw new IllegalArgumentException(PICK_CITY);
+        int namedId = RealmDirective.explicitCityId(s);
+        if (s.contains("首都")) {
+            int capital = sim.polity(self).capitalCityId;
+            if (capital <= 0 || namedId != 0 && namedId != capital) throw new IllegalArgumentException(PICK_CITY);
+            namedId = capital;
+        }
         City named = null;
         for (City c : sim.cities()) {
-            if (c.name == null || c.name.isBlank() || !s.contains(compact(c.name))) continue;
-            if (named != null) throw new IllegalArgumentException("提到了多座城，请在地图上选一座本国城市再说。");
+            if (!namedIn(c, s) && c.id != namedId) continue;
+            if (named != null || namedId != 0 && c.id != namedId || pointsToCity && c.id != selected)
+                throw new IllegalArgumentException(PICK_CITY);
             named = c;
         }
-        if (s.contains("首都")) named = sim.city(sim.polity(self).capitalCityId);
         if (named != null && named.polityId != self) throw new IllegalArgumentException("那里属于别国，不能派本城居民去干活。");
         if (named != null) return named;
-        if (s.matches(".*(?:[A-Za-z0-9]+城|[零一二三四五六七八九十0-9]+号城|城[#＃0-9]|[在到去让从给][^，。]{1,6}城(?:的|里|外|附近|周围|旁边)).*")
-                && !s.matches(".*(?:我城|本城|这座城|这个城|城里|城外的|咱们城).*")) throw new IllegalArgumentException("没认出这座城，请说出本国城名或点选城市。");
+        if (namedId != 0 || UNKNOWN_CITY.matcher(references.replaceAll("")).find())
+            throw new IllegalArgumentException(PICK_CITY);
         if (selected > 0) {
             City city = sim.city(selected);
             if (city == null || city.polityId != self) throw new IllegalArgumentException("选中的城不归我们管。请点选本国城市。");
             return city;
         }
-        if (s.contains("选中") || s.contains("所选")) throw new IllegalArgumentException("请先选中要办事的城市。");
-        if (sim.polity(self).cityIds.size() != 1) throw new IllegalArgumentException("从哪座城出发？请告诉我城名，或在地图上点一下。");
+        if (s.contains("选中") || s.contains("所选") || sim.polity(self).cityIds.size() != 1)
+            throw new IllegalArgumentException(PICK_CITY);
         return sim.city(sim.polity(self).cityIds.iterator().next());
     }
 

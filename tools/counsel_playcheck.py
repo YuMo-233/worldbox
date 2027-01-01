@@ -82,12 +82,15 @@ class Driver:
                 raise DriveError(f"等不到{description}。请检查目标客户端界面和日志。")
             time.sleep(min(0.25, remaining))
 
-    def native_widget(self, screen, predicate):
+    def native_widgets(self, screen):
         tree = self.request("/api/screen/ui")
         tree = tree.get("result", tree)
         if (tree.get("screen") or "").rsplit(".", 1)[-1] != screen:
-            return None
-        matches = [widget for widget in tree["widgets"] if predicate(widget)]
+            return []
+        return tree["widgets"]
+
+    def native_widget(self, screen, predicate):
+        matches = [widget for widget in self.native_widgets(screen) if predicate(widget)]
         if len(matches) > 1:
             raise DriveError(f"{screen} 中有多个匹配控件：{matches}")
         return matches[0] if matches else None
@@ -95,6 +98,10 @@ class Driver:
     def button(self, screen, *labels, active=True, kind="Action"):
         return self.native_widget(screen, lambda item: item["type"].endswith(kind)
                                   and item["text"] in labels and (not active or item["active"]))
+
+    def has_native_action(self, screen, *labels):
+        return any(widget["type"].endswith("Action") and widget["text"] in labels
+                   for widget in self.native_widgets(screen))
 
     def tap(self, widget):
         return self.request("/api/input/tap", {"x": widget["x"] + widget["w"] // 2,
@@ -205,6 +212,17 @@ class Driver:
                 return doc
         return None
 
+    def act_and_wait(self, action, description, probe):
+        # 操作回执超时后仍可能生效，只回读结果，避免重发。
+        try:
+            action()
+        except RuntimeError as action_error:
+            try:
+                return self.wait(description, probe)
+            except (OSError, RuntimeError) as read_error:
+                raise DriveError(f"{action_error}；回读{description}失败：{read_error}") from action_error
+        return self.wait(description, probe)
+
     def start(self):
         state = self.debug_state()
         screen = self.screen(state)
@@ -214,8 +232,8 @@ class Driver:
             raise DriveError("请在测试世界主世界落地后，从空白界面或对局设置页发起试玩")
         with self.aui() as ws:
             if not screen:
-                self.key("J")
-                self.wait("对局设置界面", lambda: self.screen(self.debug_state()) == "GameSetupScreen")
+                self.act_and_wait(lambda: self.key("J"), "对局设置界面",
+                                  lambda: self.screen(self.debug_state()) == "GameSetupScreen")
 
             def trial_button_ready():
                 selector = "#ui-start-trial"
@@ -225,19 +243,83 @@ class Driver:
                 return None
 
             doc = self.wait("发起试玩按钮可用", trial_button_ready)
-            doc.click("#ui-start-trial")
-        self.wait("试玩报名大厅", lambda: self.screen(self.debug_state()) == "TrialHallScreen")
+            self.act_and_wait(lambda: doc.click("#ui-start-trial"), "试玩报名大厅",
+                              lambda: self.screen(self.debug_state()) == "TrialHallScreen")
         return {"screen": "TrialHallScreen"}
 
     def land(self):
-        state = self.debug_state()
-        if self.screen(state) != "TrialHallScreen":
-            raise DriveError("请先用 start 打开试玩报名大厅")
         screen = "TrialHallScreen"
+        if self.screen(self.debug_state()) != screen:
+            raise DriveError("请先用 start 打开试玩报名大厅")
+        native_labels = ("参战", "国家资料", "看候选点", "上一处", "下一处",
+                         "确认首都", "本国首都已确认", "准备", "取消准备")
+        landed = lambda: self.landed(self.debug_state())
+        if self.has_native_action(screen, *native_labels):
+            self.land_native(screen)
+            self.wait("试玩完成首都落地", landed)
+        else:
+            with self.aui() as ws:
+                def painted_hall():
+                    doc = self.document(ws, "#trial")
+                    return doc if doc and doc.enabled("#atlas") else None
+
+                self.land_aui(self.wait("试玩大厅页面已就绪", painted_hall), landed)
+        result = self.status()
+        if result["phase"] != "RUNNING" or not result["cities"]:
+            raise DriveError(f"试玩离开大厅后未核实进行中且有城：{result}")
+        return result
+
+    def land_aui(self, doc, landed):
+        def label(selector):
+            return doc.text(doc.query(selector))
+
+        if label("#fighter") != "参战 · 已选":
+            if doc.enabled("#identity"):
+                self.act_and_wait(lambda: doc.click("#identity"), "身份选择页",
+                                  lambda: not doc.enabled("#identity"))
+            self.act_and_wait(lambda: doc.click("#role-participate"), "参战身份回读",
+                              lambda: label("#fighter") == "参战 · 已选")
+
+        if label("#ready") == "取消准备":
+            self.wait("已准备的试玩完成首都落地", landed)
+            return
+
+        if not label("#guide").startswith("首都已选 ·"):
+            def atlas_open():
+                return "wb-btn-on" in doc.classes(doc.require("#atlas"))
+
+            def atlas_location():
+                return label("#location") if atlas_open() else None
+
+            if atlas_open():
+                location = self.wait("候选点位置提示", atlas_location)
+            else:
+                location = self.act_and_wait(lambda: doc.click("#atlas"), "候选点位置提示", atlas_location)
+            seen = set()
+            while location.startswith("点击标记") or label("#confirm-start") == "已占用":
+                if location in seen:
+                    raise DriveError("已浏览一轮候选点，未找到可确认的首都")
+                seen.add(location)
+                self.wait("下一处候选点按钮可用", lambda: doc.enabled("#start-next"))
+
+                def changed_location():
+                    current = atlas_location()
+                    return current if current and current != location else None
+
+                location = self.act_and_wait(lambda: doc.click("#start-next"), "候选点位置变化", changed_location)
+            if label("#confirm-start") != "已确认":
+                self.wait("确认首都按钮可用", lambda: doc.enabled("#confirm-start"))
+                self.act_and_wait(lambda: doc.click("#confirm-start"), "首都已确认",
+                                  lambda: label("#confirm-start") == "已确认")
+
+        self.wait("准备按钮可用", lambda: label("#ready") == "准备" and doc.enabled("#ready"))
+        self.act_and_wait(lambda: doc.click("#ready"), "试玩完成首都落地", landed)
+
+    def land_native(self, screen):
         join = self.button(screen, "参战")
         if join:
             self.tap(join)
-            self.wait("参战身份回读", lambda: (self.button(screen, "国家资料", "看候选点")))
+            self.wait("参战身份回读", lambda: self.has_native_action(screen, "国家资料", "看候选点"))
         profile_page = self.button(screen, "看候选点")
         if profile_page:
             self.tap(profile_page)
@@ -252,11 +334,6 @@ class Driver:
             self.wait("首都已确认", lambda: self.button(screen, "本国首都已确认", active=False))
         if not self.button(screen, "取消准备", active=False):
             self.tap(self.wait("准备按钮可用", lambda: self.button(screen, "准备")))
-        self.wait("试玩完成首都落地", lambda: self.landed(self.debug_state()))
-        result = self.status()
-        if result["phase"] != "RUNNING" or not result["cities"]:
-            raise DriveError(f"试玩离开大厅后未核实进行中且有城：{result}")
-        return result
 
     @classmethod
     def landed(cls, state):
@@ -363,9 +440,15 @@ class Document:
     def text(self, node):
         return self.call("getText", nodeId=node).get("text", "").strip() if node else ""
 
+    def attributes(self, node):
+        return self.call("getAttributes", nodeId=node).get("attributes") or {}
+
     def classes(self, node):
-        attrs = self.call("getAttributes", nodeId=node).get("attributes") or {}
-        return attrs.get("class", "").split()
+        return self.attributes(node).get("class", "").split()
+
+    def enabled(self, selector):
+        attrs = self.attributes(self.require(selector))
+        return attrs.get("aria-disabled") == "false" and "wb-btn-off" not in attrs.get("class", "").split()
 
     def click(self, selector):
         self.call("click", nodeId=self.require(selector))

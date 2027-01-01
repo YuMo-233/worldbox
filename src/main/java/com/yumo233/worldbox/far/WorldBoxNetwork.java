@@ -8,7 +8,6 @@ import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
-import com.yumo233.worldbox.net.AreaSelectPayload;
 import com.yumo233.worldbox.net.BuildGrowthInbox;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
 import com.yumo233.worldbox.net.BuildGrowthViewPayload;
@@ -23,8 +22,6 @@ import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.net.TreeSitesPayload;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
-import com.yumo233.worldbox.sim.SimControl;
-import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -41,8 +38,9 @@ import net.neoforged.neoforge.network.registration.HandlerThread;
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
      * 顾问：+AI 动作 / 回执 → "4"；建筑基准、增量和观看请求 → "9"；居民职业快照 → "10"；
-     * 移除成就同步 → "11"；居民个体外观同步 → "12"；按区块同步树位图 → "13"；地表矿石 → "14"）。 */
-    private static final String VERSION = "14";
+     * 移除成就同步 → "11"；居民个体外观同步 → "12"；按区块同步树位图 → "13"；地表矿石 → "14"；
+     * 移除圈地包 → "15"）。 */
+    private static final String VERSION = "15";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -80,11 +78,6 @@ public final class WorldBoxNetwork {
                         SimSelectPayload.TYPE,
                         SimSelectPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleSelect)
-                // Item 403 Phase 5：玩家圈地（客户端 → 服务端），服务端记录史官事件
-                .playToServer(
-                        AreaSelectPayload.TYPE,
-                        AreaSelectPayload.STREAM_CODEC,
-                        WorldBoxNetwork::handleAreaSelect)
                 // M6：选点栅格（服务端 → 客户端），一次性下发，客户端只负责画绿/红
                 .playToClient(
                         SetupGridPayload.TYPE,
@@ -194,21 +187,6 @@ public final class WorldBoxNetwork {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
                 SimSyncService.select(player.getServer(), player, payload.kind(), payload.id());
-            }
-        });
-    }
-
-    /** 圈地：服务端主线程写进史官事件日志 / 年表。 */
-    private static void handleAreaSelect(AreaSelectPayload payload, IPayloadContext context) {
-        context.enqueueWork(() -> {
-            if (context.player() instanceof ServerPlayer player) {
-                if (GameService.isTrial(player.getServer()) && !GameService.trialCommander(player)) {
-                    return;
-                }
-                SimControl sim = SimHost.peek(player.getServer());
-                if (sim != null) {
-                    sim.recordAreaSelection(payload.x0(), payload.z0(), payload.x1(), payload.z1());
-                }
             }
         });
     }

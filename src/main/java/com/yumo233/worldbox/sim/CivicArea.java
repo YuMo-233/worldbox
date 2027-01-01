@@ -1,6 +1,6 @@
 package com.yumo233.worldbox.sim;
 
-/** 玩家发出命令时固定的原始格或闭区间；无指代时才按母城生成范围。 */
+/** 玩家落点或城市自主搜寻范围。旧档选区只用于读档时结清旧工单。 */
 public record CivicArea(String source, int x0, int z0, int x1, int z1) {
     public CivicArea {
         boolean point = "POINT".equals(source) || "PHOTO".equals(source);
@@ -9,6 +9,7 @@ public record CivicArea(String source, int x0, int z0, int x1, int z1) {
     }
 
     public boolean contains(int x, int z) { return x0 <= x && x <= x1 && z0 <= z && z <= z1; }
+    public boolean legacySelection() { return source.equals("BOX"); }
     public boolean point() { return source.equals("POINT") || source.equals("PHOTO"); }
     public static CivicArea near(City c) { return new CivicArea("NEAR", c.x - 88, c.z - 88, c.x + 88, c.z + 88); }
 }

@@ -127,6 +127,7 @@ public final class CivicBook {
         return jobs;
     }
     public CivicJob post(City city, CivicJob.Kind kind, CivicArea area, boolean automatic, boolean urgent) {
+        if (area.legacySelection()) throw new IllegalArgumentException("请在地图上点一下具体位置。");
         manage(city);
         int open = 0, closed = 0;
         for (CivicJob job : entries.values()) if (job.cityId == city.id) {
@@ -195,6 +196,10 @@ public final class CivicBook {
         for (CivicJob job : entries.values()) {
             job.verifySource = job.hasCargo();
             index(job);
+            if (job.area.legacySelection() && job.active()) {
+                if (job.hasCargo()) job.stopAfterDelivery = true;
+                else close(job, false, "原选区已停用，未再派人。请在地图上点一下目标位置。");
+            }
         }
     }
 }

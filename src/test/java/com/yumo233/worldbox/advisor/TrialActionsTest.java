@@ -14,6 +14,44 @@ import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CivicArea;
 
 class TrialActionsTest {
+    @Test void stagesTheSpokenCityPolicyWithoutMapSelection() {
+        var turn = turn(0, 0);
+        String words = "军师，帮我把 Dev 城的城策改成守城吧。";
+        var defend = new PlanConfirm.SetCityPolicy(List.of(1), CityPolicy.DEFEND, 0, 0);
+        assertEquals(AdvisorTurn.Mode.ACT, AdvisorTurn.mode(words));
+        assertEquals(defend, plan(turn, words, intent("policy", "defend", "named_city", "now")));
+        assertEquals(defend, plan(turn, words, intent("policy", "defend", "city", "now")));
+        assertEquals(defend, plan(turn, "把城 #1 的城策改成守城", intent("policy", "defend", "city", "now")));
+        assertEquals(defend, plan(turn, "把城 ＃１ 的城策改成守城", intent("policy", "defend", "city", "now")));
+        assertThrows(IllegalArgumentException.class,
+                () -> plan(turn, words, intent("policy", "expand", "named_city", "now")));
+        assertThrows(IllegalArgumentException.class,
+                () -> plan(turn(11, 0), words, intent("policy", "defend", "city", "now")));
+    }
+
+    @Test void refusesAmbiguousOrUnauthorizedCityPolicyTargets() {
+        var turn = turn(0, 0);
+        var city = intent("policy", "defend", "city", "now");
+        for (String words : List.of("把这座城的城策改成守城", "把德夫城的城策改成守城", "把MyDev 城的城策改成守城",
+                "把 Dev 城 #11 的城策改成守城", "把 Dev 城和王城的城策改成守城", "把城 #1 和城 #11 改成守城",
+                "把城 #1.5 的城策改成守城", "把城 #99 的城策改成守城", "把城 #20 的城策改成守城",
+                "把北境城的城策改成守城", "军师，别把 Dev 城的城策改成守城。",
+                "军师，帮我把 Dev 城的城策改成守城好吗？")) {
+            assertThrows(IllegalArgumentException.class, () -> plan(turn, words, city), words);
+        }
+        var duplicate = turn(0, 0, List.of(city(1, 1, "Dev城"), city(20, 2, "Dev 城")));
+        assertThrows(IllegalArgumentException.class, () -> plan(duplicate, "把 Dev 城的城策改成守城", city));
+        assertThrows(IllegalArgumentException.class, () -> plan(duplicate, "把 Dev 城的城策改成守城",
+                intent("policy", "defend", "named_city", "now")));
+    }
+
+    @Test void usesTheFrozenCityForConversationalReferences() {
+        var defend = new PlanConfirm.SetCityPolicy(List.of(11), CityPolicy.DEFEND, 0, 0);
+        for (String words : List.of("把这座城改成守城吧", "把那座城改成守城", "刚才那座城改守城", "另一座城改守城")) {
+            assertEquals(defend, plan(turn(11, 0), words, intent("policy", "defend", "city", "now")));
+        }
+    }
+
     @Test void keepsTheFrozenCapitalAndBothPolicyConditions() {
         var capitalOrder = intent("policy", "defend", "capital", "both");
         var action = plan(turn(20, 0), "第12天，等兵力达到30，再把首都城策改成守城", capitalOrder);
@@ -100,8 +138,12 @@ class TrialActionsTest {
     }
 
     private static AdvisorDispatch.Turn turn(int selectedCity, int selectedArmy) {
-        var cities = List.of(city(10, 1, "王城"), city(11, 1, "河谷城"), city(20, 2, "北境城"));
-        var polities = List.of(new SimSnapshot.PolityInfo(1, "本国", 0, 10, 2, 50),
+        return turn(selectedCity, selectedArmy, List.of(city(10, 1, "王城"), city(11, 1, "河谷城"),
+                city(20, 2, "北境城"), city(1, 1, "Dev城")));
+    }
+
+    private static AdvisorDispatch.Turn turn(int selectedCity, int selectedArmy, List<SimSnapshot.CityInfo> cities) {
+        var polities = List.of(new SimSnapshot.PolityInfo(1, "本国", 0, 10, 3, 50),
                 new SimSnapshot.PolityInfo(2, "北国", 0, 20, 1, 50));
         var armies = List.of(new SimSnapshot.ArmyInfo(3, 1, 10, 14, 14, 20, 20, true),
                 new SimSnapshot.ArmyInfo(4, 2, 20, 28, 28, 30, 0, false));

@@ -23,6 +23,6 @@ public final class CivicJob {
     }
     public String location() {
         return locked || hasCargo() || delivered > 0 ? "（" + x + "，" + z + "）"
-                : area.point() ? "（" + area.x0() + "，" + area.z0() + "）" : area.source().equals("BOX") ? "圈内" : "城边";
+                : area.point() ? "（" + area.x0() + "，" + area.z0() + "）" : area.legacySelection() ? "原选区" : "城边";
     }
 }

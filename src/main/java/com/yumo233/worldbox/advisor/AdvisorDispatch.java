@@ -26,7 +26,7 @@ import net.minecraft.client.Minecraft;
 
 /** 已开跑试玩的聊天分发。状态、校验和发包在客户端线程，模型请求在后台。 */
 final class AdvisorDispatch {
-    static final String WAITING = "正在核对安排…";
+    static final String WAITING = "军师正在想…";
     private static final String DUPLICATE = "先前指令仍在等待回执。";
     private static final long MODEL_NANOS = TimeUnit.SECONDS.toNanos(65);
     private static final long RECEIPT_SECONDS = 30;
@@ -53,9 +53,15 @@ final class AdvisorDispatch {
 
     record Turn(Identity identity, SimSnapshot snapshot, int selectedKind, int selectedId,
                 CouncilSite markedSite, CivicArea area, String targetProblem, String words,
-                List<PhotoAttachment> photos, FunctionIntentBinding.Context binding) {
+                List<PhotoAttachment> photos, FunctionIntentBinding.Context binding, String cityProblem) {
         Turn {
             photos = List.copyOf(photos);
+        }
+
+        Turn(Identity identity, SimSnapshot snapshot, int selectedKind, int selectedId, CouncilSite markedSite,
+                CivicArea area, String targetProblem, String words, List<PhotoAttachment> photos,
+                FunctionIntentBinding.Context binding) {
+            this(identity, snapshot, selectedKind, selectedId, markedSite, area, targetProblem, words, photos, binding, "");
         }
 
         PlanBinding.Scope scope() { return identity.scope(); }
@@ -71,6 +77,9 @@ final class AdvisorDispatch {
 
         /** 千问只读，并用当前聊天轮鉴别过期回复。facts 只包含游戏已知事实。 */
         void narrate(Turn turn, String facts);
+
+        /** 查询和未执行的对话由千问作答，永远不进入发令路径。 */
+        default void answer(Turn turn, String facts, boolean queried) { narrate(turn, facts); }
     }
 
     interface Client {
@@ -84,7 +93,7 @@ final class AdvisorDispatch {
     private record Step(String words, CivicIntent.Action civic) {}
     private record Checked(Step step, FunctionIntentBinding.Bound action) {}
     private record RequestKey(PlanBinding.Scope scope, long boardId, String words,
-                              int selectedKind, int selectedId, CivicArea area) {}
+                              int selectedKind, int selectedId, int city, CivicArea area) {}
 
     private static final class Pending {
         final Turn turn;
@@ -105,6 +114,7 @@ final class AdvisorDispatch {
     private final Client client;
     private final Function<String, CompletableFuture<String>> complete;
     private final Map<RequestKey, Pending> awaiting = new HashMap<>();
+    private final TrialFocus focus = new TrialFocus();
     private Pending active;
 
     AdvisorDispatch(Hooks hooks) {
@@ -139,17 +149,38 @@ final class AdvisorDispatch {
         cancel();
         hooks.begin(turn);
         client.record(turn);
+        if (turn.snapshot() != null && turn.cityProblem().isEmpty()) {
+            focus.remember(turn.identity(), turn.snapshot().city(turn.binding().cityId()), client.now());
+        }
         if (turn.words().length() > 256) return "这条消息太长，请拆开说。";
-        var parts = CivicIntent.parse(turn.words());
+        // 普通对话不先做关键词分类。只为明确有先后关系的复合句切分步骤。
+        var parts = ORDERED.matcher(turn.words()).find() && AdvisorTurn.mode(turn.words()) == AdvisorTurn.Mode.ACT
+                ? CivicOrders.parts(turn.words()) : List.<CivicIntent.Part>of();
         var steps = steps(turn.words(), parts);
         if (steps.size() > MAX_STEPS) return "请分批说明要办的事。";
         var pending = new Pending(turn, client.now() + MODEL_NANOS, steps);
         active = pending;
-        if (turn.words().isBlank()) {
+        String problem = turn.cityProblem();
+        if (CivicTarget.removedSelection(turn.words())) {
+            problem = "圈地功能已取消，请在地图上点一下地面，或拍下目标位置。这次没下令。";
+        } else if (turn.photos().isEmpty() && CivicOrders.mentionsPhoto(turn.words())
+                && (turn.words().matches(".*(?:这张|那张|图上|图里|图中|照片里|照片中|照片上|拍的|截图里).*")
+                    || AdvisorTurn.mode(turn.words()) == AdvisorTurn.Mode.ACT)) {
+            problem = "这条消息里没收到照片。把照片附上，或在地图上点一下那块地就行。这次没下令。";
+        }
+        if (!problem.isEmpty()) {
+            String reason = problem;
+            client.execute(() -> {
+                if (!current(pending)) return;
+                active = null;
+                client.report(reason, true);
+            });
+        } else if (turn.words().isBlank()) {
             client.execute(() -> {
                 if (current(pending)) finish(pending, "玩家只发了照片。本轮没有下令。");
             });
-        } else if (parts.size() > 1 && (steps.size() == 1 || turn.area() != null || !turn.targetProblem().isEmpty())) {
+        } else if (parts.size() > 1 && (steps.size() == 1 || turn.area() != null || !turn.targetProblem().isEmpty()
+                || !preservesScope(turn, steps))) {
             client.execute(() -> {
                 if (current(pending)) finish(pending, "请把几件事分开提交，以便逐项核对顺序和地点。本轮没有下令。");
             });
@@ -158,6 +189,7 @@ final class AdvisorDispatch {
     }
 
     void tick() {
+        focus.expire(client.identity(), client.now());
         if (active != null) current(active);
     }
 
@@ -247,11 +279,11 @@ final class AdvisorDispatch {
                 return;
             }
             boolean point = "point".equals(intent.argument("target"));
-            if (!turn.targetProblem().isEmpty() && (point || spatial(intent) || !turn.photos().isEmpty())) {
+            if (!turn.targetProblem().isEmpty()) {
                 finish(pending, turn.targetProblem() + "本轮没有下令。");
                 return;
             }
-            if (spatial(intent) && turn.area() != null && !point) {
+            if (turn.area() != null && !point && (spatial(intent) || intent.tool().equals("civic"))) {
                 finish(pending, "这项安排带了具体地点，需要按原位置核对。本轮没有下令。");
                 return;
             }
@@ -262,14 +294,13 @@ final class AdvisorDispatch {
             return;
         }
         if ("civic".equals(intent.tool()) && step.civic() == null) {
-            var parts = CivicIntent.parse(step.words());
+            var parts = CivicOrders.parts(step.words());
             if (parts.size() != 1 || !parts.getFirst().action().name().equalsIgnoreCase(intent.argument("action"))) {
                 finish(pending, "这条安排需要再确认。本轮没有下令。");
                 return;
             }
         }
-        if (turn.area() != null && !turn.area().point() && "point".equals(intent.argument("target"))
-                && !"civic".equals(intent.tool())) {
+        if (turn.area() != null && !turn.area().point() && intent.writes()) {
             finish(pending, "这件事需要一个明确的地块，请重新点选。本轮没有下令。");
             return;
         }
@@ -321,25 +352,35 @@ final class AdvisorDispatch {
             dispatch(pending, index + 1);
             return;
         }
+        if (pending.turn.snapshot() != null && pending.checked.size() == 1
+                && (receipt.result() == Result.ADVANCE || receipt.result() == Result.CONFIRMATION)) {
+            int city = pending.checked.getFirst().action().cityId();
+            focus.remember(pending.turn.identity(), pending.turn.snapshot().city(city), client.now());
+        }
         if (more) pending.facts.add("后续步骤尚未提交。");
         finish(pending, "");
     }
 
     private void finish(Pending pending, String extra) {
         active = null;
+        boolean received = !pending.facts.isEmpty();
         if (!extra.isEmpty()) pending.facts.add(extra);
         String facts = String.join("\n", pending.facts);
-        client.report("", true);
         try {
-            hooks.narrate(pending.turn, facts);
+            if (received && pending.checked.getFirst().action().intent().writes()) {
+                client.report("", true);
+                hooks.narrate(pending.turn, facts);
+            } else {
+                hooks.answer(pending.turn, facts, !pending.checked.isEmpty() && extra.isEmpty());
+            }
         } catch (RuntimeException unavailable) {
-            client.report(facts, false);
+            client.report(facts, true);
         }
     }
 
     private static RequestKey key(Turn turn) {
         return new RequestKey(turn.scope(), turn.identity().boardId(), turn.words(), turn.selectedKind(),
-                turn.selectedId(), turn.area());
+                turn.selectedId(), turn.binding().cityId(), turn.area());
     }
 
     private static boolean spatial(FunctionIntent intent) {
@@ -349,6 +390,21 @@ final class AdvisorDispatch {
             case "wood", "ore", "farm", "expand_field", "harvest" -> true;
             default -> false;
         };
+    }
+
+    /** 拆句会丢掉“云港，先……”里的前置限定。含局部指代时不能扩大到全国。 */
+    private static boolean preservesScope(Turn turn, List<Step> steps) {
+        String words = turn.words();
+        boolean scoped = TrialFocus.pointsToCity(words) || words.contains("首都")
+                || RealmDirective.explicitCityId(words) != 0 || CivicOrders.mentionsPlace(words)
+                || turn.binding().cities().stream().anyMatch(c -> words.contains(c.name()));
+        if (!scoped) return true;
+        if (steps.stream().anyMatch(s -> s.civic() == CivicIntent.Action.HOLD || s.civic() == CivicIntent.Action.RESUME))
+            return false;
+        // 只在每个子句都有自己的指向时独立交给模型。
+        return steps.stream().allMatch(s -> TrialFocus.pointsToCity(s.words()) || s.words().contains("首都")
+                || RealmDirective.explicitCityId(s.words()) > 0
+                || turn.binding().cities().stream().anyMatch(c -> s.words().contains(c.name())));
     }
 
     private static List<Step> steps(String words, List<CivicIntent.Part> parts) {
@@ -374,7 +430,7 @@ final class AdvisorDispatch {
         return AdvisorTurn.accept(text) || CounselOrders.confirms(text) ? Control.CONFIRM : null;
     }
 
-    private static Turn capture(Identity identity, SimSnapshot snapshot, String words, List<PhotoAttachment> photos) {
+    private Turn capture(Identity identity, SimSnapshot snapshot, String words, List<PhotoAttachment> photos) {
         int kind = SimClientState.selectedKind();
         int id = SimClientState.selectedId();
         CouncilSite site = SimClientState.markedSite();
@@ -390,7 +446,7 @@ final class AdvisorDispatch {
             String targetWords = BARE_COORDINATES.matcher(normalized).replaceAll("($1,$2)");
             if (COORDINATES.matcher(targetWords).find()) targetWords = targetWords.replace('、', ',');
             else targetWords = MARK.matcher(targetWords).replaceAll("我点的");
-            if (cityInfo != null) targetWords = targetWords.replaceAll("[这那](?:座|个)?(?:城市|城池|城)", "选中的城");
+            targetWords = targetWords.replaceAll(TrialFocus.CITY, "目标城");
             area = CivicTarget.capture(targetWords, photos);
         } catch (IllegalArgumentException unclear) {
             targetProblem = unclear.getMessage();
@@ -402,8 +458,9 @@ final class AdvisorDispatch {
         var ownPolity = snapshot.polity(identity.scope().polityId());
         int capitalId = ownPolity == null ? 0 : ownPolity.capitalCityId();
         long mailId = captureMail(words, identity.scope().polityId());
-        var context = new FunctionIntentBinding.Context(city, army, polity, mailId, point, cities, polities, snapshot.day(), capitalId);
-        return new Turn(identity, snapshot, kind, id, site, area, targetProblem, words, photos, context);
+        var choice = focus.resolve(identity, snapshot, city, area, words, client.now());
+        var context = new FunctionIntentBinding.Context(choice.id(), army, polity, mailId, point, cities, polities, snapshot.day(), capitalId);
+        return new Turn(identity, snapshot, kind, id, site, area, targetProblem, words, photos, context, choice.problem());
     }
 
     private static long captureMail(String words, int owner) {

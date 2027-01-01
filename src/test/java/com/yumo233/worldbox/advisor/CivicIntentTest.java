@@ -18,7 +18,8 @@ class CivicIntentTest {
         expect("那帮我多开垦一点新的土地新的田地", EXPAND_FIELD);
         expect("那想办法就打猎好吗", HUNT);
         expect("帮我收割成熟的麦子", HARVEST);
-        expect("在我圈起来的地方挖矿", ORE);
+        expect("在我点选的地方挖矿", ORE);
+        assertTrue(CivicIntent.parse("在我圈起来的地方挖矿").stream().noneMatch(part -> part.action() == ORE));
         expect("在照片里砍树", WOOD);
         expect("种点小麦", FARM);
         expect("请开始发展工业", INDUSTRY);

@@ -44,7 +44,7 @@ class CivicDriver(Driver):
         self.instance = health["instance"]
         self.debug_state()
         settings = json.loads((self.run_dir / "apricity" / "debug.json").read_text(encoding="utf-8-sig"))
-        if settings.get("port") != self.aui_port or not settings.get("token"):
+        if settings.get("port", 25321) != self.aui_port or not settings.get("token"):
             raise DriveError("Apricity 调试端口或凭据与指定运行目录不符")
         # 只有目标客户端的只读指令确实写进该运行目录，才允许操作问策。
         self.client_probe("worldbox view aim status", "[worldbox] 瞄准态 ")
@@ -106,7 +106,13 @@ class CivicDriver(Driver):
             doc.click("#ya-send")
 
             def completed():
-                current = self.latest(self.chat_doc(ws))
+                try:
+                    current = self.latest(self.chat_doc(ws))
+                except RuntimeError as error:
+                    # The assistant redraws rows when replacing a pending response. Retry only the read.
+                    if "Node is detached" in str(error):
+                        return None
+                    raise
                 if current["error"] and not current["busy"]:
                     raise DriveError(current["error"])
                 if current["prompt"] != message or current["busy"] or not current["reply"]:

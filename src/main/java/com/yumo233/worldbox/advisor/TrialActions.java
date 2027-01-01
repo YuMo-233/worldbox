@@ -14,7 +14,7 @@ import com.yumo233.worldbox.sim.CityPolicy;
 /** 只把原话和本轮冻结数据都能证实的单项意图交给已有确认流程。 */
 final class TrialActions {
     private static final String PREFIX = "(?:(?:请|麻烦你?|帮我|替我|现在|马上|立刻|先)\\s*)*";
-    private static final String CITY_REF = "(?:这|那)(?:座|个)?(?:城市|城池|城)|此城|(?:当前|所选|选中(?:的)?)(?:城市|城)";
+    private static final String CITY_REF = TrialFocus.CITY;
     private static final String POLITY_REF = "(?:这|那)(?:个)?(?:王国|国家|国)|(?:所选|选中(?:的)?)(?:王国|国家)|对方";
     private static final String POINT_REF = "这里|这儿|此处|此地|那里|那儿|这块地|这片地|这个点|这个标点|标点|地图标记|标记点|我点的(?:地方|地块|位置)|(?:照片|图)(?:里|中)(?:的(?:点|位置))?";
     private static final String PAIR = "-?[0-9]+\\s*[,、]\\s*-?[0-9]+";
@@ -24,7 +24,7 @@ final class TrialActions {
             + "|" + FOUND + "\\s*(?:到|去|在|前往)?\\s*" + SITE + "(?:\\s*建城)?)");
     private static final Pattern POLICY = Pattern.compile(PREFIX + "(?:把|将|给|让|命令)?\\s*(?<target>.*?)\\s*"
             + "(?:(?:的)?(?:城策|政策)\\s*)?(?:(?:从|由)(?:征兵|扩张|守城|发展))?"
-            + "(?:(?:改|设|调)(?:成|为|到)|切换(?:到|为))?\\s*(?<policy>征兵|扩张|守城|发展)");
+            + "(?:(?:改|设|调)(?:成|为|到)?|切换(?:到|为))?\\s*(?<policy>征兵|扩张|守城|发展)");
     private static final Pattern DEFEND = Pattern.compile(PREFIX
             + "(?:(?:让(?:大家|居民|所有人))?留在(?:城里|城内|家里)[,、]?)?把城守(?:住|好)");
     private static final String ATTACK = "(?:攻打|进攻|攻击|攻占|收复|打)";
@@ -72,6 +72,7 @@ final class TrialActions {
     }
 
     private static PlanConfirm.Stashed policy(AdvisorDispatch.Turn turn, String order, FunctionIntentBinding.Bound action) {
+        order = order.replaceFirst("^军师\\s*[,、:]\\s*", "");
         SimSnapshot snapshot = turn.snapshot();
         int self = turn.scope().polityId();
         String choice = action.intent().argument("action");
@@ -118,11 +119,16 @@ final class TrialActions {
     private static boolean cityTarget(AdvisorDispatch.Turn turn, FunctionIntentBinding.Bound action, String target, int id) {
         var city = turn.snapshot().city(id);
         if (city == null || action.cityId() != id) return false;
+        boolean policy = action.intent().tool().equals("policy");
+        boolean exactName = policy ? sameName(FunctionIntentBinding.cityNameText(target),
+                FunctionIntentBinding.cityNameText(city.name())) : sameName(target, city.name());
         return switch (action.intent().argument("target")) {
             case "capital" -> id == turn.binding().capitalId() && target.matches("首都|都城");
-            case "named_city" -> sameName(target, city.name());
-            case "city" -> target.matches(CITY_REF) || numbered(target, "城市|城", id)
-                    || target.isEmpty() && turn.snapshot().cities().stream()
+            case "named_city" -> exactName;
+            case "city" -> target.matches(CITY_REF) && turn.binding().cityId() == id
+                    || numbered(target, "城市|城", id)
+                    || policy && exactName
+                    || target.isEmpty() && turn.binding().cityId() == id && turn.snapshot().cities().stream()
                             .filter(c -> c.polityId() == turn.scope().polityId()).count() == 1;
             default -> false;
         };

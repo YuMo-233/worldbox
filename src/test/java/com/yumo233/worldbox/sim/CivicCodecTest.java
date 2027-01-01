@@ -13,6 +13,29 @@ import org.junit.jupiter.api.Test;
 
 class CivicCodecTest {
     @Test
+    void retiresLegacySelectionsButKeepsCargoUntilDelivery() {
+        var book = new CivicBook();
+        var outbound = job(1, 7);
+        var cargo = job(2, 8);
+        outbound.area = cargo.area = new CivicArea("BOX", 0, 0, 10, 10);
+        outbound.stage = CivicJob.Stage.OUTBOUND;
+        cargo.stage = CivicJob.Stage.RETURNING;
+        cargo.item = "IRON";
+        cargo.amount = 1;
+        book.nextId = 3;
+        book.entries.put(1, outbound);
+        book.entries.put(2, cargo);
+        book.restore(book.encode());
+        assertEquals(CivicJob.Stage.CANCELLED, book.entries.get(1).stage);
+        assertEquals(0, book.entries.get(1).worker);
+        assertTrue(book.worker(8).verifySource && book.worker(8).stopAfterDelivery);
+        assertEquals(1, book.worker(8).amount);
+        var after = book.encode();
+        book.restore(after);
+        assertArrayEquals(after, book.encode());
+    }
+
+    @Test
     void preserves_the_job_site_in_transit_cargo_and_town_state() {
         var book = new CivicBook();
         book.nextId = 12;

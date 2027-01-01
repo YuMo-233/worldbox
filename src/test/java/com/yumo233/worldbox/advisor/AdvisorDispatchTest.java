@@ -72,6 +72,29 @@ class AdvisorDispatchTest {
         assertTrue(game.narrations.getLast().contains("只发了照片"));
     }
 
+    @Test void missingAttachmentCannotBeInventedOrDispatchAnything() {
+        var game = new Game();
+        game.submit("派人去我这张照片里的位置挖矿");
+        game.drain();
+        assertTrue(game.models.isEmpty() && game.actions.isEmpty());
+        assertTrue(game.reports.getFirst().contains("没收到照片"));
+    }
+
+    @Test void retiredSelectionAndSplitCityConstraintsCannotBeLost() {
+        for (String text : List.of("请在我圈起来的地里砍树", "派人去圈里挖矿", "请在选区内收割")) {
+            var game = new Game();
+            game.dispatch.submit(game.turn(text, new CivicArea("POINT", 12, 35, 12, 35), List.of()));
+            game.drain();
+            assertTrue(game.models.isEmpty() && game.actions.isEmpty(), text);
+            assertTrue(game.reports.getFirst().contains("圈地功能已取消"));
+        }
+        var game = new Game();
+        game.submit("王城，先派人砍树，再暂停开拓");
+        game.drain();
+        assertTrue(game.models.isEmpty() && game.actions.isEmpty());
+        assertTrue(game.narrations.getFirst().contains("分开"));
+    }
+
     @Test void withdrawalKeepsAnInFlightReceiptAndStopsLaterSteps() {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");

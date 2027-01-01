@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.PlanConfirm;
+import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
@@ -475,26 +477,32 @@ class OrderInterpreterTest {
     }
 
     @Test
-    void boxAimOverTwoCitiesAsksInsteadOfGuessing() {
-        FakeLlm llm = new FakeLlm(Intent.attack("", ""));
-        FakeBackend backend = new FakeBackend();
-        OrderOutcome out = run(llm, backend, base(), Aim.box(-90, 70, 90, 90));
-        assertEquals(OrderOutcome.Status.NEED_CLARIFY, out.status());
-        assertEquals(2, out.choices().size());
-        assertTrue(out.message().contains("赤岸城"));
-        assertTrue(out.message().contains("青石城"));
+    void developWithoutAPointRequiresThePlayerToPickOne() {
+        var backend = new FakeBackend();
+        var gate = new FakePlanGate();
+        OrderOutcome outcome = run(new FakeLlm(Intent.develop()), backend, gate, base());
+        assertEquals(OrderOutcome.Status.REFUSED, outcome.status());
+        assertTrue(outcome.message().contains("拍下要发展的格子"));
+        assertTrue(gate.requests.isEmpty());
         assertTrue(backend.calls.isEmpty());
     }
 
     @Test
-    void boxAimWithSelectionInsideDisambiguatesToTheSelectedCity() {
-        SimSnapshot snapshot = snap(SimSnapshot.SELECT_CITY, 12, polities(), cities(),
-                List.of(army(7, 1, 1, 150)), List.of());
-        FakeLlm llm = new FakeLlm(Intent.attack("", ""));
-        FakeBackend backend = new FakeBackend();
-        OrderOutcome out = run(llm, backend, snapshot, Aim.box(-90, 70, 90, 90));
-        assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
-        assertEquals(new Target.City(12), out.target());
+    void developUsesTheExactPointAndRequiresConfirmation() {
+        var backend = new FakeBackend();
+        var gate = new FakePlanGate();
+        var interpreter = new OrderInterpreter(new FakeLlm(Intent.develop()), backend, gate);
+        OrderOutcome outcome = interpreter.handle(base(), SELF, "把这片地发展起来", Aim.point(-37, 52));
+
+        assertEquals(OrderOutcome.Status.NEED_CONFIRM, outcome.status());
+        assertTrue(backend.calls.isEmpty());
+        assertEquals(1, gate.requests.size());
+        var request = gate.requests.getFirst();
+        assertEquals(outcome.commands(), request.commands());
+        assertEquals(1, request.commands().size());
+        var command = request.commands().getFirst();
+        assertEquals(AiActionService.KIND_PLAN, command.kind());
+        assertEquals(Plans.develop(-37, 52, CityPolicy.EXPAND), Plans.decodePayload(command.args()).steps());
     }
 
     // ------------------------------------------------------------------ ③ 规划：兵不够 / 停战 / 多军

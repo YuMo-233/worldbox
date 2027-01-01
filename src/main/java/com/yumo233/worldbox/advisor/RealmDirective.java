@@ -77,7 +77,7 @@ final class RealmDirective {
             "(?:从|由)\\s*(?:" + POLICY_NAME + ")\\s*(?=(?:改|设|调|切换)(?:成|为|到))");
     private static final Pattern DEFEND_AT_HOME = Pattern.compile(
             "(?:那就|好[，,])?(?:先|请|帮我|麻烦你)*(?:(?:让(?:大家|居民|所有人))?留在(?:城里|城内|家里)[，,]?)?把城守(?:住|好)吧?");
-    private static final Pattern THIS_POLICY_CITY = Pattern.compile("这城|这座城|这个城|此城|选中|所选|(?i:this city|selected city)");
+    private static final Pattern THIS_POLICY_CITY = Pattern.compile(TrialFocus.CITY + "|选中|所选|(?i:this city|selected city)");
     private static final Pattern ONLY_CITY = Pattern.compile("唯一(?:的)?(?:(?:这|一)?座)?城");
     private static final Pattern CAPITAL_CITY = Pattern.compile("首都|都城");
     private static final Pattern UNSPECIFIED_POLICY_CITY = Pattern.compile(
@@ -199,7 +199,7 @@ final class RealmDirective {
                 && !p.name().isBlank() && words.contains(p.name()))) {
             throw new IllegalArgumentException("请指定一座本国城市");
         }
-        int cityId = singleId(CITY_ID, words);
+        int cityId = explicitCityId(words);
         String compact = words.replaceAll("\\s", "");
         var named = snapshot.cities().stream().filter(c -> !c.name().isBlank()
                 && compact.contains(c.name().replaceAll("\\s", ""))).toList();
@@ -396,6 +396,10 @@ final class RealmDirective {
 
     private static final Pattern CITY_ID = idPattern("城市|城");
     private static final Pattern REALM_ID = idPattern("王国|国家|国");
+
+    static int explicitCityId(String words) {
+        return singleId(CITY_ID, words);
+    }
 
     private static Pattern idPattern(String noun) {
         return Pattern.compile("(?:" + noun + ")\\s*[#＃]?\\s*([0-9]+)(?![0-9])|(?<![0-9])([0-9]+)\\s*号(?:" + noun + ")");

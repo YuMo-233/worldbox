@@ -12,10 +12,10 @@ import com.yumo233.worldbox.sim.ColonySurvey.Point;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 
-/** 将勘察落点、实际陆路和圈地范围投影到同一份沙盘相机。 */
+/** 将勘察落点和实际陆路投影到同一份沙盘相机。 */
 final class CouncilMapOverlay {
     // 晨光羊皮的已登记地图色：bg-raised、accent-info、accent-primary。
-    private static final int PAPER = AreaSelectOverlay.BG_RAISED;
+    private static final int PAPER = OverlayPalette.BG_RAISED;
     private static final int ROUTE = 0xFF2C5C8A;
     private static final int SELECTION = 0xFF8A3E14;
     private static final double PICK_RADIUS = 17.0;
@@ -25,10 +25,6 @@ final class CouncilMapOverlay {
     static void render(GuiGraphics graphics, Minecraft minecraft) {
         if (!CouncilMap.visible()) return;
         var projection = Projection.capture(minecraft);
-        int[] area = CouncilMap.selectedArea();
-        if (area != null && !AreaSelectOverlay.dragging()) {
-            drawArea(graphics, projection, area);
-        }
         Point previous = null;
         List<Point> route = CouncilMap.route();
         for (Point step : route) {
@@ -74,29 +70,6 @@ final class CouncilMapOverlay {
         return true;
     }
 
-    private static void drawArea(GuiGraphics graphics, Projection projection, int[] area) {
-        // 最大坐标也包含在选择中，右/下边框画在相应格子的外沿。
-        int x0 = area[0];
-        int z0 = area[1];
-        int x1 = area[2] + 1;
-        int z1 = area[3] + 1;
-        drawEdge(graphics, projection, x0, z0, x1, z0);
-        drawEdge(graphics, projection, x1, z0, x1, z1);
-        drawEdge(graphics, projection, x1, z1, x0, z1);
-        drawEdge(graphics, projection, x0, z1, x0, z0);
-    }
-
-    private static void drawEdge(GuiGraphics graphics, Projection projection, int ax, int az, int bx, int bz) {
-        int steps = Math.max(1, (Math.abs(bx - ax) + Math.abs(bz - az) + 15) / 16);
-        var previous = projection.project(ax, az);
-        for (int i = 1; i <= steps; i++) {
-            double t = (double) i / steps;
-            var next = projection.project(ax + t * (bx - ax), az + t * (bz - az));
-            drawLine(graphics, projection, previous, next, SELECTION);
-            previous = next;
-        }
-    }
-
     private static void drawSegment(GuiGraphics graphics, Projection projection, Point from, Point to, int color) {
         drawLine(graphics, projection, projection.project(from), projection.project(to), color);
     }
@@ -139,14 +112,12 @@ final class CouncilMapOverlay {
         }
 
         ScreenProjector.Projected project(Point point) {
-            return project(point.x() + 0.5, point.z() + 0.5);
-        }
-
-        ScreenProjector.Projected project(double x, double z) {
+            double x = point.x() + 0.5;
+            double z = point.z() + 0.5;
             if (canvas != null) return canvas.project(x, z);
             if (size == 0) return null;
-            int bx = Math.min(size - 1, (int) Math.floor(x));
-            int bz = Math.min(size - 1, (int) Math.floor(z));
+            int bx = Math.min(size - 1, point.x());
+            int bz = Math.min(size - 1, point.z());
             int y = FarTerrainClient.renderedTopYAt(bx, bz);
             return y < 0 ? null : ScreenProjector.project(camera, x, y + 1.0, z);
         }

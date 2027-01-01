@@ -24,23 +24,26 @@ public final class CivicTarget {
     private static final long SELECTION_LIFETIME = TimeUnit.MINUTES.toNanos(2);
     private static final Pattern COORDINATES = Pattern.compile("\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)");
     private static final Pattern POINT = Pattern.compile("点击|点过|点选|我点的|我点了|我点中|所点|刚点|选中的点");
-    private static final Pattern BOX = Pattern.compile("圈地|圈选|圈起来|圈出来|圈的|圈了|框选|框起来|框出来|框的|框了|选区");
-    private static final Pattern HERE = Pattern.compile("这里|这儿|这边|那里|那儿|那边|此处|该处|这块|那块|这片|那片|这个地方|那个地方|这个位置|那个位置|这个点|那个点|这个区域|那个区域");
+    private static final Pattern HERE = Pattern.compile(
+            "这里|这儿|这边|那里|那儿|那边|此处|该处|这块|那块|这片|那片|这个地方|那个地方|这个位置|那个位置"
+                    + "|这个点|那个点|这一格|那一格|这格|那格|这个区域|那个区域");
     private static final Pattern UNSUPPORTED_PLACE = Pattern.compile("坐标|标点|指定地点|指定位置|指定区域|那座城|这座城|(?:去|在|往|到).{0,6}(?:[东西南北](?:边|面|侧|部)|城外|河边|山脚)");
     private static final List<Shot> SHOTS = new ArrayList<>();
     private static Selection point;
-    private static Selection box;
 
     private CivicTarget() {}
 
     public static CivicArea capture(String words, List<PhotoAttachment> photos) {
         String text = Normalizer.normalize(words == null ? "" : words, Normalizer.Form.NFKC);
+        if (removedSelection(text)) {
+            throw new IllegalArgumentException("圈地功能已取消，请在地图上点选地面，或拍下目标格。");
+        }
         String source = requestedSource(text);
         boolean hasPhotos = photos != null && !photos.isEmpty();
         boolean here = HERE.matcher(text).find();
         if (source == null && !hasPhotos && !here) {
             if (UNSUPPORTED_PLACE.matcher(text).find()) {
-                throw new IllegalArgumentException("地点还不明确，请点地面、圈地，或写出坐标（x，z）。");
+                throw new IllegalArgumentException("地点还不明确，请在地图上点选地面，或拍下目标格。");
             }
             return null;
         }
@@ -53,33 +56,28 @@ public final class CivicTarget {
             if (source != null && !source.equals("PHOTO")) throw conflictingTargets();
             return photoArea(photos, board);
         }
-        if ("BOX".equals(source)) {
-            return requiredSelection(box, board, "圈选已失效或缺失，请重新圈地。");
-        }
         if ("POINT".equals(source)) {
             CivicArea coordinate = coordinates(text, board.size());
-            return coordinate == null ? requiredSelection(point, board, "没有可用的点选，请重新点击地图地面。") : coordinate;
+            if (coordinate != null) return coordinate;
         }
-        boolean hasPoint = valid(point, board);
-        boolean hasBox = valid(box, board);
-        if (hasPoint && hasBox) {
-            long difference = point.selectedAt() - box.selectedAt();
-            if (difference == 0) throw conflictingTargets();
-            return difference > 0 ? point.area() : box.area();
+        if (point != null && point.board().equals(board)
+                && System.nanoTime() - point.selectedAt() < SELECTION_LIFETIME) {
+            return point.area();
         }
-        if (hasPoint) return point.area();
-        return requiredSelection(box, board, "这个地方尚未确定，请重新点击地图地面或圈地。");
+        throw new IllegalArgumentException("没有可用的地块，请在地图上点选地面，或拍下目标格。");
+    }
+
+    public static boolean removedSelection(String words) {
+        return words != null && CivicOrders.removedSelection(words);
     }
 
     private static String requestedSource(String text) {
         boolean coordinates = COORDINATES.matcher(text).find();
         boolean point = POINT.matcher(text).find();
-        boolean box = BOX.matcher(text).find();
         boolean photo = CivicOrders.mentionsPhoto(text);
-        if ((coordinates ? 1 : 0) + (point ? 1 : 0) + (box ? 1 : 0) + (photo ? 1 : 0) > 1) {
+        if ((coordinates ? 1 : 0) + (point ? 1 : 0) + (photo ? 1 : 0) > 1) {
             throw conflictingTargets();
         }
-        if (box) return "BOX";
         if (photo) return "PHOTO";
         return point || coordinates ? "POINT" : null;
     }
@@ -125,41 +123,18 @@ public final class CivicTarget {
     }
 
     public static void recordPoint(int x, int z) {
-        point = selection("POINT", x, z, x, z);
-    }
-
-    public static void recordBox(int x0, int z0, int x1, int z1) {
-        box = selection("BOX", x0, z0, x1, z1);
+        Board board = currentBoard();
+        point = board != null && inside(x, z, board.size())
+                ? new Selection(board, new CivicArea("POINT", x, z, x, z), System.nanoTime()) : null;
     }
 
     public static void clearPoint() {
         point = null;
     }
 
-    public static void clearBox() {
-        box = null;
-    }
-
     public static void clearWorld() {
         clearPoint();
-        clearBox();
         SHOTS.clear();
-    }
-
-    private static Selection selection(String source, int x0, int z0, int x1, int z1) {
-        Board board = currentBoard();
-        if (board == null || !inside(x0, z0, board.size()) || !inside(x1, z1, board.size())) return null;
-        return new Selection(board, new CivicArea(source, x0, z0, x1, z1), System.nanoTime());
-    }
-
-    private static CivicArea requiredSelection(Selection selection, Board board, String error) {
-        if (!valid(selection, board)) throw new IllegalArgumentException(error);
-        return selection.area();
-    }
-
-    private static boolean valid(Selection selection, Board board) {
-        return selection != null && selection.board().equals(board)
-                && System.nanoTime() - selection.selectedAt() < SELECTION_LIFETIME;
     }
 
     private static Board currentBoard() {
@@ -176,7 +151,7 @@ public final class CivicTarget {
     }
 
     private static IllegalArgumentException conflictingTargets() {
-        return new IllegalArgumentException("这条消息指向多个地点，请只指定一个点、一张目标照片或一个圈选区。");
+        return new IllegalArgumentException("这条消息指向多个地点，请只指定一个点或附上一张目标照片。");
     }
 
     private record Board(ClientLevel level, long id, int size) {}

@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
-import com.yumo233.worldbox.client.chat.WorldInfoSource;
 import com.yumo233.worldbox.net.ColonySurveyNetwork.Request;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -150,11 +149,6 @@ public final class CouncilMap {
         route = level == null ? List.of() : List.copyOf(points);
     }
 
-    public static int[] selectedArea() {
-        updateWorld(Minecraft.getInstance());
-        return level == null ? null : WorldInfoSource.area();
-    }
-
     /** 读取地图和鼠标点选使用的地界。0 为无主，-1 表示读数缺失或坐标出界。 */
     public static int siteOwner(SimSnapshot snapshot, int x, int z) {
         var map = FarTerrainClient.heightmap();
@@ -165,7 +159,7 @@ public final class CouncilMap {
         return city == null ? 0 : city.polityId();
     }
 
-    /** 退出地图协作，取消待回包的预演以及当前圈地。 */
+    /** 退出地图协作，取消待回包的预演并清除地图标记。 */
     public static void clear() {
         candidateSurvey = null;
         pointSurvey = null;
@@ -173,8 +167,6 @@ public final class CouncilMap {
         route = List.of();
         focus = null;
         SimClientState.markSite(null);
-        AreaSelectOverlay.clearSilently();
-        WorldInfoSource.clearArea();
     }
 
     static void updateWorld(Minecraft minecraft) {
@@ -189,7 +181,7 @@ public final class CouncilMap {
     static List<Point> route() { return route; }
     static Point focusPoint() { return focus; }
     static boolean visible() {
-        return focus != null || !markers.isEmpty() || !route.isEmpty() || WorldInfoSource.area() != null;
+        return focus != null || !markers.isEmpty() || !route.isEmpty();
     }
 
     private static boolean onBoard(SimSnapshot snapshot, int x, int z) {

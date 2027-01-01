@@ -50,7 +50,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * <p><b>俯瞰段</b>（{@link ViewPhase#overview}，ADR 0021）：
  * <b>右键</b>按下-拖动 = 平移相机；<b>左键</b>短按（没越过
  * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）= 点选名牌、个体或城区，或移动放置预览；
- * 左键拖动用于圈地；
+ * 左键拖动不触发点选；
  * 右键短按 = 取消放置预览（没有预览时什么都不做）。</p>
  *
  * <p>近景左键查看生物。上帝工具选中时接管地图左右键。切换视角时结束正在按住的手势。</p>
@@ -114,12 +114,6 @@ public final class SandboxInputHandler {
                 }
                 if (!left && AuiHud.coversSpeedMenu(hudX, hudY)) {
                     rightMenuPressConsumed = right;
-                    event.setCanceled(true);
-                    return;
-                }
-                if (right && AreaSelectOverlay.pending()) {
-                    AreaSelectOverlay.cancel("右键");
-                    reset();
                     event.setCanceled(true);
                     return;
                 }
@@ -289,11 +283,6 @@ public final class SandboxInputHandler {
         }
         if (event.getKey() == GLFW.GLFW_KEY_H && event.getModifiers() == 0 && GodPanel.toggleHud()) return;
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && Minecraft.getInstance().screen == null) {
-            if (AreaSelectOverlay.pending()) {
-                AreaSelectOverlay.cancel("Esc");
-                reset();
-                return;
-            }
             CouncilMap.clear();
         }
         // Item 409：P 打开并聚焦上帝面板固定钮（再按失焦）；焦点在固定钮上时 Enter / 空格切换钉住。
@@ -454,10 +443,6 @@ public final class SandboxInputHandler {
         lastX = windowX;
         lastY = windowY;
         dragging = false;
-        if (button == InputConstants.MOUSE_BUTTON_LEFT && !SetupClientState.selecting()) {
-            Minecraft minecraft = Minecraft.getInstance();
-            AreaSelectOverlay.begin(guiX(minecraft, windowX), guiY(minecraft, windowY));
-        }
     }
 
     /** 鼠标挪到窗口像素 ({@code windowX}, {@code windowY})：先判阈值，越过就按帧补位移。 */
@@ -475,10 +460,6 @@ public final class SandboxInputHandler {
             double dy = windowY - pressY;
             lastX = windowX;
             lastY = windowY;
-            if (pressedButton == InputConstants.MOUSE_BUTTON_LEFT) {
-                Minecraft minecraft = Minecraft.getInstance();
-                AreaSelectOverlay.move(guiX(minecraft, windowX), guiY(minecraft, windowY));
-            }
             panBy(dx, dy);
             return;
         }
@@ -488,10 +469,6 @@ public final class SandboxInputHandler {
         lastY = windowY;
         if (dx == 0.0D && dy == 0.0D) {
             return;
-        }
-        if (pressedButton == InputConstants.MOUSE_BUTTON_LEFT) {
-            Minecraft minecraft = Minecraft.getInstance();
-            AreaSelectOverlay.move(guiX(minecraft, windowX), guiY(minecraft, windowY));
         }
         panBy(dx, dy);
     }
@@ -515,13 +492,6 @@ public final class SandboxInputHandler {
         }
         boolean wasDragging = dragging;
         boolean wasSimulated = simulated;
-        double x = releaseX;
-        double y = releaseY;
-        boolean areaDragging = AreaSelectOverlay.dragging();
-        if (pressed == button && wasDragging && areaDragging) {
-            Minecraft minecraft = Minecraft.getInstance();
-            AreaSelectOverlay.finish(minecraft, guiX(minecraft, x), guiY(minecraft, y));
-        }
         reset();
         if (pressed != button || wasSimulated) {
             return;
@@ -530,11 +500,11 @@ public final class SandboxInputHandler {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (godMapCovered(minecraft, guiX(minecraft, x), guiY(minecraft, y))) {
+        if (godMapCovered(minecraft, guiX(minecraft, releaseX), guiY(minecraft, releaseY))) {
             return;
         }
         if (SandboxDragButtons.clickSelectButton(pressed)) {
-            pickAt(minecraft, x, y);
+            pickAt(minecraft, releaseX, releaseY);
             return;
         }
         PlacementInput.cancelPreview();
@@ -558,7 +528,6 @@ public final class SandboxInputHandler {
         pressedButton = null;
         dragging = false;
         simulated = false;
-        AreaSelectOverlay.clearSilently();
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
         EventLogPanel.endResize();
@@ -629,7 +598,6 @@ public final class SandboxInputHandler {
                     FarTerrainClient.seaLevel(), point.blockX(), point.blockZ());
             if (city != null && !LandInspection.resourceAt(minecraft.level, point.blockX(), point.blockZ())) {
                 toggleStrategic(SimSnapshot.SELECT_CITY, city.id(), point);
-                CivicTarget.recordPoint(point.blockX(), point.blockZ());
                 return true;
             }
             markMapSite(point);
@@ -659,8 +627,8 @@ public final class SandboxInputHandler {
         boolean same = SimClientState.selectedKind() == SimSnapshot.SELECT_NONE && old != null
                 && old.blockX() == x && old.blockZ() == z;
         select(SimSnapshot.SELECT_NONE, 0);
-        CivicTarget.recordPoint(x, z);
         if (same) return;
+        CivicTarget.recordPoint(x, z);
         SimClientState.pinGround(0, point);
         var snapshot = SimClientState.snapshot();
         var map = FarTerrainClient.heightmap();
@@ -819,67 +787,6 @@ public final class SandboxInputHandler {
     public static boolean debugClickAt(double windowX, double windowY) {
         reset();
         return pickAt(Minecraft.getInstance(), windowX, windowY);
-    }
-
-    /**
-     * 圈地拖拽调试口：按 GUI 逻辑像素模拟「左键按下」，走跟真人一样的 {@link #beginGesture}。
-     * 云端没有可直接用的拖动 API，这条只驱动同一套状态机。
-     */
-    public static boolean debugAreaDragStart(double guiX, double guiY) {
-        Minecraft minecraft = Minecraft.getInstance();
-        reset();
-        if (!gestureAllowed(minecraft)) {
-            LOGGER.info("[worldbox] 圈选 调试按下 未接管（{}）", ViewPhase.describe(minecraft));
-            return false;
-        }
-        if (GodAim.active() || SetupClientState.selecting()) {
-            LOGGER.info("[worldbox] 圈选 调试按下 未接管（瞄准态或布线态）");
-            return false;
-        }
-        double windowX = guiXToWindow(minecraft, guiX);
-        double windowY = guiYToWindow(minecraft, guiY);
-        simulated = true;
-        beginGesture(InputConstants.MOUSE_BUTTON_LEFT, windowX, windowY);
-        if (pressedButton == null || !AreaSelectOverlay.pending()) {
-            reset();
-            LOGGER.info("[worldbox] 圈选 调试按下 未接管 button=None");
-            return false;
-        }
-        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "圈选 调试按下 屏幕=(%.1f,%.1f)", guiX, guiY));
-        return true;
-    }
-
-    /** 圈地拖拽调试口：移到新位置（GUI 逻辑像素），越过阈值才算真在拖。 */
-    public static boolean debugAreaDragMove(double guiX, double guiY) {
-        if (pressedButton == null || pressedButton != InputConstants.MOUSE_BUTTON_LEFT) {
-            return false;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        dragTo(guiXToWindow(minecraft, guiX), guiYToWindow(minecraft, guiY));
-        return AreaSelectOverlay.dragging();
-    }
-
-    /** 圈地拖拽调试口：松开（GUI 逻辑像素），真圈定就写 WorldInfoSource。 */
-    public static boolean debugAreaDragEnd(double guiX, double guiY) {
-        if (pressedButton == null || pressedButton != InputConstants.MOUSE_BUTTON_LEFT) {
-            return false;
-        }
-        boolean wasDragging = AreaSelectOverlay.dragging();
-        Minecraft minecraft = Minecraft.getInstance();
-        finishGesture(InputConstants.MOUSE_BUTTON_LEFT,
-                guiXToWindow(minecraft, guiX), guiYToWindow(minecraft, guiY));
-        return wasDragging;
-    }
-
-    /** 圈地拖拽调试口：取消当前拖框（不写 WorldInfoSource）。 */
-    public static boolean debugAreaDragCancel() {
-        if (!AreaSelectOverlay.pending()) {
-            return false;
-        }
-        AreaSelectOverlay.cancel("调试取消");
-        reset();
-        return true;
     }
 
     private static double guiXToWindow(Minecraft minecraft, double guiX) {

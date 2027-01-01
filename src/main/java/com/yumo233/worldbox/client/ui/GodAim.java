@@ -35,9 +35,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
  */
 public final class GodAim {
 
-    // 与框选手势共用羊皮纸和墨色。
-    private static final int BG_RAISED = AreaSelectOverlay.BG_RAISED;
-    private static final int TEXT_PRIMARY = AreaSelectOverlay.TEXT_PRIMARY;
+    private static final int BG_RAISED = OverlayPalette.BG_RAISED;
+    private static final int TEXT_PRIMARY = OverlayPalette.TEXT_PRIMARY;
 
     private static GodActionKind selected;
     private static final GodStroke STROKE = new GodStroke();

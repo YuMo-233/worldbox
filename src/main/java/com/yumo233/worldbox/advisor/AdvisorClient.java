@@ -563,7 +563,7 @@ public final class AdvisorClient {
         int historySize = YumoAiSession.history().size();
         PlanBinding.Draft draft = PLANS.bindDraft(plan, planScope(), () -> recordedTurn(turn, historySize));
         if (draft.action() != null) {
-            showBoundAction(plan, draft.action());
+            showBoundAction(plan, draft.action(), draft.action().label());
         }
         LOGGER.info("[worldbox] 参谋交了一份计划：{}（{}）", plan.summary,
                 draft.action() == null ? plan.confirmationProblem() : "已准备动作，等待确认");
@@ -587,9 +587,8 @@ public final class AdvisorClient {
         return expected.equals(entry.text);
     }
 
-    private static void showBoundAction(ApiPlan plan, PlanConfirm.Stashed action) {
+    private static void showBoundAction(ApiPlan plan, PlanConfirm.Stashed action, String detail) {
         List<ApiPlan.Step> steps = new ArrayList<>();
-        String detail = action.label();
         if (action instanceof PlanConfirm.OrderArmy army && activeArmyTurn != null) {
             detail += "。" + army.situation(activeArmyTurn.snapshot());
         }
@@ -698,13 +697,44 @@ public final class AdvisorClient {
 
     static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
                                                                     java.util.function.BooleanSupplier valid) {
+        return offerTrialPlan(scope, action, SimClientState.snapshot(), valid);
+    }
+
+    static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
+            SimSnapshot snapshot, java.util.function.BooleanSupplier valid) {
         if (!valid.getAsBoolean()) return CompletableFuture.completedFuture(
                 new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED, "本轮已结束，未下令。"));
         ApiPlan plan = new ApiPlan();
-        plan.summary = action.label();
+        plan.summary = trialPlanSummary(snapshot, action);
         plan.risk = "请核对对象、成本和生效条件。确认后才会下令。";
-        showBoundAction(plan, action);
+        showBoundAction(plan, action, plan.summary);
         return bindTrialPlan(scope, plan, action, valid);
+    }
+
+    static String trialPlanSummary(SimSnapshot snapshot, PlanConfirm.Stashed action) {
+        String label = action.label();
+        if (snapshot == null || !(action instanceof PlanConfirm.SetCityPolicy policy) || policy.cityIds().isEmpty()) {
+            return label;
+        }
+        // 只替换确认文字里的目标清单，继续使用原有城策名称与条件文案。
+        int afterTargets = label.indexOf(" 的城策改成");
+        if (afterTargets < 0) return label;
+        List<String> targets = policy.cityIds().stream().map(id -> trialPolicyTarget(snapshot, id)).toList();
+        return "把" + String.join("、", targets) + label.substring(afterTargets + 1);
+    }
+
+    private static String trialPolicyTarget(SimSnapshot snapshot, int cityId) {
+        CityInfo city = snapshot.city(cityId);
+        if (city == null) return "城市（#" + cityId + "）";
+        var polity = snapshot.polity(city.polityId());
+        int capitalId = polity == null ? 0 : polity.capitalCityId();
+        String role = capitalId == cityId ? "首都" : capitalId > 0 ? "分城" : "城市";
+        String name = city.name();
+        String target = (name == null || name.isBlank() ? "城市" : "「" + name + "」")
+                + "（" + role + " #" + cityId;
+        CityInfo capital = capitalId > 0 && cityId != capitalId ? snapshot.city(capitalId) : null;
+        var direction = capital == null ? null : Direction.of(city.x() - capital.x(), city.z() - capital.z());
+        return target + (direction == null ? "" : "，首都" + direction.label() + "侧") + "）";
     }
 
     private static CompletableFuture<AdvisorDispatch.Receipt> bindTrialPlan(PlanBinding.Scope scope, ApiPlan plan,

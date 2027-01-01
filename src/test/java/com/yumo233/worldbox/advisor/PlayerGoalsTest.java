@@ -77,4 +77,22 @@ class PlayerGoalsTest {
         assertThrows(IllegalArgumentException.class, () -> home(sim, self, "伐木", 0));
         assertSame(home, home(sim, self, "让云港去伐木", 0));
     }
+
+    @Test void cityReferenceRequiresTheFrozenLocalCity() {
+        var sim = new SandboxSim(9L, 512);
+        int self = sim.foundPolity("山国", 1), other = sim.foundPolity("海国", 2);
+        var home = sim.city(sim.foundCityForce(self, 50, 60, 80, "云港"));
+        int foreign = sim.foundCityForce(other, 400, 390, 80, "花城");
+        for (String reference : List.of("这座城", "那座城", "刚才那座城", "另一座城", "另外一座城")) {
+            String words = "请让" + reference + "派人打猎";
+            assertSame(home, home(sim, self, words, home.id));
+            var problem = assertThrows(IllegalArgumentException.class, () -> home(sim, self, words, 0));
+            assertTrue(problem.getMessage().contains("点一下"));
+            assertThrows(IllegalArgumentException.class, () -> home(sim, self, words, foreign));
+        }
+        int second = sim.foundCityForce(self, 220, 260, 80, "星港");
+        assertThrows(IllegalArgumentException.class, () -> home(sim, self, "让这座城云港派人伐木", second));
+        assertSame(home, home(sim, self, "从城#" + home.id + "派人伐木", home.id));
+        assertThrows(IllegalArgumentException.class, () -> home(sim, self, "让青岚城暂停开拓", home.id));
+    }
 }
