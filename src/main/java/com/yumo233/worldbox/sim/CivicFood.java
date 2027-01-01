@@ -9,7 +9,13 @@ public final class CivicFood {
 
     /** 猎获只跟随原猎人，直到交粮或确认在途失败。 */
     public record HuntCargo(int cityId, int owner, int worker, int amount, boolean recalled,
-                            double lastX, double lastY, double lastZ) {
+                            double lastX, double lastY, double lastZ,
+                            long returnDeadline, boolean reachedDepot, int delivered) {
+        public HuntCargo(int cityId, int owner, int worker, int amount, boolean recalled,
+                         double lastX, double lastY, double lastZ) {
+            this(cityId, owner, worker, amount, recalled, lastX, lastY, lastZ, 0, false, 0);
+        }
+
         public HuntCargo(int cityId, int owner, int worker, int amount, boolean recalled) {
             this(cityId, owner, worker, amount, recalled, Double.NaN, Double.NaN, Double.NaN);
         }

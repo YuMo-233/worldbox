@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import com.yumo233.worldbox.sim.CivicArea;
 import org.junit.jupiter.api.Test;
 
 class CivicTargetTest {
@@ -49,5 +52,50 @@ class CivicTargetTest {
         for (String words : List.of("在这片地种田", "去那片地收麦", "请在这个点采矿", "请在图上种田")) {
             assertFalse(CivicTarget.removedSelection(words), words);
         }
+    }
+
+    @Test
+    void spokenPlaceReferencesUseTheSelectedGridCell() {
+        var board = new CivicTarget.Board(null, 1, 128);
+        var area = new CivicArea("POINT", 12, 34, 12, 34);
+        var selection = new CivicTarget.Selection(board, area, 0);
+        long beforeExpiry = TimeUnit.MINUTES.toNanos(2) - 1;
+        for (String words : List.of("就在那造一个建筑去挖矿", "我点击的这个地方")) {
+            assertEquals(area, CivicTarget.capture(words, List.of(), () -> board, selection, beforeExpiry), words);
+        }
+        assertNull(CivicTarget.capture("就在那个建筑附近造矿场", List.of(), () -> board, selection, beforeExpiry));
+    }
+
+    @Test
+    void aClickExpiresAfterTwoMinutesAndCannotCrossBoards() {
+        var board = new CivicTarget.Board(null, 1, 128);
+        var nextBoard = new CivicTarget.Board(null, 2, 128);
+        var selection = new CivicTarget.Selection(board, new CivicArea("POINT", 12, 34, 12, 34), 0);
+        String words = "就在那造一个建筑去挖矿";
+        String expected = "没有可用的地块，请在地图上点选地面，或拍下目标格。";
+        var expired = assertThrows(IllegalArgumentException.class,
+                () -> CivicTarget.capture(words, List.of(), () -> board, selection, TimeUnit.MINUTES.toNanos(2)));
+        var changedBoard = assertThrows(IllegalArgumentException.class,
+                () -> CivicTarget.capture(words, List.of(), () -> nextBoard, selection, 0));
+        var missing = assertThrows(IllegalArgumentException.class,
+                () -> CivicTarget.capture(words, List.of(), () -> board, null, 0));
+        assertEquals(expected, expired.getMessage());
+        assertEquals(expected, changedBoard.getMessage());
+        assertEquals(expected, missing.getMessage());
+    }
+
+    @Test
+    void anotherPlaceDoesNotReuseTheSelectedGridCell() {
+        var board = new CivicTarget.Board(null, 1, 128);
+        var selection = new CivicTarget.Selection(board, new CivicArea("POINT", 12, 34, 12, 34), 0);
+        for (String words : List.of("在别的地方造矿场", "我的意思是去别的地方再建一座城")) {
+            assertNull(CivicTarget.capture(words, List.of()), words);
+            assertNull(CivicTarget.capture(words, List.of(), () -> board, selection, 0), words);
+        }
+        var problem = assertThrows(IllegalArgumentException.class, () -> CivicTarget.capture(
+                "去别的地方造，不用我点击的这个地方", List.of(), () -> board, selection, 0));
+        assertEquals("这条消息指向多个地点，请只指定一个点或附上一张目标照片。", problem.getMessage());
+        assertEquals(new CivicArea("POINT", 50, 60, 50, 60),
+                CivicTarget.capture("去别的地方造，坐标（50，60）", List.of(), () -> board, selection, 0));
     }
 }

@@ -58,6 +58,34 @@ class AdvisorDispatchTest {
         assertEquals(List.of("第 1 步 已接收伐木工单\n第 2 步 已接收采矿工单"), game.narrations);
     }
 
+    @Test void shortAssentRecordsTheUtteranceAndOnlyCallsTheConsentControl() {
+        var game = new Game();
+        for (String assent : List.of("好。", "可以！", "行")) game.submit(assent);
+        assertEquals(List.of("好。", "可以！", "行"), game.recorded);
+        assertEquals(List.of(AdvisorDispatch.Control.ASSENT, AdvisorDispatch.Control.ASSENT,
+                AdvisorDispatch.Control.ASSENT), game.controls);
+        assertTrue(game.prompts.isEmpty());
+        assertTrue(game.actions.isEmpty());
+        game.submit("可以吗？");
+        assertEquals(3, game.controls.size());
+        assertEquals(1, game.prompts.size());
+    }
+
+    @Test void cityPolicyKeepsOriginalWordsAndCannotBeReplacedWithAnotherAction() {
+        var game = new Game();
+        String words = "王城的居民平时就留守";
+        game.submit(words);
+        assertTrue(game.prompts.getFirst().contains("原话：" + words + "\n"));
+        game.choose(civic("hold"));
+        assertTrue(game.actions.isEmpty());
+        assertTrue(game.rejections.getFirst().contains("未核对到对应城策"));
+        game.submit(words);
+        game.choose("<start_function_call>call:policy{action:<escape>defend<escape>,"
+                + "target:<escape>named_city<escape>,when:<escape>now<escape>}<end_function_call>");
+        assertEquals(List.of("policy"), game.tools);
+        assertEquals(List.of(1), game.cities);
+    }
+
     @Test void invalidSecondSelectionSendsNoFirstStep() {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");
@@ -118,6 +146,12 @@ class AdvisorDispatchTest {
         game.choose(sequence("wood", "ore", "named_city", "accepted"));
         game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收伐木工单");
         assertEquals(List.of(1, 1), game.cities);
+
+        var otherCity = new Game();
+        otherCity.submit("王城先派人砍树，再派人去河城挖矿");
+        otherCity.choose(sequence("wood", "ore", "named_city", "accepted"));
+        assertTrue(otherCity.actions.isEmpty());
+        assertFalse(otherCity.rejections.isEmpty());
     }
 
     @Test void withdrawalKeepsAnInFlightReceiptAndStopsLaterSteps() {
@@ -180,6 +214,39 @@ class AdvisorDispatchTest {
         assertEquals(List.of("wood"), game.actions);
     }
 
+    @Test void changedModelIdentityRejectsItsOldSelectionEvenWhenTicketsAreEqual() {
+        record ModelTicket(int version) {}
+        var game = new Game();
+        game.ticket = new ModelTicket(1);
+        game.submit("派人挖矿");
+        game.ticket = new ModelTicket(1);
+        game.choose(civic("ore"));
+        assertTrue(game.actions.isEmpty());
+        assertTrue(game.rejections.getFirst().contains("试玩模型已变化"));
+        assertFalse(game.dispatch.checkingTurn());
+    }
+
+    @Test void missingModelTicketStopsSelectionAndFurtherPacketsAfterAReceipt() {
+        var game = new Game();
+        game.ticket = null;
+        game.submit("派人挖矿");
+        game.drain();
+        assertTrue(game.prompts.isEmpty());
+        assertTrue(game.rejections.getFirst().contains("当前不可用"));
+
+        game.ticket = new Object();
+        var turn = game.turn("先派人砍树，再派人挖矿", null, List.of());
+        game.dispatch.submit(turn);
+        game.choose(sequence("wood", "ore", "local", "accepted"));
+        assertTrue(game.dispatch.canPropose(turn));
+        game.ticket = null;
+        assertFalse(game.dispatch.canPropose(turn));
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收伐木工单");
+        assertEquals(List.of("wood"), game.actions);
+        assertTrue(game.rejections.getLast().contains("已接收伐木工单"));
+        assertTrue(game.rejections.getLast().contains("余下步骤已停止"));
+    }
+
     @Test void explicitStopsCannotTurnIntoStartsOrQuestions() {
         var game = new Game();
         game.submit("先别打猎");
@@ -226,15 +293,44 @@ class AdvisorDispatchTest {
         game.choose(follow("proceed"));
         assertEquals(List.of("proceed"), game.actions);
         game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收狩猎工单");
-        for (String words : List.of("能继续吗？", "先给我方案，再说要不要继续")) {
+        for (String words : List.of("那你快去组织", "快点行动行动啊")) {
             game.submit(words);
             game.choose(follow("proceed"));
-            assertEquals(List.of("proceed"), game.actions);
+            game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收狩猎工单");
+        }
+        var accepted = List.of("proceed", "proceed", "proceed");
+        assertEquals(accepted, game.actions);
+        for (String words : List.of("能继续吗？", "先给我方案，再说要不要继续",
+                "等粮够了再快去组织", "那你别去组织", "快去组织，但先别行动")) {
+            game.submit(words);
+            game.choose(follow("proceed"));
+            assertEquals(accepted, game.actions);
         }
         game.enabled = false;
         game.submit("进展到哪了？");
         game.choose(follow("status"));
-        assertEquals(List.of("proceed", "status"), game.actions);
+        assertEquals(List.of("proceed", "proceed", "proceed", "status"), game.actions);
+    }
+
+    @Test void anErroneousWriteSelectionForAQuestionKeepsTheReplyReadOnly() {
+        var game = new Game();
+        game.submit("要不要派人挖矿？");
+        game.choose(civic("ore"));
+        assertTrue(game.actions.isEmpty());
+        assertTrue(game.rejections.isEmpty());
+        assertTrue(game.answers.getFirst().contains("按问策处理"));
+    }
+
+    @Test void unavailableModelReportsTheGateWithoutInventingOrderConditions() {
+        var game = new Game();
+        game.unavailable = "试玩模型未通过验收，未下令。可手动办事。";
+        game.submit("把这座城的发展重点改成科研");
+        game.drain();
+        assertEquals(List.of(game.unavailable), game.rejections);
+        assertTrue(game.prompts.isEmpty());
+        assertTrue(game.answers.isEmpty());
+        assertTrue(game.actions.isEmpty());
+        assertTrue(game.narrations.isEmpty());
     }
 
     @Test void unavailableModelUsesTheReadOnlySpeakerAndBlockedOrdersUseTheRejectionHook() {
@@ -250,6 +346,31 @@ class AdvisorDispatchTest {
         game.receipt(AdvisorDispatch.Result.BLOCKED, "附近无可采矿点。");
         assertEquals(List.of("附近无可采矿点。"), game.rejections);
         assertTrue(game.narrations.isEmpty());
+    }
+
+    @Test void pilotMayAskForAdviceButNeverWriteOnAnInvalidOrUnsupportedSelection() {
+        for (String selection : List.of("{}", "<start_function_call>call:clarify{reason:<escape>unsupported<escape>}<end_function_call>")) {
+            var game = new Game();
+            game.pilot = true;
+            game.submit("我想把这里弄成一个小渔港");
+            game.choose(selection);
+            assertEquals(1, game.answers.size());
+            assertTrue(game.answers.getFirst().contains("没有下令"));
+            assertTrue(game.tools.isEmpty());
+            assertTrue(game.receipts.isEmpty());
+        }
+    }
+
+    @Test void pilotCannotInventSitesOrTreatPreviewsAsOrders() {
+        var sites = java.util.Map.of("a", new CivicArea("POINT", 3, 5, 3, 5));
+        assertTrue(TrialPlanner.accepts("sites", "current", false, sites));
+        assertTrue(TrialPlanner.accepts("colony", "a", false, sites));
+        assertFalse(TrialPlanner.accepts("colony", "b", true, sites));
+        assertFalse(TrialPlanner.accepts("mine", "a", true, sites));
+        assertFalse(TrialPlanner.accepts("build_mine", "point", false, sites));
+        assertTrue(TrialPlanner.accepts("build_mine", "point", true, sites));
+        for (String query : List.of("suggest_hunt", "manual_civic", "auto", "settle", "follow_civic"))
+            assertFalse(TrialPlanner.accepts(query, "current", true, sites));
     }
 
     private static String sequence(String first, String second, String target, String after) {
@@ -273,6 +394,7 @@ class AdvisorDispatchTest {
         long now;
         boolean enabled = true;
         boolean speakerBroken;
+        Object ticket = new Object();
         String suggestion = "无";
         String unavailable = "";
         final List<String> rejections = new ArrayList<>();
@@ -287,6 +409,8 @@ class AdvisorDispatchTest {
         final List<String> actions = new ArrayList<>();
         final List<String> narrations = new ArrayList<>();
         final List<String> reports = new ArrayList<>();
+        final List<String> recorded = new ArrayList<>();
+        final List<AdvisorDispatch.Control> controls = new ArrayList<>();
         final AdvisorDispatch dispatch = new AdvisorDispatch(this, this, prompt -> {
             prompts.add(prompt);
             var result = new CompletableFuture<String>();
@@ -301,7 +425,8 @@ class AdvisorDispatchTest {
         AdvisorDispatch.Turn turn(String words, CivicArea site, List<PhotoAttachment> photos) {
             var point = site == null ? null : new FunctionIntentBinding.Point(site.x0(), site.z0());
             var binding = new FunctionIntentBinding.Context(1, 0, 0, 0L, point,
-                    List.of(new FunctionIntentBinding.Named(1, "王城")), List.of(), identity.day());
+                    List.of(new FunctionIntentBinding.Named(1, "王城"), new FunctionIntentBinding.Named(2, "河城")),
+                    List.of(), identity.day());
             return new AdvisorDispatch.Turn(identity, null, SimSnapshot.SELECT_CITY, 1,
                     null, site, "", words, photos, binding);
         }
@@ -323,16 +448,23 @@ class AdvisorDispatchTest {
         @Override public AdvisorDispatch.Identity identity() { return identity; }
         @Override public long now() { return now; }
         @Override public void execute(Runnable action) { tasks.add(action); }
-        @Override public void record(AdvisorDispatch.Turn turn) {}
+        @Override public void record(AdvisorDispatch.Turn turn) { recorded.add(turn.words()); }
         @Override public void report(String text, boolean clearWaiting) {
             if (!text.isEmpty()) reports.add(text);
         }
+        boolean pilot;
+        @Override public boolean readOnlyPilot() { return pilot; }
         @Override public boolean writesEnabled() { return enabled; }
+        @Override public Object ticket() { return ticket; }
         @Override public String unavailable() { return unavailable; }
         @Override public String suggestion(AdvisorDispatch.Turn turn) { return suggestion; }
         @Override public void rejected(AdvisorDispatch.Turn turn, String reason) { rejections.add(reason); }
         @Override public void begin(AdvisorDispatch.Turn turn) {}
-        @Override public String control(AdvisorDispatch.Control control, AdvisorDispatch.Turn turn) { return ""; }
+        @Override public String control(AdvisorDispatch.Control control, AdvisorDispatch.Turn turn) {
+            assertEquals(turn.words(), recorded.getLast());
+            controls.add(control);
+            return "";
+        }
         @Override public CompletableFuture<AdvisorDispatch.Receipt> dispatch(
                 AdvisorDispatch.Turn turn, String clause, FunctionIntentBinding.Bound action) {
             actions.add(action.intent().argument("action"));

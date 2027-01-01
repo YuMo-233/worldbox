@@ -4,20 +4,40 @@ import com.yumo233.worldbox.build.MineWorks;
 import com.yumo233.worldbox.entity.CivicWork;
 import com.yumo233.worldbox.entity.FoodOrder;
 import com.yumo233.worldbox.entity.MineSurvey;
+import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CivicArea;
 import com.yumo233.worldbox.sim.CivicFood;
 import com.yumo233.worldbox.sim.CivicJob;
+import com.yumo233.worldbox.sim.CivicSites;
 import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 import net.minecraft.server.level.ServerLevel;
 
 /** Supplies current server facts for an already authorized city on the server thread. */
 public final class TrialFacts {
+    static final String SITES = "sites";
     private static final int JOB_LIMIT = 3;
+    private static final String SITE_HEADER = "母城 #";
+    private static final String SITE_HEADER_END = "，以下原址可分别派遣。";
+    private static final String SITE_NO_SECOND = "B 未核实第二处原址。";
+    private static final String SITE_NOTE = "矿物丰度是地形指标，并非真实矿点。派遣时须复核。";
+    private static final String POSITIVE_INT = "[1-9][0-9]{0,9}";
+    private static final String NONNEGATIVE_INT = "(?:0|" + POSITIVE_INT + ")";
+    private static final String PERCENT = "(?:0|[1-9][0-9]?|100)%";
+    private static final Pattern SITE_CITY = Pattern.compile(SITE_HEADER + "(" + POSITIVE_INT + ")" + SITE_HEADER_END);
+    private static final Pattern SITE_ROW = Pattern.compile("([AB])（(" + NONNEGATIVE_INT + ")，(" + NONNEGATIVE_INT
+            + ")）迁民(" + POSITIVE_INT + ")、护卫(" + POSITIVE_INT + ")、携粮(" + POSITIVE_INT
+            + ")、留守(" + NONNEGATIVE_INT + ")、陆路(" + POSITIVE_INT + ")格；水距(?:未见|[1-6]格)、林地"
+            + PERCENT + "、矿物丰度" + PERCENT + "。");
 
     private TrialFacts() {}
 
@@ -27,10 +47,11 @@ public final class TrialFacts {
             case "research" -> research(sim, city);
             case "colony" -> colony(sim, city, x, z, false);
             case "auto" -> colony(sim, city, x, z, true);
+            case SITES -> sites(sim, city, x, z);
             case "mine" -> mine(level, sim, city, x, z);
             case "build_mine" -> buildMine(level, sim, city, x, z);
             case "work" -> work(sim, city);
-            default -> throw new IllegalArgumentException("请选择科研、主动开拓、开拓勘点、矿脉、矿场预览或民生工单查询。");
+            default -> throw new IllegalArgumentException("请选择科研、主动开拓、开拓勘点、候选原址、矿脉、矿场预览或民生工单查询。");
         };
     }
 
@@ -41,6 +62,7 @@ public final class TrialFacts {
         String tech = sim instanceof SandboxSim sandbox ? city.tech + "/" + sandbox.techFoodThreshold() : "" + city.tech;
         return city.name + "当前科技 " + tech + " 点，发展方向为「" + city.developmentFocus.displayName()
                 + "」。按当前幸福度和城址条件，常规研究每 " + interval + " 天积累 1 点，达到上限后停止积累。"
+                + "常规加点不要求有余粮或矿材，下面的条件只影响额外加点。"
                 + "选择科技方向后，研究间隔超过 1 天时，城龄走到间隔中点且科技未封顶，"
                 + "日结留够 " + reserve + " 份种粮后再有 " + city.population + " 份余粮，就可用掉这笔余粮多积累 1 点。"
                 + "目前存粮 " + city.food + " 份。每轮常规研究最多消耗一批已入库矿材。常规加点后还差至少 3 点时，"
@@ -84,14 +106,72 @@ public final class TrialFacts {
 
     private static ColonySurvey.Candidate exactDispatchCandidate(SimControl sim, City city, ColonySurvey survey) {
         for (var candidate : survey.candidates()) {
-            var point = candidate.landing();
-            var exact = sim.surveyColonySite(city.polityId, point.x(), point.z());
-            if (exact.candidates().isEmpty()) continue;
-            var dispatch = exact.candidates().getFirst();
-            if (dispatch.cityId() == city.id && dispatch.landing().equals(point)) return dispatch;
+            var dispatch = exactDispatch(sim, city, candidate.landing());
+            if (dispatch != null) return dispatch;
         }
         throw new IllegalArgumentException("已找到可达地点，但按坐标派遣时无法从「" + city.name
                 + "」按这些落点出发。请另选落点或核对母城。");
+    }
+
+    private static ColonySurvey.Candidate exactDispatch(SimControl sim, City city, ColonySurvey.Point point) {
+        var exact = sim.surveyColonySite(city.polityId, point.x(), point.z());
+        if (exact.candidates().isEmpty()) return null;
+        var dispatch = exact.candidates().getFirst();
+        return dispatch.cityId() == city.id && dispatch.landing().equals(point) ? dispatch : null;
+    }
+
+    private static String sites(SimControl sim, City city, int x, int z) {
+        if (x != -1 || z != -1) throw new IllegalArgumentException("候选原址勘察由母城选址，请撤掉指定地块。");
+        var survey = sim.surveyColonyCandidates(city.polityId, city.id, ColonySurvey.Preference.ANY);
+        if (survey.candidates().isEmpty()) return "未核实可派遣的原址。" + survey.reason() + "。";
+
+        List<String> rows = new ArrayList<>(2);
+        for (var candidate : survey.candidates()) {
+            var dispatch = exactDispatch(sim, city, candidate.landing());
+            if (dispatch == null) continue;
+            rows.add(siteRow(sim, dispatch, rows.isEmpty() ? "A" : "B"));
+            if (rows.size() == 2) break;
+        }
+        if (rows.isEmpty()) return "未核实能从所选母城按原坐标派遣的候选原址。";
+        if (rows.size() == 1) rows.add(SITE_NO_SECOND);
+        return SITE_HEADER + city.id + SITE_HEADER_END + "\n" + String.join("\n", rows) + "\n" + SITE_NOTE;
+    }
+
+    private static String siteRow(SimControl sim, ColonySurvey.Candidate dispatch, String label) {
+        var point = dispatch.landing();
+        var resources = sim.siteResourcesAt(point.x(), point.z());
+        String water = resources.waterDistance() < 0 ? "未见" : resources.waterDistance() + "格";
+        return label + "（" + point.x() + "，" + point.z() + "）迁民" + dispatch.migrants() + "、护卫" + dispatch.escort()
+                + "、携粮" + dispatch.food() + "、留守" + dispatch.garrisonLeft() + "、陆路" + dispatch.steps()
+                + "格；水距" + water + "、林地" + resources.woodlandPercent() + "%、矿物丰度" + resources.mineralPercent() + "%。";
+    }
+
+    /** Returns point selections from a complete sites reply. The server still rechecks any subsequent order. */
+    static Map<String, CivicArea> sitePoints(String response) {
+        if (response == null || response.length() > AiActionResultPayload.MAX_MESSAGE_CHARS) return Map.of();
+        String[] lines = response.split("\n", -1);
+        if (lines.length != 4 || !SITE_NOTE.equals(lines[3])) return Map.of();
+        var city = SITE_CITY.matcher(lines[0]);
+        if (!city.matches()) return Map.of();
+        try {
+            Integer.parseInt(city.group(1));
+            CivicArea first = sitePoint(lines[1], "A");
+            if (first == null) return Map.of();
+            if (SITE_NO_SECOND.equals(lines[2])) return Map.of("a", first);
+            CivicArea second = sitePoint(lines[2], "B");
+            return second == null || first.equals(second) ? Map.of() : Map.of("a", first, "b", second);
+        } catch (NumberFormatException invalid) {
+            return Map.of();
+        }
+    }
+
+    private static CivicArea sitePoint(String row, String label) {
+        var match = SITE_ROW.matcher(row);
+        if (!match.matches() || !label.equals(match.group(1))) return null;
+        int x = Integer.parseInt(match.group(2));
+        int z = Integer.parseInt(match.group(3));
+        for (int field = 4; field <= match.groupCount(); field++) Integer.parseInt(match.group(field));
+        return new CivicArea("POINT", x, z, x, z);
     }
 
     private static String colonyCosts(City city) {
@@ -109,7 +189,8 @@ public final class TrialFacts {
         if (x == -1 && z == -1) return MineSurvey.nearby(level, sim, city);
         var site = MineSurvey.inspect(level, sim, city, x, z, false);
         if (site.ok()) return site.message();
-        return "指定点（" + x + "，" + z + "）勘察结果：" + site.message() + "\n" + MineSurvey.nearby(level, sim, city);
+        return "指定点（" + x + "，" + z + "）。" + MineSurvey.surfaceReport(level, x, z) + site.message()
+                + "\n" + MineSurvey.nearby(level, sim, city);
     }
 
     private static String buildMine(ServerLevel level, SimControl sim, City city, int x, int z) {
@@ -138,57 +219,85 @@ public final class TrialFacts {
 
     private static String work(SimControl sim, City city) {
         var book = sim.civic();
-        var brief = new StringBuilder(city.name).append("存粮 ").append(city.food)
-                .append(" 份，日耗 ").append(CivicFood.dailyNeed(city)).append(" 份。")
-                .append("库存木材 ").append(city.wood).append("、石料 ").append(city.stone)
-                .append("、煤 ").append(city.coal).append("、铁 ").append(city.iron)
-                .append("、钻石 ").append(city.diamond).append("。\n");
+        List<String> lines = new ArrayList<>();
+        lines.add(city.name + "存粮 " + city.food + " 份，日耗 " + CivicFood.dailyNeed(city) + " 份。");
+        var waiting = book.sites.waiting(city.id);
+        if (waiting != null && waiting.owner == city.polityId) {
+            String action = "harvest".equals(waiting.action) ? "收割" : "播种";
+            String status = waiting.delivered ? "原猎人已交清猎获，等农务登记。" : "等原猎人交清猎获后再登记。";
+            lines.add("待办" + action + "。" + status);
+        }
         var town = book.town(city.id);
-        if (town != null && town.owner == city.polityId) {
-            brief.append("累计实际入库田粮 ").append(town.grain).append("、猎获 ").append(town.game)
-                    .append("、木材 ").append(town.wood).append("、石料 ").append(town.stone)
-                    .append("、煤 ").append(town.coal).append("、铁 ").append(town.iron)
-                    .append("、钻石 ").append(town.diamond).append("。\n");
+        boolean ownTown = town != null && town.owner == city.polityId;
+        if (ownTown) {
+            if (waiting == null && !town.huntFollowUp.isBlank()) lines.add(town.huntFollowUp);
+            lines.add("累计实际入库田粮 " + town.grain + "、猎获 " + town.game + "、木材 " + town.wood
+                    + "、石料 " + town.stone + "、煤 " + town.coal + "、铁 " + town.iron + "、钻石 " + town.diamond + "。");
         }
-        if (FoodOrder.hunting(sim, city)) {
-            brief.append(FoodOrder.report(sim, city));
-        } else {
-            long hunters = sim.residentsOf(city.id).stream().filter(resident ->
-                    sim.nearby().residentActivity(city, resident) == ResidentActivity.HUNTING).count();
-            if (hunters > 0) brief.append("当前有 ").append(hunters).append(" 名居民在打猎。");
-            else brief.append(FoodOrder.report(sim, city));
-        }
-        brief.append("\n");
-
-        var mines = book.sites.mines().stream().filter(m -> m.cityId == city.id && m.owner == city.polityId).toList();
-        if (mines.isEmpty()) {
-            brief.append("本城暂无矿场记录。\n");
-        } else {
-            brief.append("矿场 ").append(mines.size()).append(" 处。\n");
-            var mine = mines.getLast();
-            brief.append("矿场 #").append(mine.id).append("，露头（").append(mine.x).append("，").append(mine.z).append("）");
-            if (mine.stopped) brief.append("已停工。");
-            else if (mine.complete) brief.append("工棚已建成。");
-            else if (mine.paid) brief.append("已扣料，已放置 ").append(mine.progress).append(" 格方块。");
-            else brief.append("工棚已登记，待施工。");
-            if (!mine.issue.isBlank()) brief.append(mine.issue);
-            brief.append("\n");
-        }
+        boolean hunting = FoodOrder.hunting(sim, city);
+        if (hunting) lines.add(FoodOrder.report(sim, city));
 
         var jobs = book.jobs().stream().filter(j -> j.cityId == city.id && j.owner == city.polityId).toList();
         var active = jobs.stream().filter(CivicJob::active)
                 .sorted(Comparator.comparing((CivicJob j) -> !j.hasCargo())
+                        .thenComparing(j -> j.kind != CivicJob.Kind.FARM)
                         .thenComparing(j -> j.automatic)
                         .thenComparing(Comparator.comparingInt((CivicJob j) -> j.id).reversed()))
                 .toList();
-        brief.append("进行中的工单 ").append(active.size()).append(" 单。\n");
-        active.stream().limit(JOB_LIMIT).forEach(j -> brief.append(CivicWork.describe(j)).append("\n"));
-        jobs.stream().filter(j -> !j.active() && !j.automatic).max(Comparator.comparingInt(j -> j.id))
-                .ifPresent(j -> brief.append("最近登记且已结束的手动工单 ").append(CivicWork.describe(j)).append("\n"));
-        if (town != null && town.owner == city.polityId) {
-            if (town.conserve) brief.append("本城正在保粮。\n");
-            if (town.stopHunt) brief.append("本城正在执行停猎安排。\n");
+        long carrying = active.stream().filter(CivicJob::hasCargo).count();
+        lines.add("进行中的工单 " + active.size() + " 单，其中 " + carrying + " 单携货待交仓。");
+        var mines = book.sites.mines().stream().filter(m -> m.cityId == city.id && m.owner == city.polityId).toList();
+        if (mines.isEmpty()) lines.add("本城暂无矿场记录。");
+        else {
+            lines.add("本城矿场 " + mines.size() + " 处，最近一处如下。");
+            var mine = mines.getLast();
+            var mining = active.stream().filter(j -> j.id == mine.jobId && j.kind == CivicJob.Kind.ORE
+                    && j.area.point() && j.area.contains(mine.x, mine.z)).findFirst().orElse(null);
+            lines.add(mineStatus(mine, mining));
+            String issue = mining == null ? mine.issue : mining.reason;
+            if (!issue.isBlank() && !issue.startsWith("#")) lines.add(issue);
         }
-        return brief.toString().stripTrailing();
+        active.stream().limit(JOB_LIMIT).forEach(j -> lines.add(CivicWork.describe(j)));
+        if (!hunting) {
+            long hunters = sim.residentsOf(city.id).stream().filter(resident ->
+                    sim.nearby().residentActivity(city, resident) == ResidentActivity.HUNTING).count();
+            lines.add(hunters > 0 ? "当前有 " + hunters + " 名居民在打猎。" : FoodOrder.report(sim, city));
+        }
+        lines.add("库存木材 " + city.wood + "、石料 " + city.stone + "、煤 " + city.coal
+                + "、铁 " + city.iron + "、钻石 " + city.diamond + "。");
+        jobs.stream().filter(j -> !j.active() && !j.automatic).max(Comparator.comparingInt(j -> j.id))
+                .ifPresent(j -> lines.add("最近登记且已结束的手动工单 " + CivicWork.describe(j)));
+        if (ownTown) {
+            if (town.conserve) lines.add("本城正在保粮。");
+            if (town.stopHunt) lines.add("本城正在执行停猎安排。");
+        }
+        return workReceipt(lines);
+    }
+
+    private static String mineStatus(CivicSites.Mine mine, CivicJob mining) {
+        String location = "矿场 #" + mine.id + "，露头（" + mine.x + "，" + mine.z + "）";
+        if (mine.stopped) return location + (mine.complete ? "工棚已建成，矿场已停工。" : "已停工。");
+        if (!mine.complete) return location + (mine.paid ? "已扣料，已放置 " + mine.progress + " 格方块。" : "工棚已登记，待施工。");
+        if (mining == null) return location + "工棚已建成，暂无关联采矿工单。";
+        String status = switch (mining.stage) {
+            case BLOCKED -> "暂时受阻";
+            case OUTBOUND -> "已派工，矿工正在去程";
+            case WORKING -> "矿工已到场";
+            case RETURNING -> "矿工携货待交仓";
+            default -> "已登记，待派工";
+        };
+        return location + "工棚已建成，采矿工单 #" + mining.id + " " + status + "。";
+    }
+
+    private static String workReceipt(List<String> lines) {
+        int limit = AiActionResultPayload.MAX_MESSAGE_CHARS;
+        String full = String.join("\n", lines);
+        if (full.length() <= limit) return full;
+        var brief = new StringBuilder();
+        for (String line : lines) {
+            if (brief.length() + line.length() + 2 > limit) continue;
+            brief.append(line).append("\n");
+        }
+        return brief.append("…").toString();
     }
 }

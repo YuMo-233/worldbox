@@ -559,7 +559,15 @@ public final class HarvestSite {
     private static boolean reserved(SimView sim, BlockPos pos, int excludingJobId) {
         if (!(sim instanceof SimControl control)) return false;
         var book = control.civic();
-        return book != null && book.reserved(pos.getX(), pos.getZ(), excludingJobId);
+        if (book == null) return false;
+        if (book.reserved(pos.getX(), pos.getZ(), excludingJobId)) return true;
+        // 登记即保护整座工棚的承重地面和浅层石料，棚体本身在基面以上施工。
+        for (var mine : book.sites.mines()) {
+            if (mine.stopped && !mine.paid) continue;
+            if (pos.getY() <= mine.baseY && Math.abs(pos.getX() - mine.baseX) <= 2
+                    && Math.abs(pos.getZ() - mine.baseZ) <= 2) return true;
+        }
+        return false;
     }
 
     static final class Survey {

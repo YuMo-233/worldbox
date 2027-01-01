@@ -13,6 +13,7 @@ import java.util.Set;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SurfaceOre;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicSites.Mine;
@@ -74,6 +75,22 @@ public final class MineSurvey {
             return failure(x, z, "指定矿点的区块尚未加载，已申请加载，请稍后重试原坐标。");
         }
         return survey.inspect(vein(level, terrain, chunk), x, z, building, true);
+    }
+
+    /** 只能说明指定格的地表读数，不代表可采、可达或能在这里施工。 */
+    public static String surfaceReport(ServerLevel level, int x, int z) {
+        var terrain = terrain(level);
+        if (terrain == null || x < 0 || z < 0 || x >= terrain.size() || z >= terrain.size()) return "";
+        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        if (chunk == null) return "该格区块未加载，尚未核实地表矿种。";
+        var ore = SurfaceOre.at(chunk, x, SurfaceOre.topY(chunk, x, z), z, new BlockPos.MutableBlockPos());
+        if (ore == null) return "这格地表没看到露出的矿石。";
+        return switch (ore) {
+            case COAL -> "这格地表有煤矿石。";
+            case IRON -> "这格地表有铁矿石。";
+            case DIAMOND -> "这格地表有钻石矿石。";
+            default -> "这格地表有矿石，当前矿场不支持这一矿种。";
+        };
     }
 
     public static String nearby(ServerLevel level, SimControl sim, City city) {

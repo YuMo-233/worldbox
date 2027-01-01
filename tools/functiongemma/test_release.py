@@ -25,6 +25,27 @@ def summary(correct, *, total=216, endpoint_errors=0):
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_delivery_errata_are_scoring_only_and_pinned(self):
+        import release
+        def sample(after, second):
+            call = {"name":"sequence", "arguments":{"first":"hunt", "second":second,
+                                                   "after":after, "target":"local"}}
+            return {"messages":[{}, {"content":"fixed"}, {"tool_calls":[{"function":call}]}]}
+        rows = [sample("delivered", name) for name in ("farm", "wood", "harvest")]
+        rows.append(sample("accepted", "wood"))
+        data = "\n".join(json.dumps(r) for r in rows).encode()
+        lines, count = release.corrected_calls(data)
+        self.assertEqual(count, 1)
+        corrected = [json.loads(line) for line in lines]
+        for i in (0,2,3): self.assertEqual(rows[i],corrected[i])
+        self.assertEqual(rows[1]["messages"][:-1],corrected[1]["messages"][:-1])
+        gold = corrected[1]["messages"][-1]["tool_calls"][0]["function"]
+        self.assertEqual(gold, {"name":"clarify", "arguments":{"reason":"unsupported"}})
+        result = release.mark_erratum(corrected[1], {"gold":gold,"status":"wrong_tool"})
+        self.assertEqual(result["gold"]["name"], release.ORDERS_ERRATA)
+        self.assertEqual(result["status"],"wrong_tool")
+        with self.assertRaises(ValueError): release.sealed_rows(data)
+
     def test_requires_threshold_strict_improvement_and_complete_same_size_runs(self):
         self.assertTrue(accuracy_gate(summary(206), summary(205)))
         self.assertFalse(accuracy_gate(summary(205), summary(0)))

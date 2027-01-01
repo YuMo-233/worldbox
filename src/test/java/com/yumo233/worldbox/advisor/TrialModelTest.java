@@ -45,13 +45,13 @@ class TrialModelTest {
                 QUALIFIED.replace("216", "215"),
                 QUALIFIED.replace("205", "206"),
                 QUALIFIED.replace("205", "-1"),
-                QUALIFIED.replace("205", ""205""),
+                QUALIFIED.replace("205", "\"205\""),
                 QUALIFIED.replace("true", "false"),
                 QUALIFIED.replace("true", "TRUE"),
-                QUALIFIED.replace("true", ""true""),
-                QUALIFIED.replace(","safe":true", ""),
-                QUALIFIED.replace(""safe":true", ""safe":false,"safe":true"),
-                QUALIFIED.replace(""safe":true", ""safe":true,"other":1")}) {
+                QUALIFIED.replace("true", "\"true\""),
+                QUALIFIED.replace(",\"safe\":true", ""),
+                QUALIFIED.replace("\"safe\":true", "\"safe\":false,\"safe\":true"),
+                QUALIFIED.replace("\"safe\":true", "\"safe\":true,\"other\":1")}) {
             assertNull(TrialModel.manifestDigest(invalid), invalid);
         }
     }

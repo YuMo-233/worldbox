@@ -1,7 +1,6 @@
 """Select a local FunctionGemma GGUF on dev, then score the frozen winner on holdout."""
 
 import argparse
-import io
 import json
 import math
 import os
@@ -15,10 +14,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import release
-from dataset import TOOLS, load_rows, load_rows_from_stream, strict_json
+from dataset import TOOLS, load_rows, strict_json
 from evaluate import (
     DEPLOYMENT_PROMPT_SHA256, NATIVE_CONTEXT, NATIVE_MAX_TOKENS, ORDERS_TOTAL, Endpoint,
-    accuracy_gate, build_java_fixture, load_tokenizer, native_predict, native_response, parse_qwen,
+    accuracy_gate, build_java_fixture, expected_call, load_tokenizer, native_predict, native_response, parse_qwen,
     post_json, qwen_payload, render_deployment_prompt, request_json, run_case, summarize, token_ids,
     verify_endpoint_tokens,
 )
@@ -30,6 +29,8 @@ DEFAULT_QWEN = (Path(__file__).resolve().parents[2] / "run" / "yumoai-ai" / "mod
 GEMMA_OPTIONS = ("--device", "none", "-ngl", "0", "--special")
 QWEN_OPTIONS = ("-ngl", "99", "--jinja", "--reasoning", "off", "--alias", "qwen")
 INCOMPLETE = 75
+SCORED_STATUSES = {"exact", "invalid_arguments", "invalid_syntax", "no_call", "unknown_tool",
+                   "wrong_arguments", "wrong_tool"}
 
 
 @contextmanager
@@ -130,7 +131,7 @@ def verify_unchanged(paths, hashes):
 def load_sealed(path, train, dev, tokenizer, fixture):
     data = release.verify_holdout(path)
     try:
-        rows = load_rows_from_stream(io.StringIO(data.decode("utf-8-sig")), TOOLS, "sealed holdout")
+        rows = release.sealed_rows(data)
         unique_inputs = {row["messages"][1]["content"] for row in rows}
         if len(rows) != ORDERS_TOTAL or len(unique_inputs) != ORDERS_TOTAL:
             raise ValueError("incorrect holdout size")
@@ -212,7 +213,7 @@ def load_progress(path, identity, rows):
             raise TypeError
         for model in models:
             tally = state["models"][model]
-            if set(tally) != set(new_tally()) or "endpoint_error" in tally["counts"]:
+            if set(tally) != set(new_tally()) or set(tally["counts"]) - SCORED_STATUSES:
                 raise TypeError
             combined = Counter()
             histogram = tally["latency_ms_histogram"]
@@ -221,8 +222,12 @@ def load_progress(path, identity, rows):
                     raise TypeError
             for counts in tally["by_tool"].values():
                 combined.update(counts)
-            if (dict(combined) != tally["counts"] or sum(histogram.values()) != completed(tally)
-                    or completed(tally) > len(rows)
+            done = completed(tally)
+            expected_tools = Counter(release.ORDERS_ERRATA if row.get("delivery_erratum") else expected_call(row)["name"]
+                                     for row in rows[:done])
+            actual_tools = {tool: sum(counts.values()) for tool, counts in tally["by_tool"].items()}
+            if (dict(combined) != tally["counts"] or sum(histogram.values()) != done
+                    or done > len(rows) or actual_tools != dict(expected_tools)
                     or any(not math.isfinite(float(value)) or float(value) < 0 for value in histogram)):
                 raise TypeError
     except (AttributeError, KeyError, TypeError):
@@ -239,7 +244,8 @@ def write_progress(path, state):
 def run_sealed(args, destination, report, name, paths, hashes, rows, tokenizer, fixture, template):
     progress_dir = destination.parent / ".sealed-progress"
     checkpoint = progress_dir / "aggregates.json"
-    identity = {"format": 1, "protocol": release.ORDERS_PROTOCOL, "artifact_sha256": hashes,
+    identity = {"format": 2, "protocol": release.ORDERS_PROTOCOL, "artifact_sha256": hashes,
+                "errata": release.ORDERS_ERRATA,
                 "holdout_git_blob": release.orders_holdout_blob(), "java_prompt_sha256": DEPLOYMENT_PROMPT_SHA256,
                 "gemma_context": NATIVE_CONTEXT, "qwen_context": release.QWEN_CONTEXT,
                 "max_tokens": NATIVE_MAX_TOKENS, "gemma_options": list(GEMMA_OPTIONS),
@@ -262,7 +268,7 @@ def run_sealed(args, destination, report, name, paths, hashes, rows, tokenizer, 
                     result = run_case(row, endpoint, args.timeout)
                     if result["status"] == "endpoint_error":
                         raise ValueError(f"{model} request failed; saved sealed progress can be resumed")
-                    record(tally, result)
+                    record(tally, release.mark_erratum(row, result))
                     write_progress(checkpoint, state)
             remaining -= end - start
         verify_unchanged(paths, hashes)
@@ -271,7 +277,8 @@ def run_sealed(args, destination, report, name, paths, hashes, rows, tokenizer, 
         gemma = summarize_tally(state["models"]["functiongemma"])
         qwen = summarize_tally(state["models"]["qwen"])
         passed = accuracy_gate(gemma, qwen)
-        report.update({"candidate": name, "functiongemma": gemma, "qwen": qwen,
+        report.update({"candidate": name, "errata": release.ORDERS_ERRATA,
+                       "models": {"functiongemma": gemma, "qwen": qwen},
                        "holdout_git_blob": identity["holdout_git_blob"],
                        "artifact_sha256": hashes, "accuracy_gate": passed})
         publish(destination, report)
@@ -318,6 +325,7 @@ def run(args):
     if args.mode == "sealed":
         name, paths = next(iter(candidates.items()))
         rows = load_sealed(args.holdout.resolve(), train, dev, tokenizer, fixture)
+        report["counts"] = {"train": len(train), "dev": len(dev), "holdout": len(rows)}
         return run_sealed(args, destination, report, name, paths, locks[name], rows, tokenizer, fixture, template)
 
     with qwen_endpoint(args, common) as endpoint:
@@ -332,8 +340,10 @@ def run(args):
     complete = not any(summary["counts"].get("endpoint_error") for summary in (qwen, *summaries.values()))
     winner = max(summaries, key=lambda name: summaries[name]["counts"].get("exact", 0)) if complete else None
     report.update({"qwen": qwen, "candidates": summaries, "selected_candidate": winner})
-    publish(destination, report, locks[winner] if winner is not None else None)
-    return report, 0 if winner is not None else 1
+    if winner is None:
+        return report, 1
+    publish(destination, report, locks[winner])
+    return report, 0
 
 
 def main():

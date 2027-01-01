@@ -77,7 +77,8 @@ class CivicSitesTest {
         mine.jobId = loaded.id;
         assertTrue(book.claim(loaded, 8));
         loaded.amount = 2;
-        book.putHuntCargo(new CivicFood.HuntCargo(city.id, oldOwner, 7, 4, false));
+        book.putHuntCargo(new CivicFood.HuntCargo(city.id, oldOwner, 7, 4, false,
+                13.5, 63, 15.5, 900L, true, 2));
         book.sites.waitFor(city.id, oldOwner, 7, "farm");
 
         assertThrows(IllegalStateException.class, () -> book.leaveWorksites(city.id));
@@ -92,14 +93,15 @@ class CivicSitesTest {
         assertEquals(2, loaded.amount);
         assertTrue(loaded.stopAfterDelivery);
         assertEquals(CivicJob.Stage.RETURNING, loaded.stage);
-        assertEquals(city.polityId, book.huntCargo(city.id).owner());
-        assertEquals(4, book.huntCargo(city.id).amount());
-        assertTrue(book.huntCargo(city.id).recalled());
+        var recalled = new CivicFood.HuntCargo(city.id, city.polityId, 7, 4, true,
+                13.5, 63, 15.5, 900L, true, 2);
+        assertEquals(recalled, book.huntCargo(city.id));
         assertThrows(IllegalArgumentException.class,
                 () -> book.sites.addMine(2, city.polityId, 12, 14, 19, 60, 15, 1));
         var restored = new CivicBook();
         restored.restore(book.encode());
         assertTrue(restored.sites.mines().iterator().next().stopped);
+        assertEquals(recalled, restored.huntCargo(city.id));
 
         var other = city(2);
         var abandoned = book.sites.addMine(other.id, other.polityId, 30, 31, 35, 63, 32, 1);

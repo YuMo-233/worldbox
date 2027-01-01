@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 
@@ -93,7 +94,8 @@ public final class AdvisorClient {
     private static final Map<Integer, Submission> SUBMISSIONS = new HashMap<>();
     private static final long RECEIPT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
-    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan, String orderText, PlanReceipts receipts) {}
+    private record Submission(String label, PlanBinding.Scope scope, long deadlineNanos, ApiPlan plan, String orderText,
+                              PlanReceipts receipts, Object modelTicket) {}
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
     private static final PlanBinding PLANS = new PlanBinding();
@@ -170,6 +172,10 @@ public final class AdvisorClient {
         YumoAiUi.setCheckingRevision(() -> TrialCouncil.running(SimClientState.snapshot()) && TRIAL.input.checkingTurn());
         YumoAiUi.setRevisionHandler(words -> {
             if (!TrialCouncil.running(SimClientState.snapshot())) return null;
+            TRIAL.consent.clear();
+            if (TrialConsent.shortAnswer(words) || AdvisorDispatch.control(words) == AdvisorDispatch.Control.CONFIRM) {
+                return "请描述要改的安排。要确认原计划，可以在详情里点“执行计划”。";
+            }
             var reply = TRIAL.input.submit(words, List.of());
             return reply == null ? "当前不能核对新安排，旧计划仍待确认。" : reply;
         });
@@ -199,6 +205,7 @@ public final class AdvisorClient {
         // 判据只有「手上有没有快照」：沙盘（phase=IDLE）也有快照，所以沙盘里照样能查、能出计划卡。
         // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
         TRIAL.tick();
+        invalidateTrialPlan(planScope());
         if (displayedPlan != null && TICKETS.holds(displayedPlan) && !YumoAiUi.pendingPlan(displayedPlan)) {
             TICKETS.cancel();
         }
@@ -289,10 +296,17 @@ public final class AdvisorClient {
                 continue;
             }
             if (submission != null && !submission.scope().equals(planScope())) {
+                discardQueuedTicket(submission.scope(), payload);
                 if (submission.scope().connection() == Minecraft.getInstance().getConnection()) {
                     reportSubmission(submission, "未提交 #" + actionId + "「" + submission.label() + "」：王国或会话已变更。");
                 }
                 SUBMISSIONS.remove(actionId);
+                continue;
+            }
+            if (submission != null && !TICKETS.modelValid(submission.modelTicket())) {
+                SUBMISSIONS.remove(actionId);
+                discardQueuedTicket(submission.scope(), payload);
+                reportSubmission(submission, TrialTickets.MODEL_CHANGED);
                 continue;
             }
             try {
@@ -304,6 +318,7 @@ public final class AdvisorClient {
                 LOGGER.warn("[worldbox] 动作 #{} 发送失败", actionId, e);
                 if (submission != null) {
                     SUBMISSIONS.remove(actionId);
+                    discardQueuedTicket(submission.scope(), payload);
                     reportSubmission(submission, "未提交 #" + actionId + "「" + submission.label() + "」：发送失败。");
                 } else {
                     receiveResult(new AiActionResultPayload(actionId, false, "发送失败，请检查当前连接。"));
@@ -334,7 +349,8 @@ public final class AdvisorClient {
         if (submission.scope().equals(planScope())) {
             reportSubmission(submission, result.ok() ? PlanReceipts.Outcome.ACCEPTED : PlanReceipts.Outcome.FAILED,
                     submission.plan() == null ? result.message()
-                    : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message());
+                    : (result.ok() ? "回执 #" : "未执行 #") + actionId + " · " + result.message(),
+                    result.ok() ? PolicyReceipt.parse(result.message()) : null);
         }
     }
 
@@ -536,10 +552,14 @@ public final class AdvisorClient {
             var submission = SUBMISSIONS.get(payload.actionId());
             if (submission == null || !scope.equals(submission.scope()) || !OUTBOUND.remove(payload)) continue;
             SUBMISSIONS.remove(payload.actionId());
-            if (AiActionService.CONFIRM_ORDER.equals(payload.kind())) {
-                exchange(scope, AiActionService.CANCEL_ORDER, payload.args());
-            }
+            discardQueuedTicket(scope, payload);
             reportSubmission(submission, PlanReceipts.Outcome.WITHDRAWN, "已撤回尚未发送的安排。");
+        }
+    }
+
+    private static void discardQueuedTicket(PlanBinding.Scope scope, AiActionPayload payload) {
+        if (AiActionService.CONFIRM_ORDER.equals(payload.kind())) {
+            exchange(scope, AiActionService.CANCEL_ORDER, payload.args());
         }
     }
 
@@ -562,6 +582,11 @@ public final class AdvisorClient {
     }
 
     private static void reportSubmission(Submission submission, PlanReceipts.Outcome outcome, String status) {
+        reportSubmission(submission, outcome, status, null);
+    }
+
+    private static void reportSubmission(Submission submission, PlanReceipts.Outcome outcome, String status,
+                                         PolicyReceipt policy) {
         if (!planScope().equals(submission.scope())) return;
         if (submission.plan() != null) {
             var batch = submission.receipts();
@@ -570,10 +595,10 @@ public final class AdvisorClient {
             if (!batch.done()) return;
             String summary = batch.summary(submission.label());
             if (displayedPlan == submission.plan()) setPlanStatus(submission.scope(), summary);
+            if (TrialCouncil.running(SimClientState.snapshot())
+                    && TRIAL.changed(submission.plan(), batch.result(), summary, true, policy)) return;
             YumoAiSession.history().addAssistant(summary);
             YumoAiUi.refreshChat();
-            if (TrialCouncil.running(SimClientState.snapshot()))
-                TRIAL.changed(submission.plan(), batch.result(), summary, true);
             return;
         }
         if (submission.orderText() != null && planScope().equals(submission.scope())) {
@@ -664,7 +689,9 @@ public final class AdvisorClient {
     }
 
     private static final TrialCouncil TRIAL = new TrialCouncil();
-    private static final TrialTickets TICKETS = new TrialTickets(AdvisorClient::exchange);
+    private static final TrialTickets TICKETS = new TrialTickets(AdvisorClient::exchange, TrialModel::ticket);
+    private static final TrialScheduledCancellation SCHEDULED_CANCELLATION = new TrialScheduledCancellation(
+            AdvisorClient::exchange, AdvisorClient::planScope, AdvisorClient::showMessage);
 
     private static String civicOrder(String words, List<com.yumo233.yumoai.PhotoAttachment> photos) {
         String reply = TRIAL.input.submit(words, photos);
@@ -672,21 +699,39 @@ public final class AdvisorClient {
     }
 
     static String cancelScheduled(PlanBinding.Scope scope) {
-        if (!scope.canIssueOrders()) return "还没有能下令的王国。";
-        exchange(scope, AiActionService.CANCEL_SCHEDULED, List.of(Integer.toString(scope.round()),
-                Integer.toString(scope.polityId()))).whenComplete((reply, failure) -> {
-            if (!scope.equals(planScope())) return;
-            YumoAiSession.history().addAssistant("【实况】" + (failure == null ? reply.message()
-                    : "撤回结果未知，请先核对待办。"));
-            YumoAiUi.refreshChat();
-        });
-        return "正在核对上一条定时命令。";
+        return SCHEDULED_CANCELLATION.request(scope);
     }
 
-    static String confirmPending(PlanBinding.Scope scope) {
+    static boolean hasTrialPlan(PlanBinding.Scope scope) {
+        return displayedPlan != null && pendingAction(displayedPlan, scope) != null;
+    }
+
+    static PlanConfirm.Stashed pendingAction(ApiPlan card, PlanBinding.Scope scope) {
+        invalidateTrialPlan(planScope());
+        return card == displayedPlan && YumoAiUi.pendingPlan(card) && TICKETS.holds(card)
+                ? PLANS.pendingAction(card, scope) : null;
+    }
+
+    private static void invalidateTrialPlan(PlanBinding.Scope scope) {
+        var invalidated = TICKETS.invalidateObsolete(scope);
+        if (invalidated == null) return;
+        var card = invalidated.card();
+        card.blockConfirmation(invalidated.problem());
+        if (card != displayedPlan) return;
+        PLANS.take(card, scope);
+        setPlanStatus(scope, invalidated.problem());
+        TRIAL.changed(card, TrialReceipts.State.FAILED, invalidated.problem(), false);
+    }
+
+    static String confirmPending(AdvisorDispatch.Turn turn, boolean shortAnswer) {
+        var card = displayedPlan;
+        var action = pendingAction(card, turn.scope());
+        boolean adjacent = shortAnswer && TRIAL.consent.take(turn, card, action, YumoAiSession.history().snapshot());
         if (TRIAL.input.checkingTurn()) return "正在核对新说法，暂时不能确认旧计划。";
-        if (!PLANS.pending(displayedPlan, scope) || !YumoAiUi.pendingPlan(displayedPlan))
-            return "当前没有待确认的命令。";
+        if (card != null && TrialTickets.MODEL_CHANGED.equals(card.confirmationProblem())) return TrialTickets.MODEL_CHANGED;
+        if (action == null) return shortAnswer ? "" : "当前没有待确认的命令。";
+        if (!TrialConsent.permits(action, turn.words(), adjacent))
+            return "还没下令。请核对计划后说“确认执行”，或在详情里点“执行计划”。";
         YumoAiUi.confirmCurrentPlan();
         return planStatus().isBlank() ? "没有提交动作，请重新核对。" : planStatus();
     }
@@ -725,19 +770,42 @@ public final class AdvisorClient {
     }
 
     static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
-                                                                    java.util.function.BooleanSupplier valid) {
+                                                                    BooleanSupplier valid) {
         return offerTrialPlan(scope, action, SimClientState.snapshot(), valid);
     }
 
     static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
-            SimSnapshot snapshot, java.util.function.BooleanSupplier valid) {
+            BooleanSupplier valid, Object modelTicket) {
+        return offerTrialPlan(scope, action, SimClientState.snapshot(), valid, modelTicket);
+    }
+
+    static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
+            SimSnapshot snapshot, BooleanSupplier valid) {
+        Object modelTicket = TrialModel.ticket();
+        if (modelTicket == null) {
+            String problem = TrialModel.unavailable();
+            return CompletableFuture.completedFuture(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED,
+                    problem.isBlank() ? TrialTickets.MODEL_CHANGED : problem));
+        }
+        return offerTrialPlan(scope, action, snapshot, valid, modelTicket);
+    }
+
+    static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
+            SimSnapshot snapshot, BooleanSupplier valid, Object modelTicket) {
         if (!valid.getAsBoolean()) return CompletableFuture.completedFuture(
                 new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED, "本轮已结束，未下令。"));
         ApiPlan plan = new ApiPlan();
-        plan.summary = trialPlanSummary(snapshot, action);
+        String detail = trialPlanSummary(snapshot, action);
+        plan.summary = TrialOffice.cardTitle(action, detail);
         plan.risk = "请核对对象、成本和生效条件。确认后才会下令。";
-        showBoundAction(plan, action, plan.summary);
-        return bindTrialPlan(scope, plan, action, valid);
+        if (TrialConsent.immediate(action) && action instanceof PlanConfirm.SetCityPolicy policy) {
+            var city = snapshot.city(policy.cityIds().getFirst());
+            if (city != null) plan.risk = PolicyAdvice.effect(AdvisorContext.policyOf(city), policy.policy()) + "。";
+        } else if (TrialConsent.dangerous(action)) {
+            plan.risk = "可能引发战斗。请说“确认执行”，或点“执行计划”。";
+        }
+        showBoundAction(plan, action, detail);
+        return bindTrialPlan(scope, plan, action, valid, modelTicket, detail);
     }
 
     static String trialPlanSummary(SimSnapshot snapshot, PlanConfirm.Stashed action) {
@@ -768,13 +836,13 @@ public final class AdvisorClient {
 
     private static CompletableFuture<AdvisorDispatch.Receipt> bindTrialPlan(PlanBinding.Scope scope, ApiPlan plan,
                                                                           PlanConfirm.Stashed action) {
-        return bindTrialPlan(scope, plan, action, () -> true);
+        return bindTrialPlan(scope, plan, action, () -> true, null, plan.summary);
     }
 
     private static CompletableFuture<AdvisorDispatch.Receipt> bindTrialPlan(PlanBinding.Scope scope, ApiPlan plan,
-            PlanConfirm.Stashed action, java.util.function.BooleanSupplier valid) {
+            PlanConfirm.Stashed action, BooleanSupplier valid, Object modelTicket, String detail) {
         var result = new CompletableFuture<AdvisorDispatch.Receipt>();
-        TICKETS.prepare(plan, scope, PlanConfirm.commands(action), problem -> {
+        TICKETS.prepare(plan, scope, PlanConfirm.commands(action), modelTicket, problem -> {
             if (!problem.isBlank() || !scope.equals(planScope()) || !valid.getAsBoolean() || !PLANS.bind(plan, scope, action)) {
                 if (problem.isBlank() && TICKETS.holds(plan)) TICKETS.cancel();
                 result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED,
@@ -785,9 +853,10 @@ public final class AdvisorClient {
             resetPlanStatus(plan);
             YumoAiUi.showPlan(plan);
             CouncilPanel.showOrders();
-            TRIAL.offered(plan, plan.summary, action);
+            TRIAL.offered(plan, detail, action);
             result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.CONFIRMATION,
-                    "待确认，尚未下令。" + plan.summary + "。发送“确认执行”或展开计划点“执行计划”。"));
+                    "待确认，尚未下令。" + detail + (detail.endsWith("。") ? "" : "。")
+                            + "发送“确认执行”或展开计划点“执行计划”。"));
         });
         return result;
     }
@@ -961,12 +1030,11 @@ public final class AdvisorClient {
 
     /** 供已解析的批令使用。必须在客户端线程传入要展示的计划实例和明确动作。 */
     public static boolean showOrderPlan(ApiPlan plan, PlanConfirm.Orders orders) {
-        if (Minecraft.getInstance().isSameThread() && TrialCouncil.running(SimClientState.snapshot())
-                && orders != null && !orders.orders().isEmpty() && planScope().canIssueOrders()) {
-            bindTrialPlan(planScope(), plan, orders);
-            return true;
-        }
-        if (!Minecraft.getInstance().isSameThread() || orders == null || orders.orders().isEmpty()
+        // 普通批令没有试玩模型票据，不能借用手动入口。
+        if (!Minecraft.getInstance().isSameThread()) return false;
+        var snapshot = SimClientState.snapshot();
+        if (snapshot == null || snapshot.trialTime() >= 0) return false;
+        if (orders == null || orders.orders().isEmpty()
                 || !PLANS.bind(plan, planScope(), orders)) {
             return false;
         }
@@ -983,11 +1051,14 @@ public final class AdvisorClient {
             throw new IllegalStateException("确认计划需要在客户端线程执行。");
         }
         PlanBinding.Scope scope = planScope();
+        invalidateTrialPlan(scope);
+        Object modelTicket = TICKETS.modelTicket(plan);
         List<PlanConfirm.Command> commands = PLANS.confirm(plan, scope, action -> action instanceof PlanConfirm.Relief r
                 && (relief.report() == null || relief.report().route() != r.route())
                 ? "未下令，原防务情报已失效。"
                 : PlanConfirm.confirmationProblem(action, SimClientState.snapshot(), scope.polityId()));
         if (!plan.confirmationProblem().isEmpty()) {
+            if (TICKETS.holds(plan)) TICKETS.cancel();
             if (displayedPlan == plan) {
                 setPlanStatus(scope, plan.confirmationProblem());
                 TRIAL.changed(plan, TrialReceipts.State.FAILED, plan.confirmationProblem(), true);
@@ -1015,7 +1086,7 @@ public final class AdvisorClient {
         }
         var receipts = new PlanReceipts(commands.size());
         for (PlanConfirm.Command command : commands) {
-            submit(command, scope, plan, null, receipts);
+            submit(command, scope, plan, null, receipts, modelTicket);
         }
     }
 
@@ -1461,13 +1532,14 @@ public final class AdvisorClient {
 
     /** 确认回调不在客户端线程上等待服务端。 */
     private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText) {
-        submit(command, scope, plan, orderText, null);
+        submit(command, scope, plan, orderText, null, null);
     }
 
     private static void submit(PlanConfirm.Command command, PlanBinding.Scope scope, ApiPlan plan, String orderText,
-                               PlanReceipts receipts) {
+                               PlanReceipts receipts, Object modelTicket) {
         int actionId = NEXT_ACTION_ID.getAndIncrement();
-        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS, plan, orderText, receipts));
+        SUBMISSIONS.put(actionId, new Submission(command.label(), scope, System.nanoTime() + RECEIPT_TIMEOUT_NANOS,
+                plan, orderText, receipts, modelTicket));
         OUTBOUND.add(new AiActionPayload(actionId, command.kind(), command.args()));
     }
 

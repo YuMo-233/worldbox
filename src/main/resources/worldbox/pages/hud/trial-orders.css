@@ -1,0 +1,18 @@
+#wb-trial-orders {
+    left: 50%; right: auto; top: 5vh;
+    margin-left: max(-204px, calc(8px - 50vw));
+    width: min(408px, calc(100vw - 16px)); max-height: 90vh;
+    padding: 9px 10px; gap: 6px; overflow-y: auto;
+    color: var(--wb-color-text-primary); font-size: 13px;
+}
+.office-title { flex: 1; font-size: 17px; font-weight: bold; }
+.office-label { font-size: 14px; font-weight: bold; padding-top: 3px; }
+.office-note { color: var(--wb-color-text-secondary); font-size: 13px; line-height: 17px; }
+.office-row { display: flex; flex-direction: row; gap: 6px; align-items: center; flex-shrink: 0; }
+.office-city { background-color: var(--wb-color-bg-raised); padding: 5px; }
+#wb-office-city { flex: 1; text-align: center; font-size: 14px; font-weight: bold; }
+#wb-trial-orders .wb-btn { height: 28px; min-width: 58px; width: 64px; font-size: 13px; }
+#wb-trial-orders .office-ops .wb-btn { flex: 1; }
+#wb-trial-orders .office-ops #wb-do-hunt_sow { flex: 2; min-width: 114px; }
+#wb-trial-orders .wb-btn:focus-visible { outline: 2px solid var(--wb-color-text-primary); outline-offset: -2px; }
+#wb-trial-orders .wb-btn:disabled { color: var(--wb-color-text-secondary); background-color: var(--wb-color-bg-surface); box-shadow: none; }

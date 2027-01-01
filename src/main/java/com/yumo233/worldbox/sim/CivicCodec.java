@@ -13,7 +13,8 @@ final class CivicCodec {
     private static final int HUNT_POSITION_VERSION = 2;
     private static final int SITES_VERSION = 3;
     private static final int PENDING_HUNT_VERSION = 4;
-    private static final int VERSION = PENDING_HUNT_VERSION;
+    private static final int HUNT_RETURN_VERSION = 5;
+    private static final int VERSION = HUNT_RETURN_VERSION;
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_SOURCE_BLOCKS = 4096;
 
@@ -45,6 +46,9 @@ final class CivicCodec {
                 out.writeDouble(cargo.lastX());
                 out.writeDouble(cargo.lastY());
                 out.writeDouble(cargo.lastZ());
+                out.writeLong(cargo.returnDeadline());
+                out.writeBoolean(cargo.reachedDepot());
+                out.writeInt(cargo.delivered());
             }
             writeSites(out, book);
             checkSize(out.size());
@@ -214,8 +218,19 @@ final class CivicCodec {
         int amount = nonnegative(in.readInt());
         boolean recalled = in.readBoolean();
         if (version < HUNT_POSITION_VERSION) return new CivicFood.HuntCargo(cityId, owner, worker, amount, recalled);
+        double x = position(in.readDouble());
+        double y = position(in.readDouble());
+        double z = position(in.readDouble());
+        if (version < HUNT_RETURN_VERSION) {
+            return new CivicFood.HuntCargo(cityId, owner, worker, amount, recalled, x, y, z);
+        }
+        long deadline = in.readLong();
+        if (deadline < 0) throw new IllegalArgumentException("猎获归仓期限无效");
+        boolean reachedDepot = flag(in);
+        int delivered = nonnegative(in.readInt());
+        if ((long) delivered + amount > Integer.MAX_VALUE) throw new IllegalArgumentException("猎获总量越界");
         return new CivicFood.HuntCargo(cityId, owner, worker, amount, recalled,
-                position(in.readDouble()), position(in.readDouble()), position(in.readDouble()));
+                x, y, z, deadline, reachedDepot, delivered);
     }
 
     private static void writeJob(DataOutputStream out, CivicJob job) throws IOException {

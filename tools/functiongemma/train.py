@@ -5,9 +5,72 @@ from hashlib import file_digest
 from importlib.metadata import version
 import json
 from pathlib import Path
+import time
 
 from dataset import load_rows
 from evaluate import END_TURN, parse_native
+
+
+SLICE_HISTORY = "training_slices.json"
+CUDA_PEAKS = ("peak_cuda_allocated_bytes", "peak_cuda_reserved_bytes")
+UNKNOWN = "unknown"
+
+
+def load_training_slices(checkpoint):
+    if checkpoint is None:
+        return 0, []
+    checkpoint = Path(checkpoint)
+    state = json.loads((checkpoint / "trainer_state.json").read_text(encoding="utf-8"))
+    step = state["global_step"]
+    history = checkpoint / SLICE_HISTORY
+    if not history.is_file():
+        return step, []
+    slices = json.loads(history.read_text(encoding="utf-8"))
+    end = slices[0]["start_step"] if slices else step
+    for segment in slices:
+        if segment["start_step"] != end or segment["end_step"] < end:
+            raise ValueError(f"Non-contiguous training slices in {history}")
+        end = segment["end_step"]
+    if end != step:
+        raise ValueError(f"Training slices in {history} do not reach checkpoint step {step}")
+    return step, slices
+
+
+def save_training_slices(checkpoint, slices):
+    history = checkpoint / SLICE_HISTORY
+    staging = history.with_suffix(".tmp")
+    staging.write_text(json.dumps(slices, indent=2) + "\n", encoding="utf-8")
+    staging.replace(history)
+
+
+def aggregate_training_slices(slices, trainer_metrics, use_cuda):
+    unrecorded_steps = slices[0]["start_step"]
+    completed_steps = slices[-1]["end_step"]
+    recorded_seconds = sum(segment["seconds"] for segment in slices)
+    total_seconds = UNKNOWN if unrecorded_steps else recorded_seconds
+    train_metrics = dict(trainer_metrics, train_runtime=total_seconds)
+    train_metrics["train_steps_per_second"] = (
+        completed_steps / recorded_seconds if not unrecorded_steps and recorded_seconds else UNKNOWN
+    )
+    if unrecorded_steps or len(slices) > 1:
+        # Trainer only returns the final invocation’s values for loss and sample throughput.
+        train_metrics["train_loss"] = UNKNOWN
+        train_metrics["train_samples_per_second"] = UNKNOWN
+    summary = {
+        "segments": slices,
+        "completed_steps": completed_steps,
+        "unrecorded_steps": unrecorded_steps,
+        "recorded_steps": completed_steps - unrecorded_steps,
+        "recorded_seconds": recorded_seconds,
+        "total_seconds": total_seconds,
+    }
+    metrics = {"train": train_metrics, "training_slices": summary}
+    if use_cuda:
+        for key in CUDA_PEAKS:
+            recorded_peak = max(segment[key] for segment in slices)
+            summary[f"recorded_{key}"] = recorded_peak
+            metrics[key] = UNKNOWN if unrecorded_steps else recorded_peak
+    return metrics
 
 
 def encode_row(tokenizer, row, max_length):
@@ -169,7 +232,6 @@ def main():
     resume = None
     callbacks = []
     if args.slice_seconds:
-        import time
         from transformers import TrainerCallback
         from transformers.trainer_utils import get_last_checkpoint
         checkpoint_dir.mkdir(exist_ok=True)
@@ -196,6 +258,7 @@ def main():
                 return control
 
         callbacks.append(TimeSlice())
+    start_step, slices = load_training_slices(resume)
     # Keep incomplete adapter files out of the requested output directory.
     with tempfile.TemporaryDirectory(prefix=".functiongemma-", dir=args.output.parent) as temp:
         staging = Path(temp) / "adapter"
@@ -222,14 +285,22 @@ def main():
         )
         if use_cuda:
             torch.cuda.reset_peak_memory_stats()
+        started = time.monotonic()
         result = trainer.train(resume_from_checkpoint=resume)
-        if trainer.state.global_step < trainer.state.max_steps:
-            print(json.dumps({"paused_at": trainer.state.global_step, "total_steps": trainer.state.max_steps}))
+        end_step = trainer.state.global_step
+        segment = {"start_step": start_step, "end_step": end_step, "seconds": time.monotonic() - started}
+        if use_cuda:
+            segment[CUDA_PEAKS[0]] = torch.cuda.max_memory_allocated()
+            segment[CUDA_PEAKS[1]] = torch.cuda.max_memory_reserved()
+        slices.append(segment)
+        if end_step < trainer.state.max_steps:
+            save_training_slices(checkpoint_dir / f"checkpoint-{end_step}", slices)
+            print(json.dumps({"paused_at": end_step, "total_steps": trainer.state.max_steps}))
             return
         trainer.save_model(staging)
         tokenizer.save_pretrained(staging)
         metrics = {
-            "train": result.metrics,
+            **aggregate_training_slices(slices, result.metrics, use_cuda),
             "train_sha256": sha256(args.train),
             "base_weights_sha256": {
                 path.name: sha256(path) for path in sorted(model_path.glob("*.safetensors"))
@@ -245,9 +316,6 @@ def main():
             metrics["tools_sha256"] = sha256(args.tools)
         if dev_rows is not None:
             metrics["dev"] = trainer.evaluate()
-        if use_cuda:
-            metrics["peak_cuda_allocated_bytes"] = torch.cuda.max_memory_allocated()
-            metrics["peak_cuda_reserved_bytes"] = torch.cuda.max_memory_reserved()
         (staging / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
         staging.rename(args.output)
 

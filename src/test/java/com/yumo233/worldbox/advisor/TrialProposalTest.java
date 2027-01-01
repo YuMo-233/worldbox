@@ -18,7 +18,34 @@ import com.yumo233.worldbox.sim.SiteResources;
 
 class TrialProposalTest {
     private final AtomicLong now = new AtomicLong();
-    private final TrialProposal proposals = new TrialProposal(now::get);
+    private Object ticket = new Object();
+    private final TrialProposal proposals = new TrialProposal(now::get, () -> ticket);
+
+    private void propose(Turn turn, int city, String action) {
+        proposals.propose(turn, city, action, ticket, "凭据");
+    }
+
+    @Test void changedModelCannotPublishOrConsumeAnOlderOffer() {
+        Object old = ticket;
+        var origin = turn("可以派猎人吗？");
+        var next = turn("那你快去组织");
+        ticket = new Object();
+        proposals.propose(origin, 1, "hunt", old, "旧凭据");
+        assertEquals(0, proposals.cityId());
+        propose(origin, 1, "hunt");
+        ticket = new Object();
+        assertEquals("无", proposals.suggestion(next));
+        propose(origin, 1, "hunt");
+        assertEquals("hunt", proposals.suggestion(next));
+        ticket = null;
+        assertThrows(IllegalArgumentException.class, () -> proposals.take(next));
+        assertEquals(0, proposals.cityId());
+        ticket = old;
+        propose(origin, 1, "hunt");
+        assertEquals("hunt", proposals.suggestion(next));
+        assertEquals("凭据", proposals.take(next).token());
+        assertEquals(0, proposals.cityId());
+    }
     private final PlanBinding.Scope scope = new PlanBinding.Scope(1, new Object(), 1, 5);
     private final Identity identity = new Identity(scope, new Object(), 2, 7);
     private final CouncilSite mark = new CouncilSite(12, 35, false, SiteResources.NONE);
@@ -26,13 +53,13 @@ class TrialProposalTest {
     @Test void shortFollowupsConsumeExactlyTheRecordedAction() {
         for (String words : List.of("那你快去组织", "快点行动行动啊！", "继续", "继续办", "那就快去安排吧。")) {
             Turn origin = turn("下一步怎么补粮？");
-            proposals.propose(origin, 1, "harvest");
+            propose(origin, 1, "harvest");
             assertEquals("无", proposals.suggestion(origin));
             Turn next = turn(words);
             assertEquals("harvest", proposals.suggestion(next));
             assertEquals("harvest", proposals.suggestion(next));
             assertEquals(1, proposals.cityId());
-            assertEquals("harvest", proposals.take(next));
+            assertEquals("harvest", proposals.take(next).action());
             assertEquals(0, proposals.cityId());
             assertThrows(IllegalArgumentException.class, () -> proposals.take(next));
         }
@@ -41,7 +68,7 @@ class TrialProposalTest {
     @Test void modelProceedCannotMakeQuestionsDenialsOrNewInstructionsIntoAuthorization() {
         for (String words : List.of("继续？", "能继续吗", "先不要继续", "快点行动，再派兵",
                 "继续打猎", "快去组织更多人", "快点行动，等兵力够了再做", "继续等")) {
-            proposals.propose(turn("应该做什么"), 1, "hunt");
+            propose(turn("应该做什么"), 1, "hunt");
             Turn next = turn(words);
             assertEquals("hunt", proposals.suggestion(next));
             assertThrows(IllegalArgumentException.class, () -> proposals.take(next), words);
@@ -50,19 +77,19 @@ class TrialProposalTest {
     }
 
     @Test void onlyImmediatelyFollowingTurnMayUseTheProposal() {
-        proposals.propose(turn("应该做什么"), 1, "farm");
+        propose(turn("应该做什么"), 1, "farm");
         Turn next = turn("先查查库存");
         assertEquals("farm", proposals.suggestion(next));
         Turn skipped = turn("继续");
         assertEquals("无", proposals.suggestion(skipped));
         assertThrows(IllegalArgumentException.class, () -> proposals.take(skipped));
-        proposals.propose(turn("应该做什么"), 1, "farm");
+        propose(turn("应该做什么"), 1, "farm");
         proposals.clear();
         assertEquals("无", proposals.suggestion(turn("继续")));
     }
 
     @Test void expiryIsRecheckedAfterInference() {
-        proposals.propose(turn("应该做什么"), 1, "relief");
+        propose(turn("应该做什么"), 1, "relief");
         now.set(TimeUnit.MINUTES.toNanos(2) - 1);
         Turn next = turn("继续");
         assertEquals("relief", proposals.suggestion(next));
@@ -88,7 +115,7 @@ class TrialProposalTest {
                 turn(identity, 1, 1, null, null, 1, 42, "继续"),
                 turn(identity, 1, 1, mark, null, 2, 42, "继续"),
                 turn(identity, 1, 1, mark, null, 1, 66, "继续"))) {
-            proposals.propose(turn("应该做什么"), 1, "hunt");
+            propose(turn("应该做什么"), 1, "hunt");
             assertEquals("无", proposals.suggestion(next));
             assertThrows(IllegalArgumentException.class, () -> proposals.take(next));
         }
@@ -96,21 +123,21 @@ class TrialProposalTest {
 
     @Test void newDaySameCityAndSameMarkCanCarryForwardVerifiedSettlement() {
         var point = new CivicArea("POINT", 12, 35, 12, 35);
-        proposals.propose(turn(identity, 1, 1, mark, point, 1, 42, "这个标点适合建城吗？"), 1, "settle");
+        propose(turn(identity, 1, 1, mark, point, 1, 42, "这个标点适合建城吗？"), 1, "settle");
         var tomorrow = new Identity(scope, identity.level(), 2, 8);
         var samePoint = new CouncilSite(12, 35, false, SiteResources.NONE);
         Turn next = turn(tomorrow, 1, 1, samePoint, null, 1, 42, "继续");
         assertEquals("settle", proposals.suggestion(next));
-        assertEquals("settle", proposals.take(next));
+        assertEquals("settle", proposals.take(next).action());
     }
 
     @Test void unrecognizedActionAndUnboundPointCannotBeCarriedForward() {
-        proposals.propose(turn("应该做什么"), 1, "ore");
+        propose(turn("应该做什么"), 1, "ore");
         assertEquals("无", proposals.suggestion(turn("继续")));
         var mismatchedPoint = new CivicArea("POINT", 30, 35, 30, 35);
-        proposals.propose(turn(identity, 1, 1, mark, mismatchedPoint, 1, 42, "建城"), 1, "settle");
+        propose(turn(identity, 1, 1, mark, mismatchedPoint, 1, 42, "建城"), 1, "settle");
         assertEquals("无", proposals.suggestion(turn("继续")));
-        proposals.propose(turn(identity, 1, 1, mark, mismatchedPoint, 1, 42, "砍树"), 1, "wood");
+        propose(turn(identity, 1, 1, mark, mismatchedPoint, 1, 42, "砍树"), 1, "wood");
         assertEquals("无", proposals.suggestion(turn("继续")));
     }
 

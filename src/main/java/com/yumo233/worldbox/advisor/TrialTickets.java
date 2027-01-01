@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.yumoai.api.ApiPlan;
@@ -17,20 +18,28 @@ final class TrialTickets {
 
     private static final String WITHDRAWN = "已撤回准备，未下令。";
     private static final String NO_TICKET = "未收到待办确认，未下令。";
+    static final String MODEL_CHANGED = "生成计划的试玩模型已变化或不可用，未下令。请重新下令或手动办事。";
+    private static final String SCOPE_CHANGED = "计划所属对局或会话已变化，未下令。";
 
     private final Exchange exchange;
+    private final Supplier<Object> currentModel;
     private Pending current;
+
+    record Invalidation(ApiPlan card, String problem) {}
 
     private static final class Pending {
         final ApiPlan card;
         final PlanBinding.Scope scope;
+        final Object modelTicket;
         final List<PlanConfirm.Command> commands;
         final List<String> tokens = new ArrayList<>();
         Consumer<String> ready;
 
-        Pending(ApiPlan card, PlanBinding.Scope scope, List<PlanConfirm.Command> commands, Consumer<String> ready) {
+        Pending(ApiPlan card, PlanBinding.Scope scope, List<PlanConfirm.Command> commands, Object modelTicket,
+                Consumer<String> ready) {
             this.card = card;
             this.scope = scope;
+            this.modelTicket = modelTicket;
             this.commands = commands.stream().map(command -> new PlanConfirm.Command(
                     command.kind(), List.copyOf(command.args()), command.label())).toList();
             this.ready = ready;
@@ -43,7 +52,24 @@ final class TrialTickets {
         }
     }
 
-    TrialTickets(Exchange exchange) { this.exchange = exchange; }
+    TrialTickets(Exchange exchange, Supplier<Object> currentModel) {
+        this.exchange = exchange;
+        this.currentModel = currentModel;
+    }
+
+    boolean modelValid(Object modelTicket) {
+        return modelTicket == null || modelTicket == currentModel.get();
+    }
+
+    Invalidation invalidateObsolete(PlanBinding.Scope scope) {
+        var pending = current;
+        if (pending == null) return null;
+        String problem = !pending.scope.equals(scope) ? SCOPE_CHANGED
+                : modelValid(pending.modelTicket) ? "" : MODEL_CHANGED;
+        if (problem.isEmpty()) return null;
+        fail(pending, problem);
+        return new Invalidation(pending.card, problem);
+    }
 
     void cancel() {
         var pending = current;
@@ -75,8 +101,13 @@ final class TrialTickets {
         return List.copyOf(args);
     }
 
-    void prepare(ApiPlan plan, PlanBinding.Scope scope, List<PlanConfirm.Command> commands, Consumer<String> ready) {
-        var pending = new Pending(plan, scope, commands, ready);
+    void prepare(ApiPlan plan, PlanBinding.Scope scope, List<PlanConfirm.Command> commands, Object modelTicket,
+                 Consumer<String> ready) {
+        if (!modelValid(modelTicket)) {
+            ready.accept(MODEL_CHANGED);
+            return;
+        }
+        var pending = new Pending(plan, scope, commands, modelTicket, ready);
         var previous = current;
         current = pending;
         retire(previous, WITHDRAWN);
@@ -107,6 +138,11 @@ final class TrialTickets {
     }
 
     private void next(Pending pending) {
+        if (pending != current) return;
+        if (!modelValid(pending.modelTicket)) {
+            fail(pending, MODEL_CHANGED);
+            return;
+        }
         while (pending == current && pending.tokens.size() < pending.commands.size()) {
             var command = pending.commands.get(pending.tokens.size());
             if (AiActionService.requiresTicket(command.kind())) {
@@ -142,10 +178,13 @@ final class TrialTickets {
 
     boolean holds(ApiPlan plan) { return current != null && current.card == plan; }
 
+    Object modelTicket(ApiPlan plan) { return holds(plan) ? current.modelTicket : null; }
+
     List<PlanConfirm.Command> consume(ApiPlan plan, PlanBinding.Scope scope, List<PlanConfirm.Command> commands) {
         var pending = current;
         if (!holds(plan)) return List.of();
-        if (!scope.equals(pending.scope) || !pending.commands.equals(commands)
+        if (invalidateObsolete(scope) != null) return List.of();
+        if (!pending.commands.equals(commands)
                 || commands.size() != pending.tokens.size()) {
             cancel();
             return List.of();

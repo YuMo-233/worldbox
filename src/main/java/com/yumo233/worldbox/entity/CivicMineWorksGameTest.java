@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 import com.mojang.authlib.GameProfile;
+import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.MineBlueprint;
 import com.yumo233.worldbox.build.MineWorks;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
@@ -194,6 +195,8 @@ public final class CivicMineWorksGameTest {
         BlockPos fake = new BlockPos(ore.getX() & ~15, ore.getY(), ore.getZ() & ~15);
         var original = level.getBlockState(fake);
         level.setBlockAndUpdate(fake, Blocks.IRON_ORE.defaultBlockState());
+        helper.assertTrue(MineSurvey.surfaceReport(level, ore.getX(), ore.getZ()).contains("铁矿石"),
+                "地表专查应报告原生铁矿，不受能否抵达影响");
         var illegal = MineWorks.request(level, sim, city, fake.getX(), fake.getZ());
         helper.assertTrue(!illegal.accepted() && !illegal.message().isBlank() && sim.civic().sites.mines().isEmpty()
                         && city.wood == INITIAL_WOOD && city.stone == INITIAL_STONE,
@@ -209,6 +212,12 @@ public final class CivicMineWorksGameTest {
         helper.assertTrue(mine.cityId == cityId && mine.owner == owner && mine.x == ore.getX() && mine.z == ore.getZ()
                         && mine.baseX == survey.baseX() && mine.baseY == survey.baseY() && mine.baseZ == survey.baseZ()
                         && mine.turn == survey.turn(), "矿场须保留勘察的露头、工棚基座和朝向");
+        var harvest = new HarvestSite.Survey(level, city, sim);
+        var base = new BlockPos(mine.baseX, mine.baseY, mine.baseZ);
+        for (BlockPos floor : BlockPos.betweenClosed(base.offset(-2, 0, -2), base.offset(2, 0, 2))) {
+            helper.assertTrue(!harvest.unclaimed(floor) && !harvest.unclaimed(floor.below())
+                    && !harvest.safeToChange(floor), "采料不得破坏已登记、尚未扣料的矿棚地基。" + floor);
+        }
         var blueprint = MineBlueprint.blocks(mine.baseX, mine.baseY, mine.baseZ, mine.turn);
         helper.assertTrue(!blueprint.isEmpty(), "工棚模板应有可验收的方块");
         MineWorks.tick(level, sim);
@@ -276,47 +285,85 @@ public final class CivicMineWorksGameTest {
                                       List<BlockPos> vein, Runnable nextTick) {
         CivicJob job = null;
         BlockPos source = null;
+        var town = sim.civic().town(city.id);
         for (int elapsed = 0; elapsed < 1200 && (job == null || job.stage != Stage.DONE); elapsed++) {
-            helper.assertTrue(city.iron == 0 && sim.civic().town(city.id).iron == 0,
-                    "到仓结单以前，库内不能凭空收到铁矿");
+            helper.assertTrue(city.iron == 0 && town.iron == 0,
+                    "到仓结单前不得入库或登记交货。库存=" + city.iron + " 城累计=" + town.iron);
             nextTick.run();
             level.tickNonPassenger(worker);
             MineWorks.tick(level, sim);
             ConstructionCrew.finishTick(level, true);
             if (job == null && mine.jobId > 0) {
-                job = sim.civic().jobs().stream().filter(j -> j.id == mine.jobId).findFirst().orElseThrow();
+                job = sim.civic().jobs().stream().filter(j -> j.id == mine.jobId).findFirst().orElse(null);
+                helper.assertTrue(job != null, "矿场引用的工单应已登记。矿场工单=" + mine.jobId);
                 helper.assertTrue(job.kind == Kind.ORE && job.cityId == city.id && job.owner == city.polityId,
-                        "完工矿场须登记所属城市的采矿工单");
+                        "完工矿场须登记所属城市的采矿工单。工单=" + job.id + " 类别=" + job.kind
+                                + " 城=" + job.cityId + "/" + city.id + " 国=" + job.owner + "/" + city.polityId);
             }
+            // 在选择返程路线的同一拍核对交货点。没有炉边站位时，备用交货点取决于居民当时的位置。
+            boolean chooseDepot = job != null && job.stage == Stage.RETURNING && job.footY == Integer.MIN_VALUE;
+            BlockPos expectedDepot = chooseDepot ? HuntReturn.dropPoint(level, city, worker) : null;
             CivicWork.tick(level, sim);
+            if (chooseDepot && job.footY != Integer.MIN_VALUE) {
+                BlockPos actualDepot = new BlockPos(job.footX, job.footY, job.footZ);
+                helper.assertTrue(actualDepot.equals(expectedDepot),
+                        "工单须走向近景交货点。工单=" + job.id + " 记录脚位=" + actualDepot
+                                + " 近景规则脚位=" + expectedDepot + " 居民坐标=" + worker.position());
+            }
             if (source == null && (job == null || job.stage != Stage.RETURNING)) {
                 helper.assertTrue(vein.stream().allMatch(p -> level.getBlockState(p).is(Blocks.IRON_ORE)),
                         "工单进入携货返程前应保留整簇原生矿格");
             }
             if (job != null && job.stage == Stage.RETURNING) {
                 helper.assertTrue(job.amount == 1 && job.delivered == 0 && job.worker == worker.getResidentId()
-                                && job.sourceBlocks.length == 1,
-                        "真身采下一份矿石后应携货返程。" + CivicWork.describe(job));
+                                && "IRON".equals(job.item) && job.sourceBlocks.length == 1,
+                        "真身采下一份铁矿后应携货返程。工单=" + job.id + " 居民=" + job.worker
+                                + "/" + worker.getResidentId() + " 物资=" + job.item + " 在途=" + job.amount
+                                + " 工单累计=" + job.delivered + " 来源格数=" + job.sourceBlocks.length);
                 source = BlockPos.of(job.sourceBlocks[0]);
                 helper.assertTrue(vein.contains(source) && level.getBlockState(source).is(Blocks.STONE),
-                        "返程货物须绑定被实际采下的原生矿格");
+                        "返程货物须绑定被实际采下的原生矿格。来源=" + source
+                                + " 采后方块=" + level.getBlockState(source) + " 矿簇=" + vein);
             }
         }
-        var depot = ResidentWorksites.hearth(level, city, worker.getResidentId(), false);
-        helper.assertTrue(job != null && job.stage == Stage.DONE && source != null && job.delivered == 1
-                        && job.amount == 0 && city.iron == 1 && sim.civic().town(city.id).iron == 1
-                        && depot != null && worker.distanceToSqr(depot.feet().getX() + 0.5, depot.feet().getY(),
-                                depot.feet().getZ() + 0.5) < 2.0,
-                "采矿真身应回城签收一份铁矿。" + (job == null ? mine.issue : CivicWork.describe(job)));
+        helper.assertTrue(job != null, "完工矿场须生成采矿工单。矿场工单=" + mine.jobId + " 原因=" + mine.issue);
+        helper.assertTrue(job.stage == Stage.DONE && job.delivered == 1 && job.amount == 0,
+                "采矿工单须签收一份铁矿后完结。工单=" + job.id + " 阶段=" + job.stage
+                        + " 工单累计=" + job.delivered + " 在途=" + job.amount + " 原因=" + job.reason);
+        helper.assertTrue(source != null, "完结前须见到一次有来源的携货返程。来源=" + source + " 工单=" + job.id);
+        helper.assertTrue(city.iron == 1, "铁库存应增加一份。库存=" + city.iron + " 工单=" + job.id);
+        helper.assertTrue(town.iron == 1, "城市铁矿累计交货应增加一份。城累计=" + town.iron + " 工单=" + job.id);
+        var depot = new BlockPos(job.footX, job.footY, job.footZ);
+        double dx = worker.getX() - depot.getX() - 0.5;
+        double dy = worker.getY() - depot.getY();
+        double dz = worker.getZ() - depot.getZ() - 0.5;
+        double horizontalDistanceSquared = dx * dx + dz * dz;
+        boolean live = CivicPresence.live(level, sim, sim.resident(worker.getResidentId())) == worker;
+        boolean near = CivicPresence.nearPlayer(level, worker.getX(), worker.getZ());
+        helper.assertTrue(live && near && job.lastWorker == worker.getResidentId(),
+                "须由原近景居民真身签收。原搬运人=" + job.lastWorker + " 居民=" + worker.getResidentId()
+                        + " 真身=" + live + " 近景=" + near);
+        boolean standable = job.footY != Integer.MIN_VALUE && ResidentWorksites.standable(level, depot);
+        helper.assertTrue(standable && worker.onGround() && ConstructionCrewRules.arrived(dx, dy, dz),
+                "签收时原居民须落地抵达工单交货点。脚位=" + depot + " 居民坐标=" + worker.position()
+                        + " 可站=" + standable + " 落地=" + worker.onGround()
+                        + " 水平距离平方=" + horizontalDistanceSquared + " 高度差=" + dy);
+        WorldBoxMod.LOGGER.info("[worldbox] 矿场近景签收核验 工单={} 阶段={} 居民={} 交货脚位={} 居民坐标={} 水平距离平方={} 高度差={} 库存={} 城累计={} 工单累计={} 在途={}",
+                job.id, job.stage, job.lastWorker, depot, worker.position(), horizontalDistanceSquared, dy,
+                city.iron, town.iron, job.delivered, job.amount);
         // 只跟进已登记的工单，矿场后续可安排同簇其余未开采的矿格。
         for (int i = 0; i < 25; i++) {
             nextTick.run();
             level.tickNonPassenger(worker);
             CivicWork.tick(level, sim);
         }
-        helper.assertTrue(job.delivered == 1 && city.iron == 1 && sim.civic().town(city.id).iron == 1
-                        && level.getBlockState(source).is(Blocks.STONE)
-                        && vein.stream().filter(p -> level.getBlockState(p).is(Blocks.IRON_ORE)).count() == vein.size() - 1,
-                "已拆下的原生矿格及同一工单不能重复计收");
+        helper.assertTrue(job.stage == Stage.DONE && job.delivered == 1 && job.amount == 0
+                        && city.iron == 1 && town.iron == 1,
+                "已完结的工单不能重复计收。工单=" + job.id + " 阶段=" + job.stage + " 工单累计=" + job.delivered
+                        + " 在途=" + job.amount + " 库存=" + city.iron + " 城累计=" + town.iron);
+        long remainingOre = vein.stream().filter(p -> level.getBlockState(p).is(Blocks.IRON_ORE)).count();
+        helper.assertTrue(level.getBlockState(source).is(Blocks.STONE) && remainingOre == vein.size() - 1,
+                "只应采下一格天然铁矿。来源=" + source + " 采后方块=" + level.getBlockState(source)
+                        + " 剩余矿格=" + remainingOre + "/" + (vein.size() - 1));
     }
 }

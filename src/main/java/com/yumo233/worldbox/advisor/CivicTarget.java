@@ -5,6 +5,7 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -24,7 +25,9 @@ public final class CivicTarget {
     private static final Pattern POINT = Pattern.compile("点击|点过|点选|我点的|我点了|我点中|所点|刚点|选中的点");
     private static final Pattern HERE = Pattern.compile(
             "这里|这儿|这边|那里|那儿|那边|此处|该处|这块|那块|这片|那片|这个地方|那个地方|这个位置|那个位置"
-                    + "|这个点|那个点|这一格|那一格|这格|那格|这个区域|那个区域");
+                    + "|这个点|那个点|这一格|那一格|这格|那格|这个区域|那个区域"
+                    + "|就在[这那](?=$|[\\s\\p{P}建造盖修搭开挖采种砍伐收放设])");
+    private static final Pattern OTHER_PLACE = Pattern.compile("(?:别的|其他|另外的)(?:地方|地点|位置|区域)|另一个地方|别处");
     private static final Pattern UNSUPPORTED_PLACE = Pattern.compile("坐标|标点|指定地点|指定位置|指定区域|那座城|这座城|(?:去|在|往|到).{0,6}(?:[东西南北](?:边|面|侧|部)|城外|河边|山脚)");
     private static final List<Shot> SHOTS = new ArrayList<>();
     private static Selection point;
@@ -32,6 +35,11 @@ public final class CivicTarget {
     private CivicTarget() {}
 
     public static CivicArea capture(String words, List<PhotoAttachment> photos) {
+        return capture(words, photos, CivicTarget::currentBoard, point, System.nanoTime());
+    }
+
+    static CivicArea capture(String words, List<PhotoAttachment> photos, Supplier<Board> currentBoard,
+                             Selection selection, long now) {
         String text = Normalizer.normalize(words == null ? "" : words, Normalizer.Form.NFKC);
         if (removedSelection(text)) {
             throw new IllegalArgumentException("圈地功能已取消，请在地图上点选地面，或拍下目标格。");
@@ -40,6 +48,11 @@ public final class CivicTarget {
         String source = requestedSource(text);
         boolean hasPhotos = photos != null && !photos.isEmpty();
         boolean here = HERE.matcher(text).find();
+        if (!hasPhotos && !"PHOTO".equals(source) && OTHER_PLACE.matcher(text).find()
+                && !CivicOrders.explicitPoint(text).find()) {
+            if (source == null && !here) return null;
+            throw conflictingTargets();
+        }
         if (source == null && !hasPhotos && !here) {
             if (UNSUPPORTED_PLACE.matcher(text).find()) {
                 throw new IllegalArgumentException("地点还不明确，请在地图上点选地面，或拍下目标格。");
@@ -49,7 +62,7 @@ public final class CivicTarget {
         if ("PHOTO".equals(source) && !hasPhotos) {
             throw new IllegalArgumentException("请把要取地点的照片附在这条消息里。");
         }
-        Board board = currentBoard();
+        Board board = currentBoard.get();
         if (board == null) throw new IllegalArgumentException("当前沙盘还没准备好，请稍后重新指定地点。");
         if (hasPhotos) {
             if (source != null && !source.equals("PHOTO")) throw conflictingTargets();
@@ -59,11 +72,19 @@ public final class CivicTarget {
             CivicArea coordinate = coordinates(text, board.size());
             if (coordinate != null) return coordinate;
         }
-        if (point != null && point.board().equals(board)
-                && System.nanoTime() - point.selectedAt() < SELECTION_LIFETIME) {
-            return point.area();
-        }
+        CivicArea selected = selectedPoint(board, selection, now);
+        if (selected != null) return selected;
         throw new IllegalArgumentException("没有可用的地块，请在地图上点选地面，或拍下目标格。");
+    }
+
+    /** 返回当前沙盘最近点选的地面格，供客户端手动面板直接使用。 */
+    public static CivicArea selectedPoint() {
+        return selectedPoint(currentBoard(), point, System.nanoTime());
+    }
+
+    private static CivicArea selectedPoint(Board board, Selection selection, long now) {
+        if (selection == null || !selection.board().equals(board)) return null;
+        return now - selection.selectedAt() < SELECTION_LIFETIME ? selection.area() : null;
     }
 
     public static boolean removedSelection(String words) {
@@ -153,7 +174,7 @@ public final class CivicTarget {
         return new IllegalArgumentException("这条消息指向多个地点，请只指定一个点或附上一张目标照片。");
     }
 
-    private record Board(ClientLevel level, long id, int size) {}
-    private record Selection(Board board, CivicArea area, long selectedAt) {}
+    record Board(ClientLevel level, long id, int size) {}
+    record Selection(Board board, CivicArea area, long selectedAt) {}
     private record Shot(WeakReference<PhotoAim> aim, Board board) {}
 }

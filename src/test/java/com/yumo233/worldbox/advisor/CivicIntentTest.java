@@ -143,6 +143,15 @@ class CivicIntentTest {
 
     @Test
     void distinguishesNewHuntOrdersFromWaitingForHuntersAlreadyOut() {
+        String returned = "先派人打猎，等猎物送回仓库后再派人种田";
+        assertEquals(List.of("先派人打猎", "派人种田"),
+                CivicOrders.authorizeSequence(returned, "hunt", "farm", "delivered"));
+        assertFalse(CivicOrders.existingHuntOnly(returned));
+        assertTrue(CivicOrders.existingHuntOnly("等猎物送回仓库后再派人种田"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence(returned, "hunt", "farm", "accepted"));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(
+                "先派人打猎，等猎物送到别城仓库后再派人种田", "hunt", "farm", "delivered"));
         String dispatch = "先派人打猎，等猎人回城交粮后再种田";
         assertEquals(List.of("先派人打猎", "种田"), CivicOrders.authorizeSequence(dispatch, "hunt", "farm", "delivered"));
         assertFalse(CivicOrders.existingHuntOnly(dispatch));
@@ -162,6 +171,35 @@ class CivicIntentTest {
                 "等别城的猎人把猎物交到仓里再种田", "等再派的猎人把猎物交到仓里再种田",
                 "等猎人把猎物交到仓里再考虑种田")) {
             assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(words, "hunt", "farm", "delivered"), words);
+        }
+    }
+
+    @Test
+    void aTeamMentionedInsideTheWaitClauseCannotAuthorizeANewDispatch() {
+        String wait = "等派人打猎的猎队带回猎物";
+        String words = wait + "，再派人种田";
+        assertEquals(List.of(wait, "派人种田"), CivicOrders.authorizeSequence(words, "hunt", "farm", "delivered"));
+        assertTrue(CivicOrders.existingHuntOnly(words));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(HUNT, wait));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(words, "hunt", "farm", "accepted"));
+
+        String local = "等本城的已经派人去打猎的猎队带回猎物，再收割";
+        assertEquals("收割", CivicOrders.authorizeSequence(local, "hunt", "harvest", "delivered").getLast());
+        assertTrue(CivicOrders.existingHuntOnly(local));
+
+        String dispatch = "派人打猎，等猎队带回猎物，再派人种田";
+        assertEquals(List.of("派人打猎", "派人种田"), CivicOrders.authorizeSequence(dispatch, "hunt", "farm", "delivered"));
+        assertFalse(CivicOrders.existingHuntOnly(dispatch));
+    }
+
+    @Test
+    void rejectsCrossCityAndNegatedWaitClauses() {
+        for (String words : List.of("等别城的派人打猎的猎队带回猎物，再派人种田",
+                "等河城的派人打猎的猎队带回猎物，再派人种田",
+                "别等派人打猎的猎队带回猎物，再派人种田",
+                "等派人打猎的猎队带回猎物，再别派人种田")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> CivicOrders.authorizeSequence(words, "hunt", "farm", "delivered"), words);
         }
     }
 

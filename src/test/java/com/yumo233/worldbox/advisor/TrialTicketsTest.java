@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayDeque;
@@ -25,7 +26,7 @@ class TrialTicketsTest {
         var game = new Game();
         var card = new ApiPlan();
         var ready = new ArrayList<String>();
-        game.tickets.prepare(card, game.scope, List.of(SETTLE, POLICY), ready::add);
+        game.tickets.prepare(card, game.scope, List.of(SETTLE, POLICY), null, ready::add);
         String known = game.reply();
         assertTrue(ready.isEmpty());
 
@@ -49,8 +50,8 @@ class TrialTicketsTest {
         var replacement = new ApiPlan();
         var previousStatus = new ArrayList<String>();
         var replacementStatus = new ArrayList<String>();
-        game.tickets.prepare(old, game.scope, List.of(SETTLE), previousStatus::add);
-        game.tickets.prepare(replacement, game.scope, List.of(POLICY), replacementStatus::add);
+        game.tickets.prepare(old, game.scope, List.of(SETTLE), null, previousStatus::add);
+        game.tickets.prepare(replacement, game.scope, List.of(POLICY), null, replacementStatus::add);
         assertEquals(1, previousStatus.size());
         assertFalse(previousStatus.getFirst().isBlank());
 
@@ -68,7 +69,7 @@ class TrialTicketsTest {
         var ready = new ArrayList<String>();
         var report = new PlanConfirm.Command(AiActionService.KIND_FIELD_REPORT, List.of(), "查看军情");
         var commands = List.of(report, SETTLE);
-        game.tickets.prepare(card, game.scope, commands, ready::add);
+        game.tickets.prepare(card, game.scope, commands, null, ready::add);
         String ticket = game.reply();
         assertEquals(List.of(""), ready);
         assertTrue(game.executed.isEmpty());
@@ -90,13 +91,13 @@ class TrialTicketsTest {
         var card = new ApiPlan();
         var args = new ArrayList<>(SETTLE.args());
         var commands = List.of(new PlanConfirm.Command(SETTLE.kind(), args, SETTLE.label()));
-        game.tickets.prepare(card, game.scope, commands, ignored -> {});
+        game.tickets.prepare(card, game.scope, commands, null, ignored -> {});
         String first = game.reply();
         args.set(0, "99");
         assertTrue(game.tickets.consume(card, game.scope, commands).isEmpty());
         assertFalse(game.confirm(first).ok());
 
-        game.tickets.prepare(card, game.scope, List.of(SETTLE), ignored -> {});
+        game.tickets.prepare(card, game.scope, List.of(SETTLE), null, ignored -> {});
         String second = game.reply();
         var nextRound = new PlanBinding.Scope(1, game.scope.connection(), 2, 9);
         assertTrue(game.tickets.consume(card, nextRound, List.of(SETTLE)).isEmpty());
@@ -107,14 +108,14 @@ class TrialTicketsTest {
         var game = new Game();
         var card = new ApiPlan();
         var ready = new ArrayList<String>();
-        game.tickets.prepare(card, game.scope, List.of(SETTLE), ready::add);
+        game.tickets.prepare(card, game.scope, List.of(SETTLE), null, ready::add);
         game.replaceReply(" ");
         assertEquals(1, ready.size());
         assertFalse(ready.getFirst().isBlank());
         assertFalse(game.tickets.holds(card));
 
         ready.clear();
-        game.tickets.prepare(card, game.scope, List.of(SETTLE, POLICY), ready::add);
+        game.tickets.prepare(card, game.scope, List.of(SETTLE, POLICY), null, ready::add);
         String first = game.reply();
         game.replaceReply(first);
         assertEquals(1, ready.size());
@@ -128,18 +129,77 @@ class TrialTicketsTest {
         var game = new Game();
         var ready = new ArrayList<String>();
         var forged = new PlanConfirm.Command(AiActionService.CONFIRM_ORDER, List.of("old-ticket"), "确认");
-        game.tickets.prepare(new ApiPlan(), game.scope, List.of(SETTLE, forged), ready::add);
+        game.tickets.prepare(new ApiPlan(), game.scope, List.of(SETTLE, forged), null, ready::add);
         game.tickets.prepare(new ApiPlan(), game.scope, List.of(SETTLE, new PlanConfirm.Command(
-                SETTLE.kind(), List.of("12", "35"), "用另一标题重复建城")), ready::add);
+                SETTLE.kind(), List.of("12", "35"), "用另一标题重复建城")), null, ready::add);
         assertEquals(2, ready.size());
         assertTrue(ready.stream().noneMatch(String::isBlank));
         assertTrue(game.preparing.isEmpty());
         assertTrue(game.executed.isEmpty());
     }
 
+    @Test void switchingModelRetiresReadyCardAndDiscardsItsServerTicket() {
+        var game = new Game();
+        var card = new ApiPlan();
+        var ready = new ArrayList<String>();
+        Object source = new Model("同名模型");
+        game.model = source;
+        game.tickets.prepare(card, game.scope, List.of(SETTLE), source, ready::add);
+        String token = game.reply();
+        assertEquals(List.of(""), ready);
+        assertSame(source, game.tickets.modelTicket(card));
+
+        game.model = new Model("同名模型");
+        var invalidated = game.tickets.invalidateObsolete(game.scope);
+        assertSame(card, invalidated.card());
+        assertEquals(TrialTickets.MODEL_CHANGED, invalidated.problem());
+        assertTrue(game.tickets.consume(card, game.scope, List.of(SETTLE)).isEmpty());
+        assertEquals(List.of(token), game.cancelled);
+        assertFalse(game.confirm(token).ok());
+    }
+
+    @Test void modelSwitchDuringPreparationReturnsKnownAndLateServerTickets() {
+        var game = new Game();
+        var card = new ApiPlan();
+        var ready = new ArrayList<String>();
+        game.tickets.prepare(card, game.scope, List.of(SETTLE, POLICY), game.model, ready::add);
+        String known = game.reply();
+        game.model = null;
+        String late = game.reply();
+        assertEquals(List.of(TrialTickets.MODEL_CHANGED), ready);
+        assertFalse(game.tickets.holds(card));
+        assertEquals(List.of(known, late), game.cancelled);
+        assertFalse(game.confirm(known).ok());
+        assertFalse(game.confirm(late).ok());
+    }
+
+    @Test void consumeChecksModelWithoutWaitingForATickAndAllowsManualCards() {
+        var game = new Game();
+        var card = new ApiPlan();
+        var ready = new ArrayList<String>();
+        Object stale = game.model;
+        game.tickets.prepare(card, game.scope, List.of(SETTLE), stale, ready::add);
+        String token = game.reply();
+        game.model = null;
+        assertTrue(game.tickets.consume(card, game.scope, List.of(SETTLE)).isEmpty());
+        assertFalse(game.confirm(token).ok());
+
+        var manual = new ApiPlan();
+        game.tickets.prepare(manual, game.scope, List.of(SETTLE), null, ready::add);
+        game.tickets.prepare(card, game.scope, List.of(SETTLE), stale, ready::add);
+        String manualToken = game.reply();
+        assertEquals(List.of("", TrialTickets.MODEL_CHANGED, ""), ready);
+        game.model = new Object();
+        assertEquals(List.of(new PlanConfirm.Command(AiActionService.CONFIRM_ORDER, List.of(manualToken), SETTLE.label())),
+                game.tickets.consume(manual, game.scope, List.of(SETTLE)));
+    }
+
+    private record Model(String name) {}
+
     private static final class Game {
         final PlanBinding.Scope scope = new PlanBinding.Scope(1, new Object(), 2, 8);
-        final TrialTickets tickets = new TrialTickets(this::exchange);
+        Object model = new Object();
+        final TrialTickets tickets = new TrialTickets(this::exchange, () -> model);
         final OrderGuard guard = new OrderGuard();
         final ArrayDeque<CompletableFuture<AiActionResultPayload>> preparing = new ArrayDeque<>();
         final ArrayDeque<AiActionResultPayload> prepared = new ArrayDeque<>();

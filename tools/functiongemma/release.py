@@ -2,7 +2,6 @@
 
 import argparse
 import hashlib
-import io
 import json
 import math
 import os
@@ -96,6 +95,46 @@ def verify_holdout(path):
     return data
 
 
+# The pinned v2 file predates the delivery whitelist. Correct only its five
+# unrepresentable gold calls, before inference. Never change an input or a split.
+ORDERS_ERRATA = "v2-unsupported-delivery-5"
+
+
+def corrected_calls(data):
+    lines, count = [], 0
+    for raw in data.decode("utf-8-sig").splitlines():
+        if not raw.strip():
+            continue
+        row = strict_json(raw)
+        call = row["messages"][-1]["tool_calls"][0]["function"]
+        arguments = call["arguments"]
+        if (call["name"] == "sequence" and arguments.get("after") == "delivered"
+                and arguments.get("first") == "hunt" and arguments.get("second") not in {"farm", "harvest", "hunt"}):
+            call.update(name="clarify", arguments={"reason": "unsupported"})
+            row["delivery_erratum"] = True
+            count += 1
+        lines.append(json.dumps(row, ensure_ascii=False))
+    return lines, count
+
+
+def sealed_rows(data):
+    try:
+        lines, count = corrected_calls(data)
+        if count != 5 or hashlib.sha256(data).hexdigest() != (
+                "8dbbe2b217dc4f61906c55a1fe0546c8e9517b261d76528abba47b8deecba57c"):
+            raise ValueError("unexpected v2 corpus or errata count")
+        return load_rows_from_stream(lines, TOOLS, "sealed holdout")
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        raise ValueError("invalid sealed corpus or errata") from None
+
+
+def mark_erratum(row, result):
+    if row.get("delivery_erratum"):
+        # Separate anonymous tally; the actual gold call is still clarify(unsupported).
+        result["gold"] = {**result["gold"], "name": ORDERS_ERRATA}
+    return result
+
+
 def verify_split_independence(train, dev, holdout):
     prefix = FACT_LABELS[0] + "："
 
@@ -185,14 +224,14 @@ def collect_scores(args, paths, rows, tokenizer, deployment_prompt, original_tem
             return native_predict(base, prompt, NATIVE_MAX_TOKENS, timeout, key, tokenizer=tokenizer)
 
         gemma = Endpoint(predict_gemma, lambda response: native_response(response, markers))
-        gemma_summary = summarize([run_case(row, gemma, args.timeout) for row in rows])
+        gemma_summary = summarize([mark_erratum(row, run_case(row, gemma, args.timeout)) for row in rows])
         gemma_summary["engine_build"] = props.get("build_info")
     with local_server(paths["qwen_engine"], paths["qwen_model"], QWEN_CONTEXT, args.timeout,
                       ["-ngl", "99", "--jinja", "--reasoning", "off", "--alias", "qwen"]) as (base, key, props):
         qwen = Endpoint(lambda row, timeout: post_json(base + "/v1/messages",
                                                        qwen_payload(row, "qwen",
                                                                     NATIVE_MAX_TOKENS), timeout, key), parse_qwen)
-        qwen_summary = summarize([run_case(row, qwen, args.timeout) for row in rows])
+        qwen_summary = summarize([mark_erratum(row, run_case(row, qwen, args.timeout)) for row in rows])
         qwen_summary["engine_build"] = props.get("build_info")
     return gemma_summary, qwen_summary
 
@@ -225,7 +264,7 @@ def main():
             verify_row_prompt(tokenizer, deployment_prompt, row)
             encode_row(tokenizer, row, max_length)
         try:
-            rows = load_rows_from_stream(io.StringIO(holdout_data.decode("utf-8-sig")), TOOLS, "sealed holdout")
+            rows = sealed_rows(holdout_data)
         except ValueError:
             raise ValueError("sealed holdout does not conform to the tool protocol") from None
         if len(rows) != ORDERS_TOTAL or len({row["messages"][1]["content"] for row in rows}) != ORDERS_TOTAL:
@@ -242,7 +281,8 @@ def main():
     except (ImportError, OSError, ValueError) as error:
         parser.error(str(error))
     passed = accuracy_gate(gemma, qwen)
-    print(json.dumps({"protocol": ORDERS_PROTOCOL, "holdout_git_blob": holdout_blob, "artifact_sha256": hashes,
+    print(json.dumps({"protocol": ORDERS_PROTOCOL, "errata": ORDERS_ERRATA,
+                      "holdout_git_blob": holdout_blob, "artifact_sha256": hashes,
                       "java_prompt_sha256": DEPLOYMENT_PROMPT_SHA256,
                       "counts": {"train": len(train), "dev": len(dev), "holdout": len(rows)},
                       "models": {"functiongemma": gemma, "qwen": qwen}, "accuracy_gate": passed},

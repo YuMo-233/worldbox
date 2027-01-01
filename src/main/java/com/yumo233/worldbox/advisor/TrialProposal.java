@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import com.yumo233.worldbox.advisor.AdvisorDispatch.Turn;
@@ -18,17 +19,20 @@ final class TrialProposal {
             "(?:那(?:就|你)?[，,]?)?(?:请|麻烦你)?(?:继续|(?:(?:快点|赶紧|赶快|马上|立刻|快|这就)(?:去)?|继续|去)?"
                     + "(?:组织|行动(?:行动)?|开始|办理|安排|处理|执行|动手|办|干|做))(?:吧|啊|呀|啦)?[。！.!]*");
 
-    private record Proposal(Turn origin, int cityId, int x, int z, String action, long createdAt) {}
+    record Accepted(String action, String token) {}
+    private record Proposal(Turn origin, int cityId, int x, int z, Accepted offer, Object ticket, long createdAt) {}
 
     private final LongSupplier clock;
+    private final Supplier<Object> currentTicket;
     private Proposal pending;
     private Turn next;
 
     TrialProposal() {
-        this(System::nanoTime);
+        this(System::nanoTime, TrialModel::ticket);
     }
 
-    TrialProposal(LongSupplier clock) {
+    TrialProposal(LongSupplier clock, Supplier<Object> currentTicket) {
+        this.currentTicket = currentTicket;
         this.clock = clock;
     }
 
@@ -45,11 +49,12 @@ final class TrialProposal {
             return "无";
         }
         next = turn;
-        return pending.action();
+        return pending.offer().action();
     }
 
-    void propose(Turn turn, int cityId, String action) {
+    void propose(Turn turn, int cityId, String action, Object ticket, String token) {
         clear();
+        if (ticket == null || ticket != currentTicket.get()) return;
         if (action == null || !ACTIONS.contains(action) || !eligible(turn)) return;
         var city = ownCity(turn, cityId);
         if (city == null) return;
@@ -62,15 +67,19 @@ final class TrialProposal {
         } else if (area != null) {
             return;
         }
-        pending = new Proposal(turn, cityId, city.x(), city.z(), action, clock.getAsLong());
+        pending = new Proposal(turn, cityId, city.x(), city.z(), new Accepted(action, token), ticket, clock.getAsLong());
+    }
+
+    static boolean explicitProceed(String words) {
+        return words != null && PROCEED.matcher(words.strip()).matches();
     }
 
     /** 只在模型已选择 follow.proceed 后调用。即使核对失败，该轮也已用完承接机会。 */
-    String take(Turn turn) {
-        String action = next == turn && pending != null && matches(turn) ? pending.action() : null;
+    Accepted take(Turn turn) {
+        Accepted action = next == turn && pending != null && matches(turn) ? pending.offer() : null;
         clear();
         if (action == null) throw new IllegalArgumentException("没有仍可承接的上轮提议，请重新说明想办的事。");
-        if (!PROCEED.matcher(turn.words().strip()).matches()) {
+        if (!explicitProceed(turn.words())) {
             throw new IllegalArgumentException("这句话没有明确催办上一项提议。请重新说明想办的事。");
         }
         return action;
@@ -82,6 +91,7 @@ final class TrialProposal {
     }
 
     private boolean matches(Turn turn) {
+        if (pending.ticket() != currentTicket.get()) return false;
         Turn origin = pending.origin();
         if (!eligible(turn) || turn.area() != null || clock.getAsLong() - pending.createdAt() >= LIFETIME
                 || !turn.identity().accepts(origin.identity())

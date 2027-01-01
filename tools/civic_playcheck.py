@@ -152,7 +152,7 @@ class CivicDriver(Driver):
         if screen.get("mouseGrabbed"):
             raise DriveError("请先把视角切到能自由移动光标的俯瞰段")
         aim = self.client_probe("worldbox view aim status", "[worldbox] 瞄准态 ")
-        if not aim.startswith("active=false "):
+        if not aim.startswith(("active=off ", "active=false ")):
             raise DriveError("请先退出上帝能力瞄准")
         if self.status()["phase"] != "RUNNING":
             raise DriveError("请先进入正在进行的对局")

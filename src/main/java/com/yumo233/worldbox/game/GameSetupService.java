@@ -83,20 +83,20 @@ public final class GameSetupService {
         return GameService.end(player.getServer());
     }
 
-    /** 点「暂停」：手动把时间按停。 */
-    public static GameService.Outcome pause(ServerPlayer player) {
+    /** 试玩发 field="round" 和当前局号。普通对局的设置按钮仍发两个空字段。 */
+    public static GameService.Outcome timeControl(ServerPlayer player, boolean pause, String field, String value) {
         if (!HostCheck.isHostOrGod(player)) {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
         }
-        return GameService.pause(player.getServer());
-    }
-
-    /** 点「恢复」：手动把时间重新走起来。 */
-    public static GameService.Outcome resume(ServerPlayer player) {
-        if (!HostCheck.isHostOrGod(player)) {
-            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        MinecraftServer server = player.getServer();
+        GameState state = GameService.state(server);
+        boolean matchesRound = state.trial()
+                ? state.round() > 0 && "round".equals(field) && Integer.toString(state.round()).equals(value)
+                : "".equals(field) && "".equals(value);
+        if (!matchesRound) {
+            return GameService.Outcome.fail("对局已变化或未指定当前局，时间设置未生效。");
         }
-        return GameService.resume(player.getServer());
+        return pause ? GameService.pause(server) : GameService.resume(server);
     }
 
     /**

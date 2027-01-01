@@ -304,13 +304,23 @@ public class GameSetupScreen extends ApricityScreen {
         }
         for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
-                send(new GameSetupActionPayload(switch (action) {
+                String actionType = switch (action) {
                     case "ui-start" -> GameSetupActionPayload.ACTION_START;
                     case "ui-next" -> GameSetupActionPayload.ACTION_NEXT;
                     case "ui-end" -> GameSetupActionPayload.ACTION_END;
                     case "ui-pause" -> GameSetupActionPayload.ACTION_PAUSE;
                     default -> GameSetupActionPayload.ACTION_RESUME;
-                }, "", ""));
+                };
+                var sim = SimClientState.snapshot();
+                var state = GameUiClientState.snapshot();
+                boolean trialClock = sim != null && sim.trialTime() >= 0
+                        && (GameSetupActionPayload.ACTION_PAUSE.equals(actionType)
+                            || GameSetupActionPayload.ACTION_RESUME.equals(actionType));
+                if (trialClock && state != null) {
+                    send(new GameSetupActionPayload(actionType, "round", Integer.toString(state.round())));
+                } else if (!trialClock) {
+                    send(new GameSetupActionPayload(actionType, "", ""));
+                }
                 return true;
             }
         }

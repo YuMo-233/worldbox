@@ -40,7 +40,7 @@ public final class MineBlueprint {
                 frame.put(side * 2, 2, z, post);
                 frame.put(side * 2, 3, z, post);
             }
-            // 低矮卸货台分置两侧，中间保留三格宽的净通道。
+            // 低矮卸货台分置两侧，中间保留沿中线贯通的净通道。
             frame.put(side * 2, 1, 0, Blocks.SPRUCE_SLAB.defaultBlockState());
             frame.put(side, 1, 1, Blocks.SPRUCE_PLANKS.defaultBlockState());
         }

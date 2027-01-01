@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import static com.yumo233.worldbox.advisor.AiActionService.CONFIRMED;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_BUILD_MINE;
+import static com.yumo233.worldbox.advisor.AiActionService.KIND_FOLLOW_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_MANUAL_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_OPEN_FIELD;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_WAIT_HUNT;
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.yumo233.worldbox.net.AiActionPayload;
@@ -62,7 +64,56 @@ class AiActionServiceTest {
         assertTrue(AiActionService.requiresTicket(KIND_OPEN_FIELD));
         assertFalse(AiActionService.requiresTicket(KIND_WAIT_HUNT));
         assertFalse(AiActionService.requiresTicket(KIND_MANUAL_CIVIC));
+        assertFalse(AiActionService.requiresTicket(KIND_FOLLOW_CIVIC));
         assertFalse(AiActionService.requiresTicket(QUERY_TRIAL));
+    }
+
+    @Test
+    void huntProposalOnlyWorksOnceInTheIssuingScopeAndCity() {
+        var sim = new SandboxSim(7L, 256);
+        int owner = sim.foundPolity("我方", 0xFF33AA33);
+        var city = sim.city(sim.foundCityForce(owner, 40, 40, 80, "云港"));
+        var other = sim.city(sim.foundCityForce(owner, 80, 90, 80, "安城"));
+        var proposals = new AiActionService.HuntProposal();
+        var otherScope = new AiActionService.HuntProposal();
+
+        String key = proposals.issue(city, 10);
+        assertFalse(otherScope.consume(key, city, 11));
+        assertTrue(proposals.consume(key, city, 11));
+        assertFalse(proposals.consume(key, city, 12));
+
+        String wrongCity = proposals.issue(city, 12);
+        assertFalse(proposals.consume(wrongCity, other, 13));
+        assertFalse(proposals.consume(wrongCity, city, 14));
+    }
+
+    @Test
+    void huntProposalExpiryAndReplacementDoNotRefreshTheOriginalKey() {
+        var sim = new SandboxSim(7L, 256);
+        int owner = sim.foundPolity("我方", 0xFF33AA33);
+        var city = sim.city(sim.foundCityForce(owner, 40, 40, 80, "云港"));
+        var proposals = new AiActionService.HuntProposal();
+        long lifetime = TimeUnit.MINUTES.toNanos(2);
+
+        String expired = proposals.issue(city, 10);
+        assertFalse(proposals.consume(expired, city, 10 + lifetime));
+
+        String replaced = proposals.issue(city, 20);
+        String latest = proposals.issue(city, 30);
+        assertFalse(proposals.consume(replaced, city, 31));
+        assertTrue(proposals.consume(latest, city, 30 + lifetime - 1));
+    }
+
+    @Test
+    void huntProposalCannotRunThroughTheLegacyActionPath() {
+        var sim = new SandboxSim(7L, 256);
+        int owner = sim.foundPolity("我方", 0xFF33AA33);
+        int city = sim.foundCityForce(owner, 40, 40, 80, "云港");
+        sim.setTrialFrontier(true);
+        var order = new AiActionPayload(1, KIND_FOLLOW_CIVIC, List.of("4", Integer.toString(owner),
+                Integer.toString(city), "-1", "-1", "hunt", "guessed-key", "赶紧组织吧"));
+
+        assertFalse(AiActionService.apply(sim, owner, order).ok());
     }
 
     @Test

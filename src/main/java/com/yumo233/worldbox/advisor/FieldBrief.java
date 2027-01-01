@@ -64,8 +64,9 @@ public final class FieldBrief {
         if (cities.isEmpty()) {
             return "本国没有可查的城市。全图有 " + snapshot.cities().size() + " 座城，可选一座查看。" + date;
         }
+        boolean trial = snapshot.trialTime() >= 0;
         if ("supply".equals(topic)) {
-            return dated(supply(cities, focus, selfPolity, scope), date);
+            return dated(supply(cities, focus, selfPolity, scope, trial), date);
         }
 
         List<Incoming> incoming = comingFor(snapshot, cities);
@@ -78,7 +79,7 @@ public final class FieldBrief {
             return dated(report + defenseAdvice(target, selfPolity, true), date);
         }
         if (focus != null) {
-            return dated(focused(focus, incoming, selfPolity, "defense".equals(topic)), date);
+            return dated(focused(focus, incoming, selfPolity, "defense".equals(topic), trial), date);
         }
         if ("defense".equals(topic)) {
             return dated(defense(cities, incoming, selfPolity, scope), date);
@@ -93,7 +94,7 @@ public final class FieldBrief {
         }
         CityInfo lowest = cities.stream().min(LEAST_FOOD).orElseThrow();
         if (foodState(lowest) != FoodState.SEEDED) {
-            return supply(cities, null, selfPolity, scope);
+            return supply(cities, null, selfPolity, scope, snapshot.trialTime() >= 0);
         }
         CityInfo weakest = cities.stream().min(WEAKEST_GARRISON).orElseThrow();
         if (weakest.troops() == 0) {
@@ -108,13 +109,13 @@ public final class FieldBrief {
                 + wars + "。" + cityName(weakest) + "的基础守备最薄，" + garrison(weakest) + "。";
     }
 
-    private static String supply(List<CityInfo> cities, CityInfo focus, int selfPolity, String scope) {
+    private static String supply(List<CityInfo> cities, CityInfo focus, int selfPolity, String scope, boolean trial) {
         CityInfo lowest = focus != null ? focus : cities.stream().min(LEAST_FOOD).orElseThrow();
         long famine = cities.stream().filter(city -> foodState(city) == FoodState.FAMINE).count();
         long rationed = cities.stream().filter(city -> foodState(city) == FoodState.RATIONED).count();
         String counts = focus == null && famine + rationed > 0
                 ? scope + "断粮 " + famine + " 座、种粮不足 " + rationed + " 座。" : "";
-        return foodConclusion(lowest) + counts + foodStock(lowest) + foodAdvice(lowest, selfPolity);
+        return foodConclusion(lowest) + counts + foodStock(lowest) + foodAdvice(lowest, selfPolity, trial);
     }
 
     private static String defense(List<CityInfo> cities, List<Incoming> incoming, int selfPolity, String scope) {
@@ -128,7 +129,8 @@ public final class FieldBrief {
         return conclusion + garrison(weakest) + "。" + defenseAdvice(weakest, selfPolity, false);
     }
 
-    private static String focused(CityInfo city, List<Incoming> incoming, int selfPolity, boolean defenseOnly) {
+    private static String focused(CityInfo city, List<Incoming> incoming, int selfPolity, boolean defenseOnly,
+                                  boolean trial) {
         if (!incoming.isEmpty()) {
             return incomingReport(incoming) + garrison(city) + "。" + defenseAdvice(city, selfPolity, true)
                     + (defenseOnly ? "" : foodStatus(city) + foodStock(city));
@@ -138,7 +140,7 @@ public final class FieldBrief {
             return conclusion + garrison(city) + "。" + (defenseOnly ? "" : foodStock(city))
                     + defenseAdvice(city, selfPolity, false);
         }
-        return foodConclusion(city) + foodStock(city) + garrison(city) + "，未见来军。" + foodAdvice(city, selfPolity);
+        return foodConclusion(city) + foodStock(city) + garrison(city) + "，未见来军。" + foodAdvice(city, selfPolity, trial);
     }
 
     private record Raid(CityInfo city, EventInfo event) {
@@ -224,9 +226,12 @@ public final class FieldBrief {
         return "人口 " + city.population() + "，幸福 " + city.happiness() + "，存粮 " + AdvisorContext.foodAmount(city.food()) + full + "。";
     }
 
-    private static String foodAdvice(CityInfo city, int selfPolity) {
+    private static String foodAdvice(CityInfo city, int selfPolity, boolean trial) {
         if (foodState(city) == FoodState.SEEDED) {
             return "可等下次日结再看存粮变化。";
+        }
+        if (trial) {
+            return owns(city, selfPolity) ? "急缺粮可先看有没有熟麦可收，或安排打猎。" : "可在下次日结后复查存粮。";
         }
         String check = "下次日结可查看同国余粮能否补进来。";
         return owns(city, selfPolity) && AdvisorContext.policyOf(city) != CityPolicy.DEFEND

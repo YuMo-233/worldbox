@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import com.yumo233.worldbox.game.GamePhase;
@@ -67,6 +68,7 @@ public final class AiActionService {
     public static final String QUERY_TRIAL = "query_trial";
     public static final String KIND_WAIT_HUNT = "wait_hunt";
     public static final String KIND_MANUAL_CIVIC = "manual_civic";
+    public static final String KIND_FOLLOW_CIVIC = "follow_civic";
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
@@ -92,7 +94,34 @@ public final class AiActionService {
     private static final int MAX_ORDER_ARGS = 66;
     private static final Map<Object, GuardScope> ORDER_SCOPES = new WeakHashMap<>();
 
-    private record GuardScope(GameState game, SimControl sim, int round, int owner, OrderGuard guard) {}
+    private record GuardScope(GameState game, SimControl sim, int round, int owner, OrderGuard guard,
+            HuntProposal huntProposal) {}
+
+    static final class HuntProposal {
+        private static final long LIFETIME = TimeUnit.MINUTES.toNanos(2);
+
+        private record Offer(String token, City city, int x, int z, long issuedAt) {}
+
+        private Offer offer;
+
+        void clear() {
+            offer = null;
+        }
+
+        String issue(City city, long now) {
+            String token = UUID.randomUUID().toString();
+            offer = new Offer(token, city, city.x, city.z, now);
+            return token;
+        }
+
+        boolean consume(String token, City city, long now) {
+            var current = offer;
+            if (current == null || !current.token().equals(token)) return false;
+            clear();
+            return now - current.issuedAt() < LIFETIME && current.city() == city
+                    && current.x() == city.x && current.z() == city.z;
+        }
+    }
 
     /** 试玩中这些写入必须用服务端票据。 */
     public static boolean requiresTicket(String kind) {
@@ -113,15 +142,15 @@ public final class AiActionService {
         ORDER_SCOPES.remove(connectionKey(player));
     }
 
-    private static synchronized OrderGuard guard(ServerPlayer player, GameState game, SimControl sim, int round, int owner) {
+    private static synchronized GuardScope guard(ServerPlayer player, GameState game, SimControl sim, int round, int owner) {
         Object connection = connectionKey(player);
         GuardScope current = ORDER_SCOPES.get(connection);
         if (current == null || current.game() != game || current.sim() != sim
                 || current.round() != round || current.owner() != owner) {
-            current = new GuardScope(game, sim, round, owner, new OrderGuard());
+            current = new GuardScope(game, sim, round, owner, new OrderGuard(), new HuntProposal());
             ORDER_SCOPES.put(connection, current);
         }
-        return current.guard();
+        return current;
     }
 
     /**
@@ -181,8 +210,8 @@ public final class AiActionService {
                 return fail(actionId, "这类安排仅用于试玩对局。");
             }
             if (trial) {
-                OrderGuard guard = guard(player, game, sim, round, owner);
-                return guard.once(payload, () -> guardedAction(server, sim, playerId, owner, round, guard, payload));
+                GuardScope scope = guard(player, game, sim, round, owner);
+                return scope.guard().once(payload, () -> guardedAction(server, playerId, scope, payload));
             }
             if (!withinRateLimit(server)) return rateLimited(actionId);
             return execute(server, sim, playerId, owner, round, payload);
@@ -193,8 +222,12 @@ public final class AiActionService {
         }
     }
 
-    private static AiActionResultPayload guardedAction(MinecraftServer server, SimControl sim, UUID playerId,
-            int owner, int round, OrderGuard guard, AiActionPayload request) {
+    private static AiActionResultPayload guardedAction(MinecraftServer server, UUID playerId,
+            GuardScope scope, AiActionPayload request) {
+        SimControl sim = scope.sim();
+        int owner = scope.owner();
+        int round = scope.round();
+        OrderGuard guard = scope.guard();
         int id = request.actionId();
         var args = request.args();
         var kind = request.kind();
@@ -232,9 +265,13 @@ public final class AiActionService {
                     return guard.prepare(order, tick, orderWitness(server, sim, owner, round, order));
                 }
                 if (requiresTicket(order.kind())) return fail(id, "请先生成确认单，再确认执行。");
+                if (KIND_FOLLOW_CIVIC.equals(order.kind())) return followCivic(server, scope, order);
+                if (suggestsHunt(order)) return suggestHunt(server, scope, order);
                 if (!isCivic(order.kind()) && !isReadOnly(order.kind())) return fail(id, "不认识的动作。");
                 return execute(server, sim, playerId, owner, round, order);
             }
+            if (KIND_FOLLOW_CIVIC.equals(kind)) return fail(id, "请通过试玩军师提交这条安排。");
+            if (suggestsHunt(request)) return suggestHunt(server, scope, request);
             if (requiresTicket(kind)) return fail(id, "请先生成确认单，再确认执行。");
             if (CivicOrders.KIND.equals(kind)) return fail(id, "旧版民生指令已停用，请重新下令。");
             return execute(server, sim, playerId, owner, round, request);
@@ -249,11 +286,18 @@ public final class AiActionService {
 
     private static BooleanSupplier orderWitness(MinecraftServer server, SimControl sim, int owner, int round,
             AiActionPayload order) {
-        var args = order.args();
         if (TrialServices.handles(order.kind())) {
             return TrialServices.constructionWitness(server.getLevel(SandboxDimension.KEY), sim, owner, round, order);
         }
+        return orderWitness(sim, owner, round, order);
+    }
+
+    static BooleanSupplier orderWitness(SimControl sim, int owner, int round, AiActionPayload order) {
+        var args = order.args();
         if (KIND_SETTLE.equals(order.kind())) return settlementWitness(sim, owner, args);
+        if (KIND_SET_CITY_POLICY.equals(order.kind())) {
+            return policyWitness(sim, owner, Plans.withoutConfirmation(args));
+        }
         if (KIND_PLAN.equals(order.kind())) {
             Plans.Start plan = Plans.decodePayload(args);
             var seen = new HashSet<PlanPart>();
@@ -277,6 +321,23 @@ public final class AiActionService {
         };
     }
 
+    private static BooleanSupplier policyWitness(SimControl sim, int owner, List<String> args) {
+        var condition = PendingOrders.peekCondition(args);
+        if (condition != null) {
+            if (!condition.none()) return () -> true;
+            args = PendingOrders.argsWithoutCondition(args);
+        }
+        if (args.size() != 2) return () -> true;
+
+        int cityId = parsePolicyCommand(sim, owner, args).cityIds().getFirst();
+        City city = sim.city(cityId);
+        int x = city.x;
+        int z = city.z;
+        CityPolicy policy = city.policy;
+        return () -> sim.city(cityId) == city && city.polityId == owner
+                && city.x == x && city.z == z && city.policy == policy;
+    }
+
     private static boolean isOrderEnvelope(String kind) {
         return PREPARE_ORDER.equals(kind) || CONFIRM_ORDER.equals(kind) || CANCEL_ORDER.equals(kind)
                 || DIRECT_ORDER.equals(kind) || CANCEL_SCHEDULED.equals(kind);
@@ -291,6 +352,33 @@ public final class AiActionService {
         return QUERY_WOODLAND.equals(kind) || KIND_FIELD_REPORT.equals(kind) || QUERY_TRIAL.equals(kind);
     }
 
+    private static boolean suggestsHunt(AiActionPayload order) {
+        var args = order.args();
+        return QUERY_TRIAL.equals(order.kind()) && args.size() >= 6 && TrialServices.SUGGEST_HUNT.equals(args.get(5));
+    }
+
+    private static AiActionResultPayload suggestHunt(MinecraftServer server, GuardScope scope, AiActionPayload order) {
+        scope.huntProposal().clear();
+        var city = TrialServices.validate(scope.sim(), scope.owner(), scope.round(), order).city();
+        var level = server.getLevel(SandboxDimension.KEY);
+        var result = TrialServices.run(level, scope.sim(), scope.owner(), scope.round(), order);
+        if (!result.accepted()) return trialReceipt(order.actionId(), false, result.message());
+        String token = scope.huntProposal().issue(city, System.nanoTime());
+        return trialReceipt(order.actionId(), true, token + "\n" + result.message());
+    }
+
+    private static AiActionResultPayload followCivic(MinecraftServer server, GuardScope scope, AiActionPayload order) {
+        var city = TrialServices.validate(scope.sim(), scope.owner(), scope.round(), order).city();
+        var args = order.args();
+        if (!scope.huntProposal().consume(args.get(6), city, System.nanoTime())) {
+            return fail(order.actionId(), "出猎提议已过期、已使用或城市已变化，请重新询问。");
+        }
+        if (!TrialProposal.explicitProceed(args.get(7))) {
+            return fail(order.actionId(), "原话没有明确催办上一项提议，请重新说明想办的事。");
+        }
+        return executeTrialService(server, scope.sim(), scope.owner(), scope.round(), order);
+    }
+
     private static AiActionPayload withServerConfirmation(AiActionPayload order) {
         if (KIND_DEVELOP_REALM.equals(order.kind())) return order;
         var args = order.args();
@@ -303,6 +391,9 @@ public final class AiActionService {
     private static AiActionResultPayload execute(MinecraftServer server, SimControl sim, UUID playerId,
             int owner, int round, AiActionPayload payload) {
         String kind = payload.kind();
+        if (KIND_FOLLOW_CIVIC.equals(kind) || suggestsHunt(payload)) {
+            return fail(payload.actionId(), "请通过试玩军师提交这条安排。");
+        }
         if (TrialServices.handles(kind)) {
             if (requiresTicket(kind)) return fail(payload.actionId(), "请先生成确认单，再确认执行。");
             return executeTrialService(server, sim, owner, round, payload);
@@ -364,6 +455,11 @@ public final class AiActionService {
 
     static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
             AiActionPayload payload, int round) {
+        return apply(ctl, selfPolityId, playerId, payload, round, true);
+    }
+
+    private static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
+            AiActionPayload payload, int round, boolean immediateReceipt) {
         SimControl sim = ctl;
         int actionId = payload.actionId();
         // 真实请求和延迟执行一律按当前玩家绑定核验，不继承 OP 权限。
@@ -423,7 +519,8 @@ public final class AiActionService {
                 // when:0:0 等于没条件，照普通动作立刻办（把确认标记补回去，别被自己这道闸门拦住）
                 List<String> immediate = new ArrayList<>(plain);
                 immediate.add(CONFIRMED);
-                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate), round);
+                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, immediate),
+                        round, immediateReceipt);
             }
             if (playerId == null) {
                 return fail(actionId, "带条件的命令要绑定玩家，这里没有玩家身份");
@@ -437,7 +534,7 @@ public final class AiActionService {
             };
         }
         return switch (kind) {
-            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
+            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args, immediateReceipt);
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, playerId, actionId, args, round);
             case KIND_POLITY_ATTACK -> orderPolityAttack(sim, selfPolityId, playerId, actionId, args);
             case KIND_SETTLE -> {
@@ -457,7 +554,7 @@ public final class AiActionService {
         List<String> args = new ArrayList<>(order.args());
         args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, order.polityId(), order.playerId(),
-                new AiActionPayload(0, order.kind(), args));
+                new AiActionPayload(0, order.kind(), args), 0, false);
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
     }
 
@@ -470,7 +567,7 @@ public final class AiActionService {
         List<String> args = new ArrayList<>(step.args() == null ? List.of() : step.args());
         args.add(CONFIRMED);
         AiActionResultPayload result = apply(sim, polityId, playerId,
-                new AiActionPayload(0, step.kind(), args));
+                new AiActionPayload(0, step.kind(), args), 0, false);
         return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
     }
 
@@ -701,7 +798,7 @@ public final class AiActionService {
     }
 
     private static AiActionResultPayload setCityPolicy(SimControl sim, int selfPolityId, int actionId,
-            List<String> args) {
+            List<String> args, boolean immediateReceipt) {
         PolicyCommand command;
         try {
             command = parsePolicyCommand(sim, selfPolityId, args);
@@ -710,6 +807,10 @@ public final class AiActionService {
         }
         for (int cityId : command.cityIds()) {
             sim.setCityPolicy(cityId, command.policy());
+        }
+        if (immediateReceipt && args.size() == 2) {
+            City city = sim.city(command.cityIds().getFirst());
+            return ok(actionId, new PolicyReceipt(city.id, city.policy, city.troops).message());
         }
         return ok(actionId, "已把 " + command.cityIds().size() + " 座城改成" + command.policy().displayName()
                 + "：" + idList(command.cityIds()));

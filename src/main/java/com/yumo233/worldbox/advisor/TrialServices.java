@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.advisor;
 
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_BUILD_MINE;
+import static com.yumo233.worldbox.advisor.AiActionService.KIND_FOLLOW_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_MANUAL_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_OPEN_FIELD;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_WAIT_HUNT;
@@ -13,6 +14,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.MineWorks;
 import com.yumo233.worldbox.entity.CivicFarms;
 import com.yumo233.worldbox.entity.CivicWork;
+import com.yumo233.worldbox.entity.FoodOrder;
 import com.yumo233.worldbox.entity.HuntFollowUp;
 import com.yumo233.worldbox.entity.MineSurvey;
 import com.yumo233.worldbox.net.AiActionPayload;
@@ -23,7 +25,9 @@ import net.minecraft.server.level.ServerLevel;
 
 /** Server-side checks for the trial action parameters selected by chat or the manual controls. */
 final class TrialServices {
-    private static final Set<String> QUERY_TOPICS = Set.of("research", "colony", "auto", "mine", "work", "build_mine");
+    static final String SUGGEST_HUNT = "suggest_hunt";
+    private static final Set<String> QUERY_TOPICS = Set.of(
+            "research", "colony", "auto", "mine", "work", "build_mine", TrialFacts.SITES);
 
     private TrialServices() {}
 
@@ -31,7 +35,7 @@ final class TrialServices {
 
     static boolean handles(String kind) {
         return switch (kind) {
-            case KIND_BUILD_MINE, KIND_OPEN_FIELD, QUERY_TRIAL, KIND_WAIT_HUNT, KIND_MANUAL_CIVIC -> true;
+            case KIND_BUILD_MINE, KIND_OPEN_FIELD, QUERY_TRIAL, KIND_WAIT_HUNT, KIND_MANUAL_CIVIC, KIND_FOLLOW_CIVIC -> true;
             default -> false;
         };
     }
@@ -39,7 +43,11 @@ final class TrialServices {
     static Request validate(SimControl sim, int owner, int round, AiActionPayload payload) {
         var args = payload.args();
         String kind = payload.kind();
-        int expectedArgs = KIND_BUILD_MINE.equals(kind) || KIND_WAIT_HUNT.equals(kind) ? 7 : 6;
+        int expectedArgs = switch (kind) {
+            case KIND_BUILD_MINE, KIND_WAIT_HUNT -> 7;
+            case KIND_FOLLOW_CIVIC -> 8;
+            default -> 6;
+        };
         if (!sim.usesPhysicalFood() || sim.ending() != null || owner <= 0 || sim.polity(owner) == null
                 || args.size() != expectedArgs || !Integer.toString(round).equals(args.get(0))
                 || !Integer.toString(owner).equals(args.get(1))) {
@@ -60,14 +68,14 @@ final class TrialServices {
         if (city == null || city.polityId != owner || city.population <= 0) {
             throw new IllegalArgumentException("请指定一座有居民的本国城市。");
         }
-        if (!QUERY_TRIAL.equals(kind) && sim.relocating(city.id)) {
+        String topic = args.get(5);
+        if ((!QUERY_TRIAL.equals(kind) || SUGGEST_HUNT.equals(topic)) && sim.relocating(city.id)) {
             throw new IllegalArgumentException("这座城正在迁移，请改选出发城。");
         }
         boolean noPoint = x == -1 && z == -1;
         if (!noPoint && (x < 0 || z < 0 || x >= sim.size() || z >= sim.size())) {
             throw new IllegalArgumentException("选点不在当前沙盘内，请重新标点。");
         }
-        String topic = args.get(5);
         boolean existingHuntOnly = false;
         switch (kind) {
             case KIND_BUILD_MINE -> {
@@ -79,7 +87,13 @@ final class TrialServices {
                 if (!noPoint) throw new IllegalArgumentException("开田要由居民在本城附近选址，请撤掉指定地块。");
             }
             case QUERY_TRIAL -> {
-                if (!QUERY_TOPICS.contains(topic)) throw new IllegalArgumentException("不认识的试玩查询。");
+                if (SUGGEST_HUNT.equals(topic)) {
+                    if (!noPoint) throw new IllegalArgumentException("出猎提议只按本城安排，请撤掉指定地块。");
+                } else if (!QUERY_TOPICS.contains(topic)) {
+                    throw new IllegalArgumentException("不认识的试玩查询。");
+                } else if (TrialFacts.SITES.equals(topic) && !noPoint) {
+                    throw new IllegalArgumentException("候选原址勘察由母城选址，请撤掉指定地块。");
+                }
             }
             case KIND_WAIT_HUNT -> {
                 if (!topic.equals("farm") && !topic.equals("harvest")) {
@@ -88,7 +102,19 @@ final class TrialServices {
                 if (!noPoint) throw new IllegalArgumentException("等猎后的农务只安排在出发城已有的农田。");
                 existingHuntOnly = checkWaitWords(sim, owner, city, topic, args.get(6));
             }
-            case KIND_MANUAL_CIVIC -> {}
+            case KIND_FOLLOW_CIVIC -> {
+                if (!"hunt".equals(topic) || !noPoint) {
+                    throw new IllegalArgumentException("只可直接照办本城无指定地块的出猎提议。");
+                }
+                if (args.get(6).isBlank() || args.get(7).isBlank()) {
+                    throw new IllegalArgumentException("照办出猎需要上轮提议凭证和本轮原话。");
+                }
+            }
+            case KIND_MANUAL_CIVIC -> {
+                if (topic.equals("hunt_sow") && !noPoint) {
+                    throw new IllegalArgumentException("出猎和交仓后的播种只能安排在本城。");
+                }
+            }
             default -> throw new IllegalArgumentException("不认识的试玩行动。");
         }
         return new Request(city, x, z, topic, existingHuntOnly);
@@ -147,10 +173,24 @@ final class TrialServices {
         return switch (payload.kind()) {
             case KIND_BUILD_MINE -> MineWorks.request(level, sim, city, x, z);
             case KIND_OPEN_FIELD -> CivicFarms.expandResult(level, sim, city);
-            case QUERY_TRIAL -> CivicWork.Result.accepted(TrialFacts.query(level, sim, city, x, z, topic));
+            case QUERY_TRIAL -> SUGGEST_HUNT.equals(topic) ? suggestHunt(sim, city)
+                    : CivicWork.Result.accepted(TrialFacts.query(level, sim, city, x, z, topic));
             case KIND_WAIT_HUNT -> HuntFollowUp.start(level, sim, city, topic, request.existingHuntOnly());
-            case KIND_MANUAL_CIVIC -> CivicOrders.manual(level, sim, city, x, z, topic);
+            case KIND_MANUAL_CIVIC -> topic.equals("hunt_sow")
+                    ? HuntFollowUp.start(level, sim, city, "farm", false)
+                    : CivicOrders.manual(level, sim, city, x, z, topic);
+            case KIND_FOLLOW_CIVIC -> FoodOrder.hunting(sim, city) ? activeHunt(sim, city)
+                    : CivicOrders.manual(level, sim, city, x, z, topic);
             default -> throw new IllegalArgumentException("不认识的试玩行动。");
         };
+    }
+
+    private static CivicWork.Result suggestHunt(SimControl sim, City city) {
+        return FoodOrder.hunting(sim, city) ? activeHunt(sim, city)
+                : CivicWork.Result.accepted(FoodOrder.report(sim, city));
+    }
+
+    private static CivicWork.Result activeHunt(SimControl sim, City city) {
+        return CivicWork.Result.blocked("本城已有猎人在行动或回城。" + FoodOrder.report(sim, city));
     }
 }

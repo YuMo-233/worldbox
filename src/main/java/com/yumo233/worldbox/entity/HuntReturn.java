@@ -28,22 +28,18 @@ final class HuntReturn {
     private static final class Route {
         final int owner;
         final int worker;
-        final long deadline;
         final Set<BlockPos> blocked = new HashSet<>();
         HuntCargo cargo;
         BlockPos feet;
         boolean walking;
-        boolean reachedDepot;
-        int delivered;
         long retryAt;
         long nextFarStep;
         String result;
 
-        Route(HuntCargo cargo, long now) {
+        Route(HuntCargo cargo) {
             this.cargo = cargo;
             owner = cargo.owner();
             worker = cargo.worker();
-            deadline = now + RETURN_TIMEOUT;
         }
     }
 
@@ -67,21 +63,28 @@ final class HuntReturn {
 
     static boolean record(ServerLevel level, SimControl sim, City city, AbstractResident worker, int amount) {
         if (amount <= 0 || !canCarry(sim, city, worker)) return false;
-        HuntCargo cargo = new HuntCargo(city.id, city.polityId, worker.getResidentId(), amount, false);
-        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) HuntFollowUp.discardFailedCargo(sim, cargo);
-        sim.civic().putHuntCargo(atGround(cargo, worker));
-        routes.put(city, new Route(cargo, returnClock(level, sim)));
+        HuntCargo cargo = new HuntCargo(city.id, city.polityId, worker.getResidentId(), amount, false,
+                Double.NaN, Double.NaN, Double.NaN, returnClock(level, sim) + RETURN_TIMEOUT, false, 0);
+        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) {
+            HuntFollowUp.discardFailedCargo(sim, cargo, "本次猎获与原猎单不符");
+        }
+        cargo = atGround(cargo, worker);
+        sim.civic().putHuntCargo(cargo);
+        routes.put(city, new Route(cargo));
         return true;
     }
 
     static void record(ServerLevel level, SimControl sim, City city, Resident worker, int amount, BlockPos feet) {
         if (amount <= 0 || !canCarry(sim, city, worker)) return;
         var cargo = new HuntCargo(city.id, city.polityId, worker.id, amount, false,
-                feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
-        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) HuntFollowUp.discardFailedCargo(sim, cargo);
+                feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5,
+                returnClock(level, sim) + RETURN_TIMEOUT, false, 0);
+        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) {
+            HuntFollowUp.discardFailedCargo(sim, cargo, "本次猎获与原猎单不符");
+        }
         sim.civic().putHuntCargo(cargo);
         sim.nearby().restoreHuntCarrier(city, worker, cargo);
-        routes.put(city, new Route(cargo, returnClock(level, sim)));
+        routes.put(city, new Route(cargo));
     }
 
     static HuntCargo recall(SimControl sim, City city) {
@@ -89,7 +92,7 @@ final class HuntReturn {
         if (cargo == null || cargo.owner() != city.polityId) return null;
         if (!cargo.recalled()) {
             cargo = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), true,
-                    cargo.lastX(), cargo.lastY(), cargo.lastZ());
+                    cargo.lastX(), cargo.lastY(), cargo.lastZ(), cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
             sim.civic().putHuntCargo(cargo);
             Route route = routes.get(city);
             if (route != null && route.owner == cargo.owner() && route.worker == cargo.worker()) route.cargo = cargo;
@@ -103,6 +106,7 @@ final class HuntReturn {
             HuntCargo cargo = sim.civic().huntCargo(city.id);
             if (cargo == null || sim.relocating(city.id)) continue;
             Route route = check(sim, city, cargo, now);
+            cargo = route.cargo;
             int entityId = sim.nearby().residentEntityId(cargo.worker());
             if (entityId == 0 && route.result == null && sim.usesPhysicalFood()) {
                 advanceFar(level, sim, city, cargo, route, now);
@@ -118,7 +122,7 @@ final class HuntReturn {
                 fail(sim, city, cargo, route, "猎人已死亡");
                 continue;
             }
-            rememberGround(sim, cargo, worker);
+            route.cargo = rememberGround(sim, cargo, worker);
         }
     }
 
@@ -139,11 +143,10 @@ final class HuntReturn {
         BlockPos depot = FarHunt.depot(level, city, resident.id, terrain, x, z);
         if (depot == null) return;
         if (depot.equals(at)) {
-            route.reachedDepot = true;
-            deliver(level, sim, city, null, cargo, route);
+            arrive(sim, route);
+            deliver(level, sim, city, null, route);
             return;
         }
-        route.reachedDepot = false;
         var path = terrain.route(x, z, depot);
         BlockPos step = path.isEmpty() ? depot : path.getFirst();
         if (path.isEmpty() && (step.getX() != at.getX() || step.getZ() != at.getZ()
@@ -151,17 +154,24 @@ final class HuntReturn {
         double nextX = step.getX() + 0.5, nextZ = step.getZ() + 0.5;
         if (!sim.nearby().moveUnobservedResident(city, resident, nextX, step.getY(), nextZ, ResidentActivity.CARRYING)) return;
         var updated = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), cargo.recalled(),
-                nextX, step.getY(), nextZ);
+                nextX, step.getY(), nextZ, cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
         sim.civic().putHuntCargo(updated);
         route.cargo = updated;
     }
 
     private static Route check(SimControl sim, City city, HuntCargo cargo, long now) {
+        if (cargo.returnDeadline() == 0) {
+            // 旧存档此前未记录回仓期限。首次推进时补上，以后沿用该期限。
+            cargo = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), cargo.recalled(),
+                    cargo.lastX(), cargo.lastY(), cargo.lastZ(), now + RETURN_TIMEOUT, cargo.reachedDepot(), cargo.delivered());
+            sim.civic().putHuntCargo(cargo);
+        }
         Route route = routes.get(city);
         if (route == null || route.result != null || route.worker != cargo.worker() || route.owner != cargo.owner()) {
-            route = new Route(cargo, now);
+            route = new Route(cargo);
             routes.put(city, route);
         }
+        route.cargo = cargo;
         var carrier = sim.resident(cargo.worker());
         if (city.polityId != cargo.owner()) {
             fail(sim, city, cargo, route, "城池已易主");
@@ -169,10 +179,14 @@ final class HuntReturn {
             fail(sim, city, cargo, route, "猎人已不在居民名册");
         } else if (carrier.cityId != city.id) {
             fail(sim, city, cargo, route, "猎人已离开本城名册");
-        } else if (!route.reachedDepot && now >= route.deadline) {
+        } else if (returnExpired(cargo, now)) {
             fail(sim, city, cargo, route, "猎人未能按时抵达交粮点");
         }
         return route;
+    }
+
+    static boolean returnExpired(HuntCargo cargo, long now) {
+        return !cargo.reachedDepot() && cargo.returnDeadline() > 0 && now >= cargo.returnDeadline();
     }
 
     static void pause(City city, AbstractResident worker) {
@@ -191,7 +205,7 @@ final class HuntReturn {
             return false;
         }
         if (!worker.represents(sim.resident(cargo.worker()))) return false;
-        cargo = rememberGround(sim, cargo, worker);
+        route.cargo = rememberGround(sim, route.cargo, worker);
         if (!safe || worker.isSleeping() || worker.isPassenger() || worker.onSiteDuty() || worker.onCivicDuty()
                 || worker.getTarget() != null && worker.getTarget().isAlive()) return false;
         BlockPos feet = route.feet;
@@ -212,11 +226,11 @@ final class HuntReturn {
         feet = route.feet;
         if (feet == null) return true;
         if (atDepot(worker, feet)) {
-            route.reachedDepot = true;
+            arrive(sim, route);
             route.walking = false;
             if (worker.hasSimTask()) worker.clearSimDestination();
             if (now >= route.retryAt) {
-                deliver(level, sim, city, worker, cargo, route);
+                deliver(level, sim, city, worker, route);
                 route.retryAt = now + ROUTE_RETRY;
             }
         } else if (!route.walking || !headingTo(worker, feet)) {
@@ -235,8 +249,16 @@ final class HuntReturn {
         return worker.onGround() && worker.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) <= 1;
     }
 
-    private static void deliver(ServerLevel level, SimControl sim, City city, AbstractResident worker,
-                                HuntCargo cargo, Route route) {
+    private static void arrive(SimControl sim, Route route) {
+        var cargo = route.cargo;
+        if (cargo.reachedDepot()) return;
+        route.cargo = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), cargo.recalled(),
+                cargo.lastX(), cargo.lastY(), cargo.lastZ(), cargo.returnDeadline(), true, cargo.delivered());
+        sim.civic().putHuntCargo(route.cargo);
+    }
+
+    private static void deliver(ServerLevel level, SimControl sim, City city, AbstractResident worker, Route route) {
+        var cargo = route.cargo;
         int stock = Math.max(0, city.food);
         int delivered = deposit(sim, city, cargo.amount());
         if (delivered == 0) return;
@@ -245,7 +267,7 @@ final class HuntReturn {
         if (town != null && town.owner == city.polityId) {
             town.game = (int) Math.min(Integer.MAX_VALUE, (long) town.game + delivered);
         }
-        route.delivered += delivered;
+        int total = cargo.delivered() + delivered;
         int remaining = cargo.amount() - delivered;
         WorldBoxMod.LOGGER.info("[worldbox] 猎获实际入库 城={} 国={} 居民={} 本次={} 库存前={} 库存后={} 在途={} 日={} 试玩刻={} 游戏刻={}",
                 city.id, city.polityId, cargo.worker(), delivered, stock, city.food, remaining,
@@ -253,13 +275,13 @@ final class HuntReturn {
         if (worker != null) worker.gesture(false);
         if (remaining > 0) {
             var remainder = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), remaining,
-                    cargo.recalled(), cargo.lastX(), cargo.lastY(), cargo.lastZ());
+                    cargo.recalled(), cargo.lastX(), cargo.lastY(), cargo.lastZ(), cargo.returnDeadline(), true, total);
             sim.civic().putHuntCargo(remainder);
             route.cargo = remainder;
             return;
         }
         if (!cargo.recalled()) sim.civic().sites.markDelivered(city.id, cargo.owner(), cargo.worker());
-        finish(sim, city, route, "原猎人已回城交粮，实际入库 " + route.delivered + " 份。");
+        finish(sim, city, route, "原猎人已回城交粮，实际入库 " + total + " 份。");
         if (worker != null) worker.rest(80);
     }
 
@@ -269,7 +291,7 @@ final class HuntReturn {
             return cargo;
         }
         return new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), cargo.recalled(),
-                worker.getX(), worker.getY(), worker.getZ());
+                worker.getX(), worker.getY(), worker.getZ(), cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
     }
 
     private static HuntCargo rememberGround(SimControl sim, HuntCargo cargo, AbstractResident worker) {
@@ -315,17 +337,16 @@ final class HuntReturn {
     }
 
     private static void fail(SimControl sim, City city, HuntCargo cargo, Route route, String reason) {
-        HuntFollowUp.discardFailedCargo(sim, cargo);
+        HuntFollowUp.discardFailedCargo(sim, cargo, reason);
         finish(sim, city, route, reason + "，剩余 " + cargo.amount() + " 份猎获未入库。"
-                + (route.delivered > 0 ? "此前实际入库 " + route.delivered + " 份。" : ""));
+                + (cargo.delivered() > 0 ? "此前实际入库 " + cargo.delivered() + " 份。" : ""));
     }
 
-    static String carryingReport(City city, HuntCargo cargo) {
+    static String carryingReport(HuntCargo cargo) {
         String prefix = cargo.recalled() ? "已停猎。" : "已取得猎获。";
-        Route route = routes.get(city);
-        if (route != null && route.owner == cargo.owner() && route.worker == cargo.worker() && route.reachedDepot) {
+        if (cargo.reachedDepot()) {
             return prefix + "猎人已到交粮点，"
-                    + (route.delivered > 0 ? "已入库 " + route.delivered + " 份，剩余 " : "粮仓暂未收下这批猎获，仍有 ")
+                    + (cargo.delivered() > 0 ? "已入库 " + cargo.delivered() + " 份，剩余 " : "粮仓暂未收下这批猎获，仍有 ")
                     + cargo.amount() + " 份待交。";
         }
         return prefix + "原猎人正带 " + cargo.amount() + " 份猎获回城，尚未入库。";
@@ -346,7 +367,7 @@ final class HuntReturn {
     static String report(City city) {
         Route route = routes.get(city);
         if (route == null || route.owner != city.polityId) return null;
-        return route.result != null ? route.result : carryingReport(city, route.cargo);
+        return route.result != null ? route.result : carryingReport(route.cargo);
     }
 
     static void clearReport(City city) {

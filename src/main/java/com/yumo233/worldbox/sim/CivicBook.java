@@ -12,6 +12,8 @@ public final class CivicBook {
         public boolean conserve, stopHunt, stopWood, stopOre, relief;
         public long lastDay = -1L;
         public String issue = "";
+        // 本次游玩的最近结果只用于回显，跨存档待办仍以 sites 为准。
+        public String huntFollowUp = "";
     }
 
     int nextId = 1;
@@ -50,7 +52,8 @@ public final class CivicBook {
         var hunter = cargo.get(city.id);
         if (hunter != null && hunter.owner() == previous) {
             cargo.put(city.id, new CivicFood.HuntCargo(city.id, city.polityId, hunter.worker(), hunter.amount(),
-                    true, hunter.lastX(), hunter.lastY(), hunter.lastZ()));
+                    true, hunter.lastX(), hunter.lastY(), hunter.lastZ(),
+                    hunter.returnDeadline(), hunter.reachedDepot(), hunter.delivered()));
         }
     }
 

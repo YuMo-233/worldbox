@@ -13,6 +13,8 @@ class PlanReceiptsTest {
         batch.record(ACCEPTED, "已派兵");
         assertTrue(batch.done());
         assertEquals("「东部」部分未执行\n人口不足\n已派兵", batch.summary("东部"));
+        assertEquals("「东城」建矿场 · 部分未执行。\n人口不足\n已派兵", batch.summary("「东城」建矿场"));
+        assertEquals("让「东城」优先科研 · 部分未执行。\n人口不足\n已派兵", batch.summary("让「东城」优先科研"));
     }
 
     @Test void distinguishesAcceptanceFromFailureAndTimeout() {

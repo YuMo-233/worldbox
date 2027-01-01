@@ -24,21 +24,21 @@ public final class FoodOrder {
     private static final Map<City, Report> recent = new WeakHashMap<>();
 
     public static String recall(SimControl sim, City city) {
-        if (sim.usesPhysicalFood()) HuntFollowUp.discardPending(sim, city);
+        String followUp = sim.usesPhysicalFood() && HuntFollowUp.discardPending(sim, city, "已召回原猎人") ? "后续农务已撤下。" : "";
         HuntCargo cargo = sim.usesPhysicalFood() ? HuntReturn.recall(sim, city) : null;
-        if (cargo != null) return HuntReturn.carryingReport(city, cargo);
+        if (cargo != null) return HuntReturn.carryingReport(cargo) + followUp;
         if (sim.usesPhysicalFood() && FarHunt.pending(city)) {
             FarHunt.recall(city);
-            return report(sim, city);
+            return report(sim, city) + followUp;
         }
         var last = recent.get(city);
-        if (last == null || last.owner != city.polityId) return sim.usesPhysicalFood() ? report(sim, city)
+        if (last == null || last.owner != city.polityId) return sim.usesPhysicalFood() ? report(sim, city) + followUp
                 : "未安排新的出猎，本城没有可核对的派猎记录。";
         var resident = last.resident.get();
         var work = last.work.get();
         var hunter = resident == null ? null : resident.behaviourGoal();
         if (last.receipt.delivered == 0 && !last.receipt.recalled && hunter != null && work != null) hunter.recallHunt(sim, city, work);
-        return report(sim, city);
+        return report(sim, city) + followUp;
     }
 
     public static boolean hunting(City city) {
@@ -160,7 +160,7 @@ public final class FoodOrder {
 
     public static String report(SimControl sim, City city) {
         HuntCargo cargo = currentCargo(sim, city);
-        return cargo == null ? report(city) : HuntReturn.carryingReport(city, cargo);
+        return cargo == null ? report(city) : HuntReturn.carryingReport(cargo);
     }
 
     public static String report(City city) {
@@ -220,7 +220,7 @@ public final class FoodOrder {
         boolean trial = sim.usesPhysicalFood();
         if (trial) HuntFollowUp.resumeHunt(level, sim, city);
         if (trial && hunting(sim, city)) return new HuntDispatch(0, "本城已有猎人在行动或回城，未重复派人。");
-        if (trial) HuntFollowUp.discardPending(sim, city);
+        if (trial) HuntFollowUp.discardPending(sim, city, "原猎单已结束，不能改等另一批猎获");
         var last = recent.get(city);
         if (!trial && last != null && last.owner == city.polityId) {
             var oldResident = last.resident.get();

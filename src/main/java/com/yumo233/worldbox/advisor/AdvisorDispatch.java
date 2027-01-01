@@ -37,6 +37,7 @@ final class AdvisorDispatch {
         }
     }
     private static final String DUPLICATE = "先前指令仍在等待回执。";
+    private static final String MODEL_CHANGED = "试玩模型已变化或当前不可用，余下步骤已停止。";
     private static final long MODEL_NANOS = TimeUnit.SECONDS.toNanos(65);
     private static final long RECEIPT_SECONDS = 30;
     private static final Pattern MARK = Pattern.compile("标点|地图标记|标记点");
@@ -45,7 +46,7 @@ final class AdvisorDispatch {
     private static final Pattern BARE_COORDINATES = Pattern.compile("(?:坐标|标点)\\s*:?\\s*" + PAIR);
     private static final Pattern MAIL_ID = Pattern.compile("(?:信件?|国书)\\s*#\\s*([0-9]+)|#\\s*([0-9]+)\\s*(?:号信件?|号国书)");
 
-    enum Control { PAUSE, RESUME, CLOCK, CONFIRM, CANCEL, CANCEL_SCHEDULED }
+    enum Control { PAUSE, RESUME, CLOCK, CONFIRM, ASSENT, CANCEL, CANCEL_SCHEDULED }
     enum Result { ADVANCE, BLOCKED, UNKNOWN, CONFIRMATION }
     record Receipt(Result result, String message) {}
 
@@ -90,9 +91,13 @@ final class AdvisorDispatch {
 
         default String unavailable() { return ""; }
 
+        /** 当前选招模型的身份对象。不可用时返回 null，改变模型时返回新对象。 */
+        default Object ticket() { return this; }
+
         default String suggestion(Turn turn) { return "无"; }
 
         default void rejected(Turn turn, String reason) { answer(turn, reason, false); }
+        default boolean readOnlyPilot() { return false; }
     }
 
     interface Client {
@@ -110,13 +115,15 @@ final class AdvisorDispatch {
     private static final class Pending {
         final Turn turn;
         final long deadline;
+        final Object ticket;
         List<Checked> checked = List.of();
         final List<String> facts = new ArrayList<>();
         CompletableFuture<String> inference;
 
-        Pending(Turn turn, long deadline) {
+        Pending(Turn turn, long deadline, Object ticket) {
             this.turn = turn;
             this.deadline = deadline;
+            this.ticket = ticket;
         }
     }
 
@@ -146,6 +153,8 @@ final class AdvisorDispatch {
 
     String submit(Turn turn) {
         Control control = turn.photos().isEmpty() ? control(turn.words()) : null;
+        // 简短答应仅能消费上一句明确的提问，绝不给选招模型当成新命令。
+        if (TrialConsent.shortAnswer(turn.words())) control = Control.ASSENT;
         if (control != null) {
             if (control == Control.CANCEL) cancel();
             client.record(turn);
@@ -164,7 +173,7 @@ final class AdvisorDispatch {
             focus.remember(turn.identity(), turn.snapshot().city(turn.binding().cityId()), client.now());
         }
         if (turn.words().length() > 256) return "这条消息太长，请拆开说。";
-        var pending = new Pending(turn, client.now() + MODEL_NANOS);
+        var pending = new Pending(turn, client.now() + MODEL_NANOS, hooks.ticket());
         active = pending;
         if (turn.words().isBlank()) {
             client.execute(() -> {
@@ -208,7 +217,12 @@ final class AdvisorDispatch {
 
     /** 校验仍在准备确认单的请求。晚到的回执仍由原轮次接收。 */
     boolean canPropose(Turn turn) {
-        return active != null && active.turn == turn && sameBoard(turn) && client.now() - active.deadline < 0;
+        return active != null && active.turn == turn && sameBoard(turn)
+                && client.now() - active.deadline < 0 && sameTicket(active);
+    }
+
+    private boolean sameTicket(Pending pending) {
+        return pending.ticket != null && hooks.ticket() == pending.ticket;
     }
 
     private boolean current(Pending pending) {
@@ -232,11 +246,21 @@ final class AdvisorDispatch {
             String unavailable = hooks.unavailable();
             if (!unavailable.isEmpty()) {
                 client.execute(() -> {
-                    if (current(pending)) finish(pending, unavailable);
+                    if (!current(pending)) return;
+                    // 明确的下令请求只能报告真实门禁，不让解释模型另猜无法办理的条件。
+                    if (turn.photos().isEmpty() && AdvisorTurn.mode(turn.words()) == AdvisorTurn.Mode.ACT
+                            && !hooks.readOnlyPilot()) reject(pending, unavailable);
+                    else finish(pending, unavailable);
                 });
                 return;
             }
             String prompt = FunctionIntentTemplate.render(turn.words(), turn.binding(), hooks.suggestion(turn));
+            if (!sameTicket(pending)) {
+                client.execute(() -> {
+                    if (current(pending)) reject(pending, MODEL_CHANGED);
+                });
+                return;
+            }
             var inference = complete.apply(prompt);
             pending.inference = inference;
             inference.whenComplete((raw, failure) -> client.execute(() -> selected(pending, raw, failure)));
@@ -248,21 +272,36 @@ final class AdvisorDispatch {
     private void selected(Pending pending, String raw, Throwable failure) {
         if (!current(pending)) return;
         pending.inference = null;
+        if (!sameTicket(pending)) {
+            reject(pending, MODEL_CHANGED);
+            return;
+        }
         Turn turn = pending.turn;
+        var mode = AdvisorTurn.mode(turn.words());
         if (failure != null) {
             trace(turn, "FunctionGemma", "unavailable");
-            finish(pending, "本机军师暂时无法核对命令。本轮没有下令。");
+            if (mode == AdvisorTurn.Mode.ACT && !hooks.readOnlyPilot()) reject(pending, "本机军师暂时无法核对命令。本轮没有下令。");
+            else finish(pending, "本机军师暂时无法核对游戏实况。本轮没有下令。");
             return;
         }
         var parsed = FunctionIntent.parse(raw == null ? "" : raw);
         trace(turn, "FunctionGemma", parsed.map(FunctionIntent::tool).orElse("invalid"));
         if (parsed.isEmpty()) {
-            finish(pending, "没能识别这条安排。本轮没有下令。请说明想做的事和目标。");
+            if (mode == AdvisorTurn.Mode.ACT && !hooks.readOnlyPilot()) reject(pending, "没能识别这条安排。本轮没有下令。请说明想做的事和目标。");
+            else finish(pending, "本轮没有下令，可根据已知实况解答。");
             return;
         }
         var intent = parsed.get();
+        if (writes(intent) && mode != AdvisorTurn.Mode.ACT && !explicitStop(intent, turn.words())) {
+            finish(pending, "这轮按问策处理，没有下令。");
+            return;
+        }
+        if (intent.tool().equals("clarify") && (mode != AdvisorTurn.Mode.ACT || hooks.readOnlyPilot())) {
+            finish(pending, "这轮没有下令，可根据已知实况解答。");
+            return;
+        }
         try {
-            checkRequest(turn, intent);
+            checkRequest(turn, intent, mode);
             var bound = FunctionIntentBinding.bind(intent, turn.words(), turn.binding()).orElseThrow(
                     () -> new IllegalArgumentException("目标或条件仍需确认，请补充说明。本轮没有下令。"));
             pending.checked = intent.tool().equals("sequence")
@@ -274,12 +313,11 @@ final class AdvisorDispatch {
         dispatch(pending, 0);
     }
 
-    private void checkRequest(Turn turn, FunctionIntent intent) {
+    private void checkRequest(Turn turn, FunctionIntent intent, AdvisorTurn.Mode mode) {
         String words = turn.words();
         if (CivicTarget.removedSelection(words)) {
             throw new IllegalArgumentException("圈地功能已取消，请在地图上点一下地面，或拍下目标位置。这次没下令。");
         }
-        var mode = AdvisorTurn.mode(words);
         if (turn.photos().isEmpty() && CivicOrders.mentionsPhoto(words)
                 && (words.matches(".*(?:这张|那张|图上|图里|图中|照片里|照片中|照片上|拍的|截图里).*")
                     || mode == AdvisorTurn.Mode.ACT)) {
@@ -293,16 +331,11 @@ final class AdvisorDispatch {
         if (!hooks.writesEnabled() || !turn.scope().canIssueOrders()) {
             throw new IllegalArgumentException("当前试玩的模型下令功能未启用或没有可用王国。本轮没有下令。");
         }
-        boolean explicitStop = intent.tool().equals("civic")
-                && switch (intent.argument("action")) {
-                    case "stop_hunt", "stop_ore", "stop_wood", "stop_industry", "hold" -> CivicOrders.explicitStop(words);
-                    default -> false;
-                };
-        if (mode != AdvisorTurn.Mode.ACT && !explicitStop) {
-            throw new IllegalArgumentException("这轮按问策处理，没有下令。");
+        if (!intent.tool().equals("policy") && TrialPolicyWords.parse(words) != null) {
+            throw new IllegalArgumentException("这句话只涉及一座城的长期安排，未核对到对应城策。本轮没有下令。");
         }
-        if (intent.tool().equals("follow") && RealmDirective.hasTiming(words)) {
-            throw new IllegalArgumentException("继续提议暂不支持附加时间或兵力条件。本轮没有下令。");
+        if (intent.tool().equals("follow") && !TrialProposal.explicitProceed(words)) {
+            throw new IllegalArgumentException("这句话没有明确催办上一项提议。请重新说明想办的事。");
         }
         if (!turn.targetProblem().isEmpty()) {
             throw new IllegalArgumentException(turn.targetProblem() + "本轮没有下令。");
@@ -317,6 +350,13 @@ final class AdvisorDispatch {
         if (turn.area() != null && !turn.area().point()) {
             throw new IllegalArgumentException("这件事需要一个明确的地块，请重新点选。本轮没有下令。");
         }
+    }
+
+    private static boolean explicitStop(FunctionIntent intent, String words) {
+        return intent.tool().equals("civic") && switch (intent.argument("action")) {
+            case "stop_hunt", "stop_ore", "stop_wood", "stop_industry", "hold" -> CivicOrders.explicitStop(words);
+            default -> false;
+        };
     }
 
     private static boolean writes(FunctionIntent intent) {
@@ -353,7 +393,12 @@ final class AdvisorDispatch {
     private void dispatch(Pending pending, int index) {
         if (!current(pending)) return;
         Checked checked = pending.checked.get(index);
-        if (writes(checked.action().intent()) && !hooks.writesEnabled()) {
+        boolean allowed = !writes(checked.action().intent()) || hooks.writesEnabled();
+        if (!sameTicket(pending)) {
+            reject(pending, MODEL_CHANGED);
+            return;
+        }
+        if (!allowed) {
             reject(pending, "模型下令现已关闭，余下步骤已停止。");
             return;
         }
@@ -384,6 +429,10 @@ final class AdvisorDispatch {
             return;
         }
         pending.facts.add(fact);
+        if (!sameTicket(pending)) {
+            reject(pending, MODEL_CHANGED);
+            return;
+        }
         boolean more = index + 1 < pending.checked.size();
         if (receipt.result() == Result.ADVANCE && more) {
             dispatch(pending, index + 1);

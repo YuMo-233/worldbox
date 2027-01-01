@@ -1,10 +1,12 @@
 package com.yumo233.worldbox.advisor;
 
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_BUILD_MINE;
+import static com.yumo233.worldbox.advisor.AiActionService.KIND_FOLLOW_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_MANUAL_CIVIC;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_OPEN_FIELD;
 import static com.yumo233.worldbox.advisor.AiActionService.KIND_WAIT_HUNT;
 import static com.yumo233.worldbox.advisor.AiActionService.QUERY_TRIAL;
+import static com.yumo233.worldbox.advisor.TrialServices.SUGGEST_HUNT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -75,6 +77,19 @@ class TrialServicesTest {
     }
 
     @Test
+    void sitesRequiresAnUnpointedQueryForAnOwnedCityInThisTrialRound() {
+        var query = request(QUERY_TRIAL, -1, -1, TrialFacts.SITES);
+        assertSame(city, validate(query).city());
+        assertEquals(TrialFacts.SITES, validate(query).topic());
+        assertThrows(IllegalArgumentException.class, () -> validate(request(QUERY_TRIAL, 40, 40, TrialFacts.SITES)));
+        assertThrows(IllegalArgumentException.class, () -> validate(request(QUERY_TRIAL, -1, 40, TrialFacts.SITES)));
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(query, "额外参数")));
+        assertThrows(IllegalArgumentException.class, () -> TrialServices.validate(sim, owner, ROUND + 1, query));
+        city.polityId = other;
+        assertThrows(IllegalArgumentException.class, () -> validate(query));
+    }
+
+    @Test
     void requiresTheOriginalWordsAndChecksTheRequestedHuntDependency() {
         var noWords = request(KIND_WAIT_HUNT, -1, -1, "harvest");
         assertThrows(IllegalArgumentException.class, () -> validate(noWords));
@@ -94,6 +109,13 @@ class TrialServicesTest {
     }
 
     @Test
+    void manualHuntAndSowRequiresAnUnpointedOrder() {
+        assertSame(city, validate(request(KIND_MANUAL_CIVIC, -1, -1, "hunt_sow")).city());
+        assertThrows(IllegalArgumentException.class, () -> validate(request(KIND_MANUAL_CIVIC, 40, 40, "hunt_sow")));
+        assertThrows(IllegalArgumentException.class, () -> validate(request(KIND_WAIT_HUNT, -1, -1, "hunt_sow")));
+    }
+
+    @Test
     void waitingForAHunterAlreadyOutCannotAuthorizeANewDispatch() {
         var noWords = request(KIND_WAIT_HUNT, -1, -1, "harvest");
         var existing = validate(withExtra(noWords, "等已经出发的猎人把猎物带回来入库，再请收割。"));
@@ -101,6 +123,36 @@ class TrialServicesTest {
         assertTrue(existing.existingHuntOnly());
         assertThrows(IllegalArgumentException.class, () -> validate(withExtra(noWords, "等别城的猎人回城交粮后再收割。")));
         assertThrows(IllegalArgumentException.class, () -> validate(withExtra(noWords, "等猎人回城后再收割。")));
+    }
+
+    @Test
+    void followCivicRequiresAnUnpointedHuntProposalWithTokenAndWords() {
+        assertTrue(TrialServices.handles(KIND_FOLLOW_CIVIC));
+        var hunt = request(KIND_FOLLOW_CIVIC, -1, -1, "hunt");
+        var follow = validate(withExtra(hunt, "proposal-token", "赶紧安排"));
+        assertSame(city, follow.city());
+        assertEquals("hunt", follow.topic());
+        for (String topic : List.of("farm", "harvest", "wood", "relief", "ore", "stop_hunt", "build_mine", "research")) {
+            assertThrows(IllegalArgumentException.class, () -> validate(withExtra(
+                    request(KIND_FOLLOW_CIVIC, -1, -1, topic), "proposal-token", "赶紧安排")));
+        }
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(
+                request(KIND_FOLLOW_CIVIC, 40, 40, "hunt"), "proposal-token", "赶紧安排")));
+        assertThrows(IllegalArgumentException.class, () -> validate(hunt));
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(hunt, "proposal-token")));
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(hunt, "", "赶紧安排")));
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(hunt, "proposal-token", " ")));
+        assertEquals("ore", validate(request(KIND_MANUAL_CIVIC, 40, 40, "ore")).topic());
+    }
+
+    @Test
+    void huntSuggestionsRequireAnUnpointedTrialQueryForAnOwnedCity() {
+        var query = request(QUERY_TRIAL, -1, -1, SUGGEST_HUNT);
+        assertSame(city, validate(query).city());
+        assertThrows(IllegalArgumentException.class, () -> validate(request(QUERY_TRIAL, 40, 40, SUGGEST_HUNT)));
+        assertThrows(IllegalArgumentException.class, () -> validate(withExtra(query, "proposal-token")));
+        city.polityId = other;
+        assertThrows(IllegalArgumentException.class, () -> validate(query));
     }
 
     private TrialServices.Request validate(AiActionPayload request) {
@@ -112,9 +164,9 @@ class TrialServicesTest {
                 Integer.toString(city.id), Integer.toString(x), Integer.toString(z), topic));
     }
 
-    private static AiActionPayload withExtra(AiActionPayload request, String extra) {
+    private static AiActionPayload withExtra(AiActionPayload request, String... extra) {
         var args = new ArrayList<>(request.args());
-        args.add(extra);
+        args.addAll(List.of(extra));
         return new AiActionPayload(request.actionId(), request.kind(), args);
     }
 }

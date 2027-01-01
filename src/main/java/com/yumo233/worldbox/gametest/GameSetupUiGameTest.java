@@ -35,6 +35,7 @@ import com.yumo233.worldbox.game.GameUiSyncService;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameSetupNetwork;
 import com.yumo233.worldbox.net.GameUiStatePayload;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sandbox.SetupSession;
@@ -412,6 +413,59 @@ public class GameSetupUiGameTest {
                     "关闭自动调度时应允许手动触发旱灾");
         } finally {
             cleanup(server);
+        }
+        helper.succeed();
+    }
+
+    @GameTestHolder("trial_mine_works")
+    @PrefixGameTestTemplate(false)
+    public static final class TrialClock {
+        @GameTest(template = "empty", timeoutTicks = 600, batch = "setup_trial_time_control")
+        public static void trial_time_control_applies_only_to_requested_round(GameTestHelper helper) {
+            checkTrialTimeControl(helper);
+        }
+    }
+
+    private static void checkTrialTimeControl(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        var previous = SandboxParams.get();
+        SandboxParams.set(new SandboxParams(512));
+        try {
+            SimControl sim = freshGame(server);
+            ServerPlayer host = godReferee(server, sandbox, "trial-clock-host");
+            ServerPlayer guest = godReferee(server, sandbox, "trial-clock-guest");
+            var state = GameService.state(server);
+            state.setHostUuid(host.getUUID().toString());
+            state.setRound(2);
+            state.setPhase(GamePhase.RUNNING);
+            int runningSpeed = state.rules().globalSpeed();
+            sim.setSpeed(runningSpeed);
+
+            check(!dispatch(host, "pause", "round", "2").ok() && sim.speed() == runningSpeed,
+                    "普通局不能接收试玩暂停请求");
+            check(dispatch(host, "pause", "", "").ok() && sim.speed() == 0, "普通局仍能用空字段暂停");
+            check(dispatch(host, "resume", "", "").ok() && sim.speed() == runningSpeed,
+                    "普通局仍能用空字段恢复");
+
+            state.setTrial(true);
+            check(!dispatch(host, "pause", "round", "1").ok() && sim.speed() == runningSpeed,
+                    "上一局的暂停请求不能使新局停下来");
+            check(!dispatch(host, "pause", "", "").ok() && sim.speed() == runningSpeed,
+                    "试玩暂停必须带当前局号");
+            check(!dispatch(guest, "pause", "round", "2").ok() && sim.speed() == runningSpeed,
+                    "带 god 标签的旁观者也不能暂停试玩");
+            check(dispatch(host, "pause", "round", "2").ok() && sim.speed() == 0,
+                    "房主可以暂停指定的当前局");
+            check(!dispatch(host, "resume", "round", "1").ok() && sim.speed() == 0,
+                    "上一局的恢复请求不能让新局继续");
+            check(!dispatch(host, "resume", "round", "").ok() && sim.speed() == 0,
+                    "缺少局号的恢复请求不能生效");
+            check(dispatch(host, "resume", "round", "2").ok() && sim.speed() == runningSpeed,
+                    "房主可以恢复指定的当前局");
+        } finally {
+            cleanup(server);
+            SandboxParams.set(previous);
         }
         helper.succeed();
     }

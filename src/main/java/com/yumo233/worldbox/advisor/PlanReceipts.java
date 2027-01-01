@@ -42,6 +42,7 @@ final class PlanReceipts {
     }
 
     String summary(String label) {
+        if (label.contains("「") && label.contains("」")) return label + " · " + status() + "。\n" + details;
         return "「" + label + "」" + status() + "\n" + details;
     }
 }

@@ -63,8 +63,9 @@ class CivicCodecTest {
         town.stopWood = true; town.stopOre = true; town.relief = true;
         town.lastDay = 9; town.issue = "缺粮";
         book.towns.put(1, town);
-        book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 9, 20, true, 6.25, -2.0, 7.5));
-        book.cargo.put(2, new CivicFood.HuntCargo(2, 2, 10, 4, false));
+        book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 9, 20, true, 6.25, -2.0, 7.5,
+                (long) Integer.MAX_VALUE + 20, true, 3));
+        book.cargo.put(2, new CivicFood.HuntCargo(2, 2, 10, 4, false, 9, 3, -1, 500, false, 0));
 
         byte[] bytes = CivicCodec.encode(book);
         var result = new CivicBook();
@@ -116,6 +117,44 @@ class CivicCodecTest {
         assertTrue(Double.isNaN(book.huntCargo(1).lastX()));
         assertTrue(Double.isNaN(book.huntCargo(1).lastY()));
         assertTrue(Double.isNaN(book.huntCargo(1).lastZ()));
+    }
+
+    @Test
+    void v4_hunt_cargo_keeps_position_and_original_pre_hunt_wait() {
+        var v4 = ByteBuffer.allocate(16 * Integer.BYTES + 3 * Double.BYTES + Long.BYTES + Short.BYTES + 6)
+                .putInt(4).putInt(1).putInt(0).putInt(0).putInt(1)
+                .putInt(1).putInt(2).putInt(9).putInt(20).put((byte) 1)
+                .putDouble(-4.5).putDouble(65).putDouble(12.25)
+                .putInt(1).putInt(0).putInt(1)
+                .putInt(2).putInt(3).putInt(10).putShort((short) 4)
+                .put(new byte[]{'f', 'a', 'r', 'm', 0}).putInt(41).putLong(300).array();
+        var book = new CivicBook();
+        book.restore(v4);
+        assertEquals(new CivicFood.HuntCargo(1, 2, 9, 20, true, -4.5, 65, 12.25), book.huntCargo(1));
+        var waiting = book.sites.waiting(2);
+        assertEquals(10, waiting.worker);
+        assertEquals("farm", waiting.action);
+        assertEquals(41, waiting.prey);
+        assertEquals(300L, waiting.deadline);
+        book.restore(book.encode());
+        assertEquals(300L, book.sites.waiting(2).deadline);
+    }
+
+    @Test
+    void rejects_invalid_return_progress_without_replacing_the_book() {
+        var book = new CivicBook();
+        book.putHuntCargo(new CivicFood.HuntCargo(1, 2, 9, 20, false, -4.5, 65, 12.25, 300, true, 4));
+        var bytes = book.encode();
+        int returnDeadline = 9 * Integer.BYTES + 1 + 3 * Double.BYTES;
+        int reachedDepot = returnDeadline + Long.BYTES;
+        int delivered = reachedDepot + 1;
+        assertInvalid(ByteBuffer.wrap(bytes.clone()).putLong(returnDeadline, -1).array());
+        assertInvalid(ByteBuffer.wrap(bytes.clone()).put(reachedDepot, (byte) 2).array());
+        assertInvalid(ByteBuffer.wrap(bytes.clone()).putInt(delivered, -1).array());
+        int maxDelivered = Integer.MAX_VALUE - 20;
+        assertInvalid(ByteBuffer.wrap(bytes.clone()).putInt(delivered, maxDelivered + 1).array());
+        book.restore(ByteBuffer.wrap(bytes.clone()).putInt(delivered, maxDelivered).array());
+        assertEquals(maxDelivered, book.huntCargo(1).delivered());
     }
 
     @Test

@@ -33,17 +33,18 @@ public final class HuntFollowUp {
                     ? "原猎人已实际交粮，正在等农务登记。" : waitingFor(next)));
         }
         sites.clearWait(city.id);
+        // 一城同一时间只能有一名猎人。已有有效猎单时，把后续农务绑到同一笔交仓凭据。
+        var cargo = sim.civic().huntCargo(city.id);
+        if (cargo != null && validCargo(level, sim, city, cargo, cargo.worker())) {
+            sites.waitFor(city.id, city.polityId, cargo.worker(), next);
+            return CivicWork.Result.accepted("已绑定本城正在返程的猎人。" + waitingFor(next));
+        }
+        var inFlight = FoodOrder.activeHunt(city);
+        if (cargo == null && validHunt(level, sim, city, inFlight)) {
+            bind(sim, city, next, inFlight);
+            return CivicWork.Result.accepted("已绑定本城已经出发的猎人。" + waitingFor(next));
+        }
         if (existingOnly) {
-            var cargo = sim.civic().huntCargo(city.id);
-            if (cargo != null && validCargo(sim, city, cargo, cargo.worker())) {
-                sites.waitFor(city.id, city.polityId, cargo.worker(), next);
-                return CivicWork.Result.accepted("已绑定本城正在返程的猎人。" + waitingFor(next));
-            }
-            var active = FoodOrder.activeHunt(city);
-            if (cargo == null && validHunt(level, sim, city, active)) {
-                bind(sim, city, next, active);
-                return CivicWork.Result.accepted("已绑定本城已经出发的猎人。" + waitingFor(next));
-            }
             return CivicWork.Result.blocked("本城没有正在出猎或携带猎获回城的猎人，未另行派人。");
         }
         FoodOrder.HuntDispatch dispatched;
@@ -81,7 +82,10 @@ public final class HuntFollowUp {
             var wait = sites.waiting(city.id);
             if (wait == null) continue;
             if (!stillValid(level, sim, city, wait)) {
-                sites.clearWait(city.id);
+                String reason = wait.prey > 0 && wait.deadline <= HuntReturn.returnClock(level, sim)
+                        ? "原猎单已到期" : wait.prey > 0 && sim.creatureById(wait.prey) == null
+                        ? "原猎物已不在猎场" : "原猎人或猎获已无法核实，未等到交清";
+                interrupted(sim, city, wait, reason);
                 continue;
             }
             if (!wait.delivered) continue;
@@ -94,6 +98,8 @@ public final class HuntFollowUp {
             }
             // 即便田暂未就绪，requestFarm 也已登记可重试的工单。
             sites.clearWait(city.id);
+            sim.civic().manage(city).huntFollowUp = "上次猎获已交清。"
+                    + ("harvest".equals(wait.action) ? "收割" : "播种") + "工单已登记。";
             WorldBoxMod.LOGGER.info("[worldbox] 猎获交粮后已登记农务 城={} 猎人={} 动作={} 结果={}",
                     city.id, wait.worker, wait.action, result.message());
         }
@@ -103,16 +109,17 @@ public final class HuntFollowUp {
         if (!CivicWork.validCity(sim, city) || wait.owner != city.polityId) return false;
         if (wait.delivered) return true;
         var cargo = sim.civic().huntCargo(city.id);
-        if (cargo != null) return validCargo(sim, city, cargo, wait.worker);
+        if (cargo != null) return validCargo(level, sim, city, cargo, wait.worker);
         var hunt = FoodOrder.activeHunt(city);
         return validHunt(level, sim, city, hunt) && hunt.worker() == wait.worker
                 && (wait.prey == 0 || hunt.prey() == wait.prey && hunt.deadline() == wait.deadline);
     }
 
-    private static boolean validCargo(SimControl sim, City city, HuntCargo cargo, int worker) {
+    private static boolean validCargo(ServerLevel level, SimControl sim, City city, HuntCargo cargo, int worker) {
         var hunter = sim.resident(worker);
         return hunter != null && hunter.cityId == city.id && !cargo.recalled() && cargo.amount() > 0
-                && cargo.cityId() == city.id && cargo.owner() == city.polityId && cargo.worker() == worker;
+                && cargo.cityId() == city.id && cargo.owner() == city.polityId && cargo.worker() == worker
+                && !HuntReturn.returnExpired(cargo, HuntReturn.returnClock(level, sim));
     }
 
     private static boolean validHunt(ServerLevel level, SimControl sim, City city, FoodOrder.ActiveHunt hunt) {
@@ -137,15 +144,28 @@ public final class HuntFollowUp {
         FarHunt.resume(level, sim, city, sim.resident(wait.worker), sim.creatureById(wait.prey), wait.deadline);
     }
 
-    static void discardPending(SimControl sim, City city) {
-        var wait = sim.civic().sites.waiting(city.id);
-        if (wait != null && !wait.delivered) sim.civic().sites.clearWait(city.id);
+    private static void interrupted(SimControl sim, City city, Waiting wait, String reason) {
+        sim.civic().sites.clearWait(city.id);
+        if (city.polityId != wait.owner) return;
+        String action = "harvest".equals(wait.action) ? "收割" : "播种";
+        String message = "上次猎后" + action + "未登记。" + reason + "。";
+        sim.civic().manage(city).huntFollowUp = message;
+        WorldBoxMod.LOGGER.info("[worldbox] 猎后农务中断 城={} 猎人={} 原因={}", city.id, wait.worker, reason);
     }
 
-    static void discardFailedCargo(SimControl sim, HuntCargo cargo) {
+    static boolean discardPending(SimControl sim, City city, String reason) {
+        var wait = sim.civic().sites.waiting(city.id);
+        if (wait == null || wait.delivered || wait.owner != city.polityId) return false;
+        interrupted(sim, city, wait, reason);
+        return true;
+    }
+
+    static void discardFailedCargo(SimControl sim, HuntCargo cargo, String reason) {
         var wait = sim.civic().sites.waiting(cargo.cityId());
         if (wait != null && !wait.delivered && wait.owner == cargo.owner() && wait.worker == cargo.worker()) {
-            sim.civic().sites.clearWait(cargo.cityId());
+            var city = sim.city(cargo.cityId());
+            if (city != null) interrupted(sim, city, wait, reason);
+            else sim.civic().sites.clearWait(cargo.cityId());
         }
     }
 }

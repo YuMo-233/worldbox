@@ -30,16 +30,20 @@ final class CivicOrders {
     private static final Pattern SEQUENCE_JOIN = Pattern.compile("[，,。；;\\s]*(?:(?:然后|接着|随后)(?:再)?|再)[，,\\s]*");
     private static final String DELIVERY_GAP = "[，,。；;\\s]*";
     private static final String WAIT_FOR = "(?:(?:那就|请|先)" + DELIVERY_GAP + ")?等(?:待|到)?\\s*";
-    private static final String HUNTER = "(?:(?:本城|此城|这座城)的)?(?:(?:已经|已)?(?:出发|在外|出城|在路上)的)?(?:猎人|猎队)";
+    private static final String HUNTER_CITY = "(?:(?:本城|此城|这座城)的)?";
+    private static final String HUNTER = HUNTER_CITY + "(?:(?:已经|已)?(?:出发|在外|出城|在路上)的)?(?:猎人|猎队)";
+    private static final String EXISTING_HUNTER = "(?:" + HUNTER + "|" + HUNTER_CITY
+            + "(?:已经|已)?派人(?:去)?打猎的(?:猎人|猎队))";
     private static final String GAME_CARGO = "(?:猎获|猎物|肉|粮食?|食物|口粮)";
     private static final String DELIVER_GAME = "(?:(?:回|返)城(?:并)?(?:后)?)?(?:(?:送回|带回|运回|交回|交|上交)"
             + "(?:完|了)?" + GAME_CARGO + "(?:回来|到城里|回城|入库)?|把" + GAME_CARGO
             + "(?:交|送|运|带)(?:(?:回|到|进|入)(?:粮仓|仓库|仓里|城里|库房)|回来入库)|"
-            + GAME_CARGO + "(?:进仓|入库))";
+            + GAME_CARGO + "(?:进仓|入库|(?:送|运|带|交)(?:回|到|进)(?:粮仓|仓库|仓里|库房)))";
     private static final String COMPLETED_DELIVERY = DELIVER_GAME + "(?:之后|以后|后|了)?";
     private static final String AFTER_DELIVERY = DELIVERY_GAP + "(?:再|才)[，,\\s]*(?<next>.+)";
     private static final Pattern EXISTING_HUNT_DELIVERY = Pattern.compile(
-            "\\s*(?<wait>(?:" + WAIT_FOR + "(?:" + HUNTER + ")?|" + HUNTER + ")" + COMPLETED_DELIVERY + ")"
+            "\\s*(?<wait>(?:(?:" + WAIT_FOR + ")?" + EXISTING_HUNTER + "|" + WAIT_FOR + ")"
+                    + COMPLETED_DELIVERY + ")"
                     + AFTER_DELIVERY, Pattern.DOTALL);
     private static final Pattern ORDER_THEN_DELIVERY = Pattern.compile(
             "\\s*(?<hunt>.+?)" + DELIVERY_GAP + "(?:(?:再|然后|接着)" + DELIVERY_GAP + ")?(?:" + WAIT_FOR + ")?"
@@ -149,6 +153,7 @@ final class CivicOrders {
         String words = args.get(4);
         if (action == CivicIntent.Action.CLARIFY || cityId < 0)
             throw new IllegalArgumentException("缺少明确的民生任务或出发城。");
+        if (removedSelection(words)) return blocked("圈地功能已取消。请点一下要作业的地面，或拍一张对准那里的照片。");
         String clause = readOnly(action) ? words : authorize(action, words);
         checkExplicitPoint(words, site);
         if (isExpansionOrder(action)) {
@@ -169,7 +174,7 @@ final class CivicOrders {
     static boolean explicitStop(String words) {
         String text = CITY_STOP_PREFIX.matcher(words.strip()).replaceFirst("");
         return text.strip().matches("(?:请)?(?:先|暂时)?(?:别|不要|停止|暂停)(?:再)?"
-                + "(?:砍树|伐木|挖矿|采矿|打猎|狩猎|出猎|开拓|(?:往外)?建新城|分城|发展工业|工业(?:发展|计划)?)(?:了|吧)?[。！!]*");
+                + "(?:砍树|伐木|挖矿|采矿|打猎|狩猎|出猎|(?:全国)?开拓|(?:往外)?建新城|分城|发展工业|工业(?:发展|计划)?)(?:了|吧)?[。！!]*");
     }
 
     // Original words grant permission for the chosen action. They do not select a different action.

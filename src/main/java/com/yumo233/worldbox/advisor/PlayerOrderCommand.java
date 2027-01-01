@@ -120,6 +120,10 @@ public final class PlayerOrderCommand {
             report(source, "还没进对局，下不了令。");
             return 0;
         }
+        if (snapshot.trialTime() >= 0) {
+            report(source, "试玩请在问策里下令，或打开办事面板手动办理。这里没有下令。");
+            return 0;
+        }
         int selfPolityId = AdvisorClient.selfPolityId();
         if (selfPolityId <= 0) {
             report(source, "还没找到你自己的王国，下不了令。");
@@ -146,6 +150,8 @@ public final class PlayerOrderCommand {
             Runnable back = () -> {
                 if (Minecraft.getInstance().level != originalLevel || YumoAiSession.generation() != generation
                         || AdvisorClient.selfPolityId() != selfPolityId) return;
+                var current = SimClientState.snapshot();
+                if (current == null || current.trialTime() >= 0) return;
                 if (result != null && result.status() == OrderOutcome.Status.NEED_CONFIRM) {
                     if (requests.size() != 1 || !requests.getFirst().commands().equals(result.commands())
                             || !present(requests.getFirst(), shot)) {
