@@ -31,7 +31,7 @@ public final class TrialHallScreen extends ApricityScreen {
     private Document doc;
     private TrialView view;
     private String tab = "";
-    private int viewportHeight;
+    private TrialPanelBounds bounds;
     private int chartWidth;
     private UUID selectedPlayer;
     private Start preview;
@@ -84,7 +84,7 @@ public final class TrialHallScreen extends ApricityScreen {
         HudResources.ensureExtracted();
         super.init();
         if (bridge == null) bridge = AiscaffoldBridge.install("试炼大厅", this::handleClick);
-        viewportHeight = 0;
+        bounds = null;
         refresh();
     }
 
@@ -148,20 +148,24 @@ public final class TrialHallScreen extends ApricityScreen {
                 editingProfile = true;
                 rebuild = true;
             });
-            viewportHeight = 0;
+            bounds = null;
             rebuild = true;
         }
         var window = minecraft.getWindow();
         doc.setViewportZoom(com.yumo233.yumoai.ui.AuiGuiScale.hudZoom(
                 (int) Math.round(window.getGuiScale()), window.getScreenHeight()));
-        int height = (int) Math.round(doc.getViewportSize().height());
-        if (height != viewportHeight) {
-            viewportHeight = height;
-            var budget = DiplomacyPanelBudget.vertical(height);
-            el("trial").setInlineStyleProperty("top", budget.top() + "px");
-            // 候选图和旗色区比外交信件高，利用状态栏下方的剩余高度。
-            int available = Math.max(budget.maxHeight(), height - budget.top() - 8);
-            el("trial").setInlineStyleProperty("max-height", available + "px");
+        var viewport = doc.getViewportSize();
+        var next = TrialPanelBounds.centered((int) Math.round(viewport.width()), (int) Math.round(viewport.height()));
+        if (!next.equals(bounds)) {
+            bounds = next;
+            var panel = el("trial");
+            panel.setInlineStyleProperty("right", "auto");
+            panel.setInlineStyleProperty("margin-left", "0px");
+            panel.setInlineStyleProperty("left", bounds.left() + "px");
+            panel.setInlineStyleProperty("top", bounds.top() + "px");
+            panel.setInlineStyleProperty("width", bounds.width() + "px");
+            panel.setInlineStyleProperty("height", bounds.height() + "px");
+            panel.setInlineStyleProperty("max-height", bounds.height() + "px");
         }
         if (tab.equals("atlas")) {
             var chart = el("chart").getBoundingClientRect();

@@ -305,8 +305,12 @@ public final class TrialLobby {
         return name != null && !name.isBlank() && name.length() <= MAX_NAME_LENGTH;
     }
 
+    public static boolean validFlagColor(int color) {
+        return FLAG_COLORS.contains(color);
+    }
+
     private boolean canUseColor(Member member, int color) {
-        return FLAG_COLORS.contains(color)
+        return validFlagColor(color)
                 && members.values().stream().noneMatch(other -> other != member && other.flagColor == color);
     }
 

@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.TrialLobby;
-import com.yumo233.worldbox.sim.PolityPalette;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 
@@ -189,6 +188,19 @@ class TrialPlacementTest {
         assertEquals(3, session.placedCount());
     }
 
+    @Test
+    void rejectsDuplicateAndUnknownFlagsBeforeBuilding() {
+        var first = entrant(1, 16, 16);
+        var second = entrant(2, 80, 16);
+        for (int color : List.of(first.flagColor(), 0, 0xFF123456)) {
+            var invalid = new TrialLobby.Entrant(second.id(), "乙", "乙国", "乙城", color, second.start());
+            String error = SetupService.placeTrial(sim, session, List.of(first, invalid), 80,
+                    (x, z) -> SetupSites.Reason.OK, city -> fail(), id -> fail());
+            assertTrue(error.contains("旗色"));
+            assertEmptyBoard();
+        }
+    }
+
     private void assertEmptyBoard() {
         assertTrue(sim.cities().isEmpty());
         assertTrue(sim.polities().isEmpty());
@@ -200,6 +212,6 @@ class TrialPlacementTest {
 
     private static TrialLobby.Entrant entrant(int id, int x, int z) {
         return new TrialLobby.Entrant(new UUID(0L, id), "玩家" + id, "王国" + id, "首都" + id,
-                PolityPalette.COLORS[id - 1], new TrialLobby.Start("起点" + id, x, z));
+                new TrialLobby(new UUID(0L, id)).snapshot().flagColors().get(id - 1), new TrialLobby.Start("起点" + id, x, z));
     }
 }

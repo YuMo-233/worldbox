@@ -33,6 +33,14 @@ class TrialHallTest {
     }
 
     @Test
+    void centersOnlyTheHallAndKeepsMarginsOnSmallWindows() {
+        assertEquals(new TrialPanelBounds(117, 30, 726, 480), TrialPanelBounds.centered(960, 540));
+        assertEquals(new TrialPanelBounds(8, 8, 624, 344), TrialPanelBounds.centered(640, 360));
+        assertEquals(new TrialPanelBounds(8, 8, 304, 224), TrialPanelBounds.centered(320, 240));
+        assertEquals(new TrialPanelBounds(277, 120, 726, 480), TrialPanelBounds.centered(1281, 721));
+    }
+
+    @Test
     void mapsCoordinatesAtOneScaleAndHitsClosestPoint() {
         Start northWest = new Start("west", -120, -60);
         Start southEast = new Start("east", 120, 60);

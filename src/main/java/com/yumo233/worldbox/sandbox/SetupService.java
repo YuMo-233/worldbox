@@ -23,7 +23,6 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.TrialLobby;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.PolityPalette;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
@@ -480,7 +479,7 @@ public final class SetupService {
                     || entrant.capitalName() == null || entrant.capitalName().isBlank()) {
                 return "王国名和首都名不能为空";
             }
-            if (Arrays.stream(PolityPalette.COLORS).noneMatch(color -> color == entrant.flagColor())
+            if (!TrialLobby.validFlagColor(entrant.flagColor())
                     || !flags.add(entrant.flagColor())) {
                 return "有参战玩家的旗色无效或重复";
             }
