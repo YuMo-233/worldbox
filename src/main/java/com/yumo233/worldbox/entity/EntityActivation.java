@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.pathfinder.NodeEvaluator;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -216,7 +217,7 @@ final class EntityActivation {
         }
         BlockPos ground = new BlockPos(bx, groundY, bz);
         var support = chunk.getBlockState(ground);
-        if (!support.getFluidState().isEmpty() || support.is(Blocks.MAGMA_BLOCK)) {
+        if (!support.getFluidState().isEmpty() || NodeEvaluator.isBurningBlock(support)) {
             return null;
         }
         double y = support.is(Blocks.DIRT_PATH) ? groundY + 15.0d / 16.0d : groundY + 1.0d;
@@ -233,7 +234,7 @@ final class EntityActivation {
         if (!level.getBlockCollisions(entity, support).iterator().hasNext()) return null;
         BlockPos below = BlockPos.containing(x, y - 0.001, z);
         var floor = level.getBlockState(below);
-        if (floor.is(Blocks.MAGMA_BLOCK) || !floor.getFluidState().isEmpty()) return null;
+        if (NodeEvaluator.isBurningBlock(floor) || !floor.getFluidState().isEmpty()) return null;
         if (entity instanceof AbstractResident) residentTargets.add(BlockPos.asLong(Mth.floor(x), 0, Mth.floor(z)));
         return new Landing(x, y, z);
     }
@@ -304,7 +305,7 @@ final class EntityActivation {
                 }
                 for (int y = Mth.floor(bounds.minY); y < Mth.ceil(bounds.maxY); y++) {
                     var state = chunk.getBlockState(new BlockPos(x, y, z));
-                    if (!state.getFluidState().isEmpty() || state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)
+                    if (!state.getFluidState().isEmpty() || NodeEvaluator.isBurningBlock(state)
                             || state.is(Blocks.POWDER_SNOW)) {
                         return false;
                     }

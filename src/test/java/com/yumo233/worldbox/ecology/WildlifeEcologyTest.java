@@ -108,6 +108,45 @@ class WildlifeEcologyTest {
     }
 
     @Test
+    void distantWolfDetoursAroundFireBetweenItsStartAndDestination() {
+        SandboxSim sim = new SandboxSim(71, 512, SimTerrain.allLand(), (x, z) -> x == 102 && z == 100
+                ? SimHazardRules.Kind.FIRE : SimHazardRules.Kind.SAFE);
+        CreatureLedger herd = sim.creatures();
+        herd.configure(32, 8, 0, false, 30, 60);
+        Creature wolf = herd.add(CreatureSpecies.WOLF, 100.5, 100.5);
+        wolf.state = CreatureState.WANDER;
+        wolf.heading = 0;
+        herd.tick(sim, 2);
+        assertTrue(Math.abs(wolf.z - 100.5) > 1, "应绕行而非跳过营火或停在原地");
+    }
+
+    @Test
+    void distantIdleWolfLeavesTheBurningCell() {
+        SandboxSim sim = new SandboxSim(71, 512, SimTerrain.allLand(), (x, z) -> x == 100 && z == 100
+                ? SimHazardRules.Kind.FIRE : SimHazardRules.Kind.SAFE);
+        CreatureLedger herd = sim.creatures();
+        herd.configure(32, 8, 0, false, 30, 60);
+        Creature wolf = herd.add(CreatureSpecies.WOLF, 100.5, 100.5);
+        herd.tick(sim, 2);
+        assertTrue(wolf.health < wolf.species.maxHealth() && Math.hypot(wolf.x - 100.5, wolf.z - 100.5) > 1,
+                "远景受伤的狼应离开火源");
+    }
+
+    @Test
+    void anActiveBodyTakesWorldDamageOnlyOnce() {
+        SandboxSim sim = new SandboxSim(71, 512, SimTerrain.allLand(), (x, z) -> SimHazardRules.Kind.FIRE);
+        CreatureLedger herd = sim.creatures();
+        Creature wolf = herd.add(CreatureSpecies.WOLF, 100.5, 100.5);
+        wolf.health = 4;
+        assertTrue(sim.nearby().trackCreature(wolf, 42, wolf.x, wolf.z, 0));
+        herd.tick(sim, 1);
+        assertEquals(4, wolf.health, "已有真身承受世界伤害，模拟不能重复扣血");
+        sim.nearby().releaseCreature(wolf.id, 42);
+        sim.tick();
+        assertNull(herd.byId(wolf.id), "离开视野后仍由模拟结算火伤");
+    }
+
+    @Test
     void hazardsKillWildlifeAndInjuredSurvivorsRecoverOnPasture() {
         SandboxSim sim = new SandboxSim(71, 512, SimTerrain.allLand(), (x, z) -> x < 100
                 ? SimHazardRules.Kind.LAVA : SimHazardRules.Kind.SAFE);

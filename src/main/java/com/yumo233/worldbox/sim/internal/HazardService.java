@@ -52,7 +52,8 @@ final class HazardService {
                 int bx = (int) Math.floor(rx);
                 int bz = (int) Math.floor(rz);
                 SimHazardRules.Kind kind = hazardAt(bx, bz);
-                if (kind == SimHazardRules.Kind.SAFE) {
+                if (kind == SimHazardRules.Kind.SAFE
+                        || (kind == SimHazardRules.Kind.FIRE && sim.nearby().hasResident(resident.id))) {
                     continue;
                 }
                 float damage = SimHazardRules.hitDamage(kind);

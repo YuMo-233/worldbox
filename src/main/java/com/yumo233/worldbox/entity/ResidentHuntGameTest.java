@@ -101,8 +101,8 @@ public final class ResidentHuntGameTest {
         double z = position.getZ() + 0.5;
         Creature source = sim.addCreature(animal.getSpecies(), x, z);
         animal.setCreatureId(source.id);
-        animal.bindPosition(source, () -> true, () -> {});
         animal.setPos(x, position.getY(), z);
+        helper.assertTrue(animal.claim(sim, source), "测试动物应绑定名册");
         helper.assertTrue(level.addFreshEntity(animal), "测试动物应进入激活区块");
         return source;
     }

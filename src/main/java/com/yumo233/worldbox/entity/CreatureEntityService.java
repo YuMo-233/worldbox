@@ -78,7 +78,7 @@ public final class CreatureEntityService {
         for (CreatureEntity entity : active) {
             Creature source = sim.creatureById(entity.getCreatureId());
             entity.setStateName(source.state.name());
-            if (!claim(sim, entity, source)) recycle(entity, "duplicate");
+            if (!entity.claim(sim, source)) recycle(entity, "duplicate");
         }
 
         int budget = cap - active.size();
@@ -145,21 +145,6 @@ public final class CreatureEntityService {
         return out;
     }
 
-    private static boolean claim(SimControl sim, CreatureEntity entity, Creature source) {
-        var nearby = sim.nearby();
-        int owner = entity.getId();
-        if (!nearby.trackCreature(source, owner, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot())) return false;
-        if (!entity.hasOwner()) {
-            entity.bindPosition(source, () -> {
-                if (sim.creatureById(source.id) != source || !nearby.trackCreature(source, owner,
-                        entity.getX(), entity.getY(), entity.getZ(), entity.getYRot())) return false;
-                entity.followIntent(source, nearby.destination(source));
-                return true;
-            }, () -> nearby.releaseCreature(source.id, owner));
-        }
-        return true;
-    }
-
     private static boolean spawn(ServerLevel level, SimControl sim, EntityActivation activation,
             SimControl.CreatureSpotView spot, boolean exact) {
         if (!EntityActivation.hasLoadedColumn(level, spot.x(), spot.z())) {
@@ -189,7 +174,7 @@ public final class CreatureEntityService {
         if (!level.addFreshEntity(entity)) {
             return false;
         }
-        if (!claim(sim, entity, source)) {
+        if (!entity.claim(sim, source)) {
             entity.discard();
             return false;
         }

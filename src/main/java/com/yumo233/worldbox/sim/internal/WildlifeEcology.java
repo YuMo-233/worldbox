@@ -235,6 +235,36 @@ final class WildlifeEcology {
         return false;
     }
 
+    // 远景一天能走过好几格，不能只检查终点。绕行时保留追猎目标。
+    boolean crossesHeat(Creature animal, double x, double z) {
+        if (sim.config.hazardProbe() == null) return false;
+        double dx = x - animal.x, dz = z - animal.z;
+        int steps = (int) Math.ceil(Math.hypot(dx, dz) * 2);
+        for (int i = 1; i <= steps; i++) {
+            int bx = (int) Math.floor(animal.x + dx * i / steps);
+            int bz = (int) Math.floor(animal.z + dz * i / steps);
+            if (bx == (int) Math.floor(animal.x) && bz == (int) Math.floor(animal.z)) continue;
+            if (hot(bx, bz)) return true;
+        }
+        return false;
+    }
+
+    boolean hot(int x, int z) {
+        var hazard = sim.hazard.hazardAt(x, z);
+        return hazard == SimHazardRules.Kind.FIRE || hazard == SimHazardRules.Kind.LAVA;
+    }
+
+    double detour(Creature animal, double heading, double speed) {
+        for (double turn : SAFE_TURNS) {
+            if (turn == 0) continue;
+            double angle = heading + turn * Math.PI;
+            double x = animal.x + Math.cos(angle) * speed;
+            double z = animal.z + Math.sin(angle) * speed;
+            if (safeLand(x, z) && !crossesHeat(animal, x, z)) return angle;
+        }
+        return Double.NaN;
+    }
+
     private boolean canStep(Creature creature, double heading) {
         double speed = creature.species.moveSpeed();
         int steps = (int) Math.ceil(speed);
@@ -275,6 +305,8 @@ final class WildlifeEcology {
             SimHazardRules.Kind hazard = sim.hazard.hazardAt(x, z);
             String cause = "worldbox.log.cause.starvation";
             if (hazard != SimHazardRules.Kind.SAFE) {
+                // 有真身时由方块碰撞和原版伤害冷却决定扣血，避免同一处营火再扣一次。
+                if (sim.nearby().hasCreature(c)) continue;
                 c.health = SimRules.applyHit(c.health, SimHazardRules.hitDamage(hazard));
                 cause = hazard.label();
             } else if (c.species.eatsCrops()) {

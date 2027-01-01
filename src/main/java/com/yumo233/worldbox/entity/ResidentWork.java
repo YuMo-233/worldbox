@@ -188,14 +188,11 @@ final class ResidentWork {
     private void shoot(ServerLevel level, SimControl sim, City city, Creature source) {
         level.playSound(null, worker.blockPosition(), SoundEvents.ARROW_SHOOT, SoundSource.NEUTRAL, 0.7F, 1.2F);
         // 射击只结算视线内锁定的猎物，不把额外的箭实体留在地图上。
-        float before = Math.min(source.health, prey.getHealth());
-        prey.setHealth(before);
         if (!prey.hurt(level.damageSources().mobAttack(worker), 8)) return;
-        source.health = Math.max(0, prey.getHealth());
         level.sendParticles(ParticleTypes.CRIT, prey.getX(), prey.getY() + 0.6, prey.getZ(),
                 6, 0.2, 0.2, 0.2, 0.06);
-        // 只有猎人这一击清空血量且成功认领死亡，才结算猎物。
-        if (!source.isDead() || sim.creatureById(source.id) != source || !sim.removeCreature(source.id, "hunted")) return;
+        // 名册由真身确认死亡时统一摘除，猎人只领取这一击的猎获。
+        if (!source.isDead() || prey.isAlive() || sim.creatureById(source.id) != null) return;
         if (sim.usesPhysicalFood()) {
             int food = source.species == CreatureSpecies.SHEEP ? SHEEP_HUNT_FOOD : RAT_HUNT_FOOD;
             sim.deliverFood(city.id, food, true);

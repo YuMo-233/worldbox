@@ -1,11 +1,13 @@
 package com.yumo233.worldbox.entity;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.pathfinder.NodeEvaluator;
 import net.minecraft.world.level.pathfinder.PathType;
 
 /** 远景给出意图，近景只把目的地交给服务端原版导航。物理、步幅和网络插值均走 Mob。 */
@@ -68,6 +70,7 @@ public abstract class SimAgentEntity extends PathfinderMob {
     protected SimAgentEntity(EntityType<? extends SimAgentEntity> type, Level level) {
         super(type, level);
         setPathfindingMalus(PathType.WATER, -1.0F);
+        setPathfindingMalus(PathType.DAMAGE_FIRE, -1.0F);
         goalSelector.addGoal(0, new FloatGoal(this));
     }
 
@@ -111,7 +114,12 @@ public abstract class SimAgentEntity extends PathfinderMob {
     @Override
     protected void customServerAiStep() {
         super.customServerAiStep();
-        if (!hasSimTarget() || !isAlive() || isPassenger() || isSleeping()) {
+        if (!isAlive() || isPassenger() || isSleeping()) {
+            if (!navigation.isDone()) stopRoute();
+            return;
+        }
+        if (onGround() && stepOffHeat()) return;
+        if (!hasSimTarget()) {
             if (!navigation.isDone()) stopRoute();
             return;
         }
@@ -164,6 +172,44 @@ public abstract class SimAgentEntity extends PathfinderMob {
         } else {
             nextAttempt = tickCount + RETRY_TICKS + (getId() & 7);
         }
+    }
+
+    // 营火只高 7/16 格，站在顶面时脚仍在营火格内。边缘也要按碰撞箱判断。
+    private boolean stepOffHeat() {
+        var box = getBoundingBox().deflate(0.001);
+        for (BlockPos pos : BlockPos.betweenClosed(Mth.floor(box.minX), Mth.floor(getY() - 0.001),
+                Mth.floor(box.minZ), Mth.floor(box.maxX), Mth.floor(getY()), Mth.floor(box.maxZ))) {
+            if (!level().hasChunkAt(pos) || !NodeEvaluator.isBurningBlock(level().getBlockState(pos))) continue;
+            stopRoute();
+            BlockPos best = null;
+            double nearest = Double.POSITIVE_INFINITY;
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                BlockPos feet = pos.relative(side).atY(Mth.floor(getY()));
+                if (!level().hasChunkAt(feet) || !level().getWorldBorder().isWithinBounds(feet)) continue;
+                if (feet.getY() + 1 - getY() <= maxUpStep()
+                        && level().getBlockState(feet).isFaceSturdy(level(), feet, Direction.UP)) {
+                    feet = feet.above();
+                }
+                BlockPos below = feet.below();
+                var floor = level().getBlockState(below);
+                if (!floor.isFaceSturdy(level(), below, Direction.UP) || NodeEvaluator.isBurningBlock(floor)
+                        || NodeEvaluator.isBurningBlock(level().getBlockState(feet))
+                        || !level().getFluidState(feet).isEmpty()) continue;
+                double dx = feet.getX() + 0.5 - getX(), dz = feet.getZ() + 0.5 - getZ();
+                double distance = dx * dx + dz * dz;
+                if (distance < nearest && level().noCollision(this, box.move(dx, feet.getY() - getY(), dz))) {
+                    best = feet;
+                    nearest = distance;
+                }
+            }
+            if (best != null) {
+                getMoveControl().setWantedPosition(best.getX() + 0.5, best.getY(), best.getZ() + 0.5,
+                        navigationSpeed() * 1.25);
+                return true;
+            }
+            return false;
+        }
+        return false;
     }
 
     protected double navigationSpeed() { return 1.0; }

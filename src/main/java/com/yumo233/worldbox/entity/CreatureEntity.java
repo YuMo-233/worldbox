@@ -9,27 +9,84 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 
-/**
- * 野兽真身的公共父类（ADR 0024 第 4 节的「近景活跃集」那一档）。
- *
- * <p><b>实体层只有外观，没有权威</b>：位置、血量、状态、目标全在模拟层的
- * {@code sim.CreatureLedger} 里，这里的两个同步字段只是「我是野兽表里的第几号、我是什么物种」，
- * 给渲染器挑模型、给 {@code /data get entity} 读数用。移动由
- * {@link CreatureEntityService} 按模拟坐标摆布，所以<b>一个原版 goal 都不注册</b>
- * （照 {@code AbstractResident} 的写法）。</p>
- *
- * <p>不注册原版 goal 的第二个理由：原版的浮水 / 随机游走 / 避让会让实体自己跑偏，
- * 于是画面上的位置和模拟层的位置越差越远，而模拟层才是「狼咬死谁」的判据。</p>
- *
- * <p>「追模拟坐标 + 摆腿 + 转身」这套写法与居民完全一样，已经上提到
- * {@link SimAgentEntity}；本类只留野兽自己的物种 / 状态字段。</p>
- */
+/** 近景野兽由模拟决定目的地，原版处理移动和受伤。认领后同步血量，确认死亡时摘除名册。 */
 public abstract class CreatureEntity extends SimAgentEntity {
     private SimControl.Point previousIntent;
+    private SimControl simulation;
+
+    boolean claim(SimControl sim, Creature source) {
+        if (!isAlive() || source.isDead() || sim.creatureById(getCreatureId()) != source) return false;
+        if (hasOwner() && (simulation != sim || !represents(source))) return false;
+        var nearby = sim.nearby();
+        int owner = getId();
+        if (!nearby.trackCreature(source, owner, getX(), getY(), getZ(), getYRot())) return false;
+        if (!hasOwner()) {
+            simulation = sim;
+            super.setHealth(source.health);
+            bindPosition(source, () -> {
+                if (currentCreature() != source || !nearby.trackCreature(source, owner,
+                        getX(), getY(), getZ(), getYRot())) return false;
+                followIntent(source, nearby.destination(source));
+                return true;
+            }, () -> {
+                nearby.releaseCreature(source.id, owner);
+                simulation = null;
+            });
+        }
+        return true;
+    }
+
+    // 重开后可能重用编号，旧实体不能改写新一局的同号动物。
+    private Creature currentCreature() {
+        if (simulation == null) return null;
+        Creature source = simulation.creatureById(getCreatureId());
+        return represents(source) ? source : null;
+    }
+
+    private void refreshHealth() {
+        Creature source = currentCreature();
+        if (source != null && !source.isDead() && isAlive() && source.health != getHealth()) {
+            super.setHealth(source.health);
+        }
+    }
+
+    @Override public void tick() {
+        refreshHealth();
+        super.tick();
+    }
+
+    @Override public boolean hurt(DamageSource cause, float amount) {
+        // 两次实体更新之间，模拟战斗也可能先扣过血。
+        refreshHealth();
+        return super.hurt(cause, amount);
+    }
+
+    @Override public void setHealth(float value) {
+        super.setHealth(value);
+        Creature source = currentCreature();
+        // 零血之后仍可能触发不死图腾或取消死亡，等原版确认再摘除。
+        if (source != null && !source.isDead() && getHealth() > 0) source.health = getHealth();
+    }
+
+    @Override public void die(DamageSource cause) {
+        super.die(cause);
+        if (!dead) return;
+        Creature source = currentCreature();
+        if (source == null) return;
+        String reason = cause.is(DamageTypeTags.IS_FIRE) ? "worldbox.log.cause.fire"
+                : cause.getEntity() instanceof AbstractResident ? "worldbox.log.cause.hunted"
+                : "worldbox.log.cause.world";
+        if (simulation.removeCreature(source.id, reason)) {
+            source.health = 0;
+            simulation.emitCreatureKilled(source, reason, getX(), getZ());
+        }
+    }
 
     void followIntent(Creature source, SimControl.Point goal) {
         if (goal == previousIntent) return;

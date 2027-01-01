@@ -394,7 +394,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             }
             double oldX = creature.x;
             double oldZ = creature.z;
-            move(sim, creature, guidedMove);
+            move(sim, creature, guidedMove, ecology);
             ecology.trackMove(creature, oldX, oldZ);
             resolveContact(sim, creature);
             if (creature.isDead()) {
@@ -501,7 +501,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     // ---------------------------------------------------------------- 移动
 
     /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
-    private void move(SandboxSim sim, Creature creature, boolean guided) {
+    private void move(SandboxSim sim, Creature creature, boolean guided, WildlifeEcology ecology) {
         // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
         double speed = creature.species.moveSpeed();
         double dirX = 0.0d;
@@ -567,8 +567,10 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             }
         }
         if (!moves) {
-            sim.nearby().steer(creature, creature.x, creature.z);
-            return;
+            if (sim.nearby().steer(creature, creature.x, creature.z)
+                    || !ecology.hot((int) Math.floor(creature.x), (int) Math.floor(creature.z))) return;
+            dirX = Math.cos(creature.heading);
+            dirZ = Math.sin(creature.heading);
         }
         if (sim.nearby().hasCreature(creature)) {
             // 低速时也给导航留几步前瞻，捕猎和进军到目标即止。
@@ -585,6 +587,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         double x = clamp(creature.x + dirX * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
         double z = clamp(creature.z + dirZ * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        if (ecology.crossesHeat(creature, x, z)) {
+            double angle = ecology.detour(creature, Math.atan2(dirZ, dirX), speed);
+            if (!Double.isFinite(angle)) return;
+            x = creature.x + Math.cos(angle) * speed;
+            z = creature.z + Math.sin(angle) * speed;
+        }
         if (creature.x != x || creature.z != z) sampleVersion++;
         creature.x = x;
         creature.z = z;

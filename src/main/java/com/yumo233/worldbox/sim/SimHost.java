@@ -25,6 +25,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -1066,7 +1067,8 @@ public final class SimHost {
                     this.hazardCache.put(key, SimHazardRules.Kind.LAVA);
                     return SimHazardRules.Kind.LAVA;
                 }
-                if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)) {
+                if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)
+                        || (y == top && CampfireBlock.isLitCampfire(state))) {
                     fire = true;
                 } else if (state.is(Blocks.WATER)) {
                     water++;
