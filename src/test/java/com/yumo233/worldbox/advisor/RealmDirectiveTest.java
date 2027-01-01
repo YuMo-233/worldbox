@@ -115,6 +115,21 @@ class RealmDirectiveTest {
     }
 
     @Test
+    void scheduledCommandsCannotUseImmediateLocalOrWoodlandOrders() {
+        for (String words : List.of("过五天在这里建城", "五日后在这里建城", "第二十五天在这里建城",
+                "等驻军达到十二再在这里建城", "等十二个兵后再在这里建城", "第2.5天在这里建城")) {
+            assertTrue(RealmDirective.hasTiming(words), words);
+            assertNull(RealmDirective.local(WORLD, 1, words, BANK, 5), words);
+            assertThrows(IllegalArgumentException.class, () -> settle(words, BANK, 120, 85), words);
+        }
+        assertFalse(RealmDirective.hasTiming("第2军今天返城"));
+        assertFalse(RealmDirective.woodlandOrder("再过三天在森林建城"));
+        assertTrue(RealmDirective.woodlandOrder("在森林建城，然后方便砍树"));
+        assertEquals(AdvisorTurn.Mode.ASK, AdvisorTurn.mode("过五天在这里建城合适吗？"));
+        assertEquals(AdvisorTurn.Mode.PLAN, AdvisorTurn.mode("先做计划，过五天在这里建城"));
+    }
+
+    @Test
     void siteComesFromMapOrOneExplicitPair() {
         var order = settle("在这里建城", BANK, 120, 85);
         assertEquals(List.of("120", "85"), order.orders().getFirst().args());

@@ -23,6 +23,7 @@ final class DailySettlement {
 
     void tick() {
         this.state.day++;
+        this.state.cityTrends.beginDay();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
         RoyalSuccession.beginDay(this.sim);
 
@@ -114,6 +115,7 @@ final class DailySettlement {
         // ⑩ 终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
         // 同一天里不会判到半截状态。
         this.sim.evaluateEnding();
+        this.state.cityTrends.closeDay(this.state.day, this.state.cities.values());
     }
 
 public List<CityGrowth> drainGrowth(SandboxSim sim) { if (sim.state.growthQueue.isEmpty()) { return List.of(); } List<CityGrowth> out = new ArrayList<>(sim.state.growthQueue); sim.state.growthQueue.clear(); return out; }

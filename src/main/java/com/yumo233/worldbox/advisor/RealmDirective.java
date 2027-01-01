@@ -24,9 +24,38 @@ final class RealmDirective {
 
     private RealmDirective() {}
 
-    // 有时限、先后条件或指定军号的句子交给原有的条件命令和调兵流程。
+    private static final String HAN_DIGITS = "零一二三四五六七八九";
+    private static final String TIMING_NUMBER = "[0-9０-９]+|[零〇一二两兩三四五六七八九十百千万萬亿億]+";
+    private static final String TROOPS = "(?:驻军(?:人数)?|守军(?:人数)?|兵力|士兵(?:人数)?|士卒|兵员|兵(?:数)?)";
+    private static final String TROOP_UNIT = "(?:(?:名|个|人)?(?:士兵|守军|驻军|兵)|名|人)";
+    private static final String WAIT = "(?:等(?:待)?(?:到)?\\s*)?";
+    private static final Pattern DATE_CONDITION = Pattern.compile(WAIT + "(?:"
+            + "(?:(?:不早于|直到|到)\\s*)?第\\s*(?<absolute>" + TIMING_NUMBER + ")\\s*[天日]\\s*(?<exclusive>之后|以后|后)?"
+            + "|(?<named>大后天|后天|明天|明日)"
+            + "|(?:再过|过了?|等上?|等待)\\s*(?<offset>" + TIMING_NUMBER + ")\\s*[天日](?:后|之后|以后)?"
+            + "|(?<elapsed>" + TIMING_NUMBER + ")\\s*[天日]\\s*(?:之后|以后|后|(?=再|才)))");
+    private static final Pattern TROOP_CONDITION = Pattern.compile(WAIT + "(?:"
+            + "(?:母城|城内|城里|本城|家里)?(?:的)?" + TROOPS
+            + "\\s*(?:达(?:到)?|满|够|攒(?:到|够)|凑(?:到|够)|不少于|至少(?:有)?|不低于|(?<strict>超过|多于|大于)|[≥])"
+            + "\\s*(?<count>" + TIMING_NUMBER + ")\\s*" + TROOP_UNIT + "?"
+            + "|(?:至少(?:要|有)?|不少于|不低于|攒够|凑够|满|达到)\\s*(?<floor>"
+            + TIMING_NUMBER + ")\\s*" + TROOP_UNIT + "(?=\\s*(?:(?:以上)?\\s*(?:之后|以后|后|时|再|才|就)))"
+            + "|(?:等(?:待)?(?:到)?|待)\\s*(?:母城|城内|城里|本城|家里)?(?:有\\s*)?(?<waitCount>" + TIMING_NUMBER + ")\\s*" + TROOP_UNIT
+            + ")\\s*(?:以上)?");
+    // 这些措辞提示还有未核实的等待、期限或动作顺序。
     private static final Pattern LATER = Pattern.compile(
-            "等到|等.*再|兵够|足够|够了|之后|日后|天后|明天|后天|第.{1,8}[日天]|再去|然后|先.*再|达到|至少|超过|满[0-9]|(?i:\\bwhen\\b|\\bafter\\b)");
+            "等到|等待|等[^。！？!?]*(?:再|才|后)|待.+(?:再|才)|兵够|足够|够了|攒够|凑够|之后|以后|日后|天后|明天|明日|后天"
+            + "|第\\s*[-+＋－]?(?:" + TIMING_NUMBER + "|几|数)(?:\\s*[至到～~—－.．点-]\\s*(?:" + TIMING_NUMBER + "))?\\s*[日天]|再过|过(?:了)?\\s*(?:"
+            + TIMING_NUMBER + "|几|数)\\s*[日天]|再去|然后|先.*再|达到|不少于|不低于|至少|超过"
+            + "|(?:兵力|驻军|守军|兵数)\\s*(?:要|有|等于|少于|不超过|未满|不得低于|不能少于|至少|[<>≤=])"
+            + "|满\\s*(?:" + TIMING_NUMBER + ")|届时|下个?回合|过些[天日]|晚点|稍后|推迟|延期|未来|今后|下周|下月|最晚|至迟|截至|不晚于|不迟于|(?:等[^。！？!?]{0,20}(?:时|好了|来了))"
+            + "|(?i:\\bwhen\\b|\\bafter\\b)");
+    private static final Pattern TIMING_TAIL = Pattern.compile(
+            "\\s*(?:(?:之后|以后|的时候|时|后)\\s*)?(?:[，,、]\\s*)?(?:(?:并且|且|再|才|就)\\s*)?");
+    private static final Pattern UNSUPPORTED_TAIL = Pattern.compile(
+            "\\s*(?:之前|以前|前|以内|之内|截止|为止|左右|上下|或者|或是?|否则|之[前内]|[至到～~—－-]\\s*(?:"
+            + TIMING_NUMBER + ")|[点.．]\\s*(?:" + TIMING_NUMBER + "))");
+    private static final Pattern TIMING_ALTERNATIVE = Pattern.compile("或者|或是?|否则|要么");
     private static final Pattern POLICY = Pattern.compile("征兵|守城|扩张|发展");
     private static final Pattern JUST_TALK = Pattern.compile(
             "哪里|哪座|哪个|何时|如何|多少|好处|风险|局势|汇报|告诉我|分析|推演|万一|被攻|遭到|报告|为何|假设|有没有|想要了解|发生了|应该|怎么办|请教|暂缓|无需|别再");
@@ -59,7 +88,7 @@ final class RealmDirective {
             return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_PLAN,
                     Plans.encodePayload(title, steps))), title);
         }
-        if (LATER.matcher(words).find()) return null;
+        if (hasTiming(words)) return null;
         boolean found = FOUND.matcher(words).find();
         boolean attack = ATTACK.matcher(words).find();
         var policy = POLICY.matcher(words);
@@ -113,11 +142,129 @@ final class RealmDirective {
     static boolean woodlandOrder(String words) {
         if (!woodlandRequest(words) || !FOUND.matcher(words).find() || ATTACK.matcher(words).find()) return false;
         String request = words.replaceAll("然后(?:方便|便于|好|用于|可以)", "");
-        return !LATER.matcher(request).find() && !request.matches(".*(?:不要|别|禁止|取消|不准|暂停|不许|停止).*建.*");
+        return !hasTiming(request) && !request.matches(".*(?:不要|别|禁止|取消|不准|暂停|不许|停止).*建.*");
     }
 
     static boolean hasTiming(String words) {
-        return LATER.matcher(words).find() || words.matches(".*(?:再过|过了?).{1,6}[天日].*");
+        return words != null && (DATE_CONDITION.matcher(words).find()
+                || TROOP_CONDITION.matcher(words).find() || LATER.matcher(words).find());
+    }
+
+    record Timing(int day, int troops, String orderWords) {}
+
+    static Timing timing(String words, long currentDay) {
+        if (!hasTiming(words)) return new Timing(0, 0, words);
+        if (TIMING_ALTERNATIVE.matcher(words).find()) {
+            throw new IllegalArgumentException("日期和兵力只能同时满足，不能安排任选条件。未下令。");
+        }
+        Condition date = readCondition(words, DATE_CONDITION, currentDay);
+        Condition troops = readCondition(date.remainder(), TROOP_CONDITION, currentDay);
+        String remainder = troops.remainder()
+                .replaceAll("^[\\s，,、]+|[\\s，,、。！!]+$", "");
+        if (hasTiming(remainder) || remainder.isBlank()) {
+            throw new IllegalArgumentException("原话的等待条件或先后顺序不明确，请说明具体日期或兵数。未下令。");
+        }
+        return new Timing(date.value(), troops.value(), remainder);
+    }
+
+    private record Condition(int value, String remainder) {}
+
+    private static Condition readCondition(String input, Pattern pattern, long currentDay) {
+        int value = 0;
+        int end = 0;
+        StringBuilder remainder = new StringBuilder();
+        var match = pattern.matcher(input);
+        while (match.find(end)) {
+            int next = pattern == DATE_CONDITION ? conditionDay(match, currentDay) : conditionTroops(match);
+            if ((value != 0 && value != next) || UNSUPPORTED_TAIL.matcher(input).region(match.end(), input.length()).lookingAt()) {
+                throw new IllegalArgumentException("原话的等待条件有冲突或无法表示，请给出一项明确条件。未下令。");
+            }
+            value = next;
+            remainder.append(input, end, match.start());
+            var tail = TIMING_TAIL.matcher(input).region(match.end(), input.length());
+            tail.lookingAt();
+            end = tail.end();
+        }
+        return new Condition(value, remainder.append(input, end, input.length()).toString());
+    }
+
+    private static int conditionDay(java.util.regex.Matcher match, long currentDay) {
+        String absolute = match.group("absolute");
+        if (absolute != null) return conditionValue(absolute, match.group("exclusive") == null ? 0 : 1);
+        String named = match.group("named");
+        if (currentDay < 0 || currentDay >= Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("无法确认发话时的游戏日期，请指定第几天执行。未下令。");
+        }
+        if (named != null) {
+            int offset = switch (named) {
+                case "大后天" -> 3;
+                case "后天" -> 2;
+                default -> 1;
+            };
+            return conditionValue(Integer.toString(offset), currentDay);
+        }
+        String offset = match.group("offset");
+        return conditionValue(offset == null ? match.group("elapsed") : offset, currentDay);
+    }
+
+    private static int conditionTroops(java.util.regex.Matcher match) {
+        String count = match.group("count");
+        if (count == null) count = match.group("floor");
+        if (count == null) count = match.group("waitCount");
+        return conditionValue(count, match.group("strict") == null ? 0 : 1);
+    }
+
+    private static int conditionValue(String number, long offset) {
+        try {
+            long value = timingNumber(number);
+            if (value > 0) return Math.toIntExact(value + offset);
+        } catch (NumberFormatException | ArithmeticException ignored) {
+            // 超出条件字段所能表示的范围。
+        }
+        throw new IllegalArgumentException("执行日期或等待兵数无效，请给出正整数。未下令。");
+    }
+
+    private static long timingNumber(String number) {
+        String normalized = number.replace('〇', '零').replace('两', '二').replace('兩', '二')
+                .replace('萬', '万').replace('億', '亿');
+        if (normalized.matches("[0-9０-９]+")) return Integer.parseInt(normalized);
+        if (normalized.matches("[" + HAN_DIGITS + "]+")) {
+            int value = 0;
+            for (int i = 0; i < normalized.length(); i++) {
+                value = Math.addExact(Math.multiplyExact(value, 10), HAN_DIGITS.indexOf(normalized.charAt(i)));
+            }
+            return value;
+        }
+        return hanSection(normalized, "亿万千百十", 0);
+    }
+
+    private static long hanSection(String number, String units, int rank) {
+        if (number.isEmpty()) return 0;
+        if (rank == units.length()) {
+            if (number.length() == 1 && HAN_DIGITS.indexOf(number.charAt(0)) >= 0) {
+                return HAN_DIGITS.indexOf(number.charAt(0));
+            }
+            throw new NumberFormatException(number);
+        }
+        char unit = units.charAt(rank);
+        int position = number.indexOf(unit);
+        if (position < 0) return hanSection(number, units, rank + 1);
+        String leading = number.substring(0, position);
+        String trailing = number.substring(position + 1);
+        long factor = switch (unit) {
+            case '亿' -> 100_000_000;
+            case '万' -> 10_000;
+            case '千' -> 1_000;
+            case '百' -> 100;
+            default -> 10;
+        };
+        int higherRank = rank < 2 ? rank + 1 : units.length();
+        long count = leading.isEmpty() && unit == '十' ? 1 : hanSection(leading, units, higherRank);
+        if (count <= 0) throw new NumberFormatException(number);
+        if (factor > 10 && trailing.length() == 1 && HAN_DIGITS.indexOf(trailing.charAt(0)) > 0) {
+            return count * factor + HAN_DIGITS.indexOf(trailing.charAt(0)) * (factor / 10);
+        }
+        return count * factor + hanSection(trailing.replaceFirst("^零", ""), units, rank + 1);
     }
 
     static boolean isConsultation(String words) {
@@ -182,7 +329,7 @@ final class RealmDirective {
             throw new IllegalArgumentException("先在本局建立自己的王国");
         }
         if (words == null || FieldOrders.isInquiryOrNegated(words) || NO_ACTION.matcher(words).find()
-                || JUST_TALK.matcher(words).find() || LATER.matcher(words).find()) {
+                || JUST_TALK.matcher(words).find() || hasTiming(words)) {
             throw new IllegalArgumentException("这是咨询或保留意见，没有下令");
         }
         String label;

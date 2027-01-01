@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
 
@@ -26,6 +27,16 @@ class CounselOrdersTest {
     private static final ColonySurvey.Point LANDING = new ColonySurvey.Point(132, 82);
     private static final ColonySurvey READY = new ColonySurvey(List.of(new ColonySurvey.Candidate(5, "云港", LANDING,
             List.of(new ColonySurvey.Point(120, 80), LANDING), 42, 18, 90, 8, 27, 14)), "");
+
+    @Test void readHistoryWithoutGivingOrders() {
+        var world = context(new MapReadings()).snapshot();
+        assertEquals(new TrendQuestion(5, 7), TrendQuestion.parse("首都最近七天粮食收支", world, 1, 0));
+        assertEquals(new TrendQuestion(0, 30), TrendQuestion.parse("全国最近人口变化", world, 1, 0));
+        assertNull(TrendQuestion.parse("如果驻军变化能否派队", world, 1, 0));
+        assertNull(TrendQuestion.parse("人口到60提醒我", world, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> TrendQuestion.parse("#99最近人口变化", world, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> TrendQuestion.parse("最近90天粮食变化", world, 1, 0));
+    }
 
     @Test
     void openingUsesServerSurveyAndOnlyProposesTheVerifiedCandidate() {
@@ -57,8 +68,12 @@ class CounselOrdersTest {
         var hungry = new CityInfo(5, 1, "云港", 120, 80, 120, 80, 35, 80, 0, 1, 2, 8);
         var shortage = context(map, hungry, List.of(), List.of(), List.of());
         var opening = CounselOrders.resolve("开局问计", shortage);
-        assertEquals(List.of("9", "1", "POPULATION", "5"), opening.draft().args());
+        assertEquals(List.of("defend", "5"), opening.draft().args());
+        assertFalse(opening.draft().direct());
+        assertTrue(opening.message().contains("暂停从本城开拓"));
         assertTrue(opening.message().contains("粮 80"));
+        assertTrue(opening.message().contains("每天可省 5 粮"));
+        assertEquals(opening.draft(), CounselOrders.resolve("首都缺粮怎么办？", shortage).draft());
         assertEquals("low-food:5", CounselOrders.proactive(shortage).key());
 
         var alert = new RealmAlert.Alert(RealmAlert.Kind.INCOMING, 5, 2, 7, "山国正攻向云港。", "应当留出增援。", 40, 4);

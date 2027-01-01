@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityTrend.Cause;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -75,16 +76,19 @@ final class DayLedger {
         // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
         int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
                 * SimRules.foodConsumptionMultiplier(city.policy));
-        // 用 long 累加：旧存档的 food 可能已接近 int 上限，直接 += 会溢出成负数触发假饥荒。
-        long foodAfter = (long) city.food + produced - consumed;
+        // 负粮只记录上一次日结未供足的量，不是下一天要偿还的库存。
+        // 用 long 累加，避免旧存档的库存接近 int 上限时溢出。
+        long foodAfter = (long) Math.max(0, city.food) + produced - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
+        state.cityTrends.harvest(city, produced, consumed);
         return new Harvest(city, yield, this.sim.isAtWar(city.polityId), opening, city.food,
                 (long) produced - consumed, city.population, resources);
     }
 
     private void growPopulation(Harvest harvest) {
         City city = harvest.city();
+        if (city.food != harvest.localFood()) state.cityTrends.cause(city, Cause.GRAIN_RELIEF);
 
         // --- 人口：logistic 增长，承载上限按地形肥力算
         int capacity = SimRules.capacityFor(harvest.fertility());
@@ -127,6 +131,7 @@ final class DayLedger {
             }
             if (gain <= 0 || ResidentMigration.disasterDamage(sim, city)) return;
             int added = sim.roster.births(city, Math.min(fedRoom, gain));
+            if (added > 0) state.cityTrends.cause(city, Cause.BIRTHS);
             if (investsInPopulation) city.food -= added;
         }
     }
@@ -140,9 +145,10 @@ final class DayLedger {
         int relief = Math.max(0, city.food - harvest.localFood());
 
         // 把成功安置的人计入当地当天的人口减量，避免先把人迁走、再按原来的数量减一次。
-        if (city.food <= 0) {
+        if (city.food < 0) {
             int loss = Math.max(1, popBefore / SimRules.FAMINE_DIVISOR);
             this.sim.removeResidents(city.id, Math.max(0, loss - departed), "饥荒");
+            state.cityTrends.cause(city, Cause.FAMINE);
             departed = Math.max(0, departed - loss);
         }
 
@@ -152,7 +158,9 @@ final class DayLedger {
         long over = (long) city.population + departed - capacity;
         if (over > 0) {
             int back = Math.max(1, (int) Math.ceil(over * SimRules.OVERCAPACITY_SHRINK));
+            int beforeShrink = city.population;
             this.sim.removeResidents(city.id, Math.max(0, back - departed), "超容");
+            if (city.population < beforeShrink) state.cityTrends.cause(city, Cause.OVERCAPACITY);
         }
 
         // --- 人口里程碑（item 97）：100 / 500 / 1000，只报「往上跨过」的那一次
@@ -211,6 +219,7 @@ final class DayLedger {
         // 这里读到的是昨天的驻军数，tick ② 重算驻军后还会再同步一次 —— 那次才是当天的最终值；
         // 但直接调 updateCityDaily 的地方（测试 / 手动结算）也能立刻拿到一致的职业。
         this.sim.syncDuties(city);
+        state.cityTrends.settled(city);
     }
 
     // 封顶时不再消耗，每轮正常研究最多用一批矿材。

@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +22,14 @@ import com.yumo233.worldbox.sim.internal.CityGrowth;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 
 class GrainReliefTest {
-    private final SandboxSim sim = new SandboxSim(913L, 512);
+    private final Map<Integer, Double> localYields = new HashMap<>();
+    private final SandboxSim sim = new SandboxSim(913L, 512, new SimTerrain() {
+        @Override
+        public boolean isSettleable(int x, int z) { return true; }
+
+        @Override
+        public double foodYield(int x, int z) { return localYields.getOrDefault(x, 1.0d); }
+    });
     private final int home = sim.foundPolity("河谷", 0xFF552211);
 
     private City town(int polity, int x, int population, int food) {
@@ -63,7 +72,7 @@ class GrainReliefTest {
         City foreign = town(sim.foundPolity("山地", 0xFF446633), 220, 100, 1500);
         sim.tick();
         assertEquals(30, needy.population);
-        assertEquals(20, needy.food);
+        assertEquals(26, needy.food);
         assertEquals(500, donor.food);
         assertEquals(1520, foreign.food);
         var changes = sim.drainGrowth();
@@ -79,29 +88,53 @@ class GrainReliefTest {
 
     @Test
     void feedsAllStarvingTownsBeforeRestockingOneAndDebitsOnlyOnce() {
-        City first = town(home, 100, 50, -10);
-        City second = town(home, 200, 50, -10);
-        City donor = town(home, 300, 100, 490);
+        localYields.put(100, 0.60d);
+        localYields.put(200, 0.60d);
+        City first = town(home, 100, 50, 0);
+        City second = town(home, 200, 50, 0);
+        City donor = town(home, 300, 100, 510);
         sim.tick();
         assertEquals(50, first.population);
         assertEquals(50, second.population);
-        assertEquals(9, first.food);
-        assertEquals(1, second.food);
+        assertEquals(10, first.food);
+        assertEquals(0, second.food);
         assertEquals(500, donor.food);
         assertEquals(510, donor.food + first.food + second.food);
     }
 
     @Test
     void oldFoodDebtCannotConsumeTheLastEmergencyRation() {
+        localYields.put(200, 0.78d);
         City indebted = town(home, 100, 50, -100_000);
-        City recoverable = town(home, 200, 50, -10);
+        City needy = town(home, 200, 50, 0);
         City donor = town(home, 300, 100, 481);
         sim.tick();
         assertEquals(500, donor.food);
-        assertEquals(1, recoverable.food);
-        assertEquals(50, recoverable.population);
-        assertEquals(-99_990, indebted.food);
-        assertEquals(49, indebted.population);
+        assertEquals(0, needy.food);
+        assertEquals(50, needy.population);
+        assertEquals(10, indebted.food);
+        assertEquals(50, indebted.population);
+    }
+
+    @Test
+    void oneRationCoversTheSmallestShortfallBeforeRestockingAnEmptyTown() {
+        localYields.put(100, 0.76d);
+        localYields.put(200, 0.78d);
+        localYields.put(224, 0.80d);
+        City biggerShortfall = town(home, 100, 50, 0);
+        City smallerShortfall = town(home, 200, 50, 0);
+        City balanced = town(home, 224, 50, 0);
+        City donor = town(home, 300, 100, 481);
+
+        sim.tick();
+
+        assertEquals(500, donor.food);
+        assertEquals(0, smallerShortfall.food);
+        assertEquals(50, smallerShortfall.population);
+        assertEquals(0, balanced.food);
+        assertEquals(50, balanced.population);
+        assertEquals(-2, biggerShortfall.food);
+        assertEquals(49, biggerShortfall.population);
     }
 
     @Test
@@ -112,7 +145,7 @@ class GrainReliefTest {
         City needy = town(home, 256, 20, -4);
         sim.tick();
         assertEquals(40, needy.food);
-        assertEquals(680, east.food);
+        assertEquals(684, east.food);
         assertEquals(720, west.food);
         assertEquals(720, far.food);
     }
@@ -120,34 +153,37 @@ class GrainReliefTest {
     @Test
     void policyAndWarSetTheReserveAndOnlyOneDayCanLeaveTown() {
         City donor = town(home, 64, 100, 605);
-        City needy = town(home, 224, 100, -20);
+        localYields.put(224, 0.80d);
+        City needy = town(home, 224, 100, 0);
+        sim.setCityPolicy(needy.id, CityPolicy.MUSTER);
         int other = sim.foundPolity("海岸", 0xFF335577);
         town(other, 400, 100, 500);
         sim.tick();
         assertEquals(525, donor.food);
-        assertEquals(100, needy.food);
+        assertEquals(92, needy.food);
 
         sim.setCityPolicy(donor.id, CityPolicy.MUSTER);
         donor.food = 700;
         needy.food = -20;
         sim.tick();
         assertEquals(700, donor.food);
-        assertEquals(12, needy.food);
+        assertEquals(4, needy.food);
 
         sim.setCityPolicy(donor.id, CityPolicy.DEFEND);
         donor.food = 980;
         needy.food = -20;
         sim.tick();
         assertEquals(1000, donor.food);
-        assertEquals(4, needy.food);
+        assertEquals(-4, needy.food);
+        assertEquals(98, needy.population);
 
         sim.setStance(home, other, Stance.WAR);
         donor.food = 1000;
         needy.food = -20;
         sim.tick();
         assertEquals(1024, donor.food);
-        assertEquals(98, needy.population);
-        assertEquals(98, sim.residentsOf(needy.id).size());
+        assertEquals(97, needy.population);
+        assertEquals(97, sim.residentsOf(needy.id).size());
     }
 
     @Test
@@ -174,22 +210,22 @@ class GrainReliefTest {
         intact.food = 0;
         indebted.food = -150;
         Resident displaced = recovery.residentsOf(damaged.id).getLast();
-        int openingFood = recovery.cities().stream().mapToInt(city -> city.food).sum();
+        int openingFood = recovery.cities().stream().mapToInt(city -> Math.max(0, city.food)).sum();
 
         recovery.tick();
 
         assertEquals(820, donor.food);
         assertEquals(890, fragile.food);
-        assertEquals(105, damaged.food);
+        assertEquals(120, damaged.food);
         assertEquals(20, intact.food);
-        assertEquals(-130, indebted.food);
+        assertEquals(20, indebted.food);
         assertEquals(openingFood + 70, recovery.cities().stream().mapToInt(city -> city.food).sum());
-        assertEquals(498, recovery.residentCount());
+        assertEquals(500, recovery.residentCount());
         assertEquals(98, damaged.population);
         assertEquals(102, donor.population);
         assertEquals(donor.id, recovery.resident(displaced.id).cityId);
         assertTrue(donor.food >= donor.population * SimRules.START_FOOD_DAYS);
-        assertEquals(498, recovery.maxResidentId());
+        assertEquals(500, recovery.maxResidentId());
         assertEquals(501, recovery.nextResidentId());
 
         SandboxSim restored = new SandboxSim(913L, 512, terrain);

@@ -92,6 +92,8 @@ final class ResidentRoster {
             for (int i = 0; i < roster.size(); i++) {
                 if (roster.get(i).id == residentId) {
                     Resident removed = roster.remove(i);
+                    this.state.cityTrends.loss(this.state.cities.get(entry.getKey()),
+                            com.yumo233.worldbox.sim.CityTrend.Cause.RESIDENT_DEATH);
                     this.state.nearby.invalidateResidentSample();
                     syncPopulation(entry.getKey());
                     return removed;
@@ -456,7 +458,7 @@ final class ResidentRoster {
      * 名册入口 ②：饥荒 / 超容 / 战死 / 分城迁出。从名册尾部（最新出生的人）开始减，
      * 至少留 1 个人，和 {@link City#population} 的老下限一致。
      *
-     * <p>{@code reason} 只用于可读性 / 调试 —— A1 不按死因记账，A3 做家族与战史时在这儿分账。</p>
+     * <p>按实际移除记录战死与兽袭，迁出和饥荒由各自的结算逻辑记录。</p>
      */
     void removeResidents(int cityId, int count, String reason) {
         List<Resident> roster = this.state.residentsByCity.get(cityId);
@@ -468,7 +470,12 @@ final class ResidentRoster {
         for (int i = 0; i < removable; i++) {
             roster.remove(roster.size() - 1);
         }
-        if (removable > 0) this.state.nearby.invalidateResidentSample();
+        if (removable > 0) {
+            this.state.nearby.invalidateResidentSample();
+            City city = this.state.cities.get(cityId);
+            if ("战死".equals(reason)) this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BATTLE_LOSS);
+            if ("被野兽咬死".equals(reason)) this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BEAST_LOSS);
+        }
         syncPopulation(cityId);
     }
 

@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityTrend.Cause;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHazardRules;
@@ -78,6 +79,8 @@ final class ResidentMigration {
                 int places = Math.min(receiver.places, candidates.size());
                 int moved = sim.roster.relocateCivilians(from, to, candidates, places);
                 if (moved > 0) {
+                    sim.state.cityTrends.cause(from, Cause.MIGRATION);
+                    sim.state.cityTrends.cause(to, Cause.MIGRATION);
                     receiver.places -= moved;
                     settled += moved;
                     sim.emit(SimEventKind.RESIDENT_RELOCATED, from.polityId, 0, to.x, to.z,

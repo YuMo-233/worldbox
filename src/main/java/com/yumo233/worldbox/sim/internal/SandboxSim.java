@@ -18,6 +18,7 @@ import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.CityTrend;
 import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.Creature;
@@ -233,6 +234,9 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public long nextTickInMillis() { long period = speedPeriodMillis(this.state.speed); if (period == SimRules.SPEED_PAUSED) { return Long.MAX_VALUE; } long remaining = period - (System.currentTimeMillis() - this.state.lastAdvanceMillis); return Math.max(0L, remaining); }
     @Override public SimView snapshot() { return new SimSnapshot(this); }
     @Override public List<Mission> missions(int polityId) { return this.missions.forPolity(polityId); }
+    @Override public List<CityTrend> cityTrends(int polityId) {
+        return CityTrendLedger.query(polityId, this.state.cities.values(), this.state.cityTrends.history());
+    }
     @Override public Mission createMission(int polityId, Mission.Type type, int cityId, int x, int z, int threshold) {
         return missions.create(polityId, type, cityId, x, z, threshold);
     }
@@ -353,6 +357,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.chronicle.clear();
         this.autoDisasters.reset();
         this.missions.reset();
+        this.state.cityTrends.clear();
         this.army.field.clear();
         this.codec.resetToEmpty(this);
     }

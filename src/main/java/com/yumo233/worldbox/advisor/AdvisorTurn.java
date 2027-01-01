@@ -46,12 +46,7 @@ final class AdvisorTurn {
         return words != null && words.strip().matches("(?:确认|确定|同意|执行|执行计划|确认执行|确定执行|直接开干|开干|就这么干|开始执行|那就这么做|那就这样做|就这么做|就这样办|按你说的办|按你说的做|照办|按计划执行)[吧！!。\\s]*");
     }
 
-    private static final java.util.regex.Pattern ABSOLUTE_DAY =
-            java.util.regex.Pattern.compile("第 *([0-9]+) *[天日]");
-    private static final java.util.regex.Pattern TROOP_LIMIT =
-            java.util.regex.Pattern.compile("(?:兵够|驻军达到|至少有?) *([0-9]+) *(?:[人名个]?士兵|[人名个]?兵|人)");
-
-    static String timingProblem(String words, PlanConfirm.Stashed action) {
+    static String timingProblem(String words, PlanConfirm.Stashed action, long currentDay) {
         int day, troops;
         if (action instanceof PlanConfirm.SetCityPolicy p) {
             day = p.whenDay();
@@ -60,16 +55,19 @@ final class AdvisorTurn {
             day = a.whenDay();
             troops = a.whenTroops();
         } else return null;
-        boolean scheduled = day > 0 || troops > 0;
-        var date = ABSOLUTE_DAY.matcher(words);
-        if (date.find() && !Integer.toString(day).equals(date.group(1)))
-            return "执行日期与原话不符，未下令。";
-        var floor = TROOP_LIMIT.matcher(words);
-        if (floor.find() && !Integer.toString(troops).equals(floor.group(1)))
-            return "等待兵数与原话不符，未下令。";
-        if (scheduled == RealmDirective.hasTiming(words)) return null;
-        return scheduled ? "未收到等待条件，不能擅自延期。未下令。"
-                : "原话含条件或先后顺序，不能提前执行。未下令。";
+        try {
+            var timing = RealmDirective.timing(words, currentDay);
+            if (timing.day() != day) return "执行日期与原话不符，未下令。";
+            if (timing.troops() != troops) return "等待兵数与原话不符，未下令。";
+            return null;
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** 供军令核对使用，先用 timingProblem 验证原话和条件，再核对余下的动作和目标。 */
+    static String withoutTiming(String words, long currentDay) {
+        return RealmDirective.timing(words, currentDay).orderWords();
     }
 
     boolean direct(PlanConfirm.Stashed action) {

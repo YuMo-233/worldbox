@@ -125,6 +125,7 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.SimUiFlagNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.CommandReceiptNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.MissionNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.CityTrendNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.

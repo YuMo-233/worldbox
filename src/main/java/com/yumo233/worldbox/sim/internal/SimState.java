@@ -38,6 +38,7 @@ final class SimState {
 
     /** 城：插入顺序 = id 升序，遍历即确定性。key 是城 id。 */
     final Map<Integer, City> cities = new LinkedHashMap<>();
+    final CityTrendLedger cityTrends = new CityTrendLedger();
 
     /** 军队：同上。 */
     final Map<Integer, Army> armies = new LinkedHashMap<>();

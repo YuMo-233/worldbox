@@ -108,6 +108,9 @@ public final class GameSetupNetwork {
     private static void handleState(GameUiStatePayload payload, IPayloadContext context) {
         GameUiStateInbox.offer(payload);
         var connection = context.connection();
-        context.enqueueWork(() -> MissionClient.receiveGameState(payload, connection));
+        context.enqueueWork(() -> {
+            CityTrendClient.receiveGameState(payload, connection);
+            MissionClient.receiveGameState(payload, connection);
+        });
     }
 }

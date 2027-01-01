@@ -158,7 +158,7 @@ public final class AdvisorClient {
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setStrictToolResults(true);
-        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.PREVIEW_COLONY, AdvisorTools.SET_CITY_POLICY,
+        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.SET_CITY_POLICY,
                 AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
                 AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.ORDER_ARMY, AdvisorTools.POLITY_ATTACK, AdvisorTools.SEND_MAIL),
                 (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
@@ -358,6 +358,7 @@ public final class AdvisorClient {
             CouncilSite site = SimClientState.markedSite();
             if (site != null) world += "\n" + site.context();
             if (!alerts.isEmpty()) world += "\n急报：" + alerts.getFirst().message() + alerts.getFirst().advice();
+            world += "当前游戏日为第" + snapshot.day() + "天，when_day 填绝对游戏日。查人口、粮食或驻军变化用 city_trend，不能用旧聊天推算。";
             world += "\n本轮模式：" + AdvisorTurn.mode(question)
                     + "。ASK 只查询。PLAN 按玩家要求拟定可执行计划，调用动作工具生成卡片后停止。"
                     + "ACT 直接办理单次建城、单城即时城策，批量、延迟、军事和外交由工具自动出卡。"
@@ -622,6 +623,7 @@ public final class AdvisorClient {
         }
         toolTurn = null;
         if (AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT) return null;
+        if (RealmDirective.hasTiming(words)) return null;
         var development = RealmDevelopment.parse(words);
         if (development != null) {
             try {
@@ -759,7 +761,8 @@ public final class AdvisorClient {
                     || RealmDevelopment.isDevelopmentRequest(activePlanTurn.userMessage())) {
                 ready.complete(AdvisorTools.Result.fail("本轮没有单独下达这条命令。"));
             } else {
-                String timing = AdvisorTurn.timingProblem(activePlanTurn.userMessage(), action);
+                String timing = AdvisorTurn.timingProblem(activePlanTurn.userMessage(), action,
+                        activeArmyTurn == null ? -1 : activeArmyTurn.snapshot().day());
                 if (timing != null) {
                     ready.complete(AdvisorTools.Result.fail(timing));
                     return;
@@ -850,8 +853,12 @@ public final class AdvisorClient {
             throw new IllegalArgumentException("当前聊天轮无法核对军令，请重新下令。");
         }
         SimSnapshot initial = activeArmyTurn.snapshot();
-        String problem = FieldOrders.toolOrderProblem(initial, polityId, activePlanTurn.userMessage(),
-                activeArmyTurn.selectedArmyId(), proposed);
+        var immediate = new PlanConfirm.OrderArmy(proposed.armyId(), proposed.targetCityId(), 0, 0,
+                proposed.mode(), proposed.expectedTargetPolityId());
+        String problem = FieldOrders.toolOrderProblem(initial, polityId,
+                proposed.whenDay() > 0 || proposed.whenTroops() > 0
+                        ? AdvisorTurn.withoutTiming(activePlanTurn.userMessage(), initial.day()) : activePlanTurn.userMessage(),
+                activeArmyTurn.selectedArmyId(), immediate);
         if (problem != null) throw new IllegalArgumentException(problem);
         var order = PlanConfirm.OrderArmy.prepare(initial, polityId, proposed.armyId(), proposed.targetCityId(),
                 proposed.whenDay(), proposed.whenTroops(), proposed.mode(), proposed.expectedTargetPolityId());
@@ -990,6 +997,25 @@ public final class AdvisorClient {
                 }
             }
             return null;
+        }
+
+        @Override
+        public AdvisorTools.Result cityTrend(int cityId, int days) {
+            var turn = toolTurn;
+            if (turn == null || !turn.scope.canIssueOrders()) return AdvisorTools.Result.fail("请先加入本局王国。");
+            try {
+                var result = com.yumo233.worldbox.net.CityTrendClient.request(cityId, days)
+                        .get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+                if (result.polityId() == 0) return AdvisorTools.Result.fail(result.describe());
+                if (turn != toolTurn || result.polityId() != turn.scope.polityId())
+                    return AdvisorTools.Result.fail("本局身份已变化，请重新查询。");
+                return AdvisorTools.Result.ok(TrendQuestion.report(result.describe()));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return AdvisorTools.Result.fail("查询已中断。");
+            } catch (ExecutionException | TimeoutException ex) {
+                return AdvisorTools.Result.fail("没有收到本局统计，请稍后重查。");
+            }
         }
 
         @Override

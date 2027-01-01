@@ -29,7 +29,7 @@ public record CityGrowth(int cityId, int popBefore, int popAfter, int tierBefore
     }
 
     public static FoodState foodState(int population, int food) {
-        if (food <= 0) {
+        if (food < 0) {
             return FoodState.FAMINE;
         }
         return food < seedReserve(population) ? FoodState.RATIONED : FoodState.SEEDED;

@@ -47,7 +47,7 @@ class AdvisorToolsTest {
                 AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES,
                 AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
-                AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK), names);
+                AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK), names);
 
         // 模型从 schema 与描述得知何时查数字、何时查专题简报。
         ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);

@@ -180,7 +180,8 @@ final class MissionScheduler {
             return update(mission, State.ACTIVE, report);
         }
         if (city.population < mission.threshold()) {
-            String reason = city.food <= 0 ? "，城内已断粮，需先恢复供粮"
+            String reason = city.food < 0 ? "，城内已断粮，需先恢复供粮"
+                    : city.food == 0 ? "，粮仓见底，需要余粮才能恢复人口增长"
                     : city.food / com.yumo233.worldbox.sim.SimRules.EXPAND_MIN_FOOD_DAYS <= city.population
                     ? "，余粮不足，人口暂时无法增长" : "";
             return update(mission, State.ACTIVE, "等待人口达到 " + mission.threshold() + reason);

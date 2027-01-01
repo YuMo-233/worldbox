@@ -21,7 +21,7 @@ final class CounselDesk {
     private record Pending(ApiPlan plan, PlanBinding.Scope scope, String title, long start) {}
     private record Survey(String words, CounselOrders.Context initial, PlanBinding.Scope scope, long start) {}
     private static final Map<Long, Pending> waiting = new HashMap<>();
-    private static final Set<String> announced = new HashSet<>();
+    private static final StrategicBrief.Tracker tracker = new StrategicBrief.Tracker();
     private static final Map<Integer, ApiPlan> cards = new HashMap<>();
     private static Survey survey;
     private static CounselOrders.FollowUp followUp;
@@ -29,9 +29,9 @@ final class CounselDesk {
     private static MissionViewPayload last;
     private static PlanBinding.Scope owner;
     private static int ticks;
-    private static long nextAdvice;
+    private static long inquiry;
 
-    static void cancelSurvey() { survey = null; }
+    static void cancelSurvey() { survey = null; inquiry++; YumoAiUi.clearLocalStatus("正在核对收支…"); }
 
     // 在勘察回包所在的客户端帧消费，避免下一次模拟日切换淘汰结果。
     static void surveyReady() {
@@ -75,8 +75,10 @@ final class CounselDesk {
 
     static String handle(String words, SimSnapshot snapshot, PlanBinding.Scope scope, int city) {
         try {
+            var query = TrendQuestion.parse(words, snapshot, scope.polityId(), city);
+            if (query != null) return investigate(words, scope, query);
             var site = SimClientState.markedSite();
-            var field = site != null && FieldOrders.wantsPoint(words)
+            var field = RealmDirective.hasTiming(words) ? null : site != null && FieldOrders.wantsPoint(words)
                     ? FieldOrders.at(words, snapshot, scope.polityId(), city, site.x(), site.z())
                     : FieldOrders.resolve(words, snapshot, scope.polityId(), city);
             if (field != null && field.kind().isBlank()) return explain(words, field.detail());
@@ -102,6 +104,22 @@ final class CounselDesk {
         YumoAiSession.history().addAssistant(text);
         YumoAiUi.refreshChat();
         return "";
+    }
+
+    private static String investigate(String words, PlanBinding.Scope scope, TrendQuestion query) {
+        long id = ++inquiry;
+        YumoAiSession.history().addUser(words);
+        com.yumo233.worldbox.net.CityTrendClient.request(query.cityId(), query.days())
+                .orTimeout(12, TimeUnit.SECONDS).whenComplete((reply, error) -> Minecraft.getInstance().tell(() -> {
+                    if (inquiry != id || !scope.equals(AdvisorClient.planScope())) return;
+                    YumoAiUi.clearLocalStatus("正在核对收支…");
+                    if (error != null || reply == null) {
+                        explain(null, "没有收到日结统计，请稍后再查。");
+                    } else if (reply.polityId() == 0 || reply.polityId() == scope.polityId()) {
+                        explain(null, TrendQuestion.report(reply.describe()));
+                    }
+                }));
+        return "正在核对收支…";
     }
 
     private static String proceed(String words, String message, CounselOrders.Draft draft, PlanBinding.Scope scope) {
@@ -143,8 +161,8 @@ final class CounselDesk {
         var view = MissionClient.view();
         if (!scope.equals(owner) || (last != null && (view == null || !last.scope().equals(view.scope())))) {
             survey = null;
-            waiting.clear(); cards.clear(); announced.clear();
-            owner = scope; last = null; nextAdvice = 0; followUp = null;
+            waiting.clear(); cards.clear(); tracker.reset(); inquiry++;
+            owner = scope; last = null; followUp = null;
             ChatWorkPanel.publish(null);
         }
         if (snapshot == null || !scope.canIssueOrders()) return;
@@ -179,12 +197,9 @@ final class CounselDesk {
                 updates.add(title(m) + " · " + m.report());
         }
         if (!updates.isEmpty()) announce(String.join(System.lineSeparator(), updates));
-        if (ticks % 100 == 0 && now >= nextAdvice && updates.isEmpty() && !YumoAiUi.isBusy()) {
-            var advice = CounselOrders.proactive(context(snapshot, scope, 0));
-            if (advice != null && announced.add(advice.key())) {
-                announce(advice.message());
-                nextAdvice = now + TimeUnit.SECONDS.toNanos(60);
-            }
+        if (ticks % 100 == 0 && updates.isEmpty() && !YumoAiUi.isBusy()) {
+            var advice = tracker.poll(context(snapshot, scope, 0), now);
+            if (advice != null) announce(advice.message());
         }
     }
 

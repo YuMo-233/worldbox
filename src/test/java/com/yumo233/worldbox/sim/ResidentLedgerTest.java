@@ -107,11 +107,18 @@ class ResidentLedgerTest {
 
     @Test
     void famine_removes_residents_and_never_reuses_ids() {
-        SandboxSim sim = fresh();
+        SimTerrain dryUpland = new SimTerrain() {
+            @Override
+            public boolean isSettleable(int x, int z) { return false; }
+
+            @Override
+            public double foodYield(int x, int z) { return x == 100 ? 0.79d : 0.0d; }
+        };
+        SandboxSim sim = new SandboxSim(SEED, SIZE, dryUpland);
         int polity = sim.foundPolity("甲", 0xFF112233);
         int cityId = sim.foundCityForce(polity, 100, 100, 500, "饥荒城");
         City city = sim.city(cityId);
-        city.food = -100_000; // 粮仓见底，下一天必然饥荒
+        city.food = 0; // 粮仓为空且当天收成不足。
 
         sim.tick();
 
@@ -129,11 +136,11 @@ class ResidentLedgerTest {
         }
 
         // 名册至少留 1 个人（和 City.population 的老下限一致），不能被清空。
-        // 用一座只有 1 人的城去挨饥荒：按公式会减 1 人，但名册必须守住底线。
-        SandboxSim starved = fresh();
+        // 两人的城被真实缺粮减到 1 人，名册同步守住底线。
+        SandboxSim starved = new SandboxSim(SEED, SIZE, dryUpland);
         int polity2 = starved.foundPolity("乙", 0xFF112233);
-        int lonely = starved.foundCityForce(polity2, 200, 200, 1, "孤城");
-        starved.city(lonely).food = -100_000;
+        int lonely = starved.foundCityForce(polity2, 200, 200, 2, "孤城");
+        starved.city(lonely).food = 0;
         starved.tick();
         assertEquals(1, starved.residentsOf(lonely).size(), "饥荒再狠也至少留 1 个居民");
         assertEquals(1, starved.city(lonely).population, "人口与名册一致，不会掉到 0");

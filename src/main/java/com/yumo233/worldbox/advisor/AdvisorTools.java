@@ -38,6 +38,7 @@ public final class AdvisorTools {
     public static final String LIST_ALLIANCES = "list_alliances";
     public static final String SETTLE_AT_POSITION = "settle_at_position";
     public static final String SETTLE_NEAR_WOODLAND = "settle_near_woodland";
+    public static final String CITY_TREND = "city_trend";
     public static final String PREVIEW_COLONY = "preview_colony";
     /** 内部计划步骤的类型。 */
     public static final String SETTLE = "settle";
@@ -161,6 +162,10 @@ public final class AdvisorTools {
         }
 
         /** 查看指定城市派遣开拓队的出发影响。 */
+        default Result cityTrend(int cityId, int days) {
+            return Result.fail("暂时无法查询历史。");
+        }
+
         default Result previewColony(int cityId) {
             return Result.fail("此处不能查看开拓队出发影响");
         }
@@ -285,6 +290,17 @@ public final class AdvisorTools {
                                 throw new IllegalArgumentException("林地附近开拓无需参数");
                             }
                             relay(reply, backend.woodland(true));
+                        }),
+                new SimpleTool(CITY_TREND, "查城市走势",
+                        "调查过去1到30天人口、粮食、守军的变化和原因。只查本国，默认30天。",
+                        "{\"type\":\"object\",\"properties\":{\"city_id\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"本国城市编号，省略查全国\"},\"days\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":30}},\"additionalProperties\":false,\"required\":[]}",
+                        (args, reply) -> {
+                            if (!java.util.Set.of("city_id", "days").containsAll(args.keySet()))
+                                throw new IllegalArgumentException("只接受 city_id 和 days");
+                            int city = AdvisorToolArgs.optionalId(args, "city_id", "城市编号");
+                            int days = args.has("days") ? AdvisorToolArgs.requireId(args, "days", "统计天数") : 30;
+                            if (days > 30) throw new IllegalArgumentException("最多查询最近30天。");
+                            relay(reply, backend.cityTrend(city, days), MAX_BULK_REPLY_CHARS);
                         }),
                 new SimpleTool(PREVIEW_COLONY, "查开拓出发影响",
                         "查询指定城市派遣开拓队的出发影响。city_id 填本国出发城市编号。只读查询。",

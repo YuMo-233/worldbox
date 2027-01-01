@@ -61,13 +61,16 @@ public final class SimStateRecord {
      *   <li>v20：移除成就块。读取 v9~v19 时跳过旧成就块，再读后续数据。</li>
      *   <li>v21：居民块保存可遗传外观。旧档按居民编号生成稳定缺省。</li>
      *   <li>v22：开拓队保存剩余等待毫秒与已预警的王国。旧档按正常行军、未预警读取。</li>
+     *   <li>v23：档尾追加委托与野外小队回报。</li>
+     *   <li>v24：档尾追加近 30 个模拟日的城市账目。旧档从下一次日结开始记录。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 23;
+    public static final int DATA_VERSION = 24;
+    public static final int CITY_TREND_VERSION = 24;
     private static final int MISSION_VERSION = 23;
     private static final int MAX_MISSION_REPORT_BYTES = 1024;
     private static final int FIELD_ORDER_VERSION = 23;
@@ -203,6 +206,15 @@ public final class SimStateRecord {
     public List<ColonyExpeditionRecord> colonyExpeditions = new ArrayList<>();
     public List<Mission> missions = new ArrayList<>();
     public List<FieldOrder.Report> fieldReports = new ArrayList<>();
+    public List<CityTrendRecord> cityTrends = new ArrayList<>();
+
+    public record CityTrendRecord(int cityId, int pendingExpansionPolityId, List<CityTrendDayRecord> days) {
+        public CityTrendRecord {
+            days = List.copyOf(days);
+        }
+    }
+
+    public record CityTrendDayRecord(int polityId, CityTrend.Day value) {}
     public int nextMissionId = 1;
     public long missionRevision;
     /** 参谋负责读写的已确认命令，模拟本身不解释。 */
@@ -743,6 +755,9 @@ public final class SimStateRecord {
                     writeFieldReport(out, report);
                 }
             }
+            if (dataVersion >= CITY_TREND_VERSION) {
+                writeCityTrends(out, day, cityTrends);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -888,6 +903,9 @@ public final class SimStateRecord {
                     state.fieldReports.add(readFieldReport(in));
                 }
             }
+            if (dataVersion >= CITY_TREND_VERSION) {
+                readCityTrends(in, state);
+            }
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -895,6 +913,76 @@ public final class SimStateRecord {
     }
 
     /** 读 v2 才有的外交切片，直接灌进 {@code state}（v1 的流里没有这一段，但 v1 已被版本闸门挡掉）。 */
+    private static void writeCityTrends(DataOutputStream out, long day, List<CityTrendRecord> cities)
+            throws IOException {
+        if (cities.size() > MAX_CITIES) throw new IllegalArgumentException("城市趋势数量越界");
+        out.writeInt(cities.size());
+        for (CityTrendRecord city : cities) {
+            if (city.days().size() > CityTrend.HISTORY_DAYS) throw new IllegalArgumentException("城市趋势天数越界");
+            writeVarInt(out, city.cityId());
+            writeVarInt(out, city.pendingExpansionPolityId());
+            out.writeByte(city.days().size());
+            long previousDay = -1;
+            for (CityTrendDayRecord entry : city.days()) {
+                CityTrend.Day sample = entry.value();
+                if (sample.day() <= previousDay || sample.day() > day || day - sample.day() >= CityTrend.HISTORY_DAYS) {
+                    throw new IllegalArgumentException("城市趋势日期越界或乱序");
+                }
+                previousDay = sample.day();
+                out.writeByte((int) (day - sample.day()));
+                writeVarInt(out, entry.polityId());
+                writeVarInt(out, sample.population());
+                out.writeInt(sample.food());
+                writeVarInt(out, sample.garrison());
+                writeVarInt(out, sample.foodProduced());
+                writeVarInt(out, sample.foodConsumed());
+                int causes = 0;
+                for (CityTrend.Cause cause : sample.causes()) causes |= 1 << cause.ordinal();
+                out.writeShort(causes);
+            }
+        }
+    }
+
+    private static void readCityTrends(DataInputStream in, SimStateRecord state) throws IOException {
+        int count = readCount(in, MAX_CITIES, "城市趋势");
+        CityTrend.Cause[] causeTypes = CityTrend.Cause.values();
+        for (int i = 0; i < count; i++) {
+            int cityId = readVarInt(in);
+            int pendingOwner = readVarInt(in);
+            int sampleCount = in.readUnsignedByte();
+            if (cityId <= 0 || pendingOwner < 0 || sampleCount > CityTrend.HISTORY_DAYS) {
+                throw new IllegalArgumentException("城市趋势编号或天数越界");
+            }
+            List<CityTrendDayRecord> days = new ArrayList<>(sampleCount);
+            int previousAge = CityTrend.HISTORY_DAYS;
+            for (int j = 0; j < sampleCount; j++) {
+                int age = in.readUnsignedByte();
+                if (age >= previousAge || age > state.day) {
+                    throw new IllegalArgumentException("城市趋势日期越界或乱序");
+                }
+                previousAge = age;
+                int polityId = readVarInt(in);
+                int population = readVarInt(in);
+                int food = in.readInt();
+                int garrison = readVarInt(in);
+                int produced = readVarInt(in);
+                int consumed = readVarInt(in);
+                if (polityId <= 0 || population < 0 || garrison < 0 || produced < 0 || consumed < 0) {
+                    throw new IllegalArgumentException("城市趋势读数越界");
+                }
+                int mask = in.readUnsignedShort();
+                List<CityTrend.Cause> causes = new ArrayList<>();
+                for (CityTrend.Cause cause : causeTypes) {
+                    if ((mask & (1 << cause.ordinal())) != 0) causes.add(cause);
+                }
+                CityTrend.Day sample = new CityTrend.Day(state.day - age, population, food, garrison,
+                        produced, consumed, causes);
+                days.add(new CityTrendDayRecord(polityId, sample));
+            }
+            state.cityTrends.add(new CityTrendRecord(cityId, pendingOwner, days));
+        }
+    }
+
     private static void writeFieldReport(DataOutputStream out, FieldOrder.Report report) throws IOException {
         out.writeInt(report.armyId());
         out.writeInt(report.polityId());

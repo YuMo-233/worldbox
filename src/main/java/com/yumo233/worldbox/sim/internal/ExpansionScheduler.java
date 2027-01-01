@@ -340,6 +340,7 @@ final class ExpansionScheduler {
         mother.food -= food;
         mother.troops -= ESCORT_STRENGTH;
         this.sim.removeResidents(mother.id, migrants, "开拓迁出");
+        this.state.cityTrends.expansion(mother);
         refreshAfterPopulationChange(mother, previousPopulation);
         this.state.lastExpandDay.put(mother.id, this.state.day);
         this.state.expandRequested.remove(mother.id);
@@ -549,6 +550,7 @@ final class ExpansionScheduler {
             if (hasResidentIds(expedition.population)) {
                 int previousPopulation = home.population;
                 this.sim.addResidents(home.id, expedition.population);
+                this.state.cityTrends.expansion(home);
                 home.food = (int) Math.min((long) home.food + expedition.food, Integer.MAX_VALUE);
                 home.troops += army.strength;
                 this.sim.missions.expeditionFailed(army.id, "开拓队已返回母城，未建立城市");
@@ -581,6 +583,7 @@ final class ExpansionScheduler {
         this.sim.roster.syncDuties(city);
         this.state.lastExpandDay.put(cityId, this.state.day);
         this.state.newColonies.add(cityId);
+        this.state.cityTrends.expansion(city);
         this.state.growthQueue.add(new CityGrowth(cityId, 0, city.population, 0, city.tier));
         this.state.lastExpansionChoice = ColonyChoice.COLONY;
         this.sim.missions.expeditionLanded(army.id, city);
@@ -664,6 +667,8 @@ final class ExpansionScheduler {
         int newId = this.sim.foundCityInternal(mother.polityId, x, z, migrants,
                 SimRules.cityName(config.seed(), this.state.nextCityId), false);
         City newCity = this.state.cities.get(newId);
+        this.state.cityTrends.expansion(mother);
+        this.state.cityTrends.expansion(newCity);
         this.state.growthQueue.add(new CityGrowth(newId, 0, newCity.population, 0, newCity.tier));
         this.state.lastExpandDay.put(mother.id, this.state.day);
         this.state.expandRequested.remove(mother.id);

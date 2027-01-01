@@ -8,6 +8,8 @@ import java.util.Map;
 import com.yumo233.worldbox.sim.Mission;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityTrend;
+import com.yumo233.worldbox.sim.SimStateRecord.CityTrendDayRecord;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -48,9 +50,11 @@ final class SimSnapshot implements SimView {
     /** 这一局的终局（item 302）：{@code null} = 还没打完。 */
     private final SimEnding ending;
     private final List<Mission> missions;
+    private final Map<Integer, List<CityTrendDayRecord>> cityTrends;
 
     SimSnapshot(SandboxSim sim) {
         this.missions = sim.missions.latest();
+        this.cityTrends = sim.state.cityTrends.history();
         this.day = sim.state.day;
         this.size = sim.config.size();
         this.speed = sim.state.speed;
@@ -156,6 +160,11 @@ final class SimSnapshot implements SimView {
     @Override
     public List<Mission> missions(int polityId) {
         return missions.stream().filter(mission -> mission.polityId() == polityId).toList();
+    }
+
+    @Override
+    public List<CityTrend> cityTrends(int polityId) {
+        return CityTrendLedger.query(polityId, cities.values(), cityTrends);
     }
 
     @Override

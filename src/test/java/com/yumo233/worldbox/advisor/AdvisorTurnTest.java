@@ -14,12 +14,53 @@ class AdvisorTurnTest {
         var policy = com.yumo233.worldbox.sim.CityPolicy.fromIdOrDefault("expand");
         var now = new PlanConfirm.SetCityPolicy(List.of(1), policy, 0, 0);
         var later = new PlanConfirm.SetCityPolicy(List.of(1), policy, 25, 0);
-        assertNotNull(AdvisorTurn.timingProblem("马上改成扩张", later));
-        assertNotNull(AdvisorTurn.timingProblem("再过五天改成扩张", now));
-        assertNull(AdvisorTurn.timingProblem("再过五天改成扩张", later));
-        assertNotNull(AdvisorTurn.timingProblem("第27天改成扩张", later));
-        assertNotNull(AdvisorTurn.timingProblem("第25天兵够12人再改成扩张", later));
-        assertNull(AdvisorTurn.timingProblem("现在改成扩张", now));
+        var enough = new PlanConfirm.SetCityPolicy(List.of(1), policy, 0, 12);
+        var both = new PlanConfirm.SetCityPolicy(List.of(1), policy, 25, 12);
+        assertNull(AdvisorTurn.timingProblem("现在改成扩张", now, 20));
+        assertNotNull(AdvisorTurn.timingProblem("马上改成扩张", later, 20));
+        assertNotNull(AdvisorTurn.timingProblem("马上改成扩张", enough, 20));
+        assertNull(AdvisorTurn.timingProblem("第二十五日改成扩张", later, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第27天改成扩张", later, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第２５天改成扩张", both, 20));
+        assertNull(AdvisorTurn.timingProblem("等兵够十二名士兵再改成扩张", enough, 20));
+        assertNotNull(AdvisorTurn.timingProblem("等驻军至少有十三人再改成扩张", enough, 20));
+        assertNotNull(AdvisorTurn.timingProblem("等兵够12人再改成扩张", both, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第25天兵够12人再改成扩张", later, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第25天兵够12人再改成扩张", enough, 20));
+        assertNull(AdvisorTurn.timingProblem("等到第二十五天且城里兵力达到十二人再改成扩张", both, 20));
+        assertNull(AdvisorTurn.timingProblem("第25天且守军超过十一名时改成扩张", both, 20));
+        var larger = new PlanConfirm.SetCityPolicy(List.of(1), policy, 126, 120);
+        assertNull(AdvisorTurn.timingProblem("第一百二十五日之后且兵够一百二再改成扩张", larger, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第 2147483648 天改成扩张", later, 20));
+        assertNotNull(AdvisorTurn.timingProblem("第25天且兵够零人再改成扩张", later, 20));
+    }
+
+    @Test void relativeDatesUseTheDayThePlayerSpoke() {
+        var order = new PlanConfirm.OrderArmy(8, 22, 25, 0);
+        for (String words : List.of("再过五天让第8军进攻 #22", "五天后让第8军进攻 #22",
+                "过 ０５ 日再让第8军进攻 #22", "等五天才让第8军进攻 #22", "五天再让第8军进攻 #22")) {
+            assertNull(AdvisorTurn.timingProblem(words, order, 20), words);
+            assertNotNull(AdvisorTurn.timingProblem(words, order, 19), words);
+            assertNotNull(AdvisorTurn.timingProblem(words, order, -1), words);
+            assertNotNull(AdvisorTurn.timingProblem(words, new PlanConfirm.OrderArmy(8, 22, 0, 0), 20), words);
+        }
+        assertNull(AdvisorTurn.timingProblem("明天让第8军进攻 #22", order, 24));
+        assertNull(AdvisorTurn.timingProblem("后天让第8军进攻 #22", order, 23));
+        assertNull(AdvisorTurn.timingProblem("大后天让第8军进攻 #22", order, 22));
+        assertNotNull(AdvisorTurn.timingProblem("明天让第8军进攻 #22", order, Integer.MAX_VALUE));
+        assertEquals("让第8军进攻 #22", AdvisorTurn.withoutTiming("等到第二十五天且驻军达到十二人，再让第8军进攻 #22", 20));
+        assertEquals("第8军进攻 #22", AdvisorTurn.withoutTiming("第8军明天再进攻 #22", 24));
+    }
+
+    @Test void ambiguousTimingIsRejectedEvenWithAnOtherwiseMatchingField() {
+        var both = new PlanConfirm.OrderArmy(8, 22, 25, 12);
+        for (String words : List.of("第25天或兵够12人就进攻", "第25天或第26天进攻", "第25天之前进攻",
+                "第25天先征兵，再进攻", "第25天兵够了再进攻", "第25天兵够12到15人再进攻",
+                "第25天兵力达到12，等援军来了再进攻", "第25天兵够12人且驻军达到13人再进攻",
+                "最晚第25天且驻军达到12人再进攻", "第25天派至少12名士兵")) {
+            assertNotNull(AdvisorTurn.timingProblem(words, both, 20), words);
+        }
+        assertNotNull(AdvisorTurn.timingProblem("这城城策改成守城", new PlanConfirm.OrderArmy(8, 22, -1, 0), 20));
     }
 
     @Test void enforceUpperBoundOnlyForExplicitScenarios() {

@@ -186,7 +186,7 @@ class AdvisorToolSyncTest {
             AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY, AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY,
             AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.SEND_MAIL,
             AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES, AdvisorTools.SETTLE_AT_POSITION,
-            AdvisorTools.SETTLE_NEAR_WOODLAND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK);
+            AdvisorTools.SETTLE_NEAR_WOODLAND, AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.POLITY_ATTACK);
 
     private static SimSnapshot snapshot(int phase) {
         List<PolityInfo> polities = List.of(new PolityInfo(1, "我方", 0xFFFF0000, 1, 1, 10),

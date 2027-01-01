@@ -23,6 +23,9 @@ public interface SimView {
     /** 世界过了多少天（1 tick = 1 天）。开局是 0。 */
     long day();
 
+    /** 本国现有城市最近 30 个模拟日的账目，按采样当天的归属筛选。 */
+    default List<CityTrend> cityTrends(int polityId) { return List.of(); }
+
     /** 沙盘边长（格）。默认 1024。 */
     int size();
 

@@ -160,6 +160,13 @@ public final class CounselOrders {
         if (!question && CONFIRM.matcher(text).matches()) return new Result("", null, true);
         if (OPENING.matcher(text).matches()) return opening(context, requestSurvey);
         if (STATUS.matcher(text).matches()) return status(context);
+        if (text.matches("(?:军师[，,]?)?(?:首都|这座城|这城)?(?:缺粮|断粮|粮食不够|快没粮了?|粮仓见底)(?:了)?(?:怎么办|咋办|怎么解决|有什么办法)")) {
+            CityInfo town = text.contains("首都") && context.snapshot() != null && context.snapshot().polity(context.self()) != null
+                    ? context.snapshot().city(context.snapshot().polity(context.self()).capitalCityId()) : home(context);
+            if (town == null || town.polityId() != context.self()) return reply(unavailable(context));
+            return running(context) && shortOnFood(town) ? stabilize(town)
+                    : reply(cityFacts(town) + "。目前没有跌破开拓储粮线。可以查最近七天粮食收支，确认是否持续消耗库存。");
+        }
         if (STRATEGY.matcher(text).matches()) return strategy(context);
         if (CONFLICT.matcher(text).matches()) return reply(conflict(context));
         if (MINERAL.matcher(text).matches()) return mineral(context, false);
@@ -211,6 +218,21 @@ public final class CounselOrders {
         }
     }
 
+    private static Result stabilize(CityInfo city) {
+        String facts = cityFacts(city) + "。存粮低于开拓所需储备。";
+        if (CityPolicy.fromIdOrDefault(city.policy()) == CityPolicy.DEFEND)
+            return reply(facts + "已经在守城。问我“最近七天粮食收支”，先查本地产量能否养活现有人口。");
+        double base = city.population() * SimRules.FOOD_CONSUMPTION_PER_CAPITA;
+        int current = (int) Math.floor(base * SimRules.foodConsumptionMultiplier(CityPolicy.fromIdOrDefault(city.policy())));
+        int defend = (int) Math.floor(base * SimRules.foodConsumptionMultiplier(CityPolicy.DEFEND));
+        if (current <= defend) return reply(facts + "按现有人口，改守城也省不下整份口粮。先查最近七天粮食收支。");
+        String reason = facts + "建议暂改守城。按现有人口，日耗从 " + current + " 降到 " + defend
+                + "，每天可省 " + (current - defend) + " 粮。代价是暂停从本城开拓，恢复后要另行改策。"
+                + "若土地产粮仍不够，单靠守城也无法解决缺口。";
+        return proposed(reason, new Draft(cityName(city) + "守城节粮", reason, AiActionService.KIND_SET_CITY_POLICY,
+                List.of(CityPolicy.DEFEND.id(), Integer.toString(city.id())), false));
+    }
+
     private static Result opening(Context ctx, boolean requestSurvey) {
         var home = home(ctx);
         if (home == null) return reply(unavailable(ctx));
@@ -224,7 +246,8 @@ public final class CounselOrders {
             return proposed(detail, new Draft(title, detail, AiActionService.KIND_SET_CITY_POLICY,
                     List.of(CityPolicy.DEFEND.id(), Integer.toString(threatened.id())), false));
         }
-        if (shortOnFood(home) || home.population() < SimRules.EXPAND_MIN_POPULATION) {
+        if (shortOnFood(home)) return stabilize(home);
+        if (home.population() < SimRules.EXPAND_MIN_POPULATION) {
             String detail = cityFacts(home) + "。建议先稳住粮仓、发展人口，留住守军，等粮食和人口恢复再勘察。";
             return proposed(detail, development(ctx, home, DevelopmentFocus.POPULATION, detail, false));
         }
@@ -436,30 +459,11 @@ public final class CounselOrders {
     }
 
     private static Result status(Context ctx) {
-        CityInfo city = home(ctx);
-        if (city == null) return reply(unavailable(ctx));
-        SimSnapshot s = ctx.snapshot();
-        List<CityInfo> cities = s.cities().stream().filter(c -> c.polityId() == ctx.self()).toList();
-        long people = cities.stream().mapToLong(CityInfo::population).sum();
-        long food = cities.stream().mapToLong(CityInfo::food).sum();
-        long stationed = cities.stream().mapToLong(CityInfo::troops).sum();
-        long armies = s.armies().stream().filter(army -> army.polityId() == ctx.self()).count();
-        String overview = "第 " + s.day() + " 天，" + s.polity(ctx.self()).name() + "有 " + cities.size()
-                + " 座城、" + people + " 人、粮 " + food + "、城中守军 " + stationed + "，在外部队 " + armies + " 支。";
-        if (!ctx.missions().isEmpty()) overview += " " + missionList(ctx);
-        return reply(overview + " " + conflict(ctx));
+        return reply(StrategicBrief.recent(ctx));
     }
 
     private static Result strategy(Context ctx) {
-        CityInfo home = home(ctx);
-        if (home == null) return reply(unavailable(ctx));
-        if (!running(ctx)) return reply(cityFacts(home) + "。开始对局后再按当时的粮情和军情谋划。");
-        if (!ctx.alerts().isEmpty() || underWar(ctx)) return reply(conflict(ctx) + " 先保证城防和增援，再评估开拓方向。");
-        if (shortOnFood(home)) return reply(cityFacts(home) + "。先留人保粮，等存粮回到至少约 "
-                + SimRules.EXPAND_MIN_FOOD_DAYS + " 天的分城门槛，再核对派遣载粮。");
-        if (home.population() < SimRules.EXPAND_MIN_POPULATION) return reply(cityFacts(home)
-                + "。先发展人口，达到 " + SimRules.EXPAND_MIN_POPULATION + " 人时再复查开拓条件。");
-        return reply(cityFacts(home) + "。可先勘察东边或林地的城址与陆路，确认母城留得下口粮和守军后再派遣。");
+        return reply(StrategicBrief.priority(ctx));
     }
 
     private static String conflict(Context ctx) {

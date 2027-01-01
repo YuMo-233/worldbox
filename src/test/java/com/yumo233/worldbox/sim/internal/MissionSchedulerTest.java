@@ -56,7 +56,7 @@ class MissionSchedulerTest {
     void starvationIsVisibleWhileWaitingForPopulation() {
         sim.city(capital).food = 0;
         var m = sim.createMission(polity, Type.POPULATION_REVIEW, capital, -1, -1, 100);
-        assertTrue(m.report().contains("断粮"));
+        assertTrue(m.report().contains("粮仓见底"));
         assertEquals(State.ACTIVE, m.state());
         assertTrue(sim.armies().isEmpty());
     }

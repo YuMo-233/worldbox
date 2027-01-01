@@ -43,21 +43,17 @@ final class GrainRelief {
             return;
         }
 
-        // 旧档可能累欠数万口粮。第一轮先救只差几份就能脱离饥荒的城，不让巨额旧欠吞光运力。
+        // 口粮缺口小的城先补到零，余下的运力才补种粮。
         requests.sort(Comparator.comparingInt(DayLedger.Harvest::localFood).reversed()
                 .thenComparingInt(h -> h.city().id));
         for (var request : requests) {
-            if (request.city().food <= 0) {
-                long emergency = 1L - request.city().food;
-                if (emergency <= CityGrowth.seedReserve(request.city().population)
-                        && canSupply(request.city().polityId, emergency, convoys)) {
-                    supply(request, 1, convoys);
-                }
+            if (request.city().food < 0) {
+                supply(request, 0, convoys);
             }
         }
-        // 先帮已有正粮且当地收支能维持播种的城补种粮，这一组里受损城优先。
-        // 两轮合计每城至多领两天口粮。当天还能分出的粮再缓解长期欠粮。
-        requests.sort(Comparator.comparing((DayLedger.Harvest h) -> h.city().food <= 0 || h.foodBalance() < 0)
+        // 优先帮当地收支可维持播种的城补种粮，这一组里受损城优先。
+        // 两轮合计每城至多领两天口粮。
+        requests.sort(Comparator.comparing((DayLedger.Harvest h) -> h.foodBalance() < 0)
                 .thenComparing(h -> !hasWallDamage(h.city()))
                 .thenComparingDouble(h -> h.city().food / (double) h.city().population)
                 .thenComparingInt(h -> h.city().id));
@@ -77,18 +73,6 @@ final class GrainRelief {
             case DEFEND -> 2 * SimRules.START_FOOD_DAYS;
         };
         return keepDays + (harvest.atWar() ? SimRules.EXPAND_MIN_FOOD_DAYS : 0);
-    }
-
-    private static boolean canSupply(int polityId, long need, List<Convoy> convoys) {
-        for (Convoy convoy : convoys) {
-            if (convoy.donor.polityId == polityId) {
-                need -= convoy.remaining;
-                if (need <= 0) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private static void supply(DayLedger.Harvest request, long target, List<Convoy> convoys) {

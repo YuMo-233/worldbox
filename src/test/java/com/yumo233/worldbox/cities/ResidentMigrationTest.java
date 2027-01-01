@@ -27,10 +27,17 @@ class ResidentMigrationTest {
 
     @Test
     void chronicFamineMovesNamedCiviliansInsteadOfLosingThemAtHome() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimTerrain terrain = new SimTerrain() {
+            @Override
+            public boolean isSettleable(int x, int z) { return false; }
+
+            @Override
+            public double foodYield(int x, int z) { return x == 256 ? 0.60d : 1.0d; }
+        };
+        SandboxSim sim = new SandboxSim(SEED, SIZE, terrain);
         int kingdom = sim.foundPolity("河谷", 0xFF552211);
         City safe = town(sim, kingdom, 64, 100, 1500);
-        City source = town(sim, kingdom, 256, 150, -1500);
+        City source = town(sim, kingdom, 256, 700, 0);
         for (int day = 0; day < 4; day++) {
             sim.tick();
         }
@@ -44,9 +51,10 @@ class ResidentMigrationTest {
 
         sim.tick();
 
-        assertEquals(sourcePopulation - 2, source.population);
-        assertEquals(102, safe.population);
-        assertEquals(total, sim.residentCount());
+        int dailyLoss = sourcePopulation / SimRules.FAMINE_DIVISOR;
+        assertEquals(sourcePopulation - dailyLoss, source.population);
+        assertEquals(103, safe.population);
+        assertEquals(total - dailyLoss + 3, sim.residentCount());
         Resident relocated = sim.resident(resident.id);
         assertEquals(safe.id, relocated.cityId);
         assertEquals(resident.name, relocated.name);
@@ -56,7 +64,7 @@ class ResidentMigrationTest {
         assertEquals(1, sim.residentsOf(safe.id).stream().filter(r -> r.id == resident.id).count());
         assertTrue(sim.residentsOf(source.id).stream().noneMatch(r -> r.id == resident.id));
         assertEquals(1, relocations(sim).size());
-        assertArrayEquals(new Object[]{source.name, safe.name, 2}, relocations(sim).getFirst().params());
+        assertArrayEquals(new Object[]{source.name, safe.name, 3}, relocations(sim).getFirst().params());
     }
 
     @Test
