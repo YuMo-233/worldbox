@@ -91,6 +91,18 @@ public final class PlayerDiplomacy {
         return answers.isEmpty() ? "没有查到对应的盟约、附庸关系或发出的请求。" : String.join("", answers);
     }
 
+    static String job(String words) {
+        if (DECISION.matcher(words.strip()).matches()) return "接受结盟";
+        Order order = parse(words);
+        if (order == null) return "";
+        return switch (order.type()) {
+            case DECLARE -> "宣战";
+            case ALLIANCE -> "结盟";
+            case VASSAL -> "要求附庸";
+            case ATTACK -> "攻城";
+        };
+    }
+
     public static boolean needsConfirmation(String words) {
         Order order = parse(words);
         return order != null && (order.type() == Kind.DECLARE || order.type() == Kind.ATTACK);

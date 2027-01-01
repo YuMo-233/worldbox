@@ -20,7 +20,8 @@ final class AdvisorTurn {
 
     AdvisorTurn(PlanBinding.Scope scope, String words) {
         this.scope = scope;
-        this.mode = mode(words);
+        var intent = PlayerGoals.parse(words);
+        this.mode = intent == null ? mode(words) : Mode.ACT;
     }
 
     static Mode mode(String words) {

@@ -18,9 +18,24 @@ public final class FoodOrder {
                           java.lang.ref.WeakReference<ResidentWork> work, ResidentWork.HuntReceipt receipt) {}
     private static final java.util.Map<City, Report> recent = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
+    public static String recall(SimControl sim, City city) {
+        var last = recent.get(city);
+        if (last == null || last.owner != city.polityId) return "未安排新的出猎，本城没有可核对的派猎记录。";
+        var hunter = last.hunter.get();
+        var work = last.work.get();
+        if (last.receipt.delivered == 0 && !last.receipt.recalled && hunter != null && work != null) {
+            hunter.recallHunt(sim, city, work);
+        }
+        return report(city);
+    }
+
     public static String report(City city) {
         var last = recent.get(city);
         if (last == null || last.owner != city.polityId) return city.name + "这次进游戏后还没有可核对的派猎记录。";
+        if (last.receipt.interrupted) return "已停猎，回程中断，未确认到家。";
+        if (last.receipt.arrived) return "已召回，这次出猎的人已回到家。";
+        if (last.receipt.inTown) return "已停猎，确认人在城内，未确认到家。";
+        if (last.receipt.recalled) return "已停猎并通知回城，尚未确认到家。";
         if (last.receipt.delivered > 0) return city.name + "上次派人打猎，已打到猎物，实际入库 " + last.receipt.delivered + " 份粮。";
         var hunter = last.hunter.get();
         var work = last.work.get();
@@ -59,6 +74,12 @@ public final class FoodOrder {
     }
 
     private static String hunt(ServerLevel level, SimControl sim, City city, boolean relief) {
+        var last = recent.get(city);
+        if (last != null && last.owner == city.polityId) {
+            var hunter = last.hunter.get();
+            var work = last.work.get();
+            if (hunter != null && work != null && hunter.tracking(work)) return "本城已有一人出猎，未重复派人。";
+        }
         double range = city.territoryRadius() + ResidentWork.HUNT_SEARCH;
         var area = new AABB(city.x - range, level.getMinBuildHeight(), city.z - range,
                 city.x + range + 1, level.getMaxBuildHeight(), city.z + range + 1);

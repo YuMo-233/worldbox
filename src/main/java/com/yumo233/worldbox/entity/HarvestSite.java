@@ -144,6 +144,11 @@ public final class HarvestSite {
     }
 
     static TimberYield harvestNearbyTrees(ServerLevel level, SimView sim, City city, int radius, int limit, int space) {
+        return harvestNearbyTrees(level, sim, city, radius, limit, space, pos -> true);
+    }
+
+    static TimberYield harvestNearbyTrees(ServerLevel level, SimView sim, City city, int radius, int limit, int space,
+                                          java.util.function.Predicate<BlockPos> area) {
         Survey survey = new Survey(level, city, sim);
         List<City> neighbors = sim.cities().stream().filter(other -> other.id != city.id
                 && horizontalDistance(city.x, city.z, new BlockPos(other.x, 0, other.z))
@@ -151,7 +156,7 @@ public final class HarvestSite {
         int trees = 0;
         int wood = 0;
         for (BlockPos root : treeRoots(survey, city.x, city.z, radius).stream()
-                .filter(pos -> allowsTimber(city, neighbors, radius, pos))
+                .filter(area).filter(pos -> allowsTimber(city, neighbors, radius, pos))
                 .sorted(Comparator.comparingLong((BlockPos pos) -> distanceSquared(city, pos))
                         .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
                 .filter(pos -> rawLog(state(level, pos)) && survey.unclaimed(pos))
@@ -160,7 +165,7 @@ public final class HarvestSite {
             if (approach(level, root, root) == null) continue;
             List<BlockPos> logs = tree(survey, root);
             if (logs.isEmpty() || logs.size() > space - wood
-                    || !logs.stream().allMatch(pos -> allowsTimber(city, neighbors, radius, pos))) continue;
+                    || !logs.stream().allMatch(pos -> area.test(pos) && allowsTimber(city, neighbors, radius, pos))) continue;
             int removed = removeLogs(level, logs);
             wood += removed;
             if (removed == logs.size()) trees++;

@@ -158,12 +158,13 @@ public final class AdvisorClient {
         YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setStrictToolResults(true);
-        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.SET_CITY_POLICY,
+        com.yumo233.yumoai.core.YumoAiTools.setReceiptPolicy(Set.of(AdvisorTools.LOCAL_WORK, AdvisorTools.CITY_TREND, AdvisorTools.PREVIEW_COLONY, AdvisorTools.SET_CITY_POLICY,
                 AdvisorTools.SETTLE_AT_POSITION, AdvisorTools.SETTLE_NEAR_WOODLAND,
                 AdvisorTools.SCHEDULE_CITY_POLICY, AdvisorTools.SCHEDULE_ARMY, AdvisorTools.ORDER_ARMY, AdvisorTools.POLITY_ATTACK, AdvisorTools.SEND_MAIL),
                 (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
+        YumoAiUi.setImmediateTextHandler(AdvisorClient::reliefOrder);
         YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
         YumoAi.setToolObserver(new ApiToolObserver() {
             @Override
@@ -192,6 +193,8 @@ public final class AdvisorClient {
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
             case MOUNTED -> {
                 com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(CouncilHistory::discussion);
+                com.yumo233.yumoai.core.YumoAiTools.setSingleTurnTool(words -> selfPolityId > 0
+                        && PlayerGoals.usesModel(words) ? AdvisorTools.LOCAL_WORK : null);
                 com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(Set.of(AdvisorTools.QUERY_WORLD,
                         AdvisorTools.QUERY_POLITY, AdvisorTools.READ_MAIL, AdvisorTools.LIST_ALLIANCES,
                         AdvisorTools.PREVIEW_COLONY, AdvisorTools.CITY_TREND));
@@ -199,6 +202,7 @@ public final class AdvisorClient {
             }
             case UNMOUNTED -> {
                 com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(null);
+                com.yumo233.yumoai.core.YumoAiTools.setSingleTurnTool(null);
                 com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(Set.of());
                 PLANS.clear();
                 activePlanTurn = null;
@@ -218,6 +222,7 @@ public final class AdvisorClient {
         reportNewMail();
         trackThreats(snapshot, selfPolityId);
         CounselDesk.tick(snapshot, planScope());
+        ReliefBriefs.tick(planScope());
     }
 
     private static ReliefWatch relief = new ReliefWatch();
@@ -354,6 +359,11 @@ public final class AdvisorClient {
         String scenario = TurnBrief.scenario(question);
         if (!scenario.isEmpty()) return scenario;
         String world = AdvisorContext.build(snapshot, self, AdvisorClient::eventText);
+        if (snapshot != null && self > 0 && PlayerGoals.usesModel(question)) {
+            return world + "\n你是玩家的军师。本轮只看玩家最新一句，必须调用 local_work。独立选择 job，并在 reply 用一句话直接回应玩家的打算。"
+                    + "城名、人数、坐标由游戏按原话核验。要求对方称臣选择要求附庸，问猎人回来没有选查猎获，询问建城地点选查选址。"
+                    + "建议、否定和条件未满足只问计，不把提问当命令。不要宣称已完成，不许捏造条件，实际结果由游戏追加。";
+        }
         if (snapshot != null) {
             String brief = TurnBrief.describe(snapshot, self, question, SimClientState.selectedKind(), SimClientState.selectedId());
             world += "\n本轮实况（以此为准）" + brief
@@ -594,6 +604,42 @@ public final class AdvisorClient {
         CouncilPanel.showOrders();
     }
 
+    /** 先把原话交给服务端。模型只看事后回执，无法提交第二遍。 */
+    private static String reliefOrder(String words) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || !SandboxDimension.isSandbox(level) || !ReliefOrders.accepts(words)) return null;
+        var scope = planScope();
+        if (!scope.canIssueOrders()) return null;
+        int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
+        CounselDesk.cancelSurvey();
+        clearPendingOrder();
+        long sent = System.nanoTime();
+        int id = NEXT_ACTION_ID.getAndIncrement();
+        var args = List.of(Integer.toString(scope.round()), Integer.toString(scope.polityId()), Integer.toString(city), words);
+        var receipt = new CompletableFuture<AiActionResultPayload>();
+        WAITING.put(id, receipt);
+        YumoAiSession.history().addUser(words);
+        ReliefBriefs.started(scope, id);
+        receipt.orTimeout(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).whenComplete((result, error) ->
+                Minecraft.getInstance().execute(() -> {
+                    WAITING.remove(id);
+                    if (!scope.equals(planScope())) return;
+                    String outcome = error != null ? "未收到回执，结果未知。" : result.message();
+                    long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent);
+                    LOGGER.info("[worldbox] 内政回执 #{} 往返 {} ms：{}", id, ms, outcome);
+                    YumoAiSession.history().addAssistant("【实况】" + outcome);
+                    ReliefBriefs.received(scope, id, outcome);
+                    YumoAiUi.clearLocalStatus("正在核对安排…");
+                    YumoAiUi.refreshChat();
+                }));
+        try {
+            PacketDistributor.sendToServer(new AiActionPayload(id, ReliefOrders.KIND, args));
+        } catch (RuntimeException failure) {
+            receipt.complete(new AiActionResultPayload(id, false, "未发送成功，请检查连接。"));
+        }
+        return "正在核对安排…";
+    }
+
     /** 识别玩家原话中的发展指示和可直接展示确认卡的命令。 */
     private static String localOrder(String words) {
         var level = Minecraft.getInstance().level;
@@ -602,23 +648,10 @@ public final class AdvisorClient {
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         int self = resolveSelfPolity(snapshot);
         CounselDesk.cancelSurvey();
-        var goal = PlayerGoals.parse(words);
-        if (goal != null && snapshot != null && self > 0) {
-            var scope = planScope();
-            if (!scope.canIssueOrders() || self != scope.polityId()) return CounselDesk.explain(words, "王国已变，请重新下令。");
+        if (snapshot != null && self > 0 && PlayerGoals.usesModel(words)) {
+            // 只清掉旧计划，原话始终送给真实模型，不在这里代选动作或伪造回复。
             clearPendingOrder();
-            String label = goal == PlayerGoals.DIPLOMACY ? words.strip() : goal.label;
-            var spec = new PlanConfirm.Orders.Spec(PlayerGoals.ACTION, List.of(Integer.toString(scope.round()),
-                    Integer.toString(self), Integer.toString(city), words));
-            var orders = new PlanConfirm.Orders(List.of(spec), label);
-            if (goal != PlayerGoals.DIPLOMACY || !PlayerDiplomacy.needsConfirmation(words))
-                return executeLocal(words, orders);
-            ApiPlan plan = new ApiPlan();
-            plan.summary = label;
-            plan.risk = "可能引发战争。备战结束后还要复核兵力和留守。";
-            plan.steps.add(new ApiPlan.Step("确认后", label));
-            if (!showOrderPlan(plan, orders)) return CounselDesk.explain(words, "王国已变，未下令。");
-            return CounselDesk.explain(words, "你要“" + label + "”。这可能引发战争，还没下令。要执行请回复“确认”，或说“取消”。");
+            return null;
         }
         if (toolTurn != null && toolTurn.colonyBlocked && toolTurn.scope.equals(planScope())
                 && words.matches(".*(?:咋办|怎么办|咋整|怎么解决|还有什么办法|那该怎么|那我们怎么).*")) {
@@ -819,24 +852,27 @@ public final class AdvisorClient {
                     var spec = o.orders().getFirst();
                     if (PlayerGoals.ACTION.equals(spec.kind())) {
                         var context = activeArmyTurn;
+                        String words = activePlanTurn.userMessage();
                         String job = spec.args().getFirst();
-                        if (context == null || !PlayerGoals.jobs.contains(job)) {
-                            ready.complete(AdvisorTools.Result.blocked("没有可核对的城市和工作。"));
-                            return;
-                        }
-                        int self = scope.polityId();
-                        var city = context.snapshot().city(context.selectedCity());
-                        if (context.selectedCity() <= 0) {
-                            var homes = context.snapshot().cities().stream().filter(c -> c.polityId() == self).toList();
-                            if (homes.size() == 1) city = homes.getFirst();
-                        }
-                        if (city == null || city.polityId() != self) {
-                            ready.complete(AdvisorTools.Result.blocked("请选中要办事的本国城市。"));
+                        var goal = PlayerGoals.parse(words);
+                        if (context == null || goal == null || !job.equals(goal.allowedJob(words))) {
+                            ready.complete(AdvisorTools.Result.fail("这项安排和你的原话没有对上，还没派人或发信。"));
                             return;
                         }
                         var work = new PlanConfirm.Orders.Spec(PlayerGoals.ACTION, List.of(Integer.toString(scope.round()),
-                                Integer.toString(self), Integer.toString(city.id()), job));
-                        preparedAction = new PlanConfirm.Orders(List.of(work), "从" + city.name() + "安排" + job);
+                                Integer.toString(scope.polityId()), Integer.toString(context.selectedCity()), words));
+                        String label = job + " · " + words.strip();
+                        preparedAction = new PlanConfirm.Orders(List.of(work), label);
+                        if (turn.mode != AdvisorTurn.Mode.PLAN && !PlayerDiplomacy.needsConfirmation(words)) {
+                            if (!turn.claim(scope)) {
+                                ready.complete(AdvisorTools.Result.fail("本轮已经提交，未重复下令。"));
+                                return;
+                            }
+                            PLANS.clear();
+                            resetPlanStatus(null);
+                            sendDirect(PlanConfirm.commands(preparedAction).getFirst(), ready);
+                            return;
+                        }
                     }
                     if (AiActionService.KIND_SETTLE.equals(spec.kind()) || AiActionService.KIND_POLITY_ATTACK.equals(spec.kind())) {
                         try {
@@ -1122,10 +1158,19 @@ public final class AdvisorClient {
         }
 
         @Override
-        public AdvisorTools.Result localWork(String job) {
-            if (!chatDrafts || !PlayerGoals.jobs.contains(job)) return AdvisorTools.Result.blocked("请指定一件本城工作。");
-            return prepare(new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(
-                    PlayerGoals.ACTION, List.of(job))), job));
+        public AdvisorTools.Result localWork(String job, String say) {
+            if (!chatDrafts || !PlayerGoals.jobs.contains(job)) return AdvisorTools.Result.blocked("请指定一件事。");
+            LOGGER.info("[worldbox] 模型选择目标 {}，回复长度 {}", job, say.length());
+            String text = say.equals(AdvisorTurn.verifyUnconfirmed(say)) && !say.contains("local_work")
+                    ? AdvisorTools.shorten(say, 100) : "";
+            var outcome = prepare(new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(
+                    PlayerGoals.ACTION, List.of(job, text))), job));
+            if (outcome.confirmationPlan() != null) {
+                outcome.confirmationPlan().risk = text + " 确认后才提交，可能引发战争。";
+                return outcome;
+            }
+            if (!outcome.ok()) return outcome;
+            return AdvisorTools.Result.ok((text.isBlank() ? "" : text + "\n") + "实况：" + outcome.message());
         }
 
         @Override

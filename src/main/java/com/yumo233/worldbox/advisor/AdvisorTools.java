@@ -153,7 +153,7 @@ public final class AdvisorTools {
          */
         Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
 
-        default Result localWork(String job) { return Result.blocked("请在本局问策里安排本城工作。"); }
+        default Result localWork(String job, String say) { return Result.blocked("请在本局问策里安排本城工作。"); }
 
         /** 查询和派遣共用当前轮的林地勘察结果。 */
         default Result woodland(boolean dispatch) {
@@ -289,15 +289,16 @@ public final class AdvisorTools {
                             relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
                                     AdvisorToolArgs.coordinate(args, "z"), ""));
                         }),
-                new SimpleTool(LOCAL_WORK, "安排本城工作",
-                        "普通话要求本城伐木、打猎、增产、救荒、驻矿时优先用此项。无需开拓或改城策，交由玩家确认。",
-                        "{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"enum\":[\"伐木\",\"打猎\",\"种田\",\"救荒\",\"占矿\"]}},\"required\":[\"job\"],\"additionalProperties\":false}",
+                new SimpleTool(LOCAL_WORK, "办理玩家目标",
+                        "按玩家本轮原话只选一件事。砍树选伐木，增产选种田，断粮求救选救荒，建第二座城或外出安家选建城。查进展只用查询。",
+                        "{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"enum\":" + new com.google.gson.Gson().toJson(PlayerGoals.jobs)
+                                + "},\"reply\":{\"type\":\"string\",\"description\":\"用一句口语向玩家说明你准备怎么办。不能提前声称成功、虚构数字或先决条件。\"}},\"required\":[\"job\",\"reply\"],\"additionalProperties\":false}",
                         (args, reply) -> {
-                            var job = args.get("job");
-                            if (args.size() != 1 || job == null || !job.isJsonPrimitive()
-                                    || !job.getAsJsonPrimitive().isString() || !PlayerGoals.jobs.contains(job.getAsString()))
-                                throw new IllegalArgumentException("请只选一件本城能办的工作。");
-                            relay(reply, backend.localWork(job.getAsString()));
+                            String job = args.has("job") ? args.get("job").getAsString() : "";
+                            String say = args.has("reply") ? args.get("reply").getAsString().strip() : "";
+                            if (args.size() != 2 || !PlayerGoals.jobs.contains(job) || say.isBlank())
+                                throw new IllegalArgumentException("没有听清要办的事情，尚未下令。");
+                            relay(reply, backend.localWork(job, say), MAX_BULK_REPLY_CHARS);
                         }),
                 new SimpleTool(SETTLE_NEAR_WOODLAND, "林地附近开拓",
                         "仅限明确要求在林地附近建立新城。伐木、种田和打猎一律不能用它。"

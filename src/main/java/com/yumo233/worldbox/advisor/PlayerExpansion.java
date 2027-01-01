@@ -33,6 +33,18 @@ public final class PlayerExpansion {
             + "(?:竖着|纵坐标)?(?<z>" + COORD + ")[）)]?(?:的地方|那儿|那里|附近|这里)?"
             + "(?:开|建|建立|盖|造)(?:一)?(?:座|个)?新?(?:城|城镇|村|村子)(?:吧|一下)?[。！!]*");
 
+    // 检查玩家的建城意图，模型仍需独立选择行动。
+    private static final Pattern FOUNDING = Pattern.compile(
+            "(?:建|盖|开|造|建立)(?:起)?(?:咱们|我们|我国)?的?(?:第?[零一二两三四五六七八九十0-9]+)?(?:座|个)?(?:新|分)?(?:城|村)"
+            + "|新(?:城|村)(?:给)?(?:建|开|盖|造)起来|开拓队");
+    private static final Pattern GIVEN_POINT = Pattern.compile(
+            "[（(](?<x>" + COORD + ")[，,、/](?<z>" + COORD + ")[）)]");
+    private static final Pattern PICK_SITE = Pattern.compile(
+            "(?:你|自己|自行|帮我|替我|军师|自动|随便|派人)(?:去|来|帮我)?(?:选|挑|找|决定|定|安排)(?:一)?(?:个|块|处|座|好)?(?:合适的?|能住的?|适合的?)?(?:落点|位置|地|空地|城址|址|地点)");
+
+    static boolean founding(String text) { return FOUNDING.matcher(text).find(); }
+    private record Request(String mother, boolean farmland, String x, String z) {}
+
     private static final Pattern INQUIRY = Pattern.compile("[？?]|能不能|可不可以|能否|是否|怎么|[吗么][。！!]*$");
     private static final Pattern NEGATED = Pattern.compile("(?:别|不要|不用|不必|不想|暂不|莫|勿|禁止|取消)[^。！？!?；;]{0,26}(?:扩张|分城|新城|建城|开拓|占)");
     private static final Pattern CITY_NUMBER = Pattern.compile("(?:城市?|母城)[#＃]?([0-9]+)|([0-9]+)号(?:城市?|母城)");
@@ -45,19 +57,19 @@ public final class PlayerExpansion {
     }
 
     public static String run(SimControl sim, int self, String words, int selectedCityId) {
-        Matcher order = parse(words);
+        Request order = parse(words);
         if (order == null) throw new IllegalArgumentException("请直接说明要开新城，或要去占一块肥沃的地。");
         Polity owner = self > 0 ? sim.polity(self) : null;
         if (owner == null) throw new IllegalArgumentException("当前没有可由你下令的王国。请先加入有领地的王国。");
-        City mother = motherCity(sim, owner, order.group("mother"), selectedCityId);
+        City mother = motherCity(sim, owner, order.mother(), selectedCityId);
         if (mother == null || mother.polityId != self) {
             throw new IllegalArgumentException("请选一座本国城市作母城，或直接告诉我本国城号。");
         }
 
-        var located = order.pattern() == LOCATED;
+        boolean located = order.x() != null;
         com.yumo233.worldbox.sim.ColonyOrderResult result;
         if (located) {
-            int x = coordinate(order.group("x")), z = coordinate(order.group("z"));
+            int x = coordinate(order.x()), z = coordinate(order.z());
             var survey = sim.surveyColonySite(self, x, z);
             if (survey.candidates().isEmpty()) {
                 var nearby = sim.surveyColonyCandidates(self, mother.id, com.yumo233.worldbox.sim.ColonySurvey.Preference.ANY);
@@ -69,11 +81,11 @@ public final class PlayerExpansion {
                 throw new IllegalArgumentException("未派人。" + survey.reason() + "。" + next);
             }
             var proposed = survey.candidates().getFirst();
-            if ((order.group("mother") != null || selectedCityId > 0) && proposed.cityId() != mother.id)
+            if ((order.mother() != null || selectedCityId > 0) && proposed.cityId() != mother.id)
                 throw new IllegalArgumentException("这个落点会从" + proposed.cityName() + "派人，与你选择的母城不符。未派人。");
             result = sim.orderColony(self, x, z);
         } else {
-            boolean farmland = order.group("farmlandAfter") != null || order.group("farmlandFirst") != null;
+            boolean farmland = order.farmland();
             result = sim.orderPlayerExpansion(self, mother.id, farmland);
         }
         if (!result.success()) {
@@ -99,7 +111,7 @@ public final class PlayerExpansion {
         }
     }
 
-    private static Matcher parse(String words) {
+    private static Request parse(String words) {
         if (words == null) return null;
         String text = words.replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。！!]*$", "");
         text = text.replaceAll("[\\s　]", "");
@@ -108,9 +120,22 @@ public final class PlayerExpansion {
         if (AdvisorTurn.mode(text) != AdvisorTurn.Mode.ACT || RealmDirective.hasTiming(timing)
                 || INQUIRY.matcher(text).find() || NEGATED.matcher(text).find()) return null;
         var located = LOCATED.matcher(text);
-        if (located.matches()) return located;
+        if (located.matches()) return new Request(located.group("mother"), false, located.group("x"), located.group("z"));
         var match = ORDER.matcher(text);
-        return match.matches() ? match : null;
+        if (match.matches()) return new Request(match.group("mother"),
+                match.group("farmlandAfter") != null || match.group("farmlandFirst") != null, null, null);
+        if (!founding(text) || !text.matches(".*(?:我想|咱们想|我们想|我要|让|派|安排|去|帮我|请|自动选址|你来|你挑|你选).*")
+                || text.matches(".*(?:先看|先查|查一下|规划|预演|行不行|不|别|等|如果|假如|打算|建议|想问|想知道|合适吗|讨论|准备|还没|已经|之前|上次|条件|听说|希望|要是|发兵|驻守|巡逻|侦察|攻打|打猎|砍树|取消|改|出征|宣战|人数|多少|为何|为什么|哪里|怎样|能否|要不要|[？?]).*")) return null;
+        // 指明母城、特殊地形、人数或多个落点时不丢掉约束。
+        if (text.matches(".*(?:从|由|我选|林地|肥沃|森林|河边|水边|[0-9一二两三四五六七八九十百千]+[个位名]?(?:人|居民|百姓|士兵|粮)).*")) return null;
+        var point = GIVEN_POINT.matcher(text);
+        if (point.find()) {
+            if (!text.matches(".*(?:派人|派一批|让.{0,15}百姓|让.{0,15}居民|带着口粮|带上粮食|迁居).*")) return null;
+            var request = new Request(null, false, point.group("x"), point.group("z"));
+            return point.find() ? null : request;
+        }
+        if (!PICK_SITE.matcher(text).find() || text.matches(".*(?:坐标|地图|东|南|西|北|这里|那块|[0-9]).*")) return null;
+        return new Request(null, false, null, null);
     }
 
     private static City motherCity(SimControl sim, Polity owner, String source, int selectedCityId) {

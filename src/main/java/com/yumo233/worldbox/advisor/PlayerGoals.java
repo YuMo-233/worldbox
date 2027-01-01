@@ -16,7 +16,36 @@ enum PlayerGoals {
     EXPAND("派人安家"), DIPLOMACY("国事"), DIPLOMACY_REPORT("查外交进展"), HELP("眼下能做什么"), ADVICE("询问办法"), CLARIFY("核对意图");
 
     static final String ACTION = "player_goal";
-    static final java.util.Set<String> jobs = java.util.Set.of("伐木", "打猎", "种田", "救荒", "占矿");
+    static final java.util.List<String> jobs = List.of("伐木", "打猎", "种田", "救荒", "占矿", "建城", "结盟", "要求附庸",
+            "宣战", "攻城", "接受结盟", "查猎获", "查驻矿", "查外交", "查选址", "问计");
+
+    /** 只识别处理范围。模型看到同一份完整选择，原话单独用于校验授权。 */
+    static boolean usesModel(String words) {
+        if (words == null || words.isBlank() || words.length() > 256) return false;
+        return parse(words) != null || PlayerExpansion.founding(words) && !RealmDirective.hasTiming(words)
+                && !words.matches(".*(?:持续|委托|长期|自动开拓|往东|向东|林地|选中的点|标记点).*");
+    }
+
+    String allowedJob(String words) {
+        return switch (this) {
+            case WOOD -> "伐木";
+            case HUNT -> "打猎";
+            case FARM -> "种田";
+            case RELIEF -> "救荒";
+            case MINE -> "占矿";
+            case EXPAND -> "建城";
+            case DIPLOMACY -> PlayerDiplomacy.job(words);
+            case MINE_REPORT -> "查驻矿";
+            case HUNT_REPORT -> "查猎获";
+            case DIPLOMACY_REPORT -> "查外交";
+            case ADVICE -> siteQuestion(words) ? "查选址" : "问计";
+            case HELP, CLARIFY -> "问计";
+        };
+    }
+
+    private static boolean siteQuestion(String words) {
+        return words.matches(".*(?:选址|适合建|建.{0,6}(?:城|村)|开拓队|扩张|扩城|肥沃的地|哪.{0,6}新城).*");
+    }
     final String label;
     PlayerGoals(String label) { this.label = label; }
 
@@ -30,6 +59,8 @@ enum PlayerGoals {
     private static final Pattern REQUEST = Pattern.compile("请|帮|给我|替我|麻烦|让|叫|派|组织|现在|立刻|赶紧|快点|马上|去|我要|我想|多|把|安排|下令|先|来点|来些|来一|一下|一点|试试|吧|开工|准备点");
     private static final Pattern DISCUSS = Pattern.compile("如何|能做什么|有啥用|怎么办|怎么|哪里|哪儿|谁|为何|为什么|好不好|值不值|有多少|还有多少|有没有|啥时候|什么时候|行不行|怎么样|会不会|能不能|可以吗|会怎样|[?？吗]|建议|可行|好处|后果|原因|想知道|能做啥|成功了|砍了多少|能干什么|能干啥|干嘛");
 
+    static boolean mentionsWood(String words) { return WOODCUT.matcher(words).find(); }
+
     static PlayerGoals parse(String words) {
         if (words == null || words.isBlank() || words.length() > 256) return null;
         String s = compact(words);
@@ -40,6 +71,7 @@ enum PlayerGoals {
                 && s.matches(".*(?:[？?吗没]|没有|如何|怎样|进展|怎么样).*")) return DIPLOMACY_REPORT;
         boolean wood = WOODCUT.matcher(s).find(), hunt = GAME.matcher(s).find();
         boolean farm = CROPS.matcher(s).find(), mine = MINERAL.matcher(s).find();
+        if (s.matches(".*(?:猎人|派去打猎|上次出猎).*(?:这趟|上趟|带回了|打到啥|打着了|打到没|猎获多少).*")) return HUNT_REPORT;
         if (s.matches(".*(?:打猎|猎人|出猎|狩猎|上次派|猎物|猎到|带回肉|打到肉|猎获|打到羊).*(?:回来|入库|带回|结果|收获|进展|怎样|怎么样|多少|到没|了吗|了没|成功|有没有打到|了么).*")
                 && !s.matches(".*(?:派人|派几个|打几只|叫|劳烦|帮我|请你|帮咱|去一趟).*")) return HUNT_REPORT;
         if (s.matches(".*矿.*(?:归咱们|归我们|占住没|占下没|占到了|到了吗|守住了|到了没|驻守了吗|归谁|了吗|占好没).*")) return MINE_REPORT;
@@ -48,7 +80,7 @@ enum PlayerGoals {
         boolean rescue = HELP_ME.matcher(s).find() && s.matches(".*(?:粮|饿|饥|口饭|吃的|赈灾|救荒).*");
         boolean holds = HOLD.matcher(s).find() || LATER.matcher(s).find();
         if (!holds && PlayerExpansion.matches(words)) return EXPAND;
-        if (s.matches(".*(?:新城|新村|扩张|开拓队|扩城|肥沃的地).*") && !s.contains("城策")
+        if (siteQuestion(s) && !s.contains("城策")
                 && s.matches(".*(?:有没有|怎么|能不能|适合|该不该|能让|[?？吗]).*")) return ADVICE;
         if (!(wood || hunt || farm || mine || rescue)) {
             if (holds || AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT || RealmDirective.hasTiming(words)) return null;
@@ -124,7 +156,7 @@ enum PlayerGoals {
         if (c == null || c.polityId != self) c = sim.city(sim.polity(self).capitalCityId);
         if (c == null) return "还没有本国城市。";
         String stock = c.name + "有 " + c.population + " 人，存粮 " + AdvisorContext.foodAmount(c.food) + "，驻军 " + c.troops + " 人。";
-        if (words.matches(".*(?:新城|新村|开拓队|扩张|扩城|肥沃的地).*")) {
+        if (siteQuestion(words)) {
             var survey = sim.surveyColonyCandidates(self, c.id, com.yumo233.worldbox.sim.ColonySurvey.Preference.ANY);
             if (survey.candidates().isEmpty()) return stock + "还没查到合适的地方。" + survey.reason();
             var site = survey.candidates().getFirst();

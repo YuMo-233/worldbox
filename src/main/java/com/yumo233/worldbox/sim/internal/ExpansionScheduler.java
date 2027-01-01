@@ -334,6 +334,8 @@ final class ExpansionScheduler {
     }
 
     String orderBlocked(int polityId) {
+        Polity owner = state.polities.get(polityId);
+        if (owner != null && owner.expansionPaused) return "王国已暂停外出建城，须先恢复开拓";
         if (this.state.ending != null) {
             return "本局已经结束";
         }
@@ -680,6 +682,8 @@ final class ExpansionScheduler {
     }
 
     private String expansionBlocked(City city, int migrants, boolean playerOrdered) {
+        Polity owner = state.polities.get(city.polityId);
+        if (owner != null && owner.expansionPaused) return "王国已暂停外出建城，须先恢复开拓";
         if (!playerOrdered && !SimRules.allowsAutoExpand(city.policy)) {
             return "守城城策禁止分城";
         }

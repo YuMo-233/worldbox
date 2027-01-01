@@ -91,7 +91,14 @@ final class ResidentWork {
     }
 
     // 每次派猎的独立收据。不会把别的猎人或麦田的收成归给这次行动。
-    static final class HuntReceipt { int delivered; }
+    static final class HuntReceipt {
+        int delivered;
+        boolean recalled, arrived, inTown;
+        int cityId, owner;
+        SimControl.Point home;
+        long deadline;
+        boolean interrupted;
+    }
     final HuntReceipt receipt = new HuntReceipt();
     boolean hasHuntPrey() { return prey != null; }
 
