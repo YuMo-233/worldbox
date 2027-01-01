@@ -15,9 +15,11 @@ import com.yumo233.worldbox.game.GameState;
 import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.FieldOrder;
 import com.yumo233.worldbox.sim.MailStatus;
@@ -60,6 +62,11 @@ public final class AiActionService {
     public static final String KIND_FIELD_DISPATCH = "field_dispatch";
     public static final String KIND_FIELD_RECALL = "field_recall";
     public static final String KIND_FIELD_REPORT = "field_report";
+    public static final String KIND_BUILD_MINE = "build_mine";
+    public static final String KIND_OPEN_FIELD = "open_field";
+    public static final String QUERY_TRIAL = "query_trial";
+    public static final String KIND_WAIT_HUNT = "wait_hunt";
+    public static final String KIND_MANUAL_CIVIC = "manual_civic";
     /** 一句长线多步计划（2–4 步）。 */
     public static final String KIND_PLAN = "plan";
 
@@ -81,6 +88,7 @@ public final class AiActionService {
     static final String CANCEL_SCHEDULED = "cancel_scheduled_v1";
     public static final String DIRECT_ORDER = "direct_order_v1";
 
+    private static final int BOUND_SETTLEMENT_ARGS = 5;
     private static final int MAX_ORDER_ARGS = 66;
     private static final Map<Object, GuardScope> ORDER_SCOPES = new WeakHashMap<>();
 
@@ -91,7 +99,7 @@ public final class AiActionService {
         return switch (kind) {
             case KIND_SET_CITY_POLICY, KIND_DEVELOP_REALM, KIND_ORDER_ARMY, KIND_POLITY_ATTACK,
                     KIND_SEND_MAIL, KIND_RESPOND_MAIL, KIND_SETTLE, KIND_FIELD_DISPATCH, KIND_FIELD_RECALL,
-                    KIND_PLAN, PlayerGoals.ACTION -> true;
+                    KIND_PLAN, KIND_BUILD_MINE, KIND_OPEN_FIELD, PlayerGoals.ACTION -> true;
             default -> false;
         };
     }
@@ -169,7 +177,7 @@ public final class AiActionService {
                 return fail(actionId, "本局已结束，请重新下令。");
             }
             if (!trial && (isOrderEnvelope(payload.kind()) || CivicOrders.KIND.equals(payload.kind())
-                    || CivicOrders.STRUCTURED_KIND.equals(payload.kind()))) {
+                    || CivicOrders.STRUCTURED_KIND.equals(payload.kind()) || TrialServices.handles(payload.kind()))) {
                 return fail(actionId, "这类安排仅用于试玩对局。");
             }
             if (trial) {
@@ -197,8 +205,12 @@ public final class AiActionService {
                 String token = args.getFirst();
                 if (CANCEL_ORDER.equals(kind)) return guard.cancel(id, token, tick);
                 if (!withinRateLimit(server)) return rateLimited(id);
-                return guard.confirm(id, token, tick, order -> execute(server, sim, playerId, owner, round,
-                        withServerConfirmation(order)));
+                return guard.confirm(id, token, tick, order -> {
+                    if (TrialServices.handles(order.kind())) {
+                        return executeTrialService(server, sim, owner, round, order);
+                    }
+                    return execute(server, sim, playerId, owner, round, withServerConfirmation(order));
+                });
             }
             if (!withinRateLimit(server)) return rateLimited(id);
             if (CANCEL_SCHEDULED.equals(kind)) {
@@ -217,13 +229,14 @@ public final class AiActionService {
                 var order = new AiActionPayload(id, args.get(2), args.subList(3, args.size()));
                 if (PREPARE_ORDER.equals(kind)) {
                     if (!requiresTicket(order.kind())) return fail(id, "该指令无需确认单。");
-                    return guard.prepare(order, tick, orderWitness(sim, owner, round, order));
+                    return guard.prepare(order, tick, orderWitness(server, sim, owner, round, order));
                 }
                 if (requiresTicket(order.kind())) return fail(id, "请先生成确认单，再确认执行。");
                 if (!isCivic(order.kind()) && !isReadOnly(order.kind())) return fail(id, "不认识的动作。");
                 return execute(server, sim, playerId, owner, round, order);
             }
             if (requiresTicket(kind)) return fail(id, "请先生成确认单，再确认执行。");
+            if (CivicOrders.KIND.equals(kind)) return fail(id, "旧版民生指令已停用，请重新下令。");
             return execute(server, sim, playerId, owner, round, request);
         } catch (IllegalArgumentException e) {
             return fail(id, e.getMessage());
@@ -234,8 +247,13 @@ public final class AiActionService {
 
     private record PlanPart(String kind, List<String> args) {}
 
-    private static BooleanSupplier orderWitness(SimControl sim, int owner, int round, AiActionPayload order) {
+    private static BooleanSupplier orderWitness(MinecraftServer server, SimControl sim, int owner, int round,
+            AiActionPayload order) {
         var args = order.args();
+        if (TrialServices.handles(order.kind())) {
+            return TrialServices.constructionWitness(server.getLevel(SandboxDimension.KEY), sim, owner, round, order);
+        }
+        if (KIND_SETTLE.equals(order.kind())) return settlementWitness(sim, owner, args);
         if (KIND_PLAN.equals(order.kind())) {
             Plans.Start plan = Plans.decodePayload(args);
             var seen = new HashSet<PlanPart>();
@@ -265,16 +283,19 @@ public final class AiActionService {
     }
 
     private static boolean isCivic(String kind) {
-        return CivicOrders.KIND.equals(kind) || CivicOrders.STRUCTURED_KIND.equals(kind) || ReliefOrders.KIND.equals(kind);
+        return CivicOrders.STRUCTURED_KIND.equals(kind) || ReliefOrders.KIND.equals(kind)
+                || KIND_WAIT_HUNT.equals(kind) || KIND_MANUAL_CIVIC.equals(kind);
     }
 
     private static boolean isReadOnly(String kind) {
-        return QUERY_WOODLAND.equals(kind) || KIND_FIELD_REPORT.equals(kind);
+        return QUERY_WOODLAND.equals(kind) || KIND_FIELD_REPORT.equals(kind) || QUERY_TRIAL.equals(kind);
     }
 
     private static AiActionPayload withServerConfirmation(AiActionPayload order) {
         if (KIND_DEVELOP_REALM.equals(order.kind())) return order;
-        var confirmed = new ArrayList<>(order.args());
+        var args = order.args();
+        if (KIND_SETTLE.equals(order.kind()) && args.size() == BOUND_SETTLEMENT_ARGS) args = args.subList(0, 3);
+        var confirmed = new ArrayList<>(args);
         confirmed.add(CONFIRMED);
         return new AiActionPayload(order.actionId(), order.kind(), confirmed);
     }
@@ -282,6 +303,10 @@ public final class AiActionService {
     private static AiActionResultPayload execute(MinecraftServer server, SimControl sim, UUID playerId,
             int owner, int round, AiActionPayload payload) {
         String kind = payload.kind();
+        if (TrialServices.handles(kind)) {
+            if (requiresTicket(kind)) return fail(payload.actionId(), "请先生成确认单，再确认执行。");
+            return executeTrialService(server, sim, owner, round, payload);
+        }
         if (isCivic(kind) || PlayerGoals.ACTION.equals(kind)) {
             var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
             if (CivicOrders.STRUCTURED_KIND.equals(kind)) {
@@ -289,7 +314,6 @@ public final class AiActionService {
                 return new AiActionResultPayload(payload.actionId(), result.accepted(), result.message());
             }
             String text = switch (kind) {
-                case CivicOrders.KIND -> CivicOrders.run(level, sim, owner, round, payload.args());
                 case ReliefOrders.KIND -> ReliefOrders.run(level, sim, owner, round, payload.args());
                 case PlayerGoals.ACTION -> PlayerGoals.run(level, sim, owner, round, payload.args());
                 default -> throw new IllegalArgumentException("不认识的民生行动。");
@@ -297,6 +321,20 @@ public final class AiActionService {
             return ok(payload.actionId(), text);
         }
         return apply(sim, owner, playerId, payload, round);
+    }
+
+    private static AiActionResultPayload executeTrialService(MinecraftServer server, SimControl sim,
+            int owner, int round, AiActionPayload payload) {
+        var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+        var result = TrialServices.run(level, sim, owner, round, payload);
+        return trialReceipt(payload.actionId(), result.accepted(), result.message());
+    }
+
+    static AiActionResultPayload trialReceipt(int actionId, boolean accepted, String message) {
+        // The colony preview places its coordinates on the first line for the client to bind.
+        int limit = AiActionResultPayload.MAX_MESSAGE_CHARS;
+        String packetMessage = message.length() <= limit ? message : message.substring(0, limit - 1) + "…";
+        return new AiActionResultPayload(actionId, accepted, packetMessage);
     }
 
     private static AiActionResultPayload rateLimited(int actionId) {
@@ -473,6 +511,36 @@ public final class AiActionService {
     }
 
     private record Settlement(int x, int z, String name) {}
+
+    static BooleanSupplier settlementWitness(SimControl sim, int owner, List<String> args) {
+        var condition = PendingOrders.settlementCondition(args);
+        var plain = condition == null ? args : PendingOrders.argsWithoutCondition(args);
+        boolean bound = plain.size() == BOUND_SETTLEMENT_ARGS;
+        if (bound && condition != null) {
+            throw new IllegalArgumentException("带开拓勘察预览的确认单只能立即派遣，请去掉定时条件。");
+        }
+        Settlement order = parseSettlement(bound ? plain.subList(0, 3) : plain);
+        // Existing timed orders intentionally choose their mother city when the date arrives.
+        if (condition != null && !condition.none()) return () -> true;
+        var initial = settlementCandidate(sim, owner, order);
+        if (initial == null) throw new IllegalArgumentException("指定坐标当前无法原址开拓，请重新勘察。");
+        if (bound) {
+            Integer cityId = parseInt(plain.get(3));
+            City city = cityId != null && cityId > 0 ? sim.city(cityId) : null;
+            if (city == null || city.polityId != owner || city.id != initial.cityId()
+                    || !TrialFacts.query(null, sim, city, order.x(), order.z(), "auto").equals(plain.get(4))) {
+                throw new IllegalArgumentException("开拓预览上的母城或派遣条件已变，请重新勘察。");
+            }
+        }
+        return () -> initial.equals(settlementCandidate(sim, owner, order));
+    }
+
+    private static ColonySurvey.Candidate settlementCandidate(SimControl sim, int owner, Settlement order) {
+        var survey = sim.surveyColonySite(owner, order.x(), order.z());
+        if (survey.candidates().isEmpty()) return null;
+        var candidate = survey.candidates().getFirst();
+        return candidate.landing().x() == order.x() && candidate.landing().z() == order.z() ? candidate : null;
+    }
 
     private static Settlement parseSettlement(List<String> args) {
         if (args.size() < 2 || args.size() > 3) {

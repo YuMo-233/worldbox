@@ -5,7 +5,6 @@ import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -22,7 +21,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 /** 在客户端提交指令时，将玩家实际指明的地点固定为世界格。 */
 public final class CivicTarget {
     private static final long SELECTION_LIFETIME = TimeUnit.MINUTES.toNanos(2);
-    private static final Pattern COORDINATES = Pattern.compile("\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)");
     private static final Pattern POINT = Pattern.compile("点击|点过|点选|我点的|我点了|我点中|所点|刚点|选中的点");
     private static final Pattern HERE = Pattern.compile(
             "这里|这儿|这边|那里|那儿|那边|此处|该处|这块|那块|这片|那片|这个地方|那个地方|这个位置|那个位置"
@@ -38,6 +36,7 @@ public final class CivicTarget {
         if (removedSelection(text)) {
             throw new IllegalArgumentException("圈地功能已取消，请在地图上点选地面，或拍下目标格。");
         }
+        text = PlayerGoals.CITY_REFERENCE.matcher(text).replaceAll("");
         String source = requestedSource(text);
         boolean hasPhotos = photos != null && !photos.isEmpty();
         boolean here = HERE.matcher(text).find();
@@ -72,7 +71,7 @@ public final class CivicTarget {
     }
 
     private static String requestedSource(String text) {
-        boolean coordinates = COORDINATES.matcher(text).find();
+        boolean coordinates = CivicOrders.explicitPoint(text).find();
         boolean point = POINT.matcher(text).find();
         boolean photo = CivicOrders.mentionsPhoto(text);
         if ((coordinates ? 1 : 0) + (point ? 1 : 0) + (photo ? 1 : 0) > 1) {
@@ -83,13 +82,13 @@ public final class CivicTarget {
     }
 
     private static CivicArea coordinates(String text, int size) {
-        Matcher match = COORDINATES.matcher(text);
+        var match = CivicOrders.explicitPoint(text);
         if (!match.find()) return null;
         int x;
         int z;
         try {
-            x = Integer.parseInt(match.group(1));
-            z = Integer.parseInt(match.group(2));
+            x = CivicOrders.pointCoordinate(match, 0);
+            z = CivicOrders.pointCoordinate(match, 1);
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("坐标超出了沙盘范围，请重新标点。");
         }

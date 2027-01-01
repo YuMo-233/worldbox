@@ -135,6 +135,7 @@ public final class CityBuilder {
         boolean active = state.forcedActive || !sandbox.players().isEmpty() || runningTrial(server, sim);
         // 独立存档保留城建。重连前的空服帧不能先拆掉玩家脚下的路。
         if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) {
+            if (physicalTrial(sim)) MineWorks.pause((SimControl) sim);
             ConstructionCrew.finishTick(sandbox, false);
             state.growth.retain(player -> canReceiveGrowth(sandbox, player));
             return;
@@ -305,6 +306,10 @@ public final class CityBuilder {
     private static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim, State state, boolean deferHouses) {
         ensurePlateHooked();
         Stats stats = tickCore(server, sandbox, sim, state, deferHouses);
+        if (deferHouses && physicalTrial(sim)) {
+            if (runningTrial(server, sim)) MineWorks.tick(sandbox, (SimControl) sim);
+            else MineWorks.pause((SimControl) sim);
+        }
         if (deferHouses) ConstructionCrew.finishTick(sandbox, sim != null && sim.speed() > 0);
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
         // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。

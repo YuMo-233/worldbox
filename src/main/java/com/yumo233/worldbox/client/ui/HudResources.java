@@ -72,7 +72,7 @@ public final class HudResources {
      */
     // Item 384 Phase C 没改 HUD 页面，但 Phase B 之后的行号/指纹口径照规矩再升一版，防旧包串页。
     // Item 416 改了王座栏与联盟图例的页面 / 样式，按 Item 366 的规矩手工升一版，防旧包串页。
-    public static final String UI_VERSION = "38";
+    public static final String UI_VERSION = "39";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -87,6 +87,8 @@ public final class HudResources {
             "setup.html",
             "diplomacy.html",
             "trial.html",
+            "trial-orders.html",
+            "trial-orders.css",
             // Item 200：上帝面板（沙盘里有权限时常驻显示）
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）

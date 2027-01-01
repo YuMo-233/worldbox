@@ -437,6 +437,7 @@ public final class SandboxSim implements SimView, SimControl {
         }
         List<Integer> goneCities = new ArrayList<>(polity.cityIds);
         for (int cityId : goneCities) {
+            civic().retireCity(cityId, "王国不再拥有这座城市。");
             this.state.cities.remove(cityId);
             this.state.life.removeCity(cityId);
             this.state.residentsByCity.remove(cityId);

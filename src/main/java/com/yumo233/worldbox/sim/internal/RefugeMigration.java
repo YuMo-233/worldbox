@@ -323,6 +323,7 @@ final class RefugeMigration {
                 Integer.MIN_VALUE, Integer.MAX_VALUE);
         sim.addManpowerDebt(to.id, sim.manpowerDebtOf(from.id));
         owner.cityIds.remove(from.id);
+        sim.civic().retireCity(from.id, "原城已合并，矿场停工。");
         sim.state.cities.remove(from.id);
         sim.state.residentsByCity.remove(from.id);
         sim.state.lastExpandDay.remove(from.id);

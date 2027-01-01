@@ -25,12 +25,21 @@ final class RealmDevelopment {
             + "\s*吧?[。！!]*");
     private static final Pattern WHOLE_REALM = Pattern.compile(
             "(?:全国|全境|全王国|本国|本王国|我国|我的王国|我们王国|咱们王国)(?:所有城(?:市)?|各城|全境)?|所有(?:本国)?城(?:市)?");
+    private static final Pattern TRIAL_FOCUS = Pattern.compile(
+            "(?:(?:请|麻烦你?|帮我|替我|先|现在)\\s*)*(?:把|将)?\\s*"
+            + "(?<target>[^,、。；;！!？?:\\r\\n]{0,128}?)\\s*"
+            + "(?:的)?(?:城策|政策|发展方向|发展重点|发展策略)\\s*"
+            + "(?:改|调|设|切换)(?:成|为|到)?\\s*(?<focus>科研|科技|人口|均衡(?:发展)?)");
     private static final Pattern POINTING = Pattern.compile(
             "这里|此城|这城|这座城|这个城|这座城市|当前城(?:市)?|选中(?:的)?城(?:市)?|已选城(?:市)?");
     private static final Pattern CITY_ID = Pattern.compile(
             "(?:城(?:市)?\s*[#＃]?\s*|[#＃]\s*)([0-9]+)|([0-9]+)\s*号城(?:市)?");
 
     record Directive(DevelopmentFocus focus, String target) {
+        boolean explicitlyWholeRealm(String kingdomName) {
+            return WHOLE_REALM.matcher(target).matches() || !target.isEmpty() && target.equals(kingdomName);
+        }
+
         List<String> args(SimSnapshot snapshot, int self, int selectedCity, int round) {
             if (snapshot == null || snapshot.phase() != SimSnapshot.PHASE_RUNNING) {
                 throw new IllegalArgumentException("请先开始对局。");
@@ -42,7 +51,7 @@ final class RealmDevelopment {
         }
 
         private int cityTarget(SimSnapshot snapshot, SimSnapshot.PolityInfo kingdom, int selectedCity) {
-            if (target.isEmpty() || WHOLE_REALM.matcher(target).matches() || target.equals(kingdom.name())) return 0;
+            if (target.isEmpty() || explicitlyWholeRealm(kingdom.name())) return 0;
             SimSnapshot.CityInfo city;
             var number = CITY_ID.matcher(target);
             if (POINTING.matcher(target).matches()) {
@@ -93,5 +102,21 @@ final class RealmDevelopment {
         DevelopmentFocus directed = focus == null ? DevelopmentFocus.BALANCED
                 : "人口".equals(focus) ? DevelopmentFocus.POPULATION : DevelopmentFocus.RESEARCH;
         return new Directive(directed, target);
+    }
+
+    static Directive parseTrial(String order) {
+        var legacy = parse(order);
+        if (legacy != null) return legacy;
+        if (RealmDirective.isConsultation(order) || NOT_AN_ORDER.matcher(order).find()) return null;
+        var match = TRIAL_FOCUS.matcher(order);
+        if (!match.matches()) return null;
+        String target = match.group("target").strip();
+        if (isDevelopmentTopic(target)) return null;
+        var focus = switch (match.group("focus")) {
+            case "科研", "科技" -> DevelopmentFocus.RESEARCH;
+            case "人口" -> DevelopmentFocus.POPULATION;
+            default -> DevelopmentFocus.BALANCED;
+        };
+        return new Directive(focus, target);
     }
 }

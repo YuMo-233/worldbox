@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 import com.yumo233.worldbox.advisor.AdvisorDispatch.Turn;
 import com.yumo233.worldbox.client.ui.LandInspection;
 import com.yumo233.worldbox.net.CityTrendPayload;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.sim.CityTrend;
 import com.yumo233.worldbox.sim.SimRules;
@@ -15,7 +16,8 @@ import com.yumo233.yumoai.core.YumoAiHistory;
 /** 千问只读的对话上下文。旧消息帮助理解追问，不能成为新一轮的命令或目标。 */
 final class TrialDialogue {
     static final String ROLE = "你是国王身边的军师。对国王最后一句话直接作答，像当面交谈，限两句、约六十字。"
-            + "只答所问。仅在玩家想听建议时给一条建议并说明理由。别复读上轮建议，别念报表，不要虚构短缺。"
+            + "先说与问题最相关、已核实的事实。只在玩家想听建议时给一条有依据的建议。少报数字，别复读旧建议。"
+            + "资料只够回答一部分时，先回答已核实的部分，再说还缺什么。别用笼统的拒绝代替解释。"
             + "玩家提出假设时按对应试算解释，只答假设。不要把试算当实况，也不要把上个问题的假设套用到新问题。"
             + "旧对话只用来听懂追问。以最新账本为准，照抄已算好的数值，数值用阿拉伯数字。不写算式，不猜测产量、日期、住宅多少和居民心事。"
             + "只建议本局已有的做法。你只负责解释，操作进度以游戏凭据为准。历史结果与当前请求分开，别把查询理解成撤回或否认旧命令。"
@@ -25,8 +27,16 @@ final class TrialDialogue {
             + "([0-9]{1,9}|[零〇一二两三四五六七八九十百千万]{1,12})(?:份|单位|个)?粮");
     private static final Pattern TOTAL = Pattern.compile("库存总量([0-9]+)");
     private static final Pattern RESERVE = Pattern.compile("留种需要([0-9]+)粮");
+    private static final Pattern DAILY_NEED = Pattern.compile("每日消耗([0-9]+)");
+    private static final Pattern BEFORE_SETTLEMENT = Pattern.compile("至少有([0-9]+)粮才能在扣掉口粮后仍够留种");
     private static final Pattern STATED_RESERVE = Pattern.compile("留种(?:线|标准|门槛)(?:为|是|要|需|需要|共)?([0-9]+)");
-    private static final Pattern STOCK = Pattern.compile("(?:存粮|粮食库存|库存总量|库存|现有粮食|现存粮食)(?:还剩下|还剩|尚余|尚有|为|有|剩下|共计|共)?([0-9]+)");
+    private static final Pattern STOCK = Pattern.compile("(?:存粮|粮食库存|库存总量|库存|现有粮食|现存粮食)(?:还剩下|还剩|尚余|尚有|为|是|有|剩下|共计|共)?([0-9]+)");
+    private static final Pattern STATED_DAILY_NEED = Pattern.compile("(?:每日|每天|一日|一天)(?:要|会|得|预计|实际|应)?(?:消耗|耗粮|吃掉|吃|用|扣掉|扣|需)(?:粮食|口粮)?([0-9]+)");
+    private static final Pattern STATED_BEFORE_SETTLEMENT = Pattern.compile("(?:日结前|结算前|扣(?:掉|除)?口粮前|吃饭前)[^，。；]{0,12}?(?:至少|需要|须|要有)(?:有)?([0-9]+)(?:份|单位)?粮[^。；]{0,24}?留种");
+    private static final Pattern REFUSAL = Pattern.compile("^(?:抱歉[，。]?)?(?:这次我没核对清楚|我现在没法回答这句|我无法回答(?:这个|您的|你的)问题|我暂时不能给你可靠的判断)[。！…]*$");
+    private static final Pattern INVENTED_RESEARCH = Pattern.compile("(?:解锁|建造|建成|升级|建起).{0,8}(?:科技树|研究院|研究所|实验室)|(?:研究|科技|科研).{0,12}(?:增加|提升|提高|翻倍).{0,6}(?:实体|实际|田里|农田|麦田|小麦)(?:的)?(?:粮产|产量|收成)");
+    private static final Pattern INVENTED_MINE = Pattern.compile("(?:建立|搭建|建造|修建|兴建|配建|修筑|建起|建座|解锁|配套).{0,8}(?:冶炼厂|选矿厂|矿井|矿仓|矿脉建筑)|(?:矿点|矿脉|矿场).{0,8}(?:自动产粮|适合开田|适合种麦|先开田)");
+    private static final Pattern INSTANT_SOWING = Pattern.compile("(?:播种|补种|种麦|种小麦|耕种|开田|扩田).{0,14}(?:立刻|立即|马上|当场|直接).{0,5}(?:补粮|产粮|收粮|入库|增加存粮|增加库存|补充粮食|缓解断粮)");
 
     private TrialDialogue() {}
 
@@ -77,6 +87,81 @@ final class TrialDialogue {
             context.append("\n取景格不明确，只能据图观察。不要猜坐标或保证可以施工。");
         }
         return context.toString();
+    }
+
+    /** topic 由调用方传入。本方法只提供该专题的证据。 */
+    static String state(Turn turn, String topic) {
+        if (topic == null || topic.isBlank()) return state(turn);
+        SimSnapshot snapshot = turn.snapshot();
+        if (snapshot == null) return "暂时没有对局快照。";
+        int self = turn.scope().polityId();
+        var focus = snapshot.city(turn.binding().cityId());
+        var own = focus != null && focus.polityId() == self ? focus : null;
+        return switch (topic) {
+            case "research" -> research(snapshot, own);
+            case "colony" -> "开拓要核对母城人口、留粮、队伍带粮和留守兵力，并勘察城址与陆路。勘察或拟单不代表已经派队。";
+            case "auto" -> (own == null ? "" : own.name() + "当前城策为" + AdvisorContext.policyOf(own).displayName() + "。")
+                    + "试玩本国城市处于扩张城策时，居民才可能在有安全落点、满足供给和留守等条件时自发迁居。"
+                    + "全国暂停开拓会阻止新队出发，已在路上的开拓队需另查。全国开关状态以专项查询为准。";
+            case "mine" -> mine(snapshot, own, turn);
+            case "work", "civic" -> "民生工单以现场核验和回执为准。登记是排队，居民带货返城后才算入库。"
+                    + "收熟麦可获粮，补种和扩田要等小麦成熟。采矿、砍树与农田工单各自核实。";
+            case "hunt" -> "打猎以可到达的猎物和实际返城入库为准。队伍去向、是否停猎及收获数量只看狩猎专查。";
+            case "priority" -> "优先按专项查询中的实际风险说一件当前最值得处理的事。建议要对应已核实的风险。";
+            case "supply", "food", "city" -> focus == null ? "尚未确定要查哪座城。" : city(focus);
+            case "clock" -> "第" + snapshot.day() + "天。" + clock(snapshot.speed());
+            case "woodland" -> "林地和可建落点以专项勘察为准。勘察结果不代表已经派队。";
+            default -> "";
+        };
+    }
+
+    private static String research(SimSnapshot snapshot, CityInfo own) {
+        String current = own == null ? "" : own.name() + "当前科技点" + own.tech() + "。" + ores(snapshot, own);
+        return current + "科技按日结积累。选择科技方向后，满足条件时可用留种以外的余粮额外研究。"
+                + "常规研究可消耗钻石，或配对消耗煤与铁来加点。封顶后停止消耗研究矿材。"
+                + "本局可查科技点，资料没有可选科技树或研究建筑，也不能保证实体农田增产。";
+    }
+
+    private static String mine(SimSnapshot snapshot, CityInfo own, Turn turn) {
+        var area = turn.area();
+        String target = area != null && area.point() ? "本轮标点为（" + area.x0() + "，" + area.z0()
+                + "），能否开采须由服务端核实现场矿物和通路。" : "是否找到可采矿点以服务端勘察为准。";
+        return target + (own == null ? "" : ores(snapshot, own)) + "矿点只讨论矿物和采矿条件。"
+                + "采出的矿材要由工人送回后才入库。矿点本身不能证明此处已有矿场或能施工。";
+    }
+
+    private static String ores(SimSnapshot snapshot, CityInfo own) {
+        var stock = snapshot.selectedCityStock(own.id());
+        return stock == null ? "" : own.name() + "现有煤" + stock.coal() + "、铁" + stock.iron()
+                + "、钻石" + stock.diamond() + "。";
+    }
+
+    /** 模型复核失败时只用本轮专查，保留服务端原句与口径。 */
+    static String fallback(String topic, String facts) {
+        StringBuilder answer = new StringBuilder();
+        if (facts != null) {
+            int count = 0;
+            String[] lines = facts.strip().split("(?<=[。！？])\\s*|\\R+");
+            for (String line : lines) {
+                String sentence = line.strip();
+                if (sentence.isEmpty()) continue;
+                if (answer.length() + sentence.length() > 135) break;
+                answer.append(sentence);
+                if (!sentence.matches("(?s).*[。！？]$")) answer.append("。");
+                if (++count == 2 || answer.length() >= 65) break;
+            }
+        }
+        if (!answer.isEmpty()) return answer.toString();
+        String subject = switch (topic == null ? "" : topic) {
+            case "research" -> "科研进度";
+            case "colony", "auto" -> "开拓情况";
+            case "mine" -> "矿点情况";
+            case "work", "civic" -> "民生工单";
+            case "hunt" -> "狩猎情况";
+            case "priority" -> "当前最紧急的事";
+            default -> "你问的情况";
+        };
+        return "这次还没查到" + subject + "。";
     }
 
     private static int dailyNeed(CityInfo c) {
@@ -195,6 +280,8 @@ final class TrialDialogue {
     static String correction(String evidence, String text, boolean verifiedReceipt) {
         if (text.isBlank()) return "请完整回答玩家的问题。";
         String plain = text.replaceAll("[\\s*`_#]", "");
+        if (REFUSAL.matcher(plain).matches() && !evidence.isBlank())
+            return "请先回答与问题相关的已核实部分，再具体说明哪项事实缺失。";
         if (plain.contains("【实况】") || plain.contains("资料明确") || plain.contains("资料不足就") || plain.length() > 135)
             return "请省去多余解释，用聊天口吻只答最后的问题，限两句话。";
         if (evidence.contains("下次收获时间和数量未知") && plain.matches("(?s).*(?:足以支撑到下次|能撑到下次|肯定赶得上|是赶得上|收成来得及|保证赶上).*"))
@@ -211,20 +298,24 @@ final class TrialDialogue {
             return "留种不足不等于断粮。只有口粮未能供足才是断粮。";
         if (plain.contains("卡在") || plain.contains("涨不上去") || plain.contains("幸福停滞"))
             return "只有当前幸福值，看不出是否停滞。请只说当前情况和影响幸福的因素。";
+        if (positiveClaim(plain, INVENTED_RESEARCH))
+            return "只解释已有的科技积累和研究材料。没有依据声称解锁科技树、研究建筑或提高实体田地产量。";
+        if (positiveClaim(plain, INVENTED_MINE))
+            return "请按矿物和通路的专项查询回答。地面矿脉不能证明有矿场，也不能据此建议开田。";
+        if (positiveClaim(plain, INSTANT_SOWING))
+            return "补种和扩田都要等成熟再收割。可收熟麦或打猎，是否入库以游戏为准。";
+        if (evidence.contains("矿点只讨论矿物") && plain.matches("(?s).*(?:可以|适合|建议|先|优先).{0,8}(?:开田|扩田|种麦|种小麦).*"))
+            return "玩家问的是矿点。只回答已核实的矿物、通路和开采条件。";
         if (evidence.contains("住房数量未知") && plain.matches(".*(?:无房|没有房|没房住|无处安身|休整人口|(?:盖房|住宅|房子|住房|扩田).{0,26}(?<!不)(?:直接)?(?:提升|增加|提高).{0,8}幸福).*"))
             return "户数和住房情况未知。住房不能直接增加幸福，幸福取决于口粮、交战和肥力上限。";
-        var threshold = STATED_RESERVE.matcher(plain);
-        if (threshold.find()) {
-            var lines = RESERVE.matcher(evidence).results().map(m -> m.group(1)).distinct().toList();
-            if (lines.size() == 1 && !lines.getFirst().equals(threshold.group(1)))
-                return "留种线是扣过口粮后需保留的" + lines.getFirst() + "粮。别把吃饭前的总量叫做留种线。";
-        }
-        var stock = STOCK.matcher(plain);
-        while (stock.find()) {
-            var values = TOTAL.matcher(evidence).results().map(m -> m.group(1)).distinct().toList();
-            if (values.size() == 1 && !values.getFirst().equals(stock.group(1)))
-                return "库存总数是" + values.getFirst() + "，请用这个数，留种线不会扣减库存。";
-        }
+        String reserve = mismatchedNumber(RESERVE, evidence, STATED_RESERVE.matcher(plain));
+        if (reserve != null) return "留种线是扣过口粮后需保留的" + reserve + "粮。";
+        String stock = mismatchedNumber(TOTAL, evidence, STOCK.matcher(plain));
+        if (stock != null) return "实际库存是" + stock + "粮。留种线不会扣减库存。";
+        String dailyNeed = mismatchedNumber(DAILY_NEED, evidence, STATED_DAILY_NEED.matcher(plain));
+        if (dailyNeed != null) return "当前日耗是" + dailyNeed + "粮。试算时按试算给出的日耗作答。";
+        String beforeSettlement = mismatchedNumber(BEFORE_SETTLEMENT, evidence, STATED_BEFORE_SETTLEMENT.matcher(plain));
+        if (beforeSettlement != null) return "在没有其他收支的情况下，日结前要有" + beforeSettlement + "粮才能在扣过口粮后仍够留种。";
         if (!verifiedReceipt && (!AdvisorTurn.verifyUnconfirmed(plain).equals(plain) || CLAIM.matcher(plain).find()))
             return "刚才的写法误称操作已确认或已执行。只能依据游戏凭据说明进度，不要承诺执行。";
         if (evidence.contains("粮食项幸福不变") && java.util.Arrays.stream(plain.split("[，。！？,]"))
@@ -238,6 +329,23 @@ final class TrialDialogue {
         if (NUMBER.matcher(text).results().anyMatch(n -> !known.contains(n.group())))
             return "别写算式或新数字。假设题请直接说明是否够用及原因，不复述假设数字或差额。";
         return "";
+    }
+
+    private static boolean positiveClaim(String text, Pattern pattern) {
+        var claims = pattern.matcher(text);
+        while (claims.find()) {
+            String prefix = text.substring(Math.max(0, claims.start() - 8), claims.start());
+            if (!prefix.matches(".*(?:不|未|没|无)(?:能|会|可以|支持|存在|建议|法|有)?$")
+                    && !claims.group().matches(".*(?:不会|不能|无法|不一定|不可能|无需|没有).*")) return true;
+        }
+        return false;
+    }
+
+    private static String mismatchedNumber(Pattern fact, String evidence, java.util.regex.Matcher stated) {
+        var values = fact.matcher(evidence).results().map(m -> m.group(1)).distinct().toList();
+        if (values.size() == 1 && stated.results().anyMatch(m -> !values.getFirst().equals(m.group(1))))
+            return values.getFirst();
+        return null;
     }
 
     static boolean grounded(String evidence, String text) {

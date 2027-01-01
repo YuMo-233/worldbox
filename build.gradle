@@ -252,7 +252,7 @@ dependencies.registerTransform(StableAiJar) {
     from.attribute(stableAi, "jar")
     to.attribute(stableAi, "worldbox-stable-ai")
 }
-def aiCoordinate = "com.yumo233:yumoai:1.2.9"
+def aiCoordinate = "com.yumo233:yumoai:1.2.10"
 def aiSource = configurations.detachedConfiguration(dependencies.create(aiCoordinate))
 aiSource.transitive = false
 def aiRuntime = aiSource.incoming.artifactView {
@@ -412,7 +412,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 sourceSets.main.resources.srcDir generateModMetadata
 // 自治长测独立选择，复用空场地，不随常规游戏测试启动。
 tasks.named('processResources') {
-    ['trial_life', 'trial_mine'].each { suite ->
+    ['trial_life', 'trial_mine', 'trial_mine_works'].each { suite ->
         from('src/main/resources/data/worldbox/structure/empty.nbt') {
             into "data/${suite}/structure"
         }

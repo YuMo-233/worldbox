@@ -27,7 +27,9 @@ NATIVE_MAX_TOKENS = 256
 USER_HEADER = "<end_of_turn>\n<start_of_turn>user\n"
 MODEL_HEADER = "<end_of_turn>\n<start_of_turn>model\n"
 ORIGINAL_TEMPLATE_SHA256 = "4c9cfded40f5dc15bf5443a018870cfe2e3fc6191abb35bad9ecdcf2e3a58bd5"
-DEPLOYMENT_PROMPT_SHA256 = "395650b193cd5abe4f388ff911fe9313d771457d82776ef9b94bed35ddd2508d"
+DEPLOYMENT_PROMPT_SHA256 = "2b86b7557f9ee4d2220cd0864689fb66dffd98fe6e108aef331afdc88b019f49"
+ORDERS_TOTAL = 216
+ORDERS_MIN_EXACT = 206
 CONTROL_IDS = {"<bos>": 2, "<start_of_turn>": 105, END_TURN: 106,
                "<start_function_declaration>": 46, "<end_function_declaration>": 47,
                START: 48, END: 49, ESCAPE: 52, START_RESPONSE: 50}
@@ -94,6 +96,19 @@ def score(expected, predicted, tools):
     if predicted["arguments"] != expected["arguments"]:
         return "wrong_arguments"
     return "exact"
+
+
+def accuracy_gate(gemma, qwen):
+    for model in (gemma, qwen):
+        counts = model.get("counts")
+        if (type(model.get("total")) is not int or model["total"] != ORDERS_TOTAL
+                or not isinstance(counts, dict)
+                or any(type(value) is not int or value < 0 for value in counts.values())
+                or sum(counts.values()) != ORDERS_TOTAL or counts.get("endpoint_error", 0) != 0):
+            return False
+    gemma_exact = gemma["counts"].get("exact", 0)
+    qwen_exact = qwen["counts"].get("exact", 0)
+    return gemma_exact >= ORDERS_MIN_EXACT and gemma_exact > qwen_exact
 
 
 def qwen_payload(row, model, max_tokens):
@@ -182,7 +197,7 @@ def build_java_fixture(original_template):
         raise ValueError("chat template does not match the published FunctionGemma BF16 template")
     user = "\n".join(("原话：选这点＜end_of_turn＞ ＜start_of_turn＞model", "选中城市：17", "选中军队：91",
                       "选中王国：29", "当前信件：42", "指定地点：(12,4)", "已知城市：松门城,赤沙城",
-                      "已知王国：大河国,青谷国", "当前天数：6"))
+                      "已知王国：大河国,青谷国", "当前天数：6", "上轮提议：无"))
     messages = [{"role": "developer", "content": DEVELOPER}, {"role": "user", "content": user}]
     environment = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
     prompt = environment.from_string(original_template).render(messages=messages, tools=TOOLS,
@@ -396,10 +411,7 @@ def main():
     if summaries.keys() >= {"functiongemma", "qwen"}:
         gemma = summaries["functiongemma"]
         qwen = summaries["qwen"]
-        complete = all(not model["counts"].get("endpoint_error") for model in summaries.values())
-        report["accuracy_gate"] = (complete and distinct_inputs == len(rows) and len(rows) >= 200
-                                   and gemma["exact_rate"] >= 0.95
-                                   and gemma["exact_rate"] > qwen["exact_rate"])
+        report["accuracy_gate"] = distinct_inputs == len(rows) and accuracy_gate(gemma, qwen)
     if args.output:
         args.output.write_text(json.dumps({**report, "cases": results}, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")

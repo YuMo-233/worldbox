@@ -26,7 +26,7 @@ final class RealmDirective {
     private static final Pattern ATTACK = Pattern.compile(
             "攻打|攻击|反攻|夺回|收复|反击|发兵|出征|宣战后|进攻|攻占|攻下|打击|拿下|征讨|攻陷|(?i:\\battack\\b)|打(?!算|探|听|消|开|造)");
     private static final Pattern NO_ACTION = Pattern.compile(
-            "(?:别|不|勿|停止|禁止|放弃|取消).{0,8}(?:建|派|开拓|出征|定居|攻|打|移民|拿下|收复|夺回)|(?i:don’t|don't|do not|should|could|what if|whether|can we|can i)|想知道|打算|能打|不打|不能|不想|不准|不该|先不|如果|假如|建议|是否|适合|怎么样|考虑|值得|可行|评估");
+            "(?:别(?!的|处)|不|勿|停止|禁止|放弃|取消).{0,8}(?:建|派|开拓|出征|定居|攻|打|移民|拿下|收复|夺回)|(?i:don’t|don't|do not|should|could|what if|whether|can we|can i)|想知道|打算|能打|不打|不能|不想|不准|不该|先不|如果|假如|建议|是否|适合|怎么样|考虑|值得|可行|评估");
     private static final Pattern DENIED_INTENT = Pattern.compile(
             "(?:不(?:太|怎么)?|并非)(?:希望|愿意|赞成|同意|支持)|没有(?:想要|打算|计划)"
             + "|(?:别|勿|不要|不用|不必|无需|没必要)(?:再|现在)?(?:安排|下令)");

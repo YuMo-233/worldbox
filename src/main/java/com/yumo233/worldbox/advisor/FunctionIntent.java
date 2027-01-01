@@ -23,17 +23,18 @@ public record FunctionIntent(String tool, Map<String, String> arguments) {
 
     private static final Field CITY_TARGET = field("target", true, "city named_city");
     private static final Field WHEN = field("when", true, "now day troops both");
+    private static final String SEQUENCE_ACTIONS = "hunt farm harvest wood ore relief";
     static final List<Tool> TOOLS = List.of(
             tool("query", "查游戏信息或请军师给建议",
-                    field("topic", true, "world self priority supply defense city polity mail alliances trend civic hunt colony woodland"),
-                    field("target", false, "city named_city polity named_polity")),
+                    field("topic", true, "world self priority supply defense city polity mail alliances trend civic hunt colony woodland research mine work"),
+                    field("target", false, "city named_city polity named_polity point")),
             tool("clarify", "询问歧义、缺失地点或不支持的命令",
                     field("reason", true, "ambiguous unsupported missing_target")),
             tool("civic", "安排、停止或恢复民生工作",
-                    field("action", true, "industry wood ore farm expand_field harvest hunt relief stop_hunt stop_ore stop_wood stop_industry resume_industry hold resume"),
+                    field("action", true, "industry wood ore farm expand_field harvest hunt relief stop_hunt stop_ore stop_wood stop_industry resume_industry hold resume build_mine"),
                     field("target", true, "local city named_city point")),
             tool("policy", "调整城策或发展本地",
-                    field("action", true, "muster expand defend develop"),
+                    field("action", true, "muster expand defend develop research population balanced"),
                     field("target", true, "city named_city capital local"), WHEN),
             tool("army", "军队攻打、调动、驻守或撤回",
                     field("action", true, "attack hold move retreat"),
@@ -42,9 +43,14 @@ public record FunctionIntent(String tool, Map<String, String> arguments) {
                     field("action", true, "ally vassal peace threat declare_war betray accept reject counter"),
                     field("target", true, "polity named_polity mail")),
             tool("settle", "按指定地点或可达林地开拓",
-                    field("target", true, "point woodland")),
+                    field("target", true, "point woodland auto")),
             tool("revise", "取消或改写当前未完成的命令",
-                    field("action", true, "cancel replace")));
+                    field("action", true, "cancel replace")),
+            tool("sequence", "按顺序办理两项民生工作",
+                    field("first", true, SEQUENCE_ACTIONS), field("second", true, SEQUENCE_ACTIONS),
+                    field("target", true, "local city named_city"), field("after", true, "accepted delivered")),
+            tool("follow", "继续上一项提议或查看进度",
+                    field("action", true, "proceed status")));
 
     public FunctionIntent {
         arguments = Map.copyOf(arguments);
@@ -53,10 +59,10 @@ public record FunctionIntent(String tool, Map<String, String> arguments) {
 
     public String argument(String key) { return arguments.getOrDefault(key, ""); }
 
-    /** 是否提出修改世界的动作。改口由轮次控制单独处理。 */
+    /** 是否提出修改世界的动作。改口和继续由轮次控制单独处理。 */
     public boolean writes() {
         return switch (tool) {
-            case "civic", "policy", "army", "diplomacy", "settle" -> true;
+            case "civic", "policy", "army", "diplomacy", "settle", "sequence" -> true;
             default -> false;
         };
     }
@@ -100,6 +106,8 @@ public record FunctionIntent(String tool, Map<String, String> arguments) {
             String action = args.getOrDefault("action", "");
             return switch (name) {
                 case "query" -> validQuery(args.get("topic"), target);
+                case "civic" -> !action.equals("build_mine") || target.equals("point");
+                case "sequence" -> validSequence(args.get("first"), args.get("second"), args.get("after"));
                 case "army" -> switch (action) {
                     case "attack" -> !target.equals("army");
                     case "move" -> CITY_TARGET.values().contains(target);
@@ -116,10 +124,16 @@ public record FunctionIntent(String tool, Map<String, String> arguments) {
         return switch (topic) {
             case "city" -> CITY_TARGET.values().contains(target);
             case "polity" -> Set.of("polity", "named_polity").contains(target);
-            case "supply", "defense", "trend", "civic", "hunt", "colony" ->
+            case "mine" -> target.isEmpty() || CITY_TARGET.values().contains(target) || target.equals("point");
+            case "supply", "defense", "trend", "civic", "hunt", "colony", "research", "work" ->
                     target.isEmpty() || CITY_TARGET.values().contains(target);
             default -> target.isEmpty();
         };
+    }
+
+    private static boolean validSequence(String first, String second, String after) {
+        return !first.equals(second) && (after.equals("accepted")
+                || first.equals("hunt") && (second.equals("farm") || second.equals("harvest")));
     }
 
     private static Field field(String key, boolean required, String values) {

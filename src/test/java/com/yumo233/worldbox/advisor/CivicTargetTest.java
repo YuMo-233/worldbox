@@ -23,6 +23,15 @@ class CivicTargetTest {
     void mapWordingAloneDoesNotRequireAnAttachment() {
         assertNull(CivicTarget.capture("请在地图上种田", List.of()));
         assertNull(CivicTarget.capture("请在城边种田", List.of()));
+        assertNull(CivicTarget.capture("请让我点击的这座城种田", List.of()));
+    }
+
+    @Test
+    void coordinatesAndPhotoCannotNameDifferentSources() {
+        for (String words : List.of("在照片里种田，坐标：12，34", "看截图里（12、34）去砍树")) {
+            var problem = assertThrows(IllegalArgumentException.class, () -> CivicTarget.capture(words, List.of()));
+            assertEquals("这条消息指向多个地点，请只指定一个点或附上一张目标照片。", problem.getMessage(), words);
+        }
     }
 
     @Test

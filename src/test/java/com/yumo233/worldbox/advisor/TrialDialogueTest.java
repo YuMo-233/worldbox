@@ -62,6 +62,45 @@ class TrialDialogueTest {
         assertTrue(TrialDialogue.grounded(facts, "还不知道下批麦子何时成熟，先看有没有熟麦可收。"));
     }
 
+    @Test void validatesMeaningOfKnownGrainNumbers() {
+        var city = new SimSnapshot.CityInfo(1, 1, "南城", 21, 40, 80, 196, 8, 50, 0, 2, 2, 5);
+        String facts = TrialDialogue.city(city);
+        assertTrue(TrialDialogue.grounded(facts, "粮食库存是196，留种线是160粮。"));
+        assertTrue(TrialDialogue.grounded(facts, "日结前至少有224粮，才能吃完还够留种。"));
+        assertFalse(TrialDialogue.grounded(facts, "粮食库存是160。"));
+        assertFalse(TrialDialogue.grounded(facts, "留种线是196粮。"));
+        assertFalse(TrialDialogue.grounded(facts, "日结前至少有160粮，才能吃完还够留种。"));
+        assertFalse(TrialDialogue.grounded(facts, "每天吃196粮。"));
+    }
+
+    @Test void topicalFallbackUsesOnlyTheFirstTwoVerifiedSentences() {
+        String facts = "地表有铁矿。到矿点的路还没查清。随队记录详情。";
+        assertEquals("地表有铁矿。到矿点的路还没查清。", TrialDialogue.fallback("mine", facts));
+        assertEquals("这次还没查到科研进度。", TrialDialogue.fallback("research", ""));
+        assertEquals("矿点情况尚未核实。", TrialDialogue.fallback("mine", "矿点情况尚未核实"));
+    }
+
+    @Test void rejectsUnsupportedResearchMiningAndSowingClaims() {
+        assertFalse(TrialDialogue.grounded("当前科技点2。", "再研究就能解锁科技树。"));
+        assertFalse(TrialDialogue.grounded("当前科技点2。", "可以建造研究院提升科研。"));
+        assertTrue(TrialDialogue.grounded("当前科技点2。", "目前不能解锁科技树。"));
+        assertFalse(TrialDialogue.grounded("矿点只讨论矿物。", "建议先开田。"));
+        assertFalse(TrialDialogue.grounded("查到露天铁矿。", "建议建造矿井。"));
+        assertFalse(TrialDialogue.grounded("有空田可以补种。", "补种马上就能补充粮食。"));
+        assertTrue(TrialDialogue.grounded("有空田可以补种。", "补种不能马上补粮，要等麦子成熟。"));
+        assertFalse(TrialDialogue.grounded("地表有煤。", "我无法回答你的问题。"));
+    }
+
+    @Test void readingAConfirmationRequirementDoesNotSelectAnOlderReceipt() {
+        var withdrawn = new TrialReceipts.View("改守城", TrialReceipts.State.WITHDRAWN, "");
+        String facts = "现场仍需确认矿物和通路。";
+        var checked = TrialReply.check(facts, "矿点还需现场核实，请先确认通路。", List.of(withdrawn), false);
+        assertTrue(checked.issue().isEmpty());
+        assertNull(checked.retry());
+        assertFalse(TrialReply.check(facts, "【进度9】已撤回。", List.of(withdrawn), false).issue().isEmpty());
+        assertTrue(TrialReply.check(facts, "守城已撤回。", List.of(withdrawn), false).issue().isEmpty());
+    }
+
     @Test void usesOnlyOwnCompletedDaysAndNeverCallsMissingDataZero() {
         var city = new CityTrend(2, "南城", List.of(
                 new CityTrend.Day(1, 80, 336, 8, 0, 64, List.of()),

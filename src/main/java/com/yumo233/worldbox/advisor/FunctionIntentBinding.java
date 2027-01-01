@@ -69,8 +69,13 @@ public final class FunctionIntentBinding {
             case "point" -> point(words, context.point());
             default -> null;
         };
-        if (point == null && (intent.tool().equals("settle") || intent.tool().equals("civic"))
-                && COORDINATES.matcher(normalize(words)).find()) {
+        boolean mineQuery = intent.tool().equals("query") && intent.argument("topic").equals("mine");
+        boolean usesLocation = switch (intent.tool()) {
+            case "settle", "civic", "sequence" -> true;
+            default -> mineQuery;
+        };
+        if (point == null && usesLocation && (mineQuery && context.point() != null
+                || COORDINATES.matcher(normalize(words)).find())) {
             throw new IllegalArgumentException("原话所指的坐标未绑定");
         }
         int city = intent.tool().equals("policy") ? policyCity(words, context, target) : switch (target) {
@@ -95,7 +100,8 @@ public final class FunctionIntentBinding {
     private static RealmDirective.Timing timing(FunctionIntent intent, String words, long day) {
         String when = intent.argument("when");
         if (when.isEmpty()) {
-            if (intent.writes() && RealmDirective.hasTiming(words)) {
+            // 民生顺序由 CivicOrders 核对原话中的两段动作和交粮依赖。
+            if (intent.writes() && !intent.tool().equals("sequence") && RealmDirective.hasTiming(words)) {
                 throw new IllegalArgumentException("这个动作没有可用的执行条件");
             }
             return new RealmDirective.Timing(0, 0, words);

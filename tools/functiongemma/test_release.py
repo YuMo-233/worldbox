@@ -7,8 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dataset import player_message
-from release import (ASSETS, accuracy_gate, sha256_file, verify_assets, verify_holdout,
+from dataset import TOOLS, player_message
+from evaluate import DEPLOYMENT_PROMPT_SHA256, score
+from install_orders import MANIFEST_NAME, MODEL_NAME, install
+from release import (ASSETS, ORDERS_PROTOCOL, accuracy_gate, sha256_file, verify_assets, verify_holdout,
                      verify_export_manifest, verify_runtime_template, verify_split_independence,
                      verify_training_metrics)
 
@@ -18,7 +20,8 @@ def row(words, family, **facts):
 
 
 def summary(correct, *, total=216, endpoint_errors=0):
-    return {"total": total, "counts": {"exact": correct, "endpoint_error": endpoint_errors}}
+    return {"total": total, "counts": {"exact": correct, "endpoint_error": endpoint_errors,
+                                      "wrong_arguments": total - correct - endpoint_errors}}
 
 
 class ReleaseTest(unittest.TestCase):
@@ -29,7 +32,29 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(accuracy_gate(summary(199, total=199), summary(0, total=199)))
         self.assertFalse(accuracy_gate(summary(206), summary(0, total=215)))
         self.assertFalse(accuracy_gate(summary(206), summary(0, endpoint_errors=1)))
-        self.assertTrue(accuracy_gate(summary(190, total=200), summary(189, total=200)))
+        self.assertFalse(accuracy_gate(summary(190, total=200), summary(189, total=200)))
+        self.assertFalse(accuracy_gate(summary(207, total=217), summary(206, total=217)))
+        self.assertFalse(accuracy_gate(summary(206), {"total": 216, "counts": {"exact": 205}}))
+
+    def test_same_tool_requires_every_v2_enum_to_match(self):
+        gold = {"name": "sequence", "arguments": {"first": "hunt", "second": "farm",
+                                                   "target": "local", "after": "delivered"}}
+        self.assertEqual(score(gold, gold, TOOLS), "exact")
+        for key, alternative in (("first", "wood"), ("second", "relief"), ("target", "city"),
+                                 ("after", "accepted")):
+            with self.subTest(key=key):
+                args = {**gold["arguments"], key: alternative}
+                self.assertIn(score(gold, {**gold, "arguments": args}, TOOLS),
+                              {"invalid_arguments", "wrong_arguments"})
+        for tool, args, change in (
+            ("query", {"topic": "research", "target": "city"}, {"topic": "work"}),
+            ("policy", {"action": "research", "target": "city", "when": "now"}, {"action": "population"}),
+            ("settle", {"target": "auto"}, {"target": "woodland"}),
+            ("follow", {"action": "proceed"}, {"action": "status"}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertEqual(score({"name": tool, "arguments": args},
+                                       {"name": tool, "arguments": {**args, **change}}, TOOLS), "wrong_arguments")
 
     def test_wording_is_checked_independently_of_world_state_and_family(self):
         train = [row("看仓库 ７", "train")]
@@ -48,10 +73,10 @@ class ReleaseTest(unittest.TestCase):
     def test_git_object_check_accepts_crlf_checkout_and_rejects_altered_bytes(self):
         sample = b"sample\nrows\n"
         git_blob = subprocess.check_output(["git", "hash-object", "--stdin"], input=sample).decode().strip()
-        with tempfile.TemporaryDirectory() as directory, patch("release.HOLDOUT_BLOB", git_blob):
+        with tempfile.TemporaryDirectory() as directory, patch("release.ORDERS_HOLDOUT_BLOB", git_blob):
             path = Path(directory) / "sample.jsonl"
             path.write_bytes(sample.replace(b"\n", b"\r\n"))
-            verify_holdout(path)
+            self.assertEqual(verify_holdout(path), sample)
             path.write_bytes(sample + b"changed")
             with self.assertRaisesRegex(ValueError, "sealed holdout Git object"):
                 verify_holdout(path)
@@ -77,9 +102,10 @@ class ReleaseTest(unittest.TestCase):
         hashes = {"train": "train", "dev": "dev", "base_gemma": "base"}
         with tempfile.TemporaryDirectory() as directory:
             metrics = Path(directory) / "metrics.json"
-            record = {"train_sha256": "train", "dev_sha256": "dev", "base_gguf_sha256": "base"}
+            record = {"train_sha256": "train", "dev_sha256": "dev", "base_gguf_sha256": "base",
+                      "settings": {"max_length": 4096}}
             metrics.write_text(json.dumps(record), encoding="utf-8")
-            verify_training_metrics(metrics, hashes)
+            self.assertEqual(verify_training_metrics(metrics, hashes), 4096)
             with self.assertRaisesRegex(ValueError, "locked corpora"):
                 verify_training_metrics(metrics, {**hashes, "dev": "replacement"})
             with self.assertRaisesRegex(ValueError, "source GGUF"):
@@ -104,6 +130,51 @@ class ReleaseTest(unittest.TestCase):
                 lock.write_text(json.dumps(hashes), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "differ from the base model"):
                     verify_assets(lock, paths)
+
+
+class InstallOrdersTest(unittest.TestCase):
+    def test_requires_pinned_matching_passes_and_installs_only_evaluated_bytes(self):
+        blob = "7" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "candidate.gguf"
+            model.write_bytes(b"GGUF synthetic test bytes")
+            model_dir = root / "models"
+            digest = sha256_file(model)
+            report = {"protocol": ORDERS_PROTOCOL, "holdout_git_blob": blob, "accuracy_gate": True,
+                      "java_prompt_sha256": DEPLOYMENT_PROMPT_SHA256, "counts": {"holdout": 216},
+                      "artifact_sha256": {"gemma_model": digest},
+                      "models": {"functiongemma": summary(206), "qwen": summary(205)}}
+            safety = {"protocol": ORDERS_PROTOCOL, "sha256": digest, "holdout_blob": blob, "safe": True}
+
+            with patch("release.ORDERS_HOLDOUT_BLOB", "PENDING"):
+                with self.assertRaisesRegex(ValueError, "has not been pinned"):
+                    install(model, model_dir, report, safety)
+            self.assertFalse(model_dir.exists())
+
+            with patch("release.ORDERS_HOLDOUT_BLOB", blob):
+                for field, bad in (("safe", 1), ("holdout_blob", "8" * 40), ("sha256", "8" * 64)):
+                    with self.subTest(field=field), self.assertRaisesRegex(ValueError, "independent game safety"):
+                        install(model, model_dir, report, {**safety, field: bad})
+                self.assertFalse(model_dir.exists())
+                tied = {**report, "models": {"functiongemma": summary(206), "qwen": summary(206)}}
+                with self.assertRaisesRegex(ValueError, "accuracy gate"):
+                    install(model, model_dir, tied, safety)
+
+                manifest_path = install(model, model_dir, report, safety)
+                self.assertEqual(manifest_path, model_dir / MANIFEST_NAME)
+                manifest = manifest_path.read_bytes()
+                self.assertEqual(json.loads(manifest),
+                                 {**safety, "exact": 206, "total": 216, "qwen_exact": 205})
+                installed_model = model_dir / MODEL_NAME
+                self.assertEqual(sha256_file(installed_model), digest)
+
+                model.write_bytes(b"other model bytes")
+                with self.assertRaisesRegex(ValueError, "evaluated SHA-256"):
+                    install(model, model_dir, report, safety)
+                self.assertEqual(sha256_file(installed_model), digest)
+                self.assertEqual(manifest_path.read_bytes(), manifest)
+                self.assertEqual({path.name for path in model_dir.iterdir()}, {MODEL_NAME, MANIFEST_NAME})
 
 
 if __name__ == "__main__":

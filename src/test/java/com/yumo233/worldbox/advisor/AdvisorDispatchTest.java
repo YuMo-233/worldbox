@@ -21,7 +21,9 @@ class AdvisorDispatchTest {
     @Test void controlsRequireOneUnqualifiedInstruction() {
         assertEquals(AdvisorDispatch.Control.PAUSE, AdvisorDispatch.control("先暂停。"));
         assertEquals(AdvisorDispatch.Control.CLOCK, AdvisorDispatch.control("现在几点了？"));
-        assertEquals(AdvisorDispatch.Control.RECALL_HUNTERS, AdvisorDispatch.control("把猎人叫回来。"));
+        assertNull(AdvisorDispatch.control("把猎人叫回来。"));
+        assertNull(AdvisorDispatch.control("继续"));
+        assertEquals(AdvisorDispatch.Control.RESUME, AdvisorDispatch.control("继续游戏"));
         assertEquals(AdvisorDispatch.Control.CANCEL_SCHEDULED, AdvisorDispatch.control("取消上一条定时命令。"));
         assertEquals(AdvisorDispatch.Control.CANCEL_SCHEDULED, AdvisorDispatch.control("撤回已登记的预约安排"));
         assertEquals(AdvisorDispatch.Control.CANCEL, AdvisorDispatch.control("取消计划"));
@@ -42,13 +44,16 @@ class AdvisorDispatchTest {
 
     @Test void verifiesTheWholeSequenceAndWaitsForEachReceipt() {
         var game = new Game();
-        game.submit("先派人砍树，再派人挖矿");
-        game.choose(civic("wood"));
-        assertTrue(game.actions.isEmpty());
-        game.choose(civic("ore"));
+        String words = "先派人砍树，再派人挖矿";
+        game.submit(words);
+        assertTrue(game.prompts.getFirst().contains("原话：" + words + "\n"));
+        game.choose(sequence("wood", "ore", "local", "accepted"));
+        assertEquals(1, game.prompts.size());
         assertEquals(List.of("wood"), game.actions);
         game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收伐木工单");
         assertEquals(List.of("wood", "ore"), game.actions);
+        assertTrue(game.clauses.get(0).contains("砍树"));
+        assertTrue(game.clauses.get(1).contains("挖矿"));
         game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收采矿工单");
         assertEquals(List.of("第 1 步 已接收伐木工单\n第 2 步 已接收采矿工单"), game.narrations);
     }
@@ -57,12 +62,21 @@ class AdvisorDispatchTest {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");
         assertTrue(game.dispatch.checkingTurn());
-        game.choose(civic("wood"));
-        assertTrue(game.dispatch.checkingTurn());
-        game.choose(civic("farm"));
+        game.choose(sequence("wood", "farm", "local", "accepted"));
         assertFalse(game.dispatch.checkingTurn());
         assertTrue(game.actions.isEmpty());
-        assertTrue(game.answers.getFirst().contains("本轮没有下令"));
+        assertFalse(game.rejections.getFirst().isBlank());
+    }
+
+    @Test void deliveredSequenceIsDispatchedOnceWithFullOriginalWords() {
+        var game = new Game();
+        String words = "等派人打猎的猎队带回猎物，再派人种田";
+        game.submit(words);
+        game.choose(sequence("hunt", "farm", "local", "delivered"));
+        assertEquals(List.of("sequence"), game.tools);
+        assertEquals(List.of(words), game.clauses);
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "已登记等待猎物交回");
+        assertEquals(List.of("sequence"), game.tools);
     }
 
     @Test void stagedLocationCannotBeDroppedAndAnUncaptionedPhotoStaysReadOnly() {
@@ -72,7 +86,7 @@ class AdvisorDispatchTest {
         game.dispatch.submit(game.turn("在照片里挖矿", site, List.of(photo)));
         game.choose(civic("ore"));
         assertTrue(game.actions.isEmpty());
-        assertTrue(game.answers.getFirst().contains("按原位置核对"));
+        assertTrue(game.rejections.getFirst().contains("按原位置核对"));
         game.dispatch.submit(game.turn("", site, List.of(photo)));
         game.drain();
         assertTrue(game.models.isEmpty());
@@ -82,31 +96,34 @@ class AdvisorDispatchTest {
     @Test void missingAttachmentCannotBeInventedOrDispatchAnything() {
         var game = new Game();
         game.submit("派人去我这张照片里的位置挖矿");
-        game.drain();
-        assertTrue(game.models.isEmpty() && game.actions.isEmpty());
-        assertTrue(game.reports.getFirst().contains("没收到照片"));
+        game.choose(civic("ore"));
+        assertTrue(game.actions.isEmpty());
+        assertTrue(game.rejections.getFirst().contains("没收到照片"));
     }
 
-    @Test void retiredSelectionAndSplitCityConstraintsCannotBeLost() {
+    @Test void retiredSelectionAndCityConstraintsCannotBeLost() {
         for (String text : List.of("请在我圈起来的地里砍树", "派人去圈里挖矿", "请在选区内收割")) {
             var game = new Game();
             game.dispatch.submit(game.turn(text, new CivicArea("POINT", 12, 35, 12, 35), List.of()));
-            game.drain();
-            assertTrue(game.models.isEmpty() && game.actions.isEmpty(), text);
-            assertTrue(game.reports.getFirst().contains("圈地功能已取消"));
+            game.choose(civic("ore"));
+            assertTrue(game.actions.isEmpty(), text);
+            assertTrue(game.rejections.getFirst().contains("圈地功能已取消"));
         }
         var game = new Game();
-        game.submit("王城，先派人砍树，再暂停开拓");
-        game.drain();
-        assertTrue(game.models.isEmpty() && game.actions.isEmpty());
-        assertTrue(game.answers.getFirst().contains("分开"));
+        game.submit("王城，先派人砍树，再派人挖矿");
+        game.choose(sequence("wood", "ore", "local", "accepted"));
+        assertTrue(game.actions.isEmpty());
+        assertFalse(game.rejections.isEmpty());
+        game.submit("王城，先派人砍树，再派人挖矿");
+        game.choose(sequence("wood", "ore", "named_city", "accepted"));
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收伐木工单");
+        assertEquals(List.of(1, 1), game.cities);
     }
 
     @Test void withdrawalKeepsAnInFlightReceiptAndStopsLaterSteps() {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");
-        game.choose(civic("wood"));
-        game.choose(civic("ore"));
+        game.choose(sequence("wood", "ore", "local", "accepted"));
         assertTrue(game.dispatch.cancel());
         assertFalse(game.receipts.getFirst().isCancelled());
         game.submit("先派人砍树，再派人挖矿");
@@ -153,8 +170,7 @@ class AdvisorDispatchTest {
     @Test void confirmationAndDisabledWritesBothPreventDispatchingLaterSteps() {
         var game = new Game();
         game.submit("先派人砍树，再派人挖矿");
-        game.choose(civic("wood"));
-        game.choose(civic("ore"));
+        game.choose(sequence("wood", "ore", "local", "accepted"));
         game.receipt(AdvisorDispatch.Result.CONFIRMATION, "正在等待确认");
         assertEquals(List.of("wood"), game.actions);
         assertTrue(game.narrations.getFirst().contains("后续步骤尚未提交"));
@@ -175,6 +191,10 @@ class AdvisorDispatchTest {
         game.submit("先别打猎好吗？");
         game.choose(civic("stop_hunt"));
         assertEquals(List.of("stop_hunt"), game.actions);
+        game.submit("把猎人叫回来。");
+        assertEquals(List.of("stop_hunt"), game.actions);
+        game.choose(civic("stop_hunt"));
+        assertEquals(List.of("stop_hunt", "stop_hunt"), game.actions);
     }
 
     @Test void questionsOnlySendFactsToTheSpeakerEvenWhenItFailsOrIsReplaced() {
@@ -198,6 +218,50 @@ class AdvisorDispatchTest {
         assertTrue(game.narrations.isEmpty());
     }
 
+    @Test void followIsSelectedByTheModelAndProceedCannotExecuteAQuestionOrPlan() {
+        var game = new Game();
+        game.suggestion = "hunt";
+        game.submit("继续");
+        assertTrue(game.prompts.getFirst().contains("上轮提议：hunt"));
+        game.choose(follow("proceed"));
+        assertEquals(List.of("proceed"), game.actions);
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "已接收狩猎工单");
+        for (String words : List.of("能继续吗？", "先给我方案，再说要不要继续")) {
+            game.submit(words);
+            game.choose(follow("proceed"));
+            assertEquals(List.of("proceed"), game.actions);
+        }
+        game.enabled = false;
+        game.submit("进展到哪了？");
+        game.choose(follow("status"));
+        assertEquals(List.of("proceed", "status"), game.actions);
+    }
+
+    @Test void unavailableModelUsesTheReadOnlySpeakerAndBlockedOrdersUseTheRejectionHook() {
+        var game = new Game();
+        game.unavailable = "本机未安装模型。";
+        game.submit("能看看现在有多少粮吗？");
+        game.drain();
+        assertTrue(game.prompts.isEmpty());
+        assertEquals(List.of("本机未安装模型。"), game.answers);
+        game.unavailable = "";
+        game.submit("派人挖矿");
+        game.choose(civic("ore"));
+        game.receipt(AdvisorDispatch.Result.BLOCKED, "附近无可采矿点。");
+        assertEquals(List.of("附近无可采矿点。"), game.rejections);
+        assertTrue(game.narrations.isEmpty());
+    }
+
+    private static String sequence(String first, String second, String target, String after) {
+        return "<start_function_call>call:sequence{first:<escape>" + first
+                + "<escape>,second:<escape>" + second + "<escape>,target:<escape>" + target
+                + "<escape>,after:<escape>" + after + "<escape>}<end_function_call>";
+    }
+
+    private static String follow(String action) {
+        return "<start_function_call>call:follow{action:<escape>" + action + "<escape>}<end_function_call>";
+    }
+
     private static String civic(String action) {
         return "<start_function_call>call:civic{action:<escape>" + action
                 + "<escape>,target:<escape>local<escape>}<end_function_call>";
@@ -209,6 +273,13 @@ class AdvisorDispatchTest {
         long now;
         boolean enabled = true;
         boolean speakerBroken;
+        String suggestion = "无";
+        String unavailable = "";
+        final List<String> rejections = new ArrayList<>();
+        final List<String> prompts = new ArrayList<>();
+        final List<String> clauses = new ArrayList<>();
+        final List<Integer> cities = new ArrayList<>();
+        final List<String> tools = new ArrayList<>();
         final List<String> answers = new ArrayList<>();
         final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         final ArrayDeque<CompletableFuture<String>> models = new ArrayDeque<>();
@@ -217,7 +288,7 @@ class AdvisorDispatchTest {
         final List<String> narrations = new ArrayList<>();
         final List<String> reports = new ArrayList<>();
         final AdvisorDispatch dispatch = new AdvisorDispatch(this, this, prompt -> {
-            assertFalse(prompt.isEmpty());
+            prompts.add(prompt);
             var result = new CompletableFuture<String>();
             models.add(result);
             return result;
@@ -257,11 +328,17 @@ class AdvisorDispatchTest {
             if (!text.isEmpty()) reports.add(text);
         }
         @Override public boolean writesEnabled() { return enabled; }
+        @Override public String unavailable() { return unavailable; }
+        @Override public String suggestion(AdvisorDispatch.Turn turn) { return suggestion; }
+        @Override public void rejected(AdvisorDispatch.Turn turn, String reason) { rejections.add(reason); }
         @Override public void begin(AdvisorDispatch.Turn turn) {}
         @Override public String control(AdvisorDispatch.Control control, AdvisorDispatch.Turn turn) { return ""; }
         @Override public CompletableFuture<AdvisorDispatch.Receipt> dispatch(
                 AdvisorDispatch.Turn turn, String clause, FunctionIntentBinding.Bound action) {
             actions.add(action.intent().argument("action"));
+            tools.add(action.intent().tool());
+            clauses.add(clause);
+            cities.add(action.cityId());
             var result = new CompletableFuture<AdvisorDispatch.Receipt>();
             receipts.add(result);
             return result;

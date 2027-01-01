@@ -5,7 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
-/** 只从玩家原话识别封闭动作。地块、城市和执行条件由调用方核对。 */
+/** 复核模型已选的民生动作，并兼容旧指令入口。城市和地块由调用方核对。 */
 final class CivicIntent {
     enum Action { INDUSTRY, WOOD, ORE, FARM, EXPAND_FIELD, HARVEST, HUNT, RELIEF,
         STOP_HUNT, STOP_ORE, STOP_WOOD, STOP_INDUSTRY, RESUME_INDUSTRY, HOLD, RESUME,
@@ -48,14 +48,24 @@ final class CivicIntent {
     private static final Pattern INDUSTRY = Pattern.compile("工业|启动生产|停产|复产");
     private static final Pattern WOOD = Pattern.compile("伐木|砍伐|(?:砍|锯|清理|清掉).{0,12}(?:树|木头|林子|树林)"
             + "|(?:采|采集|收集|弄|搞|攒).{0,6}(?:木头|木材)|(?:树|林子|树林).{0,6}(?:砍|伐|锯)");
-    private static final Pattern ORE = Pattern.compile("挖(?:点|些|一[点下]|一些)?矿|采矿|开采|采掘|(?:挖|采|开采|收集).{0,8}(?:矿(?:石|物)?|煤|铁矿|铁|钻石)"
+    private static final String CLICKED_PLACE = "(?:我|你)?(?:刚(?:才|刚)?)?(?:点击(?:选中)?|点选|选中|点)(?:过|了)?的"
+            + "(?:(?:[这那](?:一)?(?:个|块|片))?(?:地方|位置|地块|地点|点)|[这那](?:一)?格)";
+    private static final Pattern CLICKED_PLACE_PATTERN = Pattern.compile(CLICKED_PLACE);
+    private static final Pattern POINT_ORE = Pattern.compile(
+            "(?:挖|采|开采|采掘)(?:取)?(?:点|些|一点|一些)?(?:" + CLICKED_PLACE
+                    + "|这里|那里|这儿|那儿|此处|[这那](?:个(?:地方|位置|点)|块地)|照片里|截图里)"
+                    + "(?:上|里|内|下面)?的(?:矿|煤|铁|钻石)(?:矿)?(?:吧|呀|啊)?");
+    private static final Pattern ORE = Pattern.compile("采矿|开采|采掘|(?:挖|采|收集)(?:点|些|一[点下批]|一些)?(?:矿(?:石|物)?|煤|铁矿|铁|钻石)"
             + "|(?:矿工|挖矿的人|采矿的人).{0,8}(?:回|停)|^(?:煤|铁|钻石)矿?$");
+    private static final Pattern LEGACY_ORE = Pattern.compile("(?:挖|采|开采|收集).{0,8}(?:矿(?:石|物)?|煤|铁矿|铁|钻石)");
     private static final Pattern FIELD = Pattern.compile("开[垦荒]|(?:开|扩|增加|新建|再弄).{0,8}(?:农田|麦田|田地|耕地)|扩田");
     private static final Pattern HARVEST = Pattern.compile("收割|收(?:些|点|一下|一批|一点)?(?:熟麦|麦子|小麦|成熟|庄稼|粮食(?!收支))|割麦|收麦");
     private static final Pattern FARM = Pattern.compile("种[田地]|耕种|务农|播种|补种|种(?:些|点|一[点些]|多点)?(?:粮|麦|作物|庄稼|小麦)"
             + "|(?:照料|打理|照看|种).{0,7}(?:农田|田地|麦田)|粮食增产|增产粮食");
-    private static final Pattern HUNT = Pattern.compile("打(?:点儿?|一点|些|一些|一趟|一次|几次|个|一回|几回|一下)?猎|出猎|狩猎|捕猎|猎杀"
-            + "|猎人|猎队|猎手|猎获|猎物|猎到|(?:打|抓|捉|猎|捕).{0,7}(?:野猪|野味|兔|鹿|羊)|带回.{0,4}肉");
+    private static final String HUNT_VERB = "打(?:点儿?|一点|些|一些|一趟|一次|几次|个|一回|几回|一下)?猎|出猎|狩猎|捕猎|猎杀"
+            + "|(?:打|抓|捉|猎|捕).{0,7}(?:野猪|野味|兔|鹿|羊)";
+    private static final Pattern HUNT_ACTION = Pattern.compile(HUNT_VERB);
+    private static final Pattern HUNT = Pattern.compile(HUNT_VERB + "|猎人|猎队|猎手|猎获|猎物|猎到|带回.{0,4}肉");
     private static final Pattern GRAIN = Pattern.compile("粮|饿|饥|吃的|吃饭|口粮|食物|救荒|救急|救济|赈灾");
     private static final Pattern AID = Pattern.compile("救荒|救济|赈灾|救急|解决|先弄|应急|找点|找些|找粮|想.{0,4}办法"
             + "|补点|补粮|筹粮|别让.{0,8}饿|救(?:救|一下|下)?(?:我们|咱们|居民|百姓|城)|赶紧.{0,5}(?:吃的|粮食)");
@@ -65,10 +75,75 @@ final class CivicIntent {
             + "|(?:有|还剩|还有|剩|库存|存).{0,9}(?:粮|吃的|木材|木头|矿石|煤|铁矿|钻石)|存粮|库存|仓库有");
     private static final Pattern REPORT = Pattern.compile("猎获|带回|打到|猎到|(?:回家|回城|回来).{0,3}(?:了|没有|没|[?？吗])"
             + "|这趟|上趟|上次|进展|结果|收获|回没|还没回|回了没|回来没|怎么样|(?:猎人|猎队).{0,3}(?:呢|在哪)");
-    private static final Pattern HISTORY = Pattern.compile("上次|上回|昨天|刚才|刚刚|先前|已经|原本|本来|据说|听说|我说的是"
+    private static final Pattern HISTORY = Pattern.compile("上次|上回|昨天|刚才|刚刚|先前|已经|(?:已|刚|早就)(?:派|安排|让)|原本|本来|据说|听说|我说的是"
             + "|没有让|没让|没叫|不是让|不是说|没说|没有说|不能|不会|不该|不应|不需要|不想|是不是|并非");
+    private static final Pattern UNAUTHORIZED = Pattern.compile(
+            "不[必用想会能要许准该应对]|不(?:是|做|动|碰|派|种|收|救)|没有|尚未|未必|勿|莫(?:要|急)|禁止|放弃|撤销|算了|作废|说错|改口"
+                    + "|考虑|试着问|问一下|可否|能否|是不是|对不对|怎么样|(?:能|可)去|要不|要看|选一个"
+                    + "|查(?:看|询)|看一下|看看|问问|报告|汇报|回顾|介绍|示范|休息|演示"
+                    + "|等|待到|届时|稍后|晚点|一会儿|过(?:一|些)阵|有空|抽空|改日|暂时不要|明早|明晚|下个?回合|下月|下次"
+                    + "|然后|接着|随后|之后|先[^，。；]*再|征兵|守城|迁都|科研|研究"
+                    + "|(?:建|造|开|挖)(?:设|造|立|发)?(?:新|一座|一个|个)?(?:采矿场|矿场|矿区|矿井)");
+    private static final Pattern EXPLICIT_RECALL = Pattern.compile(
+            "(?:请|马上|立刻)?(?:把|让)?(?:猎人|猎队)(?:撤回|回来|回家|回城)吧?"
+                    + "|(?:请|马上|立刻)?(?:撤回|召回|叫回)(?:猎人|猎队)吧?"
+                    + "|(?:请|马上|立刻)?把(?:猎人|猎队)(?:叫|喊|召)回来吧?"
+                    + "|(?:打猎|挖矿|采矿|伐木|砍树)的人(?:马上|立刻|先)(?:回来|回城|回家)(?:吧|了)?");
 
     private CivicIntent() {}
+
+    /** 复核已选动作的授权和互斥条件。仅旧手动入口使用 parse 选择动作。 */
+    static boolean supports(Action candidate, String words, boolean explicitStop) {
+        String text = compact(words).replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。!]*$", "")
+                .replaceFirst("^" + POINT_PREFIX + "[,、]?", "").replaceFirst("[。!]+$", "");
+        boolean wood = has(WOOD, text);
+        boolean ore = has(ORE, text) || has(POINT_ORE, text);
+        boolean hunt = has(HUNT, text);
+        boolean field = has(FIELD, text);
+        boolean harvest = has(HARVEST, text);
+        boolean farm = has(FARM, text);
+        boolean industry = has(INDUSTRY, text);
+        boolean expansion = has(EXPANSION, text);
+        int kinds = (wood ? 1 : 0) + (ore ? 1 : 0) + (hunt ? 1 : 0) + (field ? 1 : 0)
+                + (harvest ? 1 : 0) + (farm ? 1 : 0) + (industry ? 1 : 0) + (expansion ? 1 : 0);
+        if (kinds > 1 || has(OTHER, text) || has(DISCUSSION, text.replace("工业计划", "工业"))
+                || has(CONDITION, text) || has(NO_CHANGE, text) || RealmDirective.deniesIntent(text)) return false;
+        if (explicitStop) return switch (candidate) {
+            case STOP_WOOD -> wood;
+            case STOP_ORE -> ore;
+            case STOP_HUNT -> hunt;
+            case STOP_INDUSTRY -> industry;
+            case HOLD -> expansion;
+            default -> false;
+        };
+        boolean recall = EXPLICIT_RECALL.matcher(text).matches();
+        if (recall) return switch (candidate) {
+            case STOP_HUNT -> hunt;
+            case STOP_WOOD -> wood;
+            case STOP_ORE -> ore;
+            default -> false;
+        };
+        boolean restart = has(RESTART, text);
+        boolean undoStop = text.matches("(?:请)?(?:解除|取消)(?:工业)?(?:停产|暂停|禁令|限制)(?:工业|开拓)?");
+        if (has(UNAUTHORIZED, text) || has(HISTORY, CLICKED_PLACE_PATTERN.matcher(text).replaceAll(""))
+                || has(RECALL, text)) return false;
+        if (undoStop) return candidate == Action.RESUME_INDUSTRY && industry || candidate == Action.RESUME && expansion;
+        if (has(STOP, text)) return false;
+        if (!has(REQUEST, text) && !bareCommand(text) && !POINT_ORE.matcher(text).matches() && !restart) return false;
+        return switch (candidate) {
+            case WOOD -> wood;
+            case ORE -> ore;
+            case HUNT -> has(HUNT_ACTION, text);
+            case EXPAND_FIELD -> field;
+            case HARVEST -> harvest;
+            case FARM -> farm;
+            case INDUSTRY -> industry && !restart;
+            case RESUME_INDUSTRY -> industry && restart;
+            case RESUME -> expansion && restart;
+            case RELIEF -> kinds == 0 && has(GRAIN, text) && has(AID, text);
+            default -> false;
+        };
+    }
 
     static List<Part> parse(String words) {
         if (words == null || words.isBlank()) return List.of();
@@ -149,7 +224,7 @@ final class CivicIntent {
 
     private static Action action(String text) {
         boolean wood = has(WOOD, text);
-        boolean ore = has(ORE, text);
+        boolean ore = has(ORE, text) || has(POINT_ORE, text) || has(LEGACY_ORE, text);
         boolean hunt = has(HUNT, text);
         boolean field = has(FIELD, text);
         boolean harvest = has(HARVEST, text);
@@ -202,17 +277,18 @@ final class CivicIntent {
     }
 
     private static boolean bareCommand(String text) {
-        String verb = "砍(?:点|些)?树|伐木|砍伐|采木|挖矿|采矿|开采|挖煤|挖铁(?:矿)?|挖钻石|开垦|开荒|扩田"
-                + "|收割|收麦|割麦|种田|种地|种(?:点|些)?(?:粮食|小麦|庄稼)|播种|补种|打(?:点|些)?猎|狩猎|出猎|救荒|救急|赈灾|发展工业|启动工业|启动生产";
+        String verb = "砍(?:点|些)?树|伐木|砍伐|采木|挖矿|采矿|开采|采掘|(?:挖|采)(?:煤|铁|钻石)(?:矿)?|开垦|开荒|扩田"
+                + "|收割|收麦|割麦|种田|种地|种(?:点|些)?(?:粮食|小麦|庄稼)|播种|补种|耕种|务农|打(?:点|些)?猎|狩猎|出猎|救荒|救急|救济|赈灾|发展工业|启动工业|启动生产";
         String place = "这里|这儿|城边|城周围|城附近|附近|周围|这边|那边|[这那](?:块|片)地|[这那]个(?:地方|点|位置)"
-                + "|我(?:刚)?点(?:击|选)?的.{0,6}(?:地方|位置|点)|照片里|图中|" + COORD;
+                + "|" + CLICKED_PLACE + "|照片里|图中|" + COORD;
         return text.matches("(?:那(?:就)?|就|去|来|在|到|过去)*(?:(?:" + place + ")(?:去)?[:：]?)?(?:"
                 + verb + ")(?:吧|呀|啊|了)?")
                 || text.matches("(?:就)?只(?:挖|采)(?:煤|铁|钻石)(?:矿)?(?:吧|呀|啊)?");
     }
 
     private static boolean relevant(String text) {
-        return has(WOOD, text) || has(ORE, text) || has(HUNT, text) || has(FARM, text) || has(FIELD, text)
+        return has(WOOD, text) || has(ORE, text) || has(POINT_ORE, text) || has(LEGACY_ORE, text)
+                || has(HUNT, text) || has(FARM, text) || has(FIELD, text)
                 || has(HARVEST, text) || has(INDUSTRY, text) || has(GRAIN, text) && (has(AID, text) || status(text) || has(DISCUSSION, text))
                 || has(EXPANSION, text) && (has(STOP, text) || has(RESTART, text) || status(text))
                 || status(text) && text.matches(".*(?:工单|农务|农田|伐木|采矿|木材|木头|矿石|煤矿|铁矿|钻石|在忙什么).*");

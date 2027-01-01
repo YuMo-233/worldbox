@@ -36,7 +36,8 @@ final class CivicLabour {
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
             if (resident.getCityId() != city.id || resident.resting() || resident.fleeing()
                     || resident.onCivicDuty() || resident.onSiteDuty() || assigned(sim, resident)
-                    || ConstructionCrew.employs(level, resident)) continue;
+                    || ConstructionCrew.employs(level, resident)
+                    || MineLabour.reserved(sim, resident.getResidentId())) continue;
             if (CivicPresence.find(level, resident.getResidentId()) != resident
                     || !CivicPresence.nearPlayer(level, resident.getX(), resident.getZ())) continue;
             var person = sim.resident(resident.getResidentId());
@@ -64,7 +65,7 @@ final class CivicLabour {
         double bestCost = Double.POSITIVE_INFINITY;
         for (Resident resident : sim.residentsOf(city.id)) {
             if (!eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
-                    || FoodOrder.busyHunter(sim, resident.id)) continue;
+                    || FoodOrder.busyHunter(sim, resident.id) || MineLabour.reserved(sim, resident.id)) continue;
             AbstractResident entity = CivicPresence.live(level, sim, resident);
             if (entity != null && (!fit(entity, level, sim) || entity.resting() || entity.fleeing()
                     || entity.onCivicDuty() || ConstructionCrew.employs(level, entity)

@@ -416,6 +416,7 @@ public final class ConstructionCrew {
 
     private static boolean available(AbstractResident worker, ServerLevel level, int cityId, List<SimControl.Point> centers) {
         return worker.level() == level && worker.getCityId() == cityId && worker.canWorkConstruction()
+                && !MineLabour.reserved(SimHost.peek(level.getServer()), worker.getResidentId())
                 && near(centers, worker.getX(), worker.getZ());
     }
 

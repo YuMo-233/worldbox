@@ -68,6 +68,7 @@ final class HuntReturn {
     static boolean record(ServerLevel level, SimControl sim, City city, AbstractResident worker, int amount) {
         if (amount <= 0 || !canCarry(sim, city, worker)) return false;
         HuntCargo cargo = new HuntCargo(city.id, city.polityId, worker.getResidentId(), amount, false);
+        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) HuntFollowUp.discardFailedCargo(sim, cargo);
         sim.civic().putHuntCargo(atGround(cargo, worker));
         routes.put(city, new Route(cargo, returnClock(level, sim)));
         return true;
@@ -77,6 +78,7 @@ final class HuntReturn {
         if (amount <= 0 || !canCarry(sim, city, worker)) return;
         var cargo = new HuntCargo(city.id, city.polityId, worker.id, amount, false,
                 feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
+        if (!FoodOrder.isHuntingForFollowUp(city, cargo.worker())) HuntFollowUp.discardFailedCargo(sim, cargo);
         sim.civic().putHuntCargo(cargo);
         sim.nearby().restoreHuntCarrier(city, worker, cargo);
         routes.put(city, new Route(cargo, returnClock(level, sim)));
@@ -122,7 +124,7 @@ final class HuntReturn {
 
     static long returnClock(ServerLevel level, SimControl sim) {
         return sim.usesPhysicalFood() && sim.trialTime() >= 0
-                ? sim.day() * SimControl.TRIAL_DAY_TICKS + sim.trialTime() : level.getGameTime();
+                ? (long) sim.day() * SimControl.TRIAL_DAY_TICKS + sim.trialTime() : level.getGameTime();
     }
 
     private static void advanceFar(ServerLevel level, SimControl sim, City city, HuntCargo cargo, Route route, long now) {
@@ -256,6 +258,7 @@ final class HuntReturn {
             route.cargo = remainder;
             return;
         }
+        if (!cargo.recalled()) sim.civic().sites.markDelivered(city.id, cargo.owner(), cargo.worker());
         finish(sim, city, route, "原猎人已回城交粮，实际入库 " + route.delivered + " 份。");
         if (worker != null) worker.rest(80);
     }
@@ -312,6 +315,7 @@ final class HuntReturn {
     }
 
     private static void fail(SimControl sim, City city, HuntCargo cargo, Route route, String reason) {
+        HuntFollowUp.discardFailedCargo(sim, cargo);
         finish(sim, city, route, reason + "，剩余 " + cargo.amount() + " 份猎获未入库。"
                 + (route.delivered > 0 ? "此前实际入库 " + route.delivered + " 份。" : ""));
     }

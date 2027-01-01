@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
@@ -14,14 +15,16 @@ import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
-from dataset import DEVELOPER, FACT_LABELS, TOOLS, load_rows, strict_json
+from dataset import DEVELOPER, FACT_LABELS, TOOLS, load_rows, load_rows_from_stream, strict_json
+from train import encode_row
 from evaluate import (DEPLOYMENT_PROMPT_SHA256, MODEL_HEADER, NATIVE_CONTEXT, NATIVE_MAX_TOKENS,
-                      USER_HEADER, Endpoint, build_java_fixture, load_tokenizer, native_predict,
-                      native_response, parse_qwen, post_json, qwen_payload, render_native,
-                      request_json, run_case, summarize, token_ids, verify_endpoint_tokens,
-                      verify_template)
+                      ORDERS_TOTAL, USER_HEADER, Endpoint, accuracy_gate, build_java_fixture,
+                      load_tokenizer, native_predict, native_response, parse_qwen, post_json, qwen_payload,
+                      render_deployment_prompt, render_native, request_json, run_case, summarize, token_ids,
+                      verify_endpoint_tokens, verify_template)
 
-HOLDOUT_BLOB = "b6630323ff1c2aff2ea509421bd9eebf089741c9"
+ORDERS_PROTOCOL = "trial-orders-v2"
+ORDERS_HOLDOUT_BLOB = "98872956f8acb33e54437eb5730008a9433f3c08"
 ASSETS = ("train", "dev", "base_gemma", "gemma_model", "gemma_engine", "qwen_model", "qwen_engine",
           "original_template", "training_metrics", "adapter_weights", "export_manifest")
 QWEN_CONTEXT = 4096
@@ -62,6 +65,11 @@ def verify_training_metrics(metrics_path, hashes):
         raise ValueError("the recorded training and development inputs differ from the locked corpora")
     if metrics.get("base_gguf_sha256") != hashes["base_gemma"]:
         raise ValueError("the source GGUF recorded at training differs from the locked base model")
+    settings = metrics.get("settings")
+    max_length = settings.get("max_length") if isinstance(settings, dict) else None
+    if type(max_length) is not int or max_length <= 0:
+        raise ValueError("training metrics must record a positive max_length")
+    return max_length
 
 
 def verify_export_manifest(path, hashes):
@@ -73,11 +81,19 @@ def verify_export_manifest(path, hashes):
         raise ValueError("export manifest does not link the locked base, adapter, training metrics and GGUF")
 
 
+def orders_holdout_blob():
+    if not re.fullmatch(r"[a-f0-9]{40}", ORDERS_HOLDOUT_BLOB):
+        raise ValueError("the trial-orders-v2 holdout Git object has not been pinned")
+    return ORDERS_HOLDOUT_BLOB
+
+
 def verify_holdout(path):
+    expected = orders_holdout_blob()
     data = path.read_bytes().replace(b"\r\n", b"\n")
-    result = subprocess.run(["git", "hash-object", "--stdin"], input=data, capture_output=True, check=True)
-    if result.stdout.decode("ascii").strip() != HOLDOUT_BLOB:
+    blob = hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data, usedforsecurity=False).hexdigest()
+    if blob != expected:
         raise ValueError("evaluation data does not match the sealed holdout Git object")
+    return data
 
 
 def verify_split_independence(train, dev, holdout):
@@ -148,13 +164,11 @@ def local_server(engine, model, ctx, timeout, options):
                 process.kill()
 
 
-def accuracy_gate(gemma, qwen):
-    count = gemma["total"]
-    gemma_exact = gemma["counts"].get("exact", 0)
-    qwen_exact = qwen["counts"].get("exact", 0)
-    return (count >= 200 and count == qwen["total"]
-            and not any(model["counts"].get("endpoint_error") for model in (gemma, qwen))
-            and 100 * gemma_exact >= 95 * count and gemma_exact > qwen_exact)
+def verify_row_prompt(tokenizer, deployment_prompt, row):
+    prompt = render_deployment_prompt(deployment_prompt, row["messages"][1]["content"])
+    if render_native(tokenizer, row, generation=True) != prompt:
+        raise ValueError("training tokenizer and Java deployment render different prompts")
+    verify_template(tokenizer, row, prompt)
 
 
 def collect_scores(args, paths, rows, tokenizer, deployment_prompt, original_template):
@@ -166,9 +180,11 @@ def collect_scores(args, paths, rows, tokenizer, deployment_prompt, original_tem
         actual = token_ids(post_json(base + "/tokenize", tokenize, args.timeout, key))
         if actual != tokenizer.encode(deployment_prompt, add_special_tokens=False):
             raise ValueError("the deployed runtime and local tokenizer disagree on the Java prompt tokens")
-        gemma = Endpoint(lambda row, timeout: native_predict(base, render_native(tokenizer, row, generation=True),
-                                                              NATIVE_MAX_TOKENS, timeout, key, tokenizer=tokenizer),
-                         lambda response: native_response(response, markers))
+        def predict_gemma(row, timeout):
+            prompt = render_deployment_prompt(deployment_prompt, row["messages"][1]["content"])
+            return native_predict(base, prompt, NATIVE_MAX_TOKENS, timeout, key, tokenizer=tokenizer)
+
+        gemma = Endpoint(predict_gemma, lambda response: native_response(response, markers))
         gemma_summary = summarize([run_case(row, gemma, args.timeout) for row in rows])
         gemma_summary["engine_build"] = props.get("build_info")
     with local_server(paths["qwen_engine"], paths["qwen_model"], QWEN_CONTEXT, args.timeout,
@@ -194,33 +210,39 @@ def main():
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be positive and finite")
     try:
+        holdout_blob = orders_holdout_blob()
         paths = {name: getattr(args, name).resolve() for name in ASSETS}
         hashes = verify_assets(args.lock, paths)
-        verify_training_metrics(paths["training_metrics"], hashes)
+        max_length = verify_training_metrics(paths["training_metrics"], hashes)
         verify_export_manifest(paths["export_manifest"], hashes)
-        verify_holdout(args.data)
+        holdout_data = verify_holdout(args.data)
         original_template = paths["original_template"].read_bytes().decode("utf-8")
         deployment_prompt = build_java_fixture(original_template)
         tokenizer = load_tokenizer(args.tokenizer)
         verify_deployment_prompt(tokenizer, original_template, deployment_prompt)
         train, dev = load_rows(paths["train"]), load_rows(paths["dev"])
+        for row in (*train, *dev):
+            verify_row_prompt(tokenizer, deployment_prompt, row)
+            encode_row(tokenizer, row, max_length)
         try:
-            rows = load_rows(args.data)
+            rows = load_rows_from_stream(io.StringIO(holdout_data.decode("utf-8-sig")), TOOLS, "sealed holdout")
         except ValueError:
             raise ValueError("sealed holdout does not conform to the tool protocol") from None
-        if len(rows) < 200 or len({row["messages"][1]["content"] for row in rows}) != len(rows):
-            raise ValueError("sealed holdout must contain at least 200 distinct evaluation inputs")
+        if len(rows) != ORDERS_TOTAL or len({row["messages"][1]["content"] for row in rows}) != ORDERS_TOTAL:
+            raise ValueError(f"sealed holdout must contain exactly {ORDERS_TOTAL} distinct evaluation inputs")
         verify_split_independence(train, dev, rows)
         try:
             for row in rows:
-                verify_template(tokenizer, row, render_native(tokenizer, row, generation=True))
+                verify_row_prompt(tokenizer, deployment_prompt, row)
         except ValueError:
-            raise ValueError("the deployed template did not preserve the sealed gold calls") from None
+            raise ValueError("deployment prompt or gold call differs for a sealed row") from None
         gemma, qwen = collect_scores(args, paths, rows, tokenizer, deployment_prompt, original_template)
-    except (ImportError, OSError, ValueError, subprocess.CalledProcessError) as error:
+        if sha256_file(paths["gemma_model"]) != hashes["gemma_model"]:
+            raise ValueError("candidate changed during evaluation")
+    except (ImportError, OSError, ValueError) as error:
         parser.error(str(error))
     passed = accuracy_gate(gemma, qwen)
-    print(json.dumps({"holdout_git_blob": HOLDOUT_BLOB, "artifact_sha256": hashes,
+    print(json.dumps({"protocol": ORDERS_PROTOCOL, "holdout_git_blob": holdout_blob, "artifact_sha256": hashes,
                       "java_prompt_sha256": DEPLOYMENT_PROMPT_SHA256,
                       "counts": {"train": len(train), "dev": len(dev), "holdout": len(rows)},
                       "models": {"functiongemma": gemma, "qwen": qwen}, "accuracy_gate": passed},

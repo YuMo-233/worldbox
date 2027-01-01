@@ -21,7 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 final class FarHunt {
     private static final int STEP_TICKS = 8;
     private static final int AIM_TICKS = 12;
-    private static final int TIMEOUT = 2 * SimControl.TRIAL_DAY_TICKS;
+    static final int TIMEOUT = 2 * SimControl.TRIAL_DAY_TICKS;
     private static final double SHOT_DISTANCE = 4;
     private static final Map<City, FarHunt> orders = new WeakHashMap<>();
 
@@ -35,19 +35,19 @@ final class FarHunt {
     private long aimAt;
     private ResidentWork visibleShot;
 
-    private FarHunt(Resident worker, City city, Creature prey, long now) {
+    private FarHunt(Resident worker, City city, Creature prey, long deadline) {
         this.worker = worker;
         this.owner = city.polityId;
         this.prey = prey;
-        this.deadline = now + TIMEOUT;
+        this.deadline = deadline;
     }
 
-    static boolean dispatch(ServerLevel level, SimControl sim, City city) {
+    static int dispatch(ServerLevel level, SimControl sim, City city) {
         List<Resident> candidates = sim.residentsOf(city.id).stream()
                 .filter(resident -> available(sim, city, resident) && !FoodOrder.busyHunter(sim, resident.id))
                 .sorted(Comparator.comparing((Resident resident) -> resident.job != ResidentJob.HUNTER)
                         .thenComparingInt(resident -> resident.id)).toList();
-        if (candidates.isEmpty()) return false;
+        if (candidates.isEmpty()) return 0;
         var terrain = new HuntTerrain(level, sim, city);
         for (Resident worker : candidates) {
             double x = sim.nearby().residentX(city, worker), z = sim.nearby().residentZ(city, worker);
@@ -56,15 +56,20 @@ final class FarHunt {
             if (terrain.feet(cell(x), cell(z)) == null) continue;
             Creature prey = findPrey(sim, city, terrain, x, z, null, null);
             if (prey == null) continue;
-            orders.put(city, new FarHunt(worker, city, prey, HuntReturn.returnClock(level, sim)));
-            return true;
+            orders.put(city, new FarHunt(worker, city, prey, HuntReturn.returnClock(level, sim) + TIMEOUT));
+            return worker.id;
         }
-        return false;
+        return 0;
     }
 
     static boolean resume(ServerLevel level, SimControl sim, City city, Resident worker, Creature prey) {
-        if (!available(sim, city, worker) || !validPrey(sim, city, prey, null)) return false;
-        orders.put(city, new FarHunt(worker, city, prey, HuntReturn.returnClock(level, sim)));
+        return resume(level, sim, city, worker, prey, HuntReturn.returnClock(level, sim) + TIMEOUT);
+    }
+
+    static boolean resume(ServerLevel level, SimControl sim, City city, Resident worker, Creature prey, long deadline) {
+        if (deadline <= HuntReturn.returnClock(level, sim) || !available(sim, city, worker)
+                || !HuntReturn.canCarry(sim, city, worker) || !validPrey(sim, city, prey, worker)) return false;
+        orders.put(city, new FarHunt(worker, city, prey, deadline));
         return true;
     }
 
@@ -72,6 +77,7 @@ final class FarHunt {
         return resident != null && sim.resident(resident.id) == resident && resident.cityId == city.id
                 && resident.duty == ResidentDuty.CITIZEN && resident.job != ResidentJob.CHILD
                 && !resident.childAt(sim.day()) && sim.civic().worker(resident.id) == null
+                && !MineLabour.reserved(sim, resident.id)
                 && !sim.relocating(city.id);
     }
 
@@ -82,15 +88,25 @@ final class FarHunt {
 
     static boolean pending(City city) { return active(city) != null; }
 
+    static FoodOrder.ActiveHunt activeHunt(City city) {
+        FarHunt order = active(city);
+        return order == null || order.recalled || order.prey == null ? null
+                : new FoodOrder.ActiveHunt(order.worker.id, order.prey.id, order.deadline);
+    }
+
     static boolean workerBusy(City city, int id) {
         FarHunt order = active(city);
         return order != null && order.worker.id == id;
     }
 
     static boolean reserved(SimControl sim, Creature prey, Resident worker) {
+        if (prey == null) return false;
         for (City city : sim.cities()) {
             FarHunt order = active(city);
             if (order != null && order.prey == prey && order.worker != worker) return true;
+            var wait = sim.civic().sites.waiting(city.id);
+            if (wait != null && !wait.delivered && wait.owner == city.polityId && wait.prey == prey.id
+                    && (worker == null || wait.worker != worker.id) && sim.civic().huntCargo(city.id) == null) return true;
         }
         return false;
     }
@@ -159,7 +175,12 @@ final class FarHunt {
             move(sim, city, terrain, body, x, z, depot(level, city, worker.id, terrain, x, z), ResidentActivity.GOING_HOME);
             return;
         }
+        boolean bound = HuntFollowUp.boundPrey(sim, city, worker.id) != 0;
         if (!validPrey(sim, city, prey, worker)) {
+            if (bound) {
+                finish(sim, "原猎物已不可追猎，本次没有猎获入库。");
+                return;
+            }
             prey = findPrey(sim, city, terrain, x, z, worker, null);
             aimAt = 0;
             visibleShot = null;
@@ -193,6 +214,7 @@ final class FarHunt {
         }
         aimAt = 0;
         if (target == null || !move(sim, city, terrain, body, x, z, target, ResidentActivity.HUNTING) && !inRange) {
+            if (bound) return;
             prey = findPrey(sim, city, terrain, x, z, worker, prey);
             if (prey == null) finish(sim, "猎场没有可达的猎物，本次没有猎获入库。");
         }

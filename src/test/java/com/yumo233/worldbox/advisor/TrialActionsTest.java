@@ -64,11 +64,44 @@ class TrialActionsTest {
 
     @Test void retainsDevelopmentFocusAndRejectsTimedDevelopment() {
         var action = (PlanConfirm.Orders) plan(turn(10, 0), "请让首都优先发展人口",
-                intent("policy", "develop", "capital", "now"));
+                intent("policy", "population", "capital", "now"));
         assertEquals(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_DEVELOP_REALM,
                 List.of("5", "1", "POPULATION", "10"))), action.orders());
         assertThrows(IllegalArgumentException.class, () -> plan(turn(10, 0), "明天请让首都优先发展人口",
-                intent("policy", "develop", "capital", "day")));
+                intent("policy", "population", "capital", "day")));
+    }
+
+    @Test void developmentChecksModelFocusAndNamedCityAndStagesConfirmation() {
+        var turn = turn(0, 0);
+        String words = "把河谷城的城策改成科研";
+        var research = (PlanConfirm.Orders) plan(turn, words, intent("policy", "research", "named_city", "now"));
+        assertEquals(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_DEVELOP_REALM,
+                List.of("5", "1", "RESEARCH", "11"))), research.orders());
+        assertEquals("把「河谷城」的发展方向调整为科技", research.label());
+        assertThrows(IllegalArgumentException.class,
+                () -> plan(turn, words, intent("policy", "balanced", "named_city", "now")));
+        assertThrows(IllegalArgumentException.class,
+                () -> plan(turn, words, intent("policy", "research", "local", "now")));
+        assertThrows(IllegalArgumentException.class,
+                () -> plan(turn, "让北境城优先发展科技", intent("policy", "research", "named_city", "now")));
+        var balance = (PlanConfirm.Orders) plan(turn, "让首都恢复均衡发展",
+                intent("policy", "balanced", "capital", "now"));
+        assertEquals(List.of("5", "1", "BALANCED", "10"), balance.orders().getFirst().args());
+    }
+
+    @Test void onlyExplicitNationwideDevelopmentAppliesToAllCities() {
+        var local = intent("policy", "research", "local", "now");
+        var wholeRealm = (PlanConfirm.Orders) plan(turn(11, 0), "让全国优先发展科技", local);
+        assertEquals(List.of("5", "1", "RESEARCH", "0"), wholeRealm.orders().getFirst().args());
+        var selected = (PlanConfirm.Orders) plan(turn(11, 0), "优先发展科技", local);
+        assertEquals(List.of("5", "1", "RESEARCH", "11"), selected.orders().getFirst().args());
+        var onlyCity = turn(0, 0, List.of(city(10, 1, "王城"), city(20, 2, "北境城")));
+        var unambiguous = (PlanConfirm.Orders) plan(onlyCity, "发展科技", local);
+        assertEquals(List.of("5", "1", "RESEARCH", "10"), unambiguous.orders().getFirst().args());
+        assertThrows(IllegalArgumentException.class, () -> plan(turn(0, 0), "发展科技", local));
+        assertThrows(IllegalArgumentException.class, () -> plan(turn(20, 0), "发展科技", local));
+        assertThrows(IllegalArgumentException.class, () -> plan(turn(11, 0), "让全国发展科技",
+                intent("policy", "research", "city", "now")));
     }
 
     @Test void verifiesArmyModeAndKeepsTheOriginalRouteAndDay() {
@@ -125,6 +158,40 @@ class TrialActionsTest {
         var differentDay = new FunctionIntentBinding.Bound(intent, 10, 0, 0, 0, null, 9, 0);
         assertThrows(IllegalArgumentException.class, () -> TrialActions.plan(turn, words, differentCity));
         assertThrows(IllegalArgumentException.class, () -> TrialActions.plan(turn, words, differentDay));
+    }
+
+    @Test void autoSettlementRequiresOneUnlocatedUnconditionalOrder() {
+        var pinned = turn(10, 0);
+        var unlocated = withoutPoint(pinned);
+        TrialActions.validateAuto(unlocated, "我的意思是去别的地方再建一座城");
+        TrialActions.validateAuto(unlocated, "去别处建城");
+        TrialActions.validateAuto(unlocated, "军师，帮我另找个合适的地方建一座新城吧。");
+        for (String words : List.of("如果粮食够就建城", "明天建一座城", "可以去别的地方建城吗？",
+                "先别建城", "在这里建城", "在（12，35）建城", "去林地建城", "去河边建城",
+                "把这座城的城策改成扩张", "建一座城，再改城策")) {
+            assertThrows(IllegalArgumentException.class, () -> TrialActions.validateAuto(unlocated, words), words);
+        }
+        assertThrows(IllegalArgumentException.class, () -> TrialActions.validateAuto(pinned, "再建一座城"));
+    }
+
+    @Test void miningConstructionRequiresAnExplicitBuildAndOneRealPoint() {
+        var pinned = turn(10, 0);
+        TrialActions.validateMine(pinned, "就在那造一个建筑去挖矿");
+        TrialActions.validateMine(pinned, "请在坐标 12，35 建座矿场。");
+        for (String words : List.of("在这里采矿", "去挖矿", "盖一座建筑", "在（13，35）修建矿场",
+                "在照片里建矿场", "可以在这里建矿场吗？", "先别在这里建矿场", "等粮食够了再在这里建矿场")) {
+            assertThrows(IllegalArgumentException.class, () -> TrialActions.validateMine(pinned, words), words);
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TrialActions.validateMine(withoutPoint(pinned), "就在那造一个建筑去挖矿"));
+    }
+
+    private static AdvisorDispatch.Turn withoutPoint(AdvisorDispatch.Turn turn) {
+        var binding = turn.binding();
+        var unlocated = new FunctionIntentBinding.Context(binding.cityId(), binding.armyId(), binding.polityId(),
+                binding.mailId(), null, binding.cities(), binding.polities(), binding.currentDay(), binding.capitalId());
+        return new AdvisorDispatch.Turn(turn.identity(), turn.snapshot(), turn.selectedKind(), turn.selectedId(),
+                null, null, "", turn.words(), List.of(), unlocated);
     }
 
     private static FunctionIntent intent(String tool, String action, String target, String when) {

@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,6 +27,31 @@ final class CivicOrders {
     private static final String POINT_PAIR = "(-?[0-9]+)\\s*[,、]\\s*(-?[0-9]+)";
     private static final Pattern EXPLICIT_POINT = Pattern.compile(
             "\\(\\s*" + POINT_PAIR + "\\s*\\)|(?:坐标|标点)\\s*:?\\s*" + POINT_PAIR + "(?![0-9])");
+    private static final Pattern SEQUENCE_JOIN = Pattern.compile("[，,。；;\\s]*(?:(?:然后|接着|随后)(?:再)?|再)[，,\\s]*");
+    private static final String DELIVERY_GAP = "[，,。；;\\s]*";
+    private static final String WAIT_FOR = "(?:(?:那就|请|先)" + DELIVERY_GAP + ")?等(?:待|到)?\\s*";
+    private static final String HUNTER = "(?:(?:本城|此城|这座城)的)?(?:(?:已经|已)?(?:出发|在外|出城|在路上)的)?(?:猎人|猎队)";
+    private static final String GAME_CARGO = "(?:猎获|猎物|肉|粮食?|食物|口粮)";
+    private static final String DELIVER_GAME = "(?:(?:回|返)城(?:并)?(?:后)?)?(?:(?:送回|带回|运回|交回|交|上交)"
+            + "(?:完|了)?" + GAME_CARGO + "(?:回来|到城里|回城|入库)?|把" + GAME_CARGO
+            + "(?:交|送|运|带)(?:(?:回|到|进|入)(?:粮仓|仓库|仓里|城里|库房)|回来入库)|"
+            + GAME_CARGO + "(?:进仓|入库))";
+    private static final String COMPLETED_DELIVERY = DELIVER_GAME + "(?:之后|以后|后|了)?";
+    private static final String AFTER_DELIVERY = DELIVERY_GAP + "(?:再|才)[，,\\s]*(?<next>.+)";
+    private static final Pattern EXISTING_HUNT_DELIVERY = Pattern.compile(
+            "\\s*(?<wait>(?:" + WAIT_FOR + "(?:" + HUNTER + ")?|" + HUNTER + ")" + COMPLETED_DELIVERY + ")"
+                    + AFTER_DELIVERY, Pattern.DOTALL);
+    private static final Pattern ORDER_THEN_DELIVERY = Pattern.compile(
+            "\\s*(?<hunt>.+?)" + DELIVERY_GAP + "(?:(?:再|然后|接着)" + DELIVERY_GAP + ")?(?:" + WAIT_FOR + ")?"
+                    + "(?:" + HUNTER + "|他们?|这批猎人|这队猎人)?" + COMPLETED_DELIVERY + AFTER_DELIVERY, Pattern.DOTALL);
+    private static final Pattern IMPLICIT_HUNT_DELIVERY = Pattern.compile(
+            "\\s*" + WAIT_FOR + "(?<hunt>(?:先|去|先去)?(?:打(?:点|些|一趟|一次|一下)?猎|狩猎|出猎))"
+                    + COMPLETED_DELIVERY + AFTER_DELIVERY, Pattern.DOTALL);
+    private static final Pattern OTHER_SEQUENCE_TRIGGER = Pattern.compile(
+            "(?:等|待|完|好|结束|完成|成功|回来|回城|入库|交回|送回|带回|" + COMPLETED_DELIVERY + ")" + DELIVERY_GAP + "$");
+    private static final Set<String> SEQUENCE_ACTIONS = Set.of("hunt", "farm", "harvest", "wood", "ore", "relief");
+    private static final Pattern MULTI_CITY = Pattern.compile(
+            "全国|全境|各城|每(?:一)?座城|(?:所有|全部)(?:本国)?城|[两二三四五六七八九十多2-9]座城");
 
     private CivicOrders() {}
 
@@ -143,16 +169,66 @@ final class CivicOrders {
     static boolean explicitStop(String words) {
         String text = CITY_STOP_PREFIX.matcher(words.strip()).replaceFirst("");
         return text.strip().matches("(?:请)?(?:先|暂时)?(?:别|不要|停止|暂停)(?:再)?"
-                + "(?:砍树|伐木|挖矿|采矿|打猎|狩猎|出猎|开拓|建新城|分城|发展工业)(?:了|吧)?[。！!]*");
+                + "(?:砍树|伐木|挖矿|采矿|打猎|狩猎|出猎|开拓|(?:往外)?建新城|分城|发展工业|工业(?:发展|计划)?)(?:了|吧)?[。！!]*");
     }
 
     // Original words grant permission for the chosen action. They do not select a different action.
     static String authorize(CivicIntent.Action action, String words) {
-        if (AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT && !explicitStop(words))
+        if (words == null || words.isBlank() || words.length() > 256)
+            throw new IllegalArgumentException("请把要办的民生任务说清楚。");
+        String scopeFree = PlayerGoals.CITY_REFERENCE.matcher(words).replaceAll("");
+        boolean stop = explicitStop(words);
+        if (AdvisorTurn.mode(scopeFree) != AdvisorTurn.Mode.ACT && !stop)
             throw new IllegalArgumentException("这句话没有立即执行的授权，请明确下令。");
-        var matches = parts(words).stream().filter(part -> part.action() == action).toList();
-        if (matches.size() != 1) throw new IllegalArgumentException("原话没有明确授权这项民生任务，请重新下令。");
-        return matches.getFirst().clause();
+        if (!isExpansionOrder(action) && MULTI_CITY.matcher(scopeFree).find())
+            throw new IllegalArgumentException("这项任务只能指定一座出发城，请分城下令。");
+        if (removedSelection(scopeFree) || (!stop && RealmDirective.hasTiming(scopeFree))
+                || !CivicIntent.supports(action, scopeFree, stop))
+            throw new IllegalArgumentException("原话没有明确授权这项民生任务，请重新下令。");
+        return words.strip();
+    }
+
+    /** 返回复核后的两段原话。仅等待已派猎人时，首段是等待条件，不能用于新派猎人。 */
+    static List<String> authorizeSequence(String words, String first, String second, String after) {
+        if (words == null || words.length() > 256 || first == null || second == null
+                || !SEQUENCE_ACTIONS.contains(first) || !SEQUENCE_ACTIONS.contains(second) || first.equals(second)) {
+            throw sequenceProblem();
+        }
+        String one;
+        String two;
+        if ("delivered".equals(after) && first.equals("hunt") && (second.equals("farm") || second.equals("harvest"))) {
+            var existing = EXISTING_HUNT_DELIVERY.matcher(words);
+            if (existing.matches()) {
+                return List.of(existing.group("wait"),
+                        authorize(CivicIntent.Action.valueOf(second.toUpperCase(Locale.ROOT)), existing.group("next")));
+            }
+            var delivery = IMPLICIT_HUNT_DELIVERY.matcher(words);
+            if (!delivery.matches()) {
+                delivery = ORDER_THEN_DELIVERY.matcher(words);
+                if (!delivery.matches()) throw sequenceProblem();
+            }
+            one = delivery.group("hunt");
+            two = delivery.group("next");
+        } else if ("accepted".equals(after)) {
+            var join = SEQUENCE_JOIN.matcher(words);
+            if (!join.find()) throw sequenceProblem();
+            one = words.substring(0, join.start());
+            two = words.substring(join.end());
+            if (join.find() || OTHER_SEQUENCE_TRIGGER.matcher(one).find()) throw sequenceProblem();
+        } else {
+            throw sequenceProblem();
+        }
+        return List.of(authorize(CivicIntent.Action.valueOf(first.toUpperCase(Locale.ROOT)), one),
+                authorize(CivicIntent.Action.valueOf(second.toUpperCase(Locale.ROOT)), two));
+    }
+
+    private static IllegalArgumentException sequenceProblem() {
+        return new IllegalArgumentException("请明确两项不同的民生任务及顺序。需要等交货时，只支持猎获入库后再耕种或收割。");
+    }
+
+    /** 与成功复核的 delivered 序列一起使用，区分既有工单和新派工。 */
+    static boolean existingHuntOnly(String words) {
+        return words != null && words.length() <= 256 && EXISTING_HUNT_DELIVERY.matcher(words).matches();
     }
 
     static List<CivicIntent.Part> parts(String words) {
@@ -170,16 +246,19 @@ final class CivicOrders {
     static void checkExplicitPoint(String words, CivicArea site) {
         var match = explicitPoint(words);
         if (!match.find()) return;
-        int offset = match.group(1) == null ? 3 : 1;
-        int x = Integer.parseInt(match.group(offset));
-        int z = Integer.parseInt(match.group(offset + 1));
+        int x = pointCoordinate(match, 0);
+        int z = pointCoordinate(match, 1);
         if (match.find() || site == null || !site.source().equals("POINT")
                 || site.x0() != x || site.x1() != x || site.z0() != z || site.z1() != z) {
             throw new IllegalArgumentException("已绑定地点与原话坐标不符，请重新标点。");
         }
     }
 
-    private static Matcher explicitPoint(String words) {
+    static int pointCoordinate(Matcher match, int axis) {
+        return Integer.parseInt(match.group((match.group(1) == null ? 3 : 1) + axis));
+    }
+
+    static Matcher explicitPoint(String words) {
         return EXPLICIT_POINT.matcher(Normalizer.normalize(words, Normalizer.Form.NFKC).replace('−', '-'));
     }
 
@@ -222,6 +301,32 @@ final class CivicOrders {
         return act(level, sim, city, site, part, part.clause());
     }
 
+    static CivicWork.Result manual(ServerLevel level, SimControl sim, City city, int x, int z, String topic) {
+        if (topic == null) return blocked("缺少可执行的民生任务。");
+        var action = switch (topic) {
+            case "hunt" -> CivicIntent.Action.HUNT;
+            case "farm" -> CivicIntent.Action.FARM;
+            case "harvest" -> CivicIntent.Action.HARVEST;
+            case "wood" -> CivicIntent.Action.WOOD;
+            case "ore" -> CivicIntent.Action.ORE;
+            case "relief" -> CivicIntent.Action.RELIEF;
+            case "stop_hunt" -> CivicIntent.Action.STOP_HUNT;
+            case "stop_wood" -> CivicIntent.Action.STOP_WOOD;
+            case "stop_ore" -> CivicIntent.Action.STOP_ORE;
+            default -> null;
+        };
+        if (action == null) return blocked("手动派工不支持这项任务。");
+        CivicArea site = null;
+        if (x != -1 || z != -1) {
+            if (action != CivicIntent.Action.ORE && action != CivicIntent.Action.WOOD)
+                return blocked("这项手动任务不能按指定地点执行。");
+            if (x < 0 || z < 0 || x >= sim.size() || z >= sim.size())
+                return blocked("选点不在当前沙盘内，请在地图上重新标点。");
+            site = new CivicArea("POINT", x, z, x, z);
+        }
+        return act(level, sim, city, site, new CivicIntent.Part(action, ""));
+    }
+
     private static CivicWork.Result act(ServerLevel level, SimControl sim, City city, CivicArea site,
                                         CivicIntent.Part part, String words) {
         String placeProblem = placeProblem(sim, city.polityId, part.action(), words, site);
@@ -256,12 +361,8 @@ final class CivicOrders {
                 yield accepted(FoodOrder.run(level, sim, city, "hunt"));
             }
             case RELIEF -> CivicWork.requestFoodResult(level, sim, city, true);
-            case EXPAND_FIELD -> {
-                if (site != null) yield blocked("指定地块不能自动改作农田，请说明是否允许在城边另选水源。");
-                book.manage(city);
-                yield CivicFarms.expandResult(level, sim, city);
-            }
-            case FARM, HARVEST -> CivicWork.requestResult(level, sim, city, Kind.FARM, site, clause);
+            case EXPAND_FIELD -> blocked("扩建农田需要确认，未下令。");
+            case FARM, HARVEST -> CivicWork.requestFarm(level, sim, city, site, part.action() == CivicIntent.Action.HARVEST);
             case ORE, WOOD -> CivicWork.requestResult(level, sim, city,
                     part.action() == CivicIntent.Action.ORE ? Kind.ORE : Kind.WOOD, site, clause);
             default -> throw new IllegalArgumentException("还缺少可执行的安排。");

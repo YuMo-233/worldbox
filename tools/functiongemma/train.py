@@ -102,12 +102,16 @@ def parse_args():
     parser.add_argument("--max-length", type=int, default=2048)
     parser.add_argument("--epochs", type=float, default=3)
     parser.add_argument("--max-steps", type=int, default=-1)
+    parser.add_argument("--slice-seconds", type=int, default=0,
+                        help="Save optimizer and sampler state here between bounded local runs")
     parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--gradient-accumulation", type=int, default=8)
     parser.add_argument("--learning-rate", type=float, default=2e-4)
     parser.add_argument("--rank", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    if args.slice_seconds < 0:
+        parser.error("--slice-seconds cannot be negative")
     if not args.model.is_dir():
         parser.error("--model must be an existing local directory")
     if args.source_gguf is not None and not args.source_gguf.is_file():
@@ -161,13 +165,46 @@ def main():
     ))
     model.print_trainable_parameters()
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint_dir = args.output.with_name(args.output.name + ".resume")
+    resume = None
+    callbacks = []
+    if args.slice_seconds:
+        import time
+        from transformers import TrainerCallback
+        from transformers.trainer_utils import get_last_checkpoint
+        checkpoint_dir.mkdir(exist_ok=True)
+        inputs = {k: str(v) for k, v in vars(args).items() if k != "slice_seconds"}
+        for key in ("train", "dev", "tools", "source_gguf"):
+            if path := getattr(args, key):
+                inputs[key] = sha256(path)
+        spec = checkpoint_dir / "inputs.json"
+        if spec.exists():
+            if json.loads(spec.read_text(encoding="utf-8")) != inputs:
+                raise ValueError("Training inputs changed since checkpoint")
+            resume = get_last_checkpoint(str(checkpoint_dir))
+        else:
+            if any(checkpoint_dir.iterdir()):
+                raise ValueError("Unknown checkpoint directory")
+            spec.write_text(json.dumps(inputs, sort_keys=True), encoding="utf-8")
+        deadline = time.monotonic() + args.slice_seconds
+
+        class TimeSlice(TrainerCallback):
+            def on_step_end(self, args, state, control, **kwargs):
+                if time.monotonic() >= deadline and state.global_step < state.max_steps:
+                    control.should_save = True
+                    control.should_training_stop = True
+                return control
+
+        callbacks.append(TimeSlice())
     # Keep incomplete adapter files out of the requested output directory.
     with tempfile.TemporaryDirectory(prefix=".functiongemma-", dir=args.output.parent) as temp:
         staging = Path(temp) / "adapter"
         trainer = Trainer(
             model=model,
+            callbacks=callbacks,
             args=TrainingArguments(
-                output_dir=str(staging),
+                output_dir=str(checkpoint_dir if args.slice_seconds else staging),
+                save_total_limit=2,
                 use_cpu=not use_cuda, bf16=use_cuda,
                 gradient_checkpointing=use_cuda,
                 gradient_checkpointing_kwargs={"use_reentrant": False},
@@ -185,7 +222,10 @@ def main():
         )
         if use_cuda:
             torch.cuda.reset_peak_memory_stats()
-        result = trainer.train()
+        result = trainer.train(resume_from_checkpoint=resume)
+        if trainer.state.global_step < trainer.state.max_steps:
+            print(json.dumps({"paused_at": trainer.state.global_step, "total_steps": trainer.state.max_steps}))
+            return
         trainer.save_model(staging)
         tokenizer.save_pretrained(staging)
         metrics = {

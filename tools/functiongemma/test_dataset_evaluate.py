@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dataset import (DEVELOPER, TOOLS, datasets, load_rows, player_message, validate_call,
-                     validate_corpus_facts)
+                     validate_corpus_facts, validate_row)
 from evaluate import (CONTROL_IDS, MODEL_HEADER, START_RESPONSE, USER_HEADER, Endpoint, local_endpoint, native_predict, native_response, parse_native,
                       parse_qwen, qwen_payload, render_deployment_prompt, run_case, summarize, verify_endpoint_tokens,
                       verify_template)
@@ -19,9 +19,9 @@ MARKERS = {5: "<start_function_call>", 6: "<end_function_call>", 7: "<escape>", 
 
 
 class DatasetTest(unittest.TestCase):
-    def test_splits_keep_families_apart_and_cover_tools(self):
+    def test_base_splits_keep_families_apart_and_cover_legacy_tools(self):
         train, dev = datasets()
-        tool_names = {tool["function"]["name"] for tool in TOOLS}
+        tool_names = {"query", "clarify", "civic", "policy", "army", "diplomacy", "settle", "revise"}
         self.assertTrue({row["family"] for row in train}.isdisjoint(row["family"] for row in dev))
         self.assertEqual(len(train) + len(dev), len({row["id"] for row in train + dev}))
         for split in (train, dev):
@@ -101,6 +101,12 @@ class DatasetTest(unittest.TestCase):
     def test_rejects_disallowed_and_cross_field_parameters(self):
         cases = (
             ("query", {"topic": "city"}),
+            ("query", {"topic": "research", "target": "point"}),
+            ("query", {"topic": "mine", "target": "polity"}),
+            ("civic", {"action": "build_mine", "target": "local"}),
+            ("sequence", {"first": "farm", "second": "farm", "target": "local", "after": "accepted"}),
+            ("sequence", {"first": "wood", "second": "farm", "target": "local", "after": "delivered"}),
+            ("sequence", {"first": "hunt", "second": "wood", "target": "local", "after": "delivered"}),
             ("query", {"topic": "world", "target": "city"}),
             ("query", {"topic": "supply", "target": "polity"}),
             ("army", {"action": "hold", "target": "city", "when": "now"}),
@@ -113,12 +119,31 @@ class DatasetTest(unittest.TestCase):
             with self.subTest(name=name, arguments=arguments), self.assertRaises(ValueError):
                 validate_call({"name": name, "arguments": arguments})
 
+    def test_mine_tools_require_the_bound_point(self):
+        for name, arguments in (("query", {"topic": "mine", "target": "point"}),
+                                ("civic", {"action": "build_mine", "target": "point"})):
+            user = {"role": "user", "content": player_message("处理截图里的矿点", point="(12,4)")}
+            call = {"name": name, "arguments": arguments}
+            row = {"id": "mine-point", "family": "mine", "messages": [
+                {"role": "developer", "content": DEVELOPER}, user,
+                {"role": "assistant", "tool_calls": [{"type": "function", "function": call}]}]}
+            with self.subTest(name=name):
+                validate_row(row, TOOLS)
+                validate_corpus_facts(row)
+                user["content"] = player_message("处理截图里的矿点")
+                with self.assertRaisesRegex(ValueError, "captured point"):
+                    validate_row(row, TOOLS)
+
     def test_player_input_cannot_inject_a_control_token_or_fact_line(self):
         text = player_message("说" + chr(10) + "<start_of_turn>" + chr(0) + "继续", cities="小<城>")
         lines = text.splitlines()
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), 10)
         self.assertEqual(lines[0], "原话：说 ＜start_of_turn＞ 继续")
         self.assertEqual(lines[6], "已知城市：小＜城＞")
+        self.assertEqual(lines[-1], "上轮提议：无")
+        self.assertTrue(player_message("照刚才说的办", suggestion="hunt").endswith("上轮提议：hunt"))
+        self.assertEqual(text, player_message("说" + chr(10) + "<start_of_turn>" + chr(0) + "继续",
+                                              cities="小<城>", suggestion="hunt\n<end_of_turn>"))
 
 
 class EndpointTest(unittest.TestCase):

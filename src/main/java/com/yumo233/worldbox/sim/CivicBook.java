@@ -18,6 +18,7 @@ public final class CivicBook {
     final Map<Integer, CivicJob> entries = new LinkedHashMap<>();
     final Map<Integer, Town> towns = new LinkedHashMap<>();
     final Map<Integer, CivicFood.HuntCargo> cargo = new HashMap<>();
+    public final CivicSites sites = new CivicSites();
     private final TaskService queue = new TaskService();
     private final Map<Integer, CivicJob> workers = new HashMap<>();
     private static UUID key(int id) { return new UUID(0, id); }
@@ -36,6 +37,7 @@ public final class CivicBook {
     /** 易主不抹掉已取货的劳动。货物随本城名册交仓，旧主还没开工的指令全部停止。 */
     public void transferCity(City city, int previous) {
         if (previous == city.polityId) return;
+        sites.stopCity(city.id, "城市易主，原有矿场已停工。");
         if (managed(city.id)) manage(city);
         for (var job : entries.values()) {
             if (!job.active() || job.cityId != city.id || job.owner != previous) continue;
@@ -64,10 +66,12 @@ public final class CivicBook {
 
     public void leaveWorksites(int cityId) {
         if (!readyToRelocate(cityId)) throw new IllegalStateException("在途货物还未归仓");
+        sites.stopCity(cityId, "城里正在搬迁，原址矿场已停工。");
         for (CivicJob job : entries.values()) {
             if (job.cityId == cityId && job.active()) close(job, false, "城里正在搬迁，已结束原址工作。");
         }
     }
+    public void retireCity(int cityId, String issue) { sites.stopCity(cityId, issue); }
     public Town town(int id) { return towns.get(id); }
     public boolean managed(int id) { return towns.containsKey(id); }
     public Town manage(City c) {
@@ -193,6 +197,7 @@ public final class CivicBook {
         queue.clear(); workers.clear(); entries.clear(); towns.clear(); cargo.clear();
         nextId = fresh.nextId;
         entries.putAll(fresh.entries); towns.putAll(fresh.towns); cargo.putAll(fresh.cargo);
+        sites.replaceWith(fresh.sites);
         for (CivicJob job : entries.values()) {
             job.verifySource = job.hasCargo();
             index(job);

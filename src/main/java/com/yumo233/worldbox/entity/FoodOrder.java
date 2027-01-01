@@ -24,6 +24,7 @@ public final class FoodOrder {
     private static final Map<City, Report> recent = new WeakHashMap<>();
 
     public static String recall(SimControl sim, City city) {
+        if (sim.usesPhysicalFood()) HuntFollowUp.discardPending(sim, city);
         HuntCargo cargo = sim.usesPhysicalFood() ? HuntReturn.recall(sim, city) : null;
         if (cargo != null) return HuntReturn.carryingReport(city, cargo);
         if (sim.usesPhysicalFood() && FarHunt.pending(city)) {
@@ -49,17 +50,43 @@ public final class FoodOrder {
     }
 
     static boolean huntingOrder(City city) {
-        if (FarHunt.pending(city)) return true;
+        return FarHunt.pending(city) || visibleHuntWorker(city) > 0;
+    }
+
+    static boolean isHuntingForFollowUp(City city, int worker) {
+        var far = FarHunt.activeHunt(city);
+        if (far != null && far.worker() == worker) return true;
         var last = recent.get(city);
-        if (last == null || last.owner != city.polityId) return false;
-        var resident = last.resident.get();
-        if (resident == null || !resident.isAlive() || resident.isRemoved()) return false;
-        var hunter = resident.behaviourGoal();
-        if (hunter == null) return false;
-        if (last.receipt.recalled) return hunter.hasOrderedHunt() && !last.receipt.interrupted
-                && !last.receipt.arrived && !last.receipt.inTown;
+        return last != null && !last.receipt.recalled && visibleHuntWorker(city) == worker;
+    }
+
+    record ActiveHunt(int worker, int prey, long deadline) {}
+
+    static ActiveHunt activeHunt(City city) {
+        var far = FarHunt.activeHunt(city);
+        if (far != null) return far;
+        var last = recent.get(city);
+        if (last == null || last.receipt.recalled || last.workerId != visibleHuntWorker(city)) return null;
         var work = last.work.get();
-        return work != null && hunter.tracking(work);
+        if (work == null || work.huntPreyId() <= 0) return null;
+        return new ActiveHunt(last.workerId, work.huntPreyId(), work.huntDeadline());
+    }
+
+    static boolean hasHuntReport(City city) {
+        return recent.containsKey(city) || FarHunt.report(city) != null;
+    }
+
+    private static int visibleHuntWorker(City city) {
+        var last = recent.get(city);
+        if (last == null || last.owner != city.polityId) return 0;
+        var resident = last.resident.get();
+        if (resident == null || !resident.isAlive() || resident.isRemoved()) return 0;
+        var hunter = resident.behaviourGoal();
+        if (hunter == null) return 0;
+        if (last.receipt.recalled) return hunter.hasOrderedHunt() && !last.receipt.interrupted
+                && !last.receipt.arrived && !last.receipt.inTown ? last.workerId : 0;
+        var work = last.work.get();
+        return work != null && hunter.tracking(work) ? last.workerId : 0;
     }
 
     public static boolean busyHunter(AbstractResident resident) {
@@ -76,7 +103,8 @@ public final class FoodOrder {
         City city = source == null ? null : sim.city(source.cityId);
         if (city == null) return false;
         HuntCargo cargo = currentCargo(sim, city);
-        if (cargo != null && cargo.worker() == residentId || FarHunt.workerBusy(city, residentId)) return true;
+        if (cargo != null && cargo.worker() == residentId || FarHunt.workerBusy(city, residentId)
+                || HuntFollowUp.boundPrey(sim, city, residentId) != 0) return true;
         var last = recent.get(city);
         return last != null && last.workerId == residentId && huntingOrder(city);
     }
@@ -90,7 +118,10 @@ public final class FoodOrder {
 
     public static void tickHunts(ServerLevel level, SimControl sim) {
         if (!sim.usesPhysicalFood() || sim.speed() <= 0) return;
-        for (City city : sim.cities()) resumeUnobservedHunt(level, sim, city);
+        for (City city : sim.cities()) {
+            resumeUnobservedHunt(level, sim, city);
+            HuntFollowUp.resumeHunt(level, sim, city);
+        }
         FarHunt.tick(level, sim);
         HuntReturn.tick(level, sim);
     }
@@ -103,7 +134,13 @@ public final class FoodOrder {
         if (body != null && (!body.isRemoved() || body.isDeadOrDying())) return;
         var work = last.work.get();
         int preyId = work == null ? last.preyId : work.huntPreyId();
-        if (FarHunt.resume(level, sim, city, sim.resident(last.workerId), sim.creatureById(preyId))) recent.remove(city);
+        var wait = sim.civic().sites.waiting(city.id);
+        int bound = HuntFollowUp.boundPrey(sim, city, last.workerId);
+        var worker = sim.resident(last.workerId);
+        boolean resumed = bound == 0
+                ? FarHunt.resume(level, sim, city, worker, sim.creatureById(preyId))
+                : FarHunt.resume(level, sim, city, worker, sim.creatureById(bound), wait.deadline);
+        if (resumed) recent.remove(city);
     }
 
     public static boolean advanceCargo(ServerLevel level, SimControl sim, AbstractResident resident, boolean safe) {
@@ -163,7 +200,7 @@ public final class FoodOrder {
             throw new IllegalArgumentException("这座城现在没有可调动的居民，可以改选一座有人住的城。");
         }
         return switch (goal) {
-            case "hunt" -> hunt(level, sim, city, false);
+            case "hunt" -> hunt(level, sim, city, false).message();
             case "farm" -> {
                 if (!sim.usesPhysicalFood()) {
                     throw new IllegalArgumentException("这局没有启用实体农田产粮，可以先派人打猎。");
@@ -171,21 +208,27 @@ public final class FoodOrder {
                 yield CivicWork.requestFood(level, sim, city, false);
             }
             case "relief" -> sim.usesPhysicalFood() ? CivicWork.requestFood(level, sim, city, true)
-                    : hunt(level, sim, city, true);
+                    : hunt(level, sim, city, true).message();
             default -> throw new IllegalArgumentException("请说明是要派人打猎、增产，还是先找粮救急。");
         };
     }
 
-    private static String hunt(ServerLevel level, SimControl sim, City city, boolean needsPrey) {
+    record HuntDispatch(int worker, String message) {}
+
+    static HuntDispatch hunt(ServerLevel level, SimControl sim, City city, boolean needsPrey) {
         if (sim.relocating(city.id)) throw new IllegalArgumentException("这座城正在整体搬迁，当前无法派人打猎。");
         boolean trial = sim.usesPhysicalFood();
-        if (trial && hunting(sim, city)) return "本城已有猎人在行动或回城，未重复派人。";
+        if (trial) HuntFollowUp.resumeHunt(level, sim, city);
+        if (trial && hunting(sim, city)) return new HuntDispatch(0, "本城已有猎人在行动或回城，未重复派人。");
+        if (trial) HuntFollowUp.discardPending(sim, city);
         var last = recent.get(city);
         if (!trial && last != null && last.owner == city.polityId) {
             var oldResident = last.resident.get();
             var oldWork = last.work.get();
             var oldGoal = oldResident == null ? null : oldResident.behaviourGoal();
-            if (oldGoal != null && oldWork != null && oldGoal.tracking(oldWork)) return "本城已有一人出猎，未重复派人。";
+            if (oldGoal != null && oldWork != null && oldGoal.tracking(oldWork)) {
+                return new HuntDispatch(0, "本城已有一人出猎，未重复派人。");
+            }
         }
         double range = city.territoryRadius() + ResidentWork.HUNT_SEARCH;
         var area = new AABB(city.x - range, level.getMinBuildHeight(), city.z - range,
@@ -193,7 +236,8 @@ public final class FoodOrder {
         var candidates = new ArrayList<Hunter>();
         for (var resident : level.getEntitiesOfClass(AbstractResident.class, area, r -> r.getCityId() == city.id)) {
             var behaviour = resident.behaviourGoal();
-            if (behaviour == null || trial && !HuntReturn.canCarry(sim, city, resident)
+            if (behaviour == null || trial && (!HuntReturn.canCarry(sim, city, resident)
+                    || MineLabour.reserved(sim, resident.getResidentId()))
                     || !behaviour.canOrderHunt(level, sim)) continue;
             var work = ResidentWork.prepareHunt(level, resident, sim, city);
             boolean trained = resident.getJob() == ResidentJob.HUNTER;
@@ -214,13 +258,14 @@ public final class FoodOrder {
             String action = hunter.work().hasHuntPrey()
                     ? (hunter.trained() ? "已派猎人追猎" : "已派一位成年居民临时追猎")
                     : "已派猎人去猎场找猎物";
-            return trial ? action + "。猎获须由原猎人带回城后才会入库。"
-                    : (needsPrey ? "眼下没有熟粮可收，" : "") + action + "，打到猎物才会入库。";
+            return new HuntDispatch(hunter.resident().getResidentId(), trial ? action + "。猎获须由原猎人带回城后才会入库。"
+                    : (needsPrey ? "眼下没有熟粮可收，" : "") + action + "，打到猎物才会入库。");
         }
-        if (sim.usesPhysicalFood() && FarHunt.dispatch(level, sim, city)) {
+        int farWorker = trial ? FarHunt.dispatch(level, sim, city) : 0;
+        if (farWorker > 0) {
             HuntReturn.clearReport(city);
             recent.remove(city);
-            return "已派成年居民追猎。猎获须由原猎人带回城后才会入库。";
+            return new HuntDispatch(farWorker, "已派成年居民追猎。猎获须由原猎人带回城后才会入库。");
         }
         throw new IllegalArgumentException(needsPrey
                 ? "眼下没有能马上追猎的人手和猎物。"

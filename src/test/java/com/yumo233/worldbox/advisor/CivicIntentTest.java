@@ -2,6 +2,8 @@ package com.yumo233.worldbox.advisor;
 
 import static com.yumo233.worldbox.advisor.CivicIntent.Action.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -97,6 +99,88 @@ class CivicIntentTest {
         expect("打猎回来后，先种地", CLARIFY);
         expect("只挖煤", ORE);
         expect("不要只挖煤，铁也要挖", CLARIFY);
+    }
+
+    @Test
+    void checksTheModelCandidateAgainstTheOriginalOrder() {
+        String ore = "挖我点击的这个地方的矿";
+        assertEquals(ore, CivicOrders.authorize(ORE, ore));
+        assertEquals("请在本城收割成熟的麦子", CivicOrders.authorize(HARVEST, "请在本城收割成熟的麦子"));
+        assertEquals("先别打猎", CivicOrders.authorize(STOP_HUNT, "先别打猎"));
+        assertEquals("帮我新建一块农田", CivicOrders.authorize(EXPAND_FIELD, "帮我新建一块农田"));
+        for (String words : List.of("不要挖我点击的这个地方的矿", "挖我点击的这个地方的矿可以吗",
+                "等到粮够了再挖我点击的这个地方的矿", "帮我挖矿，明天再行动", "帮我砍树然后挖矿",
+                "帮我新建一个矿场", "帮我挖矿场", "在我圈起来的地方挖矿")) {
+            assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(ORE, words), words);
+        }
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(FARM, "请收割成熟的麦子"));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(HUNT, "先别打猎"));
+    }
+
+    @Test
+    void sequencePreservesTwoOriginalClausesAndTheirOrder() {
+        assertEquals(List.of("那就去弄一点粮食去打猎", "种田"),
+                CivicOrders.authorizeSequence("那就去弄一点粮食去打猎然后再种田", "hunt", "farm", "accepted"));
+        assertEquals(List.of("先打猎", "种田。"),
+                CivicOrders.authorizeSequence("先打猎，接着种田。", "hunt", "farm", "accepted"));
+        assertEquals(List.of("打猎", "种田"),
+                CivicOrders.authorizeSequence("等打猎送回粮再种田", "hunt", "farm", "delivered"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("先打猎再种田", "farm", "hunt", "accepted"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("先打猎再打猎", "hunt", "hunt", "accepted"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("先打猎再种田", "hunt", "farm", "delivered"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("先等打猎送回粮再种田", "hunt", "farm", "accepted"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("等打猎送回粮再决定要不要种田", "hunt", "farm", "delivered"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("等打猎送回粮再伐木", "hunt", "wood", "delivered"));
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("先打猎再种田然后伐木", "hunt", "farm", "accepted"));
+    }
+
+    @Test
+    void distinguishesNewHuntOrdersFromWaitingForHuntersAlreadyOut() {
+        String dispatch = "先派人打猎，等猎人回城交粮后再种田";
+        assertEquals(List.of("先派人打猎", "种田"), CivicOrders.authorizeSequence(dispatch, "hunt", "farm", "delivered"));
+        assertFalse(CivicOrders.existingHuntOnly(dispatch));
+        assertEquals(List.of("先派人去打猎", "收割"), CivicOrders.authorizeSequence(
+                "先派人去打猎，然后等他们回城交粮后再收割", "hunt", "harvest", "delivered"));
+
+        String existing = "等猎人把猎物交到仓里再种田";
+        var clauses = CivicOrders.authorizeSequence(existing, "hunt", "farm", "delivered");
+        assertEquals(List.of("等猎人把猎物交到仓里", "种田"), clauses);
+        assertTrue(CivicOrders.existingHuntOnly(existing));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(HUNT, clauses.getFirst()));
+        String existingWithStatus = "等已经出发的猎人把猎物带回来入库，再请收割。";
+        assertTrue(CivicOrders.existingHuntOnly(existingWithStatus));
+        assertEquals("请收割。", CivicOrders.authorizeSequence(existingWithStatus, "hunt", "harvest", "delivered").getLast());
+
+        for (String words : List.of("不要派人打猎，等猎人回城交粮后再种田", "等猎人回城后再种田",
+                "等别城的猎人把猎物交到仓里再种田", "等再派的猎人把猎物交到仓里再种田",
+                "等猎人把猎物交到仓里再考虑种田")) {
+            assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(words, "hunt", "farm", "delivered"), words);
+        }
+    }
+
+    @Test
+    void completedGrainDeliveryIsNeverAnAcceptedSequence() {
+        String dispatch = "派人去打猎，交粮后再种田";
+        assertEquals(List.of("派人去打猎", "种田"), CivicOrders.authorizeSequence(dispatch, "hunt", "farm", "delivered"));
+        assertFalse(CivicOrders.existingHuntOnly(dispatch));
+        assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(dispatch, "hunt", "farm", "accepted"));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                CivicOrders.authorizeSequence("已派人去打猎，交粮后再种田", "hunt", "farm", "delivered"));
+        for (String wait : List.of("等交完粮", "等猎人交完粮", "猎人交粮后")) {
+            String words = wait + "再种田";
+            assertEquals(List.of(wait, "种田"), CivicOrders.authorizeSequence(words, "hunt", "farm", "delivered"));
+            assertTrue(CivicOrders.existingHuntOnly(words), words);
+            assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorize(HUNT, wait), words);
+            assertThrows(IllegalArgumentException.class, () -> CivicOrders.authorizeSequence(words, "hunt", "farm", "accepted"), words);
+        }
     }
 
     @Test

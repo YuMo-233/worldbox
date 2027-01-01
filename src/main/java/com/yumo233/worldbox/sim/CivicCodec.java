@@ -11,7 +11,9 @@ import java.util.Set;
 /** 民生账本的内部格式，随外层存档一起保存。 */
 final class CivicCodec {
     private static final int HUNT_POSITION_VERSION = 2;
-    private static final int VERSION = HUNT_POSITION_VERSION;
+    private static final int SITES_VERSION = 3;
+    private static final int PENDING_HUNT_VERSION = 4;
+    private static final int VERSION = PENDING_HUNT_VERSION;
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_SOURCE_BLOCKS = 4096;
 
@@ -44,6 +46,7 @@ final class CivicCodec {
                 out.writeDouble(cargo.lastY());
                 out.writeDouble(cargo.lastZ());
             }
+            writeSites(out, book);
             checkSize(out.size());
         } catch (IOException e) {
             throw new IllegalArgumentException("无法编码民生账本", e);
@@ -91,7 +94,117 @@ final class CivicCodec {
             }
             registerWorker(workers, cargo.worker(), cargo.amount());
         }
+        if (version >= SITES_VERSION) readSites(in, book, version);
         if (in.read() != -1) throw new IllegalArgumentException("民生账本末尾有多余数据");
+    }
+
+    private static void writeSites(DataOutputStream out, CivicBook book) throws IOException {
+        var sites = book.sites;
+        out.writeInt(positive(sites.nextMineId));
+        out.writeInt(count(sites.mineSites.size(), CivicSites.MAX_ENTRIES));
+        Set<Integer> mineIds = new HashSet<>();
+        Set<Integer> mineJobs = new HashSet<>();
+        for (var entry : sites.mineSites.entrySet()) {
+            var mine = entry.getValue();
+            registerMine(book, mine, mineIds, mineJobs);
+            if (entry.getKey() != CivicSites.column(mine.x, mine.z)) {
+                throw new IllegalArgumentException("矿场绑定的露头已变化");
+            }
+            out.writeInt(mine.id);
+            out.writeInt(mine.cityId);
+            out.writeInt(mine.owner);
+            out.writeInt(mine.x);
+            out.writeInt(mine.z);
+            out.writeInt(mine.baseX);
+            out.writeInt(mine.baseY);
+            out.writeInt(mine.baseZ);
+            out.writeInt(mine.turn);
+            out.writeInt(mine.progress);
+            out.writeInt(mine.jobId);
+            out.writeBoolean(mine.paid);
+            out.writeBoolean(mine.complete);
+            out.writeBoolean(mine.stopped);
+            out.writeUTF(mine.issue);
+            checkSize(out.size());
+        }
+        out.writeInt(count(sites.waits.size(), CivicSites.MAX_ENTRIES));
+        for (var entry : sites.waits.entrySet()) {
+            var wait = entry.getValue();
+            CivicSites.validateWaiting(wait);
+            if (entry.getKey() != wait.cityId) throw new IllegalArgumentException("等待所绑定的城市已变化");
+            out.writeInt(wait.cityId);
+            out.writeInt(wait.owner);
+            out.writeInt(wait.worker);
+            out.writeUTF(wait.action);
+            out.writeBoolean(wait.delivered);
+            out.writeInt(wait.prey);
+            out.writeLong(wait.deadline);
+        }
+    }
+
+    private static void readSites(DataInputStream in, CivicBook book, int version) throws IOException {
+        var sites = book.sites;
+        sites.nextMineId = positive(in.readInt());
+        Set<Integer> mineIds = new HashSet<>();
+        Set<Integer> mineJobs = new HashSet<>();
+        int mines = count(in.readInt(), CivicSites.MAX_ENTRIES);
+        for (int i = 0; i < mines; i++) {
+            var mine = new CivicSites.Mine();
+            mine.id = in.readInt();
+            mine.cityId = in.readInt();
+            mine.owner = in.readInt();
+            mine.x = in.readInt();
+            mine.z = in.readInt();
+            mine.baseX = in.readInt();
+            mine.baseY = in.readInt();
+            mine.baseZ = in.readInt();
+            mine.turn = in.readInt();
+            mine.progress = in.readInt();
+            mine.jobId = in.readInt();
+            mine.paid = flag(in);
+            mine.complete = flag(in);
+            mine.stopped = flag(in);
+            mine.issue = in.readUTF();
+            registerMine(book, mine, mineIds, mineJobs);
+            sites.insertMine(mine);
+        }
+        int waits = count(in.readInt(), CivicSites.MAX_ENTRIES);
+        for (int i = 0; i < waits; i++) {
+            var wait = new CivicSites.Waiting();
+            wait.cityId = in.readInt();
+            wait.owner = in.readInt();
+            wait.worker = in.readInt();
+            wait.action = in.readUTF();
+            wait.delivered = flag(in);
+            if (version >= PENDING_HUNT_VERSION) {
+                wait.prey = in.readInt();
+                wait.deadline = in.readLong();
+            }
+            CivicSites.validateWaiting(wait);
+            if (sites.waits.putIfAbsent(wait.cityId, wait) != null) {
+                throw new IllegalArgumentException("城市交粮等待重复");
+            }
+        }
+    }
+
+    private static void registerMine(CivicBook book, CivicSites.Mine mine, Set<Integer> ids, Set<Integer> jobs) {
+        CivicSites.validateMine(mine);
+        if (mine.id >= book.sites.nextMineId || !ids.add(mine.id)) {
+            throw new IllegalArgumentException("矿场编号重复或越界");
+        }
+        if (mine.jobId == 0) return;
+        var job = book.entries.get(mine.jobId);
+        if (!mine.complete || mine.jobId >= book.nextId || !jobs.add(mine.jobId)
+                || job != null && (job.kind != CivicJob.Kind.ORE || job.cityId != mine.cityId
+                        || !mine.stopped && job.owner != mine.owner)) {
+            throw new IllegalArgumentException("矿场关联工单无效");
+        }
+    }
+
+    private static boolean flag(DataInputStream in) throws IOException {
+        int value = in.readUnsignedByte();
+        if (value > 1) throw new IllegalArgumentException("民生账本状态标记无效");
+        return value == 1;
     }
 
     private static CivicFood.HuntCargo readHuntCargo(DataInputStream in, int version) throws IOException {

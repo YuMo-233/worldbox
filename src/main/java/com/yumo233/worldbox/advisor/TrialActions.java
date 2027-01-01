@@ -22,6 +22,16 @@ final class TrialActions {
     private static final String FOUND = "(?:建(?:立)?(?:一个|一座|个|座)?(?:新城|分城|城市|城)|派(?:出)?开拓队|开拓新城|定居|殖民|立城)";
     private static final Pattern SETTLE = Pattern.compile(PREFIX + "(?:(?:在|到|去)?\\s*" + SITE + "\\s*" + FOUND
             + "|" + FOUND + "\\s*(?:到|去|在|前往)?\\s*" + SITE + "(?:\\s*建城)?)");
+    private static final Pattern AUTO_SETTLE = Pattern.compile(PREFIX
+            + "(?:(?:去|到|在|换到|另找)(?:个|一个)?(?:别处|(?:别的|其他|另一个|另外的|新的|合适的)(?:地方|位置|地块))"
+            + "(?:[,、]\\s*|\\s*))?(?:再|另|另外)?\\s*" + FOUND);
+    private static final String MINE_SITE = "(?:" + SITE
+            + "|那(?:边|块地|个地方|个位置|个点)?|这(?:边|块地|个地方|个位置)|该处)";
+    private static final String BUILD_MINE = "(?:建造|建设|修建|新建|搭建|建|修|造|盖)(?:一个|一座|个|座)?"
+            + "(?:采矿场|矿场|矿井|采矿(?:建筑|设施)|(?:建筑|设施)(?:来|去|用来|用于|方便)(?:采矿|挖矿))";
+    private static final Pattern MINE = Pattern.compile(PREFIX
+            + "(?:(?:就)?(?:在|到|去)?\\s*(?<before>" + MINE_SITE + ")\\s*" + BUILD_MINE
+            + "|" + BUILD_MINE + "(?:\\s*(?:在|到|去)(?<after>" + MINE_SITE + "))?)");
     private static final Pattern POLICY = Pattern.compile(PREFIX + "(?:把|将|给|让|命令)?\\s*(?<target>.*?)\\s*"
             + "(?:(?:的)?(?:城策|政策)\\s*)?(?:(?:从|由)(?:征兵|扩张|守城|发展))?"
             + "(?:(?:改|设|调)(?:成|为|到)?|切换(?:到|为))?\\s*(?<policy>征兵|扩张|守城|发展)");
@@ -46,11 +56,7 @@ final class TrialActions {
     private TrialActions() {}
 
     static PlanConfirm.Stashed plan(AdvisorDispatch.Turn turn, String words, FunctionIntentBinding.Bound action) {
-        SimSnapshot snapshot = turn.snapshot();
-        if (snapshot == null || snapshot.phase() != SimSnapshot.PHASE_RUNNING || !turn.scope().canIssueOrders()
-                || snapshot.polity(turn.scope().polityId()) == null) {
-            throw new IllegalArgumentException("请先在这局建立自己的王国。");
-        }
+        SimSnapshot snapshot = requireKingdom(turn);
         if (action == null || FunctionIntentBinding.bind(action.intent(), words, turn.binding())
                 .filter(action::equals).isEmpty()) {
             throw new IllegalArgumentException("无法核对原话里的目标和执行条件。");
@@ -72,19 +78,36 @@ final class TrialActions {
     }
 
     private static PlanConfirm.Stashed policy(AdvisorDispatch.Turn turn, String order, FunctionIntentBinding.Bound action) {
-        order = order.replaceFirst("^军师\\s*[,、:]\\s*", "");
+        order = stripAddress(order);
         SimSnapshot snapshot = turn.snapshot();
         int self = turn.scope().polityId();
         String choice = action.intent().argument("action");
         String targetType = action.intent().argument("target");
-        var development = RealmDevelopment.parse(order);
+        var development = RealmDevelopment.parseTrial(order);
         if (development != null) {
-            if (!choice.equals("develop") || timed(action)) throw unclear();
-            var args = development.args(snapshot, self, turn.binding().cityId(), turn.scope().round());
-            int cityId = Integer.parseInt(args.getLast());
-            if (cityId == 0 ? !targetType.equals("local")
-                    : !cityTarget(turn, action, development.target(), cityId)) throw unclear();
-            String title = "调整发展方向为" + development.focus().displayName();
+            String expected = switch (development.focus()) {
+                case RESEARCH -> "research";
+                case POPULATION -> "population";
+                case BALANCED -> "balanced";
+            };
+            if (timed(action) || !choice.equals(expected)) throw unclear();
+            int cityId = 0;
+            String targetName = "全国";
+            if (development.explicitlyWholeRealm(snapshot.polity(self).name())) {
+                if (!targetType.equals("local")) throw unclear();
+            } else {
+                var city = development.target().isEmpty() && targetType.equals("local")
+                        ? localDevelopmentCity(turn) : snapshot.city(action.cityId());
+                if (city == null || city.polityId() != self) throw new IllegalArgumentException("请指定一座本国城市。");
+                cityId = city.id();
+                if (development.target().isEmpty()) {
+                    if (!targetType.matches("city|local")) throw unclear();
+                } else if (!cityTarget(turn, action, development.target(), cityId)) throw unclear();
+                targetName = "「" + city.name() + "」";
+            }
+            var args = List.of(Integer.toString(turn.scope().round()), Integer.toString(self),
+                    development.focus().name(), Integer.toString(cityId));
+            String title = "把" + targetName + "的发展方向调整为" + development.focus().displayName();
             return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_DEVELOP_REALM, args)), title);
         }
         var match = POLICY.matcher(order);
@@ -132,6 +155,14 @@ final class TrialActions {
                             .filter(c -> c.polityId() == turn.scope().polityId()).count() == 1;
             default -> false;
         };
+    }
+
+    private static SimSnapshot.CityInfo localDevelopmentCity(AdvisorDispatch.Turn turn) {
+        int selected = turn.binding().cityId();
+        if (selected == 0 && turn.selectedKind() == SimSnapshot.SELECT_CITY) selected = turn.selectedId();
+        if (selected != 0) return turn.snapshot().city(selected);
+        var own = turn.snapshot().cities().stream().filter(city -> city.polityId() == turn.scope().polityId()).toList();
+        return own.size() == 1 ? own.getFirst() : null;
     }
 
     private static PlanConfirm.Stashed army(AdvisorDispatch.Turn turn, String order, FunctionIntentBinding.Bound action) {
@@ -233,6 +264,52 @@ final class TrialActions {
 
     private static boolean timed(FunctionIntentBinding.Bound action) {
         return action.whenDay() > 0 || action.whenTroops() > 0;
+    }
+
+    /** 模型已选择自主选址，只核对本轮确实没有指定落点或其他要求。 */
+    static void validateAuto(AdvisorDispatch.Turn turn, String words) {
+        requireKingdom(turn);
+        if (turn.area() != null || turn.binding().point() != null || !turn.photos().isEmpty()
+                || !turn.targetProblem().isBlank() || !AUTO_SETTLE.matcher(constructionOrder(words)).matches()) {
+            throw unclear();
+        }
+    }
+
+    /** 模型已选择新建矿场，只核对玩家明确要求建造及冻结的落点。 */
+    static void validateMine(AdvisorDispatch.Turn turn, String words) {
+        SimSnapshot snapshot = requireKingdom(turn);
+        var area = turn.area();
+        var point = turn.binding().point();
+        var order = MINE.matcher(constructionOrder(words));
+        if (!order.matches()) throw unclear();
+        if (area == null || !area.point() || point == null || area.x0() != point.x() || area.z0() != point.z()
+                || point.x() < 0 || point.z() < 0 || point.x() >= snapshot.size() || point.z() >= snapshot.size()
+                || !turn.targetProblem().isBlank()) {
+            throw new IllegalArgumentException("请点一下要建矿场的地面，或附上对准该处的照片。这次没下令。");
+        }
+        String site = order.group("before") == null ? order.group("after") : order.group("before");
+        boolean photo = "PHOTO".equals(area.source());
+        if (photo && turn.photos().isEmpty() || !photo && (site == null || CivicOrders.mentionsPhoto(site))) throw unclear();
+        CivicOrders.checkExplicitPoint(words, area);
+    }
+
+    private static String constructionOrder(String words) {
+        if (RealmDirective.isConsultation(words) || RealmDirective.hasTiming(words)) throw unclear();
+        return stripAddress(normalize(words)).replaceFirst("^(?:我的意思是|我是说|我想|那就)\\s*[,、:]?\\s*", "")
+                .replaceFirst("(?:一下|吧)?[。.!\\s]*$", "").strip();
+    }
+
+    private static String stripAddress(String order) {
+        return order.replaceFirst("^军师\\s*[,、:]\\s*", "");
+    }
+
+    private static SimSnapshot requireKingdom(AdvisorDispatch.Turn turn) {
+        SimSnapshot snapshot = turn.snapshot();
+        if (snapshot == null || snapshot.phase() != SimSnapshot.PHASE_RUNNING || !turn.scope().canIssueOrders()
+                || snapshot.polity(turn.scope().polityId()) == null) {
+            throw new IllegalArgumentException("请先在这局建立自己的王国。");
+        }
+        return snapshot;
     }
 
     private static boolean numbered(String text, String noun, int id) {

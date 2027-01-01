@@ -220,6 +220,16 @@ class RealmDirectiveTest {
     }
 
     @Test
+    void anotherPlaceIsNotARefusalButStillNeedsAnExplicitPointForOrdinarySettlement() {
+        String order = "我的意思是去别的地方再建一座城";
+        assertFalse(RealmDirective.isConsultation(order));
+        assertFalse(RealmDirective.isConsultation("去别处建城"));
+        assertTrue(RealmDirective.isConsultation("别去别的地方建城"));
+        assertTrue(RealmDirective.isConsultation("去别的地方再建一座城吗？"));
+        assertThrows(IllegalArgumentException.class, () -> settle(order, BANK, 120, 85));
+    }
+
+    @Test
     void refusalIsConsultationWithoutChangingDirectWorkOrStopOrders() {
         assertTrue(RealmDirective.isConsultation("我不希望你安排伐木"));
         assertTrue(RealmDirective.isConsultation("我并非同意你安排开垦农田"));

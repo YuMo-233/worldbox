@@ -44,6 +44,17 @@ public final class CivicFarms {
         return !readyPlots(level, city).isEmpty();
     }
 
+    static boolean available(ServerLevel level, City city, CivicJob job) {
+        if (job.preferred.isEmpty()) return available(level, city);
+        return readyPlots(level, city).stream().anyMatch(plot -> matchesWork(job, plot) && inOrder(job, plot.crop()));
+    }
+
+    static String unavailable(ServerLevel level, City city, CivicJob job) {
+        if (Action.HARVEST.name().equals(job.preferred)) return "指定范围内暂时没有可收割的成熟小麦。";
+        if (Action.SOW.name().equals(job.preferred)) return "指定范围内暂时没有可播种的空田格。";
+        return status(level, city);
+    }
+
     public static String status(ServerLevel level, City city) {
         if (city == null || CityBuilder.farmSlotsOf(level.getServer(), city.id).isEmpty()) return "本城没有农田。";
         var plots = readyPlots(level, city);
@@ -88,8 +99,8 @@ public final class CivicFarms {
             }
         }
         if (selected == null) {
-            job.reason = available(level, city) ? "指定范围内没有空闲且能站到田边的收麦或补种位置。"
-                    : status(level, city);
+            job.reason = available(level, city, job) ? "指定范围内没有空闲且能站到田边的收麦或补种位置。"
+                    : unavailable(level, city, job);
             return false;
         }
         job.x = selected.crop().getX();

@@ -10,16 +10,18 @@ from pathlib import Path
 DEVELOPER = "You are a model that can do function calling with the following functions"
 CITY_TARGETS = "city named_city"
 POLITY_TARGETS = "polity named_polity"
-QUERY_TOPICS = "world self priority supply defense city polity mail alliances trend civic hunt colony woodland"
+QUERY_TOPICS = "world self priority supply defense city polity mail alliances trend civic hunt colony woodland research mine work"
+SEQUENCE_ACTIONS = "hunt farm harvest wood ore relief"
 CONDITIONS = "now day troops both"
-FACT_LABELS = ("原话", "选中城市", "选中军队", "选中王国", "当前信件", "指定地点", "已知城市", "已知王国", "当前天数")
+FACT_LABELS = ("原话", "选中城市", "选中军队", "选中王国", "当前信件", "指定地点", "已知城市", "已知王国", "当前天数", "上轮提议")
 ABSENT = "无"
 # City 17 belongs to polity 42. The selected army 31 belongs to polity 26.
 SELECTIONS = {None: (ABSENT, ABSENT, ABSENT), "city": ("17", ABSENT, "42"),
               "army": (ABSENT, "31", "26")}
 MAIL_REF = re.compile(r"(?:信件?|国书)\s*#\s*([0-9]+)|#\s*([0-9]+)\s*(?:号信件?|号国书)")
 ARMY_REF = re.compile(r"第\s*[0-9]+\s*军|(?:军队|部队)\s*#\s*[0-9]+")
-POINT_REF = re.compile(r"\(\s*-?[0-9]+\s*,\s*-?[0-9]+\s*\)|我点的|刚点|点选|照片")
+POINT_REF = re.compile(r"\(\s*-?[0-9]+\s*,\s*-?[0-9]+\s*\)|我点的|刚点|点选|照片|截图")
+FROZEN_POINT = re.compile(r"\([0-9]+,[0-9]+\)")
 REMOVED_AREA = re.compile(r"圈地|选区|拉框|拖框|(?:圈|框)(?:选|起|出|里|内|的|了|过|住|一下|[一这那][块片个])")
 
 
@@ -38,22 +40,29 @@ def function(name, description, required, **fields):
 
 TOOLS = [
     function("query", "查游戏信息或请军师给建议", "topic", topic=QUERY_TOPICS,
-             target=f"{CITY_TARGETS} {POLITY_TARGETS}"),
+             target=f"{CITY_TARGETS} {POLITY_TARGETS} point"),
     function("clarify", "询问歧义、缺失地点或不支持的命令", "reason",
              reason="ambiguous unsupported missing_target"),
     function("civic", "安排、停止或恢复民生工作", "action target",
-             action="industry wood ore farm expand_field harvest hunt relief stop_hunt stop_ore stop_wood stop_industry resume_industry hold resume",
+             action="industry wood ore farm expand_field harvest hunt relief stop_hunt stop_ore stop_wood stop_industry resume_industry hold resume build_mine",
              target="local city named_city point"),
     function("policy", "调整城策或发展本地", "action target when",
-             action="muster expand defend develop", target="city named_city capital local", when=CONDITIONS),
+             action="muster expand defend develop research population balanced", target="city named_city capital local", when=CONDITIONS),
     function("army", "军队攻打、调动、驻守或撤回", "action target when",
              action="attack hold move retreat", target=f"army {CITY_TARGETS} {POLITY_TARGETS}", when=CONDITIONS),
     function("diplomacy", "发送外交提议或答复当前信件", "action target",
              action="ally vassal peace threat declare_war betray accept reject counter",
              target=f"{POLITY_TARGETS} mail"),
-    function("settle", "按指定地点或可达林地开拓", "target", target="point woodland"),
+    function("settle", "按指定地点或可达林地开拓", "target", target="point woodland auto"),
     function("revise", "取消或改写当前未完成的命令", "action", action="cancel replace"),
+    function("sequence", "按顺序办理两项民生工作", "first second target after",
+             first=SEQUENCE_ACTIONS, second=SEQUENCE_ACTIONS, target="local city named_city", after="accepted delivered"),
+    function("follow", "继续上一项提议或查看进度", "action", action="proceed status"),
 ]
+SUGGESTIONS = {ABSENT, "settle"}.union(
+    *(tool["function"]["parameters"]["properties"]["action"]["enum"] for tool in TOOLS
+      if tool["function"]["name"] in {"civic", "policy", "army", "diplomacy"})
+)
 
 
 def strict_json(text):
@@ -92,21 +101,30 @@ def validate_call(call, tools=TOOLS):
     for key, value in arguments.items():
         if not isinstance(value, str) or value not in properties[key]["enum"]:
             raise ValueError(f"invalid value for {key}")
+    name = call["name"]
     action, target = arguments.get("action"), arguments.get("target")
-    if call["name"] == "army":
+    if name == "army":
         allowed = {"attack": CITY_TARGETS.split() + POLITY_TARGETS.split(),
                    "move": CITY_TARGETS.split(), "hold": ["army"], "retreat": ["army"]}
         if target not in allowed[action]:
             raise ValueError("target is incompatible with army action")
-    if call["name"] == "diplomacy" and ((action in {"accept", "reject", "counter"}) != (target == "mail")):
+    if name == "diplomacy" and ((action in {"accept", "reject", "counter"}) != (target == "mail")):
         raise ValueError("target is incompatible with diplomacy action")
-    if call["name"] == "query":
+    if name == "civic" and action == "build_mine" and target != "point":
+        raise ValueError("building a mine requires a point target")
+    if name == "sequence":
+        first, second, after = arguments["first"], arguments["second"], arguments["after"]
+        if first == second or (after == "delivered" and (first != "hunt" or second not in {"farm", "harvest"})):
+            raise ValueError("incompatible sequence actions and dependency")
+    if name == "query":
         topic, target = arguments["topic"], arguments.get("target")
         if topic == "city" and target in CITY_TARGETS.split():
             return
         if topic == "polity" and target in POLITY_TARGETS.split():
             return
-        if topic in {"supply", "defense", "trend", "civic", "hunt", "colony"}:
+        if topic == "mine" and target == "point":
+            return
+        if topic in {"supply", "defense", "trend", "civic", "hunt", "colony", "research", "mine", "work"}:
             if target is None or target in CITY_TARGETS.split():
                 return
         elif topic not in {"city", "polity"} and target is None:
@@ -138,6 +156,8 @@ def validate_row(row, tools):
         for line, prefix in zip(input_fields, prefixes)
     ):
         raise ValueError("user content differs from the game frozen facts format")
+    if input_fields[-1][len(prefixes[-1]):] not in SUGGESTIONS:
+        raise ValueError("invalid frozen suggestion")
     assistant = messages[-1]
     calls = assistant.get("tool_calls")
     if assistant.keys() - {"role", "tool_calls", "content"} or assistant.get("content") not in (None, ""):
@@ -147,33 +167,47 @@ def validate_row(row, tools):
         raise ValueError("assistant target must have exactly one HF function call")
     if "tools" in row and row["tools"] != tools:
         raise ValueError("embedded tools differ from the shared protocol dictionary")
-    validate_call(calls[0]["function"], tools)
+    call = calls[0]["function"]
+    validate_call(call, tools)
+    arguments = call["arguments"]
+    mine_query = call["name"] == "query" and arguments["topic"] == "mine"
+    builds_mine = call["name"] == "civic" and arguments["action"] == "build_mine"
+    if mine_query or builds_mine:
+        point = input_fields[5].removeprefix("指定地点：")
+        if arguments.get("target") == "point" and not FROZEN_POINT.fullmatch(point):
+            raise ValueError("mine operation requires a captured point")
+        if mine_query and arguments.get("target") != "point" and point != ABSENT:
+            raise ValueError("mine query must use the captured point")
 
 
 def load_rows(path, tools_path=None):
     tools = read_tools(tools_path)
+    with path.open(encoding="utf-8-sig") as stream:
+        return load_rows_from_stream(stream, tools, path)
+
+
+def load_rows_from_stream(stream, tools, source):
     rows = []
     seen = set()
-    with path.open(encoding="utf-8-sig") as stream:
-        for number, line in enumerate(stream, start=1):
-            if not line.strip():
-                continue
-            try:
-                row = strict_json(line)
-                validate_row(row, tools)
-                if row["id"] in seen:
-                    raise ValueError(f"duplicate row id {row['id']!r}")
-            except ValueError as exc:
-                raise ValueError(f"{path}:{number}: {exc}") from exc
-            seen.add(row["id"])
-            rows.append({**row, "tools": tools})
+    for number, line in enumerate(stream, start=1):
+        if not line.strip():
+            continue
+        try:
+            row = strict_json(line)
+            validate_row(row, tools)
+            if row["id"] in seen:
+                raise ValueError(f"duplicate row id {row['id']!r}")
+        except ValueError as exc:
+            raise ValueError(f"{source}:{number}: {exc}") from exc
+        seen.add(row["id"])
+        rows.append({**row, "tools": tools})
     if not rows:
-        raise ValueError(f"{path}: no examples")
+        raise ValueError(f"{source}: no examples")
     return rows
 
 
 def player_message(words, *, selection=None, pending_mail=None, point=ABSENT,
-                   cities="青湾城,松坡城", polities="杉原国,澄湖国", day=0):
+                   cities="青湾城,松坡城", polities="杉原国,澄湖国", day=0, suggestion=ABSENT):
     city, army, polity = SELECTIONS[selection]
     mail = str(pending_mail) if pending_mail is not None and referenced_mail(words) == pending_mail else ABSENT
 
@@ -182,7 +216,9 @@ def player_message(words, *, selection=None, pending_mail=None, point=ABSENT,
                        for char in text).translate(str.maketrans("<>", "＜＞"))
 
     words, cities, polities = map(plain, (words, cities, polities))
-    facts = (words, city, army, polity, mail, point, cities, polities, day)
+    if suggestion not in SUGGESTIONS:
+        suggestion = ABSENT
+    facts = (words, city, army, polity, mail, point, cities, polities, day, suggestion)
     return "\n".join(f"{label}：{value}" for label, value in zip(FACT_LABELS, facts))
 
 
@@ -307,7 +343,7 @@ def referenced_mail(words):
 def validate_corpus_facts(row):
     """Check the synthetic capture states and labels used by this corpus."""
     values = [line.split("：", 1)[1] for line in row["messages"][1]["content"].splitlines()]
-    words, city, army, polity, mail, point, cities, polities, day = values
+    words, city, army, polity, mail, point, cities, polities, day, _suggestion = values
     words = unicodedata.normalize("NFKC", words)
     call = row["messages"][-1]["tool_calls"][0]["function"]
     tool, args = call["name"], call["arguments"]
@@ -318,7 +354,7 @@ def validate_corpus_facts(row):
         raise ValueError("selected city and army are exclusive and polity must belong to selection")
     if mail != ABSENT and (not mail.isdecimal() or referenced_mail(words) != int(mail) or target != "mail"):
         raise ValueError("frozen mail requires a unique explicit reply reference")
-    if point != ABSENT and (not re.fullmatch(r"\([0-9]+,[0-9]+\)", point) or not POINT_REF.search(words)):
+    if point != ABSENT and (not FROZEN_POINT.fullmatch(point) or not POINT_REF.search(words)):
         raise ValueError("frozen point requires nonnegative coordinates and an explicit capture source")
     coordinates = re.search(r"\(\s*(-?[0-9]+)\s*,\s*(-?[0-9]+)\s*\)", words)
     if point != ABSENT and coordinates and point != f"({int(coordinates[1])},{int(coordinates[2])})":
@@ -335,8 +371,12 @@ def validate_corpus_facts(row):
         raise ValueError("invalid frozen day")
 
 
-def datasets(tools=TOOLS):
-    """Keep every paraphrase family together and represent all tools in both splits."""
+def datasets(tools=TOOLS, *, pairs=False):
+    """Split the base paraphrase families, or load the balanced v2 orders corpus."""
+    if pairs:
+        from orders_corpus import datasets as orders_datasets
+        return orders_datasets()
+
     by_tool = defaultdict(list)
     for family in CORPUS:
         by_tool[family[1]["name"]].append(family)
@@ -363,22 +403,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--extended", action="store_true", help="add separately reviewed training-only utterances")
-    parser.add_argument("--pairs", action="store_true", help="include extended examples and paired context, condition and intent examples")
+    parser.add_argument("--pairs", action="store_true", help="use the v2 orders corpus with paired examples")
     parser.add_argument("--tools", type=Path, help="optional shared game tool schema")
     args = parser.parse_args()
     try:
         tools = read_tools(args.tools)
-        train, dev = datasets(tools)
-        if args.extended or args.pairs:
+        train, dev = datasets(tools, pairs=args.pairs)
+        if args.extended and not args.pairs:
             from extra_civic import rows as civic_examples
             from extra_command import rows as command_examples
             from extra_counsel import rows as counsel_examples
             train += civic_examples() + command_examples() + counsel_examples()
-            if args.pairs:
-                from context_pairs import rows as context_pairs
-                from condition_pairs import rows as condition_pairs
-                from intent_pairs import rows as intent_pairs
-                train += context_pairs() + condition_pairs() + intent_pairs()
             for row in train:
                 validate_row(row, tools)
                 validate_corpus_facts(row)

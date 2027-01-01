@@ -52,6 +52,16 @@ public final class CivicWork {
     }
 
     public static Result requestResult(ServerLevel level, SimControl sim, City city, Kind kind, CivicArea site, String clause) {
+        return requestResult(level, sim, city, kind, site, clause, "");
+    }
+
+    public static Result requestFarm(ServerLevel level, SimControl sim, City city, CivicArea site, boolean harvest) {
+        var action = harvest ? CivicStrategy.Action.HARVEST : CivicStrategy.Action.SOW;
+        return requestResult(level, sim, city, Kind.FARM, site, "", action.name());
+    }
+
+    private static Result requestResult(ServerLevel level, SimControl sim, City city, Kind kind, CivicArea site,
+                                        String clause, String farmPreference) {
         if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level) || !validCity(sim, city))
             throw new IllegalArgumentException("需要选择本局有居民的出发城。");
         if (site == null) site = TimberOrder.direction(city, clause);
@@ -63,7 +73,7 @@ public final class CivicWork {
         var town = book.manage(city);
         if (kind == Kind.WOOD) town.stopWood = false;
         if (kind == Kind.ORE) town.stopOre = false;
-        String preferred = kind != Kind.ORE ? "" : clause.contains("铁") ? "IRON" : clause.contains("煤") ? "COAL"
+        String preferred = kind != Kind.ORE ? farmPreference : clause.contains("铁") ? "IRON" : clause.contains("煤") ? "COAL"
                 : clause.contains("钻石") ? "DIAMOND" : "";
         for (var old : new ArrayList<>(book.jobs())) {
             if (old.cityId != city.id || old.owner != city.polityId || !old.active() || old.kind != kind) continue;
@@ -76,8 +86,8 @@ public final class CivicWork {
             else cancel(level, sim, old, "改令后已停止原任务。");
         }
         CivicJob j = enqueue(sim, city, kind, site, false, false, preferred);
-        if (kind == Kind.FARM && !CivicFarms.available(level, city)) {
-            book.retry(j, CivicFarms.status(level, city));
+        if (kind == Kind.FARM && !CivicFarms.available(level, city, j)) {
+            book.retry(j, CivicFarms.unavailable(level, city, j));
         }
         return jobResult(j, "");
     }
@@ -183,6 +193,7 @@ public final class CivicWork {
 
         CivicPresence.tick(level, sim);
         FoodOrder.tickHunts(level, sim);
+        HuntFollowUp.tick(level, sim);
         int assigned = 0;
         for (var job : book.jobs()) {
             if (!job.active()) continue;

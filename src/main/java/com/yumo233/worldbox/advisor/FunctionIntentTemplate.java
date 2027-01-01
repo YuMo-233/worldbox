@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.google.gson.JsonArray;
@@ -13,6 +14,11 @@ import com.yumo233.worldbox.advisor.FunctionIntentBinding.Named;
 public final class FunctionIntentTemplate {
     public static final String DEVELOPER = "You are a model that can do function calling with the following functions";
     private static final String NO_VALUE = "无";
+    private static final Set<String> SUGGESTIONS = FunctionIntent.TOOLS.stream()
+            .filter(tool -> Set.of("civic", "policy", "army", "diplomacy").contains(tool.name()))
+            .flatMap(tool -> tool.fields().stream())
+            .filter(field -> field.name().equals("action"))
+            .flatMap(field -> field.values().stream()).collect(Collectors.toUnmodifiableSet());
     private static final String ESCAPE = "<escape>";
     private static final String HEADER = "<bos><start_of_turn>developer\n" + DEVELOPER
             + FunctionIntent.TOOLS.stream().map(FunctionIntentTemplate::declaration).collect(Collectors.joining())
@@ -22,10 +28,18 @@ public final class FunctionIntentTemplate {
     private FunctionIntentTemplate() {}
 
     public static String render(String words, Context context) {
-        return HEADER + userText(words, context) + FOOTER;
+        return render(words, context, NO_VALUE);
+    }
+
+    public static String render(String words, Context context, String suggestion) {
+        return HEADER + userText(words, context, suggestion) + FOOTER;
     }
 
     public static String userText(String words, Context context) {
+        return userText(words, context, NO_VALUE);
+    }
+
+    public static String userText(String words, Context context, String suggestion) {
         return "原话：" + plain(words)
                 + "\n选中城市：" + id(context.cityId())
                 + "\n选中军队：" + id(context.armyId())
@@ -34,7 +48,13 @@ public final class FunctionIntentTemplate {
                 + "\n指定地点：" + (context.point() == null ? NO_VALUE : "(" + context.point().x() + "," + context.point().z() + ")")
                 + "\n已知城市：" + names(context.cities())
                 + "\n已知王国：" + names(context.polities())
-                + "\n当前天数：" + context.currentDay();
+                + "\n当前天数：" + context.currentDay()
+                + "\n上轮提议：" + previousSuggestion(suggestion);
+    }
+
+    private static String previousSuggestion(String suggestion) {
+        return suggestion != null && (suggestion.equals("settle") || SUGGESTIONS.contains(suggestion))
+                ? suggestion : NO_VALUE;
     }
 
     public static JsonArray toolSchemas() {

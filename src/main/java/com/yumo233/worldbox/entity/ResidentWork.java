@@ -102,6 +102,7 @@ final class ResidentWork {
     }
 
     int huntPreyId() { return prey == null ? 0 : prey.getCreatureId(); }
+    long huntDeadline() { return deadline; }
 
     // 每次派猎的独立收据。不会把别的猎人或麦田的收成归给这次行动。
     static final class HuntReceipt {

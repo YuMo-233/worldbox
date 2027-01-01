@@ -26,6 +26,8 @@ final class TrialReply {
     private static final Pattern DONE = Pattern.compile("(?:已经|已|成功|刚刚|现已)(?:(?![，。未没不]).){0,14}(?:生效|办妥|办好|完成|执行|改为|改成|切换|改好|建成|抵达)|办好了|办成了|改好了|生效了");
     private static final Pattern NEGATIVE = Pattern.compile("(?:未|没有|还没|没能|尚未)(?:实际|真正|正式|被)?(?:改|办|执行|生效|完成|下令|提交)|待确认|等待确认|尚需确认");
     private static final Pattern CANCEL = Pattern.compile("撤回|取消|作废");
+    private static final Pattern CANCELLED = Pattern.compile("(?:已|刚|刚才|已经|成功|现已)(?:将|把)?[^，。！？]{0,20}(?:撤回|取消|作废)|(?:撤回|取消|作废)(?:了|成功)");
+    private static final Pattern PLAYER_CONFIRM = Pattern.compile("(?:等|待|须|需)(?:你|您)(?:来)?确认|请(?:你|您)点头");
     private static final Pattern CONFIRM = Pattern.compile("待确认|等.{0,8}确认|需.{0,8}确认|请.{0,12}确认|确认后|还没确认|尚未确认|请.{0,5}点头");
     private static final Pattern ACCEPT = Pattern.compile("已(?:(?![，。未没不]).){0,4}(?:受理|接收|接单|接到|提交|安排|下达|下令|派出)|受理了");
     private static final Pattern NEW_ACTION = Pattern.compile("(?:我|臣)(?:会|将|马上|这就|立刻|现在就).{0,8}(?:下令|派人|执行|调动|改为|改成)|(?:立即|马上|这就|立刻)(?:执行|下令|照办)");
@@ -52,7 +54,9 @@ final class TrialReply {
         if (index >= 0) text = text.substring(ref.end()).strip();
         String plain = text.replaceAll("[\\s*`_#]", "");
         boolean status = explaining || index >= 0 || DONE.matcher(plain).find() || NEGATIVE.matcher(plain).find()
-                || ACCEPT.matcher(plain).find() || CANCEL.matcher(plain).find() || CONFIRM.matcher(plain).find();
+                || ACCEPT.matcher(plain).find() || CANCELLED.matcher(plain).find() || PLAYER_CONFIRM.matcher(plain).find();
+        if (plain.contains("【进度")) return new Checked("", "只能引用已有凭据。");
+        if (recent.isEmpty() && CANCELLED.matcher(plain).find()) return new Checked("", "撤回结果只能依据游戏凭据。");
         if (!status || recent.isEmpty()) return new Checked(text, TrialDialogue.correction(facts, text));
         View view = recent.get(Math.max(index, 0));
         if (!matches(view, plain) || NEW_ACTION.matcher(plain).find() || plain.contains("【进度"))
