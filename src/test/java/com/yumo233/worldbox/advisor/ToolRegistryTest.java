@@ -48,7 +48,8 @@ class ToolRegistryTest {
         for (ApiTool tool : tools) {
             YumoAiTools.register(tool);
         }
-        assertEquals(15, tools.size());
+        assertEquals(16, tools.size());
+        assertTrue(tools.stream().anyMatch(t -> t.name().equals(AdvisorTools.LOCAL_WORK)));
         assertEquals(tools.size(), YumoAiTools.snapshot().size(), "全部参谋工具都要进快照");
         assertNull(YumoAiTools.find("settle"), "旧建城入口只保留内部计划步骤类型");
         assertNull(YumoAiTools.find("develop"), "仅限本地玩家原话的发展指令不能作为模型工具暴露");

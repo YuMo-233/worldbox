@@ -26,6 +26,7 @@ import com.yumo233.yumoai.api.ApiToolReply;
  */
 public final class AdvisorTools {
 
+    public static final String LOCAL_WORK = "local_work";
     public static final String QUERY_WORLD = "query_world";
     public static final String QUERY_POLITY = "query_polity";
     public static final String SET_CITY_POLICY = "set_city_policy";
@@ -152,6 +153,8 @@ public final class AdvisorTools {
          */
         Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
 
+        default Result localWork(String job, String say) { return Result.blocked("请在本局问策里安排本城工作。"); }
+
         /** 查询和派遣共用当前轮的林地勘察结果。 */
         default Result woodland(boolean dispatch) {
             return Result.fail("此处不能勘察林地");
@@ -226,13 +229,13 @@ public final class AdvisorTools {
                 cityPolicyTool(backend, true),
                 armyTool(backend, true),
                 new SimpleTool(SEND_MAIL, "发外交信",
-                        "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
+                        "给别的国家发一封信。kind：threat=威胁、negotiate=结盟请求、vassal=要求对方称臣或成为附庸、peace=求和、"
                                  + "declare_war=宣战、betray=背叛。text 写一句人话，最多 200 字。"
                                  + "宣战和背叛会改变两国关系。" + CONFIRM_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"toPolityId\":{\"type\":\"integer\",\"description\":\"收信国家 id\"},"
                                 + "\"kind\":{\"type\":\"string\","
-                                + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
+                                + "\"enum\":[\"threat\",\"negotiate\",\"vassal\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"信的类型\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
                                 + "\"description\":\"信件正文，一句人话\"}},"
@@ -258,7 +261,7 @@ public final class AdvisorTools {
                                 + "\"option\":{\"type\":\"string\",\"enum\":[\"accept\",\"reject\",\"counter\"],"
                                 + "\"description\":\"接受 / 拒绝 / 反提\"},"
                                 + "\"kind\":{\"type\":\"string\","
-                                + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
+                                + "\"enum\":[\"threat\",\"negotiate\",\"vassal\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"反提时回哪种信；其它情况省略\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
                                 + "\"description\":\"回复正文，一句人话\"}},"
@@ -286,8 +289,19 @@ public final class AdvisorTools {
                             relay(reply, backend.settle(AdvisorToolArgs.coordinate(args, "x"),
                                     AdvisorToolArgs.coordinate(args, "z"), ""));
                         }),
+                new SimpleTool(LOCAL_WORK, "办理玩家目标",
+                        "按玩家本轮原话只选一件事。砍树选伐木，增产选种田，断粮求救选救荒，建第二座城或外出安家选建城。查进展只用查询。",
+                        "{\"type\":\"object\",\"properties\":{\"job\":{\"type\":\"string\",\"enum\":" + new com.google.gson.Gson().toJson(PlayerGoals.jobs)
+                                + "},\"reply\":{\"type\":\"string\",\"description\":\"用一句口语向玩家说明你准备怎么办。不能提前声称成功、虚构数字或先决条件。\"}},\"required\":[\"job\",\"reply\"],\"additionalProperties\":false}",
+                        (args, reply) -> {
+                            String job = args.has("job") ? args.get("job").getAsString() : "";
+                            String say = args.has("reply") ? args.get("reply").getAsString().strip() : "";
+                            if (args.size() != 2 || !PlayerGoals.jobs.contains(job) || say.isBlank())
+                                throw new IllegalArgumentException("没有听清要办的事情，尚未下令。");
+                            relay(reply, backend.localWork(job, say), MAX_BULK_REPLY_CHARS);
+                        }),
                 new SimpleTool(SETTLE_NEAR_WOODLAND, "林地附近开拓",
-                        "玩家明确要求在林地附近建城、方便伐木时，自动勘察最近可达林地并派开拓队。"
+                        "仅限明确要求在林地附近建立新城。伐木、种田和打猎一律不能用它。"
                                 + "无需参数。普通建城直接执行，计划模式只出卡。抵达复查后才建城。",
                         "{\"type\":\"object\",\"properties\":{},\"required\":[],\"additionalProperties\":false}",
                         (args, reply) -> {

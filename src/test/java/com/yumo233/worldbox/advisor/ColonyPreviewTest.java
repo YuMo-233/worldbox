@@ -36,7 +36,8 @@ class ColonyPreviewTest {
         String result = ColonyPreview.describe(snapshot(49, 118, 7, "defend", List.of(army)), 1, 2, List.of());
 
         assertTrue(result.contains("守军下限 3 人"), result);
-        assertTrue(result.contains("守城城策禁止分城、人口还差 1 人、粮食还差 1、驻军还差 1 人、母城在外军队名额已满"), result);
+        assertTrue(result.contains("可直接下令开新城"), result);
+        assertTrue(result.contains("人口还差 1 人、粮食还差 1、驻军还差 1 人、母城在外军队名额已满"), result);
     }
 
     @Test

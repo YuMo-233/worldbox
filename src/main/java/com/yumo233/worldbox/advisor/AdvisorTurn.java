@@ -20,7 +20,8 @@ final class AdvisorTurn {
 
     AdvisorTurn(PlanBinding.Scope scope, String words) {
         this.scope = scope;
-        this.mode = mode(words);
+        var intent = PlayerGoals.parse(words);
+        this.mode = intent == null ? mode(words) : Mode.ACT;
     }
 
     static Mode mode(String words) {
@@ -37,7 +38,7 @@ final class AdvisorTurn {
     }
 
     private static final java.util.regex.Pattern CLAIM = java.util.regex.Pattern.compile(
-            "(?:已(?:经)?|刚刚|现已|成功)(?:为您|替您|帮您|将|把|正式|成功|向|给|完成|立即|按令|按您的要求|按要求|照办|我方|为你|经)*.{0,16}(?:下达|下令|派出|派遣|发兵|调派|调动|改为|改成|调整为|切换|设置|设为|更改|修改|执行|宣战|发出命令|提交命令|办妥)|(?:命令|指令|城策)(?:已|已经)(?:执行|下达|生效|变更)");
+            "(?:已(?:经)?|刚刚|现已|成功)(?:为您|替您|帮您|将|把|正式|成功|向|给|完成|立即|按令|按您的要求|按要求|照办|我方|为你|经)*.{0,16}(?:安排|派人|送信|递信|发信|发出邀请|下达|下令|派出|派遣|发兵|调派|调动|改为|改成|调整为|切换|设置|设为|更改|修改|执行|宣战|发出命令|提交命令|办妥)|(?:命令|指令|城策)(?:已|已经)(?:执行|下达|生效|变更)");
 
     static String verifyUnconfirmed(String reply) {
         String plain = reply.replace("*", "").replace(" ", "");
@@ -45,7 +46,7 @@ final class AdvisorTurn {
     }
 
     static boolean accept(String words) {
-        return words != null && words.strip().matches("(?:确认|确定|同意|执行|执行计划|确认执行|确定执行|直接开干|开干|就这么干|开始执行|那就这么做|那就这样做|就这么做|就这样办|按你说的办|按你说的做|照办|按计划执行)[吧！!。\\s]*");
+        return words != null && words.strip().matches("(?:确认|确定|同意|执行|执行计划|确认执行|确定执行|直接开干|开干|就这么干|开始执行|那就这么做|那就这样做|就这么做|就这样办|按你说的办|按你说的做|照办|按计划执行|(?:我同意[，,]?)?就按刚才(?:拟|说|商量)的办)[吧！!。\\s]*");
     }
 
     static String timingProblem(String words, PlanConfirm.Stashed action, long currentDay) {

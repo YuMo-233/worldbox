@@ -141,8 +141,24 @@ public class ResidentBehaviourGoal extends Goal {
 
     /** 一次决策：收集状态 → 抽一条 → 执行。 */
     private void decide(ServerLevel level, long nowTick) {
-        SimControl sim = SimHost.peek(level.getServer());
+        decide(level, SimHost.peek(level.getServer()), nowTick);
+    }
+
+    void decide(ServerLevel level, @Nullable SimControl sim, long nowTick) {
         LivingEntity threat = nearestThreat(level, sim);
+        City base = returningHunt == null || sim == null ? null : sim.city(resident.getCityId());
+        if (returningHunt != null && (base == null || base.id != returningHunt.cityId
+                || base.polityId != returningHunt.owner || resident.onSiteDuty() || nowTick > returningHunt.deadline)) {
+            returningHunt.interrupted = true;
+            returningHunt = null;
+        }
+        if (threat == null && resident.hurtTime == 0 && returningHunt != null) {
+            if (checkHome(base)) return;
+            if (!resident.hasSimTask() && !resident.onSiteDuty()) {
+                goTo(returningHunt.home.x(), returningHunt.home.z(), WALK_SPEED, ResidentActivity.GOING_HOME);
+            }
+            return;
+        }
         if (threat != null || resident.hurtTime > 0) {
             if (work != null) resident.clearSimDestination();
             work = null;
@@ -155,7 +171,7 @@ public class ResidentBehaviourGoal extends Goal {
             travelling = false;
             return;
         } else if (ConstructionCrew.stepAside(level, resident)) {
-            work = null;
+            if (!hasOrderedHunt()) work = null;
             destination = null;
             travelling = true;
             return;
@@ -295,6 +311,65 @@ public class ResidentBehaviourGoal extends Goal {
         if (house == null) return sim.residentHomeAnchor(city, id);
         return new SimControl.Point(house.doorX() + 0.5 + house.doorFacing().getStepX() * 2,
                 house.doorZ() + 0.5 + house.doorFacing().getStepZ() * 2);
+    }
+
+    private ResidentWork.HuntReceipt returningHunt;
+
+    boolean recallHunt(SimControl sim, City city, ResidentWork order) {
+        if (!tracking(order) || !hasOrderedHunt() || resident.getCityId() != city.id) return false;
+        resident.clearSimDestination();
+        work = null;
+        destination = null;
+        travelling = false;
+        returningHunt = order.receipt;
+        returningHunt.recalled = true;
+        returningHunt.cityId = city.id;
+        returningHunt.owner = city.polityId;
+        returningHunt.home = home(sim, city);
+        returningHunt.deadline = resident.level().getGameTime() + 1200;
+        if (!checkHome(city)) {
+            current = SimControl.Behaviour.GO_HOME;
+            goTo(returningHunt.home.x(), returningHunt.home.z(), WALK_SPEED, ResidentActivity.GOING_HOME);
+        }
+        return true;
+    }
+
+    private boolean checkHome(City city) {
+        if (returningHunt == null || city == null) return false;
+        var target = returningHunt.home;
+        boolean atDoor = resident.distanceToSqr(target.x(), resident.getY(), target.z()) <= 4;
+        int range = com.yumo233.worldbox.build.CityLayout.buildRadius(city.tier);
+        int offset = Math.max(Math.abs(resident.getBlockX() - city.x), Math.abs(resident.getBlockZ() - city.z));
+        if (!atDoor && offset > range) return false;
+        returningHunt.arrived = atDoor;
+        returningHunt.inTown = offset <= range;
+        com.mojang.logging.LogUtils.getLogger().info("[worldbox] 停猎核实 城{} 居民{} 位置({},{}) 距城心{} 城区半径{} 到家{}",
+                city.id, resident.getResidentId(), resident.getBlockX(), resident.getBlockZ(), offset, range, atDoor);
+        resident.clearSimDestination();
+        returningHunt = null;
+        travelling = false;
+        resident.rest(80);
+        return true;
+    }
+
+    // 回程仍占用这位居民，不能在路上把他临时分给施工队。
+    boolean hasOrderedHunt() { return returningHunt != null || work != null && work.isOrderedHunt(); }
+    boolean tracking(ResidentWork order) { return work == order && resident.isAlive() && !resident.isRemoved(); }
+
+    boolean canOrderHunt(ServerLevel level, SimControl sim) {
+        return !hasOrderedHunt() && resident.canWorkConstruction() && !resident.onSiteDuty() && !resident.isNoAi()
+                && nearestThreat(level, sim) == null;
+    }
+
+    boolean orderHunt(ServerLevel level, SimControl sim, City city, ResidentWork hunt) {
+        resident.clearSimDestination();
+        work = null;
+        destination = null;
+        travelling = false;
+        if (!hunt.startHunt(level, sim, city, station(huntingGround(city)))) return false;
+        work = hunt;
+        current = SimControl.Behaviour.SEEK_WORK;
+        return true;
     }
 
     // 在工位周围挑一块能容下身体的地面，不把楼梯、门槛和别人的站位当作终点。

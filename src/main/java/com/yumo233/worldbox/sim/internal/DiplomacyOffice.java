@@ -1190,9 +1190,56 @@ public final class DiplomacyOffice {
         history.expire(day);
         expireMails(sim);
         tickWarCountdowns(sim, day);
+        answerPlayerRequests(sim, day);
         tickAlliances(sim, day);
         tickTributes(sim, day);
         tickRenown(sim);
+    }
+
+    /** 玩家来信在次日由电脑收信国复核。真人收件、独立请求和纯模拟仍由原流程处理。 */
+    private void answerPlayerRequests(SandboxSim sim, long day) {
+        for (var letter : List.copyOf(mails)) {
+            if (!letter.pending() || letter.createdDay >= day || !sim.isPlayerPolity(letter.fromPolityId)
+                    || sim.isPlayerPolity(letter.toPolityId)
+                    || letter.type != MailType.ALLIANCE && letter.type != MailType.VASSAL) continue;
+            Polity sender = sim.polity(letter.fromPolityId);
+            Polity receiver = sim.polity(letter.toPolityId);
+            if (sender == null || receiver == null || sender.cityIds.isEmpty() || receiver.cityIds.isEmpty()) {
+                letter.status = MailStatus.EXPIRED;
+                continue;
+            }
+            boolean willing;
+            if (letter.type == MailType.ALLIANCE) {
+                willing = sim.stance(sender.id, receiver.id) == Stance.PEACE && !inTruce(sender.id, receiver.id, day)
+                        && sender.renown >= SimRules.ALLIANCE_RENOWN_MIN && receiver.vassalOf == 0 && sender.vassalOf == 0
+                        && allianceOf(receiver.id) == null && allianceDistrust(sim, sender.id, receiver.id) == null
+                        && !sim.aiDiplomacy.canPressWar(receiver, sender);
+            } else {
+                // 出征不能让在外的兵力从对方的判断中消失。
+                long mine = strengthInField(sim, sender);
+                long theirs = strengthInField(sim, receiver);
+                willing = mine > 0 && theirs <= mine * SimRules.VASSAL_STRENGTH_RATIO
+                        && allianceOf(receiver.id) == null && vassalageConflict(sim, sender, receiver) == null;
+            }
+            var result = respond(sim, letter.id, receiver.id, willing ? MailStatus.ACCEPTED : MailStatus.REJECTED, null);
+            if (result.ok() && !willing) announce(receiver.name + "拒绝了" + sender.name + "的" + letter.type.label() + "请求。");
+            if (letter.status == MailStatus.ACCEPTED && letter.type == MailType.ALLIANCE) {
+                for (var other : mails) {
+                    if (other.pending() && other.type == MailType.ALLIANCE && other.fromPolityId == receiver.id
+                            && other.toPolityId == sender.id) other.status = MailStatus.EXPIRED;
+                }
+            }
+        }
+    }
+
+    private static long strengthInField(SandboxSim sim, Polity owner) {
+        long total = 0;
+        for (int id : owner.cityIds) {
+            var city = sim.city(id);
+            if (city != null && city.polityId == owner.id) total += city.troops;
+        }
+        for (var army : sim.armies()) if (army.polityId == owner.id) total += army.strength;
+        return total;
     }
 
     private void expireMails(SandboxSim sim) {

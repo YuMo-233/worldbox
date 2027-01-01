@@ -71,6 +71,9 @@ public final class Polity {
      */
     public int vassalOf = 0;
 
+    /** 只禁止新的开拓队出发。与城策、已有队伍的行军无关。 */
+    public boolean expansionPaused;
+
     public Polity(int id, String name, int colorArgb, int capitalCityId) {
         this.id = id;
         this.name = name;

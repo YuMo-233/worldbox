@@ -57,7 +57,7 @@ class ColonyAdviceTest {
         String advice = ColonyAdvice.describe(snapshot, 1, 2, missions);
 
         assertTrue(advice.contains("至少留 9 人守城，出发前共需 14 名驻军。兵还差 7 人"), advice);
-        assertTrue(advice.contains("守城城策会挡住开拓"), advice);
+        assertTrue(advice.contains("守城暂停自动分城，仍可直接下令开新城"), advice);
         assertTrue(advice.contains("人口门槛 50 人，还差 1 人"), advice);
         assertTrue(advice.contains("粮库门槛 119，还差 1"), advice);
         assertTrue(advice.contains("本国已有开拓队在外"), advice);

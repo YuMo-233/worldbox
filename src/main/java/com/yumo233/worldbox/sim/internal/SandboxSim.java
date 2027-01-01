@@ -333,6 +333,17 @@ public final class SandboxSim implements SimView, SimControl {
         if (result.success()) missions.trackExpansion(city.polityId, result);
         return result;
     }
+    @Override public ColonyOrderResult orderPlayerExpansion(int polityId, int cityId, boolean farmland) {
+        City city = city(cityId);
+        if (polityId <= 0 || city == null || city.polityId != polityId) {
+            return ColonyOrderResult.refused("请选择本国的母城");
+        }
+        String blocked = missions.capacityBlocked(polityId);
+        if (blocked != null) return ColonyOrderResult.refused(blocked);
+        ColonyOrderResult result = expansion.orderPlayerExpansion(cityId, farmland);
+        if (result.success()) missions.trackExpansion(polityId, result);
+        return result;
+    }
     public record ColonyTarget(int polityId, int x, int z, long setDay) { }
     public enum ColonyChoice {
         
@@ -368,6 +379,9 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public void orderAttack(int cityId, int targetCityId) { army.orderAttack(this, cityId, targetCityId); }
     @Override public AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
         return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);
+    }
+    @Override public AttackOrderResult orderDetachment(int self, int city, int target, int troops) {
+        return army.orderDetachment(self, city, target, troops);
     }
     @Override public int spawnArmy(int cityId, int strength) { return army.spawnArmy(this, cityId, strength); }
     @Override public FieldOrder.Report dispatchField(int polityId, int cityId, FieldOrder.Mode mode, int x, int z, int troops) {

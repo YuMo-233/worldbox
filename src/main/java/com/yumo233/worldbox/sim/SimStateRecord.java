@@ -64,13 +64,16 @@ public final class SimStateRecord {
      *   <li>v23：档尾追加委托与野外小队回报。</li>
      *   <li>v24：档尾追加近 30 个模拟日的城市账目。旧档从下一次日结开始记录。</li>
      *   <li>v27：开拓队保存迁出居民的身份、发起方式和原因。</li>
+     *   <li>v28：档尾保存暂停派出开拓队的王国。旧档默认未暂停。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 27;
+    public static final int DATA_VERSION = 28;
+    private static final int EXPANSION_PAUSE_VERSION = 28;
+    public final java.util.Set<Integer> expansionPauses = new java.util.LinkedHashSet<>();
     public static final int COLONY_RESIDENT_VERSION = 27;
     private static final int MAX_COLONY_REASON_BYTES = 1024;
     private static final int TRIAL_CLOCK_VERSION = 26;
@@ -774,6 +777,10 @@ public final class SimStateRecord {
                 }
             }
             if (dataVersion >= TRIAL_CLOCK_VERSION) out.writeInt(trialTime);
+            if (dataVersion >= EXPANSION_PAUSE_VERSION) {
+                out.writeInt(expansionPauses.size());
+                for (int id : expansionPauses) out.writeInt(id);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -935,6 +942,10 @@ public final class SimStateRecord {
                 state.trialTime = in.readInt();
                 if (state.trialTime < -1 || state.trialTime >= SimControl.TRIAL_DAY_TICKS)
                     throw new IllegalArgumentException("无效的试玩时刻");
+            }
+            if (dataVersion >= EXPANSION_PAUSE_VERSION) {
+                int pauses = readCount(in, MAX_POLITIES, "暂停开拓王国");
+                for (int i = 0; i < pauses; i++) state.expansionPauses.add(in.readInt());
             }
             return state;
         } catch (IOException e) {

@@ -3,7 +3,7 @@ package com.yumo233.worldbox.advisor;
 import com.yumo233.worldbox.sim.MailType;
 
 /**
- * AI 参谋经玩家确认后能发的五种信。
+ * AI 参谋经玩家确认后能发的外交信。
  *
  * <p>对外暴露的 {@link #kind()} 是模型写的那串小写英文，对内映射成
  * {@link DiplomacyOffice} 的 {@link MailType}（{@code sim} 包是领域层，不 import
@@ -15,7 +15,9 @@ public enum AdvisorMailKind {
     THREAT("threat", "威胁", MailType.THREAT),
 
     /** 谈判：这里映射成结盟请求（{@code sim} 里没有单独的「谈判」信件类型）。 */
-    NEGOTIATE("negotiate", "谈判", MailType.ALLIANCE),
+    NEGOTIATE("negotiate", "结盟", MailType.ALLIANCE),
+
+    VASSAL("vassal", "要求称臣", MailType.VASSAL),
 
     /** 求和：接受后双方回和平并进入停战冷却。 */
     PEACE("peace", "求和", MailType.PEACE),
@@ -79,6 +81,7 @@ public enum AdvisorMailKind {
         return switch (key) {
             case "开战", "参战", "war" -> DECLARE_WAR;
             case "结盟", "同盟", "ally" -> NEGOTIATE;
+            case "附庸", "称臣", "归顺" -> VASSAL;
             case "停战", "求和", "peace" -> PEACE;
             case "撕毁", "背叛", "betray" -> BETRAY;
             case "威胁", "吓唬", "threat" -> THREAT;

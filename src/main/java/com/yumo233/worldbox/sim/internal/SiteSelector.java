@@ -165,6 +165,42 @@ final class SiteSelector {
         return chosen == null ? null : new OrderedSite(city, chosen.x(), chosen.z(), access.pathTo(chosen));
     }
 
+    private record FarmlandCandidate(Point point, double fertility, long distance) {}
+
+    OrderedSite findFarmlandColonySite(City city, int migrants) {
+        int range = supplyRange(city);
+        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range);
+        long minimum = (long) state.settleMinDistance * state.settleMinDistance;
+        Comparator<FarmlandCandidate> preferred = Comparator.<FarmlandCandidate, Boolean>comparing(candidate -> candidate.fertility() <= 1.0)
+                .thenComparingLong(FarmlandCandidate::distance)
+                .thenComparing(Comparator.comparingDouble(FarmlandCandidate::fertility).reversed())
+                .thenComparingInt(candidate -> candidate.point().z()).thenComparingInt(candidate -> candidate.point().x());
+        // 真实农田布局试算较重，沿用自发迁居只查少量候选点的做法。
+        int checks = sim.homestead == null ? 1 : 8;
+        var candidates = new PriorityQueue<FarmlandCandidate>(checks, preferred.reversed());
+        for (int i = access.reachable.nextSetBit(0); i >= 0; i = access.reachable.nextSetBit(i + 1)) {
+            Point point = access.pointAt(i);
+            int x = point.x(), z = point.z();
+            long distance = squaredDistance(city.x, city.z, x, z);
+            if (distance < minimum || !colonyLandingOpen(x, z, 0) || foreignProtected(city.polityId, x, z)) continue;
+            double fertility = sim.foodYieldAt(x, z);
+            if (!Double.isFinite(fertility) || (sim.homestead == null && fertility <= 1.0)) continue;
+            var candidate = new FarmlandCandidate(point, fertility, distance);
+            if (candidates.size() == checks) {
+                if (preferred.compare(candidate, candidates.element()) >= 0) continue;
+                candidates.remove();
+            }
+            candidates.add(candidate);
+        }
+        for (var candidate : candidates.stream().sorted(preferred).toList()) {
+            Point point = candidate.point();
+            if (sim.homestead == null || sim.homestead.suitable(point.x(), point.z(), migrants)) {
+                return new OrderedSite(city, point.x(), point.z(), access.pathTo(point));
+            }
+        }
+        return null;
+    }
+
     List<OrderedSite> surveyCandidates(City city, ColonySurvey.Preference preference) {
         int range = supplyRange(city);
         int competingPolityId = sim.trialFrontier ? city.polityId : 0;

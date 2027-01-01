@@ -53,6 +53,7 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 @EventBusSubscriber(modid = WorldBoxMod.MODID)
 public final class HarvestSite {
     private static final int SEARCH_RADIUS = 88;
+    static final int MIN_TREE_LOGS = 3;
     private static final int MAX_TREE_CHECKS = 72;
     private static final int MAX_TREE_HEIGHT = 24;
     private static final int MAX_TREE_WIDTH = 5;
@@ -79,22 +80,7 @@ public final class HarvestSite {
         }
         Survey survey = new Survey(level, city);
         if (wood) {
-            List<BlockPos> logs = tree(survey, pos);
-            Set<ChunkPos> changed = new HashSet<>();
-            int count = 0;
-            // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
-            for (int i = logs.size() - 1; i >= 0; i--) {
-                BlockPos log = logs.get(i);
-                if (level.removeBlock(log, false)) {
-                    changed.add(new ChunkPos(log));
-                    count++;
-                }
-            }
-            for (ChunkPos chunk : changed) {
-                SandboxTreeIndex.queueChunk(level, chunk);
-                SandboxChunkManager.markTreesDirty(chunk);
-            }
-            return count;
+            return removeLogs(level, tree(survey, pos));
         }
         if (looseRock(survey, pos) && level.removeBlock(pos, false)) {
             SculptService.recordColumnOverride(level.getServer(), pos.getX(), pos.getZ(), pos.getY() - 1);
@@ -146,27 +132,101 @@ public final class HarvestSite {
     }
 
     private static BlockPos findTree(Survey survey, BlockPos from, BlockPos avoid) {
+        return treeRoots(survey, from.getX(), from.getZ(), SEARCH_RADIUS).stream()
+                .sorted(Comparator.comparingDouble((BlockPos pos) -> from.distSqr(pos))
+                        .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
+                .filter(pos -> !pos.equals(avoid)
+                        && horizontalDistance(survey.city.x, survey.city.z, pos) <= SEARCH_RADIUS * 2
+                        && rawLog(state(survey.level, pos)) && survey.unclaimed(pos))
+                .limit(MAX_TREE_CHECKS)
+                .filter(pos -> approach(survey.level, pos, from) != null && !tree(survey, pos).isEmpty())
+                .findFirst().orElse(null);
+    }
+
+    static TimberYield harvestNearbyTrees(ServerLevel level, SimView sim, City city, int radius, int limit, int space) {
+        return harvestNearbyTrees(level, sim, city, radius, limit, space, pos -> true);
+    }
+
+    static TimberYield harvestNearbyTrees(ServerLevel level, SimView sim, City city, int radius, int limit, int space,
+                                          java.util.function.Predicate<BlockPos> area) {
+        Survey survey = new Survey(level, city, sim);
+        List<City> neighbors = sim.cities().stream().filter(other -> other.id != city.id
+                && horizontalDistance(city.x, city.z, new BlockPos(other.x, 0, other.z))
+                        <= radius + other.territoryRadius()).toList();
+        int trees = 0;
+        int wood = 0;
+        for (BlockPos root : treeRoots(survey, city.x, city.z, radius).stream()
+                .filter(area).filter(pos -> allowsTimber(city, neighbors, radius, pos))
+                .sorted(Comparator.comparingLong((BlockPos pos) -> distanceSquared(city, pos))
+                        .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
+                .filter(pos -> rawLog(state(level, pos)) && survey.unclaimed(pos))
+                .limit(MAX_TREE_CHECKS).toList()) {
+            if (trees >= limit || space - wood < MIN_TREE_LOGS) break;
+            if (approach(level, root, root) == null) continue;
+            List<BlockPos> logs = tree(survey, root);
+            if (logs.isEmpty() || logs.size() > space - wood
+                    || !logs.stream().allMatch(pos -> area.test(pos) && allowsTimber(city, neighbors, radius, pos))) continue;
+            int removed = removeLogs(level, logs);
+            wood += removed;
+            if (removed == logs.size()) trees++;
+        }
+        return new TimberYield(trees, wood);
+    }
+
+    record TimberYield(int trees, int wood) {}
+
+    private static boolean allowsTimber(City city, List<City> neighbors, int radius, BlockPos pos) {
+        long distance = distanceSquared(city, pos);
+        if (distance > (long) radius * radius) return false;
+        long ownRadius = city.territoryRadius();
+        for (City neighbor : neighbors) {
+            long otherRadius = neighbor.territoryRadius();
+            long otherDistance = distanceSquared(neighbor, pos);
+            if (otherDistance <= otherRadius * otherRadius
+                    && (distance > ownRadius * ownRadius || otherDistance < distance
+                            || (otherDistance == distance && neighbor.id < city.id))) return false;
+        }
+        return true;
+    }
+
+    private static long distanceSquared(City city, BlockPos pos) {
+        long dx = (long) city.x - pos.getX();
+        long dz = (long) city.z - pos.getZ();
+        return dx * dx + dz * dz;
+    }
+
+    private static Set<BlockPos> treeRoots(Survey survey, int centerX, int centerZ, int radius) {
         Set<BlockPos> candidates = new HashSet<>();
-        for (int cx = (from.getX() - SEARCH_RADIUS) >> 4; cx <= (from.getX() + SEARCH_RADIUS) >> 4; cx++) {
-            for (int cz = (from.getZ() - SEARCH_RADIUS) >> 4; cz <= (from.getZ() + SEARCH_RADIUS) >> 4; cz++) {
-                long[] columns = SandboxTreeIndex.indexedColumns(survey.level, cx, cz);
-                for (long column : columns) {
+        for (int cx = (centerX - radius) >> 4; cx <= (centerX + radius) >> 4; cx++) {
+            for (int cz = (centerZ - radius) >> 4; cz <= (centerZ + radius) >> 4; cz++) {
+                for (long column : SandboxTreeIndex.indexedColumns(survey.level, cx, cz)) {
                     int x = (int) (column >> 32);
                     int z = (int) column;
-                    BlockPos base = new BlockPos(x, survey.naturalTop(x, z) + 1, z);
-                    if (horizontalDistance(from.getX(), from.getZ(), base) <= SEARCH_RADIUS
-                            && horizontalDistance(survey.city.x, survey.city.z, base) <= SEARCH_RADIUS * 2) {
-                        candidates.add(base);
+                    if (Math.max(Math.abs(centerX - x), Math.abs(centerZ - z)) <= radius) {
+                        candidates.add(new BlockPos(x, survey.naturalTop(x, z) + 1, z));
                     }
                 }
             }
         }
-        return candidates.stream().sorted(Comparator.comparingDouble((BlockPos pos) -> from.distSqr(pos))
-                        .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ))
-                .filter(pos -> !pos.equals(avoid) && rawLog(state(survey.level, pos)) && survey.unclaimed(pos))
-                .limit(MAX_TREE_CHECKS)
-                .filter(pos -> approach(survey.level, pos, from) != null && !tree(survey, pos).isEmpty())
-                .findFirst().orElse(null);
+        return candidates;
+    }
+
+    private static int removeLogs(ServerLevel level, List<BlockPos> logs) {
+        Set<ChunkPos> changed = new HashSet<>();
+        int count = 0;
+        // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
+        for (int i = logs.size() - 1; i >= 0; i--) {
+            BlockPos log = logs.get(i);
+            if (level.removeBlock(log, false)) {
+                changed.add(new ChunkPos(log));
+                count++;
+            }
+        }
+        for (ChunkPos chunk : changed) {
+            SandboxTreeIndex.queueChunk(level, chunk);
+            SandboxChunkManager.markTreesDirty(chunk);
+        }
+        return count;
     }
 
     private static List<BlockPos> tree(Survey survey, BlockPos root) {
@@ -203,7 +263,7 @@ public final class HarvestSite {
                 }
             }
         }
-        if (logs.size() < 3 || crown.getY() < root.getY() + 2) return List.of();
+        if (logs.size() < MIN_TREE_LOGS || crown.getY() < root.getY() + 2) return List.of();
         int leaves = 0;
         for (BlockPos around : BlockPos.betweenClosed(crown.offset(-2, -1, -2), crown.offset(2, 2, 2))) {
             BlockState neighbor = state(level, around);
@@ -423,10 +483,13 @@ public final class HarvestSite {
         final List<BlockPos> mines = new ArrayList<>();
 
         Survey(ServerLevel level, City city) {
+            this(level, city, SimHost.peek(level.getServer()));
+        }
+
+        Survey(ServerLevel level, City city, SimView sim) {
             this.level = level;
             this.city = city;
             this.ledger = Ledger.get(level);
-            SimView sim = SimHost.peek(level.getServer());
             if (sim != null) {
                 for (City neighbor : sim.cities()) {
                     if (neighbor.id != city.id) addPlan(neighbor);

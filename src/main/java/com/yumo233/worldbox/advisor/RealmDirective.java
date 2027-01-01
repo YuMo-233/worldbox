@@ -308,7 +308,7 @@ final class RealmDirective {
         throw new IllegalArgumentException("执行日期或等待兵数无效，请给出正整数。未下令。");
     }
 
-    private static long timingNumber(String number) {
+    static long timingNumber(String number) {
         String normalized = number.replace('〇', '零').replace('两', '二').replace('兩', '二')
                 .replace('萬', '万').replace('億', '亿');
         if (normalized.matches("[0-9０-９]+")) return Integer.parseInt(normalized);

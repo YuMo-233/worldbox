@@ -71,6 +71,29 @@ public final class AiActionService {
 
     private AiActionService() {}
 
+    // 按连接隔离去重。只保存最近的回执，断线后玩家对象可释放。
+    private static final java.util.Map<ServerPlayer, java.util.LinkedHashMap<Integer, AiActionResultPayload>> RELIEF_RESULTS =
+            new java.util.WeakHashMap<>();
+
+    private static AiActionResultPayload relief(MinecraftServer server, ServerPlayer player, SimControl sim,
+                                                int polityId, AiActionPayload payload) {
+        var recent = RELIEF_RESULTS.computeIfAbsent(player, ignored -> new java.util.LinkedHashMap<>());
+        int id = payload.actionId();
+        if (recent.containsKey(id)) return recent.get(id);
+        AiActionResultPayload result;
+        try {
+            var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+            String text = ReliefOrders.run(level, sim, polityId, GameService.round(server), payload.args());
+            int limit = AiActionResultPayload.MAX_MESSAGE_CHARS;
+            result = new AiActionResultPayload(id, true, text.length() <= limit ? text : text.substring(0, limit - 1) + "…");
+        } catch (IllegalArgumentException ex) {
+            result = fail(id, ex.getMessage());
+        }
+        recent.put(id, result);
+        if (recent.size() > 64) recent.pollFirstEntry();
+        return result;
+    }
+
     /**
      * 执行一批动作。永远返回一条结果（不抛异常），由调用方发回给玩家。
      */
@@ -111,6 +134,12 @@ public final class AiActionService {
             }
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
+            }
+            if (ReliefOrders.KIND.equals(payload.kind())) return relief(server, player, sim, polityId, payload);
+            if (PlayerGoals.ACTION.equals(payload.kind())) {
+                var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+                String response = PlayerGoals.run(level, sim, polityId, GameService.round(server), payload.args());
+                return ok(actionId, response);
             }
             return apply(sim, polityId, player.getUUID(), payload, GameService.round(server));
         } catch (IllegalArgumentException e) {
@@ -513,7 +542,7 @@ public final class AiActionService {
         }
         AdvisorMailKind kind = AdvisorMailKind.parse(args.get(1));
         if (kind == null) {
-            return fail(actionId, "kind 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+            return fail(actionId, "kind 只能是 威胁、结盟、要求称臣、求和、宣战或背叛，收到「"
                     + args.get(1) + "」");
         }
         String text = args.size() > 2 && args.get(2) != null ? args.get(2).trim() : "";

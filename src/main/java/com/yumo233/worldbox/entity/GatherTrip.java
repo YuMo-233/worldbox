@@ -13,7 +13,7 @@ import net.minecraft.world.level.block.state.BlockState;
 final class GatherTrip {
     enum Kind { WOOD, STONE, ORE }
     enum Result { WORKING, COLLECTED, FAILED }
-    private static final int MATERIAL_CAPACITY = 4096;
+    static final int MATERIAL_CAPACITY = 4096;
 
     final AbstractResident worker;
     final Kind kind;

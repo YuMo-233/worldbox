@@ -74,6 +74,7 @@ final class SimStateCodec {
             Polity polity = new Polity(record.id(), record.name(), record.colorArgb(), record.capitalCityId());
             polity.renown = Math.max(0, Math.min(SimRules.RENOWN_MAX, record.renown()));
             polity.vassalOf = Math.max(0, record.vassalOf());
+            polity.expansionPaused = state.expansionPauses.contains(polity.id);
             this.state.polities.put(polity.id, polity);
         }
 
@@ -494,6 +495,9 @@ final class SimStateCodec {
         this.sim.missions.save(state);
         state.fieldReports = this.sim.army.field.savedReports();
         state.trialTime = sim.trialTime();
+        for (Polity polity : this.state.polities.values()) {
+            if (polity.expansionPaused) state.expansionPauses.add(polity.id);
+        }
         state.deliveries.addAll(this.sim.deliveries.values());
         state.cityTrends = this.state.cityTrends.save(this.state.cities.values());
         return state;

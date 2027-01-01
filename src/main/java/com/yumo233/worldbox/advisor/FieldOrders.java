@@ -14,13 +14,13 @@ final class FieldOrders {
     private static final Pattern TROOPS = Pattern.compile("([0-9]+|[零一二两三四五六七八九十]+)\\s*[个名位]?\\s*(?:士兵|人|兵)");
     private static final Pattern CITY_ID = Pattern.compile("(?:城|城号)\\s*#?\\s*([0-9]+)");
     private static final Pattern ARMY_ID = Pattern.compile("(?:小队|队伍|队|军队|军)\\s*#?\\s*([0-9]+)");
-    private static final Pattern DISPATCH = Pattern.compile("派|带兵|调.{0,6}兵|驻扎|驻守|巡逻|侦察|侦查|探路|站岗");
+    private static final Pattern DISPATCH = Pattern.compile("派.{0,8}(?:小队|部队|军队|士兵|兵|军)|带兵|调.{0,6}兵|驻扎|驻守|巡逻|侦察|侦查|探路|站岗");
     private static final Pattern FIELD = Pattern.compile("野外|空地|此[处地]|这[里儿块片个]|那[里儿块片个]|附近|落点|坐标|地图|矿[区点]|林地|巡逻|侦察|侦查|探路|小队");
     private static final Pattern QUESTION = Pattern.compile("怎么|如何|是否|要不要|该不该|能不能|合不合适|多少|几[名位]兵|建议|划算|妥当|可行|怎么样|可不可以|能否|是否可以|[?？]|[吗呢][。！! ]*$");
     private static final Pattern DISPATCH_VERB = Pattern.compile("派(?:出)?|调.{0,6}兵|带兵");
     private static final Pattern REPORT = Pattern.compile("回报|汇报|报个|进展|到哪|到没到|情况|在哪|还剩|回来了吗");
     private static final Pattern RECALL = Pattern.compile("撤回|撤回来|叫.{0,6}回来|召回|撤兵|回城|回防|撤走");
-    private static final Pattern CLAIM = Pattern.compile("占领|占住|夺下|拿下|圈占");
+    private static final Pattern CLAIM = Pattern.compile("占领|占住|夺下|拿下|圈占|开拓队|(?:建|盖|开|造|建立)(?:一)?(?:座|个)?新?(?:城|村)");
     private static final Pattern NEGATION = Pattern.compile("别派|别撤|不要派|不要撤|不用派|不用撤|暂缓|取消派");
     private static final int DEFAULT_TROOPS = 3;
 
@@ -61,7 +61,7 @@ final class FieldOrders {
 
     static CounselOrders.Draft at(String words, SimSnapshot snapshot, int self, int selectedCity, int x, int z) {
         if (words == null || snapshot == null || self <= 0 || NEGATION.matcher(words).find()
-                || CLAIM.matcher(words).find() || RECALL.matcher(words).find() || !DISPATCH.matcher(words).find()) {
+                || PlayerExpansion.founding(words) || CLAIM.matcher(words).find() || RECALL.matcher(words).find() || !DISPATCH.matcher(words).find()) {
             return null;
         }
         if (x < 0 || z < 0 || x >= snapshot.size() || z >= snapshot.size()) {
@@ -102,7 +102,7 @@ final class FieldOrders {
 
     private static boolean isDispatch(String words) {
         return DISPATCH.matcher(words).find() && (FIELD.matcher(words).find() || POINT.matcher(words).find())
-                && !NEGATION.matcher(words).find() && !RECALL.matcher(words).find() && !CLAIM.matcher(words).find();
+                && !NEGATION.matcher(words).find() && !RECALL.matcher(words).find() && !CLAIM.matcher(words).find() && !PlayerExpansion.founding(words);
     }
 
     private static Mode mode(String words) {

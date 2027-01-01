@@ -1,12 +1,17 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SimControl;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +21,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.FarmBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
@@ -25,6 +32,8 @@ public final class FarmProduction {
     private static final int AGE_PER_DAY = 2;
     private static final int GRAIN_PER_CROP = 6;
     private static final int IRRIGATION_REACH = 4;
+    private static final int FIELD_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+    private static final Map<City, Long> LAST_TENDING_DAY = Collections.synchronizedMap(new WeakHashMap<>());
     // 票据覆盖最慢一整天，避免远田在每次结算前卸载。
     private static final TicketType<ChunkPos> FARM_TICKET =
             TicketType.create("worldbox_farm", Comparator.comparingLong(ChunkPos::toLong), com.yumo233.worldbox.sim.SimControl.TRIAL_DAY_TICKS + 40);
@@ -60,6 +69,55 @@ public final class FarmProduction {
             }
         }
         return grain;
+    }
+
+    record FieldWork(int grain, int planted, int tended) {}
+
+    /** 先收真正成熟的麦子，再补种或照料有水、有光的田。每个模拟日只能额外照料一遍。 */
+    static FieldWork workField(ServerLevel level, SimControl sim, City city, boolean improve) {
+        if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level)) return new FieldWork(0, 0, 0);
+        var server = level.getServer();
+        boolean tend = improve && LAST_TENDING_DAY.getOrDefault(city, -1L) != sim.day();
+        int grain = 0;
+        int planted = 0;
+        int tended = 0;
+        for (var field : CityBuilder.farmSlotsOf(server, city.id)) {
+            int canalZ = field.minZ() + field.depth() / 2;
+            boolean sourcePresent = improve && waterPresent(level, field.waterSource());
+            for (int x = field.minX() + 1; x < field.maxX(); x++) {
+                boolean canal = sourcePresent && hasCanalWater(level, field, x, canalZ);
+                for (int z = field.minZ() + 1; z < field.maxZ(); z++) {
+                    BlockPos crop = new BlockPos(x, field.cropY(), z);
+                    if (!CityBuilder.ownsFarmCrop(server, city.id, crop) || !level.hasChunkAt(crop)) continue;
+                    var wheat = level.getBlockState(crop);
+                    var soil = level.getBlockState(crop.below());
+                    if (wheat.is(Blocks.WHEAT) && WHEAT.isMaxAge(wheat) && soil.is(Blocks.FARMLAND)) {
+                        grain += collectForOrder(level, sim, city, crop, wheat);
+                        continue;
+                    }
+                    if (!canal || Math.abs(z - canalZ) > IRRIGATION_REACH || level.getRawBrightness(crop, 0) < 9) continue;
+                    if (wheat.isAir() && (soil.is(Blocks.FARMLAND) || soil.is(Blocks.DIRT))) {
+                        if (soil.is(Blocks.DIRT) && !level.setBlock(crop.below(),
+                                Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7), FIELD_UPDATE)) continue;
+                        if (level.setBlock(crop, WHEAT.defaultBlockState(), FIELD_UPDATE)) planted++;
+                    } else if (tend && wheat.is(Blocks.WHEAT) && soil.is(Blocks.FARMLAND)
+                            && level.setBlock(crop, WHEAT.getStateForAge(WHEAT.getAge(wheat) + 1), FIELD_UPDATE)) {
+                        tended++;
+                    }
+                }
+            }
+        }
+        if (tended > 0) LAST_TENDING_DAY.put(city, sim.day());
+        return new FieldWork(grain, planted, tended);
+    }
+
+    private static int collectForOrder(ServerLevel level, SimControl sim, City city, BlockPos crop,
+                                       BlockState wheat) {
+        int before = Math.max(0, city.food);
+        if (before > Integer.MAX_VALUE - GRAIN_PER_CROP || take(level, crop) == 0) return 0;
+        if (sim.deliverFood(city.id, GRAIN_PER_CROP, false)) return city.food - before;
+        level.setBlock(crop, wheat, FIELD_UPDATE);
+        return 0;
     }
 
     /** 居民只收本城已经落地的田，采收动作使用与日结相同的单株入口。 */

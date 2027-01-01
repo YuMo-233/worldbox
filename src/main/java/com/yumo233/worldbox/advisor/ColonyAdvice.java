@@ -90,7 +90,7 @@ final class ColonyAdvice {
                         + " 增至 " + dailyFood(population, CityPolicy.MUSTER) + "，人口增长也会放慢。确认实际兵力够了再勘察，尚未改策。";
             }
             return SimRules.allowsAutoExpand(policy) ? name + "账面人粮和驻军都够了，先勘察林地与陆路，冷却还要核实。"
-                    : name + "守城期间不能开拓。可先改扩张，再复查驻军和路线。";
+                    : name + "人粮和驻军够了。守城时也可以直接下令开新城，出发前再核对路线。";
         }
 
         StringBuilder advice = new StringBuilder("「").append(city.name()).append("」（#").append(city.id())
@@ -100,7 +100,7 @@ final class ColonyAdvice {
                 .append(requiredTroops).append(" 名驻军。");
         if (troopGap > 0) advice.append("兵还差 ").append(troopGap).append(" 人。");
         if (missions == null) advice.append("生效的留守委托待核，守军暂按规则最低值算。");
-        if (!SimRules.allowsAutoExpand(policy)) advice.append("守城城策会挡住开拓，出发前要改城策。");
+        if (!SimRules.allowsAutoExpand(policy)) advice.append("守城暂停自动分城，仍可直接下令开新城。");
 
         advice.append("人口门槛 ").append(SimRules.EXPAND_MIN_POPULATION).append(" 人，")
                 .append(populationGap > 0 ? "还差 " + populationGap + " 人" : "已达标").append("。按当前人口算，迁出 ")
@@ -110,7 +110,7 @@ final class ColonyAdvice {
 
         if (colonyInProgress) advice.append("本国已有开拓队在外，先处理这支队伍，等它建城或回城后再派下一支。");
         if (slotFull) advice.append("母城出兵名额已用满，等本城在外军队回城或结束任务再勘察派遣。");
-        if (troopGap > 0 || !SimRules.allowsAutoExpand(policy)) {
+        if (troopGap > 0) {
             appendPolicyAdvice(advice, city, policy, requiredTroops, troopGap, foodGap, slotFull || colonyInProgress);
         }
         if (foodGap > 0) advice.append("先让粮库攒到当时的门槛，人口变动后重新核算。");
