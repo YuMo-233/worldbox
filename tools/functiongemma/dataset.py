@@ -19,7 +19,8 @@ SELECTIONS = {None: (ABSENT, ABSENT, ABSENT), "city": ("17", ABSENT, "42"),
               "army": (ABSENT, "31", "26")}
 MAIL_REF = re.compile(r"(?:信件?|国书)\s*#\s*([0-9]+)|#\s*([0-9]+)\s*(?:号信件?|号国书)")
 ARMY_REF = re.compile(r"第\s*[0-9]+\s*军|(?:军队|部队)\s*#\s*[0-9]+")
-POINT_REF = re.compile(r"\(\s*-?[0-9]+\s*,\s*-?[0-9]+\s*\)|我点的|刚点|点选|圈选|照片")
+POINT_REF = re.compile(r"\(\s*-?[0-9]+\s*,\s*-?[0-9]+\s*\)|我点的|刚点|点选|照片")
+REMOVED_AREA = re.compile(r"圈地|选区|拉框|拖框|(?:圈|框)(?:选|起|出|里|内|的|了|过|住|一下|[一这那][块片个])")
 
 
 def enum(values):
@@ -311,6 +312,8 @@ def validate_corpus_facts(row):
     call = row["messages"][-1]["tool_calls"][0]["function"]
     tool, args = call["name"], call["arguments"]
     target = args.get("target")
+    if REMOVED_AREA.search(words) and (point != ABSENT or tool != "clarify" or args.get("reason") != "unsupported"):
+        raise ValueError("retired area selection cannot supply a point or authorize an action")
     if (city, army, polity) not in SELECTIONS.values():
         raise ValueError("selected city and army are exclusive and polity must belong to selection")
     if mail != ABSENT and (not mail.isdecimal() or referenced_mail(words) != int(mail) or target != "mail"):

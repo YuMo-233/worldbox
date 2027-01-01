@@ -66,6 +66,22 @@ class DatasetTest(unittest.TestCase):
             with self.subTest(row_id=row_id, before=before), self.assertRaises(ValueError):
                 validate_corpus_facts(row)
 
+    def test_removed_area_is_not_a_point_even_with_a_previous_pin(self):
+        from context_pairs import rows
+        by_id = {row["id"]: row for row in rows()}
+        for material in ("wood", "harvest"):
+            prefix = f"context_pairs-pin-or-removed-area-{material}-"
+            pin = copy.deepcopy(by_id[prefix + "1"])
+            area = by_id[prefix + "2"]
+            self.assertEqual(area["messages"][-1]["tool_calls"][0]["function"],
+                             {"name": "clarify", "arguments": {"reason": "unsupported"}})
+            self.assertIn("指定地点：无", area["messages"][1]["content"])
+            validate_corpus_facts(pin)
+            msg = pin["messages"][1]
+            msg["content"] = msg["content"].replace("点选", "圈选")
+            with self.assertRaisesRegex(ValueError, "retired area"):
+                validate_corpus_facts(pin)
+
     def test_loads_external_rows_and_rejects_bad_json_or_id(self):
         row = dict(datasets()[0][0])
         row.pop("tools")
