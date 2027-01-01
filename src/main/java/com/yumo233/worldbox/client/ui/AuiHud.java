@@ -270,6 +270,11 @@ public final class AuiHud {
             countdown = paused ? "–" : HudText.tr("worldbox.hud.field.seconds",
                     Math.max(0L, (SimClientState.countdownMillis() + 999L) / 1000L));
         }
+        if (snapshot.trialTime() >= 0) {
+            long units = snapshot.trialTime() + SimClientState.elapsedMillis() * snapshot.speed() / 50L;
+            long hour = Math.min(23L, units / com.yumo233.worldbox.sim.SimControl.TRIAL_HOUR_TICKS);
+            countdown = (hour < 10 ? "0" : "") + hour + ":00";
+        }
         // 先同步展开态，再量当帧实际显示的浮层。
         applySpeedMenuState();
         refreshControlBoxes();
@@ -1107,7 +1112,9 @@ public final class AuiHud {
         }
         return HudText.tr("worldbox.hud.duration.left",
                 Long.toString(GameDuration.remainingDays(snapshot.day(), days)),
-                Long.toString(GameDuration.remainingMinutes(snapshot.day(), days, snapshot.speed())));
+                Long.toString(snapshot.trialTime() >= 0
+                        ? Math.ceilDiv(GameDuration.remainingDays(snapshot.day(), days) * 24L, 60L * snapshot.speed())
+                        : GameDuration.remainingMinutes(snapshot.day(), days, snapshot.speed())));
     }
 
     /**

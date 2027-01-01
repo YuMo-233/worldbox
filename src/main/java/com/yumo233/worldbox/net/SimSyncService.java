@@ -638,7 +638,7 @@ public final class SimSyncService {
             if (outgoing == null) {
                 continue;
             }
-            sendSnapshot(player, outgoing);
+            sendSnapshot(player, outgoing.withTrialTime(sim.trialTime()));
             state.markSent(id);
             sent++;
         }

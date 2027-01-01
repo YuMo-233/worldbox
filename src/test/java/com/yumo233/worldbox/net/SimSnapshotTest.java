@@ -37,6 +37,8 @@ class SimSnapshotTest {
                 List.of(), List.of(), List.of());
         SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
 
+        assertEquals(-1, decoded.trialTime());
+        assertEquals(479, SimSnapshot.decode(snapshot.withTrialTime(479).encode()).trialTime());
         assertEquals(0L, decoded.day());
         assertEquals(0, decoded.speed());
         assertEquals(1024, decoded.size());

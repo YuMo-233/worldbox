@@ -25,9 +25,9 @@ public final class FarmProduction {
     private static final int AGE_PER_DAY = 2;
     private static final int GRAIN_PER_CROP = 6;
     private static final int IRRIGATION_REACH = 4;
-    // 1× 每 40 游戏刻结算一次。只在推进模拟日时续票。
+    // 票据覆盖最慢一整天，避免远田在每次结算前卸载。
     private static final TicketType<ChunkPos> FARM_TICKET =
-            TicketType.create("worldbox_farm", Comparator.comparingLong(ChunkPos::toLong), 80);
+            TicketType.create("worldbox_farm", Comparator.comparingLong(ChunkPos::toLong), com.yumo233.worldbox.sim.SimControl.TRIAL_DAY_TICKS + 40);
 
     private FarmProduction() {}
 

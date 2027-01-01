@@ -175,6 +175,8 @@ public final class SimClientState {
         if (snapshot == null) {
             return 0L;
         }
+        if (snapshot.trialTime() >= 0 && snapshot.speed() > 0)
+            return com.yumo233.worldbox.sim.SimControl.TRIAL_DAY_TICKS * 50L / snapshot.speed();
         return switch (snapshot.speed()) {
             case 1 -> 2000L;
             case 2 -> 1000L;

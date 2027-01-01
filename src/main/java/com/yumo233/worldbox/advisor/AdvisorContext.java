@@ -62,6 +62,10 @@ public final class AdvisorContext {
 
     private AdvisorContext() {}
 
+    static String foodAmount(int food) {
+        return food < 0 ? "0（上次日结缺口 " + -(long) food + "）" : Integer.toString(food);
+    }
+
     /** 不带文案替换的版本（单测 / 服务端）。 */
     public static String build(SimSnapshot snapshot, int selfPolityId) {
         return build(snapshot, selfPolityId, RAW);
@@ -123,7 +127,7 @@ public final class AdvisorContext {
         for (int i = 0; i < shown; i++) {
             CityInfo c = cities.get(i);
             lines.add("我的城：#" + c.id() + " " + c.name() + " 人口 " + c.population()
-                    + " 粮 " + c.food() + " 兵 " + c.troops()
+                    + " 粮 " + foodAmount(c.food()) + " 兵 " + c.troops()
                     + " 城策 " + CityPolicy.orDefault(CityPolicy.fromId(c.policy())).displayName()
                     + " 墙 " + c.walls());
         }
@@ -321,7 +325,7 @@ public final class AdvisorContext {
     private static int sumFood(List<CityInfo> cities) {
         int total = 0;
         for (CityInfo c : cities) {
-            total += c.food();
+            total += Math.max(0, c.food());
         }
         return total;
     }

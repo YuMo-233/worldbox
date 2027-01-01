@@ -85,6 +85,51 @@ class RealmDirectiveTest {
     }
 
     @Test
+    void plainDefenseOrdersActOnTheOnlyCityWithoutMapSelection() {
+        var single = snapshot(1, "Dev", 3, "松岭", List.of());
+        var scope = new PlanBinding.Scope(1, new Object(), 1, 4);
+        for (String words : List.of("把城守住吧。", "先让大家留在城里，把城守住吧。",
+                "那就先留在家里把城守好。请把咱们这座 Dev 城从扩张改成守城。",
+                "好，麻烦你现在就把咱们唯一这座城改成守城。")) {
+            var order = RealmDirective.local(single, 1, words, null, 0);
+            assertNotNull(order, words);
+            assertEquals(AiActionService.KIND_SET_CITY_POLICY, order.orders().getFirst().kind(), words);
+            assertEquals(List.of(CityPolicy.DEFEND.id(), "5"), order.orders().getFirst().args(), words);
+            assertTrue(new AdvisorTurn(scope, words).direct(order), words);
+            assertDoesNotThrow(() -> RealmDirective.validateImmediatePolicy(single, 1, words, 0,
+                    new PlanConfirm.SetCityPolicy(List.of(5), CityPolicy.DEFEND, 0, 0)), words);
+        }
+    }
+
+    @Test
+    void directPolicyChecksOriginalOrderAndCity() {
+        var single = snapshot(1, "Dev", 3, "松岭", List.of());
+        var multiple = snapshot(1, "Dev", 1, "松岭", List.of());
+        var defend = new PlanConfirm.SetCityPolicy(List.of(5), CityPolicy.DEFEND, 0, 0);
+        for (String words : List.of("先别让大家留在城里，把城守住吧。", "先让大家留在城里，把城守住好吗？",
+                "如果对方来袭，就把这座城改成守城。", "等到第8天再把这座城改成守城。",
+                "别把咱们唯一这座城改成守城。")) {
+            assertNull(RealmDirective.local(single, 1, words, null, 0), words);
+            assertThrows(IllegalArgumentException.class, () ->
+                    RealmDirective.validateImmediatePolicy(single, 1, words, 0, defend), words);
+        }
+        String implicit = "先让大家留在城里，把城守住吧。";
+        assertThrows(IllegalArgumentException.class, () -> RealmDirective.local(multiple, 1, implicit, null, 5));
+        assertThrows(IllegalArgumentException.class, () -> RealmDirective.validateImmediatePolicy(multiple, 1, implicit, 5, defend));
+        assertThrows(IllegalArgumentException.class, () -> RealmDirective.local(single, 1, "把松岭改成守城", null, 0));
+        assertThrows(IllegalArgumentException.class, () ->
+                RealmDirective.validateImmediatePolicy(single, 1, "把松岭改成守城", 0, defend));
+        assertThrows(IllegalArgumentException.class, () ->
+                RealmDirective.validateImmediatePolicy(multiple, 1, "把 Dev 城从扩张改成守城", 0,
+                        new PlanConfirm.SetCityPolicy(List.of(6), CityPolicy.DEFEND, 0, 0)));
+        assertThrows(IllegalArgumentException.class, () ->
+                RealmDirective.validateImmediatePolicy(single, 1, "把 Dev 城从扩张改成守城", 0,
+                        new PlanConfirm.SetCityPolicy(List.of(5), CityPolicy.EXPAND, 0, 0)));
+        assertDoesNotThrow(() -> RealmDirective.validateImmediatePolicy(WORLD, 2, "让首都守城", 0, defend));
+        assertDoesNotThrow(() -> RealmDirective.validateImmediatePolicy(multiple, 1, "让 Dev 城守城", 0, defend));
+    }
+
+    @Test
     void developmentBindsTheMarkedSiteAndWaitsForItsNewCity() {
         var order = RealmDirective.local(WORLD, 1, "先在这里建城，再让新城守城。", BANK, 5);
         var spec = order.orders().getFirst();
@@ -189,10 +234,14 @@ class RealmDirectiveTest {
     }
 
     private static SimSnapshot snapshot(int owner, String otherName, List<StanceInfo> stances) {
+        return snapshot(owner, "云港", 3, otherName, stances);
+    }
+
+    private static SimSnapshot snapshot(int owner, String name, int otherOwner, String otherName, List<StanceInfo> stances) {
         var polities = List.of(new PolityInfo(1, "山国", 0, 1, 1, 8), new PolityInfo(2, "海国", 0, 5, 1, 8),
                 new PolityInfo(3, "林国", 0, 6, 1, 8));
-        var cities = List.of(new CityInfo(5, owner, "云港", 120, 80, 100, 300, 8, 65, 0, 1, 2, 8),
-                new CityInfo(6, 3, otherName, 86, 90, 100, 300, 8, 65, 0, 1, 2, 8));
+        var cities = List.of(new CityInfo(5, owner, name, 120, 80, 100, 300, 8, 65, 0, 1, 2, 8),
+                new CityInfo(6, otherOwner, otherName, 86, 90, 100, 300, 8, 65, 0, 1, 2, 8));
         return new SimSnapshot(3, 1, 256, 0, SimSnapshot.SELECT_CITY, 5, true, true, true, false,
                 true, true, true, true, 4, polities, cities, List.of(), List.of(),
                 SimSnapshot.PHASE_RUNNING, stances, List.of(), List.of());

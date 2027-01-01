@@ -370,6 +370,20 @@ public final class SimSnapshot {
     private final int speed;
     private final int size;
     private final long nextTickInMillis;
+    // flags 的第 13 至 21 位保存日内进度加一，零兼容旧快照。
+    private int trialTime = -1;
+    public int trialTime() { return trialTime; }
+
+    SimSnapshot withTrialTime(int units) {
+        if (trialTime == units) return this;
+        SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
+                alliances, ending, selectedCityStock);
+        copy.creatures = creatures;
+        copy.trialTime = units;
+        return copy;
+    }
     private final int phase;
     private final int selectedKind;
     private final int selectedId;
@@ -1218,7 +1232,7 @@ public final class SimSnapshot {
         writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
                 | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
                 | (panel ? 64 : 0) | (log ? 128 : 0)
-                | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0)
+                | ((trialTime + 1) << 13) | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0)
                 | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK)
                 | (hasResidentAppearance ? FLAG_RESIDENT_APPEARANCE : 0));
         writeVarInt(out, marchSpeed);
@@ -1647,6 +1661,7 @@ public final class SimSnapshot {
                 (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                 marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
                 (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, stock);
+        decoded.trialTime = ((flags >>> 13) & 511) - 1;
         decoded.creatures = List.copyOf(creatures);
         return decoded;
     }

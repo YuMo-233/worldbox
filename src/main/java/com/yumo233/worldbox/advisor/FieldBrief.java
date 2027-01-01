@@ -221,7 +221,7 @@ public final class FieldBrief {
     private static String foodStock(CityInfo city) {
         long capacity = (long) city.population() * SimRules.FOOD_STORE_MAX_DAYS;
         String full = capacity > 0 && city.food() >= capacity ? "，达到粮仓上限" : "";
-        return "人口 " + city.population() + "，幸福 " + city.happiness() + "，存粮 " + city.food() + full + "。";
+        return "人口 " + city.population() + "，幸福 " + city.happiness() + "，存粮 " + AdvisorContext.foodAmount(city.food()) + full + "。";
     }
 
     private static String foodAdvice(CityInfo city, int selfPolity) {

@@ -139,6 +139,10 @@ final class SimStateCodec {
             if (army.settling && this.sim.missions.expeditionPaused(army.id)) army.marching = false;
         }
         this.sim.army.field.restore(state.fieldReports);
+        if (state.trialTime >= 0) {
+            sim.setTrialFrontier(true);
+            this.state.advanceUnits = state.trialTime;
+        }
         this.sim.deliveries.clear();
         for (var item : state.deliveries) {
             var city = this.state.cities.get(item.cityId());
@@ -488,6 +492,7 @@ final class SimStateCodec {
         this.state.royalSuccession.exportLostCapitals(state, this.state);
         this.sim.missions.save(state);
         state.fieldReports = this.sim.army.field.savedReports();
+        state.trialTime = sim.trialTime();
         state.deliveries.addAll(this.sim.deliveries.values());
         state.cityTrends = this.state.cityTrends.save(this.state.cities.values());
         return state;

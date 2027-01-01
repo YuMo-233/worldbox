@@ -548,7 +548,7 @@ public final class CounselOrders {
     }
 
     private static String cityFacts(CityInfo city) {
-        return cityName(city) + "有 " + city.population() + " 人、粮 " + city.food() + "、驻军 " + city.troops();
+        return cityName(city) + "有 " + city.population() + " 人、粮 " + AdvisorContext.foodAmount(city.food()) + "、驻军 " + city.troops();
     }
 
     private static String cityName(CityInfo city) { return "「" + city.name() + "」#" + city.id(); }

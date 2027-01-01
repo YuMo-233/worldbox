@@ -56,7 +56,22 @@ final class RealmDirective {
             "\\s*(?:之前|以前|前|以内|之内|截止|为止|左右|上下|或者|或是?|否则|之[前内]|[至到～~—－-]\\s*(?:"
             + TIMING_NUMBER + ")|[点.．]\\s*(?:" + TIMING_NUMBER + "))");
     private static final Pattern TIMING_ALTERNATIVE = Pattern.compile("或者|或是?|否则|要么");
-    private static final Pattern POLICY = Pattern.compile("征兵|守城|扩张|发展");
+    private static final String POLICY_NAME = "征兵|守城|扩张|发展";
+    private static final Pattern POLICY = Pattern.compile(POLICY_NAME);
+    private static final Pattern POLICY_SOURCE = Pattern.compile(
+            "(?:从|由)\\s*(?:" + POLICY_NAME + ")\\s*(?=(?:改|设|调|切换)(?:成|为|到))");
+    private static final Pattern DEFEND_AT_HOME = Pattern.compile(
+            "(?:那就|好[，,])?(?:先|请|帮我|麻烦你)*(?:(?:让(?:大家|居民|所有人))?留在(?:城里|城内|家里)[，,]?)?把城守(?:住|好)吧?");
+    private static final Pattern THIS_POLICY_CITY = Pattern.compile("这城|这座城|这个城|此城|选中|所选|(?i:this city|selected city)");
+    private static final Pattern ONLY_CITY = Pattern.compile("唯一(?:的)?(?:(?:这|一)?座)?城");
+    private static final Pattern CAPITAL_CITY = Pattern.compile("首都|都城");
+    private static final Pattern UNSPECIFIED_POLICY_CITY = Pattern.compile(
+            "(?:好[，,]|那就)?(?:先|请|麻烦你?|帮我|现在|就|立刻|马上)*(?:(?:把|将)?城策)?"
+            + "(?:(?:从|由)(?:" + POLICY_NAME + "))?(?:改|设|调)(?:成|为)(?:" + POLICY_NAME + ")吧?[。！!]*");
+    private static final Pattern POLICY_PLURAL = Pattern.compile("全国|全境|各城|每座城|(?:所有|全部)(?:本国)?城|[两二三四五六七八九十多2-9]座城");
+    private static final Pattern POLICY_NEGATION = Pattern.compile(
+            "(?:别|勿|莫|不要|不必|不用|不准|不许|停止|禁止|取消|先不|暂不|不想)[^。！？!?；;]{0,32}(?:守城|留在(?:城里|城内|家里)|城策|(?:改|设)(?:成|为))"
+            + "|不\\s*(?:守城|留在(?:城里|城内|家里)|(?:改|设)(?:成|为))");
     private static final Pattern JUST_TALK = Pattern.compile(
             "哪里|哪座|哪个|何时|如何|多少|好处|风险|局势|汇报|告诉我|分析|推演|万一|被攻|遭到|报告|为何|假设|有没有|想要了解|发生了|应该|咋办|咋整|干什么好|做什么好|要不要|怎么办|请教|暂缓|无需|别再");
 
@@ -66,11 +81,10 @@ final class RealmDirective {
             "(?:请|帮我)?(?:先)?(?:在)?(?:这里|此地|这片地|这块地)(?:建(?:一座|个)?(?:新|分)?城|派开拓队)"
                     + "(?:[，,])?(?:然后|再|之后|后|并)(?:将|把|让)?(?:新城)?(?:设为|设成|改成|改为)?(守城|征兵|扩张|发展)");
 
-    /** 有单一明确目标的口令只生成确认卡。询问、调兵和复杂条件留给参谋。 */
+    /** 识别有单一明确目标的口令。询问、调兵和复杂条件留给参谋。 */
     static PlanConfirm.Orders local(SimSnapshot snapshot, int self, String words, CouncilSite site, int selected) {
-        if (snapshot == null || words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
-                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find()
-                || UNIT.matcher(words).find() || RealmDevelopment.isDevelopmentRequest(words)) return null;
+        if (snapshot == null || isConsultation(words) || UNIT.matcher(words).find()
+                || RealmDevelopment.isDevelopmentRequest(words)) return null;
         String request = words.replaceAll("[\\s。!！]", "");
         var sequence = FOUND_THEN.matcher(request);
         boolean foundThen = sequence.matches();
@@ -91,9 +105,7 @@ final class RealmDirective {
         if (hasTiming(words)) return null;
         boolean found = FOUND.matcher(words).find();
         boolean attack = ATTACK.matcher(words).find();
-        var policy = POLICY.matcher(words);
-        boolean changePolicy = policy.find() && (THIS_CITY.matcher(words).find()
-                || words.contains("城策") || words.contains("改成") || words.contains("改为"));
+        boolean changePolicy = isPolicyOrder(words);
         if (!found && !attack && !changePolicy) return null;
         if (snapshot.phase() != SimSnapshot.PHASE_RUNNING) throw new IllegalArgumentException("请先开始对局");
         if (self <= 0 || snapshot.polity(self) == null) throw new IllegalArgumentException("请先建立自己的王国");
@@ -113,16 +125,88 @@ final class RealmDirective {
             }
             return prepare(snapshot, self, words, site, selected, AiActionService.KIND_SETTLE, x, z);
         }
-        Target target = resolveTarget(snapshot, words, selected);
-        if (attack) return prepare(snapshot, self, words, site, selected, AiActionService.KIND_POLITY_ATTACK,
-                target.owner(), target.city());
-        if (target.city() == 0 || target.owner() != self) throw new IllegalArgumentException("请指定一座本国城市");
-        String choice = policy.group();
-        if (policy.find()) throw new IllegalArgumentException("一次只能选择一种城策");
-        var setting = policyFor(choice);
+        if (attack) {
+            Target target = resolveTarget(snapshot, words, selected);
+            return prepare(snapshot, self, words, site, selected, AiActionService.KIND_POLITY_ATTACK,
+                    target.owner(), target.city());
+        }
+        if (POLICY_PLURAL.matcher(words).find()) return null;
+        var setting = requestedPolicy(words);
+        var city = policyCity(snapshot, self, words, selected);
         return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_SET_CITY_POLICY,
-                List.of(setting.id(), Integer.toString(target.city())))),
-                "将「" + snapshot.city(target.city()).name() + "」#" + target.city() + "改为" + setting.displayName());
+                List.of(setting.id(), Integer.toString(city.id())))),
+                "将「" + city.name() + "」#" + city.id() + "改为" + setting.displayName());
+    }
+
+    private static boolean isPolicyOrder(String words) {
+        return defendsAtHome(words) || POLICY.matcher(words).find() && (THIS_CITY.matcher(words).find()
+                || words.contains("城策") || words.contains("改成") || words.contains("改为"));
+    }
+
+    private static boolean defendsAtHome(String words) {
+        for (String clause : words.replaceAll("\\s", "").split("[。！!；;]")) {
+            if (DEFEND_AT_HOME.matcher(clause).matches()) return true;
+        }
+        return false;
+    }
+
+    private static CityPolicy requestedPolicy(String words) {
+        boolean defendAtHome = defendsAtHome(words);
+        var policy = POLICY.matcher(POLICY_SOURCE.matcher(words).replaceAll(""));
+        if (!policy.find()) {
+            if (defendAtHome) return CityPolicy.DEFEND;
+            throw new IllegalArgumentException("请明确要实行的城策");
+        }
+        var setting = policyFor(policy.group());
+        if (policy.find() || defendAtHome && setting != CityPolicy.DEFEND) {
+            throw new IllegalArgumentException("一次只能选择一种城策");
+        }
+        return setting;
+    }
+
+    static void validateImmediatePolicy(SimSnapshot snapshot, int self, String words, int selected,
+                                        PlanConfirm.SetCityPolicy action) {
+        if (isConsultation(words) || hasTiming(words)
+                || FOUND.matcher(words).find() || ATTACK.matcher(words).find() || UNIT.matcher(words).find()
+                || POLICY_PLURAL.matcher(words).find() || woodlandRequest(words)
+                || requestedPolicy(words) != action.policy()
+                || policyCity(snapshot, self, words, selected).id() != action.cityIds().getFirst()) {
+            throw new IllegalArgumentException("请核对原话指定的本国城市和城策。");
+        }
+    }
+
+    private static SimSnapshot.CityInfo policyCity(SimSnapshot snapshot, int self, String words, int selected) {
+        var ownCities = snapshot.cities().stream().filter(city -> city.polityId() == self).toList();
+        boolean onlyCity = ONLY_CITY.matcher(words).find();
+        if (onlyCity && ownCities.size() != 1) throw new IllegalArgumentException("请指定一座本国城市");
+        int realm = singleId(REALM_ID, words);
+        if ((realm != 0 && realm != self) || snapshot.polities().stream().anyMatch(p -> p.id() != self
+                && !p.name().isBlank() && words.contains(p.name()))) {
+            throw new IllegalArgumentException("请指定一座本国城市");
+        }
+        int cityId = singleId(CITY_ID, words);
+        String compact = words.replaceAll("\\s", "");
+        var named = snapshot.cities().stream().filter(c -> !c.name().isBlank()
+                && compact.contains(c.name().replaceAll("\\s", ""))).toList();
+        if (named.size() > 1 || cityId > 0 && !named.isEmpty() && named.getFirst().id() != cityId) {
+            throw new IllegalArgumentException("请指定唯一的城市");
+        }
+        if (cityId == 0 && !named.isEmpty()) cityId = named.getFirst().id();
+        if (CAPITAL_CITY.matcher(words).find() && snapshot.polity(self) != null) {
+            int capital = snapshot.polity(self).capitalCityId();
+            if (cityId != 0 && cityId != capital) throw new IllegalArgumentException("指定城市与首都不一致");
+            cityId = capital;
+        }
+        boolean pointing = THIS_POLICY_CITY.matcher(words).find();
+        if (cityId == 0 && pointing && !onlyCity) cityId = selected;
+        if (cityId == 0 && ownCities.size() == 1 && (onlyCity || pointing
+                || UNSPECIFIED_POLICY_CITY.matcher(compact).matches()
+                || defendsAtHome(words) && !POLICY.matcher(words).find())) {
+            cityId = ownCities.getFirst().id();
+        }
+        var city = snapshot.city(cityId);
+        if (city == null || city.polityId() != self) throw new IllegalArgumentException("请指定一座本国城市");
+        return city;
     }
 
     private static CityPolicy policyFor(String choice) {
@@ -269,7 +353,7 @@ final class RealmDirective {
 
     static boolean isConsultation(String words) {
         return words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
-                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find();
+                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find() || POLICY_NEGATION.matcher(words).find();
     }
 
     private static int number(String value) {

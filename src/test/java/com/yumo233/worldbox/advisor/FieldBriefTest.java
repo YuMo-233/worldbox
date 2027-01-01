@@ -18,6 +18,11 @@ import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 
 class FieldBriefTest {
+    @Test void shortagesAreNotNegativeStock() {
+        assertEquals("0（上次日结缺口 61）", AdvisorContext.foodAmount(-61));
+        assertEquals("30", AdvisorContext.foodAmount(30));
+    }
+
     private static final String DATE = "快照第 42 天。";
 
     @Test
@@ -61,7 +66,7 @@ class FieldBriefTest {
         String summary = FieldBrief.describe(snap, 1, "supply", 0);
         assertTrue(summary.startsWith("「南关」（#3）断粮"));
         assertTrue(summary.contains("本国断粮 1 座、种粮不足 1 座"));
-        assertTrue(summary.contains("存粮 -7"));
+        assertTrue(summary.contains("存粮 0（上次日结缺口 7）"));
         assertTrue(summary.contains("可考虑改用守城"));
         assertTrue(summary.endsWith(DATE));
         assertTrue(FieldBrief.describe(snap, 1, "supply", 1).startsWith("「东关」（#1）种粮充足"));

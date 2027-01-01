@@ -369,6 +369,8 @@ public final class AdvisorClient {
                     + "只传玩家明确要求的参数。只核算本国开拓成本用 preview_colony（直接返回账单，不会派兵），查林地用 query_world(scope=woodland)。找林地建城用 settle_near_woodland，不填坐标。"
                     + "普通工具返回结果后继续完成任务。明确受阻后继续核查别的办法，不重试原操作。兵不足就查出发城的开拓预算和征兵代价，缺粮查收支。玩家问该不该走只勘察。"
                     + "明确要求立即实行某城策时必须调用 set_city_policy，绝不以文字代替下令。未调动作工具不能报成功。"
+                    + "‘留在城里，把城守住’或‘留在家里把城守好’是守城指令。只在本国确实只有一座城时，未点名的这类守城指令可直接指向该城。"
+                    + "‘从扩张改成守城’的目标城策是守城。多城时须核对目标，咨询、否定和附带条件仍按原话处理。"
                     + "延迟改城策用 schedule_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
                     + "有明确坐标或标记用 settle_at_position，不编坐标。仅玩家指定日期或兵力条件才用 schedule_city_policy 或 schedule_army，不从规则自行添加等待条件。王国出征用 order_polity_attack，点明军号才用 order_army（即时）或 schedule_army（有条件）。"
                     + "单独说发展科技或人口会由游戏直接调整发展方向。没说城市就作用于本国现有城市。"
@@ -819,11 +821,12 @@ public final class AdvisorClient {
                 }
                 if (turn.direct(preparedAction)) {
                     if (preparedAction instanceof PlanConfirm.SetCityPolicy policy) {
-                        var target = activeArmyTurn.snapshot().city(policy.cityIds().getFirst());
-                        if (target == null || target.polityId() != scope.polityId()
-                                || !activePlanTurn.userMessage().contains(policy.policy().displayName())
-                                || RealmDirective.woodlandRequest(activePlanTurn.userMessage())) {
-                            ready.complete(AdvisorTools.Result.fail("请核对本国城市和城策。"));
+                        try {
+                            if (activeArmyTurn == null) throw new IllegalArgumentException("请重新下令");
+                            RealmDirective.validateImmediatePolicy(activeArmyTurn.snapshot(), scope.polityId(),
+                                    activePlanTurn.userMessage(), activeArmyTurn.selectedCity(), policy);
+                        } catch (IllegalArgumentException e) {
+                            ready.complete(AdvisorTools.Result.fail(e.getMessage()));
                             return;
                         }
                     }
@@ -1190,7 +1193,7 @@ public final class AdvisorClient {
         lines.add("我的城（全量）：");
         for (CityInfo city : cities) {
             lines.add("#" + city.id() + " " + city.name() + " (" + city.x() + "," + city.z() + ") 人口 "
-                    + city.population() + " 粮 " + city.food() + " 兵 " + city.troops()
+                    + city.population() + " 粮 " + AdvisorContext.foodAmount(city.food()) + " 兵 " + city.troops()
                     + " 城策 " + AdvisorContext.policyOf(city).displayName()
                     + " 墙 " + city.walls() + " 幸福 " + city.happiness());
         }
@@ -1276,7 +1279,7 @@ public final class AdvisorClient {
     private static int sumFood(List<CityInfo> cities) {
         int total = 0;
         for (CityInfo city : cities) {
-            total += city.food();
+            total += Math.max(0, city.food());
         }
         return total;
     }

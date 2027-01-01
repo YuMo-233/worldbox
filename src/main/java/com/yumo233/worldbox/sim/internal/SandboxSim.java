@@ -57,6 +57,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     final Map<Integer, SimStateRecord.FoodDelivery> deliveries = new LinkedHashMap<>();
 
+    @Override public int trialTime() { return trialFrontier ? state.advanceUnits : -1; }
     @Override public boolean usesPhysicalFood() { return trialFrontier; }
 
     @Override public boolean deliverFood(int cityId, int amount, boolean hunt) {
@@ -77,6 +78,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     public void setTrialFrontier(boolean enabled) {
+        if (!enabled && trialFrontier) state.advanceUnits = 0;
         trialFrontier = enabled;
         if (!enabled) { frontierNotices.clear(); deliveries.clear(); }
     }
@@ -252,7 +254,12 @@ public final class SandboxSim implements SimView, SimControl {
         return List.copyOf(wars);
     }
     @Override public int territoryRadius(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.territoryRadius(); }
-    @Override public long nextTickInMillis() { long period = speedPeriodMillis(this.state.speed); if (period == SimRules.SPEED_PAUSED) { return Long.MAX_VALUE; } long remaining = period - (System.currentTimeMillis() - this.state.lastAdvanceMillis); return Math.max(0L, remaining); }
+    @Override public long nextTickInMillis() {
+        if (state.speed == 0) return Long.MAX_VALUE;
+        if (trialFrontier) return 50L * Math.ceilDiv(TRIAL_DAY_TICKS - state.advanceUnits, state.speed);
+        long period = speedPeriodMillis(state.speed);
+        return Math.max(0L, period - (System.currentTimeMillis() - state.lastAdvanceMillis));
+    }
     @Override public SimView snapshot() { return new SimSnapshot(this); }
     @Override public List<Mission> missions(int polityId) { return this.missions.forPolity(polityId); }
     @Override public List<CityTrend> cityTrends(int polityId) {

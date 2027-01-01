@@ -69,7 +69,9 @@ public final class SimStateRecord {
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 25;
+    public static final int DATA_VERSION = 26;
+    private static final int TRIAL_CLOCK_VERSION = 26;
+    public int trialTime = -1;
     public static final int FOOD_DELIVERY_VERSION = 25;
     public record FoodDelivery(int cityId, int owner, int crops, int game) {}
     public List<FoodDelivery> deliveries = new ArrayList<>();
@@ -768,6 +770,7 @@ public final class SimStateRecord {
                     out.writeInt(entry.crops()); out.writeInt(entry.game());
                 }
             }
+            if (dataVersion >= TRIAL_CLOCK_VERSION) out.writeInt(trialTime);
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -924,6 +927,11 @@ public final class SimStateRecord {
                         throw new IllegalArgumentException("无效收获量");
                     state.deliveries.add(item);
                 }
+            }
+            if (dataVersion >= TRIAL_CLOCK_VERSION) {
+                state.trialTime = in.readInt();
+                if (state.trialTime < -1 || state.trialTime >= SimControl.TRIAL_DAY_TICKS)
+                    throw new IllegalArgumentException("无效的试玩时刻");
             }
             return state;
         } catch (IOException e) {

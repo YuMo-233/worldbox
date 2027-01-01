@@ -17,6 +17,27 @@ class SpeedAdvanceTest {
 
     private static final int SIZE = 128;
 
+    @Test void trialHasTimeToThink() {
+        var city = sim(1);
+        city.setTrialFrontier(true);
+        assertEquals(24000, city.nextTickInMillis());
+        assertEquals(0, advances(city, 324));
+        assertEquals(16, city.trialTime() / 20);
+        city.setSpeed(0);
+        assertEquals(0, advances(city, 480));
+        var loaded = sim(1);
+        var saved = city.currentState();
+        loaded.restoreState(SimStateRecord.decode(saved.encode()));
+        assertEquals(324, loaded.trialTime());
+        loaded.setSpeed(4);
+        assertEquals(1950, loaded.nextTickInMillis());
+        assertEquals(1, advances(loaded, 39));
+        loaded.setSpeed(8);
+        assertEquals(8, advances(loaded, 480));
+        saved.dataVersion = 25;
+        assertEquals(-1, SimStateRecord.decode(saved.encode()).trialTime);
+    }
+
     private static SandboxSim sim(int speed) {
         SandboxSim sim = new SandboxSim(20261205L, SIZE, SimTerrain.allLand());
         sim.setSpeed(speed);
