@@ -50,12 +50,12 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 近景统一画三维模型，俯瞰统一画屏幕分辨率的精灵。名册与真实体按居民编号去重。
+ * 近景只让世界中已加载的居民走原版实体渲染。俯瞰精灵和远景点才使用名册坐标。
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class ResidentRenderer {
 
-    private static ResidentPresentation presentation = ResidentPresentation.MODELS;
+    private static ResidentPresentation presentation = ResidentPresentation.ENTITIES;
     private static boolean chosen;
 
     /** 人物的世界高度（格）：判屏幕大小、给纸片当过尺寸用（和玩家碰撞箱一样高）。 */
@@ -316,7 +316,8 @@ public final class ResidentRenderer {
     public static void onRenderLivingPre(RenderLivingEvent.Pre<?, ?> event) {
         if (!(event.getEntity() instanceof AbstractResident resident)
                 || resident.level() != Minecraft.getInstance().level || !SandboxDimension.isSandbox(resident.level())) return;
-        if (presentation() != ResidentPresentation.MODELS || IrisCompat.active() && POSITIONS.sceneRetired(resident)) {
+        boolean tracked = resident.level().getEntity(resident.getId()) == resident;
+        if (!presentation().drawsEntity(tracked, IrisCompat.active() && POSITIONS.sceneRetired(resident))) {
             event.setCanceled(true);
         }
     }
@@ -372,18 +373,13 @@ public final class ResidentRenderer {
         }
         statActive = snapshot.residents().size();
 
-        long now = Util.getMillis();
         if (presentation() != ResidentPresentation.SPRITES) {
             statNear = NATIVE_DRAWN.size();
-            if (presentation == ResidentPresentation.MODELS) {
-                ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now, scene != null);
-                statNear += ResidentModels.draw(minecraft, camera, modelView, projection, positions, snapshot, NATIVE_DRAWN.values());
-            }
             statActive = statNear;
             releaseBatches();
             return;
         }
-        ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, now, scene != null);
+        ResidentSpritePositions.Frame positions = sample(minecraft, snapshot, Util.getMillis(), scene != null);
         ensureViews(snapshot, positions, true, scene != null);
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
@@ -852,7 +848,6 @@ public final class ResidentRenderer {
         ResidentSprites.reset();
         nextLookTick = 0;
         views = new View[0];
-        ResidentModels.reset();
         chosen = false;
         POSITIONS.reset();
         NATIVE_DRAWN.clear();

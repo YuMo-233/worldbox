@@ -4,11 +4,15 @@ import org.joml.Matrix4f;
 
 /** 每次世界绘制只选择一种居民表现。实体的追踪、剔除和到包时间不能改变表现方式。 */
 public enum ResidentPresentation {
-    MODELS, SPRITES, HIDDEN;
+    ENTITIES, SPRITES, HIDDEN;
 
     static ResidentPresentation choose(boolean enabled, boolean overview, boolean ready) {
         if (!enabled) return HIDDEN;
-        return overview && ready ? SPRITES : MODELS;
+        return overview && ready ? SPRITES : ENTITIES;
+    }
+
+    boolean drawsEntity(boolean tracked, boolean retired) {
+        return this == ENTITIES && tracked && !retired;
     }
 
     /** 反解地图着色器的屏幕采样。XY 跟随地图，Z 沿用俯视画布深度，避免山后的居民透出。 */
