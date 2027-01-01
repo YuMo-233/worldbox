@@ -4,13 +4,18 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.yumo233.worldbox.net.TrialView.Start;
-import com.yumo233.worldbox.client.ui.TrialHallLayout.Box;
 
 /** A coordinate view of the server’s candidate points, using the same scale on both axes. */
 final class TrialStartMap {
     private static final int MARKER_RADIUS = 12;
 
     private TrialStartMap() {}
+
+    record Box(int x, int y, int width, int height) {
+        boolean contains(double px, double py) {
+            return px >= x && px < x + width && py >= y && py < y + height;
+        }
+    }
 
     record Mark(Start start, int x, int y) {}
 

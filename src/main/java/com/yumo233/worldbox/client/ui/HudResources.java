@@ -86,6 +86,7 @@ public final class HudResources {
             "place.html",
             "setup.html",
             "diplomacy.html",
+            "trial.html",
             // Item 200：上帝面板（沙盘里有权限时常驻显示）
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）

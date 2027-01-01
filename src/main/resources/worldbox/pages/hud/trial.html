@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <link rel="stylesheet" href="hud.css">
+    <title>试炼大厅</title>
+</head>
+<body class="wb-body">
+<div id="trial" class="wb-diplo">
+    <div class="wb-row wb-letter-head">
+        <div class="wb-title">试炼大厅</div>
+        <div class="wb-letter-keys">Esc 关闭 · J 重开</div>
+        <button id="close" class="wb-btn">关闭</button>
+    </div>
+    <div class="wb-setup-stats">
+        <span class="wb-setup-stat" id="phase">选择身份</span>
+        <span class="wb-setup-stat" id="count"></span>
+        <span class="wb-setup-stat" id="progress"></span>
+    </div>
+    <div class="wb-hint" id="message"></div>
+    <div class="wb-diplo-body">
+        <div class="wb-diplo-body" id="identities">
+            <div class="wb-letter-choice" tabindex="0" role="button" id="role-participate">
+                <div class="wb-letter-name" id="fighter">参战</div>
+                <div class="wb-hint">建立国家，选定首都后准备开局。</div>
+            </div>
+            <div class="wb-letter-choice" tabindex="0" role="button" id="role-spectate">
+                <div class="wb-letter-name" id="observer">旁观</div>
+                <div class="wb-hint">观看本局，不建国，也无需准备。</div>
+            </div>
+        </div>
+        <div class="wb-hint" id="guide"></div>
+        <div class="wb-letter-tabs">
+            <button class="wb-btn" id="identity">身份</button>
+            <button class="wb-btn" id="profile">国家资料</button>
+            <button class="wb-btn" id="atlas">候选点</button>
+            <button class="wb-btn" id="roster">玩家名单</button>
+        </div>
+        <div class="wb-letter-sheet" id="profile-sheet">
+            <div class="wb-row"><span class="wb-hint">国号</span><input class="wb-input" style="flex:1 1 0" id="nation" type="text" maxlength="64"></div>
+            <div class="wb-row"><span class="wb-hint">首都名</span><input class="wb-input" style="flex:1 1 0" id="capital" type="text" maxlength="64"></div>
+            <div class="wb-hint">旗色 · ✓ 已选 · × 已占</div>
+            <div class="wb-diplo-kinds" id="flags"></div>
+            <button id="save-profile" class="wb-btn" style="width:auto">保存资料</button>
+        </div>
+        <div class="wb-letter-sheet" id="atlas-sheet">
+            <div class="wb-hint" id="map-hint"></div>
+            <div id="chart" style="position:relative;height:144px;flex:0 0 auto"></div>
+            <div class="wb-hint" id="location"></div>
+            <div class="wb-letter-tabs">
+                <button class="wb-btn" id="start-prev">上一处</button>
+                <button class="wb-btn" id="start-next">下一处</button>
+                <button class="wb-btn" id="confirm-start">确认首都</button>
+            </div>
+        </div>
+        <div class="wb-letter-sheet" id="roster-sheet">
+            <div class="wb-diplo-body" id="players"></div>
+            <div class="wb-diplo-row" id="pager">
+                <button class="wb-btn" id="roster-prev">上一页</button>
+                <span class="wb-hint" id="page"></span>
+                <button class="wb-btn" id="roster-next">下一页</button>
+            </div>
+            <div class="wb-hint" id="detail"></div>
+            <div class="wb-letter-tabs">
+                <button class="wb-btn" id="move-spectator">转旁观</button>
+                <button class="wb-btn" id="swap">换位</button>
+            </div>
+        </div>
+        <button id="incoming-swap" class="wb-btn" style="width:auto"></button>
+        <div class="wb-letter-tabs">
+            <button id="ready" class="wb-btn">准备</button>
+            <button id="cancel-trial" class="wb-btn">取消试炼</button>
+        </div>
+    </div>
+</div>
+</body>
+</html>
