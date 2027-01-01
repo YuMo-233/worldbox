@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.ToIntBiFunction;
 
 import org.slf4j.Logger;
 
@@ -163,6 +164,12 @@ public final class SimHost {
 
     public static void setMaterialImporter(java.util.function.BiConsumer<MinecraftServer, SimView> importer) {
         importMaterials = importer;
+    }
+
+    private static ToIntBiFunction<ServerLevel, City> farmHarvest = (level, city) -> 0;
+
+    public static void setFarmHarvest(ToIntBiFunction<ServerLevel, City> harvest) {
+        farmHarvest = harvest;
     }
 
     /** 注入账本落盘钩子；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
@@ -624,10 +631,17 @@ public final class SimHost {
     private static int tickDays(MinecraftServer server, SandboxSim sim, int days) {
         if (days <= 0) return 0;
         boolean competitive = server != null && GameService.isCompetitiveRound(server);
+        ServerLevel farmLevel = server != null && sim.usesPhysicalFood() ? server.getLevel(sandboxDimension) : null;
         int battlesBefore = sim.battleTotal();
         int elapsed = 0;
         while (elapsed < days) {
             if (competitive && (GameService.phase(server) != GamePhase.RUNNING || finished(sim))) break;
+            if (farmLevel != null) {
+                for (City city : sim.cities()) {
+                    int grain = farmHarvest.applyAsInt(farmLevel, city);
+                    if (grain > 0) sim.deliverFood(city.id, grain, false);
+                }
+            }
             sim.tick();
             elapsed++;
             if (competitive && finished(sim)) {

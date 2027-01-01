@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.command.WorldBoxCommands;
+import com.yumo233.worldbox.entity.FarmProduction;
 import com.yumo233.worldbox.far.HeightmapTerrainSource;
 import com.yumo233.worldbox.advisor.AdvisorEventSink;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
@@ -150,6 +151,7 @@ public class WorldBoxMod {
         // Item 433 S7：模拟每次落盘时同一刻把方块账本也写下去，崩服后两份存档不会错位
         SimHost.setLedgerSaveHook(CityBuilder::saveLedgerNow);
         SimHost.setMaterialImporter(CityBuilder::importLegacyMaterials);
+        SimHost.setFarmHarvest(FarmProduction::harvestDay);
         // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
         SimHost.setEventSinkFactory(AdvisorEventSink::new);
         // 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：只存实例不取值，Config 是静态注册表，真用到时才现读

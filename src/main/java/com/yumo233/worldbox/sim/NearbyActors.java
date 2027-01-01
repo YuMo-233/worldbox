@@ -111,6 +111,15 @@ public final class NearbyActors {
         if (body != null && body.owner == owner) body.owner = 0;
     }
 
+    /** 脚下已无安全落位，下一次激活从名册位置重新找地面。 */
+    public void forgetResidentPosition(int id, int owner) {
+        Body body = residents.get(id);
+        if (body != null && body.owner == owner) {
+            residents.remove(id);
+            invalidateResidentSample();
+        }
+    }
+
     /** 离场后的居民每模拟日最多走两格回家。暂停时从任何视角看都停在离场位置。 */
     public void advance(SimControl sim) {
         if (residents.isEmpty() && creatures.isEmpty() && reach.isEmpty()) return;

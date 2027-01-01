@@ -58,7 +58,7 @@ final class RealmDirective {
     private static final Pattern TIMING_ALTERNATIVE = Pattern.compile("或者|或是?|否则|要么");
     private static final Pattern POLICY = Pattern.compile("征兵|守城|扩张|发展");
     private static final Pattern JUST_TALK = Pattern.compile(
-            "哪里|哪座|哪个|何时|如何|多少|好处|风险|局势|汇报|告诉我|分析|推演|万一|被攻|遭到|报告|为何|假设|有没有|想要了解|发生了|应该|怎么办|请教|暂缓|无需|别再");
+            "哪里|哪座|哪个|何时|如何|多少|好处|风险|局势|汇报|告诉我|分析|推演|万一|被攻|遭到|报告|为何|假设|有没有|想要了解|发生了|应该|咋办|咋整|干什么好|做什么好|要不要|怎么办|请教|暂缓|无需|别再");
 
     private static final Pattern DEVELOP = Pattern.compile(
             "(?:请|帮我)?(?:把|将)?(?:这片地|这片区域|这里|此地|这块地)(?:发展起来|开发起来)|(?:请|帮我)?(?:发展|开发)(?:这里|这片地|这块地)");

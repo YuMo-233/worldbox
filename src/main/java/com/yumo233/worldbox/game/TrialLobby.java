@@ -55,6 +55,7 @@ public final class TrialLobby {
     private final UUID hostId;
     private final Map<UUID, Member> members = new LinkedHashMap<>();
     private final Map<String, Start> starts = new LinkedHashMap<>();
+    private int participantLimit = MAX_PARTICIPANTS;
     private long countdownStartMillis;
     private int countdownSeconds;
     private boolean starting;
@@ -62,6 +63,11 @@ public final class TrialLobby {
 
     public TrialLobby(UUID hostId) {
         this.hostId = Objects.requireNonNull(hostId, "hostId");
+    }
+
+    void setParticipantLimit(int limit) {
+        if (limit < 1 || limit > MAX_PARTICIPANTS) throw new IllegalArgumentException("参战席位数量不合法");
+        participantLimit = limit;
     }
 
     /** 新人一律从未选身份开始。重复同步在线玩家只更新玩家名。 */
@@ -137,7 +143,7 @@ public final class TrialLobby {
         if (locked() || member == null || role == null || role == Role.UNDECIDED || member.role == role) {
             return false;
         }
-        if (role == Role.PARTICIPANT && members.values().stream().filter(Member::participating).count() >= MAX_PARTICIPANTS) {
+        if (role == Role.PARTICIPANT && members.values().stream().filter(Member::participating).count() >= participantLimit) {
             return false;
         }
         changeRole(member, role);

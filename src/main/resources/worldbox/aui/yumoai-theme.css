@@ -154,7 +154,10 @@ body.ya-screen #ya-log .ya-bubble.ya-error {
     border: none; border-left: 2px solid var(--ya-fail); padding-left: 6px;
 }
 body.ya-screen #ya-log .ya-empty { color: var(--ore-ink-muted); font-size: 13px; line-height: 18px; }
-body.ya-screen .wb-council #ya-log .ya-tool-ok { display: none; }
+body.ya-screen #ya-log .ya-query-line {
+    color: var(--ore-ink-muted); font-size: 13px; line-height: 18px;
+    margin: 1px 0; padding: 0 6px;
+}
 body.ya-screen #ya-log .ya-tool { border: none; border-left: 2px solid var(--ore-green-shadow); border-radius: 2px; }
 body.ya-screen .ya-status-row { background: var(--ya-surface); border-color: var(--ore-edge); }
 body.ya-screen #ya-latest { background: var(--ya-mint); color: var(--ore-green-shadow); font-size: 13px; }

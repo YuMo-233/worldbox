@@ -26,8 +26,11 @@ public abstract class SimAgentEntity extends PathfinderMob {
 
     @Override public void tick() {
         super.tick();
+        if (isAlive()) settlePosition();
         if (hasOwner() && isAlive() && !reportPosition.getAsBoolean()) discard();
     }
+
+    protected void settlePosition() {}
 
     // 模拟存档已经持有名册和野兽坐标。区块里再留一份实体会在回访时复活旧位置。
     @Override public boolean shouldBeSaved() {

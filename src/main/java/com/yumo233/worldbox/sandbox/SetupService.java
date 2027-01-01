@@ -18,9 +18,14 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.entity.FarmProduction;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.TrialFixture;
 import com.yumo233.worldbox.game.TrialLobby;
+import com.yumo233.worldbox.game.TrialStarts;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
@@ -28,6 +33,8 @@ import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.worldgen.SandboxBoardTerrain;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -55,6 +62,7 @@ public final class SetupService {
 
     public static final int TRIAL_MIN_POPULATION = Math.max(SimRules.EXPAND_MIN_POPULATION,
             (SimRules.ATTACK_MIN_STRENGTH + SimRules.MIN_HOME_GARRISON) * SimRules.GARRISON_PER_POPULATION);
+    private static final int FULL_STARTER_FARMLAND = 56;
 
     /** 三国开局摆几座。 */
     public static final int THREE_COUNT = 3;
@@ -343,8 +351,11 @@ public final class SetupService {
         if (terrain == null) {
             return "选点地形还没准备好，稍等一下再试";
         }
-        String result = placeTrial(sim, SetupSession.get(server), entrants,
-                GameService.state(server).rules().startPopulation(), terrain::reasonAt,
+        int population = GameService.state(server).rules().startPopulation();
+        int tier = SimRules.tierForPopulation(Math.max(population, TRIAL_MIN_POPULATION));
+        int margin = trialCapitalMargin(tier, terrain.map().size());
+        String result = placeTrial(sim, SetupSession.get(server), entrants, population,
+                (x, z) -> terrain.capitalReasonAt(margin, tier, x, z),
                 city -> placeTrialCapital(server, sandbox, sim, city),
                 cityId -> withdrawTrialCapital(server, sandbox, cityId));
         if (result.isEmpty()) {
@@ -687,18 +698,85 @@ public final class SetupService {
 
     // ---------------------------------------------------------------- 栅格
 
-    /** 第一张试炼地图的候选点预检。沿用采样栅格，未对齐的坐标按实际地形复核。 */
-    public static boolean trialSiteValid(MinecraftServer server, int x, int z) {
-        if (server == null) {
-            return false;
-        }
+    public record TrialCapitalChoices(List<TrialStarts.Start> starts, TrialLobby.Start desertRisk, int minDistance) {}
+
+    /** 取真实棋盘的候选首都。预览阶段只读取生成器地形和高度图。 */
+    public static TrialCapitalChoices trialCapitalChoices(MinecraftServer server, int configuredPopulation) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         SimControl sim = SimHost.peek(server);
-        if (sandbox == null || sim == null) {
-            return false;
+        if (sandbox == null || sim == null
+                || !(sandbox.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator)
+                || generator.boardTerrain() == null) {
+            throw new IllegalArgumentException("试玩棋盘地形未准备好");
         }
         TrialGrid terrain = trialGrid(server, sandbox, sim);
-        return terrain != null && terrain.reasonAt(x, z) == SetupSites.Reason.OK && sim.isSettleable(x, z);
+        if (terrain == null) throw new IllegalArgumentException("试玩高度图未准备好");
+        int population = Math.max(configuredPopulation, TRIAL_MIN_POPULATION);
+        int tier = SimRules.tierForPopulation(population);
+        int size = terrain.map().size();
+        int margin = trialCapitalMargin(tier, size);
+        int spacing = sim.settleMinDistance();
+        City capital = new City(0, 0, 0, 0, "", population, 0, 0, 0, 0);
+        // 开拓队沿陆地四邻行走，距离沿用模拟的开拓补给圈。
+        int range = Math.min(capital.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR,
+                Math.max(spacing, Math.min(spacing + spacing / 2, size / 2)));
+        int dailyFoodNeed = (int) Math.floor(population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
+        List<TrialStarts.Start> starts = TrialFixture.createPlayable(size, spacing, margin,
+                (x, z) -> terrain.capitalReasonAt(margin, tier, x, z) == SetupSites.Reason.OK && sim.isSettleable(x, z),
+                (x, z) -> {
+                    int surface = terrain.map().colorAt(x, z);
+                    if (surface != TerrainPalette.GRASS && surface != TerrainPalette.FOREST) return TrialFixture.RISKY;
+                    int crops = CityLayout.starterFarmCapacity(sim.seed(), sim.nextCityId(), x, z, tier, terrain.map());
+                    if (crops == 0) return TrialFixture.RISKY;
+                    if (crops >= FULL_STARTER_FARMLAND && FarmProduction.averageDailyYield(crops) >= dailyFoodNeed
+                            && TrialCapitalSites.canReachFrontier(size, x, z, spacing, range, sim::isSettleable)) {
+                        return TrialFixture.RECOMMENDED;
+                    }
+                    return TrialFixture.FARMABLE;
+                });
+        TrialLobby.Start risk = desertRisk(generator.boardTerrain(), terrain, sim, margin, tier, starts);
+        return new TrialCapitalChoices(starts, risk, spacing);
+    }
+
+    private static int trialCapitalMargin(int tier, int size) {
+        // 小棋盘仍给大城留出选址空间，广场和入口另行完整检查。
+        return Math.min(CityPlots.platformRadius(tier) + CityPlots.PLATFORM_RAMP_RINGS, size / 4);
+    }
+
+    private static TrialLobby.Start desertRisk(SandboxBoardTerrain board, TrialGrid terrain, SimControl sim,
+                                             int margin, int tier, List<TrialStarts.Start> starts) {
+        int size = terrain.map().size();
+        int spacing = sim.settleMinDistance();
+        TrialLobby.Start best = null;
+        long nearest = Long.MAX_VALUE;
+        // 优先取能与更多推荐首都一起出现的荒地，同等条件下靠近棋盘中心。
+        int bestCompatible = -1;
+        int step = Math.max(SetupSites.SAMPLE_STEP, (size + 127) / 128);
+        for (int z = margin; z < size - margin; z += step) {
+            for (int x = margin; x < size - margin; x += step) {
+                if (terrain.map().colorAt(x, z) != TerrainPalette.SAND
+                        || board.biomeAtQuart(x >> 2, z >> 2) != SandboxBoardTerrain.Biome.DESERT
+                        || terrain.capitalReasonAt(margin, tier, x, z) != SetupSites.Reason.OK || !sim.isSettleable(x, z)) {
+                    continue;
+                }
+                int compatible = 0;
+                for (var start : starts) {
+                    long dx = (long) x - start.x();
+                    long dz = (long) z - start.z();
+                    if (dx * dx + dz * dz < (long) spacing * spacing) break;
+                    compatible++;
+                }
+                long dx = x - size / 2;
+                long dz = z - size / 2;
+                long distance = dx * dx + dz * dz;
+                if (compatible > bestCompatible || compatible == bestCompatible && distance < nearest) {
+                    bestCompatible = compatible;
+                    nearest = distance;
+                    best = new TrialLobby.Start("desert-risk", x, z);
+                }
+            }
+        }
+        return best;
     }
 
     private static TrialGrid trialGrid(MinecraftServer server, ServerLevel sandbox, SimView sim) {
@@ -719,6 +797,12 @@ public final class SetupService {
     }
 
     private record TrialGrid(SandboxHeightmap map, int[] cities, SetupSites.Grid grid) {
+        SetupSites.Reason capitalReasonAt(int margin, int tier, int x, int z) {
+            SetupSites.Reason reason = reasonAt(x, z);
+            return reason == SetupSites.Reason.OK
+                    ? TrialCapitalSites.centerReason(map, margin, CityPlots.plazaHalf(tier), x, z) : reason;
+        }
+
         SetupSites.Reason reasonAt(int x, int z) {
             if (x % grid.step() == 0 && z % grid.step() == 0) {
                 return grid.reasonAt(x, z);

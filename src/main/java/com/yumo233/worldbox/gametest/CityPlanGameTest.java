@@ -20,6 +20,11 @@ import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.plan.CityPlanner;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
+
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
 
 /**
  * 城市路网规划器（Item 372 P3）的 GameTest：全是纯计算，不碰世界。
@@ -226,10 +231,61 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /** 分区与农田：农田数量严格 1/2/4/6（tier1 为部落小农田，语汇规范 §7.1），不压路、不压墙、不和房屋重叠；房屋数随 tier 增长。 */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void starter_farms_require_water_and_soil(GameTestHelper helper) {
+        int size = 256;
+        int sea = 66;
+        int cityX = 77;
+        int cityZ = 128;
+        var terrain = new CityLayout.TerrainHeight() {
+            @Override
+            public int groundY(int x, int z) {
+                return x < 64 ? sea - 2 : sea + 3;
+            }
+        };
+        short[] heights = new short[size * size];
+        byte[] colors = new byte[size * size];
+        for (int z = 0; z < size; z++) {
+            for (int x = 0; x < size; x++) {
+                int index = z * size + x;
+                heights[index] = (short) (terrain.groundY(x, z) - 1);
+                colors[index] = (byte) (x < 64 ? TerrainPalette.SEABED : TerrainPalette.GRASS);
+            }
+        }
+        var watered = new SandboxHeightmap(size, sea, heights, colors);
+        CityLayout.Plan starving = CityLayout.plan(0x51EDL, 1, cityX, cityZ, 1, 20, 0, size, sea, terrain);
+        CityLayout.Plan stocked = CityLayout.plan(0x51EDL, 1, cityX, cityZ, 1, 20, 200, size, sea, terrain);
+        int crops = 0;
+        for (var field : starving.farmSlots()) {
+            helper.assertTrue(field.waterSource().getX() < 64, "灌溉源应落在天然水里");
+            for (int x = field.minX() + 1; x < field.maxX(); x++) {
+                for (int z = field.minZ() + 1; z < field.maxZ(); z++) {
+                    var wheat = starving.at(x, field.cropY(), z);
+                    if (wheat == null || !wheat.is(Blocks.WHEAT)) continue;
+                    helper.assertTrue(wheat.getValue(CropBlock.AGE) == 0, "开田应从麦苗起种");
+                    helper.assertTrue(starving.at(x, field.cropY() - 1, z).is(Blocks.FARMLAND), "麦苗应种在耕地");
+                    crops++;
+                }
+            }
+        }
+        helper.assertTrue(crops == 56 && crops == CityLayout.starterFarmCapacity(0x51EDL, 1, cityX, cityZ, watered),
+                "湿润岸边预检与正式布局应同为56株，实际 " + crops);
+        helper.assertTrue(starving.fingerprint() == stocked.fingerprint() && starving.blocks().equals(stocked.blocks()),
+                "仓库粮食变化不应产生施工差异");
+        Arrays.fill(colors, (byte) TerrainPalette.SAND);
+        helper.assertTrue(CityLayout.starterFarmCapacity(0x51EDL, 1, cityX, cityZ,
+                new SandboxHeightmap(size, sea, heights, colors)) == 0, "有水的纯沙地也不应铺田");
+        Arrays.fill(heights, (short) (sea + 2));
+        Arrays.fill(colors, (byte) TerrainPalette.GRASS);
+        helper.assertTrue(CityLayout.starterFarmCapacity(0x51EDL, 1, cityX, cityZ,
+                new SandboxHeightmap(size, sea, heights, colors)) == 0, "无水的好土也不应铺田");
+        helper.succeed();
+    }
+
+    /** 分区与农田：充足用地时的田块上限为 2/2/4/6，不压路、城墙或住宅。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_plan_farms_follow_tier(GameTestHelper helper) {
-        int[] expected = {1, 2, 4, 6};
+        int[] expected = {2, 2, 4, 6};
         int prevHouses = -1;
         for (int tier = 1; tier <= 4; tier++) {
             CityPlan plan = plan(tier, 200);

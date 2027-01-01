@@ -43,7 +43,7 @@ final class ColonyPreview {
         if (!SimRules.allowsAutoExpand(policy)) blockers.add("守城城策禁止分城");
         int populationGap = SimRules.EXPAND_MIN_POPULATION - city.population();
         if (populationGap > 0) blockers.add("人口还差 " + populationGap + " 人");
-        long foodGap = foodRequired - city.food();
+        long foodGap = foodRequired - Math.max(0, city.food());
         if (foodGap > 0) blockers.add("粮食还差 " + foodGap);
         long troopsGap = troopsRequired - city.troops();
         if (troopsGap > 0) blockers.add("驻军还差 " + troopsGap + " 人");
@@ -56,7 +56,7 @@ final class ColonyPreview {
                 + " 人，携粮 " + foodCost + "，派出护卫 " + escort + " 人。当前驻军 " + city.troops()
                 + " 人，扣除护卫后账面最多留 " + troopsAfter + " 人。"
                 + " 出发门槛：人口至少 " + SimRules.EXPAND_MIN_POPULATION + "，当前 " + city.population()
-                + "；粮库至少 " + foodRequired + "（含母城留粮 " + foodReserve + "），当前 " + city.food()
+                + "；粮库至少 " + foodRequired + "（含母城留粮 " + foodReserve + "），当前 " + Math.max(0, city.food())
                 + "；守军下限 " + floor + " 人" + floorNote + "，派遣前至少需 " + troopsRequired
                 + " 名驻军。" + status + "。"
                 + " 待勘察：实际出发城、落点、陆路和供给距离。服务端还需核对分城冷却、外方保护、"

@@ -15,6 +15,34 @@ class TrialFixtureTest {
     private record Point(int x, int z) {}
 
     @Test
+    void playableStartsKeepSafeMarginsAndPreferFarmableLandOnSmallBoards() {
+        var starts = TrialFixture.createPlayable(32, 24, 6, (x, z) -> true,
+                (x, z) -> x == 16 && z == 16 ? TrialFixture.FARMABLE : TrialFixture.RISKY);
+
+        assertEquals(1, starts.size());
+        assertEquals(new TrialStarts.Start("frontier-risk-1", 16, 16), starts.getFirst());
+    }
+
+    @Test
+    void recommendedStartComesFirstAndAllPlayableSpotsKeepTheirSpacing() {
+        var starts = TrialFixture.createPlayable(64, 10, 6, (x, z) -> z != 32,
+                (x, z) -> z == 33 ? TrialFixture.RECOMMENDED : TrialFixture.RISKY);
+
+        assertEquals(TrialStarts.MAX_PARTICIPANTS, starts.size());
+        assertEquals(new TrialStarts.Start("capital-1", 32, 33), starts.getFirst());
+        for (int i = 0; i < starts.size(); i++) {
+            var start = starts.get(i);
+            assertTrue(start.x() >= 6 && start.x() < 58 && start.z() >= 6 && start.z() < 58);
+            assertTrue(start.z() != 32);
+            for (var other : starts.subList(0, i)) {
+                int dx = start.x() - other.x();
+                int dz = start.z() - other.z();
+                assertTrue(dx * dx + dz * dz >= 100);
+            }
+        }
+    }
+
+    @Test
     void returnsDeterministicGroupsOfBuildablePointsAtTheRequiredDistance() {
         BiPredicate<Integer, Integer> valid = (x, z) -> x <= 45 && z <= 30 && x % 15 == 0 && z % 15 == 0;
         TrialStarts fixture = TrialFixture.create(56, 15, valid);

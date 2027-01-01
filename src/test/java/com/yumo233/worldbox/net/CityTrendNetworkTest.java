@@ -119,6 +119,15 @@ class CityTrendNetworkTest {
         assertFalse(emptyStock.describe().contains("口粮未供足"));
     }
 
+    @Test void aHarvestCoversSeveralDays() {
+        var harvest = new CityTrend.Day(1, 80, 300, 8, 336, 64, List.of(CityTrend.Cause.CROP_HARVEST));
+        var lean = java.util.stream.LongStream.rangeClosed(2, 4)
+                .mapToObj(d -> new CityTrend.Day(d, 80, 200, 8, 0, 64, List.of())).toList();
+        String brief = new Result(Status.OK, 1, List.of(city(1, harvest, lean.getFirst(), lean.get(1), lean.getLast())), false).describe();
+        assertTrue(brief.contains("近四天共收 336、耗 256"));
+        assertFalse(brief.contains("暂缓扩军"));
+    }
+
     private static CityTrendRequest request(int cityId, int days) {
         return new CityTrendRequest(GAME, ROUND, 1L << 40, cityId, days);
     }

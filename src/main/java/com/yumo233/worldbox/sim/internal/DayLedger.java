@@ -72,16 +72,25 @@ final class DayLedger {
         if (city.tech >= this.state.techFoodThreshold) {
             perCapita *= 1.0d + SimRules.TECH_FOOD_BONUS;
         }
-        int produced = (int) Math.floor(city.population * perCapita);
+        boolean physical = sim.usesPhysicalFood();
+        var delivery = sim.deliveries.remove(city.id);
+        boolean credited = delivery != null && delivery.owner() == city.polityId;
+        int produced = physical ? (credited ? delivery.crops() + delivery.game() : 0)
+                : (int) Math.floor(city.population * perCapita);
         // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
         int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
                 * SimRules.foodConsumptionMultiplier(city.policy));
         // 负粮只记录上一次日结未供足的量，不是下一天要偿还的库存。
         // 用 long 累加，避免旧存档的库存接近 int 上限时溢出。
-        long foodAfter = (long) Math.max(0, city.food) + produced - consumed;
+        long foodAfter = (long) Math.max(0, city.food) + (physical ? 0 : produced) - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
         state.cityTrends.harvest(city, produced, consumed);
+        if (physical) {
+            if (produced == 0) state.cityTrends.cause(city, Cause.NO_HARVEST);
+            if (credited && delivery.crops() > 0) state.cityTrends.cause(city, Cause.CROP_HARVEST);
+            if (credited && delivery.game() > 0) state.cityTrends.cause(city, Cause.HUNT);
+        }
         return new Harvest(city, yield, this.sim.isAtWar(city.polityId), opening, city.food,
                 (long) produced - consumed, city.population, resources);
     }

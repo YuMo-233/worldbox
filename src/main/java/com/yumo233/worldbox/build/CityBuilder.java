@@ -37,6 +37,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
@@ -193,7 +195,7 @@ public final class CityBuilder {
     /** 篝火的脚下地基先随篝火施工，之后继续平整全城。 */
     public enum Stage {
         PLATFORM(0, 0), CAMPFIRE(0, 0), HOUSE(6, 2), ROAD(2, 4),
-        WALL(6, 8), FARM(2, 1), ANNEX(4, 3);
+        WALL(6, 8), FARM(1, 1), ANNEX(4, 3);
 
         public final int woodCost;
         public final int stoneCost;
@@ -204,7 +206,9 @@ public final class CityBuilder {
         }
     }
 
-    private static final Stage[] STAGES = Stage.values();
+    private static final Stage[] STAGES = {
+            Stage.PLATFORM, Stage.CAMPFIRE, Stage.FARM, Stage.HOUSE, Stage.ROAD, Stage.WALL, Stage.ANNEX
+    };
 
     private enum BuildMode { TICK, MANUAL, PRESET }
 
@@ -407,6 +411,27 @@ public final class CityBuilder {
     public static CityLayout.Plan planOf(MinecraftServer server, int cityId) {
         CityRecord rec = state(server).cities.get(cityId);
         return rec == null ? null : rec.plan;
+    }
+
+    /** 落脚阶段也能读取农田，住宅规划完成后沿用正式布局。 */
+    public static List<CityLayout.FarmSlot> farmSlotsOf(MinecraftServer server, int cityId) {
+        State state = STATES.get(server);
+        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        return rec == null ? List.of() : rec.farmSlots;
+    }
+
+    /** 只有本城铺过的麦苗和耕地才登记为本城可收的农田。 */
+    public static boolean ownsFarmCrop(MinecraftServer server, int cityId, BlockPos crop) {
+        State state = STATES.get(server);
+        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        if (rec == null) return false;
+        long cropKey = crop.asLong();
+        long soilKey = crop.below().asLong();
+        BlockState seed = rec.placed.get(cropKey);
+        BlockState soil = rec.placed.get(soilKey);
+        return seed != null && seed.is(Blocks.WHEAT) && soil != null && soil.is(Blocks.FARMLAND)
+                && Integer.valueOf(cityId).equals(state.owner.get(cropKey))
+                && Integer.valueOf(cityId).equals(state.owner.get(soilKey));
     }
 
     /**
@@ -855,6 +880,14 @@ public final class CityBuilder {
                 BlockState planned = rec.plan == null ? null
                         : rec.plan.at(pos.getX(), pos.getY(), pos.getZ());
                 boolean wasPlaced = rec.placed.containsKey(packed);
+                var placement = rec.plan == null ? null : rec.plan.placements().get(packed);
+                if (wasPlaced && (placement != null && placement.stage() == Stage.FARM
+                        || rec.plan == null && rec.farmAt(pos.getX(), pos.getZ()) != null)) {
+                    // 农田的施工记录仍保留。日结读取实物，重新规划也不会补回这格。
+                    state.dirty = true;
+                    tracked++;
+                    continue;
+                }
                 rec.removePlaced(packed);
                 state.growthDirty = true;
                 if (wasPlaced && planned != null && planned != now) {
@@ -999,8 +1032,8 @@ public final class CityBuilder {
             City city = cities.get(window[k]);
             considered++;
             CityRecord rec = state.cities.get(city.id);
-            long fp = CityLayout.fingerprint(city.tier, city.population, city.food);
-            if (rec.plan == null || rec.fingerprint != fp) {
+            long fp = CityLayout.fingerprint(city.tier, city.population);
+            if (rec.plan == null || rec.terrain == null || rec.fingerprint != fp) {
                 // 普通帧不能在 ONNX 冷启动时卡住区块发送。下一轮再认领此城。
                 if (deferHouses && !ArchigenxHouses.readyForTick(city.tier)) continue;
                 // 重新规划本身要采样地形，也要算进这一 tick 的时间预算；预算花完就留到下一 tick
@@ -1071,7 +1104,7 @@ public final class CityBuilder {
         if (rec.plan != null || rec.queued() > 0 || !rec.placed.isEmpty()) return;
         prepareTerrain(level, sim, city, rec);
         var center = CityLayout.capitalCenter(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
-                city.food, sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
+                sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
         int entrance = CityPlots.entranceZ(city.tier, city.z);
         List<Long> landing = new ArrayList<>();
         for (long key : center.blocks().keySet()) {
@@ -1091,7 +1124,25 @@ public final class CityBuilder {
             changes.addLast(new Change(key, wanted, flagsFor(wanted), rec.cityId, rec.version, true, null, true));
         }
         drainUntilEmpty(level, state, changes, "landing", true, DRAIN_MAX_ROUNDS, DRAIN_BUDGET_MILLIS, true);
-        enqueueAdditions(state, rec, center.blocks(), center.placements());
+        if (!center.farmSlots().isEmpty() && rec.canAfford(Stage.FARM)) {
+            rec.farmSlots = center.farmSlots();
+            var farms = new ArrayDeque<Change>();
+            center.placements().entrySet().stream()
+                    .filter(entry -> entry.getValue().stage() == Stage.FARM)
+                    .sorted(Comparator.comparingInt(entry -> BlockPos.getY(entry.getKey())))
+                    .forEach(entry -> {
+                        long key = entry.getKey();
+                        BlockState wanted = center.blocks().get(key);
+                        farms.addLast(new Change(key, wanted, flagsFor(wanted), rec.cityId, rec.version, true,
+                                Stage.FARM, entry.getValue().groundwork()));
+                    });
+            drainUntilEmpty(level, state, farms, "starter farm", true, DRAIN_MAX_ROUNDS,
+                    DRAIN_BUDGET_MILLIS, true, BuildMode.MANUAL);
+            rec.paidStages &= ~(1 << Stage.FARM.ordinal());
+        }
+        Map<Long, BlockState> centerBlocks = new LinkedHashMap<>(center.blocks());
+        centerBlocks.keySet().removeIf(key -> center.placements().get(key).stage() == Stage.FARM);
+        enqueueAdditions(state, rec, centerBlocks, center.placements());
         state.dirty = true;
         state.growthDirty = true;
     }
@@ -1173,6 +1224,7 @@ public final class CityBuilder {
         rec.version++;
         long version = rec.version;
         Map<Long, BlockState> target = plan.blocks();
+        rec.farmSlots = plan.farmSlots();
 
         // 用基本类型数组而不是 List<Long>：tier4 一次就是 6 万条，装箱 + 归并排序能占到
         // 重规划耗时的不小一块（实测 12 ms → 5 ms）。
@@ -1226,7 +1278,8 @@ public final class CityBuilder {
         int additionCount = 0;
         for (Map.Entry<Long, BlockState> entry : target.entrySet()) {
             BlockState old = rec.placed.get(entry.getKey());
-            if (old != entry.getValue()) {
+            BlockState wanted = entry.getValue();
+            if (old != wanted && (old == null || !old.is(Blocks.WHEAT) || !wanted.is(Blocks.WHEAT))) {
                 additions[additionCount++] = entry.getKey();
             }
         }
@@ -1400,6 +1453,11 @@ public final class CityBuilder {
 
     private static int drainUntilEmpty(ServerLevel level, State state, ArrayDeque<Change> changes, String tag,
             boolean pumpChunks, int maxRounds, long budgetMillis, boolean failIfNotEmpty) {
+        return drainUntilEmpty(level, state, changes, tag, pumpChunks, maxRounds, budgetMillis, failIfNotEmpty, BuildMode.PRESET);
+    }
+
+    private static int drainUntilEmpty(ServerLevel level, State state, ArrayDeque<Change> changes, String tag,
+            boolean pumpChunks, int maxRounds, long budgetMillis, boolean failIfNotEmpty, BuildMode mode) {
         long deadline = System.nanoTime() + budgetMillis * 1_000_000L;
         int total = 0;
         int guard = 0;
@@ -1407,7 +1465,7 @@ public final class CityBuilder {
             int before = changes == null ? state.queued() : changes.size();
             int appliedThisRound = changes == null
                     ? drainConstruction(level, state, MAX_BLOCKS_PER_TICK, deadline, BuildMode.PRESET)
-                    : drain(level, state, changes, MAX_BLOCKS_PER_TICK, deadline, BuildMode.PRESET);
+                    : drain(level, state, changes, MAX_BLOCKS_PER_TICK, deadline, mode);
             total += appliedThisRound;
             // 唯一收口：墙钟到点。到点时队列还没空，由下面按 failIfNotEmpty 决定
             // 是抛异常（清场）还是把剩余留给调用方（flush）。
@@ -1626,8 +1684,14 @@ public final class CityBuilder {
             // 所以这里绝不自己 getChunk 去等它，只挂一张 region ticket 把这块地预约下来，
             // 真正的生成交给原版的任务队列在后台跑，下一 tick 再来落笔。
             // 光更新也会顺着边界往邻块传播，邻块没生成同样会在 setBlock 里同步生成，所以邻块要一起看。
-            int writeCx = BlockPos.getX(change.pos) >> 4;
-            int writeCz = BlockPos.getZ(change.pos) >> 4;
+            int x = BlockPos.getX(change.pos);
+            int z = BlockPos.getZ(change.pos);
+            CityLayout.FarmSlot field = change.stage == Stage.FARM ? rec.farmAt(x, z) : null;
+            BlockPos source = field == null ? null : field.waterSource();
+            boolean awaitingWaterChunk = source != null
+                    && level.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) == null;
+            int writeCx = (awaitingWaterChunk ? source.getX() : x) >> 4;
+            int writeCz = (awaitingWaterChunk ? source.getZ() : z) >> 4;
             if (!chunkReady(level, writeCx, writeCz)) {
                     if (deferred == null) {
                         deferred = new ArrayList<>();
@@ -1650,7 +1714,19 @@ public final class CityBuilder {
                     continue;
             }
             if (change.addition) {
-                pos.set(BlockPos.getX(change.pos), BlockPos.getY(change.pos), BlockPos.getZ(change.pos));
+                pos.set(x, BlockPos.getY(change.pos), z);
+                if (source != null) {
+                    var fluid = level.getFluidState(source);
+                    if (!fluid.isSource() || !fluid.is(FluidTags.WATER)) continue;
+                    if (rec.terrain == null) {
+                        changes.addFirst(change);
+                        break;
+                    }
+                    int ground = rec.terrain.groundY(x, z) - 1;
+                    var soil = level.getBlockState(new BlockPos(x, ground, z));
+                    if (!soil.is(BlockTags.DIRT) && !soil.is(Blocks.FARMLAND) && !soil.is(Blocks.DIRT_PATH)) continue;
+                    if (change.state.is(Blocks.WHEAT) && !level.getBlockState(pos.below()).is(Blocks.FARMLAND)) continue;
+                }
                 BlockState actual = level.getBlockState(pos);
                 if (actual == change.state) {
                     rec.putPlaced(change.pos, change.state);
@@ -1951,6 +2027,7 @@ public final class CityBuilder {
         boolean splitHomes;
         long[] homeBlocks = new long[0];
         int homeCursor;
+        List<CityLayout.FarmSlot> farmSlots = List.of();
         final List<Long> missingHomes = new ArrayList<>();
 
         CityRecord(int cityId) {
@@ -1977,6 +2054,13 @@ public final class CityBuilder {
                 savedWood = -1;
                 savedStone = -1;
             }
+        }
+
+        CityLayout.FarmSlot farmAt(int x, int z) {
+            for (CityLayout.FarmSlot field : farmSlots) {
+                if (field.contains(x, z)) return field;
+            }
+            return null;
         }
 
         Stage stage() {
@@ -2063,7 +2147,9 @@ public final class CityBuilder {
         static CachedTerrain fromSnapshot(ServerLevel level, CityBuildSavedData.CitySnapshot snap, int seaLevel) {
             int centerX = snap.originX() + snap.half();
             int centerZ = snap.originZ() + snap.half();
-            return new CachedTerrain(level, null, centerX, centerZ, 0, seaLevel, snap.half(), snap.heights().clone());
+            int size = SandboxParams.get().size();
+            SandboxHeightmap map = heightmap(level, size, seaLevel);
+            return new CachedTerrain(level, map, centerX, centerZ, size, seaLevel, snap.half(), snap.heights().clone());
         }
 
         void ensureHalf(ServerLevel level, int wanted) {
@@ -2110,6 +2196,11 @@ public final class CityBuilder {
 
         private static int clamp(int y) {
             return Math.max(CityLayout.MIN_Y, Math.min(CityLayout.MAX_Y - 1, y));
+        }
+
+        @Override
+        public boolean farmSoil(int x, int z) {
+            return map == null || CityLayout.soilColor(map.colorAt(x, z));
         }
 
         @Override

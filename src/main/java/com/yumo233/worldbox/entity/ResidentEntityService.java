@@ -147,7 +147,10 @@ public final class ResidentEntityService {
             entity.bindPosition(resident, () -> sim.resident(resident.id) == resident
                     && sim.city(resident.cityId) == city && nearby.trackResident(resident, city, owner,
                     entity.getX(), entity.getY(), entity.getZ(), entity.getYRot()),
-                    () -> nearby.releaseResident(resident.id, owner));
+                    () -> {
+                        if (entity.lostFooting()) nearby.forgetResidentPosition(resident.id, owner);
+                        else nearby.releaseResident(resident.id, owner);
+                    });
         }
         return true;
     }
@@ -196,7 +199,9 @@ public final class ResidentEntityService {
 
     private static boolean spawn(ServerLevel level, SimControl sim, EntityActivation activation,
                                  SimControl.ResidentPin spot, boolean exact) {
-        if (!EntityActivation.hasLoadedColumn(level, spot.x(), spot.z())) {
+        double x = exact ? spot.x() : EntityActivation.residentColumn(level, spot.x());
+        double z = exact ? spot.z() : EntityActivation.residentColumn(level, spot.z());
+        if (!EntityActivation.hasLoadedColumn(level, x, z)) {
             return false;
         }
         Resident resident = sim.resident(spot.residentId());
@@ -211,6 +216,7 @@ public final class ResidentEntityService {
         if (entity == null) {
             return false;
         }
+        entity.setOutfit(resident.job, city == null ? 1 : city.tier);
         double y = sim.nearby().residentFeet(resident);
         var landing = exact ? activation.resume(entity, spot.x(), y, spot.z())
                 : activation.residentLanding(entity, spot.x(), y, spot.z(), true);
@@ -226,7 +232,6 @@ public final class ResidentEntityService {
         entity.setCityId(resident.cityId);
         entity.setDuty(resident.duty);
         entity.setAppearance(resident.appearance);
-        entity.setOutfit(resident.job, city == null ? 1 : city.tier);
         entity.setRaceKey(race);
         entity.setOwnerUuid(polity == null ? "" : polity.playerUuid);
         entity.setCustomName(Component.literal(resident.name));

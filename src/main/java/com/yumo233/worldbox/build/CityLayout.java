@@ -13,7 +13,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FarmBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
@@ -28,6 +27,8 @@ import net.minecraft.world.level.block.state.properties.Half;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.plan.CityPlanner;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
  * 城市建造器（M3）的纯布局：只吃 {@code (seed, cityId, x, z, tier, population, food)} 和一张地形高度表，
@@ -52,8 +53,6 @@ public final class CityLayout {
     private static final int[] PLAZA_HALF = CityPlots.PLAZA_HALF;
     /** 城墙圈间距。 */
     private static final int WALL_RING_GAP = CityPlots.WALL_RING_GAP;
-    /** 城外农田离城墙的起步距离。 */
-    private static final int FARM_GAP = CityPlots.FARM_GAP;
 
     public static final int MIN_Y = CityPlots.MIN_Y;
     public static final int MAX_Y = CityPlots.MAX_Y;
@@ -64,10 +63,8 @@ public final class CityLayout {
 
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
-    private static final BlockState COARSE_DIRT = Blocks.COARSE_DIRT.defaultBlockState();
     private static final BlockState GRAVEL = Blocks.GRAVEL.defaultBlockState();
     private static final BlockState DIRT_PATH = Blocks.DIRT_PATH.defaultBlockState();
-    private static final BlockState HAY = Blocks.HAY_BLOCK.defaultBlockState();
     private static final BlockState OAK_PLANKS = Blocks.OAK_PLANKS.defaultBlockState();
     private static final BlockState SPRUCE_PLANKS = Blocks.SPRUCE_PLANKS.defaultBlockState();
     private static final BlockState OAK_LOG = Blocks.OAK_LOG.defaultBlockState()
@@ -91,13 +88,12 @@ public final class CityLayout {
     private static final BlockState WALL_TORCH = Blocks.WALL_TORCH.defaultBlockState();
     private static final BlockState LANTERN = Blocks.LANTERN.defaultBlockState();
     private static final BlockState FARMLAND = Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7);
-    private static final BlockState WHEAT = Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7);
+    private static final BlockState WHEAT = Blocks.WHEAT.defaultBlockState();
     private static final BlockState WATER = Blocks.WATER.defaultBlockState();
     private static final BlockState RED_BED = Blocks.RED_BED.defaultBlockState();
     /** M3b 附属建筑与荒田用的方块。 */
     private static final BlockState OAK_SLAB = Blocks.OAK_SLAB.defaultBlockState();
     private static final BlockState RAIL = Blocks.RAIL.defaultBlockState();
-    private static final BlockState DEAD_BUSH = Blocks.DEAD_BUSH.defaultBlockState();
     private static final BlockState CAMPFIRE = Blocks.CAMPFIRE.defaultBlockState();
     private static final BlockState CARVED_PUMPKIN = Blocks.CARVED_PUMPKIN.defaultBlockState();
     private static final BlockState BONE_BLOCK = Blocks.BONE_BLOCK.defaultBlockState();
@@ -152,18 +148,10 @@ public final class CityLayout {
         return wallRingCount(tier) > 0 ? wallRadius(tier) : buildRadius(tier);
     }
 
-    /**
-     * 布局指纹：决定要不要重铺。
-     *
-     * <p>M3b 起宅基地表与人口无关，但<strong>填了几个槽</strong>（{@code filledPlots}）和
-     * <strong>田种不种</strong>（{@code planted}）还挂钩人口/粮食，所以这两项照旧进指纹。</p>
-     */
-    public static long fingerprint(int tier, int population, int food) {
+    /** 库存变化不触发重新播种或重新施工。 */
+    public static long fingerprint(int tier, int population) {
         int t = clampTier(tier);
-        long fp = CityPlots.filledPlots(t, population);
-        long slots = CityPlots.FARM_SLOTS[t];
-        long planted = CityPlots.planted(population, food) ? 1 : 0;
-        return ((long) t << 40) | (fp << 20) | (slots << 8) | planted;
+        return ((long) t << 40) | ((long) CityPlots.filledPlots(t, population) << 20);
     }
 
     // ---------------------------------------------------------------- 对外布局入口
@@ -172,6 +160,10 @@ public final class CityLayout {
     @FunctionalInterface
     public interface TerrainHeight {
         int groundY(int x, int z);
+
+        default boolean farmSoil(int x, int z) {
+            return true;
+        }
 
         default HouseFinish houseFinish(int x, int z) {
             return HouseFinish.WARM;
@@ -199,8 +191,11 @@ public final class CityLayout {
 
     public record WallRing(int radius, int height, int baseY, int gates, int towers) {}
 
-    /** 一块农田槽位。位置只由 tier 决定，粮食只决定种不种。 */
-    public record FarmSlot(int index, int minX, int minZ, int width, int depth) {
+    /** 实际施工的田框，以及灌溉所引用的自然水源。 */
+    public record FarmSlot(int index, int minX, int minZ, int width, int depth, int cropY, BlockPos waterSource) {
+        boolean contains(int x, int z) {
+            return x >= minX && x <= maxX() && z >= minZ && z <= maxZ();
+        }
         public int maxX() {
             return minX + width - 1;
         }
@@ -270,20 +265,52 @@ public final class CityLayout {
     public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
                             int boardSize, int seaLevel, TerrainHeight terrain) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
-                food, boardSize, seaLevel, terrain);
+                boardSize, seaLevel, terrain);
         return builder.build();
     }
 
     record Placement(Stage stage, int structure, boolean groundwork) {}
 
-    record Center(Map<Long, BlockState> blocks, Map<Long, Placement> placements) {}
+    record Center(Map<Long, BlockState> blocks, Map<Long, Placement> placements, List<FarmSlot> farmSlots) {}
 
-    /** 只规划城心，住宅模型可以等正常施工 tick 再生成。 */
-    static Center capitalCenter(long seed, int id, int x, int z, int tier, int population, int food,
-                               int size, int seaLevel, TerrainHeight terrain) {
-        Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, food, size, seaLevel, terrain);
+    /** 落脚点和首批农田先施工，住宅模型留给常规帧。 */
+    static Center capitalCenter(long seed, int id, int x, int z, int tier, int population,
+                                int size, int seaLevel, TerrainHeight terrain) {
+        Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, size, seaLevel, terrain);
+        builder.planStreets(0);
         builder.buildCenter(true);
-        return new Center(builder.blocks, builder.placements);
+        builder.stage = Stage.FARM;
+        builder.buildFarms(2);
+        return new Center(builder.blocks, builder.placements, List.copyOf(
+                builder.farmSlots.subList(0, Math.min(2, builder.farmSlots.size()))));
+    }
+
+    /** 按正式布局预估可铺的小麦格数。 */
+    public static int starterFarmCapacity(long seed, int cityId, int x, int z, SandboxHeightmap map) {
+        return starterFarmCapacity(seed, cityId, x, z, 1, map);
+    }
+
+    public static int starterFarmCapacity(long seed, int cityId, int x, int z, int tier, SandboxHeightmap map) {
+        TerrainHeight terrain = new TerrainHeight() {
+            @Override
+            public int groundY(int x, int z) {
+                if (x < 0 || z < 0 || x >= map.size() || z >= map.size()) return map.seaLevel();
+                return map.surfaceY(x, z);
+            }
+
+            @Override
+            public boolean farmSoil(int x, int z) {
+                return soilColor(map.colorAt(x, z));
+            }
+        };
+        Builder builder = new Builder(seed, cityId, x, z, clampTier(tier), 1, map.size(), map.seaLevel(), terrain);
+        builder.planStreets(0);
+        return builder.cityPlan.farms().stream().limit(2)
+                .mapToInt(field -> (field.width() - 2) * (field.depth() - 3)).sum();
+    }
+
+    static boolean soilColor(int color) {
+        return color == TerrainPalette.GRASS || color == TerrainPalette.FOREST;
     }
 
     // ---------------------------------------------------------------- 具体搭建
@@ -295,7 +322,6 @@ public final class CityLayout {
         final int cz;
         final int tier;
         final int population;
-        final int food;
         final int boardSize;
         final int seaLevel;
         final TerrainHeight terrain;
@@ -314,11 +340,10 @@ public final class CityLayout {
         Platform platform;
        CityPlots.PlatformSpec platformSpec;
         CityPlan cityPlan;
-        boolean planted;
         int gates;
         int towers;
 
-        Builder(long seed, int cityId, int cx, int cz, int tier, int population, int food,
+        Builder(long seed, int cityId, int cx, int cz, int tier, int population,
                 int boardSize, int seaLevel, TerrainHeight terrain) {
             this.seed = seed;
             this.cityId = cityId;
@@ -326,7 +351,6 @@ public final class CityLayout {
             this.cz = cz;
             this.tier = tier;
             this.population = population;
-            this.food = food;
             this.boardSize = boardSize;
             this.seaLevel = seaLevel;
             this.terrain = terrain;
@@ -349,13 +373,17 @@ public final class CityLayout {
             put(cx, floor + 1, cz, CAMPFIRE);
         }
 
+        private void planStreets(int houseCapacity) {
+            cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population, houseCapacity, plannerSpec(tier),
+                    terrain::groundY, field -> farmSite(field) != null);
+            for (CityPlan.FarmZone field : cityPlan.farms()) farmSlots.add(farmSite(field));
+        }
+
         Plan build() {
-            buildCenter(false);
             int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
-            // 路网/宅基地/房屋占地先由纯 Java 的 CityPlanner 规划出来，这里只照 CityPlan 摆方块。
-            // 规划按 HOUSE_CAP 填满、与人口无关（人口涨只决定多摆前几栋），已盖的房不会被挪。
-            cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population,
-                    CityPlots.HOUSE_CAP[tier], plannerSpec(tier), terrain::groundY);
+            // 规划按 HOUSE_CAP 填满，人口只决定多摆前几栋。
+            planStreets(CityPlots.HOUSE_CAP[tier]);
+            buildCenter(false);
             stage = Stage.ANNEX;
             structure++;
             buildTownHall();
@@ -369,12 +397,13 @@ public final class CityLayout {
             stage = Stage.WALL;
             buildWalls();
             stage = Stage.FARM;
-            buildFarms();
+            buildFarms(cityPlan.farms().size());
+            buildFarmPaths();
             stage = Stage.ANNEX;
             buildAnnexes();
-            long fp = fingerprint(tier, population, food);
+            long fp = fingerprint(tier, population);
             return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
-                    gates, towers, farmSlots.size(), planted, clipped.size(), blocks.size(),
+                    gates, towers, farmSlots.size(), !farmSlots.isEmpty(), clipped.size(), blocks.size(),
                     fp, platform, List.copyOf(annexes), List.copyOf(farmSlots),
                     Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings), cityPlan, Map.copyOf(placements));
         }
@@ -418,7 +447,7 @@ public final class CityLayout {
                     int raw = rawGround(x, z);
                     int top = raw + d;
                     topY[dx][dz] = top;
-                    if (!inBoard(x, z)) {
+                    if (!inBoard(x, z) || isFarmColumn(x, z)) {
                         continue;
                     }
                     if (d > 0) {
@@ -465,7 +494,7 @@ public final class CityLayout {
                     for (int[] nb : neighbours) {
                         int nx = spec.minX() + nb[0];
                         int nz = spec.minZ() + nb[1];
-                        if (!inBoard(nx, nz)) {
+                        if (!inBoard(nx, nz) || isFarmColumn(nx, nz)) {
                             continue;
                         }
                         int nt = topY[nb[0]][nb[1]];
@@ -843,7 +872,8 @@ public final class CityLayout {
         private void buildWell(int wx, int wz, int floor) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
-                    put(wx + dx, floor + 1, wz + dz, (dx == 0 || dz == 0) ? WATER : COBBLESTONE);
+                    // 广场井口是装饰。只有农田施工会从实存水源引水。
+                    if (dx != 0 || dz != 0) put(wx + dx, floor + 1, wz + dz, COBBLESTONE);
                 }
             }
             put(wx - 1, floor + 2, wz - 1, OAK_FENCE);
@@ -1430,30 +1460,54 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 农田
 
-        /**
-         * 农田槽位是固定的：只由 tier 决定，永远在城墙外、不垫平。
-         * 粮食只决定「种不种」——闹饥荒时田荒着（泥土 + 枯枝），田本身一块都不拆。
-         */
-        private void buildFarms() {
-            planted = CityPlots.planted(population, food);
-            List<CityPlan.FarmZone> zones = cityPlan.farms();
-            if (!zones.isEmpty()) {
-                for (CityPlan.FarmZone zone : zones) {
-                    buildFarm(zone.minX(), zone.minZ(), zone.width(), zone.depth());
-                    farmSlots.add(new FarmSlot(zone.index(), zone.minX(), zone.minZ(),
-                            zone.width(), zone.depth()));
-                }
-                buildFarmPaths();
-                return;
-            }
-            // 规划里没带农田区（老存档）时退回固定槽位表；tier1 按语汇规范 §7.1 也有 1 块部落小田
-            if (zones.isEmpty() && CityPlots.FARM_SLOTS[clampTier(tier)] > 0) {
-                for (CityPlots.FarmSlot slot : CityPlots.farmSlots(tier, cx, cz)) {
-                    buildFarm(slot.minX(), slot.minZ(), slot.width(), slot.depth());
-                    farmSlots.add(new FarmSlot(slot.index(), slot.minX(), slot.minZ(),
-                            slot.width(), slot.depth()));
+        private FarmSlot farmSite(CityPlan.FarmZone field) {
+            int maxX = field.minX() + field.width() - 1;
+            int maxZ = field.minZ() + field.depth() - 1;
+            if (!inBoard(field.minX(), field.minZ()) || !inBoard(maxX, maxZ)
+                    || isBoardEdge(field.minX(), field.minZ()) || isBoardEdge(maxX, maxZ)) return null;
+            int low = MAX_Y;
+            int high = MIN_Y;
+            for (int z = field.minZ(); z <= maxZ; z++) {
+                for (int x = field.minX(); x <= maxX; x++) {
+                    int y = rawGround(x, z);
+                    if (y <= seaLevel || !terrain.farmSoil(x, z)) return null;
+                    low = Math.min(low, y);
+                    high = Math.max(high, y);
                 }
             }
+            if (high - low > 4 || high >= MAX_Y - 1) return null;
+            BlockPos source = nearbyWater(field.minX() + field.width() / 2, field.minZ() + field.depth() / 2);
+            return source == null ? null : new FarmSlot(field.index(), field.minX(), field.minZ(),
+                    field.width(), field.depth(), high + 1, source);
+        }
+
+        private BlockPos nearbyWater(int cx, int cz) {
+            for (int radius = 1; radius <= 16; radius++) {
+                for (int d = -radius; d <= radius; d++) {
+                    if (isWaterColumn(cx + d, cz - radius)) return new BlockPos(cx + d, seaLevel - 1, cz - radius);
+                    if (isWaterColumn(cx + d, cz + radius)) return new BlockPos(cx + d, seaLevel - 1, cz + radius);
+                    if (isWaterColumn(cx - radius, cz + d)) return new BlockPos(cx - radius, seaLevel - 1, cz + d);
+                    if (isWaterColumn(cx + radius, cz + d)) return new BlockPos(cx + radius, seaLevel - 1, cz + d);
+                }
+            }
+            return null;
+        }
+
+        private boolean isFarmColumn(int x, int z) {
+            for (FarmSlot field : farmSlots) {
+                if (field.contains(x, z) || field.waterSource().getX() == x && field.waterSource().getZ() == z) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean isWaterColumn(int x, int z) {
+            return inBoard(x, z) && !isBoardEdge(x, z) && rawGround(x, z) < seaLevel;
+        }
+
+        private void buildFarms(int limit) {
+            for (int i = 0; i < Math.min(limit, farmSlots.size()); i++) buildFarm(farmSlots.get(i));
         }
 
         /** 从最近城门到第一块农田踩一条土路（城外路面，不压房子/墙）。 */
@@ -1514,7 +1568,7 @@ public final class CityLayout {
         }
 
         private void pathAt(int x, int z) {
-            if (!inBoard(x, z) || houseCells.contains(BlockPos.asLong(x, 0, z))) {
+            if (!inBoard(x, z) || isFarmColumn(x, z) || houseCells.contains(BlockPos.asLong(x, 0, z))) {
                 return;
             }
             int y = ground(x, z);
@@ -1525,47 +1579,26 @@ public final class CityLayout {
             }
         }
 
-        private void buildFarm(int minX, int minZ, int width, int depth) {
+        private void buildFarm(FarmSlot field) {
             structure++;
-            int floor = Integer.MIN_VALUE;
-            for (int z = minZ; z < minZ + depth; z++) {
-                for (int x = minX; x < minX + width; x++) {
-                    if (inBoard(x, z)) {
-                        floor = Math.max(floor, ground(x, z));
+            int floor = field.cropY() - 1;
+            int canal = field.minZ() + field.depth() / 2;
+            for (int z = field.minZ(); z <= field.maxZ(); z++) {
+                for (int x = field.minX(); x <= field.maxX(); x++) {
+                    for (int y = rawGround(x, z); y < floor; y++) {
+                        put(x, y, z, foundationState(), true);
                     }
-                }
-            }
-            if (floor == Integer.MIN_VALUE) {
-                return;
-            }
-            floor = Math.max(MIN_Y, Math.min(MAX_Y - 3, floor));
-            for (int z = minZ; z < minZ + depth; z++) {
-                for (int x = minX; x < minX + width; x++) {
-                    buildFoundationColumn(x, z, floor);
-                    boolean border = x == minX || x == minX + width - 1 || z == minZ || z == minZ + depth - 1;
+                    boolean border = x == field.minX() || x == field.maxX() || z == field.minZ() || z == field.maxZ();
                     if (border) {
                         put(x, floor, z, DIRT_PATH);
-                        if ((x + z) % 3 == 0) {
-                            put(x, floor + 1, z, OAK_FENCE);
-                        }
-                    } else if ((z - minZ) == depth / 2) {
+                        if ((x + z) % 3 == 0) put(x, floor + 1, z, OAK_FENCE);
+                    } else if (z == canal) {
                         put(x, floor, z, WATER);
-                    } else if (planted) {
-                        put(x, floor, z, FARMLAND);
-                        put(x, floor + 1, z, WHEAT);
                     } else {
-                        // 荒年：田还在，只是没种——翻过的干土上戳几根枯枝
-                        put(x, floor, z, COARSE_DIRT);
-                        if (Math.floorMod(x * 7 + z * 13, 5) == 0) {
-                            put(x, floor + 1, z, DEAD_BUSH);
-                        }
+                        put(x, floor, z, FARMLAND);
+                        put(x, field.cropY(), z, WHEAT);
                     }
                 }
-            }
-            if (planted) {
-                // 角落干草垛
-                put(minX + 1, floor + 1, minZ + 1, HAY);
-                put(minX + width - 2, floor + 1, minZ + depth - 2, HAY);
             }
         }
 

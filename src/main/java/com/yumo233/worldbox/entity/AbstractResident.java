@@ -2,6 +2,8 @@ package com.yumo233.worldbox.entity;
 
 import org.jetbrains.annotations.Nullable;
 
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
@@ -14,7 +16,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
@@ -22,9 +27,52 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /** 模拟名册中的居民。近景行为持有目的地时，名册位置只作后备。 */
 public abstract class AbstractResident extends SimAgentEntity implements SimAgentTarget {
+    private Vec3 lastGrounded;
+    private boolean lostFooting;
+
+    @Override
+    public void move(MoverType type, Vec3 movement) {
+        if (level() instanceof ServerLevel && SandboxDimension.isSandbox(level())) {
+            var bounds = getBoundingBox();
+            if (EntityActivation.withinBoard(bounds)) {
+                int size = SandboxParams.get().size();
+                double dx = Mth.clamp(movement.x, -bounds.minX, size - bounds.maxX);
+                double dz = Mth.clamp(movement.z, -bounds.minZ, size - bounds.maxZ);
+                if (dx != movement.x || dz != movement.z) movement = new Vec3(dx, movement.y, dz);
+            }
+        }
+        super.move(type, movement);
+    }
+
+    @Override
+    protected void settlePosition() {
+        if (!(level() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level) || isPassenger()) return;
+        if (!EntityActivation.withinBoard(getBoundingBox()) || getY() < level.getMinBuildHeight()
+                || (fallDistance > 3.0f && EntityActivation.overVoid(level, getBoundingBox()))) {
+            EntityActivation activation = new EntityActivation(level, null);
+            var landing = lastGrounded == null ? null
+                    : activation.resume(this, lastGrounded.x, lastGrounded.y, lastGrounded.z);
+            if (landing == null) landing = activation.residentLanding(this, getX(), getZ(), true);
+            if (landing == null) {
+                lostFooting = true;
+                discard();
+                return;
+            }
+            clearConstructionDestination();
+            endTrip();
+            setPos(landing.x(), landing.y(), landing.z());
+            setDeltaMovement(Vec3.ZERO);
+            fallDistance = 0.0f;
+        }
+        if (onGround()) lastGrounded = position();
+    }
+
+    boolean lostFooting() { return lostFooting; }
+
     // 仅短时动作使用实体事件，未旁观的客户端无需补播。
     private static final byte MEAL = -61, WORK = -62;
     private int mealStart = -100, workStart = -100;

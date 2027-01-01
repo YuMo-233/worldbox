@@ -55,9 +55,30 @@ public final class SandboxSim implements SimView, SimControl {
     public record FrontierSite(int x, int z) {}
     public record FrontierWait(int armyId, int polityId, long millis, List<FrontierSite> sites) {}
 
+    final Map<Integer, SimStateRecord.FoodDelivery> deliveries = new LinkedHashMap<>();
+
+    @Override public boolean usesPhysicalFood() { return trialFrontier; }
+
+    @Override public boolean deliverFood(int cityId, int amount, boolean hunt) {
+        City city = state.cities.get(cityId);
+        if (!trialFrontier || city == null || amount <= 0) return false;
+        int stock = Math.max(0, city.food);
+        int accepted = Math.min(Integer.MAX_VALUE - stock, amount);
+        if (accepted == 0) return false;
+        var prev = deliveries.get(cityId);
+        boolean same = prev != null && prev.owner() == city.polityId;
+        int crops = same ? prev.crops() : 0;
+        int game = same ? prev.game() : 0;
+        if ((long) crops + game + accepted > Integer.MAX_VALUE) return false;
+        city.food = stock + accepted;
+        deliveries.put(cityId, new SimStateRecord.FoodDelivery(cityId, city.polityId,
+                crops + (hunt ? 0 : accepted), game + (hunt ? accepted : 0)));
+        return true;
+    }
+
     public void setTrialFrontier(boolean enabled) {
         trialFrontier = enabled;
-        if (!enabled) frontierNotices.clear();
+        if (!enabled) { frontierNotices.clear(); deliveries.clear(); }
     }
 
     void checkFrontier(Army army) {

@@ -13,7 +13,7 @@ public record CityTrend(int cityId, String cityName, List<Day> days) {
     /** 存档和网络使用此顺序编码，追加类型时保留已有编号。 */
     public enum Cause {
         FOUNDED, EXPANSION, BIRTHS, FAMINE, OVERCAPACITY, MIGRATION, GRAIN_RELIEF,
-        OWNERSHIP_CHANGED, OTHER_POPULATION_CHANGE, RESIDENT_DEATH, BATTLE_LOSS, BEAST_LOSS
+        OWNERSHIP_CHANGED, OTHER_POPULATION_CHANGE, RESIDENT_DEATH, BATTLE_LOSS, BEAST_LOSS, CROP_HARVEST, HUNT, NO_HARVEST
     }
 
     /**

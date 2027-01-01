@@ -244,7 +244,9 @@ public final class CouncilPanel {
         }
         if (site != null && page == 0) {
             text("wb-scope", tr("point", site.x(), site.z()));
-            percent(0, tr("irrigation"), site.foodGain());
+            text("wb-caption-0", tr("irrigation"));
+            int distance = site.resources().waterDistance();
+            text("wb-value-0", distance < 0 ? "—" : Integer.toString(distance));
             percent(1, tr("woods"), site.resources().woodlandPercent());
             percent(2, tr("ore"), site.resources().mineralPercent());
             text("wb-verdict", siteBrief(site));
@@ -291,7 +293,7 @@ public final class CouncilPanel {
 
     static String siteBrief(com.yumo233.worldbox.advisor.CouncilSite site) {
         if (site.water()) return tr("water");
-        String result = site.foodGain() > 0 ? tr("gain", site.foodGain()) : tr("dry");
+        String result = site.resources().waterDistance() > 0 ? tr("gain", site.resources().waterDistance()) : tr("dry");
         if (site.resources().wallBonus() > 0) result += tr("timber");
         if (site.resources().techIntervalDays(10) < 10) result += tr("rock");
         return result;

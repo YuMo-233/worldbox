@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.entity;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
 
 import net.minecraft.core.BlockPos;
@@ -27,12 +28,51 @@ public final class ResidentWorksitesGameTest {
         level.setBlock(crop.below(), Blocks.FARMLAND.defaultBlockState(), Block.UPDATE_ALL);
         level.setBlock(crop, wheat.getStateForAge(wheat.getMaxAge()), Block.UPDATE_ALL);
 
-        helper.assertTrue(ResidentWorksites.harvest(level, crop), "成熟小麦可收割");
+        helper.assertTrue(FarmProduction.take(level, crop) == 6, "一株成熟小麦收六份粮");
         helper.assertTrue(level.getBlockState(crop) == wheat.getStateForAge(0), "只留下幼苗");
-        helper.assertTrue(!ResidentWorksites.harvest(level, crop), "同一株幼苗无法重复收割");
+        helper.assertTrue(FarmProduction.take(level, crop) == 0, "同一株幼苗无法重复收割");
         helper.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(crop).inflate(1)).isEmpty(),
-                "日结已计产粮，近景无额外掉落");
+                "收成入账后无额外掉落");
         helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "resident_work_farm")
+    public static void real_field_yields_after_four_days_and_stops_when_dismantled(GameTestHelper helper) {
+        helper.assertTrue(FarmProduction.averageDailyYield(56) == 84, "两块满田的选址估算为日均84粮");
+        var level = helper.getLevel();
+        BlockPos crop = helper.absolutePos(new BlockPos(1, 2, 1));
+        BlockPos water = crop.east().below();
+        BlockPos canal = crop.south().below();
+        var field = new CityLayout.FarmSlot(0, crop.getX() - 1, crop.getZ() - 1, 3, 5, crop.getY(), water);
+        CropBlock wheat = (CropBlock) Blocks.WHEAT;
+        level.setBlock(crop.below(), Blocks.FARMLAND.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(crop, wheat.getStateForAge(0), Block.UPDATE_ALL);
+        level.setBlock(water, Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(canal, Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(crop.west(), Blocks.GLOWSTONE.defaultBlockState(), Block.UPDATE_ALL);
+        helper.runAfterDelay(4, () -> {
+            helper.assertTrue(FarmProduction.waterPresent(level, water), "实际水源已就位");
+            boolean canalPresent = FarmProduction.hasCanalWater(level, field, crop.getX(), canal.getZ());
+            helper.assertTrue(canalPresent, "现场渠水在作物灌溉范围内");
+            level.setBlock(crop, wheat.getStateForAge(0), Block.UPDATE_ALL);
+            for (int day = 1; day < 4; day++) {
+                helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent) == 0, "幼苗不能产粮");
+                helper.assertTrue(wheat.getAge(level.getBlockState(crop)) == day * 2, "每天推进两级苗龄");
+            }
+            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent) == 6, "第四天收成");
+            level.setBlock(canal, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            helper.assertTrue(FarmProduction.waterPresent(level, water), "填渠后天然水源仍存在");
+            boolean blockedCanal = FarmProduction.hasCanalWater(level, field, crop.getX(), canal.getZ());
+            helper.assertTrue(!blockedCanal && FarmProduction.growAndHarvest(level, crop, blockedCanal) == 0
+                    && wheat.getAge(level.getBlockState(crop)) == 0, "填掉全部近处渠水时幼苗不推进");
+            level.setBlock(water, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            helper.assertTrue(!FarmProduction.waterPresent(level, water), "移除水源立即失效");
+            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, false) == 0
+                    && wheat.getAge(level.getBlockState(crop)) == 0, "断水时幼苗不推进");
+            level.setBlock(crop.below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, true) == 0, "拆毁后无产出");
+            helper.succeed();
+        });
     }
 
     @GameTest(template = "empty", batch = "resident_work_cook")

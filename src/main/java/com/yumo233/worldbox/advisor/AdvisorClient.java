@@ -192,10 +192,14 @@ public final class AdvisorClient {
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
             case MOUNTED -> {
                 com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(CouncilHistory::discussion);
+                com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(Set.of(AdvisorTools.QUERY_WORLD,
+                        AdvisorTools.QUERY_POLITY, AdvisorTools.READ_MAIL, AdvisorTools.LIST_ALLIANCES,
+                        AdvisorTools.PREVIEW_COLONY, AdvisorTools.CITY_TREND));
                 LOGGER.info("[worldbox] 参谋工具已注册");
             }
             case UNMOUNTED -> {
                 com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(null);
+                com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(Set.of());
                 PLANS.clear();
                 activePlanTurn = null;
                 toolTurn = null;
@@ -363,7 +367,7 @@ public final class AdvisorClient {
                     + "。ASK 只查询。PLAN 按玩家要求拟定可执行计划，调用动作工具生成卡片后停止。"
                     + "ACT 直接办理单次建城、单城即时城策，批量、延迟、军事和外交由工具自动出卡。"
                     + "只传玩家明确要求的参数。只核算本国开拓成本用 preview_colony（直接返回账单，不会派兵），查林地用 query_world(scope=woodland)。找林地建城用 settle_near_woodland，不填坐标。"
-                    + "普通工具返回结果后继续完成任务。动作失败就说明具体障碍，不重复调用，不要自行请求确认。"
+                    + "普通工具返回结果后继续完成任务。明确受阻后继续核查别的办法，不重试原操作。兵不足就查出发城的开拓预算和征兵代价，缺粮查收支。玩家问该不该走只勘察。"
                     + "明确要求立即实行某城策时必须调用 set_city_policy，绝不以文字代替下令。未调动作工具不能报成功。"
                     + "延迟改城策用 schedule_city_policy，宣战或背叛用 send_mail 准备，回信先用 draft_mail。"
                     + "有明确坐标或标记用 settle_at_position，不编坐标。仅玩家指定日期或兵力条件才用 schedule_city_policy 或 schedule_army，不从规则自行添加等待条件。王国出征用 order_polity_attack，点明军号才用 order_army（即时）或 schedule_army（有条件）。"
@@ -594,6 +598,20 @@ public final class AdvisorClient {
         int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         int self = resolveSelfPolity(snapshot);
         CounselDesk.cancelSurvey();
+        if (toolTurn != null && toolTurn.colonyBlocked && toolTurn.scope.equals(planScope())
+                && words.matches(".*(?:咋办|怎么办|咋整|怎么解决|还有什么办法|那该怎么|那我们怎么).*")) {
+            var view = com.yumo233.worldbox.net.MissionClient.view();
+            return CounselDesk.explain(words, ColonyAdvice.next(snapshot, self, toolTurn.sourceCity,
+                    view == null ? null : view.missions()));
+        }
+        if (snapshot != null && self > 0 && ColonyAdvice.wildlifeQuestion(words)) {
+            clearPendingOrder();
+            var scope = planScope();
+            var inquiry = new AdvisorTurn(scope, words);
+            inquiry.colonyBlocked = true;
+            toolTurn = inquiry;
+            return CounselDesk.handle(words, snapshot, scope, city);
+        }
         boolean accept = AdvisorTurn.accept(words) || CounselOrders.confirms(words);
         if (!accept && snapshot != null && self > 0) {
             String reply = CounselDesk.handle(words, snapshot, planScope(), city);
@@ -1036,7 +1054,10 @@ public final class AdvisorClient {
                         return;
                     }
                     var view = com.yumo233.worldbox.net.MissionClient.view();
-                    result.complete(AdvisorTools.Result.ok(ColonyPreview.describe(snapshot,
+                    if (turn.colonyBlocked) turn.sourceCity = cityId;
+                    result.complete(AdvisorTools.Result.ok(turn.colonyBlocked
+                            ? "林地勘察受阻，未派队。" + ColonyAdvice.describe(snapshot, turn.scope.polityId(), cityId, view == null ? null : view.missions())
+                            : ColonyPreview.describe(snapshot,
                             turn.scope.polityId(), cityId, view == null ? null : view.missions())));
                 } catch (IllegalArgumentException ex) {
                     result.complete(AdvisorTools.Result.fail(ex.getMessage()));
@@ -1056,10 +1077,19 @@ public final class AdvisorClient {
         public AdvisorTools.Result woodland(boolean dispatch) {
             AdvisorTurn turn = toolTurn;
             if (!chatDrafts || turn == null) return AdvisorTools.Result.fail("当前没有可用的问策会话。");
+            if (turn.colonyBlocked) return AdvisorTools.Result.blocked("已核过林地，请改查出发城开拓预算。");
+            if (turn.mode == AdvisorTurn.Mode.ASK) dispatch = false;
             WoodlandSite site = turn.woodland;
             if (site == null) {
                 var result = send(AiActionService.QUERY_WOODLAND, List.of());
-                if (!result.ok()) return result;
+                if (!result.ok()) {
+                    if (result.blocked()) {
+                        turn.colonyBlocked = true;
+                        return AdvisorTools.Result.blocked("林地勘察受阻，未派队。" + result.message()
+                                + " 请改查 preview_colony 核算征兵方案或 city_trend 查粮食。不要重复勘察。");
+                    }
+                    return result;
+                }
                 site = WoodlandSite.decode(result.message());
             }
             if (turn != toolTurn) return AdvisorTools.Result.fail("会话已切换，原选址失效。");
@@ -1107,6 +1137,8 @@ public final class AdvisorClient {
         OUTBOUND.add(new AiActionPayload(actionId, kind, args));
         try {
             AiActionResultPayload result = future.get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            if (!result.ok() && AiActionService.QUERY_WOODLAND.equals(kind))
+                return AdvisorTools.Result.blocked(result.message());
             return new AdvisorTools.Result(result.ok(), result.message());
         } catch (TimeoutException e) {
             return AdvisorTools.Result.fail("服务端 " + (ACTION_TIMEOUT_MILLIS / 1000)

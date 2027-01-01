@@ -25,6 +25,8 @@ final class ResidentWork {
     private static final double HUNT_SEARCH = 18;
     private static final double HUNT_AIM_RANGE_SQ = 5 * 5;
     private static final double HUNT_RELEASE_RANGE_SQ = 8 * 8;
+    private static final int SHEEP_HUNT_FOOD = 16;
+    private static final int RAT_HUNT_FOOD = 2;
     private static final int WORK_TIMEOUT = 320;
     private static final int ACTION_WINDUP = 12;
 
@@ -88,11 +90,11 @@ final class ResidentWork {
         return switch (job) {
             case HUNTER -> hunt(level, sim, city, now);
             case CHILD -> play(level, now);
-            default -> workAtSite(level, city, now);
+            default -> workAtSite(level, sim, city, now);
         };
     }
 
-    private boolean workAtSite(ServerLevel level, City city, long now) {
+    private boolean workAtSite(ServerLevel level, SimControl sim, City city, long now) {
         BlockPos feet = site.feet();
         if (worker.hasSimTask()) return true;
         if (!worker.onGround() || worker.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) > 1
@@ -109,7 +111,14 @@ final class ResidentWork {
         }
         if (now < actionAt) return true;
         switch (job) {
-            case FARMER -> ResidentWorksites.harvest(level, focus);
+            case FARMER -> {
+                if (sim.usesPhysicalFood()) {
+                    int grain = FarmProduction.harvestByResident(level, city, focus);
+                    if (grain > 0) sim.deliverFood(city.id, grain, false);
+                } else {
+                    ResidentWorksites.harvest(level, focus);
+                }
+            }
             case COOK -> ResidentWorksites.cook(level, city, site);
             case MAGE -> cast(level, city);
             default -> throw new IllegalStateException("Unexpected resident work: " + job);
@@ -126,7 +135,7 @@ final class ResidentWork {
         }
         Creature source = sim.creatureById(prey.getCreatureId());
         double distance = worker.distanceToSqr(prey);
-        if (source == null || source.health <= 0 || !prey.isAlive() || prey.level() != level || !prey.represents(source)
+        if (!isHuntable(prey, source, sim.usesPhysicalFood()) || prey.level() != level
                 || distance > HUNT_SEARCH * HUNT_SEARCH || !inHuntingGround(city, prey)) return false;
         if (actionAt != 0) {
             if (distance > HUNT_RELEASE_RANGE_SQ || !worker.hasLineOfSight(prey)) return false;
@@ -151,10 +160,11 @@ final class ResidentWork {
     private CreatureEntity findPrey(ServerLevel level, SimControl sim, City city) {
         CreatureEntity nearest = null;
         double best = HUNT_SEARCH * HUNT_SEARCH;
+        boolean physicalFood = sim.usesPhysicalFood();
         for (CreatureEntity candidate : level.getEntitiesOfClass(CreatureEntity.class,
                 worker.getBoundingBox().inflate(HUNT_SEARCH, 5, HUNT_SEARCH),
-                beast -> beast.isAlive() && beast.getSpecies() == CreatureSpecies.SHEEP && inHuntingGround(city, beast)
-                        && beast.represents(sim.creatureById(beast.getCreatureId())))) {
+                beast -> inHuntingGround(city, beast)
+                        && isHuntable(beast, sim.creatureById(beast.getCreatureId()), physicalFood))) {
             double distance = worker.distanceToSqr(candidate);
             if (distance < best) {
                 nearest = candidate;
@@ -162,6 +172,12 @@ final class ResidentWork {
             }
         }
         return nearest;
+    }
+
+    private static boolean isHuntable(CreatureEntity beast, @Nullable Creature source, boolean physicalFood) {
+        return source != null && !source.isDead() && beast.isAlive() && beast.represents(source)
+                && beast.getSpecies() == source.species
+                && (source.species == CreatureSpecies.SHEEP || physicalFood && source.species == CreatureSpecies.RAT);
     }
 
     private static boolean inHuntingGround(City city, CreatureEntity beast) {
@@ -178,7 +194,12 @@ final class ResidentWork {
         source.health = Math.max(0, prey.getHealth());
         level.sendParticles(ParticleTypes.CRIT, prey.getX(), prey.getY() + 0.6, prey.getZ(),
                 6, 0.2, 0.2, 0.2, 0.06);
-        if (!prey.isAlive() && sim.removeCreature(source.id, "hunted")) {
+        // 只有猎人这一击清空血量且成功认领死亡，才结算猎物。
+        if (!source.isDead() || sim.creatureById(source.id) != source || !sim.removeCreature(source.id, "hunted")) return;
+        if (sim.usesPhysicalFood()) {
+            int food = source.species == CreatureSpecies.SHEEP ? SHEEP_HUNT_FOOD : RAT_HUNT_FOOD;
+            sim.deliverFood(city.id, food, true);
+        } else {
             long limit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
             if (city.food < limit && city.food < Integer.MAX_VALUE) city.food++;
         }

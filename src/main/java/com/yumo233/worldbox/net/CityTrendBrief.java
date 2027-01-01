@@ -39,8 +39,12 @@ final class CityTrendBrief {
         String reasons = causes.isEmpty() ? "未记录明确原因"
                 : causes.stream().map(CityTrendBrief::describeCause).collect(Collectors.joining("、"));
 
-        long netConsumption = (long) last.foodConsumed() - last.foodProduced();
-        String foodDays = "最近一日没有粮食净消耗，暂无法估算可用天数。";
+        var recent = days.subList(Math.max(0, days.size() - 4), days.size());
+        boolean cycle = recent.size() == 4 && last.day() - recent.getFirst().day() == 3;
+        long income = recent.stream().mapToLong(CityTrend.Day::foodProduced).sum();
+        long consumption = recent.stream().mapToLong(CityTrend.Day::foodConsumed).sum();
+        double netConsumption = cycle ? (consumption - income) / 4.0 : (long) last.foodConsumed() - last.foodProduced();
+        String foodDays = cycle ? "最近四天收获足以覆盖同期口粮。" : "最近一日没有粮食净消耗，暂无法估算可用天数。";
         String suggestion = "继续观察人口、库存和驻军变化。";
         if (last.food() <= 0) {
             foodDays = last.food() == 0 ? "粮食库存见底，现有库存预计可用 0 天。"
@@ -49,7 +53,7 @@ final class CityTrendBrief {
         } else if (netConsumption > 0) {
             double available = (double) last.food() / netConsumption;
             String estimate = available < 0.1 ? "不足 0.1 天" : String.format(Locale.ROOT, "约 %.1f 天", available);
-            foodDays = "按最近一日产粮和耗粮估算，粮食可用" + estimate + "。";
+            foodDays = (cycle ? "按近四天平均收支估算，粮食可用" : "按最近一日产粮和耗粮估算，粮食可用") + estimate + "。";
             suggestion = available <= 3 ? "优先补充粮食并暂缓扩军。" : "增加产粮或补给，持续观察库存。";
         } else if (last.food() < first.food()) {
             suggestion = "检查库存减少的原因，并准备粮食补给。";
@@ -58,6 +62,10 @@ final class CityTrendBrief {
                     : "期内未记录缺粮，不能把人口下降归因于饥荒。可核对近期事件。";
         }
 
+        if (cycle) {
+            foodDays = "近四天共收 " + income + "、耗 " + consumption + "。" + foodDays;
+            if (income == 0) suggestion = "先查耕地、渠水和麦苗。无田时可靠猎人捕猎或同国赈粮，暂缓扩军。";
+        }
         return ("%s（第 %d—%d 天）人口 %d→%d，粮食 %s→%s，驻军 %d→%d。"
                 + "最新日结产粮 %d、耗粮 %d。记录原因：%s。%s建议：%s")
                 .formatted(city.cityName(), first.day(), last.day(), first.population(), last.population(),
@@ -71,6 +79,9 @@ final class CityTrendBrief {
 
     private static String describeCause(CityTrend.Cause cause) {
         return switch (cause) {
+            case CROP_HARVEST -> "收割入库";
+            case HUNT -> "狩猎入库";
+            case NO_HARVEST -> "当日无收获";
             case FOUNDED -> "建城";
             case EXPANSION -> "开拓";
             case BIRTHS -> "人口出生";

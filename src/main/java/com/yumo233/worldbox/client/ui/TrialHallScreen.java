@@ -261,7 +261,7 @@ public final class TrialHallScreen extends ApricityScreen {
         text("guide", watching ? "旁观中，等待开局。" : !playing ? "沙盘暂停，请选择身份。"
                 : !draftMatches(local) || flag == 0 ? "请先保存国家资料。"
                 : !selecting() ? "等待其他玩家选择身份。" : local.startId() == null ? "请在候选点中确认首都。"
-                : "首都已选 · " + local.startId() + (local.ready() ? " · 已准备" : " · 可以准备"));
+                : "首都已选 · " + siteLabel(local.startId()) + (local.ready() ? " · 已准备" : " · 可以准备"));
         button("close", "关闭", true, false, this::onClose);
         show("cancel-trial", isHost());
         button("cancel-trial", confirmCancel ? "确认取消" : "取消试炼", isHost() && editable(), confirmCancel, this::cancelTrial);
@@ -392,7 +392,7 @@ public final class TrialHallScreen extends ApricityScreen {
         Player target = target();
         text("detail", target == null ? "选择玩家查看详情" : target.playerName() + " · " + playerState(target)
                 + (participant(target) ? " · " + target.nationName() + " / " + target.capitalName() : "")
-                + (target.startId() == null ? "" : " · " + target.startId()));
+                + (target.startId() == null ? "" : " · " + siteLabel(target.startId())));
         show("move-spectator", isHost());
         boolean move = isHost() && editable() && target != null && target.role() != Role.SPECTATOR && !target.ready();
         button("move-spectator", "转旁观", move, false, () -> send(TrialAction.moveToSpectator(roundId(), target.id())));
@@ -524,7 +524,13 @@ public final class TrialHallScreen extends ApricityScreen {
         };
     }
 
+    private static String siteLabel(String id) {
+        return "desert-risk".equals(id) ? "沙漠 · 无田，靠狩猎续粮"
+                : id.startsWith("frontier-risk-") ? "险地 · 缺田或陆路受限"
+                : id.startsWith("capital-") ? "推荐 · 近水" : id;
+    }
+
     private static String coordinates(Start start) {
-        return "X " + start.x() + " · Z " + start.z() + " · " + start.id();
+        return "X " + start.x() + " · Z " + start.z() + " · " + siteLabel(start.id());
     }
 }

@@ -172,7 +172,12 @@ public final class AdvisorTools {
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
-    public record Result(boolean ok, String message, ApiPlan confirmationPlan) {
+    public record Result(boolean ok, String message, ApiPlan confirmationPlan, boolean blocked) {
+        public Result(boolean ok, String message, ApiPlan confirmationPlan) {
+            this(ok, message, confirmationPlan, false);
+        }
+
+        static Result blocked(String reason) { return new Result(false, reason, null, true); }
         public Result(boolean ok, String message) {
             this(ok, message, null);
         }
@@ -444,7 +449,7 @@ public final class AdvisorTools {
                 args = AdvisorToolArgs.object(inputJson);
                 body.run(args, reply);
             } catch (IllegalArgumentException e) {
-                reply.fail(shorten(e.getMessage()));
+                reply.blocked(shorten(e.getMessage()));
             } catch (RuntimeException e) {
                 reply.fail(shorten("工具执行出错：" + e));
             }
@@ -455,7 +460,7 @@ public final class AdvisorTools {
         String scope = queryWorldScope(args);
         int cityId = queryWorldCityId(args);
         if (cityId > 0 && (AdvisorToolArgs.SCOPE_SELF.equals(scope) || AdvisorToolArgs.SCOPE_WORLD.equals(scope) || "woodland".equals(scope))) {
-            reply.fail("指定 city_id 时，请把 scope 设为 overview、supply、defense 或 city。");
+            reply.blocked("指定 city_id 时，请把 scope 设为 overview、supply、defense 或 city。");
             return;
         }
         switch (scope) {
@@ -463,7 +468,7 @@ public final class AdvisorTools {
             case AdvisorToolArgs.SCOPE_SELF -> reply.ok(shorten(backend.worldSummary()));
             case AdvisorToolArgs.SCOPE_WORLD -> reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS));
             case "overview", "supply", "defense", "city" -> reply.ok(backend.fieldBrief(scope, cityId));
-            default -> reply.fail("scope 只能是 self、world、overview、supply、defense、city 或 woodland。");
+            default -> reply.blocked("scope 只能是 self、world、overview、supply、defense、city 或 woodland。");
         }
     }
 
@@ -520,7 +525,8 @@ public final class AdvisorTools {
                 reply.ok(receipt.toString());
             }
         } else {
-            reply.fail(shorten(result.message(), maxChars));
+            if (result.blocked()) reply.blocked(shorten(result.message(), MAX_BULK_REPLY_CHARS));
+            else reply.fail(shorten(result.message(), maxChars));
         }
     }
 

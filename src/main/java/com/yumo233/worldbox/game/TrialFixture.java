@@ -2,16 +2,22 @@ package com.yumo233.worldbox.game;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiPredicate;
+import java.util.function.ToIntBiFunction;
 
-/** 从已有棋盘取联调用起点。正式试炼使用预先配置的起点表。 */
+/** 从已有棋盘取试玩起点，也保留联调夹具的确定性采样。 */
 public final class TrialFixture {
     private static final int MAX_SAMPLES_PER_AXIS = 64;
     private static final int MAX_SEED_ATTEMPTS = 12;
+    private static final int MAX_PLAYABLE_CHECKS = 256;
+    public static final int RISKY = 0;
+    public static final int FARMABLE = 1;
+    public static final int RECOMMENDED = 2;
 
     private record Point(int x, int z) {
         long distanceSquared(Point other) {
@@ -35,32 +41,80 @@ public final class TrialFixture {
             throw new IllegalArgumentException("棋盘边长必须为正，起点间距不能为负数");
         }
         Objects.requireNonNull(valid, "valid");
-
-        int samples = Math.min(size, MAX_SAMPLES_PER_AXIS);
-        List<Point> candidates = new ArrayList<>();
-        for (int row = 0; row < samples; row++) {
-            int z = sampleCoordinate(row, samples, size);
-            for (int column = 0; column < samples; column++) {
-                int x = sampleCoordinate(column, samples, size);
-                if (valid.test(x, z)) {
-                    candidates.add(new Point(x, z));
-                }
-            }
-        }
-
+        List<Point> candidates = sample(size, 0, MAX_SAMPLES_PER_AXIS, valid);
         int required = TrialStarts.MAX_PARTICIPANTS;
         if (candidates.size() >= required) {
-            long distanceSquared = (long) distance * distance;
             int attempts = Math.min(candidates.size(), MAX_SEED_ATTEMPTS);
-            for (int attempt = 0; attempt < attempts; attempt++) {
-                int seed = sampleCoordinate(attempt, attempts, candidates.size());
-                List<Point> chosen = choose(candidates, seed, distanceSquared, required);
-                if (chosen.size() == required) {
-                    return starts(size, distance, chosen);
-                }
+            for (int i = 0; i < attempts; i++) {
+                int seed = sampleCoordinate(i, attempts, candidates.size());
+                List<Point> chosen = choose(candidates, seed, (long) distance * distance, required);
+                if (chosen.size() == required) return fixtureStarts(size, distance, chosen);
             }
         }
         throw new IllegalArgumentException("联调夹具未能从抽样候选中选出 " + required + " 个满足间距的可建起点");
+    }
+
+    /** 取可耕首选和符合间距的安全陆地。空间不足时保留能容纳的人数。 */
+    public static List<TrialStarts.Start> createPlayable(int size, int distance, int margin,
+                                                      BiPredicate<Integer, Integer> land,
+                                                      ToIntBiFunction<Integer, Integer> quality) {
+        if (size <= 0 || distance < 0 || margin < 1 || margin > (size - 1) / 2) {
+            throw new IllegalArgumentException("棋盘尺寸、起点间距或首都边距无效");
+        }
+        Objects.requireNonNull(quality, "quality");
+        List<Point> candidates = sample(size, margin, 128, Objects.requireNonNull(land));
+        Point center = new Point(size / 2, size / 2);
+        candidates.sort(Comparator.comparingLong(center::distanceSquared));
+
+        if (candidates.isEmpty()) throw new IllegalArgumentException("试玩棋盘没有安全的首都落脚点");
+        Anchor anchor = findPlayableAnchor(candidates, quality);
+        List<Point> chosen = choose(candidates, anchor.index(), (long) distance * distance, TrialStarts.MAX_PARTICIPANTS);
+        List<TrialStarts.Start> safe = new ArrayList<>();
+        List<TrialStarts.Start> risky = new ArrayList<>();
+        for (int i = 0; i < chosen.size(); i++) {
+            Point point = chosen.get(i);
+            int score = i == 0 ? anchor.quality() : quality.applyAsInt(point.x(), point.z());
+            if (score == RECOMMENDED) {
+                safe.add(new TrialStarts.Start("capital-" + (i + 1), point.x(), point.z()));
+            } else {
+                risky.add(new TrialStarts.Start("frontier-risk-" + (i + 1), point.x(), point.z()));
+            }
+        }
+        safe.addAll(risky);
+        return List.copyOf(safe);
+    }
+
+    private record Anchor(int index, int quality) {}
+
+    private static Anchor findPlayableAnchor(List<Point> candidates, ToIntBiFunction<Integer, Integer> quality) {
+        int near = Math.min(candidates.size(), MAX_PLAYABLE_CHECKS / 2);
+        // 中央可能整片是山地或沙漠，剩余预算分布到更远的候选。
+        int remaining = candidates.size() - near;
+        int spread = Math.min(remaining, MAX_PLAYABLE_CHECKS - near);
+        Anchor best = new Anchor(0, RISKY);
+        for (int i = 0; i < near + spread; i++) {
+            int index = i < near ? i : near + sampleCoordinate(i - near, spread, remaining);
+            Point point = candidates.get(index);
+            int score = quality.applyAsInt(point.x(), point.z());
+            if (score == RECOMMENDED) return new Anchor(index, score);
+            if (score > best.quality()) best = new Anchor(index, score);
+        }
+        return best;
+    }
+
+    private static List<Point> sample(int size, int margin, int samplesPerAxis,
+                                      BiPredicate<Integer, Integer> land) {
+        int span = size - 2 * margin;
+        int samples = Math.min(span, samplesPerAxis);
+        List<Point> candidates = new ArrayList<>();
+        for (int row = 0; row < samples; row++) {
+            int z = margin + sampleCoordinate(row, samples, span);
+            for (int column = 0; column < samples; column++) {
+                int x = margin + sampleCoordinate(column, samples, span);
+                if (land.test(x, z)) candidates.add(new Point(x, z));
+            }
+        }
+        return candidates;
     }
 
     private static int sampleCoordinate(int index, int samples, int size) {
@@ -75,11 +129,13 @@ public final class TrialFixture {
         while (selected.size() < required) {
             Point point = candidates.get(next);
             selected.add(point);
+            if (selected.size() == required) break;
             nearest[next] = -1;
 
             long farthestDistance = -1;
             for (int i = 0; i < candidates.size(); i++) {
-                nearest[i] = Math.min(nearest[i], point.distanceSquared(candidates.get(i)));
+                Point candidate = candidates.get(i);
+                nearest[i] = Math.min(nearest[i], point.distanceSquared(candidate));
                 if (nearest[i] > farthestDistance) {
                     next = i;
                     farthestDistance = nearest[i];
@@ -92,7 +148,7 @@ public final class TrialFixture {
         return selected;
     }
 
-    private static TrialStarts starts(int size, int distance, List<Point> chosen) {
+    private static TrialStarts fixtureStarts(int size, int distance, List<Point> chosen) {
         List<TrialStarts.Start> starts = new ArrayList<>(chosen.size());
         List<String> ids = new ArrayList<>(chosen.size());
         Map<Integer, List<String>> combinations = new HashMap<>();

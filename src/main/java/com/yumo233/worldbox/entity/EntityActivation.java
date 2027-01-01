@@ -22,6 +22,7 @@ import net.minecraft.world.phys.AABB;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
@@ -87,6 +88,37 @@ final class EntityActivation {
                 && loadedChunk(level, Mth.floor(x), Mth.floor(z)) != null;
     }
 
+    static double residentColumn(ServerLevel level, double coordinate) {
+        if (!SandboxDimension.isSandbox(level) || !Double.isFinite(coordinate)) return coordinate;
+        return Mth.clamp(coordinate, 0.5d, SandboxParams.get().size() - 0.5d);
+    }
+
+    static boolean withinBoard(AABB bounds) {
+        int size = SandboxParams.get().size();
+        return bounds.minX >= 0.0d && bounds.maxX <= size && bounds.minZ >= 0.0d && bounds.maxZ <= size;
+    }
+
+    static boolean overVoid(ServerLevel level, AABB bounds) {
+        int bottom = level.getMinBuildHeight();
+        int belowFeet = Mth.floor(bounds.minY - 0.001d);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int x = Mth.floor(bounds.minX); x < Mth.ceil(bounds.maxX); x++) {
+            for (int z = Mth.floor(bounds.minZ); z < Mth.ceil(bounds.maxZ); z++) {
+                LevelChunk chunk = loadedChunk(level, x, z);
+                if (chunk == null) return false;
+                int top = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+                if (top >= bottom && top <= belowFeet) return false;
+                // 屋顶或悬崖上沿高过脚底时，另查下方的支撑和水体。
+                for (int y = belowFeet; top > belowFeet && y >= bottom; y--) {
+                    var state = chunk.getBlockState(pos.set(x, y, z));
+                    if (!state.isAir() && (!state.getFluidState().isEmpty()
+                            || !state.getCollisionShape(level, pos).isEmpty())) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /** 原版导航走到方块中心。同一轮名册扫描中，一个站位只分配给一人。 */
     Landing residentLanding(AbstractResident entity, double x, double z, boolean spawning) {
         return residentLanding(entity, x, Double.NaN, z, spawning);
@@ -123,6 +155,8 @@ final class EntityActivation {
     Landing residentLanding(AbstractResident entity, double x, double y, double z, boolean spawning) {
         Landing shifted = beside(entity, x, y, z);
         if (shifted != null) return shifted;
+        x = residentColumn(level, x);
+        z = residentColumn(level, z);
         if (!hasLoadedColumn(level, x, z)) return null;
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
@@ -206,6 +240,7 @@ final class EntityActivation {
 
     private boolean isClear(SimAgentEntity entity, double x, double y, double z, boolean spawning) {
         AABB bounds = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
+        if (entity instanceof AbstractResident && SandboxDimension.isSandbox(level) && !withinBoard(bounds)) return false;
         var border = level.getWorldBorder();
         if (bounds.minY < level.getMinBuildHeight() || bounds.maxY > level.getMaxBuildHeight()
                 || bounds.minX < border.getMinX() || bounds.maxX > border.getMaxX()

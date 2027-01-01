@@ -8,6 +8,8 @@ final class AdvisorTurn {
     final PlanBinding.Scope scope;
     final Mode mode;
     volatile WoodlandSite woodland;
+    volatile boolean colonyBlocked;
+    volatile int sourceCity;
     private volatile boolean submitted;
     private volatile boolean surveyOnly;
 

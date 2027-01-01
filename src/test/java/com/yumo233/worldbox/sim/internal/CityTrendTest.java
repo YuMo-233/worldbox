@@ -130,6 +130,33 @@ class CityTrendTest {
         assertEquals(2L, restored.cityTrends(city.polityId).getFirst().days().getFirst().day());
     }
 
+    @Test void trialOnlyCountsDeliveredFoodOnceAcrossReload() {
+        SandboxSim sim = new SandboxSim(SEED, 256);
+        City city = foundCity(sim, "甲国", 128, 80);
+        sim.setTrialFrontier(true);
+        city.food = 100;
+        sim.tick();
+        assertEquals(36, city.food);
+        assertEquals(0, sim.cityTrends(city.polityId).getFirst().days().getLast().foodProduced());
+        assertTrue(sim.deliverFood(city.id, 48, false));
+        assertTrue(sim.deliverFood(city.id, 16, true));
+        assertEquals(100, city.food);
+        var saved = sim.currentState();
+        var loaded = new SandboxSim(SEED, 256);
+        loaded.restoreState(SimStateRecord.decode(saved.encode()));
+        loaded.setTrialFrontier(true);
+        loaded.tick();
+        var last = loaded.cityTrends(city.polityId).getFirst().days().getLast();
+        assertEquals(64, last.foodProduced());
+        assertEquals(36, last.food());
+        assertTrue(last.causes().containsAll(List.of(Cause.CROP_HARVEST, Cause.HUNT)));
+        loaded.tick();
+        assertEquals(0, loaded.cityTrends(city.polityId).getFirst().days().getLast().foodProduced());
+        assertTrue(loaded.city(city.id).food < 0);
+        saved.dataVersion = 24;
+        assertTrue(SimStateRecord.decode(saved.encode()).deliveries.isEmpty());
+    }
+
     private static City foundCity(SandboxSim sim, String polityName, int x, int population) {
         int polity = sim.foundPolity(polityName, 0xFF00FF00);
         return sim.city(sim.foundCityForce(polity, x, 128, population, polityName + "城"));

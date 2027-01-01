@@ -69,7 +69,10 @@ public final class SimStateRecord {
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 24;
+    public static final int DATA_VERSION = 25;
+    public static final int FOOD_DELIVERY_VERSION = 25;
+    public record FoodDelivery(int cityId, int owner, int crops, int game) {}
+    public List<FoodDelivery> deliveries = new ArrayList<>();
     public static final int CITY_TREND_VERSION = 24;
     private static final int MISSION_VERSION = 23;
     private static final int MAX_MISSION_REPORT_BYTES = 1024;
@@ -758,6 +761,13 @@ public final class SimStateRecord {
             if (dataVersion >= CITY_TREND_VERSION) {
                 writeCityTrends(out, day, cityTrends);
             }
+            if (dataVersion >= FOOD_DELIVERY_VERSION) {
+                out.writeInt(deliveries.size());
+                for (var entry : deliveries) {
+                    out.writeInt(entry.cityId()); out.writeInt(entry.owner());
+                    out.writeInt(entry.crops()); out.writeInt(entry.game());
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -905,6 +915,15 @@ public final class SimStateRecord {
             }
             if (dataVersion >= CITY_TREND_VERSION) {
                 readCityTrends(in, state);
+            }
+            if (dataVersion >= FOOD_DELIVERY_VERSION) {
+                int count = readCount(in, MAX_CITIES, "当日收获");
+                for (int i = 0; i < count; i++) {
+                    var item = new FoodDelivery(in.readInt(), in.readInt(), in.readInt(), in.readInt());
+                    if (item.crops() < 0 || item.game() < 0 || (long) item.crops() + item.game() > Integer.MAX_VALUE)
+                        throw new IllegalArgumentException("无效收获量");
+                    state.deliveries.add(item);
+                }
             }
             return state;
         } catch (IOException e) {

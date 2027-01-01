@@ -22,6 +22,10 @@ import java.util.function.Predicate;
  * 客户端要这些数据时走的是活的模拟核心（{@code SimSyncService}），不是快照。</p>
  */
 public interface SimControl extends SimView {
+    default boolean usesPhysicalFood() { return false; }
+    /** 已完成的收割或狩猎。入库一次，日结仅统计。 */
+    default boolean deliverFood(int cityId, int amount, boolean hunt) { return false; }
+
     /** cityId 大于零时，(-1, -1) 由母城选址，(size(), 0) 只选母城以东，盘内坐标是固定落点。 */
     Mission createMission(int polityId, Mission.Type type, int cityId, int x, int z, int threshold);
 

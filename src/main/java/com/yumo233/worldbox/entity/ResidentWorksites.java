@@ -78,7 +78,7 @@ final class ResidentWorksites {
     static boolean harvest(ServerLevel level, BlockPos crop) {
         if (!canHarvest(level, crop)) return false;
         var mature = level.getBlockState(crop);
-        // 日结负责粮食产出。近景收割留种，不再发一份粮食或物品。
+        // 重种成功才算收成。调用方负责入账，方块不会产生额外掉落。
         if (!level.setBlock(crop, WHEAT.getStateForAge(0), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)) return false;
         level.levelEvent(2001, crop, Block.getId(mature));
         return true;

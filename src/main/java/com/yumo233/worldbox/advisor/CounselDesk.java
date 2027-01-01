@@ -31,7 +31,16 @@ final class CounselDesk {
     private static int ticks;
     private static long inquiry;
 
-    static void cancelSurvey() { survey = null; inquiry++; YumoAiUi.clearLocalStatus("正在核对收支…"); }
+    private static boolean checkingFood;
+
+    static void cancelSurvey() {
+        if (survey != null) YumoAiUi.toolRecordObserver().onToolResult(AdvisorTools.QUERY_WORLD, false, "勘察已取消");
+        if (checkingFood) YumoAiUi.toolRecordObserver().onToolResult(AdvisorTools.CITY_TREND, false, "查询已取消");
+        checkingFood = false;
+        survey = null;
+        inquiry++;
+        YumoAiUi.clearLocalStatus("正在核对收支…");
+    }
 
     // 在勘察回包所在的客户端帧消费，避免下一次模拟日切换淘汰结果。
     static void surveyReady() {
@@ -75,6 +84,14 @@ final class CounselDesk {
 
     static String handle(String words, SimSnapshot snapshot, PlanBinding.Scope scope, int city) {
         try {
+            if (ColonyAdvice.wildlifeQuestion(words)) {
+                YumoAiSession.history().addUser(words);
+                YumoAiUi.toolRecordObserver().onToolStart(AdvisorTools.QUERY_WORLD, "核对兽情与开拓条件");
+                var view = MissionClient.view();
+                String answer = ColonyAdvice.wildlife(snapshot, scope.polityId(), view == null ? null : view.missions());
+                YumoAiUi.toolRecordObserver().onToolResult(AdvisorTools.QUERY_WORLD, true, answer);
+                return explain(null, answer);
+            }
             var query = TrendQuestion.parse(words, snapshot, scope.polityId(), city);
             if (query != null) return investigate(words, scope, query);
             var site = SimClientState.markedSite();
@@ -91,6 +108,7 @@ final class CounselDesk {
                 survey = new Survey(words, ctx, scope, System.nanoTime());
                 AdvisorClient.clearPendingOrder();
                 YumoAiSession.history().addUser(words);
+                YumoAiUi.toolRecordObserver().onToolStart(AdvisorTools.QUERY_WORLD, "勘察落点和陆路");
                 return "正在勘察落点和陆路…";
             }
             return proceed(words, result.message(), result.draft(), scope);
@@ -99,7 +117,7 @@ final class CounselDesk {
         }
     }
 
-    private static String explain(String words, String text) {
+    static String explain(String words, String text) {
         if (words != null) YumoAiSession.history().addUser(words);
         YumoAiSession.history().addAssistant(text);
         YumoAiUi.refreshChat();
@@ -109,10 +127,15 @@ final class CounselDesk {
     private static String investigate(String words, PlanBinding.Scope scope, TrendQuestion query) {
         long id = ++inquiry;
         YumoAiSession.history().addUser(words);
+        checkingFood = true;
+        YumoAiUi.toolRecordObserver().onToolStart(AdvisorTools.CITY_TREND, "核对城市收支");
         com.yumo233.worldbox.net.CityTrendClient.request(query.cityId(), query.days())
                 .orTimeout(12, TimeUnit.SECONDS).whenComplete((reply, error) -> Minecraft.getInstance().tell(() -> {
                     if (inquiry != id || !scope.equals(AdvisorClient.planScope())) return;
                     YumoAiUi.clearLocalStatus("正在核对收支…");
+                    checkingFood = false;
+                    YumoAiUi.toolRecordObserver().onToolResult(AdvisorTools.CITY_TREND,
+                            error == null && reply != null && reply.ok(), reply == null ? "查询中断" : reply.describe());
                     if (error != null || reply == null) {
                         explain(null, "没有收到日结统计，请稍后再查。");
                     } else if (reply.polityId() == 0 || reply.polityId() == scope.polityId()) {
@@ -160,8 +183,8 @@ final class CounselDesk {
     static void tick(SimSnapshot snapshot, PlanBinding.Scope scope) {
         var view = MissionClient.view();
         if (!scope.equals(owner) || (last != null && (view == null || !last.scope().equals(view.scope())))) {
-            survey = null;
-            waiting.clear(); cards.clear(); tracker.reset(); inquiry++;
+            cancelSurvey();
+            waiting.clear(); cards.clear(); tracker.reset();
             owner = scope; last = null; followUp = null;
             ChatWorkPanel.publish(null);
         }
@@ -225,6 +248,7 @@ final class CounselDesk {
             result = "未下令。" + ex.getMessage();
         }
         survey = null;
+        YumoAiUi.toolRecordObserver().onToolResult(AdvisorTools.QUERY_WORLD, !result.contains("未下令") && !result.contains("超时"), result);
         YumoAiUi.clearLocalStatus("正在勘察落点和陆路…");
         if (!result.isBlank() && !result.startsWith("已提交") && !result.startsWith("已下令")) announce(result);
         YumoAiUi.refreshChat();

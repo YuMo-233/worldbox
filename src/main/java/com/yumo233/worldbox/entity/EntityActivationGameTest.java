@@ -7,15 +7,19 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.gametest.SandboxLevelFixture;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.SimControl;
 
 @GameTestHolder(WorldBoxMod.MODID)
@@ -93,6 +97,57 @@ public final class EntityActivationGameTest {
             check(level.getChunkSource().getChunkNow(remoteX >> 4, z >> 4) == null, "落位不应加载远处区块");
         } finally {
             saved.forEach((pos, state) -> level.setBlock(pos, state, BLOCK_FLAGS));
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "resident_void")
+    public static void resident_stays_on_the_board_and_recovers_from_a_void_column(GameTestHelper helper) {
+        var previous = SandboxParams.get();
+        SandboxParams.set(new SandboxParams(512));
+        ServerLevel level = SandboxLevelFixture.get(helper.getLevel().getServer());
+        Map<BlockPos, BlockState> saved = new LinkedHashMap<>();
+        HumanResident resident = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+        try {
+            for (int x = -1; x <= 0; x++) {
+                for (int z = -1; z <= 0; z++) level.getChunk(x, z);
+            }
+            BlockPos floor = new BlockPos(0, 154, 0);
+            for (int x = -1; x <= 0; x++) {
+                set(level, saved, floor.offset(x, 0, 0), Blocks.STONE.defaultBlockState());
+                set(level, saved, floor.offset(x, 1, 0), Blocks.AIR.defaultBlockState());
+                set(level, saved, floor.offset(x, 2, 0), Blocks.AIR.defaultBlockState());
+            }
+            var activation = new EntityActivation(level, null);
+            Vec3 safe = new Vec3(0.5d, floor.getY() + 1, 0.5d);
+            check(activation.resume(resident, safe.x, safe.y, safe.z) != null, "棋盘内的脚下实地应可恢复");
+            check(activation.resume(resident, -0.5d, safe.y, safe.z) == null, "棋盘外的遗留方块不能成为落脚点");
+            check(activation.resume(resident, 0.1d, safe.y, safe.z) == null, "身体跨出棋盘的落脚点应拒绝");
+
+            resident.setPos(safe.x, safe.y, safe.z);
+            resident.setOnGround(true);
+            resident.setNoAi(true);
+            resident.setSimTarget(0.5d, 1.5d);
+            resident.settlePosition();
+            resident.move(MoverType.SELF, new Vec3(-2, 0, -2));
+            check(EntityActivation.withinBoard(resident.getBoundingBox()), "侧向推力不能把身体推出棋盘");
+
+            BlockPos shaft = floor.east(3);
+            int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, shaft.getX(), shaft.getZ());
+            for (int y = level.getMinBuildHeight(); y <= top; y++) {
+                set(level, saved, shaft.atY(y), Blocks.AIR.defaultBlockState());
+            }
+            set(level, saved, shaft.above(3), Blocks.STONE.defaultBlockState());
+            resident.setPos(shaft.getX() + 0.5d, safe.y - 5, safe.z);
+            resident.setOnGround(false);
+            resident.fallDistance = 5;
+            level.tickNonPassenger(resident);
+            check(!resident.isRemoved() && resident.position().equals(safe) && resident.fallDistance == 0.0f
+                    && !resident.hasSimTarget(), "无底洞应回到最后站稳的位置并放弃旧路径");
+        } finally {
+            resident.discard();
+            saved.forEach((pos, state) -> level.setBlock(pos, state, BLOCK_FLAGS));
+            SandboxParams.set(previous);
         }
         helper.succeed();
     }

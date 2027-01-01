@@ -67,7 +67,7 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         reading.siteResources().ifPresent(site -> {
             rows.add(new Row(text("land"), site.woodlandPercent() + "% / " + site.mineralPercent() + "%"));
             String water = site.waterDistance() < 0 ? text("none") : text("blocks", site.waterDistance());
-            rows.add(new Row(text("food"), water + " / +" + Math.round(100 * (site.foodMultiplier() - 1)) + "%"));
+            rows.add(new Row(text("food"), water));
         });
         return new InspectionCard(reading.x() + ", " + reading.z(), List.copyOf(rows), false);
     }

@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * 城市路网规划器：纯 Java，只吃整数坐标和只读地形读数，不 import 任何 Minecraft 类型。
@@ -39,7 +40,12 @@ public final class CityPlanner {
 
     public static CityPlan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population,
                                 int housesWanted, Spec spec, Terrain terrain) {
-        return new Builder(seed, cityId, cityX, cityZ, tier, population, housesWanted, spec, terrain).run();
+        return plan(seed, cityId, cityX, cityZ, tier, population, housesWanted, spec, terrain, site -> true);
+    }
+
+    public static CityPlan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population,
+                                int housesWanted, Spec spec, Terrain terrain, Predicate<CityPlan.FarmZone> farmSite) {
+        return new Builder(seed, cityId, cityX, cityZ, tier, population, housesWanted, spec, terrain, farmSite).run();
     }
 
     static long cellKey(int x, int z) {
@@ -101,6 +107,7 @@ public final class CityPlanner {
         private final int housesWanted;
         private final Spec spec;
         private final Terrain terrain;
+        private final Predicate<CityPlan.FarmZone> farmSite;
         private final int outer;
         private final int[] tmp = new int[2];
         private final LinkedHashMap<Long, Integer> roadKind = new LinkedHashMap<>();
@@ -119,7 +126,7 @@ public final class CityPlanner {
         private CityPlan.Zone granaryZone;
 
         Builder(long seed, int cityId, int cx, int cz, int tier, int population, int housesWanted,
-                Spec spec, Terrain terrain) {
+                Spec spec, Terrain terrain, Predicate<CityPlan.FarmZone> farmSite) {
             this.seed = seed;
             this.cityId = cityId;
             this.cx = cx;
@@ -129,6 +136,7 @@ public final class CityPlanner {
             this.housesWanted = Math.max(0, housesWanted);
             this.spec = spec;
             this.terrain = terrain;
+            this.farmSite = farmSite;
             this.outer = Math.max(spec.innerRadius() + 2, spec.wallRadius());
         }
 
@@ -531,9 +539,9 @@ public final class CityPlanner {
         private static final int WALL_SAMPLES = 48;
         // tier1 按建筑语汇规范 §7.1 给 1 块带围栏的小农田（围界外 2–3 格、靠寨门）；
         // tier2..4 仍按 wall-plan 工单写死的 2/4/6，严格递增。
-        private static final int[] FARM_COUNT = {0, 1, 2, 4, 6};
-        private static final int[] FARM_W = {0, 5, 7, 9, 9};
-        private static final int[] FARM_D = {0, 4, 5, 5, 6};
+        private static final int[] FARM_COUNT = {0, 2, 2, 4, 6};
+        private static final int FARM_W = 9;
+        private static final int FARM_D = 7;
 
         private void buildWallLoop() {
             int n = WALL_SAMPLES;
@@ -664,8 +672,8 @@ public final class CityPlanner {
             if (count <= 0) {
                 return;
             }
-            int w = FARM_W[t];
-            int d = FARM_D[t];
+            int w = FARM_W;
+            int d = FARM_D;
             for (int i = 0; i < count; i++) {
                 int[] rect = null;
                 if (i % 2 == 1 && !farms.isEmpty()) {
@@ -736,7 +744,7 @@ public final class CityPlanner {
                     }
                 }
             }
-            return true;
+            return farmSite.test(new CityPlan.FarmZone(farms.size(), minX, minZ, w, d));
         }
 
         private boolean insideWall(double px, double pz) {

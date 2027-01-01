@@ -74,7 +74,7 @@ final class FrontierAdvice {
         SiteResources resources = sim.siteResourcesAt(point.x(), point.z());
         long foodGain = Math.round((resources.foodMultiplier() - 1) * 100);
         if (foodGain > 0) {
-            text.append("，水源距 ").append(resources.waterDistance()).append(" 格，灌溉使粮产 +").append(foodGain).append("%");
+            text.append("，水源距 ").append(resources.waterDistance()).append(" 格，需有可耕地和收成才有粮");
         }
         if (resources.wallBonus() > 0) {
             text.append("，林地占 ").append(resources.woodlandPercent()).append("%，有利筑墙");
