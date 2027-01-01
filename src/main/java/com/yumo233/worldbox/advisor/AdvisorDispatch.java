@@ -30,7 +30,7 @@ final class AdvisorDispatch {
     static final String UNAVAILABLE = "我现在没法回答这句。这轮没有下令。";
 
     /** 本机验收只记来源和结果类别，不写玩家原话、图片或模型原文。 */
-    static void trace(Turn turn, String source, String result) {
+    static void trace(Object turn, String source, String result) {
         if (Boolean.getBoolean("worldbox.trialLife.validateModel")) {
             com.mojang.logging.LogUtils.getLogger().info("[trial-talk] turn={} source={} result={}",
                     Integer.toHexString(System.identityHashCode(turn)), source, result);
@@ -203,6 +203,8 @@ final class AdvisorDispatch {
         focus.expire(client.identity(), client.now());
         if (active != null) current(active);
     }
+
+    Identity identity() { return client.identity(); }
 
     boolean checkingTurn() { return active != null && sameBoard(active.turn); }
 

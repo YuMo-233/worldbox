@@ -163,11 +163,16 @@ final class CounselDesk {
         return explain(words, message);
     }
 
-    private static void finish(Pending p, String state, String message) {
+    private static void finish(Pending p, TrialReceipts.State outcome, String message) {
+        String state = switch (outcome) {
+            case ACCEPTED -> "已受理";
+            case FAILED -> "未执行";
+            default -> "结果未知";
+        };
         if (!p.scope().equals(owner)) return;
         if (p.plan() != null) {
             YumoAiUi.updatePlanProgress(p.plan(), state);
-            AdvisorClient.missionStatus(p.plan(), owner, message);
+            AdvisorClient.missionStatus(p.plan(), owner, outcome, message);
         }
         YumoAiUi.clearLocalStatus("已提交，等待游戏回执。");
         announce("「" + p.title() + "」" + state + "。" + message);
@@ -196,12 +201,12 @@ final class CounselDesk {
             Pending p = waiting.remove(receipt.requestId());
             if (p == null || !receipt.scope().equals(view.scope())) continue;
             if (receipt.ok() && p.plan() != null) cards.put(receipt.missionId(), p.plan());
-            finish(p, receipt.ok() ? "已受理" : "未执行", receipt.message());
+            finish(p, receipt.ok() ? TrialReceipts.State.ACCEPTED : TrialReceipts.State.FAILED, receipt.message());
         }
         long now = System.nanoTime();
         waiting.values().removeIf(p -> {
             if (now - p.start() < TimeUnit.SECONDS.toNanos(30)) return false;
-            finish(p, "结果未知", "没有收到回执，请先查计划再决定是否重试。");
+            finish(p, TrialReceipts.State.UNKNOWN, "没有收到回执，请先查计划再决定是否重试。");
             return true;
         });
         if (last != view || !Objects.equals(marked, SimClientState.markedSite())) {

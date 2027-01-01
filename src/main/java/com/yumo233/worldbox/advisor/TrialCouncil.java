@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import com.yumo233.worldbox.advisor.AdvisorDispatch.*;
+import com.yumo233.worldbox.advisor.TrialReceipts.State;
+import com.yumo233.worldbox.advisor.TrialReceipts.View;
 import com.yumo233.worldbox.client.ui.GameUiClientState;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.*;
@@ -25,6 +27,63 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private YumoAiClient.Request speech;
     final AdvisorDispatch input = new AdvisorDispatch(this);
 
+    private final TrialReceipts orders = new TrialReceipts();
+    private Object awaitingPlan;
+    private long speechId;
+    private View currentReceipt;
+
+    void offered(Object plan, String label, PlanConfirm.Stashed action) {
+        orders.sync(input.identity());
+        currentReceipt = orders.offer(plan, label, action);
+    }
+
+    void changed(Object plan, State state, String detail, boolean announce) {
+        Identity now = input.identity();
+        orders.sync(now);
+        View view = orders.update(plan, state, detail);
+        if (view == null) return;
+        AdvisorDispatch.trace(plan, "game", view.state().name());
+        if (state == State.WAITING) {
+            stop();
+            awaitingPlan = plan;
+        } else if (announce && (awaitingPlan == plan || state == State.WITHDRAWN || state == State.FAILED && !input.checkingTurn() && active == null)) {
+            stop();
+            explain(plan, now, view, "");
+        }
+    }
+
+    private void explain(Object key, Identity owner, View view, String correction) {
+        long id = ++speechId;
+        String instruction = TrialReply.explain(view) + correction;
+        String prompt = view.describe();
+        try {
+            speech = YumoAiClient.narrateLocal(instruction, prompt, new YumoAiClient.Listener() {
+                @Override public void onDelta(String text) {}
+                @Override public void onDone(String text, boolean truncated) {
+                    Identity now = input.identity();
+                    if (speechId != id || now == null || !now.accepts(owner)) return;
+                    var checked = TrialReply.check("", text, List.of(view), true);
+                    if (truncated || !checked.issue().isEmpty()) {
+                        if (correction.isEmpty()) {
+                            AdvisorDispatch.trace(key, "Qwen", "retry");
+                            explain(key, owner, view, truncated ? "用一句话。" : checked.issue());
+                        } else AdvisorDispatch.trace(key, "game", "receipt_only");
+                        return;
+                    }
+                    orders.remember(view, checked.text());
+                    AdvisorDispatch.trace(key, "Qwen", "explanation");
+                    YumoAiSession.history().addAssistant(checked.text());
+                    YumoAiUi.refreshChat();
+                }
+                @Override public void onError(String reason) {
+                    if (id == speechId) AdvisorDispatch.trace(key, "game", "receipt_only");
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            AdvisorDispatch.trace(key, "game", "receipt_only");
+        }
+    }
+
     static boolean running(SimSnapshot snapshot) {
         return snapshot != null && snapshot.phase() == SimSnapshot.PHASE_RUNNING && snapshot.trialTime() >= 0;
     }
@@ -45,15 +104,19 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     void tick() {
         input.tick();
+        Identity current = input.identity();
+        orders.sync(current);
         if (active != null && !current(active)) stop();
-        if (conversation != null && (Minecraft.getInstance().level != conversation.level()
-                || generation != YumoAiSession.generation() || !running(SimClientState.snapshot()))) {
+        if (conversation != null && (current == null || !current.accepts(conversation))) {
             conversation = null;
             previous = frozen = "";
         }
     }
 
     private void stop() {
+        speechId++;
+        awaitingPlan = null;
+        currentReceipt = null;
         active = null;
         if (speech != null) speech.cancel();
         speech = null;
@@ -61,6 +124,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     @Override public void begin(Turn turn) {
         stop();
+        orders.sync(turn.identity());
         active = turn;
         var entries = YumoAiSession.history().snapshot();
         if (conversation == null || !turn.identity().accepts(conversation) || generation != YumoAiSession.generation()) {
@@ -84,7 +148,8 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
             case CANCEL_SCHEDULED -> AdvisorClient.cancelScheduled(turn.scope());
             case CANCEL -> {
                 stop();
-                replacePendingOrder();
+                CounselDesk.cancelSurvey();
+                AdvisorClient.clearPendingOrder(true);
                 yield input.awaitingReceipt() ? "已取消后续步骤。已发出的动作还在等回执。"
                         : "已清除待确认和未发送的安排。已执行的动作不会回退。";
             }
@@ -103,7 +168,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                 input.cancel();
                 begin(turn);
                 if (!turn.scope().canIssueOrders()) yield "需要先拥有可下令的王国。";
-                civic(turn, turn.binding().cityId(), "stop_hunt", turn.words(), false)
+                work(turn, turn.binding().cityId(), "stop_hunt", turn.words(), false)
                         .whenComplete((receipt, error) -> {
                             if (!turn.scope().equals(AdvisorClient.planScope())) return;
                             String msg = error == null ? receipt.message() : "没收到召回猎人的回执，结果未知。";
@@ -128,7 +193,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
                     if (city != 0 || TrialFocus.pointsToCity(words)) return blocked("这条安排会影响全国。请先说明是否要对全国生效。");
                 } else if (city == 0) city = turn.binding().cityId();
                 replacePendingOrder();
-                return civic(turn, city, intent.argument("action"), words, bound.point() != null);
+                return work(turn, city, intent.argument("action"), words, bound.point() != null);
             }
             if (intent.tool().equals("settle") && "woodland".equals(intent.argument("target"))) {
                 if (!RealmDirective.trialWoodlandOrder(words)) return blocked("请说明要勘察林地还是派人建城。");
@@ -145,6 +210,42 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     private static CompletableFuture<Receipt> blocked(String why) {
         return CompletableFuture.completedFuture(new Receipt(Result.BLOCKED, why));
+    }
+
+    private static String workName(String action) {
+        return switch (action) {
+            case "industry" -> "发展生产";
+            case "wood" -> "伐木";
+            case "ore" -> "采矿";
+            case "farm" -> "耕种";
+            case "expand_field" -> "扩田";
+            case "harvest" -> "收割";
+            case "hunt" -> "狩猎";
+            case "relief" -> "救济";
+            case "stop_hunt" -> "召回猎人";
+            case "stop_ore" -> "停止采矿";
+            case "stop_wood" -> "停止伐木";
+            case "stop_industry" -> "暂停生产";
+            case "resume_industry" -> "恢复生产";
+            case "hold" -> "暂停开拓";
+            case "resume" -> "恢复开拓";
+            default -> "民生安排";
+        };
+    }
+
+    private CompletableFuture<Receipt> work(Turn turn, int city, String action, String words, boolean usePoint) {
+        var key = new Object();
+        var target = turn.snapshot().city(city);
+        String label = (target == null ? "" : target.name() + "的") + workName(action);
+        var request = civic(turn, city, action, words, usePoint);
+        orders.sent(key, label);
+        return request.whenComplete((receipt, error) -> {
+            orders.sync(input.identity());
+            State state = error != null || receipt == null ? State.UNKNOWN
+                    : receipt.result() == Result.ADVANCE ? State.ACCEPTED : State.FAILED;
+            var view = orders.update(key, state, receipt == null ? "" : receipt.message());
+            if (current(turn)) currentReceipt = view;
+        });
     }
 
     private static CompletableFuture<Receipt> civic(Turn turn, int city, String action, String words, boolean usePoint) {
@@ -214,13 +315,15 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         YumoAiUi.refreshChat();
     }
 
-    /** 写入回执和确认单直接来自游戏，不让模型重述为已执行。 */
+    /** 先展示真实凭据，再独立生成解释。模型失败也不影响确认与提交。 */
     @Override public void narrate(Turn turn, String facts) {
         if (!current(turn)) return;
         YumoAiUi.clearLocalStatus("召回请求已提交，等待回执。");
         YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
         AdvisorDispatch.trace(turn, "game", "receipt");
         show(facts);
+        var result = currentReceipt != null ? currentReceipt : new View("本次请求", State.UNKNOWN, facts);
+        explain(turn, turn.identity(), result, "");
     }
 
     @Override public void answer(Turn turn, String facts, boolean queried) {
@@ -261,28 +364,75 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         YumoAiUi.refreshChat();
     }
 
+    private void progressFallback(Turn turn, View view) {
+        if (!current(turn)) return;
+        String prior = orders.explanation(view);
+        if (prior.isEmpty()) {
+            reply(turn, "这条安排的进度我没说清，请以游戏回执为准。", false);
+            return;
+        }
+        AdvisorDispatch.trace(turn, "Qwen", "reuse");
+        YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
+        YumoAiSession.history().addAssistant(prior);
+        YumoAiUi.refreshChat();
+    }
+
+    private void retryProgress(Turn turn, View view, List<View> recent) {
+        long id = ++speechId;
+        try {
+            speech = YumoAiClient.narrateLocal(TrialReply.explain(view), view.describe(), new YumoAiClient.Listener() {
+                @Override public void onDelta(String text) {}
+                @Override public void onDone(String text, boolean truncated) {
+                    if (id != speechId || !current(turn)) return;
+                    if (!recent.equals(orders.recent())) {
+                        respond(turn, frozen, "请按更新后的记录作答。");
+                        return;
+                    }
+                    var checked = TrialReply.check("", text, List.of(view), true);
+                    if (!truncated && checked.issue().isEmpty()) reply(turn, checked.text(), true);
+                    else progressFallback(turn, view);
+                }
+                @Override public void onError(String reason) {
+                    if (id == speechId) progressFallback(turn, view);
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            progressFallback(turn, view);
+        }
+    }
+
     private void respond(Turn turn, String context, String correction) {
         String instruction = TrialDialogue.ROLE;
         if (!correction.isEmpty()) instruction += "复核后重新作答。" + correction;
         if (!turn.photos().isEmpty()) instruction += "只回答本次照片和问题。区分目测和核实情况，不推断灌溉效率。";
+        var recent = turn.photos().isEmpty() ? orders.recent() : List.<View>of();
         String prompt = TrialDialogue.prompt(turn.photos().isEmpty() && correction.isEmpty() ? previous : "",
-                context + "\n本轮没有确认、提交或执行任何新命令。", turn.words());
+                context + "\n本次为只读答复。上次办没办看游戏凭据，不能从本次没有新命令推断。"
+                        + TrialReply.history(recent), turn.words());
+        long id = ++speechId;
         try {
             speech = YumoAiClient.narrateLocal(instruction, prompt, turn.photos(), new YumoAiClient.Listener() {
                 @Override public void onDelta(String text) {}
                 @Override public void onDone(String text, boolean truncated) {
-                    if (!current(turn)) return;
-                    String issue = truncated ? "请用一句话回答。" : TrialDialogue.correction(context, text);
+                    if (!current(turn) || id != speechId) return;
+                    if (turn.photos().isEmpty() && !recent.equals(orders.recent())) {
+                        respond(turn, context, "凭据已更新，以新结果为准。");
+                        return;
+                    }
+                    var checked = TrialReply.check(context, text, recent, false);
+                    String issue = truncated ? "请用一句话回答。" : checked.issue();
                     if (issue.isEmpty()) {
-                        reply(turn, text, true);
+                        reply(turn, checked.text(), true);
                     } else if (correction.isEmpty()) {
                         AdvisorDispatch.trace(turn, "Qwen", "retry");
-                        respond(turn, context, issue);
+                        if (checked.retry() != null) retryProgress(turn, checked.retry(), recent);
+                        else respond(turn, context, issue);
                     } else {
-                        reply(turn, "这次我没把情况核对清楚，不能给你可靠的判断，也没下令。", false);
+                        reply(turn, "这次我没核对清楚，暂时不能给你可靠的判断。", false);
                     }
                 }
                 @Override public void onError(String reason) {
+                    if (id != speechId) return;
                     reply(turn, turn.photos().isEmpty() ? AdvisorDispatch.UNAVAILABLE
                             : "我这次没能看清照片，不能据此判断。这次没下令。", false);
                 }

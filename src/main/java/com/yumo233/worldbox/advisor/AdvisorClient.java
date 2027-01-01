@@ -164,6 +164,7 @@ public final class AdvisorClient {
                 (question, text) -> selfPolityId > 0 ? TurnBrief.verifyReply(question, text) : text);
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
+        YumoAi.setPlanCancelHandler(AdvisorClient::onPlanCancelled);
         YumoAiUi.setImmediateTextHandler(words -> civicOrder(words, List.of()));
         YumoAiUi.setCheckingRevision(() -> TrialCouncil.running(SimClientState.snapshot()) && TRIAL.input.checkingTurn());
         YumoAiUi.setRevisionHandler(words -> {
@@ -499,11 +500,27 @@ public final class AdvisorClient {
         latestPlanStatus = "";
     }
 
-    static void missionStatus(ApiPlan plan, PlanBinding.Scope scope, String status) {
+    static void missionStatus(ApiPlan plan, PlanBinding.Scope scope, TrialReceipts.State outcome, String status) {
+        if (scope.equals(planScope()) && TrialCouncil.running(SimClientState.snapshot())) TRIAL.changed(plan, outcome, status, true);
         if (plan == displayedPlan && scope.equals(planScope())) setPlanStatus(scope, status);
     }
 
-    static void clearPendingOrder() {
+    private static void onPlanCancelled(ApiPlan plan) {
+        if (!TrialCouncil.running(SimClientState.snapshot()) || plan != displayedPlan
+                || !PLANS.pending(plan, planScope())) return;
+        TRIAL.input.cancel();
+        if (TICKETS.holds(plan)) TICKETS.cancel();
+        PLANS.take(plan, planScope());
+        setPlanStatus(planScope(), "已撤回，未执行。");
+        TRIAL.changed(plan, TrialReceipts.State.WITHDRAWN, "", true);
+    }
+
+    static void clearPendingOrder() { clearPendingOrder(false); }
+
+    static void clearPendingOrder(boolean playerCancelled) {
+        if (displayedPlan != null && PLANS.pending(displayedPlan, planScope()) && TrialCouncil.running(SimClientState.snapshot()))
+            TRIAL.changed(displayedPlan, TrialReceipts.State.WITHDRAWN,
+                    playerCancelled ? "" : "旧计划已被替换。", playerCancelled);
         TICKETS.cancel();
         if (TrialCouncil.running(SimClientState.snapshot())) withdrawQueued(planScope());
         YumoAiUi.discardPendingPlan(displayedPlan);
@@ -521,7 +538,7 @@ public final class AdvisorClient {
             if (AiActionService.CONFIRM_ORDER.equals(payload.kind())) {
                 exchange(scope, AiActionService.CANCEL_ORDER, payload.args());
             }
-            reportSubmission(submission, "已撤回尚未发送的安排。");
+            reportSubmission(submission, PlanReceipts.Outcome.WITHDRAWN, "已撤回尚未发送的安排。");
         }
     }
 
@@ -545,6 +562,8 @@ public final class AdvisorClient {
             if (displayedPlan == submission.plan()) setPlanStatus(submission.scope(), summary);
             YumoAiSession.history().addAssistant(summary);
             YumoAiUi.refreshChat();
+            if (TrialCouncil.running(SimClientState.snapshot()))
+                TRIAL.changed(submission.plan(), batch.result(), summary, true);
             return;
         }
         if (submission.orderText() != null && planScope().equals(submission.scope())) {
@@ -756,6 +775,7 @@ public final class AdvisorClient {
             resetPlanStatus(plan);
             YumoAiUi.showPlan(plan);
             CouncilPanel.showOrders();
+            TRIAL.offered(plan, plan.summary, action);
             result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.CONFIRMATION,
                     "待确认，尚未下令。" + plan.summary));
         });
@@ -960,6 +980,7 @@ public final class AdvisorClient {
         if (!plan.confirmationProblem().isEmpty()) {
             if (displayedPlan == plan) {
                 setPlanStatus(scope, plan.confirmationProblem());
+                TRIAL.changed(plan, TrialReceipts.State.FAILED, plan.confirmationProblem(), true);
             }
             showMessage(plan.confirmationProblem());
             return;
@@ -969,13 +990,16 @@ public final class AdvisorClient {
             commands = TICKETS.consume(plan, scope, commands);
             if (commands.isEmpty()) {
                 plan.blockConfirmation("待办已失效，请重新下令。");
+                TRIAL.changed(plan, TrialReceipts.State.FAILED, plan.confirmationProblem(), true);
                 setPlanStatus(scope, plan.confirmationProblem());
                 return;
             }
         }
         setPlanStatus(scope, "已确认，等待提交服务端。");
+        if (TrialCouncil.running(SimClientState.snapshot())) TRIAL.changed(plan, TrialReceipts.State.WAITING, "", false);
         if (commands.size() == 1 && CounselDesk.isMission(commands.getFirst().kind())) {
             String status = CounselDesk.send(commands.getFirst(), plan, scope);
+            if (!plan.confirmationProblem().isEmpty()) TRIAL.changed(plan, TrialReceipts.State.FAILED, status, true);
             setPlanStatus(scope, status);
             return;
         }

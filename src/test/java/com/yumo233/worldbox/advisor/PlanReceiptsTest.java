@@ -24,6 +24,7 @@ class PlanReceiptsTest {
                 case UNKNOWN -> "结果未知";
                 case ACCEPTED -> "命令已受理";
                 case FAILED -> "未执行";
+                case WITHDRAWN -> "已撤回";
             }, batch.status());
         }
     }

@@ -1,0 +1,91 @@
+package com.yumo233.worldbox.advisor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.yumo233.worldbox.advisor.AdvisorDispatch.Identity;
+
+/** 客户端线程的只读凭据。用卡片实例跟踪同一笔操作，绝不从聊天文本还原执行状态。 */
+final class TrialReceipts {
+    enum State {
+        PENDING("等玩家确认，尚未下令"), WITHDRAWN("已撤回，未执行"),
+        WAITING("等待服务器回执，结果未定"), ACCEPTED("命令已受理，不代表任务已完成"),
+        APPLIED("即时城策已生效"), FAILED("未执行"),
+        PARTIAL("仅部分受理，按明细区分"), UNKNOWN("没有可靠回执，结果未知");
+
+        final String text;
+        State(String text) { this.text = text; }
+    }
+
+    record View(String label, State state, String detail) {
+        String describe() {
+            return label + "。进度为“" + state.text + "”。" + (detail.isBlank() ? "" : "凭据“" + detail + "”。");
+        }
+    }
+
+    private record Entry(Object key, boolean immediatePolicy, View view, String explanation) {}
+    private static final int LIMIT = 5;
+    private final List<Entry> orders = new ArrayList<>();
+    private Identity scope;
+
+    void sync(Identity now) {
+        if (now == null || scope == null || !now.accepts(scope)) orders.clear();
+        scope = now;
+    }
+
+    View offer(Object plan, String label, PlanConfirm.Stashed action) {
+        boolean immediate = action instanceof PlanConfirm.SetCityPolicy p && p.whenDay() == 0 && p.whenTroops() == 0;
+        return add(plan, label, immediate, State.PENDING);
+    }
+
+    void sent(Object key, String label) { add(key, label, false, State.WAITING); }
+
+    private View add(Object key, String label, boolean immediate, State state) {
+        if (scope == null || !scope.scope().canIssueOrders() || key == null
+                || orders.stream().anyMatch(e -> e.key() == key)) return null;
+        orders.addFirst(new Entry(key, immediate, new View(brief(label), state, ""), ""));
+        if (orders.size() > LIMIT) orders.removeLast();
+        return orders.getFirst().view();
+    }
+
+    /** 迟到回执只更新原来那一笔，不能抢走新命令的“刚才”。终态不能被重复确认或撤回重写。 */
+    View update(Object key, State state, String detail) {
+        for (int i = 0; i < orders.size(); i++) {
+            var entry = orders.get(i);
+            if (entry.key() != key) continue;
+            State old = entry.view().state();
+            boolean valid = switch (old) {
+                case PENDING -> state == State.WAITING || state == State.WITHDRAWN || state == State.FAILED;
+                case WAITING -> state == State.ACCEPTED || state == State.UNKNOWN || state == State.FAILED
+                        || state == State.PARTIAL || state == State.WITHDRAWN;
+                default -> false;
+            };
+            if (!valid) return null;
+            if (state == State.ACCEPTED && entry.immediatePolicy()) state = State.APPLIED;
+            var view = new View(entry.view().label(), state, brief(detail));
+            orders.set(i, new Entry(key, entry.immediatePolicy(), view, ""));
+            return view;
+        }
+        return null;
+    }
+
+    /** 已审核的千问原话只与这次状态对象绑定。换状态、同名重下或换局均不可沿用。 */
+    void remember(View view, String text) {
+        for (int i = 0; i < orders.size(); i++) {
+            var entry = orders.get(i);
+            if (entry.view() != view) continue;
+            orders.set(i, new Entry(entry.key(), entry.immediatePolicy(), view, text));
+            return;
+        }
+    }
+
+    String explanation(View view) {
+        return orders.stream().filter(e -> e.view() == view).map(Entry::explanation).findFirst().orElse("");
+    }
+
+    List<View> recent() { return orders.stream().map(Entry::view).toList(); }
+
+    private static String brief(String text) {
+        return TrialDialogue.limit(text.replaceAll("[\\p{Cntrl}]+", " ").strip(), 180);
+    }
+}

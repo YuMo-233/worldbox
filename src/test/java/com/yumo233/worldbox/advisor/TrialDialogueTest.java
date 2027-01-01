@@ -37,7 +37,7 @@ class TrialDialogueTest {
     @Test void separatesDailyNeedsSeedReserveAndConfirmation() {
         var city = new SimSnapshot.CityInfo(1, 1, "南城", 21, 40, 80, 400, 8, 50, 0, 2, 2, 5);
         String facts = TrialDialogue.city(city);
-        assertTrue(facts.contains("能吃6整天，余16粮"));
+        assertTrue(facts.contains("能吃6整天"));
         assertTrue(facts.contains("留种需要160粮"));
         assertTrue(TrialDialogue.grounded(facts, "不算新收成，够吃6整天。"));
         assertTrue(TrialDialogue.grounded(facts, "目前存粮 400，够吃 6 天。"));
@@ -63,7 +63,7 @@ class TrialDialogueTest {
                 new CityTrend.Day(3, 80, 648, 8, 312, 64, List.of())));
         var result = new CityTrendPayload.Result(CityTrendPayload.Status.OK, 1, List.of(city), false);
         String ledger = TrialDialogue.ledger(result, 1, 2, 2);
-        assertTrue(ledger.contains("实际收粮128，实际消耗64") && ledger.contains("平均每天约收64、吃64"));
+        assertTrue(ledger.contains("实际收粮128，应扣口粮64") && ledger.contains("平均每天约收64、应扣64"));
         assertFalse(ledger.contains("312"));
         assertEquals("", TrialDialogue.ledger(result, 1, 2, 0));
         assertEquals("", TrialDialogue.ledger(result, 2, 2, 2));
