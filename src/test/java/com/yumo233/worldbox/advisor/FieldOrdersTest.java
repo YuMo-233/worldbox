@@ -28,6 +28,10 @@ class FieldOrdersTest {
     @Test
     void mapPointUsesSafeDefaultAndMineOccupationHasNoPlan() {
         var fixture = fixture();
+        String build = "那就让南城派一批人去地图上（150，132）那儿建座新城吧。";
+        assertNull(FieldOrders.resolve(build, fixture.snapshot(), fixture.self(), 0));
+        assertNull(FieldOrders.at(build, fixture.snapshot(), fixture.self(), 0, 150, 132));
+        assertFalse(FieldOrders.wantsPoint("派人去这里建一座新城"));
         assertTrue(FieldOrders.wantsPoint("派几个人去这片空地驻守"));
         var draft = FieldOrders.at("派几个人去这片空地驻守", fixture.snapshot(), fixture.self(), fixture.home(), 67, 64);
         assertEquals(List.of(Integer.toString(fixture.home()), "GARRISON", "67", "64", "3"), draft.args());

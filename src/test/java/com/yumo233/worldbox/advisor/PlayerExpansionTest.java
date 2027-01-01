@@ -160,6 +160,32 @@ class PlayerExpansionTest {
         }
     }
 
+    @Test void locationOrdersUseColonistsAndNeverSendGuardsInstead() {
+        for (String words : List.of("让母城派一批人去地图上（200，128）那儿建座新城吧。",
+                "我选母城，让那里的居民到地图上横着二百、竖着一百二十八的地方建一座新城。")) {
+            var sim = world(SimTerrain.allLand());
+            var mother = sim.cities().iterator().next();
+            assertEquals(PlayerGoals.EXPAND, PlayerGoals.parse(words), words);
+            int pop = mother.population;
+            String report = PlayerExpansion.run(sim, mother.polityId, words, 0);
+            assertTrue(report.contains("开拓队已出发"), report);
+            assertTrue(mother.population < pop);
+            assertEquals(1, sim.armies().size());
+            for (int i = 0; i < 30 && sim.cities().size() == 1; i++) sim.tick();
+            assertEquals(2, sim.cities().size());
+            assertEquals(CityPolicy.DEFEND, mother.policy);
+        }
+        var sim = world(SimTerrain.allLand());
+        var home = sim.cities().iterator().next();
+        var failed = assertThrows(IllegalArgumentException.class, () -> PlayerExpansion.run(sim, home.polityId,
+                "那就让母城派一批人去地图上（135，128）那儿建座新城吧。", 0));
+        assertTrue(failed.getMessage().contains("可改在"), failed.getMessage());
+        assertTrue(sim.armies().isEmpty());
+        assertEquals(20, home.troops);
+        assertEquals(200, home.population);
+        assertEquals(1000, home.food);
+    }
+
     private static SandboxSim world(SimTerrain terrain) {
         SandboxSim sim = new SandboxSim(20261206L, 256, terrain);
         int polity = sim.foundPolity("本国", 0xFF00FF00);

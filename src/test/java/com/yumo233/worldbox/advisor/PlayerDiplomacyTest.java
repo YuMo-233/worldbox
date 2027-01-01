@@ -164,6 +164,14 @@ class PlayerDiplomacyTest {
     @Test void envoysAndQuestionsMustRespectDirectionAndStatus() {
         var w = world();
         String ally = "我想和西国结个盟，你帮我去跟他们谈谈吧。";
+        assertTrue(AdvisorTurn.accept("我同意，就按刚才拟的办。"));
+        assertFalse(AdvisorTurn.accept("先别按刚才拟的办。"));
+        for (String words : List.of("我想和西国结盟，派人去问问他们吧。", "嗯，就把结盟的信送给西国吧。")) {
+            var env = world();
+            assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(words), words);
+            PlayerDiplomacy.run(env.sim, env.self, words, 0);
+            assertEquals(MailType.ALLIANCE, env.sim.outbox(env.self).getFirst().type);
+        }
         String report = "西国答应跟咱们结盟了吗？";
         assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(ally));
         assertEquals(PlayerGoals.DIPLOMACY_REPORT, PlayerGoals.parse(report));

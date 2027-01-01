@@ -260,6 +260,8 @@ public final class PlayerDiplomacy {
         String raw = words.strip().replaceFirst("[。！!]+$", "");
         if (raw.matches(".*(?:[?？]|如果|暂缓|不要|先别|拒绝|不让|先不|不要再|先等等|不想|算了|能否|能不能|怎么样|会怎样|可以吗|该不该|怎么|为什么|是否|考虑|只拟|先拟|草拟|起草|先写|别发|之后再|以后再).*")) return null;
         raw = ORDER_END.matcher(raw).replaceFirst("");
+        var sendInvitation = Pattern.compile("(?:嗯[，,]?)?(?:就)?把结盟的?信(?:送|发|递)给([^，,。！!？?]{1,20})").matcher(raw);
+        if (sendInvitation.matches()) return new Order(Kind.ALLIANCE, sendInvitation.group(1));
         var envoy = ENVOY.matcher(raw);
         if (envoy.matches()) return new Order(envoy.group(2).startsWith("结") ? Kind.ALLIANCE : Kind.VASSAL, envoy.group(1));
         var letter = LETTER.matcher(raw);
@@ -278,7 +280,7 @@ public final class PlayerDiplomacy {
         String text = ORDER_PREFIX.matcher(words.strip()).replaceFirst("");
         text = text.replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。！!]*$", "");
         text = ORDER_END.matcher(text).replaceFirst("");
-        text = text.replaceFirst("[，,](?:你)?(?:帮我|替我)?(?:去)?(?:(?:跟|和)(?:他们|对方))?(?:谈谈|谈一下|谈一谈|联系一下|说一声)$", "");
+        text = text.replaceFirst("[，,](?:你)?(?:帮我|替我)?(?:去)?(?:(?:跟|和)(?:他们|对方))?(?:谈谈|谈一下|谈一谈|联系一下|说一声|派人去问问他们|派人去谈谈)$", "");
         if (NON_ORDER.matcher(text).find()) {
             return null;
         }

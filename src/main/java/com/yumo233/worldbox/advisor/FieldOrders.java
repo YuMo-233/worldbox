@@ -20,7 +20,7 @@ final class FieldOrders {
     private static final Pattern DISPATCH_VERB = Pattern.compile("派(?:出)?|调.{0,6}兵|带兵");
     private static final Pattern REPORT = Pattern.compile("回报|汇报|报个|进展|到哪|到没到|情况|在哪|还剩|回来了吗");
     private static final Pattern RECALL = Pattern.compile("撤回|撤回来|叫.{0,6}回来|召回|撤兵|回城|回防|撤走");
-    private static final Pattern CLAIM = Pattern.compile("占领|占住|夺下|拿下|圈占");
+    private static final Pattern CLAIM = Pattern.compile("占领|占住|夺下|拿下|圈占|开拓队|(?:建|盖|开|造|建立)(?:一)?(?:座|个)?新?(?:城|村)");
     private static final Pattern NEGATION = Pattern.compile("别派|别撤|不要派|不要撤|不用派|不用撤|暂缓|取消派");
     private static final int DEFAULT_TROOPS = 3;
 

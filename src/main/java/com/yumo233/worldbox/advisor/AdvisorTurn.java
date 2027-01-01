@@ -45,7 +45,7 @@ final class AdvisorTurn {
     }
 
     static boolean accept(String words) {
-        return words != null && words.strip().matches("(?:确认|确定|同意|执行|执行计划|确认执行|确定执行|直接开干|开干|就这么干|开始执行|那就这么做|那就这样做|就这么做|就这样办|按你说的办|按你说的做|照办|按计划执行)[吧！!。\\s]*");
+        return words != null && words.strip().matches("(?:确认|确定|同意|执行|执行计划|确认执行|确定执行|直接开干|开干|就这么干|开始执行|那就这么做|那就这样做|就这么做|就这样办|按你说的办|按你说的做|照办|按计划执行|(?:我同意[，,]?)?就按刚才(?:拟|说|商量)的办)[吧！!。\\s]*");
     }
 
     static String timingProblem(String words, PlanConfirm.Stashed action, long currentDay) {

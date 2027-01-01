@@ -25,6 +25,14 @@ public final class PlayerExpansion {
             + "|(?<farmlandFirst>" + TAKE_FARMLAND + "(?:[，,]?" + EXPANSION + "|" + FARM_THERE + ")?|"
             + FIND_FARMLAND + "(?:来|去|用来)?" + EXPANSION + "))"
             + "(?:吧|一下)?[。！!]*");
+    private static final String COORD = "(?:[0-9０-９]+|[零〇一二两三四五六七八九十百千]+)";
+    private static final Pattern LOCATED = Pattern.compile(
+            "(?:那就|就|请|我想|帮我|我要)?(?:(?:从|由|让|我选)(?<mother>[^，,。！!？?]{1,24}?)[，,]?)?"
+            + "(?:让(?:那里|城里)的居民|(?:挑|派|安排|带)(?:出)?(?:一批|一些|几个|一队|些)?(?:居民|人|百姓))?"
+            + "(?:去|到|在|前往)(?:地图上|坐标)?[（(]?(?:横着|横坐标)?(?<x>" + COORD + ")[，,、/]"
+            + "(?:竖着|纵坐标)?(?<z>" + COORD + ")[）)]?(?:的地方|那儿|那里|附近|这里)?"
+            + "(?:开|建|建立|盖|造)(?:一)?(?:座|个)?新?(?:城|城镇|村|村子)(?:吧|一下)?[。！!]*");
+
     private static final Pattern INQUIRY = Pattern.compile("[？?]|能不能|可不可以|能否|是否|怎么|[吗么][。！!]*$");
     private static final Pattern NEGATED = Pattern.compile("(?:别|不要|不用|不必|不想|暂不|莫|勿|禁止|取消)[^。！？!?；;]{0,26}(?:扩张|分城|新城|建城|开拓|占)");
     private static final Pattern CITY_NUMBER = Pattern.compile("(?:城市?|母城)[#＃]?([0-9]+)|([0-9]+)号(?:城市?|母城)");
@@ -46,8 +54,28 @@ public final class PlayerExpansion {
             throw new IllegalArgumentException("请选一座本国城市作母城，或直接告诉我本国城号。");
         }
 
-        boolean farmland = order.group("farmlandAfter") != null || order.group("farmlandFirst") != null;
-        var result = sim.orderPlayerExpansion(self, mother.id, farmland);
+        var located = order.pattern() == LOCATED;
+        com.yumo233.worldbox.sim.ColonyOrderResult result;
+        if (located) {
+            int x = coordinate(order.group("x")), z = coordinate(order.group("z"));
+            var survey = sim.surveyColonySite(self, x, z);
+            if (survey.candidates().isEmpty()) {
+                var nearby = sim.surveyColonyCandidates(self, mother.id, com.yumo233.worldbox.sim.ColonySurvey.Preference.ANY);
+                String next = "";
+                if (!nearby.candidates().isEmpty()) {
+                    var point = nearby.candidates().getFirst().landing();
+                    next = "可改在（" + point.x() + "，" + point.z() + "）建城，或让我自动选址开新城。";
+                }
+                throw new IllegalArgumentException("未派人。" + survey.reason() + "。" + next);
+            }
+            var proposed = survey.candidates().getFirst();
+            if ((order.group("mother") != null || selectedCityId > 0) && proposed.cityId() != mother.id)
+                throw new IllegalArgumentException("这个落点会从" + proposed.cityName() + "派人，与你选择的母城不符。未派人。");
+            result = sim.orderColony(self, x, z);
+        } else {
+            boolean farmland = order.group("farmlandAfter") != null || order.group("farmlandFirst") != null;
+            result = sim.orderPlayerExpansion(self, mother.id, farmland);
+        }
         if (!result.success()) {
             String reason = result.reason();
             String next = switch (reason) {
@@ -63,6 +91,14 @@ public final class PlayerExpansion {
                 + result.x() + "，" + result.z() + "）。到达并确认落点安全后才会建城。";
     }
 
+    private static int coordinate(String number) {
+        try {
+            return Math.toIntExact(RealmDirective.timingNumber(number));
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new IllegalArgumentException("请核对建城坐标，未派人。");
+        }
+    }
+
     private static Matcher parse(String words) {
         if (words == null) return null;
         String text = words.replaceFirst("[，,。](?:按|根据)(?:实际|真实)?回执(?:告诉我|汇报|回复我)[。！!]*$", "");
@@ -71,6 +107,8 @@ public final class PlayerExpansion {
         String timing = text.replaceFirst(FARM_THERE + "(?=(?:吧|一下)?[。！!]*$)", "");
         if (AdvisorTurn.mode(text) != AdvisorTurn.Mode.ACT || RealmDirective.hasTiming(timing)
                 || INQUIRY.matcher(text).find() || NEGATED.matcher(text).find()) return null;
+        var located = LOCATED.matcher(text);
+        if (located.matches()) return located;
         var match = ORDER.matcher(text);
         return match.matches() ? match : null;
     }
