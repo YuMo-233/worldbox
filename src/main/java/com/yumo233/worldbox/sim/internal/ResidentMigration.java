@@ -38,7 +38,9 @@ final class ResidentMigration {
             if (requested > 0) {
                 departures.add(new Departure(city, requested));
             } else if (!damaged && harvest.foodBalance() >= 0) {
-                int housing = CityPlots.filledPlots(city.tier, harvest.openingPopulation()) * RESIDENTS_PER_HOUSE;
+                int housing = TrialHousing.surveyed(sim, city)
+                        ? TrialHousing.capacity(sim, city)
+                        : CityPlots.filledPlots(city.tier, harvest.openingPopulation()) * RESIDENTS_PER_HOUSE;
                 int fed = Math.max(0, city.food) / GrainRelief.reserveDays(harvest);
                 int places = Math.min(Math.min(capacity, housing), fed) - city.population;
                 if (places > 0) {
@@ -121,7 +123,7 @@ final class ResidentMigration {
         if (GrainRelief.hasWallDamage(city)) {
             return true;
         }
-        SimHazardRules.Kind hazard = sim.hazard.hazardAt(city.x, city.z);
+        SimHazardRules.Kind hazard = sim.hazard.settlementHazard(city.x, city.z);
         return hazard == SimHazardRules.Kind.FIRE || hazard == SimHazardRules.Kind.LAVA;
     }
 

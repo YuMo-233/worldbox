@@ -233,6 +233,25 @@ public final class PendingOrders {
                 + order.label() + "。早于条件不会动。";
     }
 
+    /** 仅处理明确指向上一条定时命令的控制，普通取消不动已登记的安排。 */
+    static Outcome cancelLatest(SimControl sim, UUID playerId, int polityId) {
+        if (sim == null || sim != boundSim || playerId == null || polityId <= 0
+                || sim.playerPolityId(playerId.toString()) != polityId || sim.polity(polityId) == null) {
+            return Outcome.fail("本局没有属于你的定时命令。");
+        }
+        var orders = ORDERS.get(playerId);
+        if (orders != null) {
+            for (int i = orders.size() - 1; i >= 0; i--) {
+                var order = orders.get(i);
+                if (order.polityId() != polityId) continue;
+                orders.remove(i);
+                if (orders.isEmpty()) ORDERS.remove(playerId);
+                return Outcome.ok("已撤回定时命令「" + conditionText(order) + "时" + order.label() + "」。");
+            }
+        }
+        return Outcome.fail("没有仍在等待条件的定时命令。已执行的动作不会回退。");
+    }
+
     static int cancelArmyOrders(SimControl sim, UUID playerId, int polityId, int armyId) {
         if (sim != boundSim || playerId == null) return 0;
         List<Order> orders = ORDERS.get(playerId);

@@ -18,8 +18,14 @@ final class FrontierSession {
         var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
         if (level == null) {
             sim.setHomesteadCheck(null);
+            sim.setHomeCenterCheck(null);
+            sim.setRefugeCheck(null);
             return;
         }
+        sim.setHomeCenterCheck((x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
+                .homesteadCenter(level, x, z, people));
+        sim.setRefugeCheck((city, x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
+                .homesteadSuitable(level, sim, city, x, z, people));
         sim.setHomesteadCheck((x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
                 .homesteadSuitable(level, sim, x, z, people));
     }

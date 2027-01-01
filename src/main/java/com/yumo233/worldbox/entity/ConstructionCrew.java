@@ -146,15 +146,18 @@ public final class ConstructionCrew {
         SimControl sim = SimHost.peek(level.getServer());
         boolean physical = sim != null && sim.usesPhysicalFood();
         boolean managed = sim != null && sim.civic().managed(city.id);
-        if (g.trip != null && (managed || (physical && g.trip.worker == null) || reserved(sim, g.trip.site))) {
+        boolean trial = physical && sim.speed() > 0 && sim.ending() == null;
+        if (g.trip != null && (managed || (trial && !stillNeeded(g.trip.kind, urgent, wood, stone))
+                || (physical && !trial && g.trip.worker == null) || reserved(sim, g.trip.site))) {
             g.trip.release();
             g.avoid = g.trip.site;
             g.trip = null;
         }
         if (managed) {
-            CivicWork.stock(level, sim, city, wood, stone, urgent);
+            if (!trial || urgent) CivicWork.stock(level, sim, city, wood, stone, urgent);
             return false;
         }
+        if (trial && !urgent) return false;
         boolean housingWood = needsHousingWood(city.wood, woodCost, stoneCost);
         boolean newHousingNeed = housingWood && !g.housingWood;
         g.housingWood = housingWood;
@@ -169,12 +172,18 @@ public final class ConstructionCrew {
             g.retry = now + HARVEST_RETRY_TICKS;
             List<SimControl.Point> centers = EntityActivation.centers(level);
             boolean local = !centers.isEmpty() && near(centers, city.x, city.z);
-            if (!local && (physical || !urgent)) {
+            if (!local && (!urgent || physical && !trial)) {
                 g.retry = now + 100;
                 return false;
             }
             LevelChunk center = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
-            if (center == null) return false;
+            if (center == null) {
+                if (trial) {
+                    CityBuilder.ensureWriteArea(level, city.x >> 4, city.z >> 4);
+                    g.retry = now + 1;
+                }
+                return false;
+            }
             BlockPos from = new BlockPos(city.x, center.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1, city.z);
             GatherTrip.Kind kind = gatherKind(wood, stone, urgent, g.turn, housingWood && g.preferHousingWood);
             boolean woodForHome = housingWood && kind == GatherTrip.Kind.WOOD;
@@ -220,6 +229,14 @@ public final class ConstructionCrew {
         // 建造器传来当前缺料阶段的完整成本。大城在整地时也会先传住宅成本。
         CityBuilder.Stage house = CityBuilder.Stage.HOUSE;
         return storedWood < woodCost && woodCost == house.woodCost && stoneCost == house.stoneCost;
+    }
+
+    private static boolean stillNeeded(GatherTrip.Kind kind, boolean urgent, boolean wood, boolean stone) {
+        return urgent && switch (kind) {
+            case WOOD -> wood;
+            case STONE -> stone;
+            case ORE -> false;
+        };
     }
 
     static GatherTrip.Kind gatherKind(boolean wood, boolean stone, boolean urgent, int turn, boolean preferHousingWood) {
@@ -372,6 +389,20 @@ public final class ConstructionCrew {
         });
         long now = level.getGameTime();
         state.feedback.entrySet().removeIf(entry -> ConstructionCrewRules.feedbackDue(entry.getValue(), now));
+    }
+
+    /** 地块退出使用，归还这座城的施工与采集工人。 */
+    public static void releaseCity(MinecraftServer server, int cityId) {
+        ServerState state = STATES.get(server);
+        if (state == null) return;
+        state.workers.entrySet().removeIf(entry -> {
+            if (entry.getKey().cityId != cityId) return false;
+            entry.getValue().worker.clearConstructionDestination();
+            return true;
+        });
+        GatherState gather = state.gather.remove(cityId);
+        if (gather != null && gather.trip != null) gather.trip.release();
+        state.lastBuilder.remove(cityId);
     }
 
     /** 重开对局时会复用城市编号，旧层的工人和采集节拍一并丢弃。 */

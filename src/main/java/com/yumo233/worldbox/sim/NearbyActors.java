@@ -8,12 +8,21 @@ import java.util.Map;
 public final class NearbyActors {
     private static final double RESIDENT_RETURN_STEP = 2;
 
+    private final TrialLifeState life;
     private final Map<Integer, Body> residents = new HashMap<>();
     private final Map<Integer, Body> creatures = new HashMap<>();
     private final Map<Integer, Double> reach = new HashMap<>();
     private long generation;
     private long residentSampleVersion;
     private long creaturePositionVersion;
+
+    public NearbyActors() { this(null); }
+
+    public NearbyActors(TrialLifeState life) { this.life = life; }
+
+    private TrialLifeState.RefugeJourney refuge(City city) {
+        return life == null || city == null ? null : life.refuge(city.id);
+    }
 
     public long generation() { return generation; }
     public long residentSampleVersion() { return residentSampleVersion; }
@@ -30,6 +39,7 @@ public final class NearbyActors {
         float yaw;
         SimControl.Point goal;
         ResidentActivity residentActivity = ResidentActivity.UNKNOWN;
+        boolean itinerary;
 
         Body(Object source) { this.source = source; }
 
@@ -76,6 +86,42 @@ public final class NearbyActors {
         return true;
     }
 
+    /** 推进没有实体真身的居民；激活实体仍有位置写权限。 */
+    public boolean moveUnobservedResident(City city, Resident resident, double x, double feet, double z,
+                                          ResidentActivity activity) {
+        if (resident.cityId != city.id || !Double.isFinite(x) || !Double.isFinite(z)) return false;
+        Body body = residents.get(resident.id);
+        if (body != null && body.source == resident && body.owner != 0) return false;
+        if (body == null || body.source != resident) {
+            body = new Body(resident);
+            residents.put(resident.id, body);
+        }
+        if (body.x != x || body.z != z) body.yaw = (float) Math.toDegrees(Math.atan2(body.x - x, z - body.z));
+        body.x = x;
+        body.z = z;
+        body.feet = feet;
+        body.residentActivity = activity;
+        body.itinerary = true;
+        expand(city, body);
+        invalidateResidentSample();
+        return true;
+    }
+
+    /** 读档时从在途账恢复脚位，供地图取样和随后激活的真身共用。 */
+    public void restoreHuntCarrier(City city, Resident resident, CivicFood.HuntCargo cargo) {
+        if (city == null || resident == null || cargo.owner() != city.polityId || cargo.worker() != resident.id
+                || !Double.isFinite(cargo.lastY())) return;
+        moveUnobservedResident(city, resident, cargo.lastX(), cargo.lastY(), cargo.lastZ(), ResidentActivity.CARRYING);
+    }
+
+    public void finishUnobservedMovement(Resident resident) {
+        Body body = residents.get(resident.id);
+        if (body != null && body.source == resident && body.itinerary) {
+            body.itinerary = false;
+            invalidateResidentSample();
+        }
+    }
+
     private void expand(City city, Body body) {
         double limit = residentReach(city);
         double dx = body.x - city.x, dz = body.z - city.z;
@@ -97,12 +143,16 @@ public final class NearbyActors {
     }
 
     public double residentX(City city, Resident resident) {
+        var journey = refuge(city);
+        if (journey != null) return ResidentPlacement.x(city.id, resident.id, journey.currentX() + 0.5, city.territoryRadius());
         Body body = residents.get(resident.id);
         return body != null && body.source == resident ? body.x
                 : ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius());
     }
 
     public double residentZ(City city, Resident resident) {
+        var journey = refuge(city);
+        if (journey != null) return ResidentPlacement.z(city.id, resident.id, journey.currentZ() + 0.5, city.territoryRadius());
         Body body = residents.get(resident.id);
         return body != null && body.source == resident ? body.z
                 : ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
@@ -110,7 +160,7 @@ public final class NearbyActors {
 
     /** 只在原地交接时沿用脚底高度。移动过的远景居民须重新找地面。 */
     public double residentFeet(Resident resident) {
-        if (resident == null) return Double.NaN;
+        if (resident == null || life != null && life.refuge(resident.cityId) != null) return Double.NaN;
         Body body = residents.get(resident.id);
         return body != null && body.source == resident ? body.feet : Double.NaN;
     }
@@ -129,9 +179,10 @@ public final class NearbyActors {
     }
 
     public ResidentActivity residentActivity(City city, Resident resident) {
+        if (refuge(city) != null) return ResidentActivity.GOING_HOME;
         Body body = residents.get(resident.id);
         if (body == null || body.source != resident || city == null) return ResidentActivity.RESTING;
-        if (body.owner != 0) return body.residentActivity;
+        if (body.owner != 0 || body.itinerary) return body.residentActivity;
         return distanceToResidentAnchor(city, resident, body) > RESIDENT_RETURN_STEP
                 ? ResidentActivity.GOING_HOME : ResidentActivity.RESTING;
     }
@@ -160,7 +211,7 @@ public final class NearbyActors {
             if (city == null || sim.resident(r.id) != r) return true;
             var cargo = sim.civic().huntCargo(city.id);
             boolean carryingHunt = cargo != null && cargo.owner() == city.polityId && cargo.worker() == r.id;
-            if (body.owner == 0 && sim.civic().worker(r.id) == null && !carryingHunt) {
+            if (body.owner == 0 && !body.itinerary && sim.civic().worker(r.id) == null && !carryingHunt) {
                 double dx = ResidentPlacement.x(city.id, r.id, city.x, city.territoryRadius()) - body.x;
                 double dz = ResidentPlacement.z(city.id, r.id, city.z, city.territoryRadius()) - body.z;
                 double distance = Math.hypot(dx, dz);

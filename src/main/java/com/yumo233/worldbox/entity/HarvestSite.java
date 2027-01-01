@@ -62,6 +62,7 @@ public final class HarvestSite {
     private static final int MAX_LOGS = 96;
     private static final int QUARRY_COOLDOWN = 120;
     private static final int QUARRY_STONE = 4;
+    private static final int MAX_SHALLOW_ROCK_DEPTH = 4;
     private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 
     private HarvestSite() {}
@@ -218,12 +219,17 @@ public final class HarvestSite {
     }
 
     static int removeLogs(ServerLevel level, List<BlockPos> logs) {
+        return removeLogs(level, logs, ignored -> {});
+    }
+
+    static int removeLogs(ServerLevel level, List<BlockPos> logs, java.util.function.Consumer<BlockPos> removed) {
         Set<ChunkPos> changed = new HashSet<>();
         int count = 0;
         // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
         for (int i = logs.size() - 1; i >= 0; i--) {
             BlockPos log = logs.get(i);
             if (level.removeBlock(log, false)) {
+                removed.accept(log);
                 changed.add(new ChunkPos(log));
                 count++;
             }
@@ -407,6 +413,52 @@ public final class HarvestSite {
         return 1;
     }
 
+    /** 只移除表土以下的原岩，地表高度和覆盖层保留。 */
+    static int removeShallowRock(ServerLevel level, BlockPos pos, BlockState expected) {
+        return stone(expected) && state(level, pos) == expected && level.removeBlock(pos, false) ? 1 : 0;
+    }
+
+    static BlockPos shallowRock(Survey survey, BlockPos surface) {
+        var level = survey.level;
+        if (!inside(level, surface) || !isAir(state(level, surface.above()))
+                || !quarryCover(state(level, surface))) return null;
+        for (int depth = 1; depth <= MAX_SHALLOW_ROCK_DEPTH; depth++) {
+            BlockPos pos = surface.below(depth);
+            BlockState block = state(level, pos);
+            if (stone(block)) return pos;
+            if (!quarryCover(block)) return null;
+        }
+        return null;
+    }
+
+    /** 最下方留连续岩底。四周留实心隔壁，采空格不接通地表、洞穴或水体。 */
+    static boolean safeShallowRock(Survey survey, BlockPos rock, BlockPos surface, Predicate<BlockPos> open) {
+        var level = survey.level;
+        if (!inside(level, rock.below()) || !stone(state(level, rock.below()))
+                || !neighborsLoaded(level, rock)) return false;
+        for (BlockPos column : BlockPos.betweenClosed(surface.offset(-1, 0, -1), surface.offset(1, 0, 1))) {
+            if (!open.test(column) || !survey.clearOfStructures(column)) return false;
+        }
+        for (BlockPos pos : BlockPos.betweenClosed(rock.offset(-1, -1, -1), surface.offset(1, 2, 1))) {
+            if (!inside(level, pos) || !survey.clearOfPlans(pos)) return false;
+            BlockState block = state(level, pos);
+            if (block == null || !block.getFluidState().isEmpty()) return false;
+            if (pos.getY() <= rock.getY() + 1) {
+                if (!(stone(block) || quarryCover(block)) || !block.isFaceSturdy(level, pos, Direction.UP)) {
+                    return false;
+                }
+            } else if (!(isAir(block) || stone(block) || quarryCover(block) || block.canBeReplaced())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean quarryCover(BlockState block) {
+        return soil(block) || block != null && (block.is(Blocks.SAND) || block.is(Blocks.SANDSTONE)
+                || block.is(Blocks.SNOW_BLOCK));
+    }
+
     static boolean looseRock(Survey survey, BlockPos pos) {
         if (!exposedRock(survey, pos) || !stone(state(survey.level, pos.below()))) return false;
         // 至少一侧与采后地面齐平，确保采后这格连向已有低地。
@@ -516,6 +568,7 @@ public final class HarvestSite {
         final Ledger ledger;
         private final SimView sim;
         private final int excludingJobId;
+        private final CityLayout.Plan ownPlan;
         final List<CityLayout.Plan> foreignPlans = new ArrayList<>();
         final List<BlockPos> mines = new ArrayList<>();
 
@@ -533,6 +586,7 @@ public final class HarvestSite {
             this.sim = sim;
             this.excludingJobId = excludingJobId;
             this.ledger = Ledger.get(level);
+            this.ownPlan = CityBuilder.planOf(level.getServer(), city.id);
             if (sim != null) {
                 for (City neighbor : sim.cities()) {
                     if (neighbor.id != city.id) addPlan(neighbor);
@@ -543,7 +597,7 @@ public final class HarvestSite {
 
         private void addPlan(City neighbor) {
             if (Math.max(Math.abs(neighbor.x - city.x), Math.abs(neighbor.z - city.z)) > SEARCH_RADIUS * 3) return;
-            CityLayout.Plan plan = CityBuilder.planOf(level.getServer(), neighbor.id);
+            CityLayout.Plan plan = neighbor.id == city.id ? ownPlan : CityBuilder.planOf(level.getServer(), neighbor.id);
             if (plan == null) return;
             if (neighbor.id != city.id) {
                 foreignPlans.add(plan);
@@ -566,6 +620,30 @@ public final class HarvestSite {
                 if (planned != null && !planned.isAir()) return false;
             }
             return true;
+        }
+
+        private boolean clearOfPlans(BlockPos pos) {
+            if (!unclaimed(pos) || ownPlan != null && ownPlan.at(pos.getX(), pos.getY(), pos.getZ()) != null) return false;
+            for (CityLayout.Plan plan : foreignPlans) {
+                if (plan.at(pos.getX(), pos.getY(), pos.getZ()) != null) return false;
+            }
+            return true;
+        }
+
+        private boolean clearOfStructures(BlockPos column) {
+            if (containsStructure(ownPlan, column)) return false;
+            return foreignPlans.stream().noneMatch(plan -> containsStructure(plan, column));
+        }
+
+        private static boolean containsStructure(CityLayout.Plan plan, BlockPos column) {
+            if (plan == null) return false;
+            return plan.houses().stream().anyMatch(house -> inFootprint(column, house.minX(), house.maxX(), house.minZ(), house.maxZ()))
+                    || plan.farmSlots().stream().anyMatch(farm -> inFootprint(column, farm.minX(), farm.maxX(), farm.minZ(), farm.maxZ()))
+                    || plan.annexes().stream().anyMatch(annex -> inFootprint(column, annex.minX(), annex.maxX(), annex.minZ(), annex.maxZ()));
+        }
+
+        private static boolean inFootprint(BlockPos pos, int minX, int maxX, int minZ, int maxZ) {
+            return pos.getX() >= minX && pos.getX() <= maxX && pos.getZ() >= minZ && pos.getZ() <= maxZ;
         }
 
         boolean safeToChange(BlockPos pos) {

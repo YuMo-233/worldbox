@@ -151,8 +151,8 @@ public class CityPolicyGameTest {
         sim.setCityPolicy(city, CityPolicy.MUSTER);
 
         com.yumo233.worldbox.sim.SimStateRecord state = sim.currentState();
-        check(state.dataVersion == com.yumo233.worldbox.sim.SimStateRecord.DATA_VERSION,
-                "存档版本应是 " + com.yumo233.worldbox.sim.SimStateRecord.DATA_VERSION + "，实际 " + state.dataVersion);
+        check(state.dataVersion == com.yumo233.worldbox.sim.SimStateRecord.SANDBOX_VERSION,
+                "普通沙盘应保持原版存档格式，实际版本 " + state.dataVersion);
         check("muster".equals(state.cities.get(0).policyId()),
                 "存出去的政策词应是 muster，实际 " + state.cities.get(0).policyId());
 

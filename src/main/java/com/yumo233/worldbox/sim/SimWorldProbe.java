@@ -19,6 +19,11 @@ public interface SimWorldProbe {
     /** 这一列（世界方块坐标 x,z）地表附近的环境危害种类。 */
     SimHazardRules.Kind hazardAt(int blockX, int blockZ);
 
+    /** 居民踩到炉火会受伤，但炉火本身不构成城市火灾。 */
+    default SimHazardRules.Kind settlementHazardAt(int x, int z) {
+        return hazardAt(x, z);
+    }
+
     /** 这一列地表高度（格）；用于悬崖落差判定。没有世界时返回 0。 */
     default int surfaceY(int blockX, int blockZ) {
         return 0;

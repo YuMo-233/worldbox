@@ -3,8 +3,7 @@ package com.yumo233.worldbox.sim;
 /** 城市粮食保护基于真实日账，同一模拟日内重复检查不会推进恢复计数。 */
 public final class CivicFood {
     private static final int ENTER_DAYS = 2;
-    private static final int RECOVERY_RESERVE_DAYS = 4;
-    private static final int RECOVERY_DAYS = 3;
+    private static final int RECOVERY_RESERVE_DAYS = 2;
 
     private CivicFood() {}
 
@@ -21,7 +20,7 @@ public final class CivicFood {
                 * SimRules.foodConsumptionMultiplier(city.policy));
     }
 
-    public static boolean conserve(SimControl sim, City city, boolean wasConserving) {
+    public static boolean conserve(SimControl sim, City city, boolean wasConserving, int harvestCycleDays) {
         int need = dailyNeed(city);
         if (city.food < (long) ENTER_DAYS * need) return true;
         if (!wasConserving || city.population <= 0) return false;
@@ -30,16 +29,16 @@ public final class CivicFood {
         for (CityTrend trend : sim.cityTrends(city.polityId)) {
             if (trend.cityId() != city.id) continue;
             var days = trend.days();
-            if (days.size() < RECOVERY_DAYS) return true;
-            // 成熟和收货可能跨日。每天都要有储备，产耗按完整观察期计算。
+            if (days.size() < harvestCycleDays) return true;
+            // 收成分批入库。每一天都要有余粮，产耗按完整生长周期核对。
             long balance = 0;
-            for (int offset = 0; offset < RECOVERY_DAYS; offset++) {
+            for (int offset = 0; offset < harvestCycleDays; offset++) {
                 var day = days.get(days.size() - 1 - offset);
                 int consumed = Math.max(need, day.foodConsumed());
                 if (day.day() != sim.day() - offset
                         || day.causes().contains(CityTrend.Cause.OWNERSHIP_CHANGED)
                         || day.population() <= 0
-                        || day.food() < (long) RECOVERY_RESERVE_DAYS * consumed) return true;
+                        || day.food() < consumed) return true;
                 balance += (long) day.foodProduced() - consumed;
             }
             return balance < 0;

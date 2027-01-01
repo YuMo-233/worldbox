@@ -59,7 +59,13 @@ public final class ResidentWorksitesGameTest {
                 helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent) == 0, "幼苗不能产粮");
                 helper.assertTrue(wheat.getAge(level.getBlockState(crop)) == day * 2, "每天推进两级苗龄");
             }
-            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent) == 6, "第四天收成");
+            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent, false) == 0
+                    && wheat.isMaxAge(level.getBlockState(crop)), "第四天日结只让小麦成熟");
+            helper.assertTrue(FarmProduction.reap(level, crop) == 6 && level.getBlockState(crop).isAir(),
+                    "实体收麦取得六份粮和一个可核对的来源格");
+            helper.assertTrue(FarmProduction.growAndHarvest(level, crop, canalPresent, false) == 0
+                    && FarmProduction.reap(level, crop) == 0, "同一格日结与实体收麦都不能重复入账");
+            helper.assertTrue(FarmProduction.plant(level, field, crop), "采过的空田重新播下新麦");
             level.setBlock(canal, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
             helper.assertTrue(FarmProduction.waterPresent(level, water), "填渠后天然水源仍存在");
             boolean blockedCanal = FarmProduction.hasCanalWater(level, field, crop.getX(), canal.getZ());

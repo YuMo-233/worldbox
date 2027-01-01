@@ -1,12 +1,17 @@
 package com.yumo233.worldbox.advisor;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameState;
 import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
@@ -37,9 +42,8 @@ import net.minecraft.server.level.ServerPlayer;
  * {@link SimControl#orderArmy(int, int)}、发信走
  * {@link SimControl#sendMail(int, int, MailType, String)}。</p>
  *
- * <p><b>宣战 / 背叛、调兵、改城策、开拓和长线计划</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
- * 那个标记只有计划卡片点了「就这么干」之后才由客户端补上。所以「确认前不生效」是服务端保证的，
- * 不是靠界面自觉（Item 495 把调兵 / 改城策也纳入这套闸门）。</p>
+ * <p>试玩中的确认操作由服务端暂存。确认包只带一次性票号，执行参数取自暂存时的原始命令。
+ * 普通沙盘及内部的计划回调继续使用已有的命令参数格式。</p>
  */
 public final class AiActionService {
 
@@ -71,29 +75,45 @@ public final class AiActionService {
 
     private AiActionService() {}
 
-    // 按连接隔离去重。只保存最近的回执，断线后玩家对象可释放。
-    private static final java.util.Map<ServerPlayer, java.util.LinkedHashMap<Integer, AiActionResultPayload>> RELIEF_RESULTS =
-            new java.util.WeakHashMap<>();
+    public static final String PREPARE_ORDER = "prepare_order_v1";
+    public static final String CONFIRM_ORDER = "confirm_order_v1";
+    public static final String CANCEL_ORDER = "cancel_order_v1";
+    static final String CANCEL_SCHEDULED = "cancel_scheduled_v1";
+    public static final String DIRECT_ORDER = "direct_order_v1";
 
-    private static AiActionResultPayload relief(MinecraftServer server, ServerPlayer player, SimControl sim,
-                                                int polityId, AiActionPayload payload) {
-        var recent = RELIEF_RESULTS.computeIfAbsent(player, ignored -> new java.util.LinkedHashMap<>());
-        int id = payload.actionId();
-        if (recent.containsKey(id)) return recent.get(id);
-        AiActionResultPayload result;
-        try {
-            var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
-            String text = CivicOrders.KIND.equals(payload.kind())
-                    ? CivicOrders.run(level, sim, polityId, GameService.round(server), payload.args())
-                    : ReliefOrders.run(level, sim, polityId, GameService.round(server), payload.args());
-            int limit = AiActionResultPayload.MAX_MESSAGE_CHARS;
-            result = new AiActionResultPayload(id, true, text.length() <= limit ? text : text.substring(0, limit - 1) + "…");
-        } catch (IllegalArgumentException ex) {
-            result = fail(id, ex.getMessage());
+    private static final int MAX_ORDER_ARGS = 66;
+    private static final Map<Object, GuardScope> ORDER_SCOPES = new WeakHashMap<>();
+
+    private record GuardScope(GameState game, SimControl sim, int round, int owner, OrderGuard guard) {}
+
+    /** 试玩中这些写入必须用服务端票据。 */
+    public static boolean requiresTicket(String kind) {
+        return switch (kind) {
+            case KIND_SET_CITY_POLICY, KIND_DEVELOP_REALM, KIND_ORDER_ARMY, KIND_POLITY_ATTACK,
+                    KIND_SEND_MAIL, KIND_RESPOND_MAIL, KIND_SETTLE, KIND_FIELD_DISPATCH, KIND_FIELD_RECALL,
+                    KIND_PLAN, PlayerGoals.ACTION -> true;
+            default -> false;
+        };
+    }
+
+    private static Object connectionKey(ServerPlayer player) {
+        // The listener survives respawn but is unique to this connection. The fallback covers detached tests.
+        return player.connection == null ? player : player.connection;
+    }
+
+    private static synchronized void invalidateGuard(ServerPlayer player) {
+        ORDER_SCOPES.remove(connectionKey(player));
+    }
+
+    private static synchronized OrderGuard guard(ServerPlayer player, GameState game, SimControl sim, int round, int owner) {
+        Object connection = connectionKey(player);
+        GuardScope current = ORDER_SCOPES.get(connection);
+        if (current == null || current.game() != game || current.sim() != sim
+                || current.round() != round || current.owner() != owner) {
+            current = new GuardScope(game, sim, round, owner, new OrderGuard());
+            ORDER_SCOPES.put(connection, current);
         }
-        recent.put(id, result);
-        if (recent.size() > 64) recent.pollFirstEntry();
-        return result;
+        return current.guard();
     }
 
     /**
@@ -104,7 +124,12 @@ public final class AiActionService {
         try {
             SimControl sim = SimHost.peek(server);
             if (sim == null) {
+                invalidateGuard(player);
                 return fail(actionId, "沙盘还没起来");
+            }
+            if (GameService.isTrial(server) && server.getPlayerList().getPlayer(player.getUUID()) != player) {
+                invalidateGuard(player);
+                return fail(actionId, "玩家连接已变化，请重新下令。");
             }
             return handle(server, player, sim, payload);
         } catch (IllegalArgumentException e) {
@@ -118,38 +143,164 @@ public final class AiActionService {
      * 同上，但沙盘由调用方给 —— GameTest 用它拿一台不起服务器的 {@link MinecraftServer}
      * 验「对局没在跑就拒」，不用为了三行校验去把沙盘真起起来。
      */
-    public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, SimControl ctl,
+    public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, SimControl sim,
             AiActionPayload payload) {
-        SimControl sim = ctl;
         int actionId = payload.actionId();
         try {
-            if (GameService.state(server).phase() != GamePhase.RUNNING) {
-                return fail(actionId, "对局不在进行中（现在是 "
-                        + GameService.state(server).phase() + "），臣不能动手");
+            GameState game = GameService.state(server);
+            if (game.phase() != GamePhase.RUNNING) {
+                invalidateGuard(player);
+                return fail(actionId, "对局不在进行中（现在是 " + game.phase() + "），臣不能动手");
             }
-            if (GameService.isTrial(server) && !GameService.trialCommander(player)) {
+            boolean trial = GameService.isTrial(server);
+            if (trial && !GameService.trialCommander(player)) {
+                invalidateGuard(player);
                 return fail(actionId, "只有本局参战者可以下令");
             }
-            int polityId = sim.playerPolityId(player.getUUID().toString());
-            if (polityId <= 0 || sim.polity(polityId) == null) {
+            int owner = polityOf(sim, player);
+            if (owner <= 0) {
+                invalidateGuard(player);
                 return fail(actionId, "陛下还没有王国，臣没法替陛下下令");
             }
-            if (!withinRateLimit(server)) {
-                return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
+            int round = game.round();
+            UUID playerId = player.getUUID();
+            if (trial && sim.ending() != null) {
+                invalidateGuard(player);
+                return fail(actionId, "本局已结束，请重新下令。");
             }
-            if (ReliefOrders.KIND.equals(payload.kind()) || CivicOrders.KIND.equals(payload.kind()))
-                return relief(server, player, sim, polityId, payload);
-            if (PlayerGoals.ACTION.equals(payload.kind())) {
-                var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
-                String response = PlayerGoals.run(level, sim, polityId, GameService.round(server), payload.args());
-                return ok(actionId, response);
+            if (!trial && (isOrderEnvelope(payload.kind()) || CivicOrders.KIND.equals(payload.kind())
+                    || CivicOrders.STRUCTURED_KIND.equals(payload.kind()))) {
+                return fail(actionId, "这类安排仅用于试玩对局。");
             }
-            return apply(sim, polityId, player.getUUID(), payload, GameService.round(server));
+            if (trial) {
+                OrderGuard guard = guard(player, game, sim, round, owner);
+                return guard.once(payload, () -> guardedAction(server, sim, playerId, owner, round, guard, payload));
+            }
+            if (!withinRateLimit(server)) return rateLimited(actionId);
+            return execute(server, sim, playerId, owner, round, payload);
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         } catch (RuntimeException e) {
             return fail(actionId, "执行出错：" + e);
         }
+    }
+
+    private static AiActionResultPayload guardedAction(MinecraftServer server, SimControl sim, UUID playerId,
+            int owner, int round, OrderGuard guard, AiActionPayload request) {
+        int id = request.actionId();
+        var args = request.args();
+        var kind = request.kind();
+        long tick = server.getTickCount();
+        try {
+            if (CANCEL_ORDER.equals(kind) || CONFIRM_ORDER.equals(kind)) {
+                if (args.size() != 1) return fail(id, "缺少确认单编号。");
+                String token = args.getFirst();
+                if (CANCEL_ORDER.equals(kind)) return guard.cancel(id, token, tick);
+                if (!withinRateLimit(server)) return rateLimited(id);
+                return guard.confirm(id, token, tick, order -> execute(server, sim, playerId, owner, round,
+                        withServerConfirmation(order)));
+            }
+            if (!withinRateLimit(server)) return rateLimited(id);
+            if (CANCEL_SCHEDULED.equals(kind)) {
+                if (!args.equals(List.of(Integer.toString(round), Integer.toString(owner)))) {
+                    return fail(id, "本局或王国已变化，未撤回定时命令。");
+                }
+                var result = PendingOrders.cancelLatest(sim, playerId, owner);
+                return new AiActionResultPayload(id, result.ok(), result.message());
+            }
+            if (PREPARE_ORDER.equals(kind) || DIRECT_ORDER.equals(kind)) {
+                if (args.size() < 3 || args.size() > MAX_ORDER_ARGS + 3
+                        || !args.get(0).equals(Integer.toString(round))
+                        || !args.get(1).equals(Integer.toString(owner))) {
+                    return fail(id, "对局或王国已变化，请重新下令。");
+                }
+                var order = new AiActionPayload(id, args.get(2), args.subList(3, args.size()));
+                if (PREPARE_ORDER.equals(kind)) {
+                    if (!requiresTicket(order.kind())) return fail(id, "该指令无需确认单。");
+                    return guard.prepare(order, tick, orderWitness(sim, owner, round, order));
+                }
+                if (requiresTicket(order.kind())) return fail(id, "请先生成确认单，再确认执行。");
+                if (!isCivic(order.kind()) && !isReadOnly(order.kind())) return fail(id, "不认识的动作。");
+                return execute(server, sim, playerId, owner, round, order);
+            }
+            if (requiresTicket(kind)) return fail(id, "请先生成确认单，再确认执行。");
+            return execute(server, sim, playerId, owner, round, request);
+        } catch (IllegalArgumentException e) {
+            return fail(id, e.getMessage());
+        } catch (RuntimeException e) {
+            return fail(id, "执行出错：" + e);
+        }
+    }
+
+    private record PlanPart(String kind, List<String> args) {}
+
+    private static BooleanSupplier orderWitness(SimControl sim, int owner, int round, AiActionPayload order) {
+        var args = order.args();
+        if (KIND_PLAN.equals(order.kind())) {
+            Plans.Start plan = Plans.decodePayload(args);
+            var seen = new HashSet<PlanPart>();
+            for (var step : plan.steps()) {
+                if (!seen.add(new PlanPart(step.kind(), Plans.withoutConfirmation(step.args())))) {
+                    throw new IllegalArgumentException("计划中有重复的子指令，请整理后重新下令。");
+                }
+            }
+        }
+        if (!KIND_ORDER_ARMY.equals(order.kind())) return () -> true;
+        if (PendingOrders.peekCondition(args) != null) args = PendingOrders.argsWithoutCondition(args);
+        var directive = ArmyDirective.parse(sim, owner, ReliefWatch.verify(args, sim, owner, round));
+        var army = sim.army(directive.armyId());
+        int home = army.homeCityId;
+        int target = army.targetCityId;
+        boolean marching = army.marching;
+        return () -> {
+            var current = sim.army(directive.armyId());
+            return current != null && current.homeCityId == home && current.targetCityId == target
+                    && current.marching == marching && directive.problem(sim, owner) == null;
+        };
+    }
+
+    private static boolean isOrderEnvelope(String kind) {
+        return PREPARE_ORDER.equals(kind) || CONFIRM_ORDER.equals(kind) || CANCEL_ORDER.equals(kind)
+                || DIRECT_ORDER.equals(kind) || CANCEL_SCHEDULED.equals(kind);
+    }
+
+    private static boolean isCivic(String kind) {
+        return CivicOrders.KIND.equals(kind) || CivicOrders.STRUCTURED_KIND.equals(kind) || ReliefOrders.KIND.equals(kind);
+    }
+
+    private static boolean isReadOnly(String kind) {
+        return QUERY_WOODLAND.equals(kind) || KIND_FIELD_REPORT.equals(kind);
+    }
+
+    private static AiActionPayload withServerConfirmation(AiActionPayload order) {
+        if (KIND_DEVELOP_REALM.equals(order.kind())) return order;
+        var confirmed = new ArrayList<>(order.args());
+        confirmed.add(CONFIRMED);
+        return new AiActionPayload(order.actionId(), order.kind(), confirmed);
+    }
+
+    private static AiActionResultPayload execute(MinecraftServer server, SimControl sim, UUID playerId,
+            int owner, int round, AiActionPayload payload) {
+        String kind = payload.kind();
+        if (isCivic(kind) || PlayerGoals.ACTION.equals(kind)) {
+            var level = server.getLevel(com.yumo233.worldbox.sandbox.SandboxDimension.KEY);
+            if (CivicOrders.STRUCTURED_KIND.equals(kind)) {
+                var result = CivicOrders.runStructured(level, sim, owner, round, payload.args());
+                return new AiActionResultPayload(payload.actionId(), result.accepted(), result.message());
+            }
+            String text = switch (kind) {
+                case CivicOrders.KIND -> CivicOrders.run(level, sim, owner, round, payload.args());
+                case ReliefOrders.KIND -> ReliefOrders.run(level, sim, owner, round, payload.args());
+                case PlayerGoals.ACTION -> PlayerGoals.run(level, sim, owner, round, payload.args());
+                default -> throw new IllegalArgumentException("不认识的民生行动。");
+            };
+            return ok(payload.actionId(), text);
+        }
+        return apply(sim, owner, playerId, payload, round);
+    }
+
+    private static AiActionResultPayload rateLimited(int actionId) {
+        return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
     }
 
     /**

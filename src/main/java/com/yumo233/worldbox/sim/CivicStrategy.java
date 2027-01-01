@@ -4,18 +4,18 @@ import java.util.Set;
 
 /** 只选择下一步经营行动，现场可行性与工单写入由服务端负责。 */
 public final class CivicStrategy {
-    public enum Action { HARVEST, HUNT, SOW, EXPAND, WOOD, COAL, IRON }
+    public enum Action { HARVEST, HUNT, SOW, EXPAND, WOOD, STONE, COAL, IRON }
 
     public static final int MAX_FARM_JOBS = 6;
-    private static final int WOOD_RESERVE = 16;
     private static final int ORE_RESERVE = 6;
 
     private CivicStrategy() {}
 
     public record Goals(int food, int dailyNeed, long returningFood, boolean conserve, boolean relief,
-                        boolean industry, int wood, int coal, int iron, int researchOrePairs) {
+                        boolean industry, boolean needsWood, boolean needsStone,
+                        int coal, int iron, int researchOrePairs) {
         private long projectedFood() {
-            return food + returningFood;
+            return Math.max(0, food) + returningFood;
         }
 
         public boolean urgentFood() {
@@ -23,9 +23,7 @@ public final class CivicStrategy {
         }
 
         public int farmLimit() {
-            if (urgentFood()) return MAX_FARM_JOBS;
-            if (conserve || relief || projectedFood() < 3L * dailyNeed) return 3;
-            return 1;
+            return urgentFood() || conserve || relief ? MAX_FARM_JOBS : 3;
         }
 
         /**
@@ -34,21 +32,18 @@ public final class CivicStrategy {
          */
         public Action nextAction(Set<Action> available, boolean harvestInProgress) {
             long reserve = projectedFood();
-            if (available.contains(Action.HARVEST) && (urgentFood() || conserve || reserve < 6L * dailyNeed)) {
-                return Action.HARVEST;
-            }
+            if (available.contains(Action.HARVEST)) return Action.HARVEST;
             if (available.contains(Action.HUNT)
                     && (reserve < dailyNeed || !harvestInProgress && reserve < 2L * dailyNeed)) {
                 return Action.HUNT;
             }
             if (available.contains(Action.SOW)) return Action.SOW;
-            if (available.contains(Action.EXPAND)
-                    && (urgentFood() || conserve || relief || reserve < 4L * dailyNeed)) {
-                return Action.EXPAND;
-            }
-            if (conserve || urgentFood() || food < 3L * dailyNeed) return null;
+            if (available.contains(Action.EXPAND)) return Action.EXPAND;
+            // 首田和住宅都需要实物建材。能开工的备料无需等粮仓完全恢复。
+            if (needsWood && available.contains(Action.WOOD)) return Action.WOOD;
+            if (needsStone && available.contains(Action.STONE)) return Action.STONE;
 
-            if (industry && researchOrePairs > 0) {
+            if (industry && researchOrePairs > 0 && food >= 2L * dailyNeed) {
                 int target = Math.min(ORE_RESERVE, researchOrePairs);
                 // 优先补齐当前缺的一种。若两种都无库存，先采现场能确认的那种。
                 boolean canCoal = coal < target && (iron > 0 || coal == 0) && available.contains(Action.COAL);
@@ -56,7 +51,7 @@ public final class CivicStrategy {
                 if (canCoal && (!canIron || coal <= iron)) return Action.COAL;
                 if (canIron) return Action.IRON;
             }
-            return wood < WOOD_RESERVE && available.contains(Action.WOOD) ? Action.WOOD : null;
+            return null;
         }
     }
 

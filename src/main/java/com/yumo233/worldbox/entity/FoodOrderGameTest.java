@@ -37,6 +37,7 @@ public final class FoodOrderGameTest {
     private static void checkHunt(GameTestHelper helper, ServerLevel level, BlockPos origin, Runnable releaseChunk) {
         var sim = new SandboxSim(56L, 512);
         sim.setTrialFrontier(true);
+        sim.setSpeed(1);
         int polityId = sim.foundPolity("猎场王国", 0xff4488ff);
         City city = sim.city(sim.foundCityForce(polityId, origin.getX(), origin.getZ(), 20, "猎场"));
         city.food = 0;
@@ -80,6 +81,7 @@ public final class FoodOrderGameTest {
                     "实际派猎时只确认派出");
             helper.assertTrue(FoodOrder.report(sim, city).contains("还在打猎"), "出猎后尚未入库");
             // 单独的模拟账不挂到全局服务器。推进瞄准，再由后续游戏刻执行原版返程导航。
+            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
             hunter.behaviourGoal().decide(level, sim, level.getGameTime() + 12);
             helper.assertTrue(!sheep.isAlive() && sim.creatureById(source.id) == null
                     && city.food == 0 && town.game == 0 && sim.currentState().deliveries.isEmpty(),
@@ -96,6 +98,7 @@ public final class FoodOrderGameTest {
                                       AbstractResident hunter, Runnable cleanup, int remaining) {
         helper.runAfterDelay(4, () -> {
             try {
+                for (int tick = 0; tick < 4; tick++) sim.pollAdvance();
                 FoodOrder.advanceCargo(level, sim, hunter, true);
                 if (city.food == 0 && remaining > 0) {
                     awaitDelivery(helper, level, sim, city, hunter, cleanup, remaining - 4);

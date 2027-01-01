@@ -36,10 +36,65 @@ public final class ResidentHuntGameTest {
         });
     }
 
+    @GameTest(template = "empty", batch = "resident_hunt_ordinary", timeoutTicks = 80)
+    public static void ordinary_hunt_keeps_immediate_food_and_storage_limit(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = new BlockPos(261, 155, 301);
+        int chunkX = origin.getX() >> 4, chunkZ = origin.getZ() >> 4;
+        boolean forced = level.setChunkForced(chunkX, chunkZ, true);
+        level.getChunk(chunkX, chunkZ);
+        helper.runAfterDelay(8, () -> {
+            var sim = new SandboxSim(56L, 512);
+            int owner = sim.foundPolity("试验王国", 0xff4488ff);
+            City city = sim.city(sim.foundCityForce(owner, origin.getX(), origin.getZ(), 20, "普通猎场"));
+            city.food = 0;
+            var hunter = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+            var resident = sim.residentsOf(city.id).getFirst();
+            hunter.setCityId(city.id);
+            hunter.setResidentId(resident.id);
+            hunter.bindPosition(resident, () -> true, () -> {});
+            hunter.setOutfit(ResidentJob.HUNTER, 1);
+            hunter.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+            hunter.setOnGround(true);
+            var first = new SheepCreature(CreatureEntityTypes.SHEEP_CREATURE.get(), level);
+            var second = new SheepCreature(CreatureEntityTypes.SHEEP_CREATURE.get(), level);
+            BlockPos ground = origin.below();
+            var original = level.getBlockState(ground);
+            try {
+                level.setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
+                helper.assertTrue(level.addFreshEntity(hunter), "普通猎人应进入激活区块");
+                spawn(helper, level, sim, first, origin.east());
+                long now = level.getGameTime();
+                var hunt = startHunt(level, hunter, sim, city, now);
+                hunt.advance(level, sim, now);
+                hunt.advance(level, sim, now + 12);
+                helper.assertTrue(!first.isAlive() && city.food == 1 && sim.civic().huntCargo(city.id) == null,
+                        "普通沙盘击杀真羊直接入库一份");
+
+                int full = city.population * com.yumo233.worldbox.sim.SimRules.FOOD_STORE_MAX_DAYS;
+                city.food = full;
+                spawn(helper, level, sim, second, origin.east());
+                hunt = startHunt(level, hunter, sim, city, now + 20);
+                hunt.advance(level, sim, now + 20);
+                hunt.advance(level, sim, now + 32);
+                helper.assertTrue(!second.isAlive() && city.food == full && sim.civic().huntCargo(city.id) == null,
+                        "普通沙盘满仓后击杀仍不超过库存上限");
+            } finally {
+                hunter.discard();
+                first.discard();
+                second.discard();
+                level.setBlockAndUpdate(ground, original);
+                if (forced) level.setChunkForced(chunkX, chunkZ, false);
+            }
+            helper.succeed();
+        });
+    }
+
     private static void checkHunt(GameTestHelper helper, BlockPos origin) {
         var level = helper.getLevel();
         var sim = new SandboxSim(56L, 512);
         sim.setTrialFrontier(true);
+        sim.setSpeed(1);
         int polityId = sim.foundPolity("试验王国", 0xff4488ff);
         City city = sim.city(sim.foundCityForce(polityId, origin.getX(), origin.getZ(), 20, "试验猎场"));
         city.food = 0;
@@ -65,6 +120,7 @@ public final class ResidentHuntGameTest {
             long now = level.getGameTime();
             ResidentWork noPrey = startHunt(level, hunter, sim, city, now);
             noPrey.advance(level, sim, now);
+            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
             noPrey.advance(level, sim, now + 12);
             helper.assertTrue(wolf.isAlive() && wolf.getHealth() == wolf.getMaxHealth()
                     && sim.creatureById(wolfSource.id) == wolfSource && city.food == 0,
@@ -74,6 +130,7 @@ public final class ResidentHuntGameTest {
             sheep.setInvulnerable(true);
             ResidentWork miss = startHunt(level, hunter, sim, city, now + 20);
             helper.assertTrue(miss.advance(level, sim, now + 20), "发现真身羊后应开始瞄准");
+            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
             miss.advance(level, sim, now + 32);
             helper.assertTrue(sheep.isAlive() && sim.creatureById(sheepSource.id) == sheepSource && city.food == 0,
                     "伤害未命中且羊存活时没有猎获");
@@ -81,6 +138,7 @@ public final class ResidentHuntGameTest {
             sheep.setInvulnerable(false);
             ResidentWork hit = startHunt(level, hunter, sim, city, now + 40);
             helper.assertTrue(hit.advance(level, sim, now + 40) && city.food == 0, "瞄准时没有猎获");
+            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
             helper.assertTrue(!hit.advance(level, sim, now + 52) && !sheep.isAlive()
                     && sim.creatureById(sheepSource.id) == null && city.food == 0
                     && sim.civic().huntCargo(city.id).worker() == hunter.getResidentId(), "击毙羊后只确认猎获在途");
@@ -92,6 +150,7 @@ public final class ResidentHuntGameTest {
             Creature ratSource = spawn(helper, level, sim, rat, origin.east(3));
             ResidentWork smallGame = startHunt(level, hunter, sim, city, now + 60);
             helper.assertTrue(smallGame.advance(level, sim, now + 60), "鼠也可以作为试玩猎物");
+            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
             helper.assertTrue(!smallGame.advance(level, sim, now + 72) && !rat.isAlive()
                     && sim.creatureById(ratSource.id) == null && city.food == 16, "击毙鼠后还未入库");
             helper.assertTrue(FoodOrder.advanceCargo(level, sim, hunter, true) && city.food == 18

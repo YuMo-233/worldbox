@@ -77,7 +77,9 @@ final class CivicIntent {
         if (!relevant(text)) return List.of();
         if (words.length() > 256) return clarify("能把这条命令说短一些吗？");
         String request = POPUP_QUESTION.matcher(text).replaceAll("");
-        if (has(GLOBAL_ASK, request)) return List.of(new Part(Action.ADVICE, words.strip()));
+        if (has(GLOBAL_ASK, request) || RealmDirective.deniesIntent(request)) {
+            return List.of(new Part(Action.ADVICE, words.strip()));
+        }
         if (has(CONDITION, request)) {
             if (has(DISCUSSION, request) && !has(REQUEST, request)) return List.of(new Part(Action.ADVICE, words.strip()));
             return clarify("请说明现在就办哪件事，以及要遵守什么条件？");
@@ -112,6 +114,9 @@ final class CivicIntent {
         String text = POPUP_QUESTION.matcher(compact(original)).replaceAll("");
         String command = text.replaceFirst("^" + POINT_PREFIX + "[,，、]?", "");
         if (!relevant(text)) {
+            if (!parts.isEmpty() && text.matches("不|不是|不对|说错了|我说错了")) {
+                return new Part(Action.CLARIFY, "听到你改口了，请重新说一遍要办的事。");
+            }
             if (text.isBlank() || text.matches("[?？]*|(?:等等|等一下|等会儿|改口|算了|等等我改一下)|(?:.*(?:粮|口粮).*省着点吃.*)")) return null;
             if (has(STOP, text) || has(DISCUSSION, text) && text.matches(".*(?:这样|这么做|行吗|好吗|怎么样|合适吗|可不可以|可以吗).*")) {
                 return new Part(Action.CLARIFY, "你是想先问问，还是现在下令？要办哪件事？");

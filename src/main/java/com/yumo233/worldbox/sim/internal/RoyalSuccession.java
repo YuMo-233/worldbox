@@ -129,6 +129,16 @@ final class RoyalSuccession {
                 .orElse(null);
     }
 
+    /** 王都整城并入本国接收城后，让王位跟随名册中同编号的居民。 */
+    void refugeMerged(SandboxSim sim, Polity polity, City from, City to) {
+        if (polity.capitalCityId != from.id) return;
+        polity.capitalCityId = to.id;
+        Reign reign = reigns.get(polity.id);
+        if (reign == null || reign.vacant()) return;
+        Resident king = sim.resident(reign.holder().id);
+        if (king != null && king.cityId == to.id) reigns.put(polity.id, new Reign(king));
+    }
+
     void cityRetaken(SandboxSim sim, Polity polity, City city, int formerOwner) {
         if (!lostCapitals.remove(polity.id, city.id)) {
             return;
@@ -176,7 +186,8 @@ final class RoyalSuccession {
     }
 
     /** 有替补平民时保留在位国王，同时维持征兵人数。退入新城的旧王编号可能早于当地老兵。 */
-    void preserveIncumbents(SimState state) {
+    void preserveIncumbents(SandboxSim sim) {
+        var state = sim.state;
         for (Polity polity : state.polities.values()) {
             Reign reign = reigns.get(polity.id);
             if (reign == null || reign.vacant() || reign.holder().duty != ResidentDuty.SOLDIER
@@ -186,6 +197,7 @@ final class RoyalSuccession {
             List<Resident> roster = state.residentsByCity.getOrDefault(polity.capitalCityId, List.of());
             if (roster.contains(reign.holder())) {
                 roster.stream().filter(resident -> resident.duty == ResidentDuty.CITIZEN && !resident.childAt(state.day))
+                        .filter(resident -> !sim.usesPhysicalFood() || !sim.roster.carryingSupplies(resident.cityId, resident.id))
                         .min(Comparator.comparingInt(resident -> resident.id)).ifPresent(replacement -> {
                             replacement.duty = ResidentDuty.SOLDIER;
                             replacement.job = com.yumo233.worldbox.sim.ResidentJob.WARRIOR;
@@ -218,7 +230,7 @@ final class RoyalSuccession {
             }
             List<Resident> roster = seat == null ? List.of()
                     : state.residentsByCity.getOrDefault(seat.id, List.of());
-            Resident holder = select(roster, previous, incumbentsAtDayStart);
+            Resident holder = select(sim, roster, previous, incumbentsAtDayStart);
             if (holder == null) {
                 if (previous != null && !previous.vacant()) {
                     emit(sim, polity, seat, SimEvent.KEY_ROYAL_VACANCY,
@@ -240,17 +252,17 @@ final class RoyalSuccession {
         }
     }
 
-    private static Resident select(List<Resident> roster, Reign previous, Set<Integer> incumbentsAtDayStart) {
+    private static Resident select(SandboxSim sim, List<Resident> roster, Reign previous, Set<Integer> incumbentsAtDayStart) {
         Resident incumbent = previous == null || previous.vacant() ? null : previous.holder();
         if (incumbent != null && isNamed(incumbent) && canHoldCourt(incumbent)
-                && roster.contains(incumbent)) {
+                && roster.contains(incumbent) && !delivering(sim, incumbent)) {
             return incumbent;
         }
 
         Resident oldest = null;
         Resident newest = null;
         for (Resident resident : roster) {
-            if (!eligibleHeir(resident, incumbentsAtDayStart)) {
+            if (!eligibleHeir(sim, resident, incumbentsAtDayStart)) {
                 continue;
             }
             if (oldest == null || resident.id < oldest.id) {
@@ -269,7 +281,7 @@ final class RoyalSuccession {
         Resident choice = oldest;
         long distance = midpointTwice - 2L * oldest.id;
         for (Resident resident : roster) {
-            if (!eligibleHeir(resident, incumbentsAtDayStart)) {
+            if (!eligibleHeir(sim, resident, incumbentsAtDayStart)) {
                 continue;
             }
             long candidateDistance = Math.abs(2L * resident.id - midpointTwice);
@@ -281,8 +293,14 @@ final class RoyalSuccession {
         return choice;
     }
 
-    private static boolean eligibleHeir(Resident resident, Set<Integer> incumbentsAtDayStart) {
-        return resident.duty == ResidentDuty.CITIZEN && isNamed(resident) && !incumbentsAtDayStart.contains(resident.id);
+    private static boolean eligibleHeir(SandboxSim sim, Resident resident, Set<Integer> incumbentsAtDayStart) {
+        return resident.duty == ResidentDuty.CITIZEN && isNamed(resident) && !incumbentsAtDayStart.contains(resident.id)
+                && !delivering(sim, resident);
+    }
+
+    // 王位会解除原工种。先让搬运人和猎人交货，无人可选时保留空位。
+    private static boolean delivering(SandboxSim sim, Resident resident) {
+        return sim.usesPhysicalFood() && sim.roster.carryingSupplies(resident.cityId, resident.id);
     }
 
     private static boolean canHoldCourt(Resident resident) {

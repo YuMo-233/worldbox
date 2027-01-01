@@ -15,6 +15,7 @@ import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
+import com.yumo233.worldbox.sim.TrialLifeState;
 
 /**
  * 沙盘模拟一局的全部可变状态（ADR 0028 S1：从 {@link SandboxSim} 的「状态」一节整体机械搬出，行为不变）。
@@ -39,6 +40,7 @@ final class SimState {
     /** 城：插入顺序 = id 升序，遍历即确定性。key 是城 id。 */
     final Map<Integer, City> cities = new LinkedHashMap<>();
     final CityTrendLedger cityTrends = new CityTrendLedger();
+    final TrialLifeState life = new TrialLifeState();
 
     /** 军队：同上。 */
     final Map<Integer, Army> armies = new LinkedHashMap<>();
@@ -186,7 +188,7 @@ final class SimState {
      * （{@link CreatureLedger#nextId()} 独立自增）。</p>
      */
     final CreatureLedger creatures = new CreatureLedger();
-    final com.yumo233.worldbox.sim.NearbyActors nearby = new com.yumo233.worldbox.sim.NearbyActors();
+    final com.yumo233.worldbox.sim.NearbyActors nearby = new com.yumo233.worldbox.sim.NearbyActors(life);
 
     /** 野兽层的 tick 序号，用来算「每 N tick 决策一次」。不落盘：读档后从 0 重数不影响结果。 */
     long creatureTicks = 0L;

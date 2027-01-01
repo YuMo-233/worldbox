@@ -51,7 +51,7 @@ public final class CivicNetwork {
 
         GameState game = GameService.state(server);
         SimControl sim = SimHost.peek(server);
-        if (sim == null || (game.phase() != GamePhase.RUNNING && game.phase() != GamePhase.ENDED)) {
+        if (!game.trial() || sim == null || (game.phase() != GamePhase.RUNNING && game.phase() != GamePhase.ENDED)) {
             VIEWERS.remove(server);
             return;
         }

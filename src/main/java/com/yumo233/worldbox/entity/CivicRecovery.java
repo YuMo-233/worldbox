@@ -3,7 +3,9 @@ package com.yumo233.worldbox.entity;
 import java.util.HashSet;
 import java.util.Set;
 
-import com.yumo233.worldbox.WorldBoxMod;
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicBook;
@@ -16,6 +18,7 @@ import net.minecraft.world.level.block.Blocks;
 
 /** 服务端主线程核对读档在途货物，并在居民到仓后入账。 */
 final class CivicRecovery {
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final int ORE_CAPACITY = 16;
     private static final String RECOVERY_PREFIX = "读档核验：";
 
@@ -41,7 +44,10 @@ final class CivicRecovery {
             }
             var state = HarvestSite.state(level, pos);
             if (state == null) return unverified(job, "来源区块尚未加载，等待核对。采集格 " + pos.toShortString());
-            if (ore ? !state.is(Blocks.STONE) : !state.isAir()) {
+            boolean replanted = job.kind == CivicJob.Kind.FARM && state.is(Blocks.WHEAT)
+                    && !((net.minecraft.world.level.block.CropBlock) Blocks.WHEAT).isMaxAge(state)
+                    && com.yumo233.worldbox.build.CityBuilder.ownsFarmCrop(level.getServer(), job.cityId, pos);
+            if (ore ? !state.is(Blocks.STONE) : !state.isAir() && !replanted) {
                 return unverified(job, "来源格与采后状态不符。采集格 " + pos.toShortString());
             }
         }
@@ -53,7 +59,7 @@ final class CivicRecovery {
             job.reason = "";
             job.revision++;
         }
-        WorldBoxMod.LOGGER.info("[worldbox] 民生读档核验通过 工单={} 城={} 国={} 居民={} 物资={} 在途={} 来源格={} 位置=({},{},{}) 试玩刻={}",
+        LOGGER.info("[worldbox] 民生读档核验通过 工单={} 城={} 国={} 居民={} 物资={} 在途={} 来源格={} 位置=({},{},{}) 试玩刻={}",
                 job.id, job.cityId, job.owner, job.worker, job.item, job.amount, seen.size(),
                 job.lastX, job.lastY, job.lastZ, sim.trialTime());
         return true;
@@ -64,32 +70,48 @@ final class CivicRecovery {
         if (!message.equals(job.reason)) {
             job.reason = message;
             job.revision++;
-            WorldBoxMod.LOGGER.warn("[worldbox] 民生读档核验待处理 工单={} 城={} 国={} 居民={} 物资={} 在途={} 原因={}",
+            LOGGER.warn("[worldbox] 民生读档核验待处理 工单={} 城={} 国={} 居民={} 物资={} 在途={} 原因={}",
                     job.id, job.cityId, job.owner, job.worker, job.item, job.amount, reason);
         }
         return false;
     }
 
+    /** 采前保留同城同类物资已经占用的仓位。 */
+    static int availableForHarvest(SimControl sim, City city, CivicJob job, String item) {
+        long incoming = 0;
+        for (CivicJob other : sim.civic().jobs()) {
+            if (other != job && other.cityId == city.id && other.owner == city.polityId
+                    && other.active() && other.hasCargo() && item.equals(other.item)) {
+                incoming += other.amount;
+            }
+        }
+        return (int) Math.max(0, receivable(sim.civic(), city, job, item) - incoming);
+    }
+
+    private static int receivable(CivicBook book, City city, CivicJob job, String item) {
+        CivicBook.Town town = book.town(city.id);
+        int receipts = town != null && (town.owner == city.polityId || town.owner == 0)
+                ? received(town, item) : 0;
+        int capacity = switch (item) {
+            case "WOOD", "STONE" -> GatherTrip.MATERIAL_CAPACITY;
+            case "GRAIN" -> Integer.MAX_VALUE;
+            default -> ORE_CAPACITY;
+        };
+        return Math.min(capacity - Math.max(0, stock(city, item)),
+                Integer.MAX_VALUE - Math.max(receipts, job.delivered));
+    }
+
     /** 到仓由调用方确认。余额留给工人，结单由调用方负责。 */
     static int deposit(SimControl sim, City city, CivicJob job) {
         if (city == null || sim.city(city.id) != city || job.cityId != city.id || job.owner != city.polityId
-                || job.stage != CivicJob.Stage.RETURNING || !job.hasCargo() || !itemMatchesJob(job)
+                || job.stage != CivicJob.Stage.RETURNING || !job.hasCargo() || !itemMatchesJob(job) || job.verifySource
                 || job.worker <= 0) return 0;
         CivicBook book = sim.civic();
         var resident = sim.resident(job.worker);
         if (resident == null || resident.cityId != city.id || book.worker(job.worker) != job) return 0;
 
-        CivicBook.Town town = book.town(city.id);
-        int receipts = town != null && (town.owner == city.polityId || town.owner == 0)
-                ? received(town, job.item) : 0;
         int stock = Math.max(0, stock(city, job.item));
-        int capacity = switch (job.item) {
-            case "WOOD", "STONE" -> GatherTrip.MATERIAL_CAPACITY;
-            case "GRAIN" -> Integer.MAX_VALUE;
-            default -> ORE_CAPACITY;
-        };
-        int quantity = Math.min(job.amount, capacity - stock);
-        quantity = Math.min(quantity, Integer.MAX_VALUE - Math.max(receipts, job.delivered));
+        int quantity = Math.min(job.amount, receivable(book, city, job, job.item));
         if (quantity <= 0) return 0;
 
         if ("GRAIN".equals(job.item)) {
@@ -97,7 +119,7 @@ final class CivicRecovery {
             quantity = city.food - stock;
             if (quantity <= 0) return 0;
         }
-        town = book.manage(city);
+        CivicBook.Town town = book.manage(city);
         switch (job.item) {
             case "WOOD" -> { city.wood = stock + quantity; town.wood += quantity; }
             case "STONE" -> { city.stone = stock + quantity; town.stone += quantity; }
@@ -109,7 +131,7 @@ final class CivicRecovery {
         job.amount -= quantity;
         job.delivered += quantity;
         job.revision++;
-        WorldBoxMod.LOGGER.info("[worldbox] 民生实际入库 工单={} 城={} 国={} 居民={} 物资={} 本次={} 库存前={} 库存后={} 城累计={} 工单累计={} 仍在途={} 日={} 试玩刻={}",
+        LOGGER.info("[worldbox] 民生实际入库 工单={} 城={} 国={} 居民={} 物资={} 本次={} 库存前={} 库存后={} 城累计={} 工单累计={} 仍在途={} 日={} 试玩刻={}",
                 job.id, city.id, job.owner, job.worker, job.item, quantity, stock, stock(city, job.item),
                 received(town, job.item), job.delivered, job.amount, sim.day(), sim.trialTime());
         return quantity;

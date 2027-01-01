@@ -371,7 +371,7 @@ public final class SetupService {
 
     private static void placeTrialCapital(MinecraftServer server, ServerLevel sandbox, SimView sim, City city) {
         long previousFailures = CityBuilder.setBlockFailures(server);
-        CityBuilder.placeCapital(server, sandbox, sim, city);
+        CityBuilder.placeTrialCapital(server, sandbox, sim, city);
         if (CityBuilder.placedOf(server, city.id) == 0 || CityBuilder.setBlockFailures(server) != previousFailures) {
             throw new IllegalStateException("首都 #" + city.id + " 的初始方块未能铺完");
         }
@@ -779,14 +779,27 @@ public final class SetupService {
         return best;
     }
 
+    /** 先排除越界、广场积水和陡坡，避免最靠水的格子耗尽整轮农田试算预算。 */
+    public static boolean homesteadCenter(ServerLevel level, int x, int z, int population) {
+        SandboxHeightmap map = setupHeightmap(level);
+        int tier = SimRules.tierForPopulation(population);
+        return map != null && TrialCapitalSites.centerReason(map, trialCapitalMargin(tier, map.size()),
+                CityPlots.plazaHalf(tier), x, z) == SetupSites.Reason.OK;
+    }
+
     /** 只核对少量陆路候选，不加载远处区块。 */
     public static boolean homesteadSuitable(ServerLevel level, SimView sim, int x, int z, int population) {
+        return homesteadSuitable(level, sim, sim.nextCityId(), x, z, population);
+    }
+
+    /** 新建和保留编号的迁都必须按将要施工的城市编号试算。 */
+    public static boolean homesteadSuitable(ServerLevel level, SimView sim, int cityId, int x, int z, int population) {
         SandboxHeightmap map = setupHeightmap(level);
         if (map == null) return false;
         int tier = SimRules.tierForPopulation(population);
         if (TrialCapitalSites.centerReason(map, trialCapitalMargin(tier, map.size()), CityPlots.plazaHalf(tier), x, z)
                 != SetupSites.Reason.OK) return false;
-        int crops = CityLayout.starterFarmCapacity(sim.seed(), sim.nextCityId(), x, z, tier, map);
+        int crops = CityLayout.starterFarmCapacity(sim.seed(), cityId, x, z, tier, map);
         return crops > 0 && FarmProduction.averageDailyYield(crops)
                 >= Math.floor(population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
     }

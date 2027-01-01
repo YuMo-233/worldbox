@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimRules;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -24,6 +25,7 @@ final class ResidentWork {
     static final double HUNT_SEARCH = 18;
     private static final double HUNT_AIM_RANGE_SQ = 5 * 5;
     private static final double HUNT_RELEASE_RANGE_SQ = 8 * 8;
+    static final int HUNT_DAMAGE = 8;
     private static final int SHEEP_HUNT_FOOD = 16;
     private static final int RAT_HUNT_FOOD = 2;
     private static final int WORK_TIMEOUT = 320;
@@ -41,6 +43,7 @@ final class ResidentWork {
     private CreatureEntity prey;
     private long nextPursuit;
     private long actionAt;
+    private boolean pausedHuntApproach;
 
     private ResidentWork(AbstractResident worker, City city, long now, boolean orderedHunt) {
         this.worker = worker;
@@ -55,10 +58,11 @@ final class ResidentWork {
     @Nullable
     static ResidentWork start(ServerLevel level, AbstractResident worker, SimControl sim, City city,
                               SimControl.Point lookout, long now, SimControl.BehaviourRandom random) {
+        if (worker.getJob() == ResidentJob.HUNTER && sim.usesPhysicalFood()) now = HuntReturn.returnClock(level, sim);
         ResidentWork work = new ResidentWork(worker, city, now, false);
         switch (work.job) {
             case HUNTER -> {
-                if (autonomousHuntingPaused(sim, city) || FoodOrder.hunting(sim, city)) return null;
+                if (sim.usesPhysicalFood() && (autonomousHuntingPaused(sim, city) || FoodOrder.hunting(sim, city))) return null;
                 work.prey = work.findPrey(level, sim, city);
                 if (work.prey == null) work.walkTo(lookout);
                 return work;
@@ -86,13 +90,22 @@ final class ResidentWork {
     }
 
     static ResidentWork prepareHunt(ServerLevel level, AbstractResident worker, SimControl sim, City city) {
-        ResidentWork work = new ResidentWork(worker, city, level.getGameTime(), true);
+        ResidentWork work = new ResidentWork(worker, city, HuntReturn.returnClock(level, sim), true);
         work.prey = work.findPrey(level, sim, city);
         return work;
     }
 
+    static ResidentWork forPrey(AbstractResident worker, City city, long now, CreatureEntity prey) {
+        ResidentWork work = new ResidentWork(worker, city, now, true);
+        work.prey = prey;
+        return work;
+    }
+
+    int huntPreyId() { return prey == null ? 0 : prey.getCreatureId(); }
+
     // 每次派猎的独立收据。不会把别的猎人或麦田的收成归给这次行动。
     static final class HuntReceipt {
+        int delivered;
         boolean recalled, arrived, inTown;
         int cityId, owner;
         SimControl.Point home;
@@ -109,7 +122,7 @@ final class ResidentWork {
             walkTo(lookout);
             return worker.hasSimTask();
         }
-        return hunt(level, sim, city, level.getGameTime());
+        return hunt(level, sim, city, HuntReturn.returnClock(level, sim));
     }
 
     static boolean hasWork(ResidentJob job) {
@@ -130,7 +143,9 @@ final class ResidentWork {
 
     /** 返回是否仍占用行为目标。完成、寻路失败和过期都由调用方收回导航。 */
     boolean advance(ServerLevel level, @Nullable SimControl sim, long now) {
-        if (sim == null || worker.getCityId() != cityId || worker.getJob() != regularJob || now >= deadline) return false;
+        if (sim == null || worker.getCityId() != cityId || worker.getJob() != regularJob) return false;
+        if (job == ResidentJob.HUNTER && sim.usesPhysicalFood()) now = HuntReturn.returnClock(level, sim);
+        if (now >= deadline) return false;
         City city = sim.city(cityId);
         if (city == null || orderedHunt && (worker.getDuty() != ResidentDuty.CITIZEN || city.polityId != polityId)) return false;
         return switch (job) {
@@ -174,8 +189,19 @@ final class ResidentWork {
     }
 
     private boolean hunt(ServerLevel level, SimControl sim, City city, long now) {
-        if (!HuntReturn.canCarry(sim, city, worker) || !orderedHunt && autonomousHuntingPaused(sim, city)
-                || !allowedHuntingGround(sim, city, worker.getX(), worker.getZ())) return false;
+        if (sim.relocating(city.id)) return false;
+        if (sim.usesPhysicalFood() && sim.speed() <= 0) {
+            pausedHuntApproach |= worker.hasSimTask();
+            worker.clearSimDestination();
+            return true;
+        }
+        if (pausedHuntApproach) {
+            if (prey == null && destination != null) walkTo(destination);
+            pausedHuntApproach = false;
+        }
+        boolean trial = sim.usesPhysicalFood();
+        if (trial && (!HuntReturn.canCarry(sim, city, worker) || !orderedHunt && autonomousHuntingPaused(sim, city)
+                || !allowedHuntingGround(sim, city, worker.getX(), worker.getZ()))) return false;
         if (prey == null) {
             if (worker.hasSimTask()) return true;
             if (!arrivedAtDestination()) return false;
@@ -185,13 +211,14 @@ final class ResidentWork {
         Creature source = sim.creatureById(prey.getCreatureId());
         double distance = worker.distanceToSqr(prey);
         if (!isHuntable(prey, source, sim.usesPhysicalFood()) || prey.level() != level
+                || trial && FarHunt.reserved(sim, source, sim.resident(worker.getResidentId()))
                 || distance > HUNT_SEARCH * HUNT_SEARCH || !inHuntingGround(sim, city, prey)) return false;
         if (actionAt != 0) {
             if (distance > HUNT_RELEASE_RANGE_SQ || !worker.hasLineOfSight(prey)) return false;
             worker.getLookControl().setLookAt(prey);
             if (now < actionAt) return true;
             // 同一服务端线程顺序处理，前一击登记的占用会阻止下一位猎人出手。
-            if (worker.onGround() && HuntReturn.canCarry(sim, city, worker)) shoot(level, sim, city, source);
+            if (!trial || worker.onGround() && HuntReturn.canCarry(sim, city, worker)) shoot(level, sim, city, source);
             return false;
         }
         if (distance <= HUNT_AIM_RANGE_SQ && worker.onGround() && worker.hasLineOfSight(prey)) {
@@ -214,7 +241,9 @@ final class ResidentWork {
         for (CreatureEntity candidate : level.getEntitiesOfClass(CreatureEntity.class,
                 worker.getBoundingBox().inflate(HUNT_SEARCH, 5, HUNT_SEARCH),
                 beast -> inHuntingGround(sim, city, beast)
-                        && isHuntable(beast, sim.creatureById(beast.getCreatureId()), physicalFood))) {
+                        && isHuntable(beast, sim.creatureById(beast.getCreatureId()), physicalFood)
+                        && (!physicalFood || !FarHunt.reserved(sim, sim.creatureById(beast.getCreatureId()),
+                                sim.resident(worker.getResidentId()))))) {
             double distance = worker.distanceToSqr(candidate);
             if (distance < best) {
                 nearest = candidate;
@@ -225,8 +254,11 @@ final class ResidentWork {
     }
 
     private static boolean isHuntable(CreatureEntity beast, @Nullable Creature source, boolean physicalFood) {
-        return source != null && !source.isDead() && beast.isAlive() && beast.represents(source)
-                && beast.getSpecies() == source.species
+        return huntable(source, physicalFood) && beast.isAlive() && beast.represents(source) && beast.getSpecies() == source.species;
+    }
+
+    static boolean huntable(@Nullable Creature source, boolean physicalFood) {
+        return source != null && !source.isDead()
                 && (source.species == CreatureSpecies.SHEEP || physicalFood && source.species == CreatureSpecies.RAT);
     }
 
@@ -236,12 +268,16 @@ final class ResidentWork {
     }
 
     private static boolean inHuntingGround(SimControl sim, City city, CreatureEntity beast) {
-        double range = city.territoryRadius() + HUNT_SEARCH;
-        return beast.distanceToSqr(city.x + 0.5, beast.getY(), city.z + 0.5) <= range * range
-                && allowedHuntingGround(sim, city, beast.getX(), beast.getZ());
+        return inHuntingGround(sim, city, beast.getX(), beast.getZ());
     }
 
-    private static boolean allowedHuntingGround(SimControl sim, City city, double x, double z) {
+    static boolean inHuntingGround(SimControl sim, City city, double x, double z) {
+        double range = city.territoryRadius() + HUNT_SEARCH;
+        return Math.hypot(x - city.x - 0.5, z - city.z - 0.5) <= range
+                && (!sim.usesPhysicalFood() || allowedHuntingGround(sim, city, x, z));
+    }
+
+    static boolean allowedHuntingGround(SimControl sim, City city, double x, double z) {
         for (City other : sim.cities()) {
             if (other.polityId == city.polityId) continue;
             double dx = x - other.x - 0.5;
@@ -255,14 +291,21 @@ final class ResidentWork {
     private void shoot(ServerLevel level, SimControl sim, City city, Creature source) {
         level.playSound(null, worker.blockPosition(), SoundEvents.ARROW_SHOOT, SoundSource.NEUTRAL, 0.7F, 1.2F);
         // 射击只结算视线内锁定的猎物，不把额外的箭实体留在地图上。
-        if (!prey.hurt(level.damageSources().mobAttack(worker), 8)) return;
+        if (!prey.hurt(level.damageSources().mobAttack(worker), HUNT_DAMAGE)) return;
         level.sendParticles(ParticleTypes.CRIT, prey.getX(), prey.getY() + 0.6, prey.getZ(),
                 6, 0.2, 0.2, 0.2, 0.06);
         // 名册由真身确认死亡时统一摘除，猎人只领取这一击的猎获。
         if (!source.isDead() || prey.isAlive() || sim.creatureById(source.id) != null) return;
-        int food = sim.usesPhysicalFood()
-                ? (source.species == CreatureSpecies.SHEEP ? SHEEP_HUNT_FOOD : RAT_HUNT_FOOD) : 1;
-        HuntReturn.record(level, sim, city, worker, food);
+        if (sim.usesPhysicalFood()) {
+            HuntReturn.record(level, sim, city, worker, huntFood(source, true));
+        } else if (city.food < (long) city.population * SimRules.FOOD_STORE_MAX_DAYS && city.food < Integer.MAX_VALUE) {
+            city.food++;
+            receipt.delivered = 1;
+        }
+    }
+
+    static int huntFood(Creature source, boolean physicalFood) {
+        return physicalFood ? (source.species == CreatureSpecies.SHEEP ? SHEEP_HUNT_FOOD : RAT_HUNT_FOOD) : 1;
     }
 
     private void cast(ServerLevel level, City city) {

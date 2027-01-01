@@ -28,10 +28,9 @@ public record AiActionPayload(int actionId, String kind, List<String> args) impl
      * 一个动作最多几个参数。
      *
      * <p>按最长的一类算：批量改城策 = 1 个 policy + 最多 64 座城 + 1 个条件尾巴
-     * （{@code when:<天>:<兵>}），所以是 66。旧值 8 会让 7 座城以上的批量命令在服务端
-     * 解码时被判非法，跟工具本身 64 座的上限对不上。</p>
+     * （{@code when:<天>:<兵>}），再预留对局、王国、原动作名三个封装字段。</p>
      */
-    public static final int MAX_ARGS = 66;
+    public static final int MAX_ARGS = 69;
     /** 单个参数最长多少字符。 */
     public static final int MAX_ARG_CHARS = 256;
     /** 动作名最长多少字符。 */

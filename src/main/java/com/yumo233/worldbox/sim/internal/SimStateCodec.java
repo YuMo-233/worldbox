@@ -155,6 +155,23 @@ final class SimStateCodec {
         if (state.dataVersion >= SimStateRecord.CIVIC_JOBS_VERSION) {
             this.sim.civic().restore(state.civicJobs);
         }
+        if (sim.usesPhysicalFood()) {
+            for (City city : this.state.cities.values()) {
+                var cargo = sim.civic().huntCargo(city.id);
+                if (cargo != null) this.state.nearby.restoreHuntCarrier(city, sim.resident(cargo.worker()), cargo);
+            }
+        }
+        if (state.dataVersion >= SimStateRecord.TRIAL_LIFE_VERSION) {
+            this.state.life.restore(state.trialLife, this.state.cities.keySet());
+            for (var journey : this.state.life.refuges().values()) {
+                City origin = this.state.cities.get(journey.cityId());
+                if (origin.polityId != journey.polityId()
+                        || !withinBoard(journey.currentX(), journey.currentZ())
+                        || !withinBoard(journey.targetX(), journey.targetZ())) {
+                    this.state.life.removeRefuge(journey.cityId());
+                }
+            }
+        }
         this.sim.recomputePolityTroops();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -276,19 +293,28 @@ final class SimStateCodec {
         }
         boolean hasFrontierState = saved.dataVersion >= SimStateRecord.FRONTIER_EXPEDITION_VERSION;
         boolean hasResidentIdentity = saved.dataVersion >= SimStateRecord.COLONY_RESIDENT_VERSION;
+        boolean startedTrial = saved.trialTime >= 0;
         for (SimStateRecord.ColonyExpeditionRecord expedition : saved.colonyExpeditions) {
             Army army = this.state.armies.get(expedition.armyId());
             City home = army == null ? null : this.state.cities.get(army.homeCityId);
+            // 试玩返程可能改投另一座同国城，路线不再受原母城供给圈限制。
+            long stepLimit = startedTrial && expedition.returning()
+                    ? (long) config.size() * config.size() - 1
+                    : maxColonySteps(expedition.radius(), hasFrontierState);
             if (army != null && army.strength > 0 && army.targetCityId == 0
                     && this.state.polities.containsKey(army.polityId)
                     && expedition.radius() > 0 && expedition.radius() <= SandboxSim.MAX_SETTLE_DISTANCE * 3 / 2
                     && expedition.remainingSteps() >= 0
-                    && expedition.remainingSteps() <= maxColonySteps(expedition.radius(), hasFrontierState)
+                    && expedition.remainingSteps() <= stepLimit
                     && expedition.population() > 0 && expedition.food() >= 0
                     && withinBoard(expedition.homeX(), expedition.homeZ()) && withinBoard(expedition.x(), expedition.z())
                     && withinBoard(army.x, army.z)) {
-                if (home == null || home.polityId != army.polityId
-                        || home.x != expedition.homeX() || home.z != expedition.homeZ()) {
+                boolean validHome = home != null && home.polityId == army.polityId
+                        && home.x == expedition.homeX() && home.z == expedition.homeZ();
+                // 已出发的实名居民随原队撤返，母城失效时仍须保留其身份和物资。
+                boolean trialResidentsInTransit = startedTrial && hasResidentIdentity
+                        && !expedition.residents().isEmpty();
+                if (!validHome && !trialResidentsInTransit) {
                     this.state.armies.remove(army.id);
                     continue;
                 }
@@ -497,13 +523,13 @@ final class SimStateCodec {
         this.state.royalSuccession.exportLostCapitals(state, this.state);
         this.sim.missions.save(state);
         state.fieldReports = this.sim.army.field.savedReports();
-        state.trialTime = sim.trialTime();
         for (Polity polity : this.state.polities.values()) {
             if (polity.expansionPaused) state.expansionPauses.add(polity.id);
         }
         state.deliveries.addAll(this.sim.deliveries.values());
         state.cityTrends = this.state.cityTrends.save(this.state.cities.values());
-        state.civicJobs = this.sim.civic().encode();
+        state.captureLife(this.sim.trialTime(), this.sim.civic(),
+                this.state.life.snapshot(this.state.cities.keySet()));
         return state;
     }
 
@@ -662,5 +688,5 @@ final class SimStateCodec {
         return max + 1;
     }
 
-public void resetToEmpty(SandboxSim sim) { sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTargets.clear(); sim.state.pendingAttacks.clear(); sim.state.orderedEnemyByArmy.clear(); sim.state.colonyExpeditions.clear(); sim.state.newColonies.clear(); sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.playerPolities.clear(); sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
+public void resetToEmpty(SandboxSim sim) { sim.state.life.clear(); sim.state.cities.clear(); sim.state.armies.clear(); sim.state.polities.clear(); sim.state.stances.clear(); sim.state.tensionSince.clear(); sim.state.warDelay.clear(); sim.state.lastExpandDay.clear(); sim.state.lastAttackDay.clear(); sim.state.expandRequested.clear(); sim.state.colonyTargets.clear(); sim.state.pendingAttacks.clear(); sim.state.orderedEnemyByArmy.clear(); sim.state.colonyExpeditions.clear(); sim.state.newColonies.clear(); sim.state.lastExpansionChoice = SandboxSim.ColonyChoice.NONE; sim.state.lastColonyReject = ""; sim.state.lastColonyRejectDay = 0; sim.state.growthQueue.clear(); sim.state.battleQueue.clear(); sim.state.battleHistory.clear(); sim.state.events.clear(); sim.state.diplomacy.clear(); sim.state.pendingEliminations.clear(); sim.state.manpowerDebt.clear(); sim.state.warStates.clear(); sim.state.ending = null; sim.state.battleTotal = 0; sim.state.nextCityId = 1; sim.state.nextArmyId = 1; sim.state.nextPolityId = 1; sim.state.residentsByCity.clear(); sim.state.nextResidentId = 1; sim.state.creatures.clear(); sim.state.creatureTicks = 0L; sim.state.day = 0L; sim.state.speed = 0; sim.state.advanceUnits = 0; sim.state.pendingJumpDays = 0; sim.state.playerPolityId = 0; sim.state.playerPolities.clear(); sim.state.lastAdvanceMillis = System.currentTimeMillis(); sim.state.diplomacy.clear(); }
 }

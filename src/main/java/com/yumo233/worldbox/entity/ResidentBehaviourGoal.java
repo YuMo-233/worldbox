@@ -146,7 +146,8 @@ public class ResidentBehaviourGoal extends Goal {
 
     void decide(ServerLevel level, @Nullable SimControl sim, long nowTick) {
         LivingEntity threat = nearestThreat(level, sim);
-        if (sim != null && FoodOrder.advanceCargo(level, sim, resident, threat == null && resident.hurtTime == 0)) {
+        if (sim != null && sim.usesPhysicalFood()
+                && FoodOrder.advanceCargo(level, sim, resident, threat == null && resident.hurtTime == 0)) {
             return;
         }
         City base = returningHunt == null || sim == null ? null : sim.city(resident.getCityId());

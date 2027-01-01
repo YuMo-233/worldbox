@@ -34,6 +34,14 @@ final class HazardService {
         return kind == null ? SimHazardRules.Kind.SAFE : kind;
     }
 
+    /** 只用于聚落与队伍选址。居民脚下的伤害仍由 hazardAt 判定。 */
+    SimHazardRules.Kind settlementHazard(int x, int z) {
+        var probe = config.hazardProbe();
+        if (probe == null || !sim.usesPhysicalFood()) return hazardAt(x, z);
+        var kind = probe.settlementHazardAt(x, z);
+        return kind == null ? SimHazardRules.Kind.SAFE : kind;
+    }
+
     void dailySweep() {
         SimWorldProbe probe = this.config.hazardProbe();
         if (probe == null) {
@@ -41,6 +49,7 @@ final class HazardService {
         }
         List<City> cities = new ArrayList<>(this.state.cities.values());
         for (City city : cities) {
+            if (sim.relocating(city.id)) continue; // 迁居只检查途经地，不能继续受原城火灾伤害。
             List<Resident> roster = this.state.residentsByCity.get(city.id);
             if (roster == null || roster.isEmpty()) {
                 continue;

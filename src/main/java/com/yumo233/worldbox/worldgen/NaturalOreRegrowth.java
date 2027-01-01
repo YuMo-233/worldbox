@@ -2,6 +2,7 @@ package com.yumo233.worldbox.worldgen;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -14,6 +15,8 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.CivicJob;
+import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.worldgen.SandboxSurfaceOres.Candidate;
 import com.yumo233.worldbox.worldgen.SandboxSurfaceOres.Ore;
 import com.yumo233.worldbox.worldgen.SandboxSurfaceOres.Position;
@@ -193,6 +196,14 @@ public final class NaturalOreRegrowth {
         if (!(event.getLevel() instanceof ServerLevel level) || level.getGameTime() % TICKS_PER_STEP != 0) return;
         Set<ChunkPos> chunks = ACTIVE.get(level);
         if (chunks == null) return;
+        Set<Long> inTransit = new HashSet<>();
+        var sim = SimHost.peek(level.getServer());
+        if (sim != null && sim.usesPhysicalFood()) {
+            for (CivicJob job : sim.civic().jobs()) {
+                if (job.kind != CivicJob.Kind.ORE || job.stage != CivicJob.Stage.RETURNING || !job.hasCargo()) continue;
+                for (long source : job.sourceBlocks) inTransit.add(source);
+            }
+        }
         for (ChunkPos pos : chunks) {
             LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
             if (chunk == null) continue;
@@ -201,13 +212,13 @@ public final class NaturalOreRegrowth {
                 chunks.remove(pos);
                 continue;
             }
-            Progress after = regrow(level, chunk, before);
+            Progress after = regrow(level, chunk, before, inTransit);
             if (after != before) chunk.setData(ATTACHMENT, after);
             if (!after.hasPendingSite()) chunks.remove(pos);
         }
     }
 
-    private static Progress regrow(ServerLevel level, LevelChunk chunk, Progress progress) {
+    private static Progress regrow(ServerLevel level, LevelChunk chunk, Progress progress, Set<Long> inTransit) {
         BlockState ore = oreBlock(progress.vein().ore());
         for (int i = 0; i < progress.vein().capacity(); i++) {
             Site site = progress.sites().get(i);
@@ -218,6 +229,7 @@ public final class NaturalOreRegrowth {
         Progress checked = progress;
         return checked.advance(i -> {
             BlockPos pos = blockPos(checked.vein().blocks().get(i));
+            if (inTransit.contains(pos.asLong())) return false;
             BlockState actual = chunk.getBlockState(pos);
             boolean exposed = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, pos.getX() & 15, pos.getZ() & 15) <= pos.getY();
             return checked.sites().get(i).canRegrow(actual.isAir(), actual.is(Blocks.STONE), exposed,

@@ -2,9 +2,12 @@ package com.yumo233.worldbox.sim;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -158,6 +161,7 @@ class SimStateRecordTest {
     @Test
     void civic_jobs_follow_v28_sections_and_default_to_empty_in_the_previous_format() {
         var state = sample();
+        state.dataVersion = SimStateRecord.CIVIC_JOBS_VERSION;
         state.civicJobs = new byte[] {11, 12, 13};
         state.advisorOrders = new byte[] {21, 22};
         state.expansionPauses.add(1);
@@ -189,6 +193,7 @@ class SimStateRecordTest {
     @Test
     void civic_jobs_reject_an_invalid_length_or_a_truncated_payload() {
         var state = sample();
+        state.dataVersion = SimStateRecord.CIVIC_JOBS_VERSION;
         state.civicJobs = new byte[] {11, 12, 13};
         byte[] bytes = state.encode();
         assertThrows(IllegalArgumentException.class,
@@ -197,6 +202,118 @@ class SimStateRecordTest {
         int lengthOffset = bytes.length - Integer.BYTES - state.civicJobs.length;
         ByteBuffer.wrap(bytes).putInt(lengthOffset, SimStateRecord.MAX_CIVIC_JOBS_BYTES + 1);
         assertThrows(IllegalArgumentException.class, () -> SimStateRecord.decode(bytes));
+    }
+
+    @Test
+    void trial_life_resumes_housing_and_refuge_from_the_simulation_snapshot() {
+        var sim = new SandboxSim(12345L, 1024);
+        sim.restoreState(sample());
+        sim.setTrialFrontier(true);
+        sim.life().setCompletedHomes(1, 0);
+        sim.life().setHousingShortageDays(1, 4);
+        sim.life().setLastRelocationDay(1, 1170L);
+        var journey = new TrialLifeState.RefugeJourney(1, 1, 0, 810, 512, 640, 514);
+        sim.life().setRefuge(journey);
+
+        var saved = sim.currentState();
+        sim.life().completeHome(1);
+        sim.life().removeRefuge(1);
+        sim.restoreState(SimStateRecord.decode(saved.encode()));
+
+        assertTrue(sim.life().hasHousingSurvey(1));
+        assertEquals(0, sim.life().completedHomes(1));
+        assertEquals(4, sim.life().housingShortageDays(1));
+        assertEquals(1170L, sim.life().lastRelocationDay(1));
+        assertEquals(journey, sim.life().refuge(1));
+        assertEquals(saved.trialLife, sim.currentState().trialLife);
+
+        sim.life().clearHousingSurvey(1);
+        assertFalse(sim.life().hasHousingSurvey(1));
+        assertEquals(0, sim.life().housingShortageDays(1));
+        assertEquals(1170L, sim.life().lastRelocationDay(1));
+        sim.resetToEmpty();
+        assertEquals(-1L, sim.life().lastRelocationDay(1));
+        assertNull(sim.life().refuge(1));
+    }
+
+    @Test
+    void v30_appends_trial_life_after_the_v29_civic_jobs_block() {
+        var state = sample();
+        state.civicJobs = new byte[] {11, 12, 13};
+        state.trialTime = SimControl.TRIAL_DAY_TICKS - 1;
+        state.trialLife = new TrialLifeState.Snapshot(
+                List.of(new TrialLifeState.CityEntry(1, new TrialLifeState.CityProgress(3, 5, 1190L))), List.of());
+        byte[] current = state.encode();
+        assertEquals(state.trialLife, SimStateRecord.decode(current).trialLife);
+
+        state.dataVersion = 29;
+        byte[] previous = state.encode();
+        byte[] prefix = Arrays.copyOf(current, previous.length);
+        ByteBuffer.wrap(prefix).putInt(Integer.BYTES, 29);
+        assertArrayEquals(previous, prefix);
+
+        var legacy = SimStateRecord.decode(previous);
+        assertArrayEquals(state.civicJobs, legacy.civicJobs);
+        assertEquals(state.trialTime, legacy.trialTime);
+        assertEquals(TrialLifeState.Snapshot.EMPTY, legacy.trialLife);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> SimStateRecord.decode(Arrays.copyOf(current, current.length - 1)));
+        ByteBuffer.wrap(current).putInt(previous.length, Integer.MAX_VALUE);
+        assertThrows(IllegalArgumentException.class, () -> SimStateRecord.decode(current));
+    }
+
+    @Test
+    void only_a_started_trial_keeps_an_identified_expedition_after_it_loses_its_home() {
+        var state = sample();
+        var passenger = new SimStateRecord.ResidentRecord(75, 4, "江小苗", 0, 1180L, 12, 13, -1L,
+                ResidentAppearance.founder(75).packed());
+        state.armies.set(0, new SimStateRecord.ArmyRecord(1, 1, 4, 600, 500, 3, 0, true));
+        state.colonyExpeditions.add(new SimStateRecord.ColonyExpeditionRecord(1, 590, 500, 100, 640, 500,
+                1, 24, true, 12, 0L, List.of(), List.of(passenger), true, "旧城失守"));
+        state.trialTime = 0;
+
+        var sim = new SandboxSim(12345L, 1024);
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        var restored = sim.currentState();
+        assertEquals(state.colonyExpeditions, restored.colonyExpeditions);
+        assertEquals(state.armies, restored.armies);
+
+        state.trialTime = -1;
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertTrue(sim.currentState().colonyExpeditions.isEmpty());
+        assertTrue(sim.currentState().armies.isEmpty());
+    }
+
+    @Test
+    void only_a_trial_return_can_restore_more_steps_than_the_original_supply_area_allows() {
+        var state = sample();
+        state.armies.set(0, new SimStateRecord.ArmyRecord(1, 1, 1, 600, 512, 3, 0, true));
+        int mapSize = 1024;
+        int mapStepLimit = mapSize * mapSize - 1;
+        var returning = new SimStateRecord.ColonyExpeditionRecord(1, 512, 512, 32, 800, 512,
+                1, 24, true, mapStepLimit);
+        state.colonyExpeditions.add(returning);
+        state.trialTime = 0;
+
+        var sim = new SandboxSim(12345L, mapSize);
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertEquals(List.of(returning), sim.currentState().colonyExpeditions);
+
+        state.trialTime = -1;
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertTrue(sim.currentState().colonyExpeditions.isEmpty());
+
+        state.trialTime = 0;
+        state.colonyExpeditions.set(0, new SimStateRecord.ColonyExpeditionRecord(1, 512, 512, 32, 800, 512,
+                1, 24, false, mapStepLimit));
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertTrue(sim.currentState().colonyExpeditions.isEmpty());
+
+        state.colonyExpeditions.set(0, new SimStateRecord.ColonyExpeditionRecord(1, 512, 512, 32, 800, 512,
+                1, 24, true, mapStepLimit + 1));
+        sim.restoreState(SimStateRecord.decode(state.encode()));
+        assertTrue(sim.currentState().colonyExpeditions.isEmpty());
     }
 
     @Test

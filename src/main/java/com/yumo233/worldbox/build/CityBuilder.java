@@ -2,6 +2,7 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -20,6 +21,8 @@ import com.yumo233.worldbox.entity.ConstructionCrew;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
+import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
@@ -94,6 +97,10 @@ public final class CityBuilder {
      */
     private static final TicketType<ChunkPos> BUILD_TICKET =
             TicketType.create("worldbox_city_build", Comparator.comparingLong(ChunkPos::toLong), 2);
+    // 无人在场时也让邻块有足够的服务端刻完成异步生成。
+    private static final TicketType<ChunkPos> TRIAL_BUILD_TICKET =
+            TicketType.create("worldbox_trial_city_build", Comparator.comparingLong(ChunkPos::toLong), 40);
+    private static final int TRIAL_HOUSE_WARMUP_TICKS = 2 * SimControl.TRIAL_DAY_TICKS;
     /** 每 tick 最多重新规划几座城（布局是纯计算，但高度采样可能读区块，限一下峰值）。 */
     public static final int MAX_REPLANS_PER_TICK = 2;
     private static final int MAX_QUEUE = 400_000;
@@ -124,14 +131,15 @@ public final class CityBuilder {
             return;
         }
         State state = state(server);
-        boolean active = state.forcedActive || !sandbox.players().isEmpty();
+        SimView sim = SimHost.peek(server);
+        boolean active = state.forcedActive || !sandbox.players().isEmpty() || runningTrial(server, sim);
         // 独立存档保留城建。重连前的空服帧不能先拆掉玩家脚下的路。
         if (!active && sandbox instanceof com.yumo233.worldbox.sandbox.SandboxLevels.SandboxServerLevel) {
             ConstructionCrew.finishTick(sandbox, false);
             state.growth.retain(player -> canReceiveGrowth(sandbox, player));
             return;
         }
-        SimView sim = active ? SimHost.get(server) : null;
+        sim = active ? SimHost.get(server) : null;
         Stats stats = tick(server, sandbox, sim, state, true);
         pushGrowth(sandbox, state, stats.queued());
     }
@@ -209,6 +217,9 @@ public final class CityBuilder {
     private static final Stage[] STAGES = {
             Stage.PLATFORM, Stage.CAMPFIRE, Stage.FARM, Stage.HOUSE, Stage.ROAD, Stage.WALL, Stage.ANNEX
     };
+    private static final Stage[] TRIAL_STAGES = {
+            Stage.CAMPFIRE, Stage.FARM, Stage.PLATFORM, Stage.HOUSE, Stage.ROAD, Stage.WALL, Stage.ANNEX
+    };
 
     private enum BuildMode { TICK, MANUAL, PRESET }
 
@@ -218,6 +229,16 @@ public final class CityBuilder {
         State state = STATES.get(server);
         CityRecord rec = state == null ? null : state.cities.get(cityId);
         return rec == null ? null : rec.stage();
+    }
+
+    public record MaterialDemand(int wood, int stone) {}
+
+    /** 当前施工阶段的未付预算。入库、扣料仍各走原有的工单和施工账本。 */
+    public static MaterialDemand materialDemand(MinecraftServer server, int cityId) {
+        CityRecord rec = liveSite(server, cityId);
+        Stage stage = rec == null ? null : rec.materialStage();
+        return stage == null || rec.paid(stage) ? new MaterialDemand(0, 0)
+                : new MaterialDemand(stage.woodCost, stage.stoneCost);
     }
 
     /** 在首次自动保存前合并旧库存，即使没有玩家激活施工。 */
@@ -306,8 +327,9 @@ public final class CityBuilder {
             loadSaved(server, sandbox, state);
         }
         state.replansThisTick = 0;
-        boolean active = state.forcedActive || !sandbox.players().isEmpty();
-        if (!active) {
+        boolean trial = runningTrial(server, sim);
+        boolean active = state.forcedActive || !sandbox.players().isEmpty() || trial;
+        if (!active && !physicalTrial(sim)) {
             if (!state.cities.isEmpty()) {
                 enqueueClearAll(state);
             }
@@ -317,8 +339,14 @@ public final class CityBuilder {
         if (sim == null) {
             return finishTick(state, drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline), start);
         }
-        reconcile(server, sandbox, sim, state, deadline, deferHouses);
-        int applied = deferHouses && sim.speed() == 0
+        if (active) {
+            reconcile(server, sandbox, sim, state, deadline, deferHouses, trial);
+        } else {
+            Set<Integer> alive = new HashSet<>();
+            for (City city : sim.cities()) alive.add(city.id);
+            retireMissingSites(server, state, alive, true);
+        }
+        int applied = !active || (deferHouses && sim.speed() == 0)
                 ? drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline)
                 : drainConstruction(sandbox, state, MAX_BLOCKS_PER_TICK, deadline,
                         deferHouses ? BuildMode.TICK : BuildMode.MANUAL);
@@ -334,6 +362,15 @@ public final class CityBuilder {
             SimHost.saveNowIfLoaded(server);
         }
         return finishTick(state, applied, start);
+    }
+
+    private static boolean runningTrial(MinecraftServer server, SimView sim) {
+        return physicalTrial(sim)
+                && sim.ending() == null && sim.speed() > 0 && GameService.phase(server) == GamePhase.RUNNING;
+    }
+
+    private static boolean physicalTrial(SimView sim) {
+        return sim instanceof SimControl control && control.usesPhysicalFood();
     }
 
     private static Stats finishTick(State state, int applied, long start) {
@@ -409,14 +446,42 @@ public final class CityBuilder {
     }
 
     public static CityLayout.Plan planOf(MinecraftServer server, int cityId) {
-        CityRecord rec = state(server).cities.get(cityId);
+        CityRecord rec = liveSite(server, cityId);
         return rec == null ? null : rec.plan;
+    }
+
+    private static CityRecord liveSite(MinecraftServer server, int cityId) {
+        State state = STATES.get(server);
+        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        if (rec == null || rec.retiring) return null;
+        SimControl sim = SimHost.peek(server);
+        if (sim != null && sim.usesPhysicalFood()) {
+            City city = sim.city(cityId);
+            if (city == null || sim.relocating(cityId) || rec.centerChanged(city)) return null;
+        }
+        return rec;
+    }
+
+    /** 已完整立起的住宅栋数。实际加载的方块优先于落地账本。 */
+    public static int finishedHomes(MinecraftServer server, int cityId) {
+        CityRecord rec = liveSite(server, cityId);
+        ServerLevel level = server.getLevel(SandboxDimension.KEY);
+        if (rec == null || rec.plan == null || level == null) return 0;
+        return HousingSurvey.countFinishedHomes(rec.homeStructures, key -> {
+            BlockState wanted = rec.plan.blocks().get(key);
+            BlockState built = rec.placed.get(key);
+            return built != null && built.is(wanted.getBlock()) && isHomeBlockPresent(level, key, wanted);
+        });
+    }
+
+    private static boolean isHomeBlockPresent(ServerLevel level, long key, BlockState wanted) {
+        var chunk = level.getChunkSource().getChunkNow(BlockPos.getX(key) >> 4, BlockPos.getZ(key) >> 4);
+        return chunk == null || chunk.getBlockState(BlockPos.of(key)).is(wanted.getBlock());
     }
 
     /** 落脚阶段也能读取农田，住宅规划完成后沿用正式布局。 */
     public static List<CityLayout.FarmSlot> farmSlotsOf(MinecraftServer server, int cityId) {
-        State state = STATES.get(server);
-        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        CityRecord rec = liveSite(server, cityId);
         return rec == null ? List.of() : rec.farmSlots;
     }
 
@@ -425,7 +490,7 @@ public final class CityBuilder {
         int count = sim.civic().extraFields(city.id);
         if (count >= 3) return "本城已批准三块扩建农田。";
         State state = STATES.get(level.getServer());
-        CityRecord rec = state == null ? null : state.cities.get(city.id);
+        CityRecord rec = liveSite(level.getServer(), city.id);
         if (rec == null || rec.plan == null || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, city.population, count)) {
             return "本城正在更新布局或还有一块扩田未排进施工，请稍后再申请。";
         }
@@ -494,7 +559,7 @@ public final class CityBuilder {
     /** 只有本城铺过的麦苗和耕地才登记为本城可收的农田。 */
     public static boolean ownsFarmCrop(MinecraftServer server, int cityId, BlockPos crop) {
         State state = STATES.get(server);
-        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        CityRecord rec = liveSite(server, cityId);
         if (rec == null) return false;
         long cropKey = crop.asLong();
         long soilKey = crop.below().asLong();
@@ -1069,7 +1134,7 @@ public final class CityBuilder {
     // ---------------------------------------------------------------- 对账
 
     private static void reconcile(MinecraftServer server, ServerLevel sandbox, SimView sim, State state,
-                                  long deadlineNanos, boolean deferHouses) {
+                                  long deadlineNanos, boolean deferHouses, boolean trial) {
         List<City> cities = new ArrayList<>(sim.cities());
         cities.sort(Comparator.comparingInt(c -> c.id));
         // 轮转游标：每 tick 只重规划最多 MAX_REPLANS_PER_TICK 座脏城（预算是硬上限，见类注释），
@@ -1084,11 +1149,15 @@ public final class CityBuilder {
         Set<Integer> alive = new HashSet<>();
         for (City city : cities) {
             alive.add(city.id);
-            CityRecord rec = state.cities.computeIfAbsent(city.id, CityRecord::new);
+            CityRecord rec = currentSite(server, state, city, sim instanceof SimControl control
+                    && control.relocating(city.id));
+            if (rec == null) continue;
             rec.attach(city);
+            rec.trial = trial;
             Stage material = rec.materialStage();
             boolean shortfall = material != null && !rec.canAfford(material);
-            if (deferHouses && sim.speed() > 0 && sim instanceof SimControl
+            if (deferHouses && sim.speed() > 0 && sim instanceof SimControl control
+                    && (!control.usesPhysicalFood() || trial)
                     && ConstructionCrew.gather(sandbox, city, sim.day(),
                             shortfall ? material.woodCost : 0, shortfall ? material.stoneCost : 0)) {
                 state.dirty = true;
@@ -1103,10 +1172,15 @@ public final class CityBuilder {
             City city = cities.get(window[k]);
             considered++;
             CityRecord rec = state.cities.get(city.id);
+            if (rec == null || rec.retiring) continue;
             long fp = CityLayout.fingerprint(city.tier, city.population, extraFields(sim, city));
             if (rec.plan == null || rec.terrain == null || rec.fingerprint != fp) {
                 // 普通帧不能在 ONNX 冷启动时卡住区块发送。下一轮再认领此城。
-                if (deferHouses && !ArchigenxHouses.readyForTick(city.tier)) continue;
+                if (deferHouses) {
+                    if (sim instanceof SimControl control && control.usesPhysicalFood()) {
+                        if (!trialHousesReady(sandbox, control, state, rec, city)) continue;
+                    } else if (!ArchigenxHouses.readyForTick(city.tier)) continue;
+                }
                 // 重新规划本身要采样地形，也要算进这一 tick 的时间预算；预算花完就留到下一 tick
                 // （每 tick 至少放行一座城，免得排队永无止境）。
                 if (state.replansThisTick > 0 && System.nanoTime() >= deadlineNanos) {
@@ -1124,6 +1198,18 @@ public final class CityBuilder {
                 state.dirty = true;
             }
         }
+        retireMissingSites(server, state, alive, physicalTrial(sim));
+        // 游标落在「下一 tick 第一个该看的城」；考虑过的城数就是本 tick 扫过的个数，
+        // 被预算打断时正好停在下一个候选上，不会重复也不会漏掉。
+        state.nextCityIndex = ReplanRotation.advance(cursor, total, considered);
+        if (total > 0 && (!deferHouses || sim.speed() > 0) && System.nanoTime() < deadlineNanos) {
+            City city = cities.get(Math.floorMod(state.nextInspection++, total));
+            CityRecord rec = state.cities.get(city.id);
+            if (rec != null) inspectHomes(sandbox, state, rec);
+        }
+    }
+
+    private static void retireMissingSites(MinecraftServer server, State state, Set<Integer> alive, boolean trial) {
         List<Integer> gone = new ArrayList<>();
         for (Integer id : state.cities.keySet()) {
             if (!alive.contains(id)) {
@@ -1132,14 +1218,20 @@ public final class CityBuilder {
         }
         gone.sort(Integer::compare);
         for (Integer id : gone) {
-            removeCity(state, id, state.queue);
-        }
-        // 游标落在「下一 tick 第一个该看的城」；考虑过的城数就是本 tick 扫过的个数，
-        // 被预算打断时正好停在下一个候选上，不会重复也不会漏掉。
-        state.nextCityIndex = ReplanRotation.advance(cursor, total, considered);
-        if (total > 0 && (!deferHouses || sim.speed() > 0) && System.nanoTime() < deadlineNanos) {
-            City city = cities.get(Math.floorMod(state.nextInspection++, total));
-            inspectHomes(sandbox, state, state.cities.get(city.id));
+            if (!trial) {
+                ConstructionCrew.releaseCity(server, id);
+                removeCity(state, id, state.queue);
+                continue;
+            }
+            CityRecord rec = state.cities.get(id);
+            rec.city = null;
+            rec.trial = true;
+            // 重载只有余下的方块账本。按模拟里消失的城号重新排拆除。
+            retireSite(server, state, rec);
+            if (rec.original.isEmpty()) {
+                state.cities.remove(id);
+                state.dirty = true;
+            }
         }
     }
 
@@ -1168,14 +1260,27 @@ public final class CityBuilder {
 
     /** 先建可站立的城心。完整布局留给普通帧，其他城市排着的工程不必抢在落子前完成。 */
     public static void placeCapital(MinecraftServer server, ServerLevel level, SimView sim, City city) {
+        placeCapital(server, level, sim, city, physicalTrial(sim));
+    }
+
+    /** 选址确认时还没有开跑，不能根据尚未开启的实粮时钟推断首田模式。 */
+    public static void placeTrialCapital(MinecraftServer server, ServerLevel level, SimView sim, City city) {
+        placeCapital(server, level, sim, city, true);
+    }
+
+    private static void placeCapital(MinecraftServer server, ServerLevel level, SimView sim, City city, boolean trial) {
         State state = state(server);
         if (!state.loaded) loadSaved(server, level, state);
-        CityRecord rec = state.cities.computeIfAbsent(city.id, CityRecord::new);
+        CityRecord rec = currentSite(server, state, city, sim instanceof SimControl control
+                && control.relocating(city.id));
+        if (rec == null) return;
         rec.attach(city);
         if (rec.plan != null || rec.queued() > 0 || !rec.placed.isEmpty()) return;
+        rec.trial = trial;
+        if (trial) ArchigenxHouses.prewarmAsync(city.tier);
         prepareTerrain(level, sim, city, rec);
         var center = CityLayout.capitalCenter(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
-                sim.size(), SandboxParams.get().seaLevel(), rec.terrain);
+                sim.size(), SandboxParams.get().seaLevel(), rec.terrain, trial);
         int entrance = CityPlots.entranceZ(city.tier, city.z);
         List<Long> landing = new ArrayList<>();
         for (long key : center.blocks().keySet()) {
@@ -1209,10 +1314,18 @@ public final class CityBuilder {
                     });
             drainUntilEmpty(level, state, farms, "starter farm", true, DRAIN_MAX_ROUNDS,
                     DRAIN_BUDGET_MILLIS, true, BuildMode.MANUAL);
-            rec.paidStages &= ~(1 << Stage.FARM.ordinal());
+            if (!trial) {
+                rec.paidStages &= ~(1 << Stage.FARM.ordinal());
+            }
         }
         Map<Long, BlockState> centerBlocks = new LinkedHashMap<>(center.blocks());
-        centerBlocks.keySet().removeIf(key -> center.placements().get(key).stage() == Stage.FARM);
+        if (trial) {
+            rec.starterPrepared = true;
+            rec.farmSlots = center.farmSlots();
+            centerBlocks.keySet().removeIf(key -> center.placements().get(key).stage() == Stage.ANNEX);
+        } else {
+            centerBlocks.keySet().removeIf(key -> center.placements().get(key).stage() == Stage.FARM);
+        }
         enqueueAdditions(state, rec, centerBlocks, center.placements());
         state.dirty = true;
         state.growthDirty = true;
@@ -1222,6 +1335,7 @@ public final class CityBuilder {
     public static void withdrawCapital(MinecraftServer server, ServerLevel level, int cityId) {
         State state = state(server);
         if (!state.loaded) loadSaved(server, level, state);
+        ConstructionCrew.releaseCity(server, cityId);
         var changes = new ArrayDeque<Change>();
         state.queue.removeIf(change -> change.cityId == cityId);
         removeCity(state, cityId, changes);
@@ -1230,8 +1344,41 @@ public final class CityBuilder {
         state.growthDirty = true;
     }
 
+    private static CityRecord currentSite(MinecraftServer server, State state, City city, boolean travelling) {
+        CityRecord old = state.cities.get(city.id);
+        if (old != null && (travelling || old.centerChanged(city))) {
+            retireSite(server, state, old);
+        }
+        if (travelling || (old != null && old.retiring && !old.original.isEmpty())) return null;
+        if (old != null && old.retiring) state.cities.remove(city.id);
+        return state.cities.computeIfAbsent(city.id, CityRecord::new);
+    }
+
+    private static void retireSite(MinecraftServer server, State state, CityRecord rec) {
+        if (rec.retiring) return;
+        rec.retiring = true;
+        rec.version++;
+        rec.building.clear();
+        rec.secondHome.clear();
+        rec.plan = null;
+        rec.farmSlots = List.of();
+        ConstructionCrew.releaseCity(server, rec.cityId);
+        CityPlateOverlay.remove(rec.cityId);
+        CityPlateRefresher.markDirty();
+        state.queue.removeIf(change -> change.cityId == rec.cityId);
+        long[] positions = rec.original.keySet().stream().mapToLong(Long::longValue).toArray();
+        orderRemovals(rec.original, positions, positions.length, rec.centerX, rec.centerZ);
+        for (long pos : positions) {
+            BlockState original = rec.original.get(pos);
+            state.queue.addLast(new Change(pos, original, flagsFor(original), rec.cityId, rec.version, false));
+        }
+        // 地块还原成功前，保留原址账本和占地。
+        state.dirty = true;
+        state.growthDirty = true;
+    }
+
     private static void prepareTerrain(ServerLevel level, SimView sim, City city, CityRecord rec) {
-        ArchigenxHouses.prewarmAsync(city.tier);
+        if (!physicalTrial(sim)) ArchigenxHouses.prewarmAsync(city.tier);
         int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
         int size = sim.size();
@@ -1249,7 +1396,46 @@ public final class CityBuilder {
         prepareTerrain(level, sim, city, rec);
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
                 sim.size(), SandboxParams.get().seaLevel(), rec.terrain, extraFields(sim, city), rec.farmSlots,
-                site -> outsideOtherTowns(sim, city, site));
+                site -> outsideOtherTowns(sim, city, site), physicalTrial(sim), rec.compactHomes(city.tier));
+    }
+
+    private static boolean trialHousesReady(ServerLevel level, SimControl sim, State state, CityRecord rec, City city) {
+        if (rec.compactHomes(city.tier)) return true;
+        var warmup = ArchigenxHouses.warmupStatus(city.tier);
+        if (warmup == ArchigenxHouses.WarmupStatus.READY) {
+            if (!rec.generatedHomes(city.tier)) {
+                rec.housingModes |= 1 << (city.tier - 1);
+                state.dirty = true;
+            }
+            return true;
+        }
+        if (rec.trial && rec.plan == null && !rec.starterPrepared) {
+            rec.starterPrepared = true;
+            if (rec.queued() == 0 && rec.housingModes == 0) {
+                prepareTerrain(level, sim, city, rec);
+                var center = CityLayout.capitalCenter(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
+                        sim.size(), SandboxParams.get().seaLevel(), rec.terrain, true);
+                rec.farmSlots = center.farmSlots();
+                var blocks = new LinkedHashMap<>(center.blocks());
+                blocks.keySet().removeIf(key -> center.placements().get(key).stage() == Stage.ANNEX);
+                enqueueAdditions(state, rec, blocks, center.placements());
+                state.dirty = true;
+                state.growthDirty = true;
+            }
+        }
+        if (!rec.trial || rec.generatedHomes(city.tier)) return false;
+        long now = sim.day() * SimControl.TRIAL_DAY_TICKS + Math.max(0, sim.trialTime());
+        if (rec.housingWaitTier != city.tier) {
+            rec.housingWaitTier = city.tier;
+            rec.housingWaitTick = now;
+        }
+        if (warmup == ArchigenxHouses.WarmupStatus.PENDING && now - rec.housingWaitTick < TRIAL_HOUSE_WARMUP_TICKS) {
+            return false;
+        }
+        rec.housingModes |= 1 << (city.tier + 3);
+        state.dirty = true;
+        LOGGER.info("[worldbox] 试玩城#{} 住宅预热状态 {}，改用本档模板装配", city.id, warmup);
+        return true;
     }
 
     private static int extraFields(SimView sim, City city) {
@@ -1292,9 +1478,8 @@ public final class CityBuilder {
     private static void applyPlan(ServerLevel level, State state, CityRecord rec, CityLayout.Plan plan) {
         rec.homeCursor = 0;
         rec.missingHomes.clear();
-        rec.homeBlocks = plan.placements().entrySet().stream()
-                .filter(e -> e.getValue().stage() == Stage.HOUSE && !plan.blocks().get(e.getKey()).isAir())
-                .mapToLong(Map.Entry::getKey).toArray();
+        rec.homeStructures = plan.homeStructures();
+        rec.homeBlocks = rec.homeStructures.stream().flatMapToLong(Arrays::stream).toArray();
         rec.plan = plan;
         rec.fingerprint = plan.fingerprint();
         state.growthDirty = true;
@@ -1662,8 +1847,9 @@ public final class CityBuilder {
         for (int offset = 0; offset < cities.size() && applied < budget; offset++) {
             CityRecord rec = cities.get((start + offset) % cities.size());
             Stage stage = rec.stage();
-            if (stage == null || (rec.plan == null && stage != Stage.CAMPFIRE)) continue;
-            if (mode == BuildMode.TICK && !rec.canAfford(rec.materialStage())) continue;
+            if (stage == null || (rec.plan == null && stage != Stage.CAMPFIRE
+                    && !(rec.trial && (stage == Stage.PLATFORM || stage == Stage.FARM)))) continue;
+            if (mode == BuildMode.TICK && !rec.canAfford(rec.trial ? stage : rec.materialStage())) continue;
             ArrayDeque<Change> changes = rec.building.get(stage);
             int limit = mode == BuildMode.TICK ? Math.min(budget - applied, MAX_GROUNDWORK_PER_CITY_TICK) : budget - applied;
             if (stage == Stage.HOUSE && mode == BuildMode.TICK && !rec.splitHomes) {
@@ -1696,7 +1882,9 @@ public final class CityBuilder {
             if (changes.isEmpty()) {
                 if (stage == Stage.HOUSE) rec.splitHomes = false;
                 rec.building.remove(stage);
-                rec.paidStages &= ~(1 << stage.ordinal());
+                if (!rec.trial || rec.plan != null || stage != Stage.FARM) {
+                    rec.paidStages &= ~(1 << stage.ordinal());
+                }
                 state.dirty = true;
                 state.growthDirty = true;
             }
@@ -1714,6 +1902,8 @@ public final class CityBuilder {
         List<Change> deferred = null;
         Set<Long> requested = null;
         int requests = 0;
+        boolean noObservers = mode == BuildMode.TICK && level.players().isEmpty();
+        SimControl civicSim = mode == BuildMode.TICK ? SimHost.peek(level.getServer()) : null;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         while (applied < budget && !changes.isEmpty()) {
             // 预算过点就收手。已经落笔过一格立刻停；一格都没落笔时最多再扫 64 条
@@ -1740,6 +1930,16 @@ public final class CityBuilder {
                     continue;
                 }
                 if (mode != BuildMode.PRESET && change.stage != null && !rec.canAfford(change.stage)) {
+                    changes.addFirst(change);
+                    break;
+                }
+                if (rec.trial && civicSim != null
+                        && civicSim.civic().reserved(BlockPos.getX(change.pos), BlockPos.getZ(change.pos))) {
+                    if (change.stage == Stage.PLATFORM) {
+                        if (deferred == null) deferred = new ArrayList<>();
+                        deferred.add(change);
+                        continue;
+                    }
                     changes.addFirst(change);
                     break;
                 }
@@ -1772,13 +1972,15 @@ public final class CityBuilder {
             if (!chunkReady(level, writeCx, writeCz)) {
                     if (deferred == null) {
                         deferred = new ArrayList<>();
+                    }
+                    if (requested == null) {
                         requested = new HashSet<>(MAX_CHUNK_REQUESTS_PER_TICK * 2);
                     }
                     long chunkKey = ChunkPos.asLong(writeCx, writeCz);
                     if (requested.add(chunkKey)) {
                         if (requests < MAX_CHUNK_REQUESTS_PER_TICK) {
                             requests++;
-                            requestChunk(level, writeCx, writeCz);
+                            requestChunk(level, writeCx, writeCz, rec != null && rec.trial);
                         } else {
                             // 本 tick 的预约名额用完：这一格先挂着，等下一 tick 再预约。
                             requested.remove(chunkKey);
@@ -1823,7 +2025,7 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
-                boolean visible = mode == BuildMode.TICK && !change.groundwork;
+                boolean visible = mode == BuildMode.TICK && !change.groundwork && !(rec.trial && noObservers);
                 int house = visible && change.stage == Stage.HOUSE
                         ? rec.plan.placements().get(change.pos).structure() : -1;
                 if (visible && !ConstructionCrew.ready(level, rec.cityId, house, pos.immutable(), change.state)) {
@@ -1858,10 +2060,23 @@ public final class CityBuilder {
                 }
             } else {
                 pos.set(BlockPos.getX(change.pos), BlockPos.getY(change.pos), BlockPos.getZ(change.pos));
+                Integer owner = state.owner.get(change.pos);
+                if (owner != null && owner != change.cityId) {
+                    if (rec != null && rec.retiring) {
+                        rec.removePlaced(change.pos);
+                        rec.original.remove(change.pos);
+                        state.dirty = true;
+                    }
+                    continue;
+                }
                 BlockState actual = level.getBlockState(pos);
                 if (actual != change.state) {
                     if (!level.setBlock(pos, change.state, change.flags)) {
                         noteFailure(state, pos, change.state, false);
+                        if (rec != null && rec.retiring) {
+                            changes.addFirst(change);
+                            break;
+                        }
                         continue;
                     }
                     applied++;
@@ -1870,6 +2085,7 @@ public final class CityBuilder {
                 if (rec != null) {
                     rec.removePlaced(change.pos);
                     rec.original.remove(change.pos);
+                    if (rec.retiring) state.dirty = true;
                     state.growthDirty = true;
                 }
                 state.owner.remove(change.pos);
@@ -1917,8 +2133,12 @@ public final class CityBuilder {
      * distance=1 → 中心块票据等级 32（BLOCK_TICKING），一圈邻块等级 33（FULL），正好满足 {@link #chunkReady}。
      */
     private static void requestChunk(ServerLevel level, int chunkX, int chunkZ) {
+        requestChunk(level, chunkX, chunkZ, physicalTrial(SimHost.peek(level.getServer())));
+    }
+
+    private static void requestChunk(ServerLevel level, int chunkX, int chunkZ, boolean trial) {
         ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
-        level.getChunkSource().addRegionTicket(BUILD_TICKET, chunkPos, 1, chunkPos);
+        level.getChunkSource().addRegionTicket(trial ? TRIAL_BUILD_TICKET : BUILD_TICKET, chunkPos, 1, chunkPos);
     }
 
 
@@ -1970,10 +2190,13 @@ public final class CityBuilder {
             for (CityBuildSavedData.CitySnapshot snap : data.cities()) {
                 CityRecord rec = new CityRecord(snap.cityId());
                 rec.terrain = CachedTerrain.fromSnapshot(sandbox, snap, SandboxParams.get().seaLevel());
+                rec.centerX = rec.terrain.centerX;
+                rec.centerZ = rec.terrain.centerZ;
                 rec.savedWood = snap.wood();
                 rec.savedStone = snap.stone();
                 rec.savedCollectionDay = snap.collectionDay();
                 rec.paidStages = snap.paidStages();
+                rec.housingModes = snap.housingModes();
                 boolean hasPlaced = snap.placed().length == snap.positions().length;
                 for (int i = 0; i < snap.positions().length; i++) {
                     long pos = snap.positions()[i];
@@ -2018,7 +2241,7 @@ public final class CityBuilder {
                         rec.city == null ? rec.savedWood : rec.city.wood,
                         rec.city == null ? rec.savedStone : rec.city.stone,
                         rec.city == null ? rec.savedCollectionDay : rec.city.lastConstructionCollectionDay,
-                        rec.paidStages));
+                        rec.paidStages, rec.housingModes));
             }
             for (CityBuildSavedData.CitySnapshot snap : new ArrayList<>(data.cities())) {
                 if (!live.contains(snap.cityId())) {
@@ -2093,10 +2316,17 @@ public final class CityBuilder {
         int savedStone = -1;
         long savedCollectionDay = Long.MIN_VALUE;
         int paidStages;
+        // 每档分别记录首次选中的住宅几何，后续重规划和读档仍走相同路径。
+        int housingModes;
+        int housingWaitTier;
+        long housingWaitTick;
+        boolean starterPrepared;
         CachedTerrain terrain;
         CityLayout.Plan plan;
         int centerX;
         int centerZ;
+        boolean retiring;
+        boolean trial;
         long fingerprint = Long.MIN_VALUE;
         long version;
         int overlapped;
@@ -2104,6 +2334,7 @@ public final class CityBuilder {
         long placementRevision;
         final ArrayDeque<Change> secondHome = new ArrayDeque<>();
         boolean splitHomes;
+        List<long[]> homeStructures = List.of();
         long[] homeBlocks = new long[0];
         int homeCursor;
         List<CityLayout.FarmSlot> farmSlots = List.of();
@@ -2135,6 +2366,10 @@ public final class CityBuilder {
             }
         }
 
+        boolean centerChanged(City city) {
+            return terrain != null && (centerX != city.x || centerZ != city.z);
+        }
+
         CityLayout.FarmSlot farmAt(int x, int z) {
             for (CityLayout.FarmSlot field : farmSlots) {
                 if (field.contains(x, z)) return field;
@@ -2143,7 +2378,7 @@ public final class CityBuilder {
         }
 
         Stage stage() {
-            for (Stage stage : STAGES) {
+            for (Stage stage : trial ? TRIAL_STAGES : STAGES) {
                 if (building.containsKey(stage)) return stage;
             }
             return null;
@@ -2151,8 +2386,12 @@ public final class CityBuilder {
 
         Stage materialStage() {
             Stage stage = stage();
+            if (trial && plan == null && (stage == null || stage == Stage.CAMPFIRE || stage == Stage.PLATFORM)) {
+                return Stage.HOUSE;
+            }
             // 先点营火，让大城的居民趁外围树木还在攒齐首批住宅材料。
-            if (stage == Stage.PLATFORM && city != null && city.tier >= 3 && building.containsKey(Stage.HOUSE)) {
+            if (stage == Stage.PLATFORM && city != null && (trial || city.tier >= 3)
+                    && building.containsKey(Stage.HOUSE)) {
                 return Stage.HOUSE;
             }
             return stage;
@@ -2171,6 +2410,14 @@ public final class CityBuilder {
 
         boolean paid(Stage stage) {
             return (paidStages & (1 << stage.ordinal())) != 0;
+        }
+
+        boolean generatedHomes(int tier) {
+            return (housingModes & (1 << (tier - 1))) != 0;
+        }
+
+        boolean compactHomes(int tier) {
+            return (housingModes & (1 << (tier + 3))) != 0;
         }
 
         boolean canAfford(Stage stage) {

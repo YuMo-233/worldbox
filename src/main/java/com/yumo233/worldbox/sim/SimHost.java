@@ -168,6 +168,11 @@ public final class SimHost {
     }
 
     private static ToIntBiFunction<ServerLevel, City> farmHarvest = (level, city) -> 0;
+    private static java.util.function.ToIntBiFunction<MinecraftServer, Integer> finishedHomes;
+
+    public static void setHousingSurvey(java.util.function.ToIntBiFunction<MinecraftServer, Integer> survey) {
+        finishedHomes = survey;
+    }
 
     public static void setFarmHarvest(ToIntBiFunction<ServerLevel, City> harvest) {
         farmHarvest = harvest;
@@ -639,6 +644,10 @@ public final class SimHost {
             if (competitive && (GameService.phase(server) != GamePhase.RUNNING || finished(sim))) break;
             if (farmLevel != null) {
                 for (City city : sim.cities()) {
+                    if (sim.relocating(city.id)) continue;
+                    if (finishedHomes != null) {
+                        sim.life().setCompletedHomes(city.id, finishedHomes.applyAsInt(server, city.id));
+                    }
                     int grain = farmHarvest.applyAsInt(farmLevel, city);
                     if (grain > 0) sim.deliverFood(city.id, grain, false);
                 }
@@ -1018,6 +1027,7 @@ public final class SimHost {
     private static final class LevelHazardProbe implements SimWorldProbe {
         private final ServerLevel level;
         private final Map<Long, SimHazardRules.Kind> hazardCache = new HashMap<>();
+        private final java.util.Set<Long> hearthOnly = new java.util.HashSet<>();
         private final Map<Long, Integer> surfaceCache = new HashMap<>();
         private long cachedTick = Long.MIN_VALUE;
 
@@ -1035,8 +1045,16 @@ public final class SimHost {
             if (now != this.cachedTick) {
                 this.cachedTick = now;
                 this.hazardCache.clear();
+                this.hearthOnly.clear();
                 this.surfaceCache.clear();
             }
+        }
+
+        @Override
+        public SimHazardRules.Kind settlementHazardAt(int x, int z) {
+            var kind = hazardAt(x, z);
+            return kind == SimHazardRules.Kind.FIRE && hearthOnly.contains(columnKey(x, z))
+                    ? SimHazardRules.Kind.SAFE : kind;
         }
 
         @Override
@@ -1060,6 +1078,7 @@ public final class SimHost {
             int from = Math.min(this.level.getMaxBuildHeight() - 1, top + 2);
             int to = Math.max(this.level.getMinBuildHeight(), top - 4);
             boolean fire = false;
+            boolean hearth = false;
             int water = 0;
             for (int y = from; y >= to; y--) {
                 BlockState state = chunk.getBlockState(new BlockPos(blockX, y, blockZ));
@@ -1067,14 +1086,16 @@ public final class SimHost {
                     this.hazardCache.put(key, SimHazardRules.Kind.LAVA);
                     return SimHazardRules.Kind.LAVA;
                 }
-                if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)
-                        || (y == top && CampfireBlock.isLitCampfire(state))) {
+                if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)) {
                     fire = true;
+                } else if (y == top && CampfireBlock.isLitCampfire(state)) {
+                    hearth = true;
                 } else if (state.is(Blocks.WATER)) {
                     water++;
                 }
             }
-            if (fire) {
+            if (fire || hearth) {
+                if (!fire) hearthOnly.add(key);
                 this.hazardCache.put(key, SimHazardRules.Kind.FIRE);
                 return SimHazardRules.Kind.FIRE;
             }

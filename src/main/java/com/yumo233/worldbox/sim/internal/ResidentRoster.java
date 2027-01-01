@@ -23,12 +23,14 @@ final class ResidentRoster {
 
     private static final Comparator<Resident> BY_ID = Comparator.comparingInt(resident -> resident.id);
 
+    private final SandboxSim sim;
     private final SimState state;
     private final SimConfig config;
 
-    ResidentRoster(SimState state, SimConfig config) {
-        this.state = state;
-        this.config = config;
+    ResidentRoster(SandboxSim sim) {
+        this.sim = sim;
+        this.state = sim.state;
+        this.config = sim.config;
     }
 
     /** 某城当前活着的居民，按出生顺序。返回只读副本 —— 调用方改不到内部名册。 */
@@ -148,7 +150,8 @@ final class ResidentRoster {
         boolean changed = false;
         for (int i = 0; i < roster.size(); i++) {
             Resident person = roster.get(i);
-            boolean conscript = soldiers > 0 && !person.childAt(state.day);
+            boolean conscript = soldiers > 0 && !person.childAt(state.day)
+                    && (!sim.usesPhysicalFood() || !carryingSupplies(city.id, person.id));
             if (conscript) soldiers--;
             ResidentDuty want = conscript ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
             if (roster.get(i).duty != want) {
@@ -213,7 +216,10 @@ final class ResidentRoster {
         java.util.TreeMap<Integer, ResidentSpot> hit = new java.util.TreeMap<>();
         for (City city : this.state.cities.values()) {
             double reach = Math.max(0.0, radius) + state.nearby.residentReach(city);
-            if (!anyWithin(centers, city.x, city.z, reach * reach)) {
+            var moving = RefugeMigration.position(sim, city.id);
+            double x = moving == null ? city.x : moving.x();
+            double z = moving == null ? city.z : moving.z();
+            if (!anyWithin(centers, x, z, reach * reach)) {
                 continue;
             }
             List<Resident> roster = this.state.residentsByCity.get(city.id);
@@ -506,7 +512,7 @@ final class ResidentRoster {
         List<Resident> byId = inIdOrder(roster);
         for (int i = byId.size() - 1; i >= 0; i--) {
             Resident person = byId.get(i);
-            if (person.duty == ResidentDuty.CITIZEN && person.hazardHealth > 0) {
+            if (availableForExpedition(person)) {
                 candidates.add(person);
                 if (person.id == initiatorId) initiator = person;
             }
@@ -586,6 +592,12 @@ final class ResidentRoster {
         syncPopulation(toCityId);
     }
 
+    /** 整城安顿时以原编号合并名册，包括家属与在位国王。 */
+    void transferRefuge(int fromCityId, int toCityId) {
+        transferResidents(fromCityId, toCityId);
+        this.state.residentsByCity.get(toCityId).sort(BY_ID);
+    }
+
     /** 按编号从新到旧选人。近景实体、驻军和当天出生的人留在原城。 */
     Deque<Resident> relocationCandidates(City city, int count, IntPredicate protectedResident) {
         Deque<Resident> candidates = new ArrayDeque<>(count);
@@ -597,7 +609,7 @@ final class ResidentRoster {
             for (int i = byId.size() - 1; i >= garrison && candidates.size() < limit; i--) {
                 Resident resident = byId.get(i);
                 if (resident.duty == ResidentDuty.CITIZEN && resident.bornDay < this.state.day && !resident.childAt(this.state.day)
-                        && !protectedResident.test(resident.id)) {
+                        && !protectedResident.test(resident.id) && !carryingSupplies(city.id, resident.id)) {
                     candidates.addLast(resident);
                 }
             }
@@ -635,6 +647,19 @@ final class ResidentRoster {
             syncPopulation(toCity.id);
         }
         return moved;
+    }
+
+    /** 避开正在履行本城工单或携带猎获的居民。 */
+    boolean availableForExpedition(Resident resident) {
+        return resident.duty == ResidentDuty.CITIZEN && resident.hazardHealth > 0
+                && sim.civic().worker(resident.id) == null && !carryingSupplies(resident.cityId, resident.id);
+    }
+
+    boolean carryingSupplies(int cityId, int residentId) {
+        var job = sim.civic().worker(residentId);
+        if (job != null && job.hasCargo()) return true;
+        var hunt = sim.civic().huntCargo(cityId);
+        return hunt != null && hunt.worker() == residentId;
     }
 
     private static Resident withCity(Resident resident, int cityId) {

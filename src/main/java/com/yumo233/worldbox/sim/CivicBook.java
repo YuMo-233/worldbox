@@ -7,7 +7,9 @@ import java.util.*;
 public final class CivicBook {
     public static final class Town {
         public int owner, fields, coal, iron, diamond, wood, stone, grain, game;
-        public boolean industry, conserve, stopHunt, stopWood, stopOre, relief;
+        // 新城自行准备研究用料。读档时沿用已记录的停工决定。
+        public boolean industry = true;
+        public boolean conserve, stopHunt, stopWood, stopOre, relief;
         public long lastDay = -1L;
         public String issue = "";
     }
@@ -31,7 +33,41 @@ public final class CivicBook {
             throw new IllegalArgumentException("猎人已经有在途任务。");
         cargo.put(item.cityId(), item);
     }
+    /** 易主不抹掉已取货的劳动。货物随本城名册交仓，旧主还没开工的指令全部停止。 */
+    public void transferCity(City city, int previous) {
+        if (previous == city.polityId) return;
+        if (managed(city.id)) manage(city);
+        for (var job : entries.values()) {
+            if (!job.active() || job.cityId != city.id || job.owner != previous) continue;
+            if (job.hasCargo()) {
+                job.owner = city.polityId;
+                job.stopAfterDelivery = true;
+                change(job, CivicJob.Stage.RETURNING, "城市易主，携带的物资随本城交仓。");
+            } else close(job, false, "城市易主，原有派工结束。");
+        }
+        var hunter = cargo.get(city.id);
+        if (hunter != null && hunter.owner() == previous) {
+            cargo.put(city.id, new CivicFood.HuntCargo(city.id, city.polityId, hunter.worker(), hunter.amount(),
+                    true, hunter.lastX(), hunter.lastY(), hunter.lastZ()));
+        }
+    }
+
     public void clearHuntCargo(int city) { cargo.remove(city); }
+    /** 保留原有运输链，携货者实际交货以后才容许迁走。 */
+    public boolean readyToRelocate(int cityId) {
+        if (cargo.containsKey(cityId)) return false;
+        for (CivicJob job : entries.values()) {
+            if (job.cityId == cityId && job.active() && job.hasCargo()) return false;
+        }
+        return true;
+    }
+
+    public void leaveWorksites(int cityId) {
+        if (!readyToRelocate(cityId)) throw new IllegalStateException("在途货物还未归仓");
+        for (CivicJob job : entries.values()) {
+            if (job.cityId == cityId && job.active()) close(job, false, "城里正在搬迁，已结束原址工作。");
+        }
+    }
     public Town town(int id) { return towns.get(id); }
     public boolean managed(int id) { return towns.containsKey(id); }
     public Town manage(City c) {

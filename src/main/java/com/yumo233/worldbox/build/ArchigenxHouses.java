@@ -165,6 +165,17 @@ public final class ArchigenxHouses {
         return WARMUP.get(Math.max(1, Math.min(4, tier))).isDone();
     }
 
+    enum WarmupStatus { PENDING, READY, FAILED }
+
+    static WarmupStatus warmupStatus(int tier) {
+        prewarmAsync(tier);
+        return switch (WARMUP.get(Math.max(1, Math.min(4, tier))).state()) {
+            case RUNNING -> WarmupStatus.PENDING;
+            case SUCCESS -> WarmupStatus.READY;
+            case FAILED, CANCELLED -> WarmupStatus.FAILED;
+        };
+    }
+
     private static void awaitPending(int tier) {
         Future<?> pending = WARMUP.get(tier);
         if (pending == null) return;
@@ -388,6 +399,11 @@ public final class ArchigenxHouses {
     }
 
     static int place(CityLayout.House plot, int tier, HouseFinish finish, BlockState floor, BlockSink sink) {
+        return place(plot, tier, finish, floor, sink, false);
+    }
+
+    static int place(CityLayout.House plot, int tier, HouseFinish finish, BlockState floor, BlockSink sink,
+                     boolean compactOnly) {
         int size = plot.size();
         Direction out = plot.doorFacing();
         int door = switch (out) {
@@ -400,13 +416,14 @@ public final class ArchigenxHouses {
         if (door < 1 || door >= size - 1) throw new IllegalArgumentException("门落在墙角 " + plot);
         String id = templateId(tier);
         long key = memoKey(tier, plot.index(), primaryFacadeWidth(id));
-        var full = GENERATED.computeIfAbsent(key, k -> generate(houseSeed(tier, plot.index()), id));
+        List<HouseAssembly> full = compactOnly ? List.of()
+                : GENERATED.computeIfAbsent(key, k -> generate(houseSeed(tier, plot.index()), id));
         boolean shelter = tier == 1 && !HIDES.isEmpty();
         HouseAssembly assembly = full.stream().filter(a -> !shelter && a.fits(size, door, size)).findFirst()
                 .orElseGet(() -> {
                     // 优先保留原始墙线；实在太宽时，用原平面长宽比确定单间的进深。
                     int depth = size;
-                    if (!shelter && size >= 5) {
+                    if (!compactOnly && !shelter && size >= 5) {
                         int inset = full.stream().findFirst().map(a -> {
                             int width = a.left() + a.right() + 1;
                             return Math.clamp(Math.round(size * (1.0 - a.depth() / (double) width)), 0, size - 5);

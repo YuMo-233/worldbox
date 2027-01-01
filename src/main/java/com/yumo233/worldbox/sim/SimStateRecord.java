@@ -8,6 +8,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -66,16 +68,21 @@ public final class SimStateRecord {
      *   <li>v27：开拓队保存迁出居民的身份、发起方式和原因。</li>
      *   <li>v28：档尾保存暂停派出开拓队的王国。旧档默认未暂停。</li>
      *   <li>v29：档尾追加民生工单账本。旧档默认账本为空。</li>
+     *   <li>v30：档尾追加试玩住宅、缺房进度与在途迁居。旧档默认尚未核对住宅，也没有在途迁居。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 29;
+    public static final int DATA_VERSION = 30;
+    public static final int TRIAL_LIFE_VERSION = 30;
     public static final int CIVIC_JOBS_VERSION = 29;
     public static final int MAX_CIVIC_JOBS_BYTES = 4 * 1024 * 1024;
-    private static final int EXPANSION_PAUSE_VERSION = 28;
+    /** 没有民生扩展数据的普通沙盘使用原版可读的格式。 */
+    public static final int SANDBOX_VERSION = 28;
+    private static final int EXPANSION_PAUSE_VERSION = SANDBOX_VERSION;
+    private static final byte[] EMPTY_CIVIC_BOOK = new CivicBook().encode();
     public final java.util.Set<Integer> expansionPauses = new java.util.LinkedHashSet<>();
     public static final int COLONY_RESIDENT_VERSION = 27;
     private static final int MAX_COLONY_REASON_BYTES = 1024;
@@ -235,6 +242,19 @@ public final class SimStateRecord {
     public byte[] advisorOrders = new byte[0];
     /** 民生工单账本自行读写的内容。 */
     public byte[] civicJobs = new byte[0];
+    public TrialLifeState.Snapshot trialLife = TrialLifeState.Snapshot.EMPTY;
+
+    /** 选实时快照的写入版本。显式指定版本的历史存档仍按该版本编码。 */
+    public void captureLife(int trialTime, CivicBook civic, TrialLifeState.Snapshot life) {
+        this.trialTime = trialTime;
+        trialLife = life;
+        byte[] book = civic.encode();
+        // 新账本也会编码内部版本、编号游标和空表。游标变化后仍须完整保留。
+        boolean hasLife = trialTime >= 0 || !life.equals(TrialLifeState.Snapshot.EMPTY)
+                || !Arrays.equals(book, EMPTY_CIVIC_BOOK);
+        dataVersion = hasLife ? DATA_VERSION : SANDBOX_VERSION;
+        civicJobs = hasLife ? book : new byte[0];
+    }
 
     public record PendingAttackRecord(int selfPolityId, int targetPolityId, int targetCityId, long warStartDay) {}
     public record ArmyTargetRecord(int armyId, int targetPolityId) {}
@@ -791,6 +811,7 @@ public final class SimStateRecord {
                 out.writeInt(civicJobs.length);
                 out.write(civicJobs);
             }
+            if (dataVersion >= TRIAL_LIFE_VERSION) writeTrialLife(out, trialLife);
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -961,10 +982,56 @@ public final class SimStateRecord {
                 state.civicJobs = new byte[readCount(in, MAX_CIVIC_JOBS_BYTES, "民生工单账本字节")];
                 in.readFully(state.civicJobs);
             }
+            if (dataVersion >= TRIAL_LIFE_VERSION) state.trialLife = readTrialLife(in);
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
         }
+    }
+
+    private static void writeTrialLife(DataOutputStream out, TrialLifeState.Snapshot life) throws IOException {
+        if (life.cities().size() > MAX_CITIES || life.refuges().size() > MAX_CITIES) {
+            throw new IllegalArgumentException("试玩民生记录数量越界");
+        }
+        out.writeInt(life.cities().size());
+        for (var entry : life.cities()) {
+            out.writeInt(entry.cityId());
+            out.writeInt(entry.progress().surveyedHomes());
+            out.writeInt(entry.progress().housingShortageDays());
+            out.writeLong(entry.progress().lastRelocationDay());
+        }
+        out.writeInt(life.refuges().size());
+        for (var journey : life.refuges()) {
+            out.writeInt(journey.cityId());
+            out.writeInt(journey.polityId());
+            out.writeInt(journey.targetCityId());
+            out.writeInt(journey.targetX());
+            out.writeInt(journey.targetZ());
+            out.writeInt(journey.currentX());
+            out.writeInt(journey.currentZ());
+        }
+    }
+
+    private static TrialLifeState.Snapshot readTrialLife(DataInputStream in) throws IOException {
+        int cityCount = readCount(in, MAX_CITIES, "试玩民生城市");
+        var cities = new ArrayList<TrialLifeState.CityEntry>(cityCount);
+        var cityIds = new HashSet<Integer>();
+        for (int i = 0; i < cityCount; i++) {
+            int cityId = in.readInt();
+            if (!cityIds.add(cityId)) throw new IllegalArgumentException("试玩民生城市编号重复");
+            var progress = new TrialLifeState.CityProgress(in.readInt(), in.readInt(), in.readLong());
+            cities.add(new TrialLifeState.CityEntry(cityId, progress));
+        }
+        int refugeCount = readCount(in, MAX_CITIES, "在途迁居");
+        var refuges = new ArrayList<TrialLifeState.RefugeJourney>(refugeCount);
+        cityIds.clear();
+        for (int i = 0; i < refugeCount; i++) {
+            int cityId = in.readInt();
+            if (!cityIds.add(cityId)) throw new IllegalArgumentException("在途迁居城市编号重复");
+            refuges.add(new TrialLifeState.RefugeJourney(cityId, in.readInt(), in.readInt(), in.readInt(),
+                    in.readInt(), in.readInt(), in.readInt()));
+        }
+        return new TrialLifeState.Snapshot(cities, refuges);
     }
 
     /** 读 v2 才有的外交切片，直接灌进 {@code state}（v1 的流里没有这一段，但 v1 已被版本闸门挡掉）。 */

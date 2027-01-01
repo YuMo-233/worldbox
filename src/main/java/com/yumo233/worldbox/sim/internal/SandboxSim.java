@@ -20,6 +20,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CityTrend;
 import com.yumo233.worldbox.sim.CivicBook;
+import com.yumo233.worldbox.sim.TrialLifeState;
 import com.yumo233.worldbox.sim.ColonyOrderResult;
 import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.Creature;
@@ -55,6 +56,13 @@ public final class SandboxSim implements SimView, SimControl {
         boolean suitable(int x, int z, int population);
     }
     HomesteadCheck homestead;
+    HomesteadCheck homeCenter;
+    public void setHomeCenterCheck(HomesteadCheck check) { homeCenter = check; }
+    @FunctionalInterface public interface RefugeCheck {
+        boolean suitable(int cityId, int x, int z, int population);
+    }
+    RefugeCheck refugeHomestead;
+    public void setRefugeCheck(RefugeCheck check) { refugeHomestead = check; }
     public void setHomesteadCheck(HomesteadCheck check) { homestead = check; }
     private final List<FrontierNotice> frontierNotices = new ArrayList<>();
     public record FrontierNotice(int polityId, String message) {}
@@ -86,7 +94,10 @@ public final class SandboxSim implements SimView, SimControl {
     public void setTrialFrontier(boolean enabled) {
         if (!enabled && trialFrontier) state.advanceUnits = 0;
         trialFrontier = enabled;
-        if (!enabled) { frontierNotices.clear(); deliveries.clear(); homestead = null; }
+        if (!enabled) {
+            frontierNotices.clear(); deliveries.clear();
+            homestead = null; homeCenter = null; refugeHomestead = null;
+        }
     }
 
     void checkFrontier(Army army) {
@@ -183,7 +194,7 @@ public final class SandboxSim implements SimView, SimControl {
             throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
         }
         this.config = new SimConfig(seed, size, terrain, hazardProbe);
-        this.roster = new ResidentRoster(this.state, this.config);
+        this.roster = new ResidentRoster(this);
         this.dayLedger = new DayLedger(this);
         this.army = new ArmyService(this);
         this.site = new SiteSelector(this);
@@ -269,6 +280,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
     @Override public SimView snapshot() { return new SimSnapshot(this); }
     @Override public CivicBook civic() { return this.civic; }
+    @Override public TrialLifeState life() { return state.life; }
     @Override public boolean foreignProtected(int owner, int x, int z) { return site.foreignProtected(owner, x, z); }
     @Override public boolean entersForeignProtection(int owner, int fromX, int fromZ, int x, int z) {
         return site.entersForeignProtection(owner, fromX, fromZ, x, z);
@@ -412,6 +424,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.autoDisasters.reset();
         this.missions.reset();
         this.civic.restore(new byte[0]);
+        this.state.life.clear();
         this.state.cityTrends.clear();
         this.army.field.clear();
         this.codec.resetToEmpty(this);
@@ -425,6 +438,7 @@ public final class SandboxSim implements SimView, SimControl {
         List<Integer> goneCities = new ArrayList<>(polity.cityIds);
         for (int cityId : goneCities) {
             this.state.cities.remove(cityId);
+            this.state.life.removeCity(cityId);
             this.state.residentsByCity.remove(cityId);
             this.state.lastExpandDay.remove(cityId);
             this.state.newColonies.remove(cityId);
@@ -490,7 +504,7 @@ public final class SandboxSim implements SimView, SimControl {
     public int spawnResidents(int cityId, int count) { return this.roster.spawnResidents(cityId, count); }
     public void syncResidentDuties() {
         this.roster.syncResidentDuties();
-        this.state.royalSuccession.preserveIncumbents(this.state);
+        this.state.royalSuccession.preserveIncumbents(this);
     }
     void syncDuties(City city) { this.roster.syncDuties(city); }
     List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidents(centers, radius, limit); }
@@ -525,7 +539,9 @@ public final class SandboxSim implements SimView, SimControl {
             this.state.growthQueue.add(new CityGrowth(city.id, previousPopulation, city.population,
                     previousTier, city.tier));
         }
-        city.food = (int) Math.min(city.food, (long) city.population * SimRules.FOOD_STORE_MAX_DAYS);
+        if (!usesPhysicalFood()) {
+            city.food = (int) Math.min(city.food, (long) city.population * SimRules.FOOD_STORE_MAX_DAYS);
+        }
     }
 
     void syncPopulation(int cityId) { this.roster.syncPopulation(cityId); }

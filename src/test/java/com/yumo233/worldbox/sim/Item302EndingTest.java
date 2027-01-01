@@ -180,7 +180,7 @@ class Item302EndingTest {
         assertNotNull(ending, "前置场景应已经有终局");
 
         SimStateRecord record = sim.currentState();
-        assertEquals(SimStateRecord.DATA_VERSION, record.dataVersion, "存档版本应是当前版本");
+        assertEquals(SimStateRecord.SANDBOX_VERSION, record.dataVersion, "普通沙盘应保持原版存档格式");
         SimStateRecord decoded = SimStateRecord.decode(record.encode());
         assertEquals(ending.kind().ordinal(), decoded.endingKind, "终局类型没存下来");
 
@@ -233,10 +233,15 @@ class Item302EndingTest {
         assertEquals(List.of(new SimStateRecord.LostCapitalRecord(1, 7)), legacy.lostCapitals);
 
         int oldSizeWithoutEntries = legacy.encode().length;
+        // v20 仅移除空计数。后续版本的新增数据单独做整档往返验证。
+        legacy.dataVersion = 20;
+        byte[] withoutAchievements = legacy.encode();
+        assertEquals(oldSizeWithoutEntries - 1, withoutAchievements.length, "v20 不再写旧块的空计数");
+        assertEquals(legacy.lostCapitals, SimStateRecord.decode(withoutAchievements).lostCapitals);
         legacy.dataVersion = SimStateRecord.DATA_VERSION;
         byte[] migrated = legacy.encode();
-        assertEquals(oldSizeWithoutEntries - 1, migrated.length, "新档连旧块的空计数也不写");
         SimStateRecord decoded = SimStateRecord.decode(migrated);
+        assertEquals(SimStateRecord.DATA_VERSION, decoded.dataVersion);
         assertEquals(legacy.endingKind, decoded.endingKind);
         assertEquals(legacy.scoreboard, decoded.scoreboard);
         assertEquals(legacy.chronicle, decoded.chronicle);

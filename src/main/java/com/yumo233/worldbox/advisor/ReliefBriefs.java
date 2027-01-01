@@ -54,7 +54,7 @@ final class ReliefBriefs {
     }
 
     /** 模型只能转述。若新增数值、把建议说成执行、把返程说成已到，保留原回执。 */
-    private static boolean consistent(String facts, String text) {
+    static boolean consistent(String facts, String text) {
         var numbers = java.util.regex.Pattern.compile("[0-9]+");
         var known = numbers.matcher(facts).results().map(java.util.regex.MatchResult::group).toList();
         if (numbers.matcher(text).results().anyMatch(n -> !known.contains(n.group()))) return false;

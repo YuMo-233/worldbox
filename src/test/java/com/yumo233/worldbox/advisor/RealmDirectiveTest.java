@@ -175,6 +175,26 @@ class RealmDirectiveTest {
     }
 
     @Test
+    void trialWoodlandOrdersRequireASinglePositiveInstruction() {
+        assertTrue(RealmDirective.trialWoodlandOrder("派开拓队去林地"));
+        assertTrue(RealmDirective.trialWoodlandOrder("帮我扩张找最近的森林建一个城市然后方便砍树"));
+        assertTrue(RealmDirective.trialWoodlandOrder("就在森林边找块能安家的空地建城"));
+        assertTrue(RealmDirective.trialWoodlandOrder("从能走过去的林地里选一处定居吧"));
+        assertFalse(RealmDirective.trialWoodlandOrder("派开拓队去林地这件事先放一放"));
+        assertFalse(RealmDirective.trialWoodlandOrder("派开拓队去林地的事先搁置"));
+        assertFalse(RealmDirective.trialWoodlandOrder("先找林地建城，再到森林边建城"));
+        assertFalse(RealmDirective.trialWoodlandOrder("再过三天在森林建城"));
+        assertFalse(RealmDirective.trialWoodlandOrder("找林地建城怎么样"));
+    }
+
+    @Test
+    void trialPolicyRecognizesMotherCityAsADifferentTroopSource() {
+        assertTrue(RealmDirective.waitsForMotherCity("等母城驻军达到30，再把河谷城城策改成守城"));
+        assertTrue(RealmDirective.waitsForMotherCity("等母城有30名士兵，再把河谷城城策改成守城"));
+        assertFalse(RealmDirective.waitsForMotherCity("等兵力达到30，再把河谷城城策改成守城"));
+    }
+
+    @Test
     void siteComesFromMapOrOneExplicitPair() {
         var order = settle("在这里建城", BANK, 120, 85);
         assertEquals(List.of("120", "85"), order.orders().getFirst().args());
@@ -197,6 +217,15 @@ class RealmDirectiveTest {
         for (String text : List.of("进攻这座城怎么样", "别去攻打云港", "我不进攻云港", "第1军攻打云港", "让部队 2 拿下云港")) {
             assertThrows(IllegalArgumentException.class, () -> attack(WORLD, text, 5, 2, 5), text);
         }
+    }
+
+    @Test
+    void refusalIsConsultationWithoutChangingDirectWorkOrStopOrders() {
+        assertTrue(RealmDirective.isConsultation("我不希望你安排伐木"));
+        assertTrue(RealmDirective.isConsultation("我并非同意你安排开垦农田"));
+        assertFalse(RealmDirective.isConsultation("请安排伐木"));
+        assertFalse(RealmDirective.isConsultation("停止伐木"));
+        assertFalse(RealmDirective.isConsultation("请停止采矿"));
     }
 
     @Test

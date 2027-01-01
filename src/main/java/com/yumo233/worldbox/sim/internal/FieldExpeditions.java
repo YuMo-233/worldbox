@@ -34,7 +34,7 @@ final class FieldExpeditions {
         if (home == null || home.polityId != polityId || sim.state.pendingEliminations.containsKey(polityId)) {
             throw new IllegalArgumentException("只能从本国城市派出野外小队");
         }
-        if (sim.state.ending != null || sim.expansion.newColonyMustMature(home)) {
+        if (sim.state.ending != null || sim.relocating(home.id) || sim.expansion.newColonyMustMature(home)) {
             throw new IllegalArgumentException("这座城目前不能派兵");
         }
         if (mode == null || troops <= 0) {
@@ -109,6 +109,9 @@ final class FieldExpeditions {
         City home = home(army);
         if (home == null) {
             throw new IllegalArgumentException("母城已失去，不能将这支小队撤回母城");
+        }
+        if (sim.relocating(home.id)) {
+            throw new IllegalArgumentException("母城正在迁居，请等安顿后再撤回");
         }
         Point destination = new Point(home.x, home.z);
         List<Point> steps = route(army, home, destination, true);
@@ -213,7 +216,7 @@ final class FieldExpeditions {
         return switch (order.state()) {
             case OUTBOUND, PATROL_BACK -> new Point(order.targetX(), order.targetZ());
             case PATROL_OUT -> new Point(order.patrolX(), order.patrolZ());
-            case RETURNING -> new Point(home.x, home.z);
+            case RETURNING -> sim.relocating(home.id) ? null : new Point(home.x, home.z);
             default -> null;
         };
     }

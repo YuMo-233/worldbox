@@ -3,6 +3,7 @@ package com.yumo233.worldbox.entity;
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
@@ -20,11 +21,7 @@ final class CivicLabour {
     @Nullable
     static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job) {
         if (job.cityId != city.id || job.owner != city.polityId) return null;
-        ResidentJob vocation = switch (job.kind) {
-            case WOOD -> ResidentJob.WOODCUTTER;
-            case ORE, STONE -> ResidentJob.MINER;
-            case FARM -> ResidentJob.FARMER;
-        };
+        ResidentJob vocation = vocation(job);
         double x = city.x + 0.5;
         double z = city.z + 0.5;
         if (job.locked) {
@@ -40,7 +37,8 @@ final class CivicLabour {
             if (resident.getCityId() != city.id || resident.resting() || resident.fleeing()
                     || resident.onCivicDuty() || resident.onSiteDuty() || assigned(sim, resident)
                     || ConstructionCrew.employs(level, resident)) continue;
-            if (CivicPresence.find(level, resident.getResidentId()) != resident) continue;
+            if (CivicPresence.find(level, resident.getResidentId()) != resident
+                    || !CivicPresence.nearPlayer(level, resident.getX(), resident.getZ())) continue;
             var person = sim.resident(resident.getResidentId());
             if (person == null || person.cityId != city.id || person.duty != ResidentDuty.CITIZEN
                     || person.childAt(sim.day())) continue;
@@ -56,6 +54,48 @@ final class CivicLabour {
             }
         }
         return best;
+    }
+
+    @Nullable
+    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job) {
+        if (job.cityId != city.id || job.owner != city.polityId) return null;
+        ResidentJob vocation = vocation(job);
+        Resident best = null;
+        double bestCost = Double.POSITIVE_INFINITY;
+        for (Resident resident : sim.residentsOf(city.id)) {
+            if (!eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
+                    || FoodOrder.busyHunter(sim, resident.id)) continue;
+            AbstractResident entity = CivicPresence.live(level, sim, resident);
+            if (entity != null && (!fit(entity, level, sim) || entity.resting() || entity.fleeing()
+                    || entity.onCivicDuty() || ConstructionCrew.employs(level, entity)
+                    || !entity.behaviourGoal().canAcceptCivicWork())) continue;
+            double x = sim.nearby().residentX(city, resident);
+            double z = sim.nearby().residentZ(city, resident);
+            if (CivicPresence.nearPlayer(level, x, z)) continue;
+            double cost = Math.hypot(x - (job.locked ? job.x : city.x), z - (job.locked ? job.z : city.z));
+            if (resident.job != vocation) cost += 12;
+            if (resident.id == job.lastWorker) cost += 24;
+            if (cost < bestCost || (cost == bestCost && best != null && resident.id < best.id)) {
+                if (job.locked && CivicRemoteRoute.departure(level, sim, city, resident) == null) continue;
+                best = resident;
+                bestCost = cost;
+            }
+        }
+        return best;
+    }
+
+    static boolean eligible(SimControl sim, City city, @Nullable Resident resident) {
+        return resident != null && resident.cityId == city.id && resident.duty == ResidentDuty.CITIZEN
+                && resident.hazardHealth > 0 && !resident.childAt(sim.day()) && resident.job != ResidentJob.CHILD
+                && resident.job != ResidentJob.WARRIOR;
+    }
+
+    private static ResidentJob vocation(CivicJob job) {
+        return switch (job.kind) {
+            case WOOD -> ResidentJob.WOODCUTTER;
+            case ORE, STONE -> ResidentJob.MINER;
+            case FARM -> ResidentJob.FARMER;
+        };
     }
 
     static boolean fit(AbstractResident resident) {

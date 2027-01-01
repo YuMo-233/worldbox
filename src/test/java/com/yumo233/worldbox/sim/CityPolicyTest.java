@@ -247,7 +247,7 @@ class CityPolicyTest {
         sim.setCityPolicy(city, CityPolicy.MUSTER);
 
         SimStateRecord state = sim.currentState();
-        assertEquals(SimStateRecord.DATA_VERSION, state.dataVersion);
+        assertEquals(SimStateRecord.SANDBOX_VERSION, state.dataVersion);
         assertEquals("muster", state.cities.get(0).policyId(), "存出去的政策词要是 muster");
 
         SimStateRecord back = SimStateRecord.decode(state.encode());

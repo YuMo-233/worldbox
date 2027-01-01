@@ -30,8 +30,9 @@ public final class City {
     /** 归属王国。攻陷后会被改成攻击方的 id，所以这里不是 final。 */
     public int polityId;
 
-    public final int x;
-    public final int z;
+    /** 整城迁居落地时，模拟在同一刻更换城心，保留身份和名册。 */
+    public int x;
+    public int z;
 
     public String name;
     public int population;

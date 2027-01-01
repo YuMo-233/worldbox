@@ -24,6 +24,29 @@ class CivicBookTest {
     private static final int OTHER_WORKER = 19;
 
     @Test
+    void captureKeepsRealCargoWithoutStartingANewHarvestOrCreditingIt() {
+        var book = new CivicBook();
+        var home = city(1);
+        int owner = home.polityId, food = home.food, wood = home.wood;
+        var timber = book.post(home, WOOD, CivicArea.near(home), false, false);
+        var waiting = book.post(home, STONE, CivicArea.near(home), true, false);
+        assertTrue(book.claim(timber, WORKER));
+        timber.amount = 2;
+        book.putHuntCargo(new CivicFood.HuntCargo(home.id, owner, OTHER_WORKER, 3, false));
+        home.polityId = owner + 1;
+        book.transferCity(home, owner);
+        assertEquals(CANCELLED, waiting.stage);
+        assertTrue(timber.stopAfterDelivery);
+        assertEquals(RETURNING, timber.stage);
+        assertEquals(home.polityId, timber.owner);
+        assertEquals(2, book.worker(WORKER).amount);
+        assertEquals(home.polityId, book.huntCargo(home.id).owner());
+        assertEquals(3, book.huntCargo(home.id).amount());
+        assertEquals(wood, home.wood);
+        assertEquals(food, home.food);
+    }
+
+    @Test
     void competingClaimsInOneServerTickCannotShareAWorkerOrJob() {
         var book = new CivicBook();
         var home = city(1);

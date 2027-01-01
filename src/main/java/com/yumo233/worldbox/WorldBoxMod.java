@@ -153,6 +153,7 @@ public class WorldBoxMod {
         // Item 433 S7：模拟每次落盘时同一刻把方块账本也写下去，崩服后两份存档不会错位
         SimHost.setLedgerSaveHook(CityBuilder::saveLedgerNow);
         SimHost.setMaterialImporter(CityBuilder::importLegacyMaterials);
+        SimHost.setHousingSurvey(CityBuilder::finishedHomes);
         SimHost.setFarmHarvest(FarmProduction::harvestDay);
         // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
         SimHost.setEventSinkFactory(AdvisorEventSink::new);

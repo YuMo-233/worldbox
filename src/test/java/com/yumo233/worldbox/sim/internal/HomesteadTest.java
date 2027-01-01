@@ -20,6 +20,7 @@ class HomesteadTest {
         sim.state.day = 17;
         sim.syncResidentDuties();
         home.wood = 0;
+        home.stone = 10;
     }
 
     @Test void noOrderNeededAndNoTownBeforeArrival() {
@@ -66,16 +67,49 @@ class HomesteadTest {
     @Test void stayWhenUnsafeOrPlayerHasPlans() {
         home.policy = CityPolicy.DEFEND;
         sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
         home.policy = CityPolicy.EXPAND;
-        home.food = 399;
+        int migrants = ExpansionScheduler.migrantsFrom(home);
+        home.food = (home.population - migrants) * SimRules.EXPAND_MIN_FOOD_DAYS
+                + migrants * SimRules.START_FOOD_DAYS - 1;
         sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
         home.food = 400;
         sim.setHomesteadCheck((x,z,n) -> false);
         sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
         sim.setHomesteadCheck((x,z,n) -> true);
         sim.createMission(nation, Mission.Type.POPULATION_REVIEW, home.id, -1, -1, 81);
         sim.updateExpansion();
         assertTrue(sim.armies().isEmpty());
         assertEquals(80, home.population);
+    }
+
+    @Test void housingPressureWorksWithoutPreferredJobsDespiteAnotherCitysMission() {
+        home.wood = 12;
+        sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
+        sim.life().setHousingShortageDays(home.id, 4);
+        for (Resident resident : sim.residentsOf(home.id)) resident.job = ResidentJob.NONE;
+        int other = sim.foundCityForce(nation, 32, 32, 30, "北城");
+        sim.createMission(nation, Mission.Type.POPULATION_REVIEW, other, -1, -1, 81);
+
+        sim.updateExpansion();
+
+        var team = sim.state.colonyExpeditions.values().iterator().next();
+        assertEquals(ResidentJob.NONE, team.residents.getFirst().job);
+        assertTrue(team.reason.contains("住房紧张"));
+    }
+
+    @Test void availableAdultsCanLeadForTimberWithoutWoodcutters() {
+        for (Resident resident : sim.residentsOf(home.id)) {
+            if (resident.job == ResidentJob.WOODCUTTER) resident.job = ResidentJob.BUILDER;
+        }
+
+        sim.updateExpansion();
+
+        var team = sim.state.colonyExpeditions.values().iterator().next();
+        assertNotEquals(ResidentJob.WOODCUTTER, team.residents.getFirst().job);
+        assertTrue(team.reason.contains("家乡缺木料"));
     }
 }

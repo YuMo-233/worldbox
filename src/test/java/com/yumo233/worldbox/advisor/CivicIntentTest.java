@@ -70,6 +70,21 @@ class CivicIntentTest {
     }
 
     @Test
+    void refusalDoesNotAuthorizeWorkOrOverrideAnEarlierClause() {
+        expect("我不希望你安排伐木", ADVICE);
+        expect("请安排伐木，但我不同意现在安排伐木", ADVICE);
+        expect("我没有想要你安排伐木", ADVICE);
+        expect("不用安排伐木", ADVICE);
+        expect("先别安排打猎", ADVICE);
+        expect("先帮我砍树，不，再帮我挖矿", CLARIFY);
+        expect("先帮我砍树，不对，再帮我挖矿", CLARIFY);
+        expect("请安排伐木", WOOD);
+        expect("停止伐木", STOP_WOOD);
+        expect("先别打猎", STOP_HUNT);
+        expect("先别建新城", HOLD);
+    }
+
+    @Test
     void uncertainScopeAndConditionsBlockTheWholeOrder() {
         expect("等到粮够了，帮我挖矿，再叫人打猎", CLARIFY);
         expect("帮我砍树，只砍两棵", CLARIFY);

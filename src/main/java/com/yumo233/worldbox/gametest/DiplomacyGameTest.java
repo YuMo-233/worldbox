@@ -91,7 +91,7 @@ public class DiplomacyGameTest {
         check(inState, "信没进 currentState().mails");
         byte[] bytes = state.encode();
         SimStateRecord back = SimStateRecord.decode(bytes);
-        check(back.dataVersion == SimStateRecord.DATA_VERSION, "读回来的存档版本不对：" + back.dataVersion);
+        check(back.dataVersion == SimStateRecord.SANDBOX_VERSION, "读回来的普通沙盘存档版本不对：" + back.dataVersion);
 
         SimStateRecord.MailRecord read = null;
         for (SimStateRecord.MailRecord record : back.mails) {

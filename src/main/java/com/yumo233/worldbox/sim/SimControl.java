@@ -31,6 +31,10 @@ public interface SimControl extends SimView {
 
     /** 本局的民生工单，由服务端主线程读写。 */
     CivicBook civic();
+    TrialLifeState life();
+    default boolean relocating(int cityId) {
+        return usesPhysicalFood() && life().refuge(cityId) != null;
+    }
     boolean foreignProtected(int polityId, int x, int z);
     boolean entersForeignProtection(int owner, int fromX, int fromZ, int x, int z);
 

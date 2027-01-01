@@ -31,11 +31,25 @@ final class DayLedger {
                    long foodBalance, int openingPopulation, SiteResources resources) {}
 
     void settleCities() {
+        if (sim.usesPhysicalFood()) {
+            RefugeMigration.advance(sim);
+            RefugeMigration.settleInTransit(sim);
+        }
         List<Harvest> harvests = new ArrayList<>(state.cities.size());
         for (City city : state.cities.values()) {
+            if (sim.relocating(city.id)) continue;
+            if (sim.usesPhysicalFood()) TrialHousing.observe(sim, city);
             harvests.add(harvest(city));
         }
         GrainRelief.distribute(harvests);
+        if (sim.usesPhysicalFood()) {
+            RefugeMigration.depart(sim, harvests);
+            for (Harvest harvest : harvests) {
+                int id = harvest.city().id;
+                if (sim.relocating(id)) sim.civic().leaveWorksites(id);
+            }
+            harvests.removeIf(h -> sim.relocating(h.city().id) || sim.city(h.city().id) != h.city());
+        }
         for (Harvest harvest : harvests) {
             growPopulation(harvest);
         }
@@ -139,7 +153,8 @@ final class DayLedger {
                 }
             }
             if (gain <= 0 || ResidentMigration.disasterDamage(sim, city)) return;
-            int added = sim.roster.births(city, Math.min(fedRoom, gain));
+            int places = TrialHousing.birthPlaces(sim, city, Math.min(fedRoom, gain));
+            int added = sim.roster.births(city, places);
             if (added > 0) state.cityTrends.cause(city, Cause.BIRTHS);
             if (investsInPopulation) city.food -= added;
         }

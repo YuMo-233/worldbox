@@ -9,6 +9,16 @@ import com.yumo233.worldbox.sim.CityPolicy;
 
 /** 用玩家发话时的选点和目标绑定命令，避免模型把别的军号、地名当坐标。 */
 final class RealmDirective {
+    private static final String WOODLAND_PLACE = "(?:(?:离母城最近|最近|附近|可达|走得到|能走过去|有路能到|和母城通路|方便伐木)的?)*"
+            + "(?:林地|森林|树林)(?:旁边?|边上?|附近|里)?"
+            + "|(?:能伐木|能砍树|走得到又有木材)的(?:地方|空地)";
+    private static final String WOODLAND_FOUND = "建(?:立)?(?:一座|个|座|一个)?(?:新城|分城|城市|城)|立城|开拓新城|定居|派(?:出)?开拓队";
+    private static final Pattern TRIAL_WOODLAND = Pattern.compile(
+            "(?:(?:请|麻烦你?|帮我|替我|现在|马上|立刻|先))*(?:扩张)?(?:"
+            + "(?:就)?(?:沿陆路)?(?:在|去|到|前往|从)?(?:找|挑|选)?(?:一?[处块片])?(?:" + WOODLAND_PLACE + ")"
+            + "(?:(?:找|选|挑)(?:一?[处块片])?(?:能安家的)?(?:地方|空地)?|的地方)?(?:" + WOODLAND_FOUND + ")"
+            + "|派(?:出)?开拓队(?:去|到|前往)(?:" + WOODLAND_PLACE + ")(?:建城)?)"
+            + "(?:[，,]?(?:然后)?(?:方便|便于|好|用于)(?:砍树|伐木|采集木材))?(?:吧|一下)?[。！!]*");
     private static final Pattern COORDS = Pattern.compile(
             "(?<![0-9])(-?[0-9]+)\\s*[,，、]\\s*(-?[0-9]+)(?![0-9])");
     private static final Pattern FOUND = Pattern.compile(
@@ -17,6 +27,9 @@ final class RealmDirective {
             "攻打|攻击|反攻|夺回|收复|反击|发兵|出征|宣战后|进攻|攻占|攻下|打击|拿下|征讨|攻陷|(?i:\\battack\\b)|打(?!算|探|听|消|开|造)");
     private static final Pattern NO_ACTION = Pattern.compile(
             "(?:别|不|勿|停止|禁止|放弃|取消).{0,8}(?:建|派|开拓|出征|定居|攻|打|移民|拿下|收复|夺回)|(?i:don’t|don't|do not|should|could|what if|whether|can we|can i)|想知道|打算|能打|不打|不能|不想|不准|不该|先不|如果|假如|建议|是否|适合|怎么样|考虑|值得|可行|评估");
+    private static final Pattern DENIED_INTENT = Pattern.compile(
+            "(?:不(?:太|怎么)?|并非)(?:希望|愿意|赞成|同意|支持)|没有(?:想要|打算|计划)"
+            + "|(?:别|勿|不要|不用|不必|无需|没必要)(?:再|现在)?(?:安排|下令)");
     private static final Pattern UNIT = Pattern.compile(
             "第\\s*[0-9０-９一二三四五六七八九十]+\\s*军|(?:军队?|部队)\\s*[#＃]?\\s*[0-9０-９一二三四五六七八九十]+|(?:这支|选中的?)(?:军|部队)");
     private static final Pattern HERE = Pattern.compile("这里|这儿|这个点|此处|这块|此地|这片|选中|所选|标记|落点|(?i:here|marked site)");
@@ -28,6 +41,8 @@ final class RealmDirective {
     private static final String TIMING_NUMBER = "[0-9０-９]+|[零〇一二两兩三四五六七八九十百千万萬亿億]+";
     private static final String TROOPS = "(?:驻军(?:人数)?|守军(?:人数)?|兵力|士兵(?:人数)?|士卒|兵员|兵(?:数)?)";
     private static final String TROOP_UNIT = "(?:(?:名|个|人)?(?:士兵|守军|驻军|兵)|名|人)";
+    private static final Pattern MOTHER_CITY_TROOPS = Pattern.compile(
+            "母城(?:的)?" + TROOPS + "|(?:等(?:待)?(?:到)?|待)\\s*母城(?:有\\s*)?(?:" + TIMING_NUMBER + ")");
     private static final String WAIT = "(?:等(?:待)?(?:到)?\\s*)?";
     private static final Pattern DATE_CONDITION = Pattern.compile(WAIT + "(?:"
             + "(?:(?:不早于|直到|到)\\s*)?第\\s*(?<absolute>" + TIMING_NUMBER + ")\\s*[天日]\\s*(?<exclusive>之后|以后|后)?"
@@ -229,6 +244,14 @@ final class RealmDirective {
         return !hasTiming(request) && !request.matches(".*(?:不要|别|禁止|取消|不准|暂停|不许|停止).*建.*");
     }
 
+    static boolean trialWoodlandOrder(String words) {
+        return !isConsultation(words) && TRIAL_WOODLAND.matcher(words.replaceAll("\\s+", "")).matches();
+    }
+
+    static boolean waitsForMotherCity(String words) {
+        return MOTHER_CITY_TROOPS.matcher(words).find();
+    }
+
     static boolean hasTiming(String words) {
         return words != null && (DATE_CONDITION.matcher(words).find()
                 || TROOP_CONDITION.matcher(words).find() || LATER.matcher(words).find());
@@ -353,7 +376,12 @@ final class RealmDirective {
 
     static boolean isConsultation(String words) {
         return words == null || words.isBlank() || FieldOrders.isInquiryOrNegated(words)
-                || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find() || POLICY_NEGATION.matcher(words).find();
+                || deniesIntent(words) || NO_ACTION.matcher(words).find() || JUST_TALK.matcher(words).find()
+                || POLICY_NEGATION.matcher(words).find();
+    }
+
+    static boolean deniesIntent(String words) {
+        return DENIED_INTENT.matcher(words.replaceAll("\s+", "")).find();
     }
 
     private static int number(String value) {

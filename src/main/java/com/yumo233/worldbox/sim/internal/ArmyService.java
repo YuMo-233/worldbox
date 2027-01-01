@@ -136,6 +136,7 @@ final class ArmyService {
             return false;
         }
         field.lost(army);
+        recordColonyLoss(army, "护卫战败");
         return true;
     }
 
@@ -145,6 +146,11 @@ final class ArmyService {
         }
         City target = this.state.cities.get(army.targetCityId);
         Integer enemy = this.state.orderedEnemyByArmy.get(army.id);
+        if (target != null && sim.relocating(target.id)) {
+            this.state.orderedEnemyByArmy.remove(army.id);
+            hold(army);
+            return null;
+        }
         if (enemy != null && (target == null || target.polityId != enemy
                 || this.sim.stance(army.polityId, enemy) != Stance.WAR
                 || attackBlocked(army.polityId, enemy) != null)) {
@@ -209,6 +215,7 @@ final class ArmyService {
      * 乘在加成之上不影响同 seed 同天同格的可复现性。</p>
      */
     void resolveBattle(Army army, City target) {
+        if (sim.relocating(target.id)) return;
         int attackerPolity = army.polityId;
         int defenderPolity = target.polityId;
         if (attackerPolity == defenderPolity) {
@@ -292,8 +299,15 @@ final class ArmyService {
         addArmyLosses(defender, losses.defender());
         recordBattle(new Battle(attacker.polityId, defender.polityId, x, z,
                 losses.attacker(), losses.defender(), false));
-        this.sim.emit(SimEventKind.BATTLE, attacker.polityId, defender.polityId, x, z,
-                SimEvent.KEY_FIELD_BATTLE, losses.attacker(), losses.defender(), attacker.id, defender.id);
+        Army defeated = attacker.strength <= 0 ? attacker : defender.strength <= 0 ? defender : null;
+        String report = defeated == null ? null : recordColonyLoss(defeated, "护卫战败");
+        if (report != null) {
+            this.sim.emitChronicleEvent(SimEventKind.BATTLE, attacker.polityId, defender.polityId, x, z,
+                    SimEvent.KEY_FIELD_BATTLE, report, losses.attacker(), losses.defender(), attacker.id, defender.id);
+        } else {
+            this.sim.emit(SimEventKind.BATTLE, attacker.polityId, defender.polityId, x, z,
+                    SimEvent.KEY_FIELD_BATTLE, losses.attacker(), losses.defender(), attacker.id, defender.id);
+        }
     }
 
     private void addArmyLosses(Army army, int losses) {
@@ -343,6 +357,7 @@ final class ArmyService {
 
     /** 城池易主：改归属、搬 cityIds、必要时换首都，攻方余兵并入守军，军队解散。 */
     void captureCity(City city, Army army) {
+        if (sim.relocating(city.id)) return;
         int oldPolity = city.polityId;
         int newPolity = army.polityId;
 
@@ -362,6 +377,7 @@ final class ArmyService {
         }
 
         city.polityId = newPolity;
+        if (sim.usesPhysicalFood()) sim.civic().transferCity(city, oldPolity);
         city.developmentFocus = DevelopmentFocus.BALANCED;
         city.troops = army.strength;
         Polity newOwner = this.state.polities.get(newPolity);
@@ -406,6 +422,9 @@ final class ArmyService {
         String blocked = attackBlocked(self, enemy);
         if (blocked != null) {
             return AttackOrderResult.refused(blocked);
+        }
+        if (targetCityId != 0 && sim.relocating(targetCityId)) {
+            return AttackOrderResult.refused("目标城正在迁居，不能攻打原址");
         }
         if (targetCityId != 0 && !hasExpectedOwner(targetCityId, enemy)) {
             return AttackOrderResult.refused("指定城不存在或已易主，请重新选择目标王国的城");
@@ -476,18 +495,57 @@ final class ArmyService {
         pruneArmyOrders();
     }
 
+    void withdrawColoniesAtWar(int first, int second) {
+        if (!sim.trialFrontier) return;
+        for (Army army : state.armies.values()) {
+            if (!army.settling || army.strength <= 0 || army.polityId != first && army.polityId != second) continue;
+            ColonyExpedition expedition = state.colonyExpeditions.get(army.id);
+            if (expedition == null || expedition.returning) continue;
+            sim.expansion.withdrawMissionExpedition(army.id);
+            sim.frontierNotice(army.polityId, "正式开战，开拓队 #" + army.id + " 正带着居民和随行粮撤往安全城市。");
+        }
+    }
+
+    List<String> removePolityArmies(int polityId) {
+        List<String> losses = new ArrayList<>();
+        state.armies.values().removeIf(army -> {
+            if (army.polityId != polityId) return false;
+            String report = recordColonyLoss(army, "王国覆灭");
+            if (report != null) losses.add(report);
+            return true;
+        });
+        return losses;
+    }
+
+    private String recordColonyLoss(Army army, String cause) {
+        if (!sim.trialFrontier) return null;
+        ColonyExpedition expedition = state.colonyExpeditions.remove(army.id);
+        if (expedition == null) return null;
+        String report = cause + "，开拓队 #" + army.id + " 在（" + army.x + "，" + army.z
+                + "）失去 " + expedition.population + " 名队员及 " + expedition.food + " 份随行粮。";
+        sim.missions.expeditionFailed(army.id, report);
+        sim.frontierNotice(army.polityId, report);
+        return report;
+    }
+
     private void pruneArmyOrders() {
         this.state.orderedEnemyByArmy.keySet().retainAll(this.state.armies.keySet());
-        this.state.colonyExpeditions.keySet().removeIf(armyId -> {
+        this.state.colonyExpeditions.entrySet().removeIf(entry -> {
+            int armyId = entry.getKey();
             if (this.state.armies.containsKey(armyId)) return false;
-            this.sim.missions.expeditionFailed(armyId, "开拓队已失去联络，未建立城市");
+            String report = "开拓队已失去联络，未建立城市";
+            if (sim.trialFrontier) {
+                ColonyExpedition expedition = entry.getValue();
+                report += "，有 " + expedition.population + " 名队员和 " + expedition.food + " 份随行粮下落不明。";
+            }
+            this.sim.missions.expeditionFailed(armyId, report);
             return true;
         });
     }
 
     private boolean hasExpectedOwner(int cityId, int enemy) {
         City city = this.state.cities.get(cityId);
-        return city != null && city.polityId == enemy;
+        return city != null && city.polityId == enemy && !sim.relocating(city.id);
     }
 
     private String attackBlocked(int self, int enemy) {
@@ -520,12 +578,13 @@ final class ArmyService {
         Polity attacker = this.state.polities.get(self);
         Polity defender = this.state.polities.get(enemy);
         List<City> targets = (targetCityId == 0 ? defender.cityIds.stream() : java.util.stream.Stream.of(targetCityId))
-                .map(this.state.cities::get).filter(city -> city != null && city.polityId == enemy).toList();
+                .filter(id -> hasExpectedOwner(id, enemy)).map(this.state.cities::get).toList();
         AttackChoice best = null;
         double bestDefense = Double.POSITIVE_INFINITY;
         for (int sourceId : attacker.cityIds) {
             City source = this.state.cities.get(sourceId);
-            if (source == null || source.polityId != self || this.sim.expansion.newColonyMustMature(source)) {
+            if (source == null || source.polityId != self || sim.relocating(source.id)
+                    || this.sim.expansion.newColonyMustMature(source)) {
                 continue;
             }
             // 点名攻打一座城是玩家明令。自动择城沿用守城城策的限制。
@@ -555,6 +614,9 @@ final class ArmyService {
     AttackOrderResult orderDetachment(int self, int homeId, int targetId, int troops) {
         City home = sim.city(homeId), target = sim.city(targetId);
         if (home == null || home.polityId != self || target == null) return AttackOrderResult.refused("请核对出发城和目标城。");
+        if (sim.relocating(homeId) || sim.relocating(targetId)) {
+            return AttackOrderResult.refused("迁居中的城市不能派兵或作为进攻目标。");
+        }
         String blocked = attackBlocked(self, target.polityId);
         if (blocked != null) return AttackOrderResult.refused(blocked);
         if (sim.stance(self, target.polityId) != Stance.WAR)
@@ -586,6 +648,8 @@ final class ArmyService {
     public void orderAttack(SandboxSim sim, int cityId, int targetCityId) {
         City from = sim.requireCity(cityId);
         City target = sim.requireCity(targetCityId);
+        requireSettledCity(from.id);
+        requireSettledCity(target.id);
         if (sim.expansion.newColonyMustMature(from)) {
             throw new IllegalArgumentException("城 #" + cityId + " 仍在开拓安置期，暂时不能出兵");
         }
@@ -611,6 +675,7 @@ final class ArmyService {
     }
     public int spawnArmy(SandboxSim sim, int cityId, int strength) {
         City from = sim.requireCity(cityId);
+        requireSettledCity(cityId);
         if (strength <= 0) throw new IllegalArgumentException("兵力必须 > 0，收到 " + strength);
         int available = sim.missions.dispatchable(from);
         if (strength > available) {
@@ -638,11 +703,16 @@ final class ArmyService {
             return;
         }
         City target = sim.requireCity(targetCityId);
+        requireSettledCity(target.id);
         requireAttackAllowed(sim, army.polityId, target.polityId);
         this.state.orderedEnemyByArmy.remove(army.id);
         army.reinforcing = target.polityId == army.polityId;
         army.targetCityId = targetCityId;
         army.marching = true;
+    }
+
+    private void requireSettledCity(int cityId) {
+        if (sim.relocating(cityId)) throw new IllegalArgumentException("城 #" + cityId + " 正在迁居");
     }
 
     private void requireAttackAllowed(SandboxSim sim, int from, int to) {

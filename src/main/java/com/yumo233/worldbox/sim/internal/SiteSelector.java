@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.CityPolicy;
 import java.util.ArrayList;
@@ -282,6 +283,20 @@ final class SiteSelector {
                 && !colonySiteReserved(x, z, exceptArmyId, competingPolityId);
     }
 
+    /** 旧城会搬走，只有其他在册城市、敌境和正在赶来的开拓队挡住新址。 */
+    boolean refugeLandingOpen(City origin, Point point) {
+        int x = point.x();
+        int z = point.z();
+        if (!isSiteLegal(x, z) || foreignProtected(origin.polityId, x, z)
+                || sim.hazard.hazardAt(x, z) != SimHazardRules.Kind.SAFE
+                || colonySiteReserved(x, z, 0)) return false;
+        long spacing = state.settleMinDistance;
+        for (City other : state.cities.values()) {
+            if (other.id != origin.id && squaredDistance(x, z, other.x, other.z) < spacing * spacing) return false;
+        }
+        return true;
+    }
+
     private boolean colonySiteReserved(int x, int z, int exceptArmyId) {
         return colonySiteReserved(x, z, exceptArmyId, 0);
     }
@@ -395,7 +410,12 @@ final class SiteSelector {
         return access.reaches(destination) ? access.pathTo(destination) : null;
     }
 
-    private enum LandSearch { ROUTE, WOODLAND, ESCAPE }
+    LandAccess refugeAccess(City origin, int radius, Point current, Point destination) {
+        return landAccess(origin.polityId, origin.x, origin.z, radius, current.x(), current.z(),
+                Integer.MAX_VALUE, LandSearch.REFUGE, destination);
+    }
+
+    private enum LandSearch { ROUTE, WOODLAND, ESCAPE, REFUGE }
 
     record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous,
                       WoodlandSite woodland, Point safeExit) {
@@ -453,7 +473,8 @@ final class SiteSelector {
                     return squaredDistance(homeX, homeZ, city.x, city.z) < reach * reach;
                 }).toList();
         // 新城可能让开拓队当前格落在保护圈内。撤出时只允许走出已置身其中的保护圈。
-        List<City> enclosingCities = search == LandSearch.ESCAPE ? protectedCities.stream()
+        List<City> enclosingCities = search == LandSearch.ESCAPE || search == LandSearch.REFUGE
+                ? protectedCities.stream()
                 .filter(city -> withinForeignProtection(city, startX, startZ)).toList() : List.of();
         List<City> blockedCities = enclosingCities.isEmpty() ? protectedCities : protectedCities.stream()
                 .filter(city -> !enclosingCities.contains(city)).toList();
@@ -498,6 +519,8 @@ final class SiteSelector {
                 visited.set(index);
                 if (squaredDistance(worldX, worldZ, homeX, homeZ) <= maxDistance
                         && isSiteLegal(worldX, worldZ)
+                        && (search != LandSearch.REFUGE || sim.hazard.settlementHazard(worldX, worldZ)
+                                == SimHazardRules.Kind.SAFE)
                         && blockedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
                     // 队列按实际陆路长度展开，第一个合规林地就是最近的落点。
                     if (search == LandSearch.WOODLAND && steps + 1 >= state.settleMinDistance

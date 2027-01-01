@@ -38,6 +38,17 @@ class PlayerGoalsTest {
         assertEquals(DIPLOMACY, parse("和山国结盟"));
     }
 
+    @Test void legacyMiningOrdersAndCivilianTrialWorkUseSeparateIntents() {
+        assertEquals(MINE, parse("请派兵保护采矿点"));
+        assertEquals(MINE_REPORT, parse("采矿了吗？"));
+        assertFalse(jobs.contains("采矿"));
+        assertTrue(jobs.contains("占矿"));
+
+        String civilianOrder = "请派居民去采铁";
+        assertNull(parse(civilianOrder));
+        assertEquals(civilianOrder, CivicOrders.authorize(CivicIntent.Action.ORE, civilianOrder));
+    }
+
     @Test void noOrdersForDiscussionOrNegatives() {
         for (String words : List.of("不要砍树", "暂时别去打猎", "如果粮够就砍树", "先不占矿点",
                 "明天再打猎", "怎么打猎？", "砍树需要什么？", "我们要不要攻打云港", "你为什么不去砍树",

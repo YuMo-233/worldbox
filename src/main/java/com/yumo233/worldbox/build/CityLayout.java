@@ -253,6 +253,12 @@ public final class CityLayout {
         public int housesPlaced() {
             return houses.size();
         }
+
+        /** 住宅分栋保留所有实际实体部件，空位不计入完工条件。 */
+        List<long[]> homeStructures() {
+            return HousingSurvey.groupHomes(placements, placement -> placement.stage() == Stage.HOUSE,
+                    Placement::structure, position -> !blocks.get(position).isAir());
+        }
     }
 
     /**
@@ -279,9 +285,16 @@ public final class CityLayout {
     static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int boardSize,
                      int seaLevel, TerrainHeight terrain, int extraFields, List<FarmSlot> previous,
                      Predicate<FarmSlot> allowed) {
+        return plan(seed, cityId, cityX, cityZ, tier, population, boardSize, seaLevel, terrain, extraFields,
+                previous, allowed, false, false);
+    }
+
+    static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int boardSize,
+                     int seaLevel, TerrainHeight terrain, int extraFields, List<FarmSlot> previous,
+                     Predicate<FarmSlot> allowed, boolean physicalTrial, boolean compactHomes) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
-                boardSize, seaLevel, terrain);
-        return builder.build(extraFields, previous, allowed);
+                boardSize, seaLevel, terrain, physicalTrial);
+        return builder.build(extraFields, previous, allowed, compactHomes);
     }
 
     static FarmSlot nextFarmSite(Plan plan, int boardSize, int seaLevel, TerrainHeight terrain, int index,
@@ -305,9 +318,19 @@ public final class CityLayout {
 
     /** 落脚点和首批农田先施工，住宅模型留给常规帧。 */
     static Center capitalCenter(long seed, int id, int x, int z, int tier, int population,
-                                int size, int seaLevel, TerrainHeight terrain) {
-        Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, size, seaLevel, terrain);
-        builder.planStreets(0);
+                                int size, int seaLevel, TerrainHeight terrain, boolean physicalTrial) {
+        Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, size, seaLevel, terrain, physicalTrial);
+        builder.planStreets(physicalTrial ? CityPlots.HOUSE_CAP[builder.tier] : 0);
+        if (physicalTrial) {
+            // 首田施工早于住宅预热，先保留完整布局的宅基地，避免桥头在重规划时移位。
+            for (var plot : builder.cityPlan.buildings()) {
+                for (int pz = plot.minZ(); pz < plot.minZ() + plot.size(); pz++) {
+                    for (int px = plot.minX(); px < plot.minX() + plot.size(); px++) {
+                        builder.houseCells.add(BlockPos.asLong(px, 0, pz));
+                    }
+                }
+            }
+        }
         builder.buildCenter(true);
         builder.stage = Stage.FARM;
         builder.buildFarms(2);
@@ -366,15 +389,22 @@ public final class CityLayout {
         final List<FarmSlot> farmSlots = new ArrayList<>();
         final Set<Long> houseCells = new HashSet<>();
         final Set<Long> doorApproaches = new HashSet<>();
+        final Set<Long> farmPassage = new HashSet<>();
         final Set<Long> clipped = new HashSet<>();
         Platform platform;
        CityPlots.PlatformSpec platformSpec;
         CityPlan cityPlan;
         int gates;
         int towers;
+        final boolean physicalTrial;
 
         Builder(long seed, int cityId, int cx, int cz, int tier, int population,
                 int boardSize, int seaLevel, TerrainHeight terrain) {
+            this(seed, cityId, cx, cz, tier, population, boardSize, seaLevel, terrain, false);
+        }
+
+        Builder(long seed, int cityId, int cx, int cz, int tier, int population,
+                int boardSize, int seaLevel, TerrainHeight terrain, boolean physicalTrial) {
             this.seed = seed;
             this.cityId = cityId;
             this.cx = cx;
@@ -384,6 +414,7 @@ public final class CityLayout {
             this.boardSize = boardSize;
             this.seaLevel = seaLevel;
             this.terrain = terrain;
+            this.physicalTrial = physicalTrial;
         }
 
         private void buildCenter(boolean plazaOnly) {
@@ -409,7 +440,7 @@ public final class CityLayout {
             for (CityPlan.FarmZone field : cityPlan.farms()) farmSlots.add(farmSite(field));
         }
 
-        Plan build(int extraFields, List<FarmSlot> previous, Predicate<FarmSlot> allowed) {
+        Plan build(int extraFields, List<FarmSlot> previous, Predicate<FarmSlot> allowed, boolean compactHomes) {
             int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
             // 规划按 HOUSE_CAP 填满，人口只决定多摆前几栋。
             planStreets(CityPlots.HOUSE_CAP[tier]);
@@ -420,7 +451,7 @@ public final class CityLayout {
             structure++;
             buildGranary();
             stage = Stage.HOUSE;
-            buildHouses(wanted);
+            buildHouses(wanted, compactHomes);
             stage = Stage.ROAD;
             structure++;
             buildRoads();
@@ -591,6 +622,7 @@ public final class CityLayout {
                 state = COBBLESTONE;
             }
             long key = BlockPos.asLong(x, y, z);
+            if (stage != Stage.FARM && farmPassage.contains(key)) return;
             blocks.put(key, state);
             placements.put(key, new Placement(stage, structure, groundwork || state.isAir() || stage == Stage.PLATFORM));
         }
@@ -920,24 +952,22 @@ public final class CityLayout {
          * 宅基地表是固定的：外形只由 (seed, cityId, tier) 决定，跟人口无关。
          * 人口只决定「填前几个槽」，所以人口涨了只是后面几个槽开始盖房，已有的房子一寸不动。
          */
-              private void buildHouses(int wanted) {
-           List<CityPlan.Building> buildings = cityPlan.buildings();
-           int limit = Math.min(wanted, buildings.size());
-           // Item 524：整批要盖的房先在后台并行跑完 ONNX 推理（主线程 join 排空），
-           // 随后 placeHouse 逐栋命中 GENERATED 缓存；几何与逐栋串行完全一致。
-           if (limit > 0) {
-               int[] indices = new int[limit];
-               for (int i = 0; i < limit; i++) {
-                   indices[i] = buildings.get(i).index();
-               }
-               ArchigenxHouses.prewarm(tier, indices);
-           }
-           for (int i = 0; i < limit; i++) {
-               placeHouse(buildings.get(i));
-           }
-       }
+        private void buildHouses(int wanted, boolean compactHomes) {
+            List<CityPlan.Building> buildings = cityPlan.buildings();
+            int limit = Math.min(wanted, buildings.size());
+            if (!compactHomes && limit > 0) {
+                int[] indices = new int[limit];
+                for (int i = 0; i < limit; i++) {
+                    indices[i] = buildings.get(i).index();
+                }
+                ArchigenxHouses.prewarm(tier, indices);
+            }
+            for (int i = 0; i < limit; i++) {
+                placeHouse(buildings.get(i), compactHomes);
+            }
+        }
 
-        private void placeHouse(CityPlan.Building plot) {
+        private void placeHouse(CityPlan.Building plot, boolean compactHomes) {
             int minX = plot.minX();
             int minZ = plot.minZ();
             int size = plot.size();
@@ -968,10 +998,10 @@ public final class CityLayout {
                     }
                 }
             }
-            buildHouse(house);
+            buildHouse(house, compactHomes);
         }
 
-        private void buildHouse(House house) {
+        private void buildHouse(House house, boolean compactHomes) {
             int minX = house.minX();
             int minZ = house.minZ();
             int size = house.size();
@@ -987,9 +1017,9 @@ public final class CityLayout {
                 }
             }
 
-            // 房屋体由 ArchiGenX 生成（Item 442 P2，硬依赖，无旧实现回退）。
+            // 试玩直接装配 ArchiGenX 模板，使同一地块的住宅几何不受推理完成时间影响。
             HouseFinish finish = terrain.houseFinish(house.centerX(), house.centerZ());
-            ArchigenxHouses.place(house, tier, finish, palette.floorA(), this::put);
+            ArchigenxHouses.place(house, tier, finish, palette.floorA(), this::put, compactHomes);
             buildDoorSteps(house);
         }
 
@@ -1666,8 +1696,96 @@ public final class CityLayout {
             }
         }
 
+        private record Approach(BlockPos point, int cost, int estimate) {}
+
+        /** 候选路径只看本城地表和规划。居民行走前还要逐格复核现场。 */
+        private List<BlockPos> farmRoute(int x, int z) {
+            var start = new BlockPos(x, 0, z);
+            var center = new BlockPos(cx, 0, cz);
+            var frontier = new java.util.PriorityQueue<Approach>(java.util.Comparator
+                    .comparingInt(Approach::estimate).thenComparingInt(a -> a.point().distManhattan(center))
+                    .thenComparingLong(a -> a.point().asLong()));
+            Map<BlockPos, Integer> costs = new HashMap<>();
+            Map<BlockPos, BlockPos> previous = new HashMap<>();
+            frontier.add(new Approach(start, 0, start.distManhattan(center)));
+            costs.put(start, 0);
+            int radius = Math.max(Math.abs(x - cx), Math.abs(z - cz)) + 6;
+            for (int i = 0; i < 8192 && !frontier.isEmpty(); i++) {
+                var node = frontier.remove();
+                var p = node.point();
+                if (node.cost() != costs.get(p)) continue;
+                if (Math.max(Math.abs(p.getX() - cx), Math.abs(p.getZ() - cz)) <= plazaHalf(tier) + 1) {
+                    var path = new ArrayList<BlockPos>();
+                    for (BlockPos step = p; step != null; step = previous.get(step)) path.add(step);
+                    return path.reversed();
+                }
+                for (Direction side : Direction.Plane.HORIZONTAL) {
+                    var next = p.relative(side);
+                    int nx = next.getX(), nz = next.getZ();
+                    if (Math.max(Math.abs(nx - cx), Math.abs(nz - cz)) > radius || !inBoard(nx, nz)
+                            || isBoardEdge(nx, nz) || houseCells.contains(next.asLong()) || isFarmColumn(nx, nz)) continue;
+                    int cost = node.cost() + (rawGround(nx, nz) < seaLevel ? 2 : 1);
+                    if (cost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
+                    costs.put(next, cost);
+                    previous.put(next, p);
+                    frontier.add(new Approach(next, cost, cost + next.distManhattan(center)));
+                }
+            }
+            return List.of();
+        }
+
+        /** 把田埂接到同岸的地面。跨水处铺窄木桥，水源留在桥下。 */
+        private void farmApproach(FarmSlot field) {
+            int mx = field.minX() + field.width() / 2;
+            int mz = field.minZ() + field.depth() / 2;
+            boolean alongX = Math.abs(cx - mx) >= Math.abs(cz - mz);
+            int dx = alongX ? Integer.compare(cx, mx) : 0;
+            int dz = alongX ? 0 : Integer.compare(cz, mz);
+            int x = alongX ? (dx > 0 ? field.maxX() : field.minX()) : Math.clamp(cx, field.minX() + 1, field.maxX() - 1);
+            int z = alongX ? Math.clamp(cz, field.minZ() + 1, field.maxZ() - 1) : (dz > 0 ? field.maxZ() : field.minZ());
+            if (alongX && z == mz) z--;
+            var crossing = farmRoute(x, z);
+            if (crossing.size() < 2) return;
+            int[] path = new int[crossing.size()];
+            path[0] = field.cropY() - 1;
+            for (int i = 1; i < path.length; i++) {
+                BlockPos pos = crossing.get(i);
+                path[i] = Math.max(seaLevel, rawGround(pos.getX(), pos.getZ()) - 1);
+            }
+            // 田埂与河岸间每步最多抬高一格，避开已规划的房屋。
+            for (int i = path.length - 2; i > 0; i--) path[i] = Math.max(path[i], path[i + 1] - 1);
+            for (int i = 1; i < path.length; i++) {
+                int px = crossing.get(i).getX(), pz = crossing.get(i).getZ();
+                path[i] = Math.max(path[i], path[i - 1] - 1);
+                int raw = rawGround(px, pz);
+                if (path[i] < raw) continue;
+                int y = path[i];
+                var previous = placements.get(BlockPos.asLong(px, y, pz));
+                if (previous != null && previous.stage() == Stage.HOUSE) continue;
+                if (raw < seaLevel) {
+                    // 首田施工早于城墙与附建。预留桥面和净空，不能因一张未开工的图纸拆断农路。
+                    for (int h = 0; h <= 2; h++) {
+                        long key = BlockPos.asLong(px, y + h, pz);
+                        farmPassage.add(key);
+                        blocks.remove(key);
+                        placements.remove(key);
+                    }
+                    put(px, y, pz, OAK_PLANKS);
+                    if (i % 5 == 0) {
+                        if (field.waterSource().getX() != px || field.waterSource().getZ() != pz) {
+                            for (int by = raw; by < y; by++) put(px, by, pz, OAK_LOG, true);
+                        }
+                    }
+                } else {
+                    for (int by = raw; by < y; by++) put(px, by, pz, foundationState(), true);
+                    put(px, y, pz, DIRT_PATH);
+                }
+            }
+        }
+
         private void buildFarm(FarmSlot field) {
             structure++;
+            if (physicalTrial) farmApproach(field);
             int floor = field.cropY() - 1;
             int canal = field.minZ() + field.depth() / 2;
             for (int z = field.minZ(); z <= field.maxZ(); z++) {
@@ -1678,7 +1796,9 @@ public final class CityLayout {
                     boolean border = x == field.minX() || x == field.maxX() || z == field.minZ() || z == field.maxZ();
                     if (border) {
                         put(x, floor, z, DIRT_PATH);
-                        if ((x + z) % 3 == 0) put(x, floor + 1, z, OAK_FENCE);
+                        boolean corner = (x == field.minX() || x == field.maxX())
+                                && (z == field.minZ() || z == field.maxZ());
+                        if (physicalTrial ? corner : (x + z) % 3 == 0) put(x, floor + 1, z, OAK_FENCE);
                     } else if (z == canal) {
                         put(x, floor, z, WATER);
                     } else {

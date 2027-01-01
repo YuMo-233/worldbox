@@ -3,10 +3,12 @@ package com.yumo233.worldbox.entity;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.Army;
@@ -31,12 +33,14 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /** 只定位与移除真实资源。居民往返、入库和结算由工单处理。 */
 final class CivicHarvest {
     private static final int CROWN_REACH = 6;
+    private static final String NO_WAREHOUSE_SPACE = "剩余仓位不足，须先为这批物资腾出位置。";
+    private enum StoneSource { LOOSE, EXPOSED, SHALLOW }
 
     private record Bounds(int minX, int minZ, int maxX, int maxZ) {
         boolean empty() { return minX > maxX || minZ > maxZ; }
     }
 
-    private record Source(BlockPos site, String item, List<BlockPos> blocks, BlockState state) {}
+    private record Source(BlockPos surface, String item, List<BlockPos> blocks, BlockState state) {}
     private record Leaf(BlockPos pos, int distance) {}
 
     private CivicHarvest() {}
@@ -44,11 +48,30 @@ final class CivicHarvest {
     static boolean locate(ServerLevel level, SimControl sim, City city, CivicJob job) {
         if (!validRequest(level, sim, city, job)) return false;
         var search = new Search(level, sim, city, job);
-        for (BlockPos pos : search.candidates()) {
-            Source source = search.source(pos);
+        job.reason = "";
+        var candidates = search.candidates(false);
+        if (select(search, candidates, StoneSource.LOOSE)
+                || search.canUseExposedRock() && select(search, candidates, StoneSource.EXPOSED)
+                || search.canUseShallowRock() && select(search, search.candidates(true), StoneSource.SHALLOW)) {
+            return true;
+        }
+        if (job.reason.isEmpty()) {
+            job.reason = job.locked ? "原采集点已无可取资源，或落脚处、占用及采集权限有变。"
+                    : "指定范围内暂未确认有符合要求、可站立且无争夺的采集点。";
+        }
+        return false;
+    }
+
+    private static boolean select(Search search, List<BlockPos> candidates, StoneSource stoneSource) {
+        var level = search.level;
+        var job = search.job;
+        for (BlockPos pos : candidates) {
+            Source source = search.source(pos, stoneSource);
             if (source == null) continue;
-            BlockPos foot = HarvestSite.approach(level, pos, search.origin, search::open);
+            BlockPos foot = HarvestSite.approach(level, source.surface(), search.origin,
+                    feet -> search.open(feet) && (stoneSource != StoneSource.SHALLOW || search.shallowFoot(feet)));
             if (foot == null) continue;
+            if (!search.hasWarehouseSpace(source)) continue;
             job.x = pos.getX();
             job.y = pos.getY();
             job.z = pos.getZ();
@@ -59,8 +82,6 @@ final class CivicHarvest {
             job.reason = "";
             return true;
         }
-        job.reason = job.locked ? "原采集点已无可取资源，或落脚处、占用及采集权限有变。"
-                : "指定范围内暂未确认有符合要求、可站立且无争夺的采集点。";
         return false;
     }
 
@@ -73,23 +94,32 @@ final class CivicHarvest {
         var search = new Search(level, sim, city, job);
         BlockPos site = new BlockPos(job.x, job.y, job.z);
         BlockPos foot = new BlockPos(job.footX, job.footY, job.footZ);
-        Source source = search.source(site);
-        long horizontal = Math.abs((long) job.footX - job.x) + Math.abs((long) job.footZ - job.z);
-        long height = (long) job.footY - job.y;
-        if (source == null || !source.item().equals(job.item) || horizontal != 1 || height < 0 || height > 1
+        Source source = search.source(site, search.canUseExposedRock() ? StoneSource.EXPOSED : StoneSource.LOOSE);
+        if (source == null && search.canUseShallowRock()) source = search.source(site, StoneSource.SHALLOW);
+        if (source == null || !source.item().equals(job.item) || !validFoot(search, site, source.surface(), foot)
                 || !search.open(foot) || !HarvestSite.standable(level, foot)) {
             job.reason = "采集点、资源类型、落脚处或采集权限有变。";
             return 0;
         }
-        job.sourceBlocks = source.blocks().stream().mapToLong(BlockPos::asLong).toArray();
+        if (!search.hasWarehouseSpace(source)) return 0;
+        var cut = new java.util.ArrayList<BlockPos>();
         int removed = switch (job.kind) {
-            case WOOD -> HarvestSite.removeLogs(level, source.blocks());
+            case WOOD -> HarvestSite.removeLogs(level, source.blocks(), cut::add);
             case ORE -> HarvestSite.removeOre(level, site, source.state());
-            case STONE -> HarvestSite.removeLooseRock(level, site);
+            case STONE -> site.equals(source.surface()) ? HarvestSite.removeLooseRock(level, site)
+                    : HarvestSite.removeShallowRock(level, site, source.state());
             default -> 0;
         };
+        if (removed > 0) job.sourceBlocks = (job.kind == CivicJob.Kind.WOOD ? cut : source.blocks())
+                .stream().mapToLong(BlockPos::asLong).toArray();
         job.reason = removed > 0 ? "" : "现场未能移除可用资源。";
         return removed;
+    }
+
+    private static boolean validFoot(Search search, BlockPos site, BlockPos surface, BlockPos foot) {
+        long horizontal = Math.abs((long) foot.getX() - surface.getX()) + Math.abs((long) foot.getZ() - surface.getZ());
+        long height = (long) foot.getY() - surface.getY();
+        return horizontal == 1 && height >= 0 && height <= 1 && (site.equals(surface) || search.shallowFoot(foot));
     }
 
     private static boolean validRequest(ServerLevel level, SimControl sim, City city, CivicJob job) {
@@ -112,6 +142,7 @@ final class CivicHarvest {
         private final HarvestSite.Survey survey;
         private final List<City> friendlyCities;
         private final List<Army> foreignArmies;
+        private final HashMap<String, Integer> warehouseRoom = new HashMap<>();
         private Set<BlockPos> pointedLogs;
 
         private Search(ServerLevel level, SimControl sim, City city, CivicJob job) {
@@ -129,13 +160,21 @@ final class CivicHarvest {
             foreignArmies = sim.armies().stream().filter(army -> army.polityId != job.owner && army.strength > 0).toList();
         }
 
+        private boolean hasWarehouseSpace(Source source) {
+            int free = warehouseRoom.computeIfAbsent(source.item(),
+                    item -> CivicRecovery.availableForHarvest(sim, city, job, item));
+            if (free >= source.blocks().size()) return true;
+            job.reason = NO_WAREHOUSE_SPACE;
+            return false;
+        }
+
         private int cityY() {
             var chunk = level.getChunkSource().getChunkNow(city.x >> 4, city.z >> 4);
             return chunk == null ? SandboxParams.SEA_LEVEL
                     : chunk.getHeight(Heightmap.Types.WORLD_SURFACE, city.x & 15, city.z & 15) + 1;
         }
 
-        private List<BlockPos> candidates() {
+        private List<BlockPos> candidates(boolean shallow) {
             if (job.locked) return List.of(new BlockPos(job.x, job.y, job.z));
             int extra = pointed && job.kind == CivicJob.Kind.WOOD ? HarvestSite.MAX_TREE_WIDTH + CROWN_REACH : 0;
             Bounds bounds = bounds(extra);
@@ -143,7 +182,7 @@ final class CivicHarvest {
             List<BlockPos> candidates = switch (job.kind) {
                 case WOOD -> new ArrayList<>(HarvestSite.treeRoots(survey, bounds.minX(), bounds.minZ(), bounds.maxX(), bounds.maxZ()));
                 case ORE -> oreCandidates(bounds);
-                case STONE -> stoneCandidates(bounds);
+                case STONE -> stoneCandidates(bounds, shallow);
                 default -> new ArrayList<>();
             };
             if (pointed && job.kind == CivicJob.Kind.WOOD) {
@@ -182,7 +221,7 @@ final class CivicHarvest {
             return candidates;
         }
 
-        private List<BlockPos> stoneCandidates(Bounds bounds) {
+        private List<BlockPos> stoneCandidates(Bounds bounds, boolean shallow) {
             var candidates = new ArrayList<BlockPos>();
             for (int cx = bounds.minX() >> 4; cx <= bounds.maxX() >> 4; cx++) {
                 for (int cz = bounds.minZ() >> 4; cz <= bounds.maxZ() >> 4; cz++) {
@@ -190,8 +229,9 @@ final class CivicHarvest {
                     for (int x = Math.max(bounds.minX(), cx << 4); x <= Math.min(bounds.maxX(), (cx << 4) + 15); x++) {
                         for (int z = Math.max(bounds.minZ(), cz << 4); z <= Math.min(bounds.maxZ(), (cz << 4) + 15); z++) {
                             if (!area.contains(x, z)) continue;
-                            BlockPos pos = new BlockPos(x, survey.naturalTop(x, z), z);
-                            if (HarvestSite.stone(HarvestSite.state(level, pos))) candidates.add(pos);
+                            BlockPos surface = new BlockPos(x, survey.naturalTop(x, z), z);
+                            BlockPos pos = shallow ? HarvestSite.shallowRock(survey, surface) : surface;
+                            if (pos != null && HarvestSite.stone(HarvestSite.state(level, pos))) candidates.add(pos);
                         }
                     }
                 }
@@ -199,7 +239,7 @@ final class CivicHarvest {
             return candidates;
         }
 
-        private Source source(BlockPos pos) {
+        private Source source(BlockPos pos, StoneSource stoneSource) {
             if (!open(pos) || !survey.unclaimed(pos)) return null;
             if (job.kind == CivicJob.Kind.WOOD) {
                 List<BlockPos> logs = HarvestSite.tree(survey, pos);
@@ -209,7 +249,15 @@ final class CivicHarvest {
                 return matches ? new Source(pos, "WOOD", logs, null) : null;
             }
             if (job.kind == CivicJob.Kind.STONE) {
-                return area.contains(pos.getX(), pos.getZ()) && HarvestSite.looseRock(survey, pos)
+                if (stoneSource == StoneSource.SHALLOW) {
+                    BlockPos surface = new BlockPos(pos.getX(), survey.naturalTop(pos.getX(), pos.getZ()), pos.getZ());
+                    return area.contains(pos.getX(), pos.getZ()) && pos.equals(HarvestSite.shallowRock(survey, surface))
+                            && HarvestSite.safeShallowRock(survey, pos, surface, this::open)
+                            ? new Source(surface, "STONE", List.of(pos), HarvestSite.state(level, pos)) : null;
+                }
+                return area.contains(pos.getX(), pos.getZ())
+                        && (HarvestSite.looseRock(survey, pos) || stoneSource == StoneSource.EXPOSED && exposedStone(pos))
+                        && (!job.automatic || safeStoneArea(pos))
                         ? new Source(pos, "STONE", List.of(pos), null) : null;
             }
             BlockState state = HarvestSite.state(level, pos);
@@ -224,6 +272,40 @@ final class CivicHarvest {
                 if (foreignArmyAt(block.x(), block.z())) return null;
             }
             return new Source(pos, item, List.of(pos), state);
+        }
+
+        private boolean canUseExposedRock() {
+            return job.kind == CivicJob.Kind.STONE && job.automatic && "NEAR".equals(area.source());
+        }
+
+        private boolean canUseShallowRock() {
+            return canUseExposedRock() && sim.usesPhysicalFood();
+        }
+
+        private boolean shallowFoot(BlockPos feet) {
+            return survey.naturalSurface(feet.below()) && survey.unclaimed(feet)
+                    && survey.unclaimed(feet.below()) && survey.unclaimed(feet.above());
+        }
+
+        /** 只削下一格天然露头，保留其下的实心岩层供通行。 */
+        private boolean exposedStone(BlockPos pos) {
+            var above = HarvestSite.state(level, pos.above());
+            return survey.naturalSurface(pos) && above != null && above.isAir()
+                    && HarvestSite.stone(HarvestSite.state(level, pos))
+                    && HarvestSite.stone(HarvestSite.state(level, pos.below()))
+                    && survey.safeToChange(pos);
+        }
+
+        private boolean safeStoneArea(BlockPos pos) {
+            var ownPlan = CityBuilder.planOf(level.getServer(), city.id);
+            for (BlockPos neighbor : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) {
+                var state = HarvestSite.state(level, neighbor);
+                if (state == null || !state.getFluidState().isEmpty() || !survey.unclaimed(neighbor)
+                        || ownPlan != null && ownPlan.at(neighbor.getX(), neighbor.getY(), neighbor.getZ()) != null) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private boolean inArea(Position pos) { return area.contains(pos.x(), pos.z()); }

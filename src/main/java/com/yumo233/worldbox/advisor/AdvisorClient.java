@@ -165,6 +165,12 @@ public final class AdvisorClient {
         YumoAi.setPlanListener(AdvisorClient::onPlanSubmitted);
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
         YumoAiUi.setImmediateTextHandler(words -> civicOrder(words, List.of()));
+        YumoAiUi.setCheckingRevision(() -> TrialCouncil.running(SimClientState.snapshot()) && TRIAL.input.checkingTurn());
+        YumoAiUi.setRevisionHandler(words -> {
+            if (!TrialCouncil.running(SimClientState.snapshot())) return null;
+            var reply = TRIAL.input.submit(words, List.of());
+            return reply == null ? "当前不能核对新安排，旧计划仍待确认。" : reply;
+        });
         YumoAiUi.setImmediatePhotoHandler(AdvisorClient::civicOrder);
         YumoAiUi.setLocalTextHandler(AdvisorClient::localOrder);
         YumoAi.setToolObserver(new ApiToolObserver() {
@@ -190,7 +196,11 @@ public final class AdvisorClient {
         selfPolityId = resolveSelfPolity(snapshot);
         // 判据只有「手上有没有快照」：沙盘（phase=IDLE）也有快照，所以沙盘里照样能查、能出计划卡。
         // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
-        switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot),
+        TRIAL.tick();
+        if (displayedPlan != null && TICKETS.holds(displayedPlan) && !YumoAiUi.pendingPlan(displayedPlan)) {
+            TICKETS.cancel();
+        }
+        switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot) && !TrialCouncil.running(snapshot),
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
             case MOUNTED -> {
                 com.yumo233.yumoai.core.YumoAiTools.setHistoryFilter(CouncilHistory::discussion);
@@ -494,10 +504,25 @@ public final class AdvisorClient {
     }
 
     static void clearPendingOrder() {
+        TICKETS.cancel();
+        if (TrialCouncil.running(SimClientState.snapshot())) withdrawQueued(planScope());
         YumoAiUi.discardPendingPlan(displayedPlan);
         toolTurn = null;
         PLANS.clear();
         resetPlanStatus(null);
+    }
+
+    /** 玩家已确认但尚未交给网络层的安排仍可撤回。已经发出的继续保留回执。 */
+    private static void withdrawQueued(PlanBinding.Scope scope) {
+        for (var payload : List.copyOf(OUTBOUND)) {
+            var submission = SUBMISSIONS.get(payload.actionId());
+            if (submission == null || !scope.equals(submission.scope()) || !OUTBOUND.remove(payload)) continue;
+            SUBMISSIONS.remove(payload.actionId());
+            if (AiActionService.CONFIRM_ORDER.equals(payload.kind())) {
+                exchange(scope, AiActionService.CANCEL_ORDER, payload.args());
+            }
+            reportSubmission(submission, "已撤回尚未发送的安排。");
+        }
     }
 
     private static void setPlanStatus(PlanBinding.Scope scope, String status) {
@@ -599,6 +624,10 @@ public final class AdvisorClient {
         plan.summary = "第" + route.unit() + "军回援" + FieldBrief.cityName(s.city(route.city()));
         plan.steps.add(new ApiPlan.Step("改派", order.army().situation(s)));
         plan.risk = "将中断对" + FieldBrief.cityName(s.city(route.front())) + "的进攻。途中可能遭拦截，三天后须重新核对。";
+        if (TrialCouncil.running(s)) {
+            bindTrialPlan(planScope(), plan, order);
+            return;
+        }
         if (!PLANS.bind(plan, planScope(), order)) return;
         PLANS.closeDraft();
         resetPlanStatus(plan);
@@ -606,57 +635,101 @@ public final class AdvisorClient {
         CouncilPanel.showOrders();
     }
 
+    private static final TrialCouncil TRIAL = new TrialCouncil();
+    private static final TrialTickets TICKETS = new TrialTickets(AdvisorClient::exchange);
+
     private static String civicOrder(String words, List<com.yumo233.yumoai.PhotoAttachment> photos) {
-        var level = Minecraft.getInstance().level;
-        SimSnapshot snap = SimClientState.snapshot();
-        if (level == null || !SandboxDimension.isSandbox(level) || snap == null || snap.trialTime() < 0)
-            return photos.isEmpty() ? reliefOrder(words) : null;
-        CivicCounsel.flush();
-        var parts = CivicIntent.parse(words);
-        if (parts.isEmpty()) return null;
-        var scope = planScope();
-        if (!scope.canIssueOrders()) return null;
-        CounselDesk.cancelSurvey();
-        clearPendingOrder();
-        long sent = System.nanoTime();
-        int city = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
-        YumoAiSession.history().addUserWithImages(words, photos.stream().map(p -> p.imagePath()).toList());
-        if (words.length() > 256) {
-            CivicCounsel.show("这条指令太长，请拆开说。未下令。");
-            return "";
-        }
-        boolean targeted = parts.stream().anyMatch(p -> switch (p.action()) {
-            case ORE, WOOD, FARM, HARVEST, EXPAND_FIELD -> true; default -> false;
+        String reply = TRIAL.input.submit(words, photos);
+        return reply != null || !photos.isEmpty() ? reply : reliefOrder(words);
+    }
+
+    static String cancelScheduled(PlanBinding.Scope scope) {
+        if (!scope.canIssueOrders()) return "还没有能下令的王国。";
+        exchange(scope, AiActionService.CANCEL_SCHEDULED, List.of(Integer.toString(scope.round()),
+                Integer.toString(scope.polityId()))).whenComplete((reply, failure) -> {
+            if (!scope.equals(planScope())) return;
+            YumoAiSession.history().addAssistant("【实况】" + (failure == null ? reply.message()
+                    : "撤回结果未知，请先核对待办。"));
+            YumoAiUi.refreshChat();
         });
-        com.yumo233.worldbox.sim.CivicArea area = null;
-        if (targeted) {
-            try { area = CivicTarget.capture(words, photos); }
-            catch (IllegalArgumentException uncertain) {
-                CivicCounsel.show(uncertain.getMessage() + "本次未派人。");
-                return "";
-            }
-        }
+        return "正在核对上一条定时命令。";
+    }
+
+    static String confirmPending(PlanBinding.Scope scope) {
+        if (TRIAL.input.checkingTurn()) return "正在核对新说法，暂时不能确认旧计划。";
+        if (!PLANS.pending(displayedPlan, scope) || !YumoAiUi.pendingPlan(displayedPlan))
+            return "当前没有待确认的命令。";
+        YumoAiUi.confirmCurrentPlan();
+        return planStatus().isBlank() ? "没有提交动作，请重新核对。" : planStatus();
+    }
+
+    /** 仅在主线程发送，所有完成回调也回到主线程，以免过期响应触碰下一局。 */
+    static CompletableFuture<AiActionResultPayload> exchange(PlanBinding.Scope scope, String kind, List<String> args) {
         int id = NEXT_ACTION_ID.getAndIncrement();
-        var args = CivicOrders.pack(scope.round(), scope.polityId(), city, words, area);
-        var receipt = new CompletableFuture<AiActionResultPayload>();
-        WAITING.put(id, receipt);
-        receipt.orTimeout(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS).whenComplete((result, error) ->
-                Minecraft.getInstance().execute(() -> {
-                    WAITING.remove(id);
-                    if (!scope.equals(planScope())) return;
-                    String outcome = error != null ? "未收到回执，结果未知。请查询工单。" : result.message();
-                    LOGGER.info("[worldbox] 民生回执 #{} 往返 {} ms：{}", id,
-                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sent), outcome);
-                    var action = parts.getFirst().action();
-                    boolean ambiguous = action == CivicIntent.Action.CLARIFY;
-                    if (error == null && result.ok() && parts.size() == 1 && words.equals(YumoAiSession.history().lastUser())
-                            && (ambiguous || action == CivicIntent.Action.ADVICE)) {
-                        CivicCounsel.answer(scope, words, outcome, ambiguous);
-                    } else CivicCounsel.show(outcome);
-                }));
-        try { PacketDistributor.sendToServer(new AiActionPayload(id, CivicOrders.KIND, args)); }
-        catch (RuntimeException failed) { receipt.complete(new AiActionResultPayload(id, false, "未能发送，请检查连接。")); }
-        return "正在核对安排…";
+        var current = planScope();
+        boolean withdrawing = AiActionService.CANCEL_ORDER.equals(kind) && scope.connection() == current.connection()
+                && scope.round() == current.round() && scope.polityId() == current.polityId();
+        if ((!withdrawing && !scope.equals(current)) || !TrialCouncil.running(SimClientState.snapshot()))
+            return CompletableFuture.completedFuture(new AiActionResultPayload(id, false, "当前对局或王国已变化。"));
+        var pending = new CompletableFuture<AiActionResultPayload>();
+        WAITING.put(id, pending);
+        var result = new CompletableFuture<AiActionResultPayload>();
+        boolean preparing = AiActionService.PREPARE_ORDER.equals(kind);
+        // 给界面的超时不销毁真实接收器。准备请求的迟到成功结果仍需退回服务端。
+        if (preparing) CompletableFuture.delayedExecutor(15, TimeUnit.SECONDS).execute(() ->
+                Minecraft.getInstance().execute(() -> result.completeExceptionally(new TimeoutException())));
+        pending.orTimeout(preparing ? 300 : 15, TimeUnit.SECONDS).whenComplete((value, failure) -> Minecraft.getInstance().execute(() -> {
+            WAITING.remove(id, pending);
+            if (preparing && value != null && value.ok() && (result.isDone() || !scope.equals(planScope()))) {
+                exchange(scope, AiActionService.CANCEL_ORDER, List.of(value.message()));
+            }
+            if (failure != null) result.completeExceptionally(failure);
+            else if (!scope.equals(planScope())) result.complete(new AiActionResultPayload(id, false, "对局已变化。"));
+            else result.complete(value);
+        }));
+        try { PacketDistributor.sendToServer(new AiActionPayload(id, kind, args)); }
+        catch (RuntimeException failed) { pending.complete(new AiActionResultPayload(id, false, "请求发送失败。")); }
+        return result;
+    }
+
+    static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action) {
+        return offerTrialPlan(scope, action, () -> true);
+    }
+
+    static CompletableFuture<AdvisorDispatch.Receipt> offerTrialPlan(PlanBinding.Scope scope, PlanConfirm.Stashed action,
+                                                                    java.util.function.BooleanSupplier valid) {
+        if (!valid.getAsBoolean()) return CompletableFuture.completedFuture(
+                new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED, "本轮已结束，未下令。"));
+        ApiPlan plan = new ApiPlan();
+        plan.summary = action.label();
+        plan.risk = "请核对对象、成本和生效条件。确认后才会下令。";
+        showBoundAction(plan, action);
+        return bindTrialPlan(scope, plan, action, valid);
+    }
+
+    private static CompletableFuture<AdvisorDispatch.Receipt> bindTrialPlan(PlanBinding.Scope scope, ApiPlan plan,
+                                                                          PlanConfirm.Stashed action) {
+        return bindTrialPlan(scope, plan, action, () -> true);
+    }
+
+    private static CompletableFuture<AdvisorDispatch.Receipt> bindTrialPlan(PlanBinding.Scope scope, ApiPlan plan,
+            PlanConfirm.Stashed action, java.util.function.BooleanSupplier valid) {
+        var result = new CompletableFuture<AdvisorDispatch.Receipt>();
+        TICKETS.prepare(plan, scope, PlanConfirm.commands(action), problem -> {
+            if (!problem.isBlank() || !scope.equals(planScope()) || !valid.getAsBoolean() || !PLANS.bind(plan, scope, action)) {
+                if (problem.isBlank() && TICKETS.holds(plan)) TICKETS.cancel();
+                result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.BLOCKED,
+                        problem.isBlank() ? "计划已失效，未下令。" : problem));
+                return;
+            }
+            PLANS.closeDraft();
+            resetPlanStatus(plan);
+            YumoAiUi.showPlan(plan);
+            CouncilPanel.showOrders();
+            result.complete(new AdvisorDispatch.Receipt(AdvisorDispatch.Result.CONFIRMATION,
+                    "待确认，尚未下令。" + plan.summary));
+        });
+        return result;
     }
 
     /** 先把原话交给服务端。模型只看事后回执，无法提交第二遍。 */
@@ -821,13 +894,18 @@ public final class AdvisorClient {
         return "已下令，等待回执。";
     }
 
-    private static PlanConfirm.Orders woodlandOrder(WoodlandSite site) {
+    static PlanConfirm.Orders woodlandOrder(WoodlandSite site) {
         return new PlanConfirm.Orders(List.of(new PlanConfirm.Orders.Spec(AiActionService.KIND_SETTLE,
                 List.of(Integer.toString(site.x()), Integer.toString(site.z())))), "派开拓队前往" + site.description());
     }
 
     /** 供已解析的批令使用。必须在客户端线程传入要展示的计划实例和明确动作。 */
     public static boolean showOrderPlan(ApiPlan plan, PlanConfirm.Orders orders) {
+        if (Minecraft.getInstance().isSameThread() && TrialCouncil.running(SimClientState.snapshot())
+                && orders != null && !orders.orders().isEmpty() && planScope().canIssueOrders()) {
+            bindTrialPlan(planScope(), plan, orders);
+            return true;
+        }
         if (!Minecraft.getInstance().isSameThread() || orders == null || orders.orders().isEmpty()
                 || !PLANS.bind(plan, planScope(), orders)) {
             return false;
@@ -855,6 +933,15 @@ public final class AdvisorClient {
             }
             showMessage(plan.confirmationProblem());
             return;
+        }
+        if (TICKETS.holds(plan) || TrialCouncil.running(SimClientState.snapshot())
+                && commands.stream().anyMatch(command -> AiActionService.requiresTicket(command.kind()))) {
+            commands = TICKETS.consume(plan, scope, commands);
+            if (commands.isEmpty()) {
+                plan.blockConfirmation("待办已失效，请重新下令。");
+                setPlanStatus(scope, plan.confirmationProblem());
+                return;
+            }
         }
         setPlanStatus(scope, "已确认，等待提交服务端。");
         if (commands.size() == 1 && CounselDesk.isMission(commands.getFirst().kind())) {

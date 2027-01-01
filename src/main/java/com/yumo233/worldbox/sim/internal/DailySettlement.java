@@ -49,6 +49,7 @@ final class DailySettlement {
             }
         }
         for (City city : this.state.cities.values()) {
+            if (sim.relocating(city.id)) continue;
             int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
             int full = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
                     outStrength.getOrDefault(city.id, 0));

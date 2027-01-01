@@ -25,7 +25,6 @@ public final class CivicTarget {
     private static final Pattern COORDINATES = Pattern.compile("\\(\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\)");
     private static final Pattern POINT = Pattern.compile("点击|点过|点选|我点的|我点了|我点中|所点|刚点|选中的点");
     private static final Pattern BOX = Pattern.compile("圈地|圈选|圈起来|圈出来|圈的|圈了|框选|框起来|框出来|框的|框了|选区");
-    private static final Pattern PHOTO = Pattern.compile("照片|图里|图中|这张图|取景|拍到|拍的");
     private static final Pattern HERE = Pattern.compile("这里|这儿|这边|那里|那儿|那边|此处|该处|这块|那块|这片|那片|这个地方|那个地方|这个位置|那个位置|这个点|那个点|这个区域|那个区域");
     private static final Pattern UNSUPPORTED_PLACE = Pattern.compile("坐标|标点|指定地点|指定位置|指定区域|那座城|这座城|(?:去|在|往|到).{0,6}(?:[东西南北](?:边|面|侧|部)|城外|河边|山脚)");
     private static final List<Shot> SHOTS = new ArrayList<>();
@@ -45,13 +44,15 @@ public final class CivicTarget {
             }
             return null;
         }
+        if ("PHOTO".equals(source) && !hasPhotos) {
+            throw new IllegalArgumentException("请把要取地点的照片附在这条消息里。");
+        }
         Board board = currentBoard();
         if (board == null) throw new IllegalArgumentException("当前沙盘还没准备好，请稍后重新指定地点。");
         if (hasPhotos) {
             if (source != null && !source.equals("PHOTO")) throw conflictingTargets();
             return photoArea(photos, board);
         }
-        if ("PHOTO".equals(source)) throw new IllegalArgumentException("请把要取地点的照片附在这条消息里。");
         if ("BOX".equals(source)) {
             return requiredSelection(box, board, "圈选已失效或缺失，请重新圈地。");
         }
@@ -74,7 +75,7 @@ public final class CivicTarget {
         boolean coordinates = COORDINATES.matcher(text).find();
         boolean point = POINT.matcher(text).find();
         boolean box = BOX.matcher(text).find();
-        boolean photo = PHOTO.matcher(text).find();
+        boolean photo = CivicOrders.mentionsPhoto(text);
         if ((coordinates ? 1 : 0) + (point ? 1 : 0) + (box ? 1 : 0) + (photo ? 1 : 0) > 1) {
             throw conflictingTargets();
         }

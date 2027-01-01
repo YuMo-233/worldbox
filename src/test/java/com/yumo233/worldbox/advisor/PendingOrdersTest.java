@@ -57,6 +57,24 @@ class PendingOrdersTest {
     // ---------------------------------------------------------------- G428
 
     @Test
+    void onlyLatestUnexecutedOrderOfTheSamePlayerAndGameIsWithdrawn() {
+        var args = List.of("defend", Integer.toString(home));
+        schedule(KIND_SET_CITY_POLICY, args, new PendingOrders.Condition(20, 0), "守城甲", true);
+        schedule(KIND_SET_CITY_POLICY, args, new PendingOrders.Condition(10, 0), "守城乙", true);
+        assertFalse(PendingOrders.cancelLatest(sim, PLAYER, enemy).ok());
+        assertFalse(PendingOrders.cancelLatest(new SandboxSim(7L, 256), PLAYER, mine).ok());
+        assertFalse(PendingOrders.cancelLatest(sim, UUID.randomUUID(), mine).ok());
+        assertEquals(2, PendingOrders.pendingCount(PLAYER));
+        var result = PendingOrders.cancelLatest(sim, PLAYER, mine);
+        assertTrue(result.ok() && result.message().contains("守城乙"));
+        for (int i = 0; i < 10; i++) sim.tick();
+        assertTrue(PendingOrders.tickDay(sim, this::execute).isEmpty());
+        assertEquals(1, PendingOrders.pendingCount(PLAYER));
+        assertTrue(PendingOrders.cancelLatest(sim, PLAYER, mine).message().contains("守城甲"));
+        assertFalse(PendingOrders.cancelLatest(sim, PLAYER, mine).ok());
+    }
+
+    @Test
     void dayConditionWaitsUntilDay30() {
         String reply = schedule(KIND_ORDER_ARMY, List.of(Integer.toString(army), Integer.toString(target)),
                 new PendingOrders.Condition(30, 0), "出兵打「北岭堡」", false);

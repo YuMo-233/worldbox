@@ -8,6 +8,7 @@ import com.yumo233.worldbox.build.CityLayout.FarmSlot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicJob;
+import com.yumo233.worldbox.sim.CivicStrategy.Action;
 import com.yumo233.worldbox.sim.SimControl;
 
 import net.minecraft.core.BlockPos;
@@ -22,9 +23,19 @@ public final class CivicFarms {
     private CivicFarms() {}
 
     public static String expand(ServerLevel level, SimControl sim, City city) {
-        if (!SandboxDimension.isSandbox(level) || !sim.usesPhysicalFood()) return "本局没有启用实体农田。";
-        if (city == null || sim.city(city.id) != city || city.population <= 0) return "这座城没有可组织施工的居民。";
-        return CityBuilder.requestFarmExpansion(level, sim, city);
+        return expandResult(level, sim, city).message();
+    }
+
+    public static CivicWork.Result expandResult(ServerLevel level, SimControl sim, City city) {
+        if (!SandboxDimension.isSandbox(level) || !sim.usesPhysicalFood())
+            return CivicWork.Result.blocked("本局没有启用实体农田。");
+        if (city == null || sim.city(city.id) != city || city.population <= 0)
+            return CivicWork.Result.blocked("这座城没有可组织施工的居民。");
+        var book = sim.civic();
+        int approved = book.extraFields(city.id);
+        String message = CityBuilder.requestFarmExpansion(level, sim, city);
+        // Checking a site can load chunks or report a delay. Approval itself adds a field.
+        return new CivicWork.Result(book.extraFields(city.id) > approved, message);
     }
 
     private record Plot(FarmSlot field, BlockPos crop, boolean mature) {}
@@ -92,6 +103,7 @@ public final class CivicFarms {
     }
 
     static int work(ServerLevel level, SimControl sim, City city, CivicJob job) {
+        if (job.hasCargo()) return 0;
         BlockPos target = new BlockPos(job.x, job.y, job.z);
         BlockPos feet = new BlockPos(job.footX, job.footY, job.footZ);
         var plots = orderPlots(level, sim, city, job);
@@ -110,6 +122,8 @@ public final class CivicFarms {
                 if (collected > 0) {
                     harvested.add(source);
                     grain += collected;
+                    // 农户收完就地播下保留的种子。缺水、缺光时留下空格，日后再派补种工。
+                    FarmProduction.plant(level, plot.field(), plot.crop());
                 }
             } else if (FarmProduction.plant(level, plot.field(), plot.crop())) {
                 planted++;
@@ -137,8 +151,14 @@ public final class CivicFarms {
     }
 
     private static List<Plot> orderPlots(ServerLevel level, SimControl sim, City city, CivicJob job) {
-        return readyPlots(level, city).stream().filter(plot -> inOrder(job, plot.crop())
+        return readyPlots(level, city).stream().filter(plot -> matchesWork(job, plot) && inOrder(job, plot.crop())
                 && !reserved(sim, job, plot.crop())).toList();
+    }
+
+    private static boolean matchesWork(CivicJob job, Plot plot) {
+        if (Action.HARVEST.name().equals(job.preferred)) return plot.mature();
+        if (Action.SOW.name().equals(job.preferred)) return !plot.mature();
+        return true;
     }
 
     private static List<Plot> batch(List<Plot> plots, Plot anchor, BlockPos feet) {

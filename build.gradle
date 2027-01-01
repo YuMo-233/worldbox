@@ -184,7 +184,11 @@ neoForge {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             type = "gameTestServer"
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            systemProperty 'neoforge.enabledGameTestNamespaces', providers.systemProperty('worldbox.gameTestNamespace').getOrElse(project.mod_id)
+            ['worldbox.trialLife.seed', 'worldbox.trialLife.baselineDays'].each { key ->
+                def value = providers.systemProperty(key)
+                if (value.isPresent()) systemProperty key, value.get()
+            }
         }
 
         data {
@@ -248,7 +252,7 @@ dependencies.registerTransform(StableAiJar) {
     from.attribute(stableAi, "jar")
     to.attribute(stableAi, "worldbox-stable-ai")
 }
-def aiCoordinate = "com.yumo233:yumoai:1.2.8"
+def aiCoordinate = "com.yumo233:yumoai:1.2.9"
 def aiSource = configurations.detachedConfiguration(dependencies.create(aiCoordinate))
 aiSource.transitive = false
 def aiRuntime = aiSource.incoming.artifactView {
@@ -406,6 +410,14 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 // Include the output of "generateModMetadata" as an input directory for the build
 // this works with both building through Gradle and the IDE.
 sourceSets.main.resources.srcDir generateModMetadata
+// 自治长测独立选择，复用空场地，不随常规游戏测试启动。
+tasks.named('processResources') {
+    ['trial_life', 'trial_mine'].each { suite ->
+        from('src/main/resources/data/worldbox/structure/empty.nbt') {
+            into "data/${suite}/structure"
+        }
+    }
+}
 // To avoid having to run "generateModMetadata" manually, make it run on every project reload
 neoForge.ideSyncTask generateModMetadata
 

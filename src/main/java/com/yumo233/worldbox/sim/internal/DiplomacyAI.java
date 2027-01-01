@@ -237,7 +237,7 @@ final class DiplomacyAI {
      * 的城都算派不出人，返回 0。
      */
     int dispatchableTroops(City city) {
-        if (city == null) {
+        if (city == null || sim.relocating(city.id)) {
             return 0;
         }
         if (!SimRules.allowsAutoAttack(city.policy)) {
@@ -299,7 +299,7 @@ final class DiplomacyAI {
                 * SimRules.doctrineWarForceRatio(attacker.doctrine);
         for (int id : defender.cityIds) {
             City target = this.state.cities.get(id);
-            if (target == null) {
+            if (target == null || sim.relocating(target.id)) {
                 continue;
             }
             if (attack >= cityDefense(target) * ratio) {
@@ -331,7 +331,7 @@ final class DiplomacyAI {
                 if (other.id == polity.id || sim.stance(polity.id, other.id) != Stance.WAR) continue;
                 for (int id : other.cityIds) {
                     City candidate = sim.state.cities.get(id);
-                    if (candidate == null) continue;
+                    if (candidate == null || sim.relocating(candidate.id)) continue;
                     long distance = sim.squaredDistance(source.x, source.z, candidate.x, candidate.z);
                     if (distance < bestDistance) {
                         bestDistance = distance;
