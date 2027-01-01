@@ -55,7 +55,7 @@ class AdvisorDispatchTest {
         game.choose(civic("farm"));
         assertFalse(game.dispatch.checkingTurn());
         assertTrue(game.actions.isEmpty());
-        assertTrue(game.narrations.getFirst().contains("本轮没有下令"));
+        assertTrue(game.answers.getFirst().contains("本轮没有下令"));
     }
 
     @Test void stagedLocationCannotBeDroppedAndAnUncaptionedPhotoStaysReadOnly() {
@@ -65,11 +65,11 @@ class AdvisorDispatchTest {
         game.dispatch.submit(game.turn("在照片里挖矿", site, List.of(photo)));
         game.choose(civic("ore"));
         assertTrue(game.actions.isEmpty());
-        assertTrue(game.narrations.getFirst().contains("按原位置核对"));
+        assertTrue(game.answers.getFirst().contains("按原位置核对"));
         game.dispatch.submit(game.turn("", site, List.of(photo)));
         game.drain();
         assertTrue(game.models.isEmpty());
-        assertTrue(game.narrations.getLast().contains("只发了照片"));
+        assertTrue(game.answers.getLast().contains("只发了照片"));
     }
 
     @Test void missingAttachmentCannotBeInventedOrDispatchAnything() {
@@ -92,7 +92,7 @@ class AdvisorDispatchTest {
         game.submit("王城，先派人砍树，再暂停开拓");
         game.drain();
         assertTrue(game.models.isEmpty() && game.actions.isEmpty());
-        assertTrue(game.narrations.getFirst().contains("分开"));
+        assertTrue(game.answers.getFirst().contains("分开"));
     }
 
     @Test void withdrawalKeepsAnInFlightReceiptAndStopsLaterSteps() {
@@ -170,6 +170,27 @@ class AdvisorDispatchTest {
         assertEquals(List.of("stop_hunt"), game.actions);
     }
 
+    @Test void questionsOnlySendFactsToTheSpeakerEvenWhenItFailsOrIsReplaced() {
+        String ask = "<start_function_call>call:query{topic:<escape>supply<escape>}<end_function_call>";
+        var game = new Game();
+        game.submit("咱们先干啥？");
+        game.choose(ask);
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "库存400");
+        assertEquals(List.of("库存400"), game.answers);
+        assertTrue(game.narrations.isEmpty() && game.reports.isEmpty());
+        game.speakerBroken = true;
+        game.submit("够不够？");
+        game.choose(ask);
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "库存320");
+        assertEquals(List.of(AdvisorDispatch.UNAVAILABLE), game.reports);
+        game.submit("那接下来呢？");
+        game.choose(ask);
+        game.submit("再聊点别的");
+        game.receipt(AdvisorDispatch.Result.ADVANCE, "库存268");
+        assertEquals(List.of(AdvisorDispatch.UNAVAILABLE), game.reports);
+        assertTrue(game.narrations.isEmpty());
+    }
+
     private static String civic(String action) {
         return "<start_function_call>call:civic{action:<escape>" + action
                 + "<escape>,target:<escape>local<escape>}<end_function_call>";
@@ -180,6 +201,8 @@ class AdvisorDispatchTest {
                 new PlanBinding.Scope(1L, new Object(), 1, 1), new Object(), 1L, 3L);
         long now;
         boolean enabled = true;
+        boolean speakerBroken;
+        final List<String> answers = new ArrayList<>();
         final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
         final ArrayDeque<CompletableFuture<String>> models = new ArrayDeque<>();
         final ArrayDeque<CompletableFuture<AdvisorDispatch.Receipt>> receipts = new ArrayDeque<>();
@@ -235,6 +258,10 @@ class AdvisorDispatchTest {
             var result = new CompletableFuture<AdvisorDispatch.Receipt>();
             receipts.add(result);
             return result;
+        }
+        @Override public void answer(AdvisorDispatch.Turn turn, String facts, boolean queried) {
+            if (speakerBroken) throw new IllegalStateException();
+            answers.add(facts);
         }
         @Override public void narrate(AdvisorDispatch.Turn turn, String facts) { narrations.add(facts); }
     }

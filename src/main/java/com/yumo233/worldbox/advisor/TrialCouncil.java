@@ -219,42 +219,76 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         if (!current(turn)) return;
         YumoAiUi.clearLocalStatus("召回请求已提交，等待回执。");
         YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
+        AdvisorDispatch.trace(turn, "game", "receipt");
         show(facts);
     }
 
     @Override public void answer(Turn turn, String facts, boolean queried) {
         if (!current(turn)) return;
-        String details = TrialDialogue.limit(facts, 1100);
-        String context = frozen + "\n本轮没有提交任何新命令。";
-        if (turn.photos().isEmpty()) {
-            context += queried ? "\n补充资料，有关才用。\n" + details : "\n操作核验结果（咨询时忽略）\n" + details;
+        String extra = turn.photos().isEmpty() && queried ? TrialDialogue.limit(facts, 850) : "";
+        String context = frozen + (extra.isBlank() ? "" : "\n补充查询，仅在切题时参考。\n" + extra);
+        if (!queried && turn.photos().isEmpty()) context += "\n如属下令，当前未获执行许可，原因是“" + TrialDialogue.limit(facts, 120) + "”。若只是聊天或咨询则忽略此条。";
+        if (!queried && !writesEnabled()) context += "\n本局不开放模型代下令，仍可讨论建议。";
+        if (!turn.targetProblem().isBlank()) context += "\n未核实位置。" + turn.targetProblem();
+        if (!turn.photos().isEmpty() || !turn.scope().canIssueOrders()) {
+            respond(turn, context, "");
+            return;
         }
-        String fallback = queried && !details.isBlank() && turn.photos().isEmpty() ? details
-                : !turn.photos().isEmpty() ? "没能核实照片里的情况，请再对准想看的地方拍一张。本轮没有下令。"
-                : "军师这次没能给出可靠答复。" + details;
-        respond(turn, context, fallback, false);
+        int self = turn.scope().polityId();
+        var own = turn.snapshot().cities().stream().filter(c -> c.polityId() == self).toList();
+        int target = turn.binding().cityId();
+        if (target == 0 && own.size() == 1) target = own.getFirst().id();
+        var city = turn.snapshot().city(target);
+        if (city == null || city.polityId() != self || turn.snapshot().day() == 0) {
+            respond(turn, context + "\n本次没有取得单城日结，不能推测收成。", "");
+            return;
+        }
+        // 日结与发话时的即时库存不同。即使跨日，也只给模型看发话前已有的记录。
+        final String evidence = context;
+        CityTrendClient.request(city.id(), 7).completeOnTimeout(null, 1200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .whenComplete((result, error) -> Minecraft.getInstance().execute(() -> {
+                    if (!current(turn)) return;
+                    String ledger = TrialDialogue.ledger(result, self, city.id(), turn.snapshot().day());
+                    respond(turn, evidence + "\n" + (ledger.isEmpty() ? "未取得日结，不能推测收成。" : ledger), "");
+                }));
     }
 
-    private void respond(Turn turn, String context, String fallback, boolean retry) {
-        String instruction = TrialDialogue.ROLE + (retry ? "只用一句简短的话回答，不写任何数字，也不要声称已执行。" : "");
-        if (!turn.photos().isEmpty()) instruction += "只回答眼前照片和本轮提问。看不清的细节说不确定，勿引入上个话题。";
-        String prompt = TrialDialogue.prompt(turn.photos().isEmpty() ? previous : "", context, turn.words());
-        speech = YumoAiClient.narrateLocal(instruction, prompt, turn.photos(), new YumoAiClient.Listener() {
-            @Override public void onDelta(String text) {}
-            @Override public void onDone(String text, boolean truncated) {
-                if (!current(turn)) return;
-                if (truncated || !TrialDialogue.grounded(context, text)) {
-                    if (!retry) respond(turn, context, fallback, true);
-                    else narrate(turn, fallback);
-                    return;
+    private void reply(Turn turn, String text, boolean generated) {
+        if (!current(turn)) return;
+        AdvisorDispatch.trace(turn, generated ? "Qwen" : "game", generated ? "answer" : "unavailable");
+        YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
+        YumoAiSession.history().addAssistant(text.strip());
+        YumoAiUi.refreshChat();
+    }
+
+    private void respond(Turn turn, String context, String correction) {
+        String instruction = TrialDialogue.ROLE;
+        if (!correction.isEmpty()) instruction += "复核后重新作答。" + correction;
+        if (!turn.photos().isEmpty()) instruction += "只回答本次照片和问题。区分目测和核实情况，不推断灌溉效率。";
+        String prompt = TrialDialogue.prompt(turn.photos().isEmpty() && correction.isEmpty() ? previous : "",
+                context + "\n本轮没有确认、提交或执行任何新命令。", turn.words());
+        try {
+            speech = YumoAiClient.narrateLocal(instruction, prompt, turn.photos(), new YumoAiClient.Listener() {
+                @Override public void onDelta(String text) {}
+                @Override public void onDone(String text, boolean truncated) {
+                    if (!current(turn)) return;
+                    String issue = truncated ? "请用一句话回答。" : TrialDialogue.correction(context, text);
+                    if (issue.isEmpty()) {
+                        reply(turn, text, true);
+                    } else if (correction.isEmpty()) {
+                        AdvisorDispatch.trace(turn, "Qwen", "retry");
+                        respond(turn, context, issue);
+                    } else {
+                        reply(turn, "这次我没把情况核对清楚，不能给你可靠的判断，也没下令。", false);
+                    }
                 }
-                YumoAiUi.clearLocalStatus(AdvisorDispatch.WAITING);
-                YumoAiSession.history().addAssistant(text.strip());
-                YumoAiUi.refreshChat();
-            }
-            @Override public void onError(String reason) {
-                if (current(turn)) narrate(turn, fallback);
-            }
-        });
+                @Override public void onError(String reason) {
+                    reply(turn, turn.photos().isEmpty() ? AdvisorDispatch.UNAVAILABLE
+                            : "我这次没能看清照片，不能据此判断。这次没下令。", false);
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            reply(turn, AdvisorDispatch.UNAVAILABLE, false);
+        }
     }
 }

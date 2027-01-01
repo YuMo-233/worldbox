@@ -27,6 +27,15 @@ import net.minecraft.client.Minecraft;
 /** 已开跑试玩的聊天分发。状态、校验和发包在客户端线程，模型请求在后台。 */
 final class AdvisorDispatch {
     static final String WAITING = "军师正在想…";
+    static final String UNAVAILABLE = "我现在没法回答这句。这轮没有下令。";
+
+    /** 本机验收只记来源和结果类别，不写玩家原话、图片或模型原文。 */
+    static void trace(Turn turn, String source, String result) {
+        if (Boolean.getBoolean("worldbox.trialLife.validateModel")) {
+            com.mojang.logging.LogUtils.getLogger().info("[trial-talk] turn={} source={} result={}",
+                    Integer.toHexString(System.identityHashCode(turn)), source, result);
+        }
+    }
     private static final String DUPLICATE = "先前指令仍在等待回执。";
     private static final long MODEL_NANOS = TimeUnit.SECONDS.toNanos(65);
     private static final long RECEIPT_SECONDS = 30;
@@ -79,7 +88,7 @@ final class AdvisorDispatch {
         void narrate(Turn turn, String facts);
 
         /** 查询和未执行的对话由千问作答，永远不进入发令路径。 */
-        default void answer(Turn turn, String facts, boolean queried) { narrate(turn, facts); }
+        void answer(Turn turn, String facts, boolean queried);
     }
 
     interface Client {
@@ -139,6 +148,7 @@ final class AdvisorDispatch {
         if (control != null) {
             if (control == Control.CANCEL) cancel();
             client.record(turn);
+            trace(turn, "game", control.name());
             String reply = hooks.control(control, turn);
             return reply == null ? "" : reply;
         }
@@ -173,6 +183,7 @@ final class AdvisorDispatch {
             client.execute(() -> {
                 if (!current(pending)) return;
                 active = null;
+                trace(turn, "game", "target");
                 client.report(reason, true);
             });
         } else if (turn.words().isBlank()) {
@@ -254,11 +265,13 @@ final class AdvisorDispatch {
         if (!current(pending)) return;
         pending.inference = null;
         if (failure != null) {
+            trace(pending.turn, "FunctionGemma", "unavailable");
             finish(pending, "本机军师暂时无法核对命令。本轮没有下令。");
             return;
         }
         Turn turn = pending.turn;
         var parsed = FunctionIntent.parse(raw == null ? "" : raw);
+        trace(turn, "FunctionGemma", parsed.map(FunctionIntent::tool).orElse("invalid"));
         if (parsed.isEmpty()) {
             finish(pending, "没能识别这条安排。本轮没有下令。请说明想做的事和目标。");
             return;
@@ -343,7 +356,8 @@ final class AdvisorDispatch {
         String fact = receipt.message();
         if (pending.checked.size() > 1) fact = "第 " + (index + 1) + " 步 " + fact;
         if (!continuing) {
-            client.report("先前指令「" + pending.turn.words() + "」的回执 " + fact, false);
+            if (pending.checked.get(index).action().intent().writes())
+                client.report("先前指令「" + pending.turn.words() + "」的回执 " + fact, false);
             return;
         }
         pending.facts.add(fact);
@@ -366,15 +380,16 @@ final class AdvisorDispatch {
         boolean received = !pending.facts.isEmpty();
         if (!extra.isEmpty()) pending.facts.add(extra);
         String facts = String.join("\n", pending.facts);
+        boolean order = received && pending.checked.getFirst().action().intent().writes();
         try {
-            if (received && pending.checked.getFirst().action().intent().writes()) {
+            if (order) {
                 client.report("", true);
                 hooks.narrate(pending.turn, facts);
             } else {
                 hooks.answer(pending.turn, facts, !pending.checked.isEmpty() && extra.isEmpty());
             }
         } catch (RuntimeException unavailable) {
-            client.report(facts, true);
+            client.report(order ? facts : UNAVAILABLE, true);
         }
     }
 
