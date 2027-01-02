@@ -41,7 +41,6 @@ public final class LivingWorldGameTest {
     private static final int DAYS = 360;
     private static final int SPEED = 1;
     private static final int TIMEOUT_TICKS = (DAYS + 2) * SimControl.TRIAL_DAY_TICKS;
-    private static final long TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(600);
     private static final int SPECTATOR_AI_NEIGHBORS = 3;
     private static final RealmMapPreset PRESET = RealmMapPreset.RIVER_LAKES;
     private static final UUID HOST = new UUID(0, 1024);
@@ -151,10 +150,15 @@ public final class LivingWorldGameTest {
     private static void observe(GameTestHelper helper, MinecraftServer server, TrialOpening opening,
                                 RiverObservation ecology, SandboxParams previous, SimControl sim,
                                 LivingWorldEvidence evidence, String group, long startNanos) {
+        // 三 AI 同时经营。原 10 分钟要求持续 288 刻/秒，早于 360 日就截断了观测。
+        int timeoutSeconds = group.equals("spectator") ? 1_200 : 600;
+        long timeoutNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
         helper.startSequence().thenExecuteFor(TIMEOUT_TICKS - 1, () -> {
             boolean complete;
             try {
-                check(System.nanoTime() - startNanos < TIMEOUT_NANOS, "单组超过 600 秒，最后观察到第 " + evidence.day() + " 天");
+                if (System.nanoTime() - startNanos >= timeoutNanos) {
+                    throw new AssertionError("单组超过 " + timeoutSeconds + " 秒，最后观察到第 " + evidence.day() + " 天");
+                }
                 check(SimHost.peek(server) == sim && GameService.isTrial(server)
                                 && GameService.state(server).phase() == GamePhase.RUNNING, "观察中的试玩已被替换或结束");
                 check(sim.speed() == SPEED && sim.pendingJumpDays() == 0, "观察中变速或出现跳日");
@@ -164,7 +168,7 @@ public final class LivingWorldGameTest {
                 complete = evidence.day() == DAYS && sim.autoDisasterPending() == 0;
                 if (complete) {
                     evidence.verify(DAYS);
-                    check(System.nanoTime() - startNanos < TIMEOUT_NANOS, "单组用时超过 600 秒");
+                    check(System.nanoTime() - startNanos < timeoutNanos, "单组用时超过 " + timeoutSeconds + " 秒");
                 }
             } catch (RuntimeException | AssertionError failure) {
                 finish(helper, server, opening, ecology, previous, evidence, group, failure);

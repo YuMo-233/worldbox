@@ -1,19 +1,26 @@
 # 文明沙盘接手交接
 
-> 验证结论。最新定向实测 `run 53308775889`（`58c850be`，统一死亡原因口径）：`living_world default`、`disasters`、`trial_life` 成功，`spectator` 仅因 600 秒墙钟到限失败、未跑到 final，不可算通过。上一轮 `run 53307449478`（`8d7ce26a`，含 `c6dfa5be`）提供同口径基线。指定提交 `13ffc2bf` 的 `run 53308089426` 在构建阶段失败，没有 GameTest 读数。
+> 本地定向验证覆盖此前构建报告中的 28 项失败。云端场景按运行版本分别判断，未取得终局证据的组不计通过。
 
-## 验证
+## 当前验收依据
+
+- 人口净增长以寿终前的人口计算，补员仍受当日双亲、种粮、成屋和灾情限制。独立单城对照在第 925 日有 60 名初始居民、853 次出生、113 例寿终，在册 800 人。三国整局对照第 5000 日 131669 人，第 7200 日 131763 人，相差 94 人，科技在第 2040 日到顶。
+- 第 500 日城市快照由 71 改为 44。最早三座拓荒城在第 94 至 96 日分别只有 46、45、49 人，未到 50 人的分城线。隔离试验取消再育间隔后恢复到 71 城，但其余读数仍与旧快照不同。保留家庭规则，更新定点，固定精度不变，终局与第 5000 日的人口差改为双向检查。
+- 同户样本必须在第 24 至 40 日内找到同住、有实门且至少一人务农的两名在场成年人。固定选人后不允许换样。每晚跟踪两人从门外走进室内、分占脚位并连续同睡一小时、次日经实门离开上工。交粮需在同一工单的真身到仓时观察到新增入库。
+- 三 AI 旁观的 600 秒保护线要求每秒完成 288 个模拟刻，历史实测 180.57 和 219.20，不能覆盖 360 日。因此仅把旁观组保护时间改为 1200 秒，保留原始失败记录。一倍速、无跳日、三 AI、逐日观测与终局核账约束不变。该调整不代表吞吐提高。
+
+## 验证与历史对照
 
 ### 入口与判定
 
-- `living_world`：`runGameTestServer -Dworldbox.gameTestNamespace=living_world -Dworldbox.living.case=<default|disasters|spectator>`。每组 360 个模拟日、480 tick/日；到第 360 日且无待处理自动灾害才完成，`PASS` 行是门禁读数。证据入口 `LivingWorldGameTest`、`LivingWorldEvidence`：`[living-world] begin/day/city/checkpoint/population-evidence/migration/raid/recent-production`。自设 600 秒墙钟上限，超时记 `FAIL ... observedDay=N`。
+- `living_world`：`runGameTestServer -Dworldbox.gameTestNamespace=living_world -Dworldbox.living.case=<default|disasters|spectator>`。每组 360 个模拟日、480 tick/日；到第 360 日且无待处理自动灾害才完成，`PASS` 行是门禁读数。证据入口 `LivingWorldGameTest`、`LivingWorldEvidence`：`[living-world] begin/day/city/checkpoint/population-evidence/migration/raid/recent-production`。默认与灾害组限时 600 秒，旁观组限时 1200 秒，超时记 `FAIL ... observedDay=N`。
 - `trial_life`：四张固定图，各跑 120 日并在首次分城后继续 30 日；验收看 `[trial-life] split/acceptance/window`，两城逐日人口与住宅、末 12 日逐城自产不低于自耗。入口 `TrialLifeGameTest`、`TrialLifeEvidence`。
 
 ### 云端结果总表
 
 | Run / commit | 总体结论 | 分组实测 |
 | --- | --- | --- |
-| **`53308775889` / `58c850be`（最新）** | 整体 `failure`，唯一失败作业是 spectator；其余目标作业均 `success`。 | `default` **PASS**，墙钟 393.294 秒；`disasters` **PASS**，385.772 秒；`spectator` **FAIL**，600 秒墙钟到限，止于第 221 日；`trial_life` **PASS 4/4**，`BUILD SUCCESSFUL in 4m 34s`。产物 `dispatch-gametest-t01/t02/t03-living_world`、`t04-trial_life`。 |
+| **`53308775889` / `58c850be`（历史对照）** | 整体 `failure`，唯一失败作业是 spectator；其余目标作业均 `success`。 | `default` **PASS**，墙钟 393.294 秒；`disasters` **PASS**，385.772 秒；`spectator` **FAIL**，600 秒墙钟到限，止于第 221 日；`trial_life` **PASS 4/4**，`BUILD SUCCESSFUL in 4m 34s`。产物 `dispatch-gametest-t01/t02/t03-living_world`、`t04-trial_life`。 |
 | `53307449478` / `8d7ce26a`（含 `c6dfa5be`，基线） | 整体 `failure`；default、disasters、trial_life 成功，spectator、living_family、trial_mine_works 失败。 | `default` **PASS** 424 秒；`disasters` **PASS** 528 秒；`spectator` **FAIL** 600 秒到限，止于第 268 日；`trial_life` **PASS 4/4**，5m14s。 |
 | `53308089426` / `13ffc2bf`（通勤/作息） | `build` 阶段 `failure`，无任何 GameTest 产物。 | `:test` 报 `2562 tests completed, 28 failed`，`BUILD FAILED in 1m 28s`。上一轮 `53307455181` / `8d7ce26a` 为同一组 28 项、名单逐项一致。失败含 `ResidentMigrationTest` 四项、`AdvisorContextGoldenTest`、`AdvisorToolSyncTest`、`ArmyDirectiveTest`×2、`PendingOrdersTest`、`TrialDialogueTest`、`SandboxDaylightWiringTest`、`PlacementSurfaceGeometryTest`、`TerritoryShaderColorRestoreTest`、`AllianceBonusCombatTest`×5、`CityPolicyTest`、`GamePaceProbeTest`（500 日城数 71→44）、`LogCauseI18nTest`、`PopulationCapTest`（60→800 第 925→1083 天）、`RestoreStateTest`、`WarBaselineUnchangedTest`、`FrontierAdviceTest`、`FrontierRaceTest`、`RefugeWarTest`、`TrialSettlementTest`。 |
 
