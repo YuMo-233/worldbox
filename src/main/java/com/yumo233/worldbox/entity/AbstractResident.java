@@ -795,7 +795,9 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
                 || travelActivity == ResidentActivity.CARRYING);
         boolean commuting = behaviourDriving && (travelActivity == ResidentActivity.GOING_HOME
                 || travelActivity == ResidentActivity.SEEKING_WORK);
-        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : commuting ? 0.22 : 0.136;
+        // 归家/上工是整段通勤，不是闲逛：原 0.22 实测约 0.1 格/刻，480 刻的试玩日里远户往返后没有睡觉和实割的时间。
+        // 通勤按赶路速度走原版导航，其他活动档位不变。
+        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : commuting ? 0.6 : 0.136;
         return pace / getRaceProfile().movementSpeed();
     }
 

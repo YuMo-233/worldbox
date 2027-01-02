@@ -448,6 +448,8 @@ public class ResidentBehaviourGoal extends Goal {
     private boolean nightRoutine;
     private ResidentRoutine.Address nightAddress;
     private BlockPos homeFoot;
+    /** 门前实际可站的落脚点（含台阶顶）；进屋前先走到这里，不再以二维院子当整夜终点。 */
+    private BlockPos homeOutside;
     private long nextHomeReview;
     private BlockPos leavingHome;
 
@@ -459,6 +461,7 @@ public class ResidentBehaviourGoal extends Goal {
             leavingHome = null;
             nightAddress = null;
             homeFoot = null;
+            homeOutside = null;
             return false;
         }
         if (resident.isSleeping() || resident.isPassenger()) return false;
@@ -471,6 +474,7 @@ public class ResidentBehaviourGoal extends Goal {
                 leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
                 nightAddress = null;
                 homeFoot = null;
+                homeOutside = null;
                 if (leavingHome != null) {
                     resident.setGroundDestination(leavingHome, ResidentActivity.SEEKING_WORK);
                     return true;
@@ -494,6 +498,7 @@ public class ResidentBehaviourGoal extends Goal {
             travelling = false;
             nightAddress = null;
             homeFoot = null;
+            homeOutside = null;
             nextHomeReview = now;
             resident.clearSimDestination();
         }
@@ -503,6 +508,7 @@ public class ResidentBehaviourGoal extends Goal {
         if (!address.equals(nightAddress)) {
             nightAddress = address;
             homeFoot = null;
+            homeOutside = null;
             resident.clearSimDestination();
         }
         if (homeFoot != null) {
@@ -523,30 +529,57 @@ public class ResidentBehaviourGoal extends Goal {
             }
         }
         boolean nearHouse = address.house() != null && resident.distanceToSqr(
-                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 36 * 36;
-        if (nearHouse && resident.distanceToSqr(address.door().getX() + 0.5,
-                address.door().getY(), address.door().getZ() + 0.5) <= 10 * 10) {
+                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 44 * 44;
+        double doorDistance = address.house() == null ? Double.POSITIVE_INFINITY
+                : resident.distanceToSqr(address.door().getX() + 0.5,
+                        address.door().getY(), address.door().getZ() + 0.5);
+        if (nearHouse && doorDistance <= 10 * 10 && homeFoot == null) {
             homeFoot = ResidentWorksites.homeInterior(level, resident, address);
         }
         if (homeFoot != null) {
+            homeOutside = null;
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
-        } else if (nearHouse && !resident.hasSimTask()) {
+            return true;
+        }
+        if (homeOutside != null) {
+            if (!nearHouse || !ResidentWorksites.approachFoot(level, homeOutside)) {
+                homeOutside = null;
+                resident.clearSimDestination();
+            } else if (resident.hasSimTask() && resident.simTargetX() == homeOutside.getX() + 0.5
+                    && resident.simTargetZ() == homeOutside.getZ() + 0.5) {
+                return true;
+            } else if (!atFoot(homeOutside)) {
+                homeOutside = null;
+                resident.clearSimDestination();
+            } else if (doorDistance <= 10 * 10) {
+                return true;
+            } else {
+                homeOutside = null;
+            }
+        }
+        if (nearHouse) {
             BlockPos approach = ResidentWorksites.doorstep(level, resident, address);
             if (approach == null) approach = ResidentWorksites.homeApproach(level, resident, address);
-            if (approach != null) resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
-            else if (resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 4) {
-                goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
+            if (approach != null) {
+                homeOutside = approach;
+                resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
+                return true;
             }
-        } else if (!resident.hasSimTask()
-                && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 1) {
+        }
+        if (!resident.hasSimTask()
+                && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > (nearHouse ? 4 : 1)) {
             goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
         }
         return true;
     }
 
+    private boolean atFoot(BlockPos foot) {
+        return foot != null && Math.abs(resident.getY() - foot.getY()) <= 0.75
+                && resident.distanceToSqr(foot.getX() + 0.5, resident.getY(), foot.getZ() + 0.5) <= 0.42 * 0.42;
+    }
+
     private boolean atHomeFoot() {
-        return homeFoot != null && Math.abs(resident.getY() - homeFoot.getY()) <= 0.75
-                && resident.distanceToSqr(homeFoot.getX() + 0.5, resident.getY(), homeFoot.getZ() + 0.5) <= 0.42 * 0.42;
+        return atFoot(homeFoot);
     }
 
     boolean restingAtHome() {

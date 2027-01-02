@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 
 import org.jetbrains.annotations.Nullable;
@@ -23,7 +25,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
@@ -187,7 +191,7 @@ final class ResidentWorksites {
             BlockPos column = outside.relative(house.doorFacing(), step);
             for (int dy = -1; dy <= 1; dy++) {
                 var feet = column.above(dy);
-                if (standable(level, feet) && level.isPositionEntityTicking(feet)) targets.add(feet);
+                if (approachFoot(level, feet) && level.isPositionEntityTicking(feet)) targets.add(feet);
             }
         }
         if (targets.isEmpty()) return null;
@@ -208,9 +212,9 @@ final class ResidentWorksites {
         var front = door.relative(address.house().doorFacing());
         if (resident.distanceToSqr(front.getX() + 0.5, front.getY(), front.getZ() + 0.5) < 2.25) return null;
         if (!level.isPositionEntityTicking(front)) return null;
-        for (int dy : new int[] {0, -1, 1}) {
+        for (int dy : new int[] {0, -1, -2, 1}) {
             var foot = front.above(dy);
-            if (!standable(level, foot)) continue;
+            if (!approachFoot(level, foot)) continue;
             var path = resident.getNavigation().createPath(foot, 0, 44);
             if (path != null && path.canReach() && path.getTarget().equals(foot)) return foot;
         }
@@ -224,21 +228,28 @@ final class ResidentWorksites {
         Direction out = address.house().doorFacing();
         Direction side = out.getClockWise();
         double currentDistance = resident.distanceToSqr(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
-        var targets = new HashSet<BlockPos>();
+        var candidates = new ArrayList<BlockPos>();
         for (int ahead = 1; ahead <= 5; ahead++) {
             for (int across = -3; across <= 3; across++) {
                 BlockPos column = door.relative(out, ahead).relative(side, across);
-                BlockPos top = surface(level, column.getX(), column.getZ());
-                if (top == null) continue;
-                BlockPos feet = top.above();
-                if (!standable(level, feet) || feet.distSqr(door) + 2 >= currentDistance) continue;
-                // 屋顶也可能露天。只接纳不高于门槛的落脚点。
-                if (feet.getY() <= door.getY() && level.isPositionEntityTicking(feet)) targets.add(feet);
+                // 不靠高度图猜脚位：从门槛高度向下找该列最高的实地/台阶顶面，允许台阶和整块地面混用。
+                for (int dy = 0; dy >= -8; dy--) {
+                    BlockPos feet = column.above(dy);
+                    if (feet.getY() > door.getY() || !approachFoot(level, feet)) continue;
+                    if (feet.distSqr(door) + 2 < currentDistance && level.isPositionEntityTicking(feet)) {
+                        candidates.add(feet);
+                    }
+                    break;
+                }
             }
         }
-        if (targets.isEmpty()) return null;
-        var path = resident.getNavigation().createPath(targets, 0);
-        return path != null && path.canReach() && targets.contains(path.getTarget()) ? path.getTarget() : null;
+        candidates.sort(Comparator.comparingDouble(feet -> feet.distSqr(door)));
+        // 远道而来也要能绕到自家门前：逐个用归家视距验证真实可达，不能只信几何最近。
+        for (BlockPos feet : candidates) {
+            var path = resident.getNavigation().createPath(feet, 0, 44);
+            if (path != null && path.canReach() && path.getTarget().equals(feet)) return feet;
+        }
+        return null;
     }
 
     static boolean homeDoorPresent(ServerLevel level, ResidentRoutine.Address address) {
@@ -261,6 +272,18 @@ final class ResidentWorksites {
                 feet.getY() - resident.getY(), feet.getZ() + 0.5 - resident.getZ());
         return level.noCollision(resident, body) && level.getEntities(resident, body,
                 other -> other instanceof AbstractResident && other.isAlive()).isEmpty();
+    }
+
+    /** 门前落脚点：整块地面，或实际可踩的楼梯顶面（台阶不是整块地面，普通站立判定不收）。 */
+    static boolean approachFoot(ServerLevel level, BlockPos feet) {
+        if (standable(level, feet)) return true;
+        if (!HarvestSite.inside(level, feet)) return false;
+        LevelChunk chunk = loaded(level, feet.getX(), feet.getZ());
+        if (chunk == null) return false;
+        var foot = chunk.getBlockState(feet);
+        return foot.getBlock() instanceof StairBlock && foot.getValue(StairBlock.HALF) == Half.BOTTOM
+                && foot.getFluidState().isEmpty()
+                && chunk.getBlockState(feet.above()).isAir() && chunk.getBlockState(feet.above(2)).isAir();
     }
 
     static boolean usableHomeFoot(ServerLevel level, BlockPos feet) {
