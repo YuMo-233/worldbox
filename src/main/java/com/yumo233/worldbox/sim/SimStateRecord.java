@@ -86,7 +86,8 @@ public final class SimStateRecord {
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
     public static final int WORLD_PROGRESS_VERSION = 32;
-    public static final int DATA_VERSION = WORLD_PROGRESS_VERSION;
+    public static final int RAID_PROGRESS_VERSION = 33;
+    public static final int DATA_VERSION = RAID_PROGRESS_VERSION;
     public static final int REALM_VERSION = 31;
     public static final int TRIAL_LIFE_VERSION = 30;
     public static final int CIVIC_JOBS_VERSION = 29;
@@ -548,9 +549,14 @@ public final class SimStateRecord {
         }
     }
 
-    /** 一场袭城（v5）。阶段与结果都存 ordinal。 */
+    /** 一场袭城（v7 起，v33 保存撤退时间和结局读数）。阶段与结果都存 ordinal。 */
     public record RaidRecord(int id, int targetCityId, long startDay, int remaining,
-                             int stageOrdinal, int outcomeOrdinal) {
+                             int stageOrdinal, int outcomeOrdinal, long retreatDay,
+                             int foodStolen, int banditDeaths, int residentDeaths, int survivors) {
+        public RaidRecord(int id, int targetCityId, long startDay, int remaining,
+                          int stageOrdinal, int outcomeOrdinal) {
+            this(id, targetCityId, startDay, remaining, stageOrdinal, outcomeOrdinal, -1, -1, -1, -1, -1);
+        }
     }
 
     /** 终局排行榜的一行（v9，item 302）。 */
@@ -735,6 +741,13 @@ public final class SimStateRecord {
                     out.writeInt(raid.remaining());
                     out.writeByte(raid.stageOrdinal());
                     out.writeByte(raid.outcomeOrdinal());
+                    if (dataVersion >= RAID_PROGRESS_VERSION) {
+                        out.writeLong(raid.retreatDay());
+                        out.writeInt(raid.foodStolen());
+                        out.writeInt(raid.banditDeaths());
+                        out.writeInt(raid.residentDeaths());
+                        out.writeInt(raid.survivors());
+                    }
                 }
                 out.writeInt(nextCreatureId);
                 out.writeInt(nextRaidId);
@@ -1759,8 +1772,12 @@ public final class SimStateRecord {
             int remaining = in.readInt();
             int stageOrdinal = in.readUnsignedByte();
             int outcomeOrdinal = in.readUnsignedByte();
-            state.raids.add(new RaidRecord(id, targetCityId, startDay, remaining,
-                    stageOrdinal, outcomeOrdinal));
+            if (state.dataVersion >= RAID_PROGRESS_VERSION) {
+                state.raids.add(new RaidRecord(id, targetCityId, startDay, remaining, stageOrdinal, outcomeOrdinal,
+                        in.readLong(), in.readInt(), in.readInt(), in.readInt(), in.readInt()));
+            } else {
+                state.raids.add(new RaidRecord(id, targetCityId, startDay, remaining, stageOrdinal, outcomeOrdinal));
+            }
         }
         state.nextCreatureId = in.readInt();
         state.nextRaidId = in.readInt();

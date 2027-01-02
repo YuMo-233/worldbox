@@ -5,6 +5,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout.FarmSlot;
@@ -15,7 +18,6 @@ import com.yumo233.worldbox.sim.CivicStrategy.Action;
 import com.yumo233.worldbox.sim.SimControl;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -43,7 +45,28 @@ public final class CivicFarms {
     }
 
     private record Plot(FarmSlot field, BlockPos crop, boolean mature, boolean scouting) {}
-    private record Stand(Plot plot, BlockPos feet, int score) {}
+    record Stand(BlockPos crop, BlockPos feet, int score) {
+        void select(CivicJob job) {
+            job.x = crop.getX();
+            job.y = crop.getY();
+            job.z = crop.getZ();
+            job.footX = feet.getX();
+            job.footY = feet.getY();
+            job.footZ = feet.getZ();
+            job.reason = "";
+        }
+    }
+
+    record Worksites(Map<BlockPos, Stand> harvest, Map<BlockPos, Stand> upcoming, Map<BlockPos, Stand> sow) {
+        Stand find(BlockPos departure, Predicate<BlockPos> allowed,
+                   BiFunction<BlockPos, Set<BlockPos>, BlockPos> pathEnd) {
+            for (var stands : List.of(harvest, upcoming, sow)) {
+                Stand stand = reachableStand(departure, stands, allowed, pathEnd);
+                if (stand != null) return stand;
+            }
+            return null;
+        }
+    }
 
     static boolean available(ServerLevel level, City city) {
         return !readyPlots(level, city).isEmpty();
@@ -82,10 +105,17 @@ public final class CivicFarms {
     }
 
     static boolean locate(ServerLevel level, SimControl sim, City city, CivicJob job) {
-        return locateReachable(level, sim, city, job, null);
+        var selected = worksites(level, sim, city, job).find(null, feet -> true, (focus, candidates) -> null);
+        if (selected == null) {
+            job.reason = available(level, city, job) ? "指定范围内没有空闲且能站到田边的收麦或补种位置。"
+                    : unavailable(level, city, job);
+            return false;
+        }
+        selected.select(job);
+        return true;
     }
 
-    static boolean locateReachable(ServerLevel level, SimControl sim, City city, CivicJob job, BlockPos departure) {
+    static Worksites worksites(ServerLevel level, SimControl sim, City city, CivicJob job) {
         boolean scout = job.automatic && Action.HARVEST.name().equals(job.preferred);
         var plots = orderPlots(level, sim, city, job, scout);
         var lockedTarget = job.locked ? new BlockPos(job.x, job.y, job.z) : null;
@@ -95,45 +125,41 @@ public final class CivicFarms {
         for (Plot plot : plots) {
             BlockPos crop = plot.crop();
             if (lockedTarget != null && !crop.equals(lockedTarget)) continue;
-            for (BlockPos search : BlockPos.betweenClosed(crop.offset(-2, -1, -2), crop.offset(2, 1, 2))) {
+            for (BlockPos search : workFeet(crop)) {
                 BlockPos feet = search.immutable();
-                if (distance(feet, crop) > 3 || !canWorkFrom(level, feet, crop)) continue;
+                if (distance(feet, crop) > REACH || !canWorkFrom(level, feet, crop)) continue;
+                if (sim.foreignProtected(city.polityId, feet.getX(), feet.getZ())) continue;
                 var candidates = plot.mature() ? harvest : plot.scouting() ? upcoming : sow;
                 int score = (int) plots.stream().filter(other -> canBatch(plot, feet, other)).count() * 32
                         - Math.abs(feet.getX() - city.x) - Math.abs(feet.getZ() - city.z);
                 var prior = candidates.get(feet);
                 if (prior == null || score > prior.score()) {
-                    candidates.put(feet, new Stand(plot, feet, score));
+                    candidates.put(feet, new Stand(crop, feet, score));
                 }
             }
         }
-        Stand selected = reachableStand(level, sim, city, job, departure, harvest);
-        if (selected == null) selected = reachableStand(level, sim, city, job, departure, upcoming);
-        if (selected == null) selected = reachableStand(level, sim, city, job, departure, sow);
-        if (selected == null) {
-            job.reason = available(level, city, job) ? "指定范围内没有空闲且能站到田边的收麦或补种位置。"
-                    : unavailable(level, city, job);
-            return false;
-        }
-        var crop = selected.plot().crop();
-        var feet = selected.feet();
-        job.x = crop.getX();
-        job.y = crop.getY();
-        job.z = crop.getZ();
-        job.footX = feet.getX();
-        job.footY = feet.getY();
-        job.footZ = feet.getZ();
-        job.reason = "";
-        return true;
+        return new Worksites(harvest, upcoming, sow);
     }
 
-    private static Stand reachableStand(ServerLevel level, SimControl sim, City city, CivicJob job,
-                                        BlockPos departure, Map<BlockPos, Stand> stands) {
-        var preferred = stands.values().stream().min(Comparator.comparingInt(Stand::score).reversed()
-                .thenComparing(Stand::feet)).orElse(null);
+    static Iterable<BlockPos> workFeet(BlockPos crop) {
+        return BlockPos.withinManhattan(crop, REACH, 1, REACH);
+    }
+
+    private static Stand reachableStand(BlockPos departure, Map<BlockPos, Stand> stands, Predicate<BlockPos> allowed,
+                                        BiFunction<BlockPos, Set<BlockPos>, BlockPos> pathEnd) {
+        var order = Comparator.comparingInt(Stand::score).reversed().thenComparing(Stand::feet);
+        var candidates = new HashMap<BlockPos, Stand>();
+        stands.forEach((feet, stand) -> { if (allowed.test(feet)) candidates.put(feet, stand); });
+        var preferred = candidates.values().stream().min(order).orElse(null);
         if (preferred == null || departure == null) return preferred;
-        var feet = CivicRemoteRoute.selectWorkFoot(level, sim, city, job, departure, preferred.feet(), stands.keySet());
-        return feet == null ? null : stands.get(feet);
+        var feet = pathEnd.apply(preferred.feet(), candidates.keySet());
+        if (feet == null) {
+            // 搜索有步数上限。最佳脚位那侧走不通时，再从出发点就近找田边入口。
+            var near = candidates.values().stream().min(Comparator
+                    .comparingInt((Stand stand) -> distance(departure, stand.feet())).thenComparing(order)).orElseThrow();
+            if (!near.feet().equals(preferred.feet())) feet = pathEnd.apply(near.feet(), candidates.keySet());
+        }
+        return feet == null ? null : candidates.get(feet);
     }
 
     private static boolean canWorkFrom(ServerLevel level, BlockPos feet, BlockPos crop) {

@@ -129,8 +129,8 @@ public final class LivingRoadsGameTest {
                     if (route == null) return;
                     var waterCrossing = route.stream().filter(point -> point.x() == WATER_X).findFirst().orElseThrow();
                     BlockPos bridge = surface(level, waterCrossing.x(), waterCrossing.z());
-                    check(route.contains(new Point(sourceStreet.getX(), Z))
-                            && route.contains(new Point(targetStreet.getX(), Z)), "粮道须接通两城已铺街口");
+                    check(usesCityStreet(level, route, source) && usesCityStreet(level, route, target),
+                            "粮道须接通两城实际铺设的街道");
                     var slab = level.getBlockState(bridge);
                     check(slab.is(Blocks.OAK_SLAB) && slab.getValue(SlabBlock.TYPE) == SlabType.TOP
                             && slab.getValue(SlabBlock.WATERLOGGED) && level.getBlockState(bridge.below()).is(Blocks.WATER),
@@ -181,6 +181,15 @@ public final class LivingRoadsGameTest {
         check(level.getBlockState(street).equals(CityMaterial.of(city.tier).road())
                 && CityBuilder.ownsBlock(level.getServer(), street), "须先铺成面向河道的正式街口 " + street);
         return street;
+    }
+
+    private static boolean usesCityStreet(ServerLevel level, List<Point> route, City city) {
+        var server = level.getServer();
+        var plan = CityBuilder.planOf(server, city.id);
+        var road = CityMaterial.of(city.tier).road();
+        return route.stream().map(point -> surface(level, point.x(), point.z()))
+                .anyMatch(pos -> road.equals(plan.blocks().get(pos.asLong()))
+                        && road.equals(level.getBlockState(pos)) && CityBuilder.ownsBlock(server, pos));
     }
 
     private static BlockPos gradeCrossing(ServerLevel level, BlockPos source, BlockPos target, List<City> cities) {
@@ -340,7 +349,7 @@ public final class LivingRoadsGameTest {
     private record Delivery(SandboxSim sim, City source, City target) {
         private List<Point> route() {
             return IntercityTraffic.route(sim, source.polityId, target.polityId,
-                    new Point(source.x, source.z), new Point(target.x, target.z));
+                    IntercityTraffic.depotPoint(sim, source), IntercityTraffic.depotPoint(sim, target));
         }
 
         private void checkBeforeRoad() {

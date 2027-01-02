@@ -2,8 +2,13 @@ package com.yumo233.worldbox.entity;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.BiFunction;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
@@ -21,7 +26,9 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 public final class CivicWork {
     private static final int TIMEOUT = SimControl.TRIAL_DAY_TICKS * 3;
     private static final int ROUTE_RETRY = 20;
+    private static final int FARM_FOOT_ATTEMPTS = 3;
     private static final String WAIT_FOR_WHEAT = "已到田边，等麦子成熟。";
+    private static final Map<CivicJob, FarmAttempts> FARM_ATTEMPTS = new WeakHashMap<>();
     private CivicWork() {}
 
     /** Whether this request can advance an ordered batch. An accepted job may still be waiting for workers. */
@@ -342,6 +349,23 @@ public final class CivicWork {
 
     private enum Start { STARTED, BLOCKED, NO_WORKER }
 
+    static final class FarmAttempts {
+        final Set<Integer> workers = new LinkedHashSet<>();
+        final Set<BlockPos> feet = new HashSet<>();
+        boolean routeMiss;
+
+        void assignedWorker(int worker) {
+            workers.remove(worker);
+            feet.clear();
+        }
+
+        void failedWorker(int worker) {
+            workers.add(worker);
+            feet.clear();
+            routeMiss = true;
+        }
+    }
+
     private enum DispatchPass {
         MANUAL_HARVEST, URGENT_HARVEST, MANUAL, HARVEST, AUTOMATIC;
 
@@ -433,27 +457,18 @@ public final class CivicWork {
 
     private static Start start(ServerLevel level, SimControl sim, City city, CivicJob job) {
         var book = sim.civic();
-        boolean farm = job.kind == Kind.FARM;
+        if (job.kind == Kind.FARM) return startFarm(level, sim, city, job);
         var target = new BlockPos(job.x, job.y, job.z);
         var tried = new LinkedHashSet<Integer>();
         var shift = new CivicShift(level, sim, city, job);
-        boolean rejectedForShift = false;
         for (int i = 0; i < 3; i++) {
             var entity = CivicLabour.choose(level, sim, city, job, target, tried, shift);
             if (entity == null) break;
             tried.add(entity.getResidentId());
-            var departure = BlockPos.containing(entity.getX(), entity.getY() + 0.125, entity.getZ());
-            if (farm && !CivicFarms.locateReachable(level, sim, city, job, departure)) continue;
-            if (farm && !Double.isFinite(shift.score(sim.resident(entity.getResidentId()),
-                    entity.getX(), entity.getZ(), foot(job), true))) {
-                rejectedForShift = true;
-                continue;
-            }
             if (book.reserved(job.x, job.z, job.id) || !book.claim(job, entity.getResidentId())) continue;
             job.locked = true;
             remember(entity, job);
-            if (farm) CivicRemoteRoute.moveFarm(level, sim, city, job, entity, foot(job), false);
-            else CivicLabour.move(entity, foot(job), job.kind == Kind.WOOD);
+            CivicLabour.move(entity, foot(job), job.kind == Kind.WOOD);
             return started(job);
         }
         for (int i = 0; i < 4; i++) {
@@ -461,12 +476,7 @@ public final class CivicWork {
             if (resident == null) break;
             tried.add(resident.id);
             var departure = CivicRemoteRoute.departure(level, sim, city, resident);
-            if (departure == null || farm && !CivicFarms.locateReachable(level, sim, city, job, departure)) continue;
-            if (farm && !Double.isFinite(shift.score(resident, departure.getX() + 0.5,
-                    departure.getZ() + 0.5, foot(job), false))) {
-                rejectedForShift = true;
-                continue;
-            }
+            if (departure == null) continue;
             if (book.reserved(job.x, job.z, job.id) || !book.claim(job, resident.id)) continue;
             job.locked = true;
             if (!CivicRemoteRoute.place(sim, city, resident, job, departure, ResidentActivity.SEEKING_WORK)) {
@@ -475,10 +485,94 @@ public final class CivicWork {
             }
             return started(job);
         }
-        if (tried.isEmpty() || rejectedForShift) return Start.NO_WORKER;
+        if (tried.isEmpty()) return Start.NO_WORKER;
         job.lastWorker = tried.getFirst();
         delay(level, sim, job, "当前备选居民进不了工地，稍后换人或位置再试。");
         return Start.BLOCKED;
+    }
+
+    private static Start startFarm(ServerLevel level, SimControl sim, City city, CivicJob job) {
+        var book = sim.civic();
+        var target = new BlockPos(job.x, job.y, job.z);
+        var attempts = FARM_ATTEMPTS.computeIfAbsent(job, ignored -> new FarmAttempts());
+        var sites = CivicFarms.worksites(level, sim, city, job);
+        var shift = new CivicShift(level, sim, city, job);
+        int embodiedProbes = 0, rosterProbes = 0;
+        for (; embodiedProbes < 3; embodiedProbes++) {
+            var entity = CivicLabour.choose(level, sim, city, job, target, attempts.workers, shift);
+            if (entity == null) break;
+            int id = entity.getResidentId();
+            attempts.workers.add(id);
+            var departure = BlockPos.containing(entity.getX(), entity.getY() + 0.125, entity.getZ());
+            var site = farmSite(level, sim, city, job, sites, attempts, shift,
+                    sim.resident(id), departure, entity.getX(), entity.getZ(), true);
+            if (site == null || !book.claim(job, id)) continue;
+            attempts.assignedWorker(id);
+            site.select(job);
+            job.locked = true;
+            remember(entity, job);
+            CivicRemoteRoute.moveFarm(level, sim, city, job, entity, site.feet(), false);
+            return started(job);
+        }
+        for (; rosterProbes < 4; rosterProbes++) {
+            var resident = CivicLabour.chooseFromRoster(level, sim, city, job, target, attempts.workers, shift);
+            if (resident == null) break;
+            attempts.workers.add(resident.id);
+            var departure = farmDeparture(level, sim, city, resident);
+            if (departure == null) {
+                attempts.routeMiss = true;
+                continue;
+            }
+            var site = farmSite(level, sim, city, job, sites, attempts, shift, resident,
+                    departure, departure.getX() + 0.5, departure.getZ() + 0.5, false);
+            if (site == null || !book.claim(job, resident.id)) continue;
+            if (!CivicRemoteRoute.place(sim, city, resident, job, departure, ResidentActivity.SEEKING_WORK)) {
+                delay(level, sim, job, "接单时居民状态有变，等待重新派工。");
+                return Start.BLOCKED;
+            }
+            attempts.assignedWorker(resident.id);
+            site.select(job);
+            job.locked = true;
+            return started(job);
+        }
+        if (embodiedProbes == 3 || rosterProbes == 4) {
+            defer(book, job, "正在换人核查可通行的田边脚位。");
+            return Start.BLOCKED;
+        }
+        FARM_ATTEMPTS.remove(job);
+        if (!attempts.routeMiss) return Start.NO_WORKER;
+        delay(level, sim, job, "当前备选居民进不了工地，稍后换人或位置再试。");
+        return Start.BLOCKED;
+    }
+
+    private static BlockPos farmDeparture(ServerLevel level, SimControl sim, City city, Resident resident) {
+        var departure = CivicRemoteRoute.departure(level, sim, city, resident);
+        if (departure == null) return null;
+        double x = sim.nearby().residentX(city, resident);
+        double z = sim.nearby().residentZ(city, resident);
+        double y = sim.nearby().residentFeet(resident);
+        // 无实体时只核实原来的地面列，有脚底记录时只容许地面相差一格。
+        if (departure.getX() != Math.floor(x) || departure.getZ() != Math.floor(z)
+                || Double.isFinite(y) && Math.abs(departure.getY() - (int) Math.floor(y + 0.125)) > 1) return null;
+        return departure;
+    }
+
+    private static CivicFarms.Stand farmSite(ServerLevel level, SimControl sim, City city, CivicJob job,
+            CivicFarms.Worksites sites, FarmAttempts attempts, CivicShift shift, Resident resident,
+            BlockPos departure, double x, double z, boolean embodied) {
+        var route = farmPath(level, sim, city, job, departure);
+        var site = sites.find(departure, feet -> true, route);
+        if (site == null) {
+            attempts.routeMiss = true;
+            return null;
+        }
+        if (Double.isFinite(shift.score(resident, x, z, site.feet(), embodied))) return site;
+        return sites.find(departure, feet -> Double.isFinite(shift.score(resident, x, z, feet, embodied)), route);
+    }
+
+    private static BiFunction<BlockPos, Set<BlockPos>, BlockPos> farmPath(
+            ServerLevel level, SimControl sim, City city, CivicJob job, BlockPos departure) {
+        return (focus, candidates) -> CivicRemoteRoute.selectWorkFoot(level, sim, city, job, departure, focus, candidates);
     }
 
     private static void defer(CivicBook book, CivicJob job, String reason) {
@@ -528,6 +622,7 @@ public final class CivicWork {
     }
 
     private static void cancel(ServerLevel level, SimControl sim, CivicJob job, String why) {
+        FARM_ATTEMPTS.remove(job);
         release(level, sim, job);
         if (job.hasCargo()) {
             why += "未送达的" + job.amount + "份" + item(job.item) + "未入库。";
@@ -573,7 +668,8 @@ public final class CivicWork {
                 || CivicPresence.awaitingSpawn(level, sim, person.id))) return;
         boolean moved = worker != null && remember(worker, job);
         if (worker == null && !CivicPresence.hasRecordedFoot(job)) {
-            var departure = CivicRemoteRoute.departure(level, sim, city, person);
+            var departure = job.kind == Kind.FARM ? farmDeparture(level, sim, city, person)
+                    : CivicRemoteRoute.departure(level, sim, city, person);
             if (departure == null || job.hasCargo()
                     || !CivicRemoteRoute.place(sim, city, person, job, departure, ResidentActivity.SEEKING_WORK)) {
                 waitForWorker(level, sim, job, ticks, "未能核实居民原有脚位。");
@@ -595,18 +691,25 @@ public final class CivicWork {
         }
         var result = move(level, sim, city, person, job, worker, moved, ResidentActivity.SEEKING_WORK, ticks);
         if (result != CivicRemoteRoute.Movement.ARRIVED) {
+            if (job.kind == Kind.FARM && (result == CivicRemoteRoute.Movement.BLOCKED
+                    || result == CivicRemoteRoute.Movement.WAITING
+                    && job.waitTicks + ticks >= SimControl.TRIAL_DAY_TICKS / 4)) {
+                recoverFarmRoute(level, sim, city, job, worker);
+                return;
+            }
             job.progress = 0;
             sim.civic().change(job, Stage.OUTBOUND, job.reason);
             if (result == CivicRemoteRoute.Movement.MOVED) job.waitTicks = 0;
             else waitForWorker(level, sim, job, ticks, "工地通路受阻或仍在加载。");
             if (result == CivicRemoteRoute.Movement.BLOCKED && job.assigned()) {
                 // 已完成多轮寻路仍不通，空手者尽快让出抢收名额。带货返仓不走这条分支。
-                if ((worker == null || job.kind == Kind.FARM) && job.waitTicks >= ROUTE_RETRY * 3) {
+                if (worker == null && job.waitTicks >= ROUTE_RETRY * 3) {
                     delay(level, sim, job, "去程受阻，改派可达的居民。");
                 } else job.remaining = ROUTE_RETRY;
             }
             return;
         }
+        FARM_ATTEMPTS.remove(job);
         if (job.kind == Kind.FARM && job.automatic && CivicStrategy.Action.HARVEST.name().equals(job.preferred)
                 && FarmProduction.nearlyRipe(level, new BlockPos(job.x, job.y, job.z))) {
             if (!WAIT_FOR_WHEAT.equals(job.reason)) job.waitTicks = 0;
@@ -646,6 +749,28 @@ public final class CivicWork {
                 job.id, job.worker, job.lastX, job.lastY, job.lastZ, new BlockPos(job.x, job.y, job.z),
                 job.sourceBlocks.length, job.amount, job.item);
         if (worker != null) CivicLabour.release(worker);
+    }
+
+    private static void recoverFarmRoute(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                         AbstractResident worker) {
+        var attempts = FARM_ATTEMPTS.computeIfAbsent(job, ignored -> new FarmAttempts());
+        attempts.feet.add(foot(job));
+        if (attempts.feet.size() < FARM_FOOT_ATTEMPTS && (worker == null || worker.onGround())) {
+            var departure = BlockPos.containing(job.lastX, job.lastY + 0.125, job.lastZ);
+            var site = CivicFarms.worksites(level, sim, city, job).find(departure,
+                    feet -> !attempts.feet.contains(feet), farmPath(level, sim, city, job, departure));
+            if (site != null) {
+                site.select(job);
+                if (worker != null) CivicLabour.release(worker);
+                job.progress = 0;
+                job.waitTicks = 0;
+                job.remaining = 1;
+                sim.civic().change(job, Stage.OUTBOUND, "原脚位通路受阻，改走田边另一处。");
+                return;
+            }
+        }
+        attempts.failedWorker(job.worker);
+        delay(level, sim, job, "本居民去程受阻，正在改派其他居民。");
     }
 
     private static CivicRemoteRoute.Movement move(ServerLevel level, SimControl sim, City city, Resident person,

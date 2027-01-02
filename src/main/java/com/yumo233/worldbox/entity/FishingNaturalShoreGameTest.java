@@ -101,6 +101,7 @@ public final class FishingNaturalShoreGameTest {
         private FishingShore.Site site;
         private BlockState originalBank;
         private int openingFood;
+        private int lastFood;
         private long openingDay;
         private boolean walked;
         private boolean prepared;
@@ -138,6 +139,7 @@ public final class FishingNaturalShoreGameTest {
             int owner = sim.foundPolity("试验渔国", 0xff4488ff);
             town = sim.city(sim.foundCityForce(owner, shore.town().getX(), shore.town().getZ(), 20, "天然河岸"));
             openingFood = town.food;
+            lastFood = openingFood;
             openingDay = sim.day();
             var residents = sim.residentsOf(town.id);
             var fisher = residents.stream()
@@ -253,15 +255,18 @@ public final class FishingNaturalShoreGameTest {
                 helper.assertTrue(inShallows, "捕获前受到侧推的猎人仍应稳在原浅水脚位，位置=" + worker.position());
             }
             var cargo = sim.civic().huntCargo(town.id);
+            var deliveries = sim.currentState().deliveries;
             if (cargo != null) {
                 if (!carried) helper.assertTrue(pushed && inShallows, "受到侧推后仍须从原浅水格实际捕获");
                 carried = true;
                 helper.assertTrue(waded && !fish.isAlive() && cargo.worker() == worker.getResidentId()
-                        && town.food == openingFood, "猎人必须真下水捕这条鱼，搬运途中库存不增加");
+                        && town.food <= lastFood && deliveries.isEmpty(), "猎人必须真下水捕这条鱼，搬运途中库存不增加");
             }
             helper.assertTrue(sim.day() == openingDay, "应在首个试玩日实际交粮，当前状态：" + FoodOrder.report(sim, town)
                     + " 位置=" + worker.position() + " 库存=" + town.food);
-            if (town.food == openingFood) {
+            if (deliveries.isEmpty()) {
+                helper.assertTrue(town.food <= lastFood, "渔获交仓前粮仓不能因这次捕鱼增加");
+                lastFood = town.food;
                 helper.assertTrue(remaining > 0 && (cargo != null || order != null),
                         "原猎人未按时完成自然岸捕鱼，状态：" + FoodOrder.report(sim, town)
                         + " 位置=" + worker.position() + " 水=" + site.shallows() + " 岸=" + site.bank() + " 货物=" + cargo
@@ -270,9 +275,8 @@ public final class FishingNaturalShoreGameTest {
                 afterTicks(1, () -> advance(remaining - 1));
                 return;
             }
-            var deliveries = sim.currentState().deliveries;
             helper.assertTrue(walked && prepared && waded && pushed && carried && worker.onGround() && !worker.isInWater()
-                    && town.food == openingFood + 8 && deliveries.size() == 1 && deliveries.getFirst().game() == 8,
+                    && town.food == lastFood + 8 && deliveries.size() == 1 && deliveries.getFirst().game() == 8,
                     "同一猎人应步行到岸、下水、退岸并实际入仓 8 份");
             cleanup();
             helper.succeed();

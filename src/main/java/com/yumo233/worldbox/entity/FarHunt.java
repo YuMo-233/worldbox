@@ -1,9 +1,12 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.sim.City;
@@ -15,6 +18,7 @@ import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -27,6 +31,7 @@ final class FarHunt {
     private static final double FLEE_RADIUS = 8;
     static final int TIMEOUT = 2 * SimControl.TRIAL_DAY_TICKS;
     private static final double REMOTE_CONTACT_RADIUS = 0.8;
+    private static final int DEPOT_REACHABILITY_LIMIT = 4096;
     private static final Map<City, FarHunt> orders = new WeakHashMap<>();
 
     private final Resident worker;
@@ -300,8 +305,19 @@ final class FarHunt {
                 return;
             }
             var route = CivicRemoteRoute.depotRoute(level, sim, city, worker.id, footing);
-            var home = route == null ? depot(level, city, worker.id, terrain, x, z) : route.target();
-            move(sim, city, terrain, body, footing, home, ResidentActivity.GOING_HOME);
+            if (route != null) {
+                move(sim, city, terrain, body, footing, route.target(), ResidentActivity.GOING_HOME);
+            } else {
+                var fallback = depotRoute(level, city, worker.id, terrain, x, z);
+                if (fallback == null) return;
+                if (footing.equals(terrain.feet(footing.getX(), footing.getZ()))) {
+                    if (!fallback.steps().isEmpty()) {
+                        moveStep(sim, city, body, fallback.steps().getFirst(), ResidentActivity.GOING_HOME);
+                    }
+                } else {
+                    move(sim, city, terrain, body, footing, fallback.target(), ResidentActivity.GOING_HOME);
+                }
+            }
             return;
         }
         boolean bound = fixedPrey || HuntFollowUp.boundPrey(sim, city, worker.id) != 0;
@@ -406,8 +422,10 @@ final class FarHunt {
                          BlockPos from, BlockPos target, ResidentActivity activity) {
         if (target == null) return false;
         var path = terrain.route(from, target);
-        if (path.isEmpty()) return false;
-        BlockPos step = path.getFirst();
+        return !path.isEmpty() && moveStep(sim, city, body, path.getFirst(), activity);
+    }
+
+    private boolean moveStep(SimControl sim, City city, AbstractResident body, BlockPos step, ResidentActivity activity) {
         if (body == null) {
             double nextX = step.getX() + 0.5, nextZ = step.getZ() + 0.5;
             if (!sim.nearby().moveUnobservedResident(city, worker, nextX, step.getY(), nextZ, activity)) return false;
@@ -428,24 +446,71 @@ final class FarHunt {
         this.result = message;
     }
 
-    static BlockPos depot(ServerLevel level, City city, int residentId, HuntTerrain terrain, double x, double z) {
+    static CivicRemoteRoute.DepotRoute depotRoute(ServerLevel level, City city, int residentId,
+                                                 HuntTerrain terrain, double x, double z) {
+        int startX = cell(x);
+        int startZ = cell(z);
+        if (terrain.feet(startX, startZ) == null) return null;
         var hearth = ResidentWorksites.hearth(level, city, residentId, false);
-        if (hearth != null && reachable(terrain, x, z, hearth.feet())) return hearth.feet();
+        BlockPos preferred = hearth == null ? null : hearth.feet();
+        if (preferred != null && !preferred.equals(terrain.feet(preferred.getX(), preferred.getZ()))) preferred = null;
+        if (preferred != null) {
+            var route = depotPath(terrain, x, z, preferred);
+            if (route != null) return route;
+        }
         var points = new ArrayList<BlockPos>();
         for (int dx = -4; dx <= 4; dx++) {
             for (int dz = -4; dz <= 4; dz++) {
                 BlockPos feet = terrain.feet(city.x + dx, city.z + dz);
-                if (feet != null) points.add(feet);
+                if (feet != null && !feet.equals(preferred)) points.add(feet);
             }
         }
         points.sort(Comparator.comparingDouble(feet -> Math.hypot(feet.getX() + 0.5 - x, feet.getZ() + 0.5 - z)));
-        for (BlockPos point : points) if (reachable(terrain, x, z, point)) return point;
+        // 优先目标失败后才探测连通区域。超过上限时，继续按原顺序逐点寻路。
+        boolean tried = preferred != null;
+        boolean checkedRegion = false;
+        Set<BlockPos> reachable = null;
+        for (BlockPos point : points) {
+            if (tried && !checkedRegion) {
+                reachable = reachableDepotColumns(terrain, startX, startZ);
+                checkedRegion = true;
+            }
+            if (reachable != null && !reachable.contains(point.atY(0))) continue;
+            var route = depotPath(terrain, x, z, point);
+            if (route != null) return route;
+            tried = true;
+        }
         return null;
     }
 
-    private static boolean reachable(HuntTerrain terrain, double x, double z, BlockPos target) {
-        return target.equals(terrain.feet(target.getX(), target.getZ()))
-                && (cell(x) == target.getX() && cell(z) == target.getZ() || !terrain.route(x, z, target).isEmpty());
+    private static CivicRemoteRoute.DepotRoute depotPath(HuntTerrain terrain, double x, double z, BlockPos target) {
+        if (cell(x) == target.getX() && cell(z) == target.getZ()) {
+            return new CivicRemoteRoute.DepotRoute(target, new ArrayDeque<>());
+        }
+        var path = terrain.route(x, z, target);
+        return path.isEmpty() ? null : new CivicRemoteRoute.DepotRoute(target, new ArrayDeque<>(path));
+    }
+
+    static Set<BlockPos> reachableDepotColumns(SimPathGrid.Passable terrain, int startX, int startZ) {
+        var start = new BlockPos(startX, 0, startZ);
+        var reachable = new HashSet<BlockPos>();
+        var pending = new ArrayDeque<BlockPos>();
+        reachable.add(start);
+        pending.add(start);
+        while (!pending.isEmpty()) {
+            var from = pending.removeFirst();
+            for (int dx = -SimPathGrid.CELL; dx <= SimPathGrid.CELL; dx += SimPathGrid.CELL) {
+                for (int dz = -SimPathGrid.CELL; dz <= SimPathGrid.CELL; dz += SimPathGrid.CELL) {
+                    var next = from.offset(dx, 0, dz);
+                    if (reachable.contains(next) || !terrain.passable(next.getX(), next.getZ())
+                            || !terrain.stepOk(from.getX(), from.getZ(), next.getX(), next.getZ())) continue;
+                    if (reachable.size() >= DEPOT_REACHABILITY_LIMIT) return null;
+                    reachable.add(next);
+                    pending.addLast(next);
+                }
+            }
+        }
+        return reachable;
     }
 
     private static Creature findPrey(SimControl sim, City city, HuntTerrain terrain, BlockPos start,

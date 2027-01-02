@@ -155,7 +155,8 @@ public final class CreatureEntityService {
         for (var spot : nearby) {
             Creature creature = spot.creature();
             if (!creature.species.hostile()) continue;
-            if (creature.state == CreatureState.MARCH && creature.targetCityId > 0) {
+            if ((creature.state == CreatureState.MARCH && creature.targetCityId > 0)
+                    || WildlifeContact.withdrawingRaider(creature)) {
                 priority.add(creature.id);
             } else if (creature.state == CreatureState.HUNT
                     && (creature.targetCityId > 0 || creature.targetCreatureId > 0)) {

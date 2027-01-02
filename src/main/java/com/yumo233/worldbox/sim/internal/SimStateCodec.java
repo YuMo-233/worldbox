@@ -624,6 +624,7 @@ final class SimStateCodec {
                 || state.creatures.stream().anyMatch(creature -> creature.herdCityId() > 0)) {
             state.dataVersion = SimStateRecord.WORLD_PROGRESS_VERSION;
         }
+        if (!state.raids.isEmpty()) state.dataVersion = SimStateRecord.RAID_PROGRESS_VERSION;
         return state;
     }
 
@@ -698,7 +699,8 @@ final class SimStateCodec {
         for (CreatureRaid raid : this.state.creatures.raids()) {
             raidRecords.add(new SimStateRecord.RaidRecord(
                     raid.id, raid.targetCityId, raid.startDay, raid.remaining,
-                    raid.stage.ordinal(), raid.outcome.ordinal()));
+                    raid.stage.ordinal(), raid.outcome.ordinal(), raid.retreatDay,
+                    raid.foodStolen, raid.banditDeaths, raid.residentDeaths, raid.survivors));
         }
         state.raids = raidRecords;
         state.nextCreatureId = this.state.creatures.nextId();
@@ -726,10 +728,7 @@ final class SimStateCodec {
         }
         if (state.raids != null) {
             for (SimStateRecord.RaidRecord record : state.raids) {
-                this.state.creatures.restoreRaid(record.id(), record.targetCityId(), record.startDay(),
-                        record.remaining(),
-                        CreatureRaid.RaidStage.fromOrdinal(record.stageOrdinal()),
-                        CreatureRaid.RaidOutcome.fromOrdinal(record.outcomeOrdinal()));
+                this.state.creatures.restoreRaid(record);
             }
         }
         this.state.creatures.ensureNextId(state.nextCreatureId);

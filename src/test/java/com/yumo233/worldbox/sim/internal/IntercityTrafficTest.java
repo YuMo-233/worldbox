@@ -60,6 +60,42 @@ class IntercityTrafficTest {
     }
 
     @Test
+    void dispatchUsesTheRealDepotAndRechecksTheStepOntoTheBridge() {
+        SandboxSim sim = new SandboxSim(411L, 160, (x, z) -> x != 48);
+        sim.setTrialFrontier(true);
+        sim.setMarchSpeed(8);
+        int owner = sim.foundPolity("河谷", 0xFFAABBCC);
+        City source = town(sim, owner, 32, 400);
+        City target = town(sim, owner, 72, 0);
+        GrainShipments shipments = sim.diplomacy().grainShipments;
+        List<Cell> road = IntStream.rangeClosed(32, 72).mapToObj(x -> new Cell(x, 63)).toList();
+        var approaches = new HashSet<>(List.of(road.getFirst(), road.getLast()));
+        var paved = new HashSet<>(road.subList(1, road.size() - 1));
+        var steep = new HashSet<Cell>();
+        var network = IntercityTraffic.attach(sim, paved::contains, (link, cell) -> approaches.contains(cell),
+                (from, to) -> !steep.contains(from) && !steep.contains(to), city -> new Cell(city.x, city.z - 1));
+        Link link = Link.of(source, target);
+        network.opened(link, road);
+
+        steep.add(new Cell(48, 63));
+        assertFalse(shipments.canDispatch(sim, source, target));
+        steep.clear();
+        assertTrue(shipments.canDispatch(sim, source, target));
+        shipments.dispatch(sim, source, target, 20, false);
+        assertEquals(63, shipments.snapshot().getFirst().currentZ());
+        shipments.advance(sim);
+        assertEquals(48, shipments.snapshot().getFirst().currentX());
+
+        steep.add(new Cell(49, 63));
+        assertFalse(network.connected(sim, link));
+        shipments.advance(sim);
+        shipments.advance(sim);
+        assertTrue(shipments.snapshot().isEmpty());
+        assertEquals(400, source.food);
+        assertEquals(0, target.food);
+    }
+
+    @Test
     void noWorkWithoutSamePolityGrainDemand() {
         SandboxSim sim = new SandboxSim(411L, 160, SimTerrain.allLand());
         sim.setTrialFrontier(true);

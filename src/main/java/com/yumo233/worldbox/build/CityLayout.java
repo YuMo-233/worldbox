@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -249,6 +250,14 @@ public final class CityLayout {
                        CityPlan cityPlan, Map<Long, Placement> placements) {
         public BlockState at(int x, int y, int z) {
             return blocks.get(BlockPos.asLong(x, y, z));
+        }
+
+        /** 一级兽皮帐保留敞口。木门住宅缺了一扇不能按帐篷计。 */
+        public boolean openShelter(House house) {
+            if (tier != 1) return false;
+            var lower = at(house.doorX(), house.floorY() + 1, house.doorZ());
+            var upper = at(house.doorX(), house.floorY() + 2, house.doorZ());
+            return (lower == null || lower.isAir()) && (upper == null || upper.isAir());
         }
 
         public House house(int index) {
@@ -1338,6 +1347,9 @@ public final class CityLayout {
 
         private static final int EXTRA_FARM_WIDTH = 13;
         private static final int EXTRA_FARM_DEPTH = 7;
+        private static final int EXTRA_FARM_SEARCH_LIMIT = 96;
+        private static final int FARM_WATER_REACH = 16;
+        private FarmTerrain farmTerrain;
 
         private void buildExtraFarms(int count, List<FarmSlot> retained, Predicate<FarmSlot> allowed) {
             reserveFutureCityLand();
@@ -1382,7 +1394,7 @@ public final class CityLayout {
             int width = EXTRA_FARM_WIDTH;
             int depth = EXTRA_FARM_DEPTH;
             int start = plazaHalf(tier) + width / 2 + 2;
-            int limit = Math.min(96, buildRadius(tier) + 32);
+            int limit = Math.min(EXTRA_FARM_SEARCH_LIMIT, buildRadius(tier) + 32);
             for (int radius = start; radius <= limit; radius += 2) {
                 for (int along = -radius; along <= radius; along += 2) {
                     FarmSlot site = extraFarmAt(index, cx + along, cz - radius, width, depth, occupied, allowed);
@@ -1419,6 +1431,7 @@ public final class CityLayout {
                                      Predicate<FarmSlot> allowed) {
             int minX = x - width / 2;
             int minZ = z - depth / 2;
+            if (!insideBoard(minX, minZ) || !insideBoard(minX + width - 1, minZ + depth - 1)) return null;
             for (int dx = minX - 1; dx <= minX + width; dx++) {
                 for (int dz = minZ - 1; dz <= minZ + depth; dz++) {
                     if (futureCityColumns.contains(columnKey(dx, dz)) || isFarmColumn(dx, dz)
@@ -1444,32 +1457,151 @@ public final class CityLayout {
             int maxX = field.minX() + field.width() - 1;
             int maxZ = field.minZ() + field.depth() - 1;
             if (!insideBoard(field.minX(), field.minZ()) || !insideBoard(maxX, maxZ)) return null;
+            if (farmTerrain == null) farmTerrain = new FarmTerrain();
             int low = MAX_Y;
             int high = MIN_Y;
             for (int z = field.minZ(); z <= maxZ; z++) {
-                for (int x = field.minX(); x <= maxX; x++) {
-                    int y = rawGround(x, z);
-                    if (y <= seaLevel || !terrain.farmSoil(x, z)) return null;
-                    low = Math.min(low, y);
-                    high = Math.max(high, y);
-                }
+                int range = farmTerrain.rowRange(field.minX(), z, field.width());
+                if (range < 0) return null;
+                low = Math.min(low, range >>> 16);
+                high = Math.max(high, range & 0xFFFF);
+                if (high - low > 4 || high >= MAX_Y - 1) return null;
             }
-            if (high - low > 4 || high >= MAX_Y - 1) return null;
             BlockPos source = nearbyWater(field.minX() + field.width() / 2, field.minZ() + field.depth() / 2);
             return source == null ? null : new FarmSlot(field.index(), field.minX(), field.minZ(),
                     field.width(), field.depth(), high + 1, source);
         }
 
         private BlockPos nearbyWater(int cx, int cz) {
-            for (int radius = 1; radius <= 16; radius++) {
+            int firstRadius = 1;
+            int lastRadius = FARM_WATER_REACH;
+            if (farmTerrain.contains(cx - FARM_WATER_REACH, cz - FARM_WATER_REACH)
+                    && farmTerrain.contains(cx + FARM_WATER_REACH, cz + FARM_WATER_REACH)) {
+                firstRadius = farmTerrain.waterRadius(cx, cz);
+                if (firstRadius > FARM_WATER_REACH) return null;
+                lastRadius = firstRadius;
+            }
+            // 仍按原来的环内顺序取水，同距水源可能位于不同岸边。
+            for (int radius = firstRadius; radius <= lastRadius; radius++) {
                 for (int d = -radius; d <= radius; d++) {
-                    if (isWaterColumn(cx + d, cz - radius)) return new BlockPos(cx + d, seaLevel - 1, cz - radius);
-                    if (isWaterColumn(cx + d, cz + radius)) return new BlockPos(cx + d, seaLevel - 1, cz + radius);
-                    if (isWaterColumn(cx - radius, cz + d)) return new BlockPos(cx - radius, seaLevel - 1, cz + d);
-                    if (isWaterColumn(cx + radius, cz + d)) return new BlockPos(cx + radius, seaLevel - 1, cz + d);
+                    if (farmTerrain.waterAt(cx + d, cz - radius)) return new BlockPos(cx + d, seaLevel - 1, cz - radius);
+                    if (farmTerrain.waterAt(cx + d, cz + radius)) return new BlockPos(cx + d, seaLevel - 1, cz + radius);
+                    if (farmTerrain.waterAt(cx - radius, cz + d)) return new BlockPos(cx - radius, seaLevel - 1, cz + d);
+                    if (farmTerrain.waterAt(cx + radius, cz + d)) return new BlockPos(cx + radius, seaLevel - 1, cz + d);
                 }
             }
             return null;
+        }
+
+        /** 一次布局内共用原始地形。超过缓存范围的旧田仍可按实际地形核对。 */
+        private final class FarmTerrain {
+            private static final int HALF = EXTRA_FARM_SEARCH_LIMIT + FARM_WATER_REACH;
+            private static final int SIZE = 2 * HALF + 1;
+            private final int originX = cx - HALF;
+            private final int originZ = cz - HALF;
+            private final Row[] rows = new Row[SIZE];
+            private final Map<Integer, int[][]> rangesByWidth = new HashMap<>();
+
+            private boolean contains(int x, int z) {
+                return x >= originX && x < originX + SIZE && z >= originZ && z < originZ + SIZE;
+            }
+
+            private Row row(int z) {
+                int index = z - originZ;
+                Row row = rows[index];
+                if (row == null) {
+                    row = new Row();
+                    rows[index] = row;
+                }
+                return row;
+            }
+
+            private int rowRange(int x, int z, int width) {
+                if (!contains(x, z) || !contains(x + width - 1, z)) return sampleRange(x, z, width);
+                int[][] byRow = rangesByWidth.computeIfAbsent(width, ignored -> new int[SIZE][]);
+                int rowIndex = z - originZ;
+                int[] ranges = byRow[rowIndex];
+                if (ranges == null) {
+                    ranges = new int[SIZE];
+                    byRow[rowIndex] = ranges;
+                }
+                int index = x - originX;
+                if (ranges[index] == 0) ranges[index] = sampleRange(x, z, width);
+                return ranges[index];
+            }
+
+            private int sampleRange(int x, int z, int width) {
+                int low = MAX_Y;
+                int high = MIN_Y;
+                for (int i = x; i < x + width; i++) {
+                    Row row = contains(i, z) ? row(z) : null;
+                    int y = row == null ? rawGround(i, z) : row.height(i, z);
+                    if (y <= seaLevel || !(row == null ? terrain.farmSoil(i, z) : row.soil(i, z))) return -1;
+                    low = Math.min(low, y);
+                    high = Math.max(high, y);
+                }
+                return (low << 16) | high;
+            }
+
+            private int waterRadius(int x, int z) {
+                int center = x - originX;
+                byte[] radii = row(z).waterRadii;
+                if (radii[center] != 0) return radii[center];
+
+                // 每行只查离中心最近的左右水格，取所有水格的最小方形环距。
+                int best = FARM_WATER_REACH + 1;
+                for (int rz = z - FARM_WATER_REACH; rz <= z + FARM_WATER_REACH; rz++) {
+                    int dz = Math.abs(rz - z);
+                    if (dz >= best) continue;
+                    Row row = row(rz);
+                    int left = center - best + 1;
+                    int right = center + best - 1;
+                    row.sampleWater(rz, left, right);
+                    int west = row.water.previousSetBit(center);
+                    if (west >= left) best = Math.min(best, Math.max(dz, center - west));
+                    int east = row.water.nextSetBit(center);
+                    if (east >= 0 && east <= right) best = Math.min(best, Math.max(dz, east - center));
+                }
+                radii[center] = (byte) best;
+                return best;
+            }
+
+            private boolean waterAt(int x, int z) {
+                if (!contains(x, z)) return isWaterColumn(x, z);
+                Row row = row(z);
+                int index = x - originX;
+                if (!row.sampledWater.get(index)) row.sampleWater(z, index, index);
+                return row.water.get(index);
+            }
+
+            private final class Row {
+                final short[] heights = new short[SIZE];
+                final byte[] soils = new byte[SIZE];
+                final byte[] waterRadii = new byte[SIZE];
+                final BitSet sampledWater = new BitSet(SIZE);
+                final BitSet water = new BitSet(SIZE);
+
+                int height(int x, int z) {
+                    int index = x - originX;
+                    // rawGround 在棋盘内总是正数，0 表示尚未读取。
+                    if (heights[index] == 0) heights[index] = (short) rawGround(x, z);
+                    return heights[index];
+                }
+
+                boolean soil(int x, int z) {
+                    int index = x - originX;
+                    if (soils[index] == 0) soils[index] = (byte) (terrain.farmSoil(x, z) ? 1 : -1);
+                    return soils[index] > 0;
+                }
+
+                void sampleWater(int z, int left, int right) {
+                    for (int i = sampledWater.nextClearBit(left); i <= right; i = sampledWater.nextClearBit(i + 1)) {
+                        int x = originX + i;
+                        if (insideBoard(x, z) && height(x, z) < seaLevel) water.set(i);
+                    }
+                    sampledWater.set(left, right + 1);
+                }
+            }
         }
 
         private boolean isFarmColumn(int x, int z) {

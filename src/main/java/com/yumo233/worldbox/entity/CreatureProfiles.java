@@ -74,7 +74,7 @@ public record CreatureProfiles(
             "wolf",
             ResourceLocation.withDefaultNamespace("textures/entity/wolf/wolf.png"));
 
-    /** 强盗：复用居民那条人形链（宽臂玩家模型 + 默认皮），不穿盔甲。 */
+    /** 红巾蒙面，与远景的强盗图标一致。 */
     public static final CreatureProfiles BANDIT = new CreatureProfiles(
             CreatureSpecies.BANDIT.key(),
             CreatureSpecies.BANDIT.entityId(),
@@ -85,7 +85,7 @@ public record CreatureProfiles(
             1.8F,
             10,
             "player",
-            ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"));
+            ResourceLocation.fromNamespaceAndPath(com.yumo233.worldbox.WorldBoxMod.MODID, "textures/entity/bandit.png"));
 
     /** 蝗虫使用带翅与触角的原版蜂骨架。 */
     public static final CreatureProfiles LOCUST = new CreatureProfiles(

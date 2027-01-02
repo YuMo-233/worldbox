@@ -157,21 +157,39 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     // 仅短时动作使用实体事件，未旁观的客户端无需补播。
     private static final int MEAL_TICKS = 28;
-    private static final byte MEAL = -61, WORK = -62;
+    private static final byte MEAL = -61, WORK = -62, HOE = -64, BUILD = -65, CHOP = -66, MINE = -67;
     private int mealStart = -100, workStart = -100;
+    private ResidentActivity workAction = ResidentActivity.UNKNOWN;
 
     void gesture(boolean eating) {
-        byte event = eating ? MEAL : WORK;
+        byte event = eating ? MEAL : onCivicDuty() ? switch (civicActivity) {
+            case FARMING -> HOE;
+            case WOODCUTTING -> CHOP;
+            case MINING -> MINE;
+            default -> WORK;
+        } : onSiteDuty() ? BUILD : WORK;
         handleEntityEvent(event);
         level().broadcastEntityEvent(this, event);
     }
 
     @Override public void handleEntityEvent(byte event) {
-        if (event == MEAL) mealStart = tickCount;
-        else if (event == WORK) workStart = tickCount;
-        else super.handleEntityEvent(event);
+        if (event == MEAL) {
+            mealStart = tickCount;
+            workStart = -100;
+        } else if (event == WORK || event == HOE || event == BUILD || event == CHOP || event == MINE) {
+            workStart = tickCount;
+            mealStart = -100;
+            workAction = switch (event) {
+                case HOE -> ResidentActivity.FARMING;
+                case BUILD -> ResidentActivity.BUILDING;
+                case CHOP -> ResidentActivity.WOODCUTTING;
+                case MINE -> ResidentActivity.MINING;
+                default -> ResidentActivity.UNKNOWN;
+            };
+        } else super.handleEntityEvent(event);
     }
 
+    public ResidentActivity workAction() { return workAction; }
     public float mealAge(float age) { return age - mealStart; }
     public float workAge(float age) { return age - workStart; }
 
@@ -466,8 +484,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         ItemStack equipped = super.getMainHandItem();
         if (!equipped.isEmpty()) return equipped;
         int held = entityData.get(DATA_CONSTRUCTION_BLOCK);
-        if (held < 0) return new ItemStack(held == -1 ? net.minecraft.world.item.Items.STONE_AXE
-                : net.minecraft.world.item.Items.STONE_PICKAXE);
+        if (held == -1) return new ItemStack(Items.STONE_AXE);
+        if (held == -2) return new ItemStack(Items.STONE_PICKAXE);
         BlockState state = getConstructionHeldState();
         return state.isAir() || state.getBlock().asItem() == net.minecraft.world.item.Items.AIR
                 ? ItemStack.EMPTY : new ItemStack(state.getBlock().asItem());
@@ -547,6 +565,29 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     private int restingUntil;
     private boolean fleeing;
     private ResidentActivity travelActivity = ResidentActivity.WANDERING;
+
+    private int sleepChanged = -100;
+    private float sleepFrom;
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (key.equals(DATA_ACTIVITY) && level().isClientSide) {
+            boolean asleep = getActivity() == ResidentActivity.SLEEPING;
+            if (asleep != wasSleeping) {
+                sleepFrom = sleepWeight(tickCount);
+                sleepChanged = tickCount;
+                wasSleeping = asleep;
+            }
+        }
+    }
+
+    private boolean wasSleeping;
+
+    public float sleepWeight(float age) {
+        float t = Mth.clamp((age - sleepChanged) / 7F, 0F, 1F);
+        return Mth.lerp(t * t * (3F - 2F * t), sleepFrom, wasSleeping ? 1F : 0F);
+    }
 
     public ResidentActivity getActivity() {
         return ResidentActivity.decode(entityData.get(DATA_ACTIVITY));
@@ -653,7 +694,21 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         constructionInterruptedUntil = tickCount + 24;
     }
 
-    void setCivicDestination(BlockPos feet, ResidentActivity activity, boolean axe, boolean usingTool) {
+    /** 与施工方块共用瞬时显示槽。货物只在客户端显示，不放入装备栏或掉落物。 */
+    public enum Load { NONE, GRAIN, TIMBER, STONE, IRON, COAL, DIAMOND }
+    public Load carriedLoad() {
+        return switch (entityData.get(DATA_CONSTRUCTION_BLOCK)) {
+            case -3 -> Load.GRAIN;
+            case -4 -> Load.TIMBER;
+            case -5 -> Load.STONE;
+            case -6 -> Load.IRON;
+            case -7 -> Load.COAL;
+            case -8 -> Load.DIAMOND;
+            default -> Load.NONE;
+        };
+    }
+
+    void setCivicDestination(BlockPos feet, ResidentActivity activity, boolean axe, boolean usingTool, Load load) {
         if (!feet.equals(civicFoot)) {
             behaviourDriving = false;
             super.endTrip();
@@ -662,7 +717,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         }
         fleeing = false;
         civicActivity = activity;
-        if (usingTool) holdTool(axe);
+        if (load != Load.NONE) entityData.set(DATA_CONSTRUCTION_BLOCK, -2 - load.ordinal());
+        else if (usingTool) holdTool(axe);
         else clearConstructionHeldState();
         boolean atFeet = Math.abs(getY() - feet.getY()) <= 0.75
                 && distanceToSqr(feet.getX() + 0.5, getY(), feet.getZ() + 0.5) <= 0.42 * 0.42;
@@ -728,11 +784,18 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     @Override
+    protected int exactRouteRange() {
+        return behaviourDriving && travelActivity == ResidentActivity.GOING_HOME ? 44 : super.exactRouteRange();
+    }
+
+    @Override
     protected double navigationSpeed() {
         // 民生运输走原版地面导航，采用和猎人相同的赶路速度，保留碰撞和坡道耗时。
         boolean provisioning = behaviourDriving && (travelActivity == ResidentActivity.FISHING
                 || travelActivity == ResidentActivity.CARRYING);
-        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : 0.136;
+        boolean commuting = behaviourDriving && (travelActivity == ResidentActivity.GOING_HOME
+                || travelActivity == ResidentActivity.SEEKING_WORK);
+        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : commuting ? 0.22 : 0.136;
         return pace / getRaceProfile().movementSpeed();
     }
 

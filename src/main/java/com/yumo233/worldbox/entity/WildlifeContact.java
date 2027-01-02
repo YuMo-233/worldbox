@@ -6,6 +6,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -46,6 +47,16 @@ final class WildlifeContact {
         return species == CreatureSpecies.SHEEP || species == CreatureSpecies.RAT;
     }
 
+    static boolean raidsCity(Creature source, int cityId) {
+        return source != null && source.species.raider() && source.state == CreatureState.MARCH
+                && cityId > 0 && source.targetCityId == cityId;
+    }
+
+    static boolean withdrawingRaider(Creature source) {
+        return source != null && source.species.raider() && source.state == CreatureState.FLEE
+                && source.targetCityId > 0;
+    }
+
     boolean fleeFrom(LivingEntity source) {
         if (!valid(source, SIGHT_SQUARED)) return false;
         boolean active = body.tickCount < forgetThreat && valid(threat, SIGHT_SQUARED);
@@ -60,6 +71,7 @@ final class WildlifeContact {
     }
 
     void hurtBy(LivingEntity source) {
+        if (withdrawingRaider(body.currentCreature())) return;
         if (!body.getSpecies().hostile() || badlyHurt()) {
             fleeFrom(source);
         } else if (valid(source, CHASE_SQUARED)) {
@@ -69,6 +81,12 @@ final class WildlifeContact {
     }
 
     boolean drive(Creature source) {
+        if (withdrawingRaider(source)) {
+            threat = null;
+            attacker = null;
+            stop();
+            return false;
+        }
         if (body.tickCount >= forgetThreat || !valid(threat, SIGHT_SQUARED)) threat = null;
         if (threat != null) {
             setEnemy(null);
@@ -125,8 +143,8 @@ final class WildlifeContact {
             return animal.getCreatureId() == source.targetCreatureId ? 0 : 1;
         }
         if (candidate instanceof AbstractResident resident) {
-            return source.species.raider() && source.state == CreatureState.MARCH
-                    && source.targetCityId > 0 && resident.getCityId() == source.targetCityId ? 2 : -1;
+            if (!raidsCity(source, resident.getCityId())) return -1;
+            return resident.getDuty() == ResidentDuty.SOLDIER && !resident.isChildResident() ? 2 : 3;
         }
         return -1;
     }

@@ -49,6 +49,7 @@ final class LivingWorldEvidence implements AutoCloseable {
     private final int startTick;
     private final long startNanos = System.nanoTime();
     private final ServerTickSamples tickSamples;
+    private final LivingWorldRaidEvidence raidEvidence;
     private final Set<ResidentDeaths.Death> seenDeaths;
     private final LivingWorldPopulationEvidence population = new LivingWorldPopulationEvidence();
     private final Map<SimEventKind, Integer> eventsSinceSample = new EnumMap<>(SimEventKind.class);
@@ -90,11 +91,16 @@ final class LivingWorldEvidence implements AutoCloseable {
                 sim.creatureRosterCap(), settings.creatureRespawnPerDay(), settings.banditRaidEnabled(),
                 raidMinDay, settings.banditRaidIntervalDays());
         this.tickSamples = new ServerTickSamples(server);
+        this.raidEvidence = new LivingWorldRaidEvidence(LOGGER, server, sim, group, startTick);
     }
 
     @Override
     public void close() {
-        tickSamples.close();
+        try {
+            raidEvidence.close();
+        } finally {
+            tickSamples.close();
+        }
     }
 
     long day() {
@@ -103,7 +109,8 @@ final class LivingWorldEvidence implements AutoCloseable {
 
     void observeTick(MinecraftServer server, SimControl sim) {
         int elapsedTicks = server.getTickCount() - startTick;
-        collectEvents(sim);
+        collectEvents(sim, elapsedTicks);
+        raidEvidence.observeTick(elapsedTicks);
         if (sim.day() != day) sampleDay(server, sim, elapsedTicks);
         check(elapsedTicks - lastSettlementTick <= SimControl.TRIAL_DAY_TICKS + 1, "1 倍速未按时日结");
         if (checkpoint >= MINUTES.size()) return;
@@ -262,7 +269,7 @@ final class LivingWorldEvidence implements AutoCloseable {
                 + " buildTarget=" + (target == null ? "-" : target.pos().toShortString());
     }
 
-    private void collectEvents(SimControl sim) {
+    private void collectEvents(SimControl sim, int elapsedTicks) {
         long added = sim.eventCount() - eventCount;
         if (added == 0) return;
         check(added >= 0 && added <= SimControl.MAX_EVENTS, "事件环无法完整提供本次采样区间的事件，共 " + added + " 条");
@@ -272,6 +279,7 @@ final class LivingWorldEvidence implements AutoCloseable {
         for (var event : recent) {
             eventsSinceSample.merge(event.kind(), 1, Integer::sum);
             population.event(LOGGER, group, seed, event);
+            raidEvidence.event(event, elapsedTicks);
             switch (event.kind()) {
                 case CREATURE_SPAWNED -> wildlifeSpawnEvents++;
                 case RAID_WARNED -> raidWarnings++;

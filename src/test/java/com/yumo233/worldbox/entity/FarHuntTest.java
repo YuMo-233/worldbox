@@ -5,12 +5,44 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import com.yumo233.worldbox.sim.CivicArea;
 import com.yumo233.worldbox.sim.CivicBook;
 import com.yumo233.worldbox.sim.HuntPursuit;
+import com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid;
+import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
 class FarHuntTest {
+    @Test
+    void fallbackDepotReachabilityHonorsBlockedStepsAndRechecksTheNextAttempt() {
+        var start = new BlockPos(12, 0, 14);
+        var bridge = start.east();
+        var depot = bridge.east();
+        var open = Set.of(start, bridge, depot);
+        var blocked = new HashSet<>(Set.of(bridge));
+        var terrain = new SimPathGrid.Passable() {
+            @Override public boolean passable(int x, int z) {
+                return open.contains(new BlockPos(x, 0, z));
+            }
+
+            @Override public boolean stepOk(int fromX, int fromZ, int x, int z) {
+                return !blocked.contains(new BlockPos(x, 0, z));
+            }
+        };
+
+        assertEquals(Set.of(start), FarHunt.reachableDepotColumns(terrain, start.getX(), start.getZ()));
+        blocked.clear();
+        assertEquals(open, FarHunt.reachableDepotColumns(terrain, start.getX(), start.getZ()));
+    }
+
+    @Test
+    void fallbackDepotReachabilityLeavesLargeRegionsToNormalPathfinding() {
+        assertNull(FarHunt.reachableDepotColumns((x, z) -> true, 0, 0));
+    }
+
     @Test
     void savesTheOriginalHunterPreyAndLastSafeFootingBeforeCargoExists() {
         var book = new CivicBook();

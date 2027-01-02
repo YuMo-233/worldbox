@@ -24,8 +24,12 @@ public final class CreatureEntityRenderers {
     private static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         for (CreatureProfiles profile : CreatureProfiles.ALL) {
             EntityType<? extends CreatureEntity> type = CreatureEntityTypes.typeFor(profile.key());
-            event.registerEntityRenderer(type,
-                    context -> new CreatureMobRenderer(context, buildModel(context, profile), profile));
+            if (profile == CreatureProfiles.BANDIT) {
+                event.registerEntityRenderer(type, BanditRenderer::new);
+            } else {
+                event.registerEntityRenderer(type,
+                        context -> new CreatureMobRenderer(context, buildModel(context, profile), profile));
+            }
             WorldBoxMod.LOGGER.debug("[item211] creature renderer registered: {} -> {} ({})",
                     type.toShortString(), profile.texture(), profile.modelLayer());
         }

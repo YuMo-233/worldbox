@@ -8,21 +8,21 @@ import com.yumo233.worldbox.sim.internal.SandboxSim;
  * {@code battleHistory}、不触发 {@code captureCity}、不改 {@code City.polityId}、**不产生 Battle**。
  * 它只记「打谁、还剩几个人、走到哪一步、结果如何」，结算走的是野兽那条最小伤害路径。</p>
  *
- * <p>阶段推进：{@code MUSTERING}（预警，队伍还没上路）→ {@code APPROACH}（从棋盘边缘行军）→
- * {@code ENGAGED}（抵达城下，与驻军交战）→ {@code OVER}（结束，看 {@link #outcome}）。</p>
+ * <p>阶段推进：{@code MUSTERING}（预警）→ {@code APPROACH}（从城外陆路行军）→
+ * {@code ENGAGED}（抵达城下）→ {@code RETREATING}（有幸存者时撤退）→ {@code OVER}（结束）。</p>
  *
  * <p>自动触发的袭城前面多一段 {@code MUSTERING}（预警）：城先被点名、报一条事件，
- * 过了 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天队伍才从边缘上路。</p>
+ * 过了 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天队伍才从城外上路。</p>
  */
 public final class CreatureRaid {
 
     /** 袭城阶段。按 {@link #ordinal()} 落盘，只能往后追加。 */
     public enum RaidStage {
-        /** 从棋盘边缘朝目标城行军。 */
+        /** 从城外陆路朝目标城行军。 */
         APPROACH,
         /** 抵达城下，与驻军交战。 */
         ENGAGED,
-        /** 结束（击退或被抢）。 */
+        /** 结束，详见 {@link CreatureRaid#outcome}。 */
         OVER,
 
         /**
@@ -30,7 +30,9 @@ public final class CreatureRaid {
          *
          * <p>与其它阶段不同：这一阶段的 {@link #remaining} 记的是「要来的人数」，不是「还剩的人数」。</p>
          */
-        MUSTERING;
+        MUSTERING,
+        /** 已结算得失，幸存队伍正在撤离。 */
+        RETREATING;
 
         public static RaidStage fromOrdinal(int ordinal) {
             RaidStage[] values = values();
@@ -40,12 +42,14 @@ public final class CreatureRaid {
 
     /** 袭城结果。按 {@link #ordinal()} 落盘，只能往后追加。 */
     public enum RaidOutcome {
-        /** 还没打完。 */
+        /** 尚未有结局，或预警取消、队伍尚未出发。 */
         NONE,
         /** 驻军把强盗打退了。 */
         REPELLED,
         /** 强盗得手：城里被抢，但<b>不换旗</b>。 */
-        SACKED;
+        SACKED,
+        /** 队伍在期限内未能完成袭城，自行撤退。 */
+        WITHDREW;
 
         public static RaidOutcome fromOrdinal(int ordinal) {
             RaidOutcome[] values = values();
@@ -70,6 +74,15 @@ public final class CreatureRaid {
 
     /** 结果。 */
     public RaidOutcome outcome = RaidOutcome.NONE;
+
+    /** 实抢粮、双方阵亡数和收尾前幸存强盗数。老档缺失时记 -1。 */
+    public int foodStolen;
+    public int banditDeaths;
+    public int residentDeaths;
+    public int survivors = -1;
+
+    /** 开始撤离的模拟日；尚未撤离时为 -1。 */
+    public long retreatDay = -1;
 
     public CreatureRaid(int id, int targetCityId, long startDay, int remaining) {
         this.id = id;

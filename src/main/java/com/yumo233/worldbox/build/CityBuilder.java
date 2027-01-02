@@ -32,6 +32,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicArea;
 import com.yumo233.worldbox.sim.CivicBook;
+import com.yumo233.worldbox.sim.ResidentRoutine;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
@@ -476,17 +477,59 @@ public final class CityBuilder {
         CityRecord rec = liveSite(server, cityId);
         ServerLevel level = server.getLevel(SandboxDimension.KEY);
         if (rec == null || rec.plan == null || level == null) return 0;
-        return HousingSurvey.countFinishedHomes(rec.homeStructures, key -> {
-            BlockState wanted = rec.plan.blocks().get(key);
-            BlockState built = rec.placed.get(key);
-            if (built == null) return false;
-            if (!built.is(wanted.getBlock())) {
-                var project = HomeImprovement.get(server).active(cityId).orElse(null);
-                if (project == null || project.changes().stream().noneMatch(change -> change.position().asLong() == key
-                        && change.expected() == wanted && change.replacement() == built)) return false;
+        var sim = SimHost.peek(server);
+        City city = sim == null ? null : sim.city(cityId);
+        if (city == null || !sim.usesPhysicalFood()) {
+            return HousingSurvey.countFinishedHomes(rec.homeStructures, key -> finishedHomeBlock(level, rec, key));
+        }
+        Set<Integer> finishedStructures = new HashSet<>();
+        for (long[] parts : rec.homeStructures) {
+            if (Arrays.stream(parts).allMatch(key -> finishedHomeBlock(level, rec, key))) {
+                finishedStructures.add(rec.plan.placements().get(parts[0]).structure());
             }
-            return isHomeBlockPresent(level, key, built);
-        });
+        }
+        List<CityLayout.House> completed = new ArrayList<>();
+        for (var house : rec.plan.houses()) {
+            var door = new BlockPos(house.doorX(), house.floorY() + 1, house.doorZ());
+            boolean open = rec.plan.openShelter(house);
+            var placement = rec.plan.placements().get((open ? door.below() : door).asLong());
+            if (placement != null && placement.stage() == Stage.HOUSE
+                    && finishedStructures.contains(placement.structure())
+                    && (open ? clearTentEntrance(level, door) : completeHomeDoor(level, rec, door))) {
+                completed.add(house);
+            }
+        }
+        ResidentRoutine.surveyHomes(sim, city, rec.plan, completed);
+        return completed.size();
+    }
+
+    private static boolean finishedHomeBlock(ServerLevel level, CityRecord rec, long key) {
+        BlockState wanted = rec.plan.blocks().get(key);
+        BlockState built = rec.placed.get(key);
+        if (built == null) return false;
+        if (!built.is(wanted.getBlock())) {
+            var project = HomeImprovement.get(level.getServer()).active(rec.cityId).orElse(null);
+            if (project == null || project.changes().stream().noneMatch(change -> change.position().asLong() == key
+                    && change.expected() == wanted && change.replacement() == built)) return false;
+        }
+        return isHomeBlockPresent(level, key, built);
+    }
+
+    private static boolean clearTentEntrance(ServerLevel level, BlockPos door) {
+        var chunk = level.getChunkSource().getChunkNow(door.getX() >> 4, door.getZ() >> 4);
+        return chunk == null || chunk.getBlockState(door).isAir() && chunk.getBlockState(door.above()).isAir();
+    }
+
+    private static boolean completeHomeDoor(ServerLevel level, CityRecord rec, BlockPos door) {
+        var chunk = level.getChunkSource().getChunkNow(door.getX() >> 4, door.getZ() >> 4);
+        BlockPos top = door.above();
+        BlockState lower = chunk == null ? rec.placed.get(door.asLong()) : chunk.getBlockState(door);
+        BlockState upper = chunk == null ? rec.placed.get(top.asLong()) : chunk.getBlockState(top);
+        return lower != null && upper != null && lower.is(BlockTags.WOODEN_DOORS)
+                && lower.getBlock() instanceof DoorBlock && upper.is(lower.getBlock())
+                && lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER
+                && lower.getValue(DoorBlock.FACING) == upper.getValue(DoorBlock.FACING);
     }
 
     private static boolean isHomeBlockPresent(ServerLevel level, long key, BlockState wanted) {
@@ -1815,7 +1858,8 @@ public final class CityBuilder {
                 // 稳定排序，单体内先打土方地基，再按高度一层层垒。
                 positions.sort(Comparator.<Long>comparingInt(p -> placements.get(p).structure())
                         .thenComparing(p -> !placements.get(p).groundwork())
-                        .thenComparingInt(p -> BlockPos.getY(p)));
+                        .thenComparingInt(p -> BlockPos.getY(p))
+                        .thenComparing(p -> !(target.get(p).getBlock() instanceof DoorBlock)));
             }
             for (long pos : positions) {
                 enqueueAddition(rec, pos, target.get(pos), placements.get(pos));
@@ -2182,7 +2226,8 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
-                if (mode != BuildMode.PRESET && change.stage != null && !rec.affords(rec.cost(change))) {
+                if (!(change.state.getBlock() instanceof DoorBlock) && mode != BuildMode.PRESET
+                        && change.stage != null && !rec.affords(rec.cost(change))) {
                     changes.addFirst(change);
                     break;
                 }
@@ -2283,6 +2328,77 @@ public final class CityBuilder {
                 BlockState actual = level.getBlockState(pos);
                 if (field != null && field.index() < 0 && actual != change.state
                         && !rec.placed.containsKey(change.pos) && !actual.canBeReplaced() && !repairable(actual, change.state)) continue;
+                if (change.state.getBlock() instanceof DoorBlock) {
+                    DoorPlacement door = DoorPlacement.read(level, state, rec, pos, change);
+                    if (door == null) continue;
+                    if (door.complete()) {
+                        door.record(state, rec);
+                        continue;
+                    }
+                    if (door.obstructed(rec)) {
+                        // 玩家改过门洞。保留巡检前的账本，等门洞重新腾出后再修。
+                        if (rec.original.containsKey(change.pos)) {
+                            rec.putPlaced(change.pos, change.state);
+                            state.dirty = state.growthDirty = true;
+                        } else {
+                            if (deferred == null) deferred = new ArrayList<>();
+                            deferred.add(change);
+                        }
+                        continue;
+                    }
+                    var cost = mode == BuildMode.PRESET || change.stage == null ? NO_COST : rec.cost(change);
+                    if (cost != NO_COST && !rec.affords(cost)) {
+                        changes.addFirst(change);
+                        break;
+                    }
+                    if (!door.lower.canSurvive(level, door.pos)) {
+                        if (deferred == null) deferred = new ArrayList<>();
+                        deferred.add(change);
+                        continue;
+                    }
+                    int writes = door.writes();
+                    if (writes > budget - applied) {
+                        changes.addFirst(change);
+                        break;
+                    }
+                    boolean visible = mode == BuildMode.TICK && !(rec.trial && noObservers);
+                    int house = visible && change.stage == Stage.HOUSE
+                            ? rec.plan.placements().get(change.pos).structure() : -1;
+                    if (visible && !ConstructionCrew.ready(level, rec.cityId, house, door.pos, door.lower)) {
+                        changes.addFirst(change);
+                        break;
+                    }
+                    if (!door.clear(level)) {
+                        if (occupiedColumns == null) occupiedColumns = new HashSet<>();
+                        if (deferred == null) deferred = new ArrayList<>();
+                        occupiedColumns.add(column);
+                        deferred.add(change);
+                        continue;
+                    }
+                    boolean charged = cost.wood() > 0 || cost.stone() > 0;
+                    if (charged && !rec.city.consumeConstructionResources(cost.wood(), cost.stone())) {
+                        changes.addFirst(change);
+                        break;
+                    }
+                    if (!installDoor(level, door.pos, door.lower, door.upper)) {
+                        if (charged) {
+                            rec.city.wood += cost.wood();
+                            rec.city.stone += cost.stone();
+                        }
+                        noteFailure(state, door.pos, door.lower, true);
+                        if (deferred == null) deferred = new ArrayList<>();
+                        deferred.add(change);
+                        continue;
+                    }
+                    if (charged) rec.recordPayment(change);
+                    door.record(state, rec);
+                    applied += writes;
+                    if (visible) {
+                        ConstructionCrew.placed(level, rec.cityId, house, door.pos, door.lower);
+                        break;
+                    }
+                    continue;
+                }
                 if (actual == change.state) {
                     rec.putPlaced(change.pos, change.state);
                     rec.original.putIfAbsent(change.pos, actual);
@@ -2430,6 +2546,97 @@ public final class CityBuilder {
         level.getChunkSource().addRegionTicket(trial ? TRIAL_BUILD_TICKET : BUILD_TICKET, chunkPos, 1, chunkPos);
     }
 
+
+    private record DoorPlacement(BlockPos pos, BlockState lower, BlockState upper,
+                                 BlockState oldLower, BlockState oldUpper) {
+        static DoorPlacement read(ServerLevel level, State state, CityRecord rec, BlockPos at, Change change) {
+            if (rec.plan == null) return null;
+            BlockPos lowerPos = change.state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                    ? at.immutable() : at.below();
+            BlockPos upperPos = lowerPos.above();
+            long lowerKey = lowerPos.asLong();
+            long upperKey = upperPos.asLong();
+            BlockState lower = rec.plan.blocks().get(lowerKey);
+            BlockState upper = rec.plan.blocks().get(upperKey);
+            if (lower == null || upper == null || !upper.is(lower.getBlock())
+                    || !(lower.getBlock() instanceof DoorBlock)
+                    || lower.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER
+                    || upper.getValue(DoorBlock.HALF) != DoubleBlockHalf.UPPER
+                    || state.owner.getOrDefault(lowerKey, rec.cityId) != rec.cityId
+                    || state.owner.getOrDefault(upperKey, rec.cityId) != rec.cityId) return null;
+            BlockState oldLower = level.getBlockState(lowerPos);
+            BlockState oldUpper = level.getBlockState(upperPos);
+            // 修一半时沿用现存半扇的开合和供电状态。
+            BlockState existing = lower;
+            if (doorMatches(oldLower, lower)) existing = oldLower;
+            else if (doorMatches(oldUpper, upper)) existing = oldUpper;
+            return new DoorPlacement(lowerPos, doorPower(lower, existing), doorPower(upper, existing), oldLower, oldUpper);
+        }
+
+        boolean complete() {
+            return writes() == 0;
+        }
+
+        int writes() {
+            return (oldLower == lower ? 0 : 1) + (oldUpper == upper ? 0 : 1);
+        }
+
+        boolean obstructed(CityRecord rec) {
+            return !doorWritable(oldLower, lower, rec, pos.asLong())
+                    || !doorWritable(oldUpper, upper, rec, pos.above().asLong());
+        }
+
+        boolean clear(ServerLevel level) {
+            return (oldLower == lower || CityResidentClearance.plan(level, pos, lower, false) != null)
+                    && (oldUpper == upper || CityResidentClearance.plan(level, pos.above(), upper, false) != null);
+        }
+
+        void record(State state, CityRecord rec) {
+            recordHalf(state, rec, pos.asLong(), oldLower);
+            recordHalf(state, rec, pos.above().asLong(), oldUpper);
+            state.dirty = state.growthDirty = true;
+        }
+
+        private static void recordHalf(State state, CityRecord rec, long key, BlockState previous) {
+            rec.original.putIfAbsent(key, previous);
+            rec.putPlaced(key, rec.plan.blocks().get(key));
+            state.owner.put(key, rec.cityId);
+        }
+    }
+
+    private static boolean doorMatches(BlockState actual, BlockState wanted) {
+        return actual.is(wanted.getBlock()) && actual.getValue(DoorBlock.HALF) == wanted.getValue(DoorBlock.HALF)
+                && actual.getValue(DoorBlock.FACING) == wanted.getValue(DoorBlock.FACING)
+                && actual.getValue(DoorBlock.HINGE) == wanted.getValue(DoorBlock.HINGE);
+    }
+
+    private static BlockState doorPower(BlockState door, BlockState source) {
+        return door.setValue(DoorBlock.OPEN, source.getValue(DoorBlock.OPEN))
+                .setValue(DoorBlock.POWERED, source.getValue(DoorBlock.POWERED));
+    }
+
+    private static boolean doorWritable(BlockState actual, BlockState wanted, CityRecord rec, long key) {
+        BlockState previous = rec.placed.get(key);
+        return doorMatches(actual, wanted) || actual.canBeReplaced()
+                || previous != null && previous.getBlock() instanceof DoorBlock && doorMatches(actual, previous);
+    }
+
+    private static boolean installDoor(ServerLevel level, BlockPos pos, BlockState lower, BlockState upper) {
+        BlockPos above = pos.above();
+        BlockState oldLower = level.getBlockState(pos);
+        BlockState oldUpper = level.getBlockState(above);
+        if (!lower.canSurvive(level, pos) || level.isOutsideBuildHeight(above)) return false;
+        // 两格到位前延迟形状与红石更新，避免原版把施工中的半扇当成残门。
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+        if (oldLower != lower && !level.setBlock(pos, lower, flags)) return false;
+        if (oldUpper != upper && !level.setBlock(above, upper, flags)) {
+            if (oldLower != lower) level.setBlock(pos, oldLower, flags);
+            return false;
+        }
+        level.updateNeighborsAt(pos, lower.getBlock());
+        level.updateNeighborsAt(above, upper.getBlock());
+        return true;
+    }
 
     private static int flagsFor(BlockState state) {
         if (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof BedBlock) {

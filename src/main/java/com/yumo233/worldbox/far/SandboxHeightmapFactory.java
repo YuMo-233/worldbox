@@ -1,10 +1,10 @@
 package com.yumo233.worldbox.far;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
-import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.worldgen.SandboxBoardTerrain;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
@@ -67,30 +67,37 @@ public final class SandboxHeightmapFactory {
         RandomState random = board == null ? SandboxChunkGenerator.randomStateFor(level, chunks.randomState()) : null;
         Object terrain = board == null ? random : board;
         BaseMap cached = BASE_MAPS.get(level);
-        if (cached != null && cached.terrain() == terrain && cached.size() == size && cached.seaLevel() == seaLevel) {
+        if (cached != null && cached.terrain() == terrain
+                && cached.map().size() == size && cached.map().seaLevel() == seaLevel) {
             return cached.map();
         }
 
-        SandboxHeightmap map = board == null ? buildFromDensity(generator, random, size, seaLevel) : build(board);
-        BASE_MAPS.put(level, new BaseMap(terrain, size, seaLevel, map));
+        SandboxHeightmap map = board == null ? buildFromDensity(generator, random, size, seaLevel)
+                : build(board, size, seaLevel, level.getMinBuildHeight());
+        BASE_MAPS.put(level, new BaseMap(terrain, map));
         return map;
     }
 
-    private record BaseMap(Object terrain, int size, int seaLevel, SandboxHeightmap map) {}
+    private record BaseMap(Object terrain, SandboxHeightmap map) {}
 
-    private static SandboxHeightmap build(SandboxBoardTerrain terrain) {
-        int size = terrain.size();
+    private static SandboxHeightmap build(SandboxBoardTerrain terrain, int size, int seaLevel, int minY) {
+        int terrainSide = Math.min(terrain.size(), size);
         short[] topSolid = new short[size * size];
         byte[] colors = new byte[size * size];
-        for (int z = 0; z < size; z++) {
-            for (int x = 0; x < size; x++) {
+        if (terrainSide < size) {
+            // 超出生成器棋盘的列按海床处理，保留原棋盘的坐标和标高。
+            Arrays.fill(topSolid, (short) minY);
+            Arrays.fill(colors, (byte) TerrainPalette.SEABED);
+        }
+        for (int z = 0; z < terrainSide; z++) {
+            for (int x = 0; x < terrainSide; x++) {
                 int index = z * size + x;
                 int top = terrain.topSolidAt(x, z);
                 topSolid[index] = (short) top;
                 colors[index] = (byte) terrain.colorAt(x, z, top);
             }
         }
-        return new SandboxHeightmap(size, SandboxParams.SEA_LEVEL, topSolid, colors, new byte[size * size]);
+        return new SandboxHeightmap(size, seaLevel, topSolid, colors, new byte[size * size]);
     }
 
     private static SandboxHeightmap buildFromDensity(ChunkGenerator generator, RandomState randomState,

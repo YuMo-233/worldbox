@@ -181,11 +181,15 @@ public abstract class SimAgentEntity extends PathfinderMob {
         if (!navigation.isDone() && Double.compare(simTargetY, plannedY) == 0
                 && Mth.square(simTargetX - plannedX) + Mth.square(simTargetZ - plannedZ) < 2.25) return;
         if (tickCount < nextAttempt) return;
-        double fraction = Math.min(1.0, 12.0 / Math.sqrt(distanceSq));
+        // 已验证的近距离三维脚位直接交给导航，避免截断到半山、屋内或墙角。
+        int range = exactRouteRange();
+        double fraction = Double.isFinite(simTargetY) && distanceSq <= range * range
+                ? 1.0 : Math.min(1.0, 12.0 / Math.sqrt(distanceSq));
         double targetY = fraction == 1.0 && Double.isFinite(simTargetY) ? simTargetY : getY();
         BlockPos target = BlockPos.containing(getX() + dx * fraction, targetY, getZ() + dz * fraction);
         if (level().getWorldBorder().isWithinBounds(target) && level().hasChunkAt(target)
-                && navigation.moveTo(navigation.createPath(target, 0), speed)) {
+                && navigation.moveTo(range > 24 && fraction == 1.0 && Double.isFinite(simTargetY)
+                        ? navigation.createPath(target, 0, range) : navigation.createPath(target, 0), speed)) {
             plannedX = simTargetX;
             plannedY = simTargetY;
             plannedZ = simTargetZ;
@@ -232,6 +236,8 @@ public abstract class SimAgentEntity extends PathfinderMob {
         }
         return false;
     }
+
+    protected int exactRouteRange() { return 24; }
 
     protected double navigationSpeed() { return 1.0; }
 

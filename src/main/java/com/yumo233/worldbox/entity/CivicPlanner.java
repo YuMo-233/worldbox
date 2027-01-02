@@ -209,7 +209,7 @@ public final class CivicPlanner {
                     String preferred = kind == CivicJob.Kind.ORE ? action.name() : "";
                     CivicJob site = probe(city, area, kind, preferred);
                     yield workerAvailable(level, sim, city, site)
-                            && CivicHarvest.locate(level, sim, city, site)
+                            && (CivicHarvest.locate(level, sim, city, site) || CivicHarvest.awaitingWoodSurvey(site))
                             && CivicWork.enqueue(sim, city, kind, area, true, kind != CivicJob.Kind.ORE, preferred) != null;
                 }
             };

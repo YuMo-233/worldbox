@@ -377,7 +377,9 @@ public class ResidentBehaviourGoal extends Goal {
     /** 原版敌对生物在锁定本城居民后，才作为需要接敌的威胁。 */
     private boolean threatens(LivingEntity other, @Nullable SimControl sim, @Nullable City home) {
         if (!hostile(other, sim, home)) return false;
-        if (other instanceof CreatureEntity) return true;
+        if (other instanceof CreatureEntity body) {
+            return !body.getSpecies().raider() || WildlifeContact.raidsCity(body.currentCreature(), resident.getCityId());
+        }
         if (other instanceof AbstractResident visitor) {
             return visitor.getDuty() == ResidentDuty.SOLDIER && !visitor.isChildResident();
         }
@@ -447,12 +449,14 @@ public class ResidentBehaviourGoal extends Goal {
     private ResidentRoutine.Address nightAddress;
     private BlockPos homeFoot;
     private long nextHomeReview;
+    private BlockPos leavingHome;
 
     private boolean advanceHomeRoutine(ServerLevel level, @Nullable SimControl sim, @Nullable City city, long now) {
         if (sim == null || city == null || sim.relocating(city.id)
                 || !resident.represents(sim.resident(resident.getResidentId()))) {
             if (nightRoutine && current == SimControl.Behaviour.GO_HOME) resident.clearSimDestination();
             nightRoutine = false;
+            leavingHome = null;
             nightAddress = null;
             homeFoot = null;
             return false;
@@ -460,10 +464,22 @@ public class ResidentBehaviourGoal extends Goal {
         if (resident.isSleeping() || resident.isPassenger()) return false;
         int id = resident.getResidentId();
         if (!ResidentRoutine.homeTime(sim, level.getDayTime(), id)) {
-            if (!nightRoutine) return false;
-            nightRoutine = false;
-            nightAddress = null;
-            homeFoot = null;
+            if (!nightRoutine && leavingHome == null) return false;
+            if (nightRoutine) {
+                nightRoutine = false;
+                resident.clearSimDestination();
+                leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
+                nightAddress = null;
+                homeFoot = null;
+                if (leavingHome != null) {
+                    resident.setGroundDestination(leavingHome, ResidentActivity.SEEKING_WORK);
+                    return true;
+                }
+            }
+            if (leavingHome != null && resident.hasSimTask()
+                    && resident.simTargetX() == leavingHome.getX() + 0.5
+                    && resident.simTargetZ() == leavingHome.getZ() + 0.5) return true;
+            leavingHome = null;
             resident.clearSimDestination();
             current = resident.getJob() == ResidentJob.CHILD
                     ? SimControl.Behaviour.WANDER : SimControl.Behaviour.SEEK_WORK;
@@ -472,6 +488,7 @@ public class ResidentBehaviourGoal extends Goal {
         }
         if (!nightRoutine || current != SimControl.Behaviour.GO_HOME) {
             nightRoutine = true;
+            leavingHome = null;
             current = SimControl.Behaviour.GO_HOME;
             work = null;
             travelling = false;
@@ -481,7 +498,7 @@ public class ResidentBehaviourGoal extends Goal {
             resident.clearSimDestination();
         }
         if (now < nextHomeReview) return true;
-        nextHomeReview = now + 40;
+        nextHomeReview = now + (homeFoot == null ? 16 : 32);
         var address = ResidentRoutine.address(sim, city, id, CityBuilder.planOf(level.getServer(), city.id));
         if (!address.equals(nightAddress)) {
             nightAddress = address;
@@ -506,13 +523,20 @@ public class ResidentBehaviourGoal extends Goal {
             }
         }
         boolean nearHouse = address.house() != null && resident.distanceToSqr(
-                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 12 * 12;
-        if (nearHouse) homeFoot = ResidentWorksites.homeInterior(level, resident, address);
+                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 36 * 36;
+        if (nearHouse && resident.distanceToSqr(address.door().getX() + 0.5,
+                address.door().getY(), address.door().getZ() + 0.5) <= 10 * 10) {
+            homeFoot = ResidentWorksites.homeInterior(level, resident, address);
+        }
         if (homeFoot != null) {
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
         } else if (nearHouse && !resident.hasSimTask()) {
-            BlockPos approach = ResidentWorksites.homeApproach(level, resident, address);
+            BlockPos approach = ResidentWorksites.doorstep(level, resident, address);
+            if (approach == null) approach = ResidentWorksites.homeApproach(level, resident, address);
             if (approach != null) resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
+            else if (resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 4) {
+                goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
+            }
         } else if (!resident.hasSimTask()
                 && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 1) {
             goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
@@ -761,12 +785,17 @@ public class ResidentBehaviourGoal extends Goal {
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
         LivingEntity best = null;
         double bestSq = Double.POSITIVE_INFINITY;
+        boolean guard = defense.isGuard();
+        boolean bestIsRaider = false;
         for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class, box,
                 other -> threatens(other, sim, home) && defense.canEngage(other))) {
             double d = this.resident.distanceToSqr(threat);
-            if (d < bestSq || d == bestSq && (best == null || threat.getId() < best.getId())) {
+            boolean raider = guard && threat instanceof CreatureEntity body && body.getSpecies().raider();
+            boolean nearer = d < bestSq || (d == bestSq && (best == null || threat.getId() < best.getId()));
+            if ((raider && !bestIsRaider) || (raider == bestIsRaider && nearer)) {
                 bestSq = d;
                 best = threat;
+                bestIsRaider = raider;
             }
         }
         return best;

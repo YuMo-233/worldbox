@@ -83,6 +83,9 @@ public final class ResidentWorksitesGameTest {
                     resident.setGroundDestination(indoors, ResidentActivity.GOING_HOME);
                     awaitDoorTrip(helper, resident, address.door(), indoors, 180, false,
                             "居民应穿过木门走进住宅", cleanup, () -> {
+                                var exit = ResidentWorksites.homeExit(level, resident, address);
+                                helper.assertTrue(exit != null && exit.getZ() < address.door().getZ()
+                                        && exit.getX() == address.door().getX(), "晨间应能找到门外的落脚点");
                                 resident.setGroundDestination(outside, ResidentActivity.SEEKING_WORK);
                                 awaitDoorTrip(helper, resident, address.door(), outside, 180, false,
                                         "居民应能开门返岗", cleanup, () -> {

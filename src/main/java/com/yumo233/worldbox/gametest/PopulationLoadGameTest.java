@@ -1,29 +1,39 @@
 package com.yumo233.worldbox.gametest;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
 import com.mojang.authlib.GameProfile;
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.entity.FarmProduction;
 import com.yumo233.worldbox.entity.ResidentEntityService;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -45,6 +55,8 @@ public class PopulationLoadGameTest {
             (SimRules.AI_DIPLOMACY_PERIOD * SimControl.TRIAL_DAY_TICKS + SPEED - 1) / SPEED;
     private static final int TIMEOUT_TICKS = WARMUP_TICKS + PHYSICAL_MEASURED_TICKS + 20;
     private static final int OPENING_RATION_DAYS = SimRules.AI_DIPLOMACY_PERIOD + 3;
+    private static final TicketType<ChunkPos> OBSERVER_TICKET =
+            TicketType.create("living_load_observer", Comparator.comparingLong(ChunkPos::toLong));
 
     @GameTest(template = "empty", batch = "living_load_0100", timeoutTicks = TIMEOUT_TICKS)
     public static void population100(GameTestHelper helper) {
@@ -113,12 +125,14 @@ public class PopulationLoadGameTest {
         private final boolean physical;
         private final int measuredTicks;
         private final SandboxParams previous = SandboxParams.get();
-        private final List<ChunkPos> forcedChunks = new ArrayList<>();
         private ServerLevel level;
         private SandboxSim sim;
         private FakePlayer observer;
+        private ChunkPos observerChunk;
+        private int observerDistance;
         private ServerTickSamples samples;
         private Population measuredStart;
+        private long wallStartNanos;
 
         private Scenario(MinecraftServer server, int target, boolean physical) {
             this.server = server;
@@ -152,13 +166,17 @@ public class PopulationLoadGameTest {
             }
             check(ids.size() == target && sim.residentCount() == target,
                     "Expected " + target + " unique resident records, found " + ids.size());
+            if (physical) watchCity = openTrialCapital();
             observe(watchCity);
             LOGGER.info("[living-load] target={} mode={} autonomous={} seeded={} cities={} seed={} speed={} radius={} entityCap={} "
-                            + "observerX={} observerZ={}",
+                            + "worldSeed={} buildBudgetMs={} observerX={} observerZ={} observerTicketDistance={}",
                     target, mode(), sim.autonomousRealm(), ids.size(), sim.cities().size(), sim.seed(), SPEED,
-                    Config.RESIDENT_ENTITY_RADIUS.get(), Config.RESIDENT_ENTITY_CAP.get(), watchCity.x, watchCity.z);
+                    Config.RESIDENT_ENTITY_RADIUS.get(), Config.RESIDENT_ENTITY_CAP.get(),
+                    server.getWorldData().worldGenOptions().seed(), Config.BUILD_TICK_BUDGET_MILLIS.get(),
+                    watchCity.x, watchCity.z, observerDistance);
             sim.setSpeed(SPEED);
             samples = new ServerTickSamples(server);
+            wallStartNanos = System.nanoTime();
         }
 
         private City seedCities() {
@@ -202,16 +220,32 @@ public class PopulationLoadGameTest {
             return best;
         }
 
-        private void observe(City city) {
-            var home = new ChunkPos(city.x >> 4, city.z >> 4);
-            for (int z = home.z - 1; z <= home.z + 1; z++) {
-                for (int x = home.x - 1; x <= home.x + 1; x++) {
-                    if (level.setChunkForced(x, z, true)) forcedChunks.add(new ChunkPos(x, z));
-                    level.getChunk(x, z);
-                }
+        private City openTrialCapital() {
+            var map = SandboxHeightmapFactory.baseMap(level, sim.size(), SandboxParams.get().seaLevel());
+            for (City city : sim.cities()) {
+                if (!SetupService.homesteadCenter(level, city.x, city.z, city.population)) continue;
+                var site = CityLayout.trialSite(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
+                        SimControl.TRIAL_DAY_TICKS, map);
+                if (site.oneDayCropCapacity() == 0) continue;
+                LOGGER.info("[living-load] target={} trialCapital={} x={} z={} tier={} starterCrops={} oneDayCrops={}",
+                        target, city.id, city.x, city.z, city.tier, site.cropCapacity(), site.oneDayCropCapacity());
+                long failures = CityBuilder.setBlockFailures(server);
+                CityBuilder.placeTrialCapital(server, level, sim, city);
+                check(CityBuilder.placedOf(server, city.id) > 0 && CityBuilder.setBlockFailures(server) == failures,
+                        "Could not build the observed trial capital #" + city.id);
+                return city;
             }
+            throw new AssertionError("No seeded load city has a valid capital center and starter fields; seed=" + sim.seed());
+        }
+
+        private void observe(City city) {
+            observerChunk = new ChunkPos(city.x >> 4, city.z >> 4);
+            // Match HouseholdWatchEvidence: spectator tickets cover the near radius, recycling margin and ticking levels.
+            observerDistance = 2 + Math.ceilDiv(Config.RESIDENT_ENTITY_RADIUS.get() + 4, 16);
+            level.getChunkSource().addRegionTicket(OBSERVER_TICKET, observerChunk, observerDistance, observerChunk);
             observer = new FakePlayer(level, new GameProfile(new UUID(42L, target), "PopulationWatch"));
             observer.setGameMode(GameType.SPECTATOR);
+            observer.setNoGravity(true);
             observer.moveTo(city.x + 0.5, SandboxParams.get().seaLevel() + 32.0, city.z + 0.5, 0, 0);
             level.addNewPlayer(observer);
             check(level.players().contains(observer) && SandboxParams.get().nearEntities(observer.getEyeY()),
@@ -228,44 +262,95 @@ public class PopulationLoadGameTest {
         }
 
         private void beginMeasurement() {
-            measuredStart = population();
+            long wallNanos = System.nanoTime() - wallStartNanos;
             var warmup = samples.snapshot();
-            log("warmup", warmup, measuredStart);
+            measuredStart = population();
+            log("warmup", warmup, wallNanos, measuredStart);
+            if (physical) reportCities("warmup", 0);
             check(warmup.ticks() == WARMUP_TICKS, "Expected " + WARMUP_TICKS + " warmup samples");
             check(measuredStart.near() > 0 && measuredStart.far() > 0 && measuredStart.real() > 0,
                     "Warmup must exercise both near and far rosters and materialize resident entities");
             samples.reset();
+            wallStartNanos = System.nanoTime();
         }
 
         private void report() {
-            var end = population();
+            long wallNanos = System.nanoTime() - wallStartNanos;
             var measured = samples.snapshot();
-            log("measurement", measured, end);
+            var end = population();
+            log("measurement", measured, wallNanos, end);
             check(measured.ticks() == measuredTicks && measured.p95Millis() > 0,
                     "Expected " + measuredTicks + " complete timed ticks");
             check(end.day() > measuredStart.day(), "Production simulation did not advance during measurement");
             check(end.near() > 0 && end.far() > 0 && end.real() > 0,
                     "Measurement must retain near and far residents and live resident entities");
             if (physical) {
+                var production = reportCities("measurement", measuredStart.day());
                 checkPhysicalMode();
                 check(end.day() / SimRules.AI_DIPLOMACY_PERIOD > measuredStart.day() / SimRules.AI_DIPLOMACY_PERIOD,
                         "Measurement must span a production AI diplomacy cycle");
-                long rationed = 0;
-                long delivered = 0;
-                for (City city : sim.cities()) {
-                    rationed += sim.residentsOf(city.id).stream()
-                            .filter(person -> person.lastRationDay() > measuredStart.day()).count();
-                    var town = sim.civic().town(city.id);
-                    if (town != null) {
-                        delivered += (long) town.grain + town.game + town.wood + town.stone
-                                + town.coal + town.iron + town.diamond;
+                LOGGER.info("[living-load] target={} mode={} rationedResidents={} deliveredMaterialsSinceOpening={}",
+                        target, mode(), production.rationed(), production.delivered());
+                check(production.rationed() > 0, "Expected actual resident rations from measured daily settlement");
+                check(production.delivered() > 0, "Expected at least one autonomous worker delivery");
+            }
+        }
+
+        private Production reportCities(String phase, long rationAfterDay) {
+            long rationed = 0;
+            long delivered = 0;
+            for (City city : sim.cities()) {
+                long cityRationed = sim.residentsOf(city.id).stream()
+                        .filter(person -> person.lastRationDay() > rationAfterDay).count();
+                rationed += cityRationed;
+                var book = sim.civic();
+                var town = book.town(city.id);
+                long cityDelivered = town == null ? 0 : (long) town.grain + town.game + town.wood + town.stone
+                        + town.coal + town.iron + town.diamond;
+                delivered += cityDelivered;
+                var fields = CityBuilder.farmSlotsOf(server, city.id);
+                var crops = FarmProduction.effectiveCropCount(level, city, fields);
+                var demand = CityBuilder.materialDemand(server, city.id);
+                var orders = book.jobs().stream().filter(job -> job.cityId == city.id)
+                        .map(Scenario::describeOrder).toList();
+                LOGGER.info("[living-load-city] target={} phase={} day={} trialTime={} city={} x={} z={} tier={} "
+                                + "population={} rationed={} food={} dailyNeed={} stage={} placed={} homes={} "
+                                + "wood={} stone={} requiredWood={} requiredStone={} fields={} usableCrops={} matureLoadedWheat={} "
+                                + "delivered={} grainDelivered={} gameDelivered={} hunting={} fishing={} huntCargo={} orders={}",
+                        target, phase, sim.day(), sim.trialTime(), city.id, city.x, city.z, city.tier, city.population,
+                        cityRationed, city.food, CivicFood.dailyNeed(city), CityBuilder.constructionStage(server, city.id),
+                        CityBuilder.placedOf(server, city.id), CityBuilder.finishedHomes(server, city.id),
+                        city.wood, city.stone, demand.wood(), demand.stone(), fields.size(),
+                        crops.isPresent() ? Integer.toString(crops.getAsInt()) : "unloaded", matureWheat(city, fields),
+                        cityDelivered, town == null ? 0 : town.grain, town == null ? 0 : town.game,
+                        book.huntPursuit(city.id) != null, book.fishingOrder(city.id) != null,
+                        book.huntCargo(city.id) != null, orders);
+            }
+            return new Production(rationed, delivered);
+        }
+
+        private int matureWheat(City city, List<CityLayout.FarmSlot> fields) {
+            int mature = 0;
+            var crop = new BlockPos.MutableBlockPos();
+            for (var field : fields) {
+                for (int z = field.minZ() + 1; z < field.maxZ(); z++) {
+                    for (int x = field.minX() + 1; x < field.maxX(); x++) {
+                        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+                        if (chunk == null) continue;
+                        crop.set(x, field.cropY(), z);
+                        var state = chunk.getBlockState(crop);
+                        if (state.is(Blocks.WHEAT) && ((CropBlock) Blocks.WHEAT).isMaxAge(state)
+                                && CityBuilder.ownsFarmCrop(server, city.id, crop)) mature++;
                     }
                 }
-                LOGGER.info("[living-load] target={} mode={} rationedResidents={} deliveredMaterialsSinceOpening={}",
-                        target, mode(), rationed, delivered);
-                check(rationed > 0, "Expected actual resident rations from measured daily settlement");
-                check(delivered > 0, "Expected at least one autonomous worker delivery");
             }
+            return mature;
+        }
+
+        private static String describeOrder(CivicJob job) {
+            return "#%d:%s/%s:%s worker=%d at=%d,%d,%d progress=%d cargo=%d delivered=%d failures=%d wait=%d reason=%s"
+                    .formatted(job.id, job.kind, job.preferred, job.stage, job.worker, job.x, job.y, job.z,
+                            job.progress, job.amount, job.delivered, job.failures, job.waitTicks, job.reason);
         }
 
         private void checkPhysicalMode() {
@@ -278,10 +363,13 @@ public class PopulationLoadGameTest {
             return physical ? "physical" : "formula";
         }
 
-        private void log(String phase, ServerTickSamples.Stats stats, Population population) {
+        private void log(String phase, ServerTickSamples.Stats stats, long wallNanos, Population population) {
+            double wallSeconds = wallNanos / 1_000_000_000.0;
             LOGGER.info("[living-load] target={} mode={} phase={} ticks={} meanMs={} p95Ms={} estimatedTps={} "
+                            + "wallSeconds={} wallTps={} "
                             + "day={} roster={} near={} far={} real={}",
                     target, mode(), phase, stats.ticks(), stats.meanMillis(), stats.p95Millis(), stats.tps(),
+                    wallSeconds, stats.ticks() / wallSeconds,
                     population.day(), population.total(), population.near(), population.far(), population.real());
         }
 
@@ -293,7 +381,9 @@ public class PopulationLoadGameTest {
                 if (observer != null && level.players().contains(observer)) {
                     level.removePlayerImmediately(observer, Entity.RemovalReason.DISCARDED);
                 }
-                for (ChunkPos chunk : forcedChunks) level.setChunkForced(chunk.x, chunk.z, false);
+                if (observerChunk != null) {
+                    level.getChunkSource().removeRegionTicket(OBSERVER_TICKET, observerChunk, observerDistance, observerChunk);
+                }
                 SimHost.clearSaved(server);
                 SimHost.reset(server);
             } finally {
@@ -306,4 +396,6 @@ public class PopulationLoadGameTest {
     private record Site(int x, int z) {}
 
     private record Population(long day, int total, int near, int far, long real) {}
+
+    private record Production(long rationed, long delivered) {}
 }

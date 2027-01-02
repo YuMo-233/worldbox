@@ -172,6 +172,51 @@ final class ResidentWorksites {
         return null;
     }
 
+    /** 先走过自家门槛，再选工位。远处工位在另一层时，直线中间点常会落在屋墙内。 */
+    @Nullable
+    static BlockPos homeExit(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
+        if (!homeDoorPresent(level, address)) return null;
+        var house = address.house();
+        var from = resident.blockPosition();
+        BlockPos door = address.door();
+        if (Math.abs(resident.getY() - door.getY()) > 0.75 || from.getX() <= house.minX()
+                || from.getX() >= house.maxX() || from.getZ() <= house.minZ() || from.getZ() >= house.maxZ()) return null;
+        var outside = door.relative(house.doorFacing());
+        var targets = new HashSet<BlockPos>();
+        for (int step = 0; step < 3; step++) {
+            BlockPos column = outside.relative(house.doorFacing(), step);
+            for (int dy = -1; dy <= 1; dy++) {
+                var feet = column.above(dy);
+                if (standable(level, feet) && level.isPositionEntityTicking(feet)) targets.add(feet);
+            }
+        }
+        if (targets.isEmpty()) return null;
+        var path = resident.getNavigation().createPath(targets, 0);
+        if (path == null || !path.canReach() || !targets.contains(path.getTarget())) return null;
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            var node = path.getNode(i);
+            if (node.x == door.getX() && node.y == door.getY() && node.z == door.getZ()) return path.getTarget();
+        }
+        return null;
+    }
+
+    /** 接近住宅时优先走到门口正前方，绕屋角时允许路线长于普通闲逛视距。 */
+    @Nullable
+    static BlockPos doorstep(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
+        if (!homeDoorPresent(level, address)) return null;
+        var door = address.door();
+        var front = door.relative(address.house().doorFacing());
+        if (resident.distanceToSqr(front.getX() + 0.5, front.getY(), front.getZ() + 0.5) < 2.25) return null;
+        if (!level.isPositionEntityTicking(front)) return null;
+        for (int dy : new int[] {0, -1, 1}) {
+            var foot = front.above(dy);
+            if (!standable(level, foot)) continue;
+            var path = resident.getNavigation().createPath(foot, 0, 44);
+            if (path != null && path.canReach() && path.getTarget().equals(foot)) return foot;
+        }
+        return null;
+    }
+
     /** 逐段走到实地门前。院子的二维锚点可能落在较低一层，或恰好位于台阶边缘。 */
     @Nullable
     static BlockPos homeApproach(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
@@ -203,6 +248,7 @@ final class ResidentWorksites {
         if (chunk == null) return false;
         var lower = chunk.getBlockState(door);
         var upper = chunk.getBlockState(door.above());
+        if (address.openShelter()) return lower.isAir() && upper.isAir() && standable(level, door);
         return lower.is(BlockTags.WOODEN_DOORS) && lower.getBlock() instanceof DoorBlock && upper.is(lower.getBlock())
                 && lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
                 && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER

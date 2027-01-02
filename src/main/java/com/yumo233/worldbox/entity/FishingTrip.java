@@ -512,6 +512,12 @@ final class FishingTrip {
     private static void steer(AbstractResident body, BlockPos target) {
         Vec3 step = Vec3.atBottomCenterOf(target);
         body.getMoveControl().setWantedPosition(step.x, step.y, step.z, body.navigationSpeed());
+        if (body.isInWater() && step.y > body.getY()) {
+            // 原版浮水跳只维持水面高度，登一格高的岸需要朝岸向上划水。
+            Vec3 towardBank = step.subtract(body.position()).multiply(1, 0, 1).normalize().scale(0.16);
+            double ascent = Math.max(body.getDeltaMovement().y, 0.18);
+            body.setDeltaMovement(towardBank.x, ascent, towardBank.z);
+        }
         if (step.y > body.getY() + 0.25) body.getJumpControl().jump();
     }
 

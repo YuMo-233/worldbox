@@ -83,7 +83,12 @@ final class CivicRemoteRoute {
         Predicate<BlockPos> atDepot = pos -> Math.abs(pos.getX() - city.x) <= 4
                 && Math.abs(pos.getZ() - city.z) <= 4 && Math.abs(pos.getY() - center.getY()) <= 2;
         if (atDepot.test(start) && open(level, sim, city, start)) return new DepotRoute(start, new ArrayDeque<>());
-        var path = findPath(start, center, pos -> open(level, sim, city, pos), pos -> headClear(level, pos), atDepot);
+        // 一次搜索内，相邻节点可能反复核对同一个脚位或净空。下次重试重新读地形。
+        Map<BlockPos, Boolean> footing = new HashMap<>();
+        Map<BlockPos, Boolean> headroom = new HashMap<>();
+        var path = findPath(start, center,
+                pos -> footing.computeIfAbsent(pos, key -> open(level, sim, city, key)),
+                pos -> headroom.computeIfAbsent(pos, key -> headClear(level, key)), atDepot);
         if (path.isEmpty()) return null;
         return new DepotRoute(path.getLast(), path);
     }

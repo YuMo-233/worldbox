@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.sim.internal;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
@@ -12,7 +14,9 @@ import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.SimWorldProbe;
+import com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid;
 
 /**
  * 野兽表的读取入口、远景接触伤亡、最近居民及城镇查询，以及野兽与袭城事件。
@@ -24,6 +28,8 @@ final class CreatureService {
     private final SandboxSim sim;
     private final SimState state;
     private final SimWorldProbe probe;
+    private SimPathGrid raidGrid;
+    private final Map<Long, Double> raidSurfaces = new HashMap<>();
 
     CreatureService(SandboxSim sim) {
         this.sim = sim;
@@ -98,6 +104,60 @@ final class CreatureService {
         double startY = feetAt(creature.x, sim.nearby().creatureFeet(creature), creature.z);
         double endY = feetAt(x, Double.NaN, z);
         return clearLine(creature, startY, x, endY, z);
+    }
+
+    /** 先找城心；有墙或陡坡时，允许从到城心六格内的陆地接战。 */
+    List<SimPathGrid.Point> raidPathToCity(double x, double z, City city) {
+        List<SimPathGrid.Point> path = raidPath(x, z, city.x, city.z);
+        if (!path.isEmpty()) return path;
+        for (int direction = 0; direction < 4; direction++) {
+            double angle = direction * Math.PI / 2.0;
+            int gateX = city.x + (int) Math.round(6 * Math.cos(angle));
+            int gateZ = city.z + (int) Math.round(6 * Math.sin(angle));
+            path = raidPath(x, z, gateX, gateZ);
+            if (!path.isEmpty()) return path;
+        }
+        return List.of();
+    }
+
+    List<SimPathGrid.Point> raidPath(double x, double z, double targetX, double targetZ) {
+        if (raidGrid == null) {
+            raidGrid = new SimPathGrid(new SimPathGrid.Passable() {
+                @Override
+                public boolean passable(int gx, int gz) {
+                    return Double.isFinite(raidSurface(gx, gz));
+                }
+
+                @Override
+                public boolean stepOk(int fx, int fz, int gx, int gz) {
+                    if (fx != gx && fz != gz
+                            && (!passable(fx, gz) || !passable(gx, fz))) return false;
+                    double start = raidSurface(fx, fz);
+                    double end = raidSurface(gx, gz);
+                    if (Math.abs(start - end) > MAX_CONTACT_STEP) return false;
+                    double y = Math.max(start, end) + CONTACT_HEIGHT;
+                    return probe == SimWorldProbe.SAFE || probe.clearContactLine(fx + 0.5, y, fz + 0.5,
+                            gx + 0.5, y, gz + 0.5);
+                }
+            });
+        }
+        return raidGrid.find(x, z, targetX, targetZ);
+    }
+
+    private double raidSurface(int x, int z) {
+        if (x < 0 || z < 0 || x >= sim.size() || z >= sim.size()) return Double.NaN;
+        long key = ((long) x << 32) | (z & 0xffffffffL);
+        return raidSurfaces.computeIfAbsent(key, ignored -> {
+            SimTerrain terrain = sim.config.terrain();
+            if (terrain.isNavigableWater(x, z)) return Double.NaN;
+            SimHazardRules.Kind hazard = probe.hazardAt(x, z);
+            if (hazard != null && hazard.blocksPath()) return Double.NaN;
+            double terrainFeet = terrain.surfaceFeet(x, z);
+            if (!Double.isFinite(terrainFeet) && !terrain.isSettleable(x, z)) return Double.NaN;
+            double feet = probe == SimWorldProbe.SAFE ? terrainFeet : probe.contactFeet(x, z);
+            if (Double.isFinite(feet)) return feet;
+            return Double.isFinite(terrainFeet) ? terrainFeet : 0.0;
+        });
     }
 
     private double feetAt(double x, double feet, double z) {
@@ -210,6 +270,9 @@ final class CreatureService {
     }
 
     void emitCreatureKilledResident(Creature creature, Resident victim, double x, double z) {
+        if (creature.species.raider() && creature.targetCityId == victim.cityId) {
+            creatures().recordRaidResidentDeath(victim.cityId);
+        }
         this.sim.emit(SimEventKind.CREATURE_KILLED_RESIDENT, this.sim.cityPolity(victim.cityId), 0,
                 floor(x), floor(z),
                 SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(creature.species), victim.name,
@@ -238,17 +301,23 @@ final class CreatureService {
                 SimEvent.KEY_RAID_STARTED, city.name, raid.remaining);
     }
 
-    /** 强盗袭城结束（结果：击退 / 被抢）。城已不在时坐标记成不适用。 */
+    /** 袭城结局使用新键；旧事件仍保留两参数的文案。 */
     void emitRaidEnded(CreatureRaid raid, City city) {
         this.sim.emit(SimEventKind.RAID_ENDED, city == null ? 0 : this.sim.cityPolity(city.id), 0,
                 city == null ? SimEvent.NO_POS : city.x,
                 city == null ? SimEvent.NO_POS : city.z,
-                SimEvent.KEY_RAID_ENDED, city == null ? "worldbox.log.no_city" : city.name,
-                raidOutcomeKey(raid.outcome));
+                "worldbox.log.raid_ended_details", city == null ? "worldbox.log.no_city" : city.name,
+                raidOutcomeKey(raid.outcome), raidCount(raid.foodStolen), raidCount(raid.banditDeaths),
+                raidCount(raid.residentDeaths), raidCount(raid.survivors));
+    }
+
+    private static Object raidCount(int value) {
+        return value >= 0 ? Integer.valueOf(value) : "worldbox.raid.unknown";
     }
 
     /** 强盗在袭城里打死居民：仍走「野兽咬死居民」这一条记账。 */
     void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) {
+        if (raid.targetCityId == victim.cityId) creatures().recordRaidResidentDeath(victim.cityId);
         this.sim.emit(SimEventKind.CREATURE_KILLED_RESIDENT, this.sim.cityPolity(victim.cityId), 0, city.x, city.z,
                 SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(CreatureSpecies.BANDIT), victim.name,
                 city.name);

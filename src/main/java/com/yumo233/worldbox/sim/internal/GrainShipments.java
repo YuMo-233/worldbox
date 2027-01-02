@@ -39,14 +39,17 @@ final class GrainShipments {
 
     boolean canDispatch(SandboxSim sim, City source, City target) {
         return inTransit.size() < MAX_IN_TRANSIT && source.id != target.id && !busy(source) && !incoming(target)
-                && IntercityTraffic.route(sim, source.polityId, target.polityId, point(source), point(target)) != null;
+                && depot(sim, source.id, source.polityId) != null && depot(sim, target.id, target.polityId) != null
+                && IntercityTraffic.route(sim, source.polityId, target.polityId,
+                        IntercityTraffic.depotPoint(sim, source), IntercityTraffic.depotPoint(sim, target)) != null;
     }
 
     /** 调用者已选定可通行的路线及符合本城储备的数量。 */
     void dispatch(SandboxSim sim, City source, City target, int amount, boolean repayingHelp) {
         source.food -= amount;
+        Point departure = IntercityTraffic.depotPoint(sim, source);
         inTransit.put(source.id, new GrainShipment(source.id, source.polityId, target.id, target.polityId,
-                source.x, source.z, amount, false, repayingHelp));
+                departure.x(), departure.z(), amount, false, repayingHelp));
         sim.frontierNotice(source.polityId, source.name + "已向" + target.name + "发出救济粮 " + amount + "，粮队在途。");
     }
 
@@ -68,7 +71,8 @@ final class GrainShipments {
         City target = depot(sim, load.targetCityId(), load.targetPolityId());
         boolean foreign = load.sourcePolityId() != load.targetPolityId();
         List<Point> route = target != null && (!foreign || sim.diplomacy().canDeliverRelief(sim, load))
-                ? IntercityTraffic.route(sim, load.sourcePolityId(), load.targetPolityId(), current, point(target)) : null;
+                ? IntercityTraffic.route(sim, load.sourcePolityId(), load.targetPolityId(), current,
+                        IntercityTraffic.depotPoint(sim, target)) : null;
         if (route == null) {
             sim.frontierNotice(load.sourcePolityId(), "救济粮 " + load.amount() + " 无法送达，粮队开始返程。");
             return returnCargo(sim, load.moveTo(current, load.amount(), true), current);
@@ -84,12 +88,13 @@ final class GrainShipments {
         int remaining = load.amount() - delivered;
         if (remaining == 0) return null;
         sim.frontierNotice(load.sourcePolityId(), target.name + "粮仓已满，余粮 " + remaining + " 随队返程。");
-        return load.moveTo(point(target), remaining, true);
+        return load.moveTo(IntercityTraffic.depotPoint(sim, target), remaining, true);
     }
 
     private static GrainShipment returnCargo(SandboxSim sim, GrainShipment load, Point current) {
         City home = depot(sim, load.sourceCityId(), load.sourcePolityId());
-        List<Point> route = home == null ? null : IntercityTraffic.route(sim, load.sourcePolityId(), 0, current, point(home));
+        List<Point> route = home == null ? null : IntercityTraffic.route(sim, load.sourcePolityId(), 0, current,
+                IntercityTraffic.depotPoint(sim, home));
         if (route == null) {
             // 原粮仓易主、撤离或道路中断时，就近找仍可抵达的同国粮仓。
             List<City> alternatives = sim.cities().stream()
@@ -99,7 +104,8 @@ final class GrainShipments {
                             SiteSelector.squaredDistance(city.x, city.z, current.x(), current.z()))
                             .thenComparingInt(city -> city.id)).toList();
             for (City alternative : alternatives) {
-                route = IntercityTraffic.route(sim, load.sourcePolityId(), 0, current, point(alternative));
+                route = IntercityTraffic.route(sim, load.sourcePolityId(), 0, current,
+                        IntercityTraffic.depotPoint(sim, alternative));
                 if (route != null) {
                     home = alternative;
                     break;
@@ -110,7 +116,7 @@ final class GrainShipments {
         int steps = IntercityTraffic.travelSteps(sim, route, sim.marchSpeed());
         if (steps < route.size()) return travel(load, route, steps);
         int remaining = load.amount() - unload(home, load.amount());
-        return remaining == 0 ? null : load.moveTo(point(home), remaining, true);
+        return remaining == 0 ? null : load.moveTo(IntercityTraffic.depotPoint(sim, home), remaining, true);
     }
 
     private static GrainShipment travel(GrainShipment load, List<Point> route, int steps) {
@@ -120,10 +126,6 @@ final class GrainShipments {
     private static City depot(SandboxSim sim, int cityId, int owner) {
         City city = sim.city(cityId);
         return city != null && city.polityId == owner && city.population > 0 && !sim.relocating(cityId) ? city : null;
-    }
-
-    private static Point point(City city) {
-        return new Point(city.x, city.z);
     }
 
     private static int unload(City city, int amount) {

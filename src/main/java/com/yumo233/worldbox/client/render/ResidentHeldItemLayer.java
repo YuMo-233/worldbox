@@ -46,6 +46,14 @@ public final class ResidentHeldItemLayer extends ItemInHandLayer<AbstractResiden
             ResidentJob.CHILD, new ItemStack(Items.SLIME_BALL),
             ResidentJob.WARRIOR, new ItemStack(Items.IRON_SWORD));
     private final ItemStack ingredient = new ItemStack(Items.CARROT);
+    private final ItemStack ration = new ItemStack(Items.BREAD);
+    private final Map<AbstractResident.Load, ItemStack> cargo = Map.of(
+            AbstractResident.Load.GRAIN, new ItemStack(Items.WHEAT),
+            AbstractResident.Load.TIMBER, new ItemStack(Items.OAK_LOG),
+            AbstractResident.Load.STONE, new ItemStack(Items.COBBLESTONE),
+            AbstractResident.Load.IRON, new ItemStack(Items.RAW_IRON),
+            AbstractResident.Load.COAL, new ItemStack(Items.COAL),
+            AbstractResident.Load.DIAMOND, new ItemStack(Items.DIAMOND));
 
     ResidentHeldItemLayer(ResidentMobRenderer parent, EntityRendererProvider.Context context) {
         super(parent, context.getItemInHandRenderer());
@@ -65,16 +73,34 @@ public final class ResidentHeldItemLayer extends ItemInHandLayer<AbstractResiden
     @Override
     public void render(PoseStack poses, MultiBufferSource buffers, int light, AbstractResident entity,
                        float stride, float speed, float partial, float age, float yaw, float pitch) {
+        if (entity.sleepWeight(age) > 0.05F) return;
         super.render(poses, buffers, light, entity, stride, speed, partial, age, yaw, pitch);
         if (ResidentWorkPose.isBlocked(entity) || !entity.getMainHandItem().isEmpty()) return;
 
-        ResidentJob job = entity.getJob();
-        ItemStack prop = props.get(job);
-        if (prop == null) return;
-
         float workAge = entity.workAge(age);
         float mealAge = entity.mealAge(age);
-        if (mealAge >= 0 && mealAge < 28) return;
+        var action = entity.getActivity();
+        if (action == com.yumo233.worldbox.sim.ResidentActivity.CARRYING) {
+            ItemStack load = cargo.get(entity.carriedLoad());
+            if (load != null) renderProp(entity, load, entity.getMainArm(), 1F, -1, poses, buffers, light);
+            return;
+        }
+        if (mealAge >= 0 && mealAge < 28) {
+            renderProp(entity, ration, entity.getMainArm(), 0.74F, -1, poses, buffers, light);
+            return;
+        }
+        if (action == com.yumo233.worldbox.sim.ResidentActivity.GOING_HOME
+                || action == com.yumo233.worldbox.sim.ResidentActivity.FLEEING) return;
+        var task = ResidentPlayerModel.task(entity.workAction());
+        ResidentJob job = task.active(workAge) ? switch (task) {
+            case FARM -> ResidentJob.FARMER;
+            case BUILD -> ResidentJob.BUILDER;
+            case MINE -> ResidentJob.MINER;
+            case CHOP -> ResidentJob.WOODCUTTER;
+            default -> entity.getJob();
+        } : entity.getJob();
+        ItemStack prop = props.get(job);
+        if (prop == null) return;
         boolean working = ResidentWorkPose.forJob(job).active(workAge) && speed < 0.65F;
         if (job == ResidentJob.CHILD && !ResidentWorkPose.PLAY.active(workAge)) return;
         int bowFrame = job == ResidentJob.HUNTER && working ? ResidentWorkPose.bowFrame(workAge) : -1;

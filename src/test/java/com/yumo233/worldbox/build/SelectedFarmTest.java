@@ -1,11 +1,14 @@
 package com.yumo233.worldbox.build;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
 import com.yumo233.worldbox.sim.CivicArea;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
@@ -55,6 +58,49 @@ class SelectedFarmTest {
         assertTrue(box.contains(field.minX(), field.minZ()));
         assertTrue(box.contains(field.maxX(), field.maxZ()));
         assertNull(survey(layout, new CivicArea("AREA", 16, 106, 27, 119), site -> true));
+    }
+
+    @Test
+    void overlappingCandidatesReuseTerrainAndKeepWaterTieOrder() {
+        var heightsRead = new HashMap<Long, Integer>();
+        var soilsRead = new HashMap<Long, Integer>();
+        var terrain = new CityLayout.TerrainHeight() {
+            @Override
+            public int groundY(int x, int z) {
+                heightsRead.merge(BlockPos.asLong(x, 0, z), 1, Integer::sum);
+                if ((x == 20 && z == 116) || (x == 21 && z == 108)) return SEA - 2;
+                return x == 29 && z == 112 ? SEA + 6 : SEA + 3;
+            }
+
+            @Override
+            public boolean farmSoil(int x, int z) {
+                soilsRead.merge(BlockPos.asLong(x, 0, z), 1, Integer::sum);
+                return true;
+            }
+        };
+        var box = new CivicArea("AREA", 16, 109, 29, 115);
+        var visited = new ArrayList<Integer>();
+        var field = CityLayout.nextFarmSite(initialPlan(), SIZE, SEA, terrain, 1, box, site -> {
+            visited.add(site.minX());
+            return site.minX() == 17;
+        });
+
+        assertEquals(List.of(16, 17), visited);
+        assertEquals(new CityLayout.FarmSlot(-1, 17, 109, 13, 7, SEA + 7, new BlockPos(20, SEA - 1, 116)), field);
+        assertTrue(heightsRead.values().stream().allMatch(count -> count == 1));
+        assertTrue(soilsRead.values().stream().allMatch(count -> count == 1));
+    }
+
+    @Test
+    void waterSearchIncludesItsOuterRing() {
+        var layout = initialPlan();
+        var point = new CivicArea("POINT", 22, 112, 22, 112);
+        CityLayout.TerrainHeight terrain = (x, z) -> x == 22 && z == 128 ? SEA - 1 : SEA + 3;
+        var field = CityLayout.nextFarmSite(layout, SIZE, SEA, terrain, 1, point, site -> true);
+        assertNotNull(field);
+        assertEquals(new BlockPos(22, SEA - 1, 128), field.waterSource());
+        CityLayout.TerrainHeight outside = (x, z) -> x == 22 && z == 129 ? SEA - 1 : SEA + 3;
+        assertNull(CityLayout.nextFarmSite(layout, SIZE, SEA, outside, 1, point, site -> true));
     }
 
     @Test

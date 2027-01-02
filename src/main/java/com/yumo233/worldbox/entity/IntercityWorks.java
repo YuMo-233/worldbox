@@ -3,6 +3,7 @@ package com.yumo233.worldbox.entity;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.build.CityMaterial;
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
@@ -22,8 +23,8 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -100,7 +101,8 @@ public final class IntercityWorks {
             this.sim = sim;
             ledger = Ledger.get(level);
             network = IntercityTraffic.attach(sim, cell -> paved(level, cell),
-                    (link, cell) -> existingApproach(this, link, top(level, cell)));
+                    (link, cell) -> existingApproach(this, link, top(level, cell)),
+                    (from, to) -> walkableStep(top(level, from), top(level, to)), IntercityWorks::depotCell);
             ledger.roads.forEach(network::opened);
         }
 
@@ -150,14 +152,13 @@ public final class IntercityWorks {
         List<Surface> route;
         int next = 1;
         int visited;
-        final List<String> entranceSurvey = new ArrayList<>(4);
 
         static Job start(Works works, Demand demand) {
             Link link = demand.link();
-            Surface first = street(works, link.first(), link.second());
-            Surface last = street(works, link.second(), link.first());
+            Surface first = depotSurface(works, link, depotCell(works.sim.city(link.first().cityId())));
+            Surface last = depotSurface(works, link, depotCell(works.sim.city(link.second().cityId())));
             if (first == null || last == null) {
-                LOGGER.debug("城际道路 {} 街口未就绪：{} -> {}", link, first, last);
+                LOGGER.debug("城际道路 {} 城内接驳点未就绪：{} -> {}", link, first, last);
                 return null;
             }
             return new Job(works, demand, first, last);
@@ -169,7 +170,7 @@ public final class IntercityWorks {
             this.payerId = demand.payerId();
             this.first = cell(first.pos);
             this.last = cell(last.pos);
-            open.add(new Node(this.first, first, null, 0, 0, this.first.distance(this.last)));
+            open.add(new Node(this.first, first, null, 0, 0, 2 * this.first.distance(this.last)));
             costs.put(this.first, 0);
         }
 
@@ -200,13 +201,17 @@ public final class IntercityWorks {
                 OverlayRefreshQueue.markColumns(current.pos.getX(), current.pos.getZ());
             }
             if (next < route.size() - 1) return true;
+            Surface previous = null;
             for (Surface surface : route) {
                 Surface actual = top(works.level, cell(surface.pos));
                 if (actual == null || !actual.pos.equals(surface.pos)
+                        || previous != null && !walkableStep(previous, actual)
+                        || !IntercityTraffic.canSurvey(works.sim, link, cell(surface.pos))
                         || !paved(works.level, cell(surface.pos)) && !existingApproach(works, link, actual)) {
                     LOGGER.debug("城际道路 {} 路面验收未通过：计划 {}，实际 {}", link, surface, actual);
                     return false;
                 }
+                previous = actual;
             }
             List<Cell> cells = route.stream().map(surface -> cell(surface.pos)).toList();
             works.ledger.roads.put(link, cells);
@@ -237,8 +242,7 @@ public final class IntercityWorks {
                 }
             }
             if (!open.isEmpty()) return true;
-            LOGGER.debug("城际道路 {} 勘测 {} 格后无路：{} -> {}，起点四邻 {}",
-                    link, visited, first, last, entranceSurvey);
+            LOGGER.debug("城际道路 {} 勘测 {} 格后无路：{} -> {}", link, visited, first, last);
             return false;
         }
 
@@ -247,20 +251,17 @@ public final class IntercityWorks {
             int remaining = adjacent.distance(last);
             if (steps + remaining >= MAX_ROAD_LENGTH) return;
             Surface surface = candidate(adjacent);
-            if (node.steps == 0 && LOGGER.isDebugEnabled()) {
-                entranceSurvey.add(describeEntrance(node, adjacent, surface));
-            }
-            if (surface == null || Math.abs(surface.pos.getY() - node.surface.pos.getY()) > 1) return;
-            int cost = node.cost + (surface.paved() ? 1 : BRIDGE.equals(surface.replacement) ? 4 : 2);
+            if (!walkableStep(node.surface, surface)) return;
+            int cost = node.cost + (surface.paved() || surface.replacement == null ? 1
+                    : BRIDGE.equals(surface.replacement) ? 4 : 2);
             if (cost >= costs.getOrDefault(adjacent, Integer.MAX_VALUE)) return;
             costs.put(adjacent, cost);
-            open.add(new Node(adjacent, surface, node, steps, cost, cost + remaining));
+            // 以普通铺路的成本估算剩余距离，优先勘测朝目的地延伸的路线。
+            open.add(new Node(adjacent, surface, node, steps, cost, cost + 2 * remaining));
         }
 
         private Surface candidate(Cell cell) {
-            if (cell.equals(first)) return street(works, link.first(), link.second());
-            if (cell.equals(last)) return street(works, link.second(), link.first());
-            if (IntercityTraffic.foreignProtected(works.sim, link.polityId(), cell)) return null;
+            if (!IntercityTraffic.canSurvey(works.sim, link, cell)) return null;
             Surface surface = top(works.level, cell);
             if (surface == null) return null;
             if (existingApproach(works, link, surface)) return new Surface(surface.pos, surface.old, null);
@@ -269,46 +270,25 @@ public final class IntercityWorks {
                     || surface.old.is(Blocks.WATER) && surface.old.getFluidState().isSource()) return surface;
             return null;
         }
-
-        private String describeEntrance(Node node, Cell adjacent, Surface candidate) {
-            var level = works.level;
-            LevelChunk chunk = level.getChunkSource().getChunkNow(adjacent.x() >> 4, adjacent.z() >> 4);
-            if (chunk == null) return adjacent + " 区块未加载";
-            int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, adjacent.x() & 15, adjacent.z() & 15);
-            var pos = new BlockPos(adjacent.x(), y, adjacent.z());
-            Surface top = top(level, adjacent);
-            var plan = CityBuilder.planOf(level.getServer(), link.first().cityId());
-            return adjacent + " y=" + y + " 起点y=" + node.surface.pos.getY()
-                    + " 方块=" + chunk.getBlockState(pos) + " 上方=" + chunk.getBlockState(pos.above())
-                    + "/" + chunk.getBlockState(pos.above(2)) + " 城建=" + CityBuilder.ownsBlock(level.getServer(), pos)
-                    + " 计划=" + (plan == null ? null : plan.blocks().get(pos.asLong()))
-                    + " 外国保护=" + IntercityTraffic.foreignProtected(works.sim, link.polityId(), adjacent)
-                    + " 本地保护=" + protectedColumn(works, pos) + " 接驳=" + existingApproach(works, link, top)
-                    + " 候选=" + (candidate != null);
-        }
     }
 
-    private static Surface street(Works works, Depot home, Depot other) {
-        City city = works.sim.city(home.cityId());
-        if (city == null) return null;
-        CityLayout.Plan plan = CityBuilder.planOf(works.level.getServer(), city.id);
-        if (plan == null || plan.cityPlan() == null) return null;
-        int radius = plan.cityPlan().innerRadius();
-        Surface best = null;
-        for (Direction direction : Direction.Plane.HORIZONTAL) {
-            Cell cell = new Cell(city.x + direction.getStepX() * radius, city.z + direction.getStepZ() * radius);
-            Surface surface = top(works.level, cell);
-            if (surface == null || !surface.old.equals(CityMaterial.of(city.tier).road())
-                    || !CityBuilder.ownsBlock(works.level.getServer(), surface.pos)
-                    || HarvestSite.playerPlaced(works.level, surface.pos)) continue;
-            if (best == null || cell.distance(other.center()) < cell(best.pos).distance(other.center())) best = surface;
-        }
-        return best;
+    private static boolean walkableStep(Surface from, Surface to) {
+        return from != null && to != null && Math.abs(from.pos.getY() - to.pos.getY()) <= 1;
     }
 
-    /** 允许沿两个端点城市已铺的街道和平台接驳，施工时保留这些方块。 */
+    private static Cell depotCell(City city) {
+        return new Cell(city.x, CityPlots.entranceZ(city.tier, city.z));
+    }
+
+    private static Surface depotSurface(Works works, Link link, Cell cell) {
+        if (!IntercityTraffic.canSurvey(works.sim, link, cell)) return null;
+        Surface surface = top(works.level, cell);
+        return existingApproach(works, link, surface) ? new Surface(surface.pos, surface.old, null) : null;
+    }
+
+    /** 只借道通过现有的城内地面，施工时保留这些方块。 */
     private static boolean existingApproach(Works works, Link link, Surface surface) {
-        if (surface == null || !CityBuilder.ownsBlock(works.level.getServer(), surface.pos)) return false;
+        if (surface == null) return false;
         BlockPos pos = surface.pos;
         for (int offset = 0; offset <= 2; offset++) {
             BlockPos at = pos.above(offset);
@@ -320,14 +300,23 @@ public final class IntercityWorks {
     private static boolean cityApproach(Works works, Depot depot, Surface surface) {
         City city = works.sim.city(depot.cityId());
         if (city == null) return false;
-        CityLayout.Plan plan = CityBuilder.planOf(works.level.getServer(), city.id);
-        if (plan == null || plan.cityPlan() == null || !surface.old.equals(plan.blocks().get(surface.pos.asLong())))
-            return false;
+        var server = works.level.getServer();
+        CityLayout.Plan plan = CityBuilder.planOf(server, city.id);
+        BlockPos pos = surface.pos;
+        int radius = Math.max(Math.abs(pos.getX() - city.x), Math.abs(pos.getZ() - city.z));
+        int edge = plan != null && plan.cityPlan() != null
+                ? plan.cityPlan().innerRadius() : CityLayout.innerRadius(city.tier);
+        if (radius > Math.max(CityLayout.roadReach(city.tier),
+                plan == null || plan.platform() == null ? 0 : plan.platform().columnDelta().length / 2)) return false;
+        if (inFarmOrAnnex(works, city, plan, pos)) return false;
+        if (!CityBuilder.ownsBlock(server, pos)) {
+            return radius <= edge && naturalRoadbed(surface.old);
+        }
+        if (plan == null || !surface.old.equals(plan.blocks().get(pos.asLong()))) return false;
         CityMaterial.Palette material = CityMaterial.of(city.tier);
-        int radius = Math.max(Math.abs(surface.pos.getX() - city.x), Math.abs(surface.pos.getZ() - city.z));
-        int edge = plan.cityPlan().innerRadius();
-        if (surface.old.equals(material.road()) && radius <= edge) return true;
-        return plan.platform() != null && radius > edge && radius <= plan.platform().columnDelta().length / 2
+        if (radius <= CityLayout.roadReach(city.tier) && surface.old.equals(material.road())) return true;
+        if (radius <= CityLayout.plazaHalf(city.tier) && surface.old.equals(material.plazaAccent())) return true;
+        return plan.platform() != null && radius <= plan.platform().columnDelta().length / 2
                 && (surface.old.equals(material.groundTop()) || surface.old.equals(material.slope()));
     }
 
@@ -337,21 +326,26 @@ public final class IntercityWorks {
             int radius = plan != null && plan.cityPlan() != null ? plan.cityPlan().innerRadius() : CityLayout.buildRadius(city.tier);
             if (Math.max(Math.abs(pos.getX() - city.x), Math.abs(pos.getZ() - city.z)) <= radius)
                 return true;
-            if (plan == null) continue;
-            for (var annex : plan.annexes()) {
-                if (pos.getX() >= annex.minX() && pos.getX() <= annex.maxX() && pos.getZ() >= annex.minZ()
-                        && pos.getZ() <= annex.maxZ()) return true;
-            }
-            for (var farm : CityBuilder.farmSlotsOf(works.level.getServer(), city.id)) {
-                if (pos.getX() >= farm.minX() && pos.getX() <= farm.maxX() && pos.getZ() >= farm.minZ()
-                        && pos.getZ() <= farm.maxZ()) return true;
-                if (farm.waterSource() != null && cell(pos).equals(cell(farm.waterSource()))) return true;
-            }
+            if (inFarmOrAnnex(works, city, plan, pos)) return true;
         }
         for (int offset = -1; offset <= 2; offset++) {
             BlockPos at = pos.above(offset);
             if (HarvestSite.playerPlaced(works.level, at) || HarvestSite.reserved(works.level, at)
                     || CityBuilder.ownsBlock(works.level.getServer(), at)) return true;
+        }
+        return false;
+    }
+
+    private static boolean inFarmOrAnnex(Works works, City city, CityLayout.Plan plan, BlockPos pos) {
+        if (plan == null) return false;
+        for (var annex : plan.annexes()) {
+            if (pos.getX() >= annex.minX() && pos.getX() <= annex.maxX() && pos.getZ() >= annex.minZ()
+                    && pos.getZ() <= annex.maxZ()) return true;
+        }
+        for (var farm : CityBuilder.farmSlotsOf(works.level.getServer(), city.id)) {
+            if (pos.getX() >= farm.minX() && pos.getX() <= farm.maxX() && pos.getZ() >= farm.minZ()
+                    && pos.getZ() <= farm.maxZ()) return true;
+            if (farm.waterSource() != null && cell(pos).equals(cell(farm.waterSource()))) return true;
         }
         return false;
     }

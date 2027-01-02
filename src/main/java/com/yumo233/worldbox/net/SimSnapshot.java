@@ -20,6 +20,7 @@ import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.Polity;
@@ -82,6 +83,7 @@ public final class SimSnapshot {
      * v15：居民行的职责字节低四位保留职责，高四位携带职业。
      * v16：移除成就块。可选外观表由 flags bit12 标记并追加在包尾，旧 v16 包按编号补齐外观。
      *       bit22 和 bit23 在外观之后追加可选的居民行动、动物详情，未携带时仍按原布局解码。
+     *       bit24 在包尾追加可选的活动袭城。
      */
     public static final int VERSION = 16;
 
@@ -91,6 +93,7 @@ public final class SimSnapshot {
     private static final int FLAG_RESIDENT_APPEARANCE = 1 << 12;
     private static final int FLAG_RESIDENT_ACTIVITY = 1 << 22;
     private static final int FLAG_CREATURE_DETAILS = 1 << 23;
+    private static final int FLAG_RAID = 1 << 24;
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
@@ -269,6 +272,10 @@ public final class SimSnapshot {
     /** 选中本国城市的材料库存，按件计。 */
     public record CityStock(int wood, int stone, int coal, int iron, int diamond) {}
 
+    /** 活动袭城的位置取离目标最近的存活成员，暂无成员时领头编号为 0，位置取目标城。 */
+    public record RaidInfo(int id, int cityId, long startDay, CreatureRaid.RaidStage stage,
+                           int remaining, int leadId, float x, float z) {}
+
     /** 一支在外军队在界面上的样子。 */
     public record ArmyInfo(int id, int polityId, int homeCityId, int x, int z,
                            int strength, int targetCityId, boolean marching) {}
@@ -405,7 +412,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, selectedCityStock);
+                alliances, ending, selectedCityStock, raid);
         copy.creatures = creatures;
         copy.trialTime = units;
         return copy;
@@ -453,6 +460,7 @@ public final class SimSnapshot {
      */
     private final List<String> godRecents;
     private final CityStock selectedCityStock;
+    private final RaidInfo raid;
 
     /**
      * 野兽位置（v12）。<b>非 final</b>：一批既有构造不带这个字段，只由 {@link #withCreatures}
@@ -473,6 +481,11 @@ public final class SimSnapshot {
     /** 整张棋盘的野兽位置（v12）；空表 = 一头都没有。 */
     public List<CreatureInfo> creatures() {
         return creatures;
+    }
+
+    /** 当前活动袭城，无活动袭城时为 {@code null}。 */
+    public RaidInfo raid() {
+        return raid;
     }
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
@@ -533,7 +546,7 @@ public final class SimSnapshot {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, List.of(),
-                alliances, null, null);
+                alliances, null, null, null);
     }
 
     /** v7 老构造：没有上帝工具权限位（按 false）。 */
@@ -561,7 +574,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, allowed, godRecents,
-                alliances, ending, selectedCityStock);
+                alliances, ending, selectedCityStock, raid);
         // v12：按人复制时把野兽表带上（它不是按人算的，但复制会走同一个构造）
         copy.creatures = creatures;
         return copy;
@@ -581,7 +594,7 @@ public final class SimSnapshot {
         return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, clean,
-                alliances, ending, selectedCityStock);
+                alliances, ending, selectedCityStock, raid);
     }
 
     /**
@@ -602,7 +615,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, selectedKind == SELECT_CITY ? selectedCityStock(selectedId) : null);
+                alliances, ending, selectedKind == SELECT_CITY ? selectedCityStock(selectedId) : null, raid);
         copy.creatures = creatures;
         return copy;
     }
@@ -620,10 +633,14 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, selectedCityStock);
+                alliances, ending, selectedCityStock, raid);
         copy.creatures = clean.size() > MAX_CREATURES_IN_SNAPSHOT
                 ? clean.subList(0, MAX_CREATURES_IN_SNAPSHOT) : clean;
         return copy;
+    }
+
+    public SimSnapshot withRaid(RaidInfo raid) {
+        return withSamplesAndCountdown(residents, creatures, nextTickInMillis, raid);
     }
 
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -637,7 +654,7 @@ public final class SimSnapshot {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId, hud, labels, territory,
                 territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed, polities, cities, armies,
                 events, phase, stances, wars, residents, godAllowed, List.of(), List.of(),
-                null, null);
+                null, null, null);
     }
 
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -648,7 +665,7 @@ public final class SimSnapshot {
                         List<EventInfo> events, int phase, List<StanceInfo> stances,
                         List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
                         List<String> godRecents, List<AllianceInfo> alliances,
-                        SimEnding ending, CityStock selectedCityStock) {
+                        SimEnding ending, CityStock selectedCityStock, RaidInfo raid) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -677,6 +694,7 @@ public final class SimSnapshot {
         this.godRecents = clipRecents(godRecents);
         this.selectedCityStock = selectedCityStock;
         this.ending = ending;
+        this.raid = raid;
     }
 
     /** 快捷栏顺序只留前 {@link #MAX_GOD_RECENTS} 条，并丢掉空串 / 重复项。 */
@@ -812,7 +830,7 @@ public final class SimSnapshot {
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
                 territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
                 ordinal, stancesOf(view), warsOf(view), residents, false, List.of(), alliancesOf(view),
-                view.ending(), null);
+                view.ending(), null, null);
     }
 
     /** 事件、取样和倒计时由服务端发送入口分别检查。这里比较城、国、军和外交的投影。 */
@@ -943,14 +961,21 @@ public final class SimSnapshot {
 
     /** 组装出的世界模板可复用。仅在需要发送时写入当前倒计时。 */
     SimSnapshot withSamplesAndCountdown(List<ResidentInfo> residents, List<CreatureInfo> creatures, long countdown) {
-        if (this.residents.equals(residents) && this.creatures.equals(creatures) && nextTickInMillis == countdown) {
+        return withSamplesAndCountdown(residents, creatures, countdown, raid);
+    }
+
+    SimSnapshot withSamplesAndCountdown(List<ResidentInfo> residents, List<CreatureInfo> creatures, long countdown,
+                                        RaidInfo raid) {
+        if (this.residents.equals(residents) && this.creatures.equals(creatures) && nextTickInMillis == countdown
+                && Objects.equals(this.raid, raid)) {
             return this;
         }
         SimSnapshot copy = new SimSnapshot(day, speed, size, countdown, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, selectedCityStock);
+                alliances, ending, selectedCityStock, raid);
         copy.creatures = List.copyOf(creatures);
+        copy.trialTime = trialTime;
         return copy;
     }
 
@@ -964,7 +989,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances, ending, stock);
+                alliances, ending, stock, raid);
         copy.creatures = creatures;
         return copy;
     }
@@ -1199,6 +1224,17 @@ public final class SimSnapshot {
             h = mix(h, selectedCityStock.iron());
             h = mix(h, selectedCityStock.diamond());
         }
+        if (raid != null) {
+            h = mix(h, FLAG_RAID);
+            h = mix(h, raid.id());
+            h = mix(h, raid.cityId());
+            h = mix(h, raid.startDay());
+            h = mix(h, raid.stage().ordinal());
+            h = mix(h, raid.remaining());
+            h = mix(h, raid.leadId());
+            h = mix(h, Float.floatToIntBits(raid.x()));
+            h = mix(h, Float.floatToIntBits(raid.z()));
+        }
         return h;
     }
 
@@ -1269,7 +1305,8 @@ public final class SimSnapshot {
                 | (selectedCityStock == null ? 0 : FLAG_SELECTED_CITY_STOCK)
                 | (hasResidentAppearance ? FLAG_RESIDENT_APPEARANCE : 0)
                 | (hasResidentActivity ? FLAG_RESIDENT_ACTIVITY : 0)
-                | (hasCreatureDetails ? FLAG_CREATURE_DETAILS : 0));
+                | (hasCreatureDetails ? FLAG_CREATURE_DETAILS : 0)
+                | (raid == null ? 0 : FLAG_RAID));
         writeVarInt(out, marchSpeed);
 
         writeVarInt(out, polities.size());
@@ -1442,6 +1479,16 @@ public final class SimSnapshot {
                 out.writeFloat(creature.health());
             }
         }
+        if (raid != null) {
+            writeVarInt(out, raid.id());
+            writeVarInt(out, raid.cityId());
+            out.writeLong(raid.startDay());
+            out.writeByte(raid.stage().ordinal());
+            writeVarInt(out, raid.remaining());
+            writeVarInt(out, raid.leadId());
+            out.writeFloat(raid.x());
+            out.writeFloat(raid.z());
+        }
     }
 
 
@@ -1473,7 +1520,6 @@ public final class SimSnapshot {
             throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
         }
         int version = readVarInt(in);
-        // v17 追加在包尾。v16 的基础行布局和外观表仍可读取。
         if (version != VERSION) {
             throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
         }
@@ -1730,15 +1776,35 @@ public final class SimSnapshot {
             }
         }
 
+        RaidInfo raid = (flags & FLAG_RAID) == 0 ? null : readRaid(in);
         SimSnapshot decoded = new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                 (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                 (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                 marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
-                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, stock);
+                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, stock, raid);
         decoded.trialTime = ((flags >>> 13) & 511) - 1;
         decoded.creatures = List.copyOf(creatures);
         return decoded;
     }
+
+    private static RaidInfo readRaid(DataInput in) throws IOException {
+        int id = readVarInt(in);
+        int cityId = readVarInt(in);
+        long startDay = in.readLong();
+        int stageIndex = in.readUnsignedByte();
+        int remaining = readVarInt(in);
+        int leadId = readVarInt(in);
+        float x = in.readFloat();
+        float z = in.readFloat();
+        CreatureRaid.RaidStage[] stages = CreatureRaid.RaidStage.values();
+        if (id <= 0 || cityId <= 0 || startDay < 0 || stageIndex >= stages.length
+                || stages[stageIndex] == CreatureRaid.RaidStage.OVER || remaining < 0 || leadId < 0
+                || !Float.isFinite(x) || !Float.isFinite(z)) {
+            throw new IllegalArgumentException("worldbox 快照袭城详情无效");
+        }
+        return new RaidInfo(id, cityId, startDay, stages[stageIndex], remaining, leadId, x, z);
+    }
+
     /** 无符号 varint（和 Minecraft 的 VarInt 同构，但这里不依赖 MC）。 */
     private static void writeVarInt(DataOutput out, int value) throws IOException {
         int v = value;

@@ -3,7 +3,10 @@ package com.yumo233.worldbox.sim;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.internal.ResidentPlacement;
 import com.yumo233.worldbox.sim.internal.behaviour.ResidentAnchors;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import org.jetbrains.annotations.Nullable;
 
@@ -13,10 +16,15 @@ public final class ResidentRoutine {
     private static final int DEPART_FOR_HOME = 16_000;
     private static final int DEPART_FOR_WORK = 500;
     private static final int COMMUTE = 2_500;
+    private static final Map<SimControl, Map<Integer, HouseholdHousing>> HOUSING = new WeakHashMap<>();
 
     private ResidentRoutine() {}
 
-    public record Address(@Nullable CityLayout.House house, SimControl.Point yard) {
+    public record Address(@Nullable CityLayout.House house, SimControl.Point yard, boolean openShelter) {
+        public Address(@Nullable CityLayout.House house, SimControl.Point yard) {
+            this(house, yard, false);
+        }
+
         public BlockPos door() {
             return new BlockPos(house.doorX(), house.floorY() + 1, house.doorZ());
         }
@@ -70,9 +78,28 @@ public final class ResidentRoutine {
         return best;
     }
 
+    /** 每次实体住宅巡检只发布能够入住的宅地，同一对局内保留现有住户。 */
+    public static void surveyHomes(SimControl sim, City city, CityLayout.Plan plan, List<CityLayout.House> completed) {
+        var homes = HOUSING.computeIfAbsent(sim, ignored -> new HashMap<>())
+                .computeIfAbsent(city.id, ignored -> new HouseholdHousing());
+        Map<Integer, Integer> households = new HashMap<>();
+        for (Resident resident : sim.residentsOf(city.id)) {
+            households.merge(household(sim, city, resident.id), 1, Integer::sum);
+        }
+        homes.survey(plan.houses(), completed, households);
+    }
+
+    @Nullable
+    private static CityLayout.House residence(SimControl sim, City city, int family, CityLayout.Plan plan) {
+        if (!sim.usesPhysicalFood()) return house(city.id, family, plan.houses());
+        var cities = HOUSING.get(sim);
+        var homes = cities == null ? null : cities.get(city.id);
+        return homes == null ? null : homes.home(family, plan.houses());
+    }
+
     public static Address address(SimControl sim, City city, int residentId, @Nullable CityLayout.Plan plan) {
         int family = household(sim, city, residentId);
-        CityLayout.House house = plan == null ? null : house(city.id, family, plan.houses());
+        CityLayout.House house = plan == null ? null : residence(sim, city, family, plan);
         if (house == null) {
             return new Address(null, ResidentPlacement.neighborhood(city.id, family, residentId,
                     city.x, city.z, city.territoryRadius()));
@@ -82,7 +109,7 @@ public final class ResidentRoutine {
         int ahead = 2 + Math.floorMod(residentId, 3);
         return new Address(house, new SimControl.Point(
                 house.doorX() + 0.5 + outward.getStepX() * ahead - outward.getStepZ() * across,
-                house.doorZ() + 0.5 + outward.getStepZ() * ahead + outward.getStepX() * across));
+                house.doorZ() + 0.5 + outward.getStepZ() * ahead + outward.getStepX() * across), plan.openShelter(house));
     }
 
     public static SimControl.Point workplace(SimControl sim, City city, ResidentJob job, int id,

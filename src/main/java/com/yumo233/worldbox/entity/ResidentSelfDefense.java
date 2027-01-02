@@ -54,6 +54,7 @@ final class ResidentSelfDefense {
 
     boolean canEngage(LivingEntity threat) {
         return threat.isAlive() && resident.distanceToSqr(threat) <= HELP_RADIUS_SQ
+                && !(threat instanceof CreatureEntity body && WildlifeContact.withdrawingRaider(body.currentCreature()))
                 && resident.canAttack(threat) && resident.hasLineOfSight(threat);
     }
 

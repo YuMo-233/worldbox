@@ -7,6 +7,7 @@ import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.CivicStrategy.Action;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.HuntPursuit;
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
@@ -338,13 +339,29 @@ public final class HuntFollowUpGameTest {
     }
 
     private static void checkExpired(GameTestHelper helper, ServerLevel level, SandboxSim original, int cityId) {
+        var fixture = new SandboxSim(SEED, SIZE);
+        fixture.restoreState(original.currentState());
+        long deadline = HuntReturn.returnClock(level, fixture) + 1;
+        fixture.civic().sites.waiting(cityId).deadline = deadline;
+        var pursuit = fixture.civic().huntPursuit(cityId);
+        helper.assertTrue(pursuit != null, "派猎存档应同时记录追猎凭据");
+        fixture.civic().putHuntPursuit(new HuntPursuit(cityId, pursuit.owner(), pursuit.worker(), pursuit.prey(),
+                deadline, pursuit.ordered(), pursuit.recalled(), pursuit.fixedPrey(), pursuit.lastX(),
+                pursuit.lastY(), pursuit.lastZ()));
+        assertExpiredHunt(helper, level, fixture, cityId);
+        // 旧存档只记录猎后等待，恢复时也不能补派已过期的猎单。
+        fixture.civic().clearHuntPursuit(cityId);
+        assertExpiredHunt(helper, level, fixture, cityId);
+    }
+
+    private static void assertExpiredHunt(GameTestHelper helper, ServerLevel level, SandboxSim fixture, int cityId) {
         var expired = new SandboxSim(SEED, SIZE);
-        expired.restoreState(original.currentState());
+        expired.restoreState(fixture.currentState());
         expired.setSpeed(1);
-        expired.civic().sites.waiting(cityId).deadline = 1;
         advance(level, expired);
         HuntFollowUp.tick(level, expired);
         helper.assertTrue(expired.civic().sites.waiting(cityId) == null && expired.civic().jobs().isEmpty()
+                && expired.civic().huntPursuit(cityId) == null && expired.civic().huntCargo(cityId) == null
                 && !FoodOrder.huntingOrder(expired.city(cityId)), "过期的存档不能续期或重派猎人");
     }
 

@@ -83,6 +83,39 @@ class SandboxBoardTerrainTest {
         }
     }
 
+    @Test
+    void cachedBiomesMatchOriginalSamplingIncludingBoardEdges() {
+        int[] sizes = {128, 129, 130, 131, 2048};
+        long[] seeds = {0L, 44620261210L};
+        // 缓存前按行扫描群系得到的指纹，包含两侧边界采样。
+        long[][] original = {
+                {-8809914209843642856L, 6547844154767329743L},
+                {-5079048169362126406L, 6574720350355655522L},
+                {3422038529650648203L, -447882810021417510L},
+                {-3139942438519320805L, -480755338062062317L},
+                {2602149034945851030L, -8747589783044405919L}
+        };
+        for (int i = 0; i < sizes.length; i++) {
+            int edge = sizes[i] / 4;
+            for (int j = 0; j < seeds.length; j++) {
+                var terrain = new SandboxBoardTerrain(seeds[j], sizes[i]);
+                long fingerprint = 1;
+                for (int z = -1; z <= edge; z++) {
+                    for (int x = -1; x <= edge; x++) {
+                        fingerprint = 31 * fingerprint + terrain.biomeAtQuart(x, z).ordinal();
+                    }
+                }
+                assertEquals(original[i][j], fingerprint, "边长=" + sizes[i] + " 种子=" + seeds[j]);
+                for (int quart = -1; quart <= edge; quart++) {
+                    assertEquals(terrain.biomeAtQuart(-1, quart), terrain.biomeAtQuart(Integer.MIN_VALUE, quart));
+                    assertEquals(terrain.biomeAtQuart(edge, quart), terrain.biomeAtQuart(Integer.MAX_VALUE, quart));
+                    assertEquals(terrain.biomeAtQuart(quart, -1), terrain.biomeAtQuart(quart, Integer.MIN_VALUE));
+                    assertEquals(terrain.biomeAtQuart(quart, edge), terrain.biomeAtQuart(quart, Integer.MAX_VALUE));
+                }
+            }
+        }
+    }
+
     private static boolean[] settleable(short[] heights, int size) {
         boolean[] result = new boolean[heights.length];
         int slope = SimRules.MAX_SLOPE_STEP;

@@ -191,6 +191,7 @@ public final class EventLogPanel {
 
     /** 拆掉文档（离开沙盘 / 日志被关掉）。{@link AuiHud#remove(String)} 也会调它。 */
     public static void detach() {
+        RaidWatch.stop();
         if (attached) {
             // 只在「真的挂过」时记一行：hud 关着时本方法每 tick 都会被调到，别刷屏。
             WorldBoxMod.LOGGER.info("worldbox 事件日志面板已拆下（item144：hud 关着，本 tick 不重建）");
@@ -303,13 +304,16 @@ public final class EventLogPanel {
         long refresh = doc.getRefreshGeneration();
         if (refresh != generation) {
             generation = refresh; // 资源重载后 DOM 是新的一张白纸
+            bindRaidWatch();
             lastKey = "";
             // DOM 重载 = 新白纸，缓存的「这行是哪座城」也必须作废，否则同文案不再重写
             java.util.Arrays.fill(rowWhere, null);
         }
         // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
         boolean compact = narrowLog();
-        StringBuilder key = new StringBuilder().append(HudText.language()).append(compact).append('|').append(clearedSeq)
+        RaidWatch.tick(Minecraft.getInstance(), snapshot.raid());
+        String warning = raidTitle(snapshot);
+        StringBuilder key = new StringBuilder().append(HudText.language()).append(compact).append(warning).append('|').append(clearedSeq)
                 .append('|').append(filterWar).append('/').append(filterMine).append('|');
         for (SimSnapshot.EventInfo event : shown) {
             key.append(event.seq()).append(':').append(event.kind()).append('|');
@@ -318,9 +322,13 @@ public final class EventLogPanel {
             lastKey = key.toString();
             Element log = doc.getElementById("eventlog");
             if (log != null) {
-                if (shown.isEmpty()) log.getClassList().add("wb-log-empty");
+                if (shown.isEmpty() && warning.isEmpty()) log.getClassList().add("wb-log-empty");
                 else log.getClassList().remove("wb-log-empty");
+                if (warning.isEmpty()) log.getClassList().remove("wb-log-alert");
+                else log.getClassList().add("wb-log-alert");
             }
+            toggleRow(doc, "log-raid", !warning.isEmpty());
+            setTextRaw(doc, "log-raid", warning);
             setText(doc, "log-title-text", tr(compact ? "worldbox.log.brief" : "worldbox.log.title"));
             syncChips();
             for (int i = 0; i < ROWS; i++) {
@@ -362,6 +370,32 @@ public final class EventLogPanel {
         if (!highlightUntil.isEmpty()) {
             applyHighlight(now);
         }
+    }
+
+    private static void bindRaidWatch() {
+        Element button = doc.getElementById("log-raid");
+        if (button == null) return;
+        button.addEventListener("keydown", event -> {
+            if (!(event instanceof com.sighs.apricityui.event.KeyEvent key) || key.repeat || doc == null
+                    || doc.getFocusedElement() != button || !(SetupEnter.isEnter(key.key) || key.keyCode == 32)
+                    || button.getClassList().contains("wb-hidden")) return;
+            var snapshot = SimClientState.snapshot();
+            if (snapshot == null || snapshot.raid() == null) return;
+            event.preventDefault();
+            RaidWatch.watch(snapshot, true);
+        });
+    }
+
+    private static String raidTitle(SimSnapshot snapshot) {
+        var raid = snapshot.raid();
+        if (raid == null) return "";
+        if (!RaidWatch.marching(raid)) {
+            long days = RaidWatch.warningDays(raid, snapshot.day());
+            return days > 0 ? tr("worldbox.log.raid.soon", days) : tr("worldbox.log.raid.city");
+        }
+        String action = RaidWatch.following(raid) ? "stop" : "follow";
+        return tr("worldbox.log.raid." + raid.stage().name().toLowerCase(Locale.ROOT),
+                raid.remaining(), tr("worldbox.log.raid." + action));
     }
 
     /** 一条事件的正文：语言文件里的模板 + 参数。 */
@@ -492,6 +526,11 @@ public final class EventLogPanel {
         // 标题那一块占多高不靠 #log-title 的包围盒猜（AUI 里它的量出来是 0，真排版却占 11px），
         // 直接拿第一行离框顶的距离反推：header = row0Top - logTop - padding。
         double header = Math.max(titleRect.height, 0);
+        Element alert = document.getElementById("log-raid");
+        if (alert != null && !alert.getClassList().contains("wb-hidden")) {
+            var bounds = alert.getBoundingClientRect();
+            header = Math.max(header, bounds.y + bounds.height - logTop - padding);
+        }
         Element firstRow = document.getElementById("row-0");
         if (firstRow != null) {
             Element.DOMRect firstRect = firstRow.getBoundingClientRect();
@@ -873,6 +912,13 @@ public final class EventLogPanel {
         if (minecraft != null && minecraft.screen != null) {
             return false;
         }
+        Element alert = doc.getElementById("log-raid");
+        if (alert != null && !alert.getClassList().contains("wb-hidden")
+                && inside(alert.getBoundingClientRect(), guiX, guiY)) {
+            var snapshot = SimClientState.snapshot();
+            if (snapshot != null) RaidWatch.watch(snapshot, true);
+            return true;
+        }
         // 展开按钮排在拖动把手前面：命中 #log-more 就展开，不开始拖日志。
         if (inside(moreBox(), guiX, guiY)) {
             expand();
@@ -963,7 +1009,8 @@ public final class EventLogPanel {
         if (city == null) {
             return false;
         }
-        SandboxInputHandler.focusCity(city);
+        if (RaidWatch.matches(snapshot.raid(), city.id(), event)) RaidWatch.watch(snapshot, false);
+        else SandboxInputHandler.focusCity(city);
         return true;
     }
 

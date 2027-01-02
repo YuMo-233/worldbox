@@ -17,6 +17,8 @@ import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
+import com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid;
 
 /**
  * 野兽表 + 一次 tick（ADR 0024 第 1 / 4 / 5 节）。
@@ -60,6 +62,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private static final float RESIDENT_WOUND_FRACTION = 0.25f;
     private static final float CIVILIAN_DEFENSE_DAMAGE = 2.0f;
     private static final int RAID_FOOD_PER_BANDIT = 5;
+    private static final int RAID_GRACE_DAYS = 30;
+    private static final int RAID_MARCH_DAYS = 12;
+    private static final int RAID_RETREAT_DAYS = 6;
+    private static final double RAID_RETREAT_STEP = 6.0;
+    private static final int[] RAID_ENTRY_DISTANCES = {64, 48, 32, 20};
+    private static final int RAID_MAX_ROUTE_POINTS = 160;
 
     /*
      * 常驻物种在名册总上限（{@code rosterCap}）里各自占的份额，分母都是 8。
@@ -298,9 +306,22 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
      * 免得模拟层多一条对 MC / 日志的依赖）。</p>
      */
     public boolean remove(int id, String reason) {
-        if (byId.remove(id) == null) return false;
-        sampleVersion++;
+        Creature creature = eraseCreature(id);
+        if (creature == null) return false;
+        CreatureRaid raid = creature.species.raider() ? raidForCity(creature.targetCityId) : null;
+        if (raid != null && !raid.mustering() && raid.banditDeaths >= 0) raid.banditDeaths++;
         return true;
+    }
+
+    private Creature eraseCreature(int id) {
+        Creature creature = byId.remove(id);
+        if (creature != null) sampleVersion++;
+        return creature;
+    }
+
+    void recordRaidResidentDeath(int cityId) {
+        CreatureRaid raid = raidForCity(cityId);
+        if (raid != null && !raid.mustering() && raid.residentDeaths >= 0) raid.residentDeaths++;
     }
 
     /** 清空（读档 / 重开一局）。 */
@@ -344,14 +365,18 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     }
 
     /** 按存档字段原样建一条袭城记录（不重发编号）。 */
-    void restoreRaid(int id, int targetCityId, long startDay, int remaining,
-                            CreatureRaid.RaidStage stage, CreatureRaid.RaidOutcome outcome) {
-        CreatureRaid raid = new CreatureRaid(id, targetCityId, startDay, remaining);
-        raid.stage = stage == null ? CreatureRaid.RaidStage.APPROACH : stage;
-        raid.outcome = outcome == null ? CreatureRaid.RaidOutcome.NONE : outcome;
+    void restoreRaid(SimStateRecord.RaidRecord record) {
+        CreatureRaid raid = new CreatureRaid(record.id(), record.targetCityId(), record.startDay(), record.remaining());
+        raid.stage = CreatureRaid.RaidStage.fromOrdinal(record.stageOrdinal());
+        raid.outcome = CreatureRaid.RaidOutcome.fromOrdinal(record.outcomeOrdinal());
+        raid.retreatDay = record.retreatDay();
+        raid.foodStolen = record.foodStolen();
+        raid.banditDeaths = record.banditDeaths();
+        raid.residentDeaths = record.residentDeaths();
+        raid.survivors = record.survivors();
         raids.add(raid);
         // 袭城节奏靠「上次袭城是哪天」，从表里重算，读档后不会立刻又打一次。
-        lastRaidDay = Math.max(lastRaidDay, startDay);
+        lastRaidDay = Math.max(lastRaidDay, raid.startDay);
     }
 
     /** 读档后把袭城发号器抬到「不小于存档里的下一个号」。 */
@@ -446,6 +471,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         Set<Creature> guided = new HashSet<>();
         for (Creature creature : animals) {
             if (!creature.isDead() && !pursued.contains(creature.id)
+                    && !(creature.species.raider() && creature.targetCityId > 0)
                     && creature.state != CreatureState.MARCH && ecology.guide(creature)) {
                 guided.add(creature);
             }
@@ -508,6 +534,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private void decide(SandboxSim sim, Creature creature, long tickIndex, WildlifeEcology ecology) {
         if (creature.species.raider()) {
             // 强盗不听候选表：它只有一个任务——朝目标城走。
+            if (creature.state == CreatureState.FLEE && creature.targetCityId > 0) return;
             setState(creature, creature.targetCityId > 0 ? CreatureState.MARCH : CreatureState.WANDER);
             return;
         }
@@ -567,6 +594,11 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
     private void move(SandboxSim sim, Creature creature, boolean guided, WildlifeEcology ecology,
                       CreatureService contacts, SandboxSim.ResidentSpot residentTarget) {
+        City raidCity = creature.species.raider() ? sim.city(creature.targetCityId) : null;
+        if (raidCity != null) {
+            moveRaidBandit(sim, creature, contacts, raidCity, residentTarget);
+            return;
+        }
         // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
         double speed = creature.species.moveSpeed();
         double dirX = 0.0d;
@@ -660,6 +692,69 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         creature.z = z;
     }
 
+    private void moveRaidBandit(SandboxSim sim, Creature bandit, CreatureService contacts, City city,
+                                SandboxSim.ResidentSpot residentTarget) {
+        boolean retreating = bandit.state == CreatureState.FLEE;
+        List<SimPathGrid.Point> path;
+        if (retreating) {
+            path = raidRetreatPath(contacts, bandit, city);
+        } else {
+            path = residentTarget == null ? List.of()
+                    : contacts.raidPath(bandit.x, bandit.z, residentTarget.x(), residentTarget.z());
+            if (path.isEmpty()) path = contacts.raidPathToCity(bandit.x, bandit.z, city);
+        }
+        double speed = retreating ? RAID_RETREAT_STEP
+                : bandit.species.moveSpeed() * SimRules.CREATURE_MARCH_SPEED_FACTOR;
+        followRaidPath(sim, bandit, path, speed);
+    }
+
+    private List<SimPathGrid.Point> raidRetreatPath(CreatureService contacts, Creature bandit, City city) {
+        double away = Math.atan2(bandit.z - city.z, bandit.x - city.x);
+        for (int offset : new int[]{0, 1, -1, 2, -2}) {
+            double angle = away + offset * Math.PI / 4.0;
+            List<SimPathGrid.Point> path = contacts.raidPath(bandit.x, bandit.z,
+                    bandit.x + 12 * Math.cos(angle), bandit.z + 12 * Math.sin(angle));
+            if (path.size() > 1) return path;
+        }
+        return List.of();
+    }
+
+    /** 真身只收到第一段直路的意图；远景可以沿网格路径走完今日的步数。 */
+    private void followRaidPath(SandboxSim sim, Creature bandit, List<SimPathGrid.Point> path, double speed) {
+        boolean hasBody = sim.nearby().hasCreature(bandit);
+        double budget = hasBody ? Math.min(speed, 6.0) : speed;
+        double x = bandit.x;
+        double z = bandit.z;
+        for (int i = 1; i < path.size() && budget > 1.0E-6; i++) {
+            SimPathGrid.Point start = path.get(i - 1);
+            SimPathGrid.Point next = path.get(i);
+            if (hasBody && i > 1) {
+                SimPathGrid.Point previous = path.get(i - 2);
+                if (next.x() - start.x() != start.x() - previous.x()
+                        || next.z() - start.z() != start.z() - previous.z()) break;
+            }
+            double dx = next.x() - x;
+            double dz = next.z() - z;
+            double length = Math.hypot(dx, dz);
+            if (length <= budget) {
+                x = next.x();
+                z = next.z();
+            } else {
+                x += dx * budget / length;
+                z += dz * budget / length;
+            }
+            budget -= length;
+        }
+        if (hasBody) {
+            sim.nearby().steer(bandit, x, z);
+        } else if (x != bandit.x || z != bandit.z) {
+            bandit.heading = Math.atan2(z - bandit.z, x - bandit.x);
+            bandit.x = x;
+            bandit.z = z;
+            sampleVersion++;
+        }
+    }
+
     /** 当前状态要走去的点；没有目标返回 {@code null}。 */
     private double[] targetPoint(SandboxSim sim, Creature creature, SandboxSim.ResidentSpot residentTarget) {
         if (residentTarget != null) return new double[]{residentTarget.x(), residentTarget.z()};
@@ -729,6 +824,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private void resolveContact(SandboxSim sim, CreatureService contacts, Creature creature,
                                 SandboxSim.ResidentSpot raidTarget) {
         if (creature.isDead() || !creature.species.hostile() || combatProtected(sim, creature)) return;
+        if (creature.species.raider() && creature.state == CreatureState.FLEE && creature.targetCityId > 0) return;
 
         if (creature.state == CreatureState.HUNT && creature.targetCreatureId > 0) {
             Creature prey = byId.get(creature.targetCreatureId);
@@ -789,25 +885,24 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     // ---------------------------------------------------------------- 袭城
 
     /**
-     * 袭城推进：先看要不要发起新的，再推进已有的。
+     * 袭城推进：先结算已有队伍，再按预警间隔排下一场。
      *
      * <p>触发是一个最小触发器（定时 + 间隔），不是纪元系统——ADR 0024 第 6 节把 Ages 明确列进「不做」。</p>
      */
     private void raidTick(SandboxSim sim, long day) {
+        for (CreatureRaid raid : raids) {
+            if (!raid.over()) {
+                advanceRaid(sim, raid);
+            }
+        }
         boolean intervalPassed = lastRaidDay == Long.MIN_VALUE
                 || day - lastRaidDay >= raidIntervalDays;
-        if (raidEnabled && day >= raidMinDay && intervalPassed) {
+        if (raidEnabled && day >= raidMinDay && intervalPassed && activeRaid() == null) {
             City target = raidTarget(sim);
-            if (target != null && activeRaid() == null) {
+            if (target != null) {
                 // 自动触发先预警：报「强盗要来」，队伍 WARN_DAYS 天后才上场（见 #advanceRaid）。
                 warnRaid(sim, target.id, SimRules.CREATURE_RAID_SIZE);
             }
-        }
-        for (CreatureRaid raid : raids) {
-            if (raid.over()) {
-                continue;
-            }
-            advanceRaid(sim, raid);
         }
     }
 
@@ -851,22 +946,30 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return null;
     }
 
+    private CreatureRaid raidForCity(int cityId) {
+        for (int i = raids.size() - 1; i >= 0; i--) {
+            CreatureRaid raid = raids.get(i);
+            if (raid.targetCityId == cityId && !raid.over()) return raid;
+        }
+        return null;
+    }
+
     /** 全部袭城记录（只读副本）。 */
     public List<CreatureRaid> raids() {
         return List.copyOf(raids);
     }
 
     /**
-     * 立刻对某城发起一次袭城：从棋盘边缘生成一队强盗，朝城行军。
+     * 立刻对某城发起一次袭城：从与目标城相通的陆地出发。
      *
      * <p>{@code /worldbox sim creatures raid <cityId>} 与自动触发器走同一条路径。</p>
      *
-     * @return 新建的袭城记录；城不存在或表满时返回 {@code null}
+     * @return 新建的袭城记录；无法派出真实队伍时返回 {@code null}
      */
     public CreatureRaid startRaid(SimControl ctl, int cityId, int size) {
         SandboxSim sim = (SandboxSim) ctl;
         City city = sim.city(cityId);
-        if (city == null || size <= 0) {
+        if (city == null || size <= 0 || raidForCity(cityId) != null) {
             return null;
         }
         CreatureRaid raid = new CreatureRaid(nextRaidId++, cityId, sim.day(), size);
@@ -883,7 +986,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     /**
      * 预警一次袭城：先记一笔「强盗要来」，队伍 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天后
-     * 才从棋盘边缘出现（队伍真正上路时才发 {@code RAID_STARTED}）。
+     * 后可以从城外出发（队伍真正上路时才发 {@code RAID_STARTED}）。
      *
      * <p>自动触发器走这条；{@code /worldbox sim creatures raid <cityId>} 那种调试口子仍走
      * {@link #startRaid}（立刻出兵）—— 调试时不该还要再等几天。</p>
@@ -893,7 +996,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     public CreatureRaid warnRaid(SimControl ctl, int cityId, int size) {
         SandboxSim sim = (SandboxSim) ctl;
         City city = sim.city(cityId);
-        if (city == null || size <= 0) {
+        if (city == null || size <= 0 || raidForCity(cityId) != null) {
             return null;
         }
         // 预警期 remaining 记「要来的人数」：预警事件得报得出规模。
@@ -905,16 +1008,22 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return raid;
     }
 
-    /** 从棋盘边缘放 {@code size} 个强盗上路，返回真正放进去几个（名册满时会少于 {@code size}）。 */
+    /** 仅在有实际陆路可以接近目标城时派队伍。 */
     private int spawnBandits(SandboxSim sim, CreatureRaid raid, City city, int size) {
-        double[] entry = edgeEntryPoint(sim, city);
+        if (byId.size() >= rosterCap) return 0;
+        CreatureService contacts = new CreatureService(sim);
+        SimPathGrid.Point entry = raidEntry(contacts, sim, raid, city);
+        if (entry == null) return 0;
         int spawned = 0;
         for (int i = 0; i < size; i++) {
             double angle = SimRandom.unit(sim.seed(), raid.id * 131 + i, PURPOSE_SPAWN, 7) * Math.PI * 2.0d;
-            double x = clamp(entry[0] + Math.cos(angle) * SimRules.CREATURE_RAID_SPREAD,
-                    sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
-            double z = clamp(entry[1] + Math.sin(angle) * SimRules.CREATURE_RAID_SPREAD,
-                    sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+            double x = cellCenter(entry.x() + Math.cos(angle) * SimRules.CREATURE_RAID_SPREAD);
+            double z = cellCenter(entry.z() + Math.sin(angle) * SimRules.CREATURE_RAID_SPREAD);
+            List<SimPathGrid.Point> path = contacts.raidPath(x, z, entry.x(), entry.z());
+            if (path.isEmpty() || path.size() > 8) {
+                x = entry.x();
+                z = entry.z();
+            }
             Creature bandit = add(CreatureSpecies.BANDIT, x, z, sim.day());
             if (bandit == null) {
                 break;
@@ -926,89 +1035,125 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         return spawned;
     }
 
-    /** 强盗的入场点：从棋盘中心穿过目标城的方向，打到棋盘边缘那一点（「从边缘生成」）。 */
-    private double[] edgeEntryPoint(SandboxSim sim, City city) {
-        double center = sim.size() / 2.0d;
-        double vx = city.x - center;
-        double vz = city.z - center;
-        double length = Math.sqrt(vx * vx + vz * vz);
-        if (length < 1.0E-6d) {
-            // 城就在棋盘正中：退化成「正北边缘」。
-            return new double[]{center, 1.0d};
+    private SimPathGrid.Point raidEntry(CreatureService contacts, SandboxSim sim, CreatureRaid raid, City city) {
+        double bearing = SimRandom.unit(sim.seed(), raid.id, PURPOSE_SPAWN, 8) * Math.PI * 2.0;
+        for (int distance : RAID_ENTRY_DISTANCES) {
+            for (int direction = 0; direction < 8; direction++) {
+                double angle = bearing + direction * Math.PI / 4.0;
+                double x = cellCenter(city.x + distance * Math.cos(angle));
+                double z = cellCenter(city.z + distance * Math.sin(angle));
+                List<SimPathGrid.Point> path = contacts.raidPathToCity(x, z, city);
+                if (!path.isEmpty() && path.size() <= RAID_MAX_ROUTE_POINTS) return path.getFirst();
+            }
         }
-        double reach = center - 1.0d;
-        double scale = reach / length;
-        return new double[]{
-                clamp(center + vx * scale, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d),
-                clamp(center + vz * scale, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d)
-        };
+        return null;
+    }
+
+    private static double cellCenter(double coordinate) {
+        return Math.floor(coordinate) + 0.5;
     }
 
     /** 推进一场袭城：刷新人数、按距离切阶段、判定结果。 */
     private void advanceRaid(SandboxSim sim, CreatureRaid raid) {
         City city = sim.city(raid.targetCityId);
         if (city == null) {
-            // 城没了（被别国打掉）：袭城自然结束，不算得手也不算击退。
-            finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, null);
+            if (raid.stage != CreatureRaid.RaidStage.RETREATING) {
+                raid.outcome = raid.mustering() ? CreatureRaid.RaidOutcome.NONE : CreatureRaid.RaidOutcome.WITHDREW;
+                raid.foodStolen = 0;
+            }
+            finishRaid(sim, raid, null);
             return;
         }
         // 预警期：天数没到就只在城里干等，路上一个强盗都没有。
         if (raid.stage == CreatureRaid.RaidStage.MUSTERING) {
-            if (sim.day() - raid.startDay < SimRules.CREATURE_RAID_WARN_DAYS) {
+            long daysSinceWarning = sim.day() - raid.startDay;
+            if (daysSinceWarning < SimRules.CREATURE_RAID_WARN_DAYS) {
                 return;
             }
             int spawned = spawnBandits(sim, raid, city, raid.remaining);
             if (spawned <= 0) {
-                // 名册满了：预警不作废，明天再试。
+                // 道路或名额恢复后可以出兵；宽限期用完则取消预警。
+                if (daysSinceWarning >= SimRules.CREATURE_RAID_WARN_DAYS + RAID_GRACE_DAYS) {
+                    raid.foodStolen = 0;
+                    raid.banditDeaths = 0;
+                    raid.residentDeaths = 0;
+                    finishRaid(sim, raid, city);
+                }
                 return;
             }
             raid.stage = CreatureRaid.RaidStage.APPROACH;
             raid.remaining = spawned;
+            raid.foodStolen = 0;
+            raid.banditDeaths = 0;
+            raid.residentDeaths = 0;
             sim.emitRaidStarted(raid, city);
             return;
         }
         int alive = 0;
         int atGate = 0;
+        long deployedDay = sim.day();
         for (Creature creature : byId.values()) {
             if (creature.species != CreatureSpecies.BANDIT || creature.targetCityId != city.id
                     || creature.isDead()) continue;
             alive++;
+            deployedDay = Math.min(deployedDay, creature.bornDay);
             if (Math.hypot(creature.x - city.x, creature.z - city.z) <= SimRules.CREATURE_RAID_ENGAGE_RADIUS) {
                 atGate++;
             }
         }
         raid.remaining = alive;
+        if (raid.stage == CreatureRaid.RaidStage.RETREATING) {
+            if (alive == 0 || raid.retreatDay < 0 || sim.day() - raid.retreatDay >= RAID_RETREAT_DAYS) {
+                finishRaid(sim, raid, city);
+            }
+            return;
+        }
         if (alive == 0) {
-            finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, city);
+            raid.outcome = CreatureRaid.RaidOutcome.REPELLED;
+            raid.foodStolen = 0;
+            finishRaid(sim, raid, city);
             return;
         }
         if (atGate > 0) raid.stage = CreatureRaid.RaidStage.ENGAGED;
         // 人的伤亡走接触结算。无守军且队伍全部抵达时，结算城内库存。
         if (atGate == alive && city.troops <= 0) {
-            finishRaid(sim, raid, CreatureRaid.RaidOutcome.SACKED, city);
+            raid.foodStolen = (int) Math.min(Math.max(0, city.food), (long) alive * RAID_FOOD_PER_BANDIT);
+            city.food -= raid.foodStolen;
+            beginRetreat(sim, raid, CreatureRaid.RaidOutcome.SACKED);
+        } else if (sim.day() - deployedDay >= RAID_MARCH_DAYS + RAID_GRACE_DAYS) {
+            raid.foodStolen = 0;
+            beginRetreat(sim, raid, CreatureRaid.RaidOutcome.WITHDREW);
         }
     }
 
-    /** 收尾：清掉剩下的强盗（结束就是结束，别留孤儿在表里）、切 OVER、发事件。 */
-    private void finishRaid(SandboxSim sim, CreatureRaid raid, CreatureRaid.RaidOutcome outcome, City city) {
-        if (raid.over()) {
-            return;
+    private void beginRetreat(SandboxSim sim, CreatureRaid raid, CreatureRaid.RaidOutcome outcome) {
+        raid.stage = CreatureRaid.RaidStage.RETREATING;
+        raid.outcome = outcome;
+        raid.retreatDay = sim.day();
+        for (Creature bandit : byId.values()) {
+            if (belongsToRaid(bandit, raid)) setState(bandit, CreatureState.FLEE);
         }
-        if (outcome == CreatureRaid.RaidOutcome.SACKED && city != null) {
-            int available = Math.max(0, city.food);
-            int stolen = (int) Math.min(available, (long) raid.remaining * RAID_FOOD_PER_BANDIT);
-            city.food -= stolen;
-        }
-        for (Creature creature : new ArrayList<>(byId.values())) {
-            if (creature.species == CreatureSpecies.BANDIT && creature.targetCityId == raid.targetCityId) {
-                if (combatProtected(sim, creature)) setWander(sim, creature, sim.day());
-                else remove(creature.id, "袭城结束");
+    }
+
+    /** 仅在实际收尾发一次事件，幸存者离场不算阵亡。 */
+    private void finishRaid(SandboxSim sim, CreatureRaid raid, City city) {
+        if (raid.over()) return;
+        raid.survivors = 0;
+        if (!raid.mustering()) {
+            for (Creature creature : new ArrayList<>(byId.values())) {
+                if (belongsToRaid(creature, raid)) {
+                    if (!creature.isDead()) raid.survivors++;
+                    eraseCreature(creature.id);
+                }
             }
         }
         raid.remaining = 0;
         raid.stage = CreatureRaid.RaidStage.OVER;
-        raid.outcome = outcome;
         sim.emitRaidEnded(raid, city);
+    }
+
+    private static boolean belongsToRaid(Creature creature, CreatureRaid raid) {
+        return creature.species.raider() && creature.targetCityId == raid.targetCityId;
     }
 
     /**

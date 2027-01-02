@@ -407,9 +407,7 @@ class CreatureLedgerTest {
         assertEquals(polity, sim.city(cityId).polityId, "袭城不许改城旗");
         assertEquals(battlesBefore, sim.battleTotal(), "袭城不许产生 Battle");
         assertTrue(sim.drainBattles().isEmpty(), "袭城不许往战斗队列里塞东西");
-        assertTrue(raid.outcome == CreatureRaid.RaidOutcome.REPELLED
-                        || raid.outcome == CreatureRaid.RaidOutcome.SACKED,
-                "结束后结果必须是击退或被抢，实际 " + raid.outcome);
+        assertNotEquals(CreatureRaid.RaidOutcome.NONE, raid.outcome, "已经出兵的袭城应有明确结局");
         // 事件日志里两条都要有。
         boolean started = false;
         boolean ended = false;
@@ -423,6 +421,227 @@ class CreatureLedgerTest {
         }
         assertTrue(started, "事件日志里应有 RAID_STARTED");
         assertTrue(ended, "事件日志里应有 RAID_ENDED");
+    }
+
+    @Test
+    void blockedRaidWithdrawsAfterReloadAndAutomaticRaidsResume() {
+        class Road implements SimWorldProbe {
+            boolean open = true;
+
+            @Override
+            public SimHazardRules.Kind hazardAt(int x, int z) {
+                return SimHazardRules.Kind.SAFE;
+            }
+
+            @Override
+            public boolean clearContactLine(double x, double y, double z, double targetX, double targetY, double targetZ) {
+                return open;
+            }
+        }
+        Road blockedRoad = new Road();
+        SandboxSim sim = new SandboxSim(SEED, SIZE, SimTerrain.allLand(), blockedRoad);
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int firstCity = sim.foundCityForce(polity, 100, 100, 60, "第一城");
+        int secondCity = sim.foundCityForce(polity, 400, 400, 60, "第二城");
+        sim.setPlayerPolity(polity);
+        sim.creatures().configure(64, 8, 0, true, SimRules.CREATURE_RAID_MIN_DAY, SimRules.CREATURE_RAID_INTERVAL_DAYS);
+
+        for (int i = 0; i < SimRules.CREATURE_RAID_MIN_DAY; i++) sim.tick();
+        CreatureRaid warning = sim.creatures().activeRaid();
+        assertNotNull(warning);
+        assertEquals(firstCity, warning.targetCityId);
+        assertEquals(SimRules.CREATURE_RAID_MIN_DAY, warning.startDay);
+        assertTrue(warning.mustering());
+        assertEquals(0, sim.creatures().count());
+
+        for (int i = 0; i < SimRules.CREATURE_RAID_WARN_DAYS; i++) sim.tick();
+        assertEquals(CreatureRaid.RaidStage.APPROACH, warning.stage);
+        assertEquals(SimRules.CREATURE_RAID_SIZE, warning.remaining);
+        blockedRoad.open = false;
+        for (int i = 0; i < 24; i++) sim.tick();
+        assertEquals(CreatureRaid.RaidStage.APPROACH, warning.stage);
+
+        SandboxSim restored = new SandboxSim(SEED, SIZE, SimTerrain.allLand(), blockedRoad);
+        restored.restoreState(SimStateRecord.decode(sim.currentState().encode()));
+        restored.creatures().configure(64, 8, 0, true, SimRules.CREATURE_RAID_MIN_DAY, SimRules.CREATURE_RAID_INTERVAL_DAYS);
+        CreatureRaid first = restored.creatures().activeRaid();
+        assertNotNull(first);
+        assertEquals(CreatureRaid.RaidStage.APPROACH, first.stage);
+        long nextWarningDay = first.startDay + SimRules.CREATURE_RAID_INTERVAL_DAYS;
+        while (restored.day() < nextWarningDay - 1) restored.tick();
+        assertEquals(CreatureRaid.RaidOutcome.WITHDREW, first.outcome);
+        assertEquals(0, first.remaining);
+        assertNull(restored.creatures().activeRaid());
+        assertFalse(restored.creatures().all().stream().anyMatch(c -> c.species == CreatureSpecies.BANDIT));
+        assertEquals(1L, restored.recentEvents(200).stream().filter(e -> e.kind() == SimEventKind.RAID_ENDED).count());
+
+        restored.tick();
+        CreatureRaid second = restored.creatures().activeRaid();
+        assertNotNull(second);
+        assertEquals(nextWarningDay, second.startDay);
+        assertEquals(secondCity, second.targetCityId);
+        assertTrue(second.mustering());
+        blockedRoad.open = true;
+        for (int i = 0; i < SimRules.CREATURE_RAID_WARN_DAYS; i++) restored.tick();
+        assertEquals(CreatureRaid.RaidStage.APPROACH, second.stage);
+        assertEquals(SimRules.CREATURE_RAID_SIZE, second.remaining);
+    }
+
+    @Test
+    void guardedRaidWithdrawsIfCombatNeverResolves() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int cityId = sim.foundCityForce(polity, 100, 100, 60, "测试城");
+        sim.setPlayerPolity(polity);
+        City city = sim.city(cityId);
+        var ledger = sim.creatures();
+        ledger.configure(64, 8, 0, true, 1, 1);
+        ledger.setObservedPoints(List.of(new SimControl.Point(city.x, city.z)), 64);
+        CreatureRaid raid = ledger.startRaid(sim, cityId, 2);
+        assertNotNull(raid);
+        for (Creature bandit : ledger.all()) {
+            bandit.x = city.x;
+            bandit.z = city.z;
+        }
+
+        sim.tick();
+        assertTrue(city.troops > 0);
+        assertEquals(CreatureRaid.RaidStage.ENGAGED, raid.stage);
+        for (int i = 0; i < SimRules.CREATURE_RAID_INTERVAL_DAYS && !raid.over(); i++) sim.tick();
+
+        assertEquals(CreatureRaid.RaidOutcome.WITHDREW, raid.outcome);
+        assertTrue(ledger.all().stream().noneMatch(c -> c.targetCityId == cityId));
+        CreatureRaid next = ledger.activeRaid();
+        assertNotNull(next);
+        assertTrue(next.mustering());
+        assertEquals(sim.day(), next.startDay);
+    }
+
+    @Test
+    void raidStartsOnLandAndMarchesAroundWater() {
+        SimTerrain terrain = new SimTerrain() {
+            @Override
+            public boolean isSettleable(int x, int z) {
+                return !isNavigableWater(x, z);
+            }
+
+            @Override
+            public boolean isNavigableWater(int x, int z) {
+                return x >= 105 && x <= 109 && z >= 80 && z <= 120;
+            }
+        };
+        SandboxSim sim = new SandboxSim(SEED, SIZE, terrain);
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int cityId = sim.foundCityForce(polity, 100, 100, 60, "测试城");
+        var ledger = sim.creatures();
+        assertNotNull(ledger.startRaid(sim, cityId, 1));
+        Creature bandit = ledger.all().getFirst();
+        assertTrue(bandit.x >= 0 && bandit.x < SIZE && bandit.z >= 0 && bandit.z < SIZE);
+        assertFalse(terrain.isNavigableWater((int) bandit.x, (int) bandit.z));
+        bandit.x = 120.5;
+        bandit.z = 100.5;
+
+        for (int i = 0; i < 6 && bandit.x >= 105; i++) {
+            ledger.tick(sim, i);
+            assertFalse(terrain.isNavigableWater((int) bandit.x, (int) bandit.z));
+        }
+        assertTrue(bandit.x < 105, "队伍应绕过水域后到达目标城一侧");
+    }
+
+    @Test
+    void isolatedCityWarningExpiresWithoutSpawningBandits() {
+        SimTerrain island = (x, z) -> Math.abs(x - 100) < 3 && Math.abs(z - 100) < 3;
+        SandboxSim sim = new SandboxSim(SEED, SIZE, island);
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int cityId = sim.foundCityForce(polity, 100, 100, 60, "测试城");
+        CreatureRaid raid = sim.creatures().warnRaid(sim, cityId, 6);
+        assertNotNull(raid);
+        for (int day = 0; day < SimRules.CREATURE_RAID_INTERVAL_DAYS && !raid.over(); day++) {
+            sim.tick();
+            assertEquals(0, sim.creatures().count());
+        }
+        assertTrue(raid.over());
+        assertEquals(CreatureRaid.RaidOutcome.NONE, raid.outcome);
+        assertTrue(sim.recentEvents(200).stream().noneMatch(event -> event.kind() == SimEventKind.RAID_STARTED));
+    }
+
+    @Test
+    void sackStealsOnlyAvailableFoodAndRetreatContinuesAfterSave() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int cityId = sim.foundCityForce(polity, 100, 100, 60, "测试城");
+        City city = sim.city(cityId);
+        var ledger = sim.creatures();
+        CreatureRaid raid = ledger.startRaid(sim, cityId, 3);
+        assertNotNull(raid);
+        assertTrue(ledger.remove(ledger.all().getFirst().id, "worldbox.log.cause.soldier"));
+        Creature survivor = ledger.all().getFirst();
+        Resident victim = sim.removeResident(sim.residentsOf(cityId).getLast().id);
+        assertNotNull(victim);
+        sim.emitCreatureKilledResident(survivor, victim);
+        city.troops = 0;
+        city.food = 7;
+        for (Creature bandit : ledger.all()) {
+            bandit.x = city.x;
+            bandit.z = city.z;
+        }
+
+        ledger.tick(sim, 0);
+        assertEquals(CreatureRaid.RaidStage.RETREATING, raid.stage);
+        assertEquals(CreatureRaid.RaidOutcome.SACKED, raid.outcome);
+        assertEquals(0, city.food);
+        assertEquals(7, raid.foodStolen);
+        assertEquals(1, raid.banditDeaths);
+        assertEquals(1, raid.residentDeaths);
+        assertEquals(CreatureState.FLEE, survivor.state);
+        assertTrue(Math.hypot(survivor.x - city.x, survivor.z - city.z) >= 5);
+        assertTrue(sim.recentEvents(200).stream().noneMatch(event -> event.kind() == SimEventKind.RAID_ENDED));
+
+        SandboxSim restored = fresh();
+        restored.restoreState(SimStateRecord.decode(sim.currentState().encode()));
+        CreatureRaid retreat = restored.activeCreatureRaid();
+        assertNotNull(retreat);
+        assertEquals(raid.retreatDay, retreat.retreatDay);
+        assertEquals(CreatureRaid.RaidStage.RETREATING, retreat.stage);
+        for (int day = 0; day < 8 && !retreat.over(); day++) restored.tick();
+        assertTrue(retreat.over());
+        assertEquals(0, restored.creatures().count());
+        assertEquals(2, retreat.survivors);
+        List<SimEvent> ends = restored.recentEvents(200).stream().filter(e -> e.kind() == SimEventKind.RAID_ENDED).toList();
+        assertEquals(1, ends.size());
+        SimEvent ended = ends.getFirst();
+        assertEquals("worldbox.log.raid_ended_details", ended.messageKey());
+        assertEquals(List.of(city.name, "worldbox.raid.outcome.sacked", 7, 1, 1, 2), List.of(ended.params()));
+    }
+
+    @Test
+    void oldRaidRecordsKeepUnknownLossesAndOriginalPhase() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        int cityId = sim.foundCityForce(polity, 100, 100, 60, "测试城");
+        CreatureRaid raid = sim.creatures().startRaid(sim, cityId, 1);
+        assertNotNull(raid);
+        SimStateRecord old = sim.currentState();
+        old.dataVersion = SimStateRecord.WORLD_PROGRESS_VERSION;
+        SandboxSim restored = fresh();
+        restored.restoreState(SimStateRecord.decode(old.encode()));
+        CreatureRaid legacy = restored.activeCreatureRaid();
+        assertNotNull(legacy);
+        assertEquals(raid.id, legacy.id);
+        assertEquals(CreatureRaid.RaidStage.APPROACH, legacy.stage);
+        assertEquals(-1, legacy.retreatDay);
+        assertEquals(-1, legacy.foodStolen);
+        assertEquals(-1, legacy.banditDeaths);
+        assertEquals(-1, legacy.residentDeaths);
+
+        assertTrue(restored.creatures().remove(restored.creatures().all().getFirst().id, "worldbox.log.cause.soldier"));
+        restored.tick();
+        assertEquals(CreatureRaid.RaidOutcome.REPELLED, legacy.outcome);
+        SimEvent end = restored.recentEvents(200).stream().filter(e -> e.kind() == SimEventKind.RAID_ENDED)
+                .findFirst().orElseThrow();
+        assertEquals(0, end.params()[2]);
+        assertEquals("worldbox.raid.unknown", end.params()[3]);
+        assertEquals("worldbox.raid.unknown", end.params()[4]);
     }
 
     // ---------------------------------------------------------------- 附：人口不变量

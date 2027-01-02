@@ -6,10 +6,13 @@ import java.util.function.BooleanSupplier;
 
 import com.mojang.authlib.GameProfile;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.MineBlueprint;
 import com.yumo233.worldbox.build.MineWorks;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicFood;
 import com.yumo233.worldbox.sim.CivicJob;
@@ -54,20 +57,23 @@ public final class CivicMineWorksGameTest {
     public static void native_vein_gets_a_worked_mine_and_one_verified_delivery(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         var previous = SandboxParams.get();
-        var previousLevel = SandboxLevels.level(server);
-        long previousSeed = previousLevel == null ? 0L : previousLevel.getSeed();
+        long previousSeed = SandboxLevels.builtSeed(server);
         Runnable cleanup = () -> {
             ConstructionCrew.reset(server);
             SimHost.reset(server);
             SandboxParams.set(previous);
-            SandboxLevels.rebuild(server, previousSeed);
+            var restored = SandboxLevels.rebuild(server, previousSeed);
+            helper.assertTrue(restored.ok(), restored.message());
         };
         boolean scheduled = false;
         try {
+            CityBuilder.forceActive(server, false);
+            SimHost.reset(server);
             SandboxParams.set(new SandboxParams(CENTER + 256));
             var rebuilt = SandboxLevels.rebuild(server, SEED);
             helper.assertTrue(rebuilt.ok(), rebuilt.message());
             var level = SandboxLevels.level(server);
+            checkHeightmapSizes(helper, level);
             Fixture fixture = findFixture(level);
             prepareGround(level, fixture.hearth(), fixture.vein().getFirst(), fixture.vein());
             awaitTicking(helper, level, fixture.hearth(), fixture.vein(), cleanup, 120);
@@ -75,6 +81,22 @@ public final class CivicMineWorksGameTest {
         } finally {
             if (!scheduled) cleanup.run();
         }
+    }
+
+    private static void checkHeightmapSizes(GameTestHelper helper, ServerLevel level) {
+        int size = CENTER + 256;
+        int seaLevel = SandboxParams.SEA_LEVEL;
+        var base = SandboxHeightmapFactory.baseMap(level, size, seaLevel);
+        var expanded = SandboxHeightmapFactory.baseMap(level, size * 2, seaLevel);
+        helper.assertTrue(expanded.size() == size * 2, "扩展请求应返回 1024 格高度图");
+        helper.assertTrue(expanded.topSolidAt(size - 1, size - 1) == base.topSolidAt(size - 1, size - 1),
+                "扩展必须保留原棋盘边缘的标高");
+        helper.assertTrue(expanded.topSolidAt(size, size) < seaLevel
+                && expanded.colorAt(size, size) == TerrainPalette.SEABED, "棋盘外须返回可读取的海床");
+        helper.assertTrue(SandboxHeightmapFactory.baseMap(level, size * 2, seaLevel) == expanded,
+                "相同尺寸应复用扩展图");
+        helper.assertTrue(SandboxHeightmapFactory.baseMap(level, size, seaLevel).size() == size,
+                "切回 512 格请求应回到原棋盘大小");
     }
 
     private static Fixture findFixture(ServerLevel level) {

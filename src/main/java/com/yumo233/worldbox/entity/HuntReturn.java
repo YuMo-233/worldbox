@@ -178,9 +178,12 @@ final class HuntReturn {
             selected = CivicRemoteRoute.depotRoute(level, sim, city, resident.id, at);
             route.farRoute = selected;
         }
-        var depot = selected == null ? FarHunt.depot(level, city, resident.id, terrain, x, z) : selected.target();
-        if (depot == null) return;
-        if (depot.equals(at)) {
+        if (selected == null) {
+            if (!at.equals(terrain.feet(at.getX(), at.getZ()))) return;
+            selected = FarHunt.depotRoute(level, city, resident.id, terrain, x, z);
+            if (selected == null) return;
+        }
+        if (selected.target().equals(at)) {
             if (!terrain.standable(at)) {
                 route.farRoute = null;
                 return;
@@ -189,10 +192,8 @@ final class HuntReturn {
             deliver(level, sim, city, null, route);
             return;
         }
-        if (selected == null && !at.equals(terrain.feet(at.getX(), at.getZ()))) return;
-        var path = selected == null ? terrain.route(x, z, depot) : selected.steps();
-        if (path.isEmpty()) return;
-        if (moveFar(sim, city, resident, route, path.getFirst()) && selected != null) selected.steps().removeFirst();
+        var path = selected.steps();
+        if (!path.isEmpty() && moveFar(sim, city, resident, route, path.getFirst())) path.removeFirst();
     }
 
     private static boolean moveFar(SimControl sim, City city, Resident resident, Route route, BlockPos step) {

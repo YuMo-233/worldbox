@@ -13,7 +13,9 @@ import java.util.WeakHashMap;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentJob;
+import com.yumo233.worldbox.sim.ResidentRoutine;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -213,7 +215,10 @@ public final class ConstructionCrew {
         if (assignment == null) {
             return;
         }
-        if (assignment.arrived) assignment.worker.gesture(false);
+        if (assignment.arrived) {
+            assignment.worker.getLookControl().setLookAt(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5);
+            assignment.worker.gesture(false);
+        }
         assignment.worker.clearConstructionHeldState();
         assignment.target = null;
         assignment.pendingFeet = null;
@@ -602,8 +607,13 @@ public final class ConstructionCrew {
     }
 
     private static boolean available(AbstractResident worker, ServerLevel level, int cityId, List<SimControl.Point> centers) {
-        return worker.level() == level && worker.getCityId() == cityId && worker.canWorkConstruction()
-                && !MineLabour.reserved(SimHost.peek(level.getServer()), worker.getResidentId())
+        if (worker.level() != level || worker.getCityId() != cityId || !worker.canWorkConstruction()) return false;
+        SimControl sim = SimHost.peek(level.getServer());
+        if (sim != null && sim.usesPhysicalFood()) {
+            if (worker.isSeekingMeal() || worker.getActivity() == ResidentActivity.EATING) return false;
+            if (ResidentRoutine.homeTime(sim, level.getDayTime(), worker.getResidentId())) return false;
+        }
+        return !MineLabour.reserved(sim, worker.getResidentId())
                 && near(centers, worker.getX(), worker.getZ());
     }
 

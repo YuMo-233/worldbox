@@ -464,8 +464,9 @@ public class GameSetupUiGameTest {
             check(dispatch(host, "resume", "round", "2").ok() && sim.speed() == runningSpeed,
                     "房主可以恢复指定的当前局");
         } finally {
-            cleanup(server);
+            CityBuilder.forceActive(server, false);
             SandboxParams.set(previous);
+            cleanup(server);
         }
         helper.succeed();
     }

@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** 同国粮运的路网端口。模拟只读当下可通行的实物路面。 */
@@ -144,12 +145,26 @@ public final class IntercityTraffic {
         return hazard == SimHazardRules.Kind.SAFE || hazard == SimHazardRules.Kind.WATER;
     }
 
+    public static boolean canSurvey(SandboxSim sim, Link link, Cell cell) {
+        return safeOnDeck(sim, cell) && !foreignProtected(sim, link.polityId, cell);
+    }
+
     public static Network attach(SandboxSim sim, Predicate<Cell> paved) {
         return attach(sim, paved, (link, cell) -> false);
     }
 
     public static Network attach(SandboxSim sim, Predicate<Cell> paved, BiPredicate<Link, Cell> approach) {
-        Network network = new Network(paved, approach);
+        return attach(sim, paved, approach, (from, to) -> true);
+    }
+
+    public static Network attach(SandboxSim sim, Predicate<Cell> paved, BiPredicate<Link, Cell> approach,
+                                 BiPredicate<Cell, Cell> walkableStep) {
+        return attach(sim, paved, approach, walkableStep, city -> new Cell(city.x, city.z));
+    }
+
+    public static Network attach(SandboxSim sim, Predicate<Cell> paved, BiPredicate<Link, Cell> approach,
+                                 BiPredicate<Cell, Cell> walkableStep, Function<City, Cell> depotCell) {
+        Network network = new Network(paved, approach, walkableStep, depotCell);
         NETWORKS.put(sim, network);
         return network;
     }
@@ -161,11 +176,16 @@ public final class IntercityTraffic {
     public static final class Network {
         private final Predicate<Cell> paved;
         private final BiPredicate<Link, Cell> approach;
+        private final BiPredicate<Cell, Cell> walkableStep;
+        private final Function<City, Cell> depotCell;
         private final LinkedHashMap<Link, List<Cell>> connections = new LinkedHashMap<>();
 
-        private Network(Predicate<Cell> paved, BiPredicate<Link, Cell> approach) {
+        private Network(Predicate<Cell> paved, BiPredicate<Link, Cell> approach, BiPredicate<Cell, Cell> walkableStep,
+                        Function<City, Cell> depotCell) {
             this.paved = paved;
             this.approach = approach;
+            this.walkableStep = walkableStep;
+            this.depotCell = depotCell;
         }
 
         /** 两端为已可走的城市街口，中间为实物路面。 */
@@ -186,30 +206,49 @@ public final class IntercityTraffic {
         }
 
         private boolean usable(SandboxSim sim, Link link, List<Cell> road) {
-            return link.valid(sim) && road.stream().allMatch(cell -> usableCell(sim, link, cell));
+            return link.valid(sim) && usableFrom(sim, link, road, 0);
         }
 
-        private boolean usableCell(SandboxSim sim, Link link, Cell cell) {
-            return (paved.test(cell) || approach.test(link, cell)) && safeOnDeck(sim, cell)
-                    && !foreignProtected(sim, link.polityId, cell);
+        private boolean usableFrom(SandboxSim sim, Link link, List<Cell> road, int start) {
+            for (int i = start; i < road.size(); i++) {
+                Cell cell = road.get(i);
+                if (!canSurvey(sim, link, cell) || !paved.test(cell) && !approach.test(link, cell)
+                        || i > start && !walkableStep.test(road.get(i - 1), cell)) return false;
+            }
+            return true;
         }
+    }
+
+    static Point depotPoint(SandboxSim sim, City city) {
+        Network network = NETWORKS.get(sim);
+        return network == null ? new Point(city.x, city.z) : network.depotCell.apply(city).point();
     }
 
     static List<Point> route(SandboxSim sim, int owner, int receiver, Point current, Point destination) {
         Network network = NETWORKS.get(sim);
+        Cell origin = new Cell(current.x(), current.z());
+        boolean onRoad = false;
         List<Point> best = null;
         if (network != null && (receiver == owner || receiver == 0)) {
-            Cell goal = new Cell(destination.x(), destination.z());
             for (var entry : network.connections.entrySet()) {
                 Link link = entry.getKey();
-                if (link.polityId != owner || !goal.equals(link.first.center) && !goal.equals(link.second.center)) continue;
-                if (!link.valid(sim)) continue;
-                List<Cell> road = goal.equals(link.first.center) ? entry.getValue().reversed() : entry.getValue();
+                if (link.polityId != owner || !link.valid(sim)) continue;
+                boolean towardFirst = destination.equals(depotPoint(sim, sim.city(link.first.cityId)));
+                if (!towardFirst && !destination.equals(depotPoint(sim, sim.city(link.second.cityId)))) continue;
+                List<Cell> road = towardFirst ? entry.getValue().reversed() : entry.getValue();
+                onRoad |= road.contains(origin);
                 List<Point> candidate = viaRoad(sim, owner, receiver, current, destination, road, network, link);
                 if (candidate != null && (best == null || cost(network, candidate) < cost(network, best))) best = candidate;
             }
         }
         List<Point> land = sim.site.grainRoute(owner, receiver, current, destination);
+        // 陆路搜索允许从危险格撤出。粮队从桥上改走陆路时仍要能迈到第一格，
+        // 前进时脚下的桥板也必须还在。
+        if (land != null && !land.isEmpty() && onRoad && !sim.site.isSiteLegal(origin.x, origin.z)) {
+            Point first = land.getFirst();
+            if (receiver != 0 && !network.paved.test(origin)
+                    || !network.walkableStep.test(origin, new Cell(first.x(), first.z()))) land = null;
+        }
         if (land == null) return best;
         if (best == null) return land;
         return cost(network, best) <= cost(network, land) ? best : land;
@@ -228,9 +267,7 @@ public final class IntercityTraffic {
             if (approach == null) return null;
             start = 0;
         }
-        for (int i = start; i < road.size(); i++) {
-            if (!network.usableCell(sim, link, road.get(i))) return null;
-        }
+        if (!network.usableFrom(sim, link, road, start)) return null;
         List<Point> exit = sim.site.grainRoute(owner, receiver, road.getLast().point(), destination);
         if (exit == null) return null;
         List<Point> route = new ArrayList<>(approach);

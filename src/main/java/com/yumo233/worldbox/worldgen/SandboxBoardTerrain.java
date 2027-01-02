@@ -9,6 +9,8 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
 public final class SandboxBoardTerrain {
     public enum Biome { PLAINS, FOREST, DESERT, TAIGA, SAVANNA, MEADOW, RIVER }
 
+    private static final Biome[] BIOMES = Biome.values();
+
     private record Lake(double x, double z, double radiusX, double radiusZ) {
         double distance(double u, double v) {
             double dx = (u - x) / radiusX;
@@ -29,6 +31,7 @@ public final class SandboxBoardTerrain {
     private final double riverBend;
     private final double riverWidth;
     private final Region[] regions;
+    private volatile byte[] quartBiomes;
 
     public SandboxBoardTerrain(long seed, int size) {
         this.seed = seed;
@@ -91,8 +94,36 @@ public final class SandboxBoardTerrain {
 
     /** 群系按 Minecraft 的 4×4 格子判定，湿群系取格子中心的真实地表。 */
     public Biome biomeAtQuart(int quartX, int quartZ) {
-        int x = Math.clamp(quartX * 4L + 2L, 0, size - 1);
-        int z = Math.clamp(quartZ * 4L + 2L, 0, size - 1);
+        int maxQuart = size / 4;
+        int stride = maxQuart + 2;
+        int x = Math.clamp(quartX, -1, maxQuart) + 1;
+        int z = Math.clamp(quartZ, -1, maxQuart) + 1;
+        byte[] biomes = quartBiomes;
+        if (biomes == null) {
+            biomes = initializeQuartBiomes();
+        }
+        return BIOMES[biomes[z * stride + x]];
+    }
+
+    private synchronized byte[] initializeQuartBiomes() {
+        if (quartBiomes != null) {
+            return quartBiomes;
+        }
+        int stride = size / 4 + 2;
+        byte[] biomes = new byte[stride * stride];
+        // 两端保留原取样的方块 0 和 size - 1，中间按 quart 中心取样。
+        for (int z = 0; z < stride; z++) {
+            int blockZ = Math.clamp(z * 4 - 2, 0, size - 1);
+            for (int x = 0; x < stride; x++) {
+                int blockX = Math.clamp(x * 4 - 2, 0, size - 1);
+                biomes[z * stride + x] = (byte) sampleBiome(blockX, blockZ).ordinal();
+            }
+        }
+        quartBiomes = biomes;
+        return biomes;
+    }
+
+    private Biome sampleBiome(int x, int z) {
         if (topSolidAt(x, z) < SandboxParams.SEA_LEVEL) {
             return Biome.RIVER;
         }

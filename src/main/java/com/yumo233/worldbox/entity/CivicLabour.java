@@ -48,6 +48,7 @@ final class CivicLabour {
         double bestCost = Double.POSITIVE_INFINITY;
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
             if (excluded.contains(resident.getResidentId()) || resident.getCityId() != city.id
+                    || job.kind == CivicJob.Kind.FARM && !resident.onGround()
                     || resident.resting() || resident.fleeing()
                     || resident.onCivicDuty() || resident.onSiteDuty() || assigned(sim, resident)
                     || ConstructionCrew.employs(level, resident)
@@ -58,9 +59,13 @@ final class CivicLabour {
             if (!eligible(sim, city, person)) continue;
             var behaviour = resident.behaviourGoal();
             if (behaviour == null || !behaviour.canAcceptCivicWork() || !fit(resident, level, sim)) continue;
-            double cost = shift == null ? Math.sqrt(resident.distanceToSqr(x, resident.getY(), z))
+            double distance = Math.sqrt(resident.distanceToSqr(x, resident.getY(), z));
+            double cost = shift == null ? distance
                     : shift.score(person, resident.getX(), resident.getZ(), feet, true);
-            if (!Double.isFinite(cost)) continue;
+            if (!Double.isFinite(cost)) {
+                if (job.kind != CivicJob.Kind.FARM) continue;
+                cost = distance + 64; // 农务按真正可达的脚位复核班次。
+            }
             if (person.job != vocation) cost += 12;
             if (resident.hasSimTarget()) cost += 20;
             if (job.failures > 0 && job.lastWorker == person.id) cost += 64;
@@ -90,6 +95,7 @@ final class CivicLabour {
         for (Resident resident : sim.residentsOf(city.id)) {
             if (excluded.contains(resident.id) || !eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
                     || FoodOrder.busyHunter(sim, resident.id) || MineLabour.reserved(sim, resident.id)) continue;
+            if (job.kind == CivicJob.Kind.FARM && sim.nearby().hasResident(resident.id)) continue;
             AbstractResident entity = CivicPresence.live(level, sim, resident);
             if (entity != null && (!fit(entity, level, sim) || entity.resting() || entity.fleeing()
                     || entity.onCivicDuty() || ConstructionCrew.employs(level, entity)
@@ -99,8 +105,12 @@ final class CivicLabour {
             if (CivicPresence.nearPlayer(level, x, z)) continue;
             int targetX = target != null ? target.getX() : job.locked ? job.x : city.x;
             int targetZ = target != null ? target.getZ() : job.locked ? job.z : city.z;
-            double cost = shift == null ? Math.hypot(x - targetX, z - targetZ) : shift.score(resident, x, z, feet, false);
-            if (!Double.isFinite(cost)) continue;
+            double distance = Math.hypot(x - targetX, z - targetZ);
+            double cost = shift == null ? distance : shift.score(resident, x, z, feet, false);
+            if (!Double.isFinite(cost)) {
+                if (job.kind != CivicJob.Kind.FARM) continue;
+                cost = distance + 64; // 农务按真正可达的脚位复核班次。
+            }
             if (resident.job != vocation) cost += 12;
             if (job.failures > 0 && resident.id == job.lastWorker) cost += 64;
             if (cost < bestCost || (cost == bestCost && best != null && resident.id < best.id)) {
@@ -148,7 +158,18 @@ final class CivicLabour {
             default -> ResidentActivity.WORKING;
         };
         boolean usingTool = job.kind != CivicJob.Kind.FARM && job.stage != CivicJob.Stage.RETURNING;
-        resident.setCivicDestination(foot, activity, axe, usingTool);
+        var load = activity != ResidentActivity.CARRYING ? AbstractResident.Load.NONE : switch (job.kind) {
+            case FARM -> AbstractResident.Load.GRAIN;
+            case WOOD -> AbstractResident.Load.TIMBER;
+            case STONE -> AbstractResident.Load.STONE;
+            case ORE -> switch (job.item) {
+                case "IRON" -> AbstractResident.Load.IRON;
+                case "COAL" -> AbstractResident.Load.COAL;
+                case "DIAMOND" -> AbstractResident.Load.DIAMOND;
+                case null, default -> AbstractResident.Load.NONE;
+            };
+        };
+        resident.setCivicDestination(foot, activity, axe, usingTool, load);
     }
 
     static void release(AbstractResident resident) {

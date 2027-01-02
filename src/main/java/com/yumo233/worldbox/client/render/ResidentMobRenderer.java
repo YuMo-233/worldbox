@@ -84,6 +84,16 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
     }
 
     @Override
+    protected void scale(AbstractResident entity, PoseStack pose, float partial) {
+        super.scale(entity, pose, partial);
+        if (!ResidentWorkPose.isBlocked(entity)) {
+            // 模型坐标向下为正。腿向前折时按膝下投影下降，脚跟保留两像素厚度。
+            float sleep = entity.sleepWeight(entity.tickCount + partial);
+            if (sleep > 0) pose.translate(0, (1 - Math.cos(1.53 * sleep)) * 0.625, 0);
+        }
+    }
+
+    @Override
     public void render(AbstractResident entity, float yaw, float partial, PoseStack pose, MultiBufferSource buffers, int light) {
         model = profile.usesPlayerSkin() && ResidentSkin.forResident(entity.getOwnerUuid(), entity.getResidentId()).slim()
                 ? slim : regular;

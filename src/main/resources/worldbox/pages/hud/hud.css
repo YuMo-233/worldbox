@@ -2675,6 +2675,16 @@ body.wb-era-4 {
 .wb-ctl .wb-ctl-menu { padding: 3px; gap: 3px; background-color: var(--wb-color-bg-surface); }
 #eventlog { top: var(--wb-log-top, 38px); width: var(--wb-log-width, 176px); padding: 2px; border-radius: 5px; }
 #eventlog.wb-log-empty { width: 140px; }
+#eventlog.wb-log-alert { min-height: 56px; }
+#log-raid {
+    display: flex; flex: 0 0 auto; justify-content: center; align-items: center;
+    min-height: 24px; border-radius: 4px; cursor: pointer; white-space: nowrap;
+    font-size: 13px; font-weight: bold; color: var(--wb-color-accent-peach-ink);
+    background-color: var(--wb-color-accent-peach);
+}
+#log-raid.wb-hidden { display: none; }
+#log-raid:hover { background-color: var(--wb-color-accent-lemon); }
+#log-raid:focus { border: 2px solid var(--wb-color-accent-sky-ink); }
 #eventlog .wb-log-title { margin-right: 21px; }
 #eventlog .wb-log-chip { min-width: 26px; padding: 0 2px; margin-left: 3px; border-radius: 4px; }
 #eventlog .wb-log-more { min-width: 24px; min-height: 24px; font-size: 13px; }

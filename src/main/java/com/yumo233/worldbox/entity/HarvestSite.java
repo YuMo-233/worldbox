@@ -2,6 +2,7 @@ package com.yumo233.worldbox.entity;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -211,6 +212,30 @@ public final class HarvestSite {
                     int z = (int) column;
                     if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
                         candidates.add(new BlockPos(x, survey.naturalTop(x, z) + 1, z));
+                    }
+                }
+            }
+        }
+        return candidates;
+    }
+
+    /** 民生工单直接查已加载区块，避免远景树表的排队、漏记和旧位置影响派工。 */
+    static List<BlockPos> loadedTreeRoots(Survey survey, int minX, int minZ, int maxX, int maxZ) {
+        var candidates = new ArrayList<BlockPos>();
+        var cursor = new BlockPos.MutableBlockPos();
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                var chunk = survey.level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null || Arrays.stream(chunk.getSections())
+                        .noneMatch(section -> !section.hasOnlyAir() && section.maybeHas(HarvestSite::rawLog))) continue;
+                var pos = chunk.getPos();
+                for (int x = Math.max(minX, pos.getMinBlockX()); x <= Math.min(maxX, pos.getMaxBlockX()); x++) {
+                    for (int z = Math.max(minZ, pos.getMinBlockZ()); z <= Math.min(maxZ, pos.getMaxBlockZ()); z++) {
+                        int y = survey.naturalTop(x, z) + 1;
+                        BlockState trunk = chunk.getBlockState(cursor.set(x, y, z));
+                        if (rawLog(trunk) && trunk.getValue(RotatedPillarBlock.AXIS) == Direction.Axis.Y) {
+                            candidates.add(cursor.immutable());
+                        }
                     }
                 }
             }

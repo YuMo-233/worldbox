@@ -18,6 +18,9 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureRaid;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
@@ -122,6 +125,11 @@ public final class SimSyncService {
         void markSent(UUID id) {
             lastSentSignature.put(id, views.get(id).signature);
         }
+
+        void forgetPlayer(UUID id) {
+            lastSentSignature.remove(id);
+            views.remove(id);
+        }
     }
 
     static final class PlayerView {
@@ -190,8 +198,9 @@ public final class SimSyncService {
             List<SimSnapshot.CreatureInfo> creatures = !sameSimulation || creatureVersion != currentCreatureVersion
                     || creaturePositionVersion != currentCreaturePositionVersion
                     ? activeCreatureInfos(sim) : world.creatures();
-            world = assembled ? baseWorld(sim.snapshot(), phase, recents, residents, creatures)
-                    : world.withSamplesAndCountdown(residents, creatures, world.nextTickInMillis());
+            SimSnapshot.RaidInfo raid = activeRaidInfo(sim);
+            world = assembled ? baseWorld(sim.snapshot(), phase, recents, residents, creatures).withRaid(raid)
+                    : world.withSamplesAndCountdown(residents, creatures, world.nextTickInMillis(), raid);
             simulation = sim;
             generation = nearby.generation();
             eventCount = currentEventCount;
@@ -369,7 +378,7 @@ public final class SimSyncService {
                 ? List.of()
                 : activeResidentInfos(live, residentCenters(sandboxPlayers(server)));
         SimSnapshot world = baseWorld(view, GameService.state(server).phase().ordinal(),
-                godRecents(server), residents, activeCreatureInfos(live));
+                godRecents(server), residents, activeCreatureInfos(live)).withRaid(activeRaidInfo(live));
         City city = ownedSelectedCity(live, st, player == null ? null : player.getUUID());
         return personalize(world, st).withGodAllowed(player != null && GodPermissions.panelAllowed(server, player))
                 .withSelectedCityStock(cityStock(city));
@@ -408,6 +417,39 @@ public final class SimSyncService {
 
     private static List<String> godRecents(MinecraftServer server) {
         return GameSavedData.get(server).godRecents();
+    }
+
+    /** 按目标城挑出最近的存活强盗，独立于玩家位置和野兽快照名额。 */
+    private static SimSnapshot.RaidInfo activeRaidInfo(SimControl sim) {
+        CreatureRaid raid = sim == null ? null : sim.activeCreatureRaid();
+        if (raid == null) {
+            return null;
+        }
+        City city = sim.city(raid.targetCityId);
+        if (city == null) {
+            return null;
+        }
+        Creature lead = null;
+        if (!raid.mustering()) {
+            double nearest = Double.POSITIVE_INFINITY;
+            // 名册按编号升序，距离相等时优先编号小的成员。
+            for (Creature creature : sim.creatures().all()) {
+                if (creature.species != CreatureSpecies.BANDIT || creature.targetCityId != city.id
+                        || creature.isDead()) {
+                    continue;
+                }
+                double dx = creature.x - city.x;
+                double dz = creature.z - city.z;
+                double distance = dx * dx + dz * dz;
+                if (distance < nearest) {
+                    nearest = distance;
+                    lead = creature;
+                }
+            }
+        }
+        return new SimSnapshot.RaidInfo(raid.id, city.id, raid.startDay, raid.stage, raid.remaining,
+                lead == null ? 0 : lead.id, lead == null ? city.x : (float) lead.x,
+                lead == null ? city.z : (float) lead.z);
     }
 
     /**
@@ -677,8 +719,7 @@ public final class SimSyncService {
         }
         ServerState state = STATES.get(server);
         if (state != null) {
-            state.lastSentSignature.remove(serverPlayer.getUUID());
-            state.views.remove(serverPlayer.getUUID());
+            state.forgetPlayer(serverPlayer.getUUID());
         }
     }
 }

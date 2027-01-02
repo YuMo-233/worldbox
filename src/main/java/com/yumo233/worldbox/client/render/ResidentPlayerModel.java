@@ -26,12 +26,27 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         if (ResidentWorkPose.isBlocked(e)) return;
         float walk = Mth.clamp(speed, 0, 1);
         float clock = age + (e.getResidentId() & 31) * 4.7F;
+        float sleep = e.sleepWeight(age);
+        if (sleep > 0) {
+            doze(pose, sleep, clock);
+            return;
+        }
         float meal = envelope(e.mealAge(age), 28) * (1 - walk);
         float chew = Mth.sin(clock * 0.94F) * meal;
         float workAge = e.workAge(age);
         ResidentWorkPose work = ResidentWorkPose.NONE;
         if (workAge >= 0 && workAge < ResidentWorkPose.MAX_TICKS) {
-            work = ResidentWorkPose.forTask(e.getJob(), e.getMainHandItem());
+            work = task(e.workAction());
+            if (work == ResidentWorkPose.NONE) work = ResidentWorkPose.forTask(e.getJob(), e.getMainHandItem());
+        }
+        if (e.getActivity() == com.yumo233.worldbox.sim.ResidentActivity.FIGHTING) {
+            // 不覆盖原版真实出剑。未挥击时收臂护胸，随脚步前倾。
+            if (!e.swinging && !e.getMainHandItem().isEmpty()) {
+                ModelPart hand = e.getMainArm() == HumanoidArm.LEFT ? pose.leftArm : pose.rightArm;
+                hand.xRot = hand.xRot * 0.24F - 1.07F;
+                pose.body.xRot += 0.11F * walk;
+            }
+            return;
         }
         if (e.swinging && !work.active(workAge)) return;
 
@@ -43,11 +58,47 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         ModelPart main = left ? pose.leftArm : pose.rightArm;
         ModelPart off = left ? pose.rightArm : pose.leftArm;
         float side = left ? -1F : 1F;
+        if (e.getActivity() == com.yumo233.worldbox.sim.ResidentActivity.CARRYING) {
+            float rise = Mth.cos(stride * 1.3324F) * 0.05F * walk;
+            main.xRot = -1.14F + rise;
+            off.xRot = -1.09F + rise;
+            main.yRot = -side * 0.45F;
+            off.yRot = side * 0.45F;
+            pose.body.xRot += 0.12F;
+            pose.hat.copyFrom(pose.head);
+            return;
+        }
         main.xRot -= meal * 1.93F + chew * 0.07F;
         main.yRot -= side * 0.52F * meal;
         off.xRot -= 0.72F * meal;
         off.yRot += side * 0.30F * meal;
         work.apply(pose, main, off, side, workAge, walk, meal);
+        pose.hat.copyFrom(pose.head);
+    }
+
+    static ResidentWorkPose task(com.yumo233.worldbox.sim.ResidentActivity action) {
+        return switch (action) {
+            case FARMING -> ResidentWorkPose.FARM;
+            case MINING -> ResidentWorkPose.MINE;
+            case WOODCUTTING -> ResidentWorkPose.CHOP;
+            case BUILDING -> ResidentWorkPose.BUILD;
+            default -> ResidentWorkPose.NONE;
+        };
+    }
+
+    static void doze(HumanoidModel<?> pose, float weight, float clock) {
+        float breath = Mth.sin(clock * 0.13F);
+        pose.body.xRot = Mth.lerp(weight, pose.body.xRot, 0.14F + breath * 0.025F);
+        pose.head.xRot = Mth.lerp(weight, pose.head.xRot, 0.54F + breath * 0.035F);
+        pose.head.yRot *= 1F - weight;
+        pose.rightLeg.xRot = Mth.lerp(weight, pose.rightLeg.xRot, -1.53F);
+        pose.leftLeg.xRot = Mth.lerp(weight, pose.leftLeg.xRot, -1.53F);
+        pose.rightLeg.yRot += 0.24F * weight;
+        pose.leftLeg.yRot -= 0.24F * weight;
+        pose.rightArm.xRot = Mth.lerp(weight, pose.rightArm.xRot, -0.60F);
+        pose.leftArm.xRot = Mth.lerp(weight, pose.leftArm.xRot, -0.60F);
+        pose.rightArm.yRot -= 0.36F * weight;
+        pose.leftArm.yRot += 0.36F * weight;
         pose.hat.copyFrom(pose.head);
     }
 
