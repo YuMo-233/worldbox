@@ -140,6 +140,6 @@ record ArmyDirective(int armyId, int targetCityId, int targetPolityId, ArmyOrder
             return PendingOrders.Outcome.ok(unit + destination + "，预计约 " + days + " 天，尚未抵达");
         }
         return PendingOrders.Outcome.ok(unit + "已向城 #" + targetCityId + "「" + city.name + "」行军，约 "
-                + days + " 天后接敌。守军 " + city.troops + "，城墙 " + city.walls + " 级，尚未结算战果");
+                + days + " 天后接敌。守军 " + city.troops + "，尚未结算战果");
     }
 }

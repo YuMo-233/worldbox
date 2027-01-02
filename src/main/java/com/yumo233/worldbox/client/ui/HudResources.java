@@ -105,7 +105,7 @@ public final class HudResources {
             "player-food", "player-gather", "player-expand", "player-hunt",
             "player-war", "player-work", "player-research", "player-mine",
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
-            "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
+            "tech", "tier", "territory", "troops", "target", "crown", "ally",
             "grip", "caret-down", "caret-up",
             // Item 245：上帝面板 12 个能力图标（GodActionKind#iconName 生成同样的名字）
             "god-sculpt-raise", "god-sculpt-lower", "god-sculpt-flatten", "god-sculpt-undo",

@@ -128,10 +128,10 @@ final class PlayerToolService {
                     || option.startsWith("policy:") && CityPolicy.fromId(option.substring(7)) != null;
             case GATHER -> option.matches("(?:preview|start)(?::(?:wood|ore|stone|food|fish))?");
             case EXPAND -> option.equals("preview") || option.equals("start")
-                    || cityId > 0 && area == null && (option.equals("hold") || option.equals("resume"));
+                    || area == null && (option.equals("status") || option.equals("hold") || option.equals("resume"));
             case MINE -> option.equals("preview") || option.equals("start") || option.equals("status");
             case HUNT -> option.equals("start") || option.equals("fish") || option.equals("status") || option.equals("recall")
-                    || cityId > 0 && area == null && option.equals("sow_after");
+                    || cityId > 0 && area == null && (option.equals("sow_after") || option.equals("resume"));
             case WAR -> switch (option) {
                 case "start" -> cityId == 0 && (id > 0 || area != null);
                 case "betray" -> cityId == 0 && id > 0;
@@ -140,7 +140,10 @@ final class PlayerToolService {
                 default -> false;
             };
             case WORK -> option.equals("status") || id > 0 && (option.equals("stop") || option.equals("recall"))
-                    || id == 0 && (cityId > 0 || area != null) && (option.equals("stop_wood") || option.equals("stop_ore"));
+                    || id == 0 && (cityId > 0 || area != null) && switch (option) {
+                        case "stop_wood", "stop_ore", "resume_wood", "resume_ore" -> true;
+                        default -> false;
+                    };
             case RESEARCH -> option.equals("start") || option.equals("status");
         };
         if (!valid) throw new IllegalArgumentException("这个工具不支持该操作。");
@@ -339,10 +342,8 @@ final class PlayerToolService {
             case "status" -> Reply.success(FoodOrder.report(sim, city));
             case "fish" -> fish(level, sim, city, command.area());
             case "sow_after" -> Reply.from(HuntFollowUp.start(level, sim, city, "farm", false));
-            case "recall" -> {
-                if (sim.usesPhysicalFood()) sim.civic().manage(city).stopHunt = true;
-                yield Reply.success(FoodOrder.recall(sim, city));
-            }
+            case "recall" -> Reply.success(FoodOrder.stopHunting(sim, city));
+            case "resume" -> Reply.success(FoodOrder.resumeHunting(sim, city));
             default -> {
                 CivicArea site = command.area();
                 if (site != null && site.point() && site.x0() == city.x && site.z0() == city.z) site = null;
@@ -356,12 +357,16 @@ final class PlayerToolService {
     }
 
     private static Reply work(ServerLevel level, SimControl sim, int owner, City explicit, Command command) {
-        List<City> selected = explicit == null && command.area() == null ? List.of()
-                : selectedCities(sim, owner, explicit, command.area());
         boolean scoped = explicit != null || command.area() != null;
+        List<City> selected = scoped ? selectedCities(sim, owner, explicit, command.area())
+                : sim.cities().stream().filter(city -> owned(city, owner)).sorted(Comparator.comparingInt(city -> city.id)).toList();
         if (scoped && selected.isEmpty()) return Reply.refused("所选范围内没有本国城市。");
-        if (command.option().equals("stop_wood") || command.option().equals("stop_ore")) {
-            return stopResourceWork(level, sim, selected, command.option().equals("stop_ore"));
+        switch (command.option()) {
+            case "stop_wood" -> { return setResourceWorkPaused(level, sim, selected, CivicJob.Kind.WOOD, true); }
+            case "stop_ore" -> { return setResourceWorkPaused(level, sim, selected, CivicJob.Kind.ORE, true); }
+            case "resume_wood" -> { return setResourceWorkPaused(level, sim, selected, CivicJob.Kind.WOOD, false); }
+            case "resume_ore" -> { return setResourceWorkPaused(level, sim, selected, CivicJob.Kind.ORE, false); }
+            default -> { }
         }
         var jobs = sim.civic().jobs().stream().filter(job -> job.owner == owner && owned(sim.city(job.cityId), owner))
                 .filter(job -> !scoped || selected.stream().anyMatch(city -> city.id == job.cityId))
@@ -371,39 +376,55 @@ final class PlayerToolService {
         if (command.id() != 0 && jobs.isEmpty()) return Reply.refused("所选本国城市没有这张工单。");
         if (!command.readOnly()) {
             CivicJob job = jobs.getFirst();
-            return Reply.from(CivicWork.stopJob(level, sim, sim.city(job.cityId), job.id));
+            City city = sim.city(job.cityId);
+            var result = CivicWork.stopJob(level, sim, city, job.id);
+            if (!result.accepted()) return Reply.refused(result.message());
+            return Reply.success("「" + city.name + "」单张工单停工。" + TrialFacts.workOrderStatus(job)
+                    + "本城规则允许时，居民可以另派同类工单。" + TrialFacts.resourceWorkStatus(sim, city));
         }
         var lines = new ArrayList<String>();
         var active = new ArrayList<WorkItem>();
+        if (command.id() == 0) {
+            lines.add(TrialFacts.expansionStatus(sim, owner));
+            lines.add((scoped ? "所选范围内" : "全国") + "有 " + selected.size() + " 座本国城市。");
+            for (City city : selected) lines.add("「" + city.name + "」" + TrialFacts.resourceWorkStatus(sim, city));
+        }
+        if (jobs.isEmpty()) lines.add("没有已登记的工单。");
         for (CivicJob job : jobs) {
-            String label = sim.city(job.cityId).name + "：" + CivicWork.describe(job);
+            String label = "「" + sim.city(job.cityId).name + "」" + TrialFacts.workOrderStatus(job);
             lines.add(label);
-            if (job.active()) active.add(new WorkItem(job.id, label));
+            if (job.active() && !job.stopAfterDelivery) active.add(new WorkItem(job.id, label));
         }
         String summary = explicit != null && command.id() == 0 ? TrialFacts.query(level, sim, explicit, -1, -1, "work")
-                : lines.isEmpty() ? "没有已登记的采集工单。" : String.join("\n", lines);
+                : String.join("\n", lines);
         return new Reply(true, summary, "", active);
     }
 
-    private static Reply stopResourceWork(ServerLevel level, SimControl sim, List<City> selected, boolean ore) {
+    private static Reply setResourceWorkPaused(ServerLevel level, SimControl sim, List<City> selected, CivicJob.Kind kind, boolean paused) {
         if (!sim.usesPhysicalFood()) return Reply.refused("当前对局未启用实物采集工单。");
-        var kind = ore ? CivicJob.Kind.ORE : CivicJob.Kind.WOOD;
+        boolean ore = kind == CivicJob.Kind.ORE;
+        String restriction = ore ? "停采" : "停伐";
         var lines = new ArrayList<String>();
+        lines.add("已在所选 " + selected.size() + " 座城市" + (paused ? "执行" : "解除") + restriction + "禁令。"
+                + (paused ? "暂停自行派发该类工单，仍可手动派单。" : "符合条件时，居民可自行派出新工单。"));
         for (City city : selected) {
-            var town = sim.civic().manage(city);
-            if (ore) town.stopOre = true;
-            else town.stopWood = true;
-            lines.add(city.name + "：" + CivicWork.stop(level, sim, city, kind, false));
+            if (paused || TrialFacts.resourceWorkPaused(sim, city, kind)) {
+                var town = sim.civic().manage(city);
+                if (ore) town.stopOre = paused;
+                else town.stopWood = paused;
+            }
+            lines.add("「" + city.name + "」" + (paused ? CivicWork.stop(level, sim, city, kind, false) : TrialFacts.resourceWorkStatus(sim, city)));
+            var town = sim.civic().town(city.id);
+            if (!paused && ore && town != null && !town.industry) lines.add("「" + city.name + "」工业发展仍暂停。");
         }
         return Reply.success(String.join("\n", lines));
     }
 
     private static Reply expand(SimControl sim, int owner, City explicit, Command command, Previews previews, String token) {
+        if (command.option().equals("status")) return Reply.success(TrialFacts.expansionStatus(sim, owner));
         if (command.option().equals("hold") || command.option().equals("resume")) {
-            boolean hold = command.option().equals("hold");
-            sim.polity(owner).expansionPaused = hold;
-            return Reply.success(hold ? "已暂停全国派出新开拓队；在途开拓队继续行进。"
-                    : "已恢复全国开拓，符合派遣条件时才会出发。");
+            sim.polity(owner).expansionPaused = command.option().equals("hold");
+            return Reply.success(TrialFacts.expansionStatus(sim, owner));
         }
         if (command.readOnly()) {
             City city = cityFor(sim, owner, explicit, command.area());

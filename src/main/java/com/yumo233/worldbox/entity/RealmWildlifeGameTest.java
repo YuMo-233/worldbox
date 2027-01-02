@@ -27,8 +27,9 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class RealmWildlifeGameTest {
     private static final int SIZE = 512;
-    private static final int LOAD_TICKS = 12;
+    private static final int MAX_LOAD_TICKS = 1000;
     private static final int MAX_STEPS = 400;
+    private static final int TEST_TIMEOUT_TICKS = MAX_LOAD_TICKS + MAX_STEPS + 10;
     private static final int WALL_TICKS = 44;
     private static final int WALL_X = 8;
     private static final int LENGTH = 24;
@@ -37,17 +38,17 @@ public final class RealmWildlifeGameTest {
     // 实体在相邻服务器刻仍会移动，观察到伤害时给近身距离留少量余地。
     private static final double OBSERVED_MELEE_DISTANCE_SQ = 3.5 * 3.5;
 
-    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = 430)
+    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = TEST_TIMEOUT_TICKS)
     public static void sheep_flees_hunter_pursues_and_brings_food_home(GameTestHelper helper) {
         new Hunt(helper, 76, false).start();
     }
 
-    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = 430)
+    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = TEST_TIMEOUT_TICKS)
     public static void active_hunt_cannot_damage_real_prey_through_wall(GameTestHelper helper) {
         new Hunt(helper, 108, true).start();
     }
 
-    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = 430)
+    @GameTest(template = "empty", batch = "realm_wildlife", timeoutTicks = TEST_TIMEOUT_TICKS)
     public static void wolf_and_guard_only_exchange_real_hits_after_contact(GameTestHelper helper) {
         new Combat(helper, 140).start();
     }
@@ -57,9 +58,11 @@ public final class RealmWildlifeGameTest {
         final ServerLevel level;
         final SandboxSim sim = new SandboxSim(56L, SIZE);
         final BlockPos origin;
+        private final List<ChunkPos> arenaChunks = new ArrayList<>();
         private final List<ChunkPos> forced = new ArrayList<>();
         private final Map<BlockPos, BlockState> changed = new LinkedHashMap<>();
         private final List<Mob> bodies = new ArrayList<>();
+        private long preparedAt = -1;
         private boolean finished;
 
         Scene(GameTestHelper helper, int laneOffset) {
@@ -73,7 +76,9 @@ public final class RealmWildlifeGameTest {
                 BlockPos corner = origin.offset(LENGTH, 0, HALF_WIDTH);
                 for (int x = origin.getX() >> 4; x <= corner.getX() >> 4; x++) {
                     for (int z = (origin.getZ() - HALF_WIDTH) >> 4; z <= corner.getZ() >> 4; z++) {
-                        if (level.setChunkForced(x, z, true)) forced.add(new ChunkPos(x, z));
+                        ChunkPos chunk = new ChunkPos(x, z);
+                        arenaChunks.add(chunk);
+                        if (level.setChunkForced(x, z, true)) forced.add(chunk);
                         level.getChunk(x, z);
                     }
                 }
@@ -85,21 +90,30 @@ public final class RealmWildlifeGameTest {
         }
 
         private void tick() {
-            if (finished || helper.getTick() < LOAD_TICKS) return;
+            if (finished) return;
             try {
-                if (helper.getTick() == LOAD_TICKS) {
+                if (preparedAt < 0) {
+                    // 区块可读后还要等实体加载完成。混跑时这两步可能相隔很多刻。
+                    var pending = arenaChunks.stream().filter(chunk -> !level.isPositionEntityTicking(
+                            chunk.getMiddleBlockPosition(origin.getY()))).toList();
+                    if (!pending.isEmpty()) {
+                        helper.assertTrue(helper.getTick() < MAX_LOAD_TICKS, "原版实体区块未激活：" + pending);
+                        return;
+                    }
                     makeArena();
                     sim.setTrialFrontier(true);
                     sim.setSpeed(1);
                     prepare();
+                    preparedAt = helper.getTick();
                 } else {
-                    int elapsed = Math.toIntExact(helper.getTick() - LOAD_TICKS);
+                    int elapsed = Math.toIntExact(helper.getTick() - preparedAt);
                     sim.pollAdvance();
                     if (step(elapsed)) {
                         close();
                         helper.succeed();
                     } else {
-                        helper.assertTrue(elapsed < MAX_STEPS, "实体验收超时：" + progress());
+                        helper.assertTrue(elapsed < MAX_STEPS, "实体验收超时：" + progress() + "，实体运行刻数="
+                                + bodies.stream().map(body -> body.tickCount).toList());
                     }
                 }
             } catch (RuntimeException | AssertionError error) {
@@ -319,10 +333,7 @@ public final class RealmWildlifeGameTest {
         }
 
         @Override boolean step(int elapsed) {
-            // 真身由服务器自然 tick。仅把守兵的决策指向本用例的独立名册。
-            if (elapsed % ResidentBehaviourGoal.DECISION_INTERVAL_TICKS == 0) {
-                guard.behaviourGoal().decide(level, sim, level.getGameTime());
-            }
+            // 守兵对野兽的接敌不依赖全局名册，两具真身都由服务器自然 tick。
             if (elapsed <= WALL_TICKS) {
                 helper.assertTrue(!wolf.hasLineOfSight(guard) && guard.getHealth() == guardHealth
                                 && wolf.getHealth() == wolfHealth && wolfRecord.health == wolfHealth,
@@ -334,13 +345,19 @@ public final class RealmWildlifeGameTest {
                 return false;
             }
             if (guard.getHealth() < guardHealth) {
-                helper.assertTrue(guard.getLastHurtByMob() == wolf && inContact(), "守兵的伤害必须来自近身狼咬");
+                helper.assertTrue(wolfHit && guard.getLastHurtByMob() == wolf && inContact(),
+                        "狼应在受到守兵攻击后近身还击");
                 guardHit = true;
                 guardHealth = guard.getHealth();
             }
             if (wolf.getHealth() < wolfHealth) {
-                helper.assertTrue(guardHit && wolf.getLastHurtByMob() == guard && inContact(), "守兵实际受袭后才应近身还击");
-                helper.assertTrue(wolf.isAlive() && wolfRecord.health == wolf.getHealth(), "狼的伤势应同步到模拟名册");
+                helper.assertTrue(wolf.getLastHurtByMob() == guard && inContact(), "守兵应主动近身攻击来兽");
+                String wound = "，第 " + elapsed + " 刻，受击前=" + wolfHealth + "，真身=" + wolf.getHealth()
+                        + "，名册=" + wolfRecord.health + "，仍登记=" + (sim.creatureById(wolfRecord.id) == wolfRecord)
+                        + "，守兵=" + guard.getHealth() + "，狼已还击=" + guardHit;
+                helper.assertTrue(wolf.isAlive(), "狼应在守兵命中后存活以完成还击" + wound);
+                helper.assertTrue(sim.creatureById(wolfRecord.id) == wolfRecord
+                        && wolfRecord.health == wolf.getHealth(), "狼的伤势应同步到模拟名册" + wound);
                 wolfHit = true;
                 wolfHealth = wolf.getHealth();
             }
@@ -352,7 +369,8 @@ public final class RealmWildlifeGameTest {
         }
 
         @Override String progress() {
-            return "狼已咬中=" + guardHit + "，守兵已还击=" + wolfHit + "，距离=" + wolf.distanceTo(guard);
+            return "守兵已命中=" + wolfHit + "，狼已还击=" + guardHit + "，距离=" + wolf.distanceTo(guard)
+                    + "，守兵血量=" + guard.getHealth() + "，狼真身血量=" + wolf.getHealth() + "，名册血量=" + wolfRecord.health;
         }
     }
 }

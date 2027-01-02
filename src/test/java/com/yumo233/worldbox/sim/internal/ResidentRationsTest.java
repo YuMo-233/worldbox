@@ -10,6 +10,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimRules;
@@ -58,54 +60,124 @@ class ResidentRationsTest {
         var sim = new SandboxSim(41, 512, SimTerrain.allLand());
         int polity = sim.foundPolity("甲", 0xFF112233);
         int rival = sim.foundPolity("乙", 0xFF112244);
-        var needy = sim.city(sim.foundCityForce(polity, 100, 100, 3, "缺粮城"));
-        var donor = sim.city(sim.foundCityForce(polity, 200, 100, 8, "有粮城"));
+        var needy = sim.city(sim.foundCityForce(polity, 164, 100, 8, "缺粮城"));
+        var donor = sim.city(sim.foundCityForce(polity, 100, 100, 12, "有粮城"));
         var foreign = sim.city(sim.foundCityForce(rival, 300, 100, 8, "外国城"));
         sim.setTrialFrontier(true);
+        sim.setMarchSpeed(32);
+        sim.setCityPolicy(needy.id, CityPolicy.DEFEND);
         sim.state.day = 2;
         int keep = donor.population * SimRules.START_FOOD_DAYS;
+        int foreignStock = foreign.population * SimRules.START_FOOD_DAYS + 5;
+        int cargo = 8;
         needy.food = 0;
-        donor.food = keep + CivicFood.dailyNeed(donor) + 5;
-        foreign.food = keep + CivicFood.dailyNeed(foreign) + 5;
+        donor.food = keep + CivicFood.dailyNeed(donor) + cargo;
+        foreign.food = foreignStock + CivicFood.dailyNeed(foreign);
+        int need = CivicFood.dailyNeed(needy);
 
         sim.dayLedger.settleCities();
 
         assertEquals(keep, donor.food);
-        assertEquals(keep + 5, foreign.food);
-        assertEquals(5 - CivicFood.dailyNeed(needy), needy.food);
-        assertEquals(CivicFood.dailyNeed(needy), sim.residentsOf(needy.id).stream()
-                .filter(person -> !person.hungry(2)).count());
+        assertEquals(foreignStock, foreign.food);
+        assertEquals(-need, needy.food);
+        assertEquals(0, issuedRations(sim, needy));
+        var shipments = sim.diplomacy().grainShipments;
+        var load = shipments.snapshot().getFirst();
+        assertEquals(new GrainShipment(donor.id, polity, needy.id, polity, 100, 100, cargo, false, false), load);
+        assertEquals(1, shipments.snapshot().size());
+
+        sim.state.day = 3;
+        int donorAfterTravel = donor.food - CivicFood.dailyNeed(donor);
+        need = CivicFood.dailyNeed(needy);
+        sim.dayLedger.settleCities();
+
+        assertEquals(donorAfterTravel, donor.food);
+        assertEquals(-need, needy.food);
+        assertEquals(0, issuedRations(sim, needy));
+        assertEquals(List.of(load.moveTo(new SiteSelector.Point(132, 100), cargo, false)), shipments.snapshot());
+
+        sim.state.day = 4;
+        int donorAfterArrival = donor.food - CivicFood.dailyNeed(donor);
+        need = CivicFood.dailyNeed(needy);
+        sim.dayLedger.settleCities();
+
+        assertEquals(donorAfterArrival, donor.food);
+        assertEquals(cargo - need, needy.food);
+        assertTrue(shipments.snapshot().isEmpty());
+        assertRationsIssuedOnce(sim, needy, need);
     }
 
     @Test
     void alliedEmergencyFoodIsPaidAndIssuedBeforeFamineOnlyOnce() {
         var sim = new SandboxSim(41, 512, SimTerrain.allLand());
+        sim.setSettleMinDistance(40);
         int player = sim.foundPolity("甲", 0xFF112233);
         int recipient = sim.foundPolity("乙", 0xFF112244);
         int secondDonor = sim.foundPolity("丙", 0xFF112255);
-        var donor = sim.city(sim.foundCityForce(player, 100, 100, 8, "玩家粮仓"));
-        var needy = sim.city(sim.foundCityForce(recipient, 200, 100, 3, "缺粮城"));
-        var backup = sim.city(sim.foundCityForce(secondDonor, 300, 100, 8, "友军粮仓"));
+        var donor = sim.city(sim.foundCityForce(player, 100, 100, 12, "玩家粮仓"));
+        var needy = sim.city(sim.foundCityForce(recipient, 164, 100, 8, "缺粮城"));
+        var backup = sim.city(sim.foundCityForce(secondDonor, 300, 100, 12, "友军粮仓"));
         sim.bindPlayerPolity("00000000-0000-0000-0000-000000000001", player);
         sim.setStance(player, recipient, Stance.ALLIANCE);
         sim.setStance(secondDonor, recipient, Stance.ALLIANCE);
         sim.setTrialFrontier(true);
+        sim.setMarchSpeed(32);
+        sim.setCityPolicy(needy.id, CityPolicy.DEFEND);
         sim.state.day = 2;
         int keep = donor.population * 2 * SimRules.START_FOOD_DAYS;
+        int cargo = donor.population;
         int need = CivicFood.dailyNeed(needy);
-        donor.food = keep + CivicFood.dailyNeed(donor) + need;
-        backup.food = keep + CivicFood.dailyNeed(backup) + need;
+        donor.food = keep + CivicFood.dailyNeed(donor) + cargo;
+        backup.food = keep + 3 * CivicFood.dailyNeed(backup) + cargo;
         needy.food = 0;
+        var shipments = sim.diplomacy().grainShipments;
+        assertTrue(shipments.canDispatch(sim, backup, needy));
 
+        int backupAfterDispatch = backup.food - CivicFood.dailyNeed(backup);
         sim.dayLedger.settleCities();
         sim.updateAiDiplomacy();
 
         assertEquals(keep, donor.food);
-        assertEquals(keep + need, backup.food);
-        assertEquals(0, needy.food);
-        assertEquals(3, needy.population);
-        assertEquals(need, sim.residentsOf(needy.id).stream().filter(person -> !person.hungry(2)).count());
-        assertEquals(need, sim.diplomacy().memory().between(player, recipient).aidSent().food());
+        assertEquals(backupAfterDispatch, backup.food);
+        assertEquals(-need, needy.food);
+        assertEquals(0, issuedRations(sim, needy));
+        var load = new GrainShipment(donor.id, player, needy.id, recipient, 100, 100, cargo, false, false);
+        assertEquals(List.of(load), shipments.snapshot());
+        assertEquals(-1, sim.diplomacy().memory().between(player, recipient).aidSent().day());
+
+        sim.state.day = 3;
+        int donorAfterTravel = donor.food - CivicFood.dailyNeed(donor);
+        int backupAfterTravel = backup.food - CivicFood.dailyNeed(backup);
+        need = CivicFood.dailyNeed(needy);
+        sim.dayLedger.settleCities();
+        sim.updateAiDiplomacy();
+
+        assertEquals(donorAfterTravel, donor.food);
+        assertEquals(backupAfterTravel, backup.food);
+        assertEquals(-need, needy.food);
+        assertEquals(0, issuedRations(sim, needy));
+        assertEquals(List.of(load.moveTo(new SiteSelector.Point(132, 100), cargo, false)), shipments.snapshot());
+        assertEquals(-1, sim.diplomacy().memory().between(player, recipient).aidSent().day());
+
+        sim.state.day = 4;
+        int beforeArrival = needy.population;
+        int donorAfterArrival = donor.food - CivicFood.dailyNeed(donor);
+        int backupAfterArrival = backup.food - CivicFood.dailyNeed(backup);
+        need = CivicFood.dailyNeed(needy);
+        sim.dayLedger.settleCities();
+        sim.updateAiDiplomacy();
+
+        assertEquals(donorAfterArrival, donor.food);
+        assertEquals(backupAfterArrival, backup.food);
+        assertEquals(cargo - need, needy.food);
+        assertEquals(beforeArrival, needy.population);
+        assertTrue(shipments.snapshot().isEmpty());
+        assertEquals(new DiplomaticMemory.Aid(4, cargo),
+                sim.diplomacy().memory().between(player, recipient).aidSent());
+        assertEquals(-1, sim.diplomacy().memory().between(secondDonor, recipient).aidSent().day());
+        assertEquals(1, sim.recentEvents(20).stream()
+                .filter(event -> DiplomaticMemory.KEY_RELIEF.equals(event.messageKey())).count());
+        assertRationsIssuedOnce(sim, needy, need);
     }
 
     @Test
@@ -167,6 +239,19 @@ class ResidentRationsTest {
         ResidentMealCodec.restore(sim, bytes);
         assertTrue(person.eatRation(sim.day()));
         assertFalse(person.eatRation(sim.day()));
+    }
+
+    private static long issuedRations(SandboxSim sim, City city) {
+        return sim.residentsOf(city.id).stream().filter(person -> person.lastRationDay() == sim.day()).count();
+    }
+
+    private static void assertRationsIssuedOnce(SandboxSim sim, City city, int need) {
+        var roster = sim.residentsOf(city.id);
+        assertEquals(need, issuedRations(sim, city));
+        assertEquals(need, roster.stream().filter(person -> person.mealState().lastMealDay() == sim.day()).count());
+        var meals = roster.stream().map(Resident::mealState).toList();
+        ResidentRations.distribute(roster, sim.day(), need, city.food, id -> false);
+        assertEquals(meals, roster.stream().map(Resident::mealState).toList());
     }
 
     private static Resident resident(int id) {

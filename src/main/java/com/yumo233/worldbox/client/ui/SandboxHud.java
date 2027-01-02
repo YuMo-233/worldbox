@@ -244,7 +244,7 @@ public final class SandboxHud implements LayeredDraw.Layer {
                 lines.add("人口: " + city.population() + "  粮食: " + city.food());
                 lines.add("兵力: " + city.troops() + "  幸福: " + city.happiness());
                 lines.add("科技: " + city.tech() + "  等级: " + city.tier());
-                lines.add("城墙: " + city.walls() + "  疆域半径: " + city.territoryRadius());
+                lines.add("疆域半径: " + city.territoryRadius());
                 lines.add("坐标: " + city.x() + ", " + city.z());
             }
         } else if (kind == SimSnapshot.SELECT_ARMY) {

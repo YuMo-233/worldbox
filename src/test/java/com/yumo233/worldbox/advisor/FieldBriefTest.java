@@ -109,7 +109,8 @@ class FieldBriefTest {
         assertTrue(ours.contains("军队 #12"));
         assertTrue(ours.contains("距城 13 格，按当前速度约 4 天抵达"));
         assertTrue(ours.contains("来军共 16 兵"));
-        assertTrue(ours.contains("驻军 5，城墙 2 级"));
+        assertTrue(ours.contains("驻军 5，城策为"));
+        assertFalse(ours.contains("城墙"));
         assertTrue(ours.contains("可考虑切到守城"));
         assertTrue(ours.endsWith(DATE));
 

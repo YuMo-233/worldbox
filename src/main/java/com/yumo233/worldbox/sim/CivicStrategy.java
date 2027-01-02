@@ -26,6 +26,10 @@ public final class CivicStrategy {
             return urgentFood() || conserve || relief ? MAX_FARM_JOBS : 3;
         }
 
+        public boolean needsExpansion(double dailyFarmYield) {
+            return dailyFarmYield < 1.25 * dailyNeed;
+        }
+
         /**
          * 先找可执行的第一步。补种和开田都指向以后收粮，现有煤铁配成一批才能供研究。
          * 较远的步骤留到下一轮用实际现场和库存重算。

@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.ResidentNames;
+import com.yumo233.worldbox.sim.internal.ResidentSociety;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 /** 持久身份和亲缘随居民迁移，年龄与职业按模拟日、城级派生。 */
 public final class Resident {
@@ -20,6 +21,7 @@ public final class Resident {
     public final ResidentAppearance appearance;
     public int parentA, parentB;
     public long lastBirthDay = -1L;
+    public long socialCode;
     private long lastRationDay = -1L;
     private long lastMealDay = -1L;
     public static final int CHILD_DAYS = 18;
@@ -60,14 +62,36 @@ public final class Resident {
     public boolean hungry(long day) { return daysWithoutMeal(day) >= 2; }
 
     public boolean childAt(long day) {
-        return parentA > 0 && day - bornDay < CHILD_DAYS;
+        return ageAt(day) < CHILD_DAYS;
+    }
+
+    /** 创城与旧档中的成年人按身份错开年龄，后代从实际生日记龄。 */
+    public int ageAt(long day) {
+        long elapsed = day <= bornDay ? 0 : day - bornDay;
+        int offset = parentA == 0 && parentB == 0 ? CHILD_DAYS + Math.floorMod(lifeSeed, 72) : 0;
+        return elapsed < 0 ? Integer.MAX_VALUE : (int) Math.min(elapsed, Integer.MAX_VALUE - offset) + offset;
+    }
+
+    public int lifespanDays() {
+        return 640 + Math.floorMod(lifeSeed >>> 8, 257);
+    }
+
+    public boolean canParentAt(long day) {
+        int age = ageAt(day);
+        return hazardHealth > 0 && age >= CHILD_DAYS && age < lifespanDays() * 3 / 4
+                && (lastBirthDay < 0 || day - lastBirthDay >= temperament().birthInterval());
+    }
+
+    /** 发型与性格取自同一位亲本，让已故亲本的性格仍可从旧存档恢复。 */
+    public ResidentTemperament temperament() {
+        return ResidentTemperament.fromFamily(appearance.hairStyle());
     }
 
     public void assignJob(long day, int tier) {
         job = childAt(day) ? ResidentJob.CHILD : switch (duty) {
             case SOLDIER -> ResidentJob.WARRIOR;
             case LEADER, KING -> ResidentJob.NONE;
-            case CITIZEN -> ResidentJob.vocation(id, tier);
+            case CITIZEN -> ResidentSociety.vocation(this, tier);
         };
     }
 
@@ -77,13 +101,15 @@ public final class Resident {
         moved.parentA = parentA;
         moved.parentB = parentB;
         moved.lastBirthDay = lastBirthDay;
+        moved.socialCode = socialCode;
         moved.job = job;
         moved.restoreMealState(mealState());
         return moved;
     }
 
-    /** 出生那天的 {@link SandboxSim#day()}。旧档补齐的人取 {@code day - (序号 % 20)}。 */
+    /** 出生那天的 {@link SandboxSim#day()}。没有亲缘记录时另按身份派生初始成年年龄。 */
     public final long bornDay;
+    private final int lifeSeed;
 
     /** 环境危害用的模拟血量（Item 435）；新居民满血，日结按规则扣。 */
     public float hazardHealth = SimHazardRules.RESIDENT_ENV_HEALTH;
@@ -98,7 +124,15 @@ public final class Resident {
         this.name = name == null ? "" : name;
         this.duty = duty == null ? ResidentDuty.CITIZEN : duty;
         this.bornDay = bornDay;
+        this.lifeSeed = lifeSeed(id, bornDay);
         this.appearance = java.util.Objects.requireNonNull(appearance);
+    }
+
+    private static int lifeSeed(int id, long bornDay) {
+        int value = id * 0x9e3779b9 ^ Long.hashCode(bornDay);
+        value = (value ^ value >>> 16) * 0x7feb352d;
+        value = (value ^ value >>> 15) * 0x846ca68b;
+        return value ^ value >>> 16;
     }
 
     /** 诊断命令用的一行：{@code #12 王芳 生于第34天}。 */

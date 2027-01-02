@@ -100,7 +100,8 @@ public final class TrialFacts {
         String preview = "开拓预览。由「" + plan.cityName() + "」前往（" + landing.x() + "，" + landing.z()
                 + "），预计迁出 " + plan.migrants() + " 名居民、携粮 " + plan.food() + " 份，"
                 + "有 " + plan.escort() + " 名护卫随队，母城留守 " + plan.garrisonLeft() + " 人，"
-                + "陆路 " + plan.steps() + " 格。派遣时需重新核实条件，抵达后须通过落点安全检查才能建城。";
+                + (plan.bySea() ? "陆海路线 " : "陆路 ") + plan.steps()
+                + " 格。派遣时需重新核实条件，抵达后须通过落点安全检查才能建城。";
         return prepare ? landing.x() + "," + landing.z() + "\n" + preview : colonyCosts(city) + preview;
     }
 
@@ -221,6 +222,8 @@ public final class TrialFacts {
         var book = sim.civic();
         List<String> lines = new ArrayList<>();
         lines.add(city.name + "存粮 " + city.food + " 份，日耗 " + CivicFood.dailyNeed(city) + " 份。");
+        lines.add(resourceWorkStatus(sim, city));
+        lines.add(expansionPermit(sim, city.polityId));
         var waiting = book.sites.waiting(city.id);
         if (waiting != null && waiting.owner == city.polityId) {
             String action = "harvest".equals(waiting.action) ? "收割" : "播种";
@@ -240,6 +243,7 @@ public final class TrialFacts {
         var jobs = book.jobs().stream().filter(j -> j.cityId == city.id && j.owner == city.polityId).toList();
         var active = jobs.stream().filter(CivicJob::active)
                 .sorted(Comparator.comparing((CivicJob j) -> !j.hasCargo())
+                        .thenComparing(j -> !j.stopAfterDelivery)
                         .thenComparing(j -> j.kind != CivicJob.Kind.FARM)
                         .thenComparing(j -> j.automatic)
                         .thenComparing(Comparator.comparingInt((CivicJob j) -> j.id).reversed()))
@@ -257,7 +261,11 @@ public final class TrialFacts {
             String issue = mining == null ? mine.issue : mining.reason;
             if (!issue.isBlank() && !issue.startsWith("#")) lines.add(issue);
         }
-        active.stream().limit(JOB_LIMIT).forEach(j -> lines.add(CivicWork.describe(j)));
+        active.stream().limit(JOB_LIMIT).forEach(j -> lines.add(workOrderStatus(j)));
+        jobs.stream().filter(j -> !j.active() && (j.stopAfterDelivery
+                        || j.stage == CivicJob.Stage.CANCELLED && j.reason.equals("已依令停止。")))
+                .max(Comparator.comparingInt(j -> j.id))
+                .ifPresent(j -> lines.add("最近停工的工单 " + workOrderStatus(j)));
         if (!hunting) {
             long hunters = sim.residentsOf(city.id).stream().filter(resident ->
                     sim.nearby().residentActivity(city, resident) == ResidentActivity.HUNTING).count();
@@ -265,13 +273,44 @@ public final class TrialFacts {
         }
         lines.add("库存木材 " + city.wood + "、石料 " + city.stone + "、煤 " + city.coal
                 + "、铁 " + city.iron + "、钻石 " + city.diamond + "。");
-        jobs.stream().filter(j -> !j.active() && !j.automatic).max(Comparator.comparingInt(j -> j.id))
+        jobs.stream().filter(j -> !j.active() && !j.automatic && !j.stopAfterDelivery
+                        && !(j.stage == CivicJob.Stage.CANCELLED && j.reason.equals("已依令停止。")))
+                .max(Comparator.comparingInt(j -> j.id))
                 .ifPresent(j -> lines.add("最近登记且已结束的手动工单 " + CivicWork.describe(j)));
         if (ownTown) {
             if (town.conserve) lines.add("本城正在保粮。");
             if (town.stopHunt) lines.add("本城正在执行停猎安排。");
         }
         return workReceipt(lines);
+    }
+
+    public static String resourceWorkStatus(SimControl sim, City city) {
+        return "本城禁令。停伐" + (resourceWorkPaused(sim, city, CivicJob.Kind.WOOD) ? "生效" : "未启用")
+                + "，停采" + (resourceWorkPaused(sim, city, CivicJob.Kind.ORE) ? "生效" : "未启用") + "。";
+    }
+
+    public static boolean resourceWorkPaused(SimControl sim, City city, CivicJob.Kind kind) {
+        var town = sim.civic().town(city.id);
+        if (town == null || town.owner != city.polityId) return false;
+        return switch (kind) {
+            case WOOD -> town.stopWood;
+            case ORE -> town.stopOre;
+            default -> false;
+        };
+    }
+
+    public static String expansionStatus(SimControl sim, int owner) {
+        return expansionPermit(sim, owner) + (sim.polity(owner).expansionPaused
+                ? "在途开拓队继续行进。" : "符合条件才会派出新队。");
+    }
+
+    private static String expansionPermit(SimControl sim, int owner) {
+        return sim.polity(owner).expansionPaused ? "全国开拓已暂停。" : "全国开拓已放行。";
+    }
+
+    public static String workOrderStatus(CivicJob job) {
+        String status = CivicWork.describe(job);
+        return job.active() && job.stopAfterDelivery ? status + "交仓后结束本单。" : status;
     }
 
     private static String mineStatus(CivicSites.Mine mine, CivicJob mining) {

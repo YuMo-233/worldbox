@@ -1,20 +1,36 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.internal.ResidentPlacement;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 /** 单局、仅服务端。近景由原版实体报告脚下位置，日结只给方向，不再挪动同一个身体。 */
 public final class NearbyActors {
     private static final double RESIDENT_RETURN_STEP = 2;
+    private static final double FAR_WALK_PER_SCAN = 2.5;
 
     private final TrialLifeState life;
     private final Map<Integer, Body> residents = new HashMap<>();
     private final Map<Integer, Body> creatures = new HashMap<>();
     private final Map<Integer, Double> reach = new HashMap<>();
+    private final Map<Integer, ResidencePlan> residencePlans = new HashMap<>();
+    private final Map<Resident, RoutinePosition> routinePositions = new HashMap<>();
+    private SimControl routineSim;
+    private long daylight;
     private long generation;
     private long residentSampleVersion;
     private long creaturePositionVersion;
+
+    private record ResidencePlan(CityLayout.Plan plan, double reach) {}
+
+    private record RoutinePosition(SimControl.Point home, SimControl.Point work, double workFraction, boolean homeTime) {
+        SimControl.Point sample() {
+            return new SimControl.Point(home.x() + (work.x() - home.x()) * workFraction,
+                    home.z() + (work.z() - home.z()) * workFraction);
+        }
+    }
 
     public NearbyActors() { this(null); }
 
@@ -58,6 +74,9 @@ public final class NearbyActors {
         residents.clear();
         creatures.clear();
         reach.clear();
+        residencePlans.clear();
+        routinePositions.clear();
+        routineSim = null;
     }
 
     public boolean trackResident(Resident resident, City city, int entityId, double x, double z, float yaw) {
@@ -129,8 +148,9 @@ public final class NearbyActors {
     }
 
     public double residentReach(City city) {
-        Double radius = reach.get(city.id);
-        return radius == null ? ResidentPlacement.MAX_OFFSET : radius;
+        var plan = residencePlans.get(city.id);
+        double base = plan == null ? ResidentPlacement.MAX_OFFSET : plan.reach();
+        return Math.max(base, reach.getOrDefault(city.id, 0.0));
     }
 
     public boolean hasResident(int id) {
@@ -146,16 +166,20 @@ public final class NearbyActors {
         var journey = refuge(city);
         if (journey != null) return ResidentPlacement.x(city.id, resident.id, journey.currentX() + 0.5, city.territoryRadius());
         Body body = residents.get(resident.id);
-        return body != null && body.source == resident ? body.x
-                : ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius());
+        if (body != null && body.source == resident) return body.x;
+        var routine = routinePosition(city, resident);
+        return routine == null ? ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius())
+                : routine.sample().x();
     }
 
     public double residentZ(City city, Resident resident) {
         var journey = refuge(city);
         if (journey != null) return ResidentPlacement.z(city.id, resident.id, journey.currentZ() + 0.5, city.territoryRadius());
         Body body = residents.get(resident.id);
-        return body != null && body.source == resident ? body.z
-                : ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
+        if (body != null && body.source == resident) return body.z;
+        var routine = routinePosition(city, resident);
+        return routine == null ? ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius())
+                : routine.sample().z();
     }
 
     /** 只在原地交接时沿用脚底高度。移动过的远景居民须重新找地面。 */
@@ -181,8 +205,16 @@ public final class NearbyActors {
     public ResidentActivity residentActivity(City city, Resident resident) {
         if (refuge(city) != null) return ResidentActivity.GOING_HOME;
         Body body = residents.get(resident.id);
-        if (body == null || body.source != resident || city == null) return ResidentActivity.RESTING;
-        if (body.owner != 0 || body.itinerary) return body.residentActivity;
+        if (city == null) return ResidentActivity.RESTING;
+        if (body == null || body.source != resident) {
+            var routine = routinePosition(city, resident);
+            if (routine == null || resident.job == ResidentJob.CHILD || routine.workFraction() == 0) {
+                return ResidentActivity.RESTING;
+            }
+            if (routine.workFraction() == 1) return ResidentActivity.WORKING;
+            return routine.homeTime() ? ResidentActivity.GOING_HOME : ResidentActivity.SEEKING_WORK;
+        }
+        if (body.owner != 0 || body.itinerary || routineSim != null) return body.residentActivity;
         return distanceToResidentAnchor(city, resident, body) > RESIDENT_RETURN_STEP
                 ? ResidentActivity.GOING_HOME : ResidentActivity.RESTING;
     }
@@ -201,7 +233,88 @@ public final class NearbyActors {
                 ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius()) - body.z);
     }
 
-    /** 离场后的居民每模拟日最多走两格回家。暂停时从任何视角看都停在离场位置。 */
+    /** 有实体世界时按其同一时钟接续步行，保留归还的脚位直到远景真的移动。 */
+    public void updateResidentRoutines(SimControl sim, long dayTime, IntFunction<CityLayout.Plan> plans) {
+        boolean running = sim.speed() > 0;
+        boolean changed = routineSim != sim || running;
+        routineSim = sim;
+        if (changed) daylight = dayTime;
+        changed |= residencePlans.keySet().removeIf(id -> sim.city(id) == null);
+        for (City city : sim.cities()) {
+            var plan = plans.apply(city.id);
+            var previous = residencePlans.get(city.id);
+            if (previous != null && plan == previous.plan()) continue;
+            double radius = Math.max(ResidentPlacement.MAX_OFFSET, city.territoryRadius() * 0.45);
+            if (plan != null) {
+                for (var house : plan.houses()) {
+                    radius = Math.max(radius, Math.hypot(house.doorX() - city.x, house.doorZ() - city.z) + 6);
+                }
+                for (var farm : plan.farmSlots()) {
+                    radius = Math.max(radius, Math.hypot(farm.minX() + farm.width() / 2.0 - city.x,
+                            farm.minZ() - 1.5 - city.z));
+                }
+            }
+            residencePlans.put(city.id, new ResidencePlan(plan, radius));
+            changed = true;
+        }
+        if (changed) routinePositions.clear();
+        if (running) {
+            residents.values().removeIf(body -> {
+                Resident resident = (Resident) body.source;
+                City city = sim.city(resident.cityId);
+                if (city == null || body.owner != 0 || body.itinerary || sim.resident(resident.id) != resident
+                        || refuge(city) != null || hasCivicWork(sim, city, resident)) return false;
+                return walkRoutine(city, resident, body);
+            });
+        }
+        if (changed) invalidateResidentSample();
+    }
+
+    private RoutinePosition routinePosition(City city, Resident resident) {
+        if (routineSim == null) return null;
+        return routinePositions.computeIfAbsent(resident, person -> {
+            int id = person.id;
+            var plans = residencePlans.get(city.id);
+            var plan = plans == null ? null : plans.plan();
+            var home = ResidentRoutine.address(routineSim, city, id, plan).yard();
+            boolean child = resident.job == ResidentJob.CHILD;
+            var work = child ? home : ResidentRoutine.workplace(routineSim, city, resident.job, id, plan);
+            return new RoutinePosition(home, work, child ? 0 : ResidentRoutine.atWork(routineSim, daylight, id),
+                    ResidentRoutine.homeTime(routineSim, daylight, id));
+        });
+    }
+
+    private boolean walkRoutine(City city, Resident resident, Body body) {
+        var routine = routinePosition(city, resident);
+        if (routine.homeTime() && body.residentActivity == ResidentActivity.SLEEPING) return false;
+        boolean homebound = routine.homeTime() || resident.job == ResidentJob.CHILD;
+        var target = homebound ? routine.home() : routine.work();
+        double dx = target.x() - body.x, dz = target.z() - body.z;
+        double distance = Math.hypot(dx, dz);
+        if (distance > 0) {
+            double step = Math.min(1, FAR_WALK_PER_SCAN / distance);
+            body.feet = Double.NaN;
+            body.x += dx * step;
+            body.z += dz * step;
+            body.yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            expand(city, body);
+        }
+        if (distance <= FAR_WALK_PER_SCAN) {
+            body.residentActivity = homebound ? ResidentActivity.RESTING : ResidentActivity.WORKING;
+            return !Double.isFinite(body.feet) && (homebound ? routine.workFraction() == 0 : routine.workFraction() == 1);
+        } else {
+            body.residentActivity = homebound ? ResidentActivity.GOING_HOME : ResidentActivity.SEEKING_WORK;
+        }
+        return false;
+    }
+
+    private static boolean hasCivicWork(SimControl sim, City city, Resident resident) {
+        var cargo = sim.civic().huntCargo(city.id);
+        return sim.civic().worker(resident.id) != null
+                || cargo != null && cargo.owner() == city.polityId && cargo.worker() == resident.id;
+    }
+
+    /** 模拟日推进清理过期近景所有权。独立模拟沿用原有回程规则。 */
     public void advance(SimControl sim) {
         if (residents.isEmpty() && creatures.isEmpty() && reach.isEmpty()) return;
         reach.clear();
@@ -209,9 +322,7 @@ public final class NearbyActors {
             Resident r = (Resident) body.source;
             City city = sim.city(r.cityId);
             if (city == null || sim.resident(r.id) != r) return true;
-            var cargo = sim.civic().huntCargo(city.id);
-            boolean carryingHunt = cargo != null && cargo.owner() == city.polityId && cargo.worker() == r.id;
-            if (body.owner == 0 && !body.itinerary && sim.civic().worker(r.id) == null && !carryingHunt) {
+            if (routineSim == null && body.owner == 0 && !body.itinerary && !hasCivicWork(sim, city, r)) {
                 double dx = ResidentPlacement.x(city.id, r.id, city.x, city.territoryRadius()) - body.x;
                 double dz = ResidentPlacement.z(city.id, r.id, city.z, city.territoryRadius()) - body.z;
                 double distance = Math.hypot(dx, dz);

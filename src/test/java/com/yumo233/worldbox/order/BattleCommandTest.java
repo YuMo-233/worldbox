@@ -49,9 +49,16 @@ class BattleCommandTest {
         var threats = text.lines().filter(s -> s.startsWith("敌方动向")).toList();
         assertEquals(4, threats.size(), text);
         assertTrue(threats.getFirst().contains("#5 兵力 20"), text);
-        assertTrue(threats.getFirst().contains("来军共 67 兵，守军 37，城墙 2"), text);
+        assertTrue(threats.getFirst().contains("来军共 67 兵，守军 37"), text);
+        assertFalse(threats.getFirst().contains("城墙"), text);
         assertTrue(threats.get(1).contains("#4 兵力 12"), text);
         assertEquals(1, threats.stream().filter(s -> s.contains("来军共")).count());
+    }
+
+    @Test
+    void attackEstimateUsesGarrisonEvenWithLegacyWallCount() {
+        SimSnapshot snapshot = battle(0, List.of(), List.of());
+        assertEquals(37, OrderInterpreter.requiredTroops(snapshot.city(1)));
     }
 
     @Test

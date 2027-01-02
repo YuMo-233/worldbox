@@ -23,8 +23,15 @@ final class CivicLabour {
     @Nullable
     static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job,
                                    @Nullable BlockPos target, Set<Integer> excluded) {
+        return choose(level, sim, city, job, target, excluded, null);
+    }
+
+    @Nullable
+    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                   @Nullable BlockPos target, Set<Integer> excluded, @Nullable CivicShift shift) {
         if (job.cityId != city.id || job.owner != city.polityId) return null;
-        ResidentJob vocation = vocation(job);
+        ResidentJob vocation = CivicShift.vocation(job);
+        var feet = new BlockPos(job.footX, job.footY, job.footZ);
         double x = city.x + 0.5;
         double z = city.z + 0.5;
         if (target != null) {
@@ -48,11 +55,12 @@ final class CivicLabour {
             if (CivicPresence.find(level, resident.getResidentId()) != resident
                     || !CivicPresence.nearPlayer(level, resident.getX(), resident.getZ())) continue;
             var person = sim.resident(resident.getResidentId());
-            if (person == null || person.cityId != city.id || person.duty != ResidentDuty.CITIZEN
-                    || person.childAt(sim.day())) continue;
+            if (!eligible(sim, city, person)) continue;
             var behaviour = resident.behaviourGoal();
             if (behaviour == null || !behaviour.canAcceptCivicWork() || !fit(resident, level, sim)) continue;
-            double cost = Math.sqrt(resident.distanceToSqr(x, resident.getY(), z));
+            double cost = shift == null ? Math.sqrt(resident.distanceToSqr(x, resident.getY(), z))
+                    : shift.score(person, resident.getX(), resident.getZ(), feet, true);
+            if (!Double.isFinite(cost)) continue;
             if (person.job != vocation) cost += 12;
             if (resident.hasSimTarget()) cost += 20;
             if (job.failures > 0 && job.lastWorker == person.id) cost += 64;
@@ -68,8 +76,15 @@ final class CivicLabour {
     @Nullable
     static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job,
                                      @Nullable BlockPos target, Set<Integer> excluded) {
+        return chooseFromRoster(level, sim, city, job, target, excluded, null);
+    }
+
+    @Nullable
+    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                     @Nullable BlockPos target, Set<Integer> excluded, @Nullable CivicShift shift) {
         if (job.cityId != city.id || job.owner != city.polityId) return null;
-        ResidentJob vocation = vocation(job);
+        ResidentJob vocation = CivicShift.vocation(job);
+        var feet = new BlockPos(job.footX, job.footY, job.footZ);
         Resident best = null;
         double bestCost = Double.POSITIVE_INFINITY;
         for (Resident resident : sim.residentsOf(city.id)) {
@@ -84,7 +99,8 @@ final class CivicLabour {
             if (CivicPresence.nearPlayer(level, x, z)) continue;
             int targetX = target != null ? target.getX() : job.locked ? job.x : city.x;
             int targetZ = target != null ? target.getZ() : job.locked ? job.z : city.z;
-            double cost = Math.hypot(x - targetX, z - targetZ);
+            double cost = shift == null ? Math.hypot(x - targetX, z - targetZ) : shift.score(resident, x, z, feet, false);
+            if (!Double.isFinite(cost)) continue;
             if (resident.job != vocation) cost += 12;
             if (job.failures > 0 && resident.id == job.lastWorker) cost += 64;
             if (cost < bestCost || (cost == bestCost && best != null && resident.id < best.id)) {
@@ -99,14 +115,6 @@ final class CivicLabour {
         return resident != null && resident.cityId == city.id && resident.duty == ResidentDuty.CITIZEN
                 && resident.hazardHealth > 0 && !resident.childAt(sim.day()) && resident.job != ResidentJob.CHILD
                 && resident.job != ResidentJob.WARRIOR;
-    }
-
-    private static ResidentJob vocation(CivicJob job) {
-        return switch (job.kind) {
-            case WOOD -> ResidentJob.WOODCUTTER;
-            case ORE, STONE -> ResidentJob.MINER;
-            case FARM -> ResidentJob.FARMER;
-        };
     }
 
     static boolean fit(AbstractResident resident) {

@@ -14,6 +14,26 @@ import com.yumo233.worldbox.sim.SiteResources;
 class EconomyFoodCollapseTest {
 
     @Test
+    void lastResidentPaysPhysicalRationsAndKeepsTheLegacyFormulaOutsideTrial() {
+        SandboxSim sim = isolatedSim(0.60d, SiteResources.NONE);
+        int polity = sim.foundPolity("测试国", 0xFF552211);
+        City city = sim.city(sim.foundCityForce(polity, 128, 128, 1, "测试城"));
+        int resident = sim.residentsOf(city.id).getFirst().id;
+        city.food = 1;
+
+        sim.updateCityDaily(city);
+        assertEquals(1, city.food);
+
+        sim.setTrialFrontier(true);
+        sim.updateCityDaily(city);
+        assertEquals(0, city.food);
+        sim.updateCityDaily(city);
+        assertEquals(-1, city.food);
+        assertEquals(1, city.population);
+        assertEquals(resident, sim.residentsOf(city.id).getFirst().id);
+    }
+
+    @Test
     void dryMountainDeclinesEvenWithDefendAndFoodTechnology() {
         SandboxSim sim = isolatedSim(0.60d, SiteResources.NONE);
         City city = town(sim, 128, CityPolicy.DEFEND, 15);

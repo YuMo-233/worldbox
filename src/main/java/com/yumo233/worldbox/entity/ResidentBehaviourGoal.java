@@ -1,12 +1,19 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.HashSet;
+
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityMaterial;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
+import com.yumo233.worldbox.sim.ResidentRoutine;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.Stance;
@@ -16,9 +23,11 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 
@@ -159,39 +168,37 @@ public class ResidentBehaviourGoal extends Goal {
 
     void decide(ServerLevel level, @Nullable SimControl sim, long nowTick) {
         LivingEntity threat = nearestThreat(level, sim);
+        City home = sim == null ? null : sim.city(resident.getCityId());
+        boolean guard = defense.isGuard();
+        LivingEntity attacker = guard
+                ? defense.emergency(level, other -> hostile(other, sim, home))
+                : defense.recentAttacker(resident, other -> hostile(other, sim, home));
+        if (attacker != null) threat = attacker;
         boolean danger = threat != null || resident.hurtTime > 0;
         if (danger && sim != null && sim.speed() > 0 && sim.usesPhysicalFood()) {
             FoodOrder.advanceCargo(level, sim, resident, false);
         }
-        City home = sim == null ? null : sim.city(resident.getCityId());
-        boolean guard = defense.isGuard();
-        if (guard && threat != null) {
-            LivingEntity attacker = defense.emergency(level, other -> threatens(other, sim, home));
-            if (attacker != null) {
-                stopMeal();
-                resident.interruptConstruction();
-                resident.clearCivicDestination();
-                if (resident.isSleeping()) resident.stopSleeping();
-                current = null;
-                work = null;
-                travelling = false;
-                escapeTarget = null;
-                nextEscapeSearch = 0;
-                defense.advance(attacker, nowTick, true);
-                return;
-            }
+        if (guard && threat != null && defense.canEngage(threat)) {
+            stopMeal();
+            resident.interruptConstruction();
+            resident.clearCivicDestination();
+            if (resident.isSleeping()) resident.stopSleeping();
+            current = null;
+            work = null;
+            travelling = false;
+            escapeTarget = null;
+            nextEscapeSearch = 0;
+            defense.advance(threat, nowTick, true);
+            return;
         }
         if (danger) {
-            if (guard) defense.disengage();
+            defense.stopPursuit();
             retreat(level, threat, sim, nowTick);
-            if (!guard && escapeTarget == null && defense.canDefend()) {
-                LivingEntity attacker = defense.recentAttacker(resident, other -> threatens(other, sim, home));
-                if (attacker != null && defense.canLandHit(attacker)) {
-                    defense.advance(attacker, nowTick, false);
-                    return;
-                }
+            if (!headingToEscape() && attacker != null && defense.canDefend() && defense.canLandHit(attacker)) {
+                defense.advance(attacker, nowTick, false);
+            } else {
+                defense.disengage();
             }
-            defense.disengage();
             return;
         }
         defense.disengage();
@@ -227,6 +234,8 @@ public class ResidentBehaviourGoal extends Goal {
         } else if (ConstructionCrew.stepAside(level, resident)) {
             if (!hasOrderedHunt()) work = null;
             travelling = true;
+            return;
+        } else if (!fighting && !hasOrderedHunt() && advanceHomeRoutine(level, sim, home, nowTick)) {
             return;
         } else if (work != null) {
             boolean canContinue = !resident.isSleeping() && !resident.isPassenger()
@@ -266,6 +275,22 @@ public class ResidentBehaviourGoal extends Goal {
                 || !person.hungry(sim.day()) || FoodOrder.busyHunter(sim, person.id)) {
             stopMeal();
             return false;
+        }
+        // 当日口粮已经从城仓扣除。有住所的居民夜里随家人用餐，久饿或无门可进仍找领粮点。
+        if (sim.usesPhysicalFood() && person.hasRation(sim.day())
+                && ResidentRoutine.homeTime(sim, level.getDayTime(), person.id)) {
+            var address = ResidentRoutine.address(sim, city, person.id, CityBuilder.planOf(level.getServer(), city.id));
+            if (ResidentWorksites.homeDoorPresent(level, address)) {
+                if (address.equals(nightAddress) && atHomeFoot() && ResidentWorksites.usableHomeFoot(level, homeFoot)) {
+                    stopMeal();
+                    if (person.eatRation(sim.day())) resident.gesture(true);
+                    return false;
+                }
+                if (person.daysWithoutMeal(sim.day()) < 3) {
+                    stopMeal();
+                    return false;
+                }
+            }
         }
         if (meal != null) {
             if (now <= meal.deadline() && meal.available(level, sim, city, person)) {
@@ -335,8 +360,7 @@ public class ResidentBehaviourGoal extends Goal {
                 inCombat, hasUncancellableTask, sleeping, shocked);
     }
 
-    /** 选择行为与逃跑方向共用同一位威胁来源。 */
-    private boolean threatens(LivingEntity other, @Nullable SimControl sim, @Nullable City home) {
+    private boolean hostile(LivingEntity other, @Nullable SimControl sim, @Nullable City home) {
         if (other == resident || !other.isAlive()) return false;
         if (other instanceof AbstractResident visitor) {
             if (sim == null || home == null || visitor.getCityId() == home.id) return false;
@@ -349,6 +373,19 @@ public class ResidentBehaviourGoal extends Goal {
         }
         return VanillaThreats.isThreat(other);
     }
+
+    /** 原版敌对生物在锁定本城居民后，才作为需要接敌的威胁。 */
+    private boolean threatens(LivingEntity other, @Nullable SimControl sim, @Nullable City home) {
+        if (!hostile(other, sim, home)) return false;
+        if (other instanceof CreatureEntity) return true;
+        if (other instanceof AbstractResident visitor) {
+            return visitor.getDuty() == ResidentDuty.SOLDIER && !visitor.isChildResident();
+        }
+        return other instanceof Mob mob && mob.getTarget() instanceof AbstractResident target
+                && target.isAlive() && (target == resident
+                        || resident.getCityId() > 0 && target.getCityId() == resident.getCityId());
+    }
+
     private void execute(ServerLevel level, SimControl.Behaviour behaviour, @Nullable SimControl sim,
                          long nowTick, SimControl.BehaviourRandom random) {
         City city = sim == null ? null : sim.city(this.resident.getCityId());
@@ -371,12 +408,22 @@ public class ResidentBehaviourGoal extends Goal {
             case SEEK_WORK -> {
                 if (city != null) {
                     ResidentJob job = resident.getJob();
+                    if (job == ResidentJob.CHILD) return;
                     if (ResidentWork.hasWork(job)) {
                         var lookout = job == ResidentJob.HUNTER ? station(huntingGround(city)) : null;
                         work = ResidentWork.start(level, resident, sim, city, lookout, nowTick, random);
-                    } else {
-                        var station = station(sim.workAnchor(city));
-                        goTo(station.x(), station.z(), WALK_SPEED, ResidentActivity.SEEKING_WORK);
+                    }
+                    if (work == null) {
+                        var plan = CityBuilder.planOf(level.getServer(), city.id);
+                        var anchor = ResidentRoutine.workplace(sim, city, job, resident.getResidentId(), plan);
+                        boolean plaza = plan != null && (job == ResidentJob.COOK || job == ResidentJob.MAGE);
+                        BlockPos feet = station(level, anchor, city, plaza ? plan : null);
+                        if (feet != null) {
+                            resident.setGroundDestination(feet, ResidentActivity.SEEKING_WORK);
+                            travelling = resident.hasSimTask();
+                        } else if (!plaza && resident.distanceToSqr(anchor.x(), resident.getY(), anchor.z()) > 144) {
+                            goTo(anchor.x(), anchor.z(), WALK_SPEED, ResidentActivity.SEEKING_WORK);
+                        }
                     }
                 }
             }
@@ -392,20 +439,94 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     private SimControl.Point home(SimControl sim, City city) {
-        var plan = com.yumo233.worldbox.build.CityBuilder.planOf(resident.level().getServer(), city.id);
+        return ResidentRoutine.address(sim, city, resident.getResidentId(),
+                CityBuilder.planOf(resident.level().getServer(), city.id)).yard();
+    }
+
+    private boolean nightRoutine;
+    private ResidentRoutine.Address nightAddress;
+    private BlockPos homeFoot;
+    private long nextHomeReview;
+
+    private boolean advanceHomeRoutine(ServerLevel level, @Nullable SimControl sim, @Nullable City city, long now) {
+        if (sim == null || city == null || sim.relocating(city.id)
+                || !resident.represents(sim.resident(resident.getResidentId()))) {
+            if (nightRoutine && current == SimControl.Behaviour.GO_HOME) resident.clearSimDestination();
+            nightRoutine = false;
+            nightAddress = null;
+            homeFoot = null;
+            return false;
+        }
+        if (resident.isSleeping() || resident.isPassenger()) return false;
         int id = resident.getResidentId();
-        if (resident.getJob() == ResidentJob.CHILD) {
-            var child = sim.resident(id);
-            if (child != null) {
-                var parent = sim.resident(child.parentA);
-                if (parent == null || parent.cityId != city.id) parent = sim.resident(child.parentB);
-                if (parent != null && parent.cityId == city.id) id = parent.id;
+        if (!ResidentRoutine.homeTime(sim, level.getDayTime(), id)) {
+            if (!nightRoutine) return false;
+            nightRoutine = false;
+            nightAddress = null;
+            homeFoot = null;
+            resident.clearSimDestination();
+            current = resident.getJob() == ResidentJob.CHILD
+                    ? SimControl.Behaviour.WANDER : SimControl.Behaviour.SEEK_WORK;
+            execute(level, current, sim, now, new SimControl.BehaviourRandom(sim.seed(), id, decisionSeq++));
+            return true;
+        }
+        if (!nightRoutine || current != SimControl.Behaviour.GO_HOME) {
+            nightRoutine = true;
+            current = SimControl.Behaviour.GO_HOME;
+            work = null;
+            travelling = false;
+            nightAddress = null;
+            homeFoot = null;
+            nextHomeReview = now;
+            resident.clearSimDestination();
+        }
+        if (now < nextHomeReview) return true;
+        nextHomeReview = now + 40;
+        var address = ResidentRoutine.address(sim, city, id, CityBuilder.planOf(level.getServer(), city.id));
+        if (!address.equals(nightAddress)) {
+            nightAddress = address;
+            homeFoot = null;
+            resident.clearSimDestination();
+        }
+        if (homeFoot != null) {
+            if (!ResidentWorksites.homeDoorPresent(level, address)
+                    || !ResidentWorksites.usableHomeFoot(level, homeFoot)) {
+                homeFoot = null;
+                resident.clearSimDestination();
+            } else if (atHomeFoot()) {
+                if (resident.hasSimTask()) resident.clearSimDestination();
+                return true;
+            } else if (resident.hasSimTask() && resident.simTargetX() == homeFoot.getX() + 0.5
+                    && resident.simTargetZ() == homeFoot.getZ() + 0.5
+                    && ResidentWorksites.availableHomeFoot(level, resident, homeFoot)) {
+                return true;
+            } else {
+                homeFoot = null;
+                resident.clearSimDestination();
             }
         }
-        var house = ConstructionCrew.homeOf(plan, id);
-        if (house == null) return sim.residentHomeAnchor(city, id);
-        return new SimControl.Point(house.doorX() + 0.5 + house.doorFacing().getStepX() * 2,
-                house.doorZ() + 0.5 + house.doorFacing().getStepZ() * 2);
+        // 先走到门外附近，再为室内精确脚点寻路。
+        if (address.house() != null && resident.distanceToSqr(
+                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 12 * 12) {
+            homeFoot = ResidentWorksites.homeInterior(level, resident, address);
+        }
+        if (homeFoot != null) {
+            resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
+        } else if (resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 1
+                && !resident.hasSimTask()) {
+            goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
+        }
+        return true;
+    }
+
+    private boolean atHomeFoot() {
+        return homeFoot != null && Math.abs(resident.getY() - homeFoot.getY()) <= 0.75
+                && resident.distanceToSqr(homeFoot.getX() + 0.5, resident.getY(), homeFoot.getZ() + 0.5) <= 0.42 * 0.42;
+    }
+
+    boolean restingAtHome() {
+        return nightRoutine && current == SimControl.Behaviour.GO_HOME && atHomeFoot()
+                && meal == null && !resident.hasSimTask() && !resident.onSiteDuty() && !resident.onCivicDuty();
     }
 
     private ResidentWork.HuntReceipt returningHunt;
@@ -452,7 +573,11 @@ public class ResidentBehaviourGoal extends Goal {
     boolean tracking(ResidentWork order) { return work == order && resident.isAlive() && !resident.isRemoved(); }
 
     boolean canOrderHunt(ServerLevel level, SimControl sim) {
-        return !hasOrderedHunt() && resident.canWorkConstruction() && !resident.onSiteDuty() && !resident.isNoAi()
+        return canOrderHunt(level, sim, false);
+    }
+
+    boolean canOrderHunt(ServerLevel level, SimControl sim, boolean reassigningHunt) {
+        return !hasOrderedHunt() && resident.canWorkConstruction(reassigningHunt) && !resident.onSiteDuty() && !resident.isNoAi()
                 && nearestThreat(level, sim) == null;
     }
 
@@ -496,6 +621,37 @@ public class ResidentBehaviourGoal extends Goal {
         int slot = Math.floorMod(residentId * 17L, 49);
         return new SimControl.Point(Math.floor(center.x()) + slot % 7 - 2.5,
                 Math.floor(center.z()) + slot / 7 - 2.5);
+    }
+
+    @Nullable
+    private BlockPos station(ServerLevel level, SimControl.Point center, City city, @Nullable CityLayout.Plan plaza) {
+        var targets = new HashSet<BlockPos>();
+        int id = resident.getResidentId();
+        int half = plaza == null ? 0 : CityLayout.plazaHalf(plaza.tier());
+        var palette = plaza == null ? null : CityMaterial.of(plaza.tier());
+        for (int i = 0; i < 8; i++) {
+            var spot = i == 0 ? center : workStation(center, id + i - 1);
+            int x = (int) Math.floor(spot.x());
+            int z = (int) Math.floor(spot.z());
+            if (plaza != null && Math.max(Math.abs(x - city.x), Math.abs(z - city.z)) > half) continue;
+            var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk == null) continue;
+            int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1;
+            BlockPos feet = new BlockPos(x, y, z);
+            if (!ResidentWorksites.standable(level, feet)) continue;
+            var ground = chunk.getBlockState(feet.below());
+            if (ground.getBlock() instanceof StairBlock) continue;
+            if (plaza != null && (plaza.at(x, y - 1, z) != ground
+                    || ground != palette.road() && ground != palette.plazaAccent())) continue;
+            var body = resident.getBoundingBox().move(x + 0.5 - resident.getX(), y - resident.getY(),
+                    z + 0.5 - resident.getZ());
+            if (!level.noCollision(resident, body) || !level.getEntities(resident, body.inflate(0.13, 0, 0.13),
+                    other -> other instanceof LivingEntity && other.isAlive()).isEmpty()) continue;
+            targets.add(feet);
+        }
+        if (targets.isEmpty()) return null;
+        var path = resident.getNavigation().createPath(targets, 0);
+        return path != null && path.canReach() && targets.contains(path.getTarget()) ? path.getTarget() : null;
     }
 
     /** 先停下眼前的任务。只有可达、远离威胁的路线才交给原版导航。 */
@@ -603,9 +759,9 @@ public class ResidentBehaviourGoal extends Goal {
         City home = sim == null ? null : sim.city(resident.getCityId());
         AABB box = this.resident.getBoundingBox().inflate(THREAT_RADIUS);
         LivingEntity best = null;
-        double bestSq = THREAT_RADIUS * THREAT_RADIUS;
+        double bestSq = Double.POSITIVE_INFINITY;
         for (LivingEntity threat : level.getEntitiesOfClass(LivingEntity.class, box,
-                other -> threatens(other, sim, home))) {
+                other -> threatens(other, sim, home) && defense.canEngage(other))) {
             double d = this.resident.distanceToSqr(threat);
             if (d < bestSq || d == bestSq && (best == null || threat.getId() < best.getId())) {
                 bestSq = d;
@@ -621,6 +777,7 @@ public class ResidentBehaviourGoal extends Goal {
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
         if (current == SimControl.Behaviour.FLEE || defense.hasOpponent() || work != null || seekingMeal() || resident.resting()
+                || nightRoutine
                 || resident.hasSimTask() || resident.isSleeping()
                 || CivicLabour.assigned(resident) || !resident.getNavigation().isDone()) return;
         if (this.brain.shouldTurn(nowTick, random)) {
@@ -658,7 +815,8 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     boolean canAcceptCivicWork() {
-        return current != SimControl.Behaviour.FLEE && !defense.hasOpponent() && work == null && !seekingMeal();
+        return current != SimControl.Behaviour.FLEE && !defense.hasOpponent() && work == null
+                && !seekingMeal() && !restingAtHome();
     }
 
     /** 当前行为（诊断 / 测试用）。 */

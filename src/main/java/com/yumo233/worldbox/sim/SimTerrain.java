@@ -14,6 +14,31 @@ public interface SimTerrain {
     /** 这个格子能盖城吗（不在水里、坡度 &lt; 3 格、在棋盘内）。棋盘外返回 {@code false}。 */
     boolean isSettleable(int x, int z);
 
+    /** 船只可驶过的水面。无水域信息的地形保持陆路规则。 */
+    default boolean isNavigableWater(int x, int z) {
+        return false;
+    }
+
+    /** 刚写完一列地形，记录实际顶高并刷新地表材质。返回顶高是否变化。 */
+    default boolean refreshColumn(int x, int z, int topSolid) {
+        return false;
+    }
+
+    /** 地表方块变化时，按当前地形顶高重新采样材质。 */
+    default boolean refreshSurface(int x, int z) {
+        return false;
+    }
+
+    /** 这个方块是否位于模拟地形表面。 */
+    default boolean isSurfaceAt(int x, int z, int y) {
+        return false;
+    }
+
+    /** 地形表面之上的脚高；未提供可靠高度时返回 NaN。 */
+    default double surfaceFeet(int x, int z) {
+        return Double.NaN;
+    }
+
     /**
      * 这个格子的基础肥力，用于粮产、人口承载和幸福上限。
      */

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Item 372 判据：tier1/tier4 两城铺满 + 四张图结构合格 + 像素可证 tier4 更大、城墙非方框。"""
+"""Item 372 判据：tier1/tier4 两城铺满，四张图结构合格，像素显示 tier4 城区更大。"""
 import json
 import os
 import re
@@ -34,9 +34,10 @@ for tag in ('tier1', 'tier4'):
     check(g.get('total', 0) > 0 and g.get('placed') == g.get('total'),
           '%s 建城铺满：已铺 %s/%s' % (tag, g.get('placed'), g.get('total')))
     check(g.get('road', 0) >= 0.99, '%s 路网显示率 %.3f ≥ 0.99' % (tag, g.get('road', 0)))
-    check(g.get('wall', 0) >= 0.99, '%s 城墙显示率 %.3f ≥ 0.99' % (tag, g.get('wall', 0)))
     check(g.get('house', 0) >= 0.99, '%s 房屋显示率 %.3f ≥ 0.99' % (tag, g.get('house', 0)))
-    check(g.get('target_road', 0) > 0, '%s 规划路网格数 目标道路=%s > 0' % (tag, g.get('target_road')))
+    check(g.get('target_road', 0) >= 0.999 and g.get('target_house', 0) >= 0.999,
+          '%s 道路与房屋铺满：目标道路=%s 目标房屋=%s'
+          % (tag, g.get('target_road'), g.get('target_house')))
     info = c.get('build_info_line') or ''
     print('%s build_info: %s' % (tag, info))
     mh = re.search(r'房 (\d+)/(\d+) 栋', info)
@@ -69,7 +70,7 @@ for name, min_nonblack, min_lum, min_bytes in expect:
           '%s 平均亮度 %s ≥ %.0f' % (name, s.get('mean_lum'), min_lum))
     check(s.get('color_buckets', 0) >= 24, '%s 色彩桶 %s ≥ 24' % (name, s.get('color_buckets')))
 
-# 像素级对照：同机位同比例尺下 tier4 城必须明显比 tier1 大，且城墙轮廓不是方框
+# 同机位同比例尺比较两城城区的大小、中心占用与外缘分布。
 s1 = (shots.get('city-plan-tier1-overview.png') or {}).get('shape') or {}
 s4 = (shots.get('city-plan-tier4-overview.png') or {}).get('shape') or {}
 print('shape tier1: %s' % json.dumps(s1, ensure_ascii=False))

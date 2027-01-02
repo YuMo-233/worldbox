@@ -9,6 +9,8 @@ import java.util.List;
 /**
  * 城市路网规划结果（纯数据，不含任何 Minecraft 类型）。
  * 由 {@link CityPlanner} 产出，{@code CityLayout} 只负责照它摆方块。
+ * {@code innerRadius} 是已用住宅、广场和街道的半径。围墙和 WFC 字段保留旧数据接口，
+ * 在新规划结果中分别为空或零。
  */
 public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, int population,
                        int plazaHalf, int innerRadius, int wallRadius, int wallRings,
@@ -26,7 +28,7 @@ public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, in
     public static final int FACE_SOUTH = 2;
     public static final int FACE_WEST = 3;
 
-    /** 分区种类：生活区（住宅宅基地）、农田、公共广场、宫城/市政厅、城墙线。 */
+    /** 分区种类：生活区（住宅宅基地）、农田、公共广场、市政设施。 */
     public static final int ZONE_RESIDENTIAL = 1;
     public static final int ZONE_FARM = 2;
     public static final int ZONE_PLAZA = 3;

@@ -321,6 +321,7 @@ public final class SculptService {
             if (budgeted && blocksThisCall > 0 && blocksThisCall + count > limit) break;
             // 必须在读撤销快照之前检查，否则 getBlockState 本身就会同步拉区块。
             if (budgeted && count > 0 && !CityBuilder.ensureWriteArea(sandbox, change.x >> 4, change.z >> 4)) break;
+            boolean changed = false;
             if (!queued.undo()) {
                 // 正着改：升就往上填，降就把上面挖掉（挖掉的方块状态存下来给撤销还原）。
                 if (change.newTop > change.oldTop) {
@@ -332,7 +333,7 @@ public final class SculptService {
                         removed[y - change.oldTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
                     }
                     for (int y = change.oldTop + 1; y <= change.newTop; y++) {
-                        set(sandbox, pos, change.x, y, change.z, material);
+                        changed |= set(sandbox, pos, change.x, y, change.z, material);
                         blocksThisCall++;
                     }
                     change.removed = removed;
@@ -342,19 +343,18 @@ public final class SculptService {
                         removed[y - change.newTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
                     }
                     for (int y = change.newTop + 1; y <= change.oldTop; y++) {
-                        set(sandbox, pos, change.x, y, change.z, Blocks.AIR.defaultBlockState());
+                        changed |= set(sandbox, pos, change.x, y, change.z, Blocks.AIR.defaultBlockState());
                         blocksThisCall++;
                     }
                     change.removed = removed;
                 }
-                putOverride(state, change.x, change.z, change.newTop);
             } else {
                 // 撤销：升过的清掉，降过的把当时挖掉的状态放回去。
                 if (change.newTop > change.oldTop) {
                     BlockState[] removed = change.removed;
                     for (int y = change.oldTop + 1; y <= change.newTop; y++) {
                         BlockState restore = removed == null ? null : removed[y - change.oldTop - 1];
-                        set(sandbox, pos, change.x, y, change.z,
+                        changed |= set(sandbox, pos, change.x, y, change.z,
                                 restore == null ? Blocks.AIR.defaultBlockState() : restore);
                         blocksThisCall++;
                     }
@@ -365,11 +365,15 @@ public final class SculptService {
                         if (restore == null) {
                             restore = surfaceState(change.x, change.z, change.oldTop, seaLevel);
                         }
-                        set(sandbox, pos, change.x, y, change.z, restore);
+                        changed |= set(sandbox, pos, change.x, y, change.z, restore);
                         blocksThisCall++;
                     }
                 }
-                putOverride(state, change.x, change.z, change.oldTop);
+            }
+            if (changed) {
+                int actualTop = topSolidBelow(sandbox, change.x, change.z, Math.max(change.oldTop, change.newTop));
+                putOverride(state, change.x, change.z, actualTop);
+                SimHost.refreshTerrainColumn(sandbox, change.x, change.z, actualTop);
             }
             state.queue.poll();
             columnsThisCall++;
@@ -424,13 +428,25 @@ public final class SculptService {
         putOverride(state(server), x, z, top);
     }
 
-    private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
+    private static boolean set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
                             int x, int y, int z, BlockState state) {
         pos.set(x, y, z);
-        if (sandbox.getBlockState(pos) == state) return;
-        if (!sandbox.setBlock(pos, state, SET_FLAGS)) {
-            WorldBoxMod.LOGGER.debug("[worldbox] sculpt setBlock 没生效：{},{},{}", x, y, z);
+        if (sandbox.getBlockState(pos) == state) return false;
+        if (sandbox.setBlock(pos, state, SET_FLAGS)) return true;
+        WorldBoxMod.LOGGER.debug("[worldbox] sculpt setBlock 没生效：{},{},{}", x, y, z);
+        return false;
+    }
+
+    /** 从已改写段找实际地面，忽略上方未参与地形改写的屋顶和树冠。 */
+    static int topSolidBelow(ServerLevel sandbox, int x, int z, int from) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = from; y >= GodTools.minSurfaceY() - 8; y--) {
+            BlockState state = sandbox.getBlockState(pos.set(x, y, z));
+            if (!state.isAir() && !state.liquid() && !state.canBeReplaced()) {
+                return y;
+            }
         }
+        return -1;
     }
 
     /** 地表材质：按高度图色号挑，和远处网格一个颜色口径。 */

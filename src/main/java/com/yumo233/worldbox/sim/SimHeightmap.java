@@ -35,6 +35,11 @@ public interface SimHeightmap {
         return color == 2 || color == 3;
     }
 
+    /** 采样已被写入的列，世界适配器可在指定顶高读取实际地表。 */
+    default TerrainColumnPatch sampleColumn(int x, int z, int topSolid) {
+        return new TerrainColumnPatch(topSolid, colorAt(x, z), hasGrassSurface(x, z), false);
+    }
+
     /** 指定列地表覆盖 id；没有覆盖段时恒返回 {@code 0}。 */
     int overrideAt(int x, int z);
 

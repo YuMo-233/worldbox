@@ -38,7 +38,7 @@ final class HazardService {
     /** 只用于聚落与队伍选址。居民脚下的伤害仍由 hazardAt 判定。 */
     SimHazardRules.Kind settlementHazard(int x, int z) {
         var probe = config.hazardProbe();
-        if (probe == null || !sim.usesPhysicalFood()) return hazardAt(x, z);
+        if (probe == null) return SimHazardRules.Kind.SAFE;
         var kind = probe.settlementHazardAt(x, z);
         return kind == null ? SimHazardRules.Kind.SAFE : kind;
     }
@@ -70,14 +70,15 @@ final class HazardService {
                 if (damage <= 0.0f && !kind.lethal()) {
                     continue;
                 }
-                resident.hazardHealth -= damage;
+                resident.hazardHealth = kind.lethal() ? 0.0f : Math.max(0.0f, resident.hazardHealth - damage);
                 if (!kind.lethal() && resident.hazardHealth > 0.0f) {
                     continue;
                 }
-                if (this.sim.removeResident(resident.id) == null) {
+                Resident removed = this.sim.removeResident(resident.id);
+                if (removed == null) {
                     continue;
                 }
-                if (resident.duty == ResidentDuty.SOLDIER) {
+                if (removed.duty == ResidentDuty.SOLDIER) {
                     city.troops = Math.max(0, city.troops - 1);
                 }
                 this.sim.emit(SimEventKind.ENVIRONMENT_HAZARD, city.polityId, 0, bx, bz,

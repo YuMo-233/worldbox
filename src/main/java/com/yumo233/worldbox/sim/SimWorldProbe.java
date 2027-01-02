@@ -28,4 +28,14 @@ public interface SimWorldProbe {
     default int surfaceY(int blockX, int blockZ) {
         return 0;
     }
+
+    /** 地表脚高。真实世界缺少可靠地形时返回 NaN。 */
+    default double contactFeet(int x, int z) {
+        return surfaceY(x, z) + 1.0;
+    }
+
+    /** 两个世界坐标之间没有遮挡。无世界的平面模拟保持畅通。 */
+    default boolean clearContactLine(double x, double y, double z, double targetX, double targetY, double targetZ) {
+        return true;
+    }
 }

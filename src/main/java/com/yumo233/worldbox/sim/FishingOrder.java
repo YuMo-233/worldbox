@@ -12,4 +12,10 @@ public record FishingOrder(int cityId, int owner, int worker, UUID fish,
             throw new IllegalArgumentException("无效的在途渔单。");
         }
     }
+
+    public FishingOrder asPlayerOrder() {
+        if (ordered) return this;
+        return new FishingOrder(cityId, owner, worker, fish, bankX, bankY, bankZ, waterX, waterY, waterZ,
+                deadline, true, lastX, lastY, lastZ, windup);
+    }
 }

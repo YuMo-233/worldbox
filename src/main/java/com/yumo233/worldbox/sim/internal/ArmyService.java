@@ -12,6 +12,7 @@ import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
+import com.yumo233.worldbox.sim.PhysicalTownProduction;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
@@ -215,7 +216,7 @@ final class ArmyService {
     }
 
     /**
-     * 一场战斗的结算。攻方 = 军队，守方 = 城的驻军（城墙加成 30%/道）。
+     * 一场战斗的结算。攻方是行军部队，守方是城内驻军，隘口提供守备加成。
      * 扰动取自 {@code new Random(SimRules.mix(seed, day, x, z))}，同一天同一格结果固定。
      *
      * <p><b>联盟等级加成（外交第二批）</b>：3 级护甲乘守方 {@code defense}、4 级伤害乘攻方
@@ -252,10 +253,9 @@ final class ArmyService {
         double attackJitter = jitter(rng);
         double defendJitter = jitter(rng);
 
-        // 顺序固定：先 jitter、再乘联盟加成；NONE 时两个乘数都是 1.0，等价于旧公式
+        // 顺序固定：先算随机补正，再乘联盟加成。无联盟加成时对应乘数为 1.0。
         double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
-        double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
-                * defendJitter * defenderBonuses.defenseMultiplier()
+        double defense = target.troops * defendJitter * defenderBonuses.defenseMultiplier()
                 * SimRules.defenseMultiplier(target.policy)
                 * strategicAlertFactor(target, army)
                 * (target.pass ? 1.0d + SimRules.PASS_DEFENSE_BONUS : 1.0d);
@@ -281,7 +281,6 @@ final class ArmyService {
 
         if (target.population != popBefore) {
             target.tier = SimRules.tierForPopulation(target.population);
-            target.walls = SimRules.wallsForTier(target.tier);
             if (target.tier != tierBefore) {
                 this.state.growthQueue.add(new CityGrowth(target.id, popBefore, target.population,
                         tierBefore, target.tier));
@@ -839,12 +838,15 @@ public List<Battle> drainBattles(SandboxSim sim) { if (sim.state.battleQueue.isE
         if (debt > 0) {
             int recovered = Math.max(1, full * SimRules.MANPOWER_RECOVERY_PERCENT / 100);
             int left = Math.max(0, debt - recovered);
+            int trained = sim.usesPhysicalFood() ? PhysicalTownProduction.trainReplacements(
+                    sim.city(cityId), sim.techFoodThreshold(), full, left) : 0;
+            left -= trained;
             if (left == 0) {
                 sim.state.manpowerDebt.remove(cityId);
             } else {
                 sim.state.manpowerDebt.put(cityId, left);
             }
-            int applied = Math.min(debt, full * SimRules.MANPOWER_DEBT_CAP_PERCENT / 100);
+            int applied = Math.min(debt - trained, full * SimRules.MANPOWER_DEBT_CAP_PERCENT / 100);
             troops = Math.max(full > 0 ? 1 : 0, full - applied);
         }
         return troops;

@@ -138,9 +138,9 @@ final class StrategicAlertScanner {
                 .append("农田工单进展」核对田况、受阻原因和入库情况。").toString();
     }
 
-    /** 城的分量：人口、档位、城墙、驻军缺口加权 —— 越肥越薄的城越值得报。 */
+    /** 城的分量：人口、档位、驻军缺口加权 —— 越肥越薄的城越值得报。 */
     private static int valueOf(City city) {
         int deficit = Math.max(0, SimRules.garrisonForPopulation(city.population) - city.troops);
-        return city.population / 4 + city.tier * 10 + city.walls * 5 + deficit;
+        return city.population / 4 + city.tier * 10 + deficit;
     }
 }

@@ -30,9 +30,6 @@ import com.yumo233.worldbox.sim.Stance;
  */
 public final class OrderInterpreter {
 
-    /** 攻一座城要多少兵：城里驻军 + 每级墙再加这么多。编排层的估算，不是 sim 规则。 */
-    public static final int TROOPS_PER_WALL = 10;
-
     /** 一次最多改多少座城的城策（与 set_city_policy 工具上限一致）。 */
     public static final int MAX_CITIES = 64;
 
@@ -201,8 +198,8 @@ public final class OrderInterpreter {
                 int distance = Math.max(Math.abs(army.x() - target.x()), Math.abs(army.z() - target.z()));
                 days = Math.max(days, Math.ceilDiv(distance, Math.max(1, snapshot.marchSpeed())));
             }
-            String brief = "目标是「" + target.name() + "」（守军 " + target.troops() + "、墙 " + target.walls()
-                    + " 级，估计要 " + needed + " 兵才稳）。拟调 " + sumStrength(picked)
+            String brief = "目标是「" + target.name() + "」（守军 " + target.troops()
+                    + "，估计至少要 " + needed + " 兵）。拟调 " + sumStrength(picked)
                     + " 兵，按当前位置估算，全部抵达约需 " + Math.max(1, days) + " 天。";
             String summary = "攻打「" + target.name() + "」，出动第 " + String.join("、", ids) + " 军";
             String say = brief + "这是要你点头的大动作：已经把命令记下来了，还没真的动兵；"
@@ -260,8 +257,8 @@ public final class OrderInterpreter {
                 List.of("把「" + home.name() + "」的城策改成征兵（兵会慢慢涨，不是立刻多出兵）",
                         "老家驻军达到 " + targetTroops + " 后，让第 " + lead.id() + " 军去打「" + target.name() + "」"),
                 commands, orders, tc,
-                "「" + target.name() + "」兵 " + target.troops() + "、墙 " + target.walls() + " 级，要 " + needed
-                        + " 兵才稳；咱的兵一共 " + total + "，还差 " + (needed - total) + "。"
+                "「" + target.name() + "」守军 " + target.troops() + "，估计至少要 " + needed
+                        + " 兵。咱的兵一共 " + total + "，还差 " + (needed - total) + "。"
                         + "改城策和调兵都是要你点头的大动作，还没真的动兵：已经记下把「" + home.name()
                         + "」改成征兵（改的是城策，兵会慢慢涨，不是立刻多出 " + (needed - total) + " 兵），"
                         + "确认后才挂待办。「" + home.name() + "」的驻军达到 " + targetTroops
@@ -1122,9 +1119,9 @@ public final class OrderInterpreter {
         return best;
     }
 
-    /** 攻下这座城要多少兵（编排层估算）。 */
+    /** 攻城所需兵力的编排层估算，以目标驻军为基准。 */
     public static int requiredTroops(CityInfo target) {
-        return Math.max(1, target.troops() + Math.max(0, target.walls()) * TROOPS_PER_WALL);
+        return Math.max(1, target.troops());
     }
 
     private static String defaultMailText(AdvisorMailKind kind) {

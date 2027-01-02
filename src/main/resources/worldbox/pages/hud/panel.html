@@ -17,6 +17,8 @@
              折叠判定走 SelectionFold，由 AuiHud.applyViewportTier 挂 wb-folded，初始值 +0 由它写真实值。 -->
         <div class="wb-sel-more wb-selcity" id="sel-more-city">+0</div>
         <div class="wb-sel-more wb-selarmy" id="sel-more-army">+0</div>
+        <div class="wb-sel-more wb-hidden" id="sel-follow" role="button" tabindex="0"></div>
+        <div class="wb-sel-more wb-hidden" id="sel-manage" role="button" tabindex="0"></div>
         <div id="sel-details">
         <div class="wb-row wb-hidden" id="inspect-0"><span class="wb-key" id="inspect-label-0"></span><span class="wb-val" id="inspect-value-0"></span></div>
         <div class="wb-row wb-hidden" id="inspect-1"><span class="wb-key" id="inspect-label-1"></span><span class="wb-val" id="inspect-value-1"></span></div>
@@ -45,11 +47,21 @@
             <span class="wb-key" id="lb-food"><translation>worldbox.panel.food</translation></span>
             <span class="wb-val" id="sel-food">-</span>
         </div>
-        <!-- Item 411：核心 5 行的最后一行是粮食（审计 ui-collapse-audit.md §5-1 点名的核心值），
-             所以城墙这一行挪到核心行之后 —— 默认收起时它跟其余次要行一起折进 +N。 -->
-        <div class="wb-row wb-selcity" id="sel-row-walls">
-            <span class="wb-key" id="lb-walls"><translation>worldbox.panel.walls</translation></span>
-            <span class="wb-val" id="sel-walls">-</span>
+        <div class="wb-row wb-selcity" id="sel-row-harvest">
+            <span class="wb-key" id="lb-harvest"></span>
+            <span class="wb-val" id="sel-harvest">-</span>
+        </div>
+        <div class="wb-row wb-selcity" id="sel-row-housing">
+            <span class="wb-key" id="lb-housing"></span>
+            <span class="wb-val" id="sel-housing">-</span>
+        </div>
+        <div class="wb-row wb-selcity" id="sel-row-crops">
+            <span class="wb-key" id="lb-crops"></span>
+            <span class="wb-val" id="sel-crops">-</span>
+        </div>
+        <div class="wb-row wb-selcity wb-report" id="sel-row-construction">
+            <span class="wb-key" id="lb-construction"></span>
+            <span class="wb-val" id="sel-construction">-</span>
         </div>
         <div class="wb-row wb-selcity" id="sel-row-alliance">
             <!-- 同盟是这一行的主角，行首给握手图标（item 188） -->

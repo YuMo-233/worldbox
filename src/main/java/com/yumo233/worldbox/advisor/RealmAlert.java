@@ -239,7 +239,7 @@ public final class RealmAlert {
             return wait + "可先整军，期满后再评估反攻。";
         }
         if (blocksAttack(self, other, relation)) return "当前外交关系限制出兵，可关注城池现状。";
-        return "可核对守军、城墙和自己的可调兵力，再考虑反攻。";
+        return "可核对守军和自己的可调兵力，再考虑反攻。";
     }
 
     private static String polityName(Map<Integer, PolityInfo> polities, int id) {

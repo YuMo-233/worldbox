@@ -245,6 +245,23 @@ class TrialFactsTest {
     }
 
     @Test
+    void workShowsLocalRestrictionsAndNationalExpansionBeforeJobDetails() {
+        SandboxSim sim = world((x, z) -> true);
+        City city = sim.cities().iterator().next();
+        City other = sim.city(sim.foundCityForce(city.polityId, 200, 128, 30, "分城"));
+        sim.civic().manage(city).stopWood = true;
+        sim.civic().manage(other).stopOre = true;
+        sim.polity(city.polityId).expansionPaused = true;
+
+        String reply = TrialFacts.query(null, sim, city, -1, -1, "work");
+        assertTrue(reply.contains("本城禁令。停伐生效，停采未启用"), reply);
+        assertTrue(reply.contains("全国开拓已暂停"), reply);
+        String otherReply = TrialFacts.query(null, sim, other, -1, -1, "work");
+        assertTrue(otherReply.contains("本城禁令。停伐未启用，停采生效"), otherReply);
+        assertTrue(otherReply.contains("全国开拓已暂停"), otherReply);
+    }
+
+    @Test
     void workUsesCurrentBoundMiningJobRatherThanAnOldMineIssue() {
         SandboxSim sim = world((x, z) -> true);
         City city = sim.cities().iterator().next();

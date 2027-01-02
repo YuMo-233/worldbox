@@ -4,6 +4,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.HousingCapacity;
 import com.yumo233.worldbox.sim.Mission;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
@@ -237,7 +238,8 @@ class RefugeMigrationTest {
         City from = capital(sim);
         City to = sim.city(sim.foundCityForce(from.polityId, 86, CENTER_Z, 25, "东城"));
         to.food = 500;
-        sim.life().setCompletedHomes(to.id, 4);
+        sim.life().setCompletedHomes(to.id, Math.ceilDiv(from.population + to.population, HousingCapacity.PER_HOME));
+        List<Integer> refugees = sim.residentsOf(from.id).stream().map(resident -> resident.id).toList();
         int king = king(sim, from.id);
         int nextPersonId = sim.nextResidentId();
         int stock = from.food + to.food;
@@ -251,6 +253,7 @@ class RefugeMigrationTest {
         assertEquals(king, king(sim, to.id));
         assertEquals(to.id, sim.resident(king).cityId);
         assertEquals(105, sim.residentsOf(to.id).size());
+        for (int personId : refugees) assertEquals(to.id, sim.resident(personId).cityId);
         assertEquals(nextPersonId, sim.nextResidentId());
         assertEquals(stock, to.food);
         assertEquals(wood, to.wood);

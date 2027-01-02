@@ -5,6 +5,7 @@ import java.util.*;
 
 /** 每局只保留一份民生任务账。队列索引从存档重建，不再单独保存一套居民或物资。 */
 public final class CivicBook {
+    public static final int MAX_EXTRA_FIELDS = 32;
     static final int MAX_CAUGHT_FISH = 1024;
 
     public static final class Town {
@@ -14,6 +15,7 @@ public final class CivicBook {
         public boolean conserve, stopHunt, stopWood, stopOre, relief;
         public long lastDay = -1L;
         public long reliefUntil = -1L;
+        public long toolsUntilDay = -1L;
         public String reliefReason = "";
         public String issue = "";
         // 本次游玩的最近结果只用于回显，跨存档待办仍以 sites 为准。
@@ -27,6 +29,7 @@ public final class CivicBook {
     public final CivicSites sites = new CivicSites();
     private final TaskService queue = new TaskService();
     private final Map<Integer, CivicJob> workers = new HashMap<>();
+    private long dispatchSequence;
     private static UUID key(int id) { return new UUID(0, id); }
 
     final Map<Integer, HuntPursuit> pursuits = new LinkedHashMap<>();
@@ -55,16 +58,33 @@ public final class CivicBook {
     public Collection<FishingOrder> fishingOrders() { return Collections.unmodifiableCollection(fishing.values()); }
     public void clearFishingOrder(int city) { fishing.remove(city); }
     public void putFishingOrder(FishingOrder item) {
+        putFishingOrder(item, false);
+    }
+
+    /** 只有为同一名居民登记了玩家渔单，才释放原自治追猎。 */
+    public void replaceAutonomousHuntWithFishing(HuntPursuit hunt, FishingOrder item) {
+        if (hunt == null || hunt.ordered() || !item.ordered() || hunt.cityId() != item.cityId()
+                || hunt.owner() != item.owner() || hunt.worker() != item.worker()
+                || !hunt.equals(pursuits.get(item.cityId()))) {
+            throw new IllegalArgumentException("原自治追猎已变化，本次捕鱼未受理。");
+        }
+        putFishingOrder(item, true);
+    }
+
+    private void putFishingOrder(FishingOrder item, boolean replacePursuit) {
         if (fishCaught(item.fish())) throw new IllegalArgumentException("这条鱼已经捕获。");
         var prior = fishing.get(item.cityId());
-        if (workers.containsKey(item.worker()) || cargo.containsKey(item.cityId()) || pursuits.containsKey(item.cityId())
+        if (workers.containsKey(item.worker()) || cargo.containsKey(item.cityId())
+                || !replacePursuit && pursuits.containsKey(item.cityId())
                 || prior != null && (prior.worker() != item.worker() || prior.owner() != item.owner())
                 || cargo.values().stream().anyMatch(carry -> carry.worker() == item.worker())
-                || pursuits.values().stream().anyMatch(hunt -> hunt.worker() == item.worker())
+                || pursuits.values().stream().anyMatch(hunt -> hunt.worker() == item.worker()
+                        && (!replacePursuit || hunt.cityId() != item.cityId()))
                 || fishing.values().stream().anyMatch(order -> order.cityId() != item.cityId()
                         && (order.worker() == item.worker() || order.fish().equals(item.fish())))) {
             throw new IllegalArgumentException("渔单与现有任务冲突。");
         }
+        if (replacePursuit) pursuits.remove(item.cityId());
         fishing.put(item.cityId(), item);
     }
 
@@ -153,7 +173,7 @@ public final class CivicBook {
     }
     public int extraFields(int id) { return managed(id) ? town(id).fields : 0; }
     public void extraFields(int id, int count) {
-        if (count < 0 || count > 3) throw new IllegalArgumentException("扩田数量超出范围。");
+        if (count < 0 || count > MAX_EXTRA_FIELDS) throw new IllegalArgumentException("扩田数量超出范围。");
         towns.computeIfAbsent(id, ignored -> new Town()).fields = count;
     }
     public boolean reserved(int x, int z) { return reserved(x, z, -1); }
@@ -194,8 +214,14 @@ public final class CivicBook {
             var job = entries.get((int) task.id().getLeastSignificantBits());
             if (job.waitTicks == 0) jobs.add(job);
         }
-        jobs.sort(Comparator.comparingInt(CivicBook::dispatchPriority).thenComparingInt(job -> job.id));
+        jobs.sort(Comparator.comparingInt(CivicBook::dispatchPriority)
+                .thenComparingLong(job -> job.lastDispatchAttempt).thenComparingInt(job -> job.id));
         return jobs;
+    }
+
+    /** 同一优先级先试等待最久的工单，避免暂堵的旧单反复占满每轮探查预算。 */
+    public void markDispatchAttempt(CivicJob job) {
+        job.lastDispatchAttempt = ++dispatchSequence;
     }
 
     public static boolean harvest(CivicJob job) {
@@ -291,6 +317,7 @@ public final class CivicBook {
         CivicBook fresh = new CivicBook();
         if (bytes.length != 0) CivicCodec.restore(fresh, bytes);
         queue.clear(); workers.clear(); entries.clear(); towns.clear(); cargo.clear(); pursuits.clear();
+        dispatchSequence = 0;
         nextId = fresh.nextId;
         entries.putAll(fresh.entries); towns.putAll(fresh.towns); cargo.putAll(fresh.cargo);
         pursuits.putAll(fresh.pursuits);

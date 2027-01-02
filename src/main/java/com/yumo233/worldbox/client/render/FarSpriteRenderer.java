@@ -124,8 +124,7 @@ public final class FarSpriteRenderer {
     public static final String SAMPLER = "SpriteMap";
 
     /** 三张贴图各一批：同一批里顶点共用一次 draw call。 */
-    // 城堡那张图不再画：「城图标」这一档在原版里根本不存在（官方截图 + 视频里主画面零次出现），
-    // 远景城现在统一是「一堆小房子」。贴图文件留着（工单里城堡精灵还在，将来城墙做细化时会用到）。
+    // 远景城市使用成组的房屋精灵。
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
     private static final ResourceLocation SCENE = ResourceLocation.fromNamespaceAndPath(
             WorldBoxMod.MODID, "textures/sprites/art-scene.png");

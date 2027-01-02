@@ -47,7 +47,7 @@ class GrainReliefTest {
         assertEquals(29, city.population);
         assertEquals(happiness, city.happiness);
         assertFalse(CityPlots.planted(city.population, city.food));
-        assertEquals(3, CityPlots.filledPlots(city.tier, city.population));
+        assertEquals(5, CityPlots.filledPlots(city.tier, city.population));
 
         sim.tick();
         assertEquals(58, city.food);
@@ -61,7 +61,7 @@ class GrainReliefTest {
         sim.tick();
         assertEquals(30, city.population);
         assertEquals(30, sim.residentsOf(city.id).size());
-        assertEquals(4, CityPlots.filledPlots(city.tier, city.population));
+        assertEquals(5, CityPlots.filledPlots(city.tier, city.population));
         assertTrue(sim.drainGrowth().isEmpty());
     }
 
@@ -195,7 +195,18 @@ class GrainReliefTest {
             @Override
             public double foodYield(int x, int z) { return x == 208 ? 0.70d : 1.0d; }
         };
-        SandboxSim recovery = new SandboxSim(913L, 512, terrain);
+        // 灾民依据现场火情迁居。火只影响本次日结，读档对照从灭火后开始。
+        boolean[] burning = {true};
+        SandboxSim recovery = new SandboxSim(913L, 512, terrain, new com.yumo233.worldbox.sim.SimWorldProbe() {
+            public com.yumo233.worldbox.sim.SimHazardRules.Kind hazardAt(int x, int z) {
+                return com.yumo233.worldbox.sim.SimHazardRules.Kind.SAFE;
+            }
+
+            public com.yumo233.worldbox.sim.SimHazardRules.Kind settlementHazardAt(int x, int z) {
+                return burning[0] && x == 224 && z == 128 ? com.yumo233.worldbox.sim.SimHazardRules.Kind.FIRE
+                        : com.yumo233.worldbox.sim.SimHazardRules.Kind.SAFE;
+            }
+        });
         recovery.setAutoDisasterEnabled(false);
         int kingdom = recovery.foundPolity("河谷", 0xFF552211);
         City donor = recovery.city(recovery.foundCityForce(kingdom, 64, 128, 100, "粮仓"));
@@ -206,13 +217,13 @@ class GrainReliefTest {
         donor.food = 900;
         fragile.food = 900;
         damaged.food = -15;
-        damaged.walls = 0;
         intact.food = 0;
         indebted.food = -150;
         Resident displaced = recovery.residentsOf(damaged.id).getLast();
         int openingFood = recovery.cities().stream().mapToInt(city -> Math.max(0, city.food)).sum();
 
         recovery.tick();
+        burning[0] = false;
 
         assertEquals(820, donor.food);
         assertEquals(890, fragile.food);

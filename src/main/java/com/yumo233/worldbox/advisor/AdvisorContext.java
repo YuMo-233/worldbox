@@ -128,8 +128,7 @@ public final class AdvisorContext {
             CityInfo c = cities.get(i);
             lines.add("我的城：#" + c.id() + " " + c.name() + " 人口 " + c.population()
                     + " 粮 " + foodAmount(c.food()) + " 兵 " + c.troops()
-                    + " 城策 " + CityPolicy.orDefault(CityPolicy.fromId(c.policy())).displayName()
-                    + " 墙 " + c.walls());
+                    + " 城策 " + CityPolicy.orDefault(CityPolicy.fromId(c.policy())).displayName());
         }
         if (cities.size() > shown) {
             List<CityInfo> rest = cities.subList(shown, cities.size());
@@ -441,7 +440,7 @@ public final class AdvisorContext {
             String ownerName = owner == null ? "未知王国" : owner.name();
             Long total = totals.remove(target.id());
             String defense = total == null ? "" : "。该城来军共 " + total + " 兵，守军 "
-                    + target.troops() + "，城墙 " + target.walls() + " 级";
+                    + target.troops();
             lines.add("敌方动向：#" + army.id() + " 兵力 " + army.strength() + "（" + ownerName + " #"
                     + army.polityId() + "）正扑我的城 #" + target.id() + "「" + target.name() + "」"
                     + marchTail(snapshot, army, target) + defense);

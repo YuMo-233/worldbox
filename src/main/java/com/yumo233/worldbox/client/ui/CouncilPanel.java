@@ -388,7 +388,7 @@ public final class CouncilPanel {
     static String siteBrief(com.yumo233.worldbox.advisor.CouncilSite site) {
         if (site.water()) return tr("water");
         String result = site.resources().waterDistance() > 0 ? tr("gain", site.resources().waterDistance()) : tr("dry");
-        if (site.resources().wallBonus() > 0) result += tr("timber");
+        if (site.resources().hasAbundantWoodland()) result += tr("timber");
         if (site.resources().techIntervalDays(10) < 10) result += tr("rock");
         return result;
     }

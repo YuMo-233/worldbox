@@ -264,6 +264,11 @@ class VassalIndependenceTest {
         int subject = sim.foundPolity("山城", 0xFF556677);
         int protectedSubject = sim.foundPolity("港城", 0xFF778899);
         int enemy = sim.foundPolity("南庭", 0xFF998877);
+        foundDefendingCity(sim, root, 64, 80, 400);
+        foundDefendingCity(sim, lord, 128, 160, 200);
+        foundDefendingCity(sim, subject, 200, 260, 100);
+        foundDefendingCity(sim, protectedSubject, 120, 320, 100);
+        foundDefendingCity(sim, enemy, 260, 80, 100);
         acceptVassalage(sim, lord, subject);
         acceptVassalage(sim, root, lord);
         acceptVassalage(sim, root, protectedSubject);

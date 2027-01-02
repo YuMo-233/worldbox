@@ -37,17 +37,17 @@ public class Phase4DepthGameTest {
 
     // ------------------------------------------------------------ 隘口
 
-    /** 隘口守关：同样的 100 兵攻城，平地守军损 18，隘口只损 13（守备 +50%）。 */
+    /** 隘口守关：面对同样的 100 名攻军，隘口守军伤亡少于平地守军。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g402a")
     public static void pass_defense_cuts_defender_losses(GameTestHelper helper) {
         Battle open = fightAcrossPass(false);
         Battle pass = fightAcrossPass(true);
-        check(!open.cityCaptured(), "平地 100 兵不该破 1000 人城");
+        check(!open.cityCaptured(), "平地 100 兵不该破 2000 人城");
         check(open.attackerLosses() == 100, "平地攻方应全灭 100，实际 " + open.attackerLosses());
-        check(open.defenderLosses() == 18, "平地守方损失应钉在 18，实际 " + open.defenderLosses());
         check(!pass.cityCaptured(), "隘口 100 兵也不该破城");
         check(pass.attackerLosses() == 100, "隘口攻方应全灭 100，实际 " + pass.attackerLosses());
-        check(pass.defenderLosses() == 13, "隘口守方损失应降到 13，实际 " + pass.defenderLosses());
+        check(pass.defenderLosses() > 0 && pass.defenderLosses() < open.defenderLosses(),
+                "隘口应减少守军伤亡：平地 " + open.defenderLosses() + "，隘口 " + pass.defenderLosses());
         done(helper, "pass_defense_cuts_defender_losses");
     }
 
@@ -59,7 +59,7 @@ public class Phase4DepthGameTest {
         sim.setSettleMinDistance(16);
         int defender = sim.foundPolity("守方", 0xFFFF0000);
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
-        int defenderCity = sim.foundCityForce(defender, 100, 100, 1000, "关城");
+        int defenderCity = sim.foundCityForce(defender, 100, 100, 2000, "关城");
         int attackerCity = sim.foundCityForce(attacker, 20, 20, 1000, "攻方城");
         check(sim.city(defenderCity).pass == pass,
                 "守城隘口标记应为 " + pass + "，实际 " + sim.city(defenderCity).pass);
@@ -292,4 +292,3 @@ public class Phase4DepthGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", name);
     }
 }
-

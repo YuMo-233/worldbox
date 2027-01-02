@@ -213,7 +213,7 @@ class TrialLobbyTest {
     }
 
     @Test
-    void noParticipantsCannotStartACountdown() {
+    void noParticipantsOrAiCannotStartACountdown() {
         TrialLobby lobby = new TrialLobby(HOST);
         assertTrue(lobby.tick(0).isEmpty());
         assertTrue(lobby.upsertPlayer(HOST, "房主"));
@@ -221,6 +221,34 @@ class TrialLobbyTest {
         assertTrue(lobby.tick(100).isEmpty());
         assertEquals(CAPITALS, lobby.snapshot().phase());
         assertEquals(0, lobby.snapshot().countdownSeconds());
+    }
+
+    @Test
+    void allSpectatorsHandOffAnEmptyHumanRosterAndCanRetryAfterFailure() {
+        TrialLobby lobby = new TrialLobby(HOST, RealmMapPreset.RIVER_LAKES, 3);
+        lobby.setParticipantLimit(2);
+        assertTrue(lobby.upsertPlayer(HOST, "房主"));
+        assertTrue(lobby.upsertPlayer(GUEST, "访客"));
+        assertTrue(lobby.chooseRole(HOST, SPECTATOR));
+        assertTrue(lobby.tick(100).isEmpty());
+        assertEquals(ROLES, lobby.snapshot().phase());
+        assertTrue(lobby.chooseRole(GUEST, SPECTATOR));
+        assertEquals(2, lobby.aiNeighbors());
+        assertTrue(lobby.tick(200).isEmpty());
+        assertEquals(COUNTDOWN, lobby.snapshot().phase());
+        assertTrue(lobby.tick(3_199).isEmpty());
+        assertEquals(List.of(), lobby.tick(3_200).orElseThrow());
+        assertEquals(STARTING, lobby.snapshot().phase());
+        assertTrue(lobby.tick(6_200).isEmpty());
+
+        assertTrue(lobby.failStart());
+        assertEquals(UNDECIDED, player(lobby, HOST).role());
+        assertEquals(SPECTATOR, player(lobby, GUEST).role());
+        assertTrue(lobby.tick(7_200).isEmpty());
+        assertTrue(lobby.chooseRole(HOST, SPECTATOR));
+        assertTrue(lobby.tick(8_200).isEmpty());
+        assertEquals(List.of(), lobby.tick(11_200).orElseThrow());
+        assertTrue(lobby.completeStart());
     }
 
     private static TrialLobby twoPlayers() {

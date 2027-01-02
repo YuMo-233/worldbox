@@ -109,15 +109,19 @@ class CivicRecoveryTest {
     }
 
     @Test
-    void restoredGrainDepositsOnlyTheRemainderAfterVerification() {
+    void restoredResearchedGrainDepositsOnlyTheRemainderAfterVerification() {
         var city = new City(1, 1, 32, 48, "测试城", 10, 30, 50, 0, 0L);
         var resident = new Resident(17, city.id, "测试居民", ResidentDuty.CITIZEN, 0);
         var book = new CivicBook();
         var job = book.post(city, CivicJob.Kind.FARM, CivicArea.near(city), false, false);
         assertTrue(book.claim(job, resident.id));
         job.item = "GRAIN";
-        job.amount = FarmProduction.GRAIN_PER_CROP;
-        job.sourceBlocks = new long[]{1L};
+        job.researchedHarvest = true;
+        int researchedYield = Math.toIntExact(FarmProduction.harvestYield(5, true));
+        assertEquals(30, FarmProduction.harvestYield(5, false));
+        assertEquals(33, researchedYield);
+        job.amount = researchedYield;
+        job.sourceBlocks = new long[]{1L, 2L, 3L, 4L, 5L};
         book.change(job, CivicJob.Stage.RETURNING, "");
         var sim = (SimControl) Proxy.newProxyInstance(SimControl.class.getClassLoader(),
                 new Class<?>[]{SimControl.class}, (proxy, method, args) -> switch (method.getName()) {
@@ -137,7 +141,8 @@ class CivicRecoveryTest {
         assertEquals(1, CivicRecovery.deposit(sim, city, job));
         book.restore(book.encode());
         var restored = book.worker(resident.id);
-        int remainder = FarmProduction.GRAIN_PER_CROP - 1;
+        assertTrue(restored.researchedHarvest);
+        int remainder = researchedYield - 1;
         city.food -= remainder;
         assertEquals(0, CivicRecovery.deposit(sim, city, restored));
         assertEquals(remainder, restored.amount);
@@ -146,8 +151,8 @@ class CivicRecoveryTest {
         restored.verifySource = false;
         assertEquals(remainder, CivicRecovery.deposit(sim, city, restored));
         assertEquals(0, CivicRecovery.deposit(sim, city, restored));
-        assertEquals(FarmProduction.GRAIN_PER_CROP, book.town(city.id).grain);
-        assertEquals(FarmProduction.GRAIN_PER_CROP, restored.delivered);
+        assertEquals(researchedYield, book.town(city.id).grain);
+        assertEquals(researchedYield, restored.delivered);
         assertEquals(Integer.MAX_VALUE, city.food);
     }
 }

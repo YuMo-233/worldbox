@@ -132,6 +132,24 @@ public final class RealmOpeningGameTest {
         });
     }
 
+    @GameTest(template = "empty", batch = "realm_opening_ai_only", timeoutTicks = 200)
+    public static void all_spectators_with_ai(GameTestHelper helper) {
+        run(helper, "all_spectators_with_ai", (server, opening) -> {
+            TrialLobby lobby = open(server, opening, 2);
+            check(lobby.upsertPlayer(SPECTATOR, "RealmSpectator"), "旁观者未能加入大厅");
+            chooseRole(lobby, HOST, TrialLobby.Role.SPECTATOR);
+            check(lobby.tick(1).isEmpty() && lobby.snapshot().phase() == TrialLobby.Phase.ROLES,
+                    "仍有人未选身份时不能进入倒数");
+            chooseRole(lobby, SPECTATOR, TrialLobby.Role.SPECTATOR);
+
+            StartedRound round = start(server, opening, lobby, List.of(), 2);
+            SimControl sim = SimHost.control(server);
+            check(round.starts().isEmpty() && sim.currentState().players.isEmpty() && sim.playerPolityId() == 0,
+                    "纯旁观局不应有真人候选点或归属王国");
+            logRound("all_spectators_with_ai", 0, 2, round, "spectators=2 playerPolity=0");
+        });
+    }
+
     @GameTest(template = "empty", batch = "realm_opening_replacement", timeoutTicks = 400)
     public static void cancel_replacement_preserves_saved_round(GameTestHelper helper) {
         run(helper, "cancel_replacement_preserves_saved_round", (server, opening) -> {
@@ -268,7 +286,11 @@ public final class RealmOpeningGameTest {
         }
         opening.refreshStarts(server, lobby);
         check(lobby.snapshot().starts().equals(starts), "同一局刷新改变了首都候选");
-        check(!GameService.beginRunning(server).ok() && lobby.tick(1).isEmpty(), "未确认准备就进入了对局");
+        check(!GameService.beginRunning(server).ok(), "试玩应通过准备大厅开局");
+        if (!humans.isEmpty()) {
+            check(lobby.tick(1).isEmpty() && lobby.snapshot().phase() == TrialLobby.Phase.CAPITALS,
+                    "参战玩家未确认准备就进入了倒数");
+        }
         for (UUID player : humans) check(lobby.setReady(player, true), "真人确认准备失败 " + player);
         check(lobby.tick(1).isEmpty() && lobby.tick(TrialLobby.COUNTDOWN_MILLIS).isEmpty(), "倒数提前交出了名单");
         opening.refreshStarts(server, lobby);
@@ -288,6 +310,7 @@ public final class RealmOpeningGameTest {
         SimControl sim = SimHost.control(server);
         check(state.phase() == GamePhase.RUNNING && state.participants().equals(humans.stream().map(UUID::toString).toList()),
                 "运行中的参战名单应只有真人");
+        check(GameService.isCompetitiveRound(server) == (humans.size() > 1), "竞技局仍由真人参战人数决定");
         check(sim.size() == RIVER_LAKES_SIZE && sim.day() == 0 && sim.usesPhysicalFood() && sim.speed() == 1
                         && sim.marchSpeed() == 4 && sim.armies().isEmpty(),
                 "正式开局应是第 0 天、默认 1 倍速、日行 4 格、使用实物粮，且没有在外军队");

@@ -31,9 +31,9 @@ import net.minecraft.world.level.block.CropBlock;
  * <ul>
  *   <li>路网连通：从任意路网格 BFS（4 邻）能走到全部路网格；</li>
  *   <li>宅基地不重叠：任意两栋房的占地矩形不相交，且不压路；</li>
- *   <li>临街率 ≥70%：房到最近道路格的曼哈顿距离 ≤2 的比例；</li>
+ *   <li>每栋住宅的门正对相邻一格道路；</li>
  *   <li>确定性：同输入两次规划的 {@code CityPlan.encode()} 逐字节一致，换 seed 就不同；</li>
- *   <li>建造器真的吃 CityPlan，WFC 补位路径能落下房。</li>
+ *   <li>建造器照 CityPlan 落房；扩大用地沿用已有道路和宅地。</li>
  * </ul>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -59,19 +59,6 @@ public class CityPlanGameTest {
             set.add(key(c.x(), c.z()));
         }
         return set;
-    }
-
-    /** 曼哈顿半径 {@code r} 内有没有道路格。 */
-    private static boolean roadWithin(int x, int z, int r, Set<Long> roads) {
-        for (int dx = -r; dx <= r; dx++) {
-            int rest = r - Math.abs(dx);
-            for (int dz = -rest; dz <= rest; dz++) {
-                if (roads.contains(key(x + dx, z + dz))) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     /** 路网连通：BFS 从第一条路出发必须走遍所有路网格。 */
@@ -143,28 +130,23 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /**
-     * 临街率 ≥70%：这里的「房屋中心」按临街面中心（门格，CityPlan.Building.doorX/doorZ）量，
-     * 门格到正对的道路格曼哈顿距离恒为 1。
-     * 不按占地几何中心量是因为：占地中心到路的最短曼哈顿距离 = floor(边长/2)+1，
-     * tier2 起 HOUSE_MIN 就是 4（距离 3）、tier3/4 是 5（距离 3），几何中心口径永远 ≤2 不可能成立。
-     */
+    /** 每个门格都要正对相邻的道路格。 */
     @GameTest(template = "empty", timeoutTicks = 200)
-    public static void city_plan_frontage_rate_at_least_70_percent(GameTestHelper helper) {
+    public static void city_plan_houses_face_adjacent_streets(GameTestHelper helper) {
+        int[] dx = {0, 1, 0, -1};
+        int[] dz = {-1, 0, 1, 0};
         for (int tier = 1; tier <= 4; tier++) {
             CityPlan plan = plan(tier, 200);
             Set<Long> roads = roadSet(plan);
-            int total = plan.buildings().size();
-            int front = 0;
-            for (CityPlan.Building b : plan.buildings()) {
-                if (roadWithin(b.doorX(), b.doorZ(), 2, roads)) {
-                    front++;
-                }
+            helper.assertTrue(!plan.buildings().isEmpty(), "tier" + tier + " 一栋房都没规划出来");
+            for (CityPlan.Building building : plan.buildings()) {
+                CityPlan.Lot lot = plan.lots().get(building.index());
+                int facing = building.facing();
+                helper.assertTrue(lot.roadX() == building.doorX() + dx[facing]
+                        && lot.roadZ() == building.doorZ() + dz[facing]
+                        && roads.contains(key(lot.roadX(), lot.roadZ())),
+                        "tier" + tier + " 第 " + building.index() + " 栋房的门未正对道路");
             }
-            int pct = total == 0 ? 0 : front * 100 / total;
-            helper.assertTrue(total > 0, "tier" + tier + " 一栋房都没规划出来");
-            helper.assertTrue(pct >= 70, "tier" + tier + " 临街率 " + pct + "% < 70%（" + front + "/" + total + "）");
-            LOGGER.info("[worldbox-gametest] 临街率 tier{}：{}/{} = {}%", tier, front, total, pct);
         }
         helper.succeed();
     }
@@ -185,51 +167,24 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /** 城墙线：非矩形（顶点 > 4 且带斜边）、tier1..4 围合面积严格递增、tier4 ≥ 2.5×tier1。 */
+    /** 保留旧规格入口，输入旧围墙参数也不会产生墙、门楼或墙线。 */
     @GameTest(template = "empty", timeoutTicks = 200)
-    public static void city_plan_walls_are_curved_and_grow(GameTestHelper helper) {
-        double prev = 0;
-        double first = 0;
-        double last = 0;
+    public static void city_plan_has_no_city_wall_or_reservation(GameTestHelper helper) {
         for (int tier = 1; tier <= 4; tier++) {
-            CityPlan plan = plan(tier, 200);
-            int verts = plan.wallVertices().size();
-            helper.assertTrue(verts > 4, "tier" + tier + " 城墙轮廓只有 " + verts + " 个顶点（要 > 4）");
-            helper.assertTrue(!plan.wallIsAxisAlignedRectangle(), "tier" + tier + " 城墙轮廓是轴对齐矩形");
-            helper.assertTrue(plan.wallLoop().size() > 8,
-                    "tier" + tier + " 城墙线只有 " + plan.wallLoop().size() + " 格");
-            boolean slanted = false;
-            for (int i = 0; i < verts; i++) {
-                CityPlan.WallVertex a = plan.wallVertices().get(i);
-                CityPlan.WallVertex b = plan.wallVertices().get((i + 1) % verts);
-                if (a.x() != b.x() && a.z() != b.z()) {
-                    slanted = true;
-                    break;
-                }
-            }
-            helper.assertTrue(slanted, "tier" + tier + " 城墙没有斜边（还是方框）");
-            double area = plan.wallArea();
-            helper.assertTrue(area > prev,
-                    "tier" + tier + " 墙内面积 " + String.format("%.1f", area)
-                            + " 没比上一级大（" + String.format("%.1f", prev) + "）");
-            prev = area;
-            if (tier == 1) {
-                first = area;
-            }
-            if (tier == 4) {
-                last = area;
-            }
-            LOGGER.info("[worldbox-gametest] 城墙 tier{}：{} 顶点 {} 格，围合面积 {}",
-                    tier, verts, plan.wallLoop().size(), String.format("%.1f", area));
+            CityPlanner.Spec spec = CityLayout.plannerSpec(tier);
+            CityPlanner.Spec legacy = new CityPlanner.Spec(spec.minSide(), spec.maxSide(), spec.plazaHalf(),
+                    spec.innerRadius(), spec.innerRadius() + 1, 2, spec.palaceHalfWidth(), spec.palaceHalfDepth());
+            CityPlan result = CityPlanner.plan(0x51EDL, 1, 500, 500, tier, 200,
+                    CityPlots.HOUSE_CAP[tier], legacy, FLAT);
+            helper.assertTrue(Arrays.equals(result.encode(), plan(tier, 200).encode()),
+                    "tier" + tier + " 旧围墙参数改变了规划");
+            helper.assertTrue(result.wallRings() == 0 && result.wallRadius() == 0
+                    && result.wallLoop().isEmpty() && result.wallVertices().isEmpty(),
+                    "tier" + tier + " 规划仍包含城墙数据");
         }
-        helper.assertTrue(last >= 2.5 * first,
-                "tier4 墙内面积 " + String.format("%.1f", last) + " 不到 tier1（"
-                        + String.format("%.1f", first) + "）的 2.5 倍");
-        LOGGER.info("[worldbox-gametest] 两级对比：tier1 面积 {}，tier4 面积 {}，倍数 {}",
-                String.format("%.1f", first), String.format("%.1f", last),
-                String.format("%.2f", last / first));
         helper.succeed();
     }
+
 
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void starter_farms_require_water_and_soil(GameTestHelper helper) {
@@ -282,7 +237,7 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /** 分区与农田：充足用地时的田块上限为 2/2/4/6，不压路、城墙或住宅。 */
+    /** 分区与农田：充足用地时的田块上限为 2/2/4/6，田块和道路、住宅各占独立用地。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_plan_farms_follow_tier(GameTestHelper helper) {
         int[] expected = {2, 2, 4, 6};
@@ -293,15 +248,10 @@ public class CityPlanGameTest {
             helper.assertTrue(farms == expected[tier - 1],
                     "tier" + tier + " 农田 " + farms + " 块，应为 " + expected[tier - 1]);
             Set<Long> roads = roadSet(plan);
-            Set<Long> wallCells = new HashSet<>();
-            for (CityPlan.WallCell c : plan.wallLoop()) {
-                wallCells.add(key(c.x(), c.z()));
-            }
             for (CityPlan.FarmZone f : plan.farms()) {
                 for (int z = f.minZ(); z <= f.maxZ(); z++) {
                     for (int x = f.minX(); x <= f.maxX(); x++) {
                         helper.assertTrue(!roads.contains(key(x, z)), "tier" + tier + " 农田压在道路上");
-                        helper.assertTrue(!wallCells.contains(key(x, z)), "tier" + tier + " 农田压在城墙上");
                         for (CityPlan.Building b : plan.buildings()) {
                             helper.assertTrue(!(x >= b.minX() && x <= b.maxX()
                                     && z >= b.minZ() && z <= b.maxZ()),
@@ -335,9 +285,9 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /** 建造器真的照 CityPlan 摆房；WFC 补位在临街位不够时能落下房。 */
+    /** 建造器按需求沿既定街网逐步施工，增人口时已有门址和道路仍在原位。 */
     @GameTest(template = "empty", timeoutTicks = 200)
-    public static void city_plan_builder_consumes_plan_and_wfc_fills(GameTestHelper helper) {
+    public static void city_plan_builder_consumes_plan_and_extends_streets(GameTestHelper helper) {
         CityLayout.Plan built = CityLayout.plan(0x51EDL, 1, 500, 500, 2, 60, 240, 1024, 63, (x, z) -> 100);
         CityPlan plan = built.cityPlan();
         helper.assertTrue(plan != null, "CityLayout.Plan 没带上 CityPlan");
@@ -351,13 +301,15 @@ public class CityPlanGameTest {
                     && h.doorX() == b.doorX() && h.doorZ() == b.doorZ(),
                     "第 " + i + " 栋房和 CityPlan 对不上");
         }
-        CityPlan dense = CityPlanner.plan(0x51EDL, 1, 500, 500, 1, 200, 40,
-                CityLayout.plannerSpec(1), FLAT);
-        helper.assertTrue(dense.wfcBuildings() > 0, "WFC 补位一栋都没落下");
-        helper.assertTrue(dense.buildings().size() <= 40,
-                "规划出的房数 " + dense.buildings().size() + " 超过了要的 40 栋");
-        LOGGER.info("[worldbox-gametest] CityPlan 消费：实盖 {} 栋；WFC 补位：共 {} 栋（其中 WFC {} 栋）",
-                built.housesPlaced(), dense.buildings().size(), dense.wfcBuildings());
+        helper.assertTrue(plan.buildings().size() == built.housesRequested(), "正式施工应只规划所需住宅");
+        CityLayout.Plan expanded = CityLayout.plan(0x51EDL, 1, 500, 500, 2, 240, 240, 1024, 63, (x, z) -> 100);
+        CityPlan later = expanded.cityPlan();
+        helper.assertTrue(later.innerRadius() > plan.innerRadius(), "住房增长应扩展实际用地");
+        helper.assertTrue(later.buildings().subList(0, plan.buildings().size()).equals(plan.buildings()),
+                "扩建挪了已有住宅");
+        helper.assertTrue(roadSet(later).containsAll(roadSet(plan)), "扩建挪了已有道路");
+        helper.assertTrue(built.rings().isEmpty() && built.gates() == 0 && built.towers() == 0,
+                "实际建造结果仍有城墙、城门或城楼");
         helper.succeed();
     }
 }

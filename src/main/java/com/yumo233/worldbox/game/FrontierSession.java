@@ -20,6 +20,7 @@ final class FrontierSession {
             sim.setHomesteadCheck(null);
             sim.setHomeCenterCheck(null);
             sim.setRefugeCheck(null);
+            sim.setHarborCheck(null);
             return;
         }
         sim.setHomeCenterCheck((x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
@@ -28,6 +29,7 @@ final class FrontierSession {
                 .homesteadSuitable(level, sim, city, x, z, people));
         sim.setHomesteadCheck((x, z, people) -> com.yumo233.worldbox.sandbox.SetupService
                 .homesteadSuitable(level, sim, x, z, people));
+        sim.setHarborCheck((city, x, z, waterX, waterZ) -> BuiltHarbors.usable(level, city, x, z, waterX, waterZ));
     }
 
     void open(MinecraftServer server, SandboxSim sim) {

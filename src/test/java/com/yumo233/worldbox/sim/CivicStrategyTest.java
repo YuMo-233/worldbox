@@ -9,7 +9,9 @@ import static com.yumo233.worldbox.sim.CivicStrategy.Action.SOW;
 import static com.yumo233.worldbox.sim.CivicStrategy.Action.STONE;
 import static com.yumo233.worldbox.sim.CivicStrategy.Action.WOOD;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.EnumSet;
 import org.junit.jupiter.api.Test;
@@ -62,6 +64,15 @@ class CivicStrategyTest {
         assertEquals(HARVEST, stocked.nextAction(EnumSet.of(HARVEST, COAL), false));
         assertEquals(SOW, stocked.nextAction(EnumSet.of(SOW, COAL), false));
         assertEquals(EXPAND, stocked.nextAction(EnumSet.of(EXPAND, COAL), false));
+    }
+
+    @Test
+    void expansionComparesEffectiveDailyYieldAgainstConsumptionWithHeadroom() {
+        var growing = new CivicStrategy.Goals(400, 64, 0, false, false, true, false, false, 0, 0, 6);
+
+        assertTrue(growing.needsExpansion(0));
+        assertTrue(growing.needsExpansion(79));
+        assertFalse(growing.needsExpansion(80));
     }
 
     @Test

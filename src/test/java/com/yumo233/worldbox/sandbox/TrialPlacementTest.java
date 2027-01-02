@@ -88,6 +88,29 @@ class TrialPlacementTest {
     }
 
     @Test
+    void placesOnlyAiWhenTheHumanRosterIsEmpty() {
+        var starts = List.of(new TrialStarts.Start("ai-1", 16, 16), new TrialStarts.Start("ai-2", 64, 16));
+        List<Integer> built = new ArrayList<>();
+        assertEquals("", SetupService.placeTrial(sim, session, List.of(), 2, starts, 80,
+                (x, z) -> SetupSites.Reason.OK, city -> built.add(city.id), id -> fail("成功批次不应撤回首都")));
+
+        assertEquals(List.of(1, 2), built);
+        assertEquals(2, sim.polities().size());
+        assertTrue(sim.currentState().players.isEmpty());
+        assertEquals(0, session.placedCount());
+    }
+
+    @Test
+    void rejectsAnEmptyBoardWithoutAiBeforeBuilding() {
+        String error = SetupService.placeTrial(sim, session, List.of(), 80,
+                (x, z) -> fail("零个王国时无需查地形"), city -> fail("零个王国时不应铺放"),
+                id -> fail("校验失败无需撤回"));
+
+        assertTrue(error.contains("至少"));
+        assertEmptyBoard();
+    }
+
+    @Test
     void rejectsAiWithoutFreeSitesBeforeBuilding() {
         var human = entrant(1, 16, 16);
         String result = SetupService.placeTrial(sim, session, List.of(human), 2,

@@ -1,12 +1,23 @@
 package com.yumo233.worldbox.sim.internal;
 
+import java.util.AbstractList;
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.RandomAccess;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.City;
@@ -171,10 +182,9 @@ final class SimState {
      * 居民名册：城 id → 该城活着的居民（插入顺序 = 出生顺序）。
      *
      * <p>这是人口的<b>真身</b>：{@link City#population} 只是名册长度的缓存，只能由
-     * {@link SandboxSim#syncPopulation(int)} 写。名册变动只有三个入口 —— {@link SandboxSim#addResidents}、
-     * {@link SandboxSim#removeResidents}、{@link SandboxSim#transferResidents}。</p>
+     * {@link SandboxSim#syncPopulation(int)} 等人口结算入口写。编号索引由名册集合维护。</p>
      */
-    final Map<Integer, List<Resident>> residentsByCity = new LinkedHashMap<>();
+    final ResidentRosters residentsByCity = new ResidentRosters();
     final RoyalSuccession royalSuccession = new RoyalSuccession();
 
     /** 下一个居民编号。1 起自增，世界生命周期内不复用（死人也不回收）。 */
@@ -190,7 +200,7 @@ final class SimState {
     final CreatureLedger creatures = new CreatureLedger();
     final com.yumo233.worldbox.sim.NearbyActors nearby = new com.yumo233.worldbox.sim.NearbyActors(life);
 
-    /** 野兽层的 tick 序号，用来算「每 N tick 决策一次」。不落盘：读档后从 0 重数不影响结果。 */
+    /** 野兽层的 tick 序号，同时决定决策相位与随机抽样序号。 */
     long creatureTicks = 0L;
 
     /** 新城间距（格），默认 {@link SandboxSim#DEFAULT_SETTLE_MIN_DISTANCE}。 */
@@ -220,6 +230,12 @@ final class SimState {
     /** Item 373：上次发急报是哪天；{@link Long#MIN_VALUE} 表示从未发过。 */
     long lastAlertDay = Long.MIN_VALUE;
 
+    void clearStrategicAlert() {
+        alertCityId = 0;
+        alertUntilDay = -1L;
+        lastAlertDay = Long.MIN_VALUE;
+    }
+
     /**
      * 每个玩家 UUID 名下的王国 id（Item 65 只加字段，不参与任何模拟决策）。
      * 名牌要按玩家 UUID 拉皮肤，多人时各自有各自的国，不能只有 {@link #playerPolityId} 一个。
@@ -228,4 +244,147 @@ final class SimState {
 
     /** 上一次自动推进的系统时刻（毫秒），只给界面倒计时用，不参与任何决策。 */
     long lastAdvanceMillis = System.currentTimeMillis();
+
+    record ResidentEntry(int cityId, Resident resident) {}
+
+    /** 只刷新变动过的城市，批量出生、死亡或迁居只需要在下一次按编号查询时更新一次。 */
+    static final class ResidentRosters extends AbstractMap<Integer, List<Resident>> {
+        private final Map<Integer, List<Resident>> cities = new LinkedHashMap<>();
+        private final Set<Entry<Integer, List<Resident>>> entries = Collections.unmodifiableMap(cities).entrySet();
+        private final Map<Integer, ResidentEntry> byId = new HashMap<>();
+        private final Set<CityRoster> changed = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<Integer> duplicateIds = new HashSet<>();
+
+        ResidentEntry find(int id) {
+            for (CityRoster roster : changed) {
+                for (Resident resident : roster.indexed) {
+                    byId.remove(resident.id, new ResidentEntry(roster.cityId, resident));
+                }
+            }
+            for (CityRoster roster : changed) {
+                roster.indexed = cities.get(roster.cityId) == roster ? List.copyOf(roster.residents) : List.of();
+                for (Resident resident : roster.indexed) {
+                    if (byId.putIfAbsent(resident.id, new ResidentEntry(roster.cityId, resident)) != null) {
+                        duplicateIds.add(resident.id);
+                    }
+                }
+            }
+            changed.clear();
+            if (!duplicateIds.contains(id)) return byId.get(id);
+
+            // 手工构造的名册可能有重复编号，保留按城市与名册顺序查找的语义。
+            ResidentEntry first = null;
+            for (var entry : cities.entrySet()) {
+                for (Resident resident : entry.getValue()) {
+                    if (resident.id != id) continue;
+                    if (first != null) return first;
+                    first = new ResidentEntry(entry.getKey(), resident);
+                }
+            }
+            duplicateIds.remove(id);
+            if (first == null) byId.remove(id);
+            else byId.put(id, first);
+            return first;
+        }
+
+        @Override public Set<Entry<Integer, List<Resident>>> entrySet() {
+            return entries;
+        }
+
+        @Override public List<Resident> get(Object cityId) {
+            return cities.get(cityId);
+        }
+
+        @Override public List<Resident> put(Integer cityId, List<Resident> residents) {
+            CityRoster roster = new CityRoster(cityId, residents);
+            CityRoster previous = (CityRoster) cities.put(cityId, roster);
+            if (previous != null) changed.add(previous);
+            changed.add(roster);
+            return previous;
+        }
+
+        @Override public List<Resident> computeIfAbsent(Integer cityId,
+                Function<? super Integer, ? extends List<Resident>> create) {
+            List<Resident> roster = cities.get(cityId);
+            if (roster != null) return roster;
+            List<Resident> residents = create.apply(cityId);
+            if (residents == null) return null;
+            put(cityId, residents);
+            return cities.get(cityId);
+        }
+
+        @Override public List<Resident> remove(Object cityId) {
+            CityRoster roster = (CityRoster) cities.remove(cityId);
+            if (roster != null) changed.add(roster);
+            return roster;
+        }
+
+        @Override public void clear() {
+            cities.clear();
+            byId.clear();
+            changed.clear();
+            duplicateIds.clear();
+        }
+
+        private final class CityRoster extends AbstractList<Resident> implements RandomAccess {
+            private final int cityId;
+            private final List<Resident> residents;
+            private List<Resident> indexed = List.of();
+
+            CityRoster(int cityId, List<Resident> residents) {
+                this.cityId = cityId;
+                this.residents = new ArrayList<>(residents);
+            }
+
+            @Override public Resident get(int index) { return residents.get(index); }
+            @Override public int size() { return residents.size(); }
+
+            @Override public Resident set(int index, Resident resident) {
+                Resident previous = residents.set(index, resident);
+                markChanged();
+                return previous;
+            }
+
+            @Override public void add(int index, Resident resident) {
+                residents.add(index, resident);
+                membershipChanged();
+            }
+
+            @Override public Resident remove(int index) {
+                Resident removed = residents.remove(index);
+                membershipChanged();
+                return removed;
+            }
+
+            @Override protected void removeRange(int fromIndex, int toIndex) {
+                if (fromIndex == toIndex) return;
+                residents.subList(fromIndex, toIndex).clear();
+                membershipChanged();
+            }
+
+            @Override public boolean removeIf(Predicate<? super Resident> filter) {
+                if (!residents.removeIf(filter)) return false;
+                membershipChanged();
+                return true;
+            }
+
+            @Override public boolean removeAll(Collection<?> removals) {
+                return removeIf(removals::contains);
+            }
+
+            @Override public void sort(Comparator<? super Resident> order) {
+                residents.sort(order);
+                modCount++;
+            }
+
+            private void membershipChanged() {
+                modCount++;
+                markChanged();
+            }
+
+            private void markChanged() {
+                if (cities.get(cityId) == this) changed.add(this);
+            }
+        }
+    }
 }

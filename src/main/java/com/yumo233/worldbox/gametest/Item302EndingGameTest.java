@@ -167,7 +167,7 @@ public class Item302EndingGameTest {
         check(ending != null, "前置场景应已经有终局");
 
         SimStateRecord record = sim.currentState();
-        check(record.dataVersion == SimStateRecord.SANDBOX_VERSION, "普通沙盘应保持原版存档格式");
+        check(record.dataVersion == SimStateRecord.WORLD_PROGRESS_VERSION, "普通沙盘应保存世界推进状态");
         byte[] bytes = record.encode();
         SimStateRecord decodedBytes = SimStateRecord.decode(bytes);
         check(decodedBytes.endingKind == ending.kind().ordinal(), "终局类型没存下来：" + decodedBytes.endingKind);

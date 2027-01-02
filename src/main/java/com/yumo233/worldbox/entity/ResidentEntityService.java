@@ -18,17 +18,21 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimHost;
 
 /** 按模拟名册在沙盘玩家附近维持有限数量的居民真身。 */
 public final class ResidentEntityService {
     static final int SCAN_INTERVAL_TICKS = 20;
+    private static final int MIN_FAMILY_SWAP_AGE = 5 * SCAN_INTERVAL_TICKS;
 
     private ResidentEntityService() {}
 
@@ -49,6 +53,8 @@ public final class ResidentEntityService {
         List<SimControl.Point> centers = EntityActivation.centers(level);
         List<AbstractResident> active = residentsIn(level);
         SimControl sim = SimHost.peek(level.getServer());
+        if (sim != null) sim.nearby().updateResidentRoutines(sim, level.getDayTime(),
+                id -> CityBuilder.planOf(level.getServer(), id));
         if (sim != null && sim.usesPhysicalFood()) FarHunt.restore(sim);
         Map<Integer, CivicPresence.Slot> civic = sim == null ? Map.of() : CivicPresence.slots(level);
         if (cap <= 0 || (centers.isEmpty() && civic.isEmpty())) {
@@ -103,6 +109,7 @@ public final class ResidentEntityService {
             }
         }
 
+        boolean familiesVisible = sim.usesPhysicalFood() && !centers.isEmpty();
         for (int id : civic.keySet()) {
             if (ids.contains(id) || sim.nearby().hasResident(id)) continue;
             var slot = CivicPresence.spawnSlot(level, sim, id);
@@ -112,9 +119,12 @@ public final class ResidentEntityService {
                     exact, mayResumeShallowWater(sim, slot.resident()));
             if (entity == null) continue;
             if (active.size() >= cap) {
+                var paired = familiesVisible ? familyPresence(level, sim, centers, radius, active, List.of()).paired()
+                        : Set.<Integer>of();
                 var victim = active.stream().filter(candidate -> !civic.containsKey(candidate.getResidentId()))
-                        .max(Comparator.comparingDouble(candidate ->
-                                distanceSquared(centers, candidate, byId.get(candidate.getResidentId()))))
+                        .max(Comparator.comparing((AbstractResident candidate) -> !paired.contains(candidate.getResidentId()))
+                                .thenComparingDouble(candidate ->
+                                        distanceSquared(centers, candidate, byId.get(candidate.getResidentId()))))
                         .orElse(null);
                 if (victim == null) continue;
                 recycle(victim, "civic");
@@ -127,18 +137,23 @@ public final class ResidentEntityService {
             }
         }
 
-        int budget = cap - active.size();
-        if (budget <= 0) {
-            return;
-        }
+        if (active.size() >= cap && !familiesVisible) return;
         List<SimControl.ResidentPin> targets = new ArrayList<>(spots);
-        targets.sort(Comparator
-                .comparingDouble((SimControl.ResidentPin spot) -> EntityActivation.distanceSquared(centers, spot.x(), spot.z()))
-                .thenComparingInt(SimControl.ResidentPin::residentId));
-        // 先让最近一批离场居民各自回到原位，再让受阻的居民和新来者分配空地。
-        // 按剩余名额分批，既保留距离优先级，也不会让一次避让挤掉后面整排居民。
         targets.removeIf(spot -> ids.contains(spot.residentId()) || CivicPresence.assigned(sim, spot.residentId())
                 || EntityActivation.distanceSquared(centers, spot.x(), spot.z()) > radius * radius);
+        if (targets.isEmpty()) return;
+        var families = familiesVisible ? familyPresence(level, sim, centers, radius, active, targets) : null;
+        targets.sort(Comparator
+                .comparingInt((SimControl.ResidentPin spot) -> families == null ? 0 : -families.priority(spot.residentId()))
+                .thenComparingDouble(spot -> EntityActivation.distanceSquared(centers, spot.x(), spot.z()))
+                .thenComparingInt(SimControl.ResidentPin::residentId));
+        if (active.size() >= cap) {
+            admitMissingFamilyMember(level, sim, activation, centers, active, targets, byId, civic, families);
+            return;
+        }
+
+        int budget = cap - active.size();
+        // 同一批先保留可恢复的脚位，再让受阻的居民和新来者分配空地。
         for (int start = 0; budget > 0 && start < targets.size();) {
             int end = Math.min(start + budget, targets.size());
             for (int i = start; i < end; i++) {
@@ -158,6 +173,69 @@ public final class ResidentEntityService {
             }
             start = end;
         }
+    }
+
+    private static ResidentFamilyPresence.Preference familyPresence(ServerLevel level, SimControl sim,
+            List<SimControl.Point> centers, double radius, List<AbstractResident> active, List<SimControl.ResidentPin> targets) {
+        List<ResidentFamilyPresence.Member> members = new ArrayList<>();
+        for (AbstractResident entity : active) {
+            Resident resident = sim.resident(entity.getResidentId());
+            if (resident != null && entity.isAlive() && EntityActivation.entityTicking(level, entity.getX(), entity.getZ())) {
+                members.add(new ResidentFamilyPresence.Member(resident, entity.getX(), entity.getZ(), true));
+            }
+        }
+        for (SimControl.ResidentPin spot : targets) {
+            Resident resident = sim.resident(spot.residentId());
+            if (resident != null && !sim.nearby().hasResident(resident.id)
+                    && EntityActivation.entityTicking(level, spot.x(), spot.z())) {
+                members.add(new ResidentFamilyPresence.Member(resident, spot.x(), spot.z(), false));
+            }
+        }
+        return ResidentFamilyPresence.assess(sim, centers, radius, members);
+    }
+
+    /** 满额时每轮只补一名家人，保留已经同屏的一对及尚未稳定下来的新真身。 */
+    private static void admitMissingFamilyMember(ServerLevel level, SimControl sim, EntityActivation activation,
+            List<SimControl.Point> centers, List<AbstractResident> active, List<SimControl.ResidentPin> targets,
+            Map<Integer, SimControl.ResidentPin> byId, Map<Integer, CivicPresence.Slot> civic,
+            ResidentFamilyPresence.Preference families) {
+        if (targets.stream().noneMatch(spot -> families.joinsPresent(spot.residentId()))) return;
+        var victims = active.stream().filter(entity -> {
+            int id = entity.getResidentId();
+            return !families.paired().contains(id) && !civic.containsKey(id) && canYieldFamilySlot(sim, entity);
+        }).sorted(Comparator.comparingDouble((AbstractResident entity) ->
+                distanceSquared(centers, entity, byId.get(entity.getResidentId()))).reversed()
+                .thenComparingInt(AbstractResident::getResidentId)).toList();
+        if (victims.isEmpty()) return;
+        for (var spot : targets) {
+            int id = spot.residentId();
+            if (!families.joinsPresent(id)) break;
+            int partner = families.partner(id);
+            var victim = victims.stream().filter(entity -> entity.getResidentId() != partner).findFirst().orElse(null);
+            if (victim == null) continue;
+            Resident resident = sim.resident(id);
+            double y = sim.nearby().residentFeet(resident);
+            var entity = Double.isFinite(y)
+                    ? prepareSpawn(level, sim, activation, resident, spot.x(), y, spot.z(), true, false) : null;
+            if (entity == null) {
+                entity = prepareSpawn(level, sim, activation, resident, spot.x(), y, spot.z(), false, false);
+            }
+            if (entity == null || !EntityActivation.entityTicking(level, entity.getX(), entity.getZ())) continue;
+            recycle(victim, "family");
+            addSpawn(level, sim, resident, entity);
+            return;
+        }
+    }
+
+    private static boolean canYieldFamilySlot(SimControl sim, AbstractResident entity) {
+        if (!entity.isAlive() || entity.tickCount < MIN_FAMILY_SWAP_AGE || entity.getDuty() != ResidentDuty.CITIZEN
+                || entity.getTarget() != null || entity.hurtTime > 0 || entity.fleeing()
+                || entity.onSiteDuty() || entity.onCivicDuty() || entity.isPassenger()
+                || CivicPresence.assigned(sim, entity.getResidentId()) || FoodOrder.busyHunter(entity)) return false;
+        return switch (entity.getActivity()) {
+            case RESTING, WANDERING, GOING_HOME, SEEKING_WORK, PLAYING -> true;
+            default -> false;
+        };
     }
 
     /** 供行为归属测试从显式圆心下发模拟放置点。 */
@@ -182,11 +260,23 @@ public final class ResidentEntityService {
         if (!nearby.trackResident(resident, city, owner, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(),
                 entity.getActivity())) return false;
         if (!entity.hasOwner()) {
-            entity.bindPosition(resident, () -> sim.resident(resident.id) == resident
-                    && sim.city(resident.cityId) == city && nearby.trackResident(resident, city, owner,
-                    entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getActivity()),
+            entity.bindPosition(resident, () -> {
+                        if (sim.resident(resident.id) != resident || sim.city(resident.cityId) != city
+                                || !nearby.trackResident(resident, city, owner, entity.getX(), entity.getY(),
+                                entity.getZ(), entity.getYRot(), entity.getActivity())) return false;
+                        storeHealth(resident, entity);
+                        return true;
+                    },
                     () -> {
-                        boolean activeOwner = nearby.residentEntityId(resident.id) == owner;
+                        boolean activeOwner = nearby.residentEntityId(resident.id) == owner
+                                && sim.resident(resident.id) == resident;
+                        if (activeOwner) {
+                            if (entity.isDeadOrDying()) {
+                                ResidentDeathHandler.onRemovedDead(sim, entity);
+                            } else {
+                                storeHealth(resident, entity);
+                            }
+                        }
                         if (entity.lostFooting()) nearby.forgetResidentPosition(resident.id, owner);
                         else nearby.releaseResident(resident.id, owner);
                         if (activeOwner && !entity.isDeadOrDying() && sim.city(resident.cityId) == city) {
@@ -195,6 +285,15 @@ public final class ResidentEntityService {
                     });
         }
         return true;
+    }
+
+    private static void storeHealth(Resident resident, AbstractResident entity) {
+        resident.hazardHealth = convertHealth(entity.getHealth(), entity.getMaxHealth(),
+                SimHazardRules.RESIDENT_ENV_HEALTH);
+    }
+
+    private static float convertHealth(float health, float sourceMax, float targetMax) {
+        return (float) (Math.clamp((double) health / sourceMax, 0.0, 1.0) * targetMax);
     }
 
     private static void restoreFoodWorkerFoot(SimControl sim, City city, Resident resident) {
@@ -313,7 +412,11 @@ public final class ResidentEntityService {
         return entity;
     }
 
-    private static boolean addSpawn(ServerLevel level, SimControl sim, Resident resident, AbstractResident entity) {
+    static boolean addSpawn(ServerLevel level, SimControl sim, Resident resident, AbstractResident entity) {
+        if (sim.resident(resident.id) != resident || !(resident.hazardHealth > 0.0f)) return false;
+        entity.setHealth(convertHealth(resident.hazardHealth, SimHazardRules.RESIDENT_ENV_HEALTH,
+                entity.getMaxHealth()));
+        if (!entity.isAlive()) return false;
         if (!level.addFreshEntity(entity)) {
             return false;
         }

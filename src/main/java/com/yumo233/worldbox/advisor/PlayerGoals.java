@@ -190,7 +190,8 @@ enum PlayerGoals {
             var survey = sim.surveyColonyCandidates(self, c.id, com.yumo233.worldbox.sim.ColonySurvey.Preference.ANY);
             if (survey.candidates().isEmpty()) return stock + "还没查到合适的地方。" + survey.reason();
             var site = survey.candidates().getFirst();
-            return stock + "沿陆路走 " + site.steps() + " 格可到（" + site.landing().x() + "，" + site.landing().z()
+            return stock + (site.bySea() ? "走陆海路线 " : "沿陆路走 ") + site.steps()
+                    + " 格可到（" + site.landing().x() + "，" + site.landing().z()
                     + "），建城要带走 " + site.migrants() + " 人、" + site.food() + " 粮和 " + site.escort() + " 名护卫。尚未派人。";
         }
         if (WOODCUT.matcher(words).find()) return stock + "就近伐木不用带开拓口粮，只采天然树，仓库要有空位。"

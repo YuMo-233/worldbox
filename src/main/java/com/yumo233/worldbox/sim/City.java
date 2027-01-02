@@ -10,13 +10,12 @@ import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
  *   <li>{@link #polityId} —— 归属王国。攻陷会改写它（所以不是 final，见 REPORT 合同改动）。</li>
  *   <li>{@link #x} / {@link #z} —— 城中心在沙盘上的格坐标，一格 = 一个 Minecraft 方块。</li>
  *   <li>{@link #name} —— 显示名，确定性生成，玩家城可以自己起。</li>
- *   <li>{@link #population} —— 人口，恒 &ge; 1。</li>
+ *   <li>{@link #population} —— 名册人数。全城无人时为 0，等待日结处置。</li>
  *   <li>{@link #food} —— 粮食库存，可以记成负数表示饥荒。</li>
  *   <li>{@link #troops} —— 驻军，每天按人口重算（人口 / 10）。</li>
  *   <li>{@link #happiness} —— 幸福度，0..100，影响人口增长与科技。</li>
  *   <li>{@link #tech} —— 科技点，到阈值后粮食产出 +10%。</li>
  *   <li>{@link #tier} —— 城市等级 1..4（部落/村镇/城邦/大城），由人口决定。</li>
- *   <li>{@link #walls} —— 城墙道数 0..3，M3 拿它盖墙，战斗里给防守加成。</li>
  *   <li>{@link #foundedDay} —— 建城那一天。</li>
  * </ul>
  *
@@ -41,6 +40,8 @@ public final class City {
     public int happiness;
     public int tech;
     public int tier;
+    /** 旧版城墙字段，正常模拟与快照均使用默认值 0。 */
+    @Deprecated
     public int walls;
     public long foundedDay;
 
@@ -105,7 +106,6 @@ public final class City {
         this.happiness = SimRules.clampHappiness(happiness);
         this.tech = tech;
         this.tier = SimRules.tierForPopulation(this.population);
-        this.walls = SimRules.wallsForTier(this.tier);
         this.troops = SimRules.garrisonForPopulation(this.population);
         this.foundedDay = foundedDay;
         this.policy = CityPolicy.DEFAULT;
@@ -124,7 +124,6 @@ public final class City {
         this.happiness = other.happiness;
         this.tech = other.tech;
         this.tier = other.tier;
-        this.walls = other.walls;
         this.foundedDay = other.foundedDay;
         this.policy = other.policy;
         this.pass = other.pass;
@@ -175,7 +174,6 @@ public final class City {
                 + " 幸福" + happiness
                 + " 科技" + tech
                 + " 兵" + troops
-                + " 墙" + walls
                 + " 策" + CityPolicy.orDefault(policy).displayName();
     }
 

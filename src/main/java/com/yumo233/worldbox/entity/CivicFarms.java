@@ -152,7 +152,6 @@ public final class CivicFarms {
             job.reason = "到场时目标田格已变化，等待重新派工。";
             return 0;
         }
-        int grain = 0;
         int planted = 0;
         List<Long> harvested = new ArrayList<>();
         List<Long> replanted = new ArrayList<>();
@@ -160,10 +159,8 @@ public final class CivicFarms {
             if (!canBatch(anchor, feet, plot) || !canWorkFrom(level, feet, plot.crop())) continue;
             if (anchor.mature()) {
                 long source = plot.crop().asLong();
-                int collected = FarmProduction.reap(level, plot.crop());
-                if (collected > 0) {
+                if (FarmProduction.reap(level, plot.crop()) > 0) {
                     harvested.add(source);
-                    grain += collected;
                     // 农户收完就地播下保留的种子。缺水、缺光时留下空格，日后再派补种工。
                     if (FarmProduction.plant(level, plot.field(), plot.crop())) replanted.add(source);
                 }
@@ -171,9 +168,12 @@ public final class CivicFarms {
                 planted++;
             }
         }
-        if (grain > 0) {
+        int grain = 0;
+        if (!harvested.isEmpty()) {
             job.sourceBlocks = harvested.stream().mapToLong(Long::longValue).toArray();
             job.replantedBlocks = replanted.stream().mapToLong(Long::longValue).toArray();
+            job.researchedHarvest = FarmProduction.researched(sim, city);
+            grain = Math.toIntExact(FarmProduction.harvestYield(harvested.size(), job.researchedHarvest));
         }
         job.reason = planted > 0 ? "已实际补种 " + planted + " 格小麦，待成熟后收割。"
                 : grain > 0 ? "" : "本次没有收成，田格需要重新核查。";

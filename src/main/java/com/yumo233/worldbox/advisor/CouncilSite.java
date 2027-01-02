@@ -11,7 +11,7 @@ public record CouncilSite(int x, int z, boolean water, SiteResources resources) 
     public String brief() {
         if (water) return "水域，不能落城。请点岸上的陆地。";
         String irrigation = resources.waterDistance() > 0 ? "近水，需核对耕地和收成" : "近处未探到灌溉水源";
-        String woods = resources.wallBonus() > 0 ? "，林木利筑墙" : "";
+        String woods = resources.hasAbundantWoodland() ? "，林木资源丰富" : "";
         String ore = resources.techIntervalDays(10) < 10 ? "，岩矿利研究" : "";
         return irrigation + woods + ore + "。";
     }

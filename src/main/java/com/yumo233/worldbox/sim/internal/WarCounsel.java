@@ -12,6 +12,8 @@ import com.yumo233.worldbox.sim.SimRules;
 
 /** 主动开战的意图与决策入口。盟约履行和战场自卫由外交及战斗结算处理。 */
 public final class WarCounsel {
+    private static final int AUTONOMOUS_ATTACK_COOLDOWN_DAYS = 10;
+
     private WarCounsel() {}
 
     public static boolean isHostileOrder(MailType type) {
@@ -28,19 +30,33 @@ public final class WarCounsel {
                 || a.totalTroops() == b.totalTroops() && a.id < b.id);
         Polity from = aGoesFirst ? a : b;
         Polity to = aGoesFirst ? b : a;
-        request(sim, from.id, to.id, MailType.DECLARE_WAR, "双方接壤，我方有足够兵力攻打对方城池。宣战后将进入备战。");
+        if (sim.autonomousRealm()) {
+            execute(sim, from.id, to.id, MailType.DECLARE_WAR);
+        } else {
+            request(sim, from.id, to.id, MailType.DECLARE_WAR, "双方接壤，我方有足够兵力攻打对方城池。宣战后将进入备战。");
+        }
     }
 
     private static boolean mayInitiate(SandboxSim sim, Polity from, Polity to) {
         boolean playerFrom = sim.isPlayerPolity(from.id);
         if (!playerFrom && sim.isPlayerPolity(to.id) && !sim.aiCanDeclareWarOnPlayer()) return false;
         Long lastAttack = sim.state.lastAttackDay.get(from.id);
-        if (lastAttack != null && sim.day() - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) return false;
-        return !sim.diplomacy().recentlySentUltimatum(from.id, sim.day())
+        if (lastAttack != null && sim.day() - lastAttack < attackCooldown(sim)) return false;
+        return !recentlySentUltimatum(sim, from.id)
                 && sim.diplomacy().declarationProblem(sim, from.id, to.id) == null
                 && hasFoodForTomorrow(sim, from)
                 && sim.aiDiplomacy.canPressWar(from, to)
                 && (!playerFrom || sim.realmDecisions().canPropose(sim.day(), from.id, to.id));
+    }
+
+    static int attackCooldown(SandboxSim sim) {
+        return sim.autonomousRealm() ? AUTONOMOUS_ATTACK_COOLDOWN_DAYS : SimRules.AI_ATTACK_COOLDOWN_DAYS;
+    }
+
+    private static boolean recentlySentUltimatum(SandboxSim sim, int from) {
+        if (!sim.autonomousRealm()) return sim.diplomacy().recentlySentUltimatum(from, sim.day());
+        return sim.diplomacy().outbox(from).stream().anyMatch(mail -> mail.status == MailStatus.ACCEPTED
+                && isHostileOrder(mail.type) && sim.day() - mail.createdDay < attackCooldown(sim));
     }
 
     static boolean hasFoodForTomorrow(SandboxSim sim, Polity from) {

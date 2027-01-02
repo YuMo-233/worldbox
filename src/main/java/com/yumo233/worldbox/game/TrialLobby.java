@@ -81,7 +81,7 @@ public final class TrialLobby {
 
     public int aiNeighbors() {
         int humans = (int) members.values().stream().filter(Member::participating).count();
-        return Math.min(requestedAiNeighbors, Math.max(0, participantLimit - Math.max(1, humans)));
+        return Math.min(requestedAiNeighbors, Math.max(0, participantLimit - humans));
     }
 
     void setParticipantLimit(int limit) {
@@ -251,7 +251,7 @@ public final class TrialLobby {
 
     /** 使用单调毫秒时钟。倒数结束时交出一次名单，再等集成方报告落地结果。 */
     public Optional<List<Entrant>> tick(long nowMillis) {
-        if (locked() || !rolesDecided() || !allParticipantsReady()) {
+        if (locked() || !rolesDecided() || !canStart()) {
             return Optional.empty();
         }
         if (countdownSeconds == 0) {
@@ -290,6 +290,11 @@ public final class TrialLobby {
             member.ready = false;
             member.swapTargetId = null;
         }
+        if (members.values().stream().noneMatch(Member::participating)) {
+            // 旁观者没有准备按钮。落城失败后由房主重新确认身份再试。
+            Member host = members.get(hostId);
+            if (host != null) changeRole(host, Role.UNDECIDED);
+        }
         return true;
     }
 
@@ -314,7 +319,7 @@ public final class TrialLobby {
         return !members.isEmpty() && members.values().stream().noneMatch(member -> member.role == Role.UNDECIDED);
     }
 
-    private boolean allParticipantsReady() {
+    private boolean canStart() {
         boolean hasParticipant = false;
         for (Member member : members.values()) {
             if (member.participating()) {
@@ -324,7 +329,7 @@ public final class TrialLobby {
                 hasParticipant = true;
             }
         }
-        return hasParticipant;
+        return hasParticipant || aiNeighbors() > 0;
     }
 
     private static boolean validName(String name) {

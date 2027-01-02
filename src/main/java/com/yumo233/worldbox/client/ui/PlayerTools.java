@@ -35,7 +35,7 @@ public final class PlayerTools {
         EXPAND("expand", "开拓分城", "点母城安排开拓，或在地图点落点、拖框勘察", "preview"),
         HUNT("hunt", "渔猎", "点本国城市、猎场或拖框选范围", "start"),
         WAR("war", "军政", "点对方城市处理宣战或出兵，点本国城市安排留守", "start"),
-        WORK("work", "查看工单", "点本国城市，或拖框查看多城工单、下令停工", "status"),
+        WORK("work", "查看工单", "点本国城市或拖框，查看工单和城级禁令", "status"),
         RESEARCH("research", "优先科研", "点要调整的本国城市", "start"),
         MINE("mine", "勘察矿场", "点母城查附近矿脉，或在地图点露头", "preview");
 
@@ -129,6 +129,38 @@ public final class PlayerTools {
     }
 
     public static boolean available() { return sync() != null; }
+
+    static boolean canManageCity(int cityId) {
+        Session owner = owner();
+        return owner != null && ownCity(SimClientState.snapshot(), cityId, owner.polity) != null;
+    }
+
+    /** 详情卡只绑定眼前这一座城，不继承此前在地图上框选的地区。 */
+    static void manageCity(int cityId) {
+        Session owner = sync();
+        if (owner == null || pending || SimClientState.selectedKind() != SimSnapshot.SELECT_CITY
+                || SimClientState.selectedId() != cityId) return;
+        var city = ownCity(SimClientState.snapshot(), cityId, owner.polity);
+        if (city == null) return;
+        tool = null;
+        fishing = null;
+        selection = Target.city(city);
+        motherCity = cityId;
+        long revision = ++interaction;
+        var actions = new ArrayList<PlayerToolMenu.Action>();
+        for (var choice : List.of(Tool.FOOD, Tool.GATHER, Tool.WORK, Tool.HUNT, Tool.EXPAND, Tool.RESEARCH)) {
+            String label = switch (choice) {
+                case FOOD -> "粮务与城策";
+                case WORK -> "工单与禁令";
+                default -> choice.label;
+            };
+            actions.add(new PlayerToolMenu.Action(label, () -> {
+                if (!stillSelected(owner, revision) || !canManageCity(cityId)) return;
+                run(owner, new Command(choice, Target.auto(), cityId, 0, "「" + city.name() + "」"));
+            }));
+        }
+        openDecision(new PlayerToolMenu(city.name() + " · 调度", actions));
+    }
 
     public static void choose(String id) {
         Tool choice = tool(id);
@@ -411,19 +443,29 @@ public final class PlayerTools {
                         waterOption(owner, revision, command.city, "点水捕鱼", WaterSelection.POINT),
                         waterOption(owner, revision, command.city, "圈水域捕鱼", WaterSelection.AREA),
                         option(owner, revision, command, "查看渔猎进度", "status"),
-                        option(owner, revision, command, "停止渔猎并召回", "recall")));
+                        option(owner, revision, command, "暂停自主渔猎并召回", "recall")));
                 if (!command.target.mode.equals("auto")) {
                     actions.add(option(owner, revision, command, "在所选水域捕鱼", "fish"));
                 }
                 if (command.city > 0 && command.target.mode.equals("auto")) {
+                    actions.add(option(owner, revision, command, "解除本城停猎", "resume"));
                     actions.add(option(owner, revision, command, "打猎交仓后播种", "sow_after"));
                 }
             }
-            case EXPAND -> actions.addAll(List.of(
-                    option(owner, revision, command, "自动勘察城址", "preview"),
-                    mapOption(owner, revision, command.tool, "在地图选落点", "点地块指定落点，或拖框勘察。"),
-                    option(owner, revision, command, "暂停全国开拓", "hold"),
-                    option(owner, revision, command, "恢复全国开拓", "resume")));
+            case EXPAND -> {
+                var national = new Command(Tool.EXPAND, Target.auto(), 0, 0, "全国");
+                actions.addAll(List.of(
+                        option(owner, revision, command, "自动勘察城址", "preview"),
+                        mapOption(owner, revision, command.tool, "在地图选落点", "点地块指定落点，或拖框勘察。"),
+                        option(owner, revision, national, "查看全国开拓状态", "status"),
+                        new PlayerToolMenu.Action("暂停全国开拓", () -> {
+                            if (stillSelected(owner, revision)) {
+                                confirm(owner, revision, national, title(national),
+                                        "全国各城暂停派出新开拓队。在途开拓队继续行进。", "暂停全国开拓", "hold", "");
+                            }
+                        }),
+                        option(owner, revision, national, "恢复全国开拓", "resume")));
+            }
             case MINE -> {
                 if (command.target.mode.equals("auto")) {
                     actions.add(option(owner, revision, command, "查看附近矿脉", "status"));
@@ -434,9 +476,11 @@ public final class PlayerTools {
                 }
             }
             case WORK -> actions.addAll(List.of(
-                    option(owner, revision, command, "查看工单", "status"),
-                    stopWork(owner, revision, command, "停伐并召回", "stop_wood"),
-                    stopWork(owner, revision, command, "停采并召回", "stop_ore")));
+                    option(owner, revision, command, "查看工单与禁令", "status"),
+                    option(owner, revision, command, "解除城级停伐", "resume_wood"),
+                    option(owner, revision, command, "解除城级停采", "resume_ore"),
+                    stopWork(owner, revision, command, "城级停伐", "伐木", "stop_wood"),
+                    stopWork(owner, revision, command, "城级停采", "采矿", "stop_ore")));
             case RESEARCH -> actions.addAll(List.of(
                     option(owner, revision, command, "优先科研", "start"),
                     option(owner, revision, command, "查看科研", "status")));
@@ -469,10 +513,11 @@ public final class PlayerTools {
         });
     }
 
-    private static PlayerToolMenu.Action stopWork(Session owner, long revision, Command command, String label, String option) {
+    private static PlayerToolMenu.Action stopWork(Session owner, long revision, Command command, String label, String work, String option) {
         return new PlayerToolMenu.Action(label, () -> {
             if (stillSelected(owner, revision)) {
-                confirm(owner, revision, command, title(command), "所选城市将停止这类工作。已采下的物资将先送回。",
+                confirm(owner, revision, command, title(command),
+                        "所选城市会停掉已有的" + work + "工单，已采物资先交仓。居民暂停自行派工，仍可手动派单。",
                         label, option, "");
             }
         });
@@ -504,7 +549,9 @@ public final class PlayerTools {
         var actions = jobs.stream().map(job -> new PlayerToolMenu.Action(job.label(), job.label(), () -> {
             if (!stillSelected(owner, revision)) return;
             var selected = new Command(command.tool, command.target, command.city, job.id(), command.subject);
-            confirm(owner, revision, selected, "工单 #" + job.id(), job.label(), "停工并召回", "stop", "");
+            confirm(owner, revision, selected, "工单 #" + job.id(),
+                    job.label() + "\n只停这张工单。已采物资先交仓，城市仍可按条件另派新单。",
+                    "停止这张工单", "stop", "");
         })).toList();
         openDecision(new PlayerToolMenu(title(command), actions));
     }
@@ -537,7 +584,7 @@ public final class PlayerTools {
             if (resource != GatherResource.FISH) landResources++;
             Runnable choose = () -> {
                 if (!stillSelected(owner, revision)) return;
-                confirm(owner, revision, command, title(command), target.label(),
+                confirm(owner, revision, command, title(command), target.label() + gatherDispatchNotice(resource),
                         resource == GatherResource.FISH ? "确认捕鱼" : "派人采集", resource.startOption(), "");
             };
             actions.add(new PlayerToolMenu.Action(target.label(), choose));
@@ -545,7 +592,8 @@ public final class PlayerTools {
         if (landResources > 1) {
             actions.add(new PlayerToolMenu.Action("采集全部陆上资源", () -> {
                 if (!stillSelected(owner, revision)) return;
-                confirm(owner, revision, command, title(command), "在所选范围内安排陆上采集。", "派人采集", "start", "");
+                confirm(owner, revision, command, title(command), "在所选范围内手动派单采集。城级停伐和停采禁令仍然生效。",
+                        "派人采集", "start", "");
             }));
         }
         if (actions.size() == 1) {
@@ -556,6 +604,14 @@ public final class PlayerTools {
     }
 
     static String startOptionForPreview(String option) { return "start" + option.substring("preview".length()); }
+
+    static String gatherDispatchNotice(GatherResource resource) {
+        return switch (resource) {
+            case WOOD -> "。手动派单伐木，已有的停伐禁令继续生效。";
+            case ORE -> "。手动派单采矿，已有的停采禁令继续生效。";
+            default -> "";
+        };
+    }
 
     private static void confirm(Session owner, long revision, Command command, String title, String text,
                                 String label, String option, String token) {

@@ -1301,7 +1301,7 @@ public final class GameService {
             if (isCompetitive(state)) {
                 checkCompetitiveEnding(server, state, sim);
             } else {
-                checkTimeLimit(server, state, sim);
+                pauseAtTimeLimit(server, sim);
                 checkSurvivors(server);
             }
         }
@@ -1332,28 +1332,28 @@ public final class GameService {
         tick(event.getServer());
     }
 
-    private static void checkTimeLimit(MinecraftServer server, GameState state, SimControl sim) {
-        if (state.timeLimitPauseApplied()) {
-            return;
+    /** Called before and after a batch advances so jumps also stop at the first day limit. */
+    public static boolean pauseAtTimeLimit(MinecraftServer server, SimControl sim) {
+        GameState state = state(server);
+        if (state.phase() != GamePhase.RUNNING || isCompetitive(state) || state.timeLimitPauseApplied()) {
+            return false;
         }
         int days = state.rules().maxGameDays();
-        if (days <= 0) {
-            return;
-        }
-        // 按「游戏内天数」判，不按墙钟：暂停（speed = 0）时 day() 不涨，暂停期间这局就不推进。
-        // 改前是按 runStartedAtMillis 算现实毫秒，暂停着也照走，玩家一暂停就等于白烧时长。
-        if (sim.day() < days) {
-            return;
+        if (days <= 0 || sim.day() < days) {
+            return false;
         }
         state.setTimeLimitPauseApplied(true);
         state.setTimeLimitPausedAtMillis(clock.getAsLong());
         sim.setSpeed(0);
+        sim.takeJumpDays(Integer.MAX_VALUE);
         TIME_LIMIT_PAUSES.merge(server, 1, Integer::sum);
         TIME_LIMIT_ANNOUNCEMENTS.merge(server, 1, Integer::sum);
         broadcast(server, "对局时长上限（" + days + " 天 / " + SimRules.yearsForDays(days)
                 + " 年）已到，时间暂停；房主或上帝可以手动恢复。");
+        SimHost.saveNowIfLoaded(server);
         persist(server, state);
         LOGGER.info("[worldbox] 对局时长上限触发：{} 天，时间已暂停", days);
+        return true;
     }
 
     /**
@@ -1362,7 +1362,7 @@ public final class GameService {
      */
     public static void checkSurvivors(MinecraftServer server) {
         GameState state = state(server);
-        if (state.phase() != GamePhase.RUNNING || state.survivorAnnounced()) {
+        if (state.phase() != GamePhase.RUNNING || isCompetitive(state) || state.survivorAnnounced()) {
             return;
         }
         SimView sim = SimHost.peek(server);
@@ -1378,7 +1378,11 @@ public final class GameService {
                 last = polity;
             }
         }
-        if (alive == 1 && total > 1 && last != null) {
+        if (alive != 1 || last == null) return;
+        boolean rivalDestroyed = total == 1 && sim.recentEvents(EventLogWindow).stream()
+                .anyMatch(event -> event.kind() == SimEventKind.POLITY_DESTROYED
+                        && sim.polity(event.polityId()) == null);
+        if (total > 1 || rivalDestroyed) {
             state.setSurvivorAnnounced(true);
             SURVIVOR_ANNOUNCEMENTS.merge(server, 1, Integer::sum);
             broadcast(server, "只剩「" + last.name + "」一国，天下大势已定！");
@@ -1512,6 +1516,7 @@ public final class GameService {
             return Outcome.ok("时间本来就在走（" + speed + "×）");
         }
         sim.setSpeed(speed);
+        SimHost.saveNowIfLoaded(server);
         persist(server, state);
         broadcast(server, "房主恢复了时间（" + speed + "×）。");
         LOGGER.info("[worldbox] 手动恢复（第 {} 局 · 第 {} 天 · {}×）", state.round(), sim.day(), speed);

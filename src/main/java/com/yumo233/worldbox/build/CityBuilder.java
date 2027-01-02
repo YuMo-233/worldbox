@@ -204,7 +204,8 @@ public final class CityBuilder {
     /** 篝火的脚下地基先随篝火施工，之后继续平整全城。 */
     public enum Stage {
         PLATFORM(0, 0), CAMPFIRE(0, 0), HOUSE(6, 2), ROAD(2, 4),
-        WALL(6, 8), FARM(1, 1), ANNEX(4, 3);
+        WALL(0, 0), // 只保留旧档位序，不再进入施工队列。
+        FARM(1, 1), ANNEX(4, 3);
 
         public final int woodCost;
         public final int stoneCost;
@@ -216,10 +217,10 @@ public final class CityBuilder {
     }
 
     private static final Stage[] STAGES = {
-            Stage.PLATFORM, Stage.CAMPFIRE, Stage.FARM, Stage.HOUSE, Stage.ROAD, Stage.WALL, Stage.ANNEX
+            Stage.PLATFORM, Stage.CAMPFIRE, Stage.FARM, Stage.HOUSE, Stage.ROAD, Stage.ANNEX
     };
     private static final Stage[] TRIAL_STAGES = {
-            Stage.CAMPFIRE, Stage.FARM, Stage.PLATFORM, Stage.HOUSE, Stage.ROAD, Stage.WALL, Stage.ANNEX
+            Stage.CAMPFIRE, Stage.FARM, Stage.PLATFORM, Stage.HOUSE, Stage.ROAD, Stage.ANNEX
     };
 
     private enum BuildMode { TICK, MANUAL, PRESET }
@@ -238,8 +239,7 @@ public final class CityBuilder {
     public static MaterialDemand materialDemand(MinecraftServer server, int cityId) {
         CityRecord rec = liveSite(server, cityId);
         Stage stage = rec == null ? null : rec.materialStage();
-        return stage == null || rec.paid(stage) ? new MaterialDemand(0, 0)
-                : new MaterialDemand(stage.woodCost, stage.stoneCost);
+        return stage == null ? (rec == null ? NO_COST : rec.upgradeDemand) : rec.required(stage);
     }
 
     /** 在首次自动保存前合并旧库存，即使没有玩家激活施工。 */
@@ -265,10 +265,12 @@ public final class CityBuilder {
         State state = STATES.get(server);
         CityRecord rec = state == null ? null : state.cities.get(cityId);
         Stage stage = rec == null ? null : rec.stage();
-        if (stage == null || stage == Stage.PLATFORM || !rec.canAfford(stage)) return null;
-        for (Change change : rec.building.get(stage)) {
-            if (!change.groundwork) {
-                return new ConstructionTarget(BlockPos.of(change.pos), change.state, stage);
+        if (stage == null || stage == Stage.PLATFORM) return null;
+        for (var queue : List.of(rec.building.get(stage), rec.secondHome)) {
+            for (Change change : queue) {
+                if (change.groundwork) continue;
+                if (rec.affords(rec.cost(change))) return new ConstructionTarget(BlockPos.of(change.pos), change.state, stage);
+                break;
             }
         }
         return null;
@@ -475,7 +477,13 @@ public final class CityBuilder {
         return HousingSurvey.countFinishedHomes(rec.homeStructures, key -> {
             BlockState wanted = rec.plan.blocks().get(key);
             BlockState built = rec.placed.get(key);
-            return built != null && built.is(wanted.getBlock()) && isHomeBlockPresent(level, key, wanted);
+            if (built == null) return false;
+            if (!built.is(wanted.getBlock())) {
+                var project = HomeImprovement.get(server).active(cityId).orElse(null);
+                if (project == null || project.changes().stream().noneMatch(change -> change.position().asLong() == key
+                        && change.expected() == wanted && change.replacement() == built)) return false;
+            }
+            return isHomeBlockPresent(level, key, built);
         });
     }
 
@@ -493,10 +501,10 @@ public final class CityBuilder {
     /** 批准一块新田，只登记需求，由 FARM 队列按原流程施工。 */
     public static String requestFarmExpansion(ServerLevel level, SimControl sim, City city) {
         int count = sim.civic().extraFields(city.id);
-        if (count >= 3) return "本城已批准三块扩建农田。";
+        if (count >= com.yumo233.worldbox.sim.CivicBook.MAX_EXTRA_FIELDS) return "本城已达到扩田上限。";
         State state = STATES.get(level.getServer());
         CityRecord rec = liveSite(level.getServer(), city.id);
-        if (rec == null || rec.plan == null || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, city.population, count)) {
+        if (rec == null || rec.plan == null || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, rec.demandPopulation(city), count)) {
             return "本城正在更新布局或还有一块扩田未排进施工，请稍后再申请。";
         }
         if (rec.plan.farmSlots().stream().filter(field -> field.index() < 0).count() < count) {
@@ -506,28 +514,49 @@ public final class CityBuilder {
         if (count > 0 && queue != null && queue.stream().anyMatch(change -> isExpansion(rec, change))) {
             return "上一块扩田仍在施工，请完工后再开下一块。";
         }
-        var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
-                count + 1, site -> outsideOtherTowns(sim, city, site));
-        if (field == null) return "城外无合适空地。开田需要平缓肥土、附近天然水源并避开其他城市保护区。";
-        if (!farmChunksReady(level, field)) return "已预约载入候选田块和水源，请稍后再申请开田。";
-        var source = level.getFluidState(field.waterSource());
-        if (!source.isSource() || !source.is(FluidTags.WATER)) return "候选田块的天然供水已失效。";
-        for (int x = field.minX(); x <= field.maxX(); x++) {
-            for (int z = field.minZ(); z <= field.maxZ(); z++) {
-                int ground = rec.terrain.groundY(x, z) - 1;
-                if (!level.getBlockState(new BlockPos(x, ground, z)).is(BlockTags.DIRT)) return "拟开田地块的表土已改变。";
-                for (int y = ground; y <= field.cropY() + 1; y++) {
-                    var pos = new BlockPos(x, y, z);
-                    if (state.owner.containsKey(pos.asLong()) || (y > ground && !level.getBlockState(pos).canBeReplaced())) {
-                        return "拟开田地块已有施工、建筑或地面障碍。";
-                    }
-                }
-            }
+        // 限制单次实物检查，障碍点冷却后再查。未加载的候选地只发一次加载请求。
+        if (rec.rejectedDay != sim.day()) {
+            rec.rejectedDay = sim.day();
+            rec.rejectedFields.clear();
         }
+        int[] inspected = {0};
+        var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
+                count + 1, site -> {
+                    if (rec.rejectedFields.contains(site) || !outsideOtherTowns(sim, city, site)) return false;
+                    if (++inspected[0] > 8 || !farmChunksReady(level, site)) return true;
+                    if (farmSiteClear(level, state, rec, site)) return true;
+                    rec.rejectedFields.add(site);
+                    return false;
+                });
+        if (field == null) return "城外无合适空地。开田需要平缓肥土、附近天然水源并避开其他城市保护区。";
+        if (inspected[0] > 8) return "前几块候选地有障碍，正在改选田址。";
+        if (!farmChunksReady(level, field)) return "已预约载入候选田块和水源，请稍后再申请开田。";
+        var approved = new ArrayList<>(rec.farmSlots);
+        approved.add(field);
+        rec.farmSlots = List.copyOf(approved);
+        state.dirty = true;
         sim.civic().manage(city);
         sim.civic().extraFields(city.id, count + 1);
         return "已登记开田，位置（" + field.minX() + "，" + field.minZ() + "），共 " + field.cropCapacity()
                 + " 个规划麦格，待居民施工和作物成熟。";
+    }
+
+    private static boolean farmSiteClear(ServerLevel level, State state, CityRecord rec, CityLayout.FarmSlot field) {
+        var source = level.getFluidState(field.waterSource());
+        if (!source.isSource() || !source.is(FluidTags.WATER)) return false;
+        for (int x = field.minX(); x <= field.maxX(); x++) {
+            for (int z = field.minZ(); z <= field.maxZ(); z++) {
+                int ground = rec.terrain.groundY(x, z) - 1;
+                if (!level.getBlockState(new BlockPos(x, ground, z)).is(BlockTags.DIRT)) return false;
+                for (int y = ground; y <= field.cropY() + 1; y++) {
+                    var pos = new BlockPos(x, y, z);
+                    if (state.owner.containsKey(pos.asLong()) || (y > ground && !level.getBlockState(pos).canBeReplaced())) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean isExpansion(CityRecord rec, Change change) {
@@ -907,6 +936,7 @@ public final class CityBuilder {
     /** 把当前所有城的方块按原始状态还原，并把账本从存档里删掉（{@code /worldbox leave} 用）。 */
     public static void clearAll(MinecraftServer server) {
         ConstructionCrew.reset(server);
+        if (persistenceEnabled) HomeImprovement.get(server).clear();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return;
@@ -1021,9 +1051,8 @@ public final class CityBuilder {
                 BlockState planned = rec.plan == null ? null
                         : rec.plan.at(pos.getX(), pos.getY(), pos.getZ());
                 boolean wasPlaced = rec.placed.containsKey(packed);
-                var placement = rec.plan == null ? null : rec.plan.placements().get(packed);
-                if (wasPlaced && (placement != null && placement.stage() == Stage.FARM
-                        || rec.plan == null && rec.farmAt(pos.getX(), pos.getZ()) != null)) {
+                if (wasPlaced && planned != null && planned.is(Blocks.WHEAT)) {
+                    // 麦苗交给居民补种，田基、沟渠和田埂照常安排修复。
                     // 农田的施工记录仍保留。日结读取实物，重新规划也不会补回这格。
                     state.dirty = true;
                     tracked++;
@@ -1160,11 +1189,12 @@ public final class CityBuilder {
             rec.attach(city);
             rec.trial = trial;
             Stage material = rec.materialStage();
-            boolean shortfall = material != null && !rec.canAfford(material);
+            MaterialDemand bill = material == null ? rec.upgradeDemand : rec.required(material);
+            boolean shortfall = !rec.affords(bill);
             if (deferHouses && sim.speed() > 0 && sim instanceof SimControl control
                     && (!control.usesPhysicalFood() || trial)
                     && ConstructionCrew.gather(sandbox, city, sim.day(),
-                            shortfall ? material.woodCost : 0, shortfall ? material.stoneCost : 0)) {
+                            shortfall ? bill.wood() : 0, shortfall ? bill.stone() : 0)) {
                 state.dirty = true;
                 state.growthDirty = true;
             }
@@ -1178,7 +1208,7 @@ public final class CityBuilder {
             considered++;
             CityRecord rec = state.cities.get(city.id);
             if (rec == null || rec.retiring) continue;
-            long fp = CityLayout.fingerprint(city.tier, city.population, extraFields(sim, city));
+            long fp = CityLayout.fingerprint(city.tier, rec.demandPopulation(city), extraFields(sim, city));
             if (rec.plan == null || rec.terrain == null || rec.fingerprint != fp) {
                 // 普通帧不能在 ONNX 冷启动时卡住区块发送。下一轮再认领此城。
                 if (deferHouses) {
@@ -1194,7 +1224,7 @@ public final class CityBuilder {
                 }
                 long replanStart = System.nanoTime();
                 CityLayout.Plan plan = planCity(sandbox, sim, city, rec);
-                applyPlan(sandbox, state, rec, plan);
+                applyPlan(sandbox, state, rec, persistenceEnabled ? HomeImprovement.get(server).preserve(plan) : plan);
                 long replanNanos = System.nanoTime() - replanStart;
                 if (replanNanos > state.maxReplanNanos) {
                     state.maxReplanNanos = replanNanos;
@@ -1210,8 +1240,71 @@ public final class CityBuilder {
         if (total > 0 && (!deferHouses || sim.speed() > 0) && System.nanoTime() < deadlineNanos) {
             City city = cities.get(Math.floorMod(state.nextInspection++, total));
             CityRecord rec = state.cities.get(city.id);
-            if (rec != null) inspectHomes(sandbox, state, rec);
+            if (rec != null) inspectBuildings(sandbox, state, rec);
+            if (trial && persistenceEnabled && System.nanoTime() < deadlineNanos) {
+                improveHome(server, sandbox, sim, city.id);
+            }
         }
+    }
+
+    /** 一次轮到一座城，最多替换一格；既有住宅始终保留，先处理缺口和正常扩建。 */
+    public static boolean improveHome(MinecraftServer server, ServerLevel level, SimView sim, int cityId) {
+        State state = STATES.get(server);
+        CityRecord rec = state == null ? null : state.cities.get(cityId);
+        if (rec == null || rec.retiring || rec.plan == null || rec.city == null || rec.stage() != null
+                || rec.city.population == 0 || sim.city(cityId) != rec.city) return false;
+        var data = HomeImprovement.get(server);
+        var project = data.active(cityId).orElse(null);
+        if (project == null) {
+            City city = rec.city;
+            if (sim.day() <= city.foundedDay || city.tier > 2 || rec.nextReview > level.getGameTime()) return false;
+            rec.upgradeDemand = NO_COST;
+            if (city.food < (long) city.population * com.yumo233.worldbox.sim.SimRules.EXPAND_MIN_FOOD_DAYS) return false;
+            rec.nextReview = level.getGameTime() + 40;
+            int households = Math.ceilDiv(city.population, com.yumo233.worldbox.sim.HousingCapacity.PER_HOME);
+            project = data.next(rec.plan, sim.day(), households, Integer.MAX_VALUE, Integer.MAX_VALUE, key -> {
+                BlockPos pos = BlockPos.of(key);
+                BlockState wanted = rec.plan.blocks().get(key);
+                return rec.placed.get(key) == wanted && Integer.valueOf(cityId).equals(state.owner.get(key))
+                        && level.hasChunkAt(pos) && level.getBlockState(pos) == wanted && vacant(level, pos);
+            }).orElse(null);
+            if (project == null) return false;
+            rec.upgradeDemand = new MaterialDemand(HomeImprovement.WOOD_RESERVE + project.woodCost(),
+                    HomeImprovement.STONE_RESERVE + project.stoneCost());
+            if (!rec.affords(rec.upgradeDemand) || !data.start(project, city::consumeConstructionResources)) return false;
+            rec.upgradeDemand = NO_COST;
+            state.dirty = true;
+        }
+        if (rec.plan.houses().contains(project.house())) {
+            for (var change : project.changes()) {
+                BlockPos pos = change.position();
+                long key = pos.asLong();
+                if (rec.plan.blocks().get(key) != change.expected() || rec.placed.get(key) != change.expected()
+                        || !Integer.valueOf(cityId).equals(state.owner.get(key))) continue;
+                if (!level.hasChunkAt(pos)) {
+                    requestChunk(level, pos.getX() >> 4, pos.getZ() >> 4);
+                    return false;
+                }
+                if (level.getBlockState(pos) != change.expected()) continue;
+                if (!vacant(level, pos) || !ConstructionCrew.ready(level, cityId,
+                        rec.plan.placements().get(key).structure(), pos, change.replacement())) return false;
+                if (!level.setBlock(pos, change.replacement(), flagsFor(change.replacement()))) return false;
+                rec.putPlaced(key, change.replacement());
+                ConstructionCrew.placed(level, cityId, rec.plan.placements().get(key).structure(), pos, change.replacement());
+                state.dirty = state.growthDirty = true;
+                return true;
+            }
+        }
+        data.finish(project, change -> rec.placed.get(change.position().asLong()) == change.replacement());
+        rec.plan = data.preserve(rec.plan);
+        state.dirty = state.growthDirty = true;
+        return false;
+    }
+
+    private static boolean vacant(ServerLevel level, BlockPos pos) {
+        var box = new net.minecraft.world.phys.AABB(pos);
+        return level.players().stream().noneMatch(player -> player.getBoundingBox().intersects(box))
+                && level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, box).isEmpty();
     }
 
     private static void retireMissingSites(MinecraftServer server, State state, Set<Integer> alive, boolean trial) {
@@ -1342,6 +1435,7 @@ public final class CityBuilder {
         State state = state(server);
         if (!state.loaded) loadSaved(server, level, state);
         ConstructionCrew.releaseCity(server, cityId);
+        if (persistenceEnabled) HomeImprovement.get(server).clearCity(cityId);
         var changes = new ArrayDeque<Change>();
         state.queue.removeIf(change -> change.cityId == cityId);
         removeCity(state, cityId, changes);
@@ -1363,6 +1457,7 @@ public final class CityBuilder {
     private static void retireSite(MinecraftServer server, State state, CityRecord rec) {
         if (rec.retiring) return;
         rec.retiring = true;
+        if (persistenceEnabled) HomeImprovement.get(server).clearCity(rec.cityId);
         rec.version++;
         rec.building.clear();
         rec.secondHome.clear();
@@ -1400,7 +1495,7 @@ public final class CityBuilder {
 
     private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
         prepareTerrain(level, sim, city, rec);
-        return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population,
+        return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, rec.demandPopulation(city),
                 sim.size(), SandboxParams.get().seaLevel(), rec.terrain, extraFields(sim, city), rec.farmSlots,
                 site -> outsideOtherTowns(sim, city, site), physicalTrial(sim), rec.compactHomes(city.tier));
     }
@@ -1459,34 +1554,56 @@ public final class CityBuilder {
         }
     }
 
-    // 按城轮转，只读已加载的区块。一轮内发现的缺口合并成一次住宅施工。
-    private static void inspectHomes(ServerLevel level, State state, CityRecord rec) {
-        if (rec.plan == null || rec.building.containsKey(Stage.HOUSE) || rec.homeBlocks.length == 0) return;
-        int end = Math.min(rec.homeBlocks.length, rec.homeCursor + 256);
-        for (; rec.homeCursor < end; rec.homeCursor++) {
-            long key = rec.homeBlocks[rec.homeCursor];
+    // 分城轮转巡检已加载的结构。农田只修基础设施，收割后的空麦格由农民复种。
+    private static void inspectBuildings(ServerLevel level, State state, CityRecord rec) {
+        if (rec.plan == null || rec.inspectable.length == 0) return;
+        int end = Math.min(rec.inspectable.length, rec.cursor + 256);
+        for (; rec.cursor < end; rec.cursor++) {
+            long key = rec.inspectable[rec.cursor];
             if (!rec.placed.containsKey(key)) continue;
             var chunk = level.getChunkSource().getChunkNow(BlockPos.getX(key) >> 4, BlockPos.getZ(key) >> 4);
-            if (chunk != null && chunk.getBlockState(BlockPos.of(key)).isAir()) rec.missingHomes.add(key);
+            if (chunk == null) continue;
+            var actual = chunk.getBlockState(BlockPos.of(key));
+            if (repairable(actual, rec.plan.blocks().get(key))) rec.missing.add(key);
         }
-        if (end < rec.homeBlocks.length) return;
-        rec.homeCursor = 0;
-        rec.missingHomes.sort(Comparator.comparingInt(p -> BlockPos.getY(p)));
-        for (long key : rec.missingHomes) {
+        if (end < rec.inspectable.length) return;
+        rec.cursor = 0;
+        rec.missing.sort(Comparator.comparingInt(BlockPos::getY));
+        for (long key : rec.missing) {
             if (!rec.placed.containsKey(key) || !Integer.valueOf(rec.cityId).equals(state.owner.get(key))) continue;
+            var placement = rec.plan.placements().get(key);
+            Stage stage = placement.stage();
+            if (!rec.building.containsKey(stage)) rec.maintenance.add(stage);
             rec.removePlaced(key);
-            enqueueAddition(rec, key, rec.plan.blocks().get(key), rec.plan.placements().get(key));
+            enqueueAddition(rec, key, rec.plan.blocks().get(key), placement);
             state.dirty = true;
             state.growthDirty = true;
         }
-        rec.missingHomes.clear();
+        rec.missing.clear();
     }
+
+    static boolean repairable(BlockState actual, BlockState planned) {
+        return actual.isAir() || planned.is(Blocks.FARMLAND) && actual.is(Blocks.DIRT);
+    }
+
     private static void applyPlan(ServerLevel level, State state, CityRecord rec, CityLayout.Plan plan) {
-        rec.homeCursor = 0;
-        rec.missingHomes.clear();
+        rec.cursor = 0;
+        rec.missing.clear();
+        rec.maintenance.clear();
         rec.homeStructures = plan.homeStructures();
-        rec.homeBlocks = rec.homeStructures.stream().flatMapToLong(Arrays::stream).toArray();
+        rec.settledPopulation = plan.population();
+        rec.inspectable = plan.blocks().entrySet().stream().filter(entry -> {
+            var block = entry.getValue();
+            var stage = plan.placements().get(entry.getKey()).stage();
+            if (block.isAir() || block.is(Blocks.WHEAT)) return false;
+            if (stage != Stage.PLATFORM) return true;
+            // 广场铺面也属于步行路网。只巡查表面材料，地下垫土交给地形处理。
+            var palette = CityMaterial.of(plan.tier());
+            return block.is(palette.road().getBlock()) || block.is(palette.plazaAccent().getBlock());
+        }).mapToLong(Map.Entry::getKey).sorted().toArray();
         rec.plan = plan;
+        rec.indexHomes();
+        rec.upgradeDemand = NO_COST;
         rec.fingerprint = plan.fingerprint();
         state.growthDirty = true;
         rec.version++;
@@ -1855,11 +1972,12 @@ public final class CityBuilder {
             Stage stage = rec.stage();
             if (stage == null || (rec.plan == null && stage != Stage.CAMPFIRE
                     && !(rec.trial && (stage == Stage.PLATFORM || stage == Stage.FARM)))) continue;
-            if (mode == BuildMode.TICK && !rec.canAfford(rec.trial ? stage : rec.materialStage())) continue;
+            if (mode == BuildMode.TICK && !(rec.trial && stage == Stage.HOUSE)
+                    && !rec.canAfford(rec.trial ? stage : rec.materialStage())) continue;
             ArrayDeque<Change> changes = rec.building.get(stage);
             int limit = mode == BuildMode.TICK ? Math.min(budget - applied, MAX_GROUNDWORK_PER_CITY_TICK) : budget - applied;
             if (stage == Stage.HOUSE && mode == BuildMode.TICK && !rec.splitHomes) {
-                // 每栋内部仍先地基、后墙顶。第二条队列共用阶段账单和全城每刻预算。
+                // 两条队列共用全城每刻预算，试玩住宅按实际地基分别付费。
                 rec.splitHomes = true;
                 var byHouse = new LinkedHashMap<Integer, ArrayDeque<Change>>();
                 for (var change : changes) {
@@ -1888,6 +2006,7 @@ public final class CityBuilder {
             if (changes.isEmpty()) {
                 if (stage == Stage.HOUSE) rec.splitHomes = false;
                 rec.building.remove(stage);
+                rec.maintenance.remove(stage);
                 if (!rec.trial || rec.plan != null || stage != Stage.FARM) {
                     rec.paidStages &= ~(1 << stage.ordinal());
                 }
@@ -1936,19 +2055,17 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
-                if (mode != BuildMode.PRESET && change.stage != null && !rec.canAfford(change.stage)) {
+                if (mode != BuildMode.PRESET && change.stage != null && !rec.affords(rec.cost(change))) {
                     changes.addFirst(change);
                     break;
                 }
                 if (rec.trial && civicSim != null
                         && civicSim.civic().reserved(BlockPos.getX(change.pos), BlockPos.getZ(change.pos))) {
-                    if (change.stage == Stage.PLATFORM) {
-                        if (deferred == null) deferred = new ArrayList<>();
-                        deferred.add(change);
-                        continue;
-                    }
-                    changes.addFirst(change);
-                    break;
+                    if (deferred == null) deferred = new ArrayList<>();
+                    if (occupiedColumns == null) occupiedColumns = new HashSet<>();
+                    occupiedColumns.add(columnKeyOf(BlockPos.getX(change.pos), BlockPos.getZ(change.pos)));
+                    deferred.add(change);
+                    continue;
                 }
             }
             // 版本翻篇的拆除再看一眼当前账本：这一格在新布局里还要、而且要的就是现在这个样子，
@@ -1977,11 +2094,27 @@ public final class CityBuilder {
             }
             CityLayout.FarmSlot field = change.stage == Stage.FARM ? rec.farmAt(x, z) : null;
             BlockPos source = field == null ? null : field.waterSource();
+            int writeCx = x >> 4, writeCz = z >> 4;
             boolean awaitingWaterChunk = source != null
                     && level.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) == null;
-            int writeCx = (awaitingWaterChunk ? source.getX() : x) >> 4;
-            int writeCz = (awaitingWaterChunk ? source.getZ() : z) >> 4;
-            if (!chunkReady(level, writeCx, writeCz)) {
+            if (awaitingWaterChunk || !chunkReady(level, writeCx, writeCz)) {
+                // 水源与地块须同时就绪。分开等待会使先到的一侧在异步生成另一侧时卸载。
+                if (rec != null && rec.trial && mode == BuildMode.TICK) {
+                    if (source != null) requestChunk(level, source.getX() >> 4, source.getZ() >> 4, true);
+                    requestChunk(level, writeCx, writeCz, true);
+                    if (++rec.chunkWait % SimControl.TRIAL_DAY_TICKS == 0) {
+                        LOGGER.warn("城 #{} 施工待载 {} 刻，阶段 {}，目标 {}，中心 {}，四邻 {}，水源 {}，待水 {}",
+                                rec.cityId, rec.chunkWait, change.stage, BlockPos.of(change.pos),
+                                level.getChunkSource().getChunkNow(writeCx, writeCz) != null,
+                                chunkReady(level, writeCx, writeCz), source, awaitingWaterChunk);
+                    }
+                    changes.addFirst(change);
+                    break;
+                }
+                if (awaitingWaterChunk) {
+                    writeCx = source.getX() >> 4;
+                    writeCz = source.getZ() >> 4;
+                }
                     if (deferred == null) {
                         deferred = new ArrayList<>();
                     }
@@ -2004,6 +2137,7 @@ public final class CityBuilder {
                     if (mode == BuildMode.TICK && change.stage != Stage.PLATFORM) break;
                     continue;
             }
+            if (rec != null) rec.chunkWait = 0;
             if (change.addition) {
                 pos.set(x, BlockPos.getY(change.pos), z);
                 if (source != null) {
@@ -2015,12 +2149,13 @@ public final class CityBuilder {
                     }
                     int ground = rec.terrain.groundY(x, z) - 1;
                     var soil = level.getBlockState(new BlockPos(x, ground, z));
-                    if (!soil.is(BlockTags.DIRT) && !soil.is(Blocks.FARMLAND) && !soil.is(Blocks.DIRT_PATH)) continue;
+                    boolean repairing = rec.original.containsKey(change.pos) && !rec.placed.containsKey(change.pos);
+                    if (!repairing && !soil.is(BlockTags.DIRT) && !soil.is(Blocks.FARMLAND) && !soil.is(Blocks.DIRT_PATH)) continue;
                     if (change.state.is(Blocks.WHEAT) && !level.getBlockState(pos.below()).is(Blocks.FARMLAND)) continue;
                 }
                 BlockState actual = level.getBlockState(pos);
                 if (field != null && field.index() < 0 && actual != change.state
-                        && !rec.placed.containsKey(change.pos) && !actual.canBeReplaced()) continue;
+                        && !rec.placed.containsKey(change.pos) && !actual.canBeReplaced() && !repairable(actual, change.state)) continue;
                 if (actual == change.state) {
                     rec.putPlaced(change.pos, change.state);
                     rec.original.putIfAbsent(change.pos, actual);
@@ -2029,9 +2164,9 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
-                // 等料或赶路期间有人补过该房格，保留现场。
-                if (change.stage == Stage.HOUSE && rec.original.containsKey(change.pos)
-                        && !rec.placed.containsKey(change.pos) && !actual.isAir()) {
+                // 巡检后玩家补过或改造过，保留其方块。
+                if (rec.original.containsKey(change.pos) && !rec.placed.containsKey(change.pos)
+                        && !repairable(actual, change.state)) {
                     rec.putPlaced(change.pos, change.state);
                     state.dirty = true;
                     state.growthDirty = true;
@@ -2054,22 +2189,25 @@ public final class CityBuilder {
                     break;
                 }
                 Stage stage = change.stage;
-                boolean first = mode != BuildMode.PRESET && stage != null && !rec.paid(stage);
-                if (first && !rec.city.consumeConstructionResources(stage.woodCost, stage.stoneCost)) {
+                var bill = mode == BuildMode.PRESET || stage == null ? NO_COST : rec.cost(change);
+                boolean first = bill.wood() > 0 || bill.stone() > 0;
+                if (first && !rec.city.consumeConstructionResources(bill.wood(), bill.stone())) {
                     changes.addFirst(change);
                     break;
                 }
                 rememberPlantPartner(level, state, rec, pos, actual);
                 if (!level.setBlock(pos, change.state, change.flags)) {
                     if (first) {
-                        rec.city.wood += stage.woodCost;
-                        rec.city.stone += stage.stoneCost;
+                        rec.city.wood += bill.wood();
+                        rec.city.stone += bill.stone();
                     }
                     noteFailure(state, pos, change.state, true);
+                    if (deferred == null) deferred = new ArrayList<>();
+                    deferred.add(change);
                     continue;
                 }
                 clearance.afterPlacement();
-                if (first) rec.paidStages |= 1 << stage.ordinal();
+                if (first) rec.recordPayment(change);
                 rec.original.putIfAbsent(change.pos, actual);
                 rec.putPlaced(change.pos, change.state);
                 state.owner.put(change.pos, change.cityId);
@@ -2092,7 +2230,9 @@ public final class CityBuilder {
                     continue;
                 }
                 BlockState actual = level.getBlockState(pos);
-                if (actual != change.state) {
+                BlockState placed = rec == null ? null : rec.placed.get(change.pos);
+                boolean playerEdit = placed != null && !actual.isAir() && !actual.is(placed.getBlock());
+                if (!playerEdit && actual != change.state) {
                     if (!level.setBlock(pos, change.state, change.flags)) {
                         noteFailure(state, pos, change.state, false);
                         if (rec != null && rec.retiring) {
@@ -2218,7 +2358,10 @@ public final class CityBuilder {
                 rec.savedStone = snap.stone();
                 rec.savedCollectionDay = snap.collectionDay();
                 rec.paidStages = snap.paidStages();
+                for (long anchor : snap.paidHomes()) rec.paidHomes.add(anchor);
                 rec.housingModes = snap.housingModes();
+                rec.settledPopulation = snap.settledPopulation();
+                rec.farmSlots = FarmPlots.decode(snap.plots());
                 boolean hasPlaced = snap.placed().length == snap.positions().length;
                 for (int i = 0; i < snap.positions().length; i++) {
                     long pos = snap.positions()[i];
@@ -2263,7 +2406,8 @@ public final class CityBuilder {
                         rec.city == null ? rec.savedWood : rec.city.wood,
                         rec.city == null ? rec.savedStone : rec.city.stone,
                         rec.city == null ? rec.savedCollectionDay : rec.city.lastConstructionCollectionDay,
-                        rec.paidStages, rec.housingModes));
+                        rec.paidStages, rec.housingModes, rec.settledPopulation, FarmPlots.encode(rec.farmSlots),
+                        rec.paidHomes.stream().mapToLong(Long::longValue).sorted().toArray()));
             }
             for (CityBuildSavedData.CitySnapshot snap : new ArrayList<>(data.cities())) {
                 if (!live.contains(snap.cityId())) {
@@ -2328,6 +2472,9 @@ public final class CityBuilder {
         }
     }
 
+    private static final MaterialDemand NO_COST = new MaterialDemand(0, 0);
+    private static final MaterialDemand EXTRA_HOME = new MaterialDemand(2, 1);
+
     private static final class CityRecord {
         final int cityId;
         final Map<Long, BlockState> placed = new HashMap<>();
@@ -2338,6 +2485,10 @@ public final class CityBuilder {
         int savedStone = -1;
         long savedCollectionDay = Long.MIN_VALUE;
         int paidStages;
+        MaterialDemand upgradeDemand = NO_COST;
+        final Map<Integer, Long> foundations = new HashMap<>();
+        final Set<Long> paidHomes = new HashSet<>();
+        long firstHome;
         // 每档分别记录首次选中的住宅几何，后续重规划和读档仍走相同路径。
         int housingModes;
         int housingWaitTier;
@@ -2357,10 +2508,28 @@ public final class CityBuilder {
         final ArrayDeque<Change> secondHome = new ArrayDeque<>();
         boolean splitHomes;
         List<long[]> homeStructures = List.of();
-        long[] homeBlocks = new long[0];
-        int homeCursor;
+        long[] inspectable = new long[0];
+        int cursor;
+        int settledPopulation;
         List<CityLayout.FarmSlot> farmSlots = List.of();
-        final List<Long> missingHomes = new ArrayList<>();
+        final List<Long> missing = new ArrayList<>();
+        final Set<Stage> maintenance = java.util.EnumSet.noneOf(Stage.class);
+        final Set<CityLayout.FarmSlot> rejectedFields = new HashSet<>();
+        long rejectedDay = Long.MIN_VALUE;
+        long nextReview;
+        int chunkWait;
+
+        int demandPopulation(City city) {
+            return trial ? Math.max(city.population, settledPopulation) : city.population;
+        }
+
+        int woodCost(Stage stage) {
+            return maintenance.contains(stage) ? Math.min(1, stage.woodCost) : stage.woodCost;
+        }
+
+        int stoneCost(Stage stage) {
+            return maintenance.contains(stage) ? Math.min(1, stage.stoneCost) : stage.stoneCost;
+        }
 
         CityRecord(int cityId) {
             this.cityId = cityId;
@@ -2430,6 +2599,60 @@ public final class CityBuilder {
             return count;
         }
 
+        // 用宅地角点归属付款，施工编号在重规划后可能重新分配。旧档已付的整批住宅沿用原账单。
+        void indexHomes() {
+            if (!trial) return;
+            foundations.clear();
+            for (var house : plan.houses()) {
+                long anchor = BlockPos.asLong(house.minX(), house.floorY(), house.minZ());
+                var placement = plan.placements().get(anchor);
+                if (placement == null || placement.stage() != Stage.HOUSE) continue;
+                if (foundations.isEmpty()) firstHome = anchor;
+                foundations.put(placement.structure(), anchor);
+            }
+            paidHomes.retainAll(foundations.values());
+            if (paid(Stage.HOUSE)) {
+                paidHomes.addAll(foundations.values());
+                paidStages &= ~(1 << Stage.HOUSE.ordinal());
+            }
+        }
+
+        private Long home(Change change) {
+            if (!trial || change.stage != Stage.HOUSE || maintenance.contains(Stage.HOUSE)) return null;
+            return foundations.get(plan.placements().get(change.pos).structure());
+        }
+
+        MaterialDemand cost(Change change) {
+            Long anchor = home(change);
+            if (anchor == null) return stageCost(change.stage);
+            if (paidHomes.contains(anchor)) return NO_COST;
+            return anchor == firstHome ? stageCost(Stage.HOUSE) : EXTRA_HOME;
+        }
+
+        private MaterialDemand stageCost(Stage stage) {
+            return paid(stage) ? NO_COST : new MaterialDemand(woodCost(stage), stoneCost(stage));
+        }
+
+        MaterialDemand required(Stage stage) {
+            if (trial && stage == Stage.HOUSE && plan != null) {
+                var first = building.get(stage).peek();
+                var price = first == null ? NO_COST : cost(first);
+                if (price == NO_COST && !secondHome.isEmpty()) return cost(secondHome.peek());
+                return price;
+            }
+            return stageCost(stage);
+        }
+
+        boolean affords(MaterialDemand price) {
+            return city != null && (price == NO_COST || city.wood >= price.wood() && city.stone >= price.stone());
+        }
+
+        void recordPayment(Change change) {
+            Long anchor = home(change);
+            if (anchor != null) paidHomes.add(anchor);
+            else paidStages |= 1 << change.stage.ordinal();
+        }
+
         boolean paid(Stage stage) {
             return (paidStages & (1 << stage.ordinal())) != 0;
         }
@@ -2443,7 +2666,7 @@ public final class CityBuilder {
         }
 
         boolean canAfford(Stage stage) {
-            return city != null && (paid(stage) || (city.wood >= stage.woodCost && city.stone >= stage.stoneCost));
+            return city != null && (paid(stage) || (city.wood >= woodCost(stage) && city.stone >= stoneCost(stage)));
         }
     }
 

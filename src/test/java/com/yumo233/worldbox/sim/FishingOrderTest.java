@@ -75,6 +75,42 @@ class FishingOrderTest {
     }
 
     @Test
+    void playerFishingReplacesOnlyTheExpectedAutonomousHuntAfterValidation() {
+        var book = new CivicBook();
+        var home = city(1);
+        book.manage(home).stopHunt = true;
+        var hunt = new HuntPursuit(home.id, OWNER, WORKER, 3, 510, false, false, false, 2.5, 65, -12.5);
+        var stale = new HuntPursuit(home.id, OWNER, WORKER, 3, 510, false, false, false, 4.5, 65, -12.5);
+        var fishing = order(home.id, WORKER, 0);
+        book.putHuntPursuit(hunt);
+        assertThrows(IllegalArgumentException.class, () -> book.replaceAutonomousHuntWithFishing(stale, fishing));
+        assertThrows(IllegalArgumentException.class, () -> book.replaceAutonomousHuntWithFishing(hunt, order(home.id, OTHER_WORKER, 0)));
+
+        book.putFishingOrder(order(2, OTHER_WORKER, 0));
+        assertThrows(IllegalArgumentException.class, () -> book.replaceAutonomousHuntWithFishing(hunt, fishing));
+        assertEquals(hunt, book.huntPursuit(home.id));
+        assertNull(book.fishingOrder(home.id));
+        assertTrue(book.town(home.id).stopHunt);
+
+        book.clearFishingOrder(2);
+        book.replaceAutonomousHuntWithFishing(hunt, fishing);
+        var restored = new CivicBook();
+        restored.restore(book.encode());
+        assertNull(restored.huntPursuit(home.id));
+        assertEquals(fishing, restored.fishingOrder(home.id));
+    }
+
+    @Test
+    void takingOverAutonomousFishingPreservesTheOriginalTrip() {
+        var autonomous = new FishingOrder(1, OWNER, WORKER, FISH, -13, 63, 11, -14, 62, 11,
+                Integer.MAX_VALUE + 700L, false, -13.5, 62.0, 11.25, 7);
+        var book = new CivicBook();
+        book.putFishingOrder(autonomous);
+        book.putFishingOrder(autonomous.asPlayerOrder());
+        assertEquals(order(1, WORKER, 7), book.fishingOrder(1));
+    }
+
+    @Test
     void theSameFishCanOnlyBeReservedByOneCityUntilReleased() {
         var book = new CivicBook();
         var first = order(1, WORKER, 0);

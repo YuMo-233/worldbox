@@ -8,6 +8,7 @@ import java.util.OptionalInt;
 import com.yumo233.worldbox.client.render.TreeSiteStore;
 import com.yumo233.worldbox.client.setup.PlacementConfirm;
 import com.yumo233.worldbox.client.setup.SetupClientState;
+import com.yumo233.worldbox.net.CivicInspectionNetwork.DeathReading;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SurfaceOre;
 import net.minecraft.client.Minecraft;
@@ -100,6 +101,11 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
     }
 
     static InspectionCard individual(IndividualSelection.Details d, SimSnapshot snapshot) {
+        return individual(d, snapshot, null, false);
+    }
+
+    static InspectionCard individual(IndividualSelection.Details d, SimSnapshot snapshot,
+                                     DeathReading death, boolean died) {
         var rows = new ArrayList<Row>();
         String name = display(d.name());
         String species = display(d.species());
@@ -108,7 +114,14 @@ record InspectionCard(String title, List<Row> rows, boolean individual) {
         var city = d.cityId() > 0 && snapshot != null ? snapshot.city(d.cityId()) : null;
         if (city != null) add(rows, "city", city.name());
         add(rows, "job", display(d.occupation()));
-        if (d.available()) {
+        if (death != null) {
+            rows.add(new Row(CivicInspectionText.label("死因", "Death cause"), CivicInspectionText.cause(death.cause())));
+            if (!death.killer().isBlank()) {
+                rows.add(new Row(CivicInspectionText.label("伤害来源", "Attacker"), death.killer()));
+            }
+        } else if (died) {
+            rows.add(new Row(text("status"), CivicInspectionText.label("已死亡，死因未确认", "Died, cause unknown")));
+        } else if (d.available()) {
             add(rows, "action", display(d.behavior()));
             if (d.health() != null && d.maxHealth() != null) {
                 rows.add(new Row(text("health"), hp(d.health()) + " / " + hp(d.maxHealth())));

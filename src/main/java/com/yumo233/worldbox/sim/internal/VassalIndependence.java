@@ -6,15 +6,17 @@ import java.util.Objects;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
 
-/** 判断附庸是否有理由在战时请求和平独立。 */
+/** 按战时供养和单人试炼中的辖地治理判断和平独立诉求。 */
 final class VassalIndependence {
 
     enum Pressure {
         FOOD("辖地粮仓告急"),
-        TRIBUTE("多轮兵贡削薄了驻军");
+        TRIBUTE("多轮兵贡削薄了驻军"),
+        GOVERNANCE("王庭遥远，辖地民心承压");
 
         final String description;
 
@@ -52,6 +54,12 @@ final class VassalIndependence {
             long overlordStrength = Math.max(strength.getOrDefault(overlord.id, 0L),
                     strength.getOrDefault(roots.get(overlord.id), 0L));
             long enemyStrength = enemies.getOrDefault(vassal.id, 0L);
+            if (enemyStrength == 0 && KingdomContinuity.enabled(sim)
+                    && !sim.isAtWar(roots.get(overlord.id))
+                    && governancePressure(sim, vassal, overlord, vassalStrength, overlordStrength)) {
+                result.put(vassal.id, Pressure.GOVERNANCE);
+                continue;
+            }
             // 反用称臣门槛。附庸与敌军都须有实力，宗主也压不住其中任何一方。
             if (vassalStrength >= SimRules.AI_ATTACK_MIN_TROOPS
                     && overlordStrength <= vassalStrength * SimRules.VASSAL_STRENGTH_RATIO
@@ -64,6 +72,25 @@ final class VassalIndependence {
             }
         }
         return result;
+    }
+
+    private static boolean governancePressure(SandboxSim sim, Polity vassal, Polity overlord,
+                                              long vassalStrength, long overlordStrength) {
+        City seat = sim.city(vassal.capitalCityId);
+        City court = sim.city(overlord.capitalCityId);
+        if (seat == null || court == null || seat.polityId != vassal.id || court.polityId != overlord.id
+                || seat.population < 24 || court.population == 0 || sim.day() - seat.foundedDay < 30
+                || vassalStrength < SimRules.AI_ATTACK_MIN_TROOPS
+                || vassalStrength < overlordStrength * SimRules.VASSAL_STRENGTH_RATIO
+                || sim.relocating(seat.id) || sim.relocating(court.id)) return false;
+        long reach = 3L * sim.settleMinDistance();
+        int contentment = Math.min(SandboxSim.HAPPINESS_START,
+                SimRules.happinessCapFor(sim.foodYieldAt(seat.x, seat.z)));
+        boolean royalVacancy = sim.roster.residentsOf(court.id).stream()
+                .noneMatch(resident -> resident.duty == ResidentDuty.KING);
+        return SiteSelector.squaredDistance(seat.x, seat.z, court.x, court.z) >= reach * reach
+                && contentment - seat.happiness >= (royalVacancy ? 8 : 14)
+                && (royalVacancy || pressureOf(sim, vassal) != null);
     }
 
     private static Map<Integer, Long> liveStrength(SimState state) {

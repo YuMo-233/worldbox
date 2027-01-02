@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.entity;
 
+import com.yumo233.worldbox.sim.Resident;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -25,6 +27,7 @@ public abstract class SimAgentEntity extends PathfinderMob {
 
     final boolean hasOwner() { return reportPosition != null; }
     final boolean represents(Object source) { return source != null && positionSource == source; }
+    final Resident residentSource() { return positionSource instanceof Resident resident ? resident : null; }
 
     @Override public void tick() {
         super.tick();
@@ -39,14 +42,28 @@ public abstract class SimAgentEntity extends PathfinderMob {
         return !hasOwner() && super.shouldBeSaved();
     }
 
+    @Override public void remove(RemovalReason reason) {
+        super.remove(reason);
+        // 尚未被区块追踪的实体也能被显式移除，此时原版不会通知 onRemovedFromLevel。
+        releasePositionBinding();
+    }
+
     @Override public void onRemovedFromLevel() {
-        if (releasePosition != null) {
-            releasePosition.run();
+        releasePositionBinding();
+        super.onRemovedFromLevel();
+    }
+
+    private void releasePositionBinding() {
+        Runnable release = releasePosition;
+        if (release == null) return;
+        releasePosition = null;
+        try {
+            // 死亡记账要验证实体仍代表当前名册记录。
+            release.run();
+        } finally {
             positionSource = null;
             reportPosition = null;
-            releasePosition = null;
         }
-        super.onRemovedFromLevel();
     }
 
     private static final double ARRIVAL_SQ = 0.42 * 0.42;

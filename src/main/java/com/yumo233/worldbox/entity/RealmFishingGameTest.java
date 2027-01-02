@@ -8,6 +8,8 @@ import java.util.Map;
 import com.yumo233.worldbox.sim.CivicArea;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.HuntPursuit;
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -137,15 +139,33 @@ public final class RealmFishingGameTest {
                 afterTicks(1, () -> waitForSwimming(remaining - 1));
                 return;
             }
-            FoodOrder.fishAt(level, sim, city, null);
+            var hunter = sim.residentsOf(city.id).stream().filter(r -> FarHunt.available(sim, city, r))
+                    .findFirst().orElseThrow();
+            double x = ORIGIN.getX() + 1.5, z = ORIGIN.getZ() + 0.5;
+            var prey = sim.addCreature(CreatureSpecies.SHEEP, ORIGIN.getX() + 3.5, z);
+            var pursuit = new HuntPursuit(city.id, city.polityId, hunter.id, prey.id,
+                    HuntReturn.returnClock(level, sim) + FarHunt.TIMEOUT, false, false, false, x, ORIGIN.getY(), z);
+            sim.civic().putHuntPursuit(pursuit);
+            var town = sim.civic().manage(city);
+            town.stopHunt = true;
+            var drySpot = new CivicArea("AREA", ORIGIN.getX() - 4, ORIGIN.getZ() - 4,
+                    ORIGIN.getX(), ORIGIN.getZ());
+            assertNoFish(drySpot);
+            helper.assertTrue(town.stopHunt && pursuit.equals(sim.civic().huntPursuit(city.id)),
+                    "找不到指定水域的鱼时，须保留停猎和原在途记录");
+            String ordered = FoodOrder.fishAt(level, sim, city, FISHING_AREA);
             var order = sim.civic().fishingOrder(city.id);
-            helper.assertTrue(order != null && order.fish().equals(fish.getUUID()) && fish.isAlive()
-                    && sim.civic().huntCargo(city.id) == null, "下令只登记这一条活鱼，猎人还没拿到渔获");
+            helper.assertTrue(order != null && order.ordered() && order.worker() == hunter.id
+                    && order.fish().equals(fish.getUUID()) && fish.isAlive() && sim.creatureById(prey.id) == prey
+                    && sim.civic().huntPursuit(city.id) == null && sim.civic().huntCargo(city.id) == null,
+                    "改派须让原猎人前往指定水域，只登记活鱼，不产生猎获");
+            helper.assertTrue(town.stopHunt && ordered.contains("停猎禁令仍生效"), "手动捕鱼必须保留城级停猎禁令");
             assertEmptyStores();
             worker = order.worker();
             reload();
             helper.assertTrue(order.equals(sim.civic().fishingOrder(city.id))
                     && level.getEntity(fish.getUUID()) == fish && fish.isAlive(), "读档后工单应继续指向原猎人和这条活鱼");
+            helper.assertTrue(FoodOrder.huntingPaused(sim, city), "读档后停猎禁令仍应生效");
             waitForCatch(200);
         }
 
@@ -169,6 +189,11 @@ public final class RealmFishingGameTest {
                 helper.assertTrue(!fish.isAlive() && sim.civic().fishingOrder(city.id) == null
                         && cargo.worker() == worker && cargo.amount() == FISH_FOOD && !cargo.reachedDepot(),
                         "只摘除这条真鱼，并由原猎人带八份渔获返程");
+                var town = sim.civic().manage(city);
+                town.stopHunt = true;
+                assertFishingRefusedWhileCarrying();
+                helper.assertTrue(town.stopHunt && cargo.equals(sim.civic().huntCargo(city.id)),
+                        "捕鱼未受理时须保留停猎和原样返仓的货物");
                 reload();
                 helper.assertTrue(cargo.equals(sim.civic().huntCargo(city.id))
                         && sim.civic().fishingOrder(city.id) == null && !fish.isAlive(),
@@ -217,6 +242,18 @@ public final class RealmFishingGameTest {
                 rejected = true;
             }
             helper.assertTrue(rejected && sim.civic().fishingOrder(city.id) == null, "没有可捕活鱼时应拒绝派工");
+        }
+
+        private void assertFishingRefusedWhileCarrying() {
+            try {
+                FoodOrder.fishAt(level, sim, city, FISHING_AREA);
+            } catch (IllegalArgumentException rejected) {
+                String message = rejected.getMessage();
+                helper.assertTrue(message.contains("本次捕鱼未受理") && message.contains("回城"),
+                        "拒绝要告诉玩家原猎人仍会携货回城");
+                return;
+            }
+            helper.assertTrue(false, "已有猎获返仓时，捕鱼请求必须明确拒绝");
         }
 
         private void assertEmptyStores() {

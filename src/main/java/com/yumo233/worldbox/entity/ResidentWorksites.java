@@ -1,9 +1,12 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.HashSet;
+
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentRoutine;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -11,6 +14,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -18,6 +22,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
@@ -137,6 +143,65 @@ final class ResidentWorksites {
         level.sendParticles(ParticleTypes.SMOKE, fire.getX() + 0.5, fire.getY() + 0.9, fire.getZ() + 0.5,
                 6, 0.16, 0.1, 0.16, 0.01);
         return true;
+    }
+
+    /** 在门后的室内找可站立的位置。还在施工或被拆开的房间先不用。 */
+    @Nullable
+    static BlockPos homeInterior(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
+        if (!homeDoorPresent(level, address)) return null;
+        var house = address.house();
+        BlockPos door = address.door();
+        var targets = new HashSet<BlockPos>();
+        for (int z = house.minZ() + 1; z < house.maxZ(); z++) {
+            for (int x = house.minX() + 1; x < house.maxX(); x++) {
+                BlockPos feet = new BlockPos(x, door.getY(), z);
+                if (availableHomeFoot(level, resident, feet)) targets.add(feet);
+            }
+        }
+        if (targets.isEmpty()) return null;
+        var path = resident.getNavigation().createPath(targets, 0);
+        if (path == null || !path.canReach() || !targets.contains(path.getTarget())) return null;
+        BlockPos from = resident.blockPosition();
+        if (from.getY() == door.getY() && from.getX() > house.minX() && from.getX() < house.maxX()
+                && from.getZ() > house.minZ() && from.getZ() < house.maxZ()) return path.getTarget();
+        // 进屋要走当前地址的门。缺墙或破窗不能让别处的洞口冒充入口。
+        for (int i = 0; i < path.getNodeCount(); i++) {
+            var step = path.getNode(i);
+            if (step.x == door.getX() && step.y == door.getY() && step.z == door.getZ()) return path.getTarget();
+        }
+        return null;
+    }
+
+    static boolean homeDoorPresent(ServerLevel level, ResidentRoutine.Address address) {
+        if (address.house() == null) return false;
+        BlockPos door = address.door();
+        LevelChunk chunk = loaded(level, door.getX(), door.getZ());
+        if (chunk == null) return false;
+        var lower = chunk.getBlockState(door);
+        var upper = chunk.getBlockState(door.above());
+        return lower.is(BlockTags.WOODEN_DOORS) && lower.getBlock() instanceof DoorBlock && upper.is(lower.getBlock())
+                && lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER
+                && upper.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER
+                && lower.getValue(DoorBlock.FACING) == upper.getValue(DoorBlock.FACING);
+    }
+
+    static boolean availableHomeFoot(ServerLevel level, AbstractResident resident, BlockPos feet) {
+        if (!usableHomeFoot(level, feet)) return false;
+        var body = resident.getBoundingBox().move(feet.getX() + 0.5 - resident.getX(),
+                feet.getY() - resident.getY(), feet.getZ() + 0.5 - resident.getZ());
+        return level.noCollision(resident, body) && level.getEntities(resident, body,
+                other -> other instanceof AbstractResident && other.isAlive()).isEmpty();
+    }
+
+    static boolean usableHomeFoot(ServerLevel level, BlockPos feet) {
+        if (!standable(level, feet)) return false;
+        LevelChunk chunk = loaded(level, feet.getX(), feet.getZ());
+        for (int above = 2; above <= 10; above++) {
+            BlockPos ceiling = feet.above(above);
+            var state = chunk.getBlockState(ceiling);
+            if (!state.getCollisionShape(level, ceiling).isEmpty()) return true;
+        }
+        return false;
     }
 
     static boolean standable(ServerLevel level, BlockPos feet) {

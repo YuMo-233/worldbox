@@ -25,8 +25,14 @@ public final class CivicFood {
     }
 
     public static int dailyNeed(City city) {
-        return (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
+        return dailyNeed(city, true);
+    }
+
+    /** 实物日账里有居民就要付口粮，公式粮沿用原有的向下取整。 */
+    public static int dailyNeed(City city, boolean physical) {
+        int need = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
                 * SimRules.foodConsumptionMultiplier(city.policy));
+        return physical && city.population > 0 ? Math.max(1, need) : need;
     }
 
     public record Arrival(int amount, int ticks) {}

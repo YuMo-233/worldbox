@@ -196,7 +196,7 @@ public final class TerritoryBeam {
     /**
      * 贴地光圈：正俯视下替代竖直光束的「一眼数出有几座城」。
      *
-     * <p>每座城是一圈躺在城地面上的环带，半径取城的视觉半径（城墙半径），三段由内向外掉 alpha，
+     * <p>每座城是一圈躺在城地面上的环带，半径取建城区半径，三段由内向外掉 alpha，
      * 走 BLEND 混合，所以是软光晕而不是硬边甜甜圈。竖直光束在正俯视下退化成一条看不见的细线，
      * 光圈则正好在正俯视时最清楚 —— 两个手段互补，切换（BLEND）时按正交权重交叉淡出。</p>
      *
@@ -218,7 +218,7 @@ public final class TerritoryBeam {
             if (baseAlpha <= 0) {
                 continue;
             }
-            // 城墙半径：cityBeam 里 screenWidthPx = 2R / perPixel，反解回来就是 R。
+            // cityBeam 里 screenWidthPx = 2R / perPixel，反解回来就是建城区半径 R。
             double radius = Math.max(city.screenWidthPx() * city.worldPerScreenPixel() * 0.5, 1.0E-3);
             float y = (float) city.groundY() + TerritoryClaim.LIFT + GLOW_LIFT;
             int tint = beamColor(city.colorArgb());

@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.List;
+import java.util.function.Predicate;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
@@ -9,19 +10,26 @@ import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimWorldProbe;
 
 /**
  * 野兽表的读取入口、远景接触伤亡、最近居民及城镇查询，以及野兽与袭城事件。
  */
 final class CreatureService {
+    private static final double CONTACT_HEIGHT = 0.75;
+    private static final double MAX_CONTACT_STEP = 1.5;
 
     private final SandboxSim sim;
     private final SimState state;
+    private final SimWorldProbe probe;
 
     CreatureService(SandboxSim sim) {
         this.sim = sim;
         this.state = sim.state;
+        SimWorldProbe configuredProbe = sim.worldProbe();
+        this.probe = configuredProbe == null ? SimWorldProbe.SAFE : configuredProbe;
     }
 
     /** 野兽表（羊 / 狼 / 袭城强盗）。生成、决策、袭城都从这一张表走。 */
@@ -33,7 +41,7 @@ final class CreatureService {
         City city = this.state.cities.get(cityId);
         List<Resident> roster = this.state.residentsByCity.get(cityId);
         if (city == null || roster == null || roster.isEmpty()) return null;
-        return biteResident(spot(city, roster.getLast()), damage);
+        return hitResident(spot(city, roster.getLast()), damage / SimRules.RESIDENT_HIT_POINTS);
     }
 
     Resident killSoldier(int cityId) {
@@ -41,28 +49,64 @@ final class CreatureService {
         if (city == null || city.troops <= 0) return null;
         for (Resident resident : this.sim.residentsOf(cityId)) {
             if (resident.duty == ResidentDuty.SOLDIER) {
-                Resident victim = biteResident(spot(city, resident), SimRules.RESIDENT_HIT_POINTS);
+                Resident victim = hitResident(spot(city, resident), 1.0f);
                 if (victim != null) return victim;
             }
         }
         return null;
     }
 
-    /** 只摘掉接触到的居民，真身和观察范围里的角色交由实体战斗。 */
-    Resident biteResident(SandboxSim.ResidentSpot spot, float damage) {
+    /** 远景按居民满血比例结算，只在血尽时摘名册。 */
+    Resident hitResident(SandboxSim.ResidentSpot spot, float woundFraction) {
         Resident victim = spot.resident();
         City city = this.state.cities.get(victim.cityId);
-        if (damage < SimRules.RESIDENT_HIT_POINTS || city == null || city.population <= 1
+        if (!(woundFraction > 0) || city == null || this.sim.resident(victim.id) != victim
                 || combatProtected(spot)) return null;
+        float health = SimRules.applyHit(victim.hazardHealth, woundFraction * SimHazardRules.RESIDENT_ENV_HEALTH);
+        if (health > 0) {
+            victim.hazardHealth = health;
+            return null;
+        }
+        if (city.population <= 1) return null;
         Resident killed = this.sim.removeResident(victim.id);
-        if (killed != null && killed.duty == ResidentDuty.SOLDIER) {
-            city.troops = Math.max(0, city.troops - 1);
+        if (killed != null) {
+            killed.hazardHealth = 0;
+            if (killed.duty == ResidentDuty.SOLDIER) city.troops = Math.max(0, city.troops - 1);
         }
         return killed;
     }
 
     boolean combatProtected(SandboxSim.ResidentSpot spot) {
         return this.sim.nearby().hasResident(spot.resident().id) || creatures().isObserved(spot.x(), spot.z());
+    }
+
+    SandboxSim.ResidentSpot nearestContact(int cityId, Creature creature, double radius, boolean guardsOnly) {
+        return nearestResident(cityId, creature.x, creature.z, radius, guardsOnly, spot ->
+                (!guardsOnly || !spot.resident().childAt(sim.day())) && !combatProtected(spot)
+                        && clearContact(creature, spot.x(), sim.nearby().residentFeet(spot.resident()), spot.z()));
+    }
+
+    boolean clearContact(Creature creature, double x, double feet, double z) {
+        if (probe == SimWorldProbe.SAFE) return true;
+        double startY = feetAt(creature.x, sim.nearby().creatureFeet(creature), creature.z);
+        double endY = feetAt(x, feet, z);
+        return Math.abs(startY - endY) <= MAX_CONTACT_STEP && clearLine(creature, startY, x, endY, z);
+    }
+
+    boolean clearTravel(Creature creature, double x, double z) {
+        if (probe == SimWorldProbe.SAFE) return true;
+        double startY = feetAt(creature.x, sim.nearby().creatureFeet(creature), creature.z);
+        double endY = feetAt(x, Double.NaN, z);
+        return clearLine(creature, startY, x, endY, z);
+    }
+
+    private double feetAt(double x, double feet, double z) {
+        return Double.isFinite(feet) ? feet : probe.contactFeet(floor(x), floor(z));
+    }
+
+    private boolean clearLine(Creature creature, double startY, double x, double endY, double z) {
+        return Double.isFinite(startY) && Double.isFinite(endY) && probe.clearContactLine(
+                creature.x, startY + CONTACT_HEIGHT, creature.z, x, endY + CONTACT_HEIGHT, z);
     }
 
     private SandboxSim.ResidentSpot spot(City city, Resident resident) {
@@ -78,6 +122,11 @@ final class CreatureService {
     }
 
     SandboxSim.ResidentSpot nearestResident(int cityId, double x, double z, double radius, boolean soldiersOnly) {
+        return nearestResident(cityId, x, z, radius, soldiersOnly, spot -> true);
+    }
+
+    private SandboxSim.ResidentSpot nearestResident(int cityId, double x, double z, double radius, boolean soldiersOnly,
+                                                   Predicate<SandboxSim.ResidentSpot> eligible) {
         double range = Math.max(0.0d, radius);
         double radiusSq = range * range;
         SandboxSim.ResidentSpot best = null;
@@ -105,8 +154,10 @@ final class CreatureService {
                     continue;
                 }
                 if (distSq < bestSq) {
+                    SandboxSim.ResidentSpot candidate = new SandboxSim.ResidentSpot(resident, rx, rz);
+                    if (!eligible.test(candidate)) continue;
                     bestSq = distSq;
-                    best = new SandboxSim.ResidentSpot(resident, rx, rz);
+                    best = candidate;
                 }
             }
         }

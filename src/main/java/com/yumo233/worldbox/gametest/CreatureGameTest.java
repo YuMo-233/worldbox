@@ -26,11 +26,13 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -45,7 +47,7 @@ import static com.yumo233.worldbox.gametest.GameTestSupport.run;
  * ADR 0024 验收第 1 ~ 5 条的判定（野兽层 C1）。
  *
  * <p>前四条跑的是<b>纯模拟层</b>（自己 new 一个 {@link SimControl} 定死 512 盘，直接推 day），
- * 因为要验的是「野兽会走动 / 会咬人 / 会被军队打死 / 袭城跑完整条链」这些<b>模拟事实</b>，
+ * 因为要验的是「野兽会走动 / 对居民克制 / 会被驻军击退 / 袭城跑完整条链」这些<b>模拟事实</b>，
  * 跟世界尺寸、区块加载、有没有玩家都无关；把它们挂在真实世界上只会引入无关的干扰。
  * 第五条验的是实体层的「回收 ≠ 死亡」，那条必须真有实体，所以走 {@code /summon} + 沙盘维度。</p>
  *
@@ -115,77 +117,39 @@ public class CreatureGameTest {
         helper.succeed();
     }
 
-    /**
-     * 验收第 2 条：狼与居民同处，跑若干天，人口少了一份、名册仍等于人口、事件日志里有咬死记录。
-     *
-     * <p><b>为什么用对照局而不是直接断言人口变小</b>：城的人口是每天自己长的，40 人的城跑 200 天
-     * 会涨到八十多人 —— 拿「人口比以前小」当判据，等于要求狼杀得比长得快，那不是这条验收要证明的事。
-     * 所以跑<b>两个同种子的局</b>：一个放狼、一个不放，其余一模一样，两局人口的差就是狼造成的净损失。</p>
-     *
-     * <p><b>为什么比「逐日最大差额」而不是比最后一天</b>：人口增长是「攒够一整人才 +1、余数留到明天」，
-     * 被咬掉的那一两个人只会让放狼局晚几天长，跑到第 200 天两局可能又落在同一个整数上
-     * （差额只剩零点几个人，被取整吃掉）—— 那时整数相等并不代表没人被咬。所以逐日记录
-     * 「对照局减放狼局」的差额，取全程最大值；再直接数两局的咬死事件（放狼局要有、对照局一条都不许有）。</p>
-     */
+    /** 验收第 2 条：没有猎物时，狼和野猪遇到平民只会各自活动。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
-    public static void wolf_kills_resident(GameTestHelper helper) {
-        SimControl control = singleCity(40, 100, 100);
-        SimControl withWolf = singleCity(40, 100, 100);
-        City wolfCity = withWolf.city(1);
-        check(withWolf.residentsOf(wolfCity.id).size() == 40, "开局名册应 40 人");
-
-        // 狼直接放在最近的那个居民身上：城门口的驻军会砍它，放在半路上它就可能在咬到人之前先死，
-        // 那样这条用例验的就不是「咬死居民」而是「驻军反应快」了。
-        var nearest = withWolf.nearestResident(wolfCity.x, wolfCity.z, 24.0d);
-        check(nearest != null, "城周围找不到居民，用例前提不成立");
-        logLine("wolf_kills_resident", "目标居民 @" + nearest.x() + "," + nearest.z());
-        Creature wolf = withWolf.creatures().add(CreatureSpecies.WOLF, nearest.x(), nearest.z(), 0L);
-        check(wolf != null, "狼没放进去");
-
-        final int days = 200;
-        int maxDeficit = 0;
-        int deficitDay = -1;
-        for (int day = 0; day < days; day++) {
-            control.tick();
-            withWolf.tick();
-            check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
-                    "第 " + day + " 天：人口 " + wolfCity.population
-                            + " 与名册 " + withWolf.residentsOf(wolfCity.id).size() + " 不相等");
-            int deficit = control.city(1).population - wolfCity.population;
-            if (deficit > maxDeficit) {
-                maxDeficit = deficit;
-                deficitDay = day;
-            }
+    public static void wild_animals_do_not_hunt_residents(GameTestHelper helper) {
+        SandboxSim sim = (SandboxSim) singleCity(40, 100, 100);
+        City city = sim.city(1);
+        city.troops = 0;
+        var ledger = sim.creatures();
+        ledger.configure(SimRules.CREATURE_ROSTER_CAP, 1, 0, false, 30, 60);
+        var nearest = sim.nearestResident(city.x, city.z, 24.0d);
+        check(nearest != null, "城周围应有居民");
+        Creature wolf = ledger.add(CreatureSpecies.WOLF, nearest.x(), nearest.z(), sim.day());
+        Creature boar = ledger.add(CreatureSpecies.BOAR, nearest.x(), nearest.z(), sim.day());
+        check(wolf != null && boar != null, "狼和野猪应进入名册");
+        var animals = List.of(wolf, boar);
+        for (Creature animal : animals) {
+            // 兼容旧存档里留下的狩猎状态。
+            animal.state = CreatureState.HUNT;
+            animal.targetCityId = city.id;
         }
-
-        int controlPop = control.city(1).population;
-        int wolfPop = wolfCity.population;
-        int kills = 0;
-        for (SimEvent event : withWolf.recentEvents(200)) {
-            if (event.kind() == SimEventKind.CREATURE_KILLED_RESIDENT) {
-                kills++;
-                logLine("wolf_kills_resident event", event.toString());
+        for (int tick = 0; tick < 12; tick++) {
+            for (Creature animal : animals) {
+                animal.x = nearest.x();
+                animal.z = nearest.z();
             }
+            ledger.tick(sim, tick);
+            check(wolf.state != CreatureState.HUNT && boar.state != CreatureState.HUNT, "没有可捕食对象时不得追猎居民");
         }
-        int controlKills = 0;
-        for (SimEvent event : control.recentEvents(200)) {
-            if (event.kind() == SimEventKind.CREATURE_KILLED_RESIDENT) {
-                controlKills++;
-            }
-        }
-        String line = days + " 天：对照局人口 " + controlPop + " · 放狼局人口 " + wolfPop
-                + " · 第 200 天差 " + (controlPop - wolfPop)
-                + " · 逐日最大差额 " + maxDeficit + "（第 " + deficitDay + " 天）"
-                + " · 咬死记录 放狼局 " + kills + " / 对照局 " + controlKills
-                + " · 狼" + (withWolf.creatures().byId(wolf.id) == null ? "已消失" : "还在");
-        logLine("wolf_kills_resident", line);
-        check(maxDeficit > 0,
-                "放了狼的那局每天都不比对照局少人（逐日最大差额 " + maxDeficit + "）—— 狼没咬到人");
-        check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
-                "人口与名册长度必须相等：" + wolfCity.population
-                        + " vs " + withWolf.residentsOf(wolfCity.id).size());
-        check(kills > 0, "事件日志里没有 CREATURE_KILLED_RESIDENT（狼咬死居民）");
-        check(controlKills == 0, "对照局没人放狼，不该出现咬死记录：实际 " + controlKills + " 条");
+        check(city.population == 40 && sim.residentsOf(city.id).size() == 40, "动物经过后名册应仍有 40 人");
+        check(sim.residentsOf(city.id).stream().allMatch(r -> r.hazardHealth == SimHazardRules.RESIDENT_ENV_HEALTH),
+                "动物无故擦身而过不应使居民受伤");
+        check(sim.recentEvents(200).stream().noneMatch(e -> e.kind() == SimEventKind.CREATURE_KILLED_RESIDENT),
+                "不应产生野兽杀害居民的事件");
+        logLine("wild_animals_do_not_hunt_residents", "狼和野猪与居民同处 12 个决策回合，40 名居民均无伤");
         helper.succeed();
     }
 

@@ -24,7 +24,7 @@ import com.yumo233.worldbox.sim.SimHazardRules;
  * ① 从模拟名册里摘掉他，人口同步 -1；② 往 {@link ResidentDeaths} 记一条死因 / 凶手。</p>
  *
  * <p><b>不取消事件、不改任何原版行为</b>：死亡动画 20 tick、经验球掉落、死亡提示都照原版走。
- * 这里只读 {@link DamageSource}，不碰血量也不碰 AI —— 这正是 G211-4 / G211-5 要证明的
+ * 只同步模拟名册的死亡结果，真身仍走原版流程 —— 这正是 G211-4 / G211-5 要证明的
  * 「原版伤害链完整」。</p>
  *
  * <p>模拟核心没起来时（{@code SimHost.peek} 返回 null，例如 {@code /summon} 野怪场景）
@@ -48,8 +48,49 @@ public final class ResidentDeathHandler {
             return;
         }
 
-        DamageSource source = event.getSource();
-        String cause = causeId(source);
+        recordDeath(level, SimHost.peek(server), resident, event.getSource());
+    }
+
+    /** 实体以零血退场但原版尚未发出死亡事件时，在释放所有权前结账。 */
+    static void onRemovedDead(SimControl sim, AbstractResident resident) {
+        if (!(resident.level() instanceof ServerLevel level)) return;
+        recordDeath(level, sim, resident, level.damageSources().generic());
+    }
+
+    /** 近景真身走原版伤害链。两个场景均以实际摘册为死亡凭据。 */
+    public static boolean killByPlague(ServerLevel level, SimControl sim, int residentId) {
+        Resident person = sim.resident(residentId);
+        if (person == null) return false;
+        int ownerId = sim.nearby().residentEntityId(residentId);
+        if (ownerId != 0 && level.getEntity(ownerId) instanceof AbstractResident body && body.represents(person)) {
+            var source = new PlagueDamageSource(level);
+            if (body.isAlive()) body.hurt(source, Float.MAX_VALUE);
+            return source.recorded;
+        }
+
+        Resident removed = removeFromRoster(sim, residentId);
+        if (removed == null) return false;
+        var city = sim.city(removed.cityId);
+        var polity = city == null ? null : sim.polity(city.polityId);
+        ResidentDeaths.get(level.getServer()).record(new ResidentDeaths.Death(
+                removed.id, removed.cityId, polity == null ? "" : polity.race, removed.duty.name(),
+                sim.day(), "plague", ""));
+        return true;
+    }
+
+    private static Resident removeFromRoster(SimControl sim, int residentId) {
+        Resident removed = sim.removeResident(residentId);
+        if (removed == null) return null;
+        removed.hazardHealth = 0.0f;
+        if (removed.duty == ResidentDuty.SOLDIER) {
+            var city = sim.city(removed.cityId);
+            if (city != null && city.troops > 0) city.troops--;
+        }
+        return removed;
+    }
+
+    private static void recordDeath(ServerLevel level, SimControl sim, AbstractResident resident, DamageSource source) {
+        String cause = source instanceof PlagueDamageSource ? "plague" : causeId(source);
         Entity attacker = killerEntity(source);
         String killer = killerName(attacker);
 
@@ -58,19 +99,14 @@ public final class ResidentDeathHandler {
         String duty = resident.getDuty().name();
         long day = 0L;
 
-        SimControl sim = SimHost.peek(server);
         Resident person = sim == null ? null : sim.resident(resident.getResidentId());
         if (person != null) {
-            if (!resident.represents(person) || cityId != person.cityId
+            if (!resident.represents(person)
                     || sim.nearby().residentEntityId(person.id) != resident.getId()) return;
-            Resident removed = sim.removeResident(person.id);
+            Resident removed = removeFromRoster(sim, person.id);
             if (removed == null) return;
             cityId = removed.cityId;
             duty = removed.duty.name();
-            if (removed.duty == ResidentDuty.SOLDIER) {
-                var city = sim.city(cityId);
-                if (city != null && city.troops > 0) city.troops--;
-            }
             emitReaction(level, sim, attacker, removed);
         } else if (resident.hasOwner()) {
             // 已退场或上一局的真身仍在播放死亡流程。
@@ -78,8 +114,9 @@ public final class ResidentDeathHandler {
         }
         if (sim != null) day = sim.day();
 
-        ResidentDeaths.get(server).record(new ResidentDeaths.Death(
+        ResidentDeaths.get(level.getServer()).record(new ResidentDeaths.Death(
                 resident.getResidentId(), cityId, raceKey, duty, day, cause, killer));
+        if (source instanceof PlagueDamageSource plague) plague.recorded = true;
 
         // Item 435：实体层死因与模拟层环境规则共用同一张显式规则表（岩浆/火/溺水/坠落/爆炸/龙/凋零）。
         SimHazardRules.Kind hazardRule = SimHazardRules.forDamageCause(cause);
@@ -130,5 +167,14 @@ public final class ResidentDeathHandler {
         }
         Component name = killer.getName();
         return name == null ? "" : name.getString();
+    }
+
+    /** 沿用原版通用伤害类型，以本次伤害对象为这笔瘟疫死亡的凭据。 */
+    private static final class PlagueDamageSource extends DamageSource {
+        private boolean recorded;
+
+        private PlagueDamageSource(ServerLevel level) {
+            super(level.damageSources().generic().typeHolder());
+        }
     }
 }

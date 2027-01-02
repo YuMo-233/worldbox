@@ -14,9 +14,11 @@ import java.util.function.IntPredicate;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicBook;
 import com.yumo233.worldbox.sim.CivicJob;
+import com.yumo233.worldbox.sim.CityTrend;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 
@@ -73,14 +75,8 @@ final class ResidentRoster {
      * 死亡记账（{@code LivingDeathEvent}）和 {@code /worldbox residents info} 都从这里查。
      */
     Resident resident(int residentId) {
-        for (List<Resident> roster : this.state.residentsByCity.values()) {
-            for (Resident resident : roster) {
-                if (resident.id == residentId) {
-                    return resident;
-                }
-            }
-        }
-        return null;
+        var entry = this.state.residentsByCity.find(residentId);
+        return entry == null ? null : entry.resident();
     }
 
     /**
@@ -91,20 +87,36 @@ final class ResidentRoster {
      * 名册的 id 顺序保持原样，不会把后面的居民顶上来。</p>
      */
     Resident removeResident(int residentId) {
-        for (Map.Entry<Integer, List<Resident>> entry : this.state.residentsByCity.entrySet()) {
-            List<Resident> roster = entry.getValue();
-            for (int i = 0; i < roster.size(); i++) {
-                if (roster.get(i).id == residentId) {
-                    Resident removed = roster.remove(i);
-                    this.state.cityTrends.loss(this.state.cities.get(entry.getKey()),
-                            com.yumo233.worldbox.sim.CityTrend.Cause.RESIDENT_DEATH);
-                    this.state.nearby.invalidateResidentSample();
-                    syncPopulation(entry.getKey());
-                    return removed;
-                }
-            }
+        return removeResident(residentId, null);
+    }
+
+    Resident removeResident(int residentId, SimResidentDeath.Cause cause) {
+        var entry = this.state.residentsByCity.find(residentId);
+        if (entry == null) return null;
+        this.state.residentsByCity.get(entry.cityId()).remove(entry.resident());
+        this.state.cityTrends.loss(this.state.cities.get(entry.cityId()), CityTrend.Cause.RESIDENT_DEATH);
+        this.state.nearby.invalidateResidentSample();
+        syncPopulation(entry.cityId());
+        if (cause != null) recordSimulationDeath(entry.resident(), cause);
+        return entry.resident();
+    }
+
+    /** 城里和整城避难途中的居民都按同一日期寿终，批量清理避免逐个扫描全盘名册。 */
+    void settleNaturalDeaths() {
+        List<Resident> deceased = new ArrayList<>();
+        for (var entry : state.residentsByCity.entrySet()) {
+            List<Resident> residents = entry.getValue();
+            if (!residents.removeIf(resident -> {
+                if (resident.ageAt(state.day) < resident.lifespanDays()) return false;
+                deceased.add(resident);
+                return true;
+            })) continue;
+            state.cityTrends.loss(state.cities.get(entry.getKey()), CityTrend.Cause.RESIDENT_DEATH);
+            syncPopulation(entry.getKey());
+            state.nearby.invalidateResidentSample();
+            for (Resident resident : deceased) recordSimulationDeath(resident, SimResidentDeath.Cause.OLD_AGE);
+            deceased.clear();
         }
-        return null;
     }
 
     /**
@@ -149,6 +161,7 @@ final class ResidentRoster {
     }
 
     private void applyDuties(List<Resident> roster, int soldiers, City city) {
+        ResidentSociety.exchange(roster, city.tier, state.day);
         boolean changed = false;
         for (int i = 0; i < roster.size(); i++) {
             Resident person = roster.get(i);
@@ -333,7 +346,7 @@ final class ResidentRoster {
     static int nextIdForRestore(SimStateRecord state) {
         Map<Integer, Integer> missingByCity = new HashMap<>();
         for (SimStateRecord.CityRecord city : state.cities) {
-            missingByCity.put(city.id(), Math.max(1, city.population()));
+            missingByCity.put(city.id(), Math.max(0, city.population()));
         }
         int maxId = 0;
         var usedIds = new HashSet<Integer>();
@@ -385,14 +398,14 @@ final class ResidentRoster {
                 this.state.residentsByCity.computeIfAbsent(record.cityId(), id -> new ArrayList<>()).add(resident);
             }
         }
-        // v3 老档、以及「v4 但某城名册空着」（手改档 / 空局）都从人口补齐；
-        // 出生日取 day - (序号 % 20)，同一份档每次读出来的生日一样。
-        for (City city : this.state.cities.values()) {
-            int missing = Math.max(1, city.population) - rosterSize(city.id);
+        // 用原始档案计数补齐旧档。City 构造器把开局人口至少设为 1，不能借此给零人口档补人。
+        for (SimStateRecord.CityRecord savedCity : state.cities) {
+            int cityId = savedCity.id();
+            int missing = Math.max(0, savedCity.population()) - rosterSize(cityId);
             if (missing > 0) {
-                backfillResidents(city.id, missing);
+                backfillResidents(cityId, missing);
             }
-            syncPopulation(city.id);
+            syncPopulation(cityId);
         }
     }
 
@@ -454,8 +467,7 @@ final class ResidentRoster {
         Resident first = null;
         for (int i = 0; i < count && born < places; i++) {
             Resident next = residents.get((start + i) % count);
-            if (next.childAt(state.day) || next.hazardHealth <= 0
-                    || next.lastBirthDay >= 0 && state.day - next.lastBirthDay < Resident.BIRTH_INTERVAL) continue;
+            if (!next.canParentAt(state.day)) continue;
             if (first == null || related(first, next)) {
                 first = next;
                 continue;
@@ -465,6 +477,7 @@ final class ResidentRoster {
                     ResidentDuty.CITIZEN, state.day, ResidentAppearance.inherit(id, first.appearance, next.appearance));
             child.parentA = first.id;
             child.parentB = next.id;
+            ResidentSociety.inherit(child, first, next, city.tier);
             child.assignJob(state.day, city.tier);
             residents.add(child);
             first.lastBirthDay = next.lastBirthDay = state.day;
@@ -480,8 +493,11 @@ final class ResidentRoster {
 
     private static boolean related(Resident a, Resident b) {
         return a.id == b.parentA || a.id == b.parentB || b.id == a.parentA || b.id == a.parentB
-                || a.parentA > 0 && (a.parentA == b.parentA || a.parentA == b.parentB
-                || a.parentB == b.parentA || a.parentB == b.parentB);
+                || hasParent(b, a.parentA) || hasParent(b, a.parentB);
+    }
+
+    private static boolean hasParent(Resident resident, int parentId) {
+        return parentId > 0 && (resident.parentA == parentId || resident.parentB == parentId);
     }
 
     private int reserveIds(int count) {
@@ -496,9 +512,9 @@ final class ResidentRoster {
 
     /**
      * 名册入口 ②：饥荒 / 超容 / 战死 / 分城迁出。从名册尾部（最新出生的人）开始减，
-     * 至少留 1 个人，和 {@link City#population} 的老下限一致。
+     * 比例减员保留最后一人。个体死亡和显式人口对账可以清空名册。
      *
-     * <p>按实际移除记录战死与兽袭，迁出和饥荒由各自的结算逻辑记录。</p>
+     * <p>饥荒、超容与战死按实际摘除的居民记死亡账本。</p>
      */
     void removeResidents(int cityId, int count, String reason) {
         List<Resident> roster = this.state.residentsByCity.get(cityId);
@@ -506,12 +522,20 @@ final class ResidentRoster {
             syncPopulation(cityId);
             return;
         }
-        int limit = Math.min(count, Math.max(0, roster.size() - 1));
+        int minimum = "对账".equals(reason) ? 0 : 1;
+        int limit = Math.min(count, Math.max(0, roster.size() - minimum));
         boolean preserveWork = sim.usesPhysicalFood() && ("饥荒".equals(reason) || "超容".equals(reason));
+        SimResidentDeath.Cause deathCause = switch (reason) {
+            case "饥荒" -> SimResidentDeath.Cause.STARVATION;
+            case "超容" -> SimResidentDeath.Cause.OVERCAPACITY;
+            case "战死" -> SimResidentDeath.Cause.BATTLE_LOSS;
+            case null, default -> null;
+        };
         int removed = 0;
         for (int i = roster.size() - 1; i >= 0 && removed < limit; i--) {
             if (preserveWork && protectsLivelihood(roster.get(i))) continue;
-            roster.remove(i);
+            Resident resident = roster.remove(i);
+            if (deathCause != null) recordSimulationDeath(resident, deathCause);
             removed++;
         }
         if (removed > 0) {
@@ -549,10 +573,19 @@ final class ResidentRoster {
             roster.removeAll(new HashSet<>(casualties));
             this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BATTLE_LOSS);
             syncPopulation(city.id);
+            for (Resident resident : casualties) recordSimulationDeath(resident, SimResidentDeath.Cause.BATTLE_LOSS);
         }
         // 破城后仍在册的旧职务在这里撤掉，防止攻方接管时把旧主居民当成自己的驻军。
         boolean cleared = city.troops == losses && clearGarrisonDuties(city, roster);
         if (!casualties.isEmpty() || cleared) this.state.nearby.invalidateResidentSample();
+    }
+
+    private void recordSimulationDeath(Resident resident, SimResidentDeath.Cause cause) {
+        if (sim.residentDeathSink == null) return;
+        City city = state.cities.get(resident.cityId);
+        var polity = city == null ? null : state.polities.get(city.polityId);
+        sim.residentDeathSink.accept(new SimResidentDeath(resident.id, resident.cityId,
+                polity == null ? "" : polity.race, resident.duty, state.day, cause));
     }
 
     private boolean clearGarrisonDuties(City city, List<Resident> roster) {
@@ -628,8 +661,12 @@ final class ResidentRoster {
             addResidents(city.id, expedition.population);
             return;
         }
+        settlePassengers(city, expedition.residents);
+    }
+
+    void settlePassengers(City city, List<Resident> passengers) {
         List<Resident> roster = state.residentsByCity.computeIfAbsent(city.id, id -> new ArrayList<>());
-        for (Resident passenger : expedition.residents) {
+        for (Resident passenger : passengers) {
             Resident resident = withCity(passenger, city.id);
             resident.assignJob(state.day, city.tier);
             roster.add(resident);
@@ -752,14 +789,14 @@ final class ResidentRoster {
         return resident.moveTo(cityId);
     }
 
-    /** 人口只能由名册同步写：{@code population = max(1, 名册人数)}。 */
+    /** 允许名册归零，废弃城市的判定由日结完成。 */
     void syncPopulation(int cityId) {
         City city = this.state.cities.get(cityId);
         if (city == null) {
             return;
         }
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        city.population = Math.max(1, roster == null ? 0 : roster.size());
+        city.population = rosterSize(cityId);
+        if (city.population == 0) city.troops = 0;
     }
 
     /** 名册人数；没有名册返回 0。内部用，不拷贝。 */

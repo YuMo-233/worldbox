@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Item 372 P2 判据：读 build-grow 场景落下的 readings.json，逐帧解析客户端日志的
-「build-growth 判据」读数，判「网格 → 道路 → 围墙 → 房屋」的起势顺序与完成帧。
+「build-growth 判据」读数，判「网格 → 道路 → 房屋」的起势顺序与完成帧。
 
 只读数值，不读图（图由人看）。任何一条不满足就 exit 1。
 """
@@ -13,8 +13,8 @@ OUT = os.environ.get("VB_OUT_DIR", "build/cloud-build-grow")
 SHOT_DIR = os.environ.get("VB_SHOT_DIR", os.path.join(OUT, "shots"))
 GROW_LINE = re.compile(
     r"build-growth 判据 城#(\d+) 已铺=(\d+)/(\d+) 帧龄=(\d+)ms "
-    r"显示网格=([\d.]+) 显示道路=([\d.]+) 显示围墙=([\d.]+) 显示房屋=([\d.]+) "
-    r"目标道路=([\d.]+) 目标围墙=([\d.]+) 目标房屋=([\d.]+)")
+    r"显示网格=([\d.]+) 显示道路=([\d.]+) 显示房屋=([\d.]+) "
+    r"目标道路=([\d.]+) 目标房屋=([\d.]+)")
 
 
 def parse(line):
@@ -24,9 +24,8 @@ def parse(line):
     if not m:
         return None
     return {"city": int(m.group(1)), "placed": int(m.group(2)), "total": int(m.group(3)),
-            "age": int(m.group(4)), "grid": float(m.group(5)), "road": float(m.group(6)),
-            "wall": float(m.group(7)), "house": float(m.group(8)),
-            "t_road": float(m.group(9)), "t_wall": float(m.group(10)), "t_house": float(m.group(11))}
+            "age_ms": int(m.group(4)), "grid": float(m.group(5)), "road": float(m.group(6)),
+            "house": float(m.group(7)), "target_road": float(m.group(8)), "target_house": float(m.group(9))}
 
 
 def main():
@@ -48,8 +47,8 @@ def main():
 
     def tag(row):
         r = row["r"]
-        return "帧 %02d %s(龄 %dms 显示网格=%.3f 道路=%.3f 围墙=%.3f 房屋=%.3f 已铺=%d/%d)" % (
-            row["frame"], row["file"], r["age"], r["grid"], r["road"], r["wall"], r["house"],
+        return "帧 %02d %s(龄 %dms 显示网格=%.3f 道路=%.3f 房屋=%.3f 已铺=%d/%d)" % (
+            row["frame"], row["file"], r["age_ms"], r["grid"], r["road"], r["house"],
             r["placed"], r["total"])
 
     print("读数帧 %d / 拍图 %d，落城：%s" % (len(rows), len(frames), report.get("found")))
@@ -72,12 +71,11 @@ def main():
     grid_mid = first(lambda r: 0.10 <= r["grid"] <= 0.92)
     grid_full = first(lambda r: r["grid"] >= 0.999)
     road_start = first(lambda r: r["road"] >= 0.02)
-    wall_start = first(lambda r: r["wall"] >= 0.02)
     house_start = first(lambda r: r["house"] >= 0.02)
     road_full = first(lambda r: r["road"] >= 0.98)
-    wall_full = first(lambda r: r["wall"] >= 0.98)
     house_full = first(lambda r: r["house"] >= 0.98)
-    done = first(lambda r: r["total"] > 0 and r["placed"] == r["total"] and r["house"] >= 0.98)
+    done = first(lambda r: r["total"] > 0 and r["placed"] == r["total"]
+                 and r["road"] >= 0.98 and r["house"] >= 0.98)
 
     checks = []
     if grid_start and grid_full:
@@ -91,39 +89,33 @@ def main():
     else:
         checks.append(("网格浮现中间帧", "没有采到 0.10≤显示网格≤0.92 的中间帧", False))
 
-    seq_ok = bool(grid_start and road_start and wall_start and house_start
-                  and grid_start["frame"] < road_start["frame"] < wall_start["frame"] < house_start["frame"])
-    seq_text = "网格起(帧%s) 道路起(帧%s) 围墙起(帧%s) 房屋起(帧%s)" % tuple(
-        ("--" if x is None else "%02d" % x["frame"]) for x in (grid_start, road_start, wall_start, house_start))
-    if seq_ok:
-        checks.append(("起势顺序 网格→道路→围墙→房屋", seq_text, True))
+    seq_ok = bool(grid_start and road_start and house_start
+                  and grid_start["frame"] < road_start["frame"] < house_start["frame"])
+    seq_text = "网格起(帧%s) 道路起(帧%s) 房屋起(帧%s)" % tuple(
+        ("--" if x is None else "%02d" % x["frame"]) for x in (grid_start, road_start, house_start))
+    checks.append(("起势顺序 网格→道路→房屋", seq_text, seq_ok))
+    if grid_full and house_start:
+        checks.append(("网格完整后房屋才起势", "网格完整帧 %02d ≤ 房屋起势帧 %02d" % (
+            grid_full["frame"], house_start["frame"]), grid_full["frame"] <= house_start["frame"]))
     else:
-        checks.append(("起势顺序 网格→道路→围墙→房屋", seq_text + "（要求帧号严格递增）", False))
-    if grid_full and wall_start:
-        ok = grid_full["frame"] <= wall_start["frame"]
-        checks.append(("网格完整后围墙才起势", "网格完整帧 %02d ≤ 围墙起势帧 %02d" % (
-            grid_full["frame"], wall_start["frame"]), ok))
-    else:
-        checks.append(("网格完整后围墙才起势", "缺网格完整帧或围墙起势帧", False))
+        checks.append(("网格完整后房屋才起势", "缺网格完整帧或房屋起势帧", False))
 
-    for label, row in (("道路长满", road_full), ("围墙从一端长到另一端", wall_full),
-                       ("房屋从地基冒到顶", house_full)):
+    for label, row in (("道路长满", road_full), ("房屋显示率达标", house_full)):
         if row:
             checks.append((label, tag(row), True))
         else:
             checks.append((label, "没有采到该分项 ≥0.98 的帧", False))
     if done:
-        checks.append(("生长完成帧（已铺=总量 且 房屋显示满）", tag(done), True))
+        checks.append(("生长完成帧（铺满且道路、房屋显示达标）", tag(done), True))
     else:
-        checks.append(("生长完成帧（已铺=总量 且 房屋显示满）", "没有采到 已铺==总量 且 显示房屋≥0.98 的帧", False))
+        checks.append(("生长完成帧（铺满且道路、房屋显示达标）", "缺少两项显示率同时 ≥0.98 的铺满帧", False))
     last = rows[-1]["r"]
     ok_last = last["total"] > 0 and last["placed"] == last["total"]
     checks.append(("末帧账实相符（已铺=总量）",
                    "已铺=%d/%d" % (last["placed"], last["total"]), ok_last))
-    if last["t_wall"] < 0.999:
-        checks.append(("城有围墙（人口决定等级）", "目标围墙=%.3f" % last["t_wall"], False))
-    else:
-        checks.append(("城有围墙（目标围墙=1.000）", "目标围墙=%.3f 目标房屋=%.3f" % (last["t_wall"], last["t_house"]), True))
+    targets_full = last["target_road"] >= 0.999 and last["target_house"] >= 0.999
+    checks.append(("末帧道路和房屋均铺满", "目标道路=%.3f 目标房屋=%.3f" % (
+        last["target_road"], last["target_house"]), targets_full))
     city_ids = {row["r"]["city"] for row in rows}
     checks.append(("读数同城", "城号集合 %s" % sorted(city_ids), len(city_ids) == 1))
 
@@ -139,7 +131,7 @@ def main():
         for f in fails:
             print("  - " + f)
         return 1
-    print("结论：【通过】网格浮现→道路→围墙→房屋 顺序与完成帧全部可读")
+    print("结论：【通过】网格浮现→道路→房屋 顺序与完成帧全部可读")
     return 0
 
 

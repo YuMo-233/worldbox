@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Item 372 P2 云端场景：建城网格浮现 + 道路/围墙/房屋生长 + 旗帜摆动。
+"""Item 372 P2 云端场景：建城网格浮现 + 道路和房屋生长 + 旗帜摆动。
 
 流程：新建世界 → 进沙盘 → setup three（给一个王国）→ 在离锚城 100+ 格处找空位
-→ `worldbox sim city found <x> <z> <polity> 150`（人口 150 = 有围墙的城）
+→ `worldbox sim city found <x> <z> <polity> 150`
 → 把镜头摆到城中南侧近景机位 → 连拍到生长完成（最多 30 秒，完成后补 1.5 秒），每帧把客户端日志里最新的
 `build-growth 判据` 读数一起记进 readings.json → 收尾补一条 `worldbox build status`。
 
@@ -35,8 +35,8 @@ BOUND_MAX = 1000
 
 GROW_LINE = re.compile(
     r"build-growth 判据 城#(\d+) 已铺=(\d+)/(\d+) 帧龄=(\d+)ms "
-    r"显示网格=([\d.]+) 显示道路=([\d.]+) 显示围墙=([\d.]+) 显示房屋=([\d.]+) "
-    r"目标道路=([\d.]+) 目标围墙=([\d.]+) 目标房屋=([\d.]+)")
+    r"显示网格=([\d.]+) 显示道路=([\d.]+) 显示房屋=([\d.]+) "
+    r"目标道路=([\d.]+) 目标房屋=([\d.]+)")
 THREE_LINE = re.compile(r"setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+?)」@(-?\d+),(-?\d+)")
 FOUND_OK = re.compile(r"sim city found: .*?#(\d+)")
 CITY_LINE = re.compile(r"sim city: #(\d+) .*?@(-?\d+),(-?\d+)")
@@ -135,11 +135,9 @@ def parse_reading(line):
         "age_ms": int(m.group(4)),
         "grid": float(m.group(5)),
         "road": float(m.group(6)),
-        "wall": float(m.group(7)),
-        "house": float(m.group(8)),
-        "target_road": float(m.group(9)),
-        "target_wall": float(m.group(10)),
-        "target_house": float(m.group(11)),
+        "house": float(m.group(7)),
+        "target_road": float(m.group(8)),
+        "target_house": float(m.group(9)),
     }
 
 
@@ -269,7 +267,7 @@ def main():
         log("帧 %02d t=%.2fs %d 字节 %s", idx, at, size, reading or "（还没有读数）")
         parsed = frames[-1]["parsed"]
         if (done_at is None and parsed and parsed["total"] > 0 and parsed["placed"] == parsed["total"]
-                and parsed["house"] >= 0.99):
+                and parsed["road"] >= 0.99 and parsed["house"] >= 0.99):
             done_at = time.time()
             log("判据：生长完成 已铺=%d/%d 显示房屋=%.3f（帧 %02d，t=%.2fs）", parsed["placed"], parsed["total"], parsed["house"], idx, at)
         if elapsed - at > 0:

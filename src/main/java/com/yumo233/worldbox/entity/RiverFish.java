@@ -1,10 +1,12 @@
 package com.yumo233.worldbox.entity;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.UUID;
 import java.util.WeakHashMap;
@@ -52,8 +54,18 @@ public final class RiverFish {
     static final int WIDTH = CHUNK_SIZE + 2 * MARGIN;
     private static final String HOME = "worldbox_river_fish_home";
     private static final Map<ServerLevel, LinkedHashSet<Long>> LOADED = new WeakHashMap<>();
+    private static final Set<ServerLevel> GAMETEST_REPLENISHMENT = Collections.newSetFromMap(new WeakHashMap<>());
 
     private RiverFish() {}
+
+    /** 长测可按棋盘启用正式鱼群轮询，仍沿用运行规则、区块与鱼巢的全部检查。 */
+    public static void enableGameTestReplenishment(ServerLevel level, boolean enabled) {
+        if (!(level.getServer() instanceof GameTestServer) || !SandboxDimension.isSandbox(level)) {
+            throw new IllegalArgumentException("仅允许为独立 GameTest 的沙盘启用鱼群长测");
+        }
+        if (enabled) GAMETEST_REPLENISHMENT.add(level);
+        else GAMETEST_REPLENISHMENT.remove(level);
+    }
 
     public static boolean edible(Entity entity) {
         return entity != null && foodFish(entity) && entity.isAlive() && !entity.hasCustomName()
@@ -119,7 +131,8 @@ public final class RiverFish {
     public static void tick(ServerLevel level, SimControl sim) {
         long now = level.getGameTime();
         if (!SandboxDimension.isSandbox(level)
-                || level.getServer() instanceof GameTestServer || sim.creatureRosterCap() == 0
+                || (level.getServer() instanceof GameTestServer && !GAMETEST_REPLENISHMENT.contains(level))
+                || sim.creatureRosterCap() == 0
                 || Config.SIM_CREATURE_RESPAWN_PER_DAY.getAsInt() == 0
                 || !level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING)
                 || !(level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator)) return;

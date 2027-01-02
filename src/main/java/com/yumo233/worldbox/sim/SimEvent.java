@@ -56,6 +56,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_ROYAL_HOMELAND_RECLAIMED = "worldbox.log.royal_homeland_reclaimed";
     public static final String KEY_VASSAL_INDEPENDENCE_WARNED = "worldbox.log.vassal_independence_warned";
     public static final String KEY_VASSAL_INDEPENDENCE_GRANTED = "worldbox.log.vassal_independence_granted";
+    public static final String KEY_KINGDOM_SPLIT = "worldbox.log.kingdom_split";
+    public static final String KEY_RUIN_RESETTLED = "worldbox.log.ruin_resettled";
     /** ADR 0024：袭城预警，params 依次是城名、还有几天到。 */
     public static final String KEY_RAID_WARNED = "worldbox.log.raid_warned";
     /** ADR 0024：袭城结束，params 依次是城名、结果。 */
@@ -120,6 +122,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case ROYAL_SUCCESSION -> KEY_ROYAL_SUCCESSION;
             case VASSAL_INDEPENDENCE_WARNED -> KEY_VASSAL_INDEPENDENCE_WARNED;
             case VASSAL_INDEPENDENCE_GRANTED -> KEY_VASSAL_INDEPENDENCE_GRANTED;
+            case KINGDOM_SPLIT -> KEY_KINGDOM_SPLIT;
+            case RUIN_RESETTLED -> KEY_RUIN_RESETTLED;
             case RAID_ENDED -> KEY_RAID_ENDED;
             case RAID_WARNED -> KEY_RAID_WARNED;
             case CREATURE_SPAWNED -> KEY_CREATURE_SPAWNED;

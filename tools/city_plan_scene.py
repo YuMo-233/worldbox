@@ -3,7 +3,7 @@
 
 流程：新建世界 → 进沙盘 → setup three → 在离锚城 100+ 格处找空位
 → `worldbox sim city found <x> <z> <polity> 500`（tier3：两道墙 + 王宫 + 环城路 + 放射街）
-→ 等 build-growth 判据显示铺满（道路/围墙/房屋都 ≥0.99）→ 读 `build info` 拿首栋房地面 y 当机位基准
+→ 等 build-growth 判据显示铺满（道路和房屋都 ≥0.99）→ 读 `build info` 拿首栋房地面 y 当机位基准
 → 高台俯瞰一张（overview）→ 主街正中近景一张（street）→ 收尾记 `build status`。
 图只落盘不回看；字节数、非黑比例、平均亮度、色彩桶数写进 readings.json，判据交给 city-plan-gate.py。
 """
@@ -33,8 +33,8 @@ BOUND_MAX = 1000
 
 GROW_LINE = re.compile(
     r'build-growth 判据 城#(\d+) 已铺=(\d+)/(\d+) 帧龄=(\d+)ms '
-    r'显示网格=([\d.]+) 显示道路=([\d.]+) 显示围墙=([\d.]+) 显示房屋=([\d.]+) '
-    r'目标道路=([\d.]+) 目标围墙=([\d.]+) 目标房屋=([\d.]+)')
+    r'显示网格=([\d.]+) 显示道路=([\d.]+) 显示房屋=([\d.]+) '
+    r'目标道路=([\d.]+) 目标房屋=([\d.]+)')
 THREE_LINE = re.compile(r'setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+?)」@(-?\d+),(-?\d+)')
 FOUND_OK = re.compile(r'sim city found: .*?#(\d+)')
 CITY_LINE = re.compile(r'sim city: #(\d+) .*?@(-?\d+),(-?\d+)')
@@ -117,9 +117,8 @@ def parse_reading(line):
     return {
         'city': int(m.group(1)), 'placed': int(m.group(2)), 'total': int(m.group(3)),
         'age_ms': int(m.group(4)), 'grid': float(m.group(5)), 'road': float(m.group(6)),
-        'wall': float(m.group(7)), 'house': float(m.group(8)),
-        'target_road': float(m.group(9)), 'target_wall': float(m.group(10)),
-        'target_house': float(m.group(11)),
+        'house': float(m.group(7)), 'target_road': float(m.group(8)),
+        'target_house': float(m.group(9)),
     }
 
 
@@ -498,7 +497,7 @@ def main():
         while time.time() < deadline:
             parsed = parse_reading(latest_growth_line(cid))
             if parsed and parsed['total'] > 0 and parsed['placed'] == parsed['total'] \
-                    and parsed['house'] >= 0.99 and parsed['road'] >= 0.99 and parsed['wall'] >= 0.99:
+                    and parsed['house'] >= 0.99 and parsed['road'] >= 0.99:
                 final = parsed
                 break
             time.sleep(0.6)
@@ -512,7 +511,7 @@ def main():
         # 机位钉在 y=190：云层在 y≈192，机位必须在云下，否则云块盖住城。
         # 俯角 90°：镜头正对城心垂直向下，城心恒在帧中心，不依赖地面高度估算透视偏移。
         # 高差 ~120 时半高 ≈ 120*tan(35°) ≈ 84 格：tier4（含农田半径 ~106）竖直略出帧，
-        # 城墙本体（半径 62）稳在帧内；tier1（半径 ~11）只有 ~70 px 宽，靠像素面积比区分。
+        # 保持俯瞰机位覆盖城区，用像素面积区分两档城市。
         # 画面全是地面、没有地平线与天空，野生城（候选点 ≥260 格外）不会入镜。
         return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]),
                 'yaw': 0.0, 'pitch': 90.0}

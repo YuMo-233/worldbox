@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHazardRules;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.TrialLifeState.RefugeJourney;
 import com.yumo233.worldbox.sim.internal.SiteSelector.LandAccess;
@@ -23,7 +24,7 @@ final class RefugeMigration {
     private static final int RECOVERY_DAYS = 12;
     private static final int NEAREST_CHECKS = 8;
     private static final int DAILY_ALTERNATIVE_CHECKS = 40;
-    private static final int RESIDENTS_PER_HOME = 30;
+    private static final int RESIDENTS_PER_HOME = com.yumo233.worldbox.sim.HousingCapacity.PER_HOME;
     private static final String TRAVEL_FAMINE = "迁居途中饥荒";
 
     private record Landing(int cityId, Point point) {}
@@ -144,7 +145,7 @@ final class RefugeMigration {
         if (losses <= 0) return;
         for (var resident : sim.residentsOf(city.id).reversed()) {
             if (resident.duty != ResidentDuty.CITIZEN || sim.roster.protectsLivelihood(resident)
-                    || sim.removeResident(resident.id) == null) continue;
+                    || sim.roster.removeResident(resident.id, SimResidentDeath.Cause.STARVATION) == null) continue;
             sim.emitChronicleEvent(SimEventKind.ENVIRONMENT_HAZARD, city.polityId, 0,
                     journey.currentX(), journey.currentZ(), SimEvent.KEY_ENVIRONMENT_HAZARD,
                     ChronicleText.names(city.name, resident.name, TRAVEL_FAMINE),
@@ -300,8 +301,7 @@ final class RefugeMigration {
             city.x = landing.point().x();
             city.z = landing.point().z();
             city.pass = SimRules.isPassTile(sim.config.terrain(), city.x, city.z);
-            city.walls = Math.min(SimRules.MAX_WALLS, SimRules.wallsForTier(city.tier)
-                    + sim.siteResourcesAt(city.x, city.z).wallBonus());
+            city.walls = 0;
             sim.civic().extraFields(city.id, 0);
             sim.life().clearHousingSurvey(city.id);
             receiver = city;

@@ -22,7 +22,6 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.entity.CivicWork;
-import com.yumo233.worldbox.entity.FarmProduction;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.TrialFixture;
@@ -425,11 +424,14 @@ public final class SetupService {
         if (session.placedCount() != 0 || !sim.polities().isEmpty() || !sim.cities().isEmpty()) {
             return "试炼需要从空棋盘开始";
         }
-        if (entrants == null || entrants.isEmpty() || entrants.size() > TrialLobby.MAX_PARTICIPANTS) {
-            return "试炼参战人数必须为 1 到 " + TrialLobby.MAX_PARTICIPANTS + " 人";
+        if (entrants == null || entrants.size() > TrialLobby.MAX_PARTICIPANTS) {
+            return "试炼真人参战人数必须为 0 到 " + TrialLobby.MAX_PARTICIPANTS + " 人";
         }
         if (aiCount < 0 || aiCount > TrialFixture.MAX_AI_NATIONS) {
             return "AI 王国数量必须为 0 到 " + TrialFixture.MAX_AI_NATIONS;
+        }
+        if (entrants.isEmpty() && aiCount == 0) {
+            return "开局至少需要一位参战玩家或一个 AI 王国";
         }
         if (entrants.size() + aiCount > TrialLobby.MAX_PARTICIPANTS) {
             return "参战玩家与 AI 王国总数超过棋盘容量";
@@ -446,7 +448,7 @@ public final class SetupService {
                 entrants.stream().map(TrialLobby.Entrant::start).toList(), aiSites,
                 (x, z) -> siteReason.apply(x, z) == SetupSites.Reason.OK && sim.isSettleable(x, z));
         if (aiStarts.size() != aiCount) {
-            return "真人首都选定后，剩余起点放不下 " + aiCount + " 个 AI 王国";
+            return "剩余起点放不下 " + aiCount + " 个 AI 王国";
         }
         var humanColors = entrants.stream().map(TrialLobby.Entrant::flagColor).collect(Collectors.toSet());
         var aiColors = TrialLobby.flagColors().stream().filter(color -> !humanColors.contains(color)).limit(aiCount).toList();
@@ -837,8 +839,11 @@ public final class SetupService {
         int tier = SimRules.tierForPopulation(population);
         if (TrialCapitalSites.centerReason(map, trialCapitalMargin(tier, map.size()), CityPlots.plazaHalf(tier), x, z)
                 != SetupSites.Reason.OK) return false;
-        int crops = CityLayout.starterFarmCapacity(sim.seed(), cityId, x, z, tier, map);
-        return crops > 0 && FarmProduction.averageDailyYield(crops)
+        var site = CityLayout.trialSite(sim.seed(), cityId, x, z, tier, population,
+                SimControl.TRIAL_DAY_TICKS, map);
+        int occupied = Math.ceilDiv(population, com.yumo233.worldbox.sim.HousingCapacity.PER_HOME);
+        return site.homePlots() >= occupied && site.oneDayCropCapacity() > 0
+                && CivicWork.averageDailyDeliveredYield(site.oneDayCropCapacity())
                 >= Math.floor(population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
     }
 

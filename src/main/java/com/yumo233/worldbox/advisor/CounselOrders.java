@@ -423,7 +423,8 @@ public final class CounselOrders {
         String shift = point != null && !point.equals(landing) ? "所选点附近的可建落点为 " : "候选落点 ";
         long days = Math.ceilDiv((long) candidate.steps(), Math.max(1, ctx.snapshot().marchSpeed()));
         String detail = cityName(source) + "出发，" + shift + pointText + "，附近林地占 " + candidate.woodlandPercent()
-                + "%。预演陆路 " + candidate.steps() + " 格，按当前行军速度约 " + days + " 天。"
+                + "%。预演" + (candidate.bySea() ? "陆海路线 " : "陆路 ") + candidate.steps()
+                + " 格，按当前行军速度约 " + days + " 天。"
                 + "需要移民 " + candidate.migrants() + " 人、口粮 " + candidate.food() + "、护卫 " + candidate.escort()
                 + " 人，预计母城留下 " + candidate.garrisonLeft() + " 兵。";
         FollowUp previous = new FollowUp(source.id(), landing.x(), landing.z(), SimRules.EXPAND_MIN_POPULATION);

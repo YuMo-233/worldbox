@@ -156,6 +156,7 @@ public class TrialLifeGameTest {
                                 && GameService.state(server).phase() == GamePhase.RUNNING,
                         "观察中试玩或模拟实例发生变化");
                 check(sim.speed() == DEFAULT_SPEED && sim.pendingJumpDays() == 0, "观察中速度改变或出现跳日");
+                check(sim.usesPhysicalFood(), "观察中关闭了实物粮食");
                 boolean dayChanged = evidence.day() != sim.day();
                 if (observer != null) observer.sample(sim, dayChanged);
                 if (!dayChanged) {

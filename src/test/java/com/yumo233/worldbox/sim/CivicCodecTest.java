@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,11 +58,12 @@ class CivicCodecTest {
         cancelled.area = new CivicArea("PHOTO", 13, 14, 13, 14);
         book.entries.put(cancelled.id, cancelled);
         var town = new CivicBook.Town();
-        town.owner = 2; town.fields = 1; town.coal = 2; town.iron = 3; town.diamond = 4;
+        town.owner = 2; town.fields = 32; town.coal = 2; town.iron = 3; town.diamond = 4;
         town.wood = 5; town.stone = 6; town.grain = 7; town.game = 8;
         town.industry = true; town.conserve = true; town.stopHunt = true;
         town.stopWood = true; town.stopOre = true; town.relief = true;
         town.lastDay = 9; town.issue = "缺粮";
+        town.toolsUntilDay = 13L;
         book.towns.put(1, town);
         book.cargo.put(1, new CivicFood.HuntCargo(1, 2, 9, 20, true, 6.25, -2.0, 7.5,
                 (long) Integer.MAX_VALUE + 20, true, 3));
@@ -91,12 +93,13 @@ class CivicCodecTest {
         assertEquals(cancelled.area, result.entries.get(4).area);
         assertEquals(0, result.entries.get(4).worker);
         var savedTown = result.towns.get(1);
-        assertEquals(List.of(2, 1, 2, 3, 4, 5, 6, 7, 8), List.of(savedTown.owner, savedTown.fields,
+        assertEquals(List.of(2, 32, 2, 3, 4, 5, 6, 7, 8), List.of(savedTown.owner, savedTown.fields,
                 savedTown.coal, savedTown.iron, savedTown.diamond, savedTown.wood, savedTown.stone,
                 savedTown.grain, savedTown.game));
         assertTrue(savedTown.industry && savedTown.conserve && savedTown.stopHunt
                 && savedTown.stopWood && savedTown.stopOre && savedTown.relief);
         assertEquals(9L, savedTown.lastDay);
+        assertEquals(13L, savedTown.toolsUntilDay);
         assertEquals("缺粮", savedTown.issue);
         assertEquals(book.cargo, result.cargo);
         assertArrayEquals(bytes, CivicCodec.encode(result));
@@ -104,6 +107,62 @@ class CivicCodecTest {
         result.restore(new byte[0]);
         assertEquals(1, result.nextId);
         assertTrue(result.entries.isEmpty() && result.towns.isEmpty() && result.cargo.isEmpty());
+    }
+
+    @Test
+    void versionSevenGrainLoadsWithoutTheResearchReceipt() {
+        var book = new CivicBook();
+        book.nextId = 2;
+        var harvest = job(1, 7);
+        harvest.kind = CivicJob.Kind.FARM;
+        harvest.stage = CivicJob.Stage.RETURNING;
+        harvest.item = "GRAIN";
+        harvest.amount = 6;
+        harvest.sourceBlocks = new long[]{1L};
+        book.entries.put(harvest.id, harvest);
+
+        byte[] current = book.encode();
+        // V7 stored the same sections with no single-byte research receipt at the end of each job.
+        int emptySections = new CivicBook().encode().length - 3 * Integer.BYTES;
+        int receipt = current.length - emptySections - 1;
+        byte[] legacy = Arrays.copyOf(current, current.length - 1);
+        System.arraycopy(current, receipt + 1, legacy, receipt, emptySections);
+        ByteBuffer.wrap(legacy).putInt(7);
+
+        book.restore(legacy);
+        var restored = book.worker(7);
+        assertFalse(restored.researchedHarvest);
+        assertTrue(restored.verifySource);
+        assertEquals(6, restored.amount);
+        assertArrayEquals(harvest.sourceBlocks, restored.sourceBlocks);
+    }
+
+    @Test
+    void versionsSevenAndEightWithNoWorkshopSectionLoadWithoutTools() {
+        var book = new CivicBook();
+        var town = new CivicBook.Town();
+        town.owner = 2;
+        town.grain = 8;
+        book.towns.put(1, town);
+        byte[] baseline = book.encode();
+        for (int version : new int[]{7, 8}) {
+            var legacy = ByteBuffer.wrap(baseline.clone()).putInt(version).array();
+            book.restore(legacy);
+            assertEquals(8, book.town(1).grain);
+            assertEquals(-1L, book.town(1).toolsUntilDay);
+        }
+    }
+
+    @Test
+    void rejectsSavedTownAboveTheExtraFieldLimit() {
+        var book = new CivicBook();
+        var town = new CivicBook.Town();
+        town.owner = 2;
+        town.fields = CivicBook.MAX_EXTRA_FIELDS;
+        book.towns.put(1, town);
+        // Version, next job id, job count, town count, town id and owner precede the field count.
+        var bytes = ByteBuffer.wrap(book.encode()).putInt(6 * Integer.BYTES, 33).array();
+        assertInvalid(bytes);
     }
 
     @Test

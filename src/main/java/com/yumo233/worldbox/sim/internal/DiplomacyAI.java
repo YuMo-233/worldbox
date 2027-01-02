@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.DiplomacyMail;
+import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimRules;
@@ -48,8 +49,17 @@ final class DiplomacyAI {
                 boolean playerA = sim.isPlayerPolity(a.id);
                 boolean playerB = sim.isPlayerPolity(b.id);
                 if (!distrust) {
-                    if (playerA != playerB) proposeAllianceToPlayer(a, b, trustsA || trustsB);
-                    if (!playerA && !playerB && tryFormAlliance(a, b, trustsA, trustsB)) continue;
+                    if (!playerA && !playerB) {
+                        if (tryFormAlliance(a, b, trustsA, trustsB)) continue;
+                    } else if (playerA != playerB) {
+                        Polity player = playerA ? a : b;
+                        Polity neighbor = playerA ? b : a;
+                        if (sim.autonomousRealm()) {
+                            if (alliancePermitted(player, neighbor) && tryFormAlliance(a, b, trustsA, trustsB)) continue;
+                        } else {
+                            proposeAllianceToPlayer(a, b, trustsA || trustsB);
+                        }
+                    }
                 }
                 if (!trustsA && !trustsB && bordersEachOther(a, b)) {
                     WarCounsel.consider(sim, a, b);
@@ -69,7 +79,7 @@ final class DiplomacyAI {
     }
 
     /**
-     * AI↔AI 结盟：两个非玩家王国、接壤、声望都过 {@link SimRules#AI_ALLIANCE_RENOWN_MIN}、
+     * 自主结盟：两个王国接壤，声望都过 {@link SimRules#AI_ALLIANCE_RENOWN_MIN}、
      * 而且两边按 {@link #canPressWar}（item 311：能派出去的兵 vs 目标城实际防御）谁都打不动谁时，
      * 直接进 {@link Stance#ALLIANCE}。
      *
@@ -107,6 +117,24 @@ final class DiplomacyAI {
         int threshold = SimRules.doctrineAllianceRenownMin(polity.doctrine);
         return remembersHelp ? Math.max(SimRules.ALLIANCE_RENOWN_MIN,
                 threshold - DiplomaticMemory.HELP_RENOWN_DISCOUNT) : threshold;
+    }
+
+    private boolean alliancePermitted(Polity player, Polity neighbor) {
+        if (player.vassalOf != 0 || neighbor.vassalOf != 0) return false;
+        // 旧存档中的玩家决定也有效。待答的信继续由原收件人处理。
+        return !blocksAutomaticAlliance(player.id, neighbor.id) && !blocksAutomaticAlliance(neighbor.id, player.id);
+    }
+
+    private boolean blocksAutomaticAlliance(int from, int to) {
+        for (DiplomacyMail mail : sim.diplomacy().outbox(from)) {
+            if (mail.toPolityId != to) continue;
+            if (mail.type == MailType.ALLIANCE && mail.pending()) return true;
+            if (sim.day() - mail.createdDay >= SimRules.MAIL_EXPIRE_DAYS) continue;
+            if (mail.type == MailType.ALLIANCE
+                    && (mail.status == MailStatus.REJECTED || mail.status == MailStatus.COUNTERED)) return true;
+            if (mail.type == MailType.BREAK_ALLIANCE && mail.status == MailStatus.ACCEPTED) return true;
+        }
+        return false;
     }
 
     /**
@@ -194,7 +222,7 @@ final class DiplomacyAI {
     }
 
     /**
-     * 目标城的实际防御（item 311）：驻军 × 城墙加成 × 城策系数 × 守方联盟护甲，口径与
+     * 目标城的实际防御：驻军 × 城策系数 × 守方联盟护甲，口径与
      * {@link SandboxSim#resolveBattle} 里 defense 那几项一致，只是不含 ±{@link SimRules#COMBAT_JITTER}
      * 的随机扰动。0 兵城防御为 0。
      */
@@ -203,7 +231,6 @@ final class DiplomacyAI {
             return 0.0d;
         }
         return city.troops
-                * (1.0d + SimRules.WALL_DEFENSE_BONUS * city.walls)
                 * SimRules.defenseMultiplier(city.policy)
                 * this.sim.allianceBonusesOf(city.polityId).defenseMultiplier();
     }
@@ -256,7 +283,7 @@ final class DiplomacyAI {
                     || state.pendingAttacks.containsKey(polity.id)
                     || !WarCounsel.hasFoodForTomorrow(sim, polity)) continue;
             Long lastAttack = state.lastAttackDay.get(polity.id);
-            if (lastAttack != null && sim.day() - lastAttack < SimRules.AI_ATTACK_COOLDOWN_DAYS) continue;
+            if (lastAttack != null && sim.day() - lastAttack < WarCounsel.attackCooldown(sim)) continue;
             City source = null;
             int strength = 0;
             for (int id : polity.cityIds) {

@@ -11,7 +11,9 @@ public final class CivicJob {
     public boolean locked, automatic, stopAfterDelivery, urgent;
     public long[] sourceBlocks = new long[0];
     public long[] replantedBlocks = new long[0];
+    public boolean researchedHarvest;
     public transient boolean verifySource;
+    transient long lastDispatchAttempt;
     public double lastX = Double.NaN, lastY = Double.NaN, lastZ = Double.NaN;
     public Kind kind;
     public Stage stage = Stage.QUEUED;

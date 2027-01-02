@@ -41,6 +41,9 @@ public final class Creature {
     /** 追猎 / 袭城目标城：城的编号；0 = 没有。 */
     public int targetCityId;
 
+    /** 驯养这只羊的城市编号；0 表示野生。城市易主时牧群随城交接。 */
+    public int herdCityId;
+
     /** 出生那天（{@link SandboxSim#day()} 的口径）。诊断与「补种节奏」用，不参与决策。 */
     public final long bornDay;
 

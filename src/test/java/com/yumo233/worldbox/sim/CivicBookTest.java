@@ -112,6 +112,39 @@ class CivicBookTest {
     }
 
     @Test
+    void dispatchRotatesPastOldBlockedOrdersWithoutLoweringHarvestPriority() {
+        var book = new CivicBook();
+        var home = city(1);
+        var area = CivicArea.near(home);
+        var first = book.post(home, WOOD, area, false, false);
+        var second = book.post(home, STONE, area, false, false);
+        var third = book.post(home, ORE, area, false, false);
+        var fourth = book.post(home, WOOD, area, false, false);
+        var farm = book.post(home, FARM, area, true, true);
+        farm.preferred = CivicStrategy.Action.HARVEST.name();
+
+        for (var blocked : List.of(first, second, third)) {
+            book.markDispatchAttempt(blocked);
+            book.retry(blocked, "等待远处工地就绪");
+        }
+        assertEquals(List.of(farm, fourth), book.available(home.id));
+        // 三张旧单在下一次远城轮换前都结束退避，仍把第一次机会留给新单。
+        for (var blocked : List.of(first, second, third)) blocked.waitTicks = 0;
+        assertEquals(List.of(farm, fourth, first, second, third), book.available(home.id));
+    }
+
+    @Test
+    void allowsThirtyTwoExtraFieldsAndRejectsTheNextApproval() {
+        var book = new CivicBook();
+        var home = city(1);
+        book.manage(home);
+        book.extraFields(home.id, CivicBook.MAX_EXTRA_FIELDS);
+        assertEquals(32, book.extraFields(home.id));
+        assertThrows(IllegalArgumentException.class, () -> book.extraFields(home.id, 33));
+        assertEquals(32, book.extraFields(home.id));
+    }
+
+    @Test
     void retryReleasesWorkerAndSearchSiteButKeepsAnExplicitPointReserved() {
         var book = new CivicBook();
         var home = city(1);

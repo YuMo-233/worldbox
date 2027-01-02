@@ -134,7 +134,7 @@ public final class PlanConfirm {
                     + (previous == null ? "" : "「" + previous.name() + "」") + "行军";
             CityInfo target = snapshot.city(targetCityId);
             String defense = mode == ArmyOrderMode.ATTACK && target != null
-                    ? "目标守军 " + target.troops() + "，城墙 " + target.walls() + " 级。" : "";
+                    ? "目标守军 " + target.troops() + "。" : "";
             return "军队 #" + armyId + " 当前有 " + army.strength() + " 兵，" + current + "。" + defense;
         }
 

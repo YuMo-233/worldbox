@@ -43,10 +43,10 @@ final class DayLedger {
             if (sim.usesPhysicalFood()) TrialHousing.observe(sim, city);
             harvests.add(harvest(city));
         }
-        GrainRelief.distribute(harvests, sim.usesPhysicalFood());
+        GrainRelief.distribute(sim, harvests);
         if (sim.usesPhysicalFood()) {
             state.diplomacy.sendEmergencyRelief(sim, state.diplomacy.memory());
-            // 援粮已抵达并先填口粮欠额。把能实际发放的份额落实到日结时的名册。
+            // 已到货的援粮优先填当天口粮欠额。
             for (Harvest harvest : harvests) distributeRations(harvest);
             RefugeMigration.depart(sim, harvests);
             for (Harvest harvest : harvests) {
@@ -98,13 +98,17 @@ final class DayLedger {
         int produced = physical ? (credited ? delivery.crops() + delivery.game() : 0)
                 : (int) Math.floor(city.population * perCapita);
         // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
-        int consumed = CivicFood.dailyNeed(city);
+        int consumed = CivicFood.dailyNeed(city, physical);
         // 负粮只记录上一次日结未供足的量，不是下一天要偿还的库存。
         // 用 long 累加，避免旧存档的库存接近 int 上限时溢出。
         long foodAfter = (long) Math.max(0, city.food) + (physical ? 0 : produced) - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
         state.cityTrends.harvest(city, produced, consumed);
+        if (physical && credited) {
+            com.yumo233.worldbox.sim.PhysicalTownProduction.serviceWorkshop(city, sim.civic().town(city.id),
+                    state.day, state.techFoodThreshold, produced);
+        }
         if (physical) {
             if (produced == 0) state.cityTrends.cause(city, Cause.NO_HARVEST);
             if (credited && delivery.crops() > 0) state.cityTrends.cause(city, Cause.CROP_HARVEST);
@@ -137,6 +141,7 @@ final class DayLedger {
     private void growPopulation(Harvest harvest) {
         City city = harvest.city();
         if (city.food > harvest.localFood()) state.cityTrends.cause(city, Cause.GRAIN_RELIEF);
+        if (city.population < 2) return;
 
         // --- 人口：logistic 增长，承载上限按地形肥力算
         int capacity = SimRules.capacityFor(harvest.fertility());
@@ -253,9 +258,9 @@ final class DayLedger {
             city.tech++;
         }
 
-        // --- 等级 / 城墙
+        // 旧存档的墙等级不再参与结算。
         city.tier = SimRules.tierForPopulation(city.population);
-        city.walls = Math.min(SimRules.MAX_WALLS, SimRules.wallsForTier(city.tier) + harvest.resources().wallBonus());
+        city.walls = 0;
 
         if (closing != harvest.opening()) {
             this.state.growthQueue.add(new CityGrowth(city.id, popBefore, city.population, tierBefore, city.tier,

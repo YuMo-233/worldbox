@@ -244,9 +244,12 @@ public final class TrialHallScreen extends ApricityScreen {
             if (participant(player)) fighters++;
             if (player.ready()) ready++;
         }
+        if (fighters == 0 && view.phase() == Phase.CAPITALS) {
+            headline = view.aiNeighbors() > 0 ? "等待开局" : "等待参战玩家";
+        }
         text("phase", headline);
         text("count", view.players().size() + " 人在场");
-        text("progress", "就绪 " + ready + "/" + fighters);
+        text("progress", fighters == 0 ? "无真人参战" : "就绪 " + ready + "/" + fighters);
         var reopen = GameSetupKeys.openSetup;
         text("lobby-keys", reopen == null ? "Esc 关闭"
                 : "Esc 关闭 · " + reopen.getTranslatedKeyMessage().getString() + " 重开");
@@ -266,7 +269,7 @@ public final class TrialHallScreen extends ApricityScreen {
                 ? () -> send(TrialAction.chooseRole(roundId(), Role.PARTICIPANT)) : null);
         choice(el("role-spectate"), watching, tab.isEmpty() && enabled && !watching
                 ? () -> send(TrialAction.chooseRole(roundId(), Role.SPECTATOR)) : null);
-        text("guide", watching ? "旁观中，等待开局。" : !playing ? "沙盘暂停，请选择身份。"
+        text("guide", watching ? spectatorGuide(fighters) : !playing ? "沙盘暂停，请选择身份。"
                 : !draftMatches(local) || flag == 0 ? "请先保存国家资料。"
                 : !selecting() ? "等待其他玩家选择身份。" : local.startId() == null ? "请在候选点中确认首都。"
                 : "首都已选 · " + siteLabel(local.startId()) + (local.ready() ? " · 已准备" : " · 可以准备"));
@@ -294,6 +297,15 @@ public final class TrialHallScreen extends ApricityScreen {
             case "atlas" -> paintAtlas();
             case "roster" -> paintRoster(local);
         }
+    }
+
+    private String spectatorGuide(int fighters) {
+        return switch (view.phase()) {
+            case ROLES -> "旁观中，等待其他玩家选择身份。";
+            case CAPITALS -> fighters > 0 ? "旁观中，等待参战玩家准备。"
+                    : view.aiNeighbors() > 0 ? "AI 王国即将开局。" : "请至少一人选择参战。";
+            default -> "旁观中，等待进入沙盘。";
+        };
     }
 
     private void section(String id, String label, boolean enabled) {

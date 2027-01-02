@@ -59,7 +59,6 @@ public final class HuntFollowUp {
             return CivicWork.Result.blocked("未能核对刚派出的猎人和猎物，未安排后续农务。");
         }
         bind(sim, city, next, active);
-        sim.civic().manage(city).stopHunt = false;
         return CivicWork.Result.accepted(dispatched.message() + waitingFor(next));
     }
 
@@ -139,8 +138,6 @@ public final class HuntFollowUp {
         if (wait == null || wait.delivered || wait.prey <= 0 || wait.owner != city.polityId
                 || !CivicWork.validCity(sim, city) || sim.civic().huntCargo(city.id) != null
                 || FoodOrder.hasHuntReport(city)) return;
-        var town = sim.civic().town(city.id);
-        if (town != null && town.owner == city.polityId && town.stopHunt) return;
         FarHunt.resume(level, sim, city, sim.resident(wait.worker), sim.creatureById(wait.prey), wait.deadline);
     }
 

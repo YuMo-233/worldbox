@@ -4,7 +4,6 @@ import java.util.function.Predicate;
 
 import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentDuty;
-import com.yumo233.worldbox.sim.ResidentJob;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,6 +27,7 @@ final class ResidentSelfDefense {
     @Nullable
     LivingEntity emergency(ServerLevel level, Predicate<LivingEntity> hostile) {
         LivingEntity attacker = recentAttacker(resident, hostile);
+        if (resident.getCityId() <= 0) return attacker;
         double bestSq = attacker == null ? HELP_RADIUS_SQ : resident.distanceToSqr(attacker);
         for (AbstractResident victim : level.getEntitiesOfClass(AbstractResident.class,
                 resident.getBoundingBox().inflate(ResidentBehaviourGoal.THREAT_RADIUS),
@@ -49,8 +49,12 @@ final class ResidentSelfDefense {
         LivingEntity attacker = victim.getLastHurtByMob();
         int age = victim.tickCount - victim.getLastHurtByMobTimestamp();
         return attacker == null || age < 0 || age > HELP_MEMORY_TICKS
-                || resident.distanceToSqr(attacker) > HELP_RADIUS_SQ || !hostile.test(attacker)
-                || !resident.canAttack(attacker) ? null : attacker;
+                || !canEngage(attacker) || !hostile.test(attacker) ? null : attacker;
+    }
+
+    boolean canEngage(LivingEntity threat) {
+        return threat.isAlive() && resident.distanceToSqr(threat) <= HELP_RADIUS_SQ
+                && resident.canAttack(threat) && resident.hasLineOfSight(threat);
     }
 
     boolean isGuard() {
@@ -58,7 +62,7 @@ final class ResidentSelfDefense {
     }
 
     boolean canDefend() {
-        return resident.getJob() != ResidentJob.CHILD && !resident.isPassenger();
+        return !resident.isChildResident() && !resident.isPassenger();
     }
 
     boolean hasOpponent() {
@@ -92,5 +96,9 @@ final class ResidentSelfDefense {
         if (pursuing) resident.clearSimDestination();
         pursuing = false;
         opponent = null;
+    }
+
+    void stopPursuit() {
+        if (pursuing) disengage();
     }
 }

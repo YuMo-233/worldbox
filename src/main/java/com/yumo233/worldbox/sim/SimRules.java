@@ -184,8 +184,9 @@ public final class SimRules {
     /** 人口 &lt; 800 → 3 级城邦；≥ 800 → 4 级大城。 */
     public static final int TIER4_POPULATION = 800;
 
-    /** 城墙数 = tier - 1（2 级 1 道、3 级 2 道、4 级 3 道），M3 拿它盖墙。 */
-    public static final int MAX_WALLS = 3;
+    /** 旧版城墙数量接口的兼容值。 */
+    @Deprecated
+    public static final int MAX_WALLS = 0;
 
     /**
      * 每级城市的疆域半径（格）。契约 {@code territoryRadius(cityId)} 返回它；
@@ -289,8 +290,9 @@ public final class SimRules {
      */
     public static final int MARCH_SPEED_MAX = 32;
 
-    /** 城墙防御加成：每个城墙 +30%。 */
-    public static final double WALL_DEFENSE_BONUS = 0.3d;
+    /** 旧版城墙防御系数的兼容值。 */
+    @Deprecated
+    public static final double WALL_DEFENSE_BONUS = 0.0d;
 
     /** 攻击力的随机扰动幅度（±20%），用 {@code new Random(seed ^ day ^ x ^ z)} 算。 */
     public static final double COMBAT_JITTER = 0.20d;
@@ -616,9 +618,10 @@ public final class SimRules {
         return TERRITORY_RADIUS[tier];
     }
 
-    /** 城市等级 → 城墙道数（1 级 0 道，封顶 3）。 */
+    /** 旧版城墙数量接口，各等级均返回 0。 */
+    @Deprecated
     public static int wallsForTier(int tier) {
-        return Math.min(MAX_WALLS, Math.max(0, tier - 1));
+        return 0;
     }
 
     /** 把幸福度夹在 0..100。 */

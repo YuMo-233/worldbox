@@ -27,7 +27,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityBuildSavedData;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
-import com.yumo233.worldbox.plan.CityPlan;
+import com.yumo233.worldbox.build.CityMaterial;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -43,8 +43,7 @@ import com.yumo233.worldbox.sim.SiteResources;
  * <p>模板同 {@link SandboxGameTest}（{@code data/worldbox/structure/empty.nbt}，类上
  * {@code @PrefixGameTestTemplate(false)}），所以模板名就是 {@code worldbox:empty}。</p>
  *
- * <p>覆盖工单 §6 的 M3-1 ~ M3-7：长大长房、升级立墙、逐格确定、只动沙盘、单 tick 预算、
- * 边界不越界、leave 还原。</p>
+ * <p>覆盖住宅与道路施工、逐格确定、只动沙盘、单 tick 预算、边界不越界和 leave 还原。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -93,60 +92,40 @@ public class CityBuildGameTest {
         helper.succeed();
     }
 
-    /** 城墙随 tier 换材质：tier1 木栅栏/原木（禁石砖 + 禁城垛）、tier2 低矮石墙 + 塔、tier3 两道墙且 ≥4 座塔。 */
+    /** 每档规划都包含住宅和道路，城墙、城门及角楼均为零。 */
     @GameTest(template = "empty", timeoutTicks = 200)
-    public static void city_walls_follow_tier(GameTestHelper helper) {
+    public static void city_streets_and_houses_replace_walls_at_every_tier(GameTestHelper helper) {
+        int[] populations = {17, 25, 33, 41};
         for (int tier = 1; tier <= 4; tier++) {
-            CityLayout.Plan plan = CityLayout.plan(0xC1EL, 2, 500, 500, tier, 200, 800, 1024,
-                    SandboxParams.SEA_LEVEL, FLAT);
-            int expected = tier == 1 ? 1 : SimRules.wallsForTier(tier);
-            LOGGER.info("[worldbox-gametest] tier{} 墙{}道（应{}道）门{} 塔{}", tier,
-                    plan.rings().size(), expected, plan.gates(), plan.towers());
-            helper.assertTrue(plan.rings().size() == expected,
-                    "tier" + tier + " 应有 " + expected + " 道墙，实际 " + plan.rings().size());
-            for (CityLayout.WallRing ring : plan.rings()) {
-                helper.assertTrue(ring.gates() >= 2,
-                        "tier" + tier + " 半径" + ring.radius() + " 的城墙门少于 2：" + ring.gates());
-            }
-            if (tier == 1) {
-                // tier1 原始部落：城墙必须是木桩/木栅栏，不能是石砖，也不能有石砖城垛
-                CityLayout.WallRing ring = plan.rings().get(0);
-                int wood = 0;
-                int stone = 0;
-                int checked = 0;
-                for (CityPlan.WallCell cell : plan.cityPlan().wallLoop()) {
-                    if (Math.abs(cell.x() - 500) <= 1 || Math.abs(cell.z() - 500) <= 1) {
-                        continue;
-                    }
-                    BlockState st = plan.at(cell.x(), ring.baseY() + 1, cell.z());
-                    if (st == null) {
-                        continue;
-                    }
-                    checked++;
-                    if (st.getBlock() == Blocks.OAK_LOG || st.getBlock() == Blocks.OAK_FENCE) {
-                        wood++;
-                    }
-                    if (st.getBlock() == Blocks.STONE_BRICKS || st.getBlock() == Blocks.COBBLESTONE) {
-                        stone++;
-                    }
-                }
-                helper.assertTrue(checked > 0, "tier1 木栅栏墙一格都没摆出来");
-                helper.assertTrue(wood == checked,
-                        "tier1 城墙不是木栅栏/原木：" + checked + " 格墙里只有 " + wood + " 格是木头");
-                helper.assertTrue(stone == 0, "tier1 城墙出现石砖/圆石 " + stone + " 格（应为 0）");
-                LOGGER.info("[worldbox-gametest] tier1 木栅栏墙抽检 {} 格，木头 {} 格，石砖 {} 格",
-                        checked, wood, stone);
-            }
-            if (tier >= 2) {
-                helper.assertTrue(plan.towers() >= 2,
-                        "tier" + tier + " 起应至少 2 座塔，实际 " + plan.towers());
-            }
-            if (tier >= 3) {
-                helper.assertTrue(plan.towers() >= 4, "tier3 起应有 ≥4 座角楼，实际 " + plan.towers());
+            int population = populations[tier - 1];
+            CityLayout.Plan plan = CityLayout.plan(0xC1EL, 2, 500, 500, tier, population, population * 4,
+                    1024, SandboxParams.SEA_LEVEL, FLAT);
+            helper.assertTrue(plan.rings().isEmpty() && plan.cityPlan().wallLoop().isEmpty()
+                    && plan.gates() == 0 && plan.towers() == 0, "tier" + tier + " 应无城墙、城门和角楼");
+            helper.assertTrue(plan.housesRequested() == (population + 7) / 8 + 1,
+                    "tier" + tier + " 应按每宅八人规划，并预留一栋");
+            helper.assertTrue(!plan.houses().isEmpty() && !roadBlocks(plan).isEmpty(),
+                    "tier" + tier + " 应规划住宅和可铺设的道路");
+        }
+        helper.succeed();
+    }
+
+    /** 只抽样规划路网实际生成的路面方块。 */
+    static Map<Long, BlockState> roadBlocks(CityLayout.Plan plan) {
+        Set<Long> columns = new LinkedHashSet<>();
+        for (var road : plan.cityPlan().roads()) {
+            columns.add(BlockPos.asLong(road.x(), 0, road.z()));
+        }
+        var roadMaterial = CityMaterial.of(plan.tier()).road().getBlock();
+        Map<Long, BlockState> blocks = new LinkedHashMap<>();
+        for (var entry : plan.blocks().entrySet()) {
+            long key = entry.getKey();
+            if (entry.getValue().is(roadMaterial)
+                    && columns.contains(BlockPos.asLong(BlockPos.getX(key), 0, BlockPos.getZ(key)))) {
+                blocks.put(key, entry.getValue());
             }
         }
-        LOGGER.info("[worldbox-gametest] PASS {}", "city_walls_follow_tier");
-        helper.succeed();
+        return blocks;
     }
 
     /** M3-3：同 (seed, id, x, z, tier, pop) 两遍规划，逐格完全相同；换 seed 必须不同。 */
@@ -282,10 +261,11 @@ public class CityBuildGameTest {
                     .mapToLong(Map.Entry::getKey).findFirst().orElseThrow();
             int phaseGuard = 0;
             for (; phaseGuard < 2400 && CityBuilder.constructionStage(server, id) != CityBuilder.Stage.HOUSE; phaseGuard++) {
+                supplyFarmIfNeeded(server, city);
                 CityBuilder.tick(server, sandbox, sim);
-                helper.assertTrue(growthOf(server, id).housePlaced() == 0, "点火和地基施工时不能提前盖住宅");
+                helper.assertTrue(growthOf(server, id).housePlaced() == 0, "营火、地基和农田施工时不能提前盖住宅");
             }
-            helper.assertTrue(phaseGuard < 2400, "免费阶段没有推进到住宅");
+            helper.assertTrue(phaseGuard < 2400, "前序施工没有推进到住宅");
             BuildGrowth.City waiting = growthOf(server, id);
             helper.assertTrue("HOUSE".equals(waiting.phase()) && sandbox.getBlockState(BlockPos.of(fire)).is(Blocks.CAMPFIRE),
                     "营火免费落地后应停在住宅阶段等料");
@@ -298,17 +278,21 @@ public class CityBuildGameTest {
                 city.collectConstructionResources(new SiteResources(1, 100, 100));
             }
             boolean houseComplete = false;
-            boolean wallStarted = false;
-            for (int i = 0; i < 2400 && !wallStarted; i++) {
+            boolean roadComplete = false;
+            for (int i = 0; i < 2400 && !roadComplete; i++) {
                 CityBuilder.tick(server, sandbox, sim);
                 BuildGrowth.City report = growthOf(server, id);
-                if (report.wallPlaced() > 0) {
-                    helper.assertTrue(houseComplete, "城墙必须等住宅阶段完成后的帧");
-                    wallStarted = true;
-                }
                 houseComplete = report.houseTotal() > 0 && report.housePlaced() == report.houseTotal();
+                helper.assertTrue(report.wallTotal() == 0 && report.wallPlaced() == 0, "城墙不应进入施工账本");
+                if (report.roadPlaced() > 0) {
+                    helper.assertTrue(houseComplete, "铺路前应先完成这批住宅");
+                }
+                roadComplete = report.roadTotal() > 0 && report.roadPlaced() == report.roadTotal();
             }
-            helper.assertTrue(houseComplete && wallStarted, "补料后应依次看到住宅和城墙");
+            helper.assertTrue(houseComplete && roadComplete, "补料后应完成住宅和道路");
+            helper.assertTrue(roadBlocks(plan).entrySet().stream().anyMatch(entry ->
+                    sandbox.getBlockState(BlockPos.of(entry.getKey())).is(entry.getValue().getBlock())),
+                    "沙盘里应有实际铺好的路面");
             helper.assertTrue(city.wood < 56 && city.stone < 48, "实际施工应消耗仓库里的木石");
             helper.succeed();
         } finally {
@@ -351,8 +335,8 @@ public class CityBuildGameTest {
             finishHomes(server, level, sim, id);
             helper.assertTrue(level.getBlockState(a) == floor && level.getBlockState(b).is(Blocks.DIAMOND_BLOCK),
                     "补齐缺块且保留后来放的方块");
-            helper.assertTrue(city.wood == 44 && city.stone == 48, "同批修房只付一次材料");
-            city.population = 60;
+            helper.assertTrue(city.wood == 49 && city.stone == 49, "同批小修只付一次维护材料");
+            city.population = 36;
             for (int i = 0; i < 40 && CityBuilder.planOf(server, id) == plan; i++) CityBuilder.tick(server, level, sim);
             finishHomes(server, level, sim, id);
             var grown = CityBuilder.planOf(server, id);
@@ -376,11 +360,20 @@ public class CityBuildGameTest {
         throw new AssertionError("城建未完成 " + growthOf(server, id).phase());
     }
 
-    private static void loadConstructionArea(ServerLevel level, City city) {
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                level.getChunk((city.x >> 4) + dx, (city.z >> 4) + dz);
+    static void loadConstructionArea(ServerLevel level, City city) {
+        int radius = CityLayout.buildRadius(city.tier) + 32;
+        for (int x = (city.x - radius) >> 4; x <= (city.x + radius) >> 4; x++) {
+            for (int z = (city.z - radius) >> 4; z <= (city.z + radius) >> 4; z++) {
+                level.getChunk(x, z);
             }
+        }
+    }
+
+    private static void supplyFarmIfNeeded(MinecraftServer server, City city) {
+        var stage = CityBuilder.constructionStage(server, city.id);
+        if (stage == CityBuilder.Stage.FARM) {
+            city.wood = Math.max(city.wood, stage.woodCost);
+            city.stone = Math.max(city.stone, stage.stoneCost);
         }
     }
 
@@ -420,15 +413,19 @@ public class CityBuildGameTest {
         CityBuildSavedData ledger = reload ? CityBuildSavedData.get(server) : null;
         List<CityBuildSavedData.CitySnapshot> savedCities = ledger == null ? List.of() : List.copyOf(ledger.cities());
         try {
-            // 木材已经运回，保留新城默认的一块石料，验证建房自动启动所缺的这一项。
-            city.wood = housing.woodCost;
+            // 先付前序农田的费用，进入住宅阶段后再单独检验采石补料。
+            city.wood = 0;
+            city.stone = 0;
             loadConstructionArea(level, city);
             CityBuilder.placeCapital(server, level, sim, city);
             for (int i = 0; i < 400 && CityBuilder.constructionStage(server, id) != housing; i++) {
+                supplyFarmIfNeeded(server, city);
                 CityBuilder.tick(server, level, sim);
             }
+            city.wood = housing.woodCost;
+            city.stone = 1;
             helper.assertTrue(CityBuilder.constructionStage(server, id) == housing,
-                    "地基完成后应进入住宅阶段，实际 " + CityBuilder.constructionStage(server, id));
+                    "前序施工完成后应进入住宅阶段，实际 " + CityBuilder.constructionStage(server, id));
             helper.assertTrue(growthOf(server, id).housePlaced() == 0, "补齐石料前应等料");
             if (reload) {
                 ledger.clear();
@@ -450,8 +447,8 @@ public class CityBuildGameTest {
             sim.setSpeed(1);
             // 旧账本重建布局时可能先补齐地基和营火。
             for (int i = 0; i < 1200; i++) {
-                CityBuilder.Stage stage = CityBuilder.constructionStage(server, id);
-                if (stage == null || stage.ordinal() > housing.ordinal()) break;
+                BuildGrowth.City report = growthOf(server, id);
+                if (report.houseTotal() > 0 && report.housePlaced() == report.houseTotal()) break;
                 CityBuilder.tickProduction(server, level, sim);
             }
             BuildGrowth.City built = growthOf(server, id);
@@ -485,7 +482,7 @@ public class CityBuildGameTest {
         // 这个用例会往棋盘上真铺一座城，铺完必须自己收拾干净：以前的版本把城留在世界里，
         // 靠 city_clear_restores_original_blocks 顺手擦；defaultBatch 里的用例顺序每次都不一样，
         // 高度对拍用例（far_mesh_height_matches_terrain）一旦排在后头，就会在同一批坐标上
-        // 量到别人的城墙（512 档就是 (112,176) 那一格：高度图 70，维度里最高固体方块上方 66）。
+        // 量到别的用例留下的建筑方块。
         //
         // 收尾要还原两样东西，缺一不可：
         // 1. 方块：CityBuilder 的账本记着每座城改过的格子和建城前的原始方块，clearAll 逐格写回；
@@ -753,7 +750,7 @@ public class CityBuildGameTest {
 
     /** 找一块离所有已有城都足够远的空地，好让 tier4 大城的地皮不跟它们重叠。 */
     private static int[] findFreeSpot(SimControl sim, int boardSize) {
-        int gap = 180;                       // tier4 城半径 62 + 城墙 + 田地，留足余量
+        int gap = 180;                       // 为其他城市的建成区和农田留出距离
         int margin = 96;                     // 别贴着棋盘边，不然城会被截断
         int step = 32;
         for (int z = margin; z <= boardSize - margin; z += step) {
@@ -883,7 +880,7 @@ public class CityBuildGameTest {
     public static void city_clear_restores_original_blocks(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         CityBuilder.setPersistenceEnabled(false);
-        // 先把前面用例留在棋盘上的城还原掉，否则本用例账本里记的「原始方块」会是别人的城墙。
+        // 先把前面用例留在棋盘上的城还原掉，避免把别的用例留下的建筑记为原始方块。
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         // 前置：换成世界种子刚生成的地形再量。自动开局那几轮把对局种子换成了随机值，

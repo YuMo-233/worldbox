@@ -53,7 +53,6 @@ public final class CityLayout {
     /** 广场半宽。 */
     private static final int[] PLAZA_HALF = CityPlots.PLAZA_HALF;
     /** 城墙圈间距。 */
-    private static final int WALL_RING_GAP = CityPlots.WALL_RING_GAP;
 
     public static final int MIN_Y = CityPlots.MIN_Y;
     public static final int MAX_Y = CityPlots.MAX_Y;
@@ -132,10 +131,10 @@ public final class CityLayout {
     }
 
     public static int wallRingCount(int tier) {
-        return SimRules.wallsForTier(clampTier(tier));
+        return 0;
     }
 
-    /** 房子能摆到的最大切比雪夫半径（城墙内再留 2 格）。 */
+    /** 住宅能够使用的街区半径。 */
     public static int innerRadius(int tier) {
         return CityPlots.innerRadius(tier);
     }
@@ -144,9 +143,9 @@ public final class CityLayout {
         return PLAZA_HALF[clampTier(tier)];
     }
 
-    /** 主路要修到的切比雪夫半径：有城墙就修到最外那圈墙。 */
+    /** 道路最多延伸至街区边界。 */
     public static int roadReach(int tier) {
-        return wallRingCount(tier) > 0 ? wallRadius(tier) : buildRadius(tier);
+        return buildRadius(tier);
     }
 
     /** 库存变化不触发重新播种或重新施工。 */
@@ -272,9 +271,7 @@ public final class CityLayout {
      */
     /** 规划规格：把既有 CityPlots/CityLayout 常量打包给纯 Java 的 {@link CityPlanner}。 */
     public static CityPlanner.Spec plannerSpec(int tier) {
-        int t = clampTier(tier);
-        return new CityPlanner.Spec(HOUSE_MIN[t], HOUSE_MAX[t], plazaHalf(t), innerRadius(t),
-                wallRadius(t), wallRingCount(t), CityPlots.palaceHalfWidth(t), CityPlots.palaceHalfDepth(t));
+        return CityPlots.plannerSpec(tier);
     }
 
     public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
@@ -303,6 +300,7 @@ public final class CityLayout {
         var builder = new Builder(layout.seed(), layout.cityId(), layout.cityX(), layout.cityZ(), layout.tier(),
                 layout.population(), boardSize, seaLevel, terrain);
         builder.farmSlots.addAll(plan.farmSlots());
+        builder.reserveFutureCityLand();
         return builder.findExtraFarm(index, occupiedColumns(plan.blocks()), allowed);
     }
 
@@ -320,7 +318,7 @@ public final class CityLayout {
     static Center capitalCenter(long seed, int id, int x, int z, int tier, int population,
                                 int size, int seaLevel, TerrainHeight terrain, boolean physicalTrial) {
         Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, size, seaLevel, terrain, physicalTrial);
-        builder.planStreets(physicalTrial ? CityPlots.HOUSE_CAP[builder.tier] : 0);
+        builder.planStreets(physicalTrial ? CityPlots.filledPlots(builder.tier, population) : 0);
         builder.buildCenter(true);
         if (physicalTrial) builder.reserveFarmLanes(2);
         builder.stage = Stage.FARM;
@@ -347,7 +345,7 @@ public final class CityLayout {
                                       int dayTicks, SandboxHeightmap map) {
         Builder builder = new Builder(seed, cityId, x, z, clampTier(tier), population,
                 map.size(), map.seaLevel(), mapTerrain(map), true);
-        builder.planStreets(HOUSE_CAP[builder.tier]);
+        builder.planStreets(CityPlots.filledPlots(builder.tier, population));
         builder.reserveFarmLanes(2);
         int accessible = 0;
         int withinDay = 0;
@@ -403,9 +401,12 @@ public final class CityLayout {
         final List<WallRing> rings = new ArrayList<>();
         final List<Annex> annexes = new ArrayList<>();
         final List<FarmSlot> farmSlots = new ArrayList<>();
+        final Set<Long> retainedFarmColumns = new HashSet<>();
+        final Set<Long> futureCityColumns = new HashSet<>();
         final Set<Long> houseCells = new HashSet<>();
         final Set<Long> doorApproaches = new HashSet<>();
         final Set<Long> farmPassage = new HashSet<>();
+        final Set<Long> farmLaneColumns = new HashSet<>();
         final Set<Long> farmObstacles = new HashSet<>();
         final Map<Long, LaneEnd> farmLaneFloors = new HashMap<>();
         final Map<FarmSlot, FarmLane> farmLanes = new HashMap<>();
@@ -454,17 +455,35 @@ public final class CityLayout {
         }
 
         private void planStreets(int houseCapacity) {
+            planStreets(houseCapacity, List.of());
+        }
+
+        private void planStreets(int houseCapacity, List<FarmSlot> retained) {
+            var protectedLand = new ArrayList<CityPlan.Zone>();
+            for (FarmSlot field : retained) {
+                protectFarmLand(protectedLand, field.minX(), field.minZ(), field.maxX(), field.maxZ());
+                BlockPos water = field.waterSource();
+                protectFarmLand(protectedLand, water.getX(), water.getZ(), water.getX(), water.getZ());
+            }
             cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population, houseCapacity, plannerSpec(tier),
-                    terrain::groundY, field -> farmSite(field) != null);
+                    terrain::groundY, field -> farmSite(field) != null, protectedLand);
             for (CityPlan.FarmZone field : cityPlan.farms()) farmSlots.add(farmSite(field));
+            farmSlots.addAll(retained);
+        }
+
+        private void protectFarmLand(List<CityPlan.Zone> land, int minX, int minZ, int maxX, int maxZ) {
+            land.add(new CityPlan.Zone(CityPlan.ZONE_FARM, minX, minZ, maxX, maxZ));
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x = minX; x <= maxX; x++) retainedFarmColumns.add(columnKey(x, z));
+            }
         }
 
         Plan build(int extraFields, List<FarmSlot> previous, Predicate<FarmSlot> allowed, boolean compactHomes) {
             int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
-            // 规划按 HOUSE_CAP 填满，人口只决定多摆前几栋。
-            planStreets(CityPlots.HOUSE_CAP[tier]);
-            buildCenter(false);
+            List<FarmSlot> retained = retainedFarms(extraFields, previous);
+            planStreets(wanted, retained);
             if (physicalTrial) reserveFarmLanes(farmSlots.size());
+            buildCenter(false);
             stage = Stage.ANNEX;
             structure++;
             buildTownHall();
@@ -475,14 +494,12 @@ public final class CityLayout {
             stage = Stage.ROAD;
             structure++;
             buildRoads();
-            stage = Stage.WALL;
-            buildWalls();
             stage = Stage.FARM;
-            buildFarms(cityPlan.farms().size());
+            buildFarms(farmSlots.size());
             if (!physicalTrial) buildFarmPaths();
             stage = Stage.ANNEX;
             buildAnnexes();
-            if (extraFields > 0) buildExtraFarms(extraFields, previous, allowed);
+            if (extraFields > retained.size()) buildExtraFarms(extraFields, retained, allowed);
             long fp = fingerprint(tier, population, extraFields);
             return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
                     gates, towers, farmSlots.size(), !farmSlots.isEmpty(), clipped.size(), blocks.size(),
@@ -493,10 +510,8 @@ public final class CityLayout {
         // ------------------------------------------------------------ 平台（垫平）
 
         /**
-         * 垫平平台（ADR 0007）：tier3/tier4 把城墙 + 农田整片垫成同一高度。
-         *
+         * 只整平当前街区，给未来的住宅和农田保留原始地貌。
          * <ul>
-         *   <li>半径是 {@link CityPlots#platformRadius(int)}（把城墙和农田都包进来），不再只是 BUILD_RADIUS；</li>
          *   <li>{@code d == 0} 的列也铺顶面，避免「填出来的石砖 + 原始草地」补丁布；</li>
          *   <li>填方体同色不分层（删掉了原来每三夹一块深板岩的横条）；</li>
          *   <li>顶面一律盖草，主路/广场/房巷由后面的建造步骤盖石；</li>
@@ -505,7 +520,7 @@ public final class CityLayout {
          * </ul>
          */
         private void buildPlatform(boolean plazaOnly) {
-            CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel);
+            CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel, cityPlan.innerRadius());
             if (spec == null) {
                 return;
             }
@@ -523,15 +538,16 @@ public final class CityLayout {
                 for (int dx = inset; dx < size - inset; dx++) {
                     int x = spec.minX() + dx;
                     int z = spec.minZ() + dz;
+                    int raw = rawGround(x, z);
+                    if (!inBoard(x, z) || skipsPlatform(x, z)) {
+                        topY[dx][dz] = raw;
+                        continue;
+                    }
                     int d = spec.deltaAt(x, z);
                     delta[dx][dz] = d;
                     // delta 的口径是「相对原始地面加多少」，不是相对 baseY
-                    int raw = rawGround(x, z);
                     int top = raw + d;
                     topY[dx][dz] = top;
-                    if (!inBoard(x, z) || isFarmColumn(x, z)) {
-                        continue;
-                    }
                     if (d > 0) {
                         // 低处填起来：整根同色，不分层
                         for (int y = raw; y < top; y++) {
@@ -568,7 +584,9 @@ public final class CityLayout {
             int size = spec.size();
             for (int dz = 1; dz < size - 1; dz++) {
                 for (int dx = 1; dx < size - 1; dx++) {
-                    if (!inBoard(spec.minX() + dx, spec.minZ() + dz)) {
+                    int x = spec.minX() + dx;
+                    int z = spec.minZ() + dz;
+                    if (!inBoard(x, z) || skipsPlatform(x, z)) {
                         continue;
                     }
                     int t = topY[dx][dz];
@@ -576,7 +594,7 @@ public final class CityLayout {
                     for (int[] nb : neighbours) {
                         int nx = spec.minX() + nb[0];
                         int nz = spec.minZ() + nb[1];
-                        if (!inBoard(nx, nz) || isFarmColumn(nx, nz)) {
+                        if (!inBoard(nx, nz) || skipsPlatform(nx, nz)) {
                             continue;
                         }
                         int nt = topY[nb[0]][nb[1]];
@@ -642,7 +660,8 @@ public final class CityLayout {
                 state = COBBLESTONE;
             }
             long key = BlockPos.asLong(x, y, z);
-            if (stage != Stage.FARM && farmPassage.contains(key)) return;
+            if (stage != Stage.FARM && (retainedFarmColumns.contains(columnKey(x, z))
+                    || farmPassage.contains(key))) return;
             blocks.put(key, state);
             placements.put(key, new Placement(stage, structure, groundwork || state.isAir() || stage == Stage.PLATFORM));
         }
@@ -968,10 +987,7 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 房屋
 
-        /**
-         * 宅基地表是固定的：外形只由 (seed, cityId, tier) 决定，跟人口无关。
-         * 人口只决定「填前几个槽」，所以人口涨了只是后面几个槽开始盖房，已有的房子一寸不动。
-         */
+        /** 同档增建沿用原有宅地顺序，越界的宅地不占用建房名额。 */
         private void buildHouses(int wanted, boolean compactHomes) {
             List<CityPlan.Building> buildings = cityPlan.buildings();
             int limit = Math.min(wanted, buildings.size());
@@ -982,7 +998,7 @@ public final class CityLayout {
                 }
                 ArchigenxHouses.prewarm(tier, indices);
             }
-            for (int i = 0; i < limit; i++) {
+            for (int i = 0; i < buildings.size() && houses.size() < wanted; i++) {
                 placeHouse(buildings.get(i), compactHomes);
             }
         }
@@ -1226,14 +1242,13 @@ public final class CityLayout {
         // ------------------------------------------------------------ 道路
 
        private void buildRoads() {
-            // 路网全部来自 CityPlan：主十字（宽 3）+ 45° 斜向放射街 + 环城路；
-            // tier1 也有主十字与支路，roadAt 仍按 roadReach 裁到城内。
+            // 从主街逐段接到住户门口，宅旁另留一格小巷。
             for (CityPlan.RoadCell cell : cityPlan.roads()) {
                 roadAt(cell.x(), cell.z());
             }
-            int inner = innerRadius(tier);
+            int inner = cityPlan.innerRadius();
             if (tier >= 3) {
-                for (int d = -inner; d <= inner; d += 12) {
+                for (int d = -(inner / 12) * 12; d <= inner; d += 12) {
                     for (int w : new int[] {-2, 2}) {
                         if (houseCells.contains(BlockPos.asLong(cx + d, 0, cz + w))
                                 || houseCells.contains(BlockPos.asLong(cx + w, 0, cz + d))
@@ -1271,7 +1286,7 @@ public final class CityLayout {
                 return;
             }
             int distance = chebyshev(x, z);
-            // 主路要一直通到城门（城墙半径），所以上限是外沿
+            // 支街和宅旁小巷均限制在当前等级的建设范围内。
             if (distance > roadReach(tier)) {
                 return;
             }
@@ -1289,264 +1304,15 @@ public final class CityLayout {
             put(x, y, z, palette.road());
         }
 
-        // ------------------------------------------------------------ 城墙
-
-       private void buildWalls() {
-            if (tier == 1) {
-                buildPalisade();
-                return;
-            }
-            int rings = cityPlan.wallRings();
-            if (rings <= 0) {
-                return;
-            }
-            int height = switch (tier) {
-                case 2 -> 2;
-                case 3 -> 4;
-                default -> 5;
-            };
-            int outer = cityPlan.wallRadius();
-            for (int i = 0; i < rings; i++) {
-                // 外圈照 CityPlan 的墙线格走，内圈仍是同心的下一个半径方环
-                buildRing(outer - i * WALL_RING_GAP, height, i == 0 ? cityPlan.wallLoop() : null);
-            }
-        }
-
-        /** tier1 原始部落围墙：木桩（原木）与木栅栏交替，没有石砖也没有城垛。 */
-        private void buildPalisade() {
-            structure++;
-            List<CityPlan.WallCell> loop = cityPlan.wallLoop();
-            if (loop.isEmpty()) {
-                return;
-            }
-            int base = Integer.MIN_VALUE;
-            for (CityPlan.WallCell cell : loop) {
-                if (inBoard(cell.x(), cell.z())) {
-                    base = Math.max(base, ground(cell.x(), cell.z()));
-                }
-            }
-            if (base == Integer.MIN_VALUE) {
-                base = seaLevel;
-            }
-            base = Math.max(MIN_Y, Math.min(MAX_Y - 8, base));
-            int height = 3;
-            boolean north = false;
-            boolean south = false;
-            boolean east = false;
-            boolean west = false;
-            for (CityPlan.WallCell cell : loop) {
-                int x = cell.x();
-                int z = cell.z();
-                if (!inBoard(x, z)) {
-                    continue;
-                }
-                boolean gate = Math.abs(x - cx) <= 1 || Math.abs(z - cz) <= 1;
-                if (gate) {
-                    if (x > cx) east = true;
-                    if (x < cx) west = true;
-                    if (z > cz) south = true;
-                    if (z < cz) north = true;
-                    buildFoundationColumn(x, z, base);
-                    for (int y = base; y <= base + 2; y++) {
-                        clear(x, y, z);
-                    }
-                    put(x, base - 1, z, CityMaterial.of(tier).road());
-                    continue;
-                }
-                buildFoundationColumn(x, z, base);
-                if (((x + z) & 1) == 0) {
-                    // 原木立桩
-                    put(x, base + 1, z, OAK_LOG);
-                    put(x, base + 2, z, OAK_LOG);
-                    put(x, base + 3, z, OAK_LOG);
-                } else {
-                    put(x, base + 1, z, OAK_FENCE);
-                    put(x, base + 2, z, OAK_FENCE);
-                }
-            }
-            int ringGates = (north ? 1 : 0) + (south ? 1 : 0) + (east ? 1 : 0) + (west ? 1 : 0);
-            gates += ringGates;
-            rings.add(new WallRing(cityPlan.wallRadius(), height, base, ringGates, 0));
-        }
-
-        private void buildRing(int radius, int height, List<CityPlan.WallCell> loop) {
-            structure++;
-            int base = Integer.MIN_VALUE;
-            if (loop != null) {
-                for (CityPlan.WallCell cell : loop) {
-                    if (inBoard(cell.x(), cell.z())) {
-                        base = Math.max(base, ground(cell.x(), cell.z()));
-                    }
-                }
-            } else {
-                for (int x = cx - radius; x <= cx + radius; x++) {
-                    base = Math.max(base, ground(x, cz - radius));
-                    base = Math.max(base, ground(x, cz + radius));
-                }
-                for (int z = cz - radius + 1; z < cz + radius; z++) {
-                    base = Math.max(base, ground(cx - radius, z));
-                    base = Math.max(base, ground(cx + radius, z));
-                }
-            }
-            if (base == Integer.MIN_VALUE) {
-                base = seaLevel;
-            }
-            base = Math.max(MIN_Y, Math.min(MAX_Y - height - 3, base));
-            int ringGates = 0;
-            if (loop != null) {
-                boolean north = false;
-                boolean south = false;
-                boolean east = false;
-                boolean west = false;
-                for (CityPlan.WallCell cell : loop) {
-                    int x = cell.x();
-                    int z = cell.z();
-                    if (!inBoard(x, z)) {
-                        continue;
-                    }
-                    if (Math.abs(x - cx) <= 1 || Math.abs(z - cz) <= 1) {
-                        if (x > cx) east = true;
-                        if (x < cx) west = true;
-                        if (z > cz) south = true;
-                        if (z < cz) north = true;
-                    }
-                    buildWallCell(x, z, base, height, radius, true);
-                }
-                ringGates = (north ? 1 : 0) + (south ? 1 : 0) + (east ? 1 : 0) + (west ? 1 : 0);
-            } else {
-                for (int x = cx - radius; x <= cx + radius; x++) {
-                    buildWallCell(x, cz - radius, base, height, radius, false);
-                    buildWallCell(x, cz + radius, base, height, radius, false);
-                }
-                for (int z = cz - radius + 1; z < cz + radius; z++) {
-                    buildWallCell(cx - radius, z, base, height, radius, false);
-                    buildWallCell(cx + radius, z, base, height, radius, false);
-                }
-                if (inBoard(cx - 1, cz - radius) && inBoard(cx + 1, cz - radius)) ringGates++;
-                if (inBoard(cx - 1, cz + radius) && inBoard(cx + 1, cz + radius)) ringGates++;
-                if (inBoard(cx - radius, cz - 1) && inBoard(cx - radius, cz + 1)) ringGates++;
-                if (inBoard(cx + radius, cz - 1) && inBoard(cx + radius, cz + 1)) ringGates++;
-            }
-            int ringTowers = 0;
-            if (loop != null) {
-                // 非矩形城线：四座塔立在四个斜向最外的墙格上
-                int[][] dirs = {{1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-                for (int[] d : dirs) {
-                    CityPlan.WallCell best = null;
-                    int bestScore = Integer.MIN_VALUE;
-                    for (CityPlan.WallCell cell : loop) {
-                        if (!inBoard(cell.x(), cell.z())) {
-                            continue;
-                        }
-                        int score = (cell.x() - cx) * d[0] + (cell.z() - cz) * d[1];
-                        if (score > bestScore) {
-                            bestScore = score;
-                            best = cell;
-                        }
-                    }
-                    if (best == null) {
-                        continue;
-                    }
-                    for (int dx = -1; dx <= 1; dx++) {
-                        for (int dz = -1; dz <= 1; dz++) {
-                            buildTowerCell(best.x() + dx, best.z() + dz, base, height);
-                        }
-                    }
-                    put(best.x(), base + height + 2, best.z(), LANTERN);
-                    ringTowers++;
-                }
-            } else {
-                // 四角塔楼
-                int[][] corners = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
-                for (int[] c : corners) {
-                    int tx = cx + c[0] * radius;
-                    int tz = cz + c[1] * radius;
-                    for (int dx = -1; dx <= 1; dx++) {
-                        for (int dz = -1; dz <= 1; dz++) {
-                            buildTowerCell(tx + dx, tz + dz, base, height);
-                        }
-                    }
-                    put(tx, base + height + 2, tz, LANTERN);
-                    ringTowers++;
-                }
-            }
-            gates += ringGates;
-            towers += ringTowers;
-            rings.add(new WallRing(radius, height, base, ringGates, ringTowers));
-        }
-
-        private void buildWallCell(int x, int z, int base, int height, int radius, boolean curved) {
-            if (!inBoard(x, z)) {
-                return;
-            }
-            boolean gate = curved
-                    ? Math.abs(x - cx) <= 1 || Math.abs(z - cz) <= 1
-                    : isGateCell(x, z, radius);
-            if (gate) {
-                // 门洞：先垫平到 base-1，再留出 3 格高通行净空（主路从这里穿进城里）
-                buildFoundationColumn(x, z, base);
-                for (int y = base; y <= base + 2; y++) {
-                    clear(x, y, z);
-                }
-                put(x, base - 1, z, CityMaterial.of(tier).road());
-                for (int y = base + 3; y < base + height; y++) {
-                    put(x, y, z, wallState(x, z));
-                }
-                return;
-            }
-            buildFoundationColumn(x, z, base);
-            if (tier == 2) {
-                // tier2 是低矮石墙（圆石 2 格高，顶上不设城垛），木屋配石墙的过渡期
-                BlockState lowStone = CityMaterial.of(tier).foundation();
-                for (int y = base; y < base + height; y++) {
-                    put(x, y, z, ((x + z) & 3) == 0 ? CityMaterial.of(tier).wall() : lowStone);
-                }
-                return;
-            }
-            for (int y = base; y < base + height; y++) {
-                put(x, y, z, wallState(x, z));
-            }
-            if (((x + z) & 1) == 0) {
-                put(x, base + height, z, wallState(x, z));
-            }
-        }
-
-        private boolean isGateCell(int x, int z, int radius) {
-            if (z == cz - radius || z == cz + radius) {
-                return Math.abs(x - cx) <= 1;
-            }
-            if (x == cx - radius || x == cx + radius) {
-                return Math.abs(z - cz) <= 1;
-            }
-            return false;
-        }
-
-        private void buildTowerCell(int x, int z, int base, int height) {
-            if (!inBoard(x, z)) {
-                return;
-            }
-            // 角楼比墙线宽一格，内侧边角可能压到已排好的宅地或入户台阶。
-            if (doorApproaches.contains(BlockPos.asLong(x, 0, z))) return;
-            for (House house : houses) {
-                if (x >= house.minX() && x <= house.maxX() && z >= house.minZ() && z <= house.maxZ()) return;
-            }
-            buildFoundationColumn(x, z, base);
-            for (int y = base; y <= base + height + 1; y++) {
-                put(x, y, z, wallState(x, z));
-            }
-            if (((x + z) & 1) == 0) {
-                put(x, base + height + 2, z, wallState(x, z));
-            }
-        }
-
         // ------------------------------------------------------------ 农田
 
-        private void buildExtraFarms(int count, List<FarmSlot> previous, Predicate<FarmSlot> allowed) {
+        private void buildExtraFarms(int count, List<FarmSlot> retained, Predicate<FarmSlot> allowed) {
+            reserveFutureCityLand();
             Set<Long> occupied = occupiedColumns(blocks);
             stage = Stage.FARM;
             for (int index = 1; index <= count; index++) {
-                FarmSlot field = previousFarm(index, occupied, previous, allowed);
-                if (field == null) field = findExtraFarm(index, occupied, allowed);
+                if (hasExpansion(retained, index)) continue;
+                FarmSlot field = findExtraFarm(index, occupied, allowed);
                 if (field == null) break;
                 farmSlots.add(field);
                 if (physicalTrial) reserveFarmLane(field);
@@ -1554,22 +1320,30 @@ public final class CityLayout {
             }
         }
 
-        private FarmSlot previousFarm(int index, Set<Long> occupied, List<FarmSlot> previous,
-                                      Predicate<FarmSlot> allowed) {
+        private static boolean hasExpansion(List<FarmSlot> fields, int index) {
+            return fields.stream().anyMatch(field -> field.index() == -index);
+        }
+
+        private List<FarmSlot> retainedFarms(int count, List<FarmSlot> previous) {
+            var retained = new ArrayList<FarmSlot>();
             for (FarmSlot field : previous) {
-                if (field.index() != -index) continue;
-                var checked = extraFarmAt(index, field.minX() + field.width() / 2, field.minZ() + field.depth() / 2,
-                        field.width(), field.depth(), occupied, allowed);
-                if (field.equals(checked)) return field;
+                if (field.index() < -count || field.index() >= 0 || hasExpansion(retained, -field.index())) continue;
+                if (field.width() != 13 || field.depth() != 7) continue;
+                var zone = new CityPlan.FarmZone(field.index(), field.minX(), field.minZ(), field.width(), field.depth());
+                if (field.equals(farmSite(zone))) retained.add(field);
             }
-            return null;
+            return retained;
+        }
+
+        private boolean insideBoard(int x, int z) {
+            return inBoard(x, z) && !isBoardEdge(x, z);
         }
 
         private FarmSlot findExtraFarm(int index, Set<Long> occupied, Predicate<FarmSlot> allowed) {
             int width = 13;
             int depth = 7;
-            int start = wallRadius(1) + 8;
-            int limit = Math.min(82, wallRadius(tier) + 42);
+            int start = plazaHalf(tier) + width / 2 + 2;
+            int limit = Math.min(96, buildRadius(tier) + 32);
             for (int radius = start; radius <= limit; radius += 2) {
                 for (int along = -radius; along <= radius; along += 2) {
                     FarmSlot site = extraFarmAt(index, cx + along, cz - radius, width, depth, occupied, allowed);
@@ -1588,21 +1362,33 @@ public final class CityLayout {
         private FarmSlot extraFarmAt(int index, int x, int z, int width, int depth, Set<Long> occupied,
                                      Predicate<FarmSlot> allowed) {
             int minX = x - width / 2;
+            if (chebyshev(x, z) > Math.min(96, buildRadius(tier) + 32)) return null;
             int minZ = z - depth / 2;
             for (int dx = minX - 1; dx <= minX + width; dx++) {
                 for (int dz = minZ - 1; dz <= minZ + depth; dz++) {
-                    if (occupied.contains(BlockPos.asLong(dx, 0, dz)) || isFarmColumn(dx, dz)) return null;
+                    if (futureCityColumns.contains(columnKey(dx, dz)) || isFarmColumn(dx, dz)
+                            || occupied.contains(BlockPos.asLong(dx, 0, dz))) return null;
                 }
             }
             FarmSlot field = farmSite(new CityPlan.FarmZone(-index, minX, minZ, width, depth));
             return field != null && allowed.test(field) ? field : null;
         }
 
+        private void reserveFutureCityLand() {
+            // 从低档开田时也要给高档固定设施和基础田留地。
+            var future = CityPlanner.plan(seed, cityId, cx, cz, 4, population, 0, plannerSpec(4),
+                    null, field -> farmSite(field) != null);
+            for (var zone : future.zones()) {
+                for (int z = zone.minZ(); z <= zone.maxZ(); z++) {
+                    for (int x = zone.minX(); x <= zone.maxX(); x++) futureCityColumns.add(columnKey(x, z));
+                }
+            }
+        }
+
         private FarmSlot farmSite(CityPlan.FarmZone field) {
             int maxX = field.minX() + field.width() - 1;
             int maxZ = field.minZ() + field.depth() - 1;
-            if (!inBoard(field.minX(), field.minZ()) || !inBoard(maxX, maxZ)
-                    || isBoardEdge(field.minX(), field.minZ()) || isBoardEdge(maxX, maxZ)) return null;
+            if (!insideBoard(field.minX(), field.minZ()) || !insideBoard(maxX, maxZ)) return null;
             int low = MAX_Y;
             int high = MIN_Y;
             for (int z = field.minZ(); z <= maxZ; z++) {
@@ -1640,6 +1426,10 @@ public final class CityLayout {
             return false;
         }
 
+        private boolean skipsPlatform(int x, int z) {
+            return isFarmColumn(x, z) || farmLaneColumns.contains(columnKey(x, z));
+        }
+
         private boolean isWaterColumn(int x, int z) {
             return inBoard(x, z) && !isBoardEdge(x, z) && rawGround(x, z) < seaLevel;
         }
@@ -1648,60 +1438,28 @@ public final class CityLayout {
             for (int i = 0; i < Math.min(limit, farmSlots.size()); i++) buildFarm(farmSlots.get(i));
         }
 
-        /** 从最近城门到第一块农田踩一条土路（城外路面，不压房子/墙）。 */
+        /** 各片农田就近接入已有街道，田埂与住宅不铺路。 */
         private void buildFarmPaths() {
-            if (farmSlots.isEmpty() || cityPlan.wallLoop().isEmpty()) {
-                return;
-            }
-            FarmSlot farm = farmSlots.get(0);
-            int fx = farm.minX() + farm.width() / 2;
-            int fz = farm.minZ() + farm.depth() / 2;
-            CityPlan.WallCell bestGate = null;
-            int best = Integer.MAX_VALUE;
-            for (CityPlan.WallCell cell : cityPlan.wallLoop()) {
-                if (Math.abs(cell.x() - cx) > 1 && Math.abs(cell.z() - cz) > 1) {
-                    continue;
+            for (FarmSlot farm : farmSlots.subList(0, cityPlan.farms().size())) {
+                int fx = farm.minX() + farm.width() / 2;
+                int fz = farm.minZ() + farm.depth() / 2;
+                CityPlan.RoadCell nearest = null;
+                int distance = Integer.MAX_VALUE;
+                for (var road : cityPlan.roads()) {
+                    int cost = Math.abs(road.x() - fx) + Math.abs(road.z() - fz);
+                    if (cost < distance) {
+                        nearest = road;
+                        distance = cost;
+                    }
                 }
-                int d = Math.abs(cell.x() - fx) + Math.abs(cell.z() - fz);
-                if (d < best) {
-                    best = d;
-                    bestGate = cell;
+                if (nearest == null) continue;
+                int x = nearest.x();
+                int z = nearest.z();
+                while (x != fx || z != fz) {
+                    if (x != fx) x += Integer.signum(fx - x);
+                    else z += Integer.signum(fz - z);
+                    pathAt(x, z);
                 }
-            }
-            if (bestGate == null) {
-                return;
-            }
-            int gx = bestGate.x();
-            int gz = bestGate.z();
-            // 先沿主轴走到城外，再拐向农田
-            int x = gx;
-            int z = gz;
-            for (int step = 0; step < 64; step++) {
-                pathAt(x, z);
-                if (x == fx && z == fz) {
-                    return;
-                }
-                if (Math.abs(x - cx) <= 1 && Math.abs(z - cz) <= 1) {
-                    break;
-                }
-                if (x != fx) {
-                    x += Integer.signum(fx - x);
-                } else if (z != fz) {
-                    z += Integer.signum(fz - z);
-                }
-                if (x == gx && z == gz) {
-                    break;
-                }
-            }
-            int px = gx;
-            int pz = gz;
-            for (int step = 0; step < 64 && (px != fx || pz != fz); step++) {
-                if (px != fx) {
-                    px += Integer.signum(fx - px);
-                } else if (pz != fz) {
-                    pz += Integer.signum(fz - pz);
-                }
-                pathAt(px, pz);
             }
         }
 
@@ -1741,7 +1499,7 @@ public final class CityLayout {
         }
 
         private int trialPlazaFloor() {
-            CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel);
+            CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel, cityPlan.innerRadius());
             int half = plazaHalf(tier);
             int top = MIN_Y;
             for (int z = cz - half; z <= cz + half; z++) {
@@ -1782,6 +1540,8 @@ public final class CityLayout {
             for (int i = 1; i < route.size(); i++) {
                 BlockPos point = route.get(i);
                 farmLaneFloors.putIfAbsent(point.asLong(), new LaneEnd(floors[i], distance - i));
+                if (chebyshev(point.getX(), point.getZ()) <= plazaHalf(tier)) continue;
+                farmLaneColumns.add(columnKey(point.getX(), point.getZ()));
                 for (int y = floors[i]; y <= Math.max(floors[i] + 3, rawGround(point.getX(), point.getZ()) - 1); y++) {
                     farmPassage.add(BlockPos.asLong(point.getX(), y, point.getZ()));
                 }
@@ -1804,8 +1564,6 @@ public final class CityLayout {
                 radius = Math.max(radius, chebyshev(entry.getX(), entry.getZ()));
             }
             radius += 8;
-            Set<Long> wallCells = new HashSet<>();
-            for (var cell : cityPlan.wallLoop()) wallCells.add(BlockPos.asLong(cell.x(), 0, cell.z()));
             int half = plazaHalf(tier);
             for (int i = 0; i < 4096 && !frontier.isEmpty(); i++) {
                 var node = frontier.remove();
@@ -1826,10 +1584,8 @@ public final class CityLayout {
                             || !end && (range <= half || farmObstacles.contains(next.asLong()))) continue;
                     int raw = rawGround(nx, nz);
                     int slope = Math.abs(raw - rawGround(point.getX(), point.getZ()));
-                    boolean wall = wallCells.contains(next.asLong());
-                    boolean gate = Math.abs(nx - cx) <= 1 || Math.abs(nz - cz) <= 1;
                     int cost = node.cost() + 1 + Math.min(6, Math.max(0, slope - 1))
-                            + (raw < seaLevel ? 2 : 0) + (wall && !gate ? 12 : 0);
+                            + (raw < seaLevel ? 2 : 0);
                     if (cost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
                     costs.put(next, cost);
                     previous.put(next, point);
@@ -1900,7 +1656,7 @@ public final class CityLayout {
         // ------------------------------------------------------------ 附属建筑
 
         /**
-         * 垫不平的宅基地改附属建筑：临水盖码头，陡坡挖矿洞。纯装饰，不占宅基地编号、不进模拟数值。
+         * 陡坡保留矿洞；常规港口选在有连续水面的缓坡岸线上。
          */
         private void buildAnnexes() {
             List<CityPlots.AnnexSpec> specs =
@@ -1915,6 +1671,72 @@ public final class CityLayout {
                 annexes.add(new Annex(spec.kind(), spec.index(),
                         spec.minX(), spec.minZ(), spec.size(), spec.floorY()));
             }
+            if (physicalTrial) {
+                buildShoreDock();
+            }
+        }
+
+        private void buildShoreDock() {
+            Set<Long> occupied = occupiedColumns(blocks);
+            int limit = Math.min(buildRadius(tier), 56);
+            for (int r = plazaHalf(tier) + 2; r <= limit; r++) {
+                for (int offset = -r; offset < r; offset++) {
+                    if (tryPier(cx + offset, cz - r, occupied) || tryPier(cx + r, cz + offset, occupied)
+                            || tryPier(cx - offset, cz + r, occupied) || tryPier(cx - r, cz - offset, occupied)) return;
+                }
+            }
+        }
+        private boolean walkableBank(int x, int z) {
+            if (!inBoard(x, z) || isBoardEdge(x, z) || isWaterColumn(x, z)) return false;
+            int y = rawGround(x, z);
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                int neighbor = rawGround(x + direction.getStepX(), z + direction.getStepZ());
+                if (Math.abs(neighbor - y) >= com.yumo233.worldbox.sim.SimRules.MAX_SLOPE_STEP) return false;
+            }
+            return true;
+        }
+
+
+        private boolean tryPier(int x, int z, Set<Long> occupied) {
+            int height = rawGround(x, z);
+            if (height < seaLevel || height > seaLevel + 1 || !inBoard(x, z) || isBoardEdge(x, z)) return false;
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                int dx = side.getStepX();
+                int dz = side.getStepZ();
+                if (!isWaterColumn(x + dx, z + dz)) continue;
+                if (!walkableBank(x, z) || !walkableBank(x - dx, z - dz)) continue;
+                boolean open = true;
+                for (int i = 0; open && i <= 4; i++) {
+                    for (int j = -1; j <= 1; j++) {
+                        int px = x + i * dx + j * dz;
+                        int pz = z + i * dz + j * dx;
+                        if (!inBoard(px, pz) || isBoardEdge(px, pz) || isFarmColumn(px, pz)
+                                || occupied.contains(BlockPos.asLong(px, 0, pz))
+                                || i > 0 && !isWaterColumn(px, pz)) {
+                            open = false;
+                            break;
+                        }
+                    }
+                }
+                if (!open) continue;
+                structure++;
+                for (int i = 0; i < 4; i++) {
+                    for (int j = -1; j <= 1; j++) {
+                        int px = x + i * dx + j * dz;
+                        int pz = z + i * dz + j * dx;
+                        if (j != 0 && i % 2 == 0) {
+                            for (int y = rawGround(px, pz); y < seaLevel; y++) put(px, y, pz, OAK_LOG, true);
+                        }
+                        put(px, seaLevel, pz, OAK_PLANKS);
+                    }
+                }
+                put(x + 4 * dx, seaLevel, z + 4 * dz, OAK_SLAB);
+                put(x + 3 * dx + dz, seaLevel + 1, z + 3 * dz + dx, OAK_FENCE);
+                put(x + 3 * dx + dz, seaLevel + 2, z + 3 * dz + dx, LANTERN);
+                annexes.add(new Annex(CityPlots.AnnexKind.DOCK, annexes.size(), x - 1, z - 1, 3, seaLevel));
+                return true;
+            }
+            return false;
         }
 
         /** 木栈桥伸到水面外 3~5 格，桩子扎到水下，末端两个船位。 */
@@ -2016,12 +1838,6 @@ public final class CityLayout {
         private BlockState floorState(int x, int z) {
             CityMaterial.Palette palette = CityMaterial.of(tier);
             return ((x + z) & 1) == 0 ? palette.floorA() : palette.floorB();
-        }
-
-        private BlockState wallState(int x, int z) {
-            CityMaterial.Palette palette = CityMaterial.of(tier);
-            int accented = Math.floorMod(x * 31 + z * 17, 11);
-            return accented == 0 ? palette.wallAccent() : palette.wall();
         }
 
         private BlockState doorState(Direction facing, DoubleBlockHalf half) {

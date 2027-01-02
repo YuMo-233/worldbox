@@ -50,7 +50,7 @@ class ArmySiegeLossTest {
         assertSame(cargo, sim.civic().huntCargo(city.id));
         assertSame(bystander, sim.resident(bystander.id));
         assertEquals(SimRules.tierForPopulation(city.population), city.tier);
-        assertEquals(SimRules.wallsForTier(city.tier), city.walls);
+        assertEquals(0, city.walls);
         var growth = sim.drainGrowth();
         assertEquals(1, growth.size());
         assertEquals(originalPopulation, growth.getFirst().popBefore());
@@ -77,6 +77,22 @@ class ArmySiegeLossTest {
         assertEquals(3, battles.getFirst().defenderLosses());
         assertEquals(battles.getFirst().attackerLosses(), sim.manpowerDebtOf(scene.army().homeCityId));
         assertTrue(battles.getFirst().cityCaptured());
+    }
+
+    @Test
+    void legacyWallCountDoesNotImproveDefenseOrAppearInSnapshots() {
+        var plain = siege();
+        var legacy = siege();
+        legacy.city().walls = 100;
+        assertEquals(0, new City(legacy.city()).walls);
+
+        plain.sim().army.resolveBattle(plain.army(), plain.city());
+        legacy.sim().army.resolveBattle(legacy.army(), legacy.city());
+
+        var plainBattle = plain.sim().drainBattles().getFirst();
+        var legacyBattle = legacy.sim().drainBattles().getFirst();
+        assertTrue(plainBattle.cityCaptured());
+        assertEquals(plainBattle, legacyBattle);
     }
 
     @Test

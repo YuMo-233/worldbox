@@ -74,5 +74,9 @@ public enum SimEventKind {
     RESIDENT_RELOCATED,
     ROYAL_SUCCESSION,
     VASSAL_INDEPENDENCE_WARNED,
-    VASSAL_INDEPENDENCE_GRANTED
+    VASSAL_INDEPENDENCE_GRANTED,
+    /** 地方城从原王国和平分立。 */
+    KINGDOM_SPLIT,
+    /** 居民迁入荒废旧城，恢复原王国的辖地。 */
+    RUIN_RESETTLED
 }

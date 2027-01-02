@@ -1575,7 +1575,7 @@ public final class AdvisorClient {
             lines.add("#" + city.id() + " " + city.name() + " (" + city.x() + "," + city.z() + ") 人口 "
                     + city.population() + " 粮 " + AdvisorContext.foodAmount(city.food()) + " 兵 " + city.troops()
                     + " 城策 " + AdvisorContext.policyOf(city).displayName()
-                    + " 墙 " + city.walls() + " 幸福 " + city.happiness());
+                    + " 幸福 " + city.happiness());
         }
         List<ArmyInfo> armies = armiesOf(snapshot, selfPolityId);
         if (armies.isEmpty()) {
@@ -1625,8 +1625,7 @@ public final class AdvisorClient {
                 : ""));
         for (CityInfo city : citiesOf(snapshot, polityId)) {
             lines.add("城：#" + city.id() + " " + city.name() + " 人口 " + city.population() + " 兵 "
-                    + city.troops() + " 城策 " + AdvisorContext.policyOf(city).displayName()
-                    + " 墙 " + city.walls());
+                    + city.troops() + " 城策 " + AdvisorContext.policyOf(city).displayName());
         }
         for (ArmyInfo army : armiesOf(snapshot, polityId)) {
             lines.add("军队：#" + army.id() + " 兵力 " + army.strength() + (army.targetCityId() > 0

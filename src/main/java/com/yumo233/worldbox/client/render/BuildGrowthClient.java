@@ -19,7 +19,6 @@ import java.util.Set;
  * <ul>
  *   <li>落城网格：城第一次出现 → {@link #GRID_MS} 毫秒内由内向外散开，显形后留一会儿再淡出；</li>
  *   <li>道路：从 {@link #ROAD_START_MS} 起追赶服务端已铺占比；</li>
- *   <li>围墙：从 {@link #WALL_START_MS} 起追赶；</li>
  *   <li>房屋：从 {@link #HOUSE_START_MS} 起逐栋追赶各自已铺占比（从下往上冒）。</li>
  * </ul>
  *
@@ -28,7 +27,6 @@ import java.util.Set;
 public final class BuildGrowthClient {
     public static final long GRID_MS = 2600L;
     public static final long ROAD_START_MS = 1800L;
-    public static final long WALL_START_MS = 3800L;
     public static final long HOUSE_START_MS = 5600L;
     /** 网格在全部显形后再留这么久，然后淡出。 */
     public static final long GRID_HOLD_MS = 9500L;
@@ -53,7 +51,6 @@ public final class BuildGrowthClient {
         private final long bornNanos;
         private long lastNanos;
         private double roadShown;
-        private double wallShown;
         private double houseShown;
         private double[] houseFrac = new double[0];
         /** 建完的那一刻；0 = 还没完（仍在铺 / 还没追平）。 */
@@ -84,10 +81,6 @@ public final class BuildGrowthClient {
             return roadShown;
         }
 
-        public double wallShown() {
-            return wallShown;
-        }
-
         public double houseShown() {
             return houseShown;
         }
@@ -96,7 +89,7 @@ public final class BuildGrowthClient {
             return index >= 0 && index < houseFrac.length ? houseFrac[index] : 0.0;
         }
 
-        /** 覆盖层（道路/围墙/房屋盒）的整层不透明度：建完留一会儿就淡出，淡完返回 0。 */
+        /** 道路覆盖层的整层不透明度：建完留一会儿就淡出，淡完返回 0。 */
         public double overlayAlpha(long now) {
             if (doneNanos == 0L) {
                 return 1.0;
@@ -163,16 +156,11 @@ public final class BuildGrowthClient {
             if (age >= ROAD_START_MS) {
                 a.roadShown = chase(a.roadShown, c.roadRatio(), dtMs / 1200.0);
             }
-            // 后一步只在前一步显示到 0.85 后才起步：服务端铺块顺序不保证 道路→围墙→房屋，
-            // 这样画面顺序（网格→道路→围墙→房屋）只由本客户端决定。
-            if (stageOpen(a.roadShown, c.roadRatio(), age, WALL_START_MS)) {
-                a.wallShown = chase(a.wallShown, c.wallRatio(), dtMs / 1000.0);
-            }
             List<BuildGrowth.House> houses = c.houses();
             if (a.houseFrac.length != houses.size()) {
                 a.houseFrac = Arrays.copyOf(a.houseFrac, houses.size());
             }
-            if (stageOpen(a.wallShown, c.wallRatio(), age, HOUSE_START_MS)) {
+            if (stageOpen(a.roadShown, c.roadRatio(), age, HOUSE_START_MS)) {
                 a.houseShown = chase(a.houseShown, c.houseRatio(), dtMs / 900.0);
                 for (int i = 0; i < houses.size(); i++) {
                     BuildGrowth.House h = houses.get(i);
@@ -183,7 +171,6 @@ public final class BuildGrowthClient {
             // 铺满且显示进度追平 → 记下完成时刻，覆盖层随后淡出（再涨就重新开始算）。
             boolean filled = c.total() <= 0 || c.placed() >= c.total();
             boolean caught = a.roadShown >= c.roadRatio() - 0.01
-                    && a.wallShown >= c.wallRatio() - 0.01
                     && a.houseShown >= c.houseRatio() - 0.01;
             if (filled && caught) {
                 if (a.doneNanos == 0L) {
@@ -210,19 +197,18 @@ public final class BuildGrowthClient {
                 continue;
             }
             WorldBoxMod.LOGGER.info(String.format(Locale.ROOT,
-                    "[worldbox] build-growth 判据 城#%d 已铺=%d/%d 帧龄=%dms 显示网格=%.3f 显示道路=%.3f 显示围墙=%.3f 显示房屋=%.3f 目标道路=%.3f 目标围墙=%.3f 目标房屋=%.3f",
+                    "[worldbox] build-growth 判据 城#%d 已铺=%d/%d 帧龄=%dms 显示网格=%.3f 显示道路=%.3f 显示房屋=%.3f 目标道路=%.3f 目标房屋=%.3f",
                     c.cityId(), c.placed(), c.total(), a.ageMillis(now),
-                    a.gridReveal(now), a.roadShown(), a.wallShown(), a.houseShown(),
-                    c.roadRatio(), c.wallRatio(), c.houseRatio()));
+                    a.gridReveal(now), a.roadShown(), a.houseShown(), c.roadRatio(), c.houseRatio()));
         }
     }
 
-    /** 上一阶段显示够了才放行下一阶段；上一阶段本来就没这类块（目标 0）时隔 2.5 秒放行。 */
+    /** 道路追上铺设进度后放行房屋；没有道路时隔 2.5 秒放行。 */
     private static boolean stageOpen(double prevShown, double prevTarget, long age, long startMs) {
         if (age < startMs) {
             return false;
         }
-        if (prevShown >= STAGE_GATE) {
+        if (prevTarget > 0.001 && prevShown >= STAGE_GATE * prevTarget) {
             return true;
         }
         return prevTarget <= 0.001 && age >= startMs + 2500L;

@@ -45,6 +45,16 @@ class PlayerToolsTest {
     }
 
     @Test
+    void woodAndOreDispatchExplainThatExistingBansStillApplyToAutonomousWork() {
+        assertTrue(PlayerTools.gatherDispatchNotice(GatherResource.WOOD).contains("手动派单伐木"));
+        assertTrue(PlayerTools.gatherDispatchNotice(GatherResource.WOOD).contains("停伐禁令继续生效"));
+        assertTrue(PlayerTools.gatherDispatchNotice(GatherResource.ORE).contains("手动派单采矿"));
+        assertTrue(PlayerTools.gatherDispatchNotice(GatherResource.ORE).contains("停采禁令继续生效"));
+        assertEquals("", PlayerTools.gatherDispatchNotice(GatherResource.STONE));
+        assertEquals("", PlayerTools.gatherDispatchNotice(GatherResource.FISH));
+    }
+
+    @Test
     void paginatesWorkOrdersWithinTheMinimumGuiHeight() {
         assertEquals(12, PlayerToolMenu.pageSize(24, 2, 240));
         assertEquals(9, PlayerToolMenu.pageSize(9, 2, 240));

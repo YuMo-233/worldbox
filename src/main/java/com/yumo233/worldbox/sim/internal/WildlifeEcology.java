@@ -61,6 +61,9 @@ final class WildlifeEcology {
             if (creature.species == CreatureSpecies.RAT && seekFarm(creature)) {
                 return true;
             }
+            if (creature.herdCityId != 0 && guideHerd(creature)) {
+                return true;
+            }
             if (seekPasture(creature)) {
                 return true;
             }
@@ -128,6 +131,17 @@ final class WildlifeEcology {
             }
         }
         return null;
+    }
+
+    private boolean guideHerd(Creature sheep) {
+        City city = sim.city(sheep.herdCityId);
+        if (city == null || sim.relocating(city.id)) return false;
+        double x = city.x + 0.5, z = city.z + 0.5;
+        if (near(sheep, x, z, SheepHusbandry.KEEP_RADIUS) && safeLand(sheep.x, sheep.z)) {
+            setCourse(sheep, CreatureState.IDLE, 0);
+            return true;
+        }
+        return steer(sheep, CreatureState.WANDER, Math.atan2(z - sheep.z, x - sheep.x));
     }
 
     private boolean seekPasture(Creature animal) {
@@ -322,6 +336,7 @@ final class WildlifeEcology {
                     ledger.setHealth(c, SimRules.applyHit(c.health, winter ? 1.0f : 0.5f));
                 }
             } else {
+                if (c.herdCityId != 0 && sim.city(c.herdCityId) != null) continue;
                 int grass = pasture(x, z);
                 if (grass == 0 || crowded(c.species, c.x, c.z, population, (long) grass + 1)) {
                     ledger.setHealth(c, SimRules.applyHit(c.health, 0.5f));
@@ -335,7 +350,7 @@ final class WildlifeEcology {
         }
     }
 
-    private static EcologyGrid<Creature> indexPopulation(List<Creature> animals) {
+    static EcologyGrid<Creature> indexPopulation(List<Creature> animals) {
         EcologyGrid<Creature> population = new EcologyGrid<>();
         for (Creature animal : animals) {
             if (!animal.isDead()) {
@@ -358,7 +373,7 @@ final class WildlifeEcology {
             if (species.prey().contains(c.species.key()) && !c.isDead()) {
                 targets.add(c);
             }
-            if (c.species == species && day - c.bornDay >= maturity
+            if (c.species == species && c.herdCityId == 0 && day - c.bornDay >= maturity
                     && c.health >= species.maxHealth() * 0.75f) {
                 parents.add(c);
             }
@@ -437,7 +452,7 @@ final class WildlifeEcology {
         }
     }
 
-    private Creature spawn(CreatureSpecies species, double cx, double cz, int index, boolean migrant,
+    Creature spawn(CreatureSpecies species, double cx, double cz, int index, boolean migrant,
                            EcologyGrid<Creature> population) {
         int salt = species.key().hashCode() * 31 + index;
         for (int attempt = 0; attempt < SITE_ATTEMPTS; attempt++) {
@@ -473,7 +488,7 @@ final class WildlifeEcology {
         return null;
     }
 
-    private int pasture(int x, int z) {
+    int pasture(int x, int z) {
         double yield = sim.config.terrain().pastureYield(x, z);
         return (int) Math.floor(Math.max(0, yield) * (winter ? 6 : 12));
     }

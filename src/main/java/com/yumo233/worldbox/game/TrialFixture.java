@@ -70,13 +70,33 @@ public final class TrialFixture {
 
         if (candidates.isEmpty()) throw new IllegalArgumentException("试玩棋盘没有安全的首都落脚点");
         Anchor anchor = findPlayableAnchor(candidates, quality);
-        List<Point> chosen = choose(candidates, anchor.index(), (long) distance * distance, TrialStarts.MAX_PARTICIPANTS);
+        long spacing = Math.max(1L, (long) distance * distance);
+        List<Point> chosen = choose(candidates, anchor.index(), spacing, TrialStarts.MAX_PARTICIPANTS);
+        Map<Point, Integer> scores = new HashMap<>();
+        scores.put(candidates.get(anchor.index()), anchor.quality());
+        // 先留出全部席位，再逐席找能活下来的替代点。不能为了优待邻国挤掉后续玩家。
+        for (int slot = 1; slot < chosen.size(); slot++) {
+            Point original = chosen.get(slot);
+            int best = scores.computeIfAbsent(original, p -> quality.applyAsInt(p.x(), p.z()));
+            if (best == RECOMMENDED) continue;
+            int start = slot * 17 % candidates.size();
+            int step = Math.max(1, candidates.size() / MAX_PLAYABLE_CHECKS);
+            for (int k = start; k < candidates.size() && scores.size() < MAX_PLAYABLE_CHECKS; k += step) {
+                Point candidate = candidates.get(k);
+                if (!fits(chosen, slot, candidate, spacing)) continue;
+                int score = scores.computeIfAbsent(candidate, p -> quality.applyAsInt(p.x(), p.z()));
+                if (score <= best) continue;
+                chosen.set(slot, candidate);
+                best = score;
+                if (score == RECOMMENDED) break;
+            }
+        }
         List<TrialStarts.Start> safe = new ArrayList<>();
         List<TrialStarts.Start> farmable = new ArrayList<>();
         List<TrialStarts.Start> risky = new ArrayList<>();
         for (int i = 0; i < chosen.size(); i++) {
             Point point = chosen.get(i);
-            int score = i == 0 ? anchor.quality() : quality.applyAsInt(point.x(), point.z());
+            int score = scores.get(point);
             if (score == RECOMMENDED) {
                 safe.add(new TrialStarts.Start("capital-" + (i + 1), point.x(), point.z()));
             } else {
@@ -112,6 +132,13 @@ public final class TrialFixture {
             if (selected.size() == count) break;
         }
         return List.copyOf(selected);
+    }
+
+    private static boolean fits(List<Point> starts, int slot, Point candidate, long spacing) {
+        for (int i = 0; i < starts.size(); i++) {
+            if (i != slot && starts.get(i).distanceSquared(candidate) < spacing) return false;
+        }
+        return true;
     }
 
     private record Anchor(int index, int quality) {}

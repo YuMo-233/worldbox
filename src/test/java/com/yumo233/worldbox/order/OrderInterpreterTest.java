@@ -369,7 +369,7 @@ class OrderInterpreterTest {
         assertEquals(new Target.City(12), out.orders().get(0).target());
         assertTrue(out.message().contains("赤岸城"));
         assertTrue(out.message().contains("还没真的动兵"), out.message());
-        assertTrue(out.message().contains("才稳"), out.message());
+        assertTrue(out.message().contains("守军 80，估计至少要 80 兵"), out.message());
     }
 
     @Test
@@ -509,7 +509,7 @@ class OrderInterpreterTest {
 
     @Test
     void troopsShortMustersThenSchedulesPendingOrderAndNeverClaimsConscription() {
-        // 赤岸城 80 兵 + 1 级墙×10 = 要 90，咱只有 60，还差 30
+        // 赤岸城有 80 名守军。我方只有 60 名，还差 20 名。
         SimSnapshot snapshot = snap(SimSnapshot.SELECT_NONE, 0, polities(), cities(),
                 List.of(army(7, 1, 1, 60)), List.of());
         FakeLlm llm = new FakeLlm(Intent.attack("", "东南"));
@@ -517,15 +517,15 @@ class OrderInterpreterTest {
         OrderOutcome out = run(llm, backend, snapshot, Aim.none());
         // Item 495：改城策 + 挂条件调兵都是大动作，整批等玩家点头
         assertEquals(OrderOutcome.Status.NEED_CONFIRM, out.status());
-        assertEquals(List.of("setCityPolicy([1],muster,0,0,false)", "orderArmy(7,12,0,90,false)"), backend.calls);
+        assertEquals(List.of("setCityPolicy([1],muster,0,0,false)", "orderArmy(7,12,0,80,false)"), backend.calls);
         assertEquals(2, out.orders().size());
         assertEquals(Order.Action.SET_CITY_POLICY, out.orders().get(0).action());
         assertEquals(new Target.City(1), out.orders().get(0).target());
         assertEquals(Order.Action.ORDER_ARMY, out.orders().get(1).action());
-        assertEquals(90, out.orders().get(1).whenTroops());
+        assertEquals(80, out.orders().get(1).whenTroops());
         String msg = out.message();
         assertTrue(msg.contains("「老家」改成征兵"), msg);
-        assertTrue(msg.contains("还差 30"), msg);
+        assertTrue(msg.contains("还差 20"), msg);
         assertTrue(msg.contains("还没真的"), "没点头前不许谎称已办：" + msg);
         assertFalse(msg.contains("征了"), "没有征兵数量这回事，不能谎报：" + msg);
         assertFalse(msg.contains("征到"), msg);

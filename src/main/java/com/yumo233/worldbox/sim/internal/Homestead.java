@@ -14,7 +14,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /** 从实际需要和可走到的土地中挑一处能养活迁居者的城址。 */
-record Homestead(Resident leader, OrderedSite site, String reason) {
+record Homestead(Resident leader, OrderedSite site, String reason, MaritimeRoutes.Voyage voyage) {
     private static final int CANDIDATE_LIMIT = 128;
     private static final int FARM_CHECK_LIMIT = 16;
     private static final int SURVEY_STRIDE = 7919;
@@ -39,13 +39,13 @@ record Homestead(Resident leader, OrderedSite site, String reason) {
                 && Math.min(city.coal, city.iron) < orePairs;
         var needs = new Needs(city.wood < WOOD_RESERVE && (town == null || !town.stopWood),
                 city.stone < STONE_RESERVE, ore, parent != null, sim.life().housingShortageDays(city.id) > 0);
-        if (!needs.wood() && !needs.stone() && !needs.ore() && !needs.family() && !needs.housing()) return null;
+        if (!sim.autonomousRealm() && !needs.wood() && !needs.stone() && !needs.ore()
+                && !needs.family() && !needs.housing()) return null;
 
         var land = sim.site.colonySurveyAccess(city, null);
         var reachable = land.reachable();
         int length = reachable.length();
-        if (length == 0) return null;
-        int offset = Math.floorMod(sim.seed() + city.id * (long) SURVEY_STRIDE + sim.day() / 6 * 3571L, length);
+        int offset = Math.floorMod(sim.seed() + city.id * (long) SURVEY_STRIDE + sim.day() / 6 * 3571L, Math.max(1, length));
         int stride = length % SURVEY_STRIDE == 0 ? 1 : SURVEY_STRIDE;
         List<Candidate> candidates = new ArrayList<>();
         // 每轮轮换勘察起点，让无路可达的方向与过稀的资源带都不会锁死之后的尝试。
@@ -91,14 +91,19 @@ record Homestead(Resident leader, OrderedSite site, String reason) {
             Point point = candidate.point();
             if (!sim.homestead.suitable(point.x(), point.z(), migrants)) continue;
             List<Point> route = land.pathTo(point);
+            if (!safeRoute(sim, route)) continue;
             Resident initiator = parent != null ? parent : leader;
-            if (parent == null && needs.wood() && candidate.resources().wallBonus() > 0 && woodcutter != null) {
+            if (parent == null && needs.wood() && candidate.resources().hasAbundantWoodland() && woodcutter != null) {
                 initiator = woodcutter;
             }
             return new Homestead(initiator, new OrderedSite(city, point.x(), point.z(), route),
-                    needs.reason(candidate.resources()));
+                    needs.reason(candidate.resources()), null);
         }
-        return null;
+        var voyage = new MaritimeRoutes(sim).plan(city, null, migrants, true);
+        if (voyage == null) return null;
+        var destination = voyage.site();
+        return new Homestead(parent != null ? parent : leader, destination,
+                needs.reason(sim.siteResourcesAt(destination.x(), destination.z())) + " 从母城码头渡海。", voyage);
     }
 
     static boolean safeAt(SandboxSim sim, int x, int z) {
@@ -119,6 +124,7 @@ record Homestead(Resident leader, OrderedSite site, String reason) {
             if (ore) pressures.add("家乡的工坊缺矿料");
             if (family) pressures.add("有家庭添了孩子");
             if (housing) pressures.add("城里住房紧张");
+            if (pressures.isEmpty()) pressures.add("乡亲们想开垦新的田地");
 
             List<String> advantages = new ArrayList<>();
             if (wood && resources.woodlandPercent() > 0) advantages.add("林边有木料");

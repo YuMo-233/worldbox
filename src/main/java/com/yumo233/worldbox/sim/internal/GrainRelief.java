@@ -8,11 +8,54 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SimRules;
 
-/** 同国调粮。只用当日收支结清后的库存，当日运完，不增加跨日或存档状态。 */
+/** 同国调粮。调出量取自当日收支结清后的库存。 */
 final class GrainRelief {
     private GrainRelief() {}
 
-    static void distribute(List<DayLedger.Harvest> harvests, boolean physical) {
+    static void distribute(SandboxSim sim, List<DayLedger.Harvest> harvests) {
+        if (sim.usesPhysicalFood()) {
+            GrainShipments shipments = sim.diplomacy().grainShipments;
+            shipments.advance(sim);
+            dispatch(sim, harvests, shipments);
+        } else {
+            distributeInstantly(harvests);
+        }
+    }
+
+    private static void dispatch(SandboxSim sim, List<DayLedger.Harvest> harvests, GrainShipments shipments) {
+        List<City> requests = new ArrayList<>();
+        List<Convoy> donors = new ArrayList<>();
+        for (var harvest : harvests) {
+            City city = harvest.city();
+            if (city.population <= 0) continue;
+            if (city.food < CityGrowth.seedReserve(city.population) && !shipments.incoming(city)) {
+                requests.add(city);
+            }
+            long spare = (long) city.food - (long) city.population * reserveDays(harvest);
+            if (spare > 0 && !shipments.busy(city)) {
+                donors.add(new Convoy(city, (int) Math.min(spare, city.population)));
+            }
+        }
+        // 口粮欠额优先。在口粮运力相同时，较小的欠额更有可能完整补上。
+        requests.sort(Comparator.comparing((City city) -> city.food >= 0)
+                .thenComparingDouble(city -> city.food < 0 ? -(double) city.food : city.food / (double) city.population)
+                .thenComparingInt(city -> city.id));
+        for (City target : requests) {
+            var candidates = donors.stream()
+                    .filter(convoy -> convoy.donor.polityId == target.polityId && !shipments.busy(convoy.donor))
+                    .sorted(Comparator.<Convoy>comparingLong(convoy -> SiteSelector.squaredDistance(
+                            convoy.donor.x, convoy.donor.z, target.x, target.z))
+                            .thenComparingInt(convoy -> convoy.donor.id)).toList();
+            for (Convoy convoy : candidates) {
+                if (!shipments.canDispatch(sim, convoy.donor, target)) continue;
+                long need = CityGrowth.seedReserve(target.population) - target.food;
+                shipments.dispatch(sim, convoy.donor, target, (int) Math.min(need, convoy.remaining), false);
+                break;
+            }
+        }
+    }
+
+    private static void distributeInstantly(List<DayLedger.Harvest> harvests) {
         if (harvests.size() < 2) {
             return;
         }
@@ -30,8 +73,7 @@ final class GrainRelief {
         List<Convoy> convoys = new ArrayList<>();
         for (var harvest : harvests) {
             City city = harvest.city();
-            // 试玩期收成可能隔几天才入仓。当天无收成时仍可调出仓内超过安全储备的部分。
-            if (hasWallDamage(city) || !physical && harvest.foodBalance() < 0) {
+            if (harvest.foodBalance() < 0) {
                 continue;
             }
             long spare = (long) city.food - (long) city.population * reserveDays(harvest);
@@ -55,16 +97,11 @@ final class GrainRelief {
         // 优先帮当地收支可维持播种的城补种粮，这一组里受损城优先。
         // 两轮合计每城至多领两天口粮。
         requests.sort(Comparator.comparing((DayLedger.Harvest h) -> h.foodBalance() < 0)
-                .thenComparing(h -> !hasWallDamage(h.city()))
                 .thenComparingDouble(h -> h.city().food / (double) h.city().population)
                 .thenComparingInt(h -> h.city().id));
         for (var request : requests) {
             supply(request, CityGrowth.seedReserve(request.city().population), convoys);
         }
-    }
-
-    static boolean hasWallDamage(City city) {
-        return city.walls < SimRules.wallsForTier(city.tier);
     }
 
     static int reserveDays(DayLedger.Harvest harvest) {

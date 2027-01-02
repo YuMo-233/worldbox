@@ -191,8 +191,7 @@ public final class TerritoryArtLayer {
             if (groundY < 0) {
                 groundY = TerritoryClaim.FALLBACK_Y;
             }
-            // 城的视觉半径取城墙半径（近景看到的就是这道墙围出来的城）
-            double worldRadius = CityPlots.wallRadius(city.tier());
+            double worldRadius = CityPlots.buildRadius(city.tier());
             TerritoryBeam.CityBeam beam = TerritoryBeam.cityBeam(camera, city.id(), city.x(), city.z(),
                     groundY, worldRadius, snapshot.polityColor(city.polityId()));
             if (beam != null) {

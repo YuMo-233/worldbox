@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.UUID;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.CreatureEntity;
@@ -19,6 +20,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.WaterAnimal;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -56,6 +58,11 @@ public final class IndividualSelection {
     private static ScreenRay.Hit distantPoint;
     private static boolean distantWolf;
     private static long nextLookupTick;
+    private static Vec3 lastResidentPosition;
+    private static Vec3 cameraPosition;
+    private static double followOffsetX;
+    private static double followOffsetZ;
+    private static boolean residentDead;
 
     private IndividualSelection() {}
 
@@ -81,6 +88,23 @@ public final class IndividualSelection {
 
     static LivingEntity liveEntity() { return live; }
     static ScreenRay.Hit distantPoint() { return distantPoint; }
+    static Vec3 lastResidentPosition() { return lastResidentPosition; }
+    static boolean residentDead() { return residentDead; }
+    static boolean followingResident() { return cameraPosition != null; }
+
+    static boolean mayFollowResident() {
+        return residentId() > 0 && !residentDead && details != null && details.available();
+    }
+
+    static void toggleResidentFollow(Minecraft client) {
+        if (followingResident()) {
+            cameraPosition = null;
+        } else if (mayFollowResident() && client.player != null && lastResidentPosition != null) {
+            cameraPosition = client.player.position();
+            followOffsetX = cameraPosition.x - lastResidentPosition.x;
+            followOffsetZ = cameraPosition.z - lastResidentPosition.z;
+        }
+    }
     static int residentId() {
         return identity != null && identity.kind() == Kind.RESIDENT ? identity.number() : 0;
     }
@@ -125,20 +149,22 @@ public final class IndividualSelection {
     }
 
     static void select(ClientLevel clientLevel, LivingEntity entity) {
-        distantPoint = null;
+        clear();
         level = clientLevel;
         identity = Identity.of(entity);
         live = entity;
         details = read(entity);
+        rememberPosition(entity);
         nextLookupTick = 0L;
     }
 
     static void select(ClientLevel clientLevel, SimSnapshot.ResidentInfo resident, SimSnapshot snapshot) {
-        distantPoint = null;
+        clear();
         level = clientLevel;
         identity = new Identity(Kind.RESIDENT, resident.id(), null);
         live = null;
         details = residentDetails(resident, snapshot);
+        rememberPosition(resident);
         nextLookupTick = 0L;
     }
 
@@ -162,18 +188,24 @@ public final class IndividualSelection {
         live = null;
         details = null;
         distantPoint = null;
+        lastResidentPosition = null;
+        cameraPosition = null;
+        residentDead = false;
     }
 
     @SubscribeEvent
     public static void onTick(ClientTickEvent.Post event) {
         if (details == null) return;
-        if (Minecraft.getInstance().level != level) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level != level) {
             clear();
             return;
         }
         if (identity == null) return;
+        if (residentId() > 0 && CivicInspectionClient.death(details.cityId(), residentId()) != null) markDeath();
+        if (residentDead) return;
         if (live != null && dead(live)) {
-            clear();
+            markDeath();
             return;
         }
         if (live != null && live.isRemoved()) loseContact();
@@ -185,6 +217,7 @@ public final class IndividualSelection {
                     for (var member : snapshot.residents()) {
                         if (member.id() != identity.number()) continue;
                         details = residentDetails(member, snapshot);
+                        rememberPosition(member);
                         break;
                     }
                 }
@@ -206,16 +239,60 @@ public final class IndividualSelection {
             }
         }
         if (live != null) {
-            if (dead(live)) clear();
-            else details = read(live);
+            if (dead(live)) {
+                markDeath();
+                return;
+            }
+            details = read(live);
+            rememberPosition(live);
         }
+        updateFollow(client);
     }
 
     @SubscribeEvent
     public static void onLeave(EntityLeaveLevelEvent event) {
         if (live == null || event.getLevel() != level || event.getEntity() != live) return;
-        if (dead(live)) clear();
+        if (dead(live)) markDeath();
         else loseContact();
+    }
+
+    private static void markDeath() {
+        if (residentId() <= 0) {
+            clear();
+            return;
+        }
+        residentDead = true;
+        cameraPosition = null;
+        loseContact();
+    }
+
+    private static void rememberPosition(LivingEntity entity) {
+        if (residentId() > 0) lastResidentPosition = entity.position().add(0, entity.getBbHeight() * 0.85, 0);
+    }
+
+    private static void rememberPosition(SimSnapshot.ResidentInfo resident) {
+        int y = FarTerrainClient.surfaceYAt((int) Math.floor(resident.x()), (int) Math.floor(resident.z()));
+        lastResidentPosition = new Vec3(resident.x(), Math.max(y, FarTerrainClient.seaLevel()) + 1, resident.z());
+    }
+
+    private static void updateFollow(Minecraft client) {
+        var player = client.player;
+        if (cameraPosition == null || player == null) return;
+        double panX = player.getX() - cameraPosition.x;
+        double panZ = player.getZ() - cameraPosition.z;
+        if (panX * panX + panZ * panZ > 0.04) {
+            cameraPosition = null;
+            return;
+        }
+        if (!details.available() || lastResidentPosition == null || client.screen != null || client.isPaused()) return;
+        double dx = lastResidentPosition.x + followOffsetX - player.getX();
+        double dz = lastResidentPosition.z + followOffsetZ - player.getZ();
+        double length = Math.hypot(dx, dz);
+        if (length > 0.01) {
+            double step = Math.min(1, 1.5 / length);
+            player.setPos(player.getX() + dx * step, player.getY(), player.getZ() + dz * step);
+        }
+        cameraPosition = player.position();
     }
 
     static boolean confirmedDead(boolean deadOrDying, Entity.RemovalReason reason) {

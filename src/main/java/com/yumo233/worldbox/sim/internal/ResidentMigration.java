@@ -19,7 +19,7 @@ final class ResidentMigration {
     private static final int CITY_DAILY_LIMIT = 3;
     private static final int WORLD_DAILY_LIMIT = 24;
     private static final int FAMINE_STRESS_DAYS = 4;
-    private static final int RESIDENTS_PER_HOUSE = 30;
+    private static final int RESIDENTS_PER_HOUSE = com.yumo233.worldbox.sim.HousingCapacity.PER_HOME;
 
     private ResidentMigration() {}
 
@@ -119,10 +119,6 @@ final class ResidentMigration {
     }
 
     static boolean disasterDamage(SandboxSim sim, City city) {
-        // 涝损已经记在城墙中，正在燃烧的城可由现有地表探针识别。
-        if (GrainRelief.hasWallDamage(city)) {
-            return true;
-        }
         SimHazardRules.Kind hazard = sim.hazard.settlementHazard(city.x, city.z);
         return hazard == SimHazardRules.Kind.FIRE || hazard == SimHazardRules.Kind.LAVA;
     }

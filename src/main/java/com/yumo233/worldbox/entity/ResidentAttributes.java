@@ -1,6 +1,9 @@
 package com.yumo233.worldbox.entity;
 
+import com.yumo233.worldbox.WorldBoxMod;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
@@ -19,8 +22,20 @@ import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
  * 模拟层的血量分级是 B4 的事，不在这层做。</p>
  */
 public final class ResidentAttributes {
+    private static final AttributeModifier GUARD_TRAINING = new AttributeModifier(
+            ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "guard_training"),
+            1.0, AttributeModifier.Operation.ADD_VALUE);
 
     private ResidentAttributes() {}
+
+    static void updateGuardTraining(AbstractResident resident, boolean serving) {
+        var damage = resident.getAttribute(Attributes.ATTACK_DAMAGE);
+        if (serving) {
+            if (!damage.hasModifier(GUARD_TRAINING.id())) damage.addTransientModifier(GUARD_TRAINING);
+        } else {
+            damage.removeModifier(GUARD_TRAINING.id());
+        }
+    }
 
     /** 由 {@code WorldBoxMod} 构造器挂到 mod 总线（{@code EntityAttributeCreationEvent}）。 */
     public static void onEntityAttributeCreation(EntityAttributeCreationEvent event) {

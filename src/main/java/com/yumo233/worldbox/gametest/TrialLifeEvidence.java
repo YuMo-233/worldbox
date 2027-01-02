@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.gametest;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -13,6 +14,9 @@ import java.util.TreeMap;
 
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityLayout.FarmSlot;
+import com.yumo233.worldbox.build.HomeImprovement;
 import com.yumo233.worldbox.entity.FoodOrder;
 import com.yumo233.worldbox.game.TrialLobby;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -28,6 +32,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,6 +41,7 @@ import org.slf4j.LoggerFactory;
 final class TrialLifeEvidence {
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
     private static final int FOOD_WINDOW = 12;
+    private static final int STALL_DAYS = 2;
     private static final int SAMPLE_EVERY_TICKS = SimControl.TRIAL_HOUR_TICKS;
     private static final int IDENTITY_EXAMPLES = 3;
     private static final int STOP_REASON_EXAMPLES = 6;
@@ -77,7 +84,41 @@ final class TrialLifeEvidence {
         }
     }
 
-    private record CityDay(CityTrend.Day ledger, long houses) {}
+    private record CityDay(CityTrend.Day ledger, int houses, int buildPlaced, int farmPlaced) {
+        boolean advancedFrom(CityDay previous) {
+            return houses > previous.houses || buildPlaced > previous.buildPlaced || farmPlaced > previous.farmPlaced;
+        }
+    }
+
+    private record FarmSurvey(int placed, boolean expansionPending, String details) {}
+    private record HouseSite(int x, int y, int z) {}
+
+    private static final class ConstructionSurvey {
+        final int centerX;
+        final int centerZ;
+        CityLayout.Plan plan;
+        Set<Long> initialRoads = Set.of();
+        final Set<Long> witnessedRoads = new HashSet<>();
+        final Map<Long, BlockState> pendingRoads = new LinkedHashMap<>();
+        final Set<HouseSite> homes = new HashSet<>();
+        final Map<HomeImprovement.Project, Set<BlockPos>> improvements = new HashMap<>();
+
+        ConstructionSurvey(City city) {
+            centerX = city.x;
+            centerZ = city.z;
+        }
+
+        void follow(CityLayout.Plan next) {
+            if (plan == next) return;
+            var roads = CityBuildGameTest.roadBlocks(next);
+            if (plan == null) initialRoads = Set.copyOf(roads.keySet());
+            plan = next;
+            pendingRoads.clear();
+            pendingRoads.putAll(roads);
+            pendingRoads.keySet().removeAll(witnessedRoads);
+        }
+    }
+
     record Home(int city, long born, int parentA, int parentB) {
         Home(Resident resident) {
             this(resident.cityId, resident.bornDay, resident.parentA, resident.parentB);
@@ -92,6 +133,10 @@ final class TrialLifeEvidence {
     private final Map<Integer, Home> lastHome = new HashMap<>();
     private final Map<Integer, Set<String>> stopReasons = new HashMap<>();
     private final Map<Integer, Integer> peakInTransit = new HashMap<>();
+    private final Map<Integer, Set<FarmSlot>> seenExpansionSites = new HashMap<>();
+    private final Map<Integer, Set<FarmSlot>> seenBuiltExpansions = new HashMap<>();
+    private final Map<Integer, Integer> grainReceipts = new HashMap<>();
+    private final Map<Integer, ConstructionSurvey> construction = new HashMap<>();
     private Set<Integer> seenCancelledJobs = Set.of();
     private final RuntimeRange runRuntime = new RuntimeRange();
     private RuntimeRange dayRuntime = new RuntimeRange();
@@ -149,14 +194,16 @@ final class TrialLifeEvidence {
             dayRuntime.sample(tick, now, chunks, entities, meanMspt);
             runRuntime.sample(tick, now, chunks, entities, meanMspt);
         }
-        sampleWork(sim);
+        sampleWork(server, sim);
     }
 
-    private void sampleWork(SimControl sim) {
+    private void sampleWork(MinecraftServer server, SimControl sim) {
         Map<Integer, Integer> inTransit = new HashMap<>();
         Set<Integer> cancelled = new HashSet<>();
         for (CivicJob job : sim.civic().jobs()) {
-            if (job.owner != polity || job.stage == CivicJob.Stage.DONE) continue;
+            if (job.owner != polity) continue;
+            sampleExpansionDelivery(server, sim, job);
+            if (job.stage == CivicJob.Stage.DONE) continue;
             if (job.stage == CivicJob.Stage.OUTBOUND || job.stage == CivicJob.Stage.RETURNING) {
                 inTransit.merge(job.cityId, 1, Integer::sum);
             }
@@ -170,6 +217,44 @@ final class TrialLifeEvidence {
         }
         inTransit.forEach((cityId, count) -> peakInTransit.merge(cityId, count, Math::max));
         seenCancelledJobs = cancelled;
+    }
+
+    private void sampleExpansionDelivery(MinecraftServer server, SimControl sim, CivicJob job) {
+        if (job.kind != CivicJob.Kind.FARM || !"GRAIN".equals(job.item) || job.delivered <= 0) return;
+        int previous = grainReceipts.getOrDefault(job.id, 0);
+        if (job.delivered <= previous) return;
+        grainReceipts.put(job.id, job.delivered);
+        FarmSlot field = expansionSource(CityBuilder.farmSlotsOf(server, job.cityId), job.sourceBlocks);
+        if (field == null) return;
+        var town = sim.civic().town(job.cityId);
+        LOGGER.info("[trial-life] expansion-delivery seed={} day={} city={} field={} job={} resident={} "
+                        + "automatic={} grainDelta={} jobGrain={} townGrainReceived={} source={}",
+                seed, sim.day(), job.cityId, farmLocation(field), job.id, job.worker > 0 ? job.worker : job.lastWorker,
+                job.automatic, job.delivered - previous, job.delivered, town == null ? "-" : town.grain,
+                Arrays.stream(job.sourceBlocks).mapToObj(pos -> BlockPos.of(pos).toShortString()).toList());
+    }
+
+    static FarmSlot expansionSource(List<FarmSlot> fields, long[] sources) {
+        if (sources.length == 0) return null;
+        for (FarmSlot field : fields) {
+            if (field.index() >= 0) continue;
+            boolean allFromField = true;
+            for (long source : sources) {
+                int x = BlockPos.getX(source);
+                int z = BlockPos.getZ(source);
+                if (BlockPos.getY(source) != field.cropY() || x <= field.minX() || x >= field.maxX()
+                        || z <= field.minZ() || z >= field.maxZ() || z == field.minZ() + field.depth() / 2) {
+                    allFromField = false;
+                    break;
+                }
+            }
+            if (allFromField) return field;
+        }
+        return null;
+    }
+
+    private static String farmLocation(FarmSlot field) {
+        return field.index() + "@" + field.minX() + "," + field.cropY() + "," + field.minZ();
     }
 
     void logPeaks() {
@@ -259,14 +344,30 @@ final class TrialLifeEvidence {
 
     private void sampleCity(MinecraftServer server, ServerLevel sandbox, City city, SimControl sim,
                             BuildGrowth.City report, CityTrend.Day ledger, Set<Integer> residentsToday) {
-        long houses = report == null ? 0 : report.houses().stream()
+        long ledgerHouses = report == null ? 0 : report.houses().stream()
                 .filter(house -> house.total() > 0 && house.placed() >= house.total()).count();
-        cities.computeIfAbsent(city.id, ignored -> new LinkedHashMap<>()).put(day, new CityDay(ledger, houses));
+        int houses = CityBuilder.finishedHomes(server, city.id);
+        sampleConstruction(server, sandbox, city, report, houses);
+        var farms = surveyFarms(server, sandbox, sim, city);
+        var history = cities.computeIfAbsent(city.id, ignored -> new LinkedHashMap<>());
+        var reading = new CityDay(ledger, houses, CityBuilder.placedOf(server, city.id), farms.placed());
+        history.put(day, reading);
+        String work = workProgress(sim, city);
+        String build = buildProgress(server, city, report);
+        String blockers = constructionBlockers(server, sandbox, sim, city, report);
         LOGGER.info("[trial-life] city seed={} day={} id={} population={} stock={} produced={} consumed={} houses={} causes={} "
-                        + "{} {} {}",
+                        + "ledgerHouses={} {} {} blockers={} {}",
                 seed, day, city.id, city.population, city.food, ledger == null ? "-" : ledger.foodProduced(),
                 ledger == null ? "-" : ledger.foodConsumed(), houses, ledger == null ? List.of() : ledger.causes(),
-                farmProgress(server, sandbox, city), buildProgress(server, city, report), workProgress(sim, city));
+                ledgerHouses, farms.details(), build, blockers, work);
+        var yesterday = history.get(day - 1);
+        var before = history.get(day - STALL_DAYS);
+        if ((report == null || report.queued() > 0 || houses == 0 || farms.expansionPending())
+                && yesterday != null && before != null
+                && !reading.advancedFrom(yesterday) && !yesterday.advancedFrom(before)) {
+            LOGGER.info("[trial-life] construction-stall seed={} city={} from={} to={} blockers={} {} {} {}",
+                    seed, city.id, day - STALL_DAYS, day, blockers, build, farms.details(), work);
+        }
         for (Resident resident : sim.residentsOf(city.id)) {
             TrialLifeGameTest.check(residentsToday.add(resident.id) && resident.cityId == city.id,
                     "居民 #" + resident.id + " 名册重复或城市归属不一致");
@@ -292,32 +393,177 @@ final class TrialLifeEvidence {
         }
     }
 
-    private static String farmProgress(MinecraftServer server, ServerLevel sandbox, City city) {
+    private void sampleConstruction(MinecraftServer server, ServerLevel sandbox, City city,
+                                    BuildGrowth.City report, int finishedHomes) {
+        if (sandbox == null) return;
+        var plan = CityBuilder.planOf(server, city.id);
+        if (plan == null) return;
+        var survey = construction.get(city.id);
+        if (survey == null || survey.centerX != city.x || survey.centerZ != city.z) {
+            survey = new ConstructionSurvey(city);
+            construction.put(city.id, survey);
+        }
+        survey.follow(plan);
+        sampleRoads(server, sandbox, city, survey);
+        if (report != null && finishedHomes > 0) sampleHomes(server, sandbox, city, report, survey);
+        for (var project : HomeImprovement.get(server).completed(city.id)) {
+            if (!plan.houses().contains(project.house())) continue;
+            var seen = survey.improvements.computeIfAbsent(project, ignored -> new HashSet<>());
+            List<String> changes = new ArrayList<>();
+            for (var change : project.changes()) {
+                BlockPos pos = change.position();
+                if (!seen.contains(pos) && plan.blocks().get(pos.asLong()) == change.replacement()
+                        && ownedBlockMatches(server, sandbox, pos, change.replacement())) {
+                    seen.add(pos);
+                    changes.add(pos.toShortString() + " " + change.expected() + " -> " + change.replacement());
+                }
+            }
+            if (!changes.isEmpty()) {
+                var home = project.house();
+                LOGGER.info("[trial-life] home-improved seed={} day={} city={} house={},{},{} paidDay={} "
+                                + "woodCost={} stoneCost={} verifiedChanges={}/{} changes={}",
+                        seed, day, city.id, home.minX(), home.floorY(), home.minZ(), project.day(),
+                        project.woodCost(), project.stoneCost(), seen.size(), project.changes().size(), changes);
+            }
+        }
+    }
+
+    private void sampleRoads(MinecraftServer server, ServerLevel sandbox, City city, ConstructionSurvey survey) {
+        int added = 0;
+        int addedBeyondFirstPlan = 0;
+        List<String> firstPlanExamples = new ArrayList<>();
+        List<String> expansionExamples = new ArrayList<>();
+        for (var roads = survey.pendingRoads.entrySet().iterator(); roads.hasNext(); ) {
+            var road = roads.next();
+            long key = road.getKey();
+            BlockPos pos = BlockPos.of(key);
+            if (!ownedBlockMatches(server, sandbox, pos, road.getValue())) continue;
+            survey.witnessedRoads.add(key);
+            roads.remove();
+            added++;
+            boolean expansion = !survey.initialRoads.contains(key);
+            if (expansion) addedBeyondFirstPlan++;
+            var examples = expansion ? expansionExamples : firstPlanExamples;
+            if (examples.size() < IDENTITY_EXAMPLES) examples.add(pos.toShortString());
+        }
+        if (added > 0) {
+            LOGGER.info("[trial-life] road-added seed={} day={} city={} tier={} newRoadBlocks={} "
+                            + "beyondFirstPlan={} firstPlanExamples={} expansionExamples={}",
+                    seed, day, city.id, survey.plan.tier(), added, addedBeyondFirstPlan, firstPlanExamples, expansionExamples);
+        }
+    }
+
+    private void sampleHomes(MinecraftServer server, ServerLevel sandbox, City city, BuildGrowth.City report,
+                             ConstructionSurvey survey) {
+        for (var house : survey.plan.houses()) {
+            var site = new HouseSite(house.minX(), house.floorY(), house.minZ());
+            if (survey.homes.contains(site)) continue;
+            var completed = report.houses().stream().filter(built -> built.minX() == house.minX()
+                    && built.minZ() == house.minZ() && built.floorY() == house.floorY() && built.size() == house.size()
+                    && built.total() > 0 && built.placed() >= built.total()).findFirst().orElse(null);
+            if (completed == null) continue;
+            var door = new BlockPos(house.doorX(), house.floorY() + 1, house.doorZ());
+            var lower = survey.plan.blocks().get(door.asLong());
+            var upper = survey.plan.blocks().get(door.above().asLong());
+            if (lower == null || !(lower.getBlock() instanceof DoorBlock)
+                    || !ownedBlockMatches(server, sandbox, door, lower)
+                    || !ownedBlockMatches(server, sandbox, door.above(), upper)) continue;
+            survey.homes.add(site);
+            LOGGER.info("[trial-life] home-built seed={} day={} city={} foundedDay={} population={} plot={} "
+                            + "site={},{},{} size={} door={} structurePlaced={}/{}",
+                    seed, day, city.id, city.foundedDay, city.population, house.index(), site.x(), site.y(), site.z(),
+                    house.size(), door.toShortString(), completed.placed(), completed.total());
+        }
+    }
+
+    private static boolean ownedBlockMatches(MinecraftServer server, ServerLevel sandbox, BlockPos pos, BlockState planned) {
+        if (planned == null || planned.isAir() || !CityBuilder.ownsBlock(server, pos)) return false;
+        var chunk = sandbox.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+        return chunk != null && chunk.getBlockState(pos).is(planned.getBlock());
+    }
+
+    private FarmSurvey surveyFarms(MinecraftServer server, ServerLevel sandbox, SimControl sim, City city) {
         var fields = CityBuilder.farmSlotsOf(server, city.id);
-        if (fields.isEmpty()) return "farmSlots=0 firstFarm=-";
-        var first = fields.getFirst();
+        int capacity = 0;
         int placed = 0;
         int loaded = 0;
         int planted = 0;
         int mature = 0;
-        for (int x = first.minX() + 1; x < first.maxX(); x++) {
-            for (int z = first.minZ() + 1; z < first.maxZ(); z++) {
-                var pos = new BlockPos(x, first.cropY(), z);
-                if (!CityBuilder.ownsFarmCrop(server, city.id, pos)) continue;
-                placed++;
-                var chunk = sandbox == null ? null : sandbox.getChunkSource().getChunkNow(x >> 4, z >> 4);
-                if (chunk == null) continue;
-                loaded++;
-                var crop = chunk.getBlockState(pos);
-                if (chunk.getBlockState(pos.below()).is(Blocks.FARMLAND) && crop.is(Blocks.WHEAT)) {
-                    planted++;
-                    if (((CropBlock) Blocks.WHEAT).isMaxAge(crop)) mature++;
+        int finishedExpansions = 0;
+        int approved = sim.civic().extraFields(city.id);
+        List<String> expansions = new ArrayList<>();
+        for (var field : fields) {
+            int fieldPlaced = 0;
+            int fieldTilled = 0;
+            int fieldPlanted = 0;
+            capacity += field.cropCapacity();
+            for (int x = field.minX() + 1; x < field.maxX(); x++) {
+                for (int z = field.minZ() + 1; z < field.maxZ(); z++) {
+                    var pos = new BlockPos(x, field.cropY(), z);
+                    if (!CityBuilder.ownsFarmCrop(server, city.id, pos)) continue;
+                    fieldPlaced++;
+                    var chunk = sandbox == null ? null : sandbox.getChunkSource().getChunkNow(x >> 4, z >> 4);
+                    if (chunk == null) continue;
+                    loaded++;
+                    var crop = chunk.getBlockState(pos);
+                    if (!chunk.getBlockState(pos.below()).is(Blocks.FARMLAND)) continue;
+                    fieldTilled++;
+                    if (crop.is(Blocks.WHEAT)) {
+                        fieldPlanted++;
+                        if (((CropBlock) Blocks.WHEAT).isMaxAge(crop)) mature++;
+                    }
+                }
+            }
+            placed += fieldPlaced;
+            planted += fieldPlanted;
+            if (field.index() < 0) {
+                if (fieldPlaced == field.cropCapacity()) finishedExpansions++;
+                expansions.add(farmLocation(field) + " placed=" + fieldPlaced + "/"
+                        + field.cropCapacity() + " farmland=" + fieldTilled + " wheat=" + fieldPlanted);
+                if (seenExpansionSites.computeIfAbsent(city.id, ignored -> new HashSet<>()).add(field)) {
+                    LOGGER.info("[trial-life] expansion-site seed={} day={} city={} field={} approved={} capacity={} water={}",
+                            seed, day, city.id, farmLocation(field), approved, field.cropCapacity(),
+                            field.waterSource().toShortString());
+                }
+                if (fieldTilled == field.cropCapacity()
+                        && seenBuiltExpansions.computeIfAbsent(city.id, ignored -> new HashSet<>()).add(field)) {
+                    LOGGER.info("[trial-life] expansion-built seed={} day={} city={} field={} farmland={} wheat={}",
+                            seed, day, city.id, farmLocation(field), fieldTilled, fieldPlanted);
                 }
             }
         }
-        return "farmSlots=" + fields.size() + " firstFarm=" + first.minX() + "," + first.minZ()
-                + " cropCellsPlaced=" + placed + "/" + first.cropCapacity() + " cropCellsLoaded=" + loaded
-                + " wheat=" + planted + " matureWheat=" + mature;
+        return new FarmSurvey(placed, finishedExpansions < approved,
+                "farmSlots=" + fields.size() + " cropCellsPlaced=" + placed + "/" + capacity
+                + " cropCellsLoaded=" + loaded + " wheat=" + planted + " matureWheat=" + mature
+                + " expansionApproved=" + approved + " expansionFinished=" + finishedExpansions
+                + " expansionSites=" + expansions);
+    }
+
+    private static String constructionBlockers(MinecraftServer server, ServerLevel sandbox, SimControl sim,
+                                               City city, BuildGrowth.City report) {
+        if (report == null) return "awaiting-site";
+        if (report.queued() == 0) return "queue-empty";
+        List<String> observed = new ArrayList<>();
+        var demand = CityBuilder.materialDemand(server, city.id);
+        if (city.wood < demand.wood()) observed.add("wood-shortage");
+        if (city.stone < demand.stone()) observed.add("stone-shortage");
+        var target = CityBuilder.nextConstruction(server, city.id);
+        if (target != null) {
+            var pos = target.pos();
+            if (sim.civic().reserved(pos.getX(), pos.getZ())) observed.add("target-column-reserved");
+            if (sandbox != null && !constructionChunksLoaded(sandbox, pos)) observed.add("target-area-chunks-unloaded");
+        }
+        if (observed.isEmpty()) observed.add("unidentified");
+        return observed + " target=" + (target == null ? "-" : target.pos().toShortString());
+    }
+
+    private static boolean constructionChunksLoaded(ServerLevel sandbox, BlockPos pos) {
+        var chunks = sandbox.getChunkSource();
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        return chunks.getChunkNow(x, z) != null && chunks.getChunkNow(x - 1, z) != null
+                && chunks.getChunkNow(x + 1, z) != null && chunks.getChunkNow(x, z - 1) != null
+                && chunks.getChunkNow(x, z + 1) != null;
     }
 
     private static String buildProgress(MinecraftServer server, City city, BuildGrowth.City report) {
@@ -364,8 +610,8 @@ final class TrialLifeEvidence {
         if (splitDay < 0 || day < splitDay + followupDays) return false;
 
         List<String> failures = new ArrayList<>();
-        assessCity(capital, failures);
-        assessCity(secondCity, failures);
+        assessCity(capital, followupDays, failures);
+        assessCity(secondCity, followupDays, failures);
         if (population <= initialPopulation) failures.add("全国人口未超过 " + initialPopulation);
         if (births == 0) failures.add("未查到有双亲的出生居民");
         if (moves == 0) failures.add("未查到保留原有编号的迁居居民");
@@ -390,10 +636,16 @@ final class TrialLifeEvidence {
         }
     }
 
-    private void assessCity(int cityId, List<String> failures) {
+    private void assessCity(int cityId, int followupDays, List<String> failures) {
         var history = cities.getOrDefault(cityId, Map.of());
         var current = history.get(day);
         if (current == null || current.houses() == 0) failures.add("城 #" + cityId + " 日终没有完工住宅");
+        for (long date = splitDay + 1; date <= splitDay + followupDays; date++) {
+            if (!history.containsKey(date)) {
+                failures.add("城 #" + cityId + " 在分城后第 " + (date - splitDay) + " 天缺席");
+                break;
+            }
+        }
         boolean harvest = history.values().stream().anyMatch(reading -> reading.ledger() != null
                 && reading.ledger().causes().contains(CityTrend.Cause.CROP_HARVEST));
         boolean completeLedger = true;
@@ -413,8 +665,8 @@ final class TrialLifeEvidence {
         if (!completeLedger || produced < consumed) {
             failures.add("城 #" + cityId + " 最后 12 天自产 " + produced + " 耗粮 " + consumed + "，完整账目 " + completeLedger);
         }
-        LOGGER.info("[trial-life] window seed={} city={} end={} produced={} consumed={} harvest={} complete={}",
-                seed, cityId, day, produced, consumed, harvest, completeLedger);
+        LOGGER.info("[trial-life] window seed={} city={} start={} end={} produced={} consumed={} harvest={} complete={}",
+                seed, cityId, day - FOOD_WINDOW + 1, day, produced, consumed, harvest, completeLedger);
     }
 
     static void skipped(long seed) {

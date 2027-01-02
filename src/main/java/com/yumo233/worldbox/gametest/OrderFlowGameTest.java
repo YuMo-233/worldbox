@@ -191,9 +191,8 @@ public class OrderFlowGameTest {
         int home = sim.foundCityForce(me, 60, 60, 100, "王城");
         int northeast = sim.foundCityForce(enemy, 140, 40, 100, "北边那座");
         int southeast = sim.foundCityForce(enemy, 140, 140, 100, "东城");
-        // 新落的城没兵没墙；这里给东南那座一点守军和 2 级墙（要 140 兵才稳），王城放 400 兵可抽
+        // 固定东南城驻军和王城的出征兵力，让用例聚焦目标定位、确认和行军。
         sim.city(southeast).troops = 120;
-        sim.city(southeast).walls = 2;
         sim.city(home).troops = 400;
         int army = sim.spawnArmy(home, 400);
 

@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.build.CityBuilder;
-import com.yumo233.worldbox.build.CityLayout.FarmSlot;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CivicArea;
 import com.yumo233.worldbox.sim.CivicBook;
@@ -16,6 +15,7 @@ import com.yumo233.worldbox.sim.CivicFood;
 import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.CivicStrategy;
 import com.yumo233.worldbox.sim.CivicStrategy.Action;
+import com.yumo233.worldbox.sim.PhysicalTownProduction;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -97,12 +97,12 @@ public final class CivicPlanner {
         boolean firstSeasons = town.grain == 0 || day - city.foundedDay < 2L * CivicWork.turnoverDays();
         boolean seasonAtRisk = firstSeasons && CivicFood.reserveUntil(city.food, need, trialTime,
                 CivicWork.turnoverDays() * SimControl.TRIAL_DAY_TICKS, deliveries) < need;
-        int researchOrePairs = sim instanceof SandboxSim sandbox
-                ? CivicStrategy.researchOrePairs(city.tech, sandbox.techFoodThreshold(), city.diamond) : 0;
+        int orePairs = sim instanceof SandboxSim sandbox
+                ? PhysicalTownProduction.targetOrePairs(city, sandbox.techFoodThreshold(), sim.manpowerDebtOf(city.id)) : 0;
         var demand = CityBuilder.materialDemand(level.getServer(), city.id);
         var goals = new CivicStrategy.Goals(city.food, need, incoming, town.conserve || seasonAtRisk,
                 town.relief, town.industry, city.wood < demand.wood(), city.stone < demand.stone(),
-                city.coal, city.iron, researchOrePairs);
+                city.coal, city.iron, orePairs);
         boolean harvesting = farms.stream().anyMatch(job -> job.hasCargo() || job.assigned()
                 && (job.stage == CivicJob.Stage.OUTBOUND || job.stage == CivicJob.Stage.WORKING)
                 && ResidentWorksites.canHarvest(level, new BlockPos(job.x, job.y, job.z)));
@@ -116,6 +116,9 @@ public final class CivicPlanner {
         var fields = CityBuilder.farmSlotsOf(level.getServer(), city.id);
         if (!fields.isEmpty() && farms.size() < goals.farmLimit()) {
             for (Action action : EnumSet.of(Action.HARVEST, Action.SOW)) {
+                // 补种必须等人到场才能推进，重复登记同一片空田会挤掉随后成熟的收割单。
+                if (action == Action.SOW && farms.stream().anyMatch(job -> !job.assigned()
+                        && Action.SOW.name().equals(job.preferred))) continue;
                 if (!attempts.ready(action, hour) || farms.stream().anyMatch(job -> !job.assigned()
                         && job.stage == CivicJob.Stage.QUEUED && action.name().equals(job.preferred))) continue;
                 CivicJob site = probe(city, area, CivicJob.Kind.FARM, action.name());
@@ -126,13 +129,15 @@ public final class CivicPlanner {
         if (!town.stopHunt && !FoodOrder.hunting(sim, city)) {
             available.add(Action.HUNT);
         }
-        int plannedCrops = fields.stream().mapToInt(FarmSlot::cropCapacity).sum();
         long plannedExtensions = fields.stream().filter(field -> field.index() < 0).count();
-        // 农田产能按完整周转估算，并给缺水、缺光和绕路留下余量。
-        double delivered = CivicWork.averageDailyDeliveredYield(plannedCrops);
-        if (town.fields < 3 && plannedExtensions == town.fields
-                && (fields.isEmpty() || delivered < 1.25 * need)) {
-            available.add(Action.EXPAND);
+        if (attempts.ready(Action.EXPAND, hour) && town.fields < CivicBook.MAX_EXTRA_FIELDS
+                && plannedExtensions == town.fields) {
+            var crops = FarmProduction.effectiveCropCount(level, city, fields);
+            if (crops.isPresent()) {
+                double delivered = CivicWork.averageDailyDeliveredYield(crops.getAsInt())
+                        * FarmProduction.yieldMultiplier(FarmProduction.researched(sim, city));
+                if (goals.needsExpansion(delivered)) available.add(Action.EXPAND);
+            }
         }
         if (!town.stopWood && jobs.stream().noneMatch(job -> job.kind == CivicJob.Kind.WOOD)) {
             available.add(Action.WOOD);

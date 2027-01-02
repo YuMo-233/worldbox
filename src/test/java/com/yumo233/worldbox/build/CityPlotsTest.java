@@ -12,10 +12,12 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.plan.CityPlanner;
+
 /**
  * M3b 的纯几何门禁：宅基地表、垫平平台、附属建筑、农田槽、施工顺序。
  *
- * <p>全部不碰 Minecraft——{@link CityPlots} 只依赖 {@link com.yumo233.worldbox.sim.SimRules#mix}，
+ * <p>{@link CityPlots} 和 {@link CityPlanner} 均无 Minecraft 类型，
  * 所以能当普通 JUnit 跑。需要真世界的门禁（拆除真执行、平台落地、不掉帧）在
  * {@code gametest/CityM3bGameTest} 里。</p>
  */
@@ -64,7 +66,7 @@ class CityPlotsTest {
         }
     }
 
-    /** 填槽数随人口单调不减，且在 [3, HOUSE_CAP] 里。 */
+    /** 填槽数随人口单调不减，且在 [1, HOUSE_CAP] 里。 */
     @Test
     void filledPlotsIsMonotonic() {
         for (int tier = 1; tier <= 4; tier++) {
@@ -72,15 +74,45 @@ class CityPlotsTest {
             for (int pop = 0; pop <= 3000; pop += 7) {
                 int filled = CityPlots.filledPlots(tier, pop);
                 assertTrue(filled >= prev, "tier" + tier + " pop" + pop + " 填槽数回退了");
-                assertTrue(filled >= 3 && filled <= CityPlots.HOUSE_CAP[tier], "填槽数越界：" + filled);
+                assertTrue(filled >= 1 && filled <= CityPlots.HOUSE_CAP[tier], "填槽数越界：" + filled);
                 prev = filled;
             }
         }
     }
 
+    @Test
+    void housingDemandKeepsOneSpareHomeWithinEachTierCap() {
+        int[] caps = {0, 12, 32, 112, 160};
+        for (int tier = 1; tier <= 4; tier++) {
+            assertEquals(1, CityPlots.filledPlots(tier, 0));
+            assertEquals(2, CityPlots.filledPlots(tier, 8));
+            assertEquals(3, CityPlots.filledPlots(tier, 9));
+            assertEquals(caps[tier], CityPlots.filledPlots(tier, Integer.MAX_VALUE));
+        }
+    }
+
+    @Test
+    void raisingTierPreservesPlannedDoorSites() {
+        for (int tier = 1; tier < 4; tier++) {
+            var before = CityPlots.plots(0x51EDL, 1, tier, CX, CZ);
+            var after = CityPlots.plots(0x51EDL, 1, tier + 1, CX, CZ);
+            assertEquals(before, after.subList(0, before.size()), "升档后保留已有的临街住宅");
+        }
+    }
+
+    @Test
+    void platformExpansionKeepsOriginalElevation() {
+        CityPlots.Height terrain = (x, z) -> 90 + Math.max(Math.abs(x - CX), Math.abs(z - CZ)) / 3;
+        var before = CityPlots.platform(3, CX, CZ, terrain, SEA, 24);
+        var after = CityPlots.platform(3, CX, CZ, terrain, SEA, 56);
+        assertTrue(after.size() > before.size());
+        assertEquals(before.baseY(), after.baseY());
+        assertEquals(before.deltaAt(CX + 24, CZ), after.deltaAt(CX + 24, CZ));
+    }
+
     // ---------------------------------------------------------------- M3b-2 零重叠
 
-    /** M3b-2：tier4 三十二个宅基地两两不相交（含 1 格巷），也不撞广场和王宫。 */
+    /** M3b-2：各档宅基地之间留一格巷，避开广场和王宫。 */
     @Test
     void plotsNeverOverlap() {
         for (int tier = 1; tier <= 4; tier++) {
@@ -118,17 +150,22 @@ class CityPlotsTest {
         }
     }
 
-    /** 槽位编号 0..N-1 且顺序离中心由近到远（同环按极角）。 */
+    /** 槽位编号连续，并按实际占地外缘距离由近到远。 */
     @Test
     void plotsAreOrderedByDistance() {
         for (int tier = 2; tier <= 4; tier++) {
-            List<CityPlots.PlotSpec> plots = CityPlots.plots(0xD37L, 7, tier, CX, CZ);
+            var plan = CityPlanner.plan(0xD37L, 7, CX, CZ, tier, 0, CityPlots.HOUSE_CAP[tier],
+                    CityPlots.plannerSpec(tier), null);
             int prevRing = -1;
-            for (int i = 0; i < plots.size(); i++) {
-                CityPlots.PlotSpec p = plots.get(i);
-                assertEquals(i, p.index(), "槽位编号必须是下标");
-                int ring = Math.max(Math.abs(p.minX() - CX), Math.abs(p.minZ() - CZ));
-                assertTrue(ring >= prevRing, "槽位顺序必须由近到远");
+            for (int i = 0; i < plan.buildings().size(); i++) {
+                var building = plan.buildings().get(i);
+                var lot = plan.lots().get(i);
+                assertEquals(i, building.index(), "槽位编号必须是下标");
+                int houseReach = Math.max(Math.max(Math.abs(building.minX() - CX), Math.abs(building.maxX() - CX)),
+                        Math.max(Math.abs(building.minZ() - CZ), Math.abs(building.maxZ() - CZ)));
+                int roadReach = Math.max(Math.abs(lot.roadX() - CX), Math.abs(lot.roadZ() - CZ));
+                int ring = Math.max(houseReach, roadReach);
+                assertTrue(ring >= prevRing, "槽位及门前道路必须由近到远收录");
                 prevRing = ring;
             }
         }
@@ -166,7 +203,7 @@ class CityPlotsTest {
             assertEquals(2 * r + 1, gentle.size(), "平台范围应是半径为 platformRadius 的方形");
             assertEquals(CX - r, gentle.minX(), "平台西边界");
             assertEquals(CZ - r, gentle.minZ(), "平台北边界");
-            assertEquals(CityPlots.wallRadius(tier) + CityPlots.FARM_GAP + 6, r, "平台半径口径");
+            assertEquals(CityPlots.buildRadius(tier) + CityPlots.FARM_GAP + 6, r, "平台半径口径");
 
             int inside = 0;
             int offMedian = 0;
@@ -271,7 +308,7 @@ class CityPlotsTest {
                 int far = Math.max(farX, farZ);
                 assertTrue(far <= r, "tier" + tier + " 农田 " + slot.index() + " 外缘 " + far + " 超出平台 " + r);
             }
-            assertTrue(CityPlots.wallRadius(tier) < r, "城墙也要在平台内");
+            assertTrue(CityPlots.buildRadius(tier) < r, "用地范围应在平台内");
         }
     }
 
@@ -418,11 +455,11 @@ class CityPlotsTest {
             assertEquals(CityPlots.FARM_SLOTS[tier], slots.size(), "tier" + tier + " 农田槽数");
             assertEquals(slots, CityPlots.farmSlots(tier, CX, CZ), "农田槽必须可复现");
 
-            int outer = CityPlots.wallRadius(tier);
+            int outer = CityPlots.buildRadius(tier);
             for (CityPlots.FarmSlot s : slots) {
                 int dcx = Math.abs(s.minX() + s.width() / 2 - CX);
                 int dcz = Math.abs(s.minZ() + s.depth() / 2 - CZ);
-                assertTrue(Math.max(dcx, dcz) > outer, "农田必须永远在城墙外");
+                assertTrue(Math.max(dcx, dcz) > outer, "旧版固定农田槽应在住宅用地外");
             }
         }
         assertTrue(CityPlots.planted(100, 300), "粮食够就该种");

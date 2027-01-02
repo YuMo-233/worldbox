@@ -50,6 +50,7 @@ public final class DiplomacyOffice {
     /** 全部信件，插入序 = id 升序（确定性）。收件箱 / 发件箱都是这张表的过滤视图。 */
     private final List<DiplomacyMail> mails = new ArrayList<>();
     private final DiplomaticMemory history = new DiplomaticMemory();
+    final GrainShipments grainShipments = new GrainShipments();
 
     private long nextMailId = 1L;
 
@@ -1194,7 +1195,8 @@ public final class DiplomacyOffice {
             sim.emit(SimEventKind.VASSAL_INDEPENDENCE_WARNED, vassal.id, overlord.id,
                     SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_VASSAL_INDEPENDENCE_WARNED,
                     vassal.name, overlord.name);
-            announce("🕊 " + vassal.name + " 战事未平，" + pressure.description
+            String warPrefix = pressure == VassalIndependence.Pressure.GOVERNANCE ? " " : " 战事未平，";
+            announce("🕊 " + vassal.name + warPrefix + pressure.description
                     + "，向 " + overlord.name + " 请求和平独立");
         }
     }
@@ -1444,7 +1446,7 @@ public final class DiplomacyOffice {
         for (Polity recipient : sim.state.polities.values()) {
             City target = capitalOf(sim, recipient);
             if (target == null || target.polityId != recipient.id || target.food > 0
-                    || physical && sim.relocating(target.id)) {
+                    || physical && (target.population <= 0 || sim.relocating(target.id) || grainShipments.incoming(target))) {
                 continue;
             }
             Relief best = null;
@@ -1459,25 +1461,47 @@ public final class DiplomacyOffice {
                 }
             }
             if (best != null) {
-                best.source().food -= best.food();
-                target.food += best.food();
                 sentToday.add(best.donor().id);
                 sentToday.add(recipient.id);
-                history.remember(DiplomaticMemory.Kind.RELIEF, best.donor().id, recipient.id, sim.day(), best.food());
-                emitMemory(sim, DiplomaticMemory.KEY_RELIEF, best.donor(), recipient, target.x, target.z,
-                        best.donor().name, recipient.name, target.name, best.food());
-                announce("🌾 " + best.donor().name + " 向 " + recipient.name + " 的 " + target.name
-                        + " 送来救济粮 " + best.food() + (best.repayingHelp() ? "，回报旧恩" : ""));
+                if (physical) {
+                    grainShipments.dispatch(sim, best.source(), target, best.food(), best.repayingHelp());
+                } else {
+                    best.source().food -= best.food();
+                    target.food += best.food();
+                    recordRelief(sim, best.donor(), recipient, target, best.food(), best.repayingHelp());
+                }
             }
         }
     }
 
+    boolean canDeliverRelief(SandboxSim sim, GrainShipment shipment) {
+        Polity recipient = sim.polity(shipment.targetPolityId());
+        return recipient != null && allowsRelief(sim, shipment.sourcePolityId(), recipient,
+                memory().between(shipment.sourcePolityId(), recipient.id));
+    }
+
+    void recordReliefArrival(SandboxSim sim, GrainShipment shipment, City target, int delivered) {
+        recordRelief(sim, sim.polity(shipment.sourcePolityId()), sim.polity(shipment.targetPolityId()),
+                target, delivered, shipment.repayingHelp());
+    }
+
+    private void recordRelief(SandboxSim sim, Polity donor, Polity recipient, City target, int food, boolean repay) {
+        history.remember(DiplomaticMemory.Kind.RELIEF, donor.id, recipient.id, sim.day(), food);
+        emitMemory(sim, DiplomaticMemory.KEY_RELIEF, donor, recipient, target.x, target.z,
+                donor.name, recipient.name, target.name, food);
+        announce("🌾 " + donor.name + " 向 " + recipient.name + " 的 " + target.name
+                + " 送来救济粮 " + food + (repay ? "，回报旧恩" : ""));
+    }
+
+    private boolean allowsRelief(SandboxSim sim, int donor, Polity recipient, DiplomaticMemory.Between memory) {
+        Stance stance = sim.stance(donor, recipient.id);
+        return stance != Stance.WAR && stance != Stance.TENSION && !memory.distrusts(sim.day())
+                && (memory.remembersHelpFromOther(sim.day()) || recipient.vassalOf == donor || areAllies(donor, recipient.id));
+    }
+
     private Relief reliefFrom(SandboxSim sim, Polity donor, Polity recipient, City target,
                               DiplomaticMemory.Between memory) {
-        Stance stance = sim.stance(donor.id, recipient.id);
-        boolean repay = memory.remembersHelpFromOther(sim.day());
-        if (stance == Stance.WAR || stance == Stance.TENSION || memory.distrusts(sim.day())
-                || !repay && recipient.vassalOf != donor.id && !areAllies(donor.id, recipient.id)) {
+        if (!allowsRelief(sim, donor.id, recipient, memory)) {
             return null;
         }
         long lastAid = memory.aidSent().day();
@@ -1487,14 +1511,15 @@ public final class DiplomacyOffice {
         City source = capitalOf(sim, donor);
         boolean physical = sim.usesPhysicalFood();
         if (source == null || source.polityId != donor.id
-                || physical && (sim.relocating(source.id) || GrainRelief.hasWallDamage(source))) {
+                || physical && sim.relocating(source.id)) {
             return null;
         }
         int reserveDays = 2 * SimRules.START_FOOD_DAYS;
         if (physical && sim.isAtWar(donor.id)) reserveDays += SimRules.EXPAND_MIN_FOOD_DAYS;
         long spare = (long) source.food - (long) reserveDays * source.population;
         long amount = Math.min(Math.min(spare, source.population), CityGrowth.seedReserve(target.population));
-        return amount > 0 ? new Relief(donor, source, (int) amount, repay) : null;
+        if (amount <= 0 || physical && !grainShipments.canDispatch(sim, source, target)) return null;
+        return new Relief(donor, source, (int) amount, memory.remembersHelpFromOther(sim.day()));
     }
 
     private static boolean betterRelief(Relief option, Relief best) {
@@ -1525,6 +1550,7 @@ public final class DiplomacyOffice {
     public void clear() {
         mails.clear();
         history.clear();
+        grainShipments.clear();
         nextMailId = 1L;
         tickCount = 0L;
         alliances.clear();

@@ -57,6 +57,45 @@ class HomesteadTest {
         assertTrue(team.reason.contains("水边"));
     }
 
+    @Test void autonomousExpansionRespectsTheRealmPauseAndShortensTheCooldown() {
+        sim.setAutonomousRealm(true);
+        home.wood = 20;
+        sim.state.lastExpandDay.put(home.id, sim.day());
+        sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
+
+        sim.state.day += 30;
+        sim.polity(nation).expansionPaused = true;
+        sim.updateExpansion();
+        assertTrue(sim.armies().isEmpty());
+
+        sim.polity(nation).expansionPaused = false;
+        sim.updateExpansion();
+        var team = sim.state.colonyExpeditions.values().iterator().next();
+        assertTrue(team.autonomous);
+        assertTrue(team.reason.contains("开垦新的田地"), team.reason);
+    }
+
+    @Test void autonomousExpeditionReroutesWhenItsFarmlandBecomesUnsuitable() {
+        sim.setAutonomousRealm(true);
+        sim.updateExpansion();
+        var entry = sim.state.colonyExpeditions.entrySet().iterator().next();
+        int armyId = entry.getKey();
+        var team = entry.getValue();
+        int oldX = team.siteX, oldZ = team.siteZ;
+        var members = team.residents.stream().map(resident -> resident.id).toList();
+        sim.setHomesteadCheck((x, z, n) -> x != oldX || z != oldZ);
+
+        for (int i = 0; i < 100 && sim.army(armyId) != null; i++) sim.updateArmies();
+
+        assertNull(sim.army(armyId));
+        assertEquals(2, sim.cities().size());
+        City colony = sim.cities().stream().filter(city -> city.id != home.id).findFirst().orElseThrow();
+        assertTrue(colony.x != oldX || colony.z != oldZ);
+        assertEquals(team.food, colony.food);
+        for (int id : members) assertEquals(colony.id, sim.resident(id).cityId);
+    }
+
     @Test void garrisonInstructionsPreventDeparture() {
         sim.createMission(nation, Mission.Type.GARRISON_FLOOR, home.id, -1, -1, 6);
         sim.updateExpansion();

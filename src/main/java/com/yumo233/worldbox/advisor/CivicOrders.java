@@ -344,7 +344,7 @@ final class CivicOrders {
             case INDUSTRY, RESUME_INDUSTRY -> {
                 var town = book.manage(city);
                 town.industry = true;
-                town.stopOre = false;
+                if (town.stopOre) yield accepted("已启用工业计划。本城停采禁令仍生效，解除停采后才会恢复自动采矿。");
                 yield accepted(city.name + "会持续安排煤铁开采，粮食紧张时先保口粮。");
             }
             case STOP_INDUSTRY -> {
@@ -357,10 +357,7 @@ final class CivicOrders {
                 if (ore) town.stopOre = true; else town.stopWood = true;
                 yield accepted(CivicWork.stop(level, sim, city, ore ? Kind.ORE : Kind.WOOD, false));
             }
-            case STOP_HUNT -> {
-                book.manage(city).stopHunt = true;
-                yield accepted(FoodOrder.recall(sim, city));
-            }
+            case STOP_HUNT -> accepted(FoodOrder.stopHunting(sim, city));
             case HUNT -> accepted(FoodOrder.run(level, sim, city, "hunt"));
             case RELIEF -> CivicWork.requestFoodResult(level, sim, city, true);
             case EXPAND_FIELD -> blocked("扩建农田需要确认，未下令。");

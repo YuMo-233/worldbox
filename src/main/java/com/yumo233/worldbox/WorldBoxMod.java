@@ -169,6 +169,7 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
         NeoForge.EVENT_BUS.register(CityBuilder.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.IntercityWorks.class);
         // GameTest 的 tick 级看门狗（安全网）：GameTest 超时是 tick 口径，server 线程卡在一条 tick 里时
         // 那个超时永远触发不了，只能靠这道墙钟闸把卡死变成秒级失败 + 带线程栈的日志。只在 GameTestServer 上生效
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.gametest.GameTestTickWatchdog.class);
@@ -191,7 +192,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentDeathHandler.class);
         // 野兽实体层（ADR 0024）：每秒扫一次活跃集，生成 / 回收真身、压同屏上限，并把真身摆到模拟坐标上
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.CreatureEntityService.class);
-        // 原版威胁接入（Item 431）：每秒扫一次沙盘，把凋零 / 末影龙 / 敌对怪的攻击回灌给模拟名册
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.TimberRegrowth.class);
+        // 沙盘独立管理自然生成。
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.VanillaThreatService.class);
 
         // Register the item to a creative tab

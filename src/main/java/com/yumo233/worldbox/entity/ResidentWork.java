@@ -12,6 +12,7 @@ import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.internal.ResidentSociety;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -179,7 +180,7 @@ final class ResidentWork {
         if (actionAt == 0) {
             if (job == ResidentJob.COOK && !ResidentWorksites.canCook(level, city, site)) return false;
             worker.gesture(false);
-            actionAt = now + ACTION_WINDUP;
+            actionAt = now + ResidentSociety.workTicks(worker.residentSource(), job, ACTION_WINDUP);
             return true;
         }
         if (now < actionAt) return true;
@@ -236,7 +237,7 @@ final class ResidentWork {
         if (inReach && now >= nextStrike) {
             if (actionAt == 0) {
                 worker.gesture(false);
-                actionAt = now + HUNT_WINDUP;
+                actionAt = now + ResidentSociety.workTicks(worker.residentSource(), job, HUNT_WINDUP);
             } else if (now >= actionAt) {
                 actionAt = 0;
                 nextStrike = now + HUNT_COOLDOWN;

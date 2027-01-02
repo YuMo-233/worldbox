@@ -4,30 +4,30 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.plan.CityPlanner;
+import com.yumo233.worldbox.sim.HousingCapacity;
 
 /**
  * 城市重做（M3b）的纯几何内核：宅基地表、垫平平台、附属建筑、农田槽，以及施工顺序排序。
  *
- * <p>这个类<strong>不引用任何 Minecraft 类型</strong>（只有 {@link SimRules#mix} 这一个纯函数），
+ * <p>这个类<strong>不引用任何 Minecraft 类型</strong>，
  * 所以能被普通 JUnit 直接测。方块怎么落地由 {@link CityLayout} 负责。</p>
  *
  * <p>不变量：同一个 {@code (seed, cityId, tier)} 生成的宅基地表逐格相同，和人口/粮食/地形都无关；
- * 人口只决定「填前几个槽」，槽位顺序固定（按到中心距离升序，再按极角升序）。</p>
+ * 人口只决定「填前几个槽」，槽位顺序固定（按实际占地逐步向外扩展）。</p>
  */
 public final class CityPlots {
 
     public static final int MIN_Y = 1;
     public static final int MAX_Y = 250;
 
-    /** 房子边长下限/上限（按 tier）。Item 297：按人高 1.8 格定标，tier4 收到 5-9 格
-     * （中位 7 约 3.9:1，最宽 9 格 = 5:1），不再是 11-15 格的巨房蚂蚁人（8.3:1）。 */
-    public static final int[] HOUSE_MIN = {0, 3, 4, 5, 5};
-    public static final int[] HOUSE_MAX = {0, 5, 6, 7, 9};
-    /** 每座城的宅基地槽位总数（按 tier）。 */
-    public static final int[] HOUSE_CAP = {0, 6, 8, 20, 32};
-    /** 建成区半径。 */
-    public static final int[] BUILD_RADIUS = {0, 10, 16, 42, 62};
+    /** 统一宅基地尺寸范围，让升档沿用原有门址。 */
+    public static final int[] HOUSE_MIN = {0, 5, 5, 5, 5};
+    public static final int[] HOUSE_MAX = {0, 7, 7, 7, 7};
+    /** 各档宅基地槽位上限。 */
+    public static final int[] HOUSE_CAP = {0, 12, 32, 112, 160};
+    /** 各档规划用地上限，实际道路范围由使用的宅地决定。 */
+    public static final int[] BUILD_RADIUS = {0, 32, 48, 88, 104};
     /** 广场半宽。 */
     public static final int[] PLAZA_HALF = {0, 3, 3, 7, 9};
     /** 农田固定槽位数（按 tier）：tier1 没有田。 */
@@ -35,7 +35,7 @@ public final class CityPlots {
 
     public static final int WALL_RING_GAP = 4;
     public static final int FARM_GAP = 6;
-    /** 平台半径相对城墙外扩的余量：平台要把城墙和农田都包进来（ADR 0007）。 */
+    /** 平台半径在建成区和农田间留出的余量。 */
     public static final int PLATFORM_MARGIN = 6;
     /** 平台外缘做几圈下坡接回原始地形。 */
     public static final int PLATFORM_RAMP_RINGS = 3;
@@ -54,33 +54,29 @@ public final class CityPlots {
         return Math.max(1, Math.min(4, tier));
     }
 
-    /** 人口决定填前几个宅基地槽：3 + 人口/30，夹在 [3, HOUSE_CAP]。单调不减。 */
+    /** 按每栋的居民容量向上取整，再留一栋备用宅地。 */
     public static int filledPlots(int tier, int population) {
         int t = clampTier(tier);
-        int raw = 3 + Math.max(0, population) / 30;
-        return Math.min(HOUSE_CAP[t], Math.max(3, raw));
+        int occupied = Math.ceilDiv(Math.max(0, population), HousingCapacity.PER_HOME);
+        return Math.min(HOUSE_CAP[t], occupied + 1);
     }
 
     public static int buildRadius(int tier) {
         return BUILD_RADIUS[clampTier(tier)];
     }
 
+    /** 旧版查询名，供仍以此查询外围用地的调用者兼容。 */
     public static int wallRadius(int tier) {
-        return buildRadius(tier) + 1;
+        return buildRadius(tier);
     }
 
     public static int wallRingCount(int tier) {
-        return SimRules.wallsForTier(clampTier(tier));
+        return 0;
     }
 
-    /** 房子能摆到的最大切比雪夫半径（城墙内再留 2 格）。 */
+    /** 住宅可使用的最大切比雪夫半径。 */
     public static int innerRadius(int tier) {
-        int t = clampTier(tier);
-        int rings = wallRingCount(t);
-        if (rings == 0) {
-            return buildRadius(t) - 1;
-        }
-        return wallRadius(t) - (rings - 1) * WALL_RING_GAP - 2;
+        return buildRadius(tier);
     }
 
     public static int plazaHalf(int tier) {
@@ -124,96 +120,19 @@ public final class CityPlots {
         int groundY(int x, int z);
     }
 
-    /**
-     * 生成固定宅基地表：只吃 {@code (seed, cityId, tier, 中心)}，和人口/粮食/地形都无关。
-     *
-     * <p>做法：从中心向外一圈圈撒候选点（每圈按极角顺时针），每个点先按 {@link SimRules#mix}
-     * 抽一个边长，放不下就试小一号，再不行就跳过这一点。宅基地之间留 1 格巷，
-     * 并且永远避开广场（含 1 格外扩）和王宫（含 1 格外扩）。</p>
-     */
+    /** 旧版固定宅基地查询，沿用正式规划器的临街落位。 */
     public static List<PlotSpec> plots(long seed, int cityId, int tier, int cx, int cz) {
         int t = clampTier(tier);
-        int cap = HOUSE_CAP[t];
-        int inner = innerRadius(t);
-        int minSide = HOUSE_MIN[t];
-        int maxSide = HOUSE_MAX[t];
-        int span = 2 * inner + 1;
-        boolean[] used = new boolean[span * span];
-
-        int plaza = PLAZA_HALF[t] + 1;
-        blockRect(used, span, inner, cx, cz, cx - plaza, cz - plaza, cx + plaza, cz + plaza);
-        int pw = palaceHalfWidth(t);
-        int pd = palaceHalfDepth(t);
-        if (pw > 0 && pd > 0) {
-            blockRect(used, span, inner, cx, cz, cx - pw - 1, cz - pd - 1, cx + pw + 1, cz + pd + 1);
-        }
-
-        List<PlotSpec> out = new ArrayList<>(cap);
-        int minRing = plaza + 1;
-        for (int ring = minRing; ring <= inner && out.size() < cap; ring++) {
-            int perimeter = 8 * ring;
-            for (int k = 0; k < perimeter && out.size() < cap; k++) {
-                int[] cell = ringCell(ring, k);
-                int x0 = cx + cell[0];
-                int z0 = cz + cell[1];
-                int index = out.size();
-                int spread = maxSide - minSide + 1;
-                int preferred = minSide + (int) Math.floorMod(SimRules.mix(seed, cityId, index, 0x5EED), spread);
-                int size = fit(used, span, inner, cx, cz, x0, z0, preferred, minSide, maxSide);
-                if (size <= 0) {
-                    continue;
-                }
-                int door = (int) Math.floorMod(SimRules.mix(seed, cityId, index, 0xD00D), 4);
-                out.add(new PlotSpec(index, x0, z0, size, door));
-                blockRect(used, span, inner, cx, cz, x0 - 1, z0 - 1, x0 + size, z0 + size);
-            }
-        }
-        return out;
+        return CityPlanner.plan(seed, cityId, cx, cz, t, 0, HOUSE_CAP[t], plannerSpec(t), null)
+                .buildings().stream()
+                .map(b -> new PlotSpec(b.index(), b.minX(), b.minZ(), b.size(), b.facing()))
+                .toList();
     }
 
-    /** 优先用 {@code preferred} 边长，放不下就从大往小试一遍。返回 0 表示这个点放不下。 */
-    private static int fit(boolean[] used, int span, int inner, int cx, int cz,
-                           int x0, int z0, int preferred, int minSide, int maxSide) {
-        if (fits(used, span, inner, cx, cz, x0, z0, preferred)) {
-            return preferred;
-        }
-        for (int s = maxSide; s >= minSide; s--) {
-            if (s != preferred && fits(used, span, inner, cx, cz, x0, z0, s)) {
-                return s;
-            }
-        }
-        return 0;
-    }
-
-    private static boolean fits(boolean[] used, int span, int inner, int cx, int cz, int x0, int z0, int size) {
-        if (!insideRing(x0 - cx, z0 - cz, inner) || !insideRing(x0 + size - 1 - cx, z0 + size - 1 - cz, inner)) {
-            return false;
-        }
-        for (int z = z0; z < z0 + size; z++) {
-            for (int x = x0; x < x0 + size; x++) {
-                if (used[(z - cz + inner) * span + (x - cx + inner)]) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    private static boolean insideRing(int dx, int dz, int inner) {
-        return Math.abs(dx) <= inner && Math.abs(dz) <= inner;
-    }
-
-    private static void blockRect(boolean[] used, int span, int inner, int cx, int cz,
-                                  int minX, int minZ, int maxX, int maxZ) {
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int x = minX; x <= maxX; x++) {
-                int dx = x - cx;
-                int dz = z - cz;
-                if (dx >= -inner && dx <= inner && dz >= -inner && dz <= inner) {
-                    used[(dz + inner) * span + (dx + inner)] = true;
-                }
-            }
-        }
+    public static CityPlanner.Spec plannerSpec(int tier) {
+        int t = clampTier(tier);
+        return new CityPlanner.Spec(HOUSE_MIN[t], HOUSE_MAX[t], plazaHalf(t), innerRadius(t),
+                palaceHalfWidth(t), palaceHalfDepth(t));
     }
 
     /** 切比雪夫半径 {@code ring} 上第 {@code k} 个格子，从正北开始顺时针。 */
@@ -308,12 +227,9 @@ public final class CityPlots {
      */
     public record ColumnPlan(int x, int z, int topY, int fillFromY, boolean ramp, boolean clamped) {}
 
-    /**
-     * 平台半径：把城墙（{@code wallRadius}）和农田（最远外缘 {@code wallRadius + FARM_GAP + 9}）
-     * 都包进来，是方形平台的半边长（ADR 0007 定的 {@code wallRadius + FARM_GAP + 6}）。
-     */
+    /** 平台半径是方形平台的半边长。 */
     public static int platformRadius(int tier) {
-        return wallRadius(tier) + FARM_GAP + PLATFORM_MARGIN;
+        return buildRadius(tier) + FARM_GAP + PLATFORM_MARGIN;
     }
 
     /**
@@ -324,11 +240,20 @@ public final class CityPlots {
      * 最外 {@link #PLATFORM_RAMP_RINGS} 圈是斜坡：按地形落差逐级递减，接到原始地形为止。</p>
      */
     public static PlatformSpec platform(int tier, int cx, int cz, Height terrain, int seaLevel) {
-        int t = clampTier(tier);
-        if (t < 3) {
+        int radius = platformRadius(tier);
+        return platform(tier, cx, cz, terrain, seaLevel, radius, radius);
+    }
+
+    /** 平台随实际用地扩大，标高始终取自固定的中心范围。 */
+    public static PlatformSpec platform(int tier, int cx, int cz, Height terrain, int seaLevel, int usedRadius) {
+        int radius = usedRadius + PLATFORM_MARGIN;
+        return platform(tier, cx, cz, terrain, seaLevel, radius, Math.min(radius, PLATFORM_MARGIN));
+    }
+
+    private static PlatformSpec platform(int tier, int cx, int cz, Height terrain, int seaLevel, int r, int sampleRadius) {
+        if (clampTier(tier) < 3) {
             return null;
         }
-        int r = platformRadius(t);
         int size = 2 * r + 1;
         int minX = cx - r;
         int minZ = cz - r;
@@ -338,9 +263,14 @@ public final class CityPlots {
                 heights[dz * size + dx] = clampGround(terrain.groundY(minX + dx, minZ + dz), seaLevel);
             }
         }
-        int[] sorted = heights.clone();
-        Arrays.sort(sorted);
-        int baseY = sorted[sorted.length / 2];
+        int sampleSize = 2 * sampleRadius + 1;
+        int[] sample = new int[sampleSize * sampleSize];
+        int inset = r - sampleRadius;
+        for (int dz = 0; dz < sampleSize; dz++) {
+            System.arraycopy(heights, (inset + dz) * size + inset, sample, dz * sampleSize, sampleSize);
+        }
+        Arrays.sort(sample);
+        int baseY = sample[sample.length / 2];
 
         int maxRing = Math.max(1, r - PLATFORM_RAMP_RINGS);
         int[][] delta = new int[size][size];
@@ -482,7 +412,7 @@ public final class CityPlots {
         int t = clampTier(tier);
         int count = FARM_SLOTS[t];
         List<FarmSlot> out = new ArrayList<>(count);
-        int outer = wallRadius(t);
+        int outer = buildRadius(t);
         int width = t >= 3 ? 9 : 7;
         int depth = t >= 2 ? 5 : 4;
         for (int i = 0; i < count; i++) {

@@ -165,9 +165,12 @@ public final class CivicMiningGameTest {
                 departure.getY(), departure.getZ() + 0.5);
         var point = new CivicArea("POINT", ore.getX(), ore.getZ(), ore.getX(), ore.getZ());
         int stock = city.iron;
+        var town = sim.civic().manage(city);
+        town.stopOre = true;
         String receipt = CivicWork.request(level, sim, city, Kind.ORE, point, "到标点开采铁矿");
         var job = sim.civic().jobs().iterator().next();
         helper.assertTrue(job.stage == Stage.QUEUED && point.equals(job.area) && receipt.contains("已登记"), receipt);
+        helper.assertTrue(town.stopOre && !job.automatic && receipt.contains("停采禁令仍生效"), "手动采矿必须保留城级停采禁令");
         CivicWork.tick(level, sim);
         helper.assertTrue(job.stage == Stage.OUTBOUND && job.worker == person.id && atTarget(job, ore)
                         && !atFoot(worker, job),

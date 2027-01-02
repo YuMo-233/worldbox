@@ -23,6 +23,6 @@ class RealmMapTest {
         assertEquals(20, RealmMap.site(map, 0, 0).foodGain());
         assertEquals(10, RealmMap.site(map, 0, 8).foodGain());
         assertEquals(0, RealmMap.site(map, 0, 10).foodGain());
-        assertEquals(1, RealmMap.site(map, 0, 0).resources().wallBonus());
+        assertTrue(RealmMap.site(map, 0, 0).resources().hasAbundantWoodland());
     }
 }

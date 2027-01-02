@@ -33,7 +33,7 @@ class WarFeasibilityTest {
             sim.tick();
             Stance stance = sim.stance(attacker, defender);
             assertEquals(Stance.PEACE, stance,
-                    "第 " + sim.day() + " 天不该紧张/宣战：单城最多派 5 兵，打不动 6 兵 1 墙的城（防御 7.8）");
+                    "第 " + sim.day() + " 天不该紧张或宣战：单城最多只有 5 名驻军，无法压过 6 名守兵");
         }
         // 旧判据的纸面兵力差确实成立，证明这条测的是新判据而不是兵力没拉开
         int totalA = liveTroops(sim, attacker);
@@ -43,7 +43,7 @@ class WarFeasibilityTest {
         assertTrue(sim.armies().isEmpty(), "没宣战就不该有军队出门");
     }
 
-    /** 一座 150 人的城（15 兵）打一座 50 人的城（5 兵 1 墙 = 防御 6.5）：打得动 → TENSION → WAR。 */
+    /** 一座 150 人的城（15 名驻军）打一座 50 人的城（5 名守兵）：打得动 → TENSION → WAR。 */
     @Test
     void concentratedForceDeclaresWarWhenItBeatsDefense() {
         SandboxSim sim = world();
@@ -67,13 +67,13 @@ class WarFeasibilityTest {
                 break;
             }
         }
-        assertTrue(sawTension, "15 兵压得住防御 6.5 的城，应当先进 TENSION");
+        assertTrue(sawTension, "15 名驻军留守后仍能打赢 5 名守兵，应当先进 TENSION");
         assertTrue(sawWar, "显式宣战且备战期满应当正式开战");
     }
 
-    /** 290 人的城（29 兵）对 205 人的城（20 兵，2 道墙 → 防御 32）：总兵力比 1.45 过旧线，但城墙加成后打不动。 */
+    /** 290 人的城有 29 名驻军，留守后最多能出动 19 人，压不过 205 人城的守军。 */
     @Test
-    void wallsBlockWarEvenWithTotalTroopEdge() {
+    void homeGarrisonReservePreventsWarDespiteTroopEdge() {
         SandboxSim sim = world();
         int mid = SIZE / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
@@ -85,7 +85,7 @@ class WarFeasibilityTest {
         for (int i = 0; i < 25; i++) {
             sim.tick();
             assertEquals(Stance.PEACE, sim.stance(attacker, defender),
-                    "第 " + sim.day() + " 天不该宣战：目标城 2 道墙把 20 兵抬到 32 防御，29 兵打不动");
+                    "第 " + sim.day() + " 天不该宣战：甲城留守后的兵力不足以攻打乙城");
         }
         int totalA = liveTroops(sim, attacker);
         int totalB = liveTroops(sim, defender);

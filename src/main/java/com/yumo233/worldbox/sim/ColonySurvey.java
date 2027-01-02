@@ -30,5 +30,10 @@ public record ColonySurvey(List<Candidate> candidates, String reason) {
         public Candidate {
             route = List.copyOf(route);
         }
+
+        /** 开拓定额之外的随行粮用于海上来回两程。 */
+        public boolean bySea() {
+            return food > (long) migrants * SimRules.START_FOOD_DAYS;
+        }
     }
 }

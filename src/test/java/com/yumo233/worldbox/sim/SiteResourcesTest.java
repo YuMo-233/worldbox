@@ -52,7 +52,8 @@ class SiteResourcesTest {
         });
 
         assertEquals(100, SiteResources.sample(map, 32, Z).woodlandPercent());
-        assertEquals(1, SiteResources.sample(map, 32, Z).wallBonus());
+        assertTrue(SiteResources.sample(map, 32, Z).hasAbundantWoodland());
+        assertEquals(0, SiteResources.sample(map, 32, Z).wallBonus());
         assertEquals(0, SiteResources.sample(map, 96, Z).woodlandPercent());
         assertEquals(0, SiteResources.sample(map, 160, Z).woodlandPercent());
         assertEquals(100, SiteResources.sample(map, 192, Z).mineralPercent());
@@ -98,8 +99,10 @@ class SiteResourcesTest {
         assertTrue(irrigatedHarvest > ordinaryHarvest);
         assertEquals(plain.food + irrigatedHarvest - ordinaryHarvest, wet.food);
         assertEquals(plain.population, wet.population);
-        assertEquals(plain.walls + 1, forest.walls);
-        assertEquals(SimRules.MAX_WALLS, fortress.walls);
+        assertTrue(terrain.siteResources(forest.x, forest.z).hasAbundantWoodland());
+        assertEquals(0, forest.walls);
+        assertEquals(0, fortress.walls);
+        assertEquals(0, SimRules.wallsForTier(fortress.tier));
         while (sim.day() < 16) {
             sim.tick();
         }
@@ -122,7 +125,8 @@ class SiteResourcesTest {
         City home = foundCity(sim, attacker, 112, 800, "平原城");
         City target = foundCity(sim, defender, 128, 30, "水边林镇");
         sim.tick();
-        assertEquals(SimRules.wallsForTier(target.tier) + 1, target.walls);
+        assertTrue(terrain.siteResources(target.x, target.z).hasAbundantWoodland());
+        assertEquals(0, target.walls);
         assertEquals(SiteResources.NONE, terrain.siteResources(home.x, home.z));
 
         sim.setStance(attacker, defender, Stance.WAR);
@@ -139,7 +143,7 @@ class SiteResourcesTest {
         int consumption = (int) Math.floor(population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
         sim.tick();
         assertEquals(foodBefore + (int) Math.floor(population * perCapita) - consumption, target.food);
-        assertEquals(SimRules.wallsForTier(target.tier) + 1, target.walls);
+        assertEquals(0, target.walls);
     }
 
     private static City foundCity(SandboxSim sim, int polity, int x, int population, String name) {

@@ -219,7 +219,7 @@ final class SimSnapshot implements SimView {
     }
 
     static void evaluateEnding(SandboxSim sim) {
-        if (sim.state.ending != null) return;
+        if (!sim.endingEnabled || sim.state.ending != null) return;
         // 单人沙盘可能从头到尾只有一个王国。对手确实灭亡后，才允许统一胜利。
         SimEvent lastKill = sim.state.polities.size() == 1 ? sim.lastPolityDestroyed() : null;
         if (lastKill != null && !sim.state.polities.containsKey(lastKill.polityId())) {

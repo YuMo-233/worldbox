@@ -25,7 +25,6 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
-import com.yumo233.worldbox.build.CityMaterial;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSites;
@@ -69,7 +68,7 @@ public class M6GameTest {
 
     // ------------------------------------------------------------ M6-4
 
-    /** M6-4：setup three 12345 —— 3 王国 3 城、tier2、两两隔 ≥100 格、城外有城墙方块、城内 ≥100 非空气、脚下没平台。 */
+    /** M6-4：setup three 12345 —— 3 王国 3 城、tier2、两两隔 ≥100 格，各有住宅和道路，脚下没平台。 */
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6a")
     public static void m6_setup_three_builds_three_kingdoms(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -97,12 +96,7 @@ public class M6GameTest {
         if (sites == null) {
             throw new AssertionError("M6-4 按种子 " + THREE_SEED + " 算不出三个落点");
         }
-        // 建城前把三个落点周边的区块预热起来（同步 getChunk + 泵一遍管线）：#297 之后 drain
-        // 不再同步生成区块，冷区块会让 buildUntilSettled 里的 flush 铺 0 格就返回（那时
-        // allCitiesPlanned 已经为真，会直接返回），后面扫城墙落在未加载区块上扫出 0 格——
-        // 本用例偶发失败（「冷区块铺 0 格」家族）的根因，与 #305 的修法同款。
-        // 先把区块拉起来，再读「建城前地面高度」、再调 setup three，让城墙扫描与地面
-        // 对照读到的都是已加载的区块。
+        // 先预热落点区块，保证建城前的地表读数与建城后的路面检查都来自已加载的区块。
         for (int[] site : sites) {
             warmChunksAround(sandbox, params.size(), site[0], site[1]);
         }
@@ -174,8 +168,8 @@ public class M6GameTest {
                 throw new AssertionError("M6-4 城 #" + city.id + " 人口应为按种子算出的 "
                         + expectedPopulations[i] + "，实际 " + city.population);
             }
-            if (city.walls < 1) {
-                throw new AssertionError("M6-4 城 #" + city.id + " 应有墙圈，walls=" + city.walls);
+            if (city.walls != 0) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 应无城墙，walls=" + city.walls);
             }
         }
         // 落点要和计划的一致（确定性）
@@ -204,18 +198,26 @@ public class M6GameTest {
         LOGGER.info("[worldbox-gametest] M6-4 选址：3 城两两间隔 {} 格以上，spacing={}（{} 棋盘）",
                 spacing, spacing, params.size());
 
-        // 扫描前先轮询确认每座城的方块真的落笔了：冷区块时 setup three 里 buildUntilSettled
-        // 的 flush 可能铺 0 格就返回（队列里还扣着格子等区块就绪），直接扫会落在未加载
-        // 区块上得到 0。这里手动泵区块 + tick + flush 把铺完这件事推到位（带轮数 guard）；
-        // 断言判据不变，仍是「扫到城墙方块」。
+        // 预热后继续推进施工，直到住宅和路面真实落地。
         for (City city : cities) {
             waitUntilCityPlaced(server, sandbox, sim, city);
         }
 
-        // 3) 城外有城墙方块、城内 ≥100 非空气、脚下没平台
-        CityMaterial.Palette palette = CityMaterial.of(2);
+        // 3) 检查真实路面、住宅地板、城内采样和未垫平台的地形。
         for (City city : cities) {
-            int wallBlocks = countWallBlocks(sandbox, map, city, palette);
+            CityLayout.Plan plan = CityBuilder.planOf(server, city.id);
+            if (plan == null || !plan.rings().isEmpty() || !plan.cityPlan().wallLoop().isEmpty()) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 应有布局且没有城墙");
+            }
+            long roadBlocks = CityBuildGameTest.roadBlocks(plan).entrySet().stream()
+                    .filter(entry -> CityBuilder.ownsBlock(server, BlockPos.of(entry.getKey())))
+                    .filter(entry -> sandbox.getBlockState(BlockPos.of(entry.getKey())).is(entry.getValue().getBlock()))
+                    .count();
+            long builtHomes = plan.houses().stream().filter(house -> {
+                var pos = new BlockPos(house.centerX(), house.floorY(), house.centerZ());
+                BlockState floor = plan.blocks().get(pos.asLong());
+                return floor != null && !floor.isAir() && sandbox.getBlockState(pos).is(floor.getBlock());
+            }).count();
             int nonAir = 0;
             for (int[] probe : probes(city)) {
                 int x = probe[0];
@@ -228,10 +230,9 @@ public class M6GameTest {
                     nonAir++;
                 }
             }
-            if (wallBlocks < 8) {
-                throw new AssertionError("M6-4 城 #" + city.id + " 周围没扫到城墙方块（"
-                        + palette.wall().getBlock() + " / " + palette.fence().getBlock() + "），"
-                        + "建到一半了吗？铺的格数：" + describe(sim));
+            if (roadBlocks < 8 || builtHomes == 0) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 应实际铺出住宅和路面，住宅地板 "
+                        + builtHomes + " 栋，路面 " + roadBlocks + " 格");
             }
             if (nonAir < 100) {
                 throw new AssertionError("M6-4 城 #" + city.id + " 城内只铺了 " + nonAir
@@ -276,9 +277,9 @@ public class M6GameTest {
                 throw new AssertionError("M6-4 城 #" + city.id + " 脚下像垫了平台：" + checked
                         + " 列里有 " + moved + " 列原始地面高度被改了");
             }
-            LOGGER.info("[worldbox-gametest] M6-4 城 #{}「{}」@{},{} 城墙方块 {} 个，城内非空气 {} 格，"
+            LOGGER.info("[worldbox-gametest] M6-4 城 #{}「{}」@{},{} 路面 {} 格，住宅地板 {} 栋，城内非空气 {} 格，"
                             + "城外抽查 {} 列、地面被改 {} 列", city.id, city.name, city.x, city.z,
-                    wallBlocks, nonAir, checked, moved);
+                    roadBlocks, builtHomes, nonAir, checked, moved);
         }
 
         restoreAutoStart(server);
@@ -625,52 +626,10 @@ public class M6GameTest {
     }
 
     /**
-     * 数城墙方块：沿 {@code CityLayout.wallRadius(2)} 那一圈方框逐格扫，钱一圈墙是
-     * 「圆石基座 1 格 + 木栅栏 2 格」，所以从地面往上扫 5 格，命中圆石/栅栏就算。
-     */
-    private static int countWallBlocks(ServerLevel sandbox, SandboxHeightmap map, City city,
-            CityMaterial.Palette palette) {
-        // Item 372 起城墙是沿路网外缘的曲线环，不再贴着方框半径，改成扫内城之外的整圈环带
-        int inner = CityPlots.innerRadius(2) + 1;
-        int outer = CityPlots.wallRadius(2) + 8;
-        int count = 0;
-        for (int dz = -outer; dz <= outer; dz++) {
-            for (int dx = -outer; dx <= outer; dx++) {
-                int cheb = Math.max(Math.abs(dx), Math.abs(dz));
-                if (cheb < inner || cheb > outer) {
-                    continue;
-                }
-                int x = city.x + dx;
-                int z = city.z + dz;
-                // 墙的基准高度是「整圈地面的最高点」（CityLayout.buildRing 里的 base），
-                // 所以山谷那一侧会比本地地面高不少，竖向留足余量，每格最多算一次。
-                // 整列扫：墙的基准高度取「整圈地面最高点」，山谷那侧可能比本地地面高几十格，
-                // 干脆从上往下整列找，每格最多算一次。
-                boolean hit = false;
-                for (int y = sandbox.getMaxBuildHeight() - 1; y > sandbox.getMinBuildHeight() && !hit; y--) {
-                    BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
-                    if (state.getBlock() == palette.foundation().getBlock()
-                            || state.getBlock() == palette.wall().getBlock()
-                            || state.getBlock() == palette.fence().getBlock()) {
-                        hit = true;
-                    }
-                }
-                if (hit) {
-                    count++;
-                }
-            }
-        }
-        return count;
-    }
-
-    /**
-     * 「如果被垫了平台，会露出马脚」的那一圈列：切比雪夫半径 24~28、8 个方向，
-     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占半径 23 一带）。
-     * tier2 没有平台，这一圈本来就该是纯原始地形。
+     * 对照城外 24~28 格的地表，跳过农田槽；tier2 不应垫平原始地形。
      */
     private static List<int[]> platformRing(int cx, int cz, int boardSize) {
         List<CityPlots.FarmSlot> farms = CityPlots.farmSlots(2, cx, cz);
-        int wallReach = CityPlots.wallRadius(2) + 2;
         List<int[]> out = new ArrayList<>();
         for (int radius = 24; radius <= 28; radius++) {
             for (int i = 0; i < 8; i++) {
@@ -678,9 +637,6 @@ public class M6GameTest {
                 int x = cx + (int) Math.round(Math.cos(angle) * radius);
                 int z = cz + (int) Math.round(Math.sin(angle) * radius);
                 if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
-                    continue;
-                }
-                if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) <= wallReach) {
                     continue;
                 }
                 boolean onFarm = false;
@@ -776,12 +732,8 @@ public class M6GameTest {
 
     // ------------------------------------------------------------ 区块预热（与 #305 / CityPlateGameTest 同款）
 
-    /**
-     * 建城前预热落点周边区块的半径（格）：tier2 城的农田外缘离城中心 wallRadius(2)+FARM_GAP+9 = 32 格，
-     * 而建造器落笔前会确认「本块 + 上下左右四邻区块」都生成好了，再多留一个区块（16 格）余量。
-     * #305 给单城落点用的是 ±32，m6 三城带农田，放宽到 48。
-     */
-    private static final int WARM_RADIUS = CityPlots.wallRadius(2) + CityPlots.FARM_GAP + 9 + 16;
+    /** 预热城的施工范围，并为建造器检查相邻区块多留一个区块。 */
+    private static final int WARM_RADIUS = CityLayout.buildRadius(2) + CityPlots.FARM_GAP + 9 + 16;
 
     /**
      * 预热落点周边的区块（同步 getChunk，再泵一遍区块管线）。#297 之后 drain 不再同步生成区块，
@@ -814,9 +766,7 @@ public class M6GameTest {
     /**
      * 等这座城的方块真正落笔：泵区块 + tick + flush 轮询，直到 placed+overlapped ≥ 计划格数
      * （与 CityPlateGameTest 建城后的循环同款）。冷区块时 buildUntilSettled 里的 flush 会铺 0 格
-     * 就返回，格子要等管线生成区块后才落笔；这里手动把这件事推到位，带轮数 guard 防死循环；
-     * 一格没铺时让出 1ms 时间片给区块工作线程，仍等不到就放弃，交给后面的城墙扫描断言判
-     * （断言判据不变）。
+     * 就返回，格子要等管线生成区块后才落笔；泵送管线后由住宅和道路断言验证实际结果。
      */
     private static void waitUntilCityPlaced(MinecraftServer server, ServerLevel sandbox,
             SimControl sim, City city) {

@@ -159,14 +159,14 @@ public final class MapLayerOverlay {
     }
 
     /**
-     * 战略价值：人口 / 4 + 档位 × 10 + 城墙 × 5。
+     * 战略价值：人口 / 4 + 档位 × 10。
      *
      * <p>和服务端 {@code StrategicAlertScanner} 同一个口径 —— 客户端只是<b>照着同一把尺子
      * 把据点排个序</b>，不参与服务端那条急报的判定（判定在服务端，客户端只呈现），
      * 两边数值对不上会一眼看出来。</p>
      */
     public static int valueOf(SimSnapshot.CityInfo city) {
-        return city.population() / 4 + city.tier() * 10 + city.walls() * 5;
+        return city.population() / 4 + city.tier() * 10;
     }
 
     /** 档位对应的色块（图例那一个小色块走这个出口）。 */

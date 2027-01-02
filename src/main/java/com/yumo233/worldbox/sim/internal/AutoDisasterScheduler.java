@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord.DisasterProgress;
 
 /**
  * 天灾自动调度器（Item 493）：让灾害随季节 / 概率自己来，而不是只等玩家点指令。
@@ -54,8 +55,9 @@ final class AutoDisasterScheduler {
     private long lastCheckDay = Long.MIN_VALUE;
     /** 每座城上一次受灾的日子，用来落实冷却（同一天反复挨灾没意思）。 */
     private final Map<Integer, Long> lastHitDayByCity = new LinkedHashMap<>();
-    /** 每个日历年已经出了几次灾，用来落实「一年最多几场」。 */
-    private final Map<Long, Integer> triggeredByYear = new LinkedHashMap<>();
+    /** 最近一次调度所属的日历年及该年已调度的灾害数。 */
+    private long triggeredYear = -1L;
+    private int triggeredCount;
     /** 排好、等着服务器侧落地的天灾。 */
     private final List<AutoDisaster> pending = new ArrayList<>();
 
@@ -73,8 +75,32 @@ final class AutoDisasterScheduler {
     void reset() {
         lastCheckDay = Long.MIN_VALUE;
         lastHitDayByCity.clear();
-        triggeredByYear.clear();
+        triggeredYear = -1L;
+        triggeredCount = 0;
         pending.clear();
+    }
+
+    DisasterProgress snapshot(SimState state) {
+        Map<Integer, Long> liveCooldowns = new LinkedHashMap<>();
+        lastHitDayByCity.forEach((city, day) -> {
+            if (state.cities.containsKey(city)) liveCooldowns.put(city, day);
+        });
+        return new DisasterProgress(lastCheckDay, liveCooldowns, triggeredIn(state.day / SimRules.DAYS_PER_YEAR), pending);
+    }
+
+    void restore(DisasterProgress progress, SimState state) {
+        reset();
+        lastCheckDay = progress.lastCheckDay();
+        progress.lastHitDays().forEach((city, day) -> {
+            if (state.cities.containsKey(city)) lastHitDayByCity.put(city, day);
+        });
+        triggeredYear = state.day / SimRules.DAYS_PER_YEAR;
+        triggeredCount = progress.triggeredThisYear();
+        pending.addAll(progress.pending());
+    }
+
+    private int triggeredIn(long year) {
+        return triggeredYear == year ? triggeredCount : 0;
     }
 
     /** 某座城上一次受灾的日子；没受灾过返回 {@code null}。 */
@@ -105,7 +131,8 @@ final class AutoDisasterScheduler {
             return;
         }
         long year = day / SimRules.DAYS_PER_YEAR;
-        if (triggeredByYear.getOrDefault(year, 0) >= SimRules.DISASTER_AUTO_MAX_PER_YEAR) {
+        int earlierDisasters = triggeredIn(year);
+        if (earlierDisasters >= SimRules.DISASTER_AUTO_MAX_PER_YEAR) {
             return;
         }
         City city = pickCity(sim, day);
@@ -118,7 +145,8 @@ final class AutoDisasterScheduler {
         }
         pending.add(new AutoDisaster(day, rule.kindId, city.id, city.x, city.z, rule.radius, rule.strength));
         lastHitDayByCity.put(city.id, day);
-        triggeredByYear.merge(year, 1, Integer::sum);
+        triggeredYear = year;
+        triggeredCount = earlierDisasters + 1;
     }
 
     /** 取出全部待执行天灾并清空队列（服务器侧落地用）。 */

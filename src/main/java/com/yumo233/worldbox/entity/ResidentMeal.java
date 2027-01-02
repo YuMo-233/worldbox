@@ -21,7 +21,7 @@ import net.minecraft.world.level.block.state.BlockState;
 /** 可核验的口粮或采摘目标。经过路径验证才交给实体移动，抵达时重新核验。 */
 record ResidentMeal(int cityId, int owner, BlockPos feet, @Nullable BlockPos bush, long deadline) {
     private static final int FORAGE_RADIUS = 9;
-    private static final int MAX_DEPOT_PATHS = 4;
+    private static final int DEPOT_OPTIONS = 12;
     private static final int MAX_FORAGE_PATHS = 8;
     private static final int MAX_WALK_TICKS = 260;
 
@@ -29,15 +29,8 @@ record ResidentMeal(int cityId, int owner, BlockPos feet, @Nullable BlockPos bus
     static ResidentMeal find(ServerLevel level, SimControl sim, City city, Resident person,
                              AbstractResident body, long now) {
         if (person.hasRation(sim.day())) {
-            var blocked = new HashSet<BlockPos>();
-            for (int i = 0; i < MAX_DEPOT_PATHS; i++) {
-                BlockPos depot = HuntReturn.dropPoint(level, city, body, blocked);
-                if (depot == null) break;
-                if (reachable(sim, city, body, depot)) {
-                    return new ResidentMeal(city.id, city.polityId, depot, null, now + MAX_WALK_TICKS);
-                }
-                blocked.add(depot);
-            }
+            BlockPos depot = rationPoint(level, sim, city, body, now);
+            if (depot != null) return new ResidentMeal(city.id, city.polityId, depot, null, now + MAX_WALK_TICKS);
         }
 
         var bushes = new ArrayList<BlockPos>();
@@ -92,9 +85,35 @@ record ResidentMeal(int cityId, int owner, BlockPos feet, @Nullable BlockPos bus
         return body.distanceToSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
     }
 
+    /** 同一次寻路考察营火与仓前多个站位，轮换起点让居民分散到不同方向。 */
+    @Nullable
+    private static BlockPos rationPoint(ServerLevel level, SimControl sim, City city, AbstractResident body, long now) {
+        var targets = new HashSet<BlockPos>();
+        var hearth = ResidentWorksites.hearth(level, city, body.getResidentId(), false);
+        if (hearth != null) targets.add(hearth.feet());
+        int start = Math.floorMod(body.getResidentId() + now / 40, 81);
+        for (int i = 0; i < 81 && targets.size() < DEPOT_OPTIONS; i++) {
+            int cell = (start + 31 * i) % 81;
+            int x = city.x + cell % 9 - 4;
+            int z = city.z + cell / 9 - 4;
+            var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk == null) continue;
+            int y = chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x & 15, z & 15);
+            BlockPos foot = new BlockPos(x, y + 1, z);
+            if (ResidentWorksites.standable(level, foot)) targets.add(foot);
+        }
+        if (targets.isEmpty()) return null;
+        for (var foot : targets) if (atFeet(body, foot)) return foot;
+        var path = body.getNavigation().createPath(targets, 0);
+        return permitted(sim, city, body, path) && targets.contains(path.getTarget()) ? path.getTarget() : null;
+    }
+
     private static boolean reachable(SimControl sim, City city, AbstractResident body, BlockPos feet) {
-        if (atFeet(body, feet)) return true;
-        var path = body.getNavigation().createPath(feet, 0);
+        return atFeet(body, feet) || permitted(sim, city, body, body.getNavigation().createPath(feet, 0));
+    }
+
+    private static boolean permitted(SimControl sim, City city, AbstractResident body,
+                                     @Nullable net.minecraft.world.level.pathfinder.Path path) {
         if (path == null || !path.canReach()) return false;
         int x = body.getBlockX();
         int z = body.getBlockZ();

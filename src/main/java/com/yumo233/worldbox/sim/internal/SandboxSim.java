@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Consumer;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Army;
@@ -37,10 +38,12 @@ import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SiteResources;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.sim.SimWorldProbe;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
@@ -55,11 +58,18 @@ public final class SandboxSim implements SimView, SimControl {
             id -> state.polities.containsKey(id) && !state.polities.get(id).cityIds.isEmpty());
     public RealmDecisions realmDecisions() { return realmDecisions; }
     boolean trialFrontier;
+    private boolean autonomousRealmAllowed;
+    boolean endingEnabled = true;
     @FunctionalInterface public interface HomesteadCheck {
         boolean suitable(int x, int z, int population);
     }
     HomesteadCheck homestead;
     HomesteadCheck homeCenter;
+    @FunctionalInterface public interface HarborCheck {
+        boolean usable(int cityId, int shoreX, int shoreZ, int waterX, int waterZ);
+    }
+    HarborCheck harbor;
+    public void setHarborCheck(HarborCheck check) { harbor = check; }
     public void setHomeCenterCheck(HomesteadCheck check) { homeCenter = check; }
     @FunctionalInterface public interface RefugeCheck {
         boolean suitable(int cityId, int x, int z, int population);
@@ -76,6 +86,11 @@ public final class SandboxSim implements SimView, SimControl {
 
     @Override public int trialTime() { return trialFrontier ? state.advanceUnits : -1; }
     @Override public boolean usesPhysicalFood() { return trialFrontier; }
+    @Override public boolean autonomousRealm() { return trialFrontier && autonomousRealmAllowed; }
+
+    public void setAutonomousRealm(boolean allowed) {
+        autonomousRealmAllowed = allowed;
+    }
 
     @Override public boolean deliverFood(int cityId, int amount, boolean hunt) {
         City city = state.cities.get(cityId);
@@ -168,6 +183,7 @@ public final class SandboxSim implements SimView, SimControl {
 
 
     final ResidentRoster roster;
+    Consumer<SimResidentDeath> residentDeathSink;
     final DayLedger dayLedger;
     final ArmyService army;
     final ExpansionScheduler expansion;
@@ -215,6 +231,31 @@ public final class SandboxSim implements SimView, SimControl {
     }
     public double foodYieldAt(int x, int z) { return config.terrain().foodYield(x, z); }
     @Override public SiteResources siteResourcesAt(int x, int z) { return config.terrain().siteResources(x, z); }
+
+    public SimWorldProbe worldProbe() { return config.hazardProbe(); }
+
+    public void refreshTerrainColumn(int x, int z, int topSolid) {
+        SimTerrain terrain = config.terrain();
+        if (!terrain.refreshColumn(x, z, topSolid)) return;
+        // A column can affect its neighbors’ slope and the pass classification one tile beyond them.
+        for (City city : state.cities.values()) {
+            if (Math.abs(city.x - x) + Math.abs(city.z - z) <= 2) {
+                city.pass = SimRules.isPassTile(terrain, city.x, city.z);
+            }
+        }
+    }
+
+    public void refreshTerrainSurface(int x, int z) {
+        config.terrain().refreshSurface(x, z);
+    }
+
+    public void refreshTerrainAfterRemoval(int x, int z, int removedY, int topSolid) {
+        if (config.terrain().isSurfaceAt(x, z, removedY)) {
+            refreshTerrainColumn(x, z, topSolid);
+        } else {
+            refreshTerrainSurface(x, z);
+        }
+    }
     @Override public long day() { return this.state.day; }
     @Override public com.yumo233.worldbox.sim.NearbyActors nearby() { return state.nearby; }
     @Override public int size() { return config.size(); }
@@ -323,6 +364,19 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public List<SimView.AllianceColor> alliances() { List<SimView.AllianceColor> out = new ArrayList<>(); for (Alliance alliance : this.state.diplomacy.alliances()) { out.add(new SimView.AllianceColor(alliance.id, alliance.name, alliance.colorArgb)); } return out; }
     public DiplomacyOffice diplomacy() { return this.state.diplomacy; }
     @Override public SimEnding ending() { return this.state.ending; }
+
+    /** Hosted open rounds keep a live chronicle, including one recovered from an older ending. */
+    public void setEndingEnabled(boolean enabled) {
+        endingEnabled = enabled;
+        if (!enabled && state.ending != null) {
+            var history = state.ending.chronicle();
+            state.chronicle.clear();
+            for (var row : history.subList(Math.max(0, history.size() - CHRONICLE_ROWS), history.size())) {
+                if (row.day() >= 0 && row.day() <= state.day) state.chronicle.addLast(row);
+            }
+            state.ending = null;
+        }
+    }
     public int maxGameDays() { return this.state.maxGameDays; }
     public void setMaxGameDays(int maxGameDays) { this.state.maxGameDays = Math.max(0, maxGameDays); }
     @Override public int foundPolity(String name, int colorArgb) { return this.state.diplomacy.foundPolity(this, name, colorArgb); }
@@ -443,6 +497,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.army.field.clear();
         this.army.fronts.clear();
         this.realmDecisions.reset();
+        this.state.clearStrategicAlert();
         this.codec.resetToEmpty(this);
     }
     @Override
@@ -498,7 +553,11 @@ public final class SandboxSim implements SimView, SimControl {
         this.army.pruneOrders();
         return true;
     }
-    @Override public void restoreState(SimStateRecord state) { this.state.nearby.clear(); this.codec.restoreState(state); }
+    @Override public void restoreState(SimStateRecord state) {
+        this.state.nearby.clear();
+        this.codec.restoreState(state);
+        if (!endingEnabled) setEndingEnabled(false);
+    }
     public static final int SCORE_PER_CITY = 100;
     static final int CHRONICLE_ROWS = 50;
      void evaluateEnding() { SimSnapshot.evaluateEnding(this); }
@@ -634,6 +693,7 @@ public final class SandboxSim implements SimView, SimControl {
     public int maxCities() { return this.expansion.maxCities(); }
     void updateAiDiplomacy() { this.aiDiplomacy.updateAiDiplomacy(); }
     public void setAllianceLog(java.util.function.Consumer<String> sink) { this.state.allianceLog = sink == null ? line -> { } : sink; }
+    public void setResidentDeathSink(Consumer<SimResidentDeath> sink) { this.residentDeathSink = sink; }
     public void recordAllianceFormed(String a, String b, String via) { this.state.allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, this.state.day)); }
     void updateAiArmies() {
         this.army.dispatchPendingAttacks();

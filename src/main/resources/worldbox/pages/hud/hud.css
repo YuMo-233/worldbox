@@ -2644,6 +2644,8 @@ body.wb-sel-expanded #sel-details { padding-bottom: 5px; }
 body.wb-sel-dense #selpanel { padding: 2px 4px; gap: 0; }
 body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 #selpanel .wb-sel-more { font-size: var(--wb-font-body); }
+#selpanel #sel-manage { right: 43px; min-height: 24px; font-size: var(--wb-font-body); }
+#selpanel #sel-follow:focus, #selpanel #sel-manage:focus { border: 2px solid var(--wb-color-accent-sky-ink); }
 #selpanel .wb-sel-header { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
 #selpanel .wb-row { height: 19px; gap: 5px; padding: 0 3px; font-size: var(--wb-font-body); }
 #selpanel .wb-key { color: var(--wb-color-text-secondary); font-size: var(--wb-font-body); }

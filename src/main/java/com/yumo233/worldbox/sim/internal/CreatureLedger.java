@@ -57,6 +57,10 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     /** 抽签用途：蝗虫啃粮。 */
     private static final int PURPOSE_EAT = 4;
 
+    private static final float RESIDENT_WOUND_FRACTION = 0.25f;
+    private static final float CIVILIAN_DEFENSE_DAMAGE = 2.0f;
+    private static final int RAID_FOOD_PER_BANDIT = 5;
+
     /*
      * 常驻物种在名册总上限（{@code rosterCap}）里各自占的份额，分母都是 8。
      *
@@ -319,7 +323,13 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
                                 CreatureState state, int targetCreatureId, int targetCityId,
                                 long bornDay) {
+        restoreCreature(id, species, x, z, health, state, targetCreatureId, targetCityId, bornDay, 0);
+    }
+
+    void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
+                         CreatureState state, int targetCreatureId, int targetCityId, long bornDay, int herdCityId) {
         Creature creature = new Creature(id, species, x, z, bornDay);
+        creature.herdCityId = species == CreatureSpecies.SHEEP ? Math.max(0, herdCityId) : 0;
         creature.health = Math.max(0.0F, health);
         creature.state = state == null ? CreatureState.IDLE : state;
         creature.targetCreatureId = Math.max(0, targetCreatureId);
@@ -414,6 +424,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             lastSurvivalDay = day;
             if (!byId.isEmpty()) {
                 ecology.survive();
+                new SheepHusbandry(sim, this, ecology, day).settle();
             }
         }
         dailyRespawn(sim, respawnPerDay, rosterCap, day);
@@ -455,9 +466,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             }
             double oldX = creature.x;
             double oldZ = creature.z;
-            SandboxSim.ResidentSpot target = residentTarget(contacts, creature);
+            SandboxSim.ResidentSpot target = raidResidentTarget(sim, contacts, creature);
             boolean protectedBeforeMove = combatProtected(sim, creature);
-            move(sim, creature, guidedMove, ecology, target);
+            move(sim, creature, guidedMove, ecology, contacts, target);
             ecology.trackMove(creature, oldX, oldZ);
             if (!protectedBeforeMove) resolveContact(sim, contacts, creature, target);
             if (creature.isDead()) {
@@ -508,14 +519,12 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             return;
         }
         Creature prey = ecology.nearestPrey(creature, SimRules.CREATURE_SIGHT_RADIUS);
-        SandboxSim.ResidentSpot residentNear = creature.species.hostile() && prey == null
-                ? sim.nearestResident(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS) : null;
         boolean hurt = creature.health <= creature.species.maxHealth() * SimRules.CREATURE_FLEE_HEALTH_RATIO;
 
         List<WeightedDraw.Candidate> candidates = new ArrayList<>(4);
         candidates.add(new WeightedDraw.Candidate("IDLE", 0, SimRules.CREATURE_WEIGHT_IDLE, true));
         candidates.add(new WeightedDraw.Candidate("WANDER", 0, SimRules.CREATURE_WEIGHT_WANDER, true));
-        boolean canHunt = creature.species.hostile() && (prey != null || residentNear != null);
+        boolean canHunt = creature.species.hostile() && prey != null;
         candidates.add(new WeightedDraw.Candidate("HUNT", 2, SimRules.CREATURE_WEIGHT_HUNT, canHunt));
         candidates.add(new WeightedDraw.Candidate("FLEE", 3, SimRules.CREATURE_WEIGHT_FLEE, hurt));
 
@@ -527,17 +536,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         switch (pick) {
             case "HUNT" -> {
-                if (prey != null) {
-                    setState(creature, CreatureState.HUNT);
-                    creature.targetCreatureId = prey.id;
-                    creature.targetCityId = 0;
-                } else if (residentNear != null) {
-                    setState(creature, CreatureState.HUNT);
-                    creature.targetCreatureId = 0;
-                    creature.targetCityId = residentNear.resident().cityId;
-                } else {
-                    setWander(sim, creature, tickIndex);
-                }
+                setState(creature, CreatureState.HUNT);
+                creature.targetCreatureId = prey.id;
+                creature.targetCityId = 0;
             }
             case "FLEE" -> {
                 setState(creature, CreatureState.FLEE);
@@ -565,7 +566,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
     private void move(SandboxSim sim, Creature creature, boolean guided, WildlifeEcology ecology,
-                      SandboxSim.ResidentSpot residentTarget) {
+                      CreatureService contacts, SandboxSim.ResidentSpot residentTarget) {
         // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
         double speed = creature.species.moveSpeed();
         double dirX = 0.0d;
@@ -653,6 +654,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             x = creature.x + Math.cos(angle) * speed;
             z = creature.z + Math.sin(angle) * speed;
         }
+        if (creature.species.hostile() && !contacts.clearTravel(creature, x, z)) return;
         if (creature.x != x || creature.z != z) sampleVersion++;
         creature.x = x;
         creature.z = z;
@@ -711,30 +713,28 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
 
     // ---------------------------------------------------------------- 接触结算
 
-    private SandboxSim.ResidentSpot residentTarget(CreatureService contacts, Creature creature) {
-        if (creature.targetCityId <= 0 || creature.targetCreatureId > 0) return null;
-        if (creature.state == CreatureState.MARCH) {
-            City city = contacts.nearestCity(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS);
-            if (city == null || city.id != creature.targetCityId) return null;
-            SandboxSim.ResidentSpot defender = contacts.nearestResident(city.id, creature.x, creature.z,
-                    SimRules.CREATURE_SIGHT_RADIUS, true);
-            if (defender != null) return defender;
-        } else if (creature.state != CreatureState.HUNT) {
-            return null;
-        }
-        return contacts.nearestResident(creature.targetCityId, creature.x, creature.z,
+    private SandboxSim.ResidentSpot raidResidentTarget(SandboxSim sim, CreatureService contacts, Creature creature) {
+        if (!creature.species.raider() || creature.state != CreatureState.MARCH || creature.targetCityId <= 0) return null;
+        City city = sim.city(creature.targetCityId);
+        if (city == null || Math.hypot(creature.x - city.x, creature.z - city.z) > SimRules.CREATURE_SIGHT_RADIUS) return null;
+        SandboxSim.ResidentSpot defender = contacts.nearestContact(city.id, creature,
+                SimRules.CREATURE_SIGHT_RADIUS, true);
+        if (defender != null) return defender;
+        if (city.troops <= 0) return null;
+        return contacts.nearestContact(city.id, creature,
                 SimRules.CREATURE_SIGHT_RADIUS, false);
     }
 
     /** 所有远景命中都需要双方接触，任意一方可见或有真身时由实体层处理。 */
     private void resolveContact(SandboxSim sim, CreatureService contacts, Creature creature,
-                                SandboxSim.ResidentSpot victim) {
+                                SandboxSim.ResidentSpot raidTarget) {
         if (creature.isDead() || !creature.species.hostile() || combatProtected(sim, creature)) return;
 
         if (creature.state == CreatureState.HUNT && creature.targetCreatureId > 0) {
             Creature prey = byId.get(creature.targetCreatureId);
             if (prey != null && !prey.isDead() && creature.species.prey().contains(prey.species.key())
-                    && withinReach(creature, prey.x, prey.z) && !combatProtected(sim, prey)) {
+                    && withinReach(creature, prey.x, prey.z) && !combatProtected(sim, prey)
+                    && contacts.clearContact(creature, prey.x, sim.nearby().creatureFeet(prey), prey.z)) {
                 setHealth(prey, SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE));
                 if (prey.isDead()) {
                     String cause = "worldbox.log.cause.eaten_by." + creature.species.key();
@@ -747,24 +747,36 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             }
         }
 
-        // 守军也必须在实际的接触范围内。命中前保存参与者，使双方可以在同一回合受伤。
-        SandboxSim.ResidentSpot defender = contacts.nearestResident(0, creature.x, creature.z,
-                SimRules.CREATURE_BITE_RANGE, true);
-        boolean defended = defender != null && !contacts.combatProtected(defender);
-        if (victim != null && withinReach(creature, victim.x(), victim.z())) {
-            Resident killed = contacts.biteResident(victim, SimRules.CREATURE_HIT_DAMAGE);
-            if (killed != null) {
-                contacts.emitCreatureKilledResident(creature, killed, victim.x(), victim.z());
-                if (creature.state == CreatureState.HUNT) creature.targetCityId = 0;
-            }
+        SandboxSim.ResidentSpot defender = contacts.nearestContact(0, creature, SimRules.CREATURE_BITE_RANGE, true);
+        if (defender != null) {
+            // 守兵先命中。普通捕食者只能回击刚刚击中自己的守兵。
+            hurtByResident(sim, creature, SimRules.CREATURE_HIT_DAMAGE, "worldbox.log.cause.soldier");
+            if (creature.isDead()) return;
         }
-        if (defended) {
-            setHealth(creature, SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE));
-            if (creature.isDead()) {
-                String cause = "worldbox.log.cause.soldier";
-                remove(creature.id, cause);
-                sim.emitCreatureKilled(creature, cause, creature.x, creature.z);
-            }
+        if (creature.state == CreatureState.FLEE
+                || creature.health <= creature.species.maxHealth() * SimRules.CREATURE_FLEE_HEALTH_RATIO) return;
+
+        SandboxSim.ResidentSpot raidOpponent = raidTarget != null && withinReach(creature, raidTarget.x(), raidTarget.z())
+                && contacts.clearContact(creature, raidTarget.x(), sim.nearby().residentFeet(raidTarget.resident()), raidTarget.z())
+                ? raidTarget : null;
+        SandboxSim.ResidentSpot opponent = raidOpponent != null ? raidOpponent : defender;
+        if (opponent == null) return;
+        float healthBefore = opponent.resident().hazardHealth;
+        Resident killed = contacts.hitResident(opponent, RESIDENT_WOUND_FRACTION);
+        if (killed != null) {
+            contacts.emitCreatureKilledResident(creature, killed, opponent.x(), opponent.z());
+        } else if (defender == null && !opponent.resident().childAt(sim.day())
+                && opponent.resident().hazardHealth < healthBefore) {
+            // 遭袭的成年人已经贴身，有存活机会时可以自卫。
+            hurtByResident(sim, creature, CIVILIAN_DEFENSE_DAMAGE, "worldbox.log.cause.world");
+        }
+    }
+
+    private void hurtByResident(SandboxSim sim, Creature creature, float damage, String cause) {
+        setHealth(creature, SimRules.applyHit(creature.health, damage));
+        if (creature.isDead()) {
+            remove(creature.id, cause);
+            sim.emitCreatureKilled(creature, cause, creature.x, creature.z);
         }
     }
 
@@ -957,7 +969,6 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         int alive = 0;
         int atGate = 0;
-        boolean observed = isObserved(city.x, city.z);
         for (Creature creature : byId.values()) {
             if (creature.species != CreatureSpecies.BANDIT || creature.targetCityId != city.id
                     || creature.isDead()) continue;
@@ -965,7 +976,6 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             if (Math.hypot(creature.x - city.x, creature.z - city.z) <= SimRules.CREATURE_RAID_ENGAGE_RADIUS) {
                 atGate++;
             }
-            observed |= combatProtected(sim, creature);
         }
         raid.remaining = alive;
         if (alive == 0) {
@@ -973,8 +983,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             return;
         }
         if (atGate > 0) raid.stage = CreatureRaid.RaidStage.ENGAGED;
-        // 袭城不再按阵营人数扣名册。每个强盗与其接触到的居民单独结算。
-        if (atGate == alive && city.troops <= 0 && !observed) {
+        // 人的伤亡走接触结算。无守军且队伍全部抵达时，结算城内库存。
+        if (atGate == alive && city.troops <= 0) {
             finishRaid(sim, raid, CreatureRaid.RaidOutcome.SACKED, city);
         }
     }
@@ -983,6 +993,11 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
     private void finishRaid(SandboxSim sim, CreatureRaid raid, CreatureRaid.RaidOutcome outcome, City city) {
         if (raid.over()) {
             return;
+        }
+        if (outcome == CreatureRaid.RaidOutcome.SACKED && city != null) {
+            int available = Math.max(0, city.food);
+            int stolen = (int) Math.min(available, (long) raid.remaining * RAID_FOOD_PER_BANDIT);
+            city.food -= stolen;
         }
         for (Creature creature : new ArrayList<>(byId.values())) {
             if (creature.species == CreatureSpecies.BANDIT && creature.targetCityId == raid.targetCityId) {

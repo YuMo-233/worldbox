@@ -932,27 +932,29 @@ public class GodDisasterGameTest {
             infected = now;
         }
         GameTestSupport.logLine("天灾-瘟疫播种", "感染 " + infected + " 人");
-        int seenPlagueDeaths = plagueDeaths(server);
         int plagueDays = 0;
         int plagueDied = 0;
+        var deathBook = ResidentDeaths.get(server);
         for (int day = 0; day < 10; day++) {
             SimHost.advance(server, 1);
+            var previousRecords = new java.util.HashMap<Integer, ResidentDeaths.Death>();
+            for (var death : deathBook.all()) previousRecords.put(death.residentId(), death);
+            int beforePlague = sim.city(cityId).population;
             DisasterService.tick(server);
-            int now = plagueDeaths(server);
-            int todayDied = now - seenPlagueDeaths;
-            seenPlagueDeaths = now;
-            if (todayDied <= 0) {
-                continue;
-            }
-            plagueDays++;
-            plagueDied += todayDied;
+            long todayDied = deathBook.all().stream().filter(death -> death.cause().equals("plague")
+                    && death.day() == sim.day() && death.cityId() == cityId
+                    && death != previousRecords.get(death.residentId())).count();
+            GameTestSupport.check(beforePlague - sim.city(cityId).population == todayDied,
+                    "瘟疫造成的人口损失应等于账本当天新增的死亡数");
             SimEvent plagueEvent = latestEvent(sim, SimEventKind.DISASTER_PLAGUE);
-            GameTestSupport.check(plagueEvent != null,
-                    "第 " + sim.day() + " 天瘟疫死了 " + todayDied + " 人，事件日志里却没有 DISASTER_PLAGUE");
-            GameTestSupport.check(plagueEvent.day() == sim.day()
-                            && ((Integer) plagueEvent.params()[0]).intValue() >= todayDied,
-                    "瘟疫事件该记在当天、死亡数不少于账本当天新增的 " + todayDied + " 人，实际记在第 "
-                            + plagueEvent.day() + " 天、" + plagueEvent.params()[0] + " 人");
+            int eventDied = plagueEvent == null || plagueEvent.day() != sim.day()
+                    ? 0 : (Integer) plagueEvent.params()[0];
+            GameTestSupport.check(eventDied == todayDied,
+                    "瘟疫事件死亡数应等于账本当天新增的死亡数，事件 " + eventDied + "，账本 " + todayDied);
+            if (todayDied > 0) {
+                plagueDays++;
+                plagueDied += (int) todayDied;
+            }
         }
         GameTestSupport.logLine("天灾-瘟疫收人", "10 天里有 " + plagueDays + " 天在收人，共 " + plagueDied + " 人");
         GameTestSupport.check(plagueDied > 0,
@@ -1015,7 +1017,7 @@ public class GodDisasterGameTest {
     }
 
     /**
-     * Item 493 新三灾的语义结果：旱灾掉粮、涝灾掉墙、虫灾撒蝗虫，各进各的事件日志、各收各的人。
+     * 旱灾扣减存粮，涝灾造成人口损失，虫灾撒出蝗虫，三种灾害各自记录事件。
      */
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "g513")
     public static void godNewDisastersLandWithTheirEffects(GameTestHelper helper) {
@@ -1034,7 +1036,7 @@ public class GodDisasterGameTest {
         int polity = sim.foundPolity("新灾国", 0xFFFFAA00);
         int cityId = sim.foundCityForce(polity, spot[0], spot[1], 120, "新灾城");
         SimHost.advance(server, 1);
-        // 把粮 / 墙钉到已知值，免得「新成立的城恰好没粮没墙」让判据失真。
+        // 固定存粮，另给旧字段注入城墙值以检查涝灾兼容行为。
         sim.city(cityId).food = 50;
         sim.city(cityId).walls = 3;
 
@@ -1052,17 +1054,29 @@ public class GodDisasterGameTest {
         GameTestSupport.check(((Integer) droughtEvent.params()[1]).intValue() > 0,
                 "旱灾事件里的死亡数该大于 0，实际 " + droughtEvent.params()[1]);
 
-        // ---- 涝灾：城墙该掉、人该死 ----
+        // 已经处于粮食欠账的城市没有可扣存粮。
+        sim.city(cityId).food = -7;
+        DisasterService.Result droughtInDebt = DisasterService.start(
+                server, DisasterKind.DROUGHT, spot[0], spot[1], 8, 1);
+        GameTestSupport.check(droughtInDebt.ok(), "欠粮时旱灾应落地，回了：" + droughtInDebt.message());
+        GameTestSupport.check(sim.city(cityId).food == -7, "旱灾应保留原有粮食欠账");
+        droughtEvent = latestEvent(sim, SimEventKind.DISASTER_DROUGHT);
+        GameTestSupport.check(droughtEvent != null && ((Integer) droughtEvent.params()[2]).intValue() == 0,
+                "欠粮时旱灾事件应记录零存粮损失");
+
+        // ---- 涝灾：人口受损，旧城墙字段不扣损 ----
         int wallsBefore = sim.city(cityId).walls;
+        int popBefore = sim.city(cityId).population;
         eventsBefore = sim.eventCount();
         DisasterService.Result flood = DisasterService.start(
                 server, DisasterKind.FLOOD, spot[0], spot[1], 8, 1);
         GameTestSupport.check(flood.ok(), "涝灾该落地，回了：" + flood.message());
         GameTestSupport.check(sim.eventCount() > eventsBefore, "涝灾没进事件日志");
-        GameTestSupport.check(sim.city(cityId).walls < wallsBefore,
-                "涝灾该掉墙：城墙 " + wallsBefore + " → " + sim.city(cityId).walls);
-        GameTestSupport.check(latestEvent(sim, SimEventKind.DISASTER_FLOOD) != null,
-                "事件日志里没有 DISASTER_FLOOD");
+        GameTestSupport.check(sim.city(cityId).population < popBefore, "涝灾应造成人口损失");
+        GameTestSupport.check(sim.city(cityId).walls == wallsBefore, "涝灾应保留旧城墙字段值");
+        SimEvent floodEvent = latestEvent(sim, SimEventKind.DISASTER_FLOOD);
+        GameTestSupport.check(floodEvent != null && ((Integer) floodEvent.params()[2]).intValue() == 0,
+                "涝灾事件应记录零城墙损失");
 
         // ---- 虫灾：该撒蝗虫、人该死 ----
         eventsBefore = sim.eventCount();
@@ -1103,16 +1117,5 @@ public class GodDisasterGameTest {
             }
         }
         return null;
-    }
-
-    /** 死亡账本里死因是瘟疫的条数：把瘟疫死人跟饥饿 / 袭城那些死因分开算。 */
-    private static int plagueDeaths(MinecraftServer server) {
-        int count = 0;
-        for (ResidentDeaths.Death death : ResidentDeaths.get(server).all()) {
-            if ("plague".equals(death.cause())) {
-                count++;
-            }
-        }
-        return count;
     }
 }

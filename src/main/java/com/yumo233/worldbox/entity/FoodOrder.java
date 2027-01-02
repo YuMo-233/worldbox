@@ -15,8 +15,11 @@ import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.animal.AbstractFish;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /** 玩家直接下达的粮食任务，由调用方核验城市权限。 */
 public final class FoodOrder {
@@ -39,16 +42,16 @@ public final class FoodOrder {
         }
         if (sim.usesPhysicalFood() && sim.civic().huntPursuit(city.id) != null) {
             FarHunt.recall(sim, city);
-            return report(sim, city) + followUp;
+            return huntActivity(sim, city) + followUp;
         }
         var last = recent.get(city);
-        if (last == null || last.owner != city.polityId) return sim.usesPhysicalFood() ? report(sim, city) + followUp
+        if (last == null || last.owner != city.polityId) return sim.usesPhysicalFood() ? huntActivity(sim, city) + followUp
                 : "未安排新的出猎，本城没有可核对的派猎记录。";
         var resident = last.resident.get();
         var work = last.work.get();
         var hunter = resident == null ? null : resident.behaviourGoal();
         if (last.receipt.delivered == 0 && !last.receipt.recalled && hunter != null && work != null) hunter.recallHunt(sim, city, work);
-        return report(sim, city) + followUp;
+        return huntActivity(sim, city) + followUp;
     }
 
     public static boolean hunting(City city) {
@@ -167,11 +170,37 @@ public final class FoodOrder {
     }
 
     public static String report(SimControl sim, City city) {
+        String status = huntingPaused(sim, city) ? "本城停猎禁令生效，暂停自主打猎和捕鱼。" : "";
+        return status + huntActivity(sim, city);
+    }
+
+    private static String huntActivity(SimControl sim, City city) {
         var fishing = sim.civic().fishingOrder(city.id);
         if (fishing != null && fishing.owner() == city.polityId) return fishingStatus(fishing);
         HuntCargo cargo = currentCargo(sim, city);
         if (cargo == null && sim.usesPhysicalFood()) FarHunt.restore(sim);
         return cargo == null ? report(city) : HuntReturn.carryingReport(cargo);
+    }
+
+    public static boolean huntingPaused(SimControl sim, City city) {
+        var town = sim.civic().town(city.id);
+        return town != null && town.owner == city.polityId && town.stopHunt;
+    }
+
+    public static String stopHunting(SimControl sim, City city) {
+        if (!sim.usesPhysicalFood()) return recall(sim, city);
+        sim.civic().manage(city).stopHunt = true;
+        return "已启用本城停猎禁令，暂停自主打猎和捕鱼。" + recall(sim, city);
+    }
+
+    public static String resumeHunting(SimControl sim, City city) {
+        if (!huntingPaused(sim, city)) return "本城没有生效中的停猎禁令。";
+        sim.civic().town(city.id).stopHunt = false;
+        return "已解除本城停猎禁令，居民可按条件自主打猎和捕鱼。";
+    }
+
+    private static String orderedHuntStatus(SimControl sim, City city, String message) {
+        return huntingPaused(sim, city) ? message + "本城停猎禁令仍生效，这是一张手动工单。" : message;
     }
 
     public static String report(City city) {
@@ -220,8 +249,7 @@ public final class FoodOrder {
 
     /** 城里统一调人。陆路无猎物时再找有退路的浅水，不用水域面积折算鱼粮。 */
     static String forage(ServerLevel level, SimControl sim, City city) {
-        var town = sim.civic().town(city.id);
-        if (town != null && town.owner == city.polityId && town.stopHunt) return "本城已停猎，包括捕鱼。";
+        if (huntingPaused(sim, city)) return "本城已停猎，包括捕鱼。";
         FarHunt.restore(sim);
         if (hunting(sim, city)) return report(sim, city);
         HuntFollowUp.resumeHunt(level, sim, city);
@@ -233,6 +261,9 @@ public final class FoodOrder {
 
     public static boolean fishAvailable(ServerLevel level, SimControl sim, City city, CivicArea area) {
         if (!canFish(sim, city)) return false;
+        var order = sim.civic().fishingOrder(city.id);
+        if (order != null && order.owner() == city.polityId && !order.ordered()
+                && matchesFishingOrder(level, sim, city, order, area)) return true;
         var terrain = new HuntTerrain(level, sim, city);
         var start = terrain.feet(city.x, city.z);
         return start != null && FishingShore.find(level, sim, city, start, area) != null;
@@ -249,22 +280,54 @@ public final class FoodOrder {
 
     private static String dispatchFish(ServerLevel level, SimControl sim, City city, CivicArea area, boolean ordered) {
         if (!canFish(sim, city)) throw new IllegalArgumentException("选一座有居民、没有迁居的城市才能派人捕鱼。");
-        if (hunting(sim, city)) return "本城已有猎人在行动或回城，未重复派人。";
+        var pursuit = sim.civic().huntPursuit(city.id);
+        var fishing = sim.civic().fishingOrder(city.id);
+        var cargo = currentCargo(sim, city);
+        if (ordered && cargo != null) {
+            throw new IllegalArgumentException("本次捕鱼未受理。" + HuntReturn.carryingReport(cargo));
+        }
+        if (!ordered && hunting(sim, city)) return "本城已有猎人在行动或回城，未重复派人。";
+        if (FishingTrip.exitingOrder(sim, city) != null) {
+            throw new IllegalArgumentException("原捕鱼居民正在回岸，本次捕鱼未受理。");
+        }
+        int reassigned = 0;
+        if (ordered && (pursuit != null || fishing != null)) {
+            reassigned = pursuit == null ? fishing.worker() : pursuit.worker();
+            boolean autonomous = pursuit == null ? fishing.owner() == city.polityId && !fishing.ordered()
+                    : pursuit.owner() == city.polityId && !pursuit.ordered();
+            if (!autonomous || HuntFollowUp.boundPrey(sim, city, reassigned) != 0) {
+                throw new IllegalArgumentException("本城仍有已指定的猎务，本次捕鱼未受理。");
+            }
+        } else if (ordered && hunting(sim, city)) {
+            throw new IllegalArgumentException("本城已有猎人在行动或回城，本次捕鱼未受理。");
+        }
         var terrain = new HuntTerrain(level, sim, city);
+        final int originalWorker = reassigned;
         var workers = sim.residentsOf(city.id).stream()
-                .filter(r -> FarHunt.available(sim, city, r) && !busyHunter(sim, r.id))
+                .filter(r -> FarHunt.available(sim, city, r)
+                        && (originalWorker == 0 ? !busyHunter(sim, r.id) : r.id == originalWorker))
                 .sorted(Comparator.comparing((Resident r) -> r.job != ResidentJob.HUNTER).thenComparingInt(r -> r.id))
                 .toList();
         int attempts = 0;
         for (var person : workers) {
             var body = FarHunt.entity(level, sim, person);
-            if (body != null && (body.behaviourGoal() == null || !body.behaviourGoal().canOrderHunt(level, sim))) continue;
+            if (body != null && (body.behaviourGoal() == null
+                    || !body.behaviourGoal().canOrderHunt(level, sim, originalWorker != 0))) continue;
             if (body == null && sim.nearby().hasResident(person.id)) continue;
             if (!HuntReturn.canCarry(sim, city, person)) continue;
-            double x = body == null ? sim.nearby().residentX(city, person) : body.getX();
-            double y = body == null ? sim.nearby().residentFeet(person) : body.getY();
-            double z = body == null ? sim.nearby().residentZ(city, person) : body.getZ();
-            var start = terrain.footing(x, y, z);
+            if (fishing != null && matchesFishingOrder(level, sim, city, fishing, area)) {
+                var order = fishing.asPlayerOrder();
+                sim.civic().putFishingOrder(order);
+                return acceptFishing(sim, city, order);
+            }
+            if (originalWorker != 0 && body != null && (!body.onGround() || body.isInWater())) continue;
+            Vec3 position;
+            if (body != null) position = body.position();
+            else if (pursuit != null) position = new Vec3(pursuit.lastX(), pursuit.lastY(), pursuit.lastZ());
+            else if (fishing != null) position = new Vec3(fishing.lastX(), fishing.lastY(), fishing.lastZ());
+            else position = new Vec3(sim.nearby().residentX(city, person), sim.nearby().residentFeet(person),
+                    sim.nearby().residentZ(city, person));
+            var start = terrain.footing(position.x, position.y, position.z);
             if (start == null) continue;
             if (++attempts > 4) break;
             var site = FishingShore.find(level, sim, city, start, area);
@@ -273,19 +336,37 @@ public final class FoodOrder {
             var water = site.shallows();
             var order = new FishingOrder(city.id, city.polityId, person.id, site.fish(),
                     bank.getX(), bank.getY(), bank.getZ(), water.getX(), water.getY(), water.getZ(),
-                    HuntReturn.returnClock(level, sim) + FarHunt.TIMEOUT, ordered, x,
-                    Double.isFinite(y) ? y : start.getY(), z, 0);
-            sim.civic().putFishingOrder(order);
-            if (ordered) sim.civic().manage(city).stopHunt = false;
+                    HuntReturn.returnClock(level, sim) + FarHunt.TIMEOUT, ordered, position.x,
+                    Double.isFinite(position.y) ? position.y : start.getY(), position.z, 0);
+            if (pursuit == null) sim.civic().putFishingOrder(order);
+            else sim.civic().replaceAutonomousHuntWithFishing(pursuit, order);
             if (body != null) body.clearSimDestination();
-            recent.remove(city);
-            fishingResults.remove(city);
-            HuntReturn.clearReport(city);
-            FarHunt.clearReport(city);
-            return fishingStatus(order);
+            return acceptFishing(sim, city, order);
         }
-        throw new IllegalArgumentException(attempts == 0 ? "暂时没有能安全出发的猎人。"
+        throw new IllegalArgumentException(attempts == 0 ? "暂时没有能安全出发的猎人，本次捕鱼未受理。"
                 : "没找到能靠近活鱼的浅水岸线。请换一段河岸或等鱼群靠近。");
+    }
+
+    private static boolean matchesFishingOrder(ServerLevel level, SimControl sim, City city, FishingOrder order, CivicArea area) {
+        if (HuntReturn.returnClock(level, sim) >= order.deadline()) return false;
+        var fish = level.getEntity(order.fish());
+        CivicArea selected = area == null ? CivicArea.near(city) : area;
+        if (!(fish instanceof AbstractFish alive) || !RiverFish.edible(alive)
+                || !ResidentWork.allowedHuntingGround(sim, city, fish.getX(), fish.getZ())
+                || !FarHunt.matchesArea(selected, fish.getX(), fish.getZ())
+                || !FarHunt.matchesArea(selected, order.waterX() + 0.5, order.waterZ() + 0.5)) return false;
+        var bank = new BlockPos(order.bankX(), order.bankY(), order.bankZ());
+        var water = new BlockPos(order.waterX(), order.waterY(), order.waterZ());
+        return FishingShore.approach(level, sim, city, new FishingShore.Site(order.fish(), bank, water)) != null;
+    }
+
+    private static String acceptFishing(SimControl sim, City city, FishingOrder order) {
+        recent.remove(city);
+        fishingResults.remove(city);
+        HuntReturn.clearReport(city);
+        FarHunt.clearReport(city);
+        String message = fishingStatus(order);
+        return order.ordered() ? orderedHuntStatus(sim, city, message) : message;
     }
 
     private static String fishingStatus(FishingOrder order) {
@@ -306,8 +387,7 @@ public final class FoodOrder {
                 sim.civic().clearFishingOrder(order.cityId());
                 continue;
             }
-            var town = sim.civic().town(city.id);
-            if (town != null && town.owner == order.owner() && town.stopHunt
+            if (!order.ordered() && huntingPaused(sim, city)
                     || HuntReturn.returnClock(level, sim) >= order.deadline()) {
                 FishingTrip.recall(sim, city, order);
                 continue;
@@ -347,8 +427,7 @@ public final class FoodOrder {
             HuntFollowUp.discardPending(sim, city, "原猎单已结束，不能改等另一批猎获");
             var hunt = dispatchLand(level, sim, city, area, true);
             if (hunt == null) throw unavailable(needsPrey, area);
-            sim.civic().manage(city).stopHunt = false;
-            return hunt;
+            return new HuntDispatch(hunt.worker(), orderedHuntStatus(sim, city, hunt.message()));
         }
         var last = recent.get(city);
         if (last != null && last.owner == city.polityId) {

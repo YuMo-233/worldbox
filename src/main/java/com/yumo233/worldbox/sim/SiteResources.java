@@ -10,6 +10,8 @@ public record SiteResources(int waterDistance, int woodlandPercent, int mineralP
     public static final SiteResources NONE = new SiteResources(-1, 0, 0);
 
     private static final int RADIUS = 6;
+    // 位于采样边缘的林地还要向外多看一格，才能判断是否连片。
+    static final int CHANGE_RADIUS = RADIUS + 1;
     private static final int WATER_MAX_RISE = 8;
     private static final int WOODLAND_MAX_RELIEF = 6;
     private static final int MINERAL_MAX_RELIEF = 10;
@@ -98,9 +100,15 @@ public record SiteResources(int waterDistance, int woodlandPercent, int mineralP
         return waterDistance >= 4 && waterDistance <= RADIUS ? 1.10d : 1.0d;
     }
 
-    /** 本地成片林木可多筑一道城墙，实际道数仍受城墙上限限制。 */
+    /** 本地有足够成片林地供居民采集木材。 */
+    public boolean hasAbundantWoodland() {
+        return woodlandPercent >= WOODLAND_THRESHOLD;
+    }
+
+    /** 旧版城墙地利接口，统一返回 0。 */
+    @Deprecated
     public int wallBonus() {
-        return woodlandPercent >= WOODLAND_THRESHOLD ? 1 : 0;
+        return 0;
     }
 
     /** 岩矿丰富缩短科技产出间隔 20%，整数天向上取整。 */

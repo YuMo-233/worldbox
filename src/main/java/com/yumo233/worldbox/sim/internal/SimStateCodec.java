@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.Stance;
@@ -84,6 +86,7 @@ final class SimStateCodec {
             City city = new City(record.id(), record.polityId(), x, z, record.name(),
                     record.population(), record.food(), record.happiness(), record.tech(),
                     record.foundedDay());
+            city.population = Math.max(0, record.population());
             city.troops = Math.max(0, record.troops());
             city.tier = SandboxSim.clamp(record.tier(), 1, 4);
             city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
@@ -128,6 +131,16 @@ final class SimStateCodec {
         restoreDiplomacy(state);
         this.state.nextResidentId = nextResidentId;
         this.sim.restoreResidents(state);
+        if (state.dataVersion >= SimStateRecord.WORLD_PROGRESS_VERSION) {
+            for (var entry : this.state.residentsByCity.entrySet()) {
+                for (Resident resident : entry.getValue()) {
+                    restoreResidentProgress(resident, state.residentProgress.get(resident.id));
+                    if (resident.socialCode != 0) {
+                        resident.assignJob(this.state.day, this.state.cities.get(entry.getKey()).tier);
+                    }
+                }
+            }
+        }
         RoyalSuccession.restore(this.sim);
         this.state.royalSuccession.restoreVacancies(state, this.state);
         this.state.royalSuccession.restoreLostCapitals(state, this.state);
@@ -178,8 +191,36 @@ final class SimStateCodec {
         state.manpowerDebt.forEach((city, debt) -> {
             if (debt > 0 && this.state.cities.containsKey(city)) this.state.manpowerDebt.put(city, debt);
         });
+        if (state.dataVersion >= SimStateRecord.WORLD_PROGRESS_VERSION) {
+            restoreWorldProgress(state.worldProgress);
+            this.state.diplomacy.grainShipments.restore(state.grainShipments.stream()
+                    .filter(shipment -> withinBoard(shipment.currentX(), shipment.currentZ())).toList());
+        }
         this.sim.recomputePolityTroops();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    private void restoreWorldProgress(SimStateRecord.WorldProgress saved) {
+        this.state.creatureTicks = saved.creatureTicks();
+        saved.lastAttackDays().forEach((polity, day) -> {
+            if (this.state.polities.containsKey(polity)) this.state.lastAttackDay.put(polity, day);
+        });
+        if (this.state.cities.containsKey(saved.alertCityId())) {
+            this.state.alertCityId = saved.alertCityId();
+            this.state.alertUntilDay = saved.alertUntilDay();
+        }
+        this.state.lastAlertDay = saved.lastAlertDay();
+        for (int city : saved.expansionRequests()) {
+            if (this.state.cities.containsKey(city)) this.state.expandRequested.add(city);
+        }
+        this.sim.autoDisasters.restore(saved.disasters(), this.state);
+    }
+
+    private static void restoreResidentProgress(Resident resident, SimStateRecord.ResidentProgress saved) {
+        if (saved != null) {
+            resident.hazardHealth = saved.hazardHealth();
+            resident.socialCode = saved.socialCode();
+        }
     }
 
     /** 将结局和王国年表写入存档记录。 */
@@ -327,10 +368,18 @@ final class SimStateCodec {
                 // 目的地可能刚被建城或被另一支队伍选中，是否改道由运行时处理。
                 List<Resident> residents = hasResidentIdentity
                         ? expedition.residents().stream().map(ResidentRoster::restoreResident).toList() : List.of();
+                if (saved.dataVersion >= SimStateRecord.WORLD_PROGRESS_VERSION) {
+                    for (Resident resident : residents) {
+                        restoreResidentProgress(resident, saved.residentProgress.get(resident.id));
+                    }
+                }
                 ColonyExpedition restored = new ColonyExpedition(expedition.homeX(), expedition.homeZ(),
                         expedition.radius(), expedition.x(), expedition.z(), expedition.population(), expedition.food(),
                         expedition.returning(), expedition.remainingSteps(), null, residents,
                         hasResidentIdentity && expedition.autonomous(), hasResidentIdentity ? expedition.reason() : "");
+                if (saved.dataVersion >= SimStateRecord.WORLD_PROGRESS_VERSION) {
+                    restored.voyage = restoreVoyage(restored, saved.colonyVoyages.get(army.id));
+                }
                 if (hasFrontierState) {
                     if (!restored.returning) {
                         restored.waitMillis = Math.clamp(expedition.waitMillis(), 0L, ColonyExpedition.MAX_WAIT_MILLIS);
@@ -343,6 +392,24 @@ final class SimStateCodec {
                 }
             }
         }
+    }
+
+    private List<SiteSelector.Point> restoreVoyage(ColonyExpedition expedition, List<SimStateRecord.VoyagePoint> saved) {
+        if (saved == null || saved.isEmpty() || saved.size() > expedition.radius) return List.of();
+        var previous = new SiteSelector.Point(expedition.homeX, expedition.homeZ);
+        var seen = new HashSet<SiteSelector.Point>();
+        seen.add(previous);
+        var route = new ArrayList<SiteSelector.Point>(saved.size());
+        for (var point : saved) {
+            if (!withinBoard(point.x(), point.z())) return List.of();
+            var next = new SiteSelector.Point(point.x(), point.z());
+            if (Math.abs((long) next.x() - previous.x()) + Math.abs((long) next.z() - previous.z()) != 1
+                    || !seen.add(next)) return List.of();
+            route.add(next);
+            previous = next;
+        }
+        if (!expedition.returning && (previous.x() != expedition.siteX || previous.z() != expedition.siteZ)) return List.of();
+        return List.copyOf(route);
     }
 
     private static long maxColonySteps(int radius, boolean hasFrontierState) {
@@ -543,8 +610,36 @@ final class SimStateCodec {
             if (debt > 0 && this.state.cities.containsKey(city)) state.manpowerDebt.put(city, debt);
         });
         if (!state.realmDecisions.equals(RealmDecisions.Snapshot.EMPTY) || state.meals.length != 0
-                || !state.engagements.isEmpty() || !state.manpowerDebt.isEmpty()) state.dataVersion = SimStateRecord.DATA_VERSION;
+                || !state.engagements.isEmpty() || !state.manpowerDebt.isEmpty()) state.dataVersion = SimStateRecord.REALM_VERSION;
+        exportWorldProgress(state);
+        for (List<Resident> roster : this.state.residentsByCity.values()) {
+            exportResidentProgress(roster, state.residentProgress);
+        }
+        for (ColonyExpedition expedition : this.state.colonyExpeditions.values()) {
+            exportResidentProgress(expedition.residents, state.residentProgress);
+        }
+        state.grainShipments = this.state.diplomacy.grainShipments.snapshot();
+        if (!state.worldProgress.equals(SimStateRecord.WorldProgress.EMPTY) || !state.residentProgress.isEmpty()
+                || !state.grainShipments.isEmpty() || !state.colonyVoyages.isEmpty()
+                || state.creatures.stream().anyMatch(creature -> creature.herdCityId() > 0)) {
+            state.dataVersion = SimStateRecord.WORLD_PROGRESS_VERSION;
+        }
         return state;
+    }
+
+    private void exportWorldProgress(SimStateRecord saved) {
+        boolean hasAlertCity = this.state.cities.containsKey(this.state.alertCityId);
+        saved.worldProgress = new SimStateRecord.WorldProgress(this.state.creatureTicks, this.state.lastAttackDay,
+                hasAlertCity ? this.state.alertCityId : 0, hasAlertCity ? this.state.alertUntilDay : -1L,
+                this.state.lastAlertDay, this.state.expandRequested, this.sim.autoDisasters.snapshot(this.state));
+    }
+
+    private static void exportResidentProgress(List<Resident> residents, Map<Integer, SimStateRecord.ResidentProgress> progress) {
+        for (Resident resident : residents) {
+            if (resident.hazardHealth != SimHazardRules.RESIDENT_ENV_HEALTH || resident.socialCode != 0) {
+                progress.put(resident.id, new SimStateRecord.ResidentProgress(resident.hazardHealth, resident.socialCode));
+            }
+        }
     }
 
     /** 把落点摊平进存档；没有落点写 0，读档那边按「没有落点」处理。 */
@@ -566,13 +661,19 @@ final class SimStateCodec {
                 new SimStateRecord.ColonyTargetRecord(target.polityId(), target.x(), target.z(), target.setDay())));
         this.state.lastExpandDay.forEach((city, day) -> saved.expansionDays.add(
                 new SimStateRecord.ExpansionDayRecord(city, day, this.state.newColonies.contains(city))));
-        this.state.colonyExpeditions.forEach((army, expedition) -> saved.colonyExpeditions.add(
-                new SimStateRecord.ColonyExpeditionRecord(army, expedition.homeX, expedition.homeZ, expedition.radius,
+        this.state.colonyExpeditions.forEach((army, expedition) -> {
+            saved.colonyExpeditions.add(new SimStateRecord.ColonyExpeditionRecord(
+                        army, expedition.homeX, expedition.homeZ, expedition.radius,
                         expedition.siteX, expedition.siteZ, expedition.population, expedition.food,
                         expedition.returning, expedition.remainingSteps, expedition.waitMillis,
                         new ArrayList<>(expedition.warnedPolities),
                         expedition.residents.stream().map(SimStateCodec::saveResident).toList(),
-                        expedition.autonomous, expedition.reason)));
+                        expedition.autonomous, expedition.reason));
+            if (!expedition.voyage.isEmpty()) {
+                saved.colonyVoyages.put(army, expedition.voyage.stream()
+                        .map(point -> new SimStateRecord.VoyagePoint(point.x(), point.z())).toList());
+            }
+        });
     }
 
     private static SimStateRecord.ResidentRecord saveResident(Resident resident) {
@@ -588,7 +689,7 @@ final class SimStateCodec {
             creaturesRecords.add(new SimStateRecord.CreatureRecord(
                     creature.id, creature.species.key(), creature.x, creature.z, creature.health,
                     creature.state.ordinal(), creature.targetCreatureId, creature.targetCityId,
-                    creature.bornDay));
+                    creature.bornDay, creature.herdCityId));
         }
         state.creatures = creaturesRecords;
 
@@ -614,11 +715,13 @@ final class SimStateCodec {
         }
         if (state.creatures != null) {
             for (SimStateRecord.CreatureRecord record : state.creatures) {
+                int herdCity = state.dataVersion >= SimStateRecord.WORLD_PROGRESS_VERSION
+                        && this.state.cities.containsKey(record.herdCityId()) ? record.herdCityId() : 0;
                 this.state.creatures.restoreCreature(record.id(),
                         CreatureSpecies.byKey(record.speciesKey()),
                         record.x(), record.z(), record.health(),
                         CreatureState.fromOrdinal(record.stateOrdinal()),
-                        record.targetCreatureId(), record.targetCityId(), record.bornDay());
+                        record.targetCreatureId(), record.targetCityId(), record.bornDay(), herdCity);
             }
         }
         if (state.raids != null) {

@@ -41,6 +41,7 @@ public final class CivicNetwork {
                     Connection connection = context.connection();
                     context.enqueueWork(() -> CivicClient.receive(payload, connection));
                 });
+        CivicInspectionNetwork.register(event);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -51,6 +52,7 @@ public final class CivicNetwork {
 
         GameState game = GameService.state(server);
         SimControl sim = SimHost.peek(server);
+        CivicInspectionNetwork.observe(server, game, sim);
         if (!game.trial() || sim == null || (game.phase() != GamePhase.RUNNING && game.phase() != GamePhase.ENDED)) {
             VIEWERS.remove(server);
             return;
@@ -71,6 +73,7 @@ public final class CivicNetwork {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         VIEWERS.remove(event.getServer());
+        CivicInspectionNetwork.stopped(event.getServer());
     }
 
     /** 首报已包含该工单当前结果时，在发首报的服务端线程登记其版本。 */

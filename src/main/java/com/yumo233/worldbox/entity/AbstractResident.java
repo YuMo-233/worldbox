@@ -13,6 +13,7 @@ import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -20,19 +21,28 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.Unbreakable;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** 模拟名册中的居民。近景行为持有目的地时，名册位置只作后备。 */
 public abstract class AbstractResident extends SimAgentEntity implements SimAgentTarget {
+    private static final String GUARD_ISSUED = "worldbox_guard_issued";
     private static final int CIVIC_BORDER_PAUSE_TICKS = SimControl.TRIAL_HOUR_TICKS;
     private static final int CIVIC_BORDER_REJECTION_GAP = 6;
     private Vec3 lastGrounded;
@@ -198,6 +208,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     protected AbstractResident(EntityType<? extends AbstractResident> type, Level level) {
         super(type, level);
+        if (getNavigation() instanceof GroundPathNavigation ground) ground.setCanOpenDoors(true);
         // 居民是模拟名册的一等公民，不能因为离玩家远就被原版 despawn 掉；
         // 回收只归模拟层（B4 的活跃集），不归原版的 removeWhenFarAway。
         this.setPersistenceRequired();
@@ -227,7 +238,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     /**
      * 注册居民行为层（ADR 0023，A3）。
      *
-     * <p>{@link ResidentBehaviourGoal} 负责日常行为。厨师和法师通过原版木门目标进出篝火所在的宫殿。</p>
+     * <p>{@link ResidentBehaviourGoal} 负责日常行为。居民通过原版木门目标出入住宅和工位。</p>
      *
      * <p>注意：{@code Mob} 的构造器会在字段初始化之前调到这里，所以 goal 的构造器不许读本类字段；
      * {@link ResidentBehaviourGoal} 只存 {@code this} 引用，字段都在 {@code tick()} 里才读。</p>
@@ -236,12 +247,46 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     protected void registerGoals() {
         behaviour = new ResidentBehaviourGoal(this);
         this.goalSelector.addGoal(0, behaviour);
-        this.goalSelector.addGoal(1, new OpenDoorGoal(this, true) {
-            @Override
-            public boolean canUse() {
-                return usesHearth(getJob()) && super.canUse();
-            }
-        });
+    }
+
+    private BlockPos residentOpenedDoor;
+
+    /** 路线结束后仍逐刻检查门口，等身体完全离开再关门。 */
+    private void tickWoodenDoor() {
+        BlockPos approaching = approachingDoor();
+        if (residentOpenedDoor != null && !residentOpenedDoor.equals(approaching)) {
+            var door = residentOpenedDoor;
+            var doorway = new AABB(door).expandTowards(0, 1, 0).inflate(0.08, 0, 0.08);
+            if (getBoundingBox().intersects(doorway) || !level().getEntitiesOfClass(
+                    LivingEntity.class, doorway, entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) return;
+            setDoorOpen(door, false);
+            residentOpenedDoor = null;
+        }
+        if (approaching != null && setDoorOpen(approaching, true)) residentOpenedDoor = approaching;
+    }
+
+    private boolean setDoorOpen(BlockPos door, boolean open) {
+        var state = level().getBlockState(door);
+        if (!(state.getBlock() instanceof DoorBlock block) || !DoorBlock.isWoodenDoor(state)
+                || state.getValue(DoorBlock.POWERED) || state.getValue(DoorBlock.OPEN) == open) return false;
+        block.setOpen(this, level(), state, door, open);
+        return true;
+    }
+
+    @Nullable
+    private BlockPos approachingDoor() {
+        var path = getNavigation().getPath();
+        if (path == null || path.isDone()) return null;
+        int next = path.getNextNodeIndex();
+        for (int i = next; i < Math.min(next + 2, path.getNodeCount()); i++) {
+            var node = path.getNode(i);
+            var pos = new BlockPos(node.x, node.y, node.z);
+            if (distanceToSqr(node.x + 0.5, getY(), node.z + 0.5) > 4) continue;
+            var state = level().getBlockState(pos);
+            if (!DoorBlock.isWoodenDoor(state)) continue;
+            return state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.below() : pos;
+        }
+        return null;
     }
 
     @Override
@@ -287,7 +332,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         tag.putInt(TAG_RESIDENT_ID, this.getResidentId());
         tag.putInt(TAG_CITY_ID, this.getCityId());
         tag.putString(TAG_DUTY, this.getDuty().name());
-        tag.putInt("job", getJob().ordinal());
+        tag.putInt("job", entityData.get(DATA_OUTFIT) & 255);
         tag.putInt("cityTier", getCivilizationTier());
         tag.putInt(TAG_APPEARANCE, getAppearance().packed());
         tag.putString(TAG_RACE_KEY, this.getRaceKey());
@@ -331,16 +376,22 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public int getCivilizationTier() { return 1 + (entityData.get(DATA_OUTFIT) >>> 8); }
 
+    boolean isChildResident() {
+        return (entityData.get(DATA_OUTFIT) & 255) == ResidentJob.CHILD.ordinal();
+    }
+
     public void setOutfit(ResidentJob job, int tier) {
         int outfit = ((Math.clamp(tier, 1, 4) - 1) << 8) | job.ordinal();
         if (entityData.get(DATA_OUTFIT) == outfit) return;
-        boolean wasChild = (entityData.get(DATA_OUTFIT) & 255) == ResidentJob.CHILD.ordinal();
+        boolean wasChild = isChildResident();
         entityData.set(DATA_OUTFIT, outfit);
-        updateDoorNavigation();
         boolean small = job == ResidentJob.CHILD;
-        if (wasChild != small && getAttribute(Attributes.SCALE) != null) {
-            getAttribute(Attributes.SCALE).setBaseValue(small ? 0.62 : 1.0);
-            refreshDimensions();
+        if (wasChild != small) {
+            if (getAttribute(Attributes.SCALE) != null) {
+                getAttribute(Attributes.SCALE).setBaseValue(small ? 0.62 : 1.0);
+                refreshDimensions();
+            }
+            updateGuardKit();
         }
     }
 
@@ -350,15 +401,31 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     public void setDuty(ResidentDuty duty) {
         this.entityData.set(DATA_DUTY, (duty == null ? ResidentDuty.CITIZEN : duty).name());
-        updateDoorNavigation();
+        updateGuardKit();
     }
 
-    private static boolean usesHearth(ResidentJob job) {
-        return job == ResidentJob.COOK || job == ResidentJob.MAGE;
+    private void updateGuardKit() {
+        if (!(level() instanceof ServerLevel)) return;
+        boolean serving = getDuty() == ResidentDuty.SOLDIER && !isChildResident();
+        ResidentAttributes.updateGuardTraining(this, serving);
+        updateIssuedSlot(EquipmentSlot.MAINHAND, Items.IRON_SWORD, serving);
+        updateIssuedSlot(EquipmentSlot.CHEST, Items.LEATHER_CHESTPLATE, serving);
     }
 
-    private void updateDoorNavigation() {
-        if (getNavigation() instanceof GroundPathNavigation ground) ground.setCanOpenDoors(usesHearth(getJob()));
+    private void updateIssuedSlot(EquipmentSlot slot, Item item, boolean serving) {
+        ItemStack equipped = getItemBySlot(slot);
+        if (serving && equipped.isEmpty()) {
+            ItemStack issued = new ItemStack(item);
+            CompoundTag mark = new CompoundTag();
+            mark.putBoolean(GUARD_ISSUED, true);
+            issued.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
+            issued.set(DataComponents.UNBREAKABLE, new Unbreakable(false));
+            setItemSlot(slot, issued);
+            setDropChance(slot, 0.0f);
+        } else if (!serving && equipped.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).contains(GUARD_ISSUED)) {
+            setItemSlot(slot, ItemStack.EMPTY);
+            setDropChance(slot, 0.085f);
+        }
     }
 
     public String getRaceKey() {
@@ -393,9 +460,11 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         return Block.stateById(Math.max(0, entityData.get(DATA_CONSTRUCTION_BLOCK)));
     }
 
-    /** 让原版 ItemInHandLayer 读取瞬时施工方块，不把它伪装成居民库存。 */
+    /** 施工道具只用于表现，正式装备仍由原版装备槽供给。 */
     @Override
     public ItemStack getMainHandItem() {
+        ItemStack equipped = super.getMainHandItem();
+        if (!equipped.isEmpty()) return equipped;
         int held = entityData.get(DATA_CONSTRUCTION_BLOCK);
         if (held < 0) return new ItemStack(held == -1 ? net.minecraft.world.item.Items.STONE_AXE
                 : net.minecraft.world.item.Items.STONE_PICKAXE);
@@ -490,12 +559,13 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     @Override
     protected void customServerAiStep() {
         super.customServerAiStep();
+        tickWoodenDoor();
         FishingTrip.continueEdge(this);
         entityData.set(DATA_ACTIVITY, (byte) currentActivity().ordinal());
     }
 
     private ResidentActivity currentActivity() {
-        if (isSleeping()) return ResidentActivity.SLEEPING;
+        if (isSleeping() || behaviour != null && behaviour.restingAtHome()) return ResidentActivity.SLEEPING;
         if (!onSiteDuty() && hasSimTask() && travelActivity == ResidentActivity.FLEEING) return ResidentActivity.FLEEING;
         if (getTarget() != null && getTarget().isAlive()) return ResidentActivity.FIGHTING;
         if (civicFoot != null) return civicActivity;
@@ -549,10 +619,16 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     private int constructionInterruptedUntil;
 
     boolean canWorkConstruction() {
+        return canWorkConstruction(false);
+    }
+
+    boolean canWorkConstruction(boolean reassigningHunt) {
         return isAlive() && !isSleeping() && !isPassenger() && hurtTime == 0
+                && (behaviour == null || !behaviour.restingAtHome())
                 && getDuty() == ResidentDuty.CITIZEN && getJob() != ResidentJob.CHILD && getTarget() == null
                 && tickCount >= constructionInterruptedUntil && (behaviour == null || !behaviour.hasOrderedHunt())
-                && !onCivicDuty() && !CivicLabour.assigned(this) && !FoodOrder.busyHunter(this);
+                && !onCivicDuty() && !CivicLabour.assigned(this)
+                && (reassigningHunt || !FoodOrder.busyHunter(this));
     }
 
     void setConstructionDestination(BlockPos feet) {

@@ -2,9 +2,16 @@ package com.yumo233.worldbox.entity;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.gametest.EntityTickFixture;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentRoutine;
+import com.yumo233.worldbox.sim.SimControl;
+
+import java.util.HashMap;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -13,6 +20,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -20,6 +30,111 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public final class ResidentWorksitesGameTest {
+    @GameTest(template = "empty", batch = "resident_home_door", timeoutTicks = 1500)
+    public static void resident_walks_through_wooden_door_in_both_directions(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = new BlockPos(296, 158, 280);
+        var roomChunk = new net.minecraft.world.level.ChunkPos(origin);
+        level.getChunkSource().addRegionTicket(RiverFishHabitatGameTest.FISH_TICKET, roomChunk, 3, roomChunk);
+        boolean forced = level.setChunkForced(roomChunk.x, roomChunk.z, true);
+        level.getChunk(roomChunk.x, roomChunk.z);
+        Runnable unload = () -> {
+            level.getChunkSource().removeRegionTicket(RiverFishHabitatGameTest.FISH_TICKET, roomChunk, 3, roomChunk);
+            if (forced) level.setChunkForced(roomChunk.x, roomChunk.z, false);
+        };
+        EntityTickFixture.ready(helper, level, origin, unload, () -> {
+            var saved = new HashMap<BlockPos, BlockState>();
+            var resident = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
+            resident.setResidentId(17);
+            Runnable cleanup = () -> {
+                resident.discard();
+                saved.forEach((pos, state) -> level.setBlock(pos, state, Block.UPDATE_CLIENTS));
+                unload.run();
+            };
+            try {
+                for (int z = -4; z <= 6; z++) {
+                    for (int x = 0; x <= 6; x++) {
+                        for (int y = 0; y <= 3; y++) {
+                            BlockPos pos = origin.offset(x, y, z);
+                            saved.put(pos, level.getBlockState(pos));
+                            boolean wall = z >= 0 && (z == 0 || z == 6 || x == 0 || x == 6);
+                            var block = y == 0 || z >= 0 && (y == 3 || wall) ? Blocks.STONE : Blocks.AIR;
+                            level.setBlock(pos, block.defaultBlockState(), Block.UPDATE_CLIENTS);
+                        }
+                    }
+                }
+                var house = new CityLayout.House(0, origin.getX(), origin.getZ(), 7, origin.getY(),
+                        origin.getX() + 3, origin.getZ(), Direction.NORTH);
+                BlockPos outside = origin.offset(3, 1, -3);
+                var yard = new SimControl.Point(outside.getX() + 0.5, outside.getZ() + 0.5);
+                var address = new ResidentRoutine.Address(house, yard);
+                var door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.NORTH);
+                level.setBlock(address.door(), door, Block.UPDATE_CLIENTS);
+                level.setBlock(address.door().above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
+                resident.setPos(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5);
+                resident.setOnGround(true);
+                BlockPos room = ResidentWorksites.homeInterior(level, resident, address);
+                BlockPos indoors = origin.offset(3, 1, 4);
+                helper.assertTrue(room != null && room.getZ() > address.door().getZ()
+                        && ResidentWorksites.usableHomeFoot(level, indoors), "门后应有可休息的室内地面");
+                helper.assertTrue(level.addFreshEntity(resident), "居民应进入激活区块");
+                helper.runAfterDelay(4, () -> {
+                    resident.rest(450);
+                    resident.setGroundDestination(indoors, ResidentActivity.GOING_HOME);
+                    awaitDoorTrip(helper, resident, address.door(), indoors, 180, false,
+                            "居民应穿过木门走进住宅", cleanup, () -> {
+                                resident.setGroundDestination(outside, ResidentActivity.SEEKING_WORK);
+                                awaitDoorTrip(helper, resident, address.door(), outside, 180, false,
+                                        "居民应能开门返岗", cleanup, () -> {
+                                            cleanup.run();
+                                            helper.succeed();
+                                        });
+                            });
+                });
+            } catch (RuntimeException failure) {
+                cleanup.run();
+                throw failure;
+            }
+        });
+    }
+
+    private static void awaitDoorTrip(GameTestHelper helper, HumanResident resident, BlockPos door,
+                                      BlockPos target, int remaining, boolean opened, String failure,
+                                      Runnable cleanup, Runnable arrived) {
+        helper.runAfterDelay(1, () -> {
+            var state = helper.getLevel().getBlockState(door);
+            var upper = helper.getLevel().getBlockState(door.above());
+            boolean lowerOpen = state.is(Blocks.OAK_DOOR) && state.getValue(DoorBlock.OPEN);
+            boolean upperOpen = upper.is(Blocks.OAK_DOOR) && upper.getValue(DoorBlock.OPEN);
+            boolean sawOpen = opened || lowerOpen && upperOpen;
+            boolean closed = state.is(Blocks.OAK_DOOR) && upper.is(Blocks.OAK_DOOR) && !lowerOpen && !upperOpen;
+            boolean atTarget = resident.blockPosition().equals(target) && !resident.hasSimTask()
+                    && resident.distanceToSqr(target.getX() + 0.5, target.getY(), target.getZ() + 0.5) <= 0.42 * 0.42;
+            if (atTarget && sawOpen && closed) {
+                arrived.run();
+                return;
+            }
+            if (remaining > 0) {
+                awaitDoorTrip(helper, resident, door, target, remaining - 1, sawOpen, failure, cleanup, arrived);
+                return;
+            }
+            var path = resident.getNavigation().getPath();
+            String route = path == null ? "无" : path.getNextNodeIndex() + "/" + path.getNodeCount()
+                    + ", reach=" + path.canReach() + ", end=" + path.getEndNode();
+            var doorway = new AABB(door).expandTowards(0, 1, 0).inflate(0.08, 0, 0.08);
+            var occupants = helper.getLevel().getEntities(resident, doorway, entity -> entity.isAlive())
+                    .stream().map(entity -> entity.getType().toShortString()).toList();
+            String diagnostic = failure + "：脚位=" + resident.position() + "，目标=" + target
+                    + "，实体刻=" + resident.tickCount + "，区段激活="
+                    + helper.getLevel().isPositionEntityTicking(resident.blockPosition())
+                    + "，在地面=" + resident.onGround() + "，还在赶路=" + resident.hasSimTask()
+                    + "，门下半开=" + lowerOpen + "，门上半开=" + upperOpen + "，开过门=" + sawOpen
+                    + "，门口实体=" + occupants + "，路径=" + route;
+            cleanup.run();
+            helper.fail(diagnostic);
+        });
+    }
+
     @GameTest(template = "empty", batch = "resident_work_farm")
     public static void harvest_replants_once_without_drops(GameTestHelper helper) {
         var level = helper.getLevel();

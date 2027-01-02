@@ -50,7 +50,7 @@ class TrialOpeningTest {
         UUID host = UUID.randomUUID();
         TrialLobby lobby = new TrialLobby(host, RealmMapPreset.RIVER_LAKES, 8);
         lobby.setParticipantLimit(3);
-        assertEquals(2, lobby.aiNeighbors());
+        assertEquals(3, lobby.aiNeighbors());
         for (int index = 0; index < 4; index++) {
             UUID player = index == 0 ? host : new UUID(0L, index);
             assertTrue(lobby.upsertPlayer(player, "玩家" + index));

@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim.internal;
 
+import com.yumo233.worldbox.sim.SimControl;
+
 /**
  * 居民在世界里的位置（A2 的简化版）。
  *
@@ -38,6 +40,18 @@ public final class ResidentPlacement {
         double r = radius(territoryRadius);
         double angle = unit(cityId, residentId, 0) * Math.PI * 2.0;
         return (float) (cityZ + Math.sin(angle) * offset(r, cityId, residentId));
+    }
+
+    /** 住宅落成前，同户居民在城中心以外的同一片空地各有落脚点。 */
+    public static SimControl.Point neighborhood(int cityId, int family, int residentId,
+                                                int x, int z, int territoryRadius) {
+        double radius = radius(territoryRadius);
+        double direction = unit(cityId, family, 0) * 2 * Math.PI;
+        double distance = radius * (0.45 + unit(cityId, family, 1) * 0.40);
+        double offset = radius * 0.15 * unit(cityId, residentId, 2);
+        double angle = unit(cityId, residentId, 3) * 2 * Math.PI;
+        return new SimControl.Point(x + Math.cos(direction) * distance + Math.cos(angle) * offset,
+                z + Math.sin(direction) * distance + Math.sin(angle) * offset);
     }
 
     /** 圆盘内均匀分布：半径按 sqrt 取，否则人都挤在城中心。 */

@@ -29,6 +29,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.entity.ResidentDeathHandler;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
@@ -144,8 +145,9 @@ public final class DisasterService {
     /** 旱灾每座受灾城啃掉多少粮。 */
     public static final int DROUGHT_FOOD_LOSS = 20;
 
-    /** 涝灾每座受灾城冲毁多少段城墙。 */
-    public static final int FLOOD_WALL_LOSS = 2;
+    /** 旧版洪灾城墙损失字段的兼容值。 */
+    @Deprecated
+    public static final int FLOOD_WALL_LOSS = 0;
 
     /** 一次灾害最多死多少人：天灾是灾难，不是灭国按钮。 */
     public static final int MAX_DEATHS_PER_DISASTER = 240;
@@ -373,7 +375,15 @@ public final class DisasterService {
                 return false; // 悬空 / 水面上点不着
             }
         }
-        sandbox.setBlock(pos, Blocks.FIRE.defaultBlockState(), 2);
+        if (!sandbox.setBlock(pos, Blocks.FIRE.defaultBlockState(), 2)) {
+            return false;
+        }
+        if (isFlammable(here)) {
+            int top = SculptService.topSolidBelow(sandbox, pos.getX(), pos.getZ(), pos.getY() - 1);
+            SimHost.refreshTerrainAfterRemoval(sandbox, pos.getX(), pos.getZ(), pos.getY(), top);
+        } else {
+            SimHost.refreshTerrainSurface(sandbox, pos.getX(), pos.getZ());
+        }
         state.fireCells().put(key, FIRE_BURN_TICKS);
         return true;
     }
@@ -458,7 +468,8 @@ public final class DisasterService {
             if (!was.is(Blocks.FIRE)) {
                 continue; // 这格早被别人改了：别动它
             }
-            sandbox.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+            if (!sandbox.setBlock(pos, Blocks.AIR.defaultBlockState(), 2)) continue;
+            SimHost.refreshTerrainSurface(sandbox, pos.getX(), pos.getZ());
             // 地表被吃掉一格：让高度图按真实方块重算这一列，并通知沙盘重发
             SculptService.recordColumnOverride(server, pos.getX(), pos.getZ(),
                     Math.max(GodTools.minSurfaceY(), topSolid(sandbox, pos.getX(), pos.getZ())));
@@ -603,7 +614,8 @@ public final class DisasterService {
             if (state == null) {
                 return;
             }
-            this.level.setBlock(this.cursor.set(x, y, z), state, 2);
+            if (!this.level.setBlock(this.cursor.set(x, y, z), state, 2)) return;
+            SimHost.refreshTerrainSurface(this.level, x, z);
         }
 
         /** 植被层：花草树苗这类（{@code BushBlock}）与树叶。 */
@@ -688,6 +700,7 @@ public final class DisasterService {
             return; // 这一天已经结算过
         }
         state.setPlagueDay(today);
+        infected.keySet().removeIf(residentId -> sim.resident(residentId) == null);
 
         // ① 传播：每个病人每天试一次，成不成看城里多挤
         List<Integer> carriers = new ArrayList<>(infected.keySet());
@@ -738,8 +751,9 @@ public final class DisasterService {
         int recovered = 0;
         for (int residentId : resolved) {
             infected.remove(residentId);
+            if (sim.resident(residentId) == null) continue;
             double roll = rng(sim, residentId, (int) today + 2, resolved.size()).nextDouble();
-            if (roll < PLAGUE_DEATH_CHANCE && killResident(server, sandbox, sim, residentId)) {
+            if (roll < PLAGUE_DEATH_CHANCE && ResidentDeathHandler.killByPlague(sandbox, sim, residentId)) {
                 died++;
             } else {
                 recovered++;
@@ -776,30 +790,6 @@ public final class DisasterService {
                     resident.getX(), resident.getY() + 1.2d, resident.getZ(),
                     2, 0.3d, 0.2d, 0.3d, 0.0d);
         }
-    }
-
-    /**
-     * 让一个居民死于瘟疫。
-     *
-     * <p>有真身 → 走原版伤害链（{@code hurt} → {@code LivingDeathEvent} → {@code ResidentDeathHandler}
-     * 摘名册 + 记死亡账本）；没真身 → 做<b>同一件事</b>：名册摘人 + 账本记一条，死因写 {@code plague}。
-     * 两条路最后落在同一本账上，别处读死亡记录的口径不变。</p>
-     */
-    private static boolean killResident(MinecraftServer server, ServerLevel sandbox, SimControl sim, int residentId) {
-        for (AbstractResident resident : ResidentEntityService.residentsIn(sandbox)) {
-            if (resident.getResidentId() == residentId) {
-                resident.hurt(sandbox.damageSources().generic(), Float.MAX_VALUE);
-                return resident.isDeadOrDying() || (resident.getHealth() <= 0.0f);
-            }
-        }
-        Resident removed = sim.removeResident(residentId);
-        if (removed == null) {
-            return false;
-        }
-        ResidentDeaths.get(server).record(new ResidentDeaths.Death(
-                removed.id, removed.cityId, raceOf(sim, removed.cityId), removed.duty.name(),
-                sim.day(), "plague", ""));
-        return true;
     }
 
     private static String raceOf(SimControl sim, int cityId) {
@@ -892,9 +882,12 @@ public final class DisasterService {
             if (column == null) {
                 break;
             }
-            blocks += applyQuakeColumn(server, sandbox, column[0], column[1], column[2], column[3]);
-            columns++;
-            OverlayRefreshQueue.markColumns(column[0], column[1]);
+            int written = applyQuakeColumn(server, sandbox, column[0], column[1], column[2], column[3]);
+            blocks += written;
+            if (written > 0) {
+                columns++;
+                OverlayRefreshQueue.markColumns(column[0], column[1]);
+            }
             if (System.nanoTime() >= deadline) {
                 break;
             }
@@ -926,17 +919,19 @@ public final class DisasterService {
             // 抬：地表以上整段用同色地表料填上去（跟捏地形「抬高」同一套算法）。
             BlockState material = surfaceState(sandbox, x, z, oldTop);
             for (int y = oldTop + 1; y <= newTop; y++) {
-                sandbox.setBlock(new BlockPos(x, y, z), material, 2);
-                blocks++;
+                if (sandbox.setBlock(new BlockPos(x, y, z), material, 2)) blocks++;
             }
         } else {
             // 压：多出来的整段挖成空气（压在地表上的建筑块就跟着掉没了）。
             for (int y = newTop + 1; y <= oldTop; y++) {
-                sandbox.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2);
-                blocks++;
+                if (sandbox.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2)) blocks++;
             }
         }
-        SculptService.recordColumnOverride(server, x, z, newTop);
+        if (blocks > 0) {
+            int actualTop = SculptService.topSolidBelow(sandbox, x, z, Math.max(oldTop, newTop));
+            SculptService.recordColumnOverride(server, x, z, actualTop);
+            SimHost.refreshTerrainColumn(sandbox, x, z, actualTop);
+        }
         return blocks;
     }
 
@@ -1056,7 +1051,7 @@ public final class DisasterService {
         List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
         int foodLost = 0;
         for (City city : hitCities) {
-            int lost = Math.min(city.food, DROUGHT_FOOD_LOSS);
+            int lost = Math.min(Math.max(0, city.food), DROUGHT_FOOD_LOSS);
             city.food -= lost;
             foodLost += lost;
         }
@@ -1068,21 +1063,16 @@ public final class DisasterService {
     }
 
     /**
-     * 涝灾（Item 493）：受灾城冲毁城墙、按涝死率收人、记事件。不动方块。
+     * 涝灾（Item 493）：按涝死率收人并记录事件。不动方块。
      */
     private static Result startFlood(MinecraftServer server, SimControl sim,
                                      int centerX, int centerZ, int radius) {
         List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
-        int wallsLost = 0;
-        for (City city : hitCities) {
-            city.walls = Math.max(0, city.walls - FLOOD_WALL_LOSS);
-            wallsLost += FLOOD_WALL_LOSS;
-        }
         int deaths = applyCasualties(server, sim, hitCities, FLOOD_DEATH_RATE, "flood");
-        sim.emitDisasterFlood(polityOf(hitCities), centerX, centerZ, radius, deaths, wallsLost);
+        sim.emitDisasterFlood(polityOf(hitCities), centerX, centerZ, radius, deaths, FLOOD_WALL_LOSS);
         return new Result(true, String.format(Locale.ROOT,
-                "涝灾落在 (%d,%d) 半径%d：受灾 %d 座城，死 %d 人，冲毁城墙 %d 段",
-                centerX, centerZ, radius, hitCities.size(), deaths, wallsLost));
+                "涝灾落在 (%d,%d) 半径%d：受灾 %d 座城，死 %d 人",
+                centerX, centerZ, radius, hitCities.size(), deaths));
     }
 
     /**
@@ -1137,15 +1127,8 @@ public final class DisasterService {
 
     /** 地表最高一层实心方块；整列是空气 / 水时返回 -1。 */
     private static int topSolid(ServerLevel sandbox, int x, int z) {
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int from = Math.min(320, GodTools.maxSurfaceY() + 24);
-        for (int y = from; y >= GodTools.minSurfaceY() - 8; y--) {
-            BlockState state = sandbox.getBlockState(pos.set(x, y, z));
-            if (!state.isAir() && !state.liquid() && !state.canBeReplaced()) {
-                return y;
-            }
-        }
-        return -1;
+        return SculptService.topSolidBelow(sandbox, x, z, from);
     }
 
     /** 这一格是不是「水 / 岩浆」这类能把火隔断的东西。 */

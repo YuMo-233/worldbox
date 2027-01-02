@@ -223,6 +223,7 @@ public final class HarvestSite {
     }
 
     static int removeLogs(ServerLevel level, List<BlockPos> logs, java.util.function.Consumer<BlockPos> removed) {
+        TimberRegrowth.Site regrowth = TimberRegrowth.capture(level, logs);
         Set<ChunkPos> changed = new HashSet<>();
         int count = 0;
         // 保留原版邻居更新，让非永久树叶自行衰退。树根在最后移除。
@@ -238,6 +239,7 @@ public final class HarvestSite {
             SandboxTreeIndex.queueChunk(level, chunk);
             SandboxChunkManager.markTreesDirty(chunk);
         }
+        if (regrowth != null && count == logs.size()) TimberRegrowth.schedule(level, regrowth);
         return count;
     }
 
@@ -285,7 +287,7 @@ public final class HarvestSite {
         return List.of();
     }
 
-    private static boolean rawLog(BlockState state) {
+    static boolean rawLog(BlockState state) {
         return state != null && (state.is(Blocks.OAK_LOG) || state.is(Blocks.BIRCH_LOG)
                 || state.is(Blocks.SPRUCE_LOG) || state.is(Blocks.ACACIA_LOG) || state.is(Blocks.JUNGLE_LOG)
                 || state.is(Blocks.DARK_OAK_LOG) || state.is(Blocks.CHERRY_LOG));
@@ -509,7 +511,7 @@ public final class HarvestSite {
                 || state.is(Blocks.SNOW_BLOCK)));
     }
 
-    private static boolean soil(BlockState state) {
+    static boolean soil(BlockState state) {
         return state != null && (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT)
                 || state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.PODZOL));
     }
@@ -554,6 +556,10 @@ public final class HarvestSite {
 
     static boolean reserved(ServerLevel level, BlockPos pos) {
         return reserved(SimHost.peek(level.getServer()), pos, -1);
+    }
+
+    static boolean playerPlaced(ServerLevel level, BlockPos pos) {
+        return Ledger.get(level).playerBlocks.contains(pos.asLong());
     }
 
     private static boolean reserved(SimView sim, BlockPos pos, int excludingJobId) {
@@ -643,7 +649,7 @@ public final class HarvestSite {
             return foreignPlans.stream().noneMatch(plan -> containsStructure(plan, column));
         }
 
-        private static boolean containsStructure(CityLayout.Plan plan, BlockPos column) {
+        static boolean containsStructure(CityLayout.Plan plan, BlockPos column) {
             if (plan == null) return false;
             return plan.houses().stream().anyMatch(house -> inFootprint(column, house.minX(), house.maxX(), house.minZ(), house.maxZ()))
                     || plan.farmSlots().stream().anyMatch(farm -> inFootprint(column, farm.minX(), farm.maxX(), farm.minZ(), farm.maxZ()))

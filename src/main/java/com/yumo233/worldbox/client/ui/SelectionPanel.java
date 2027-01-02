@@ -5,6 +5,7 @@ import java.util.Locale;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.element.Img;
+import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Size;
@@ -64,10 +65,14 @@ public final class SelectionPanel {
         int id = SimClientState.selectedId();
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
         var individual = strategic ? null : IndividualSelection.details(minecraft);
+        int cityId = kind == SimSnapshot.SELECT_CITY ? id : individual == null ? 0 : individual.cityId();
+        int residentId = individual == null ? 0 : IndividualSelection.residentId();
+        CivicInspectionClient.tick(minecraft, cityId, residentId);
         InspectionCard card = null;
         var ground = SimClientState.groundHit();
         if (individual != null) {
-            card = InspectionCard.individual(individual, snapshot);
+            card = InspectionCard.individual(individual, snapshot, CivicInspectionClient.death(cityId, residentId),
+                    IndividualSelection.residentDead());
         } else if (!strategic && SetupClientState.selecting()) {
             card = InspectionCard.hover(minecraft);
         } else if (!strategic && ground != null) {
@@ -80,6 +85,16 @@ public final class SelectionPanel {
             return;
         }
         update(snapshot, kind, id, card);
+        updateFollowControl(individual != null);
+        Element manage = doc.getElementById("sel-manage");
+        if (manage != null) {
+            if (kind == SimSnapshot.SELECT_CITY && PlayerTools.canManageCity(id)) {
+                manage.getClassList().remove("wb-hidden");
+            } else {
+                manage.getClassList().add("wb-hidden");
+                if (doc.getFocusedElement() == manage) doc.clearFocus();
+            }
+        }
     }
 
     /** 面板文档活着没（调试 / 截图脚本读它）。 */
@@ -108,6 +123,7 @@ public final class SelectionPanel {
 
     /** 拆掉文档。{@link AuiHud#remove(String)} 也会调它。 */
     public static void detach() {
+        CivicInspectionClient.clear();
         if (doc != null) {
             ApricityUI.removeDocument(PATH);
         }
@@ -155,6 +171,8 @@ public final class SelectionPanel {
             lastKind = Integer.MIN_VALUE;
             appliedPosX = appliedPosY = Integer.MIN_VALUE;
             lastCard = null;
+            bindFollowKey();
+            bindManageKey();
         }
         applyLabels();
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
@@ -185,12 +203,13 @@ public final class SelectionPanel {
             key.append('|').append(city == null ? -1 : city.population())
                     .append('|').append(city == null ? -1 : city.food())
                     .append('|').append(city == null ? -1 : city.troops())
-                    .append('|').append(city == null ? -1 : city.walls())
+                    .append('|').append(city == null ? "" : city.policy())
                     .append('|').append(city == null ? -1 : city.tier())
                     .append('|').append(city == null ? -1 : city.happiness())
                     .append('|').append(city == null ? -1 : city.tech())
                     .append('|').append(city == null ? -1 : city.territoryRadius());
             key.append('|').append(polityLevel(snapshot, city == null ? 0 : city.polityId()));
+            key.append('|').append(HudText.language()).append('|').append(CivicInspectionClient.city());
             // 来袭军也进 key：换了一支军队来打 / 它涨了兵 / 换了盟级，战报都得重算
             SimSnapshot.ArmyInfo incoming = city == null ? null : incomingArmy(snapshot, city);
             key.append('|').append(incoming == null ? -1 : incoming.id())
@@ -205,12 +224,11 @@ public final class SelectionPanel {
                     .append('|').append(army == null ? 0 : army.targetCityId())
                     .append('|').append(snapshot.marchSpeed())
                     .append('|').append(polityLevel(snapshot, army == null ? 0 : army.polityId()));
-            // 目标城的守方数值也进 key：城补了墙 / 换了城策 / 换了盟级，折算跟着变
+            // 目标城的驻军、城策或盟级变化后，刷新守方折算。
             SimSnapshot.CityInfo target = army == null || army.targetCityId() <= 0
                     ? null : snapshot.city(army.targetCityId());
             key.append('|').append(target == null ? -1 : target.id())
                     .append('|').append(target == null ? -1 : target.troops())
-                    .append('|').append(target == null ? -1 : target.walls())
                     .append('|').append(target == null ? -1 : target.policy())
                     .append('|').append(target == null ? -1 : target.tier())
                     .append('|').append(target == null ? -1 : polityLevel(snapshot, target.polityId()));
@@ -234,12 +252,16 @@ public final class SelectionPanel {
         }
         lastLabelsKey = labelsKey;
         setText(doc, "sel-title", tr("worldbox.panel.title"));
+        setText(doc, "sel-manage", CivicInspectionText.label("调度", "Orders"));
         setText(doc, "lb-city", tr("worldbox.panel.city"));
         setText(doc, "lb-polity", tr("worldbox.panel.polity"));
         setText(doc, "lb-pop", tr("worldbox.panel.population"));
         setText(doc, "lb-troops", tr("worldbox.panel.troops"));
-        setText(doc, "lb-walls", tr("worldbox.panel.walls"));
         setText(doc, "lb-food", tr("worldbox.panel.food"));
+        setText(doc, "lb-harvest", CivicInspectionText.label("收麦", "Harvest"));
+        setText(doc, "lb-housing", CivicInspectionText.label("住房缺口", "Unhoused"));
+        setText(doc, "lb-crops", CivicInspectionText.label("有效耕位", "Crop plots"));
+        setText(doc, "lb-construction", CivicInspectionText.label("施工", "Works"));
         setText(doc, "lb-alliance", tr("worldbox.panel.alliance"));
         setText(doc, "lb-happiness", tr("worldbox.panel.happiness"));
         setText(doc, "lb-tech", tr("worldbox.panel.tech"));
@@ -292,8 +314,12 @@ public final class SelectionPanel {
             setText(doc, "sel-polity", polityName(snapshot, city.polityId()));
             setText(doc, "sel-pop", city.population() + " / " + capacity);
             setText(doc, "sel-troops", Integer.toString(city.troops()));
-            setText(doc, "sel-walls", Integer.toString(city.walls()));
             setText(doc, "sel-food", Integer.toString(city.food()));
+            var civic = CivicInspectionClient.city();
+            setText(doc, "sel-harvest", CivicInspectionText.harvest(civic));
+            setText(doc, "sel-housing", civic == null ? "-" : CivicInspectionText.count(civic.unhoused()));
+            setText(doc, "sel-crops", civic == null ? "-" : CivicInspectionText.count(civic.crops()));
+            setText(doc, "sel-construction", civic == null ? "-" : CivicInspectionText.works(civic));
             setText(doc, "sel-alliance", allianceText(snapshot, city.polityId()));
             setText(doc, "sel-happiness", Integer.toString(city.happiness()));
             setText(doc, "sel-tech", Integer.toString(city.tech()));
@@ -324,8 +350,11 @@ public final class SelectionPanel {
         setText(doc, "sel-polity", "-");
         setText(doc, "sel-pop", "-");
         setText(doc, "sel-troops", "-");
-        setText(doc, "sel-walls", "-");
         setText(doc, "sel-food", "-");
+        setText(doc, "sel-harvest", "-");
+        setText(doc, "sel-housing", "-");
+        setText(doc, "sel-crops", "-");
+        setText(doc, "sel-construction", "-");
         setText(doc, "sel-alliance", "-");
         setText(doc, "sel-happiness", "-");
         setText(doc, "sel-tech", "-");
@@ -751,6 +780,21 @@ public final class SelectionPanel {
         if (minecraft != null && minecraft.screen != null) {
             return false;
         }
+        Element manage = doc.getElementById("sel-manage");
+        if (manage != null && !manage.getClassList().contains("wb-hidden") && hit(rootBox(), guiX, guiY)
+                && hit(manage.getBoundingClientRect(), guiX, guiY)) {
+            manage.focus();
+            PlayerTools.manageCity(lastSelectedId);
+            return true;
+        }
+        Element follow = doc.getElementById("sel-follow");
+        if (follow != null && !follow.getClassList().contains("wb-hidden") && hit(rootBox(), guiX, guiY)
+                && hit(follow.getBoundingClientRect(), guiX, guiY)) {
+            follow.focus();
+            IndividualSelection.toggleResidentFollow(minecraft);
+            updateFollowControl(true);
+            return true;
+        }
         String id = foldBadgeId();
         if (id == null) {
             return false;
@@ -766,6 +810,47 @@ public final class SelectionPanel {
         resetDetailScroll();
         AuiHud.refreshFold();
         return true;
+    }
+
+    private static void bindManageKey() {
+        Element button = doc.getElementById("sel-manage");
+        if (button == null) return;
+        button.addEventListener("keydown", event -> {
+            if (!(event instanceof KeyEvent key) || key.repeat || doc.getFocusedElement() != button
+                    || !(SetupEnter.isEnter(key.key) || key.keyCode == 32) || rootBox() == null
+                    || button.getClassList().contains("wb-hidden") || Minecraft.getInstance().screen != null) return;
+            event.preventDefault();
+            PlayerTools.manageCity(lastSelectedId);
+        });
+    }
+
+    private static void bindFollowKey() {
+        Element button = doc.getElementById("sel-follow");
+        if (button == null) return;
+        button.addEventListener("keydown", event -> {
+            if (!(event instanceof KeyEvent key) || key.repeat || doc.getFocusedElement() != button
+                    || !(SetupEnter.isEnter(key.key) || key.keyCode == 32) || rootBox() == null
+                    || button.getClassList().contains("wb-hidden")) return;
+            Minecraft client = Minecraft.getInstance();
+            if (client.screen != null) return;
+            event.preventDefault();
+            IndividualSelection.toggleResidentFollow(client);
+            updateFollowControl(true);
+        });
+    }
+
+    private static void updateFollowControl(boolean individual) {
+        Element button = doc.getElementById("sel-follow");
+        if (button == null) return;
+        boolean following = IndividualSelection.followingResident();
+        if (individual && (following || IndividualSelection.mayFollowResident())) {
+            button.getClassList().remove("wb-hidden");
+            setText(doc, "sel-follow", following ? CivicInspectionText.label("停止", "Stop")
+                    : CivicInspectionText.label("跟随", "Follow"));
+        } else {
+            button.getClassList().add("wb-hidden");
+            if (doc.getFocusedElement() == button) doc.clearFocus();
+        }
     }
 
     /** 云端场景 / 调试：按按钮真实包围盒中心走一遍 {@link #handleFoldClick}（跟鼠标点击同一条路）。 */

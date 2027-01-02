@@ -2,11 +2,15 @@ package com.yumo233.worldbox.entity;
 
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.OptionalInt;
 import java.util.Set;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -41,6 +45,52 @@ public final class FarmProduction {
 
     static int daysPerHarvest() {
         return Math.ceilDiv(WHEAT.getMaxAge(), AGE_PER_DAY);
+    }
+
+    static boolean researched(SimControl sim, City city) {
+        return sim instanceof SandboxSim sandbox && city.tech >= sandbox.techFoodThreshold();
+    }
+
+    static double yieldMultiplier(boolean researched) {
+        return researched ? 1 + SimRules.TECH_FOOD_BONUS : 1;
+    }
+
+    static long harvestYield(int crops, boolean researched) {
+        return Math.round(crops * (double) GRAIN_PER_CROP * yieldMultiplier(researched));
+    }
+
+    /** 只计已经铺好、当前能继续种麦的格子。核验需要的区块尚未加载时返回空值。 */
+    public static OptionalInt effectiveCropCount(ServerLevel level, City city, Iterable<CityLayout.FarmSlot> fields) {
+        int count = 0;
+        var server = level.getServer();
+        var chunks = level.getChunkSource();
+        for (var field : fields) {
+            var source = field.waterSource();
+            if (source == null) continue;
+            if (chunks.getChunkNow(source.getX() >> 4, source.getZ() >> 4) == null) return OptionalInt.empty();
+            if (!waterPresent(level, source)) continue;
+            for (int cx = (field.minX() + 1) >> 4; cx <= (field.maxX() - 1) >> 4; cx++) {
+                for (int cz = (field.minZ() + 1) >> 4; cz <= (field.maxZ() - 1) >> 4; cz++) {
+                    if (chunks.getChunkNow(cx, cz) == null) return OptionalInt.empty();
+                }
+            }
+            int canalZ = field.minZ() + field.depth() / 2;
+            for (int x = field.minX() + 1; x < field.maxX(); x++) {
+                if (!hasCanalWater(level, field, x, canalZ)) continue;
+                for (int z = field.minZ() + 1; z < field.maxZ(); z++) {
+                    if (z == canalZ || Math.abs(z - canalZ) > IRRIGATION_REACH) continue;
+                    var crop = new BlockPos(x, field.cropY(), z);
+                    if (!CityBuilder.ownsFarmCrop(server, city.id, crop)) continue;
+                    var chunk = chunks.getChunkNow(x >> 4, z >> 4);
+                    var state = chunk.getBlockState(crop);
+                    var soil = chunk.getBlockState(crop.below());
+                    boolean cultivable = state.isAir() && (soil.is(Blocks.DIRT) || soil.is(Blocks.FARMLAND))
+                            || state.is(Blocks.WHEAT) && soil.is(Blocks.FARMLAND);
+                    if (cultivable && level.getRawBrightness(crop, 0) >= 9) count++;
+                }
+            }
+        }
+        return OptionalInt.of(count);
     }
 
     /** 扫描施工账本已登记的田，只读取已加载世界。远侧农田的票据异步到齐后才开始计产。 */

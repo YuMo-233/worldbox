@@ -17,9 +17,11 @@ final class CivicCodec {
     private static final int HUNT_RETURN_VERSION = 5;
     private static final int FARM_LOGISTICS_VERSION = 6;
     private static final int FISHING_VERSION = 7;
-    private static final int VERSION = FISHING_VERSION;
+    private static final int RESEARCHED_HARVEST_VERSION = 8;
+    private static final int VERSION = RESEARCHED_HARVEST_VERSION;
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_SOURCE_BLOCKS = 4096;
+    private static final int WORKSHOP_SECTION = 0x544F4F4C;
 
     private CivicCodec() {}
 
@@ -57,6 +59,7 @@ final class CivicCodec {
             writePursuits(out, book);
             writeCaughtFish(out, book);
             writeFishingOrders(out, book);
+            writeWorkshops(out, book);
             checkSize(out.size());
         } catch (IOException e) {
             throw new IllegalArgumentException("无法编码民生账本", e);
@@ -110,7 +113,33 @@ final class CivicCodec {
             readCaughtFish(in, book);
             readFishingOrders(in, book, workers);
         }
+        if (version >= RESEARCHED_HARVEST_VERSION && in.available() > 0) readWorkshops(in, book);
         if (in.read() != -1) throw new IllegalArgumentException("民生账本末尾有多余数据");
+    }
+
+    // 原有 v8 也可直接结束，只有实际打造过工具的城才附记截止日。
+    private static void writeWorkshops(DataOutputStream out, CivicBook book) throws IOException {
+        var equipped = book.towns.entrySet().stream().filter(entry -> entry.getValue().toolsUntilDay >= 0).toList();
+        if (equipped.isEmpty()) return;
+        out.writeInt(WORKSHOP_SECTION);
+        out.writeInt(count(equipped.size(), MAX_ENTRIES));
+        for (var entry : equipped) {
+            out.writeInt(entry.getKey());
+            out.writeLong(entry.getValue().toolsUntilDay);
+        }
+    }
+
+    private static void readWorkshops(DataInputStream in, CivicBook book) throws IOException {
+        if (in.readInt() != WORKSHOP_SECTION) throw new IllegalArgumentException("民生账本末尾有多余数据");
+        int entries = count(in.readInt(), book.towns.size());
+        for (int i = 0; i < entries; i++) {
+            var town = book.towns.get(in.readInt());
+            long untilDay = in.readLong();
+            if (town == null || town.toolsUntilDay >= 0 || untilDay < 0) {
+                throw new IllegalArgumentException("城市工坊记录无效");
+            }
+            town.toolsUntilDay = untilDay;
+        }
     }
 
     private static void writePursuits(DataOutputStream out, CivicBook book) throws IOException {
@@ -374,6 +403,8 @@ final class CivicCodec {
         validateReplanted(job);
         out.writeInt(count(job.replantedBlocks.length, MAX_SOURCE_BLOCKS));
         for (long block : job.replantedBlocks) out.writeLong(block);
+        validateResearchedHarvest(job);
+        out.writeBoolean(job.researchedHarvest);
     }
 
     private static CivicJob readJob(DataInputStream in, int version) throws IOException {
@@ -416,7 +447,17 @@ final class CivicCodec {
             for (int i = 0; i < job.replantedBlocks.length; i++) job.replantedBlocks[i] = in.readLong();
             validateReplanted(job);
         }
+        if (version >= RESEARCHED_HARVEST_VERSION) {
+            job.researchedHarvest = flag(in);
+            validateResearchedHarvest(job);
+        }
         return job;
+    }
+
+    private static void validateResearchedHarvest(CivicJob job) {
+        if (job.researchedHarvest && job.kind != CivicJob.Kind.FARM) {
+            throw new IllegalArgumentException("研究增产凭据只能绑定农务");
+        }
     }
 
     private static void validateReplanted(CivicJob job) {
@@ -431,7 +472,7 @@ final class CivicCodec {
 
     private static void writeTown(DataOutputStream out, CivicBook.Town town) throws IOException {
         out.writeInt(town.owner);
-        out.writeInt(town.fields);
+        out.writeInt(count(town.fields, CivicBook.MAX_EXTRA_FIELDS));
         out.writeInt(town.coal);
         out.writeInt(town.iron);
         out.writeInt(town.diamond);
@@ -454,7 +495,7 @@ final class CivicCodec {
     private static CivicBook.Town readTown(DataInputStream in, int version) throws IOException {
         var town = new CivicBook.Town();
         town.owner = nonnegative(in.readInt());
-        town.fields = nonnegative(in.readInt());
+        town.fields = count(in.readInt(), CivicBook.MAX_EXTRA_FIELDS);
         town.coal = nonnegative(in.readInt());
         town.iron = nonnegative(in.readInt());
         town.diamond = nonnegative(in.readInt());

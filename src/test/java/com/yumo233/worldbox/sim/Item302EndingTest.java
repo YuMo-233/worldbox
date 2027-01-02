@@ -202,7 +202,7 @@ class Item302EndingTest {
         assertNotNull(ending, "前置场景应已经有终局");
 
         SimStateRecord record = sim.currentState();
-        assertEquals(SimStateRecord.SANDBOX_VERSION, record.dataVersion, "普通沙盘应保持原版存档格式");
+        assertEquals(SimStateRecord.WORLD_PROGRESS_VERSION, record.dataVersion);
         SimStateRecord decoded = SimStateRecord.decode(record.encode());
         assertEquals(ending.kind().ordinal(), decoded.endingKind, "终局类型没存下来");
 
@@ -218,6 +218,48 @@ class Item302EndingTest {
         SandboxSim legacySim = new SandboxSim(SEED, SIZE);
         legacySim.restoreState(legacy);
         assertNull(legacySim.ending(), "v8 老档读回来应按还没打完");
+    }
+
+    @Test
+    void openRoundContinuesAfterTheLastRivalFalls() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        sim.setEndingEnabled(false);
+        sim.setMaxGameDays(1);
+        int alpha = sim.foundPolity("甲", 0xFFFF0000);
+        int beta = sim.foundPolity("乙", 0xFF0000FF);
+        sim.foundCityForce(alpha, 20, 20, 1000, "甲城");
+        sim.foundCityForce(beta, 100, 100, 20, "乙城");
+        sim.setSpeed(1);
+
+        assault(sim, alpha, beta, 100, 100);
+        sim.tick();
+        assertNull(sim.polity(beta));
+        assertNull(sim.ending());
+        assertEquals(1, sim.speed());
+        sim.tick();
+        assertEquals(2, sim.day());
+    }
+
+    @Test
+    void openRoundRestoresLegacyEndingAsLiveChronicle() {
+        SandboxSim legacy = endingScene();
+        SimStateRecord saved = legacy.currentState();
+        saved.dataVersion = SimStateRecord.SANDBOX_VERSION;
+        SandboxSim open = new SandboxSim(SEED, SIZE);
+        open.setEndingEnabled(false);
+        open.restoreState(SimStateRecord.decode(saved.encode()));
+
+        assertNull(open.ending());
+        assertEquals(0, open.speed());
+        assertEquals(saved.chronicle, open.currentState().chronicle);
+        open.setSpeed(1);
+        open.tick();
+        int polity = open.polities().iterator().next().id;
+        open.foundCityForce(polity, 55, 55, 25, "续建城");
+        SimStateRecord continued = SimStateRecord.decode(open.currentState().encode());
+        assertEquals(-1, continued.endingKind);
+        assertEquals(saved.day + 1, continued.day);
+        assertTrue(continued.chronicle.size() > saved.chronicle.size());
     }
 
     @Test

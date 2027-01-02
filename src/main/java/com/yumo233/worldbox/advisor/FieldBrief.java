@@ -254,12 +254,11 @@ public final class FieldBrief {
     }
 
     private static double basicDefense(CityInfo city) {
-        return city.troops() * (1 + SimRules.WALL_DEFENSE_BONUS * city.walls())
-                * SimRules.defenseMultiplier(AdvisorContext.policyOf(city));
+        return city.troops() * SimRules.defenseMultiplier(AdvisorContext.policyOf(city));
     }
 
     private static String garrison(CityInfo city) {
-        return "驻军 " + city.troops() + "，城墙 " + city.walls() + " 级，城策为"
+        return "驻军 " + city.troops() + "，城策为"
                 + AdvisorContext.policyOf(city).displayName();
     }
 

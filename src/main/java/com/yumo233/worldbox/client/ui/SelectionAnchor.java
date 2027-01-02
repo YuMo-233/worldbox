@@ -45,7 +45,10 @@ final class SelectionAnchor {
                     }
                 }
             }
-            if (entity == null || entity.isRemoved() || !entity.isAlive() || entity.isInvisible()) return null;
+            if (entity == null || entity.isRemoved() || !entity.isAlive() || entity.isInvisible()) {
+                var previous = IndividualSelection.lastResidentPosition();
+                return previous == null ? null : project(camera, canvas, previous.x, previous.y, previous.z, scale);
+            }
             var pos = entity.getPosition(mc.getTimer().getGameTimeDeltaPartialTick(false));
             var head = project(camera, null, pos.x, pos.y + entity.getBbHeight() * 0.85, pos.z, scale);
             if (head == null) return null;

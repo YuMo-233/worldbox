@@ -76,8 +76,8 @@ final class FrontierAdvice {
         if (foodGain > 0) {
             text.append("，水源距 ").append(resources.waterDistance()).append(" 格，需有可耕地和收成才有粮");
         }
-        if (resources.wallBonus() > 0) {
-            text.append("，林地占 ").append(resources.woodlandPercent()).append("%，有利筑墙");
+        if (resources.hasAbundantWoodland()) {
+            text.append("，林地占 ").append(resources.woodlandPercent()).append("%，有利就地采木");
         }
         if (resources.techIntervalDays(10) < 10) {
             text.append("，岩矿占 ").append(resources.mineralPercent()).append("%，有利研究");

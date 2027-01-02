@@ -219,7 +219,7 @@ final class SiteSelector {
                     || best.size() == limit && nearest.compare(point, best.element()) >= 0
                     || !exactLandingOpen(city, point)
                     || preference == ColonySurvey.Preference.WOODLAND
-                    && config.terrain().siteResources(x, z).wallBonus() <= 0) {
+                    && !config.terrain().siteResources(x, z).hasAbundantWoodland()) {
                 continue;
             }
             if (best.size() == limit) best.remove();
@@ -459,7 +459,15 @@ final class SiteSelector {
                 Integer.MAX_VALUE, LandSearch.REFUGE, destination);
     }
 
-    private enum LandSearch { ROUTE, WOODLAND, ESCAPE, REFUGE }
+    List<Point> grainRoute(int owner, int receiver, Point current, Point destination) {
+        int range = (int) Math.ceil(Math.sqrt(squaredDistance(current.x(), current.z(),
+                destination.x(), destination.z()))) + 2 * state.settleMinDistance;
+        LandAccess access = landAccess(owner, current.x(), current.z(), range, current.x(), current.z(),
+                Integer.MAX_VALUE, LandSearch.GRAIN, destination, receiver);
+        return access.reaches(destination) ? access.pathTo(destination) : null;
+    }
+
+    private enum LandSearch { ROUTE, WOODLAND, ESCAPE, REFUGE, GRAIN }
 
     record LandAccess(int minX, int minZ, int width, int height, BitSet reachable, int[] previous,
                       WoodlandSite woodland, Point safeExit) {
@@ -504,6 +512,11 @@ final class SiteSelector {
 
     private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius,
                                   int startX, int startZ, int maxSteps, LandSearch search, Point destination) {
+        return landAccess(polityId, homeX, homeZ, radius, startX, startZ, maxSteps, search, destination, 0);
+    }
+
+    private LandAccess landAccess(int polityId, int homeX, int homeZ, int radius, int startX, int startZ,
+                                  int maxSteps, LandSearch search, Point destination, int receivingPolity) {
         int minX = Math.max(0, homeX - radius);
         int minZ = Math.max(0, homeZ - radius);
         int width = Math.min(this.config.size() - 1, homeX + radius) - minX + 1;
@@ -511,19 +524,24 @@ final class SiteSelector {
         BitSet reachable = new BitSet(width * height);
         int[] previous = new int[width * height];
         LandAccess access = new LandAccess(minX, minZ, width, height, reachable, previous, null, null);
-        if (!isSiteLegal(startX, startZ) || squaredDistance(homeX, homeZ, startX, startZ) > (long) radius * radius) {
+        // 新出现的积水或灾害可以切断前路，但粮队仍能从脚下的格子退回。
+        boolean legalStart = search == LandSearch.GRAIN
+                ? startX >= minX && startX < minX + width && startZ >= minZ && startZ < minZ + height
+                : isSiteLegal(startX, startZ);
+        if (!legalStart || squaredDistance(homeX, homeZ, startX, startZ) > (long) radius * radius) {
             return access;
         }
         BitSet visited = new BitSet(width * height);
         int[] queue = new int[width * height];
         List<City> protectedCities = this.state.cities.values().stream()
-                .filter(city -> city.polityId != polityId)
+                .filter(city -> city.polityId != polityId && (receivingPolity == 0 || city.polityId != receivingPolity))
                 .filter(city -> {
                     long reach = (long) radius + Math.max(city.territoryRadius(), this.state.settleMinDistance);
                     return squaredDistance(homeX, homeZ, city.x, city.z) < reach * reach;
                 }).toList();
         // 新城可能让开拓队当前格落在保护圈内。撤出时只允许走出已置身其中的保护圈。
-        List<City> enclosingCities = search == LandSearch.ESCAPE || search == LandSearch.REFUGE
+        boolean safePassage = search == LandSearch.REFUGE || search == LandSearch.GRAIN;
+        List<City> enclosingCities = search == LandSearch.ESCAPE || safePassage
                 ? protectedCities.stream()
                 .filter(city -> withinForeignProtection(city, startX, startZ)).toList() : List.of();
         List<City> blockedCities = enclosingCities.isEmpty() ? protectedCities : protectedCities.stream()
@@ -569,14 +587,14 @@ final class SiteSelector {
                 visited.set(index);
                 if (squaredDistance(worldX, worldZ, homeX, homeZ) <= maxDistance
                         && isSiteLegal(worldX, worldZ)
-                        && (search != LandSearch.REFUGE || sim.hazard.settlementHazard(worldX, worldZ)
+                        && (!safePassage || sim.hazard.settlementHazard(worldX, worldZ)
                                 == SimHazardRules.Kind.SAFE)
                         && blockedCities.stream().noneMatch(city -> withinForeignProtection(city, worldX, worldZ))) {
                     // 队列按实际陆路长度展开，第一个合规林地就是最近的落点。
                     if (search == LandSearch.WOODLAND && steps + 1 >= state.settleMinDistance
                             && colonyLandingOpen(worldX, worldZ, 0, polityId)) {
                         var resources = config.terrain().siteResources(worldX, worldZ);
-                        if (resources.wallBonus() > 0) {
+                        if (resources.hasAbundantWoodland()) {
                             var found = new WoodlandSite(worldX, worldZ,
                                     resources.woodlandPercent(), steps + 1);
                             return new LandAccess(minX, minZ, width, height, reachable, previous, found, null);

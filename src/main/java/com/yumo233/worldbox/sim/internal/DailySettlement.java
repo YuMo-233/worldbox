@@ -26,6 +26,7 @@ final class DailySettlement {
         this.state.cityTrends.beginDay();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
         RoyalSuccession.beginDay(this.sim);
+        this.sim.roster.settleNaturalDeaths();
 
         // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
         this.sim.updateTruces();
@@ -49,7 +50,7 @@ final class DailySettlement {
             }
         }
         for (City city : this.state.cities.values()) {
-            if (sim.relocating(city.id)) continue;
+            if (city.population == 0 || sim.relocating(city.id)) continue;
             int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
             int full = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
                     outStrength.getOrDefault(city.id, 0));
@@ -109,8 +110,10 @@ final class DailySettlement {
         // 模拟层只决定「哪天、哪种、落在哪座城」，排在队列里；落地（收人 / 记事件）由上帝侧
         // 在下一个 tick 里用玩家放灾的同一条入口做。排在 ⑩ 之前，是为了让当天的灾害数已经定下来。
         this.sim.autoDisasters.tick(this.sim, this.state.day);
+        AbandonedSettlements.settle(this.sim);
 
         RoyalSuccession.settle(this.sim);
+        KingdomContinuity.settle(this.sim);
         this.sim.missions.refresh();
 
         // ⑩ 终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，

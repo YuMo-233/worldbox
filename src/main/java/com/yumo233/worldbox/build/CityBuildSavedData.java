@@ -29,7 +29,23 @@ public final class CityBuildSavedData extends SavedData {
     /** 一座城的快照：地形高度网格 + 被改坐标及原方块。 */
     public record CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
                                long[] positions, int[] originals, int[] placed,
-                               int wood, int stone, long collectionDay, int paidStages, int housingModes) {
+                               int wood, int stone, long collectionDay, int paidStages, int housingModes,
+                               int settledPopulation, long[] plots, long[] paidHomes) {
+        public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
+                            long[] positions, int[] originals, int[] placed,
+                            int wood, int stone, long collectionDay, int paidStages, int housingModes,
+                            int settledPopulation, long[] plots) {
+            this(cityId, originX, originZ, half, heights, positions, originals, placed, wood, stone,
+                    collectionDay, paidStages, housingModes, settledPopulation, plots, new long[0]);
+        }
+
+        public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
+                            long[] positions, int[] originals, int[] placed,
+                            int wood, int stone, long collectionDay, int paidStages, int housingModes) {
+            this(cityId, originX, originZ, half, heights, positions, originals, placed, wood, stone,
+                    collectionDay, paidStages, housingModes, 0, new long[0]);
+        }
+
         public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
                             long[] positions, int[] originals) {
             this(cityId, originX, originZ, half, heights, positions, originals, new int[0],
@@ -80,7 +96,9 @@ public final class CityBuildSavedData extends SavedData {
             int[] heights = c.getIntArray("h");
             long[] positions = c.getLongArray("p");
             int[] originals = c.getIntArray("o");
-            if (positions.length != originals.length || heights.length != (2 * half + 1) * (2 * half + 1)) {
+            long width = 2L * half + 1;
+            if (positions.length != originals.length || half < 0 || width > heights.length
+                    || width * width != heights.length) {
                 continue;
             }
             int[] placed = c.getIntArray("b");
@@ -88,7 +106,8 @@ public final class CityBuildSavedData extends SavedData {
             int stone = c.contains("stone", Tag.TAG_INT) ? Math.max(0, c.getInt("stone")) : -1;
             long day = c.contains("collectionDay", Tag.TAG_LONG) ? c.getLong("collectionDay") : Long.MIN_VALUE;
             data.cities.put(cityId, new CitySnapshot(cityId, originX, originZ, half, heights, positions, originals,
-                    placed, wood, stone, day, c.getInt("paidStages"), c.getInt("housingModes")));
+                    placed, wood, stone, day, c.getInt("paidStages"), c.getInt("housingModes"),
+                    Math.max(0, c.getInt("settledPopulation")), c.getLongArray("plots"), c.getLongArray("paidHomes")));
         }
         return data;
     }
@@ -107,6 +126,9 @@ public final class CityBuildSavedData extends SavedData {
             c.putIntArray("o", snap.originals());
             c.putIntArray("b", snap.placed());
             c.putInt("housingModes", snap.housingModes());
+            c.putInt("settledPopulation", snap.settledPopulation());
+            c.putLongArray("plots", snap.plots());
+            if (snap.paidHomes().length > 0) c.putLongArray("paidHomes", snap.paidHomes());
             if (snap.wood() >= 0 && snap.stone() >= 0) {
                 c.putInt("wood", snap.wood());
                 c.putInt("stone", snap.stone());

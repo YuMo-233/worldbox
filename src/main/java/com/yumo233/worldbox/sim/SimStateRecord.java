@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.GrainShipment;
 import com.yumo233.worldbox.sim.internal.ResidentNames;
 import com.yumo233.worldbox.sim.internal.RealmDecisionStore;
 import com.yumo233.worldbox.sim.internal.RealmDecisions;
@@ -11,8 +12,13 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 存档快照：整个模拟核心的可落盘状态。纯数据（record + 基本类型），不引用任何 MC 类型，
@@ -71,14 +77,17 @@ public final class SimStateRecord {
      *   <li>v28：档尾保存暂停派出开拓队的王国。旧档默认未暂停。</li>
      *   <li>v29：档尾追加民生工单账本。旧档默认账本为空。</li>
      *   <li>v30：档尾追加试玩住宅、缺房进度与在途迁居。旧档默认尚未核对住宅，也没有在途迁居。</li>
+     *   <li>v31：档尾追加王国决策、兵役欠账、口粮账与交战记录。</li>
+     *   <li>v32：档尾追加野兽决策相位和牧群归属、出兵和急报计时、分城请求、自动灾害进度、居民伤病与传承、在途粮运和开拓航迹。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 31;
-    private static final int REALM_VERSION = 31;
+    public static final int WORLD_PROGRESS_VERSION = 32;
+    public static final int DATA_VERSION = WORLD_PROGRESS_VERSION;
+    public static final int REALM_VERSION = 31;
     public static final int TRIAL_LIFE_VERSION = 30;
     public static final int CIVIC_JOBS_VERSION = 29;
     public static final int MAX_CIVIC_JOBS_BYTES = 4 * 1024 * 1024;
@@ -160,6 +169,9 @@ public final class SimStateRecord {
     private static final int MAX_LEGACY_ACHIEVEMENT_ID_BYTES = 32;
     /** 物种键长度上限（字节，UTF-8）。{@code bandit} 这类键最长 6 字节，32 留足余量。 */
     private static final int MAX_SPECIES_KEY_BYTES = 32;
+    private static final int MAX_PENDING_DISASTERS = 4096;
+    private static final int MAX_DISASTER_KIND_BYTES = 32;
+    private static final int MAX_VOYAGE_STEPS = SandboxSim.MAX_SETTLE_DISTANCE * 3 / 2;
 
     // 字段全部 public 且非 final + 有无参构造：Gson 能直接灌（工单 §二.3 要的「Gson 友好纯数据」），
     // 同时手写字节流留给 SavedData 落盘和单测往返用。
@@ -250,6 +262,36 @@ public final class SimStateRecord {
     public byte[] meals = new byte[0];
     public List<Engagement> engagements = new ArrayList<>();
     public final java.util.Map<Integer, Integer> manpowerDebt = new java.util.LinkedHashMap<>();
+    public WorldProgress worldProgress = WorldProgress.EMPTY;
+    /** 只记录偏离初始状态的居民，城内与在途居民共用编号空间。 */
+    public final Map<Integer, ResidentProgress> residentProgress = new LinkedHashMap<>();
+    public List<GrainShipment> grainShipments = List.of();
+    public final Map<Integer, List<VoyagePoint>> colonyVoyages = new LinkedHashMap<>();
+
+    public record ResidentProgress(float hazardHealth, long socialCode) {}
+    public record VoyagePoint(int x, int z) {}
+
+    public record WorldProgress(long creatureTicks, Map<Integer, Long> lastAttackDays,
+                                int alertCityId, long alertUntilDay, long lastAlertDay,
+                                Set<Integer> expansionRequests, DisasterProgress disasters) {
+        public static final WorldProgress EMPTY = new WorldProgress(0, Map.of(), 0, -1, Long.MIN_VALUE,
+                Set.of(), DisasterProgress.EMPTY);
+
+        public WorldProgress {
+            lastAttackDays = Collections.unmodifiableMap(new LinkedHashMap<>(lastAttackDays));
+            expansionRequests = Collections.unmodifiableSet(new LinkedHashSet<>(expansionRequests));
+        }
+    }
+
+    public record DisasterProgress(long lastCheckDay, Map<Integer, Long> lastHitDays,
+                                   int triggeredThisYear, List<AutoDisaster> pending) {
+        public static final DisasterProgress EMPTY = new DisasterProgress(Long.MIN_VALUE, Map.of(), 0, List.of());
+
+        public DisasterProgress {
+            lastHitDays = Collections.unmodifiableMap(new LinkedHashMap<>(lastHitDays));
+            pending = List.copyOf(pending);
+        }
+    }
 
     /** 兵力已记在军队和城防里。这里只留战场绑定和战前数，恢复时不再次扣损。 */
     public record Engagement(int army, int enemy, int city, int owner, int x, int z, int attack, int defense) {}
@@ -262,7 +304,7 @@ public final class SimStateRecord {
         // 新账本也会编码内部版本、编号游标和空表。游标变化后仍须完整保留。
         boolean hasLife = trialTime >= 0 || !life.equals(TrialLifeState.Snapshot.EMPTY)
                 || !Arrays.equals(book, EMPTY_CIVIC_BOOK);
-        dataVersion = hasLife ? DATA_VERSION : SANDBOX_VERSION;
+        dataVersion = hasLife ? TRIAL_LIFE_VERSION : SANDBOX_VERSION;
         civicJobs = hasLife ? book : new byte[0];
     }
 
@@ -494,7 +536,16 @@ public final class SimStateRecord {
      */
     public record CreatureRecord(int id, String speciesKey, double x, double z, float health,
                                  int stateOrdinal, int targetCreatureId, int targetCityId,
-                                 long bornDay) {
+                                 long bornDay, int herdCityId) {
+        public CreatureRecord(int id, String speciesKey, double x, double z, float health,
+                              int stateOrdinal, int targetCreatureId, int targetCityId, long bornDay) {
+            this(id, speciesKey, x, z, health, stateOrdinal, targetCreatureId, targetCityId, bornDay, 0);
+        }
+
+        private CreatureRecord withHerdCity(int cityId) {
+            return new CreatureRecord(id, speciesKey, x, z, health, stateOrdinal, targetCreatureId,
+                    targetCityId, bornDay, cityId);
+        }
     }
 
     /** 一场袭城（v5）。阶段与结果都存 ordinal。 */
@@ -844,6 +895,13 @@ public final class SimStateRecord {
                     out.writeInt(e.defense());
                 }
             }
+            if (dataVersion >= WORLD_PROGRESS_VERSION) {
+                writeWorldProgress(out, worldProgress);
+                writeResidentProgress(out, residentProgress);
+                writeGrainShipments(out, grainShipments);
+                writeColonyVoyages(out, colonyVoyages);
+                writeCreatureHerds(out, creatures);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -1031,9 +1089,214 @@ public final class SimStateRecord {
                             in.readInt(), in.readInt(), in.readInt(), in.readInt()));
                 }
             }
+            if (dataVersion >= WORLD_PROGRESS_VERSION) {
+                state.worldProgress = readWorldProgress(in, day);
+                readResidentProgress(in, state.residentProgress);
+                state.grainShipments = readGrainShipments(in);
+                readColonyVoyages(in, state.colonyVoyages);
+                readCreatureHerds(in, state.creatures);
+            }
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
+        }
+    }
+
+    private static void writeWorldProgress(DataOutputStream out, WorldProgress progress) throws IOException {
+        DisasterProgress disasters = progress.disasters();
+        if (progress.lastAttackDays().size() > MAX_POLITIES || progress.expansionRequests().size() > MAX_CITIES
+                || disasters.lastHitDays().size() > MAX_CITIES || disasters.pending().size() > MAX_PENDING_DISASTERS) {
+            throw new IllegalArgumentException("世界进度记录数量越界");
+        }
+        out.writeLong(progress.creatureTicks());
+        writeDayMap(out, progress.lastAttackDays());
+        out.writeInt(progress.alertCityId());
+        out.writeLong(progress.alertUntilDay());
+        out.writeLong(progress.lastAlertDay());
+        out.writeInt(progress.expansionRequests().size());
+        for (int city : progress.expansionRequests()) out.writeInt(city);
+        out.writeLong(disasters.lastCheckDay());
+        writeDayMap(out, disasters.lastHitDays());
+        out.writeInt(disasters.triggeredThisYear());
+        out.writeInt(disasters.pending().size());
+        for (AutoDisaster disaster : disasters.pending()) {
+            out.writeLong(disaster.day());
+            writeString(out, disaster.kindId(), MAX_DISASTER_KIND_BYTES);
+            out.writeInt(disaster.cityId());
+            out.writeInt(disaster.x());
+            out.writeInt(disaster.z());
+            out.writeInt(disaster.radius());
+            out.writeInt(disaster.strength());
+        }
+    }
+
+    private static WorldProgress readWorldProgress(DataInputStream in, long day) throws IOException {
+        long creatureTicks = in.readLong();
+        Map<Integer, Long> lastAttackDays = readDayMap(in, MAX_POLITIES, day, "出兵日");
+        int alertCity = in.readInt();
+        long alertUntil = in.readLong();
+        long lastAlert = in.readLong();
+        if (creatureTicks < 0 || alertCity < 0 || alertUntil < -1 || !validOptionalDay(lastAlert, day)) {
+            throw new IllegalArgumentException("无效的野兽相位或急报进度");
+        }
+        int requests = readCount(in, MAX_CITIES, "分城请求");
+        Set<Integer> expansionRequests = new LinkedHashSet<>();
+        for (int i = 0; i < requests; i++) {
+            int city = in.readInt();
+            if (city <= 0 || !expansionRequests.add(city)) throw new IllegalArgumentException("无效或重复的分城请求");
+        }
+        long lastCheck = in.readLong();
+        if (!validOptionalDay(lastCheck, day)) throw new IllegalArgumentException("无效的灾害抽签日");
+        Map<Integer, Long> lastHitDays = readDayMap(in, MAX_CITIES, day, "受灾日");
+        int triggered = readCount(in, SimRules.DISASTER_AUTO_MAX_PER_YEAR, "今年已调度灾害数");
+        int pendingCount = readCount(in, MAX_PENDING_DISASTERS, "待执行灾害");
+        List<AutoDisaster> pending = new ArrayList<>(pendingCount);
+        for (int i = 0; i < pendingCount; i++) {
+            var disaster = new AutoDisaster(in.readLong(), readString(in, MAX_DISASTER_KIND_BYTES),
+                    in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt());
+            if (disaster.day() < 0 || disaster.day() > day || disaster.kindId().isBlank()
+                    || disaster.cityId() <= 0 || disaster.radius() <= 0 || disaster.strength() <= 0) {
+                throw new IllegalArgumentException("无效的待执行灾害");
+            }
+            pending.add(disaster);
+        }
+        return new WorldProgress(creatureTicks, lastAttackDays, alertCity, alertUntil, lastAlert, expansionRequests,
+                new DisasterProgress(lastCheck, lastHitDays, triggered, pending));
+    }
+
+    private static boolean validOptionalDay(long value, long day) {
+        return value == Long.MIN_VALUE || (value >= 0 && value <= day);
+    }
+
+    private static void writeDayMap(DataOutputStream out, Map<Integer, Long> days) throws IOException {
+        out.writeInt(days.size());
+        for (var entry : days.entrySet()) {
+            out.writeInt(entry.getKey());
+            out.writeLong(entry.getValue());
+        }
+    }
+
+    private static Map<Integer, Long> readDayMap(DataInputStream in, int max, long day, String name) throws IOException {
+        int count = readCount(in, max, name);
+        Map<Integer, Long> result = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            int id = in.readInt();
+            long recordedDay = in.readLong();
+            if (id <= 0 || recordedDay < 0 || recordedDay > day || result.put(id, recordedDay) != null) {
+                throw new IllegalArgumentException("无效或重复的" + name);
+            }
+        }
+        return result;
+    }
+
+    private static void writeResidentProgress(DataOutputStream out, Map<Integer, ResidentProgress> progress) throws IOException {
+        if (progress.size() > MAX_RESIDENTS) throw new IllegalArgumentException("居民进度记录数量越界");
+        out.writeInt(progress.size());
+        for (var entry : progress.entrySet()) {
+            out.writeInt(entry.getKey());
+            out.writeFloat(entry.getValue().hazardHealth());
+            out.writeLong(entry.getValue().socialCode());
+        }
+    }
+
+    private static void readResidentProgress(DataInputStream in, Map<Integer, ResidentProgress> progress) throws IOException {
+        int count = readCount(in, MAX_RESIDENTS, "居民进度");
+        for (int i = 0; i < count; i++) {
+            int resident = in.readInt();
+            float health = in.readFloat();
+            var saved = new ResidentProgress(health, in.readLong());
+            if (resident <= 0 || !Float.isFinite(health) || health < 0 || health > SimHazardRules.RESIDENT_ENV_HEALTH
+                    || progress.put(resident, saved) != null) {
+                throw new IllegalArgumentException("无效或重复的居民进度记录");
+            }
+        }
+    }
+
+    private static void writeGrainShipments(DataOutputStream out, List<GrainShipment> shipments) throws IOException {
+        if (shipments.size() > MAX_CITIES) throw new IllegalArgumentException("在途粮运记录数量越界");
+        out.writeInt(shipments.size());
+        for (GrainShipment shipment : shipments) {
+            out.writeInt(shipment.sourceCityId());
+            out.writeInt(shipment.sourcePolityId());
+            out.writeInt(shipment.targetCityId());
+            out.writeInt(shipment.targetPolityId());
+            out.writeInt(shipment.currentX());
+            out.writeInt(shipment.currentZ());
+            out.writeInt(shipment.amount());
+            out.writeBoolean(shipment.returning());
+            out.writeBoolean(shipment.repayingHelp());
+        }
+    }
+
+    private static List<GrainShipment> readGrainShipments(DataInputStream in) throws IOException {
+        int count = readCount(in, MAX_CITIES, "在途粮运");
+        List<GrainShipment> shipments = new ArrayList<>(count);
+        Set<Integer> sources = new HashSet<>();
+        for (int i = 0; i < count; i++) {
+            GrainShipment shipment = new GrainShipment(in.readInt(), in.readInt(), in.readInt(), in.readInt(),
+                    in.readInt(), in.readInt(), in.readInt(), in.readBoolean(), in.readBoolean());
+            if (shipment.sourceCityId() <= 0 || shipment.sourcePolityId() <= 0 || shipment.targetCityId() <= 0
+                    || shipment.targetPolityId() <= 0 || shipment.currentX() < 0 || shipment.currentZ() < 0
+                    || shipment.amount() <= 0 || !sources.add(shipment.sourceCityId())) {
+                throw new IllegalArgumentException("无效或重复的在途粮运记录");
+            }
+            shipments.add(shipment);
+        }
+        return List.copyOf(shipments);
+    }
+
+    private static void writeColonyVoyages(DataOutputStream out, Map<Integer, List<VoyagePoint>> voyages) throws IOException {
+        if (voyages.size() > MAX_ARMIES) throw new IllegalArgumentException("开拓航迹记录数量越界");
+        out.writeInt(voyages.size());
+        for (var entry : voyages.entrySet()) {
+            List<VoyagePoint> route = entry.getValue();
+            if (route.size() > MAX_VOYAGE_STEPS) throw new IllegalArgumentException("开拓航迹过长");
+            out.writeInt(entry.getKey());
+            out.writeInt(route.size());
+            for (VoyagePoint point : route) {
+                out.writeInt(point.x());
+                out.writeInt(point.z());
+            }
+        }
+    }
+
+    private static void readColonyVoyages(DataInputStream in, Map<Integer, List<VoyagePoint>> voyages) throws IOException {
+        int count = readCount(in, MAX_ARMIES, "开拓航迹");
+        for (int i = 0; i < count; i++) {
+            int armyId = in.readInt();
+            int steps = readCount(in, MAX_VOYAGE_STEPS, "航迹坐标");
+            List<VoyagePoint> route = new ArrayList<>(steps);
+            for (int j = 0; j < steps; j++) route.add(new VoyagePoint(in.readInt(), in.readInt()));
+            if (armyId <= 0 || voyages.put(armyId, List.copyOf(route)) != null) {
+                throw new IllegalArgumentException("无效或重复的开拓航迹记录");
+            }
+        }
+    }
+
+    private static void writeCreatureHerds(DataOutputStream out, List<CreatureRecord> creatures) throws IOException {
+        List<CreatureRecord> herds = creatures == null ? List.of()
+                : creatures.stream().filter(creature -> creature.herdCityId() > 0).toList();
+        out.writeInt(herds.size());
+        for (CreatureRecord creature : herds) {
+            out.writeInt(creature.id());
+            out.writeInt(creature.herdCityId());
+        }
+    }
+
+    private static void readCreatureHerds(DataInputStream in, List<CreatureRecord> creatures) throws IOException {
+        int count = readCount(in, creatures.size(), "牧群归属");
+        Map<Integer, Integer> herds = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            int creature = in.readInt();
+            int city = in.readInt();
+            if (creature <= 0 || city <= 0 || herds.put(creature, city) != null) {
+                throw new IllegalArgumentException("无效或重复的牧群归属记录");
+            }
+        }
+        for (int i = 0; i < creatures.size(); i++) {
+            CreatureRecord creature = creatures.get(i);
+            Integer city = herds.get(creature.id());
+            if (city != null) creatures.set(i, creature.withHerdCity(city));
         }
     }
 

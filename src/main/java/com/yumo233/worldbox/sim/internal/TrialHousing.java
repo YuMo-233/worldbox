@@ -5,7 +5,7 @@ import com.yumo233.worldbox.sim.Resident;
 
 /** 居民只能向已交付住宅迁入。开荒时不让第一栋房成为生育的硬前提。 */
 final class TrialHousing {
-    private static final int PER_HOUSE = 30;
+    private static final int PER_HOUSE = com.yumo233.worldbox.sim.HousingCapacity.PER_HOME;
     private TrialHousing() {}
 
     static boolean surveyed(SandboxSim sim, City city) {

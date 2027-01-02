@@ -20,6 +20,7 @@ class ColonyMigrationIdentityTest {
     private static final int SITE_X = 178;
     private static final int Z = 128;
     private static final int POPULATION = 240;
+    private static final int TRAVEL_FOOD = 24;
     private static final String REASON = "母城住房不足";
 
     @Test
@@ -78,12 +79,14 @@ class ColonyMigrationIdentityTest {
         saved.nextResidentId = 1;
         saved.residents.removeFirst();
         SandboxSim restored = reload(saved);
+        restored.setHomesteadCheck((x, z, population) -> x == SITE_X && z == Z && population == 3);
         ColonyExpedition expedition = restored.state.colonyExpeditions.get(journey.armyId);
         assertNotNull(expedition);
         assertTrue(expedition.autonomous);
         assertEquals(REASON, expedition.reason);
         assertEquals(returning, expedition.returning);
         assertEquals(3, expedition.residents.size());
+        assertEquals(TRAVEL_FOOD, expedition.food);
         for (int i = 0; i < expedition.residents.size(); i++) {
             Resident passenger = expedition.residents.get(i);
             assertIdentity(journey.passengers.get(i), passenger);
@@ -92,12 +95,14 @@ class ColonyMigrationIdentityTest {
         assertNotNull(restored.resident(journey.sim.nextResidentId()));
 
         int cursor = restored.nextResidentId();
+        int homeFood = restored.city(journey.homeId).food;
         restored.expansion.settleColonyArrival(restored.army(journey.armyId));
         assertNull(restored.state.colonyExpeditions.get(journey.armyId));
         assertEquals(cursor, restored.nextResidentId());
         int destination = returning ? journey.homeId : restored.state.cities.values().stream()
                 .filter(city -> city.x == SITE_X && city.z == Z).findFirst().orElseThrow().id;
         assertEquals(returning ? POPULATION : 3, restored.city(destination).population);
+        assertEquals(returning ? homeFood + TRAVEL_FOOD : TRAVEL_FOOD, restored.city(destination).food);
         for (Resident passenger : journey.passengers) {
             Resident settled = restored.resident(passenger.id);
             assertNotNull(settled);
@@ -130,7 +135,7 @@ class ColonyMigrationIdentityTest {
         Army army = new Army(armyId, home.polityId, homeId, returning ? HOME_X : SITE_X, Z, 2, 0);
         army.settling = true;
         sim.state.armies.put(armyId, army);
-        sim.state.colonyExpeditions.put(armyId, new ColonyExpedition(HOME_X, Z, 128, SITE_X, Z, 3, 24,
+        sim.state.colonyExpeditions.put(armyId, new ColonyExpedition(HOME_X, Z, 128, SITE_X, Z, 3, TRAVEL_FOOD,
                 returning, 0, null, passengers, true, REASON));
         return new Journey(sim, homeId, armyId, passengers);
     }

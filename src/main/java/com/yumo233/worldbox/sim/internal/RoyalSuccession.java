@@ -224,10 +224,7 @@ final class RoyalSuccession {
                 loss -> !isLostCapital(state, loss.getKey(), loss.getValue()));
         for (Polity polity : state.polities.values()) {
             Reign previous = reigns.get(polity.id);
-            City seat = state.cities.get(polity.capitalCityId);
-            if (seat != null && seat.polityId != polity.id) {
-                seat = null;
-            }
+            City seat = chooseSeat(sim, polity);
             List<Resident> roster = seat == null ? List.of()
                     : state.residentsByCity.getOrDefault(seat.id, List.of());
             Resident holder = select(sim, roster, previous, incumbentsAtDayStart);
@@ -250,6 +247,18 @@ final class RoyalSuccession {
                 }
             }
         }
+    }
+
+    private static City chooseSeat(SandboxSim sim, Polity polity) {
+        City seat = sim.city(polity.capitalCityId);
+        boolean existingSeat = seat != null && seat.polityId == polity.id;
+        if (existingSeat && sim.rosterSize(seat.id) > 0) return seat;
+        City replacement = polity.cityIds.stream().map(sim::city)
+                .filter(city -> city != null && city.polityId == polity.id)
+                .filter(city -> sim.rosterSize(city.id) > 0 && !sim.relocating(city.id))
+                .min(Comparator.comparingInt(city -> city.id)).orElse(existingSeat ? seat : null);
+        polity.capitalCityId = replacement == null ? 0 : replacement.id;
+        return replacement;
     }
 
     private static Resident select(SandboxSim sim, List<Resident> roster, Reign previous, Set<Integer> incumbentsAtDayStart) {

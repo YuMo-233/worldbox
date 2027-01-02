@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim.internal;
 
 import com.yumo233.worldbox.sim.CivicFood;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.RealmQuestion;
@@ -41,6 +42,69 @@ class WarCounselTest {
                 player.sim().diplomacy().warStartDay(player.from(), player.to()));
         assertEquals(RealmQuestion.Status.APPROVED, reply(player, question, player.from(), true).status());
         assertEquals(1, player.sim().outbox(player.from()).size());
+    }
+
+    @Test
+    void autonomousPlayerRealmWaitsForFoodAndAnOffensiveCityBeforeDeclaring() {
+        Scene scene = scene(true);
+        var sim = scene.sim();
+        sim.setTrialFrontier(true);
+        sim.setAutonomousRealm(true);
+        sim.setAiCanDeclareWarOnPlayer(false);
+        scene.home().food = CivicFood.dailyNeed(scene.home()) - 1;
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.PEACE, scene.stance());
+
+        scene.home().food++;
+        scene.home().policy = CityPolicy.DEFEND;
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.PEACE, scene.stance());
+
+        scene.home().policy = CityPolicy.EXPAND;
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.TENSION, scene.stance());
+        assertEquals(MailType.DECLARE_WAR, sim.outbox(scene.from()).getFirst().type);
+        assertTrue(sim.realmDecisions().questions(scene.from()).isEmpty());
+    }
+
+    @Test
+    void autonomousModeStillHonorsTheBanOnAttackingThePlayer() {
+        Scene scene = scene(false);
+        var sim = scene.sim();
+        sim.bindPlayerPolity("player", scene.to());
+        sim.setTrialFrontier(true);
+        sim.setAutonomousRealm(true);
+        sim.setAiCanDeclareWarOnPlayer(false);
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.PEACE, scene.stance());
+
+        sim.setAiCanDeclareWarOnPlayer(true);
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.TENSION, scene.stance());
+    }
+
+    @Test
+    void autonomousAllianceHonorsAllianceMailRejectionBeforeForming() {
+        Scene scene = scene(true);
+        var sim = scene.sim();
+        sim.setTrialFrontier(true);
+        sim.polity(scene.from()).renown = SimRules.AI_ALLIANCE_RENOWN_MIN;
+        sim.polity(scene.to()).renown = SimRules.AI_ALLIANCE_RENOWN_MIN;
+        scene.home().policy = CityPolicy.DEFEND;
+        sim.city(scene.target()).policy = CityPolicy.DEFEND;
+        sim.updateAiDiplomacy();
+        var offer = sim.inbox(scene.from()).getFirst();
+        assertEquals(MailType.ALLIANCE, offer.type);
+        assertTrue(sim.respondMail(offer.id, scene.from(), MailStatus.REJECTED, null).ok());
+
+        sim.setAutonomousRealm(true);
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.PEACE, scene.stance());
+
+        sim.state.day += SimRules.MAIL_EXPIRE_DAYS;
+        sim.updateAiDiplomacy();
+        assertEquals(Stance.ALLIANCE, scene.stance());
+        assertTrue(sim.diplomacy().allianceOf(scene.from()).has(scene.to()));
     }
 
     @Test

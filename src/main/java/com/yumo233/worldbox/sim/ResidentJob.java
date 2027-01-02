@@ -9,8 +9,17 @@ public enum ResidentJob {
         return id >= 0 && id < ALL.length ? ALL[id] : NONE;
     }
 
+    public boolean canTrainAt(int tier) {
+        return switch (this) {
+            case HUNTER, FARMER, BUILDER, WOODCUTTER, MINER -> true;
+            case COOK -> tier >= 2;
+            case MAGE -> tier >= 3;
+            case NONE, CHILD, WARRIOR -> false;
+        };
+    }
+
     public static ResidentJob vocation(int id, int tier) {
-        // 固定学徒顺序，城市升级只改变新开放的岗位，避免一次出生令全城换装。
+        // 没有师承时按身份分配民间职业，城市升级只开放原有顺序里的高级岗位。
         return switch (Math.floorMod(id - 1, 16)) {
             case 0, 6 -> HUNTER;
             case 2, 8, 14 -> BUILDER;

@@ -1,8 +1,12 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.sim.SimHeightmap;
 import com.yumo233.worldbox.sim.SimTerrainSource;
+import com.yumo233.worldbox.sim.TerrainColumnPatch;
+import com.yumo233.worldbox.sim.TerrainPatchSavedData;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -82,6 +86,46 @@ public final class HeightmapTerrainSource implements SimTerrainSource {
             }
             int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             return chunk.getBlockState(new BlockPos(x, y, z)).is(Blocks.GRASS_BLOCK);
+        }
+
+        @Override
+        public TerrainColumnPatch sampleColumn(int x, int z, int topSolid) {
+            if (topSolid < seaLevel()) {
+                return new TerrainColumnPatch(topSolid, TerrainPalette.SEABED, false, false);
+            }
+            int color = colorAtHeight(x, z, topSolid);
+            var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk == null || chunk.getPersistedStatus() != ChunkStatus.FULL) {
+                TerrainColumnPatch saved = TerrainPatchSavedData.get(level).find(x, z);
+                if (saved != null && saved.topSolid() == topSolid) return saved;
+                boolean grass = color == TerrainPalette.GRASS || color == TerrainPalette.FOREST;
+                return new TerrainColumnPatch(topSolid, color, grass, false);
+            }
+
+            var surface = chunk.getBlockState(new BlockPos(x, topSolid, z));
+            if (surface.is(Blocks.COAL_BLOCK) || surface.is(Blocks.SCULK)) {
+                return new TerrainColumnPatch(topSolid, TerrainPalette.SAND, false, true);
+            }
+            if (surface.is(Blocks.GRASS_BLOCK)) {
+                int grassColor = color == TerrainPalette.FOREST ? TerrainPalette.FOREST : TerrainPalette.GRASS;
+                return new TerrainColumnPatch(topSolid, grassColor, true, false);
+            }
+            if (surface.is(Blocks.STONE) || surface.is(Blocks.DEEPSLATE)) {
+                return new TerrainColumnPatch(topSolid, TerrainPalette.ROCK, false, false);
+            }
+            if (surface.is(Blocks.SNOW_BLOCK)) {
+                return new TerrainColumnPatch(topSolid, TerrainPalette.SNOW, false, false);
+            }
+            return new TerrainColumnPatch(topSolid, TerrainPalette.SAND, false, false);
+        }
+
+        private int colorAtHeight(int x, int z, int topSolid) {
+            if (topSolid == map.topSolidAt(x, z)) return map.colorAt(x, z);
+            if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator
+                    && generator.boardTerrain() != null) {
+                return generator.boardTerrain().colorAt(x, z, topSolid);
+            }
+            return TerrainPalette.colorIndex(topSolid + 1, seaLevel(), TerrainPalette.patchNoise(x, z));
         }
 
         @Override

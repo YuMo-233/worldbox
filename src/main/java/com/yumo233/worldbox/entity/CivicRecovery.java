@@ -57,8 +57,8 @@ final class CivicRecovery {
             return unverified(job, Verification.INVALID, "复种凭据包含未采收的田格。");
         }
         boolean farm = job.kind == CivicJob.Kind.FARM;
-        int yieldPerBlock = farm ? FarmProduction.GRAIN_PER_CROP : 1;
-        if ((long) job.amount + job.delivered > (long) seen.size() * yieldPerBlock) {
+        long provenYield = farm ? FarmProduction.harvestYield(seen.size(), job.researchedHarvest) : seen.size();
+        if ((long) job.amount + job.delivered > provenYield) {
             return unverified(job, Verification.INVALID, "在途数量超过来源格能够证明的产量。");
         }
 

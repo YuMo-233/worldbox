@@ -15,6 +15,16 @@ class TrialFixtureTest {
     private record Point(int x, int z) {}
 
     @Test
+    void distantBarrenSeatsAreReplacedWhenFertileAlternativesFit() {
+        var starts = TrialFixture.createPlayable(256, 24, 8, (x, z) -> true,
+                (x, z) -> x >= 48 && x <= 208 && z >= 48 && z <= 208
+                        ? TrialFixture.RECOMMENDED : TrialFixture.RISKY);
+        assertEquals(TrialStarts.MAX_PARTICIPANTS, starts.size());
+        assertTrue(starts.stream().allMatch(s -> s.id().startsWith("capital-")));
+        assertEquals(2, TrialFixture.chooseAiStarts(2, 24, java.util.List.of(), starts, (x, z) -> true).size());
+    }
+
+    @Test
     void playableStartsKeepSafeMarginsAndPreferFarmableLandOnSmallBoards() {
         var starts = TrialFixture.createPlayable(32, 24, 6, (x, z) -> true,
                 (x, z) -> x == 16 && z == 16 ? TrialFixture.FARMABLE : TrialFixture.RISKY);

@@ -59,6 +59,21 @@ public final class ResidentAnchors {
         return discPoint(SimRules.mix(worldSeed, SLOT_JOB, cityId, 0), cityX, cityZ, r);
     }
 
+    /** 各工种有各自的片区，同工种的居民也有不同落点。 */
+    public static Point work(long seed, int cityId, int residentId, int job, int x, int z, int radius) {
+        double outer = Math.max(0, radius) * JOB_RADIUS_FRACTION;
+        double angle = unit(SimRules.mix(seed, SLOT_JOB, cityId, job)) * 2 * Math.PI;
+        double centerX = x + Math.cos(angle) * outer * 0.72;
+        double centerZ = z + Math.sin(angle) * outer * 0.72;
+        return discPoint(SimRules.mix(seed, SLOT_JOB + job + 1, cityId, residentId),
+                centerX, centerZ, outer * 0.28);
+    }
+
+    /** 按宅地编号独立评分。列表重排和添加住宅时，其他住宅的相对顺序保持稳定。 */
+    public static long addressScore(int cityId, int family, int lot) {
+        return SimRules.mix(cityId, SLOT_HOME, family, lot);
+    }
+
     /** 某座城的食物点（世界坐标）。由 (种子, 城 id) 确定性派生。 */
     public static Point food(long worldSeed, int cityId, int cityX, int cityZ, int territoryRadius) {
         double r = Math.max(0, territoryRadius) * JOB_RADIUS_FRACTION;

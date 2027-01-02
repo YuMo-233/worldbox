@@ -76,7 +76,7 @@ final class WildlifeContact {
             driving = true;
             return true;
         }
-        if (source.species.hostile()) {
+        if (source.species.hostile() && !badlyHurt()) {
             chooseEnemy(source);
             if (enemy != null) {
                 chase();
@@ -104,9 +104,11 @@ final class WildlifeContact {
             setEnemy(attacker);
             return;
         }
-        if (valid(enemy, CHASE_SQUARED) && (body.tickCount < forgetEnemy || body.hasLineOfSight(enemy))) return;
+        boolean eligible = enemy != null && preference(source, enemy) >= 0;
+        if (eligible && valid(enemy, CHASE_SQUARED)
+                && (body.tickCount < forgetEnemy || body.hasLineOfSight(enemy))) return;
         setEnemy(null);
-        if (body.tickCount < nextSearch || badlyHurt()) return;
+        if (body.tickCount < nextSearch) return;
         nextSearch = body.tickCount + 6 + (body.getId() & 3);
         var area = body.getBoundingBox().inflate(SIGHT_RADIUS, 5, SIGHT_RADIUS);
         var candidates = body.level().getEntitiesOfClass(LivingEntity.class, area, candidate ->
@@ -123,8 +125,8 @@ final class WildlifeContact {
             return animal.getCreatureId() == source.targetCreatureId ? 0 : 1;
         }
         if (candidate instanceof AbstractResident resident) {
-            if (source.species.raider() && source.targetCityId > 0 && resident.getCityId() != source.targetCityId) return -1;
-            return resident.getCityId() == source.targetCityId ? 2 : 3;
+            return source.species.raider() && source.state == CreatureState.MARCH
+                    && source.targetCityId > 0 && resident.getCityId() == source.targetCityId ? 2 : -1;
         }
         return -1;
     }
@@ -145,11 +147,11 @@ final class WildlifeContact {
             forgetEnemy = body.tickCount + THREAT_TICKS;
             body.getLookControl().setLookAt(enemy, 30.0f, 30.0f);
             if (enemy instanceof CreatureEntity prey) prey.fleeFrom(body);
-            if (body.isWithinMeleeAttackRange(enemy) && body.canAttack(enemy)) {
-                if (strike()) {
-                    body.endTrip();
-                    return;
-                }
+            if (body.isWithinMeleeAttackRange(enemy) && body.canAttack(enemy) && clearStrike()) {
+                // 已经贴身时停下蓄力，继续寻路会把狼推过目标并打断这一口。
+                body.endTrip();
+                strike();
+                return;
             } else {
                 strikeAt = -1;
             }
@@ -161,16 +163,21 @@ final class WildlifeContact {
         else body.setSimTarget(BlockPos.containing(lastSeen));
     }
 
-    private boolean strike() {
-        if (body.tickCount < nextAttack) return false;
+    private boolean clearStrike() {
+        return body.level() instanceof ServerLevel level && CivicRemoteRoute.clearLine(level,
+                body.getBoundingBox().getCenter(), enemy.getBoundingBox().getCenter());
+    }
+
+    private void strike() {
+        if (body.tickCount < nextAttack) return;
         if (strikeAt < 0) {
             strikeAt = body.tickCount + ATTACK_PREPARATION;
-            return false;
+            return;
         }
-        if (body.tickCount < strikeAt) return false;
+        if (body.tickCount < strikeAt) return;
         strikeAt = -1;
         nextAttack = body.tickCount + ATTACK_INTERVAL;
-        if (!body.doHurtTarget(enemy)) return false;
+        if (!body.doHurtTarget(enemy)) return;
         float facing = (float) Math.toDegrees(Math.atan2(body.getX() - enemy.getX(), enemy.getZ() - body.getZ()));
         body.setYRot(facing);
         body.setYBodyRot(facing);
@@ -179,7 +186,6 @@ final class WildlifeContact {
                 && body.getSpecies().prey().contains(prey.getSpeciesKey())) {
             body.heal(SimRules.CREATURE_HIT_DAMAGE);
         }
-        return true;
     }
 
     private void escape() {

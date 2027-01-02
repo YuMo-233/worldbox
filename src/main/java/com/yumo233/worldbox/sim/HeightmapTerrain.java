@@ -17,11 +17,19 @@ import java.util.Map;
 final class HeightmapTerrain implements SimTerrain {
 
     private final SimHeightmap map;
-    // 每局只读图按需缓存落城坐标，易主时直接沿用同一地点的采样结果。
+    private final Map<Long, TerrainColumnPatch> changedColumns;
+    private final Runnable markPatchesDirty;
+    // 按需缓存落城坐标，周边地表变化时局部作废。
     private final Map<Integer, SiteResources> resourcesByCell = new HashMap<>();
 
     HeightmapTerrain(SimHeightmap map) {
+        this(map, new HashMap<>(), () -> {});
+    }
+
+    HeightmapTerrain(SimHeightmap map, Map<Long, TerrainColumnPatch> changedColumns, Runnable markPatchesDirty) {
         this.map = map;
+        this.changedColumns = changedColumns;
+        this.markPatchesDirty = markPatchesDirty;
     }
 
     @Override
@@ -30,47 +38,143 @@ final class HeightmapTerrain implements SimTerrain {
         if (x < 0 || z < 0 || x >= size || z >= size) {
             return false;
         }
-        int height = map.topSolidAt(x, z);
+        int height = topSolidAt(x, z);
         if (height < map.seaLevel()) {
             return false; // 水列
         }
         // 坡度：四邻高度差必须都 < 3 格
         int maxStep = SimRules.MAX_SLOPE_STEP;
-        if (x + 1 < size && Math.abs(map.topSolidAt(x + 1, z) - height) >= maxStep) {
+        if (x + 1 < size && Math.abs(topSolidAt(x + 1, z) - height) >= maxStep) {
             return false;
         }
-        if (x - 1 >= 0 && Math.abs(map.topSolidAt(x - 1, z) - height) >= maxStep) {
+        if (x - 1 >= 0 && Math.abs(topSolidAt(x - 1, z) - height) >= maxStep) {
             return false;
         }
-        if (z + 1 < size && Math.abs(map.topSolidAt(x, z + 1) - height) >= maxStep) {
+        if (z + 1 < size && Math.abs(topSolidAt(x, z + 1) - height) >= maxStep) {
             return false;
         }
-        return z - 1 < 0 || Math.abs(map.topSolidAt(x, z - 1) - height) < maxStep;
+        return z - 1 < 0 || Math.abs(topSolidAt(x, z - 1) - height) < maxStep;
+    }
+
+    @Override
+    public boolean isNavigableWater(int x, int z) {
+        return contains(x, z) && topSolidAt(x, z) < map.seaLevel();
     }
 
     @Override
     public double foodYield(int x, int z) {
-        // 肥力只由「这一格高出海平面几格」决定（地形量，不新造噪声），按 SimRules 的分档算。
+        // 基础肥力按地表高出海平面的格数分档，实际灾损地表额外减产。
         // 棋盘外（海洋）按水体处理：肥力 0.0，不再沿用 1.0 兜底。
         int size = map.size();
         if (x < 0 || z < 0 || x >= size || z >= size) {
             return 0.0d;
         }
-        return SimRules.terrainFoodYield(map.topSolidAt(x, z) - map.seaLevel());
+        TerrainColumnPatch patch = patchAt(x, z);
+        int height = patch == null ? map.topSolidAt(x, z) : patch.topSolid();
+        if (patch != null && height < map.seaLevel()) return 0.0d;
+        double yield = SimRules.terrainFoodYield(height - map.seaLevel());
+        return patch != null && patch.damaged() ? yield * 0.5d : yield;
     }
 
     @Override
     public double pastureYield(int x, int z) {
-        if (x < 0 || z < 0 || x >= map.size() || z >= map.size()) return 0.0d;
-        return map.hasGrassSurface(x, z) ? SimTerrain.super.pastureYield(x, z) : 0.0d;
+        if (!contains(x, z)) return 0.0d;
+        TerrainColumnPatch patch = patchAt(x, z);
+        boolean grass = patch == null ? map.hasGrassSurface(x, z) : patch.grass();
+        return grass ? SimTerrain.super.pastureYield(x, z) : 0.0d;
     }
 
     @Override
     public SiteResources siteResources(int x, int z) {
-        int size = map.size();
-        if (x < 0 || z < 0 || x >= size || z >= size) {
+        if (!contains(x, z)) {
             return SiteResources.NONE;
         }
-        return resourcesByCell.computeIfAbsent(z * size + x, cell -> SiteResources.sample(map, x, z));
+        return resourcesByCell.computeIfAbsent(cell(x, z), ignored ->
+                SiteResources.sample(map.size(), map.seaLevel(), x, z, this::topSolidAt, this::colorAt));
+    }
+
+    @Override
+    public boolean refreshColumn(int x, int z, int topSolid) {
+        if (!contains(x, z)) return false;
+        boolean heightChanged = topSolidAt(x, z) != topSolid;
+        updateColumn(x, z, topSolid);
+        return heightChanged;
+    }
+
+    @Override
+    public boolean refreshSurface(int x, int z) {
+        return contains(x, z) && updateColumn(x, z, topSolidAt(x, z));
+    }
+
+    @Override
+    public boolean isSurfaceAt(int x, int z, int y) {
+        return contains(x, z) && topSolidAt(x, z) == y;
+    }
+
+    @Override
+    public double surfaceFeet(int x, int z) {
+        return isSettleable(x, z) ? topSolidAt(x, z) + 1.0 : Double.NaN;
+    }
+
+    private boolean updateColumn(int x, int z, int topSolid) {
+        TerrainColumnPatch next = map.sampleColumn(x, z, topSolid);
+        long key = TerrainColumnPatch.key(x, z);
+        TerrainColumnPatch previous = changedColumns.get(key);
+        if (next.equals(previous)) return false;
+
+        boolean resourcesChanged = next.topSolid() != topSolidAt(x, z) || next.color() != colorAt(x, z);
+        boolean matchesBase = next.topSolid() == map.topSolidAt(x, z) && next.color() == map.colorAt(x, z)
+                && !next.damaged() && next.grass() == map.hasGrassSurface(x, z);
+        if (matchesBase && previous == null) return false;
+        if (matchesBase) {
+            changedColumns.remove(key);
+        } else {
+            changedColumns.put(key, next);
+        }
+        markPatchesDirty.run();
+        if (resourcesChanged) invalidateResourcesNear(x, z);
+        return true;
+    }
+
+    private TerrainColumnPatch patchAt(int x, int z) {
+        return changedColumns.get(TerrainColumnPatch.key(x, z));
+    }
+
+    private int topSolidAt(int x, int z) {
+        TerrainColumnPatch patch = patchAt(x, z);
+        return patch == null ? map.topSolidAt(x, z) : patch.topSolid();
+    }
+
+    private int colorAt(int x, int z) {
+        TerrainColumnPatch patch = patchAt(x, z);
+        return patch == null ? map.colorAt(x, z) : patch.color();
+    }
+
+    private boolean contains(int x, int z) {
+        return x >= 0 && z >= 0 && x < map.size() && z < map.size();
+    }
+
+    private int cell(int x, int z) {
+        return z * map.size() + x;
+    }
+
+    private void invalidateResourcesNear(int x, int z) {
+        int radius = SiteResources.CHANGE_RADIUS;
+        int size = map.size();
+        if (resourcesByCell.size() <= radius * radius) {
+            resourcesByCell.keySet().removeIf(cell -> {
+                int dx = cell % size - x;
+                int dz = cell / size - z;
+                return (long) dx * dx + (long) dz * dz <= radius * radius;
+            });
+            return;
+        }
+        for (int nz = Math.max(0, z - radius); nz <= Math.min(size - 1, z + radius); nz++) {
+            for (int nx = Math.max(0, x - radius); nx <= Math.min(size - 1, x + radius); nx++) {
+                int dx = nx - x;
+                int dz = nz - z;
+                if (dx * dx + dz * dz <= radius * radius) resourcesByCell.remove(cell(nx, nz));
+            }
+        }
     }
 }

@@ -431,8 +431,8 @@ public final class NearBattlefield {
             Army attacker = nearestArmy(sim, battle, battle.attackerPolity(), city);
             Army defender = battle.siege() ? null : nearestArmy(sim, battle, battle.defenderPolity(), null);
             City attackHome = attacker == null ? nearestCity(sim, battle, battle.attackerPolity()) : sim.city(attacker.homeCityId);
-            int vx = defender == null || attacker == null ? 0 : defender.x - attacker.x;
-            int vz = defender == null || attacker == null ? 0 : defender.z - attacker.z;
+            int vx = attacker == null ? 0 : (defender == null ? battle.x() : defender.x) - attacker.x;
+            int vz = attacker == null ? 0 : (defender == null ? battle.z() : defender.z) - attacker.z;
             if (vx == 0 && vz == 0 && attackHome != null) {
                 vx = battle.x() - attackHome.x;
                 vz = battle.z() - attackHome.z;
@@ -445,17 +445,15 @@ public final class NearBattlefield {
             int dz = dx == 0 ? Integer.signum(vz) : 0;
 
             CityLayout.Plan plan = city == null ? null : CityBuilder.planOf(level.getServer(), city.id);
-            // 攻城以朝向来军的城门为接战线。实体要自行通过门道或绕行。
-            int wall = plan == null || plan.rings().isEmpty() ? 0 : plan.rings().getFirst().radius();
-            Site preferred = new Site(battle.x() - dx * wall, battle.z() - dz * wall, dx, dz, city, plan);
-            return battle.siege() ? preferred : preferred.fitField(level, battle);
+            Site preferred = new Site(battle.x(), battle.z(), dx, dz, city, plan);
+            return preferred.fitField(level, battle);
         }
 
         private Site fitField(ServerLevel level, View battle) {
             int needed = Math.min(BattleFormation.LANES, Math.min(battle.attackers(), battle.defenders()));
             int preferred = capacity(level, needed);
             if (preferred == needed) return this;
-            Site crossed = new Site(x, z, -dz, dx, null, null);
+            Site crossed = new Site(x, z, -dz, dx, city, plan);
             return crossed.capacity(level, needed) > preferred ? crossed : this;
         }
 

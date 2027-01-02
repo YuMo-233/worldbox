@@ -41,8 +41,8 @@ import java.util.List;
  * <ul>
  *   <li><b>落城网格浮现</b>：贴地网格线由内向外散开（{@link BuildGrowthClient.Anim#gridReveal}），
  *       显形后留一会儿淡出；</li>
- *   <li><b>建造生长</b>：道路按已铺占比铺开、围墙绕方环一段段长出，住宅只显示真实方块；</li>
- *   <li><b>旗帜摆动</b>：外环四角插旗，走 {@code worldbox:banner} 顶点着色器（{@link BannerShaders}），
+ *   <li><b>建造生长</b>：道路按已铺占比铺开，住宅显示真实方块；</li>
+ *   <li><b>旗帜摆动</b>：城中心附近插旗，走 {@code worldbox:banner} 顶点着色器（{@link BannerShaders}），
  *       旗杆端固定、自由端随时间摆。</li>
  * </ul>
  *
@@ -146,14 +146,12 @@ public final class BuildGrowthLayer {
             if (gridAlpha > 0.01) {
                 addGrid(geo, city, anim, now, gridAlpha);
             }
-            // 覆盖层（道路/围墙）建完就淡出并停画：纯色盒和真墙共面（深度相等），
-            // 一直挂着会压在石砖纹理上打架。
+            // 建完后淡出道路覆盖层，露出真实路面的纹理。
             double overlayAlpha = anim.overlayAlpha(now);
             if (overlayAlpha > 0.01) {
                 addRoads(geo, city, anim, overlayAlpha);
-                addWalls(geo, city, anim, overlayAlpha);
             }
-            if (anim.wallShown() > 0.2) {
+            if (anim.roadShown() > 0.2) {
                 addBanners(banners, city);
             }
         }
@@ -226,7 +224,7 @@ public final class BuildGrowthLayer {
         bannerQuads = 0;
     }
 
-    // ---------------------------------------------------------------- 网格 / 道路 / 围墙 / 房屋
+    // ---------------------------------------------------------------- 网格 / 道路
 
     private static int sy(int x, int z) {
         return FarTerrainClient.surfaceYAt(x, z);
@@ -305,57 +303,6 @@ public final class BuildGrowthLayer {
         }
     }
 
-    private static void addWalls(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim, double alpha) {
-        double shown = anim.wallShown();
-        List<BuildGrowth.Ring> rings = city.rings();
-        if (shown <= 0.001 || rings.isEmpty()) {
-            return;
-        }
-        int totalSegs = 0;
-        for (BuildGrowth.Ring r : rings) {
-            totalSegs += Math.max(1, 8 * Math.max(1, r.radius()));
-        }
-        double budget = shown * totalSegs;
-        int colNS = pack(202, 196, 186, scaled(235, alpha));
-        int colEW = pack(168, 162, 152, scaled(235, alpha));
-        for (BuildGrowth.Ring r : rings) {
-            int ring = Math.max(1, r.radius());
-            int count = 8 * ring;
-            int height = Math.max(1, r.height());
-            int baseY = r.baseY();
-            for (int k = 0; k < count && budget > 0.02; k++) {
-                float f = (float) Math.min(1.0, budget);
-                int[] cell = ringCell(ring, k);
-                float x = city.centerX() + cell[0];
-                float z = city.centerZ() + cell[1];
-                box(geo, x, z, x + 1, z + 1, baseY, baseY + height * f, colNS, colEW);
-                budget -= 1.0;
-            }
-            if (budget <= 0.02) {
-                break;
-            }
-        }
-    }
-
-    /** 方环上第 k 格（从西北角起顺时针一段接一段）。 */
-    private static int[] ringCell(int ring, int k) {
-        int side = 2 * ring + 1;
-        int n = k % (8 * ring);
-        if (n < side) {
-            return new int[] {-ring + n, -ring};
-        }
-        n -= side;
-        if (n < side - 1) {
-            return new int[] {ring, -ring + 1 + n};
-        }
-        n -= side - 1;
-        if (n < side - 1) {
-            return new int[] {ring - 1 - n, ring};
-        }
-        n -= side - 1;
-        return new int[] {-ring, ring - 1 - n};
-    }
-
     private static void groundQuad(Geo geo, int x0, int z0, int x1, int z1, int color) {
         int h00 = sy(x0, z0);
         int h10 = sy(x1, z0);
@@ -382,47 +329,20 @@ public final class BuildGrowthLayer {
         geo.quad(x0, h00 + LIFT, z0, x1, h10 + LIFT, z0, x1, h11 + LIFT, z1, x0, h01 + LIFT, z1, color);
     }
 
-    /** 一个竖直的方块盒子（只画四面，顶底不画）。 */
-    private static void box(Geo geo, float x0, float z0, float x1, float z1,
-                            float yBottom, float yTop, int colNS, int colEW) {
-        if (yTop - yBottom < 0.02f) {
-            return;
-        }
-        geo.quad(x0, yBottom, z0, x1, yBottom, z0, x1, yTop, z0, x0, yTop, z0, colNS);
-        geo.quad(x0, yBottom, z1, x1, yBottom, z1, x1, yTop, z1, x0, yTop, z1, colNS);
-        geo.quad(x0, yBottom, z0, x0, yBottom, z1, x0, yTop, z1, x0, yTop, z0, colEW);
-        geo.quad(x1, yBottom, z0, x1, yBottom, z1, x1, yTop, z1, x1, yTop, z0, colEW);
-    }
-
     // ---------------------------------------------------------------- 旗帜
 
     private static void addBanners(BannerGeo banners, BuildGrowth.City city) {
         int cx = city.centerX();
         int cz = city.centerZ();
-        int offset;
-        int topY;
-        List<BuildGrowth.Ring> rings = city.rings();
-        if (!rings.isEmpty()) {
-            BuildGrowth.Ring outer = rings.get(0);
-            for (BuildGrowth.Ring r : rings) {
-                if (r.radius() > outer.radius()) {
-                    outer = r;
-                }
-            }
-            offset = Math.max(4, outer.radius());
-            topY = outer.baseY() + Math.max(1, outer.height());
-        } else {
-            offset = 7;
-            int ground = sy(cx + offset, cz + offset);
-            topY = ground < 0 ? 80 : ground;
-        }
+        int offset = 7;
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
                 int bx = cx + sx * offset;
                 int bz = cz + sz * offset;
                 int ground = sy(bx, bz);
-                float baseY = Math.max(ground < 0 ? topY - 1 : ground, topY - 1);
-                bannerAt(banners, bx + 0.42f, baseY, bz + 0.42f, 3.2f, 1.8f);
+                if (ground >= 0) {
+                    bannerAt(banners, bx + 0.42f, ground, bz + 0.42f, 3.2f, 1.8f);
+                }
             }
         }
     }

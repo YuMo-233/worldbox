@@ -17,7 +17,7 @@ final class ColonyExpedition {
     int siteX;
     int siteZ;
     final int population;
-    final int food;
+    int food;
     final List<Resident> residents;
     final boolean autonomous;
     final String reason;
@@ -26,6 +26,8 @@ final class ColonyExpedition {
     int remainingSteps;
     long waitMillis;
     ArrayDeque<SiteSelector.Point> route;
+    // 完整出航路线不随行进销毁，便于原路返航与读档后接续。
+    List<SiteSelector.Point> voyage = List.of();
 
     ColonyExpedition(int homeX, int homeZ, int radius, int siteX, int siteZ, int population, int food,
                      boolean returning, int remainingSteps, List<SiteSelector.Point> route) {

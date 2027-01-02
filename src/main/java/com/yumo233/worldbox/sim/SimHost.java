@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -25,6 +26,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
@@ -32,6 +34,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -234,6 +238,7 @@ public final class SimHost {
         }
         SandboxSim sim = peek(server);
         if (sim != null) {
+            configureRoundMode(server, sim);
             return sim;
         }
         ServerLevel level = server.getLevel(sandboxDimension);
@@ -257,6 +262,29 @@ public final class SimHost {
         return active == null ? null : active.sim;
     }
 
+    public static void refreshTerrainColumn(ServerLevel level, int x, int z, int topSolid) {
+        SandboxSim sim = terrainTarget(level, x, z);
+        if (sim != null) sim.refreshTerrainColumn(x, z, topSolid);
+    }
+
+    public static void refreshTerrainSurface(ServerLevel level, int x, int z) {
+        SandboxSim sim = terrainTarget(level, x, z);
+        if (sim != null) sim.refreshTerrainSurface(x, z);
+    }
+
+    public static void refreshTerrainAfterRemoval(ServerLevel level, int x, int z, int removedY, int topSolid) {
+        SandboxSim sim = terrainTarget(level, x, z);
+        if (sim != null) sim.refreshTerrainAfterRemoval(x, z, removedY, topSolid);
+    }
+
+    private static SandboxSim terrainTarget(ServerLevel level, int x, int z) {
+        if (level == null) return null;
+        SandboxSim sim = peek(level.getServer());
+        if (sim == null || !(sim.worldProbe() instanceof LevelHazardProbe probe) || probe.level != level) return null;
+        probe.invalidateColumn(x, z);
+        return sim;
+    }
+
     /** 已经为它清过盘上存档的服务器（GameTest 每轮起一台新服务器，WeakHashMap 不会留垃圾）。 */
     private static final java.util.Set<MinecraftServer> DISK_STATE_DROPPED =
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
@@ -265,11 +293,10 @@ public final class SimHost {
      * GameTest 的沙盘世界就在 {@code run/world}，跟手动开的世界共用同一份存档。上一轮测试收尾留下的
      * 自动开局（玩家城在最中心 + 几个 AI 城）会被下一轮当成玩家存档恢复出来，于是「512 盘留下的
      * 城心 (256,256)」进了 1024 盘的那轮，{@code city_build_only_touches_sandbox} 在自己要建的位置
-     * 撞上「(256,256) 已经有城 #1」。所以测试服务器第一次拿模拟核心时把盘上的存档丢掉，每轮都从
-     * {@link #create} 的自动开局重新起跑。
+     * 撞上「(256,256) 已经有城 #1」。所以测试服务器第一次初始化模拟核心时把盘上的旧存档丢掉，
+     * 自动开局和显式空局都在本轮首次保存前完成这次清理。
      *
-     * <p>只清第一次：M6-6 自己 {@code save now} 之后 {@code reset} 再 {@link #get} 仍然走正常恢复路径，
-     * 那条门禁要测的就是恢复本身。</p>
+     * <p>只清第一次：本轮保存后 {@code reset} 再 {@link #get} 仍然走正常恢复路径。</p>
      */
     private static void dropGameTestLeftovers(MinecraftServer server) {
         if (!(server instanceof net.minecraft.gametest.framework.GameTestServer)) {
@@ -354,6 +381,7 @@ public final class SimHost {
         if (level == null) {
             return null;
         }
+        dropGameTestLeftovers(server);
         // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
         eventSinkFactory.apply(server).reset();
         ActiveSim active = SIMS.get(server);
@@ -365,6 +393,7 @@ public final class SimHost {
         if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
             existing.resetToEmpty();
             hot.initialize(server, existing);
+            configureRoundMode(server, existing);
             active.lastSettings = hot;
             return existing;
         }
@@ -377,15 +406,28 @@ public final class SimHost {
     /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
     private static SandboxSim shell(ServerLevel level, HotSettings hot) {
         SimEnvironment env = environmentFactory.apply(level);
-        return shellOf(level, deriveSeed(level), env.size(), env.seaLevel(), hot);
+        SandboxSim sim = shellOf(level, deriveSeed(level), env.size(), env.seaLevel(), hot);
+        MinecraftServer server = level.getServer();
+        sim.setResidentDeathSink(death -> ResidentDeaths.get(server).record(new ResidentDeaths.Death(
+                death.residentId(), death.cityId(), death.raceKey(), death.duty().name(),
+                death.day(), death.cause().id(), "")));
+        configureRoundMode(server, sim);
+        return sim;
+    }
+
+    private static void configureRoundMode(MinecraftServer server, SandboxSim sim) {
+        boolean competitive = GameService.isCompetitiveRound(server);
+        sim.setEndingEnabled(competitive);
+        sim.setAutonomousRealm(!competitive);
     }
 
     /** {@link #shell} 的本体：种子与边长由调用方给，其余照样板配置。 */
     private static SandboxSim shellOf(ServerLevel level, long seed, int size, int seaLevel, HotSettings hot) {
         // Item 435：真实世界方块探针（寻路避让 + 日结环境危害共用这一份）。
-        SimWorldProbe hazardProbe = new LevelHazardProbe(level);
+        SimTerrain terrain = buildTerrain(level, size, seaLevel);
+        SimWorldProbe hazardProbe = level == null ? SimWorldProbe.SAFE : new LevelHazardProbe(level, terrain);
         SimWorldProbes.setActive(hazardProbe);
-        SandboxSim sim = new SandboxSim(seed, size, buildTerrain(level, size, seaLevel), hazardProbe);
+        SandboxSim sim = new SandboxSim(seed, size, terrain, hazardProbe);
         MinecraftServer server = level == null ? null : level.getServer();
         hot.initialize(server, sim);
         sim.setSpeed(0);
@@ -615,7 +657,7 @@ public final class SimHost {
     /**
      * 立刻推进 {@code days} 天（不管当前是不是暂停）。{@code /worldbox sim tick <n>} 走它。
      *
-     * @return 实际推进了几天（= 参数）
+     * @return 实际推进的天数，遇到时限或竞技结局时提前结束
      */
     public static int advance(MinecraftServer server, int days) {
         SandboxSim sim = get(server);
@@ -644,8 +686,11 @@ public final class SimHost {
         int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
         refreshSettings(server);
         syncDiplomacyRules(server, sim);
+        var state = GameService.state(server);
+        boolean alreadyPausedAtLimit = state.timeLimitPauseApplied();
         int advanced = tickDays(server, sim, immediate);
         if (advanced == immediate && days > immediate
+                && (alreadyPausedAtLimit || !state.timeLimitPauseApplied())
                 && !(server != null && GameService.isCompetitiveRound(server) && finished(sim))) {
             sim.enqueueJumpDays(days - immediate);
             advanced = days;
@@ -658,6 +703,7 @@ public final class SimHost {
     private static int tickDays(MinecraftServer server, SandboxSim sim, int days) {
         if (days <= 0) return 0;
         boolean competitive = server != null && GameService.isCompetitiveRound(server);
+        if (server != null && !competitive && GameService.pauseAtTimeLimit(server, sim)) return 0;
         ServerLevel farmLevel = server != null && sim.usesPhysicalFood() ? server.getLevel(sandboxDimension) : null;
         if (server != null) {
             var level = server.getLevel(sandboxDimension);
@@ -687,6 +733,7 @@ public final class SimHost {
                 break;
             }
             tickConditions(server, sim);
+            if (server != null && !competitive && GameService.pauseAtTimeLimit(server, sim)) break;
         }
         logNewBattles(sim, battlesBefore);
         flushAnnouncements(server, sim);
@@ -961,6 +1008,11 @@ public final class SimHost {
         return new SandboxSim(seed, size, terrain, hazardProbe);
     }
 
+    /** 供隔离模拟读取真实区块和给定的远景地形。 */
+    public static SimWorldProbe worldProbeFor(ServerLevel level, SimTerrain terrain) {
+        return new LevelHazardProbe(level, terrain);
+    }
+
     /**
      * 造一个「自己钉世界尺寸」的独立模拟核心，走公开面 {@link SimControl}。
      * 给 GameTest 用：不经 {@code SimHost.get}/注册表，用自造地形，方便在用例里钉死边长。
@@ -990,7 +1042,7 @@ public final class SimHost {
             SimHeightmap map = terrainSourceFactory.apply(level).buildHeightmap(size, seaLevel);
             long millis = (System.nanoTime() - start) / 1_000_000L;
             LOGGER.info("[worldbox] 模拟地形就绪：{}×{} 高度图，耗时 {} ms", size, size, millis);
-            return new HeightmapTerrain(map);
+            return level == null ? new HeightmapTerrain(map) : TerrainPatchSavedData.get(level).bind(map);
         } catch (Throwable t) {
             LOGGER.warn("[worldbox] 高度图生成失败，模拟核心退回「全陆地」地形", t);
             return SimTerrain.allLand();
@@ -1055,17 +1107,56 @@ public final class SimHost {
      */
     private static final class LevelHazardProbe implements SimWorldProbe {
         private final ServerLevel level;
+        private final SimTerrain terrain;
         private final Map<Long, SimHazardRules.Kind> hazardCache = new HashMap<>();
         private final java.util.Set<Long> hearthOnly = new java.util.HashSet<>();
         private final Map<Long, Integer> surfaceCache = new HashMap<>();
         private long cachedTick = Long.MIN_VALUE;
 
-        LevelHazardProbe(ServerLevel level) {
+        LevelHazardProbe(ServerLevel level, SimTerrain terrain) {
             this.level = level;
+            this.terrain = terrain;
+        }
+
+        private LevelChunk loadedChunk(int x, int z) {
+            LevelChunk chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            return chunk != null && chunk.getPersistedStatus() == ChunkStatus.FULL ? chunk : null;
+        }
+
+        @Override
+        public double contactFeet(int x, int z) {
+            LevelChunk chunk = loadedChunk(x, z);
+            return chunk == null ? terrain.surfaceFeet(x, z)
+                    : chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) + 1.0;
+        }
+
+        @Override
+        public boolean clearContactLine(double x, double y, double z, double targetX, double targetY, double targetZ) {
+            Vec3 from = new Vec3(x, y, z);
+            Vec3 to = new Vec3(targetX, targetY, targetZ);
+            return BlockGetter.traverseBlocks(from, to, this, (probe, at) -> {
+                LevelChunk chunk = probe.loadedChunk(at.getX(), at.getZ());
+                if (chunk != null) {
+                    var shape = chunk.getBlockState(at).getCollisionShape(chunk, at);
+                    return shape.clip(from, to, at) == null ? null : Boolean.FALSE;
+                }
+                // 未加载时使用生成地形和已保存的地表变更。缺少可靠地表时阻断接触。
+                double feet = probe.terrain.surfaceFeet(at.getX(), at.getZ());
+                if (!Double.isFinite(feet)) return Boolean.FALSE;
+                if (at.getY() >= feet) return null;
+                return Shapes.block().clip(from, to, at) == null ? null : Boolean.FALSE;
+            }, probe -> Boolean.TRUE);
         }
 
         private static long columnKey(int x, int z) {
             return ((long) x << 32) ^ (z & 0xffffffffL);
+        }
+
+        private void invalidateColumn(int x, int z) {
+            long key = columnKey(x, z);
+            this.hazardCache.remove(key);
+            this.hearthOnly.remove(key);
+            this.surfaceCache.remove(key);
         }
 
         /** 同一游戏刻里所有寻路 / 日结共用一份探测结果，避免 512/1024 GameTest 被逐格扫方块拖超时。 */

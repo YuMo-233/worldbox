@@ -26,6 +26,8 @@ public interface SimControl extends SimView {
     int TRIAL_DAY_TICKS = 24 * TRIAL_HOUR_TICKS;
     default int trialTime() { return -1; }
     default boolean usesPhysicalFood() { return false; }
+    /** 非竞技托管局允许王国在玩家没有禁令时自行决策。 */
+    default boolean autonomousRealm() { return false; }
     /** 已完成的收割或狩猎。入库一次，日结仅统计。 */
     default boolean deliverFood(int cityId, int amount, boolean hunt) { return false; }
 

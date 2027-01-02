@@ -26,11 +26,13 @@ import com.yumo233.worldbox.sim.SimRules;
  */
 final class ExpansionScheduler {
     private static final int ESCORT_STRENGTH = SimRules.ATTACK_MIN_STRENGTH;
+    private static final int AUTONOMOUS_COOLDOWN_DIVISOR = 8;
 
     private final SandboxSim sim;
     private final SimState state;
     private final SimConfig config;
     private final SiteSelector site;
+    private final MaritimeRoutes maritime;
     // 军队一天可能走多步。若本日刚确认无路，等下一日再查，读档仍可重新计算。
     private final Map<ColonyExpedition, Long> strandedSince = new WeakHashMap<>();
 
@@ -39,6 +41,7 @@ final class ExpansionScheduler {
         this.state = sim.state;
         this.config = sim.config;
         this.site = site;
+        this.maritime = new MaritimeRoutes(sim);
     }
 
     void updateExpansion() {
@@ -49,6 +52,7 @@ final class ExpansionScheduler {
         // 快照一份 id 列表：分城会往 cities 里加东西，不能边遍历边加
         List<City> candidates = new ArrayList<>(this.state.cities.values());
         for (City city : candidates) {
+            if (this.state.cities.size() + this.state.colonyExpeditions.size() >= cap) return;
             if (this.sim.trialFrontier) {
                 if (this.state.expandRequested.contains(city.id) && SimRules.allowsAutoExpand(city.policy)) {
                     orderCityExpansion(city.id, false);
@@ -62,9 +66,6 @@ final class ExpansionScheduler {
             if (!SimRules.allowsAutoExpand(city.policy)) {
                 this.state.expandRequested.remove(city.id);
                 continue;
-            }
-            if (this.state.cities.size() + this.state.colonyExpeditions.size() >= cap) {
-                return;
             }
             boolean requested = this.state.expandRequested.contains(city.id);
             if (!requested) {
@@ -111,7 +112,7 @@ final class ExpansionScheduler {
         int count = migrantsFrom(city);
         var idea = Homestead.find(sim, city, count);
         if (idea == null) return;
-        var order = dispatchColony(idea.site(), idea.leader().id, idea.reason());
+        var order = dispatchColony(idea.site(), idea.leader().id, idea.reason(), idea.voyage());
         if (order.success()) sim.frontierNotice(nation, "「" + city.name + "」的" + idea.leader().name
                 + "和乡亲们自发迁居，" + order.population() + " 人带上 " + order.food() + " 粮，"
                 + order.escortStrength() + " 人护送，正往（" + order.x() + "，" + order.z() + "）去。" + idea.reason());
@@ -134,7 +135,10 @@ final class ExpansionScheduler {
             }
             route = this.site.findExactColonySite(city, x, z);
         }
-        return route == null ? ColonyOrderResult.refused("没有可沿陆路抵达的合法落点") : dispatchColony(route);
+        if (route != null) return dispatchColony(route);
+        var voyage = insideMap(x, z) ? maritime.plan(city, new Point(x, z), migrantsFrom(city), false) : null;
+        return voyage == null ? ColonyOrderResult.refused("未找到陆路或有港口、船材和航粮支持的合法航线")
+                : dispatchColony(voyage.site(), 0, "", voyage);
     }
 
     ColonyOrderResult orderCityExpansion(int cityId) {
@@ -180,10 +184,18 @@ final class ExpansionScheduler {
                 if (result.success()) this.state.colonyTargets.remove(city.polityId);
                 return result;
             }
+            var voyage = maritime.plan(city, new Point(preferred.x(), preferred.z()), migrantsFrom(city), false);
+            if (voyage != null) {
+                var result = dispatchColony(voyage.site(), 0, "", voyage);
+                if (result.success()) state.colonyTargets.remove(city.polityId);
+                return result;
+            }
         }
         OrderedSite route = this.site.findAutomaticColonySite(city);
-        return route == null ? ColonyOrderResult.refused("母城的供给范围内没有可沿陆路抵达的合法空地")
-                : dispatchColony(route);
+        if (route != null) return dispatchColony(route);
+        var voyage = maritime.plan(city, null, migrantsFrom(city), false);
+        return voyage == null ? ColonyOrderResult.refused("母城的供给范围内没有陆路或航线可达的合法空地")
+                : dispatchColony(voyage.site(), 0, "", voyage);
     }
 
     WoodlandSite nearestWoodland(int polityId) {
@@ -215,13 +227,14 @@ final class ExpansionScheduler {
 
     ColonyOrderResult orderColony(int polityId, int x, int z) {
         ColonyPlan plan = planColony(polityId, x, z);
-        return plan.site() == null ? ColonyOrderResult.refused(plan.reason()) : dispatchColony(plan.site());
+        return plan.site() == null ? ColonyOrderResult.refused(plan.reason())
+                : dispatchColony(plan.site(), 0, "", plan.voyage());
     }
 
     ColonySurvey surveySite(int polityId, int x, int z) {
         ColonyPlan plan = planColony(polityId, x, z);
         return plan.site() == null ? ColonySurvey.refused(plan.reason())
-                : new ColonySurvey(List.of(surveyCandidate(plan.site())), "");
+                : new ColonySurvey(List.of(surveyCandidate(plan.site(), plan.voyage())), "");
     }
 
     ColonySurvey surveyArea(int polityId, int cityId, int x1, int z1, int x2, int z2) {
@@ -241,8 +254,10 @@ final class ExpansionScheduler {
         if (blocked != null) return ColonyOrderResult.refused(blocked);
         if (!insideMap(x, z)) return ColonyOrderResult.refused("指定坐标超出沙盘范围");
         OrderedSite choice = site.findExactColonySite(city, x, z);
-        return choice == null ? ColonyOrderResult.refused("指定落点已无法建城或没有陆路可达")
-                : dispatchColony(choice);
+        if (choice != null) return dispatchColony(choice);
+        var voyage = maritime.plan(city, new Point(x, z), migrantsFrom(city), false);
+        return voyage == null ? ColonyOrderResult.refused("指定落点无法建城或缺少可用陆路、码头、船材或航粮")
+                : dispatchColony(voyage.site(), 0, "", voyage);
     }
 
     private boolean insideMap(int x, int z) {
@@ -265,6 +280,10 @@ final class ExpansionScheduler {
         String blocked = surveyOriginBlocked(polityId, city);
         if (blocked != null) return ColonySurvey.refused(blocked);
         var candidates = site.surveyCandidates(city, preference).stream().map(this::surveyCandidate).toList();
+        if (candidates.isEmpty() && preference == ColonySurvey.Preference.ANY) {
+            var voyage = maritime.plan(city, null, migrantsFrom(city), false);
+            if (voyage != null) return new ColonySurvey(List.of(surveyCandidate(voyage.site(), voyage)), "");
+        }
         return candidates.isEmpty() ? ColonySurvey.refused(switch (preference) {
             case ANY -> "母城的供给范围内没有可沿陆路抵达的合法空地";
             case EAST -> "母城以东的供给范围内没有可沿陆路抵达的合法空地";
@@ -273,6 +292,10 @@ final class ExpansionScheduler {
     }
 
     private ColonySurvey.Candidate surveyCandidate(OrderedSite choice) {
+        return surveyCandidate(choice, null);
+    }
+
+    private ColonySurvey.Candidate surveyCandidate(OrderedSite choice, MaritimeRoutes.Voyage voyage) {
         City city = choice.source();
         var route = new ArrayList<ColonySurvey.Point>(choice.route().size() + 1);
         route.add(new ColonySurvey.Point(city.x, city.z));
@@ -283,12 +306,13 @@ final class ExpansionScheduler {
         int garrison = sim.roster.garrisonAfterExpedition(city, passengers, ESCORT_STRENGTH);
         return new ColonySurvey.Candidate(city.id, city.name,
                 new ColonySurvey.Point(choice.x(), choice.z()), route, woodland, migrants,
-                migrants * SimRules.START_FOOD_DAYS, ESCORT_STRENGTH, garrison, choice.route().size());
+                migrants * SimRules.START_FOOD_DAYS + (voyage == null ? 0 : voyage.seaGrain()),
+                ESCORT_STRENGTH, garrison, choice.route().size());
     }
 
-    private record ColonyPlan(OrderedSite site, String reason) {
+    private record ColonyPlan(OrderedSite site, MaritimeRoutes.Voyage voyage, String reason) {
         static ColonyPlan refused(String reason) {
-            return new ColonyPlan(null, reason);
+            return new ColonyPlan(null, null, reason);
         }
     }
 
@@ -337,14 +361,24 @@ final class ExpansionScheduler {
                     + " 格，城间至少相隔 " + this.state.settleMinDistance + " 格。请往外选");
         }
         OrderedSite choice = this.site.findOrderedSite(eligible, x, z, this.sim.trialFrontier ? polityId : 0);
+        MaritimeRoutes.Voyage voyage = null;
+        if (choice == null || choice.x() != x || choice.z() != z) {
+            for (City city : eligible) {
+                voyage = maritime.plan(city, new Point(x, z), migrantsFrom(city), false);
+                if (voyage != null) {
+                    choice = voyage.site();
+                    break;
+                }
+            }
+        }
         if (choice == null) {
             return ColonyPlan.refused("指定点及附近 " + SiteSelector.COLONY_SEARCH_RADIUS
-                    + " 格内没有合法落点，或陆路因水体、外方领地、供给里程而不通");
+                    + " 格内没有陆路可达的合法落点，指定点也没有可用航线");
         }
         if (!canAllocateCity(migrantsFrom(choice.source())) || this.state.nextArmyId == Integer.MAX_VALUE) {
             return ColonyPlan.refused("城市、居民或军队编号已经用尽");
         }
-        return new ColonyPlan(choice, "");
+        return new ColonyPlan(choice, voyage, "");
     }
 
     private boolean inRange(City city, int x, int z) {
@@ -400,13 +434,20 @@ final class ExpansionScheduler {
     }
 
     private ColonyOrderResult dispatchColony(OrderedSite choice) {
-        return dispatchColony(choice, 0, "");
+        return dispatchColony(choice, 0, "", null);
     }
 
-    private ColonyOrderResult dispatchColony(OrderedSite choice, int leader, String reason) {
+    private ColonyOrderResult dispatchColony(OrderedSite choice, int leader, String reason, MaritimeRoutes.Voyage voyage) {
         City mother = choice.source();
         int migrants = migrantsFrom(mother);
         int food = migrants * SimRules.START_FOOD_DAYS;
+        if (voyage != null) {
+            long villageReserve = (long) (mother.population - migrants) * SimRules.EXPAND_MIN_FOOD_DAYS;
+            food += voyage.seaGrain();
+            if (mother.wood < voyage.wood() || (long) mother.food - villageReserve < food) {
+                return ColonyOrderResult.refused("母城剩余船材或航粮不足");
+            }
+        }
         int radius = this.site.supplyRange(mother);
         var passengers = sim.roster.expeditionPassengers(mother.id, migrants, leader);
         if (passengers.isEmpty()) return ColonyOrderResult.refused("没有足够的居民组成开拓队");
@@ -419,8 +460,16 @@ final class ExpansionScheduler {
         army.settling = true;
         army.marching = true;
         this.state.armies.put(army.id, army);
-        this.state.colonyExpeditions.put(army.id, new ColonyExpedition(mother.x, mother.z, radius,
-                choice.x(), choice.z(), migrants, food, false, radius, choice.route(), passengers, leader != 0, reason));
+        var expedition = new ColonyExpedition(mother.x, mother.z, radius, choice.x(), choice.z(), migrants, food,
+                false, voyage == null ? radius : choice.route().size(),
+                voyage == null ? choice.route() : null, passengers, leader != 0, reason);
+        this.state.colonyExpeditions.put(army.id, expedition);
+        if (voyage != null) {
+            expedition.voyage = List.copyOf(choice.route());
+            mother.wood -= voyage.wood();
+            sim.frontierNotice(mother.polityId, "「" + mother.name + "」用 " + voyage.wood()
+                    + " 木料造船，开拓队带上 " + voyage.seaGrain() + " 额外航粮，准备出海。");
+        }
         int previousPopulation = mother.population + migrants;
         mother.food -= food;
         mother.troops -= ESCORT_STRENGTH;
@@ -524,6 +573,12 @@ final class ExpansionScheduler {
     }
 
     private void stopAtSafeTile(Army army, ColonyExpedition expedition) {
+        if (!expedition.voyage.isEmpty()) {
+            beginReturnVoyage(army, expedition);
+            return;
+        }
+        boolean canReplan = expedition.autonomous && sim.autonomousRealm() && !sim.missions.expeditionPaused(army.id);
+        if (canReplan) expedition.waitMillis = 0;
         if (this.site.foreignProtected(army.polityId, army.x, army.z)) {
             List<Point> route = this.site.colonyEscapeRoute(army, expedition);
             if (route == null) {
@@ -531,6 +586,14 @@ final class ExpansionScheduler {
             } else {
                 expedition.route = new EscapeRoute(route);
                 expedition.remainingSteps = route.size();
+                army.marching = true;
+            }
+            return;
+        }
+        if (canReplan) {
+            if (!replanHomestead(army, expedition)) {
+                turnColonyBack(army, expedition);
+                sim.frontierNotice(army.polityId, expeditionName(expedition) + "找不到安全且能耕种的替代城址，已折返。");
             }
             return;
         }
@@ -538,6 +601,27 @@ final class ExpansionScheduler {
         expedition.route = null;
         army.marching = false;
         this.sim.missions.expeditionChanged(army.id);
+    }
+
+    private boolean replanHomestead(Army army, ColonyExpedition expedition) {
+        if (sim.homestead == null) return false;
+        for (Point point : site.colonyAlternatives(army, expedition)) {
+            if (!Homestead.safeAt(sim, point.x(), point.z())
+                    || sim.homeCenter != null && !sim.homeCenter.suitable(point.x(), point.z(), expedition.population)
+                    || !sim.homestead.suitable(point.x(), point.z(), expedition.population)) continue;
+            var route = site.colonyRouteTo(army, expedition, point, Integer.MAX_VALUE);
+            if (route == null || !Homestead.safeRoute(sim, route)) continue;
+            expedition.siteX = point.x();
+            expedition.siteZ = point.z();
+            expedition.route = new ArrayDeque<>(route);
+            expedition.remainingSteps = route.size();
+            army.marching = !route.isEmpty();
+            sim.missions.expeditionChanged(army.id);
+            sim.frontierNotice(army.polityId, expeditionName(expedition) + "已改往（"
+                    + point.x() + "，" + point.z() + "）继续开拓。");
+            return true;
+        }
+        return false;
     }
 
     private boolean colonySiteTaken(Army army, ColonyExpedition expedition) {
@@ -561,6 +645,7 @@ final class ExpansionScheduler {
             return null;
         }
         City home = ownedHome(army);
+        if (!expedition.voyage.isEmpty()) return nextVoyageStep(army, expedition, home);
         if (sim.trialFrontier && (expedition.returning || !canReceive(army, home))) {
             return nextWithdrawalStep(army, expedition, home);
         }
@@ -574,6 +659,7 @@ final class ExpansionScheduler {
         }
         if (this.sim.trialFrontier) {
             if (expedition.waitMillis > 0) {
+                if (expedition.autonomous && sim.autonomousRealm()) stopAtSafeTile(army, expedition);
                 return null;
             }
             if (expedition.route instanceof EscapeRoute) {
@@ -596,7 +682,8 @@ final class ExpansionScheduler {
             }
             var route = this.site.colonyRouteFrom(army, expedition);
             if (route == null || expedition.autonomous && !Homestead.safeRoute(sim, route)) {
-                turnColonyBack(army, expedition);
+                if (expedition.autonomous && sim.autonomousRealm()) stopAtSafeTile(army, expedition);
+                else turnColonyBack(army, expedition);
                 return null;
             }
             expedition.route = new ArrayDeque<>(route);
@@ -607,6 +694,47 @@ final class ExpansionScheduler {
         return expedition.route.peekFirst();
     }
 
+    private Point nextVoyageStep(Army army, ColonyExpedition expedition, City home) {
+        if (!expedition.returning && (!canReceive(army, home) || state.ending != null
+                || state.pendingEliminations.containsKey(army.polityId) || colonySiteTaken(army, expedition)
+                || !site.isSiteLegal(expedition.siteX, expedition.siteZ)
+                || !Homestead.safeAt(sim, expedition.siteX, expedition.siteZ))) {
+            beginReturnVoyage(army, expedition);
+        }
+        if (!expedition.returning && sim.missions.expeditionPaused(army.id)) {
+            army.marching = false;
+            return null;
+        }
+        if (army.x == expedition.destinationX() && army.z == expedition.destinationZ()) {
+            if (expedition.returning && !canReceive(army, home)) {
+                expedition.voyage = List.of();
+                return sim.trialFrontier ? nextWithdrawalStep(army, expedition, home) : null;
+            }
+            return null;
+        }
+        Point next = maritime.next(army, expedition);
+        if (next == null && !expedition.returning) {
+            beginReturnVoyage(army, expedition);
+            next = maritime.next(army, expedition);
+        }
+        if (next == null && expedition.returning && !canReceive(army, home)
+                && !maritime.water(new Point(army.x, army.z)) && sim.trialFrontier) {
+            expedition.voyage = List.of();
+            return nextWithdrawalStep(army, expedition, home);
+        }
+        if (next == null && expedition.remainingSteps > 0 && army.marching) {
+            sim.frontierNotice(army.polityId, expeditionName(expedition) + "的返航路线暂时受阻，队伍已停下等待通行。");
+        }
+        army.marching = next != null;
+        return next;
+    }
+
+    private void beginReturnVoyage(Army army, ColonyExpedition expedition) {
+        if (expedition.returning) return;
+        turnColonyBack(army, expedition);
+        sim.frontierNotice(army.polityId, expeditionName(expedition) + "无法继续前往落点，已沿航线折返。");
+    }
+
     private boolean stepOpen(Army army, Point point, boolean autonomous) {
         return this.site.isSiteLegal(point.x(), point.z()) && !this.site.foreignProtected(army.polityId, point.x(), point.z())
                 && (!autonomous || Homestead.safeAt(sim, point.x(), point.z()));
@@ -614,6 +742,14 @@ final class ExpansionScheduler {
 
     void movedColony(Army army) {
         ColonyExpedition expedition = this.state.colonyExpeditions.get(army.id);
+        if (!expedition.voyage.isEmpty()) {
+            var point = new Point(army.x, army.z);
+            int index = expedition.voyage.indexOf(point);
+            if (maritime.water(point)) expedition.food--;
+            expedition.remainingSteps = expedition.returning ? index + 1 : expedition.voyage.size() - index - 1;
+            if (sim.trialFrontier) sim.checkFrontier(army);
+            return;
+        }
         boolean escaping = this.sim.trialFrontier && expedition.route instanceof EscapeRoute;
         expedition.route.removeFirst();
         expedition.remainingSteps--;
@@ -667,7 +803,8 @@ final class ExpansionScheduler {
                 || !this.site.colonyLandingOpen(army.x, army.z, army.id, competingPolityId)
                 || expedition.autonomous && (!Homestead.safeAt(sim, army.x, army.z)
                         || sim.homestead == null || !sim.homestead.suitable(army.x, army.z, expedition.population))) {
-            turnColonyBack(army, expedition);
+            if (expedition.autonomous && sim.autonomousRealm()) stopAtSafeTile(army, expedition);
+            else turnColonyBack(army, expedition);
             return;
         }
         int cityId = this.sim.foundCityInternal(army.polityId, army.x, army.z, expedition.population, null, true, army.id);
@@ -700,7 +837,8 @@ final class ExpansionScheduler {
             expedition.siteZ = expedition.homeZ;
         }
         expedition.waitMillis = 0;
-        expedition.remainingSteps = expedition.radius;
+        expedition.remainingSteps = expedition.voyage.isEmpty() ? expedition.radius
+                : expedition.voyage.indexOf(new Point(army.x, army.z)) + 1;
         expedition.route = null;
         this.sim.missions.expeditionChanged(army.id);
     }
@@ -849,7 +987,8 @@ final class ExpansionScheduler {
         if (owner != null) {
             cooldown = SimRules.doctrineExpandCooldownDays(cooldown, owner.doctrine);
         }
-        return SimRules.difficultyExpandCooldownDays(cooldown, this.state.diplomacy.difficulty);
+        cooldown = SimRules.difficultyExpandCooldownDays(cooldown, this.state.diplomacy.difficulty);
+        return sim.autonomousRealm() ? Math.ceilDiv(cooldown, AUTONOMOUS_COOLDOWN_DIVISOR) : cooldown;
     }
 
     static int migrantsFrom(City city) {

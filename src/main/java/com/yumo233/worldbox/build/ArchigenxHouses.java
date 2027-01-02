@@ -9,9 +9,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -61,8 +66,7 @@ public final class ArchigenxHouses {
                 return t;
             });
 
-    /** 每档只启动一次。普通服务器帧不等推理，要求立刻铺完的命令仍可等待。 */
-    private static final ConcurrentHashMap<Integer, Future<?>> WARMUP = new ConcurrentHashMap<>();
+    private static final WarmupQueue WARMUP = new WarmupQueue(GEN_POOL, System::nanoTime, ArchigenxHouses::warmTier);
 
     private static String templateId(int tier) {
         int t = Math.max(1, Math.min(4, tier));
@@ -101,10 +105,10 @@ public final class ArchigenxHouses {
         if (indices == null || indices.length == 0) {
             return;
         }
-        // 先把 planCity 阶段起跑的后台预热收尾；正常情况下它已经跑完了，这里几乎是空操作。
-        awaitPending(tier);
         String templateId = templateId(tier);
         int facadeWidth = primaryFacadeWidth(templateId);
+        if (cached(tier, indices, facadeWidth)) return;
+        WARMUP.awaitScheduled(CityPlots.clampTier(tier));
         List<Integer> missing = new ArrayList<>();
         for (int index : indices) {
             if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth))) {
@@ -147,45 +151,103 @@ public final class ArchigenxHouses {
         }
     }
 
-    /** 同一档的所有房屋在一个后台任务内依次生成，避免多线程争抢模型的全局锁。 */
+    private static boolean cached(int tier, int[] indices, int facadeWidth) {
+        for (int index : indices) {
+            if (!GENERATED.containsKey(memoKey(tier, index, facadeWidth))) return false;
+        }
+        return true;
+    }
+
+    /** 同一档在一个后台任务内生成，重试复用已经完成的宅地几何。 */
     public static void prewarmAsync(int tier) {
-        int t = Math.max(1, Math.min(4, tier));
-        WARMUP.computeIfAbsent(t, key -> GEN_POOL.submit(() -> {
-            String template = templateId(key);
-            int width = primaryFacadeWidth(template);
-            for (int i = 0; i < CityPlots.HOUSE_CAP[key]; i++) {
-                long seed = houseSeed(key, i);
-                GENERATED.computeIfAbsent(memoKey(key, i, width), k -> generate(seed, template));
-            }
-        }));
+        WARMUP.schedule(CityPlots.clampTier(tier));
+    }
+
+    private static void warmTier(int tier) {
+        String template = templateId(tier);
+        int width = primaryFacadeWidth(template);
+        for (int i = 0; i < CityPlots.HOUSE_CAP[tier]; i++) {
+            long seed = houseSeed(tier, i);
+            GENERATED.computeIfAbsent(memoKey(tier, i, width), k -> generate(seed, template));
+        }
     }
 
     static boolean readyForTick(int tier) {
-        prewarmAsync(tier);
-        return WARMUP.get(Math.max(1, Math.min(4, tier))).isDone();
+        return warmupStatus(tier) == WarmupStatus.READY;
     }
 
     enum WarmupStatus { PENDING, READY, FAILED }
 
     static WarmupStatus warmupStatus(int tier) {
-        prewarmAsync(tier);
-        return switch (WARMUP.get(Math.max(1, Math.min(4, tier))).state()) {
-            case RUNNING -> WarmupStatus.PENDING;
-            case SUCCESS -> WarmupStatus.READY;
-            case FAILED, CANCELLED -> WarmupStatus.FAILED;
-        };
+        return WARMUP.status(CityPlots.clampTier(tier));
     }
 
-    private static void awaitPending(int tier) {
-        Future<?> pending = WARMUP.get(tier);
-        if (pending == null) return;
-        try {
-            pending.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("[archigenx] 后台预热被中断", e);
-        } catch (ExecutionException e) {
-            throw new IllegalStateException("[archigenx] 后台预热失败", e.getCause());
+    static final class WarmupQueue {
+        private static final long INITIAL_DELAY = TimeUnit.SECONDS.toNanos(1);
+        private static final long MAX_DELAY = TimeUnit.SECONDS.toNanos(8);
+
+        private final ConcurrentHashMap<Integer, Attempt> attempts = new ConcurrentHashMap<>();
+        private final Executor executor;
+        private final LongSupplier clock;
+        private final IntConsumer warmTier;
+
+        WarmupQueue(Executor executor, LongSupplier clock, IntConsumer warmTier) {
+            this.executor = executor;
+            this.clock = clock;
+            this.warmTier = warmTier;
+        }
+
+        private Attempt schedule(int tier) {
+            return attempts.compute(tier, (key, previous) -> {
+                if (previous != null && !previous.canRetry()) return previous;
+                long delay = previous == null ? INITIAL_DELAY : Math.min(previous.delay * 2, MAX_DELAY);
+                Attempt next = new Attempt(key, delay);
+                executor.execute(next.task);
+                return next;
+            });
+        }
+
+        WarmupStatus status(int tier) {
+            return switch (schedule(tier).task.state()) {
+                case RUNNING -> WarmupStatus.PENDING;
+                case SUCCESS -> WarmupStatus.READY;
+                case FAILED, CANCELLED -> WarmupStatus.FAILED;
+            };
+        }
+
+        void awaitScheduled(int tier) {
+            if (!attempts.containsKey(tier)) return;
+            try {
+                schedule(tier).task.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("[archigenx] 后台预热被中断", e);
+            } catch (ExecutionException e) {
+                throw new IllegalStateException("[archigenx] 后台预热失败", e.getCause());
+            }
+        }
+
+        private final class Attempt {
+            private final long delay;
+            private final FutureTask<Void> task;
+            private long retryAt;
+
+            private Attempt(int tier, long delay) {
+                this.delay = delay;
+                this.task = new FutureTask<>(() -> {
+                    try {
+                        warmTier.accept(tier);
+                    } catch (RuntimeException | Error failure) {
+                        retryAt = clock.getAsLong() + delay;
+                        throw failure;
+                    }
+                }, null);
+            }
+
+            private boolean canRetry() {
+                // FutureTask 发布失败状态时，执行线程已经写入 retryAt。
+                return task.state() == Future.State.FAILED && clock.getAsLong() - retryAt >= 0;
+            }
         }
     }
 
