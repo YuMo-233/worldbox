@@ -101,8 +101,9 @@ final class ResidentRoster {
         return entry.resident();
     }
 
-    /** 城里和整城避难途中的居民都按同一日期寿终，批量清理避免逐个扫描全盘名册。 */
-    void settleNaturalDeaths() {
+    /** 城内和在途居民都照常寿终，只有城内的寿终缺位参与当天的出生结算。 */
+    Map<Integer, Integer> settleNaturalDeaths() {
+        Map<Integer, Integer> localDeaths = new HashMap<>();
         List<Resident> deceased = new ArrayList<>();
         for (var entry : state.residentsByCity.entrySet()) {
             List<Resident> residents = entry.getValue();
@@ -114,9 +115,11 @@ final class ResidentRoster {
             state.cityTrends.loss(state.cities.get(entry.getKey()), CityTrend.Cause.RESIDENT_DEATH);
             syncPopulation(entry.getKey());
             state.nearby.invalidateResidentSample();
+            if (!sim.relocating(entry.getKey())) localDeaths.put(entry.getKey(), deceased.size());
             for (Resident resident : deceased) recordSimulationDeath(resident, SimResidentDeath.Cause.OLD_AGE);
             deceased.clear();
         }
+        return localDeaths;
     }
 
     /**

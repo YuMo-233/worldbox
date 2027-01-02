@@ -1,11 +1,17 @@
 package com.yumo233.worldbox.sim.internal;
 
 import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.HousingCapacity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.SimResidentDeath;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +37,91 @@ class PopulationLifecycleTest {
         loaded.restoreState(SimStateRecord.decode(sim.currentState().encode()));
         assertEquals(child.temperament(), loaded.resident(child.id).temperament());
         assertEquals(parentA.lifespanDays(), loaded.resident(parentA.id).lifespanDays());
+    }
+
+    @Test void oldAgeMakesRoomForAGenuineBirthBeforeAndAfterReloading() {
+        var fixture = growthFixture(false);
+        var loaded = growthWorld();
+        loaded.restoreState(SimStateRecord.decode(fixture.sim().currentState().encode()));
+        int firstBirth = fixture.sim().nextResidentId();
+
+        for (SandboxSim sim : List.of(fixture.sim(), loaded)) {
+            List<SimResidentDeath> deaths = new ArrayList<>();
+            sim.setResidentDeathSink(deaths::add);
+            sim.tick();
+
+            assertNull(sim.resident(fixture.elder().id));
+            assertEquals(List.of(fixture.elder().id), deaths.stream().map(SimResidentDeath::residentId).toList());
+            assertEquals(SimResidentDeath.Cause.OLD_AGE, deaths.getFirst().cause());
+            assertEquals(sim.day(), deaths.getFirst().day());
+            assertEquals(64, sim.city(fixture.city().id).population);
+            assertEquals(64, sim.rosterSize(fixture.city().id));
+            assertEquals(firstBirth + 1, sim.nextResidentId());
+            Resident child = sim.resident(firstBirth);
+            assertNotNull(child);
+            assertEquals(sim.day(), child.bornDay);
+            assertNotEquals(child.parentA, child.parentB);
+            assertEquals(fixture.city().id, sim.resident(child.parentA).cityId);
+            assertEquals(fixture.city().id, sim.resident(child.parentB).cityId);
+            assertEquals(sim.day(), sim.resident(child.parentA).lastBirthDay);
+            assertEquals(sim.day(), sim.resident(child.parentB).lastBirthDay);
+        }
+    }
+
+    @Test void replacementAndRegularGrowthShareTheSameSeedGrain() {
+        var fixture = growthFixture(true);
+        var city = fixture.city();
+        var sim = fixture.sim();
+        sim.life().setCompletedHomes(city.id, 64 / HousingCapacity.PER_HOME + 1);
+        city.food = CivicFood.dailyNeed(city) + 64 * SimRules.EXPAND_MIN_FOOD_DAYS;
+        city.growthResidue = 0.99d;
+        int firstBirth = sim.nextResidentId();
+
+        sim.tick();
+
+        assertEquals(firstBirth + 1, sim.nextResidentId());
+        assertEquals(64, city.population);
+        assertEquals(city.population, city.food / SimRules.EXPAND_MIN_FOOD_DAYS);
+    }
+
+    @Test void replacementAndRegularGrowthShareTheSameCompletedHousing() {
+        var fixture = growthFixture(true);
+        var city = fixture.city();
+        var sim = fixture.sim();
+        sim.life().setCompletedHomes(city.id, 64 / HousingCapacity.PER_HOME);
+        city.growthResidue = 0.99d;
+        int firstBirth = sim.nextResidentId();
+
+        sim.tick();
+
+        assertEquals(firstBirth + 1, sim.nextResidentId());
+        assertEquals(64, city.population);
+        assertTrue(city.food / SimRules.EXPAND_MIN_FOOD_DAYS > city.population);
+    }
+
+    @Test void aReplacementCannotPairSiblingsOrWaitUntilOtherParentsAreReady() {
+        var fixture = growthFixture(false);
+        var city = fixture.city();
+        var sim = fixture.sim();
+        var residents = sim.residentsOf(city.id);
+        residents.forEach(person -> person.lastBirthDay = sim.day());
+        for (Resident sibling : residents.subList(3, 5)) {
+            sibling.parentA = residents.get(1).id;
+            sibling.parentB = residents.get(2).id;
+            sibling.lastBirthDay = -1;
+            assertTrue(sibling.canParentAt(sim.day() + 1));
+        }
+        int firstBirth = sim.nextResidentId();
+
+        sim.tick();
+        assertNull(sim.resident(fixture.elder().id));
+        assertEquals(63, city.population);
+        assertEquals(firstBirth, sim.nextResidentId());
+
+        sim.residentsOf(city.id).forEach(person -> person.lastBirthDay = -1);
+        sim.tick();
+        assertEquals(63, city.population);
+        assertEquals(firstBirth, sim.nextResidentId());
     }
 
     @Test void lastResidentsDeathAbandonsTheCapitalAndKeepsTheOtherCity() {
@@ -87,6 +178,28 @@ class PopulationLifecycleTest {
         sim.roster.settleExpedition(sim.city(city), expedition);
         assertEquals(1, sim.city(city).population);
         assertEquals(traveler.id, sim.residentsOf(city).getFirst().id);
+    }
+
+    private record GrowthFixture(SandboxSim sim, City city, Resident elder) {}
+
+    private static GrowthFixture growthFixture(boolean physicalFood) {
+        SandboxSim sim = growthWorld();
+        sim.setTrialFrontier(physicalFood);
+        int kingdom = sim.foundPolity("河谷", 0xff997744);
+        City city = sim.city(sim.foundCity(kingdom, 128, 128, 1, "河谷镇"));
+        Resident elder = sim.residentsOf(city.id).getFirst();
+        long dayBeforeDeath = elder.lifespanDays() - elder.ageAt(0) - 1L;
+        sim.state.day = dayBeforeDeath - Resident.CHILD_DAYS;
+        sim.addResidents(city.id, 63);
+        sim.state.day = dayBeforeDeath;
+        city.food = 640;
+        return new GrowthFixture(sim, city, elder);
+    }
+
+    private static SandboxSim growthWorld() {
+        SandboxSim sim = new SandboxSim(20261206L, 256, (x, z) -> x == 128 && z == 128);
+        sim.setEndingEnabled(false);
+        return sim;
     }
 
     private static SandboxSim world() {

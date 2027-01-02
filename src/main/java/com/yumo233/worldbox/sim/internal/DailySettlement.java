@@ -26,7 +26,7 @@ final class DailySettlement {
         this.state.cityTrends.beginDay();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
         RoyalSuccession.beginDay(this.sim);
-        this.sim.roster.settleNaturalDeaths();
+        var naturalDeaths = this.sim.roster.settleNaturalDeaths();
 
         // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
         this.sim.updateTruces();
@@ -34,7 +34,7 @@ final class DailySettlement {
         this.sim.expireWars();
 
         // ① 先收粮、跨城赈济，再迁徙并结清人口。
-        this.sim.dayLedger.settleCities();
+        this.sim.dayLedger.settleCities(naturalDeaths);
 
         // ①b 环境危害（Item 435）：读方块危险格，按显式规则表扣模拟血 / 死亡。
         // 放在城市日常之后、驻军重算之前，人口同步走名册唯一入口。

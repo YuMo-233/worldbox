@@ -33,6 +33,10 @@ final class DayLedger {
                    long foodBalance, int openingPopulation, SiteResources resources) {}
 
     void settleCities() {
+        settleCities(Map.of());
+    }
+
+    void settleCities(Map<Integer, Integer> naturalDeaths) {
         if (sim.usesPhysicalFood()) {
             RefugeMigration.advance(sim);
             settleRefugeRations();
@@ -56,7 +60,7 @@ final class DayLedger {
             harvests.removeIf(h -> sim.relocating(h.city().id) || sim.city(h.city().id) != h.city());
         }
         for (Harvest harvest : harvests) {
-            growPopulation(harvest);
+            growPopulation(harvest, naturalDeaths.getOrDefault(harvest.city().id, 0));
         }
         Map<Integer, Integer> departures = ResidentMigration.resettle(sim, harvests);
         for (Harvest harvest : harvests) {
@@ -67,7 +71,7 @@ final class DayLedger {
     void updateCityDaily(City city) {
         Harvest harvest = harvest(city);
         if (sim.usesPhysicalFood()) distributeRations(harvest);
-        growPopulation(harvest);
+        growPopulation(harvest, 0);
         settle(harvest, 0);
     }
 
@@ -138,7 +142,7 @@ final class DayLedger {
                 state.residentsByCity.getOrDefault(city, List.of()), state.day, paid, 0, id -> false));
     }
 
-    private void growPopulation(Harvest harvest) {
+    private void growPopulation(Harvest harvest, int naturalDeaths) {
         City city = harvest.city();
         if (city.food > harvest.localFood()) state.cityTrends.cause(city, Cause.GRAIN_RELIEF);
         if (city.population < 2) return;
@@ -148,18 +152,23 @@ final class DayLedger {
         // 新增人口也要有种粮。欠粮时暂停积攒，原有小数保留，避免一补粮就透支。
         int fedRoom = Math.max(0, city.food) / SimRules.EXPAND_MIN_FOOD_DAYS - city.population;
         if (fedRoom > 0) {
-            double room = 1.0d - (double) city.population / capacity;
+            // 保留原来的净增长节奏。当天寿终造成的缺位和常规增长共享一次出生结算。
+            int populationBeforeDeaths = city.population + naturalDeaths;
+            int capacityRoom = Math.max(0, capacity - city.population);
+            int replacementPlaces = Math.min(naturalDeaths, capacityRoom);
+            double room = 1.0d - (double) populationBeforeDeaths / capacity;
             int gain;
             boolean investsInPopulation = false;
             if (room <= 0.0d) {
                 gain = 0;
                 city.growthResidue = 0.0d;
             } else {
-                double perDay = city.population * SimRules.GROWTH_RATE
+                double perDay = populationBeforeDeaths * SimRules.GROWTH_RATE
                         * city.happiness / 100.0d * room
                         * SimRules.growthMultiplier(city.policy);
                 double supportedGrowth = perDay * 1.25d;
-                long plannedResidents = Math.max(1L, (long) Math.ceil(supportedGrowth + city.growthResidue));
+                long plannedResidents = replacementPlaces
+                        + Math.max(1L, (long) Math.ceil(supportedGrowth + city.growthResidue));
                 // 每位新居民花一份余粮，同时为增长后的人口留齐原有种粮。
                 if (city.developmentFocus == DevelopmentFocus.POPULATION && perDay > 0.0d
                         && city.food - CityGrowth.seedReserve(city.population)
@@ -167,7 +176,7 @@ final class DayLedger {
                     perDay = supportedGrowth;
                     investsInPopulation = true;
                 }
-                if (city.population < SimRules.EXPAND_MIN_POPULATION) {
+                if (populationBeforeDeaths < SimRules.EXPAND_MIN_POPULATION) {
                     // 拓荒期：人口还没到分城门槛的新城，保留「每天至少 1 个生育名额」的起步条款。
                     // 只按比例涨的话，十来人的殖民地一天连 0.1 人都不到，永远长不到 50 人，
                     // 分城链就断在第一代、全图铺不开。零头清零，免得拓荒期攒下的余量在越线
@@ -182,8 +191,9 @@ final class DayLedger {
                     city.growthResidue -= gain;
                 }
             }
-            if (gain <= 0 || ResidentMigration.disasterDamage(sim, city)) return;
-            int places = TrialHousing.birthPlaces(sim, city, Math.min(fedRoom, gain));
+            int requested = replacementPlaces + Math.min(gain, capacityRoom - replacementPlaces);
+            if (requested <= 0 || ResidentMigration.disasterDamage(sim, city)) return;
+            int places = TrialHousing.birthPlaces(sim, city, Math.min(fedRoom, requested));
             int added = sim.roster.births(city, places);
             if (added > 0) state.cityTrends.cause(city, Cause.BIRTHS);
             if (investsInPopulation) city.food -= added;
