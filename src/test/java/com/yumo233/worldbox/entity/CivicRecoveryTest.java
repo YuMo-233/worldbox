@@ -1,9 +1,12 @@
 package com.yumo233.worldbox.entity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -15,7 +18,30 @@ import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
 
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.neoforged.fml.loading.LoadingModList;
+
 class CivicRecoveryTest {
+    @Test
+    void matureWheatRequiresAReplantReceiptWhenCheckingRestoredCargo() {
+        if (LoadingModList.get() == null) {
+            LoadingModList.of(List.of(), List.of(), List.of(), List.of(), Map.of());
+        }
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+
+        CropBlock wheat = (CropBlock) Blocks.WHEAT;
+        var mature = wheat.getStateForAge(wheat.getMaxAge());
+        assertTrue(CivicRecovery.matchesFarmSource(Blocks.AIR.defaultBlockState(), false));
+        assertTrue(CivicRecovery.matchesFarmSource(wheat.defaultBlockState(), false));
+        assertTrue(CivicRecovery.matchesFarmSource(mature, true));
+        assertFalse(CivicRecovery.matchesFarmSource(mature, false));
+        assertFalse(CivicRecovery.matchesFarmSource(Blocks.STONE.defaultBlockState(), true));
+    }
+
     @Test
     void harvestSpaceAccountsForCargoAlreadyReturningToTheSameWarehouse() {
         var city = new City(1, 1, 32, 48, "测试城", 10, 30, 50, 0, 0L);
@@ -80,5 +106,48 @@ class CivicRecoveryTest {
         assertEquals(3, city.iron);
         assertEquals(3, restored.town(city.id).iron);
         assertEquals(3, returning.delivered);
+    }
+
+    @Test
+    void restoredGrainDepositsOnlyTheRemainderAfterVerification() {
+        var city = new City(1, 1, 32, 48, "测试城", 10, 30, 50, 0, 0L);
+        var resident = new Resident(17, city.id, "测试居民", ResidentDuty.CITIZEN, 0);
+        var book = new CivicBook();
+        var job = book.post(city, CivicJob.Kind.FARM, CivicArea.near(city), false, false);
+        assertTrue(book.claim(job, resident.id));
+        job.item = "GRAIN";
+        job.amount = FarmProduction.GRAIN_PER_CROP;
+        job.sourceBlocks = new long[]{1L};
+        book.change(job, CivicJob.Stage.RETURNING, "");
+        var sim = (SimControl) Proxy.newProxyInstance(SimControl.class.getClassLoader(),
+                new Class<?>[]{SimControl.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "city" -> city;
+                    case "resident" -> resident;
+                    case "civic" -> book;
+                    case "day" -> 0L;
+                    case "trialTime" -> 0;
+                    case "deliverFood" -> {
+                        city.food += (Integer) args[1];
+                        yield true;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+
+        city.food = Integer.MAX_VALUE - 1;
+        assertEquals(1, CivicRecovery.deposit(sim, city, job));
+        book.restore(book.encode());
+        var restored = book.worker(resident.id);
+        int remainder = FarmProduction.GRAIN_PER_CROP - 1;
+        city.food -= remainder;
+        assertEquals(0, CivicRecovery.deposit(sim, city, restored));
+        assertEquals(remainder, restored.amount);
+        assertEquals(1, book.town(city.id).grain);
+
+        restored.verifySource = false;
+        assertEquals(remainder, CivicRecovery.deposit(sim, city, restored));
+        assertEquals(0, CivicRecovery.deposit(sim, city, restored));
+        assertEquals(FarmProduction.GRAIN_PER_CROP, book.town(city.id).grain);
+        assertEquals(FarmProduction.GRAIN_PER_CROP, restored.delivered);
+        assertEquals(Integer.MAX_VALUE, city.food);
     }
 }

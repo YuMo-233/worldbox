@@ -247,7 +247,7 @@ final class TrialDialogue {
 
     static String fallbackCurrentPolicy(Turn turn, String unavailable) {
         if (turn.photos().isEmpty() && RESEARCH_SETTING.matcher(turn.words()).find()) {
-            return "优先科研是发展方向，不用改城策。可在办事面板选本国城市，点“优先科研”查看计划，确认后生效。";
+            return "优先科研是发展方向，不用改城策。可在地图选本国城市，然后在玩家工具中使用“优先科研”。";
         }
         if (!turn.photos().isEmpty() || !PolicyAdvice.asksCurrent(turn.words())) return unavailable;
         var city = subject(turn);

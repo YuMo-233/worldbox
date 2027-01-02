@@ -99,6 +99,8 @@ public class WorldBoxMod {
         com.yumo233.worldbox.audio.WorldBoxSounds.SOUND_EVENTS.register(modEventBus);
         // 居民实体类型（Item 110 B1）与它们的属性：属性必须在 EntityAttributeCreationEvent 里补齐，
         // 否则 LivingEntity 构造器拿不到 AttributeSupplier，召唤瞬间就 NPE。
+        com.yumo233.worldbox.entity.RealmSoldier.bootstrap();
+        modEventBus.addListener(com.yumo233.worldbox.entity.RealmSoldier::onAttributes);
         ENTITY_TYPES.register(modEventBus);
         // 实体类型必须在这里就把类初始化烧掉：类初始化是懒的，拖到 EntityAttributeCreationEvent
         // 才触发的话，那时 RegisterEvent 已经结束，DeferredRegister 会拒绝新登记（模组加载直接失败）。
@@ -117,6 +119,8 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
         // 对局设置界面：按钮动作（C→S）+ 对局界面状态（S→C），同样单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GameSetupNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.RealmQuestionNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.PlayerToolsNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.ColonySurveyNetwork::onRegisterPayloads);
         // 外交面板（Item 123）：面板动作（C→S）+ 信箱 / 联盟 / 回执（S→C），单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
@@ -154,7 +158,7 @@ public class WorldBoxMod {
         SimHost.setLedgerSaveHook(CityBuilder::saveLedgerNow);
         SimHost.setMaterialImporter(CityBuilder::importLegacyMaterials);
         SimHost.setHousingSurvey(CityBuilder::finishedHomes);
-        SimHost.setFarmHarvest(FarmProduction::harvestDay);
+        SimHost.setCropGrowth(FarmProduction::growDay);
         // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
         SimHost.setEventSinkFactory(AdvisorEventSink::new);
         // 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：只存实例不取值，Config 是静态注册表，真用到时才现读
@@ -180,6 +184,9 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
         // 居民实体层（Item 110 B4）：每秒扫一次活跃集，生成 / 回收真身，压 residentEntityCap 上限
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentEntityService.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.BattleTicker.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.RealmSoldier.class);
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.RealmQuestionServer.class);
         // 居民死亡记账（Item 110 B3）：LivingDeathEvent → 死因 / 凶手进账本、名册摘人、人口 -1
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentDeathHandler.class);
         // 野兽实体层（ADR 0024）：每秒扫一次活跃集，生成 / 回收真身、压同屏上限，并把真身摆到模拟坐标上

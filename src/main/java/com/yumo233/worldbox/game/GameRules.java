@@ -137,6 +137,10 @@ public final class GameRules {
             this.label = label;
         }
 
+        public boolean developmentOpeningOnly() {
+            return this == WORLD_SIZE || this == WORLD_SEED || this == WILD_AI_POLITIES;
+        }
+
         public static Field byKey(String key) {
             if (key == null) {
                 return null;

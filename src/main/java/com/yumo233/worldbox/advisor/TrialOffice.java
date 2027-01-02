@@ -45,7 +45,7 @@ final class TrialOffice {
             throw new IllegalArgumentException("只能安排本国仍有居民的城市。");
         }
         var own = board.cities().stream().filter(c -> c.polityId() == self && c.population() > 0).toList();
-        if (own.size() != 1) throw new IllegalArgumentException("请在办事面板选一座出发城。没有派人。");
+        if (own.size() != 1) throw new IllegalArgumentException("请在地图选一座本国出发城，或说清城名。没有派人。");
         return own.getFirst();
     }
 
@@ -108,7 +108,7 @@ final class TrialOffice {
     static CompletableFuture<Receipt> plan(PlanBinding.Scope scope, CityInfo town, CivicArea point, String action,
                                            BooleanSupplier valid) {
         Object modelTicket = TrialModel.ticket();
-        if (modelTicket == null) return blocked("本轮没有有效的试玩模型，未下令。可手动办事。");
+        if (modelTicket == null) return blocked("本轮没有有效的试玩模型，未下令。可从地图使用玩家工具。");
         return plan(scope, town, point, action, valid, modelTicket);
     }
 
@@ -165,7 +165,7 @@ final class TrialOffice {
     }
 
     private static CompletableFuture<Receipt> staleModel() {
-        return blocked("本轮试玩模型已变化，未提交计划。可手动办事。");
+        return blocked("本轮试玩模型已变化，未提交计划。可从地图使用玩家工具。");
     }
 
     private static CompletableFuture<Receipt> blocked(String message) {

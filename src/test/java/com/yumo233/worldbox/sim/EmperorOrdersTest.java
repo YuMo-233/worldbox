@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim;
+import com.yumo233.worldbox.sim.internal.WarCounsel;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -181,9 +182,12 @@ class EmperorOrdersTest {
     void warOrderWaitsForLegalPreparationAndSurvivesReload() {
         World world = world(SimTerrain.allLand());
         world.sim.polity(world.self).renown = SimRules.WAR_RENOWN_MIN;
+        assertFalse(world.sim.orderPolityAttack(world.self, world.enemy, world.target).success());
+        assertEquals(Stance.PEACE, world.sim.stance(world.self, world.enemy));
+        assertTrue(WarCounsel.executeApprovedOrder(world.sim, world.self, world.enemy, MailType.DECLARE_WAR).ok());
         AttackOrderResult ordered = world.sim.orderPolityAttack(world.self, world.enemy, world.target);
         assertTrue(ordered.success(), ordered.reason());
-        assertTrue(ordered.declaredWar());
+        assertFalse(ordered.declaredWar());
         assertTrue(ordered.queued());
         assertEquals(Stance.TENSION, world.sim.stance(world.self, world.enemy));
         assertTrue(world.sim.armies().isEmpty());
@@ -203,6 +207,7 @@ class EmperorOrdersTest {
     void laterFoundedAttackerKeepsCreditAfterReloadDuringPreparation() {
         World world = world(SimTerrain.allLand());
         world.sim.polity(world.enemy).renown = SimRules.WAR_RENOWN_MIN;
+        assertTrue(WarCounsel.executeApprovedOrder(world.sim, world.enemy, world.self, MailType.DECLARE_WAR).ok());
         var order = world.sim.orderPolityAttack(world.enemy, world.self, world.home);
         assertTrue(order.queued(), order.reason());
         for (int version : new int[] {14, SimStateRecord.DATA_VERSION}) {
@@ -226,6 +231,7 @@ class EmperorOrdersTest {
         world.sim.foundCityForce(ally, 256, 380, 200, "南城");
         world.sim.polity(ally).vassalOf = world.enemy;
         world.sim.polity(world.enemy).renown = SimRules.WAR_RENOWN_MIN;
+        assertTrue(WarCounsel.executeApprovedOrder(world.sim, world.enemy, world.self, MailType.DECLARE_WAR).ok());
         var order = world.sim.orderPolityAttack(world.enemy, world.self, world.home);
         assertTrue(order.queued(), order.reason());
         var revived = reload(world.sim, SimTerrain.allLand());

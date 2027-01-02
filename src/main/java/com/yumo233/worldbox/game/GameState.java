@@ -30,6 +30,7 @@ public final class GameState {
     private static final String TAG_BOARD_SIZE = "riverBoardSize";
     private static final String TAG_BOARD_FOLDER = "riverBoardFolder";
     private static final String TAG_RANDOM_SEED = "randomSeed";
+    private static final String TAG_MAP_PRESET = "mapPreset";
     private static final String TAG_PARTICIPANTS = "participants";
     private static final String TAG_HOST_UUID = "hostUuid";
 
@@ -52,6 +53,7 @@ public final class GameState {
     /** 连续河湖棋盘的实际边长。0 表示旧档或尚未使用这个生成器。 */
     private int boardSize;
     private String boardFolder = "";
+    private String mapPreset = "";
     /** 本局种子是不是随机掷出来的（是的话每局换新的，否则按规则里定的来）。 */
     private boolean randomSeed;
     /** 本局参与者（UUID 字符串）快照，开局时定死。 */
@@ -120,6 +122,12 @@ public final class GameState {
 
     void setBoardFolder(String folder) {
         boardFolder = folder;
+    }
+
+    public String mapPreset() { return mapPreset; }
+
+    void setMapPreset(RealmMapPreset preset) {
+        mapPreset = preset == null ? "" : preset.id();
     }
 
     public boolean randomSeed() {
@@ -209,6 +217,7 @@ public final class GameState {
         tag.putInt(TAG_BOARD_SIZE, boardSize);
         tag.putString(TAG_BOARD_FOLDER, boardFolder);
         tag.putBoolean(TAG_RANDOM_SEED, randomSeed);
+        if (!mapPreset.isEmpty()) tag.putString(TAG_MAP_PRESET, mapPreset);
         ListTag roster = new ListTag();
         for (String uuid : participants) {
             roster.add(StringTag.valueOf(uuid));
@@ -241,6 +250,7 @@ public final class GameState {
         state.boardSize = tag.getInt(TAG_BOARD_SIZE);
         state.boardFolder = tag.getString(TAG_BOARD_FOLDER);
         state.randomSeed = tag.getBoolean(TAG_RANDOM_SEED);
+        state.mapPreset = tag.getString(TAG_MAP_PRESET);
         state.participants.clear();
         for (Tag entry : tag.getList(TAG_PARTICIPANTS, Tag.TAG_STRING)) {
             String uuid = entry.getAsString();

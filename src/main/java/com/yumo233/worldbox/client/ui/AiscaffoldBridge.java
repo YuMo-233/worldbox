@@ -43,6 +43,45 @@ public final class AiscaffoldBridge {
         boolean click(double guiX, double guiY, int button);
     }
 
+    private static java.lang.reflect.Method swipeDispatch;
+    private static java.lang.reflect.Method swipeCancel;
+
+    /** 老版调试模组没有拖动能力，游戏本身不依赖它。 */
+    public static void installToolSwipe() {
+        if (swipeDispatch != null || !ModList.get().isLoaded("mcadb")) return;
+        try {
+            Class<?> type = Class.forName("com.yumo233.mcadb.client.WorldSwipe");
+            var dispatch = type.getMethod("isDispatching");
+            var cancel = type.getMethod("isCancelling");
+            java.util.function.BiPredicate<Integer, Integer> guard = SandboxInputHandler::canDragTool;
+            type.getMethod("registerStartGuard", java.util.function.BiPredicate.class).invoke(null, guard);
+            swipeCancel = cancel;
+            swipeDispatch = dispatch;
+        } catch (ClassNotFoundException | NoSuchMethodException unavailable) {
+            LOGGER.debug("[worldbox] 当前 mcadb 不支持世界拖动");
+        } catch (ReflectiveOperationException failure) {
+            LOGGER.warn("[worldbox] 未能注册工具拖动", failure);
+        }
+    }
+
+    static boolean swipeDispatching() {
+        return swipeFlag(swipeDispatch);
+    }
+
+    static boolean swipeCancelled() {
+        return swipeFlag(swipeCancel);
+    }
+
+    private static boolean swipeFlag(java.lang.reflect.Method method) {
+        if (method == null) return false;
+        try {
+            return Boolean.TRUE.equals(method.invoke(null));
+        } catch (ReflectiveOperationException e) {
+            LOGGER.warn("[worldbox] 无法检查工具拖动状态", e);
+            return method == swipeCancel;
+        }
+    }
+
     private AiscaffoldBridge() {
     }
 

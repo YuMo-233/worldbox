@@ -106,6 +106,147 @@ def tint(color, tone, amount):
 
 
 UI = {
+    "player-food": (
+        ".......L.......",
+        "...L..LG..L....",
+        "..LGg.Gg.LGg...",
+        "...GgoooGGg.L..",
+        "L..oGgbggooLG..",
+        "LGg.ogcggbGgo..",
+        "oGGg.Wgogogo.l.",
+        ".oogovLggovlvV.",
+        "bQQooogeveVVVbb",
+        "cWqqqqgggggggob",
+        ".oBcoocBgcoccB.",
+        ".QbcocQBgcoobB.",
+        ".QbcccbBgbccbB.",
+        "..ogggggggggo..",
+        "..bBBBBBBBBBB..",
+    ),
+    "player-gather": (
+        "....v....l.....",
+        "...lv...lvv....",
+        "...ve..lvvee...",
+        "..lveV..eVV....",
+        "..velV.lvveVV..",
+        ".levVeV.eVVV...",
+        "..vvVVE...B..I.",
+        "..VBEV..IIiiIiS",
+        "...BB..WIiissHS",
+        "..qocbbbiishSHH",
+        ".LqqocccbbSJJJ.",
+        "WqBbooccccbb...",
+        "WoQBgBQobBcB...",
+        "qcbboqBbcBB....",
+        ".BbBBcbBB......",
+    ),
+    "player-expand": (
+        ".......W.......",
+        "......oGo......",
+        "......bTrTTA...",
+        "......bAATTTtu.",
+        "......bTTTuut..",
+        "......QTTtu..u.",
+        "......Q........",
+        "...qq.B..qqq...",
+        "..qWLqBQqWWLqq.",
+        ".WLvlQBoqWvvqQ.",
+        ".WvVTbBBoqevlQ.",
+        "qWlTTevvQQrvWQb",
+        "qWTTvQevQrrrQob",
+        "qWTvQQqqQWrdQob",
+        "qQqo...bQWLQobB",
+        "bb.......QcbB..",
+    ),
+    "player-hunt": (
+        "...........qIII",
+        ".....QcccQ.BWIi",
+        "....QogGgbKWiiS",
+        "...Qgb..BqccSS.",
+        "..Qgb....QcB...",
+        "..gB....QcB.B..",
+        ".Qb....QcB..B..",
+        ".QB...QcB...B..",
+        ".gB..QcB..is...",
+        ".gB.QcB..iaAi.I",
+        ".obQcB..IwTTiis",
+        "..QcB..IKATttiS",
+        ".RRcB..IAaiii.s",
+        "Rrr.....iIss..i",
+        "dd........s....",
+        "d..............",
+    ),
+    "player-war": (
+        ".....G.........",
+        "....LGo........",
+        ".....QRRRrr....",
+        ".....Qrrddddrrr",
+        ".....QrWWrdddd.",
+        ".....QdWWdddd..",
+        ".....QdWWddD...",
+        ".....Qdddddd...",
+        ".....QdWWrddD..",
+        ".....QrrrdddddD",
+        "...BBQ..dDD....",
+        "..LGoQgg.......",
+        "..boogbc.......",
+        "....iS.........",
+        "....FS.........",
+        "....iS.........",
+    ),
+    "player-work": (
+        ".....QqqQ.....",
+        "..bbboGgobbb..",
+        ".cWQogKKgoQbB.",
+        ".cWWQGGGgQQqB.",
+        ".cWWWWWWWWQqB.",
+        ".cWaWWWBBBBqB.",
+        ".cWTTtWWWWQqB.",
+        ".cWWWWWWWWQqB.",
+        ".cWvvWBBBBQqB.",
+        ".cWeVWWWWWQqB.",
+        ".cWWWWWWWWQqB.",
+        ".cWrrWBBBBQqB.",
+        ".cWdDWWWWWQqB.",
+        ".cqqqqqqqqQoB.",
+        ".obbbbbbbbbBB.",
+        "..BBBBBBBBBB..",
+    ),
+    "player-research": (
+        ".............L..",
+        "....I.......LGL.",
+        "...Wi...I....g..",
+        "....s..Ii.......",
+        ".qwwq..s..qwwq..",
+        "qWLLWQ..QWLLLWQ.",
+        "qWqQqWQQWQQqWWQB",
+        "qWWWWWoQWgggWWQB",
+        "qWQqqWoQWLLWWWQB",
+        "qWWWWWoQWqqqWWQB",
+        "qWqqqWoQWWWWWWQB",
+        "qWLLWWoQWWQqqwQB",
+        "cQQqqWgWWqrcQQBB",
+        "SiiicbbbcircissJ",
+        "JSSSssSsSSrdSSJJ",
+        "..........rd....",
+    ),
+    "player-mine": (
+        ".....WWF.......",
+        "...WIFiiF......",
+        "..FHSSiIsF.....",
+        "..S..oQcSiI....",
+        "....oQcB.JIi...",
+        "...oQcB...SiH..",
+        "..oQcB.....SH..",
+        ".oQcB...aAAS...",
+        "oQcB..aAAITTs..",
+        "gcB...WTTuTts..",
+        "cB..hITauUtShi.",
+        "B..WFiShSuHhfsH",
+        "..FihSHhIiShShH",
+        "..iSJHShssHJJJ.",
+        "...JJJJJJJJJ...",
+    ),
     "crown": (
         ".......GG.......",
         ".......LG.......",
@@ -734,6 +875,151 @@ NOTICES = {
 }
 
 
+# 行序与 ResidentActivityPresentation.Icon 一致，使用和 HUD 同一套格点、色板与切面。
+ACTIVITY = {
+    "flee": (
+        ".........Wqq...",
+        "........WqqQb..",
+        "........qoQcB..",
+        ".........bcB...",
+        "..RRr..RRrd....",
+        "..rdDRRrrrR...q",
+        ".r...drrd.rrqqc",
+        "q....dDd...bc..",
+        "....siiS.......",
+        "....iSsiS......",
+        "...iS..SiS.....",
+        "..iS....Si.....",
+        "Rss......s.JJ..",
+        "rb......JSSJ...",
+        "B........JJ....",
+    ),
+    "fight": UI["god-order-attack"],
+    "meal": (
+        "........gggo...",
+        "......LGGgooc..",
+        ".....LWLooccoB.",
+        "....gWLoocRrcB.",
+        "....Ggoocrrrbbx",
+        "...ogocccrrcbBx",
+        "...occbbcccbBx.",
+        "..ogcbccccbBBx.",
+        "..cccbccbbBx...",
+        "..bcccbbBx.....",
+        "...BbbbBx......",
+        "..WFQBxx.......",
+        ".WWFh..........",
+        "WWFq...........",
+        "FfWF...........",
+        "..Fq...........",
+    ),
+    "wood": (
+        "...........qo..",
+        ".....IF...qocB.",
+        "....WIFh.qocB..",
+        "....iIfhQocB...",
+        ".....ShHciih...",
+        ".......hsIiiS..",
+        "......QbWIiisH.",
+        ".....QcbWIiiss.",
+        "....QcbBIiissSW",
+        "...QcbB.hssSiWI",
+        "..QcbB....HiWI.",
+        ".QcbB......WI..",
+        "QcbB...........",
+        "cbb............",
+        "bB.............",
+    ),
+    "mine": (
+        "....IIiii......",
+        "..WIFiisSh.....",
+        ".WifhSSiiiS....",
+        "IiS...goIiis...",
+        "S....gocBhIis..",
+        "....QocB..Hiis.",
+        "...QocB....HiS.",
+        "..QocB......sS.",
+        ".QocB........S.",
+        "QocB...........",
+        "ocB............",
+        "bB.............",
+    ),
+    "farm": UI["food"],
+    "carry": (
+        ".....qqqqq.....",
+        "...qqWWQbQqq...",
+        ".qqWQQbIIiQqqq.",
+        "WWQQbIIiicQQQob",
+        "qQbIIiiQocccbBB",
+        "coIiQooocbbBIih",
+        "coWqoooobBBsISh",
+        "coWqoqooiiSbcbB",
+        "coWqQgooIShbcbB",
+        "coWqQgooShBbcbB",
+        "boWqQgoocbBbcbB",
+        ".bcqQgoocbBbbB.",
+        "...bQgoocbBB...",
+        ".....bcocB.....",
+        ".......BB......",
+    ),
+    "hunt": (
+        "...........qIII",
+        ".....QcccQ.BWIi",
+        "....QogGgbKWiiS",
+        "...Qgb..BqccSS.",
+        "..Qgb....QcB...",
+        "..gB....QcB.B..",
+        ".Qb....QcB..B..",
+        ".QB...QcB...B..",
+        ".gB..QcB....B..",
+        ".gB.QcB....cb..",
+        ".obQcB....ogb..",
+        "..QcB....ogb...",
+        ".RRcBbbbogb....",
+        "Rrr..Qggcb.....",
+        "dd.............",
+        "d..............",
+    ),
+    "fish": (
+        ".......s.....",
+        ".....iIis...A",
+        "...aIAATTs.ia",
+        ".aWwaaATTtiAT",
+        "IWKAAATTtutTi",
+        "iIaAiATtt.iis",
+        ".iIIiisS...Ts",
+        "...ssSI.....i",
+        ".....s.......",
+    ),
+}
+
+
+def bubble_atlas():
+    """在预乘透明度的整枚气泡上做柔焦，避免半透明处的黑边和重复叠色。"""
+    import re
+    from PIL import ImageDraw, ImageFilter
+
+    source = ROOT.parents[2] / "java/com/yumo233/worldbox/client/ui"
+    palette = (source / "OverlayPalette.java").read_text(encoding="utf8")
+    def token(name):
+        return "#" + re.search(name + r" = 0xFF([0-9a-fA-F]{6})", palette)[1]
+
+    rim, fill = token("TEXT_PRIMARY"), token("BG_RAISED")
+    atlas = Image.new("RGBA", (112 * 8, 120 * len(ACTIVITY)))
+    for row, rows in enumerate(ACTIVITY.values()):
+        icon = enamel(rows)
+        badge = Image.new("RGBA", (112, 120))
+        pen = ImageDraw.Draw(badge)
+        pen.rounded_rectangle((16, 16, 95, 95), radius=7, fill=fill, outline=rim, width=4)
+        pen.polygon([(45, 94), (66, 94), (55, 104)], fill=rim)
+        badge.alpha_composite(icon.resize((64, 64), Image.Resampling.LANCZOS), (24, 24))
+        for column in range(8):
+            tile = badge if not column else badge.convert("RGBa").filter(
+                ImageFilter.GaussianBlur(column * 0.8)).convert("RGBA")
+            atlas.paste(tile, (column * 112, row * 120))
+    return atlas
+
+
 def images():
     for name, rows in UI.items():
         yield f"gui/icons/{name}.png", enamel(rows)
@@ -743,6 +1029,7 @@ def images():
     for index, rows in enumerate(NOTICES.values()):
         atlas.paste(tile(rows, 8), (index % 5 * 8, index // 5 * 8))
     yield FONT, atlas
+    yield "gui/resident_activity/focus.png", bubble_atlas()
 
 
 if __name__ == "__main__":

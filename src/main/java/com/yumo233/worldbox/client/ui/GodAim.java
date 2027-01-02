@@ -298,7 +298,7 @@ public final class GodAim {
             return false;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        return snapshot != null && snapshot.hud() && snapshot.godAllowed();
+        return GodPanel.actionAllowed(minecraft, snapshot, selected);
     }
 
     static int[] pick(ScreenProjector.Camera camera, double guiX, double guiY) {

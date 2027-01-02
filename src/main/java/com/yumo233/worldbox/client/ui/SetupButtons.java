@@ -15,11 +15,11 @@ public final class SetupButtons {
     /** 高级设置折叠按钮 id。 */
     public static final String ADVANCED_TOGGLE = "ui-advanced-toggle";
 
-    /** 直接开局的按钮 id。下一局/结束/暂停/恢复藏在高级区，先保留唯一入口。 */
-    public static final List<String> ACTION_IDS = List.of("ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume");
-
-    /** 试炼报名使用独立网络动作。 */
-    public static final String START_TRIAL = "ui-start-trial";
+    public static final List<String> ACTION_IDS = List.of("ui-end", "ui-pause", "ui-resume");
+    public static final String START_MAP = "ui-start";
+    public static final String CONTINUE = "ui-continue";
+    public static final String AI_LESS = "ui-ai-less";
+    public static final String AI_MORE = "ui-ai-more";
 
     /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
     public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
@@ -31,15 +31,7 @@ public final class SetupButtons {
     public static final String GOD_TOOLS_FIELD = "godToolsEnabled";
     public static final String GOD_TOOLS_TOGGLE = "apply-godToolsEnabled";
 
-    /**
-     * 「清空重来」按钮 id（Item 328）。
-     *
-     * <p>故意<b>不</b>放进 {@link #ACTION_IDS}：那份清单有两个消费者——{@code paintButtons} 的
-     * {@code switch default ->} 会把不认识的动作当成 resume，{@code activate} 也会照着发一个
-     * resume 包。这个按钮要走自己的二次确认闸门（{@link SetupResetConfirm}），所以单独一条常量，
-     * 只进 {@link #CLICKABLE_IDS} 保证能点得中。</p>
-     */
-    public static final String RESET = "ui-reset";
+    private static final List<String> MAP_FIELDS = List.of("worldSize", "worldSeed", "wildAiPolities");
 
     /** 高级区规则字段，顺序与 {@code GameRules.UI_FIELDS} 一致。 */
     public static final List<String> RULE_FIELDS = List.of(
@@ -49,13 +41,11 @@ public final class SetupButtons {
     private static final List<String> CLICKABLE_IDS;
 
     static {
-        List<String> ids = new ArrayList<>(SetupPresets.ids());
-        // Item 322：开局实验预设（一个按钮下发整组开局参数）。id 走 scene- 前缀，
-        // 与 preset-* 那批单字段档位分属两套清单，页面契约不会互相干扰。
-        ids.addAll(SetupStartPresets.ids());
-        ids.add(ADVANCED_TOGGLE);
-        ids.add(RESET);
-        ids.add(START_TRIAL);
+        List<String> ids = new ArrayList<>();
+        for (SetupPresets.Preset preset : SetupPresets.PRESETS) {
+            if (isEditable(preset.fieldKey())) ids.add(preset.id());
+        }
+        ids.addAll(List.of(ADVANCED_TOGGLE, START_MAP, CONTINUE, AI_LESS, AI_MORE));
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
         ids.addAll(GAME_MODE_IDS);
@@ -65,6 +55,10 @@ public final class SetupButtons {
     }
 
     private SetupButtons() {}
+
+    static boolean isEditable(String ruleField) {
+        return !MAP_FIELDS.contains(ruleField);
+    }
 
     /** 全部可点 id；命中框与点击分发都照这份清单遍历。 */
     public static List<String> clickableIds() {

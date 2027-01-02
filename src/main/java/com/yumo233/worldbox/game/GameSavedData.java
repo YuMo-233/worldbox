@@ -84,6 +84,17 @@ public final class GameSavedData extends SavedData {
         setDirty();
     }
 
+    /** 分离准备阶段的规则、席位和棋盘信息，磁盘仍读取上一局。 */
+    GameState previewState() {
+        return GameState.load(state().save(new CompoundTag()));
+    }
+
+    /** 报名实际开跑后才写新局，并清除只属于旧盘的灾害。 */
+    void publishReplacement(GameState state) {
+        disasters = null;
+        setState(state);
+    }
+
     /**
      * 三灾状态：懒建。拿到手的对象就是唯一实例，改完由 {@link #markDisastersDirty()} 标脏落盘。
      */

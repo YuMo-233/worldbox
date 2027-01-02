@@ -34,6 +34,7 @@ import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameSavedData;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -214,6 +215,7 @@ public final class DisasterService {
         if (kind == null) {
             return fail("灾害种类丢了");
         }
+        if (GameService.preparingReplacement(server)) return fail("准备大厅中不能释放灾害");
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return fail("沙盘维度没加载，放不了灾（服务端还没准备好，稍后重试）");
@@ -952,6 +954,7 @@ public final class DisasterService {
      * 直接调这个就能把几百 tick 一次跑完，不用等 20 tps 的墙钟。</p>
      */
     public static void tick(MinecraftServer server) {
+        if (GameService.preparingReplacement(server)) return;
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         SimControl sim = SimHost.peek(server);
         if (sandbox == null || sim == null) {
@@ -1007,8 +1010,15 @@ public final class DisasterService {
                 state.fireCells().size(), state.infected().size(), state.plagueDay(), quakePending(server));
     }
 
+    /** 新棋盘开跑后丢弃只属于旧层的地震队列。 */
+    public static void finishReplacement(MinecraftServer server) {
+        QUAKES.remove(server);
+        LAST_DISASTER = null;
+    }
+
     /** 清空三灾状态（测试 / 重开一局用）。 */
     public static void reset(MinecraftServer server) {
+        if (GameService.preparingReplacement(server)) return;
         DisasterState state = state(server);
         state.fireCells().clear();
         state.clearBurntCells();

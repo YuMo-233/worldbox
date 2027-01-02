@@ -44,13 +44,19 @@ public final class SandboxSimStore implements SimStore {
         try {
             AtomicSave.write(SimSaveRecovery.mirrorFile(this.server.getWorldPath(LevelResource.ROOT)), data);
         } catch (IOException | RuntimeException e) {
-            WorldBoxMod.LOGGER.warn("[worldbox] 模拟状态原子副本写入失败（主存档仍照常保存）", e);
+            WorldBoxMod.LOGGER.warn("[worldbox] 模拟状态原子副本未更新，主存档已标记待保存", e);
         }
     }
 
     @Override
     public boolean hasState() {
         return SimSavedData.get(this.server).hasState();
+    }
+
+    @Override
+    public boolean hasUnreadableState() {
+        SimSavedData data = SimSavedData.get(server);
+        return data.corrupt() && !data.hasState();
     }
 
     @Override

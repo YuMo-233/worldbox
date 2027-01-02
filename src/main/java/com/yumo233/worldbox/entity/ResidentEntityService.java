@@ -22,6 +22,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -48,6 +49,7 @@ public final class ResidentEntityService {
         List<SimControl.Point> centers = EntityActivation.centers(level);
         List<AbstractResident> active = residentsIn(level);
         SimControl sim = SimHost.peek(level.getServer());
+        if (sim != null && sim.usesPhysicalFood()) FarHunt.restore(sim);
         Map<Integer, CivicPresence.Slot> civic = sim == null ? Map.of() : CivicPresence.slots(level);
         if (cap <= 0 || (centers.isEmpty() && civic.isEmpty())) {
             for (AbstractResident entity : active) {
@@ -106,7 +108,8 @@ public final class ResidentEntityService {
             var slot = CivicPresence.spawnSlot(level, sim, id);
             if (slot == null || !EntityActivation.entityTicking(level, slot.x(), slot.z())) continue;
             boolean exact = slot.worker() && Double.isFinite(slot.y());
-            var entity = prepareSpawn(level, sim, activation, slot.resident(), slot.x(), slot.y(), slot.z(), exact);
+            var entity = prepareSpawn(level, sim, activation, slot.resident(), slot.x(), slot.y(), slot.z(),
+                    exact, mayResumeShallowWater(sim, slot.resident()));
             if (entity == null) continue;
             if (active.size() >= cap) {
                 var victim = active.stream().filter(candidate -> !civic.containsKey(candidate.getResidentId()))
@@ -183,11 +186,42 @@ public final class ResidentEntityService {
                     && sim.city(resident.cityId) == city && nearby.trackResident(resident, city, owner,
                     entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getActivity()),
                     () -> {
+                        boolean activeOwner = nearby.residentEntityId(resident.id) == owner;
                         if (entity.lostFooting()) nearby.forgetResidentPosition(resident.id, owner);
                         else nearby.releaseResident(resident.id, owner);
+                        if (activeOwner && !entity.isDeadOrDying() && sim.city(resident.cityId) == city) {
+                            restoreFoodWorkerFoot(sim, city, resident);
+                        }
                     });
         }
         return true;
+    }
+
+    private static void restoreFoodWorkerFoot(SimControl sim, City city, Resident resident) {
+        var cargo = sim.civic().huntCargo(city.id);
+        if (cargo != null && cargo.worker() == resident.id) {
+            sim.nearby().restoreHuntCarrier(city, resident, cargo);
+            return;
+        }
+        var pursuit = sim.civic().huntPursuit(city.id);
+        if (pursuit != null && pursuit.owner() == city.polityId && pursuit.worker() == resident.id) {
+            sim.nearby().moveUnobservedResident(city, resident, pursuit.lastX(), pursuit.lastY(), pursuit.lastZ(),
+                    pursuit.recalled() ? ResidentActivity.GOING_HOME : ResidentActivity.HUNTING);
+            return;
+        }
+        var fishing = CivicPresence.fishingWorker(sim, resident);
+        if (fishing != null) {
+            var activity = sim.civic().fishingOrder(city.id) == null ? ResidentActivity.GOING_HOME : ResidentActivity.HUNTING;
+            sim.nearby().moveUnobservedResident(city, resident, fishing.lastX(), fishing.lastY(), fishing.lastZ(), activity);
+        }
+    }
+
+    private static boolean mayResumeShallowWater(SimControl sim, Resident resident) {
+        var city = sim.city(resident.cityId);
+        if (city == null) return false;
+        var cargo = sim.civic().huntCargo(city.id);
+        return CivicPresence.fishingWorker(sim, resident) != null
+                || cargo != null && cargo.owner() == city.polityId && cargo.worker() == resident.id;
     }
 
     private static Map<Integer, SimControl.ResidentPin> indexSpots(List<SimControl.ResidentPin> spots) {
@@ -243,12 +277,13 @@ public final class ResidentEntityService {
         Resident resident = sim.resident(spot.residentId());
         if (resident == null || sim.nearby().hasResident(resident.id)) return false;
         double y = sim.nearby().residentFeet(resident);
-        var entity = prepareSpawn(level, sim, activation, resident, spot.x(), y, spot.z(), exact);
+        var entity = prepareSpawn(level, sim, activation, resident, spot.x(), y, spot.z(), exact, false);
         return entity != null && addSpawn(level, sim, resident, entity);
     }
 
     private static AbstractResident prepareSpawn(ServerLevel level, SimControl sim, EntityActivation activation,
-                                                 Resident resident, double x, double y, double z, boolean exact) {
+                                                 Resident resident, double x, double y, double z, boolean exact,
+                                                 boolean shallowWater) {
         if (!EntityActivation.hasLoadedColumn(level, exact ? x : EntityActivation.residentColumn(level, x),
                 exact ? z : EntityActivation.residentColumn(level, z))) return null;
         City city = sim.city(resident.cityId);
@@ -258,8 +293,10 @@ public final class ResidentEntityService {
         AbstractResident entity = type.create(level);
         if (entity == null) return null;
         entity.setOutfit(resident.job, city == null ? 1 : city.tier);
-        var landing = exact ? activation.resume(entity, x, y, z)
-                : activation.residentLanding(entity, x, y, z, true);
+        EntityActivation.Landing landing;
+        if (!exact) landing = activation.residentLanding(entity, x, y, z, true);
+        else if (shallowWater) landing = activation.resumeFishing(entity, x, y, z);
+        else landing = activation.resume(entity, x, y, z);
         if (landing == null) return null;
         float facing = sim.nearby().facing(resident, EntityActivation.facing(resident.id));
         entity.moveTo(landing.x(), landing.y(), landing.z(), facing, 0.0f);

@@ -1,8 +1,13 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 import com.yumo233.worldbox.build.CityBuilder;
@@ -32,6 +37,11 @@ public final class ConstructionCrew {
     private static final int MIN_PLACEMENT_GAP = 6;
     private static final int MAX_PLACEMENT_GAP = 10;
     private static final int HARVEST_RETRY_TICKS = 20;
+    private static final int WORKER_RETRY_TICKS = 20;
+    private static final int WORKER_TICK_GRACE = 3;
+    private static final int FOOT_STALL_TICKS = 100;
+    private static final int PATHS_PER_WORKER_TICK = 2;
+    private static final int PATHS_PER_SERVER_TICK = 4;
 
     private static final Map<MinecraftServer, ServerState> STATES = new WeakHashMap<>();
 
@@ -55,18 +65,22 @@ public final class ConstructionCrew {
         boolean physical = sim != null && sim.usesPhysicalFood();
         if (ConstructionCrewRules.isRemoteFastPath(!centers.isEmpty(), near(centers, target.getX() + 0.5d, target.getZ() + 0.5d))) {
             release(serverState, key);
+            serverState.retries.remove(key);
             return true;
         }
+        if (physical) return assignPhysical(level, target, state, centers, serverState, key);
+
         WorkerAssignment assignment = serverState.workers.get(key);
         if (assignment != null && !available(assignment.worker, level, cityId, centers)) {
             release(serverState, key);
             assignment = null;
         }
         if (assignment == null) {
-            AbstractResident worker = findWorker(level, cityId, target, centers, serverState, house >= 0, false, ResidentJob.BUILDER);
+            AbstractResident worker = findWorker(level, cityId, target, centers, serverState,
+                    house >= 0, false, ResidentJob.BUILDER, Set.of());
             if (worker == null) {
                 // 邻栋或采集占用了唯一居民时，等待空闲，不让方块自行冒出来。
-                return !physical && serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
+                return serverState.workers.keySet().stream().noneMatch(other -> other.cityId == cityId)
                         && !serverState.gathering(cityId);
             }
             assignment = new WorkerAssignment(worker);
@@ -80,15 +94,13 @@ public final class ConstructionCrew {
             assignment.target = target.immutable();
             assignment.assignedAt = now;
             assignment.foot = safeFoot(level, worker, target);
-        } else if (assignment.foot == null ? physical : !HarvestSite.standable(level, assignment.foot)) {
+        } else if (assignment.foot != null && !HarvestSite.standable(level, assignment.foot)) {
             assignment.foot = safeFoot(level, worker, target);
         }
         BlockPos foot = assignment.foot;
-        assignment.arrived = foot != null && ConstructionCrewRules.arrived(worker.getX() - (foot.getX() + 0.5d),
-                worker.getY() - foot.getY(), worker.getZ() - (foot.getZ() + 0.5d));
-        boolean ready = physical ? assignment.arrived && worker.onGround() && now >= assignment.nextPlacementTick
-                : ConstructionCrewRules.readyToPlace(foot != null, assignment.arrived, now,
-                        assignment.assignedAt, assignment.nextPlacementTick);
+        assignment.arrived = arrived(worker, foot);
+        boolean ready = ConstructionCrewRules.readyToPlace(foot != null, assignment.arrived, now,
+                assignment.assignedAt, assignment.nextPlacementTick);
         if (foot == null || (ready && !assignment.arrived && !worker.getBoundingBox().intersects(new AABB(target)))) {
             worker.clearConstructionDestination();
         } else {
@@ -102,6 +114,82 @@ public final class ConstructionCrew {
             return false;
         }
         return ready;
+    }
+
+    private static boolean assignPhysical(ServerLevel level, BlockPos target, BlockState block,
+                                          List<SimControl.Point> centers, ServerState state, Job key) {
+        long now = level.getGameTime();
+        WorkerRetry retry = state.retries.computeIfAbsent(key, ignored -> new WorkerRetry());
+        retry.see(target, now);
+        WorkerAssignment assignment = state.workers.get(key);
+        if (assignment != null && !available(assignment.worker, level, key.cityId, centers)) {
+            release(state, key);
+            assignment = null;
+        }
+        if (assignment == null) {
+            if (now < retry.nextAttempt) return false;
+            AbstractResident worker = findWorker(level, key.cityId, target, centers, state,
+                    key.house >= 0, false, ResidentJob.BUILDER, retry.failedWorkers);
+            if (worker == null) {
+                retry.pause(now);
+                return false;
+            }
+            assignment = new WorkerAssignment(worker);
+            state.workers.put(key, assignment);
+            state.lastBuilder.put(key.cityId, worker.getResidentId());
+        }
+        assignment.lastSeen = now;
+        AbstractResident worker = assignment.worker;
+        if (!target.equals(assignment.target)) {
+            assignment.target = target.immutable();
+            assignment.pendingFeet = null;
+            assignment.roofSite = key.house < 0 ? null : roofSite(level, key.cityId, target);
+            if (!usableSite(level, assignment, target, assignment.foot) || !arrived(worker, assignment.foot) || !worker.onGround()) {
+                assignment.foot = null;
+            } else {
+                assignment.progress.start(now, Math.sqrt(distanceToFoot(worker, assignment.foot)));
+            }
+        } else if (assignment.foot != null && !usableSite(level, assignment, target, assignment.foot)) {
+            assignment.foot = null;
+        }
+        if (assignment.foot == null) {
+            findReachableFoot(level, state, assignment, target, now);
+            if (assignment.foot == null) {
+                worker.clearConstructionDestination();
+                if (assignment.pendingFeet.isEmpty()) {
+                    retry.failedWorkers.add(worker.getResidentId());
+                    release(state, key);
+                }
+                return false;
+            }
+        }
+        BlockPos foot = assignment.foot;
+        worker.setConstructionHeldState(block);
+        worker.setConstructionDestination(foot);
+        assignment.arrived = arrived(worker, foot);
+        if (assignment.arrived && worker.onGround()) {
+            if (now < assignment.nextPlacementTick) return false;
+            if (block.getCollisionShape(level, target).isEmpty()) return true;
+            AABB targetBox = new AABB(target).deflate(0.01);
+            if (!worker.getBoundingBox().intersects(targetBox)) {
+                // 路人仍由 stepAside 让路，工人保持工位，避免占位消失前反复寻路。
+                return level.getEntitiesOfClass(AbstractResident.class, targetBox).isEmpty();
+            }
+        }
+        if (assignment.progress.stalled(now, Math.sqrt(distanceToFoot(worker, foot)))) {
+            if (assignment.pendingFeet == null) {
+                assignment.pendingFeet = orderedFeet(level, assignment, target);
+                assignment.pendingFeet.remove(foot);
+            }
+            assignment.foot = null;
+            worker.clearConstructionDestination();
+        }
+        return false;
+    }
+
+    private static boolean arrived(AbstractResident worker, BlockPos foot) {
+        return foot != null && ConstructionCrewRules.arrived(worker.getX() - (foot.getX() + 0.5d),
+                worker.getY() - foot.getY(), worker.getZ() - (foot.getZ() + 0.5d));
     }
 
     /** 真实方块落地后的动作、音效和一次性反馈。 */
@@ -128,7 +216,8 @@ public final class ConstructionCrew {
         if (assignment.arrived) assignment.worker.gesture(false);
         assignment.worker.clearConstructionHeldState();
         assignment.target = null;
-        assignment.foot = null;
+        assignment.pendingFeet = null;
+        if (!serverState.retries.containsKey(key)) assignment.foot = null;
         assignment.nextPlacementTick = now + MIN_PLACEMENT_GAP
                 + (Math.abs(assignment.worker.getId()) % (MAX_PLACEMENT_GAP - MIN_PLACEMENT_GAP + 1));
     }
@@ -189,7 +278,7 @@ public final class ConstructionCrew {
             boolean woodForHome = housingWood && kind == GatherTrip.Kind.WOOD;
             ResidentJob preferred = kind == GatherTrip.Kind.WOOD ? ResidentJob.WOODCUTTER : ResidentJob.MINER;
             AbstractResident worker = local
-                    ? findWorker(level, city.id, from, centers, state, false, woodForHome, preferred) : null;
+                    ? findWorker(level, city.id, from, centers, state, false, woodForHome, preferred, Set.of()) : null;
             if (local && worker == null) {
                 if (!urgent || state.workers.keySet().stream().anyMatch(job -> job.cityId == city.id)) return false;
                 if (physical || com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) return false;
@@ -209,7 +298,7 @@ public final class ConstructionCrew {
             }
             if (!local && !centers.isEmpty() && near(centers, site.getX(), site.getZ())
                     && com.yumo233.worldbox.Config.RESIDENT_ENTITY_CAP.get() > 0) {
-                worker = findWorker(level, city.id, site, centers, state, false, woodForHome, preferred);
+                worker = findWorker(level, city.id, site, centers, state, false, woodForHome, preferred, Set.of());
                 if (worker == null) return false;
             }
             BlockPos foot = HarvestSite.approach(level, site, worker == null ? from : worker.blockPosition());
@@ -279,14 +368,16 @@ public final class ConstructionCrew {
 
     private static AbstractResident findWorker(ServerLevel level, int cityId, BlockPos target,
                                                List<SimControl.Point> centers, ServerState serverState,
-                                               boolean buildingHome, boolean gatheringForHome, ResidentJob preferred) {
+                                               boolean buildingHome, boolean gatheringForHome, ResidentJob preferred,
+                                               Set<Integer> excludedWorkers) {
         var plan = buildingHome || gatheringForHome ? CityBuilder.planOf(level.getServer(), cityId) : null;
         Map<CityLayout.House, Boolean> unfinished = new HashMap<>();
         AbstractResident best = null;
         boolean bestNeedsHome = false;
         double bestDistance = Double.POSITIVE_INFINITY;
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
-            if (!available(resident, level, cityId, centers) || inUse(resident, serverState)) {
+            if (excludedWorkers.contains(resident.getResidentId()) || !available(resident, level, cityId, centers)
+                    || inUse(resident, serverState)) {
                 continue;
             }
             double distance = resident.distanceToSqr(target.getX() + 0.5d, resident.getY(), target.getZ() + 0.5d);
@@ -297,7 +388,9 @@ public final class ConstructionCrew {
             if (buildingHome && home != null && target.getX() >= home.minX() && target.getX() <= home.maxX()
                     && target.getZ() >= home.minZ() && target.getZ() <= home.maxZ()) distance -= 65536;
             if (preferred == ResidentJob.BUILDER && resident.getResidentId() == serverState.lastBuilder.getOrDefault(cityId, -1)) distance += 65536;
-            if ((needsHome && !bestNeedsHome) || (needsHome == bestNeedsHome && distance < bestDistance)) {
+            boolean closer = distance < bestDistance || (distance == bestDistance && best != null
+                    && resident.getResidentId() < best.getResidentId());
+            if ((needsHome && !bestNeedsHome) || (needsHome == bestNeedsHome && closer)) {
                 bestNeedsHome = needsHome;
                 bestDistance = distance;
                 best = resident;
@@ -349,24 +442,113 @@ public final class ConstructionCrew {
     }
 
     private static BlockPos safeFoot(ServerLevel level, AbstractResident worker, BlockPos target) {
-        BlockPos best = null;
-        double nearest = Double.POSITIVE_INFINITY;
-        // 屋顶施工可站在地面或脚手架高度的既有方块上。目标列留给下一块建筑。
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dz = -2; dz <= 2; dz++) {
-                if (dx == 0 && dz == 0) continue;
-                for (int dy = -4; dy <= 1; dy++) {
+        return workFeet(level, target).stream().min(Comparator.comparingDouble(feet -> distanceToFoot(worker, feet)))
+                .orElse(null);
+    }
+
+    private static List<BlockPos> workFeet(ServerLevel level, BlockPos target) {
+        List<BlockPos> candidates = new ArrayList<>();
+        // 屋顶边沿可能悬在斜坡上。按手部到方块近面的距离选工位，允许站在檐外或上坡侧。
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int dy = -6; dy <= 1; dy++) {
                     BlockPos feet = target.offset(dx, dy, dz);
-                    if (!HarvestSite.inside(level, feet) || !HarvestSite.standable(level, feet)) continue;
-                    double distance = worker.distanceToSqr(feet.getX() + 0.5d, feet.getY(), feet.getZ() + 0.5d);
-                    if (distance < nearest) {
-                        nearest = distance;
-                        best = feet;
+                    if (usableFoot(level, target, feet)) candidates.add(feet);
+                }
+            }
+        }
+        return candidates;
+    }
+
+    private static boolean usableFoot(ServerLevel level, BlockPos target, BlockPos foot) {
+        if (foot == null) return false;
+        int dx = Math.abs(foot.getX() - target.getX());
+        int dz = Math.abs(foot.getZ() - target.getZ());
+        int dy = foot.getY() - target.getY();
+        return inWorkReach(dx, dy, dz) && HarvestSite.inside(level, foot) && HarvestSite.standable(level, foot);
+    }
+
+    static boolean inWorkReach(int dx, int dy, int dz) {
+        double x = Math.max(0, Math.abs(dx) - 0.5);
+        double z = Math.max(0, Math.abs(dz) - 0.5);
+        double y = Math.max(0, Math.abs(dy + 1.0) - 0.5);
+        return (dx != 0 || dz != 0) && Math.abs(dx) <= 4 && Math.abs(dz) <= 4 && dy >= -6 && dy <= 1
+                && x * x + y * y + z * z <= 25.0;
+    }
+
+    private static double distanceToFoot(AbstractResident worker, BlockPos foot) {
+        return worker.distanceToSqr(foot.getX() + 0.5d, foot.getY(), foot.getZ() + 0.5d);
+    }
+
+    /** 屋顶按整栋装配。必须由工匠走到本栋墙边，不能要求先爬上还没铺好的屋顶。 */
+    private static CityLayout.House roofSite(ServerLevel level, int cityId, BlockPos target) {
+        var plan = CityBuilder.planOf(level.getServer(), cityId);
+        if (plan == null) return null;
+        for (var h : plan.houses()) {
+            if (target.getY() >= h.floorY() + 3 && target.getX() >= h.minX() && target.getX() <= h.maxX()
+                    && target.getZ() >= h.minZ() && target.getZ() <= h.maxZ()) return h;
+        }
+        return null;
+    }
+
+    private static boolean usableSite(ServerLevel level, WorkerAssignment job, BlockPos target, BlockPos foot) {
+        if (foot == null) return false;
+        if (usableFoot(level, target, foot)) return true;
+        return job.roofSite != null && atWall(job.roofSite, foot)
+                && HarvestSite.inside(level, foot) && HarvestSite.standable(level, foot);
+    }
+
+    static boolean atWall(CityLayout.House h, BlockPos foot) {
+        int dx = Math.max(h.minX() - foot.getX(), foot.getX() - h.maxX());
+        int dz = Math.max(h.minZ() - foot.getZ(), foot.getZ() - h.maxZ());
+        return Math.max(dx, dz) == 1 && Math.abs(foot.getY() - h.floorY()) <= 3;
+    }
+
+    private static ArrayDeque<BlockPos> orderedFeet(ServerLevel level, WorkerAssignment job, BlockPos target) {
+        AbstractResident worker = job.worker;
+        var candidates = workFeet(level, target);
+        var h = job.roofSite;
+        if (h != null) {
+            for (int x = h.minX() - 1; x <= h.maxX() + 1; x++) {
+                for (int z = h.minZ() - 1; z <= h.maxZ() + 1; z++) {
+                    if (x >= h.minX() && x <= h.maxX() && z >= h.minZ() && z <= h.maxZ()) continue;
+                    for (int y = h.floorY() - 3; y <= h.floorY() + 3; y++) {
+                        BlockPos foot = new BlockPos(x, y, z);
+                        if (usableSite(level, job, target, foot) && !candidates.contains(foot)) candidates.add(foot);
                     }
                 }
             }
         }
-        return best;
+        // 等距时沿用固定坐标遍历顺序。
+        candidates.sort(Comparator.comparingDouble(feet -> distanceToFoot(worker, feet)));
+        return new ArrayDeque<>(candidates);
+    }
+
+    private static void findReachableFoot(ServerLevel level, ServerState state, WorkerAssignment job,
+                                          BlockPos target, long now) {
+        if (job.pendingFeet == null) job.pendingFeet = orderedFeet(level, job, target);
+        if (!job.worker.onGround() && !job.worker.isInWater()) return;
+        int probes = 0;
+        while (!job.pendingFeet.isEmpty() && probes < PATHS_PER_WORKER_TICK) {
+            BlockPos foot = job.pendingFeet.peekFirst();
+            if (!usableSite(level, job, target, foot)) {
+                job.pendingFeet.removeFirst();
+                continue;
+            }
+            if (!job.worker.onGround() || !foot.equals(job.worker.blockPosition())) {
+                if (!state.tryPathProbe(now)) return;
+                probes++;
+                var path = job.worker.getNavigation().createPath(foot, 0);
+                if (path == null || !path.canReach()) {
+                    job.pendingFeet.removeFirst();
+                    continue;
+                }
+            }
+            job.pendingFeet.removeFirst();
+            job.foot = foot;
+            job.progress.start(now, Math.sqrt(distanceToFoot(job.worker, foot)));
+            return;
+        }
     }
 
     /** 城消失、暂停、离开近景或队列耗尽时，归还居民的移动目标。 */
@@ -382,11 +564,15 @@ public final class ConstructionCrew {
             return true;
         });
         state.workers.entrySet().removeIf(entry -> {
-            AbstractResident worker = entry.getValue().worker;
-            if (running && entry.getValue().lastSeen == tick && worker.canWorkConstruction()) return false;
-            worker.clearConstructionDestination();
+            WorkerAssignment assignment = entry.getValue();
+            // 两条住宅队列共用帧预算，偶尔没轮到时保住行进和候选脚位。
+            boolean stillActive = assignment.lastSeen == tick || (assignment.target != null
+                    && state.retries.containsKey(entry.getKey()) && tick - assignment.lastSeen <= WORKER_TICK_GRACE);
+            if (running && stillActive && assignment.worker.canWorkConstruction()) return false;
+            assignment.worker.clearConstructionDestination();
             return true;
         });
+        state.retries.values().removeIf(retry -> !running || tick - retry.lastSeen > WORKER_RETRY_TICKS);
         long now = level.getGameTime();
         state.feedback.entrySet().removeIf(entry -> ConstructionCrewRules.feedbackDue(entry.getValue(), now));
     }
@@ -403,6 +589,7 @@ public final class ConstructionCrew {
         GatherState gather = state.gather.remove(cityId);
         if (gather != null && gather.trip != null) gather.trip.release();
         state.lastBuilder.remove(cityId);
+        state.retries.keySet().removeIf(job -> job.cityId == cityId);
     }
 
     /** 重开对局时会复用城市编号，旧层的工人和采集节拍一并丢弃。 */
@@ -437,20 +624,36 @@ public final class ConstructionCrew {
 
     private static final class ServerState {
         long lastSurvey = Long.MIN_VALUE;
+        long pathProbeTick = Long.MIN_VALUE;
+        int pathProbes;
         final Map<Integer, Integer> lastBuilder = new HashMap<>();
         boolean gathering(int city) {
             GatherState g = gather.get(city);
             return g != null && g.trip != null;
         }
         final Map<Job, WorkerAssignment> workers = new HashMap<>();
+        final Map<Job, WorkerRetry> retries = new HashMap<>();
         final Map<FeedbackKey, Long> feedback = new HashMap<>();
         final Map<Integer, GatherState> gather = new HashMap<>();
+
+        boolean tryPathProbe(long now) {
+            if (pathProbeTick != now) {
+                pathProbeTick = now;
+                pathProbes = 0;
+            }
+            if (pathProbes >= PATHS_PER_SERVER_TICK) return false;
+            pathProbes++;
+            return true;
+        }
     }
 
     private static final class WorkerAssignment {
         final AbstractResident worker;
         BlockPos target;
         BlockPos foot;
+        ArrayDeque<BlockPos> pendingFeet;
+        CityLayout.House roofSite;
+        final FootProgress progress = new FootProgress();
         boolean arrived;
         long assignedAt;
         long lastSeen;
@@ -458,6 +661,42 @@ public final class ConstructionCrew {
 
         WorkerAssignment(AbstractResident worker) {
             this.worker = worker;
+        }
+    }
+
+    static final class WorkerRetry {
+        final Set<Integer> failedWorkers = new HashSet<>();
+        BlockPos target;
+        long lastSeen;
+        long nextAttempt;
+
+        void see(BlockPos target, long now) {
+            lastSeen = now;
+            if (target.equals(this.target)) return;
+            this.target = target.immutable();
+            failedWorkers.clear();
+            nextAttempt = now;
+        }
+
+        void pause(long now) {
+            failedWorkers.clear();
+            nextAttempt = now + WORKER_RETRY_TICKS;
+        }
+    }
+
+    static final class FootProgress {
+        private double bestDistance;
+        private long lastProgress;
+
+        void start(long now, double distance) {
+            bestDistance = distance;
+            lastProgress = now;
+        }
+
+        boolean stalled(long now, double distance) {
+            // 需要接近半格才续期，原地晃动或登不上高台不会无限占住工位。
+            if (distance <= bestDistance - 0.5d) start(now, distance);
+            return now - lastProgress >= FOOT_STALL_TICKS;
         }
     }
 

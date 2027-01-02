@@ -7,16 +7,11 @@ import java.util.List;
 import java.util.UUID;
 
 import com.mojang.authlib.GameProfile;
-import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.network.Connection;
-import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.network.CommonListenerCookie;
-import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
@@ -53,31 +48,38 @@ public class Item433CrashRecoveryGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
 
-        ServerPlayer a = detachedPlayer(server, sandbox, "item433-mode");
-        GameService.setParticipantsForTesting(server, List.of(a));
-        GameService.setRule(server, "startPopulation", "20");
-        GameService.setRule(server, "wildAiPolities", "0");
-        GameTestSupport.run(server, fakeSource(sandbox, server), "worldbox game start");
-        GameTestSupport.check(GameService.state(server).phase() == GamePhase.PLACING,
-                "开局后应进入选点阶段，实际 " + GameService.state(server).phase());
+        ServerPlayer a = new net.neoforged.neoforge.common.util.FakePlayer(sandbox,
+                new GameProfile(UUID.randomUUID(), "item433-mode"));
+        // 模式切换查询连接能力，假玩家负责接收无客户端的通知。
+        var channel = new io.netty.channel.embedded.EmbeddedChannel(a.connection.getConnection());
+        try {
+            GameService.setParticipantsForTesting(server, List.of(a));
+            GameService.setRule(server, "startPopulation", "20");
+            GameService.setRule(server, "wildAiPolities", "0");
+            GameTestSupport.run(server, fakeSource(sandbox, server), "worldbox game start");
+            GameTestSupport.check(GameService.state(server).phase() == GamePhase.PLACING,
+                    "开局后应进入选点阶段，实际 " + GameService.state(server).phase());
 
-        GameTestSupport.check(a.gameMode.getGameModeForPlayer() == GameType.SPECTATOR,
-                "选点阶段玩家应是旁观者，实际 " + a.gameMode.getGameModeForPlayer());
+            GameTestSupport.check(a.gameMode.getGameModeForPlayer() == GameType.SPECTATOR,
+                    "选点阶段玩家应是旁观者，实际 " + a.gameMode.getGameModeForPlayer());
 
-        simulateCrash(server);
-        GameService.setParticipantsForTesting(server, List.of(a));
-        GameTestSupport.check(GameService.state(server).phase() == GamePhase.PLACING,
-                "重开后应仍是选点阶段，实际 " + GameService.state(server).phase());
+            simulateCrash(server);
+            GameService.setParticipantsForTesting(server, List.of(a));
+            GameTestSupport.check(GameService.state(server).phase() == GamePhase.PLACING,
+                    "重开后应仍是选点阶段，实际 " + GameService.state(server).phase());
 
-        a.setGameMode(GameType.SPECTATOR);
+            a.setGameMode(GameType.SPECTATOR);
 
-        GameService.Outcome running = GameService.beginRunning(server);
-        GameTestSupport.check(running.ok(), "重开后开跑应成功，回了：" + running.message());
+            GameService.Outcome running = GameService.beginRunning(server);
+            GameTestSupport.check(running.ok(), "重开后开跑应成功，回了：" + running.message());
 
-        GameType mode = a.gameMode.getGameModeForPlayer();
-        cleanup(server);
-        GameTestSupport.check(mode != GameType.SPECTATOR,
-                "崩溃重开后玩家应恢复游戏模式，实际仍是旁观者 —— PREVIOUS_MODES 只存内存不落盘，432/433 要求的「重开后能正常恢复」不成立");
+            GameType mode = a.gameMode.getGameModeForPlayer();
+            GameTestSupport.check(mode != GameType.SPECTATOR,
+                    "崩溃重开后玩家应恢复游戏模式，实际仍是旁观者 —— PREVIOUS_MODES 只存内存不落盘，432/433 要求的「重开后能正常恢复」不成立");
+        } finally {
+            cleanup(server);
+            channel.finishAndReleaseAll();
+        }
         helper.succeed();
     }
 
@@ -164,16 +166,6 @@ public class Item433CrashRecoveryGameTest {
 
     private static GameTestSupport.FakeSource fakeSource(ServerLevel level, MinecraftServer server) {
         return GameTestSupport.fakeSource(level, server, Vec3.ZERO);
-    }
-
-    private static ServerPlayer detachedPlayer(MinecraftServer server, ServerLevel level, String name) {
-        GameProfile profile = new GameProfile(UUID.randomUUID(), name);
-        CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
-        ServerPlayer player = new ServerPlayer(server, level, profile, cookie.clientInformation());
-        Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(connection);
-        new ServerGamePacketListenerImpl(server, connection, player, cookie);
-        return player;
     }
 
     /**

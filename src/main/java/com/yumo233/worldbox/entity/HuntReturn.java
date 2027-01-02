@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -30,10 +33,16 @@ final class HuntReturn {
         final int worker;
         final Set<BlockPos> blocked = new HashSet<>();
         HuntCargo cargo;
+        BlockPos returnBank;
         BlockPos feet;
         boolean walking;
+        BlockPos walkingTo;
+        Deque<BlockPos> approach;
         long retryAt;
         long nextFarStep;
+        CivicRemoteRoute.DepotRoute farRoute;
+        BlockPos walkingFrom;
+        long lastProgress;
         String result;
 
         Route(HuntCargo cargo) {
@@ -71,6 +80,20 @@ final class HuntReturn {
         cargo = atGround(cargo, worker);
         sim.civic().putHuntCargo(cargo);
         routes.put(city, new Route(cargo));
+        return true;
+    }
+
+    static boolean recordFish(ServerLevel level, SimControl sim, City city, Resident worker, int amount,
+                              double x, BlockPos water, double z, BlockPos bank) {
+        if (amount <= 0 || !canCarry(sim, city, worker)) return false;
+        var cargo = new HuntCargo(city.id, city.polityId, worker.id, amount, false,
+                x, water.getY(), z, returnClock(level, sim) + RETURN_TIMEOUT, false, 0);
+        sim.civic().putHuntCargo(cargo);
+        if (!cargo.equals(sim.civic().huntCargo(city.id))) return false;
+        var route = new Route(cargo);
+        route.returnBank = bank;
+        routes.put(city, route);
+        if (!sim.nearby().hasResident(worker.id)) sim.nearby().restoreHuntCarrier(city, worker, cargo);
         return true;
     }
 
@@ -115,14 +138,14 @@ final class HuntReturn {
             if (entityId == 0 || !(level.getEntity(entityId) instanceof AbstractResident worker)
                     || !worker.represents(sim.resident(cargo.worker()))) continue;
             if (route.result != null) {
-                if (route.walking && headingTo(worker, route.feet)) worker.clearSimDestination();
+                if (route.walking && headingTo(worker, route.walkingTo)) worker.clearSimDestination();
                 continue;
             }
             if (!worker.isAlive()) {
                 fail(sim, city, cargo, route, "猎人已死亡");
                 continue;
             }
-            route.cargo = rememberGround(sim, cargo, worker);
+            route.cargo = rememberPosition(level, sim, cargo, worker);
         }
     }
 
@@ -139,24 +162,50 @@ final class HuntReturn {
         if (!Double.isFinite(cargo.lastX()) || !Double.isFinite(cargo.lastY()) || !Double.isFinite(cargo.lastZ())) return;
         var terrain = new HuntTerrain(level, sim, city);
         double x = cargo.lastX(), z = cargo.lastZ();
-        BlockPos at = BlockPos.containing(x, cargo.lastY(), z);
-        BlockPos depot = FarHunt.depot(level, city, resident.id, terrain, x, z);
+        BlockPos water = FishingTrip.shallowFeet(level, x, cargo.lastY(), z);
+        if (water != null) {
+            if (FishingTrip.nearCamera(level, x, z)) return;
+            BlockPos bank = FishingTrip.exitBank(level, sim, city, water, route.returnBank);
+            if (bank != null) moveFar(sim, city, resident, route, bank);
+            return;
+        }
+        BlockPos at = terrain.footing(x, cargo.lastY(), z);
+        if (at == null) return;
+        route.walking = false;
+        var selected = route.farRoute;
+        if (selected == null || !selected.target().equals(at) && (selected.steps().isEmpty()
+                || !CivicRemoteRoute.adjacent(level, sim, city, at, selected.steps().peek()))) {
+            selected = CivicRemoteRoute.depotRoute(level, sim, city, resident.id, at);
+            route.farRoute = selected;
+        }
+        var depot = selected == null ? FarHunt.depot(level, city, resident.id, terrain, x, z) : selected.target();
         if (depot == null) return;
         if (depot.equals(at)) {
+            if (!terrain.standable(at)) {
+                route.farRoute = null;
+                return;
+            }
             arrive(sim, route);
             deliver(level, sim, city, null, route);
             return;
         }
-        var path = terrain.route(x, z, depot);
-        BlockPos step = path.isEmpty() ? depot : path.getFirst();
-        if (path.isEmpty() && (step.getX() != at.getX() || step.getZ() != at.getZ()
-                || Math.abs(step.getY() - at.getY()) > 1)) return;
+        if (selected == null && !at.equals(terrain.feet(at.getX(), at.getZ()))) return;
+        var path = selected == null ? terrain.route(x, z, depot) : selected.steps();
+        if (path.isEmpty()) return;
+        if (moveFar(sim, city, resident, route, path.getFirst()) && selected != null) selected.steps().removeFirst();
+    }
+
+    private static boolean moveFar(SimControl sim, City city, Resident resident, Route route, BlockPos step) {
+        var cargo = route.cargo;
         double nextX = step.getX() + 0.5, nextZ = step.getZ() + 0.5;
-        if (!sim.nearby().moveUnobservedResident(city, resident, nextX, step.getY(), nextZ, ResidentActivity.CARRYING)) return;
+        if (!sim.nearby().moveUnobservedResident(city, resident, nextX, step.getY(), nextZ, ResidentActivity.CARRYING)) {
+            return false;
+        }
         var updated = new HuntCargo(cargo.cityId(), cargo.owner(), cargo.worker(), cargo.amount(), cargo.recalled(),
                 nextX, step.getY(), nextZ, cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
         sim.civic().putHuntCargo(updated);
         route.cargo = updated;
+        return true;
     }
 
     private static Route check(SimControl sim, City city, HuntCargo cargo, long now) {
@@ -205,15 +254,32 @@ final class HuntReturn {
             return false;
         }
         if (!worker.represents(sim.resident(cargo.worker()))) return false;
-        route.cargo = rememberGround(sim, route.cargo, worker);
+        route.cargo = rememberPosition(level, sim, route.cargo, worker);
         if (!safe || worker.isSleeping() || worker.isPassenger() || worker.onSiteDuty() || worker.onCivicDuty()
                 || worker.getTarget() != null && worker.getTarget().isAlive()) return false;
+        BlockPos water = FishingTrip.shallowFeet(level, worker.getX(), worker.getY(), worker.getZ());
+        if (water != null) {
+            BlockPos bank = FishingTrip.exitBank(level, sim, city, water, route.returnBank);
+            if (bank != null) FishingTrip.driveEdge(worker, bank);
+            return true;
+        }
+        if (!worker.onGround() && FishingTrip.shallowFeet(level, route.cargo.lastX(),
+                route.cargo.lastY(), route.cargo.lastZ()) != null) return true;
         BlockPos feet = route.feet;
+        BlockPos here = BlockPos.containing(worker.getX(), worker.getY() + 0.125, worker.getZ());
+        if (!here.equals(route.walkingFrom)) {
+            route.walkingFrom = here;
+            route.lastProgress = now;
+        }
+        boolean completedLeg = route.walkingTo != null && reachedStep(worker, route.walkingTo);
         if (feet != null && (!ResidentWorksites.standable(level, feet)
-                || route.walking && !worker.hasSimTask() && !atDepot(worker, feet))) {
+                || route.walking && !completedLeg && (!worker.hasSimTask() || now - route.lastProgress >= 80)
+                && !atDepot(worker, feet))) {
             route.blocked.add(feet);
             route.feet = null;
             route.walking = false;
+            route.walkingTo = null;
+            route.approach = null;
             if (worker.hasSimTask()) worker.clearSimDestination();
         }
         if (route.feet == null && now >= route.retryAt) {
@@ -233,11 +299,36 @@ final class HuntReturn {
                 deliver(level, sim, city, worker, route);
                 route.retryAt = now + ROUTE_RETRY;
             }
-        } else if (!route.walking || !headingTo(worker, feet)) {
-            worker.setWorkDestination(feet);
+        } else if (!route.walking || completedLeg || !headingTo(worker, route.walkingTo)) {
+            BlockPos target = approach(level, sim, city, worker, route);
+            worker.setGroundDestination(target, ResidentActivity.CARRYING);
             route.walking = true;
+            route.walkingTo = target;
+            route.lastProgress = now;
         }
         return true;
+    }
+
+    private static BlockPos approach(ServerLevel level, SimControl sim, City city, AbstractResident worker, Route route) {
+        if (worker.distanceToSqr(route.feet.getX() + 0.5, route.feet.getY(), route.feet.getZ() + 0.5) <= 12 * 12) {
+            return route.feet;
+        }
+        var terrain = new HuntTerrain(level, sim, city);
+        var at = terrain.footing(worker.getX(), worker.getY(), worker.getZ());
+        if (at == null) return route.feet;
+        if (route.approach != null) {
+            while (!route.approach.isEmpty() && reachedStep(worker, route.approach.peek())) route.approach.removeFirst();
+        }
+        if (route.approach == null || route.approach.isEmpty()
+                || !CivicRemoteRoute.adjacent(level, sim, city, at, route.approach.peek())) {
+            route.approach = CivicRemoteRoute.walkPath(level, sim, city, at, route.feet);
+        }
+        return route.approach.isEmpty() ? route.feet : route.approach.peek();
+    }
+
+    private static boolean reachedStep(AbstractResident worker, BlockPos feet) {
+        double dx = worker.getX() - feet.getX() - 0.5, dz = worker.getZ() - feet.getZ() - 0.5;
+        return worker.onGround() && Math.abs(worker.getY() - feet.getY()) <= 0.75 && dx * dx + dz * dz <= 0.55 * 0.55;
     }
 
     private static boolean headingTo(AbstractResident worker, BlockPos feet) {
@@ -294,9 +385,12 @@ final class HuntReturn {
                 worker.getX(), worker.getY(), worker.getZ(), cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
     }
 
-    private static HuntCargo rememberGround(SimControl sim, HuntCargo cargo, AbstractResident worker) {
-        HuntCargo updated = atGround(cargo, worker);
-        if (updated != cargo) sim.civic().putHuntCargo(updated);
+    private static HuntCargo rememberPosition(ServerLevel level, SimControl sim, HuntCargo cargo, AbstractResident worker) {
+        BlockPos wet = FishingTrip.shallowFeet(level, worker.getX(), worker.getY(), worker.getZ());
+        HuntCargo updated = wet == null ? atGround(cargo, worker) : new HuntCargo(cargo.cityId(), cargo.owner(),
+                cargo.worker(), cargo.amount(), cargo.recalled(), worker.getX(), wet.getY(), worker.getZ(),
+                cargo.returnDeadline(), cargo.reachedDepot(), cargo.delivered());
+        if (!updated.equals(cargo)) sim.civic().putHuntCargo(updated);
         return updated;
     }
 
@@ -304,11 +398,10 @@ final class HuntReturn {
         return dropPoint(level, city, worker, Set.of());
     }
 
-    private static BlockPos dropPoint(ServerLevel level, City city, AbstractResident worker, Set<BlockPos> blocked) {
+    static BlockPos dropPoint(ServerLevel level, City city, AbstractResident worker, Set<BlockPos> blocked) {
         var hearth = ResidentWorksites.hearth(level, city, worker.getResidentId(), false);
-        if (hearth != null && !blocked.contains(hearth.feet())) return hearth.feet();
-        BlockPos best = null;
-        double distance = Double.POSITIVE_INFINITY;
+        if (hearth != null && !blocked.contains(hearth.feet()) && canReach(worker, hearth.feet())) return hearth.feet();
+        var candidates = new ArrayList<BlockPos>();
         for (int dx = -4; dx <= 4; dx++) {
             for (int dz = -4; dz <= 4; dz++) {
                 int x = city.x + dx;
@@ -317,13 +410,23 @@ final class HuntReturn {
                 if (chunk == null) continue;
                 BlockPos feet = new BlockPos(x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1, z);
                 if (blocked.contains(feet) || !ResidentWorksites.standable(level, feet)) continue;
-                double next = worker.distanceToSqr(x + 0.5, feet.getY(), z + 0.5);
-                if (next >= distance) continue;
-                best = feet;
-                distance = next;
+                candidates.add(feet);
             }
         }
-        return best;
+        candidates.sort(Comparator.comparingDouble(feet -> worker.distanceToSqr(
+                feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5)));
+        for (BlockPos candidate : candidates) {
+            if (canReach(worker, candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private static boolean canReach(AbstractResident worker, BlockPos feet) {
+        if (atDepot(worker, feet)) return true;
+        // 长距离先走已核对的路段，到城边后再由原版导航核对最后几格。
+        if (worker.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) > 24 * 24) return true;
+        var path = worker.getNavigation().createPath(feet, 0);
+        return path != null && path.canReach();
     }
 
     private static int deposit(SimControl sim, City city, int amount) {

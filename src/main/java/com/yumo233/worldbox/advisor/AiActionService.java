@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameState;
+import com.yumo233.worldbox.game.RealmCommandAccess;
 import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
@@ -29,6 +30,7 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.sim.internal.WarCounsel;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -194,6 +196,10 @@ public final class AiActionService {
                 invalidateGuard(player);
                 return fail(actionId, "只有本局参战者可以下令");
             }
+            if (trial && !isReadOnlyRequest(payload) && !RealmCommandAccess.canIssue(player)) {
+                invalidateGuard(player);
+                return fail(actionId, "请在沙盘内退出旁观后再下令。");
+            }
             int owner = polityOf(sim, player);
             if (owner <= 0) {
                 invalidateGuard(player);
@@ -241,6 +247,12 @@ public final class AiActionService {
                 return guard.confirm(id, token, tick, order -> {
                     if (TrialServices.handles(order.kind())) {
                         return executeTrialService(server, sim, owner, round, order);
+                    }
+                    if (KIND_SEND_MAIL.equals(order.kind())) {
+                        return sendMail(sim, owner, id, order.args(), true);
+                    }
+                    if (KIND_RESPOND_MAIL.equals(order.kind())) {
+                        return respondMail(sim, owner, id, order.args(), true);
                     }
                     return execute(server, sim, playerId, owner, round, withServerConfirmation(order));
                 });
@@ -350,6 +362,13 @@ public final class AiActionService {
 
     private static boolean isReadOnly(String kind) {
         return QUERY_WOODLAND.equals(kind) || KIND_FIELD_REPORT.equals(kind) || QUERY_TRIAL.equals(kind);
+    }
+
+    private static boolean isReadOnlyRequest(AiActionPayload request) {
+        if (DIRECT_ORDER.equals(request.kind())) {
+            return request.args().size() >= 3 && isReadOnly(request.args().get(2));
+        }
+        return isReadOnly(request.kind());
     }
 
     private static boolean suggestsHunt(AiActionPayload order) {
@@ -492,8 +511,8 @@ public final class AiActionService {
                 return fail(actionId, "发送外交信需要先在确认卡上点头。");
             }
             List<String> mailArgs = args.subList(0, requiredArgs - 1);
-            return newMail ? sendMail(sim, selfPolityId, actionId, mailArgs)
-                    : respondMail(sim, selfPolityId, actionId, mailArgs);
+            return newMail ? sendMail(sim, selfPolityId, actionId, mailArgs, false)
+                    : respondMail(sim, selfPolityId, actionId, mailArgs, false);
         }
         boolean settlement = KIND_SETTLE.equals(kind);
         boolean confirmedAction = settlement || KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind)
@@ -855,8 +874,8 @@ public final class AiActionService {
     }
 
     private static AiActionResultPayload sendMail(SimControl sim, int selfPolityId, int actionId,
-            List<String> args) {
-        if (args.size() < 2) {
+            List<String> args, boolean approvedOrder) {
+        if (args.size() != 3) {
             return fail(actionId, "send_mail 缺少收信国家或信件类型");
         }
         Integer toPolityId = parseInt(args.get(0));
@@ -875,7 +894,10 @@ public final class AiActionService {
         if (sim.polity(toPolityId) == null) {
             return fail(actionId, "王国 #" + toPolityId + " 不存在");
         }
-        SimControl.MailResult result = sim.sendMail(selfPolityId, toPolityId, mailType(kind), text);
+        MailType type = mailType(kind);
+        SimControl.MailResult result = approvedOrder && WarCounsel.isHostileOrder(type)
+                ? WarCounsel.executeApprovedOrder(sim, selfPolityId, toPolityId, type)
+                : sim.sendMail(selfPolityId, toPolityId, type, text);
         return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
                 AiActionResultPayload.MAX_MESSAGE_CHARS));
     }
@@ -892,8 +914,8 @@ public final class AiActionService {
      * 「这封信不是寄给你的」的分支，服务端不信客户端说的任何身份。</p>
      */
     private static AiActionResultPayload respondMail(SimControl sim, int selfPolityId, int actionId,
-            List<String> args) {
-        if (args.size() < 2) {
+            List<String> args, boolean approvedOrder) {
+        if (args.size() != 4) {
             return fail(actionId, "respond_mail 缺信件编号或答复方式");
         }
         Long rawId = parseLong(args.get(0));
@@ -919,7 +941,9 @@ public final class AiActionService {
             }
             counterType = mailType(kind);
         }
-        SimControl.MailResult result = sim.respondMail(rawId, selfPolityId, decision, counterType, args.get(3));
+        SimControl.MailResult result = approvedOrder && WarCounsel.isHostileOrder(counterType)
+                ? WarCounsel.executeApprovedCounter(sim, rawId, selfPolityId, counterType, args.get(3))
+                : sim.respondMail(rawId, selfPolityId, decision, counterType, args.get(3));
         return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
                 AiActionResultPayload.MAX_MESSAGE_CHARS));
     }

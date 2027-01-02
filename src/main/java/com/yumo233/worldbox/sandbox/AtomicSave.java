@@ -3,6 +3,7 @@ package com.yumo233.worldbox.sandbox;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,10 +48,14 @@ public final class AtomicSave {
     * 最后 {@code ATOMIC_MOVE} 替换主档（文件系统不支持原子移动时退回普通移动）。
     */
     public static void write(Path target, byte[] payload) throws IOException {
-        writeInternal(target, payload, true);
+        writeInternal(target, payload, true, AtomicSave::atomicReplace);
     }
 
-    private static void writeInternal(Path target, byte[] payload, boolean rotateBackup) throws IOException {
+    private static void atomicReplace(Path temp, Path target) throws IOException {
+        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    static void writeInternal(Path target, byte[] payload, boolean rotateBackup, Replace replace) throws IOException {
         if (payload == null) {
             throw new IOException("AtomicSave 不允许写空载荷");
         }
@@ -70,11 +75,18 @@ public final class AtomicSave {
             Files.copy(absolute, backupOf(absolute), StandardCopyOption.REPLACE_EXISTING);
         }
         try {
-            Files.move(temp, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temp);
+            try {
+                retryReplace(temp, absolute, replace);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, absolute, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException failure) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
         }
     }
 
@@ -95,10 +107,32 @@ public final class AtomicSave {
         if (Files.isRegularFile(backup)) {
             byte[] restored = unwrap(Files.readAllBytes(backup));
             // 把校验通过的那份移回主档位，之后主备同一份（rotateBackup=false 以免把坏主档留成 .bak）
-            writeInternal(absolute, restored, false);
+            writeInternal(absolute, restored, false, AtomicSave::atomicReplace);
             return new Read(restored, true);
         }
         throw primaryFailure;
+    }
+
+    @FunctionalInterface
+    interface Replace { void run(Path temp, Path target) throws IOException; }
+
+    // Windows 上目标文件被短暂占用时仍坚持原子替换。只重试移动，不重复轮换备份。
+    private static void retryReplace(Path temp, Path target, Replace replace) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                replace.run(temp, target);
+                return;
+            } catch (AccessDeniedException denied) {
+                if (attempt >= 3) throw denied;
+                try {
+                    Thread.sleep(1L << attempt);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    denied.addSuppressed(stopped);
+                    throw denied;
+                }
+            }
+        }
     }
 
     public static byte[] read(Path target) throws IOException {

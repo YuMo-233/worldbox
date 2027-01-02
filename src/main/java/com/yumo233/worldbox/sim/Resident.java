@@ -20,8 +20,44 @@ public final class Resident {
     public final ResidentAppearance appearance;
     public int parentA, parentB;
     public long lastBirthDay = -1L;
+    private long lastRationDay = -1L;
+    private long lastMealDay = -1L;
     public static final int CHILD_DAYS = 18;
     public static final int BIRTH_INTERVAL = 8;
+
+    /** 已从城市日结预扣的份额和最后真正吃到食物的模拟日。 */
+    public record MealState(long lastRationDay, long lastMealDay) {}
+
+    public MealState mealState() { return new MealState(lastRationDay, lastMealDay); }
+
+    public void restoreMealState(MealState state) {
+        lastRationDay = state.lastRationDay();
+        lastMealDay = state.lastMealDay();
+    }
+
+    public long lastRationDay() { return lastRationDay; }
+
+    public void reserveRation(long day) { lastRationDay = Math.max(lastRationDay, day); }
+
+    public boolean hasRation(long day) {
+        // 跨一次日切仍可领昨天备好的粮，免得走到一半就把餐收走。
+        return lastRationDay >= 0 && lastRationDay <= day && day - lastRationDay <= 1
+                && lastMealDay < lastRationDay;
+    }
+
+    public boolean eatRation(long day) {
+        if (!hasRation(day)) return false;
+        ateFood(day);
+        return true;
+    }
+
+    public void ateFood(long day) { lastMealDay = Math.max(lastMealDay, day); }
+
+    public long daysWithoutMeal(long day) {
+        return Math.max(0, day - Math.max(Math.max(0, bornDay), lastMealDay));
+    }
+
+    public boolean hungry(long day) { return daysWithoutMeal(day) >= 2; }
 
     public boolean childAt(long day) {
         return parentA > 0 && day - bornDay < CHILD_DAYS;
@@ -42,6 +78,7 @@ public final class Resident {
         moved.parentB = parentB;
         moved.lastBirthDay = lastBirthDay;
         moved.job = job;
+        moved.restoreMealState(mealState());
         return moved;
     }
 

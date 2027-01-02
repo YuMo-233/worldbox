@@ -41,6 +41,23 @@ class SelectionPlacementTest {
         assertNull(SelectionPlacement.place(new Anchor(0, 240, 0), 154, 80, 320, 240, false, 1));
     }
 
+    @Test void expandedToolboxDoesNotCoverTheSelectionOrItsHitArea() {
+        var target = new Anchor(427, 306, 65);
+        var tools = new GodPanelLayout.Box(334, 242, 374, 236);
+        var card = SelectionPlacement.besideTools(target, 214, 134, 854, 480, true, 1, tools);
+        assertNotNull(card);
+        assertFalse(card.right());
+        assertTrue(card.left() + 214 <= tools.x());
+        var above = SelectionPlacement.besideTools(target, 214, 134, 854, 480, true, 1,
+                new GodPanelLayout.Box(0, 242, 854, 236));
+        assertNotNull(above);
+        assertTrue(above.top() + 134 < 242);
+        assertNull(SelectionPlacement.besideTools(target, 214, 300, 854, 480, true, 1,
+                new GodPanelLayout.Box(0, 242, 854, 236)));
+        assertEquals(SelectionPlacement.place(target, 214, 134, 854, 480, true, 1),
+                SelectionPlacement.besideTools(target, 214, 134, 854, 480, true, 1, null));
+    }
+
     @Test void clickKeepsTheSubBlockPositionAcrossZoomAndPan() {
         var camera = overhead(100, 100);
         var hit = ScreenRay.trace(camera, 407.75, 303.25, 512, (x,z) -> 65);

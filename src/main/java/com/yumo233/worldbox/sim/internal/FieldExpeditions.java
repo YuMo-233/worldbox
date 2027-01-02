@@ -118,6 +118,7 @@ final class FieldExpeditions {
         if (steps == null) {
             throw new IllegalArgumentException("小队目前没有可回母城的陆路");
         }
+        sim.army.fronts.withdraw(army.id);
         army.fieldOrder = army.fieldOrder.withState(State.RETURNING);
         army.marching = true;
         routes.put(army.id, new Route(destination, new ArrayDeque<>(steps)));

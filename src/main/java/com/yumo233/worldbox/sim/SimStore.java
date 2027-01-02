@@ -19,6 +19,11 @@ public interface SimStore {
     /** 是否已有存档。 */
     boolean hasState();
 
+    /** 存档存在，但主档与可用副本都无法读出模拟状态。 */
+    default boolean hasUnreadableState() {
+        return false;
+    }
+
     /** 清空存档。 */
     void clear();
 }

@@ -46,6 +46,57 @@ class TrialOpeningTest {
         assertFalse(GameState.load(tag).trial());
     }
 
+    @Test void humansFillSeatsFirstAndAiUsesOnlyRemainingMapCapacity() {
+        UUID host = UUID.randomUUID();
+        TrialLobby lobby = new TrialLobby(host, RealmMapPreset.RIVER_LAKES, 8);
+        lobby.setParticipantLimit(3);
+        assertEquals(2, lobby.aiNeighbors());
+        for (int index = 0; index < 4; index++) {
+            UUID player = index == 0 ? host : new UUID(0L, index);
+            assertTrue(lobby.upsertPlayer(player, "玩家" + index));
+            assertEquals(index < 3, lobby.chooseRole(player, TrialLobby.Role.PARTICIPANT));
+        }
+        assertEquals(8, lobby.snapshot().requestedAiNeighbors());
+        assertEquals(3, lobby.snapshot().participantLimit());
+        assertEquals(0, lobby.snapshot().aiNeighbors());
+        assertTrue(lobby.chooseRole(new UUID(0L, 2L), TrialLobby.Role.SPECTATOR));
+        assertEquals(1, lobby.aiNeighbors());
+    }
+
+    @Test void soloDesertMustLeaveSpaceForRequestedAiNeighbor() {
+        UUID host = UUID.randomUUID();
+        TrialLobby lobby = new TrialLobby(host, RealmMapPreset.RIVER_LAKES, 1);
+        var sites = List.of(new TrialStarts.Start("capital-1", 40, 40),
+                new TrialStarts.Start("capital-2", 80, 80));
+        lobby.setParticipantLimit(sites.size());
+        assertTrue(lobby.upsertPlayer(host, "房主"));
+        assertTrue(lobby.chooseRole(host, TrialLobby.Role.PARTICIPANT));
+        var desert = new TrialLobby.Start("desert-risk", 78, 80);
+        TrialOpening.refreshPlayable(lobby, new SetupService.TrialCapitalChoices(sites, desert, 20));
+        assertEquals(List.of(new TrialLobby.Start("capital-1", 40, 40)), lobby.snapshot().starts());
+    }
+
+    @Test void mapIdentityRoundTripsAndMissingMapIdentityLeavesLegacyBoardParameters() {
+        RealmMapPreset preset = RealmMapPreset.find("river_lakes").orElseThrow();
+        assertEquals(-3494143369340598645L, preset.seed());
+        assertEquals(1024, preset.size());
+        assertEquals(1, RealmMapPreset.DEFAULT_AI_NEIGHBORS);
+        assertTrue(RealmMapPreset.find("random").isEmpty());
+        GameState state = new GameState();
+        state.setMapPreset(preset);
+        state.setRoundSeed(12345L);
+        state.setBoardSize(512);
+        state.setBoardFolder("existing-board");
+        CompoundTag tag = state.save(new CompoundTag());
+        assertEquals(preset.id(), GameState.load(tag).mapPreset());
+        tag.remove("mapPreset");
+        GameState legacy = GameState.load(tag);
+        assertEquals("", legacy.mapPreset());
+        assertEquals(12345L, legacy.roundSeed());
+        assertEquals(512, legacy.boardSize());
+        assertEquals("existing-board", legacy.boardFolder());
+    }
+
     @Test void changingAttendanceKeepsLegalPicksAndWaitsForLatePlayers() {
         UUID host = UUID.randomUUID(), guest = UUID.randomUUID();
         TrialLobby lobby = new TrialLobby(host);

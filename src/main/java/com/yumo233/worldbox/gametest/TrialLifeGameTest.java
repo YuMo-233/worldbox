@@ -25,6 +25,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class TrialLifeGameTest {
     private static final int BOARD_SIZE = 512;
+    private static final long RIVER_LAKES = -3494143369340598645L;
     private static final int POPULATION = 80;
     private static final int INITIAL_FOOD = 400;
     private static final int MARCH_SPEED = 4;
@@ -48,10 +49,15 @@ public class TrialLifeGameTest {
         run(helper, 20261231L);
     }
 
+    @GameTest(template = "empty", timeoutTicks = MAX_TICKS, batch = "trial_life_river_lakes")
+    public static void trial_life_river_lakes(GameTestHelper helper) {
+        run(helper, RIVER_LAKES);
+    }
+
     private static void run(GameTestHelper helper, long seed) {
         String selected = System.getProperty("worldbox.trialLife.seed");
         if (selected != null) {
-            check(selected.equals("44620261210") || selected.equals("20261206") || selected.equals("20261231"),
+            check(selected.equals(Long.toString(RIVER_LAKES)) || selected.equals("44620261210") || selected.equals("20261206") || selected.equals("20261231"),
                     "未知预登记种子 " + selected);
             if (!selected.equals(Long.toString(seed))) {
                 TrialLifeEvidence.skipped(seed);
@@ -63,12 +69,15 @@ public class TrialLifeGameTest {
         int baselineDays = baseline == null ? 0 : Integer.parseInt(baseline);
         check(baseline == null || baselineDays >= 1 && baselineDays <= SPLIT_DEADLINE,
                 "短基线应为 1 至 " + SPLIT_DEADLINE + " 天");
+        boolean observeCapital = baselineDays > 0 && Boolean.getBoolean("worldbox.trialLife.observer");
 
         MinecraftServer server = helper.getLevel().getServer();
         var previous = SandboxParams.get();
         var opening = new TrialOpening();
         TrialLifeEvidence evidence = null;
-        SandboxParams.set(new SandboxParams(BOARD_SIZE));
+        TrialLifeObserver observer = null;
+        int boardSize = seed == RIVER_LAKES ? 1024 : BOARD_SIZE;
+        SandboxParams.set(new SandboxParams(boardSize));
         try {
             GameService.resetForTesting(server);
             ServerLevel sandbox = SandboxLevelFixture.get(server);
@@ -88,6 +97,11 @@ public class TrialLifeGameTest {
             checkOutcome(opening.open(host, lobby));
             check(lobby.chooseRole(id, TrialLobby.Role.PARTICIPANT), "房主未能参战");
             opening.refreshStarts(server, lobby);
+            if (seed == RIVER_LAKES && baseline != null) {
+                // 保留曾因收割道路中断而断粮的旧首都，优选点改变也要原地复测。
+                check(lobby.setStarts(java.util.List.of(new TrialLobby.Start("capital-old", 477, 500))),
+                        "无法复测河湖旧起点");
+            }
             var recommended = lobby.snapshot().starts().stream().filter(start -> start.id().startsWith("capital-"))
                     .findFirst().orElseThrow(() -> new AssertionError("种子 " + seed + " 没有可达二城的推荐首都"));
             check(lobby.updateProfile(id, "试玩王国", "试玩首都", lobby.snapshot().flagColors().getFirst()),
@@ -104,7 +118,7 @@ public class TrialLifeGameTest {
             check(GameService.isTrial(server) && state.phase() == GamePhase.RUNNING,
                     "生产试玩未进入 RUNNING");
             check(state.roundSeed() == seed, "地图种子应为 " + seed + "，实际为 " + state.roundSeed());
-            check(sim != null && sim.size() == BOARD_SIZE && sim.day() == 0, "开局棋盘尺寸或日期有误");
+            check(sim != null && sim.size() == boardSize && sim.day() == 0, "开局棋盘尺寸或日期有误");
             long expectedSimSeed = SimHost.seedOf(server);
             check(sim.seed() == expectedSimSeed, "模拟种子应为 " + expectedSimSeed + "，实际为 " + sim.seed());
             check(sim.speed() == DEFAULT_SPEED && sim.marchSpeed() == MARCH_SPEED && sim.usesPhysicalFood(),
@@ -119,15 +133,22 @@ public class TrialLifeGameTest {
 
             evidence = new TrialLifeEvidence(seed, sim.seed(), polity, capital.id, baselineDays, recommended);
             evidence.logEnvironment(server, sim);
+            if (observeCapital) {
+                var liveSandbox = SandboxLevelFixture.get(server);
+                check(liveSandbox != null, "观察者未找到开局后的沙盘维度");
+                observer = new TrialLifeObserver(liveSandbox, seed, capital);
+                observer.start();
+            }
             evidence.sample(server, sim);
-            observe(helper, server, sim, evidence, opening, previous);
+            observe(helper, server, sim, evidence, observer, opening, previous);
         } catch (RuntimeException | AssertionError failure) {
-            finish(helper, server, opening, previous, seed, evidence, failure);
+            finish(helper, server, opening, previous, seed, evidence, observer, failure);
         }
     }
 
     private static void observe(GameTestHelper helper, MinecraftServer server, SimControl sim,
-                                TrialLifeEvidence evidence, TrialOpening opening, SandboxParams previous) {
+                                TrialLifeEvidence evidence, TrialLifeObserver observer,
+                                TrialOpening opening, SandboxParams previous) {
         helper.startSequence().thenExecuteFor(MAX_TICKS - 1, () -> {
             boolean complete;
             try {
@@ -135,24 +156,37 @@ public class TrialLifeGameTest {
                                 && GameService.state(server).phase() == GamePhase.RUNNING,
                         "观察中试玩或模拟实例发生变化");
                 check(sim.speed() == DEFAULT_SPEED && sim.pendingJumpDays() == 0, "观察中速度改变或出现跳日");
-                if (evidence.day() == sim.day()) {
+                boolean dayChanged = evidence.day() != sim.day();
+                if (observer != null) observer.sample(sim, dayChanged);
+                if (!dayChanged) {
                     evidence.sampleTick(server, sim);
                     return;
                 }
                 evidence.sample(server, sim);
                 complete = evidence.complete(SPLIT_DEADLINE, FOLLOWUP_DAYS, POPULATION);
+                if (complete && observer != null) {
+                    observer.checkMaterialized();
+                    if (evidence.seed() == RIVER_LAKES) evidence.checkObservedCapital();
+                }
             } catch (RuntimeException | AssertionError failure) {
-                finish(helper, server, opening, previous, evidence.seed(), evidence, failure);
+                finish(helper, server, opening, previous, evidence.seed(), evidence, observer, failure);
                 return;
             }
-            if (complete) finish(helper, server, opening, previous, evidence.seed(), evidence, null);
-        }).thenExecute(() -> finish(helper, server, opening, previous, evidence.seed(), evidence,
+            if (complete) finish(helper, server, opening, previous, evidence.seed(), evidence, observer, null);
+        }).thenExecute(() -> finish(helper, server, opening, previous, evidence.seed(), evidence, observer,
                 new AssertionError("试玩到第 " + evidence.day() + " 天仍未完成观察")));
     }
 
     private static void finish(GameTestHelper helper, MinecraftServer server, TrialOpening opening,
-                               SandboxParams previous, long seed, TrialLifeEvidence evidence, Throwable failure) {
+                               SandboxParams previous, long seed, TrialLifeEvidence evidence,
+                               TrialLifeObserver observer, Throwable failure) {
         if (evidence != null) evidence.logPeaks();
+        try {
+            if (observer != null) observer.close();
+        } catch (RuntimeException cleanupFailure) {
+            if (failure == null) failure = cleanupFailure;
+            else failure.addSuppressed(cleanupFailure);
+        }
         try {
             opening.close(server);
             if (GameService.isTrial(server)) GameService.end(server);

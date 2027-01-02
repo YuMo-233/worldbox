@@ -7,7 +7,6 @@ import java.util.Set;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -45,13 +44,11 @@ public final class FarmProduction {
     }
 
     /** 扫描施工账本已登记的田，只读取已加载世界。远侧农田的票据异步到齐后才开始计产。 */
-    public static int harvestDay(ServerLevel level, City city) {
+    public static void growDay(ServerLevel level, City city) {
         var server = level.getServer();
         var fields = CityBuilder.farmSlotsOf(server, city.id);
-        if (fields.isEmpty()) return 0;
-        boolean civicHarvest = usesCivicHarvest(level, city);
+        if (fields.isEmpty()) return;
         Set<ChunkPos> requested = new HashSet<>();
-        int grain = 0;
         for (var field : fields) {
             BlockPos water = field.waterSource();
             boolean sourcePresent = waterPresent(level, water);
@@ -64,26 +61,10 @@ public final class FarmProduction {
                     request(level, requested, crop);
                     if (water != null) request(level, requested, water);
                     boolean irrigated = canalPresent && Math.abs(z - canalZ) <= IRRIGATION_REACH;
-                    grain += growAndHarvest(level, crop, irrigated, !civicHarvest);
+                    growAndHarvest(level, crop, irrigated, false);
                 }
             }
         }
-        return grain;
-    }
-
-    /** 居民只收本城已经落地的田，采收动作使用与日结相同的单株入口。 */
-    static int harvestByResident(ServerLevel level, City city, BlockPos crop) {
-        if (usesCivicHarvest(level, city)) return 0;
-        var server = level.getServer();
-        if (!CityBuilder.ownsFarmCrop(server, city.id, crop)) return 0;
-        for (var field : CityBuilder.farmSlotsOf(server, city.id)) {
-            if (field.cropY() == crop.getY()
-                    && crop.getX() > field.minX() && crop.getX() < field.maxX()
-                    && crop.getZ() > field.minZ() && crop.getZ() < field.maxZ()) {
-                return take(level, crop);
-            }
-        }
-        return 0;
     }
 
     private static void request(ServerLevel level, Set<ChunkPos> requested, BlockPos crop) {
@@ -113,11 +94,6 @@ public final class FarmProduction {
         return chunk == null ? Fluids.EMPTY.defaultFluidState() : chunk.getFluidState(pos);
     }
 
-    private static boolean usesCivicHarvest(ServerLevel level, City city) {
-        var sim = SimHost.peek(level.getServer());
-        return sim != null && sim.usesPhysicalFood() && sim.city(city.id) == city;
-    }
-
     static int growAndHarvest(ServerLevel level, BlockPos crop, boolean irrigated) {
         return growAndHarvest(level, crop, irrigated, true);
     }
@@ -132,6 +108,15 @@ public final class FarmProduction {
             level.setBlock(crop, WHEAT.getStateForAge(nextAge), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
         }
         return harvest ? take(level, crop) : 0;
+    }
+
+    /** 可预派工的麦子，收割时仍须按实际年龄重新查验。 */
+    static boolean nearlyRipe(ServerLevel level, BlockPos crop) {
+        var chunk = level.getChunkSource().getChunkNow(crop.getX() >> 4, crop.getZ() >> 4);
+        if (chunk == null || !chunk.getBlockState(crop.below()).is(Blocks.FARMLAND)) return false;
+        var state = chunk.getBlockState(crop);
+        return state.is(Blocks.WHEAT) && !WHEAT.isMaxAge(state)
+                && WHEAT.getAge(state) + AGE_PER_DAY >= WHEAT.getMaxAge() && level.getRawBrightness(crop, 0) >= 9;
     }
 
     static boolean canPlant(ServerLevel level, CityLayout.FarmSlot field, BlockPos crop) {

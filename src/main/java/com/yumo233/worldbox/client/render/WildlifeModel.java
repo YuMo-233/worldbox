@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import com.yumo233.worldbox.entity.CreatureEntity;
 import net.minecraft.client.model.HierarchicalModel;
+import net.minecraft.client.model.PigModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.util.Mth;
 
@@ -21,6 +22,11 @@ abstract class WildlifeModel extends HierarchicalModel<CreatureEntity> {
         root.y = 24 * (1 - height);
     }
 
+    private static float attackMotion(CreatureEntity entity, float age) {
+        float phase = Mth.clamp(entity.attackAge(age) / 8.0F, 0.0F, 1.0F);
+        return Mth.sin(phase * Mth.PI);
+    }
+
     static final class Wolf extends WildlifeModel {
         Wolf(ModelPart root) {
             super(root);
@@ -35,11 +41,25 @@ abstract class WildlifeModel extends HierarchicalModel<CreatureEntity> {
             part("left_hind_leg").xRot = part("right_front_leg").xRot = -gait;
             ModelPart head = part("head");
             head.yRot = yaw * Mth.DEG_TO_RAD;
-            head.xRot = pitch * Mth.DEG_TO_RAD + 0.05F * Mth.sin(clock * 0.12F);
+            float bite = attackMotion(e, age);
+            head.xRot = pitch * Mth.DEG_TO_RAD + 0.05F * Mth.sin(clock * 0.12F) + bite * 0.48F;
+            part("upper_body").xRot = Mth.HALF_PI + bite * 0.22F;
             head.zRot = Math.max(0, Mth.sin(clock * 0.064F) - 0.82F) * (1 - amount);
             ModelPart tail = part("tail");
             tail.xRot = "FLEE".equals(e.getStateName()) ? 0.18F : 0.86F + amount * 0.65F;
             tail.yRot = Mth.sin(clock * 0.24F + stride * 0.45F) * (0.25F + 0.22F * amount);
+        }
+    }
+
+    static final class Boar extends PigModel<CreatureEntity> {
+        Boar(ModelPart root) {
+            super(root);
+        }
+
+        @Override
+        public void setupAnim(CreatureEntity e, float stride, float amount, float age, float yaw, float pitch) {
+            super.setupAnim(e, stride, amount, age, yaw, pitch);
+            head.xRot += attackMotion(e, age) * 0.58F;
         }
     }
 

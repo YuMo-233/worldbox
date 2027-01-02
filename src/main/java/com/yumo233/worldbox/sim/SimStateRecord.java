@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.ResidentNames;
+import com.yumo233.worldbox.sim.internal.RealmDecisionStore;
+import com.yumo233.worldbox.sim.internal.RealmDecisions;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -75,7 +77,8 @@ public final class SimStateRecord {
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 30;
+    public static final int DATA_VERSION = 31;
+    private static final int REALM_VERSION = 31;
     public static final int TRIAL_LIFE_VERSION = 30;
     public static final int CIVIC_JOBS_VERSION = 29;
     public static final int MAX_CIVIC_JOBS_BYTES = 4 * 1024 * 1024;
@@ -243,6 +246,13 @@ public final class SimStateRecord {
     /** 民生工单账本自行读写的内容。 */
     public byte[] civicJobs = new byte[0];
     public TrialLifeState.Snapshot trialLife = TrialLifeState.Snapshot.EMPTY;
+    public RealmDecisions.Snapshot realmDecisions = RealmDecisions.Snapshot.EMPTY;
+    public byte[] meals = new byte[0];
+    public List<Engagement> engagements = new ArrayList<>();
+    public final java.util.Map<Integer, Integer> manpowerDebt = new java.util.LinkedHashMap<>();
+
+    /** 兵力已记在军队和城防里。这里只留战场绑定和战前数，恢复时不再次扣损。 */
+    public record Engagement(int army, int enemy, int city, int owner, int x, int z, int attack, int defense) {}
 
     /** 选实时快照的写入版本。显式指定版本的历史存档仍按该版本编码。 */
     public void captureLife(int trialTime, CivicBook civic, TrialLifeState.Snapshot life) {
@@ -812,6 +822,28 @@ public final class SimStateRecord {
                 out.write(civicJobs);
             }
             if (dataVersion >= TRIAL_LIFE_VERSION) writeTrialLife(out, trialLife);
+            if (dataVersion >= REALM_VERSION) {
+                RealmDecisionStore.write(out, realmDecisions);
+                out.writeInt(manpowerDebt.size());
+                for (var entry : manpowerDebt.entrySet()) {
+                    out.writeInt(entry.getKey());
+                    out.writeInt(entry.getValue());
+                }
+                if (meals.length > MAX_CIVIC_JOBS_BYTES) throw new IllegalArgumentException("居民口粮账过大");
+                out.writeInt(meals.length);
+                out.write(meals);
+                out.writeInt(engagements.size());
+                for (Engagement e : engagements) {
+                    out.writeInt(e.army());
+                    out.writeInt(e.enemy());
+                    out.writeInt(e.city());
+                    out.writeInt(e.owner());
+                    out.writeInt(e.x());
+                    out.writeInt(e.z());
+                    out.writeInt(e.attack());
+                    out.writeInt(e.defense());
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -983,6 +1015,22 @@ public final class SimStateRecord {
                 in.readFully(state.civicJobs);
             }
             if (dataVersion >= TRIAL_LIFE_VERSION) state.trialLife = readTrialLife(in);
+            if (dataVersion >= REALM_VERSION) {
+                state.realmDecisions = RealmDecisionStore.read(in);
+                int debts = readCount(in, MAX_CITIES, "兵役欠账");
+                for (int i = 0; i < debts; i++) {
+                    int city = in.readInt(), debt = in.readInt();
+                    if (city <= 0 || debt <= 0 || state.manpowerDebt.put(city, debt) != null)
+                        throw new IllegalArgumentException("无效或重复的兵役欠账");
+                }
+                state.meals = new byte[readCount(in, MAX_CIVIC_JOBS_BYTES, "居民口粮账")];
+                in.readFully(state.meals);
+                int count = readCount(in, state.armies.size(), "交战记录");
+                for (int i = 0; i < count; i++) {
+                    state.engagements.add(new Engagement(in.readInt(), in.readInt(), in.readInt(), in.readInt(),
+                            in.readInt(), in.readInt(), in.readInt(), in.readInt()));
+                }
+            }
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);

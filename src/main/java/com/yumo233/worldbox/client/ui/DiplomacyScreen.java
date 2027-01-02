@@ -28,6 +28,7 @@ import com.yumo233.worldbox.net.DiplomacyViewPayload;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.SimRules;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -647,6 +648,7 @@ public class DiplomacyScreen extends ApricityScreen {
         Arrays.fill(targetIds, 0);
         Arrays.fill(targetRows, null);
         boolean[] inboxButtons = new boolean[ROWS];
+        boolean pendingAlliance = false;
 
         /** 收件箱这一行要不要摆「接受 / 拒绝」：威胁类不摆。 */
         boolean[] inboxReplies = new boolean[ROWS];
@@ -686,6 +688,7 @@ public class DiplomacyScreen extends ApricityScreen {
                 inboxIds[i] = mail.id();
                 inboxLines[i] = MailDigest.line(mail, labels);
                 inboxButtons[i] = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
+                pendingAlliance |= inboxButtons[i] && mail.typeOrdinal() == MailType.ALLIANCE.ordinal();
                 // 威胁 = 对方拿条件来压你：摆出「接受」等于替玩家认了对方的条件，
                 // 所以只留反提（用玩家自己选的事项回一封信）。
                 inboxReplies[i] = inboxButtons[i]
@@ -834,6 +837,12 @@ public class DiplomacyScreen extends ApricityScreen {
 
         MailType[] kinds = MailType.values();
         MailType current = selectedType();
+        String allianceTerms = text("worldbox.diplomacy.alliance.war_terms", SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL);
+        setText("inbox-alliance-terms", allianceTerms);
+        setRow("inbox-alliance-terms", pendingAlliance
+                || current == MailType.ALLIANCE && joined && view.pendingInbox() > 0, "block");
+        setText("compose-alliance-terms", allianceTerms);
+        setRow("compose-alliance-terms", current == MailType.ALLIANCE, "block");
         for (int i = 0; i < kinds.length; i++) {
             // 选中态靠 baseClass 传进去：setButtonClass 是拿整串类名比对的，事后追加不生效。
             setButtonClass("type-row-" + i, DiplomacyText.kind(kinds[i]),

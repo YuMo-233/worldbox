@@ -22,6 +22,7 @@ import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimStateRecord.ResidentRecord;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -77,7 +78,7 @@ final class TrialLifeEvidence {
     }
 
     private record CityDay(CityTrend.Day ledger, long houses) {}
-    private record Home(int city, long born, int parentA, int parentB) {
+    record Home(int city, long born, int parentA, int parentB) {
         Home(Resident resident) {
             this(resident.cityId, resident.bornDay, resident.parentA, resident.parentB);
         }
@@ -213,6 +214,16 @@ final class TrialLifeEvidence {
         peakInTransit.clear();
     }
 
+    static boolean accompaniedNewborn(ResidentRecord child, long day, int origin, Map<Integer, Home> homes,
+                                      List<ResidentRecord> passengers) {
+        var a = homes.get(child.parentA());
+        var b = homes.get(child.parentB());
+        return day > 0 && child.bornDay() == day && !homes.containsKey(child.id()) && child.cityId() == origin
+                && a != null && b != null && a.city() == origin && b.city() == origin
+                && child.parentA() != child.parentB()
+                && passengers.stream().anyMatch(p -> p.id() == child.parentA() || p.id() == child.parentB());
+    }
+
     private int countExpeditionResidents(SimControl sim, Set<Integer> residentsToday) {
         if (sim.armies().stream().noneMatch(army -> army.polityId == polity && army.settling)) return 0;
         int inTransit = 0;
@@ -225,6 +236,16 @@ final class TrialLifeEvidence {
                 TrialLifeGameTest.check(residentsToday.add(resident.id()),
                         "居民 #" + resident.id() + " 在开拓队与居民名册重复");
                 Home previous = lastHome.get(resident.id());
+                // 当天出生后随家人出发，首次采样就已在途中。两名父母必须可追溯至同一原籍。
+                if (previous == null && day > 0 && resident.bornDay() == day) {
+                    TrialLifeGameTest.check(accompaniedNewborn(resident, day, army.homeCityId, lastHome, expedition.residents()),
+                            "在途新生儿缺少原籍或同行父母 #" + resident.id());
+                    previous = new Home(resident.cityId(), day, resident.parentA(), resident.parentB());
+                    lastHome.put(resident.id(), previous);
+                    births++;
+                    LOGGER.info("[trial-life] expedition birth day={} resident={} parents={},{}",
+                            day, resident.id(), resident.parentA(), resident.parentB());
+                }
                 TrialLifeGameTest.check(previous != null && previous.born() == resident.bornDay()
                                 && previous.parentA() == resident.parentA() && previous.parentB() == resident.parentB(),
                         "开拓队居民 #" + resident.id() + " 的原籍身份或亲缘不一致");
@@ -352,6 +373,21 @@ final class TrialLifeEvidence {
         LOGGER.info("[trial-life] acceptance seed={} day={} splitDay={} population={} births={} moves={}",
                 seed, day, splitDay, population, births, moves);
         return true;
+    }
+
+    /** 河湖原址短测必须看逐日账，防止首日减员变相降低粮食需求。 */
+    void checkObservedCapital() {
+        var history = cities.get(capital);
+        for (long date = 1; date <= Math.min(day, FOOD_WINDOW); date++) {
+            var reading = history.get(date);
+            TrialLifeGameTest.check(reading != null && reading.ledger() != null, "缺首都日账，日 " + date);
+            var causes = reading.ledger().causes();
+            TrialLifeGameTest.check(!causes.contains(CityTrend.Cause.RESIDENT_DEATH)
+                    && !causes.contains(CityTrend.Cause.FAMINE), "首都近景减员或断粮，日 " + date + " " + causes);
+        }
+        if (day >= FOOD_WINDOW) {
+            TrialLifeGameTest.check(history.get((long) FOOD_WINDOW).houses() > 0, "首都近景第12日仍无完工住宅");
+        }
     }
 
     private void assessCity(int cityId, List<String> failures) {

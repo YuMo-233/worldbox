@@ -4,13 +4,14 @@
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
     <link rel="stylesheet" href="hud.css">
-    <title>试炼大厅</title>
+    <link rel="stylesheet" href="setup-map.css">
+    <title>准备大厅</title>
 </head>
 <body class="wb-body">
-<div id="trial" class="wb-diplo">
+<div id="trial" class="wb-diplo wb-trial">
     <div class="wb-row wb-letter-head">
-        <div class="wb-title">试炼大厅</div>
-        <div class="wb-letter-keys">Esc 关闭 · J 重开</div>
+        <div class="wb-title">准备大厅</div>
+        <div class="wb-letter-keys" id="lobby-keys"></div>
         <button id="close" class="wb-btn">关闭</button>
     </div>
     <div class="wb-setup-stats">
@@ -18,6 +19,7 @@
         <span class="wb-setup-stat" id="count"></span>
         <span class="wb-setup-stat" id="progress"></span>
     </div>
+    <div class="wb-trial-seats" id="seats" aria-live="polite"></div>
     <div class="wb-hint" id="message"></div>
     <div class="wb-diplo-body">
         <div class="wb-diplo-body" id="identities">

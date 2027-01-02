@@ -1,11 +1,13 @@
 package com.yumo233.worldbox.sim.internal;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityTrend.Cause;
+import com.yumo233.worldbox.sim.CivicFood;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -33,7 +35,7 @@ final class DayLedger {
     void settleCities() {
         if (sim.usesPhysicalFood()) {
             RefugeMigration.advance(sim);
-            RefugeMigration.settleInTransit(sim);
+            settleRefugeRations();
         }
         List<Harvest> harvests = new ArrayList<>(state.cities.size());
         for (City city : state.cities.values()) {
@@ -41,8 +43,11 @@ final class DayLedger {
             if (sim.usesPhysicalFood()) TrialHousing.observe(sim, city);
             harvests.add(harvest(city));
         }
-        GrainRelief.distribute(harvests);
+        GrainRelief.distribute(harvests, sim.usesPhysicalFood());
         if (sim.usesPhysicalFood()) {
+            state.diplomacy.sendEmergencyRelief(sim, state.diplomacy.memory());
+            // 援粮已抵达并先填口粮欠额。把能实际发放的份额落实到日结时的名册。
+            for (Harvest harvest : harvests) distributeRations(harvest);
             RefugeMigration.depart(sim, harvests);
             for (Harvest harvest : harvests) {
                 int id = harvest.city().id;
@@ -61,6 +66,7 @@ final class DayLedger {
 
     void updateCityDaily(City city) {
         Harvest harvest = harvest(city);
+        if (sim.usesPhysicalFood()) distributeRations(harvest);
         growPopulation(harvest);
         settle(harvest, 0);
     }
@@ -92,8 +98,7 @@ final class DayLedger {
         int produced = physical ? (credited ? delivery.crops() + delivery.game() : 0)
                 : (int) Math.floor(city.population * perCapita);
         // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
-        int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
-                * SimRules.foodConsumptionMultiplier(city.policy));
+        int consumed = CivicFood.dailyNeed(city);
         // 负粮只记录上一次日结未供足的量，不是下一天要偿还的库存。
         // 用 long 累加，避免旧存档的库存接近 int 上限时溢出。
         long foodAfter = (long) Math.max(0, city.food) + (physical ? 0 : produced) - consumed;
@@ -109,9 +114,29 @@ final class DayLedger {
                 (long) produced - consumed, city.population, resources);
     }
 
+    private void distributeRations(Harvest harvest) {
+        var residents = state.residentsByCity.getOrDefault(harvest.city().id, List.of());
+        ResidentRations.distribute(residents, state.day, CivicFood.dailyNeed(harvest.city()), harvest.city().food,
+                sim.nearby()::hasResident);
+    }
+
+    private void settleRefugeRations() {
+        if (sim.speed() <= 0) return;
+        Map<Integer, Integer> carriedMeals = new LinkedHashMap<>();
+        for (var journey : sim.life().refuges().values()) {
+            City city = sim.city(journey.cityId());
+            if (city == null || city.polityId != journey.polityId() || sim.rosterSize(city.id) == 0) continue;
+            carriedMeals.put(city.id, Math.min(Math.max(0, city.food), CivicFood.dailyNeed(city)));
+        }
+        RefugeMigration.settleInTransit(sim);
+        // 粮随避难队携带。队员在途中开包领粮，不必回原城仓位。
+        carriedMeals.forEach((city, paid) -> ResidentRations.distribute(
+                state.residentsByCity.getOrDefault(city, List.of()), state.day, paid, 0, id -> false));
+    }
+
     private void growPopulation(Harvest harvest) {
         City city = harvest.city();
-        if (city.food != harvest.localFood()) state.cityTrends.cause(city, Cause.GRAIN_RELIEF);
+        if (city.food > harvest.localFood()) state.cityTrends.cause(city, Cause.GRAIN_RELIEF);
 
         // --- 人口：logistic 增长，承载上限按地形肥力算
         int capacity = SimRules.capacityFor(harvest.fertility());

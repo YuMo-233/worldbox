@@ -8,6 +8,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -24,23 +25,16 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
-/**
- * Item 431 原版实体接入（凋零 / 末影龙）：从 Item 430 复现测试带过来的判据。
- *
- * <p>判据原文不改松：凋零在居民旁跑 200 tick，名册人数必须掉；召唤末影龙后服务端必须活着。</p>
- */
+/** 原版敌对生物只经在场实体接敌。 */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public class Item431VanillaEntitiesGameTest {
 
     private static final int SPOT_STEP = 8;
 
-    /**
-     * 431：召唤凋零到居民城旁边，推进游戏时间。原版凋零若真在打居民，名册人数该掉、
-     * 或至少留下死亡/事件记录；模拟层对原版威胁一无所知的话，这条会红在「一个人都没少」。
-     */
+    /** 强载凋零与名册居民所在区块，确认离开近景的居民不会凭空死亡。 */
     @GameTest(template = "empty", timeoutTicks = 2000, batch = "item430_wither")
-    public static void wither_near_residents_should_produce_feedback(GameTestHelper helper) {
+    public static void wither_cannot_kill_residents_without_bodies(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
@@ -53,29 +47,40 @@ public class Item431VanillaEntitiesGameTest {
         sim.setSpeed(0);
         int before = sim.residentCount();
         List<SimControl.ResidentPin> pins = sim.boardResidentPins(20, 50);
-        GameTestSupport.check(!pins.isEmpty(), "城里一个居民都没有，测不了凋零反馈");
-        SimControl.ResidentPin pin = pins.get(0);
+        GameTestSupport.check(!pins.isEmpty(), "缺少用于验证的名册居民");
+        SimControl.ResidentPin pin = pins.getFirst();
+        var person = sim.resident(pin.residentId());
         ChunkPos[] forcedChunks = forcePinChunks(sandbox, pin);
+        var wither = EntityType.WITHER.create(sandbox);
+        GameTestSupport.check(wither != null, "凋零创建失败");
+        wither.setNoAi(true);
+        wither.setNoGravity(true);
+        wither.setPos(pin.x(), surfaceY(sandbox, pin.x(), pin.z()) + 2, pin.z());
+        GameTestSupport.check(sandbox.addFreshEntity(wither), "凋零进场失败");
+        // 高空玩家使原版实体区块运行，但不进入居民真身观察范围。
+        var watcher = new net.neoforged.neoforge.common.util.FakePlayer(sandbox,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "WitherWatch"));
+        watcher.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        watcher.setNoGravity(true);
+        watcher.moveTo(pin.x(), SandboxParams.get().seaLevel() + 280.0, pin.z(), 0, 0);
+        sandbox.addNewPlayer(watcher);
 
-        String summon = GameTestSupport.run(server, fakeSource(sandbox, server),
-                "summon minecraft:wither " + Math.round(pin.x()) + " " + (surfaceY(sandbox, pin.x(), pin.z()) + 2) + " " + Math.round(pin.z()));
-        GameTestSupport.logLine("凋零-召唤", summon);
-        GameTestSupport.check(summon.contains("Summoned new"), "凋零没召出来：" + summon);
-
-        helper.runAfterDelay(200, () -> {
+        helper.runAfterDelay(600, () -> {
             try {
-                int after = sim.residentCount();
-                GameTestSupport.logLine("凋零-结果", "居民 " + before + " -> " + after);
-                GameTestSupport.check(after < before,
-                        "凋零在居民旁跑了 200 tick，居民一个没少（" + before + " -> " + after + "）——原版威胁没进模拟，431 要求的「凋零打居民有正常反馈」不成立");
-                cleanup(server);
-                helper.succeed();
-            } catch (AssertionError error) {
-                cleanup(server);
-                helper.fail("凋零打居民没有反馈：" + error.getMessage());
+                helper.assertTrue(!SandboxParams.get().nearEntities(watcher.getEyeY()), "高空观察者不能激活居民");
+                helper.assertTrue(wither.isAlive() && wither.tickCount > 0, "凋零没有在原地真实推进，存活=" + wither.isAlive()
+                        + " 年龄=" + wither.tickCount + " 激活=" + sandbox.isPositionEntityTicking(wither.blockPosition())
+                        + " 区段=" + sandbox.isNaturalSpawningAllowed(wither.blockPosition()));
+                GameTestSupport.check(sim.nearby().residentEntityId(pin.residentId()) == 0, "场景错误生成了居民真身");
+                GameTestSupport.check(sim.resident(pin.residentId()) == person && sim.residentCount() == before,
+                        "在附近加载凋零不能移除没有真身的名册居民");
             } finally {
+                wither.discard();
+                sandbox.removePlayerImmediately(watcher, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
                 unforceChunks(sandbox, forcedChunks);
+                cleanup(server);
             }
+            helper.succeed();
         });
     }
 
@@ -139,10 +144,7 @@ public class Item431VanillaEntitiesGameTest {
     }
 
     /**
-     * 沙盘 GameTest 没有玩家：召唤出来的凋零一旦离开召唤它的那一小段区块，
-     * 原版区块流式加载会把它从 {@code getAllEntities} 里摘掉，服务根本看不到它。
-     * 这里把凋零落点周围 3×3 区块强载住，等价于「玩家站在城边旁观」；
-     * 判据一个字不动，只把测试环境摆到跟实战一致。
+     * 先加载附近地形，再由高空观察者保持原版凋零运行，居民名册保持远景。
      */
     private static ChunkPos[] forcePinChunks(ServerLevel sandbox, SimControl.ResidentPin pin) {
         int centerX = Math.floorDiv((int) Math.floor(pin.x()), 16);
@@ -153,6 +155,7 @@ public class Item431VanillaEntitiesGameTest {
             for (int dx = -1; dx <= 1; dx++) {
                 ChunkPos chunk = new ChunkPos(centerX + dx, centerZ + dz);
                 sandbox.setChunkForced(chunk.x, chunk.z, true);
+                sandbox.getChunk(chunk.x, chunk.z);
                 chunks[index++] = chunk;
             }
         }

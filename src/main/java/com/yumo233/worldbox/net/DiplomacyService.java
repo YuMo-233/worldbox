@@ -8,6 +8,7 @@ import java.util.Map;
 import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.RealmCommandAccess;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.DiplomacyMail;
 import com.yumo233.worldbox.sim.MailStatus;
@@ -65,6 +66,10 @@ public final class DiplomacyService {
         }
         if (GameService.isTrial(server) && !GameService.trialCommander(player)) {
             return GameService.Outcome.fail("只有本局参战者可以处理外交");
+        }
+        if (GameService.isTrial(server) && (DiplomacyActionPayload.ACTION_SEND.equals(payload.action())
+                || DiplomacyActionPayload.ACTION_RESPOND.equals(payload.action())) && !RealmCommandAccess.canIssue(player)) {
+            return GameService.Outcome.fail("请在沙盘内退出旁观后再处理外交。");
         }
         int self = sim.playerPolityId(player.getUUID().toString());
         if (self == 0) {

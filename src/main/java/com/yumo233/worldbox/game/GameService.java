@@ -7,16 +7,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.build.CityBuildSavedData;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.god.DisasterService;
+import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.OnboardHintService;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SimSavedData;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
@@ -28,6 +34,7 @@ import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.net.SimSyncService;
 import com.yumo233.worldbox.net.TrialServer;
@@ -73,6 +80,16 @@ public final class GameService {
 
     /** 每台服务器一份状态。identity 语义跟 SimHost 保持一致。 */
     private static final Map<MinecraftServer, GameState> STATES = new IdentityHashMap<>();
+
+    private record PreviousRound(GameState state, SandboxParams params) {}
+
+    // 远景压缩也会查是否处于准备阶段。
+    private static final Map<MinecraftServer, PreviousRound> REPLACEMENTS = new ConcurrentHashMap<>();
+
+    /** 已有局时，准备阶段只在临时棋盘和模拟上操作。 */
+    public static boolean preparingReplacement(MinecraftServer server) {
+        return server != null && REPLACEMENTS.containsKey(server);
+    }
     private static final Map<MinecraftServer, Integer> SURVIVOR_ANNOUNCEMENTS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Integer> TIME_LIMIT_PAUSES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Integer> TIME_LIMIT_ANNOUNCEMENTS = new IdentityHashMap<>();
@@ -308,9 +325,9 @@ public final class GameService {
     public static boolean canShowPlacement(ServerPlayer player) {
         GameState state = state(player.getServer());
         if (state.phase() != GamePhase.PLACING) {
-            return !isCompetitive(state);
+            return developmentOpening(player.getServer()) && !isCompetitive(state);
         }
-        return state.participants().contains(player.getUUID().toString());
+        return !state.trial() && state.participants().contains(player.getUUID().toString());
     }
 
     /** 恢复选点时，从模拟存档里的 UUID 绑定取回已落点名单。 */
@@ -330,8 +347,8 @@ public final class GameService {
                 session.markPlaced(UUID.fromString(uuid));
             }
         }
-        if (session.placedCount() == 0 && !sim.polities().isEmpty()) {
-            // 模拟加载不到有效的空选点存档时会自动摆初始王国，正式对局仍要从空棋盘选。
+        if (developmentOpening(server) && session.placedCount() == 0 && !sim.polities().isEmpty()) {
+            // 只有开发环境在缺少空局存档时会自动摆初始王国。
             setupRoundBoard(server, state);
         }
         SetupSyncService.pushGrid(server);
@@ -339,44 +356,117 @@ public final class GameService {
 
     // ---------------------------------------------------------------- 阶段流转
 
-    public static Outcome start(MinecraftServer server) {
-        return start(server, null);
+    public static final String SELECT_PRESET = "请打开对局设置，选择预制地图后进入准备大厅";
+
+    public static boolean developmentOpening(MinecraftServer server) {
+        return server instanceof net.minecraft.gametest.framework.GameTestServer
+                || (Boolean.getBoolean("worldbox.development.opening")
+                    && !net.neoforged.fml.loading.FMLLoader.isProduction());
     }
 
-    static Outcome start(MinecraftServer server, UUID trialHost) {
+    public static Outcome start(MinecraftServer server) {
+        if (!developmentOpening(server)) return Outcome.fail(SELECT_PRESET);
+        return startRound(server, null, null);
+    }
+
+    static Outcome startTrial(MinecraftServer server, UUID trialHost, RealmMapPreset preset) {
+        if (preset == null && !developmentOpening(server)) return Outcome.fail(SELECT_PRESET);
+        return startRound(server, trialHost, preset);
+    }
+
+    private static boolean hasPreviousGame(MinecraftServer server, GameState state) {
+        SimSavedData saved = SimSavedData.get(server);
+        if (state.round() > 0 || !state.boardFolder().isEmpty() || saved.corrupt()
+                || hasPreviousProgress(saved.state())) {
+            return true;
+        }
+        SimControl active = SimHost.peek(server);
+        return active != null && hasPreviousProgress(active.currentState());
+    }
+
+    private static boolean hasUnrecoverableSimulation(MinecraftServer server) {
+        if (SimHost.hasRestoreFailure(server)) return true;
+        SimSavedData saved = SimSavedData.get(server);
+        return saved.corrupt() && !saved.hasState();
+    }
+
+    /** 未开局时落盘的空模拟可以继续选图，已有发展记录的存档必须保留。 */
+    public static boolean hasPreviousProgress(SimStateRecord saved) {
+        return saved != null && (saved.day > 0 || saved.playerPolityId > 0
+                || saved.nextCityId > 1 || saved.nextArmyId > 1 || saved.nextPolityId > 1
+                || !saved.cities.isEmpty() || !saved.polities.isEmpty() || !saved.armies.isEmpty()
+                || !saved.players.isEmpty() || saved.endingKind >= 0 || !saved.chronicle.isEmpty());
+    }
+
+    private static Outcome startRound(MinecraftServer server, UUID trialHost, RealmMapPreset preset) {
         GameState state = state(server);
         GamePhase phase = state.phase();
         if (phase == GamePhase.PLACING || phase == GamePhase.RUNNING) {
             return Outcome.fail("已经在局中（" + phase.describe() + "）");
         }
+        if (hasUnrecoverableSimulation(server)) {
+            return Outcome.fail("旧局模拟存档无法恢复。原档已保留，请恢复存档或在新建的 Minecraft 世界选地图");
+        }
+        if (preset != null && phase == GamePhase.IDLE && hasPreviousGame(server, state)) {
+            return Outcome.fail("这份存档已有沙盘进度，请继续旧局，或新建 Minecraft 世界后再选地图");
+        }
         if (SandboxLevels.level(server) == null) {
             return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
         }
 
-        // 第一次正式开局同样使用河湖棋盘。老维度即使种子相同，也需要换生成器。
-        boolean random = state.rules().worldSeed() == 0L || state.randomSeed() && state.rules().worldSeed() == state.roundSeed();
-        long seed = random ? freshSeed() : state.rules().worldSeed();
-        if (seed != SandboxLevels.builtSeed(server) || !SandboxLevels.hasRiverBoard(server)) {
+        boolean random = preset == null && (state.rules().worldSeed() == 0L
+                || state.randomSeed() && state.rules().worldSeed() == state.roundSeed());
+        long seed = preset != null ? preset.seed() : random ? freshSeed() : state.rules().worldSeed();
+        boolean replacement = trialHost != null && preset != null && phase == GamePhase.ENDED
+                && hasPreviousGame(server, state);
+        if (replacement) {
+            if (SculptService.pending(server) > 0) {
+                return Outcome.fail("上一局还有地形修改正在落地，完成后再换图");
+            }
+            if (SimHost.get(server) == null || SimHost.saveNowIfLoaded(server) < 0) {
+                return Outcome.fail("上一局尚无法保存，暂时不能更换棋盘");
+            }
+        }
+        // 每次确认新局都打开独立棋盘，固定地图也不继承上局的方块。
+        if (preset != null || seed != SandboxLevels.builtSeed(server) || !SandboxLevels.hasRiverBoard(server)) {
             if (recallFromOverview(server) < 0) {
                 return Outcome.fail("还有玩家未离开旧沙盘，换图已取消，请稍后重试");
             }
-            SandboxLevels.Result rebuilt = SandboxLevels.rebuild(server, seed);
+            SandboxParams previous = SandboxParams.get();
+            if (replacement) {
+                REPLACEMENTS.put(server, new PreviousRound(state, previous));
+                CityBuildSavedData.beginPreview(server);
+            }
+            if (preset != null) SandboxParams.set(new SandboxParams(preset.size()));
+            SandboxLevels.Result rebuilt = replacement
+                    ? SandboxLevels.previewBoard(server, seed, previous.chunksPerSide())
+                    : SandboxLevels.rebuild(server, seed);
             if (!rebuilt.ok()) {
+                SandboxParams.set(previous);
+                if (replacement) {
+                    REPLACEMENTS.remove(server);
+                    CityBuildSavedData.discardPreview(server);
+                }
                 return Outcome.fail(rebuilt.message());
+            }
+            if (replacement) {
+                state = GameSavedData.get(server).previewState();
+                STATES.put(server, state);
             }
             // 仅比较种子和尺寸不能识别旧生成器。旧模拟的地形和危险探测仍指向已关闭的层。
             SimHost.reset(server);
         }
-        state.setRandomSeed(random);
-        if (random) state.rules().set(GameRules.Field.WORLD_SEED, Long.toString(seed));
-        state.setRoundSeed(seed);
-
-        // 2) 空局 + 暂停 + 进选点（复用第一批那套，别复制）
+        // 准备空盘后，再写本局的实际地图参数。
         SetupService.Outcome setup = setupRoundBoard(server, state, trialHost != null);
         if (!setup.ok()) {
+            restorePreviousRound(server);
             return Outcome.fail(setup.message());
         }
 
+        state.setRandomSeed(random);
+        if (random) state.rules().set(GameRules.Field.WORLD_SEED, Long.toString(seed));
+        state.setRoundSeed(seed);
+        state.setMapPreset(preset);
         state.setRound(state.round() + 1);
         state.setBoardSize(SandboxParams.get().size());
         state.setBoardFolder(SandboxLevels.boardFolder(server));
@@ -392,7 +482,7 @@ public final class GameService {
             snapshotParticipants(server, state);
         }
         pauseTime(server);
-        if (isCompetitive(state)) {
+        if (state.trial() || isCompetitive(state)) {
             SimHost.saveNowIfLoaded(server);
         }
         persist(server, state);
@@ -423,7 +513,30 @@ public final class GameService {
     }
 
     static void cancelTrial(MinecraftServer server) {
+        if (preparingReplacement(server)) {
+            if (restorePreviousRound(server)) {
+                broadcast(server, "报名已取消，已恢复上一局棋盘。");
+                SetupSyncService.pushGrid(server);
+                GameUiSyncService.pushNow(server);
+            }
+            return;
+        }
         finishRound(server, state(server), SimHost.get(server), "报名已取消。");
+    }
+
+    private static boolean restorePreviousRound(MinecraftServer server) {
+        PreviousRound previous = REPLACEMENTS.get(server);
+        if (previous == null || recallFromOverview(server) < 0) return false;
+        SandboxLevels.restorePreview(server);
+        SandboxParams.set(previous.params());
+        CityBuildSavedData.discardPreview(server);
+        STATES.put(server, previous.state());
+        REPLACEMENTS.remove(server);
+        SimHost.reset(server);
+        SimHost.get(server);
+        SetupSession.get(server).setCompetitiveRound(isCompetitive(previous.state()));
+        SetupSession.get(server).closePlacement();
+        return true;
     }
 
     public static Outcome end(MinecraftServer server) {
@@ -435,8 +548,9 @@ public final class GameService {
         if (phase == GamePhase.ENDED) {
             return Outcome.fail("对局已经结束了");
         }
-        if (state.trial() && TrialServer.active(server)) {
-            TrialServer.close(server);
+        if (state.trial() && phase == GamePhase.PLACING) {
+            if (TrialServer.active(server)) TrialServer.close(server);
+            else cancelTrial(server);
             return Outcome.ok("报名已取消");
         }
         finishRound(server, state, SimHost.get(server), "第 " + state.round() + " 局结束（时间已暂停）。");
@@ -475,10 +589,14 @@ public final class GameService {
      * 开下一局：按规则里的种子重建沙盘地形，清空王国，回到选点。
      */
     public static Outcome next(MinecraftServer server) {
+        if (!developmentOpening(server)) return Outcome.fail(SELECT_PRESET);
         GameState state = state(server);
         GamePhase phase = state.phase();
         if (phase == GamePhase.PLACING || phase == GamePhase.RUNNING) {
             return Outcome.fail("只有已结束的对局才能开下一局（当前 " + phase.describe() + "）");
+        }
+        if (hasUnrecoverableSimulation(server)) {
+            return Outcome.fail("旧局模拟存档无法恢复。原档已保留，请恢复存档或在新建的 Minecraft 世界选地图");
         }
         if (SandboxLevels.level(server) == null) {
             return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
@@ -503,6 +621,7 @@ public final class GameService {
             return Outcome.fail(setup.message());
         }
 
+        state.setMapPreset(null);
         state.setRound(state.round() + 1);
         state.setBoardSize(SandboxParams.get().size());
         state.setBoardFolder(SandboxLevels.boardFolder(server));
@@ -548,10 +667,11 @@ public final class GameService {
         return runRound(server);
     }
 
-    static Outcome launchTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants) {
+    static Outcome launchTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants,
+                               int aiNeighbors, List<TrialStarts.Start> aiSites) {
         GameState state = state(server);
         if (!state.trial() || state.phase() != GamePhase.PLACING) return Outcome.fail("报名已结束");
-        String error = SetupService.placeTrial(server, entrants);
+        String error = SetupService.placeTrial(server, entrants, aiNeighbors, aiSites);
         if (!error.isEmpty()) return Outcome.fail(error);
         state.setParticipants(entrants.stream().map(TrialLobby.Entrant::id).toList());
         SetupSession.get(server).setCompetitiveRound(isCompetitive(state));
@@ -592,7 +712,21 @@ public final class GameService {
         sim.setSpeed(state.rules().globalSpeed());
         DESTROYED_WATERMARK.put(server, sim.eventCount());
         SetupSession.get(server).markRunning();
-        if (isCompetitive(state)) {
+        if (preparingReplacement(server)) {
+            CityBuilder.saveLedgerNow(server);
+            if (!SimHost.publishReplacement(server)) {
+                sim.setSpeed(0);
+                if (TrialServer.active(server)) TrialServer.close(server);
+                else cancelTrial(server);
+                return Outcome.fail("新局未能保存，已取消开局");
+            }
+            CityBuildSavedData.publishPreview(server);
+            GameSavedData.get(server).publishReplacement(state);
+            DisasterService.finishReplacement(server);
+            SculptService.reset(server);
+            REPLACEMENTS.remove(server);
+            SandboxLevels.acceptPreview(server);
+        } else if (state.trial() || isCompetitive(state)) {
             SimHost.saveNowIfLoaded(server);
         }
         // 选点时的旁观/创造飞行的模式还回去，玩家落地正常开打。
@@ -732,6 +866,7 @@ public final class GameService {
         if (channel == PlacementChannels.Channel.GAME) {
             return placePlayer(player, x, z);
         }
+        if (!developmentOpening(server)) return Outcome.fail(SELECT_PRESET);
         SetupService.Outcome legacy = SetupService.placeTribe(player, x, z, name, state.rules().startPopulation());
         return new Outcome(legacy.ok(), legacy.message());
     }
@@ -954,20 +1089,28 @@ public final class GameService {
     @SubscribeEvent
     public static void onServerStarted(ServerStartedEvent event) {
         MinecraftServer server = event.getServer();
-        if (server instanceof net.minecraft.gametest.framework.GameTestServer || SandboxLevels.level(server) == null) return;
+        if (server instanceof net.minecraft.gametest.framework.GameTestServer) return;
         GameSavedData data = GameSavedData.get(server);
         if (!data.hasState()) return;
         GameState saved = data.state();
         int size = saved.boardSize();
-        if (saved.round() <= 0 || size != SandboxParams.clamp(size)) return;
+        // 早期存档的区块仍在数据包挂载的共享维度中。
+        if (saved.boardFolder().isEmpty()) {
+            if (saved.round() > 0 && size == SandboxParams.clamp(size)) {
+                SandboxParams.set(new SandboxParams(size));
+            }
+            if (saved.round() > 0 && saved.roundSeed() != 0L) {
+                SandboxLevels.syncGeneratorSeed(server, saved.roundSeed());
+            }
+            return;
+        }
+        if (saved.round() <= 0 || size != SandboxParams.clamp(size) || SandboxLevels.level(server) == null) {
+            throw new IllegalStateException("本局沙盘的回合、尺寸或维度无法恢复，已停止加载");
+        }
         SandboxParams.set(new SandboxParams(size));
         SandboxLevels.Result result = SandboxLevels.resumeBoard(server, saved.roundSeed(), saved.boardFolder());
         if (!result.ok()) {
             throw new IllegalStateException("无法恢复本局沙盘，停止加载以免覆盖旧局。" + result.message());
-        }
-        if (saved.boardFolder().isEmpty()) {
-            saved.setBoardFolder(SandboxLevels.boardFolder(server));
-            data.setState(saved);
         }
         LOGGER.info("[worldbox] 已恢复第 {} 局河湖，种子 {}，边长 {}", saved.round(), saved.roundSeed(), size);
     }
@@ -982,7 +1125,7 @@ public final class GameService {
                 level.getChunkSource().getLightEngine(), null, null));
     }
 
-    private static void applyTrialMode(ServerPlayer player) {
+    public static void applyTrialMode(ServerPlayer player) {
         GameType mode = trialCommander(player) ? GameType.CREATIVE : GameType.SPECTATOR;
         if (player.gameMode.getGameModeForPlayer() == mode) return;
         player.setGameMode(mode);
@@ -1043,6 +1186,13 @@ public final class GameService {
         GameRules.Field field = GameRules.Field.byKey(key);
         if (field == null) {
             return Outcome.fail("没有这个规则字段：" + key + "。可用字段：" + GameRules.Field.keys());
+        }
+        if (field.developmentOpeningOnly() && !developmentOpening(server)) {
+            return Outcome.fail(SELECT_PRESET);
+        }
+        if (state.trial() && state.phase() == GamePhase.PLACING
+                && (field == GameRules.Field.START_POPULATION || field == GameRules.Field.SETTLE_MIN_DISTANCE)) {
+            return Outcome.fail("准备大厅已生成起点，请取消报名后再修改开局人口或建城距离");
         }
         boolean nextSeed = field == GameRules.Field.WORLD_SEED && state.phase() == GamePhase.ENDED;
         if (field.mapLocked && state.phase().mapLocked() && !nextSeed) {
@@ -1109,6 +1259,10 @@ public final class GameService {
 
     /** 推进选点阶段，结算多人对局，检查旧模式的暂停与公告。 */
     public static void tick(MinecraftServer server) {
+        if (preparingReplacement(server) && !TrialServer.active(server)) {
+            cancelTrial(server);
+            return;
+        }
         GameState state = state(server);
         SimControl sim = SimHost.get(server);
         if (sim == null) {
@@ -1433,7 +1587,7 @@ public final class GameService {
     }
 
     private static void persist(MinecraftServer server, GameState state) {
-        GameSavedData.get(server).setState(state);
+        if (!preparingReplacement(server)) GameSavedData.get(server).setState(state);
     }
 
     private static void broadcast(MinecraftServer server, String message) {
@@ -1442,13 +1596,19 @@ public final class GameService {
 
     @SubscribeEvent
     public static void onStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
-        TrialServer.close(event.getServer());
+        MinecraftServer server = event.getServer();
+        TrialServer.close(server);
+        if (preparingReplacement(server)) restorePreviousRound(server);
     }
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         MinecraftServer server = event.getServer();
         STATES.remove(server);
+        if (REPLACEMENTS.remove(server) != null) {
+            CityBuilder.onLevelReplaced(server, true);
+            CityBuildSavedData.discardPreview(server);
+        }
         SURVIVOR_ANNOUNCEMENTS.remove(server);
         TIME_LIMIT_PAUSES.remove(server);
         TIME_LIMIT_ANNOUNCEMENTS.remove(server);

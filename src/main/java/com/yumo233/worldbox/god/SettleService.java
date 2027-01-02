@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.ColonyOrderResult;
@@ -68,6 +69,9 @@ public final class SettleService {
                 return fail("只能派自己王国的开拓队。");
             }
             return settleSim(sim, playerId, selfPolityId, x, z, name);
+        }
+        if (sim.polities().isEmpty() && !GameService.developmentOpening(server)) {
+            return fail(GameService.SELECT_PRESET);
         }
         return buildScene(server, sandbox, sim, x, z, name, polityId);
     }

@@ -85,8 +85,10 @@ enum PlayerGoals {
         if (siteQuestion(s) && !s.contains("城策")
                 && s.matches(".*(?:有没有|怎么|能不能|适合|该不该|能让|[?？吗]).*")) return ADVICE;
         if (!(wood || hunt || farm || mine || rescue)) {
-            if (holds || AdvisorTurn.mode(words) != AdvisorTurn.Mode.ACT || RealmDirective.hasTiming(words)) return null;
-            return PlayerDiplomacy.matches(words) ? DIPLOMACY : null;
+            var mode = AdvisorTurn.mode(words);
+            if (holds || mode == AdvisorTurn.Mode.PLAN || RealmDirective.hasTiming(words)) return null;
+            if (PlayerDiplomacy.makesEnvoyRequest(words)) return DIPLOMACY;
+            return mode == AdvisorTurn.Mode.ACT && PlayerDiplomacy.matches(words) ? DIPLOMACY : null;
         }
         if (holds || RealmDirective.hasTiming(words) || s.matches(".*(?:想问|只想了解|[第]?[零一二三四五六七八九十0-9]+天后|要等|等到|确认前|先别|等下|再说).*")) return null;
         if (rescue && !s.matches(".*(?:怎么救|如何救|能救|能不能救|可以救|救得了|有没有办法救).*")) return RELIEF;

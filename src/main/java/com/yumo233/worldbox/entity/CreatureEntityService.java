@@ -1,9 +1,14 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.server.MinecraftServer;
@@ -17,6 +22,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -41,7 +47,7 @@ public final class CreatureEntityService {
     static void tick(ServerLevel level) {
         SimControl sim = SimHost.peek(level.getServer());
         int cap = sim != null && sim.creatureRosterCap() == 0 ? 0 : Config.SIM_CREATURE_ENTITY_CAP.getAsInt();
-        List<SimControl.Point> centers = EntityActivation.centers(level);
+        List<SimControl.Point> centers = observationCenters(level);
         List<CreatureEntity> active = creaturesIn(level);
         if (cap <= 0 || centers.isEmpty()) {
             for (CreatureEntity entity : active) {
@@ -51,7 +57,26 @@ public final class CreatureEntityService {
         }
 
         double radius = Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt();
-        double keep = radius + EntityActivation.RECYCLE_MARGIN;
+        double encounterRadius = observationRadius();
+        double encounterKeep = encounterRadius + EntityActivation.RECYCLE_MARGIN;
+        Map<Integer, SimControl.CreatureSpotView> nearby = new HashMap<>();
+        Set<Integer> hunted = new HashSet<>();
+        Set<Integer> withinHunterReach = new HashSet<>();
+        if (sim != null) {
+            for (var spot : sim.activeCreatureSpots(centers, encounterKeep, sim.creatureCount())) {
+                nearby.put(spot.creature().id, spot);
+            }
+            for (var city : sim.cities()) {
+                var pursuit = sim.civic().huntPursuit(city.id);
+                if (pursuit != null && pursuit.owner() == city.polityId && !pursuit.recalled()) {
+                    markHunt(level, sim, pursuit.worker(), pursuit.prey(), hunted, withinHunterReach, nearby);
+                } else {
+                    var hunt = FoodOrder.activeHunt(city);
+                    if (hunt != null) markHunt(level, sim, hunt.worker(), hunt.prey(), hunted, withinHunterReach, nearby);
+                }
+            }
+        }
+        Set<Integer> priority = encounterParticipants(nearby.values(), hunted);
         // 旧存档的真身可能在区块重载时回来，按名册编号和稳定顺序去重。
         active.sort(Comparator.comparing(CreatureEntity::isDeadOrDying).thenComparing(CreatureEntity::getUUID));
         Set<Integer> ids = new HashSet<>();
@@ -61,7 +86,9 @@ public final class CreatureEntityService {
             if (sim != null && !entity.represents(source)) {
                 recycle(entity, "gone");
                 it.remove();
-            } else if (distanceSquared(centers, entity, source) > keep * keep) {
+            } else if (!withinHunterReach.contains(entity.getCreatureId()) && !inRange(distanceSquared(centers, entity, source),
+                    radius + EntityActivation.RECYCLE_MARGIN, encounterKeep,
+                    priority.contains(entity.getCreatureId()))) {
                 recycle(entity, "despawn");
                 it.remove();
             } else if (!ids.add(entity.getCreatureId())) {
@@ -69,70 +96,152 @@ public final class CreatureEntityService {
                 it.remove();
             }
         }
-        enforceCap(active, centers, cap, sim);
+        enforceCap(active, centers, cap, sim, priority);
         if (sim == null) {
             return;
         }
 
         EntityActivation activation = new EntityActivation(level, sim);
-        for (CreatureEntity entity : active) {
+        ids.clear();
+        for (var it = active.iterator(); it.hasNext();) {
+            CreatureEntity entity = it.next();
             Creature source = sim.creatureById(entity.getCreatureId());
-            entity.setStateName(source.state.name());
-            if (!entity.claim(sim, source)) recycle(entity, "duplicate");
+            if (source != null && entity.claim(sim, source)) {
+                ids.add(source.id);
+            } else {
+                recycle(entity, "duplicate");
+                it.remove();
+            }
         }
 
-        int budget = cap - active.size();
-        if (budget <= 0) {
-            return;
-        }
-        // 已在场、区块未载入、无安全落点的候选都不占生成名额。
-        List<SimControl.CreatureSpotView> targets = new ArrayList<>(
-                sim.activeCreatureSpots(centers, radius, sim.creatureCount()));
+        // 追猎和袭城可以替换最远的闲兽。没有安全落点的候选保留原来的在场名额。
+        Deque<CreatureEntity> replaceable = new ArrayDeque<>();
+        active.stream().filter(entity -> !priority.contains(entity.getCreatureId()))
+                .sorted(recycleOrder(centers, sim, priority)).forEach(replaceable::addLast);
+        List<SimControl.CreatureSpotView> encounters = new ArrayList<>();
+        List<SimControl.CreatureSpotView> ordinary = new ArrayList<>();
+        List<SimControl.CreatureSpotView> targets = new ArrayList<>(nearby.values());
         targets.sort(Comparator
                 .comparingDouble((SimControl.CreatureSpotView spot) -> EntityActivation.distanceSquared(centers, spot.x(), spot.z()))
                 .thenComparingInt(spot -> spot.creature().id));
-        targets.removeIf(spot -> ids.contains(spot.creature().id));
+        for (var spot : targets) {
+            int id = spot.creature().id;
+            boolean engaged = priority.contains(id);
+            if (!ids.contains(id) && (withinHunterReach.contains(id) || inRange(
+                    EntityActivation.distanceSquared(centers, spot.x(), spot.z()), radius, encounterRadius, engaged))) {
+                (engaged ? encounters : ordinary).add(spot);
+            }
+        }
+        int budget = spawnAvailable(level, sim, activation, encounters, ids, cap - active.size(), replaceable);
+        if (budget > 0) spawnAvailable(level, sim, activation, ordinary, ids, budget, new ArrayDeque<>());
+    }
+
+    private static void markHunt(ServerLevel level, SimControl sim, int workerId, int preyId, Set<Integer> hunted,
+            Set<Integer> withinHunterReach, Map<Integer, SimControl.CreatureSpotView> nearby) {
+        Creature prey = sim.creatureById(preyId);
+        if (prey == null || prey.isDead()) return;
+        hunted.add(preyId);
+        var hunter = CivicPresence.live(level, sim, sim.resident(workerId));
+        // 真身猎人不能改用远景伤害，猎物越过玩家观察边沿后仍可进入实体追击。
+        if (hunter != null && hunter.distanceToSqr(prey.x, hunter.getY(), prey.z)
+                <= ResidentWork.HUNT_SEARCH * ResidentWork.HUNT_SEARCH) {
+            withinHunterReach.add(preyId);
+            nearby.putIfAbsent(preyId, new SimControl.CreatureSpotView(prey, prey.x, prey.z));
+        }
+    }
+
+    static Set<Integer> encounterParticipants(Collection<SimControl.CreatureSpotView> nearby, Set<Integer> hunted) {
+        Set<Integer> priority = new HashSet<>(hunted);
+        for (var spot : nearby) {
+            Creature creature = spot.creature();
+            if (!creature.species.hostile()) continue;
+            if (creature.state == CreatureState.MARCH && creature.targetCityId > 0) {
+                priority.add(creature.id);
+            } else if (creature.state == CreatureState.HUNT
+                    && (creature.targetCityId > 0 || creature.targetCreatureId > 0)) {
+                priority.add(creature.id);
+                if (creature.targetCreatureId > 0) priority.add(creature.targetCreatureId);
+            }
+        }
+        return priority;
+    }
+
+    static boolean inRange(double distanceSquared, double radius, double encounterRadius, boolean engaged) {
+        double effectiveRadius = engaged ? encounterRadius : radius;
+        return distanceSquared <= effectiveRadius * effectiveRadius;
+    }
+
+    private static int spawnAvailable(ServerLevel level, SimControl sim, EntityActivation activation,
+            List<SimControl.CreatureSpotView> targets, Set<Integer> ids, int budget, Deque<CreatureEntity> replaceable) {
         // 先让这批动物各自回到原处。找不到落脚点的再侧移，避免挤走还没入场的邻居。
-        for (int start = 0; budget > 0 && start < targets.size();) {
-            int end = Math.min(start + budget, targets.size());
+        for (int start = 0; start < targets.size() && budget + replaceable.size() > 0;) {
+            int end = Math.min(start + budget + replaceable.size(), targets.size());
             for (int i = start; i < end; i++) {
                 var spot = targets.get(i);
                 if (Double.isFinite(sim.nearby().creatureFeet(spot.creature()))
                         && spawn(level, sim, activation, spot, true)) {
                     ids.add(spot.creature().id);
-                    budget--;
+                    budget = occupySlot(budget, replaceable);
                 }
             }
             for (int i = start; i < end; i++) {
                 var spot = targets.get(i);
-                if (!ids.contains(spot.creature().id) && spawn(level, sim, activation, spot, false)) budget--;
+                if (!ids.contains(spot.creature().id) && spawn(level, sim, activation, spot, false)) {
+                    ids.add(spot.creature().id);
+                    budget = occupySlot(budget, replaceable);
+                }
             }
             start = end;
         }
+        return budget;
+    }
+
+    private static int occupySlot(int budget, Deque<CreatureEntity> replaceable) {
+        if (budget > 0) return budget - 1;
+        recycle(replaceable.removeFirst(), "encounter");
+        return 0;
+    }
+
+    /** 供模拟层在生成名额不足时仍能判断玩家可见范围。 */
+    public static List<SimControl.Point> observationCenters(ServerLevel level) {
+        return EntityActivation.centers(level);
+    }
+
+    public static double observationRadius() {
+        return Math.max(Config.RESIDENT_ENTITY_RADIUS.getAsInt(), Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt());
+    }
+
+    public static void refreshObservation(ServerLevel level, SimControl sim) {
+        sim.creatures().setObservedPoints(observationCenters(level), observationRadius());
     }
 
     /** 超出上限时优先回收离所有沙盘玩家最远的真身。 */
     public static int enforceCap(ServerLevel level, int cap) {
-        return enforceCap(creaturesIn(level), EntityActivation.centers(level), cap, null);
+        return enforceCap(creaturesIn(level), EntityActivation.centers(level), cap, null, Set.of());
     }
 
-    private static int enforceCap(List<CreatureEntity> active, List<SimControl.Point> centers, int cap, SimControl sim) {
+    private static int enforceCap(List<CreatureEntity> active, List<SimControl.Point> centers, int cap, SimControl sim,
+            Set<Integer> priority) {
         int excess = active.size() - cap;
         if (cap < 0 || excess <= 0) {
             return 0;
         }
-        active.sort(Comparator
-                .comparingDouble((CreatureEntity entity) -> distanceSquared(centers, entity,
-                        sim == null ? null : sim.creatureById(entity.getCreatureId())))
-                .reversed()
-                .thenComparingInt(CreatureEntity::getCreatureId)
-                .thenComparing(CreatureEntity::getUUID));
+        active.sort(recycleOrder(centers, sim, priority));
         List<CreatureEntity> removed = active.subList(0, excess);
         for (CreatureEntity entity : removed) {
             recycle(entity, "cap");
         }
         removed.clear();
         return excess;
+    }
+
+    private static Comparator<CreatureEntity> recycleOrder(List<SimControl.Point> centers, SimControl sim,
+            Set<Integer> priority) {
+        Comparator<CreatureEntity> farthestFirst = Comparator.comparingDouble((CreatureEntity entity) ->
+                distanceSquared(centers, entity, sim == null ? null : sim.creatureById(entity.getCreatureId()))).reversed();
+        return Comparator.comparing((CreatureEntity entity) -> priority.contains(entity.getCreatureId()))
+                .thenComparing(farthestFirst).thenComparingInt(CreatureEntity::getCreatureId)
+                .thenComparing(CreatureEntity::getUUID);
     }
 
     public static List<CreatureEntity> creaturesIn(ServerLevel level) {

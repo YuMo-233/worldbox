@@ -316,7 +316,7 @@ final class AdvisorDispatch {
     private void checkRequest(Turn turn, FunctionIntent intent, AdvisorTurn.Mode mode) {
         String words = turn.words();
         if (CivicTarget.removedSelection(words)) {
-            throw new IllegalArgumentException("圈地功能已取消，请在地图上点一下地面，或拍下目标位置。这次没下令。");
+            throw new IllegalArgumentException("要按范围作业，请在地图上拖框并使用玩家工具。要用军师下令，请点一个地块或附上目标照片。");
         }
         if (turn.photos().isEmpty() && CivicOrders.mentionsPhoto(words)
                 && (words.matches(".*(?:这张|那张|图上|图里|图中|照片里|照片中|照片上|拍的|截图里).*")

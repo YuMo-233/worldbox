@@ -1540,6 +1540,26 @@ body.form-hidden #selpanel {
     opacity: 0.35;
 }
 
+/* 工具库和固定格同屏。小窗口保留图案、两字名称与相同顺序。 */
+.wb-god-detail .wb-god-bar { justify-content: center; padding: 4px; gap: 3px; border-top: 1px solid var(--wb-color-bg-base); }
+.wb-god-detail .wb-god-slot { width: 30px; height: 30px; }
+.wb-god .wb-god-slot .wb-god-ico { width: 24px; height: 24px; }
+.wb-god .wb-god-slot-empty { background-color: var(--wb-color-bg-base); border-color: var(--wb-color-text-tertiary); }
+.wb-god-carry { position: fixed; width: 28px; height: 28px; pointer-events: none; z-index: 98; }
+.wb-god-carry.wb-hidden { display: none; }
+.wb-dual-tools .wb-god-main { height: 164px; }
+.wb-player-tools .wb-player-cell { width: 33px; height: 61px; gap: 3px; font-size: var(--wb-font-body); }
+.wb-player-tools .wb-player-cell .wb-god-ico { width: 28px; height: 28px; }
+.wb-player-tools.wb-god-narrow .wb-god-grid { width: 126px; }
+.wb-player-tools.wb-god-narrow .wb-player-cell { width: 30px; }
+.wb-dual-tools.wb-god-roomy .wb-god-main { height: 192px; }
+.wb-dual-tools.wb-god-roomy .wb-god-cat { height: 26px; }
+.wb-player-tools.wb-god-roomy .wb-player-cell { width: 61px; height: 84px; gap: 4px; font-size: var(--wb-font-key); }
+.wb-player-tools.wb-god-roomy .wb-player-cell .wb-god-ico { width: 38px; height: 38px; }
+.wb-god-roomy .wb-god-bar { gap: 6px; padding: 6px; }
+.wb-god-roomy .wb-god-slot { width: 36px; height: 36px; }
+.wb-god-roomy .wb-god-slot .wb-god-ico { width: 28px; height: 28px; }
+
 /* 悬停名：贴在鼠标所在能力格的上方，面板 / 快捷栏同一套底色与边。
    坐标由 GodPanel 每 tick 写内联 left/top（fixed = 视口坐标，不跟 #god 的偏移叠加）。 */
 .wb-god-tip {

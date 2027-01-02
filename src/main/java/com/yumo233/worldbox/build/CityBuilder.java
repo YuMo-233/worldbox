@@ -1292,7 +1292,8 @@ public final class CityBuilder {
             CityLayout.Placement placement = center.placements().get(key);
             int x = BlockPos.getX(key);
             int z = BlockPos.getZ(key);
-            boolean landingColumn = x == city.x && (z == entrance || z == city.z);
+            // 正式首都要在生成居民之前铺完城心广场，避免居民落在仍要填高的低洼地里。
+            boolean landingColumn = trial || x == city.x && (z == entrance || z == city.z);
             if (landingColumn && placement.groundwork()
                     && (placement.stage() == Stage.PLATFORM || placement.stage() == Stage.CAMPFIRE)) {
                 landing.add(key);
@@ -1905,6 +1906,7 @@ public final class CityBuilder {
         // 一个都没铺成时（多半是周围区块还没上来）连续空转没意义，扫完这么多次就收手，下一 tick 再来。
         int maxInspected = Math.max(64, budget * 4);
         List<Change> deferred = null;
+        Set<Long> occupiedColumns = null;
         Set<Long> requested = null;
         int requests = 0;
         boolean noObservers = mode == BuildMode.TICK && level.players().isEmpty();
@@ -1968,6 +1970,11 @@ public final class CityBuilder {
             // 光更新也会顺着边界往邻块传播，邻块没生成同样会在 setBlock 里同步生成，所以邻块要一起看。
             int x = BlockPos.getX(change.pos);
             int z = BlockPos.getZ(change.pos);
+            long column = columnKeyOf(x, z);
+            if (change.addition && occupiedColumns != null && occupiedColumns.contains(column)) {
+                deferred.add(change);
+                continue;
+            }
             CityLayout.FarmSlot field = change.stage == Stage.FARM ? rec.farmAt(x, z) : null;
             BlockPos source = field == null ? null : field.waterSource();
             boolean awaitingWaterChunk = source != null
@@ -2030,6 +2037,15 @@ public final class CityBuilder {
                     state.growthDirty = true;
                     continue;
                 }
+                var clearance = CityResidentClearance.plan(level, pos, change.state, change.groundwork);
+                if (clearance == null) {
+                    // 只缓建占人的这一列。该列仍按原顺序铺，别先盖上面的方块。
+                    if (occupiedColumns == null) occupiedColumns = new HashSet<>();
+                    if (deferred == null) deferred = new ArrayList<>();
+                    occupiedColumns.add(column);
+                    deferred.add(change);
+                    continue;
+                }
                 boolean visible = mode == BuildMode.TICK && !change.groundwork && !(rec.trial && noObservers);
                 int house = visible && change.stage == Stage.HOUSE
                         ? rec.plan.placements().get(change.pos).structure() : -1;
@@ -2052,6 +2068,7 @@ public final class CityBuilder {
                     noteFailure(state, pos, change.state, true);
                     continue;
                 }
+                clearance.afterPlacement();
                 if (first) rec.paidStages |= 1 << stage.ordinal();
                 rec.original.putIfAbsent(change.pos, actual);
                 rec.putPlaced(change.pos, change.state);

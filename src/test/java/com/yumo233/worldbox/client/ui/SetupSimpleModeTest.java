@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
  * 简单档的两条硬契约（主人拍板，云端拍图前先用单测钉死）：
  *
  * <ol>
- *   <li>默认看到的六张卡里不许出现括号数字范围、不许出现数字输入框——玩家不是科学家，
+ *   <li>默认露出的规则卡里不许出现括号数字范围、不许出现数字输入框——玩家不是科学家，
  *       只点预设按钮。高级区可以有输入框，但它默认 {@code wb-hidden}，折叠着不算「看见」。</li>
  *   <li>每个预设按钮 id 都必须在 {@link SetupButtons#clickableIds()} 里有一模一样的名字——
  *       少一个就是「看得见点不动」，{@link SetupHitTest} 是真人鼠标与脚本点击共用的唯一判定。</li>
@@ -68,7 +68,9 @@ class SetupSimpleModeTest {
         while (matcher.find()) {
             pageIds.add(matcher.group(1));
         }
-        List<String> codeIds = SetupPresets.ids();
+        List<String> codeIds = SetupPresets.PRESETS.stream()
+                .filter(preset -> SetupButtons.isEditable(preset.fieldKey()))
+                .map(SetupPresets.Preset::id).toList();
         assertEquals(new LinkedHashSet<>(codeIds), pageIds,
                 "页面里的预设按钮 id 必须和 SetupPresets 完全一致（顺序无关，但一个不能多一个不能少）");
 
@@ -93,9 +95,10 @@ class SetupSimpleModeTest {
     }
 
     @Test
-    void simple_cards_cover_the_six_promised_fields() {
+    void simple_cards_cover_non_map_fields() {
         List<String> fields = new ArrayList<>();
         for (SetupPresets.Card card : SetupPresets.CARDS) {
+            if (!SetupButtons.isEditable(card.fieldKey())) continue;
             fields.add(card.fieldKey());
             assertFalse(card.title().isBlank(), "卡片标题不能空：" + card);
             assertFalse(card.note().isBlank(), "卡片说明不能空：" + card);
@@ -107,8 +110,6 @@ class SetupSimpleModeTest {
                         "预设按钮文字不许带数字范围（速度的 1x 除外）：" + preset.label());
             }
         }
-        assertEquals(List.of("worldSize", "startPopulation", "maxGameDays", "globalSpeed",
-                "wildAiPolities", "godToolsEnabled"), fields,
-                "简单档只露六张卡：世界大小/开局人口/这局打多久/游戏速度/野外部落/上帝工具");
+        assertEquals(List.of("startPopulation", "maxGameDays", "globalSpeed", "godToolsEnabled"), fields);
     }
 }

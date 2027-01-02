@@ -51,6 +51,9 @@ import com.yumo233.worldbox.sim.Stance;
 public final class SandboxSim implements SimView, SimControl {
     final SimConfig config;
     final SimState state = new SimState();
+    private final RealmDecisions realmDecisions = new RealmDecisions(this::isPlayerPolity,
+            id -> state.polities.containsKey(id) && !state.polities.get(id).cityIds.isEmpty());
+    public RealmDecisions realmDecisions() { return realmDecisions; }
     boolean trialFrontier;
     @FunctionalInterface public interface HomesteadCheck {
         boolean suitable(int x, int z, int population);
@@ -343,6 +346,17 @@ public final class SandboxSim implements SimView, SimControl {
         String blocked = missions.capacityBlocked(polityId);
         return blocked == null ? expansion.surveySite(polityId, x, z) : ColonySurvey.refused(blocked);
     }
+    @Override public ColonySurvey surveyColonyArea(int polityId, int cityId, int x1, int z1, int x2, int z2) {
+        String blocked = missions.capacityBlocked(polityId);
+        return blocked == null ? expansion.surveyArea(polityId, cityId, x1, z1, x2, z2) : ColonySurvey.refused(blocked);
+    }
+    @Override public ColonyOrderResult orderExactColony(int polityId, int cityId, int x, int z) {
+        String blocked = missions.capacityBlocked(polityId);
+        if (blocked != null) return ColonyOrderResult.refused(blocked);
+        ColonyOrderResult result = expansion.orderExactColony(polityId, cityId, x, z);
+        if (result.success()) missions.trackExpansion(polityId, result);
+        return result;
+    }
     @Override public ColonyOrderResult orderCityExpansion(int cityId) {
         City city = city(cityId);
         if (city == null) return ColonyOrderResult.refused("母城不存在");
@@ -427,6 +441,8 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.life.clear();
         this.state.cityTrends.clear();
         this.army.field.clear();
+        this.army.fronts.clear();
+        this.realmDecisions.reset();
         this.codec.resetToEmpty(this);
     }
     @Override
@@ -646,7 +662,7 @@ public final class SandboxSim implements SimView, SimControl {
     public boolean aiCanDeclareWarOnPlayer() { return this.state.aiCanDeclareWarOnPlayer; }
     public void setAiCanDeclareWarOnPlayer(boolean allowed) { this.state.aiCanDeclareWarOnPlayer = allowed; }
     public boolean canDeclareWar(int polityA, int polityB) { return this.state.diplomacy.canDeclareWar(this, polityA, polityB); }
-    public boolean declareWar(int polityA, int polityB) { if (!canDeclareWar(polityA, polityB)) { return false; } enterWar(polityA, polityB); return true; }
+    public boolean declareWar(int polityA, int polityB) { if (isPlayerPolity(polityA) || !canDeclareWar(polityA, polityB)) { return false; } enterWar(polityA, polityB); return true; }
     public boolean isInTruce(int polityA, int polityB) { return this.state.diplomacy.inTruce(polityA, polityB, this.state.day); }
     @Override public int truceDaysLeft(int polityA, int polityB) { long until = this.state.diplomacy.truceUntilDay(polityA, polityB); return until <= 0L ? 0 : (int) Math.max(0L, until - this.state.day); }
      void enterWar(int polityA, int polityB) { this.state.diplomacy.enterWar(this, polityA, polityB); }

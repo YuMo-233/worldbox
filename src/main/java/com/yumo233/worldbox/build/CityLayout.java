@@ -321,17 +321,8 @@ public final class CityLayout {
                                 int size, int seaLevel, TerrainHeight terrain, boolean physicalTrial) {
         Builder builder = new Builder(seed, id, x, z, clampTier(tier), population, size, seaLevel, terrain, physicalTrial);
         builder.planStreets(physicalTrial ? CityPlots.HOUSE_CAP[builder.tier] : 0);
-        if (physicalTrial) {
-            // 首田施工早于住宅预热，先保留完整布局的宅基地，避免桥头在重规划时移位。
-            for (var plot : builder.cityPlan.buildings()) {
-                for (int pz = plot.minZ(); pz < plot.minZ() + plot.size(); pz++) {
-                    for (int px = plot.minX(); px < plot.minX() + plot.size(); px++) {
-                        builder.houseCells.add(BlockPos.asLong(px, 0, pz));
-                    }
-                }
-            }
-        }
         builder.buildCenter(true);
+        if (physicalTrial) builder.reserveFarmLanes(2);
         builder.stage = Stage.FARM;
         builder.buildFarms(2);
         return new Center(builder.blocks, builder.placements, List.copyOf(
@@ -344,7 +335,36 @@ public final class CityLayout {
     }
 
     public static int starterFarmCapacity(long seed, int cityId, int x, int z, int tier, SandboxHeightmap map) {
-        TerrainHeight terrain = new TerrainHeight() {
+        Builder builder = new Builder(seed, cityId, x, z, clampTier(tier), 1, map.size(), map.seaLevel(), mapTerrain(map));
+        builder.planStreets(0);
+        return builder.farmSlots.stream().limit(2).mapToInt(FarmSlot::cropCapacity).sum();
+    }
+
+    public record TrialSite(int cropCapacity, int oneDayCropCapacity, int homePlots) {}
+
+    /** 首田与正式施工共用选田、宅地与道路计算，预览不向世界放置方块。 */
+    public static TrialSite trialSite(long seed, int cityId, int x, int z, int tier, int population,
+                                      int dayTicks, SandboxHeightmap map) {
+        Builder builder = new Builder(seed, cityId, x, z, clampTier(tier), population,
+                map.size(), map.seaLevel(), mapTerrain(map), true);
+        builder.planStreets(HOUSE_CAP[builder.tier]);
+        builder.reserveFarmLanes(2);
+        int accessible = 0;
+        int withinDay = 0;
+        for (var field : builder.farmSlots.stream().limit(2).toList()) {
+            var lane = builder.farmLanes.get(field);
+            if (lane == null) continue;
+            accessible += field.cropCapacity();
+            // 农路已计到广场。田内沿半圈田埂便能到达离入口最远的作业侧。
+            if (FarmLaneProfile.roundTripTicks(lane.distance(), field.width(), field.depth()) <= dayTicks) {
+                withinDay += field.cropCapacity();
+            }
+        }
+        return new TrialSite(accessible, withinDay, builder.usableTrialHomes());
+    }
+
+    private static TerrainHeight mapTerrain(SandboxHeightmap map) {
+        return new TerrainHeight() {
             @Override
             public int groundY(int x, int z) {
                 if (x < 0 || z < 0 || x >= map.size() || z >= map.size()) return map.seaLevel();
@@ -356,10 +376,6 @@ public final class CityLayout {
                 return soilColor(map.colorAt(x, z));
             }
         };
-        Builder builder = new Builder(seed, cityId, x, z, clampTier(tier), 1, map.size(), map.seaLevel(), terrain);
-        builder.planStreets(0);
-        return builder.cityPlan.farms().stream().limit(2)
-                .mapToInt(field -> (field.width() - 2) * (field.depth() - 3)).sum();
     }
 
     static boolean soilColor(int color) {
@@ -390,6 +406,9 @@ public final class CityLayout {
         final Set<Long> houseCells = new HashSet<>();
         final Set<Long> doorApproaches = new HashSet<>();
         final Set<Long> farmPassage = new HashSet<>();
+        final Set<Long> farmObstacles = new HashSet<>();
+        final Map<Long, LaneEnd> farmLaneFloors = new HashMap<>();
+        final Map<FarmSlot, FarmLane> farmLanes = new HashMap<>();
         final Set<Long> clipped = new HashSet<>();
         Platform platform;
        CityPlots.PlatformSpec platformSpec;
@@ -445,6 +464,7 @@ public final class CityLayout {
             // 规划按 HOUSE_CAP 填满，人口只决定多摆前几栋。
             planStreets(CityPlots.HOUSE_CAP[tier]);
             buildCenter(false);
+            if (physicalTrial) reserveFarmLanes(farmSlots.size());
             stage = Stage.ANNEX;
             structure++;
             buildTownHall();
@@ -459,7 +479,7 @@ public final class CityLayout {
             buildWalls();
             stage = Stage.FARM;
             buildFarms(cityPlan.farms().size());
-            buildFarmPaths();
+            if (!physicalTrial) buildFarmPaths();
             stage = Stage.ANNEX;
             buildAnnexes();
             if (extraFields > 0) buildExtraFarms(extraFields, previous, allowed);
@@ -1529,6 +1549,7 @@ public final class CityLayout {
                 if (field == null) field = findExtraFarm(index, occupied, allowed);
                 if (field == null) break;
                 farmSlots.add(field);
+                if (physicalTrial) reserveFarmLane(field);
                 buildFarm(field);
             }
         }
@@ -1697,95 +1718,158 @@ public final class CityLayout {
         }
 
         private record Approach(BlockPos point, int cost, int estimate) {}
+        private record LaneEnd(int floor, int distance) {}
+        private record FarmLane(List<BlockPos> cells, int[] floors, int distance) {}
 
-        /** 候选路径只看本城地表和规划。居民行走前还要逐格复核现场。 */
-        private List<BlockPos> farmRoute(int x, int z) {
-            var start = new BlockPos(x, 0, z);
-            var center = new BlockPos(cx, 0, cz);
+        /** 预留完整宅地和公共建筑，再从田边接到广场或已连通的农路。 */
+        private void reserveFarmLanes(int limit) {
+            for (var zone : cityPlan.zones()) {
+                if (zone.kind() == CityPlan.ZONE_PLAZA || zone.kind() == CityPlan.ZONE_FARM) continue;
+                for (int z = zone.minZ(); z <= zone.maxZ(); z++) {
+                    for (int x = zone.minX(); x <= zone.maxX(); x++) {
+                        farmObstacles.add(BlockPos.asLong(x, 0, z));
+                    }
+                }
+            }
+            int plazaFloor = trialPlazaFloor();
+            int half = plazaHalf(tier);
+            for (Direction side : Direction.Plane.HORIZONTAL) {
+                var pos = new BlockPos(cx, 0, cz).relative(side, half);
+                farmLaneFloors.put(pos.asLong(), new LaneEnd(plazaFloor, half));
+            }
+            for (int i = 0; i < Math.min(limit, farmSlots.size()); i++) reserveFarmLane(farmSlots.get(i));
+        }
+
+        private int trialPlazaFloor() {
+            CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel);
+            int half = plazaHalf(tier);
+            int top = MIN_Y;
+            for (int z = cz - half; z <= cz + half; z++) {
+                for (int x = cx - half; x <= cx + half; x++) {
+                    int delta = spec == null ? 0 : spec.deltaAt(x, z);
+                    top = Math.max(top, rawGround(x, z) + delta);
+                }
+            }
+            return Math.clamp(top, MIN_Y, MAX_Y - 8);
+        }
+
+        private int usableTrialHomes() {
+            int count = 0;
+            for (var home : cityPlan.buildings()) {
+                int low = MAX_Y;
+                int high = MIN_Y;
+                for (int z = home.minZ(); z <= home.maxZ(); z++) {
+                    for (int x = home.minX(); x <= home.maxX(); x++) {
+                        int y = inBoard(x, z) ? rawGround(x, z) : seaLevel;
+                        low = Math.min(low, y);
+                        high = Math.max(high, y);
+                    }
+                }
+                if (low > seaLevel && high - low <= CityPlots.PLATFORM_DELTA_CAP) count++;
+            }
+            return count;
+        }
+
+        private void reserveFarmLane(FarmSlot field) {
+            var route = farmRoute(field);
+            if (route.size() < 2) return;
+            LaneEnd end = farmLaneFloors.get(route.getLast().asLong());
+            int[] natural = route.stream().mapToInt(p -> Math.max(seaLevel, rawGround(p.getX(), p.getZ()) - 1)).toArray();
+            int[] floors = FarmLaneProfile.between(natural, field.cropY() - 1, end.floor());
+            if (floors.length == 0) return;
+            int distance = route.size() - 1 + end.distance();
+            farmLanes.put(field, new FarmLane(route, floors, distance));
+            for (int i = 1; i < route.size(); i++) {
+                BlockPos point = route.get(i);
+                farmLaneFloors.putIfAbsent(point.asLong(), new LaneEnd(floors[i], distance - i));
+                for (int y = floors[i]; y <= Math.max(floors[i] + 3, rawGround(point.getX(), point.getZ()) - 1); y++) {
+                    farmPassage.add(BlockPos.asLong(point.getX(), y, point.getZ()));
+                }
+            }
+        }
+
+        private List<BlockPos> farmRoute(FarmSlot field) {
+            int mx = field.minX() + field.width() / 2;
+            int mz = field.minZ() + field.depth() / 2;
+            List<BlockPos> entries = List.of(new BlockPos(mx, 0, field.minZ()), new BlockPos(mx, 0, field.maxZ()),
+                    new BlockPos(field.minX(), 0, mz - 1), new BlockPos(field.maxX(), 0, mz + 1));
             var frontier = new java.util.PriorityQueue<Approach>(java.util.Comparator
-                    .comparingInt(Approach::estimate).thenComparingInt(a -> a.point().distManhattan(center))
-                    .thenComparingLong(a -> a.point().asLong()));
+                    .comparingInt(Approach::estimate).thenComparingLong(a -> a.point().asLong()));
             Map<BlockPos, Integer> costs = new HashMap<>();
             Map<BlockPos, BlockPos> previous = new HashMap<>();
-            frontier.add(new Approach(start, 0, start.distManhattan(center)));
-            costs.put(start, 0);
-            int radius = Math.max(Math.abs(x - cx), Math.abs(z - cz)) + 6;
-            for (int i = 0; i < 8192 && !frontier.isEmpty(); i++) {
+            int radius = 0;
+            for (var entry : entries) {
+                frontier.add(new Approach(entry, 0, distanceToPlaza(entry)));
+                costs.put(entry, 0);
+                radius = Math.max(radius, chebyshev(entry.getX(), entry.getZ()));
+            }
+            radius += 8;
+            Set<Long> wallCells = new HashSet<>();
+            for (var cell : cityPlan.wallLoop()) wallCells.add(BlockPos.asLong(cell.x(), 0, cell.z()));
+            int half = plazaHalf(tier);
+            for (int i = 0; i < 4096 && !frontier.isEmpty(); i++) {
                 var node = frontier.remove();
-                var p = node.point();
-                if (node.cost() != costs.get(p)) continue;
-                if (Math.max(Math.abs(p.getX() - cx), Math.abs(p.getZ() - cz)) <= plazaHalf(tier) + 1) {
+                var point = node.point();
+                if (node.cost() != costs.get(point)) continue;
+                if (farmLaneFloors.containsKey(point.asLong())) {
                     var path = new ArrayList<BlockPos>();
-                    for (BlockPos step = p; step != null; step = previous.get(step)) path.add(step);
+                    for (var step = point; step != null; step = previous.get(step)) path.add(step);
                     return path.reversed();
                 }
                 for (Direction side : Direction.Plane.HORIZONTAL) {
-                    var next = p.relative(side);
-                    int nx = next.getX(), nz = next.getZ();
-                    if (Math.max(Math.abs(nx - cx), Math.abs(nz - cz)) > radius || !inBoard(nx, nz)
-                            || isBoardEdge(nx, nz) || houseCells.contains(next.asLong()) || isFarmColumn(nx, nz)) continue;
-                    int cost = node.cost() + (rawGround(nx, nz) < seaLevel ? 2 : 1);
+                    var next = point.relative(side);
+                    int nx = next.getX();
+                    int nz = next.getZ();
+                    int range = chebyshev(nx, nz);
+                    boolean end = farmLaneFloors.containsKey(next.asLong());
+                    if (range > radius || !inBoard(nx, nz) || isBoardEdge(nx, nz) || isFarmColumn(nx, nz)
+                            || !end && (range <= half || farmObstacles.contains(next.asLong()))) continue;
+                    int raw = rawGround(nx, nz);
+                    int slope = Math.abs(raw - rawGround(point.getX(), point.getZ()));
+                    boolean wall = wallCells.contains(next.asLong());
+                    boolean gate = Math.abs(nx - cx) <= 1 || Math.abs(nz - cz) <= 1;
+                    int cost = node.cost() + 1 + Math.min(6, Math.max(0, slope - 1))
+                            + (raw < seaLevel ? 2 : 0) + (wall && !gate ? 12 : 0);
                     if (cost >= costs.getOrDefault(next, Integer.MAX_VALUE)) continue;
                     costs.put(next, cost);
-                    previous.put(next, p);
-                    frontier.add(new Approach(next, cost, cost + next.distManhattan(center)));
+                    previous.put(next, point);
+                    frontier.add(new Approach(next, cost, cost + distanceToPlaza(next)));
                 }
             }
             return List.of();
         }
 
-        /** 把田埂接到同岸的地面。跨水处铺窄木桥，水源留在桥下。 */
-        private void farmApproach(FarmSlot field) {
-            int mx = field.minX() + field.width() / 2;
-            int mz = field.minZ() + field.depth() / 2;
-            boolean alongX = Math.abs(cx - mx) >= Math.abs(cz - mz);
-            int dx = alongX ? Integer.compare(cx, mx) : 0;
-            int dz = alongX ? 0 : Integer.compare(cz, mz);
-            int x = alongX ? (dx > 0 ? field.maxX() : field.minX()) : Math.clamp(cx, field.minX() + 1, field.maxX() - 1);
-            int z = alongX ? Math.clamp(cz, field.minZ() + 1, field.maxZ() - 1) : (dz > 0 ? field.maxZ() : field.minZ());
-            if (alongX && z == mz) z--;
-            var crossing = farmRoute(x, z);
-            if (crossing.size() < 2) return;
-            int[] path = new int[crossing.size()];
-            path[0] = field.cropY() - 1;
-            for (int i = 1; i < path.length; i++) {
-                BlockPos pos = crossing.get(i);
-                path[i] = Math.max(seaLevel, rawGround(pos.getX(), pos.getZ()) - 1);
-            }
-            // 田埂与河岸间每步最多抬高一格，避开已规划的房屋。
-            for (int i = path.length - 2; i > 0; i--) path[i] = Math.max(path[i], path[i + 1] - 1);
-            for (int i = 1; i < path.length; i++) {
-                int px = crossing.get(i).getX(), pz = crossing.get(i).getZ();
-                path[i] = Math.max(path[i], path[i - 1] - 1);
-                int raw = rawGround(px, pz);
-                if (path[i] < raw) continue;
-                int y = path[i];
-                var previous = placements.get(BlockPos.asLong(px, y, pz));
-                if (previous != null && previous.stage() == Stage.HOUSE) continue;
-                if (raw < seaLevel) {
-                    // 首田施工早于城墙与附建。预留桥面和净空，不能因一张未开工的图纸拆断农路。
-                    for (int h = 0; h <= 2; h++) {
-                        long key = BlockPos.asLong(px, y + h, pz);
-                        farmPassage.add(key);
-                        blocks.remove(key);
-                        placements.remove(key);
+        private int distanceToPlaza(BlockPos pos) {
+            return Math.max(0, Math.abs(pos.getX() - cx) + Math.abs(pos.getZ() - cz) - plazaHalf(tier));
+        }
+
+        private void buildFarmLane(FarmSlot field) {
+            FarmLane lane = farmLanes.get(field);
+            if (lane == null) return;
+            for (int i = 1; i < lane.cells().size(); i++) {
+                var p = lane.cells().get(i);
+                int x = p.getX();
+                int z = p.getZ();
+                int floor = lane.floors()[i];
+                int raw = rawGround(x, z);
+                if (i == lane.cells().size() - 1) {
+                    if (chebyshev(x, z) == plazaHalf(tier)) {
+                        for (int y = floor + 1; y <= Math.max(floor + 3, raw - 1); y++) clear(x, y, z);
                     }
-                    put(px, y, pz, OAK_PLANKS);
-                    if (i % 5 == 0) {
-                        if (field.waterSource().getX() != px || field.waterSource().getZ() != pz) {
-                            for (int by = raw; by < y; by++) put(px, by, pz, OAK_LOG, true);
-                        }
-                    }
-                } else {
-                    for (int by = raw; by < y; by++) put(px, by, pz, foundationState(), true);
-                    put(px, y, pz, DIRT_PATH);
+                    continue;
                 }
+                boolean wet = raw < seaLevel;
+                if (!wet || i % 5 == 0) {
+                    for (int y = raw; y < floor; y++) put(x, y, z, wet ? OAK_LOG : foundationState(), true);
+                }
+                put(x, floor, z, wet ? OAK_PLANKS : CityMaterial.of(tier).road(), true);
+                for (int y = floor + 1; y <= Math.max(floor + 3, raw - 1); y++) clear(x, y, z);
             }
         }
 
         private void buildFarm(FarmSlot field) {
             structure++;
-            if (physicalTrial) farmApproach(field);
+            if (physicalTrial) buildFarmLane(field);
             int floor = field.cropY() - 1;
             int canal = field.minZ() + field.depth() / 2;
             for (int z = field.minZ(); z <= field.maxZ(); z++) {
@@ -1796,14 +1880,18 @@ public final class CityLayout {
                     boolean border = x == field.minX() || x == field.maxX() || z == field.minZ() || z == field.maxZ();
                     if (border) {
                         put(x, floor, z, DIRT_PATH);
-                        boolean corner = (x == field.minX() || x == field.maxX())
-                                && (z == field.minZ() || z == field.maxZ());
-                        if (physicalTrial ? corner : (x + z) % 3 == 0) put(x, floor + 1, z, OAK_FENCE);
+                        if (physicalTrial) {
+                            // 整圈田埂连通，居民可以绕开灌溉沟到对侧收割。
+                            for (int y = floor + 1; y <= floor + 3; y++) clear(x, y, z);
+                        } else if ((x + z) % 3 == 0) {
+                            put(x, floor + 1, z, OAK_FENCE);
+                        }
                     } else if (z == canal) {
                         put(x, floor, z, WATER);
                     } else {
                         put(x, floor, z, FARMLAND);
                         put(x, field.cropY(), z, WHEAT);
+                        if (physicalTrial) clear(x, field.cropY() + 1, z);
                     }
                 }
             }

@@ -12,7 +12,7 @@ import com.yumo233.worldbox.sim.SimRules;
 final class GrainRelief {
     private GrainRelief() {}
 
-    static void distribute(List<DayLedger.Harvest> harvests) {
+    static void distribute(List<DayLedger.Harvest> harvests, boolean physical) {
         if (harvests.size() < 2) {
             return;
         }
@@ -30,7 +30,8 @@ final class GrainRelief {
         List<Convoy> convoys = new ArrayList<>();
         for (var harvest : harvests) {
             City city = harvest.city();
-            if (harvest.foodBalance() < 0 || hasWallDamage(city)) {
+            // 试玩期收成可能隔几天才入仓。当天无收成时仍可调出仓内超过安全储备的部分。
+            if (hasWallDamage(city) || !physical && harvest.foodBalance() < 0) {
                 continue;
             }
             long spare = (long) city.food - (long) city.population * reserveDays(harvest);

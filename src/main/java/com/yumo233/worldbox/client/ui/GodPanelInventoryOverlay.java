@@ -66,7 +66,15 @@ public final class GodPanelInventoryOverlay {
         if (!drawn || !(event.getScreen() instanceof InventoryScreen) || event.getButton() != 0) {
             return;
         }
-        if (GodPanel.tap(event.getMouseX(), event.getMouseY())) {
+        if (GodPanel.pressTool(event.getMouseX(), event.getMouseY()) || GodPanel.tap(event.getMouseX(), event.getMouseY())) {
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onRelease(ScreenEvent.MouseButtonReleased.Pre event) {
+        if (event.getScreen() instanceof InventoryScreen && event.getButton() == 0
+                && GodPanel.releaseTool(event.getMouseX(), event.getMouseY())) {
             event.setCanceled(true);
         }
     }

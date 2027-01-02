@@ -361,10 +361,7 @@ final class CivicOrders {
                 book.manage(city).stopHunt = true;
                 yield accepted(FoodOrder.recall(sim, city));
             }
-            case HUNT -> {
-                book.manage(city).stopHunt = false;
-                yield accepted(FoodOrder.run(level, sim, city, "hunt"));
-            }
+            case HUNT -> accepted(FoodOrder.run(level, sim, city, "hunt"));
             case RELIEF -> CivicWork.requestFoodResult(level, sim, city, true);
             case EXPAND_FIELD -> blocked("扩建农田需要确认，未下令。");
             case FARM, HARVEST -> CivicWork.requestFarm(level, sim, city, site, part.action() == CivicIntent.Action.HARVEST);

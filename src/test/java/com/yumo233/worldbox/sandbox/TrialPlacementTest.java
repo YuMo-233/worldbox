@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.TrialLobby;
+import com.yumo233.worldbox.game.TrialStarts;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 
@@ -58,6 +59,58 @@ class TrialPlacementTest {
             assertTrue(session.hasPlaced(entrant.id()));
         }
         assertEquals(0, sim.speed());
+    }
+
+    @Test
+    void placesAiAfterHumansWithoutBindingOrReusingTheirFlag() {
+        var human = entrant(1, 16, 16);
+        var ai = new TrialStarts.Start("ai", 64, 16);
+        var sites = List.of(new TrialStarts.Start(human.start().id(), 16, 16),
+                new TrialStarts.Start("near-human", 35, 16),
+                new TrialStarts.Start("water", 48, 16), ai);
+        List<Integer> built = new ArrayList<>();
+
+        assertEquals("", SetupService.placeTrial(sim, session, List.of(human), 1, sites, 37,
+                (x, z) -> x == 48 ? SetupSites.Reason.WATER : SetupSites.Reason.OK, city -> {
+                    assertEquals(80, city.population);
+                    assertEquals(400, city.food);
+                    built.add(city.id);
+                }, id -> fail("成功批次不应撤回首都")));
+
+        assertEquals(List.of(1, 2), built);
+        assertEquals(List.of(new com.yumo233.worldbox.sim.SimStateRecord.PlayerRecord(human.id().toString(), 1)),
+                sim.currentState().players);
+        assertEquals(human.flagColor(), sim.polity(1).colorArgb);
+        assertEquals(TrialLobby.flagColors().get(1).intValue(), sim.polity(2).colorArgb);
+        assertEquals(ai.x(), sim.city(2).x);
+        assertEquals(ai.z(), sim.city(2).z);
+        assertEquals(1, session.placedCount());
+    }
+
+    @Test
+    void rejectsAiWithoutFreeSitesBeforeBuilding() {
+        var human = entrant(1, 16, 16);
+        String result = SetupService.placeTrial(sim, session, List.of(human), 2,
+                List.of(new TrialStarts.Start("ai", 64, 16)), 80, (x, z) -> SetupSites.Reason.OK,
+                city -> fail("剩余起点不足时不能落城"), id -> fail("校验失败无需撤回"));
+
+        assertTrue(result.contains("剩余起点"));
+        assertEmptyBoard();
+    }
+
+    @Test
+    void withdrawsBothHumanAndAiAfterAnAiConstructionFailure() {
+        var human = entrant(1, 16, 16);
+        List<Integer> withdrawn = new ArrayList<>();
+        String result = SetupService.placeTrial(sim, session, List.of(human), 1,
+                List.of(new TrialStarts.Start("ai", 64, 16)), 80, (x, z) -> SetupSites.Reason.OK, city -> {
+                    if (city.id == 2) throw new IllegalStateException("测试 AI 首都施工失败");
+                }, withdrawn::add);
+
+        assertTrue(result.contains("已撤回"));
+        assertEquals(List.of(2, 1), withdrawn);
+        assertTrue(sim.currentState().players.isEmpty());
+        assertEmptyBoard();
     }
 
     @Test

@@ -135,7 +135,7 @@ class AdvisorDispatchTest {
             game.dispatch.submit(game.turn(text, new CivicArea("POINT", 12, 35, 12, 35), List.of()));
             game.choose(civic("ore"));
             assertTrue(game.actions.isEmpty(), text);
-            assertTrue(game.rejections.getFirst().contains("圈地功能已取消"));
+            assertTrue(game.rejections.getFirst().contains("在地图上拖框并使用玩家工具"));
         }
         var game = new Game();
         game.submit("王城，先派人砍树，再派人挖矿");
@@ -323,7 +323,7 @@ class AdvisorDispatchTest {
 
     @Test void unavailableModelReportsTheGateWithoutInventingOrderConditions() {
         var game = new Game();
-        game.unavailable = "试玩模型未通过验收，未下令。可手动办事。";
+        game.unavailable = "试玩模型未通过验收，未下令。可从地图使用玩家工具。";
         game.submit("把这座城的发展重点改成科研");
         game.drain();
         assertEquals(List.of(game.unavailable), game.rejections);

@@ -28,6 +28,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -503,7 +504,8 @@ public final class SculptService {
     }
 
     private static int overrideAt(ServerLevel level, int x, int z) {
-        State state = level == null ? null : STATES.get(level.getServer());
+        if (level == null || GameService.preparingReplacement(level.getServer())) return -1;
+        State state = STATES.get(level.getServer());
         if (state == null) {
             return -1;
         }

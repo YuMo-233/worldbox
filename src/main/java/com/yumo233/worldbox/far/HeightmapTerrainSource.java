@@ -4,7 +4,11 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sim.SimHeightmap;
 import com.yumo233.worldbox.sim.SimTerrainSource;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * {@link SimTerrainSource} 的 far 侧实现（ADR 0027 第 2 节 far 行）。
@@ -26,20 +30,17 @@ public final class HeightmapTerrainSource implements SimTerrainSource {
 
     @Override
     public SimHeightmap buildHeightmap(int size, int seaLevel) {
-        return new HeightmapView(SandboxHeightmapFactory.baseMap(this.level, size, seaLevel));
+        return new HeightmapView(this.level, SandboxHeightmapFactory.baseMap(this.level, size, seaLevel));
     }
 
-    /**
-     * 把 {@link SandboxHeightmap} 包成 sim 的只读投影。
-     *
-     * <p>只做转发，不加任何语义：{@link SandboxHeightmap} 是最终类、带编解码与压缩，
-     * sim 那边只需要读的八个口。</p>
-     */
+    /** 转发基础地表数据，草场查询优先使用已载入区块的地表方块。 */
     static final class HeightmapView implements SimHeightmap {
 
+        private final ServerLevel level;
         private final SandboxHeightmap map;
 
-        HeightmapView(SandboxHeightmap map) {
+        HeightmapView(ServerLevel level, SandboxHeightmap map) {
+            this.level = level;
             this.map = map;
         }
 
@@ -71,6 +72,16 @@ public final class HeightmapTerrainSource implements SimTerrainSource {
         @Override
         public int colorAt(int x, int z) {
             return this.map.colorAt(x, z);
+        }
+
+        @Override
+        public boolean hasGrassSurface(int x, int z) {
+            var chunk = this.level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+            if (chunk == null || chunk.getPersistedStatus() != ChunkStatus.FULL) {
+                return SimHeightmap.super.hasGrassSurface(x, z);
+            }
+            int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            return chunk.getBlockState(new BlockPos(x, y, z)).is(Blocks.GRASS_BLOCK);
         }
 
         @Override

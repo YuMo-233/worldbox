@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.AbstractFish;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.NodeEvaluator;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -191,7 +192,7 @@ final class EntityActivation {
         return null;
     }
 
-    Landing landing(SimAgentEntity entity, double x, double z, boolean spawning) {
+    Landing landing(LivingEntity entity, double x, double z, boolean spawning) {
         if (!hasLoadedColumn(level, x, z)) {
             return null;
         }
@@ -211,7 +212,7 @@ final class EntityActivation {
         return null;
     }
 
-    private Landing landingAt(SimAgentEntity entity, double x, double z, boolean spawning) {
+    private Landing landingAt(LivingEntity entity, double x, double z, boolean spawning) {
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
         LevelChunk chunk = loadedChunk(level, bx, bz);
@@ -234,7 +235,7 @@ final class EntityActivation {
     }
 
     /** 现场坐标可能在台阶、树荫、屋内或起跳途中。高度图只描述列顶，不代表脚下的支撑。 */
-    Landing resume(SimAgentEntity entity, double x, double y, double z) {
+    Landing resume(LivingEntity entity, double x, double y, double z) {
         if (!Double.isFinite(y) || !hasLoadedColumn(level, x, z) || !isClear(entity, x, y, z, true)) return null;
         AABB feet = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
         AABB support = new AABB(feet.minX, y - 1.5, feet.minZ, feet.maxX, y, feet.maxZ);
@@ -246,17 +247,33 @@ final class EntityActivation {
         return new Landing(x, y, z);
     }
 
-    private boolean isClear(SimAgentEntity entity, double x, double y, double z, boolean spawning) {
+    /** 捕鱼与携带渔获时允许在安全浅水格恢复原位。 */
+    Landing resumeFishing(AbstractResident entity, double x, double y, double z) {
+        Landing dry = resume(entity, x, y, z);
+        if (dry != null) return dry;
+        if (!Double.isFinite(y) || !hasLoadedColumn(level, x, z)
+                || FishingTrip.shallowFeet(level, x, y, z) == null || !isClear(entity, x, y, z, true, true)) return null;
+        residentTargets.add(BlockPos.asLong(Mth.floor(x), 0, Mth.floor(z)));
+        return new Landing(x, y, z);
+    }
+
+    private boolean isClear(LivingEntity entity, double x, double y, double z, boolean spawning) {
+        return isClear(entity, x, y, z, spawning, false);
+    }
+
+    private boolean isClear(LivingEntity entity, double x, double y, double z, boolean spawning, boolean shallowWater) {
         AABB bounds = entity.getBoundingBox().move(x - entity.getX(), y - entity.getY(), z - entity.getZ());
-        if (entity instanceof AbstractResident && SandboxDimension.isSandbox(level) && !withinBoard(bounds)) return false;
+        if ((entity instanceof AbstractResident || entity instanceof RealmSoldier)
+                && SandboxDimension.isSandbox(level) && !withinBoard(bounds)) return false;
         var border = level.getWorldBorder();
         if (bounds.minY < level.getMinBuildHeight() || bounds.maxY > level.getMaxBuildHeight()
                 || bounds.minX < border.getMinX() || bounds.maxX > border.getMaxX()
                 || bounds.minZ < border.getMinZ() || bounds.maxZ > border.getMaxZ()
-                || !collisionChunksLoaded(bounds) || !safeVolume(bounds)) return false;
+                || !collisionChunksLoaded(bounds) || !safeVolume(bounds, shallowWater)) return false;
         return !level.getBlockCollisions(entity, bounds).iterator().hasNext()
                 && (!spawning || level.getEntities(entity, bounds, other -> other instanceof LivingEntity
-                        && other.isAlive() && !other.isSpectator()).isEmpty());
+                        && other.isAlive() && !other.isSpectator()
+                        && (!shallowWater || !(other instanceof AbstractFish))).isEmpty());
     }
 
     private boolean isGroundSurface(int x, int y, int z) {
@@ -304,6 +321,10 @@ final class EntityActivation {
     }
 
     private boolean safeVolume(AABB bounds) {
+        return safeVolume(bounds, false);
+    }
+
+    private boolean safeVolume(AABB bounds, boolean shallowWater) {
         for (int x = Mth.floor(bounds.minX); x < Mth.ceil(bounds.maxX); x++) {
             for (int z = Mth.floor(bounds.minZ); z < Mth.ceil(bounds.maxZ); z++) {
                 LevelChunk chunk = loadedChunk(level, x, z);
@@ -312,9 +333,11 @@ final class EntityActivation {
                 }
                 for (int y = Mth.floor(bounds.minY); y < Mth.ceil(bounds.maxY); y++) {
                     var state = chunk.getBlockState(new BlockPos(x, y, z));
-                    if (!state.getFluidState().isEmpty() || NodeEvaluator.isBurningBlock(state)
-                            || state.is(Blocks.POWDER_SNOW)) {
-                        return false;
+                    if (NodeEvaluator.isBurningBlock(state) || state.is(Blocks.POWDER_SNOW)) return false;
+                    if (!state.getFluidState().isEmpty()) {
+                        if (!shallowWater) return false;
+                        BlockPos feet = FishingTrip.shallowFeet(level, x + 0.5, bounds.minY, z + 0.5);
+                        if (feet == null || feet.getY() != y) return false;
                     }
                 }
             }

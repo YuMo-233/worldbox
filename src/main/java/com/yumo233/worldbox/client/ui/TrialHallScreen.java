@@ -12,6 +12,7 @@ import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.worldbox.client.GameSetupKeys;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.TrialAction;
 import com.yumo233.worldbox.net.TrialClient;
@@ -83,7 +84,7 @@ public final class TrialHallScreen extends ApricityScreen {
     public void init() {
         HudResources.ensureExtracted();
         super.init();
-        if (bridge == null) bridge = AiscaffoldBridge.install("试炼大厅", this::handleClick);
+        if (bridge == null) bridge = AiscaffoldBridge.install("准备大厅", this::handleClick);
         bounds = null;
         refresh();
     }
@@ -246,15 +247,22 @@ public final class TrialHallScreen extends ApricityScreen {
         text("phase", headline);
         text("count", view.players().size() + " 人在场");
         text("progress", "就绪 " + ready + "/" + fighters);
+        var reopen = GameSetupKeys.openSetup;
+        text("lobby-keys", reopen == null ? "Esc 关闭"
+                : "Esc 关闭 · " + reopen.getTranslatedKeyMessage().getString() + " 重开");
+        text("seats", "真人 " + fighters + "/" + view.participantLimit() + (view.phase() == Phase.ROLES
+                ? " · AI 预选 " + view.requestedAiNeighbors() + " · 真人优先"
+                : " · AI 名额 " + view.aiNeighbors() + "/" + view.requestedAiNeighbors() + " · 真人优先"));
         text("message", statusMessage());
         show("message", !statusMessage().isBlank());
         show("identities", tab.isEmpty());
         show("guide", playing || watching || statusMessage().isBlank());
         show("identity", !tab.isEmpty());
         button("identity", playing ? "参战" : watching ? "旁观" : "选身份", !tab.isEmpty(), false, () -> tab = "");
-        text("fighter", playing ? "参战 · 已选" : "参战");
+        boolean seatsOpen = fighters < view.participantLimit();
+        text("fighter", playing ? "参战 · 已选" : seatsOpen ? "参战" : "参战名额已满");
         text("observer", watching ? "旁观 · 已选" : "旁观");
-        choice(el("role-participate"), playing, tab.isEmpty() && enabled && !playing
+        choice(el("role-participate"), playing, tab.isEmpty() && enabled && !playing && seatsOpen
                 ? () -> send(TrialAction.chooseRole(roundId(), Role.PARTICIPANT)) : null);
         choice(el("role-spectate"), watching, tab.isEmpty() && enabled && !watching
                 ? () -> send(TrialAction.chooseRole(roundId(), Role.SPECTATOR)) : null);
@@ -264,7 +272,7 @@ public final class TrialHallScreen extends ApricityScreen {
                 : "首都已选 · " + siteLabel(local.startId()) + (local.ready() ? " · 已准备" : " · 可以准备"));
         button("close", "关闭", true, false, this::onClose);
         show("cancel-trial", isHost());
-        button("cancel-trial", confirmCancel ? "确认取消" : "取消试炼", isHost() && editable(), confirmCancel, this::cancelTrial);
+        button("cancel-trial", confirmCancel ? "确认取消" : "取消开局", isHost() && editable(), confirmCancel, this::cancelTrial);
         show("ready", playing);
         boolean prepared = playing && local.ready();
         boolean canReady = enabled && playing && (prepared || selecting() && local.startId() != null
@@ -418,7 +426,7 @@ public final class TrialHallScreen extends ApricityScreen {
     }
 
     private void send(TrialAction action) {
-        localMessage = TrialClient.send(action) ? "" : "试炼连接不可用";
+        localMessage = TrialClient.send(action) ? "" : "准备大厅连接不可用";
     }
 
     private void saveProfile() {

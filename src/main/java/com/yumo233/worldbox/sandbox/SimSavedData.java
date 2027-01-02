@@ -29,11 +29,8 @@ import com.yumo233.worldbox.sim.SimStateRecord;
  * <p>落盘格式：一个 {@code byte[]}（{@link SimStateRecord#encode()}），键 {@value #TAG_STATE}。
  *
  * <h2>读失败怎么办</h2>
- * <p>版本不认 / 解析失败都<b>不抛异常、不崩</b>，但也不许装作无事发生：
- * 盘上那份坏档会在下一次存档时被覆盖，玩家几百回合的城就这么没了。
- * 所以解析失败的瞬间先把原档原样复制成 {@code worldbox_sim.dat.bad-<时间戳>}
- * （见 {@link SimSaveRecovery}），再给操作者一句人话（日志 + 在线广播 / 下次登录补发）。
- * 编解码格式与 {@code SimStore} 端口都不因此改动。
+ * <p>读取失败时先备份原档，格式兼容时尝试从原子副本恢复。
+ * 无法恢复时暂停模拟，原档留在原位。
  */
 public final class SimSavedData extends SavedData {
 
@@ -43,11 +40,13 @@ public final class SimSavedData extends SavedData {
     /** 当前这份内存档（null = 还没存过 / 已经清掉 / 盘上那份读不出来）。 */
     private SimStateRecord state;
 
-    /** 盘上那份读不出来（解析失败 / 版本不认）时为 true —— 只用来触发一次救援，不参与业务判断。 */
+    /** 主存档无法读取。即使从副本救回，原始主档也曾读失败。 */
     private boolean corrupt;
 
-    /** 已经救援过（备份 + 发提示）的守卫，保证「一次坏档只吵一次」。 */
-    private boolean recovered;
+    /** Minecraft 已经读出存档外层 NBT。清过的存档也能成功读取。 */
+    private boolean loadedFromDisk;
+    private boolean recoveryChecked;
+    private boolean unsupportedVersion;
 
     /** 加载时没人在线，提示先攒着，等第一个人进来再发。 */
     private String pendingNotice;
@@ -66,7 +65,7 @@ public final class SimSavedData extends SavedData {
                 .computeIfAbsent(new SavedData.Factory<>(SimSavedData::new, SimSavedData::load), NAME);
     }
 
-    /** 内存档；没有就返回 null（调用方据此决定要不要走自动开局）。 */
+    /** 内存档。尚无可用状态时返回 null。 */
     public SimStateRecord state() {
         return state;
     }
@@ -75,7 +74,7 @@ public final class SimSavedData extends SavedData {
         return state != null;
     }
 
-    /** 盘上那份读不出来（已被丢弃）。给测试与诊断看，不影响 {@link #hasState()}。 */
+    /** 盘上的主存档读不出来。是否已救回由 {@link #hasState()} 反映。 */
     public boolean corrupt() {
         return corrupt;
     }
@@ -88,6 +87,9 @@ public final class SimSavedData extends SavedData {
 
     public void clear() {
         this.state = null;
+        this.corrupt = false;
+        this.unsupportedVersion = false;
+        this.pendingNotice = null;
         setDirty();
     }
 
@@ -95,12 +97,13 @@ public final class SimSavedData extends SavedData {
 
     /** 加载阶段读出坏档：立刻备份 + 攒一条提示（此时通常没人在线，发不出去）。 */
     private void recoverIfCorrupt(MinecraftServer server) {
-        if (!corrupt || recovered) {
-            return;
+        if (recoveryChecked) return;
+        recoveryChecked = true;
+        if (!loadedFromDisk) {
+            // 外层 NBT 读失败时 Minecraft 会直接调用工厂的新建分支，跳过 load。
+            corrupt = SimSaveRecovery.hasSavedFiles(server.getWorldPath(LevelResource.ROOT));
         }
-        recovered = true;
-        salvage(server);
-        // 提示的去处由 salvage -> announce 决定：广播过了就不留，没人在线才攒在 pendingNotice。
+        if (corrupt) salvage(server);
     }
 
     /**
@@ -111,16 +114,25 @@ public final class SimSavedData extends SavedData {
      * 覆盖发生在之后的保存，所以这一秒复制是安全的）。
      */
     public static String salvage(MinecraftServer server) {
+        SimSavedData data = compute(server);
         Path file = SimSaveRecovery.dataFile(server.getWorldPath(LevelResource.ROOT));
         SimSaveRecovery.Recovery recovery =
                 SimSaveRecovery.recover(file, SimSaveRecovery.stamp(System.currentTimeMillis()));
         String notice = recovery.notice();
-        // Item 433 S7：主存档读不出来时先试原子副本（CRC 校验过），能救回就不用按空档开局。
-        SimStateRecord restored = readMirror(server);
+        // 遇到当前版本无法读取的主档时保留该版本，避免用较旧副本覆盖。
+        boolean originalPreserved = recovery.copied() || SimSaveRecovery.isMissing(file);
+        SimStateRecord restored = originalPreserved && !data.unsupportedVersion ? readMirror(server) : null;
         if (restored != null) {
-            compute(server).setState(restored);
+            // 模拟完整恢复并走正常保存前，原始主档仍留在原位。
+            data.state = restored;
             notice = notice + "\n[worldbox] 已从最后一份完整副本 data/" + SimSaveRecovery.MIRROR_FILE_NAME
                     + " 回滚（CRC 校验通过）";
+        } else if (data.unsupportedVersion) {
+            notice += "\n[worldbox] 当前版本无法读取原档，模拟已暂停。请使用与该存档兼容的版本。";
+        } else if (!originalPreserved) {
+            notice += "\n[worldbox] 无法备份原档，模拟已暂停。";
+        } else {
+            notice += "\n[worldbox] 没有可用的副本，模拟已暂停。";
         }
         WorldBoxMod.LOGGER.warn("[worldbox] 坏档救援：{}", recovery.detail());
         announce(server, notice);
@@ -138,7 +150,7 @@ public final class SimSavedData extends SavedData {
         }
     }
 
-    /** 有在线玩家就直接广播；没有就攒着（自动开局通常发生在没人连着的启动阶段）。 */
+    /** 有在线玩家就直接广播，启动阶段的提示在首位玩家登录时发出。 */
     public static void announce(MinecraftServer server, String notice) {
         WorldBoxMod.LOGGER.warn("[worldbox] {}", notice);
         if (server.getPlayerList() != null && !server.getPlayerList().getPlayers().isEmpty()) {
@@ -161,16 +173,20 @@ public final class SimSavedData extends SavedData {
 
     // ---------------------------------------------------------------- 落盘
 
-    /** 解一段存档字节；解不出来返回 null（「坏档」的唯一判定点，日志也在这里打）。 */
+    /** 解一段存档字节，解不出来返回 null。 */
     public static SimStateRecord decodeOrNull(byte[] bytes) {
+        return decodeOrNull(bytes, null);
+    }
+
+    private static SimStateRecord decodeOrNull(byte[] bytes, SimSavedData main) {
         try {
             return SimStateRecord.decode(bytes);
         } catch (SimStateRecord.UnsupportedVersionException e) {
-            // 版本不认识：整份丢弃，世界照常自动开局（但盘上那份要先备份）
-            WorldBoxMod.LOGGER.warn("[worldbox] 模拟存档版本不认识，已丢弃：{}", e.getMessage());
+            if (main != null) main.unsupportedVersion = true;
+            WorldBoxMod.LOGGER.warn("[worldbox] 模拟存档版本不兼容：{}", e.getMessage());
             return null;
         } catch (RuntimeException e) {
-            WorldBoxMod.LOGGER.warn("[worldbox] 模拟存档解析失败（{} 字节），已丢弃", bytes.length, e);
+            WorldBoxMod.LOGGER.warn("[worldbox] 模拟存档解析失败（{} 字节）", bytes.length, e);
             return null;
         }
     }
@@ -178,11 +194,12 @@ public final class SimSavedData extends SavedData {
     /** 包内可见：同包 JUnit 直接喂坏 NBT 断言 {@link #corrupt()}。 */
     static SimSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         SimSavedData data = new SimSavedData();
+        data.loadedFromDisk = true;
         if (!tag.contains(TAG_STATE)) {
             return data;
         }
         byte[] bytes = tag.getByteArray(TAG_STATE);
-        data.state = decodeOrNull(bytes);
+        data.state = decodeOrNull(bytes, data);
         data.corrupt = data.state == null;
         return data;
     }

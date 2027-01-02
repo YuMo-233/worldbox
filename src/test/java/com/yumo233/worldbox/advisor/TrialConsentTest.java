@@ -84,17 +84,32 @@ class TrialConsentTest {
         }
     }
 
-    @Test void attacksWarAndBetrayalRequireTheFullPhraseEvenInsideAnOrderList() {
+    @Test void armyOrdersKeepTheFullPhraseRequirement() {
         var batch = new Orders(List.of(new Orders.Spec(AiActionService.KIND_SET_CITY_POLICY, List.of("defend", "1")),
                 new Orders.Spec(AiActionService.KIND_POLITY_ATTACK, List.of("2", "4"))), "援军");
-        for (Stashed order : List.<Stashed>of(new SendMail(2, AdvisorMailKind.DECLARE_WAR, ""),
-                new SendMail(2, AdvisorMailKind.BETRAY, ""), new ReplyMail(3, "counter", AdvisorMailKind.BETRAY, ""),
-                new OrderArmy(1, 9, 0, 0), batch, new Orders(List.of(new Orders.Spec(AiActionService.KIND_ORDER_ARMY,
+        for (Stashed order : List.<Stashed>of(new OrderArmy(1, 9, 0, 0), batch,
+                new Orders(List.of(new Orders.Spec(AiActionService.KIND_ORDER_ARMY,
                         List.of("3", "9"))), "调兵"))) {
             assertTrue(TrialConsent.permits(order, "确认执行。", false));
             for (String text : List.of("好", "同意", "确认执行？", "确认", "执行计划", "按你说的办", "就这么办"))
                 assertFalse(TrialConsent.permits(order, text, true), text);
         }
+    }
+
+    @Test void warAndHostileCountersRequireAButtonEvenInsideAnOrderList() {
+        for (Stashed action : List.<Stashed>of(
+                new SendMail(2, AdvisorMailKind.DECLARE_WAR, ""),
+                new SendMail(2, AdvisorMailKind.BETRAY, ""),
+                new ReplyMail(3, "counter", AdvisorMailKind.DECLARE_WAR, ""),
+                new ReplyMail(3, "counter", AdvisorMailKind.BETRAY, ""),
+                plan("宣战", AiActionService.KIND_SEND_MAIL, "2", "declare_war", ""),
+                plan("反提宣战", AiActionService.KIND_RESPOND_MAIL, "3", "counter", "declare_war", ""))) {
+            assertTrue(TrialConsent.needsWarButton(action), action.label());
+            assertFalse(TrialConsent.permits(action, "确认执行。", false), action.label());
+        }
+        var peacefulCounter = new ReplyMail(3, "counter", AdvisorMailKind.PEACE, "");
+        assertFalse(TrialConsent.needsWarButton(peacefulCounter));
+        assertTrue(TrialConsent.permits(peacefulCounter, "确认执行。", false));
     }
 
     @Test void allOtherPlansKeepTheirExplicitConfirmation() {
@@ -135,7 +150,8 @@ class TrialConsentTest {
                 var replacedHistory = List.of(realQuestion, new Entry(true, words));
                 assertFalse(consent.take(reply, card, defend, replacedHistory), action.toString());
             }
-            assertTrue(TrialConsent.permits(action, "确认执行", false), action.toString());
+            assertEquals(!TrialConsent.needsWarButton(action),
+                    TrialConsent.permits(action, "确认执行", false), action.toString());
         }
     }
 

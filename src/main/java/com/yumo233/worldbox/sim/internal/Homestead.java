@@ -41,8 +41,7 @@ record Homestead(Resident leader, OrderedSite site, String reason) {
                 city.stone < STONE_RESERVE, ore, parent != null, sim.life().housingShortageDays(city.id) > 0);
         if (!needs.wood() && !needs.stone() && !needs.ore() && !needs.family() && !needs.housing()) return null;
 
-        int range = sim.site.supplyRange(city);
-        var land = sim.site.landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range);
+        var land = sim.site.colonySurveyAccess(city, null);
         var reachable = land.reachable();
         int length = reachable.length();
         if (length == 0) return null;
@@ -92,12 +91,6 @@ record Homestead(Resident leader, OrderedSite site, String reason) {
             Point point = candidate.point();
             if (!sim.homestead.suitable(point.x(), point.z(), migrants)) continue;
             List<Point> route = land.pathTo(point);
-            if (!safeRoute(sim, route)) {
-                var safeLand = sim.site.refugeAccess(city, range, new Point(city.x, city.z), point);
-                if (!safeLand.reaches(point)) continue;
-                route = safeLand.pathTo(point);
-                if (route.size() > range) continue;
-            }
             Resident initiator = parent != null ? parent : leader;
             if (parent == null && needs.wood() && candidate.resources().wallBonus() > 0 && woodcutter != null) {
                 initiator = woodcutter;

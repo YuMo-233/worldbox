@@ -407,7 +407,7 @@ public final class SimSyncService {
     }
 
     private static List<String> godRecents(MinecraftServer server) {
-        return GameSavedData.get(server).ensureGodRecents(server.overworld().getSeed());
+        return GameSavedData.get(server).godRecents();
     }
 
     /**

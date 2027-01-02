@@ -90,7 +90,8 @@ public final class CivicQuarryGameTest {
                     "浅层采石只扣一个石格，保留土层和底部支撑，采下后只记在途。");
             book.change(job, CivicJob.Stage.RETURNING, "");
             job.verifySource = true;
-            helper.assertTrue(CivicRecovery.reconcile(level, sim, job), "采后的实际空格应能核验在途来源。");
+            helper.assertTrue(CivicRecovery.reconcile(level, sim, job) == CivicRecovery.Verification.VERIFIED,
+                    "采后的实际空格应能核验在途来源。");
             job.verifySource = false;
             helper.assertTrue(CivicRecovery.deposit(sim, city, job) == 1 && CivicRecovery.deposit(sim, city, job) == 0
                     && job.delivered == 1 && city.stone == stock + 1 && book.town(cityId).stone == 1,

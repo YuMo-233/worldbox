@@ -172,6 +172,12 @@ final class SimStateCodec {
                 }
             }
         }
+        sim.realmDecisions().restore(state.realmDecisions);
+        ResidentMealCodec.restore(sim, state.meals);
+        sim.army.fronts.restore(state.engagements);
+        state.manpowerDebt.forEach((city, debt) -> {
+            if (debt > 0 && this.state.cities.containsKey(city)) this.state.manpowerDebt.put(city, debt);
+        });
         this.sim.recomputePolityTroops();
         this.state.lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -530,6 +536,14 @@ final class SimStateCodec {
         state.cityTrends = this.state.cityTrends.save(this.state.cities.values());
         state.captureLife(this.sim.trialTime(), this.sim.civic(),
                 this.state.life.snapshot(this.state.cities.keySet()));
+        state.realmDecisions = sim.realmDecisions().snapshot();
+        state.meals = ResidentMealCodec.capture(sim);
+        state.engagements = sim.army.fronts.save();
+        this.state.manpowerDebt.forEach((city, debt) -> {
+            if (debt > 0 && this.state.cities.containsKey(city)) state.manpowerDebt.put(city, debt);
+        });
+        if (!state.realmDecisions.equals(RealmDecisions.Snapshot.EMPTY) || state.meals.length != 0
+                || !state.engagements.isEmpty() || !state.manpowerDebt.isEmpty()) state.dataVersion = SimStateRecord.DATA_VERSION;
         return state;
     }
 

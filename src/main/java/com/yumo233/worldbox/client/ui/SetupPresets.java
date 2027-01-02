@@ -32,9 +32,9 @@ public final class SetupPresets {
                     preset("worldSize", "512", "中"),
                     preset("worldSize", "1024", "大"))),
             new Card("startPopulation", "开局人口", "每座城开局住多少人", List.of(
-                    preset("startPopulation", "10", "少"),
-                    preset("startPopulation", "20", "标准"),
-                    preset("startPopulation", "40", "多"))),
+                    preset("startPopulation", "80", "标准"),
+                    preset("startPopulation", "100", "较多"),
+                    preset("startPopulation", "120", "众多"))),
             new Card("maxGameDays", "这局打多久", "到期后单人暂停，多人按积分决胜", List.of(
                     preset("maxGameDays", "3600", "短局"),
                     preset("maxGameDays", "7200", "标准"),

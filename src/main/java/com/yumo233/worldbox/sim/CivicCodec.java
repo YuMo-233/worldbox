@@ -7,6 +7,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /** 民生账本的内部格式，随外层存档一起保存。 */
 final class CivicCodec {
@@ -14,7 +15,9 @@ final class CivicCodec {
     private static final int SITES_VERSION = 3;
     private static final int PENDING_HUNT_VERSION = 4;
     private static final int HUNT_RETURN_VERSION = 5;
-    private static final int VERSION = HUNT_RETURN_VERSION;
+    private static final int FARM_LOGISTICS_VERSION = 6;
+    private static final int FISHING_VERSION = 7;
+    private static final int VERSION = FISHING_VERSION;
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_SOURCE_BLOCKS = 4096;
 
@@ -51,6 +54,9 @@ final class CivicCodec {
                 out.writeInt(cargo.delivered());
             }
             writeSites(out, book);
+            writePursuits(out, book);
+            writeCaughtFish(out, book);
+            writeFishingOrders(out, book);
             checkSize(out.size());
         } catch (IOException e) {
             throw new IllegalArgumentException("无法编码民生账本", e);
@@ -76,7 +82,7 @@ final class CivicCodec {
         Set<Integer> workers = new HashSet<>();
         int jobs = count(in.readInt(), MAX_ENTRIES);
         for (int i = 0; i < jobs; i++) {
-            CivicJob job = readJob(in);
+            CivicJob job = readJob(in, version);
             if (job.id >= book.nextId) throw new IllegalArgumentException("民生工单编号越过分配位置");
             if (book.entries.putIfAbsent(job.id, job) != null) {
                 throw new IllegalArgumentException("民生工单编号重复");
@@ -86,7 +92,7 @@ final class CivicCodec {
         int towns = count(in.readInt(), MAX_ENTRIES);
         for (int i = 0; i < towns; i++) {
             int cityId = positive(in.readInt());
-            if (book.towns.putIfAbsent(cityId, readTown(in)) != null) {
+            if (book.towns.putIfAbsent(cityId, readTown(in, version)) != null) {
                 throw new IllegalArgumentException("城市民生账目重复");
             }
         }
@@ -99,7 +105,101 @@ final class CivicCodec {
             registerWorker(workers, cargo.worker(), cargo.amount());
         }
         if (version >= SITES_VERSION) readSites(in, book, version);
+        if (version >= FARM_LOGISTICS_VERSION) readPursuits(in, book, workers);
+        if (version >= FISHING_VERSION) {
+            readCaughtFish(in, book);
+            readFishingOrders(in, book, workers);
+        }
         if (in.read() != -1) throw new IllegalArgumentException("民生账本末尾有多余数据");
+    }
+
+    private static void writePursuits(DataOutputStream out, CivicBook book) throws IOException {
+        out.writeInt(count(book.pursuits.size(), MAX_ENTRIES));
+        for (var pursuit : book.pursuits.values()) {
+            out.writeInt(pursuit.cityId());
+            out.writeInt(pursuit.owner());
+            out.writeInt(pursuit.worker());
+            out.writeInt(pursuit.prey());
+            out.writeLong(pursuit.deadline());
+            out.writeBoolean(pursuit.ordered());
+            out.writeBoolean(pursuit.recalled());
+            out.writeBoolean(pursuit.fixedPrey());
+            out.writeDouble(pursuit.lastX());
+            out.writeDouble(pursuit.lastY());
+            out.writeDouble(pursuit.lastZ());
+        }
+    }
+
+    private static void readPursuits(DataInputStream in, CivicBook book, Set<Integer> workers) throws IOException {
+        int count = count(in.readInt(), MAX_ENTRIES);
+        for (int i = 0; i < count; i++) {
+            var pursuit = new HuntPursuit(in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readLong(),
+                    in.readBoolean(), in.readBoolean(), in.readBoolean(), in.readDouble(), in.readDouble(), in.readDouble());
+            registerWorker(workers, pursuit.worker(), 0);
+            if (book.cargo.containsKey(pursuit.cityId()) || book.pursuits.putIfAbsent(pursuit.cityId(), pursuit) != null) {
+                throw new IllegalArgumentException("城市追猎阶段重复");
+            }
+        }
+    }
+
+    private static void writeCaughtFish(DataOutputStream out, CivicBook book) throws IOException {
+        out.writeInt(count(book.caughtFish.size(), CivicBook.MAX_CAUGHT_FISH));
+        for (UUID fish : book.caughtFish) {
+            out.writeLong(fish.getMostSignificantBits());
+            out.writeLong(fish.getLeastSignificantBits());
+        }
+    }
+
+    private static void readCaughtFish(DataInputStream in, CivicBook book) throws IOException {
+        int count = count(in.readInt(), CivicBook.MAX_CAUGHT_FISH);
+        for (int i = 0; i < count; i++) {
+            UUID fish = new UUID(in.readLong(), in.readLong());
+            if (!book.caughtFish.add(fish)) throw new IllegalArgumentException("捕获记录重复");
+        }
+    }
+
+    private static void writeFishingOrders(DataOutputStream out, CivicBook book) throws IOException {
+        var orders = book.fishingOrders();
+        out.writeInt(count(orders.size(), MAX_ENTRIES));
+        for (var order : orders) {
+            out.writeInt(order.cityId());
+            out.writeInt(order.owner());
+            out.writeInt(order.worker());
+            out.writeLong(order.fish().getMostSignificantBits());
+            out.writeLong(order.fish().getLeastSignificantBits());
+            out.writeInt(order.bankX());
+            out.writeInt(order.bankY());
+            out.writeInt(order.bankZ());
+            out.writeInt(order.waterX());
+            out.writeInt(order.waterY());
+            out.writeInt(order.waterZ());
+            out.writeLong(order.deadline());
+            out.writeBoolean(order.ordered());
+            out.writeDouble(order.lastX());
+            out.writeDouble(order.lastY());
+            out.writeDouble(order.lastZ());
+            out.writeInt(order.windup());
+        }
+    }
+
+    private static void readFishingOrders(DataInputStream in, CivicBook book, Set<Integer> workers) throws IOException {
+        Set<UUID> fishIds = new HashSet<>();
+        int count = count(in.readInt(), MAX_ENTRIES);
+        for (int i = 0; i < count; i++) {
+            int city = in.readInt();
+            int owner = in.readInt();
+            int worker = in.readInt();
+            UUID fish = new UUID(in.readLong(), in.readLong());
+            var order = new FishingOrder(city, owner, worker, fish,
+                    in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt(), in.readInt(),
+                    in.readLong(), flag(in), in.readDouble(), in.readDouble(), in.readDouble(), in.readInt());
+            registerWorker(workers, worker, 0);
+            if (book.fishCaught(fish)) throw new IllegalArgumentException("已捕活鱼仍有预约");
+            if (!fishIds.add(fish)) throw new IllegalArgumentException("活鱼预约重复");
+            if (book.cargo.containsKey(city) || book.pursuits.containsKey(city) || book.fishing.putIfAbsent(city, order) != null) {
+                throw new IllegalArgumentException("城市猎渔阶段重复");
+            }
+        }
     }
 
     private static void writeSites(DataOutputStream out, CivicBook book) throws IOException {
@@ -271,9 +371,12 @@ final class CivicCodec {
         out.writeDouble(job.lastX);
         out.writeDouble(job.lastY);
         out.writeDouble(job.lastZ);
+        validateReplanted(job);
+        out.writeInt(count(job.replantedBlocks.length, MAX_SOURCE_BLOCKS));
+        for (long block : job.replantedBlocks) out.writeLong(block);
     }
 
-    private static CivicJob readJob(DataInputStream in) throws IOException {
+    private static CivicJob readJob(DataInputStream in, int version) throws IOException {
         var job = new CivicJob();
         job.id = positive(in.readInt());
         job.cityId = positive(in.readInt());
@@ -308,7 +411,22 @@ final class CivicCodec {
         job.lastX = position(in.readDouble());
         job.lastY = position(in.readDouble());
         job.lastZ = position(in.readDouble());
+        if (version >= FARM_LOGISTICS_VERSION) {
+            job.replantedBlocks = new long[count(in.readInt(), Math.min(MAX_SOURCE_BLOCKS, job.sourceBlocks.length))];
+            for (int i = 0; i < job.replantedBlocks.length; i++) job.replantedBlocks[i] = in.readLong();
+            validateReplanted(job);
+        }
         return job;
+    }
+
+    private static void validateReplanted(CivicJob job) {
+        if (job.replantedBlocks.length == 0) return;
+        if (job.kind != CivicJob.Kind.FARM) throw new IllegalArgumentException("补种凭据只能绑定农务");
+        Set<Long> sources = new HashSet<>();
+        for (long block : job.sourceBlocks) sources.add(block);
+        for (long block : job.replantedBlocks) {
+            if (!sources.remove(block)) throw new IllegalArgumentException("补种凭据重复或缺少原收割位置");
+        }
     }
 
     private static void writeTown(DataOutputStream out, CivicBook.Town town) throws IOException {
@@ -329,9 +447,11 @@ final class CivicCodec {
         out.writeBoolean(town.relief);
         out.writeLong(town.lastDay);
         out.writeUTF(town.issue);
+        out.writeLong(town.reliefUntil);
+        out.writeUTF(town.reliefReason);
     }
 
-    private static CivicBook.Town readTown(DataInputStream in) throws IOException {
+    private static CivicBook.Town readTown(DataInputStream in, int version) throws IOException {
         var town = new CivicBook.Town();
         town.owner = nonnegative(in.readInt());
         town.fields = nonnegative(in.readInt());
@@ -351,6 +471,11 @@ final class CivicCodec {
         town.lastDay = in.readLong();
         if (town.lastDay < -1L) throw new IllegalArgumentException("城市民生结算日无效");
         town.issue = in.readUTF();
+        if (version >= FARM_LOGISTICS_VERSION) {
+            town.reliefUntil = in.readLong();
+            if (town.reliefUntil < -1) throw new IllegalArgumentException("增粮到期时间无效");
+            town.reliefReason = in.readUTF();
+        }
         return town;
     }
 

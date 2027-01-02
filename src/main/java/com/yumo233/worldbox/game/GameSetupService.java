@@ -4,6 +4,7 @@ import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GameRules.Field;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
+import com.yumo233.worldbox.net.TrialServer;
 import com.yumo233.worldbox.sandbox.SetupService;
 
 import net.minecraft.server.MinecraftServer;
@@ -53,7 +54,21 @@ public final class GameSetupService {
         return GameService.setRule(server, fieldKey.trim(), value.trim());
     }
 
-    /** 点「开始对局」：进入选点阶段，全体在线玩家进沙盘。 */
+    /** 房主确认预制地图后开准备大厅。存档恢复和开发开局各自保留原路径。 */
+    public static GameService.Outcome startPreset(ServerPlayer player, String presetId, String aiCount) {
+        if (!HostCheck.isHost(player)) return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        RealmMapPreset preset = RealmMapPreset.find(presetId).orElse(null);
+        if (preset == null) return GameService.Outcome.fail("请选择可用的预制地图");
+        int count;
+        try {
+            count = Integer.parseInt(aiCount);
+        } catch (NumberFormatException invalid) {
+            return GameService.Outcome.fail("AI 邻国数量须为 0 到 8");
+        }
+        return TrialServer.openPreset(player, preset, count);
+    }
+
+    /** 开放给显式开发模式的旧开局路径。 */
     public static GameService.Outcome start(ServerPlayer player) {
         if (!HostCheck.isHostOrGod(player)) {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
@@ -112,6 +127,9 @@ public final class GameSetupService {
         }
         if (GameService.isTrial(player.getServer())) {
             return GameService.Outcome.fail(HostCheck.TRIAL_LOBBY_ONLY);
+        }
+        if (!GameService.developmentOpening(player.getServer())) {
+            return GameService.Outcome.fail(GameService.SELECT_PRESET);
         }
         if (!GameSetupActionPayload.RESET_TOKEN.equals(token)) {
             return GameService.Outcome.fail("清空需要二次确认，已取消");

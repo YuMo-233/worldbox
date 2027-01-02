@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.SetupService;
@@ -69,7 +70,7 @@ public final class SandboxSetupCommands {
     // ---------------------------------------------------------------- setup
 
     private static int start(CommandSourceStack source) {
-        if (!HostCheck.requireLegacyControl(source)) {
+        if (!requireDevelopmentOpening(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.start(source.getServer());
@@ -81,7 +82,7 @@ public final class SandboxSetupCommands {
     }
 
     private static int three(CommandSourceStack source, Long seed) {
-        if (!HostCheck.requireLegacyControl(source)) {
+        if (!requireDevelopmentOpening(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.three(source.getServer(), seed);
@@ -93,7 +94,7 @@ public final class SandboxSetupCommands {
 
     /** item 216：外交场景开局，玩家会被绑定到宗主「甲」。 */
     private static int diplo(CommandSourceStack source, Long seed) {
-        if (!HostCheck.requireLegacyControl(source)) {
+        if (!requireDevelopmentOpening(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.diplo(source.getServer(), source.getPlayer(), seed);
@@ -105,7 +106,7 @@ public final class SandboxSetupCommands {
     }
 
     private static int go(CommandSourceStack source) {
-        if (!hostAllows(source)) {
+        if (!hostAllows(source) || !requireDevelopmentOpening(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.go(source.getServer());
@@ -117,7 +118,7 @@ public final class SandboxSetupCommands {
     }
 
     private static int reset(CommandSourceStack source) {
-        if (!hostAllows(source)) {
+        if (!hostAllows(source) || !requireDevelopmentOpening(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.reset(source.getServer());
@@ -166,9 +167,16 @@ public final class SandboxSetupCommands {
 
     // ---------------------------------------------------------------- 权限
 
+    private static boolean requireDevelopmentOpening(CommandSourceStack source) {
+        if (!HostCheck.requireLegacyControl(source)) return false;
+        if (GameService.developmentOpening(source.getServer())) return true;
+        source.sendFailure(Component.literal(GameService.SELECT_PRESET));
+        return false;
+    }
+
     /** 房主才能做的操作（{@code setup go} / {@code setup reset}），规则见 {@link HostGate}/{@link HostCheck}。 */
     private static boolean hostAllows(CommandSourceStack source) {
-        return HostCheck.requireHost(source) && HostCheck.requireLegacyControl(source);
+        return HostCheck.requireHost(source);
     }
 
     private static void reply(CommandSourceStack source, SetupService.Outcome outcome) {

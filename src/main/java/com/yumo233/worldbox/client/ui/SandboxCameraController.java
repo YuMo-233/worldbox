@@ -3,12 +3,15 @@ package com.yumo233.worldbox.client.ui;
 import java.util.Locale;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.sighs.apricityui.client.CursorReleaseController;
+import com.sighs.apricityui.spi.AuiServices;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
 import net.minecraft.client.Minecraft;
@@ -35,9 +38,9 @@ import org.slf4j.Logger;
  *   <li><b>滚轮</b>：沙盘内的近景和俯瞰都可以滚动相机高度，往上滚降低，往下滚抬高。
  *       界面和沙盘工具优先接收各自的滚轮输入。</li>
  *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），脱离鼠标（不画准星、不抓鼠标）。</li>
- *   <li><b>近景段</b>：朝向、抓鼠标、左右键<em>完全交还原版</em>；这里只「放锁」，一个 grabMouse 都不发。</li>
- *   <li><b>光标交接</b>：只在段变 OVERVIEW 那一帧放一次光标（{@link MouseHandoff}），
- *       切换帧之外一帧一个光标操作都不做（Item 146：禁止每帧轮询抓放）。</li>
+ *   <li><b>近景段</b>：朝向和鼠标操作交还原版。</li>
+ *   <li><b>光标交接</b>：切入俯瞰时放一次，回到近景时抓一次。若正按键释放光标，
+ *       等松键后再完成近景交接（{@link NearCursorHandoff}）。</li>
  *   <li><b>平移</b>：{@link #panPixels} 用活半高 {@link ProjectionMorph#viewHalfHeight} 配活 fov
  *       （{@link LiveFov}）算一格像素多少世界单位，不读配置 fov（旁观者飞行实际 77°，
  *       配置写 70°，用配置值差 1.14 倍）；活投影矩阵 {@code m11} 的反解不是世界投影比例
@@ -63,6 +66,7 @@ public final class SandboxCameraController {
 
     /** 上一帧的视角段（{@code null} = 还没记过）；段切换只在它变化那一帧发生。 */
     private static ViewState.Phase lastPhase;
+    private static final NearCursorHandoff CURSOR_HANDOFF = new NearCursorHandoff();
     /** 滚轮跨阈值时立刻强制过去的那一段；渐变走完再清掉。 */
     private static ViewState.Phase wheelForced;
     private static LocalPlayer scrollPlayer;
@@ -156,6 +160,26 @@ public final class SandboxCameraController {
         event.setRoll(0.0F);
     }
 
+    /** 请示卡和持键笔刷需要在 AUI 吞掉释放光标期间的滚轮前先命中。 */
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public static void onCursorScrolling(InputEvent.MouseScrollingEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        double delta = event.getScrollDeltaY();
+        if (minecraft.player == null || !ViewPhase.inSandbox(minecraft) || minecraft.screen != null
+                || minecraft.getOverlay() != null || !minecraft.isWindowActive() || ViewTransition.active()
+                || !Double.isFinite(delta) || delta == 0.0D) {
+            return;
+        }
+        double guiX = GodAim.mouseGuiX(minecraft);
+        double guiY = GodAim.mouseGuiY(minecraft);
+        if (RealmQuestionHud.covers(minecraft, guiX, guiY)
+                || (GodPanel.cursorHeld() && (draggingPanel()
+                        || scrollHud(minecraft, guiX, guiY, delta) || GodPanel.scrollBrush(delta)))) {
+            scrolling = false;
+            event.setCanceled(true);
+        }
+    }
+
     /**
      * 沙盘地图上的滚轮在近景和俯瞰中都改相机高度。
      *
@@ -176,21 +200,9 @@ public final class SandboxCameraController {
         if (!Double.isFinite(delta) || delta == 0.0D) {
             return;
         }
-        if (draggingPanel()) {
-            scrolling = false;
-            event.setCanceled(true);
-            return;
-        }
-        // HUD 文档本身不接收滚轮。先让顶层菜单和卷轴处理，落在地图上才改相机高度。
-        double guiX = GodAim.mouseGuiX(minecraft);
-        double guiY = GodAim.mouseGuiY(minecraft);
-        double layoutX = AuiHud.toLayout(guiX);
-        double layoutY = AuiHud.toLayout(guiY);
-        if (AuiHud.coversSpeedMenu(layoutX, layoutY)
-                || EndingPanel.scrollWheel(layoutX, layoutY, delta)
-                || SelectionPanel.scrollWheel(layoutX, layoutY, delta)
-                || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)
-                || (net.minecraft.client.gui.screens.Screen.hasAltDown() && GodPanel.scrollBrush(delta))) {
+        // 释放键刚按下、AUI 还没更新时，同样让光标操作优先于相机缩放。
+        if (AuiServices.keys().isReleaseMouseDown() || draggingPanel()
+                || scrollHud(minecraft, GodAim.mouseGuiX(minecraft), GodAim.mouseGuiY(minecraft), delta)) {
             scrolling = false;
             event.setCanceled(true);
             return;
@@ -216,6 +228,15 @@ public final class SandboxCameraController {
     }
 
     // ------------------------------------------------------------------ 滚轮 / 高度
+
+    private static boolean scrollHud(Minecraft minecraft, double guiX, double guiY, double delta) {
+        double layoutX = AuiHud.toLayout(guiX);
+        double layoutY = AuiHud.toLayout(guiY);
+        return AuiHud.coversSpeedMenu(layoutX, layoutY)
+                || EndingPanel.scrollWheel(layoutX, layoutY, delta)
+                || SelectionPanel.scrollWheel(layoutX, layoutY, delta)
+                || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY);
+    }
 
     private static boolean draggingPanel() {
         return EventLogPanel.isDragging() || EventLogPanel.isResizing();
@@ -428,19 +449,15 @@ public final class SandboxCameraController {
                 yaw, pitch));
     }
 
-    /**
-     * 光标交接：只在段切换那一帧动作（{@link MouseHandoff}）。
-     *
-     * <p>NEAR→OVERVIEW 放一次光标（脱离鼠标）；OVERVIEW→NEAR 补一次 grab 交还原版
-     * （原版只在 {@code setScreen(null)} / 点一下时才抓，切段不经过 setScreen，见
-     * {@link MouseHandoff}）。之后近景段一个都不发。同段帧 {@link MouseHandoff.Action#NONE}。</p>
-     */
+    /** 回到近景需补一次原版抓取，AUI 持有光标期间暂缓交接。 */
     private static void handoffMouse(Minecraft minecraft) {
         ViewState.Phase now = ViewState.get().phase();
         ViewState.Phase prev = lastPhase;
         lastPhase = now;
-        MouseHandoff.Action action = MouseHandoff.onPhaseChange(prev, now, true, minecraft.screen != null,
-                minecraft.mouseHandler.isMouseGrabbed());
+        boolean grabAllowed = minecraft.isWindowActive() && minecraft.getOverlay() == null
+                && !CursorReleaseController.isActive() && !AuiServices.keys().isReleaseMouseDown();
+        MouseHandoff.Action action = CURSOR_HANDOFF.onFrame(prev, now, minecraft.screen != null,
+                minecraft.mouseHandler.isMouseGrabbed(), grabAllowed);
         if (action == MouseHandoff.Action.NONE) {
             return;
         }
@@ -476,6 +493,7 @@ public final class SandboxCameraController {
             ViewState.get().clearForce();
         }
         lastPhase = null;
+        CURSOR_HANDOFF.clear();
         // 鼠标不在这里抓：离开沙盘一律交还原版（Item 146 §28）。
     }
 

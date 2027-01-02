@@ -112,7 +112,7 @@ public final class PlayerOrderCommand {
             return 0;
         }
         if (CivicTarget.removedSelection(what)) {
-            report(source, "圈地功能已取消。请拍下目标位置后重新下令。");
+            report(source, "请先在地图点选目标或拍下目标位置，再重新下令。");
             return 0;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -121,7 +121,7 @@ public final class PlayerOrderCommand {
             return 0;
         }
         if (snapshot.trialTime() >= 0) {
-            report(source, "试玩请在问策里下令，或打开办事面板手动办理。这里没有下令。");
+            report(source, "试玩请在问策里下令，或从地图使用玩家工具。");
             return 0;
         }
         int selfPolityId = AdvisorClient.selfPolityId();

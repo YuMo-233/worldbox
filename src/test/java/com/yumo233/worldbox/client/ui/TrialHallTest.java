@@ -23,7 +23,9 @@ class TrialHallTest {
             assertNotNull(stream);
             String page = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             assertTrue(page.contains("href=\"hud.css\""));
-            assertTrue(page.contains("class=\"wb-diplo\""));
+            assertTrue(page.contains("href=\"setup-map.css\""));
+            assertTrue(page.contains("id=\"seats\""));
+            assertTrue(page.contains("class=\"wb-diplo wb-trial\""));
             assertEquals(2, page.split("class=\"wb-letter-choice\" tabindex=\"0\" role=\"button\"").length - 1);
             for (String id : List.of("role-participate", "role-spectate", "profile", "atlas", "roster",
                     "save-profile", "confirm-start", "ready", "cancel-trial", "move-spectator", "swap")) {
@@ -67,15 +69,15 @@ class TrialHallTest {
     }
 
     @Test
-    void trialEntryHasItsOwnHitIdAndLeavesTheFreeModeActionInPlace() throws IOException {
-        assertTrue(SetupButtons.clickableIds().contains(SetupButtons.START_TRIAL));
-        assertTrue(SetupButtons.ACTION_IDS.contains("ui-start"));
-        assertFalse(SetupButtons.ACTION_IDS.contains(SetupButtons.START_TRIAL));
+    void selected_map_is_the_only_new_game_action() throws IOException {
+        assertTrue(SetupButtons.clickableIds().contains(SetupButtons.START_MAP));
+        assertFalse(SetupButtons.ACTION_IDS.contains(SetupButtons.START_MAP));
         try (var stream = getClass().getClassLoader().getResourceAsStream("worldbox/pages/hud/setup.html")) {
             assertNotNull(stream);
             String page = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            assertTrue(page.contains("id=\"" + SetupButtons.START_TRIAL + "\""));
-            assertTrue(page.contains("id=\"ui-start\""));
+            assertTrue(page.contains("id=\"" + SetupButtons.START_MAP + "\""));
+            assertFalse(page.contains("id=\"ui-start-trial\""));
+            assertFalse(page.contains("id=\"ui-next\""));
         }
     }
 }

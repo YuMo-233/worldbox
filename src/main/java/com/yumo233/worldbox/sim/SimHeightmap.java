@@ -6,8 +6,8 @@ package com.yumo233.worldbox.sim;
  * <p>建地形要用高度图，原先 sim 直接用 {@code sandbox.SandboxHeightmap}。为让 sim 不再
  * import 外部包，这里定义 sim 自己的只读值类型：本类型只管读，不负责生成。</p>
  *
- * <p>方法逐一对应 {@code SandboxHeightmap} 的只读访问器，语义一致；实现由 far 侧在阶段 2
- * 写适配器包住 {@code SandboxHeightmap} 提供。本类型是纯 Java，不接 {@code net.minecraft}。</p>
+ * <p>基础高度和色号由 {@code SandboxHeightmap} 提供。适配器可查询已加载区块的草地，
+ * 本类型只暴露纯 Java 的只读接口。</p>
  */
 public interface SimHeightmap {
 
@@ -28,6 +28,12 @@ public interface SimHeightmap {
 
     /** 指定列的地表色号。 */
     int colorAt(int x, int z);
+
+    /** 是否有可供放牧的地表草方块。默认按生成器的草地和森林色号判断。 */
+    default boolean hasGrassSurface(int x, int z) {
+        int color = colorAt(x, z);
+        return color == 2 || color == 3;
+    }
 
     /** 指定列地表覆盖 id；没有覆盖段时恒返回 {@code 0}。 */
     int overrideAt(int x, int z);

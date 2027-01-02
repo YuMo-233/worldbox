@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -17,29 +18,12 @@ import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
-import com.yumo233.worldbox.net.TrialAction;
-import com.yumo233.worldbox.net.TrialClient;
+import com.yumo233.worldbox.game.RealmMapPreset;
+import com.yumo233.worldbox.game.TrialLobby;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/**
- * 对局设置界面：一个真 {@link ApricityScreen}，页面是 {@code worldbox/pages/hud/setup.html}。
- *
- * <p>默认是「简单档」：六张预设卡（世界大小 / 开局人口 / 这局打多久 / 游戏速度 / 野外部落 /
- * 上帝工具），点一下直接发规则包，不让人填数字。原来的十项规则收在「高级设置」折叠区，
- * 点开才显示输入框；折叠状态不跨界面保存，每次打开都是简单档。</p>
- *
- * <p>为什么用真 Screen 而不是平面 HUD 文档：真 Screen 打开时鼠标没被 grab，AUI 自带的
- * click 分发能命中页面里的元素（平面文档在 grab 时收不到鼠标，只能自己算包围盒）。
- * 选点输入 {@code PlacementInput} 只在 {@code minecraft.screen == null} 时接管，所以开这个界面
- * 不会误投落点。</p>
- *
- * <p>界面只做两件事：把 {@link GameUiClientState} 的最新一份状态画到 DOM 上；
- * 把点击翻译成 {@link GameSetupActionPayload} 发给服务端。所有校验（房主、阶段、规则区间）
- * 都在服务端 {@code GameSetupService}，界面上的置灰只是提前告诉人「这个按钮现在按不动」。</p>
- */
+/** 选图和对局规则共用一个 Screen，建图与准备大厅由服务端处理。 */
 public class GameSetupScreen extends ApricityScreen {
 
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -47,8 +31,7 @@ public class GameSetupScreen extends ApricityScreen {
     /** 模板路径（相对 {@code apricity/}，和 {@code HudResources} 的解压目录对齐）。 */
     public static final String PATH = "worldbox/hud/setup.html";
 
-    /** 地图项：开局后服务端拒收，界面同步置灰。 */
-    private static final List<String> MAP_LOCKED_FIELDS = List.of("worldSize", "worldSeed");
+    private static final RealmMapPreset MAP = RealmMapPreset.RIVER_LAKES;
 
     /** 全部可点 id：页面里每个带 id 的按钮都在这，命中框与点击分发共用同一份。 */
     private static final List<String> CLICKABLE_IDS = SetupButtons.clickableIds();
@@ -59,14 +42,8 @@ public class GameSetupScreen extends ApricityScreen {
     /** 上一次画到 DOM 上的状态指纹，避免每 tick 白写一遍 DOM。 */
     private String painted = "";
 
-    /**
-     * 「清空重来」的二次确认（Item 328）。
-     *
-     * <p>状态留在界面这一层，和 {@code DiplomacyScreen} 的宣战确认同一做法：点一次只把按钮变红，
-     * 第二次点击才发带确认串的包。真正的闸门在服务端（{@link com.yumo233.worldbox.game.GameSetupService#reset}），
-     * 这里只负责别让人手滑。</p>
-     */
-    private final SetupResetConfirm resetConfirm = new SetupResetConfirm();
+    private int aiNeighbors = RealmMapPreset.DEFAULT_AI_NEIGHBORS;
+    private CompletableFuture<String> preview;
 
     /** 上一次记到日志里的命中区指纹，布局没变就不重复刷屏。 */
     private String hitDump = "";
@@ -98,6 +75,7 @@ public class GameSetupScreen extends ApricityScreen {
         // 玩家在沙盘外面按键时，AuiHud 的 bootstrap 还没跑过、页面没解压。这里补一次，
         // 否则 ApricityScreen 会因为模板文件缺失开出一个空白页。
         HudResources.ensureExtracted();
+        if (preview == null) preview = RealmMapPreview.resource(MAP);
         super.init();
         Document linked = getLinkedDocument();
         if (linked != null) sizePanel(linked);
@@ -220,24 +198,6 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     /**
-     * 「清空重来」的一次点击（Item 328）。
-     *
-     * <p>第一次点：只把按钮切到「再点一次确认」，一个包都不发；第二次点在确认窗口内：
-     * 才发带 {@link GameSetupActionPayload#RESET_TOKEN} 的包。窗口过期后再点算重新开始确认。</p>
-     */
-    private boolean clickReset() {
-        boolean confirmed = resetConfirm.click(System.currentTimeMillis());
-        if (confirmed) {
-            resetConfirm.cancel();
-            send(new GameSetupActionPayload(GameSetupActionPayload.ACTION_RESET, "", GameSetupActionPayload.RESET_TOKEN));
-        }
-        // 确认态变了，按钮文案/配色跟着变，必须让 paint 重画（签名里带了确认态）。
-        painted = "";
-        paint();
-        return true;
-    }
-
-    /**
      * 按钮 id → 动作包。命中判定（DOM 事件 / 脚本点击桥）都从这里出去，
      * 保证两条路发的是同一种包、走同一套服务端校验。
      */
@@ -254,32 +214,33 @@ public class GameSetupScreen extends ApricityScreen {
             paint();
             return true;
         }
-        if (SetupButtons.START_TRIAL.equals(id)) {
-            if (canStartTrial(GameUiClientState.snapshot())) {
-                if (!TrialClient.send(TrialAction.start())) {
-                    setHintText("ui-msg", HudText.tr("worldbox.hud.setup.trial_unavailable"));
-                }
-            }
+        var state = GameUiClientState.snapshot();
+        if (SetupButtons.START_MAP.equals(id)) {
+            if (!canStartMap(state)) return false;
+            send(new GameSetupActionPayload(GameSetupActionPayload.ACTION_START_PRESET,
+                    MAP.id(), Integer.toString(aiNeighbors)));
             return true;
         }
-        if (SetupButtons.RESET.equals(id)) {
-            return clickReset();
+        if (SetupButtons.CONTINUE.equals(id)) {
+            if (!hasOldGame(state) || minecraft.player == null) return false;
+            minecraft.player.connection.sendCommand("worldbox enter");
+            onClose();
+            return true;
         }
-        // 开局实验预设（Item 322）：一个按钮 = 一整组开局参数，逐条下发同一种规则包。
-        SetupStartPresets.Scene scene = SetupStartPresets.byId(id);
-        if (scene != null) {
-            resetConfirm.cancel();
-            applyScene(scene);
+        if (SetupButtons.AI_LESS.equals(id) || SetupButtons.AI_MORE.equals(id)) {
+            if (!canStartMap(state)) return false;
+            int change = SetupButtons.AI_MORE.equals(id) ? 1 : -1;
+            aiNeighbors = Math.clamp(aiNeighbors + change,
+                    RealmMapPreset.MIN_AI_NEIGHBORS, RealmMapPreset.MAX_AI_NEIGHBORS);
+            paint();
             return true;
         }
         SetupPresets.Preset preset = SetupPresets.byId(id);
         if (preset != null) {
-            resetConfirm.cancel();
+            if (!SetupButtons.isEditable(preset.fieldKey())) return false;
             send(GameSetupActionPayload.ofRule(preset.fieldKey(), preset.value()));
             return true;
         }
-        // 点了任何别的按钮都放弃待确认状态：不能让「刚才点过清空」一直挂着等下一次点击。
-        resetConfirm.cancel();
         // AI 宣战卡（item 303）：两个开关按钮直接下发同一条规则字段。
         if ("aiWar-on".equals(id)) {
             send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "true"));
@@ -305,14 +266,11 @@ public class GameSetupScreen extends ApricityScreen {
         for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
                 String actionType = switch (action) {
-                    case "ui-start" -> GameSetupActionPayload.ACTION_START;
-                    case "ui-next" -> GameSetupActionPayload.ACTION_NEXT;
                     case "ui-end" -> GameSetupActionPayload.ACTION_END;
                     case "ui-pause" -> GameSetupActionPayload.ACTION_PAUSE;
                     default -> GameSetupActionPayload.ACTION_RESUME;
                 };
                 var sim = SimClientState.snapshot();
-                var state = GameUiClientState.snapshot();
                 boolean trialClock = sim != null && sim.trialTime() >= 0
                         && (GameSetupActionPayload.ACTION_PAUSE.equals(actionType)
                             || GameSetupActionPayload.ACTION_RESUME.equals(actionType));
@@ -325,27 +283,12 @@ public class GameSetupScreen extends ApricityScreen {
             }
         }
         if (SetupButtons.GOD_TOOLS_TOGGLE.equals(id)) {
-            var state = GameUiClientState.snapshot();
             String field = SetupButtons.GOD_TOOLS_FIELD;
             boolean enabled = state != null && Boolean.parseBoolean(fieldValue(state.fields(), field));
             send(GameSetupActionPayload.ofRule(field, Boolean.toString(!enabled)));
             return true;
         }
         return false;
-    }
-
-    /**
-     * 套用一组开局参数（Item 322）：几条规则就发几个包，服务端逐条校验、逐条热生效。
-     *
-     * <p>为什么不合成一个「整组」包：每条规则的回执本来是独立的一句话，合成新协议要动
-     * {@code GameSetupService} 与网络层，而工单把范围钉在「只改设置页 UI + 配置数据」。
-     * 每条规则走的仍是高级档输入框那条路径，房主 / 阶段 / 区间校验一条都不会漏。</p>
-     */
-    private void applyScene(SetupStartPresets.Scene scene) {
-        for (SetupStartPresets.Rule rule : scene.rules()) {
-            send(GameSetupActionPayload.ofRule(rule.fieldKey(), rule.value()));
-        }
-        LOGGER.info("[worldbox] 开局实验预设 {} 已下发 {} 条规则", scene.id(), scene.rules().size());
     }
 
     // 真人输入只由页面在松开时派发 click。脚本没有页面事件，单独按 GUI 坐标命中。
@@ -390,7 +333,7 @@ public class GameSetupScreen extends ApricityScreen {
             element = document.querySelector("#" + id);
             queried = true;
         }
-        if (element == null || element.isDisabled()) {
+        if (element == null || element.isDisabled() || !element.isVisible) {
             return;
         }
         Element.DOMRect rect = element.getBoundingClientRect();
@@ -404,6 +347,7 @@ public class GameSetupScreen extends ApricityScreen {
         Element panel = document.getElementById("setup");
         if (panel == null) return;
         var bounds = panel.getBoundingClientRect();
+        if (bounds == null) return;
         SetupHitTest.Box visible = new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height)
                 .clippedTo(bounds.x, bounds.y, bounds.width, bounds.height);
         if (visible != null) boxes.add(visible.toGui(document.getViewport().renderScale()));
@@ -443,8 +387,7 @@ public class GameSetupScreen extends ApricityScreen {
         builder.append("setup-viewport vw=").append(Math.round(viewport.width()))
                 .append(" vh=").append(Math.round(viewport.height()));
         appendLayoutLine(builder, "panel", "setup", viewport);
-        // Item 322：开局实验预设那一排（云端判「有没有出屏」直接读这一行）
-        appendLayoutLine(builder, "start-presets", "ui-start-presets", viewport);
+        appendLayoutLine(builder, "map", "ui-map", viewport);
         appendLayoutLine(builder, "cards", "ui-cards", viewport);
         // Item 298：两张读数卡单独记一行，云端判据读它们的框判「在不在面板里」。
         appendLayoutLine(builder, "card-duration", "card-duration", viewport);
@@ -522,36 +465,76 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         GameUiStatePayload state = GameUiClientState.snapshot();
+        boolean previewReady = preview != null && preview.isDone();
+        String signature = HudText.language() + "|" + state + "|" + advancedOpen + "|" + aiNeighbors + "|" + previewReady;
+        if (signature.equals(painted)) return;
+        painted = signature;
+        paintMap(state);
+        paintAdvanced();
+        paintButtons(state);
         if (state == null) {
-            if (painted.isEmpty()) {
-                paintAdvanced();
-                setEnabled(SetupButtons.START_TRIAL, false, "wb-btn");
-                painted = "waiting";
+            for (String id : CLICKABLE_IDS) {
+                var button = document.getElementById(id);
+                if (button != null && !SetupButtons.ADVANCED_TOGGLE.equals(id)) button.setDisabled(true);
             }
             return;
         }
-        String signature = HudText.language() + "|" + state.phase() + "|" + state.round() + "|" + state.day()
-                + "|" + state.speed()
-                + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
-                + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
-                + "|" + state.aiCanDeclareWarOnPlayer()
-                + "|" + String.join(",", state.fields()) + "|" + advancedOpen
-                + "|" + resetConfirm.armed(System.currentTimeMillis()) + "|" + canStartTrial(state);
-        if (signature.equals(painted)) {
-            return;
-        }
-        painted = signature;
         setText("ui-status", statusText(state));
         setHintText("ui-msg", messageText(state));
-
         paintCards(state);
         paintDurationCard(state);
         paintDisasterCard(state);
         paintRuleLines(state);
-        paintStartPresets(state);
         paintInputs(state, state.canControl());
-        paintButtons(state);
-        paintAdvanced();
+    }
+
+    private void paintMap(@Nullable GameUiStatePayload state) {
+        boolean selecting = state == null || state.phase() == GameUiStatePayload.PHASE_IDLE
+                || state.phase() == GameUiStatePayload.PHASE_ENDED;
+        boolean canStart = canStartMap(state);
+        boolean canContinue = hasOldGame(state);
+        show("ui-map", selecting && !advancedOpen);
+        setText("ui-title", selecting ? phrase("选择地图", "Choose a map") : phrase("对局设置", "Game settings"));
+        setText("ui-map-name", phrase("河湖", "Rivers and Lakes"));
+        setText("ui-map-size", MAP.size() + " × " + MAP.size());
+        setText("ui-map-seed", phrase("种子 ", "Seed ") + MAP.seed());
+        setText("ui-ai-label", phrase("AI 王国", "AI kingdoms"));
+        setText("ui-ai-count", Integer.toString(aiNeighbors));
+        setText("ui-map-slots", phrase("最多 %d 席 · 真人优先", "Up to %d slots · Players first")
+                .formatted(TrialLobby.MAX_PARTICIPANTS));
+        setText(SetupButtons.START_MAP, state != null && state.phase() == GameUiStatePayload.PHASE_ENDED
+                ? phrase("下一局 · 进入准备大厅", "Next game · Open lobby") : phrase("进入准备大厅", "Open lobby"));
+        setText(SetupButtons.CONTINUE, phrase("继续旧局", "Continue game"));
+        setEnabled(SetupButtons.START_MAP, canStart, "wb-btn wb-btn-ok");
+        setEnabled(SetupButtons.CONTINUE, canContinue, "wb-btn");
+        show(SetupButtons.CONTINUE, canContinue && !advancedOpen);
+        show("ui-map-actions", canContinue && !advancedOpen);
+        setEnabled(SetupButtons.AI_LESS, canStart && aiNeighbors > RealmMapPreset.MIN_AI_NEIGHBORS, "wb-btn");
+        setEnabled(SetupButtons.AI_MORE, canStart && aiNeighbors < RealmMapPreset.MAX_AI_NEIGHBORS, "wb-btn");
+        var image = document.getElementById("ui-map-preview");
+        String src = preview == null ? null : preview.getNow(null);
+        if (image != null && src != null && !src.equals(image.getAttribute("src"))) {
+            image.setAttribute("src", src);
+        }
+        show("ui-map-preview", src != null);
+        boolean loading = preview == null || !preview.isDone();
+        setHintText("ui-map-preview-status", src != null ? "" : loading
+                ? phrase("正在读取地形预览…", "Loading terrain preview…")
+                : phrase("地形预览暂不可用", "Terrain preview unavailable"));
+    }
+
+    private static boolean canStartMap(@Nullable GameUiStatePayload state) {
+        return state != null && state.canControl()
+                && (state.phase() == GameUiStatePayload.PHASE_IDLE && !hasOldGame(state) || state.phase() == GameUiStatePayload.PHASE_ENDED);
+    }
+
+    private static boolean hasOldGame(@Nullable GameUiStatePayload state) {
+        return state != null && (state.survivors() > 0
+                || state.round() > 0 || state.day() > 0);
+    }
+
+    private static String phrase(String chinese, String english) {
+        return HudText.language().startsWith("zh_") ? chinese : english;
     }
 
     /** 顶部唯一一句状态；走翻译键，句子在语言文件里。 */
@@ -576,41 +559,14 @@ public class GameSetupScreen extends ApricityScreen {
         return state.canControl() ? "" : HudText.tr("worldbox.hud.setup.role_player_notice");
     }
 
-    private static List<String> lockedFields(GameUiStatePayload state) {
-        return switch (state.phase()) {
-            case GameUiStatePayload.PHASE_IDLE -> List.of();
-            case GameUiStatePayload.PHASE_ENDED -> List.of("worldSize");
-            default -> MAP_LOCKED_FIELDS;
-        };
-    }
-
     private void paintCards(GameUiStatePayload state) {
-        boolean can = state.canControl();
-        List<String> locked = lockedFields(state);
         for (SetupPresets.Card card : SetupPresets.CARDS) {
+            if (!SetupButtons.isEditable(card.fieldKey())) continue;
             String raw = fieldValue(state.fields(), card.fieldKey());
-            setDetailText(card.fieldKey(),
-                    SetupPresets.cardDetail(card.fieldKey(), raw));
-            boolean enabled = can && !locked.contains(card.fieldKey());
+            setDetailText(card.fieldKey(), SetupPresets.cardDetail(card.fieldKey(), raw));
             for (SetupPresets.Preset preset : card.presets()) {
-                setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
+                setPresetStyle(preset.id(), state.canControl(), preset.value().equalsIgnoreCase(raw));
             }
-        }
-    }
-
-    /**
-     * 开局实验预设那一排（Item 322）：当前规则正好等于某组参数时它高亮，说明「现在就是这套」。
-     *
-     * <p>可点性照地图项来：这组里带 {@code worldSize} / {@code worldSeed}（对局中锁定，结算后可改种子），
-     * 所以开完局整组都点不动——服务端会逐条拒，不如提前置灰，别让人点了只收到一串失败回执。</p>
-     */
-    private void paintStartPresets(GameUiStatePayload state) {
-        boolean can = state.canControl();
-        List<String> locked = lockedFields(state);
-        for (SetupStartPresets.Scene scene : SetupStartPresets.SCENES) {
-            boolean allowed = can && !SetupStartPresets.hasMapLocked(scene, locked);
-            boolean selected = SetupStartPresets.matches(scene, key -> fieldValue(state.fields(), key));
-            setPresetStyle(scene.id(), allowed, selected);
         }
     }
 
@@ -686,8 +642,6 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     private void paintRuleLines(GameUiStatePayload state) {
-        // 十行文案在客户端拼：标签、注释、连接符全走语言文件。服务端 describeLines() 那十句写死中文，
-        // 英文客户端展开高级档就是一整块中文。行序与页面 #rule-line-0..9 一致，恒定十行。
         List<String> lines = SetupRuleLines.render(state.fields(), HudText::tr);
         for (int i = 0; i < 10; i++) {
             setText("rule-line-" + i, i < lines.size() ? lines.get(i) : "");
@@ -702,15 +656,15 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     private void paintInputs(GameUiStatePayload state, boolean canControl) {
-        List<String> locked = lockedFields(state);
         for (String fieldKey : SetupButtons.RULE_FIELDS) {
+            if (!SetupButtons.isEditable(fieldKey)) continue;
             String value = fieldValue(state.fields(), fieldKey);
             if (SetupButtons.GOD_TOOLS_FIELD.equals(fieldKey)) {
                 setText("value-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
                         ? "worldbox.hud.on" : "worldbox.hud.off"));
                 continue;
             }
-            writeInput(SetupEnter.INPUT_PREFIX + fieldKey, value, canControl && !locked.contains(fieldKey));
+            writeInput(SetupEnter.INPUT_PREFIX + fieldKey, value, canControl);
         }
     }
 
@@ -729,56 +683,14 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
-    private void paintButtons(GameUiStatePayload state) {
-        boolean can = state.canControl();
-        boolean idle = state.phase() == GameUiStatePayload.PHASE_IDLE;
-        boolean ended = state.phase() == GameUiStatePayload.PHASE_ENDED;
-        boolean placing = state.phase() == GameUiStatePayload.PHASE_PLACING;
-        boolean running = state.phase() == GameUiStatePayload.PHASE_RUNNING;
-
-        for (String id : SetupButtons.ACTION_IDS) {
-            boolean enabled = switch (id) {
-                // 服务端 start/next 都允许从 IDLE 或 ENDED 进；重复 start 由服务端兜（会回「已经在局中」）。
-                case "ui-start", "ui-next" -> can && (idle || ended);
-                case "ui-end" -> can && (placing || running);
-                case "ui-pause" -> can && running && !state.paused();
-                default -> can && running && state.paused();
-            };
-            setEnabled(id, enabled, id.equals("ui-start") ? "wb-btn wb-btn-ok" : "wb-btn");
-        }
+    private void paintButtons(@Nullable GameUiStatePayload state) {
+        boolean can = state != null && state.canControl();
+        boolean placing = can && state.phase() == GameUiStatePayload.PHASE_PLACING;
+        boolean running = can && state.phase() == GameUiStatePayload.PHASE_RUNNING;
+        setEnabled("ui-end", placing || running, "wb-btn");
+        setEnabled("ui-pause", running && !state.paused(), "wb-btn");
+        setEnabled("ui-resume", running && state.paused(), "wb-btn");
         setEnabled(SetupButtons.GOD_TOOLS_TOGGLE, can, "wb-btn wb-btn-mini");
-        setEnabled(SetupButtons.START_TRIAL, canStartTrial(state), "wb-btn");
-        paintResetButton(can);
-    }
-
-    private static boolean canStartTrial(GameUiStatePayload state) {
-        Minecraft client = Minecraft.getInstance();
-        return state != null && state.canControl() && client.level != null
-                && client.level.dimension().equals(Level.OVERWORLD)
-                && (state.phase() == GameUiStatePayload.PHASE_IDLE || state.phase() == GameUiStatePayload.PHASE_ENDED);
-    }
-
-    /**
-     * 「清空重来」：能控制设置的人就能点。
-     *
-     * <p>可点性照着服务端语义来：{@code SetupService.reset} 只是重建空局 + 丢存档，
-     * 没有相位前置条件，所以不按相位置灰——否则会出现「服务端明明能干、按钮却灰着」的错配。</p>
-     */
-    private void paintResetButton(boolean can) {
-        boolean allowed = can;
-        boolean armed = resetConfirm.armed(System.currentTimeMillis());
-        // 按钮文案不动（它由页面的 <translation> 渲染，setText 会盖掉子节点），确认态靠
-        // 「单独一行红字提示 + 按钮换成危险色」表达。确认态必须仍可点（还得点第二下），
-        // 只有服务端不接受的（非房主 / 上帝）才置灰。
-        setEnabled(SetupButtons.RESET, allowed, armed ? "wb-btn wb-btn-bad" : "wb-btn");
-        Element hint = document == null ? null : document.getElementById("ui-reset-confirm");
-        if (hint != null) {
-            if (armed) {
-                hint.getClassList().remove("wb-hidden");
-            } else {
-                hint.getClassList().add("wb-hidden");
-            }
-        }
     }
 
     /** 高级区展开/收起：展开时把简单卡藏起来，让十项输入一屏放得下。 */
@@ -816,6 +728,13 @@ public class GameSetupScreen extends ApricityScreen {
         if (!next.equals(element.getTextContent())) {
             element.setTextContent(next);
         }
+    }
+
+    private void show(String id, boolean visible) {
+        var element = document.getElementById(id);
+        if (element == null) return;
+        if (visible) element.getClassList().remove("wb-hidden");
+        else element.getClassList().add("wb-hidden");
     }
 
     /** 空文本就挂 {@code wb-hidden}，不让空行占位置。 */

@@ -5,12 +5,16 @@ import java.util.*;
 
 /** 每局只保留一份民生任务账。队列索引从存档重建，不再单独保存一套居民或物资。 */
 public final class CivicBook {
+    static final int MAX_CAUGHT_FISH = 1024;
+
     public static final class Town {
         public int owner, fields, coal, iron, diamond, wood, stone, grain, game;
         // 新城自行准备研究用料。读档时沿用已记录的停工决定。
         public boolean industry = true;
         public boolean conserve, stopHunt, stopWood, stopOre, relief;
         public long lastDay = -1L;
+        public long reliefUntil = -1L;
+        public String reliefReason = "";
         public String issue = "";
         // 本次游玩的最近结果只用于回显，跨存档待办仍以 sites 为准。
         public String huntFollowUp = "";
@@ -25,16 +29,62 @@ public final class CivicBook {
     private final Map<Integer, CivicJob> workers = new HashMap<>();
     private static UUID key(int id) { return new UUID(0, id); }
 
+    final Map<Integer, HuntPursuit> pursuits = new LinkedHashMap<>();
+    final Map<Integer, FishingOrder> fishing = new LinkedHashMap<>();
+    final LinkedHashSet<UUID> caughtFish = new LinkedHashSet<>();
+
     public Collection<CivicJob> jobs() { return Collections.unmodifiableCollection(entries.values()); }
     public CivicJob worker(int id) { return workers.get(id); }
     public CivicFood.HuntCargo huntCargo(int city) { return cargo.get(city); }
+    public HuntPursuit huntPursuit(int city) { return pursuits.get(city); }
+    public void clearHuntPursuit(int city) { pursuits.remove(city); }
+    public void putHuntPursuit(HuntPursuit item) {
+        var prior = pursuits.get(item.cityId());
+        if (workers.containsKey(item.worker()) || cargo.containsKey(item.cityId())
+                || fishing.containsKey(item.cityId())
+                || fishing.values().stream().anyMatch(order -> order.worker() == item.worker())
+                || cargo.values().stream().anyMatch(carry -> carry.worker() == item.worker())
+                || prior != null && prior.worker() != item.worker()
+                || pursuits.values().stream().anyMatch(h -> h.worker() == item.worker() && h.cityId() != item.cityId()))
+            throw new IllegalArgumentException("猎人已经有在途任务。");
+        pursuits.put(item.cityId(), item);
+    }
+
+    public boolean fishCaught(UUID id) { return caughtFish.contains(id); }
+    public FishingOrder fishingOrder(int city) { return fishing.get(city); }
+    public Collection<FishingOrder> fishingOrders() { return Collections.unmodifiableCollection(fishing.values()); }
+    public void clearFishingOrder(int city) { fishing.remove(city); }
+    public void putFishingOrder(FishingOrder item) {
+        if (fishCaught(item.fish())) throw new IllegalArgumentException("这条鱼已经捕获。");
+        var prior = fishing.get(item.cityId());
+        if (workers.containsKey(item.worker()) || cargo.containsKey(item.cityId()) || pursuits.containsKey(item.cityId())
+                || prior != null && (prior.worker() != item.worker() || prior.owner() != item.owner())
+                || cargo.values().stream().anyMatch(carry -> carry.worker() == item.worker())
+                || pursuits.values().stream().anyMatch(hunt -> hunt.worker() == item.worker())
+                || fishing.values().stream().anyMatch(order -> order.cityId() != item.cityId()
+                        && (order.worker() == item.worker() || order.fish().equals(item.fish())))) {
+            throw new IllegalArgumentException("渔单与现有任务冲突。");
+        }
+        fishing.put(item.cityId(), item);
+    }
+
     public void putHuntCargo(CivicFood.HuntCargo item) {
         var prior = cargo.get(item.cityId());
+        var order = fishing.get(item.cityId());
+        if (order != null && fishCaught(order.fish())) throw new IllegalArgumentException("这条鱼已经捕获。");
         if (item.worker() <= 0 || workers.containsKey(item.worker())
                 || prior != null && prior.worker() != item.worker()
+                || order != null && (order.worker() != item.worker() || order.owner() != item.owner() || item.amount() <= 0)
+                || fishing.values().stream().anyMatch(fish -> fish.worker() == item.worker() && fish.cityId() != item.cityId())
                 || cargo.values().stream().anyMatch(h -> h.worker() == item.worker() && h.cityId() != item.cityId()))
             throw new IllegalArgumentException("猎人已经有在途任务。");
         cargo.put(item.cityId(), item);
+        if (order != null) {
+            // 鱼实体可能随区块回滚，捕获记录与在途货物一起保存。
+            caughtFish.add(order.fish());
+            if (caughtFish.size() > MAX_CAUGHT_FISH) caughtFish.removeFirst();
+            clearFishingOrder(item.cityId());
+        }
     }
     /** 易主不抹掉已取货的劳动。货物随本城名册交仓，旧主还没开工的指令全部停止。 */
     public void transferCity(City city, int previous) {
@@ -49,6 +99,13 @@ public final class CivicBook {
                 change(job, CivicJob.Stage.RETURNING, "城市易主，携带的物资随本城交仓。");
             } else close(job, false, "城市易主，原有派工结束。");
         }
+        var pursuit = pursuits.get(city.id);
+        if (pursuit != null && pursuit.owner() == previous) {
+            pursuits.put(city.id, new HuntPursuit(city.id, city.polityId, pursuit.worker(), 0, pursuit.deadline(),
+                    pursuit.ordered(), true, pursuit.fixedPrey(), pursuit.lastX(), pursuit.lastY(), pursuit.lastZ()));
+        }
+        var order = fishing.get(city.id);
+        if (order != null && order.owner() == previous) clearFishingOrder(city.id);
         var hunter = cargo.get(city.id);
         if (hunter != null && hunter.owner() == previous) {
             cargo.put(city.id, new CivicFood.HuntCargo(city.id, city.polityId, hunter.worker(), hunter.amount(),
@@ -70,11 +127,17 @@ public final class CivicBook {
     public void leaveWorksites(int cityId) {
         if (!readyToRelocate(cityId)) throw new IllegalStateException("在途货物还未归仓");
         sites.stopCity(cityId, "城里正在搬迁，原址矿场已停工。");
+        clearHuntPursuit(cityId);
+        clearFishingOrder(cityId);
         for (CivicJob job : entries.values()) {
             if (job.cityId == cityId && job.active()) close(job, false, "城里正在搬迁，已结束原址工作。");
         }
     }
-    public void retireCity(int cityId, String issue) { sites.stopCity(cityId, issue); }
+    public void retireCity(int cityId, String issue) {
+        sites.stopCity(cityId, issue);
+        clearHuntPursuit(cityId);
+        clearFishingOrder(cityId);
+    }
     public Town town(int id) { return towns.get(id); }
     public boolean managed(int id) { return towns.containsKey(id); }
     public Town manage(City c) {
@@ -131,8 +194,26 @@ public final class CivicBook {
             var job = entries.get((int) task.id().getLeastSignificantBits());
             if (job.waitTicks == 0) jobs.add(job);
         }
+        jobs.sort(Comparator.comparingInt(CivicBook::dispatchPriority).thenComparingInt(job -> job.id));
         return jobs;
     }
+
+    public static boolean harvest(CivicJob job) {
+        return job.kind == CivicJob.Kind.FARM && CivicStrategy.Action.HARVEST.name().equals(job.preferred);
+    }
+
+    public static boolean farmMaterial(CivicJob job) {
+        return job.urgent && (job.kind == CivicJob.Kind.WOOD || job.kind == CivicJob.Kind.STONE);
+    }
+
+    public static int dispatchPriority(CivicJob job) {
+        if (job.hasCargo()) return 0;
+        if (harvest(job)) return 1;
+        if (job.kind == CivicJob.Kind.FARM) return 2;
+        if (farmMaterial(job) || !job.automatic) return 3;
+        return 4;
+    }
+
     public CivicJob post(City city, CivicJob.Kind kind, CivicArea area, boolean automatic, boolean urgent) {
         if (area.legacySelection()) throw new IllegalArgumentException("请在地图上点一下具体位置。");
         manage(city);
@@ -157,7 +238,9 @@ public final class CivicBook {
     }
     public boolean claim(CivicJob j, int worker) {
         if (worker <= 0 || workers.containsKey(worker) || j.assigned() || !j.active() || entries.get(j.id) != j
-                || cargo.values().stream().anyMatch(h -> h.worker() == worker)) return false;
+                || cargo.values().stream().anyMatch(h -> h.worker() == worker)
+                || pursuits.values().stream().anyMatch(h -> h.worker() == worker)
+                || fishing.values().stream().anyMatch(order -> order.worker() == worker)) return false;
         Task task = queue.find(key(j.id)).orElseThrow();
         task.reserveFor(key(worker));
         task.start();
@@ -175,6 +258,16 @@ public final class CivicBook {
         workers.remove(j.worker, j); j.worker = 0;
         j.lastX = j.lastY = j.lastZ = Double.NaN;
     }
+    public void yieldForHarvest(CivicJob j) {
+        if (!j.assigned() || j.hasCargo()) throw new IllegalArgumentException("只有空手的外勤可暂缓。");
+        queue.find(key(j.id)).orElseThrow().release("为抢收让位");
+        free(j);
+        j.progress = 0;
+        j.waitTicks = SimControl.TRIAL_HOUR_TICKS;
+        if (!j.area.point()) j.locked = false;
+        change(j, CivicJob.Stage.BLOCKED, "先让居民抢收，稍后恢复这项工作。");
+    }
+
     public void retry(CivicJob j, String why) {
         if (j.hasCargo()) throw new IllegalStateException("在途货不能重新开采。");
         Task task = queue.find(key(j.id)).orElseThrow();
@@ -197,9 +290,14 @@ public final class CivicBook {
     public void restore(byte[] bytes) {
         CivicBook fresh = new CivicBook();
         if (bytes.length != 0) CivicCodec.restore(fresh, bytes);
-        queue.clear(); workers.clear(); entries.clear(); towns.clear(); cargo.clear();
+        queue.clear(); workers.clear(); entries.clear(); towns.clear(); cargo.clear(); pursuits.clear();
         nextId = fresh.nextId;
         entries.putAll(fresh.entries); towns.putAll(fresh.towns); cargo.putAll(fresh.cargo);
+        pursuits.putAll(fresh.pursuits);
+        fishing.clear();
+        fishing.putAll(fresh.fishing);
+        caughtFish.clear();
+        caughtFish.addAll(fresh.caughtFish);
         sites.replaceWith(fresh.sites);
         for (CivicJob job : entries.values()) {
             job.verifySource = job.hasCargo();

@@ -79,7 +79,7 @@ public final class TrialModel {
     }
 
     private static String noOrder(String message) {
-        return message + "，未下令。可手动办事。";
+        return message + "，未下令。可从地图使用玩家工具。";
     }
 
     private static Availability availability() {

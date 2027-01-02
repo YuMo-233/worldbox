@@ -21,6 +21,11 @@ public interface SimTerrain {
         return 1.0d;
     }
 
+    /** 这一格可供野兽采食的草场肥力。没有地表分类的简化地形沿用基础肥力。 */
+    default double pastureYield(int x, int z) {
+        return isSettleable(x, z) ? foodYield(x, z) : 0.0d;
+    }
+
     /** 城市附近的地利。没有原始高度图的旧地形实现默认没有额外加成。 */
     default SiteResources siteResources(int x, int z) {
         return SiteResources.NONE;

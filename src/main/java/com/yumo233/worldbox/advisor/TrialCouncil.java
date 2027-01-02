@@ -7,6 +7,7 @@ import com.yumo233.worldbox.advisor.AdvisorDispatch.*;
 import com.yumo233.worldbox.advisor.TrialReceipts.State;
 import com.yumo233.worldbox.advisor.TrialReceipts.View;
 import com.yumo233.worldbox.client.ui.GameUiClientState;
+import com.yumo233.worldbox.client.ui.PlayerTools;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.*;
 import com.yumo233.worldbox.sim.SimControl;
@@ -45,8 +46,7 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private Object turnTicket;
     private String pendingToken = "";
     private ApiPlan askedCard;
-    private boolean manualPending;
-    private boolean registered;
+    private boolean wasRunning;
     private TrialPlanner planner;
 
     void offered(ApiPlan plan, String label, PlanConfirm.Stashed action) {
@@ -161,11 +161,9 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
 
     void tick() {
         boolean running = running(SimClientState.snapshot());
-        if (running != registered) {
-            registered = running;
-            if (running) YumoAiUi.setTrialActions(TrialModel::status, this::openOffice);
-            else {
-                YumoAiUi.setTrialActions(null, null);
+        if (running != wasRunning) {
+            wasRunning = running;
+            if (!running) {
                 proposals.clear();
                 stop();
             }
@@ -216,66 +214,6 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
         generation = YumoAiSession.generation();
         previous = TrialDialogue.history(entries.subList(Math.min(historyStart, entries.size()), entries.size()));
         frozen = TrialDialogue.state(turn);
-    }
-
-    private void openOffice() {
-        var scope = AdvisorClient.planScope();
-        var owner = input.identity();
-        var snapshot = SimClientState.snapshot();
-        if (owner == null || !running(snapshot) || !scope.canIssueOrders()) {
-            show("本局没有可派工的王国。");
-            return;
-        }
-        if (manualPending || input.checkingTurn() || input.awaitingReceipt()) {
-            show("正在核对上一项安排。收到回执后可以手动办事。");
-            return;
-        }
-        var cities = snapshot.cities().stream().filter(c -> c.polityId() == scope.polityId() && c.population() > 0).toList();
-        if (cities.isEmpty()) { show("本国还没有可用的出发城。"); return; }
-        proposals.clear();
-        stop();
-        java.util.function.BooleanSupplier valid = () -> {
-            var current = input.identity();
-            return current != null && current.accepts(owner) && running(SimClientState.snapshot());
-        };
-        Minecraft.getInstance().setScreen(new TrialOfficeScreen(cities, valid,
-                (city, point, action) -> manual(scope, city, point, action, valid)));
-    }
-
-    private void manual(PlanBinding.Scope scope, SimSnapshot.CityInfo city, com.yumo233.worldbox.sim.CivicArea point,
-                        String action, java.util.function.BooleanSupplier valid) {
-        if (manualPending || !valid.getAsBoolean()) return;
-        var now = SimClientState.snapshot().city(city.id());
-        if (now == null || now.polityId() != scope.polityId() || now.x() != city.x() || now.z() != city.z()) {
-            show("出发城已经变化。请重新选择。");
-            return;
-        }
-        boolean readOnly = action.equals("work") || action.equals("mine");
-        boolean project = List.of("build_mine", "expand_field", "research", "auto").contains(action);
-        if (!readOnly && AdvisorClient.hasTrialPlan(scope)) {
-            show("请先确认或撤回原计划。这次没有派人。");
-            return;
-        }
-        manualPending = true;
-        long revision = speechId;
-        CompletableFuture<Receipt> request;
-        try {
-            if (readOnly) request = TrialOffice.query(scope, city.id(), point, action);
-            else if (project) request = TrialOffice.plan(scope, city, point, action,
-                    () -> valid.getAsBoolean() && speechId == revision && manualPending, null);
-            else request = track(null, city.name() + "的" + workName(action),
-                    () -> TrialOffice.send(scope, AiActionService.KIND_MANUAL_CIVIC, TrialOffice.args(scope, city.id(), point, action)));
-        } catch (RuntimeException error) {
-            manualPending = false;
-            show("手动办理未取得回执，请先查工单。");
-            return;
-        }
-        request.whenComplete((receipt, error) -> {
-            manualPending = false;
-            if (!valid.getAsBoolean() || (readOnly || project) && revision != speechId) return;
-            show("手动办事 · " + city.name() + " · " + (error == null && receipt != null ? receipt.message()
-                    : "尚未取得回执，请先查工单，不要重复提交。"));
-        });
     }
 
     private static void replacePendingOrder() {
@@ -498,6 +436,12 @@ final class TrialCouncil implements AdvisorDispatch.Hooks {
     private CompletableFuture<Receipt> offer(Turn turn, PlanConfirm.Stashed action) {
         if (!canPropose(turn)) return blocked("安排已过期，未下令。");
         replacePendingOrder();
+        if (action instanceof PlanConfirm.SendMail mail
+                && (mail.kind() == AdvisorMailKind.DECLARE_WAR || mail.kind() == AdvisorMailKind.BETRAY)) {
+            return PlayerTools.requestWar(mail.toPolityId(), mail.kind() == AdvisorMailKind.BETRAY).thenApply(result -> result.ok()
+                    ? new Receipt(Result.CONFIRMATION, result.message() + " 请点击决策卡上的确认按钮。")
+                    : new Receipt(Result.BLOCKED, result.message()));
+        }
         if (TrialConsent.immediate(action) && action instanceof PlanConfirm.SetCityPolicy policy) {
             var city = turn.snapshot().city(policy.cityIds().getFirst());
             if (city != null && AdvisorContext.policyOf(city) == policy.policy()) {

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +19,7 @@ public final class TrialFixture {
     public static final int RISKY = 0;
     public static final int FARMABLE = 1;
     public static final int RECOMMENDED = 2;
+    public static final int MAX_AI_NATIONS = 8;
 
     private record Point(int x, int z) {
         long distanceSquared(Point other) {
@@ -70,6 +72,7 @@ public final class TrialFixture {
         Anchor anchor = findPlayableAnchor(candidates, quality);
         List<Point> chosen = choose(candidates, anchor.index(), (long) distance * distance, TrialStarts.MAX_PARTICIPANTS);
         List<TrialStarts.Start> safe = new ArrayList<>();
+        List<TrialStarts.Start> farmable = new ArrayList<>();
         List<TrialStarts.Start> risky = new ArrayList<>();
         for (int i = 0; i < chosen.size(); i++) {
             Point point = chosen.get(i);
@@ -77,11 +80,38 @@ public final class TrialFixture {
             if (score == RECOMMENDED) {
                 safe.add(new TrialStarts.Start("capital-" + (i + 1), point.x(), point.z()));
             } else {
-                risky.add(new TrialStarts.Start("frontier-risk-" + (i + 1), point.x(), point.z()));
+                var start = new TrialStarts.Start("frontier-risk-" + (i + 1), point.x(), point.z());
+                (score == FARMABLE ? farmable : risky).add(start);
             }
         }
+        safe.addAll(farmable);
         safe.addAll(risky);
         return List.copyOf(safe);
+    }
+
+    /** 在真人落点之后按地图推荐顺序安置 AI。候选不足时由调用方取消整批落城。 */
+    public static List<TrialStarts.Start> chooseAiStarts(int count, int distance, List<TrialLobby.Start> humanStarts,
+                                                       List<TrialStarts.Start> candidates,
+                                                       BiPredicate<Integer, Integer> valid) {
+        if (count == 0 || candidates == null) return List.of();
+        List<Point> used = new ArrayList<>(humanStarts.size() + count);
+        var ids = new HashSet<String>();
+        for (var start : humanStarts) {
+            used.add(new Point(start.x(), start.z()));
+            ids.add(start.id());
+        }
+        long minDistanceSquared = Math.max(1, (long) distance * distance);
+        List<TrialStarts.Start> selected = new ArrayList<>(count);
+        for (var start : candidates) {
+            if (start == null || ids.contains(start.id()) || !valid.test(start.x(), start.z())) continue;
+            var point = new Point(start.x(), start.z());
+            if (used.stream().anyMatch(other -> point.distanceSquared(other) < minDistanceSquared)) continue;
+            selected.add(start);
+            used.add(point);
+            ids.add(start.id());
+            if (selected.size() == count) break;
+        }
+        return List.copyOf(selected);
     }
 
     private record Anchor(int index, int quality) {}

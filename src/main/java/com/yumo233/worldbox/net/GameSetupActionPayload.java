@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
  * 对局设置界面点出来的动作（客户端 → 服务端）。
  *
  * <p>一条包走所有按钮，靠 {@code action} 分派到 {@code GameSetupService}：
- * 改规则（rule，配 field + value）、开始对局（start）、下一局（next）、结束（end）、暂停（pause）、恢复（resume）。</p>
+ * 改规则（rule）、预制开局（start_preset，field 为地图标识、value 为邻国数量）、结束（end）、暂停（pause）、恢复（resume）。</p>
  *
  * <p>只发「意图」，不做任何校验：服务端在 {@code GameSetupService} 里判房主/上帝、判阶段、判规则区间，
  * 回执（成功/失败的中文文案）通过 {@link GameUiStatePayload} 里的 {@code message} 带回给发起人。</p>
@@ -32,6 +32,7 @@ public record GameSetupActionPayload(String action, String field, String value) 
     /** 改规则：action="rule"，field=字段键，value=原始值。 */
     public static final String ACTION_RULE = "rule";
     public static final String ACTION_START = "start";
+    public static final String ACTION_START_PRESET = "start_preset";
     public static final String ACTION_NEXT = "next";
     public static final String ACTION_END = "end";
     public static final String ACTION_PAUSE = "pause";

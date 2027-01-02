@@ -4,13 +4,15 @@ import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.ToIntBiFunction;
+import java.util.function.BiConsumer;
 
 import org.slf4j.Logger;
 
@@ -57,6 +59,7 @@ public final class SimHost {
 
     /** 每台服务器一份模拟核心。用 IdentityHashMap：服务器对象是唯一身份，不重写 equals。 */
     private static final Map<MinecraftServer, ActiveSim> SIMS = new IdentityHashMap<>();
+    private static final Set<MinecraftServer> FAILED_RESTORE = Collections.newSetFromMap(new IdentityHashMap<>());
 
     private static final class ActiveSim {
         private final SandboxSim sim;
@@ -167,15 +170,15 @@ public final class SimHost {
         importMaterials = importer;
     }
 
-    private static ToIntBiFunction<ServerLevel, City> farmHarvest = (level, city) -> 0;
+    private static BiConsumer<ServerLevel, City> growCrops = (level, city) -> {};
     private static java.util.function.ToIntBiFunction<MinecraftServer, Integer> finishedHomes;
 
     public static void setHousingSurvey(java.util.function.ToIntBiFunction<MinecraftServer, Integer> survey) {
         finishedHomes = survey;
     }
 
-    public static void setFarmHarvest(ToIntBiFunction<ServerLevel, City> harvest) {
-        farmHarvest = harvest;
+    public static void setCropGrowth(BiConsumer<ServerLevel, City> growth) {
+        growCrops = growth;
     }
 
     /** 注入账本落盘钩子；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
@@ -226,7 +229,7 @@ public final class SimHost {
      * 第一条 {@code /worldbox sim} 指令就能看到城。</p>
      */
     public static SandboxSim get(MinecraftServer server) {
-        if (server == null) {
+        if (server == null || hasRestoreFailure(server)) {
             return null;
         }
         SandboxSim sim = peek(server);
@@ -240,8 +243,12 @@ public final class SimHost {
         dropGameTestLeftovers(server);
         HotSettings hot = HotSettings.read(server);
         sim = restoreOrCreate(server, level, hot);
-        SIMS.put(server, new ActiveSim(sim, hot));
+        if (sim != null) SIMS.put(server, new ActiveSim(sim, hot));
         return sim;
+    }
+
+    public static boolean hasRestoreFailure(MinecraftServer server) {
+        return FAILED_RESTORE.contains(server);
     }
 
     /** 只看一眼已经建好的模拟核心，不触发初始化（{@code /worldbox info} 用）。 */
@@ -275,21 +282,19 @@ public final class SimHost {
     }
 
     /**
-     * 有存档就先恢复，没有才走自动开局。读档失败（版本不认识 / 数据坏了）当没存档，
-     * 该记的日志在存档层里记过了。
-     *
-     * <p>「空局」存档（一个王国一座城都没有）不恢复，改走自动开局：{@code setup start}
-     * 之后直接退出世界的话存档就是空的，选点进度只活在内存里，重进时接着摆一个空棋盘
-     * 只会让玩家对着空世界发呆 —— 不如重新自动开局，想选点再跑一次 {@code setup start}。</p>
+     * 有存档就先恢复。没有存档时，正式玩法等待预制选图，开发环境保留自动造城场景。
      */
     private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level, HotSettings hot) {
         try {
             SimStore store = storeFactory.apply(server);
+            if (store.hasUnreadableState()) {
+                throw new IllegalStateException("模拟主档和副本都无法恢复");
+            }
             if (store.hasState()) {
                 SimStateRecord state =
                         SimStateRecord.decode(store.load());
-                if (state.cities.isEmpty() && state.polities.isEmpty()) {
-                    LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
+                if (GameService.developmentOpening(server) && !GameService.hasPreviousProgress(state)) {
+                    LOGGER.info("[worldbox] 开发环境恢复空局，改走自动开局");
                 } else {
                     SandboxSim sim = shell(level, hot);
                     sim.restoreState(state);
@@ -318,11 +323,11 @@ public final class SimHost {
                 }
             }
         } catch (RuntimeException e) {
-            // hasState() 为 false 时根本走不到这里（坏档在 SimSavedData.load 就被丢弃并备份了）；
-            // 能到这儿说明是「档读出来了但套不回去」，同样按空存档开局，但日志要写明是退回自动开局。
-            LOGGER.warn("[worldbox] 模拟存档恢复失败，本次退回自动开局（新建世界），盘上的旧档见 data/worldbox_sim.dat", e);
+            FAILED_RESTORE.add(server);
+            LOGGER.error("[worldbox] 模拟存档恢复失败，已停止本次模拟以保留原存档 data/worldbox_sim.dat", e);
+            return null;
         }
-        return create(level, hot);
+        return GameService.developmentOpening(server) ? create(level, hot) : shell(level, hot);
     }
 
     private static void storeState(MinecraftServer server, SandboxSim sim) {
@@ -345,7 +350,7 @@ public final class SimHost {
      * <p>已经存在模拟核心时也照样换掉（旧的那个连王国一起扔）。
      */
     public static SandboxSim startEmpty(MinecraftServer server) {
-        ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
+        ServerLevel level = server == null || hasRestoreFailure(server) ? null : server.getLevel(sandboxDimension);
         if (level == null) {
             return null;
         }
@@ -536,6 +541,7 @@ public final class SimHost {
      * @return 写下去的城数；没有模拟核心返回 -1
      */
     public static int saveNow(MinecraftServer server) {
+        if (GameService.preparingReplacement(server)) return -1;
         SandboxSim sim = get(server);
         if (sim == null) {
             return -1;
@@ -550,6 +556,7 @@ public final class SimHost {
      * 给 CityBuilder 的周期存档点回调用：同一 tick 把模拟和账本对齐写下去。
      */
     public static int saveNowIfLoaded(MinecraftServer server) {
+        if (GameService.preparingReplacement(server)) return -1;
         SandboxSim sim = peek(server);
         if (sim == null) {
             return -1;
@@ -564,6 +571,19 @@ public final class SimHost {
         return sim.cities().size();
     }
 
+    /** 首都全部落定后的唯一发布入口。准备期间的普通保存仍只读旧档。 */
+    public static boolean publishReplacement(MinecraftServer server) {
+        SandboxSim sim = peek(server);
+        if (sim == null || !GameService.preparingReplacement(server)) return false;
+        try {
+            storeState(server, sim);
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.error("[worldbox] 新局模拟无法发布，保留上一局", e);
+            return false;
+        }
+    }
+
     /** 当前的存档快照（内存里的那份，不落盘）；没有存档返回 null。 */
     public static SimStateRecord savedState(MinecraftServer server) {
         byte[] data = server == null ? null : storeFactory.apply(server).load();
@@ -572,8 +592,9 @@ public final class SimHost {
 
     /** 丢掉存档（{@code setup reset} 用）。 */
     public static void clearSaved(MinecraftServer server) {
-        if (server != null) {
+        if (server != null && !GameService.preparingReplacement(server)) {
             storeFactory.apply(server).clear();
+            FAILED_RESTORE.remove(server);
         }
     }
 
@@ -638,6 +659,13 @@ public final class SimHost {
         if (days <= 0) return 0;
         boolean competitive = server != null && GameService.isCompetitiveRound(server);
         ServerLevel farmLevel = server != null && sim.usesPhysicalFood() ? server.getLevel(sandboxDimension) : null;
+        if (server != null) {
+            var level = server.getLevel(sandboxDimension);
+            var points = level == null ? java.util.List.<SimControl.Point>of()
+                    : com.yumo233.worldbox.entity.CreatureEntityService.observationCenters(level);
+            double radius = com.yumo233.worldbox.entity.CreatureEntityService.observationRadius();
+            sim.creatures().setObservedPoints(points, radius);
+        }
         int battlesBefore = sim.battleTotal();
         int elapsed = 0;
         while (elapsed < days) {
@@ -648,8 +676,7 @@ public final class SimHost {
                     if (finishedHomes != null) {
                         sim.life().setCompletedHomes(city.id, finishedHomes.applyAsInt(server, city.id));
                     }
-                    int grain = farmHarvest.applyAsInt(farmLevel, city);
-                    if (grain > 0) sim.deliverFood(city.id, grain, false);
+                    growCrops.accept(farmLevel, city);
                 }
             }
             sim.tick();
@@ -755,6 +782,7 @@ public final class SimHost {
     }
 
     private static void writeState(MinecraftServer server, SandboxSim sim) {
+        if (GameService.preparingReplacement(server)) return;
         try {
             storeState(server, sim);
         } catch (RuntimeException e) {
@@ -781,6 +809,7 @@ public final class SimHost {
     /** 服务器停下就把模拟扔掉（下次开档从存档恢复；没存档才重新初始化）。 */
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
+        FAILED_RESTORE.remove(event.getServer());
         ActiveSim removed = SIMS.remove(event.getServer());
         eventSinkFactory.apply(event.getServer()).reset();
         SimWorldProbes.clear();

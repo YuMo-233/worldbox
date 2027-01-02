@@ -16,6 +16,7 @@ import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.Stance;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
+import com.yumo233.worldbox.sim.internal.WarCounsel;
 
 class PlayerDiplomacyTest {
     @Test
@@ -52,18 +53,17 @@ class PlayerDiplomacyTest {
     }
 
     @Test
-    void declarationChecksRenownAndStartsPreparation() {
+    void declarationChecksRenownAndRequestsApproval() {
         World world = world();
         world.sim.polity(world.self).renown = 0;
         assertTrue(refusal(world, "对西国宣战", 0).contains("声望"));
         assertTrue(world.sim.outbox(world.self).isEmpty());
         world.sim.polity(world.self).renown = SimRules.WAR_RENOWN_MIN;
         String receipt = PlayerDiplomacy.run(world.sim, world.self, "对这个王国宣战", world.target);
-        assertTrue(receipt.contains("备战"), receipt);
-        long start = world.sim.diplomacy().warStartDay(world.self, world.enemy);
-        assertTrue(receipt.contains(Long.toString(start)), receipt);
-        assertEquals(Stance.TENSION, world.sim.stance(world.self, world.enemy));
-        assertEquals(MailType.DECLARE_WAR, world.sim.outbox(world.self).getFirst().type);
+        assertTrue(receipt.contains("手动确认"), receipt);
+        assertEquals(Stance.PEACE, world.sim.stance(world.self, world.enemy));
+        assertTrue(world.sim.outbox(world.self).isEmpty());
+        assertEquals(world.enemy, world.sim.realmDecisions().questions(world.self).getFirst().targetPolityId());
         assertTrue(world.sim.armies().isEmpty());
     }
 
@@ -74,6 +74,9 @@ class PlayerDiplomacyTest {
         var automatic = world.sim.orderPolityAttack(world.self, world.enemy, 0);
         assertFalse(automatic.success());
         int troops = world.sim.city(world.home).troops;
+        assertTrue(refusal(world, "派兵去攻打西国的石城", 0).contains("宣战"));
+        assertEquals(Stance.PEACE, world.sim.stance(world.self, world.enemy));
+        assertTrue(WarCounsel.executeApprovedOrder(world.sim, world.self, world.enemy, MailType.DECLARE_WAR).ok());
         String receipt = PlayerDiplomacy.run(world.sim, world.self, "派兵去攻打西国的石城", 0);
         assertTrue(receipt.contains("军令已排好"), receipt);
         assertEquals(Stance.TENSION, world.sim.stance(world.self, world.enemy));
@@ -175,6 +178,8 @@ class PlayerDiplomacyTest {
         String report = "西国答应跟咱们结盟了吗？";
         assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(ally));
         assertEquals(PlayerGoals.DIPLOMACY_REPORT, PlayerGoals.parse(report));
+        assertFalse(PlayerGoals.DIPLOMACY == PlayerGoals.parse("你觉得西国愿不愿意和咱们结盟？"));
+        assertFalse(PlayerGoals.DIPLOMACY == PlayerGoals.parse("先别给西国写信问他们愿不愿意结盟。"));
         PlayerDiplomacy.run(w.sim, w.self, ally, 0);
         assertTrue(PlayerDiplomacy.report(w.sim, w.self, report).contains("待答复"));
         assertEquals(1, w.sim.outbox(w.self).size());
@@ -213,6 +218,7 @@ class PlayerDiplomacyTest {
         var order = "让咱们城里的兵出发，去打西国的雷鸣堡。";
         assertEquals(PlayerGoals.DIPLOMACY, PlayerGoals.parse(order));
         assertTrue(PlayerDiplomacy.needsConfirmation(order));
+        world.sim.setStance(world.self, world.enemy, Stance.WAR);
         assertTrue(PlayerDiplomacy.run(world.sim, world.self, order, 0).contains("雷鸣堡7"));
     }
 

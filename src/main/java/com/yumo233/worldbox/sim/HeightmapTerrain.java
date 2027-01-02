@@ -60,6 +60,12 @@ final class HeightmapTerrain implements SimTerrain {
     }
 
     @Override
+    public double pastureYield(int x, int z) {
+        if (x < 0 || z < 0 || x >= map.size() || z >= map.size()) return 0.0d;
+        return map.hasGrassSurface(x, z) ? SimTerrain.super.pastureYield(x, z) : 0.0d;
+    }
+
+    @Override
     public SiteResources siteResources(int x, int z) {
         int size = map.size();
         if (x < 0 || z < 0 || x >= size || z >= size) {

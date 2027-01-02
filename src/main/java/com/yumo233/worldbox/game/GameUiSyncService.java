@@ -115,6 +115,14 @@ public final class GameUiSyncService {
         };
         int speed = GameService.speed(server);
         List<String> ruleLines = List.of(state.rules().describeLines().split("\n"));
+        var fields = GameUiStatePayload.uiFields(state.rules(), SimHost.autoDisastersEnabled(server));
+        // 选图页与准备厅显示实际建国人数，保留旧局的原始规则值。
+        if (state.trial() || state.phase() == GamePhase.ENDED || state.phase() == GamePhase.IDLE && state.round() == 0) {
+            int population = Math.max(state.rules().startPopulation(),
+                    com.yumo233.worldbox.sandbox.SetupService.TRIAL_MIN_POPULATION);
+            fields = fields.stream().map(entry -> entry.startsWith("startPopulation|")
+                    ? "startPopulation|" + population : entry).toList();
+        }
         return new GameUiStatePayload(
                 phase,
                 state.round(),
@@ -126,7 +134,7 @@ public final class GameUiSyncService {
                 speed == 0,
                 HostCheck.isHostOrGod(player),
                 state.rules().aiCanDeclareWarOnPlayer(),
-                GameUiStatePayload.uiFields(state.rules(), SimHost.autoDisastersEnabled(server)),
+                fields,
                 ruleLines,
                 message, state.memoryId());
     }

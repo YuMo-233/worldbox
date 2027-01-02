@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.PauseScreen;
 
 import net.neoforged.api.distmarker.Dist;
@@ -24,8 +25,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 直接把同一份文档画上去：绘制入口用 {@link Base#drawOverlayDocument}，它自己负责
  * 文档上下文、视口缩放与裁剪，跟 AUI 自己合成时走同一条路。</p>
  *
- * <p>落点不变：面板 CSS 是 position:fixed; left:6px; bottom:6px，暂停菜单的按钮在屏幕中间，
- * 两者不重叠，所以不用平移。</p>
+ * <p>工具箱可能已展开。与原版按钮重叠时，本帧优先保留暂停菜单的显示和命中。</p>
  *
  * <p>点一下跟游戏里是同一条路：命中框与 GodPanel#tap 完全同一套，命中就把这一下吃掉
  * （不取消的话原版暂停菜单会同时响应）。</p>
@@ -37,10 +37,13 @@ public final class GodPanelPauseOverlay {
 
     private GodPanelPauseOverlay() {}
 
+    public static boolean drawn() { return drawn; }
+
     /** 原版暂停界面画完之后补画上帝面板文档（Esc 暂停菜单）。 */
     @SubscribeEvent
     public static void onScreenRender(ScreenEvent.Render.Post event) {
-        if (!(event.getScreen() instanceof PauseScreen)) {
+        drawn = false;
+        if (!(event.getScreen() instanceof PauseScreen pause)) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -49,9 +52,16 @@ public final class GodPanelPauseOverlay {
         }
         SimSnapshot snapshot = SimClientState.snapshot();
         Document doc = GodPanel.document();
-        drawn = false;
-        if (snapshot == null || !snapshot.hud() || doc == null) {
+        if (snapshot == null || !snapshot.hud() || doc == null || !GodPanel.visible()) {
             return;
+        }
+        var bounds = EndingHud.toBox(doc.getElementById("god").getBoundingClientRect());
+        if (bounds == null) return;
+        for (var child : pause.children()) {
+            if (child instanceof AbstractWidget button && button.visible
+                    && bounds.overlaps(new GodPanelLayout.Box(AuiHud.toLayout(button.getX()),
+                            AuiHud.toLayout(button.getY()), AuiHud.toLayout(button.getWidth()),
+                            AuiHud.toLayout(button.getHeight())))) return;
         }
         // 原生界面走的是 AUI 合成里的先提交已排队绘制、再清一次深度这一步：
         // 暂停界面画完的几何还在缓冲里，不提交就画会把面板夹在旧深度后面。

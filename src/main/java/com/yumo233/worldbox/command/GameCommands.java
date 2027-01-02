@@ -21,7 +21,8 @@ import net.minecraft.server.level.ServerPlayer;
  *
  * <p>跟 {@code setup}、{@code save} 平级挂在 {@code /worldbox} 根下。权限分工：</p>
  * <ul>
- *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：试赛由房主管理，自由模式沿用房主或 god 标签权限；</li>
+ *   <li>{@code start} / {@code next}：提示正式玩家进入地图选择，开发环境保留旧开局；</li>
+ *   <li>{@code end} / {@code rule}：试赛由房主管理，自由模式沿用房主或 god 标签权限；</li>
  *   <li>{@code place} / {@code withdraw}：每位玩家动自己的落点，不要房主权限；</li>
  *   <li>裸 {@code game} / {@code status} / {@code rules}：人人可看。</li>
  * </ul>
@@ -96,6 +97,9 @@ public final class GameCommands {
     private static int next(CommandSourceStack source) {
         if (!HostCheck.requireHostOrGod(source) || !HostCheck.requireLegacyControl(source)) {
             return 0;
+        }
+        if (!GameService.developmentOpening(source.getServer())) {
+            return reply(source, GameService.Outcome.fail(GameService.SELECT_PRESET));
         }
         if (GameService.phase(source.getServer()) == GamePhase.RUNNING) {
             WorldBoxMod.LOGGER.info("[worldbox] game next 在 RUNNING 被挡：已回「先 game end 再重开」提示");

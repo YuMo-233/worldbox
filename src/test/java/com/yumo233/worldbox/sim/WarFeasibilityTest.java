@@ -22,6 +22,7 @@ class WarFeasibilityTest {
         SandboxSim sim = world();
         int mid = SIZE / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
+        sim.polity(attacker).renown = SimRules.WAR_RENOWN_MIN;
         int defender = sim.foundPolity("乙国", 0xFF0000FF);
         assertTrue(sim.foundCityForce(attacker, mid - 60, mid, 50, "甲城一") > 0);
         assertTrue(sim.foundCityForce(attacker, mid - 180, mid - 110, 50, "甲城二") > 0);
@@ -48,6 +49,7 @@ class WarFeasibilityTest {
         SandboxSim sim = world();
         int mid = SIZE / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
+        sim.polity(attacker).renown = SimRules.WAR_RENOWN_MIN;
         int defender = sim.foundPolity("乙国", 0xFF0000FF);
         assertTrue(sim.foundCityForce(attacker, mid - 60, mid, 150, "甲城") > 0);
         assertTrue(sim.foundCityForce(defender, mid + 30, mid, 50, "乙城") > 0);
@@ -66,7 +68,7 @@ class WarFeasibilityTest {
             }
         }
         assertTrue(sawTension, "15 兵压得住防御 6.5 的城，应当先进 TENSION");
-        assertTrue(sawWar, "紧张期倒计时到了应当宣战（WAR）");
+        assertTrue(sawWar, "显式宣战且备战期满应当正式开战");
     }
 
     /** 290 人的城（29 兵）对 205 人的城（20 兵，2 道墙 → 防御 32）：总兵力比 1.45 过旧线，但城墙加成后打不动。 */
@@ -75,6 +77,7 @@ class WarFeasibilityTest {
         SandboxSim sim = world();
         int mid = SIZE / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
+        sim.polity(attacker).renown = SimRules.WAR_RENOWN_MIN;
         int defender = sim.foundPolity("乙国", 0xFF0000FF);
         assertTrue(sim.foundCityForce(attacker, mid - 60, mid, 290, "甲城") > 0);
         assertTrue(sim.foundCityForce(defender, mid + 30, mid, 205, "乙城") > 0);

@@ -6,7 +6,6 @@ import com.yumo233.worldbox.entity.CreatureEntityTypes;
 import com.yumo233.worldbox.entity.CreatureProfiles;
 
 import net.minecraft.client.model.EntityModel;
-import net.minecraft.client.model.PigModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -35,7 +34,7 @@ public final class CreatureEntityRenderers {
     private static EntityModel<CreatureEntity> buildModel(EntityRendererProvider.Context context, CreatureProfiles profile) {
         return switch (profile.modelLayer()) {
             case "player" -> new PlayerModel<>(context.bakeLayer(ModelLayers.PLAYER), false);
-            case "pig" -> new PigModel<>(context.bakeLayer(ModelLayers.PIG));
+            case "pig" -> new WildlifeModel.Boar(context.bakeLayer(ModelLayers.PIG));
             case "sheep" -> new CreatureQuadrupedModel(context.bakeLayer(ModelLayers.SHEEP));
             case "wolf" -> new WildlifeModel.Wolf(context.bakeLayer(ModelLayers.WOLF));
             case "rabbit" -> new WildlifeModel.Rat(context.bakeLayer(ModelLayers.RABBIT));

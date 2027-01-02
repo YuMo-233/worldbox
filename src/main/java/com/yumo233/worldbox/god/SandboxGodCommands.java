@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.yumo233.worldbox.game.GameService;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -221,7 +222,7 @@ public final class SandboxGodCommands {
     private static int brush(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         boolean canBrush = GodPermissions.allowed(source)
-                || (source.getPlayer() != null
+                || (!GameService.isTrial(source.getServer()) && source.getPlayer() != null
                         && GodPermissions.panelAllowed(source.getServer(), source.getPlayer()));
         if (!canBrush) {
             return reply(source, false, GodPermissions.denyMessage(source));

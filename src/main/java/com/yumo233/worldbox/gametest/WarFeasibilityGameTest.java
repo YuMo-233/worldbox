@@ -6,6 +6,7 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -36,6 +37,7 @@ public class WarFeasibilityGameTest {
         SimControl sim = freshGame(server);
         int mid = sim.size() / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
+        sim.polity(attacker).renown = SimRules.WAR_RENOWN_MIN;
         int defender = sim.foundPolity("乙国", 0xFF0000FF);
         check(sim.foundCityForce(attacker, mid - 60, mid, 50, "甲城一") > 0, "甲城一没建起来");
         check(sim.foundCityForce(attacker, mid - 180, mid - 110, 50, "甲城二") > 0, "甲城二没建起来");
@@ -74,6 +76,7 @@ public class WarFeasibilityGameTest {
         SimControl sim = freshGame(server);
         int mid = sim.size() / 2;
         int attacker = sim.foundPolity("甲国", 0xFFFF0000);
+        sim.polity(attacker).renown = SimRules.WAR_RENOWN_MIN;
         int defender = sim.foundPolity("乙国", 0xFF0000FF);
         check(sim.foundCityForce(attacker, mid - 60, mid, 150, "甲城") > 0, "甲城没建起来");
         check(sim.foundCityForce(defender, mid + 30, mid, 50, "乙城") > 0, "乙城没建起来");
@@ -92,7 +95,7 @@ public class WarFeasibilityGameTest {
             }
         }
         check(sawTension, "15 兵压得住防御 6.5 的城，应当先进 TENSION");
-        check(sawWar, "紧张期倒计时到了应当宣战（WAR）");
+        check(sawWar, "宣战后的备战期满应当正式开战");
 
         cleanup(server);
         helper.succeed();

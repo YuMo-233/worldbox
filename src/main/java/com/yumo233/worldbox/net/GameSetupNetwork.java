@@ -43,8 +43,8 @@ public final class GameSetupNetwork {
                         GameUiStatePayload.STREAM_CODEC,
                         GameSetupNetwork::handleState);
 
-        // 试玩客户端各自协商新通道，既有设置包沿用原协议版本。
-        event.registrar("1").optional()
+        // 大厅快照携带预选邻国、可用邻国和地图席位。
+        event.registrar("2").optional()
                 .playToServer(TrialAction.TYPE, TrialAction.STREAM_CODEC, GameSetupNetwork::handleTrialAction)
                 .playToClient(TrialView.TYPE, TrialView.STREAM_CODEC, GameSetupNetwork::handleTrialView);
     }
@@ -95,6 +95,8 @@ public final class GameSetupNetwork {
         return switch (payload.action()) {
             case GameSetupActionPayload.ACTION_RULE -> GameSetupService.rule(player, payload.field(), payload.value());
             case GameSetupActionPayload.ACTION_START -> GameSetupService.start(player);
+            case GameSetupActionPayload.ACTION_START_PRESET ->
+                    GameSetupService.startPreset(player, payload.field(), payload.value());
             case GameSetupActionPayload.ACTION_NEXT -> GameSetupService.next(player);
             case GameSetupActionPayload.ACTION_END -> GameSetupService.end(player);
             case GameSetupActionPayload.ACTION_PAUSE ->
@@ -112,6 +114,7 @@ public final class GameSetupNetwork {
         var connection = context.connection();
         context.enqueueWork(() -> {
             CityTrendClient.receiveGameState(payload, connection);
+            RealmQuestionClient.receiveGameState(payload, connection);
             MissionClient.receiveGameState(payload, connection);
         });
     }

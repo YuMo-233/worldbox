@@ -26,11 +26,14 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 
 import static com.yumo233.worldbox.gametest.GameTestSupport.check;
 import static com.yumo233.worldbox.gametest.GameTestSupport.fakeSource;
@@ -186,59 +189,48 @@ public class CreatureGameTest {
         helper.succeed();
     }
 
-    /**
-     * 验收第 3 条：有驻军的城 + 一头狼，跑若干天，狼从野兽表消失、有死亡事件、驻军少了一份。
-     *
-     * <p>同样用对照局：城的驻军 = 人口 / 10，人口一天天涨，驻军也跟着涨，
-     * 直接断言「驻军变小」不成立。两局之差才是「死了一个兵」这件事。</p>
-     */
+    /** 验收第 3 条：驻军在接触距离内击杀狼，离得远时双方保持原状。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void soldier_kills_wolf(GameTestHelper helper) {
-        SimControl control = singleCity(60, 100, 100);
-        SimControl withWolf = singleCity(60, 100, 100);
-        City wolfCity = withWolf.city(1);
-        final int troopsAtStart = wolfCity.troops;
-        check(troopsAtStart > 0, "这座城开局应有驻军，实际 " + troopsAtStart);
+        var sim = (SandboxSim) singleCity(60, 100, 100);
+        City city = sim.city(1);
+        sim.syncResidentDuties();
+        var soldiers = sim.residentsOf(city.id).stream()
+                .filter(resident -> resident.duty == ResidentDuty.SOLDIER).toList();
+        int troops = city.troops;
+        check(troops > 0 && !soldiers.isEmpty(), "开局应有驻军");
+        for (var soldier : soldiers) {
+            check(sim.nearby().moveUnobservedResident(city, soldier, city.x - 12, 64, city.z,
+                    ResidentActivity.RESTING), "无法把士兵放到远处");
+        }
 
-        Creature wolf = withWolf.creatures().add(CreatureSpecies.WOLF, 103.0d, 103.0d, 0L);
+        var ledger = sim.creatures();
+        // 先结算当天生态，再放狼。后续只检查接触，隔开饥饿、成长和士兵重分配。
+        ledger.tick(sim, 0);
+        Creature wolf = ledger.add(CreatureSpecies.WOLF, city.x + 5, city.z, sim.day());
         check(wolf != null, "狼没放进去");
-        int wolfId = wolf.id;
+        float startHealth = 2 * SimRules.CREATURE_HIT_DAMAGE;
+        ledger.setHealth(wolf, startHealth);
 
-        final int days = 200;
-        // 只在狼死的当天比驻军：两局人口都在涨，跑到第 200 天时两边可能又长回同一个数；
-        // 死兵那一 tick 的差额才是「少了一个兵」这件事本身。
-        int deadDay = -1;
-        int troopsAtDeath = -1;
-        int controlTroopsAtDeath = -1;
-        for (int day = 1; day <= days; day++) {
-            control.tick();
-            withWolf.tick();
-            if (deadDay < 0 && withWolf.creatures().byId(wolfId) == null) {
-                deadDay = day;
-                troopsAtDeath = wolfCity.troops;
-                controlTroopsAtDeath = control.city(1).troops;
-                break;
-            }
-        }
+        ledger.tick(sim, 0);
+        check(wolf.health == startHealth && ledger.byId(wolf.id) == wolf,
+                "狼虽靠近城中心，远处的驻军也不能命中它");
+        check(city.troops == troops && city.population == 60, "隔远不能造成名册伤亡");
 
-        String line = "狼死在 " + deadDay + " 天：狼#" + wolfId + " 还在表里吗 "
-                + (withWolf.creatures().byId(wolfId) != null)
-                + " · 当天对照局驻军 " + controlTroopsAtDeath
-                + " · 当天放狼局驻军 " + troopsAtDeath;
-        logLine("soldier_kills_wolf", line);
-        check(deadDay > 0, days + " 天内狼没被驻军打死（狼#" + wolfId + " 还在野兽表里）");
-        check(troopsAtDeath < controlTroopsAtDeath,
-                "狼死当天放狼局驻军应比对照局少（" + troopsAtDeath + " vs "
-                        + controlTroopsAtDeath + "）—— 没死兵");
+        var guard = soldiers.getFirst();
+        check(sim.nearby().moveUnobservedResident(city, guard, city.x + 6, 64, city.z,
+                ResidentActivity.RESTING), "无法把守军放到狼身边");
+        ledger.tick(sim, 0);
+        check(wolf.health == SimRules.CREATURE_HIT_DAMAGE, "接触后狼应受一次命中伤害");
+        ledger.tick(sim, 0);
+        check(ledger.byId(wolf.id) == null, "第二次接触命中后狼应从名册移除");
+        check(city.troops == troops && city.population == 60 && sim.resident(guard.id) == guard,
+                "守军击杀后仍应在名册上");
 
-        boolean killed = false;
-        for (SimEvent event : withWolf.recentEvents(200)) {
-            if (event.kind() == SimEventKind.CREATURE_KILLED) {
-                killed = true;
-                logLine("soldier_kills_wolf event", event.toString());
-            }
-        }
-        check(killed, "事件日志里没有 CREATURE_KILLED（野兽死亡）");
+        long killed = sim.recentEvents(200).stream()
+                .filter(event -> event.kind() == SimEventKind.CREATURE_KILLED).count();
+        check(killed == 1, "应记录一次野兽死亡，实际 " + killed);
+        logLine("soldier_kills_wolf", "远处无伤害，接触两次击杀狼，守军存活");
         helper.succeed();
     }
 

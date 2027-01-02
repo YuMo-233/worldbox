@@ -72,7 +72,7 @@ public final class HudResources {
      */
     // Item 384 Phase C 没改 HUD 页面，但 Phase B 之后的行号/指纹口径照规矩再升一版，防旧包串页。
     // Item 416 改了王座栏与联盟图例的页面 / 样式，按 Item 366 的规矩手工升一版，防旧包串页。
-    public static final String UI_VERSION = "39";
+    public static final String UI_VERSION = "40";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -87,8 +87,8 @@ public final class HudResources {
             "setup.html",
             "diplomacy.html",
             "trial.html",
-            "trial-orders.html",
-            "trial-orders.css",
+            "setup-map.css",
+            "realm-question.html",
             // Item 200：上帝面板（沙盘里有权限时常驻显示）
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）
@@ -102,6 +102,8 @@ public final class HudResources {
 
     /** AUI 页面里用到的图标名（图源是 assets 里的同一批 PNG）。 */
     private static final List<String> ICON_NAMES = List.of(
+            "player-food", "player-gather", "player-expand", "player-hunt",
+            "player-war", "player-work", "player-research", "player-mine",
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
             "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
             "grip", "caret-down", "caret-up",

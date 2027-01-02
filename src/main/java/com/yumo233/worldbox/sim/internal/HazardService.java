@@ -12,8 +12,9 @@ import com.yumo233.worldbox.sim.SimHazardRules;
 import com.yumo233.worldbox.sim.SimWorldProbe;
 
 /**
- * Item 435：日结环境危害。每座城的每个居民按自己的固定世界位置查方块危害，
+ * Item 435：日结环境危害。未激活的居民按模拟位置查方块危害，
  * 按 {@link SimHazardRules} 扣模拟血 / 直接死亡，并留下 {@link SimEventKind#ENVIRONMENT_HAZARD} 事件。
+ * 已激活的居民由真身处理方块碰撞、溺水和坠落。
  */
 final class HazardService {
 
@@ -56,13 +57,13 @@ final class HazardService {
             }
             List<Resident> snapshot = new ArrayList<>(roster);
             for (Resident resident : snapshot) {
+                if (sim.nearby().hasResident(resident.id)) continue;
                 double rx = sim.nearby().residentX(city, resident);
                 double rz = sim.nearby().residentZ(city, resident);
                 int bx = (int) Math.floor(rx);
                 int bz = (int) Math.floor(rz);
                 SimHazardRules.Kind kind = hazardAt(bx, bz);
-                if (kind == SimHazardRules.Kind.SAFE
-                        || (kind == SimHazardRules.Kind.FIRE && sim.nearby().hasResident(resident.id))) {
+                if (kind == SimHazardRules.Kind.SAFE) {
                     continue;
                 }
                 float damage = SimHazardRules.hitDamage(kind);

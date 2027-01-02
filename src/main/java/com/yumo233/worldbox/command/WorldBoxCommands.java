@@ -86,7 +86,7 @@ public final class WorldBoxCommands {
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("worldbox")
-                .then(gated("enter").executes(context -> enter(context.getSource())))
+                .then(Commands.literal("enter").executes(context -> enter(context.getSource())))
                 .then(Commands.literal("leave").executes(context -> leave(context.getSource())))
                 // ---- 玩法命令表（Item 324）：/worldbox help ----
                 // 故意不设门槛：玩家看得到有哪些命令，才不会去翻源码或猜「未知命令」是什么意思。
@@ -322,8 +322,10 @@ public final class WorldBoxCommands {
     }
 
     private static boolean canLeave(CommandSourceStack source) {
-        return opOrGod(source) || (GameService.isCompetitiveRound(source.getServer())
-                && GameService.phase(source.getServer()) == GamePhase.ENDED);
+        ServerPlayer player = source.getPlayer();
+        return opOrGod(source) || (player != null && player.getPersistentData().contains(TAG_RETURN, Tag.TAG_COMPOUND))
+                || (GameService.isCompetitiveRound(source.getServer())
+                    && GameService.phase(source.getServer()) == GamePhase.ENDED);
     }
 
     /** 旧调试命令在多人局里修改棋盘时，也走对局阶段和上帝权限。 */
@@ -347,6 +349,10 @@ public final class WorldBoxCommands {
 
     /** 瞬间造城和任意改开拓目标仅供管理员在自由沙盘或单人场景取证。 */
     private static boolean requireCreationDebug(CommandSourceStack source) {
+        if (!GameService.developmentOpening(source.getServer())) {
+            source.sendFailure(Component.literal("这条指令只在开发开局模式下开放"));
+            return false;
+        }
         if (!HostCheck.requireLegacyControl(source)) {
             return false;
         }
@@ -520,10 +526,15 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal("这条指令要玩家来执行"));
             return 0;
         }
+        var state = GameService.state(source.getServer());
+        boolean existingBoard = (state.round() > 0 && state.phase() != GamePhase.IDLE)
+                || GameService.survivors(source.getServer()) > 0;
+        if (!existingBoard && !opOrGod(source)) {
+            source.sendFailure(Component.literal(GameService.SELECT_PRESET));
+            return 0;
+        }
         if (SandboxDimension.isSandbox(player.level())) {
-            if (GameService.isTrial(source.getServer()) && !GameService.trialCommander(player)) {
-                player.setGameMode(GameType.SPECTATOR);
-            }
+            if (state.trial()) GameService.applyTrialMode(player);
             // 已经在沙盘里也别急着走：客户端可能是刚重启的新进程，手上没有远景网格，
             // 而这条指令是玩家唯一能主动要高度图的入口（重进存档时玩家本来就站在沙盘里）。
             SandboxHeightmapSender.SendReport again = SandboxHeightmapSender.send((ServerLevel) player.level(), player);
@@ -547,11 +558,12 @@ public final class WorldBoxCommands {
 
         double targetY = params.overviewY(sandbox.getMaxBuildHeight());
 
-        // 高空入口保留飞行模式。试赛只向已获世界工具权限的玩家提供创造模式。
-        String defaultMode = GameService.state(source.getServer()).rules().defaultGameMode();
-        boolean creative = "creative".equals(defaultMode)
-                && (!GameService.isTrial(source.getServer()) || GodPermissions.allowed(source));
-        player.setGameMode(creative ? GameType.CREATIVE : GameType.SPECTATOR);
+        if (state.trial()) {
+            GameService.applyTrialMode(player);
+        } else {
+            boolean creative = opOrGod(source) && "creative".equals(state.rules().defaultGameMode());
+            player.setGameMode(creative ? GameType.CREATIVE : GameType.SPECTATOR);
+        }
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
         // 进出沙盘后第一份快照必须重发（Item 432）：别让上一轮记下的签名把首包跳掉。
         SimSyncService.forgetSentSignature(player);
@@ -593,7 +605,9 @@ public final class WorldBoxCommands {
             source.sendSuccess(() -> Component.literal(base), false);
             return;
         }
-        int speed = EnterSpeedPolicy.resolveSpeed(sim.speed(), GameService.state(server).phase(), GameRules.GLOBAL_SPEED_DEFAULT);
+        int speed = GameService.developmentOpening(server)
+                ? EnterSpeedPolicy.resolveSpeed(sim.speed(), GameService.phase(server), GameRules.GLOBAL_SPEED_DEFAULT)
+                : sim.speed();
         if (sim.speed() != speed) {
             sim.setSpeed(speed);
         }

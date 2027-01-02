@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.RealmCommandAccess;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
@@ -349,11 +350,15 @@ public final class DiplomacyCommands {
     private static boolean canAct(CommandSourceStack source) {
         if (GameService.isTrial(source.getServer())) {
             ServerPlayer player = source.getPlayer();
-            if (player != null && GameService.trialCommander(player)) {
-                return true;
+            if (!GameService.trialCommander(player)) {
+                source.sendFailure(Component.literal("只有本局参战者可以处理外交"));
+                return false;
             }
-            source.sendFailure(Component.literal("只有本局参战者可以处理外交"));
-            return false;
+            if (!RealmCommandAccess.canIssue(player)) {
+                source.sendFailure(Component.literal("请在沙盘内退出旁观后再处理外交"));
+                return false;
+            }
+            return true;
         }
         if (GameService.isCompetitiveRound(source.getServer())
                 && GameService.phase(source.getServer()) != GamePhase.RUNNING) {

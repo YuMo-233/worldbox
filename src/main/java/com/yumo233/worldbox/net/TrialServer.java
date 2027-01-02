@@ -9,7 +9,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameService.Outcome;
+import com.yumo233.worldbox.game.RealmMapPreset;
 import com.yumo233.worldbox.game.TrialLobby;
 import com.yumo233.worldbox.host.HostCheck;
 
@@ -56,7 +58,14 @@ public final class TrialServer {
         }
         Room room = ROOMS.get(server);
         if (action instanceof TrialAction.Start) {
-            open(server, player, room);
+            if (room != null) {
+                sendView(player, room.id, room.lobby.snapshot(), "试玩报名已开启");
+            } else if (GameService.developmentOpening(server) && player.serverLevel().dimension() == Level.OVERWORLD) {
+                Outcome result = open(player, null, 0);
+                if (!result.ok()) rejectOpen(player, result.message());
+            } else {
+                rejectOpen(player, GameService.SELECT_PRESET);
+            }
             return;
         }
         if (room == null) {
@@ -108,22 +117,27 @@ public final class TrialServer {
         };
     }
 
-    private static void open(MinecraftServer server, ServerPlayer player, Room current) {
+    public static Outcome openPreset(ServerPlayer player, RealmMapPreset preset, int aiNeighbors) {
+        Objects.requireNonNull(preset, "preset");
+        if (!RealmMapPreset.validAiNeighbors(aiNeighbors)) return Outcome.fail("AI 邻国数量须为 0 到 8");
+        return open(player, preset, aiNeighbors);
+    }
+
+    private static Outcome open(ServerPlayer player, RealmMapPreset preset, int aiNeighbors) {
+        MinecraftServer server = player.getServer();
+        UUID hostId = player.getUUID();
+        if (server == null || server.getPlayerList().getPlayer(hostId) != player || !hasTrialChannels(player)) {
+            return Outcome.fail("当前连接不支持准备大厅，请更新客户端后重新连接");
+        }
+        if (!HostCheck.isHost(player)) return Outcome.fail("只有房主可以发起试玩");
+        Room current = ROOMS.get(server);
         if (current != null) {
             sendView(player, current.id, current.lobby.snapshot(), "试玩报名已开启");
-            return;
+            return Outcome.ok("试玩报名已开启");
         }
-        if (!HostCheck.isHost(player) || player.serverLevel().dimension() != Level.OVERWORLD) {
-            rejectOpen(player, "请由房主在主世界发起试玩");
-            return;
-        }
-        if (lifecycle == null) {
-            rejectOpen(player, "试玩尚未启用");
-            return;
-        }
+        if (lifecycle == null) return Outcome.fail("试玩尚未启用");
 
-        UUID hostId = player.getUUID();
-        Room room = new Room(NEXT_ROUND.incrementAndGet(), hostId, new TrialLobby(hostId));
+        Room room = new Room(NEXT_ROUND.incrementAndGet(), hostId, new TrialLobby(hostId, preset, aiNeighbors));
         syncMembers(server, room.lobby);
         ROOMS.put(server, room);
         Outcome result;
@@ -135,12 +149,10 @@ public final class TrialServer {
         }
         if (!result.ok()) {
             ROOMS.remove(server, room);
-            rejectOpen(player, result.message());
-            return;
-        }
-        if (ROOMS.get(server) == room) {
+        } else if (ROOMS.get(server) == room) {
             publish(server, room, room.lobby.snapshot(), result.message());
         }
+        return result;
     }
 
     private static void rejectOpen(ServerPlayer player, String message) {
@@ -255,7 +267,7 @@ public final class TrialServer {
         List<TrialView.Start> starts = snapshot.starts().stream().map(s -> new TrialView.Start(s.id(), s.x(), s.z())).toList();
         PacketDistributor.sendToPlayer(player, new TrialView(roundId, TrialView.Phase.valueOf(snapshot.phase().name()),
                 player.getUUID(), snapshot.hostId(), players, starts, snapshot.flagColors(), snapshot.countdownSeconds(),
-                limitMessage(message)));
+                snapshot.requestedAiNeighbors(), snapshot.aiNeighbors(), snapshot.participantLimit(), limitMessage(message)));
     }
 
     private static void sendClosed(ServerPlayer player, long roundId, UUID hostId, String message) {

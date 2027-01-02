@@ -146,7 +146,7 @@ public class Phase4DepthGameTest {
         checkPrepDays(1, 4);
         checkPrepDays(2, 3);
         check(aiStanceAfterFiveDays(0) == Stance.PEACE,
-                "太平档 120 人攻 100 人城不该进备战时态：" + aiStanceAfterFiveDays(0));
+                "太平档 160 人扣除守军后不该对 100 人城发起备战：" + aiStanceAfterFiveDays(0));
         check(aiStanceAfterFiveDays(1) == Stance.TENSION,
                 "争雄档同样布局应进 TENSION：" + aiStanceAfterFiveDays(1));
         check(aiStanceAfterFiveDays(2) == Stance.TENSION,
@@ -159,6 +159,8 @@ public class Phase4DepthGameTest {
         sim.diplomacy().difficulty = difficulty;
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
+        sim.foundCityForce(a, 60, 60, 20, "甲城");
+        sim.foundCityForce(b, 180, 60, 20, "乙城");
         sim.polity(a).renown = 100;
         var result = sim.diplomacy().declareWar(sim, a, b);
         check(result.ok(), "难度 " + difficulty + " 下宣战应成功：" + result.message());
@@ -176,7 +178,7 @@ public class Phase4DepthGameTest {
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         sim.polity(a).renown = 60;
         sim.polity(b).renown = 60;
-        sim.foundCityForce(a, 60, 60, 120, "甲城");
+        sim.foundCityForce(a, 60, 60, 160, "甲城");
         sim.foundCityForce(b, 80, 60, 100, "乙城");
         sim.setSettleMinDistance(16);
         for (int i = 0; i < 5; i++) {
@@ -231,16 +233,16 @@ public class Phase4DepthGameTest {
         checkWarCry(Polity.DOCTRINE_HEGEMON, "📜 【霸主】顺我者昌；甲国 向 乙国 宣战");
         checkWarCry(Polity.DOCTRINE_GUARDIAN, "📜 【守成】守土而已；甲国 向 乙国 宣战");
         checkWarCry(Polity.DOCTRINE_DIPLOMAT, "📜 【外交家】兵者不得已；甲国 向 乙国 宣战");
-        check(doctrineStance(120, Polity.DOCTRINE_BENEVOLENT) == Stance.PEACE,
-                "仁君 120 人打不动 100 人城，应保持 PEACE");
-        check(doctrineStance(120, Polity.DOCTRINE_HEGEMON) == Stance.TENSION,
-                "霸主 120 人应敢对 100 人城进 TENSION");
-        check(doctrineStance(120, Polity.DOCTRINE_DIPLOMAT) == Stance.ALLIANCE,
+        check(doctrineStance(170, Polity.DOCTRINE_BENEVOLENT) == Stance.PEACE,
+                "仁君 170 人打不动 100 人城，应保持 PEACE");
+        check(doctrineStance(170, Polity.DOCTRINE_HEGEMON) == Stance.TENSION,
+                "霸主 170 人应敢对 100 人城进 TENSION");
+        check(doctrineStance(170, Polity.DOCTRINE_DIPLOMAT) == Stance.ALLIANCE,
                 "外交家双方声望 60 就应自动结盟");
-        check(doctrineStance(140, Polity.DOCTRINE_BENEVOLENT) == Stance.TENSION,
-                "仁君 140 人该打得动 100 人城");
-        check(doctrineStance(140, Polity.DOCTRINE_GUARDIAN) == Stance.PEACE,
-                "守成 140 人门槛更高，应保持 PEACE");
+        check(doctrineStance(200, Polity.DOCTRINE_BENEVOLENT) == Stance.TENSION,
+                "仁君 200 人该打得动 100 人城");
+        check(doctrineStance(200, Polity.DOCTRINE_GUARDIAN) == Stance.PEACE,
+                "守成 200 人门槛更高，应保持 PEACE");
         done(helper, "doctrine_shapes_ai_and_war_words");
     }
 
@@ -248,6 +250,8 @@ public class Phase4DepthGameTest {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
+        sim.foundCityForce(a, 60, 60, 20, "甲城");
+        sim.foundCityForce(b, 180, 60, 20, "乙城");
         sim.polity(a).renown = 100;
         sim.polity(b).renown = 100;
         sim.polity(a).doctrine = doctrine;

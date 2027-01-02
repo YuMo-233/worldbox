@@ -22,6 +22,7 @@
         </div>
         <div id="god-main" class="wb-god-main">
             <div id="god-cats" class="wb-god-cats">
+                <div id="god-cat-player" class="wb-god-cat wb-hidden"><img class="wb-drawer-icon" src="/worldbox/icons/player-expand.png" alt=""><translation>worldbox.god.group.player</translation></div>
                 <div id="god-cat-terrain" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/god-sculpt-raise.png" alt=""><translation>worldbox.god.group.terrain</translation></div>
                 <div id="god-cat-civ" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/city.png" alt=""><translation>worldbox.god.group.civ</translation></div>
                 <div id="god-cat-disaster" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/god-disaster-fire.png" alt=""><translation>worldbox.god.group.disaster</translation></div>
@@ -29,6 +30,14 @@
                 <div id="god-cat-all" class="wb-god-cat"><img class="wb-drawer-icon" src="/worldbox/icons/crown.png" alt=""><translation>worldbox.god.group.all</translation></div>
             </div>
             <div id="god-grid" class="wb-god-grid">
+                <div id="player.food" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.food-ico" class="wb-god-ico" src="/worldbox/icons/player-food.png" alt=""><translation>worldbox.player.food</translation></div>
+                <div id="player.gather" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.gather-ico" class="wb-god-ico" src="/worldbox/icons/player-gather.png" alt=""><translation>worldbox.player.gather</translation></div>
+                <div id="player.expand" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.expand-ico" class="wb-god-ico" src="/worldbox/icons/player-expand.png" alt=""><translation>worldbox.realm.short.expand</translation></div>
+                <div id="player.hunt" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.hunt-ico" class="wb-god-ico" src="/worldbox/icons/player-hunt.png" alt=""><translation>worldbox.realm.short.hunt</translation></div>
+                <div id="player.war" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.war-ico" class="wb-god-ico" src="/worldbox/icons/player-war.png" alt=""><translation>worldbox.realm.short.war</translation></div>
+                <div id="player.work" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.work-ico" class="wb-god-ico" src="/worldbox/icons/player-work.png" alt=""><translation>worldbox.player.work</translation></div>
+                <div id="player.research" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.research-ico" class="wb-god-ico" src="/worldbox/icons/player-research.png" alt=""><translation>worldbox.player.research</translation></div>
+                <div id="player.mine" class="wb-god-cell wb-player-cell wb-hidden"><img id="player.mine-ico" class="wb-god-ico" src="/worldbox/icons/player-mine.png" alt=""><translation>worldbox.player.mine</translation></div>
                 <div id="god-cell-sculpt-raise" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""><translation>worldbox.god.action.sculpt_raise</translation></div>
                 <div id="god-cell-sculpt-lower" class="wb-god-cell wb-god-cell-water"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""><translation>worldbox.god.action.sculpt_lower</translation></div>
                 <div id="god-cell-sculpt-flatten" class="wb-god-cell wb-god-cell-creation"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""><translation>worldbox.god.action.sculpt_flatten</translation></div>
@@ -111,6 +120,7 @@
     </div>
     <!-- 悬停名（俯瞰段 / 详情面板）：鼠标压在那个能力格上时显示它的名字。
          position:fixed + Java 每 tick 写 left/top，不吃鼠标事件。 -->
+    <img id="god-carry" class="wb-god-carry wb-hidden" src="/worldbox/icons/player-work.png" alt="">
     <div id="god-tip" class="wb-god-tip wb-hidden">-</div>
     <div id="god-aim" class="wb-god-tip wb-god-aim wb-hidden">
         <div id="god-aim-title" class="wb-god-aim-title"></div>

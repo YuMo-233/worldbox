@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.Set;
+
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.City;
@@ -19,12 +21,16 @@ final class CivicLabour {
     private CivicLabour() {}
 
     @Nullable
-    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job) {
+    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                   @Nullable BlockPos target, Set<Integer> excluded) {
         if (job.cityId != city.id || job.owner != city.polityId) return null;
         ResidentJob vocation = vocation(job);
         double x = city.x + 0.5;
         double z = city.z + 0.5;
-        if (job.locked) {
+        if (target != null) {
+            x = target.getX() + 0.5;
+            z = target.getZ() + 0.5;
+        } else if (job.locked) {
             x = job.x + 0.5;
             z = job.z + 0.5;
         } else if (job.area != null && !"NEAR".equals(job.area.source())) {
@@ -34,7 +40,8 @@ final class CivicLabour {
         AbstractResident best = null;
         double bestCost = Double.POSITIVE_INFINITY;
         for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
-            if (resident.getCityId() != city.id || resident.resting() || resident.fleeing()
+            if (excluded.contains(resident.getResidentId()) || resident.getCityId() != city.id
+                    || resident.resting() || resident.fleeing()
                     || resident.onCivicDuty() || resident.onSiteDuty() || assigned(sim, resident)
                     || ConstructionCrew.employs(level, resident)
                     || MineLabour.reserved(sim, resident.getResidentId())) continue;
@@ -48,6 +55,7 @@ final class CivicLabour {
             double cost = Math.sqrt(resident.distanceToSqr(x, resident.getY(), z));
             if (person.job != vocation) cost += 12;
             if (resident.hasSimTarget()) cost += 20;
+            if (job.failures > 0 && job.lastWorker == person.id) cost += 64;
             if (cost < bestCost || (cost == bestCost && best != null
                     && resident.getResidentId() < best.getResidentId())) {
                 best = resident;
@@ -58,13 +66,14 @@ final class CivicLabour {
     }
 
     @Nullable
-    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job) {
+    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                     @Nullable BlockPos target, Set<Integer> excluded) {
         if (job.cityId != city.id || job.owner != city.polityId) return null;
         ResidentJob vocation = vocation(job);
         Resident best = null;
         double bestCost = Double.POSITIVE_INFINITY;
         for (Resident resident : sim.residentsOf(city.id)) {
-            if (!eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
+            if (excluded.contains(resident.id) || !eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
                     || FoodOrder.busyHunter(sim, resident.id) || MineLabour.reserved(sim, resident.id)) continue;
             AbstractResident entity = CivicPresence.live(level, sim, resident);
             if (entity != null && (!fit(entity, level, sim) || entity.resting() || entity.fleeing()
@@ -73,11 +82,12 @@ final class CivicLabour {
             double x = sim.nearby().residentX(city, resident);
             double z = sim.nearby().residentZ(city, resident);
             if (CivicPresence.nearPlayer(level, x, z)) continue;
-            double cost = Math.hypot(x - (job.locked ? job.x : city.x), z - (job.locked ? job.z : city.z));
+            int targetX = target != null ? target.getX() : job.locked ? job.x : city.x;
+            int targetZ = target != null ? target.getZ() : job.locked ? job.z : city.z;
+            double cost = Math.hypot(x - targetX, z - targetZ);
             if (resident.job != vocation) cost += 12;
-            if (resident.id == job.lastWorker) cost += 24;
+            if (job.failures > 0 && resident.id == job.lastWorker) cost += 64;
             if (cost < bestCost || (cost == bestCost && best != null && resident.id < best.id)) {
-                if (job.locked && CivicRemoteRoute.departure(level, sim, city, resident) == null) continue;
                 best = resident;
                 bestCost = cost;
             }

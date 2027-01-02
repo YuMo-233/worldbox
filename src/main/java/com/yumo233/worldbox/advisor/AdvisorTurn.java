@@ -21,7 +21,13 @@ final class AdvisorTurn {
     AdvisorTurn(PlanBinding.Scope scope, String words) {
         this.scope = scope;
         var intent = PlayerGoals.parse(words);
-        this.mode = intent == null ? mode(words) : Mode.ACT;
+        Mode requested = mode(words);
+        this.mode = switch (intent) {
+            case null -> requested;
+            case ADVICE, HELP, CLARIFY, MINE_REPORT, HUNT_REPORT, DIPLOMACY_REPORT ->
+                    requested == Mode.PLAN ? Mode.PLAN : Mode.ASK;
+            default -> requested == Mode.PLAN ? Mode.PLAN : Mode.ACT;
+        };
     }
 
     static Mode mode(String words) {

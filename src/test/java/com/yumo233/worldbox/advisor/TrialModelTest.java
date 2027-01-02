@@ -110,7 +110,7 @@ class TrialModelTest {
         jobs.remove().run();
         assertEquals("试玩模型可用（开发联测）", state(State.STOPPED, model, true).message());
         assertNull(state(State.FAILED, model, true).ticket());
-        assertEquals("试玩模型推理失败，未下令。可手动办事。", TrialModel.inferenceFailed());
+        assertEquals("试玩模型推理失败，未下令。可从地图使用玩家工具。", TrialModel.inferenceFailed());
     }
 
     private TrialModel.Availability state(State engine, Path model, boolean development) {

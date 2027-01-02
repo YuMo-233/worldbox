@@ -10,6 +10,7 @@ public final class CivicJob {
     public String item = "", preferred = "", reason = "";
     public boolean locked, automatic, stopAfterDelivery, urgent;
     public long[] sourceBlocks = new long[0];
+    public long[] replantedBlocks = new long[0];
     public transient boolean verifySource;
     public double lastX = Double.NaN, lastY = Double.NaN, lastZ = Double.NaN;
     public Kind kind;

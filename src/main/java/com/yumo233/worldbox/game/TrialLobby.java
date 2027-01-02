@@ -41,7 +41,8 @@ public final class TrialLobby {
                          int flagColor, String startId, boolean ready, UUID swapTargetId) {}
 
     public record Snapshot(UUID hostId, Phase phase, List<Player> players, List<Start> starts,
-                           List<Integer> flagColors, int countdownSeconds) {
+                           List<Integer> flagColors, int countdownSeconds,
+                           int requestedAiNeighbors, int aiNeighbors, int participantLimit) {
         public Snapshot {
             players = List.copyOf(players);
             starts = List.copyOf(starts);
@@ -53,6 +54,8 @@ public final class TrialLobby {
                           int flagColor, Start start) {}
 
     private final UUID hostId;
+    private final RealmMapPreset preset;
+    private final int requestedAiNeighbors;
     private final Map<UUID, Member> members = new LinkedHashMap<>();
     private final Map<String, Start> starts = new LinkedHashMap<>();
     private int participantLimit = MAX_PARTICIPANTS;
@@ -62,7 +65,23 @@ public final class TrialLobby {
     private boolean started;
 
     public TrialLobby(UUID hostId) {
+        this(hostId, null, 0);
+    }
+
+    public TrialLobby(UUID hostId, RealmMapPreset preset, int requestedAiNeighbors) {
+        if (!RealmMapPreset.validAiNeighbors(requestedAiNeighbors) || (preset == null && requestedAiNeighbors != 0)) {
+            throw new IllegalArgumentException("AI 邻国数量不合法");
+        }
         this.hostId = Objects.requireNonNull(hostId, "hostId");
+        this.preset = preset;
+        this.requestedAiNeighbors = requestedAiNeighbors;
+    }
+
+    RealmMapPreset preset() { return preset; }
+
+    public int aiNeighbors() {
+        int humans = (int) members.values().stream().filter(Member::participating).count();
+        return Math.min(requestedAiNeighbors, Math.max(0, participantLimit - Math.max(1, humans)));
     }
 
     void setParticipantLimit(int limit) {
@@ -135,7 +154,8 @@ public final class TrialLobby {
 
     public Snapshot snapshot() {
         return new Snapshot(hostId, phase(), members.values().stream().map(Member::toPlayer).toList(),
-                List.copyOf(starts.values()), FLAG_COLORS, countdownSeconds);
+                List.copyOf(starts.values()), FLAG_COLORS, countdownSeconds,
+                requestedAiNeighbors, aiNeighbors(), participantLimit);
     }
 
     public boolean chooseRole(UUID id, Role role) {
@@ -309,6 +329,10 @@ public final class TrialLobby {
 
     private static boolean validName(String name) {
         return name != null && !name.isBlank() && name.length() <= MAX_NAME_LENGTH;
+    }
+
+    public static List<Integer> flagColors() {
+        return FLAG_COLORS;
     }
 
     public static boolean validFlagColor(int color) {

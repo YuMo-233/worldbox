@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntPredicate;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CivicBook;
+import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentAppearance;
 import com.yumo233.worldbox.sim.ResidentDuty;
@@ -150,8 +152,7 @@ final class ResidentRoster {
         boolean changed = false;
         for (int i = 0; i < roster.size(); i++) {
             Resident person = roster.get(i);
-            boolean conscript = soldiers > 0 && !person.childAt(state.day)
-                    && (!sim.usesPhysicalFood() || !carryingSupplies(city.id, person.id));
+            boolean conscript = soldiers > 0 && availableForGarrison(person);
             if (conscript) soldiers--;
             ResidentDuty want = conscript ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
             if (roster.get(i).duty != want) {
@@ -168,6 +169,24 @@ final class ResidentRoster {
             city.troops = (int) Math.min(city.troops, adults + Math.max(0L, city.tributeDelta));
         }
         if (changed) this.state.nearby.invalidateResidentSample();
+    }
+
+    private boolean availableForGarrison(Resident resident) {
+        return !resident.childAt(state.day)
+                && (!sim.usesPhysicalFood() || !protectsLivelihood(resident));
+    }
+
+    int garrisonAfterExpedition(City city, List<Resident> passengers, int escort) {
+        var roster = state.residentsByCity.get(city.id);
+        int troops = Math.max(0, city.troops - escort);
+        int local = Math.min(troops, roster.size() - passengers.size());
+        var departing = new HashSet<>(passengers);
+        int adults = 0;
+        for (Resident resident : roster) {
+            if (adults == local) break;
+            if (!departing.contains(resident) && availableForGarrison(resident)) adults++;
+        }
+        return adults < local ? (int) Math.min(troops, adults + Math.max(0L, city.tributeDelta)) : troops;
     }
 
     private static boolean isSortedById(List<Resident> roster) {
@@ -487,11 +506,15 @@ final class ResidentRoster {
             syncPopulation(cityId);
             return;
         }
-        int removable = Math.min(count, Math.max(0, roster.size() - 1));
-        for (int i = 0; i < removable; i++) {
-            roster.remove(roster.size() - 1);
+        int limit = Math.min(count, Math.max(0, roster.size() - 1));
+        boolean preserveWork = sim.usesPhysicalFood() && ("饥荒".equals(reason) || "超容".equals(reason));
+        int removed = 0;
+        for (int i = roster.size() - 1; i >= 0 && removed < limit; i--) {
+            if (preserveWork && protectsLivelihood(roster.get(i))) continue;
+            roster.remove(i);
+            removed++;
         }
-        if (removable > 0) {
+        if (removed > 0) {
             this.state.nearby.invalidateResidentSample();
             City city = this.state.cities.get(cityId);
             if ("战死".equals(reason)) this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BATTLE_LOSS);
@@ -500,8 +523,58 @@ final class ResidentRoster {
         syncPopulation(cityId);
     }
 
+    /** 按扣损前的驻军人数核对具名士兵。其余战损只记兵力。 */
+    void removeGarrisonCasualties(City city, int losses) {
+        List<Resident> roster = this.state.residentsByCity.get(city.id);
+        if (roster == null || (losses == 0 && city.troops > 0)) {
+            return;
+        }
+
+        int limit = Math.min(losses, Math.max(0, roster.size() - 1));
+        var casualties = new ArrayDeque<Resident>();
+        if (limit > 0) {
+            int garrisonSlots = city.troops;
+            for (Resident person : inIdOrder(roster)) {
+                if (person.duty != ResidentDuty.SOLDIER) continue;
+                // 驻军人数可能已经在派兵时减少，较高编号的未同步士兵不占名额。
+                if (garrisonSlots-- <= 0) break;
+                if (person.childAt(state.day) || sim.civic().worker(person.id) != null
+                        || protectsLivelihood(person)) continue;
+                if (casualties.size() == limit) casualties.removeFirst();
+                casualties.addLast(person);
+            }
+        }
+
+        if (!casualties.isEmpty()) {
+            roster.removeAll(new HashSet<>(casualties));
+            this.state.cityTrends.loss(city, com.yumo233.worldbox.sim.CityTrend.Cause.BATTLE_LOSS);
+            syncPopulation(city.id);
+        }
+        // 破城后仍在册的旧职务在这里撤掉，防止攻方接管时把旧主居民当成自己的驻军。
+        boolean cleared = city.troops == losses && clearGarrisonDuties(city, roster);
+        if (!casualties.isEmpty() || cleared) this.state.nearby.invalidateResidentSample();
+    }
+
+    private boolean clearGarrisonDuties(City city, List<Resident> roster) {
+        boolean changed = false;
+        int tier = SimRules.tierForPopulation(city.population);
+        for (Resident person : roster) {
+            if (person.duty != ResidentDuty.SOLDIER) continue;
+            person.duty = ResidentDuty.CITIZEN;
+            person.assignJob(state.day, tier);
+            changed = true;
+        }
+        return changed;
+    }
+
     /** 先凑齐队员再迁出，发起人及其近亲优先占名额。 */
     List<Resident> departExpedition(int cityId, int count, int initiatorId) {
+        List<Resident> passengers = expeditionPassengers(cityId, count, initiatorId);
+        if (!passengers.isEmpty()) departExpedition(cityId, passengers);
+        return passengers;
+    }
+
+    List<Resident> expeditionPassengers(int cityId, int count, int initiatorId) {
         City city = state.cities.get(cityId);
         List<Resident> roster = state.residentsByCity.get(cityId);
         if (city == null || roster == null || count <= 0 || count > roster.size() - Math.max(1, city.troops)) {
@@ -540,11 +613,13 @@ final class ResidentRoster {
             if (passengers.size() == count) break;
             if (!person.childAt(state.day) && departing.add(person)) passengers.add(person);
         }
-        if (passengers.size() != count) return List.of();
-        roster.removeAll(departing);
+        return passengers.size() == count ? List.copyOf(passengers) : List.of();
+    }
+
+    void departExpedition(int cityId, List<Resident> passengers) {
+        state.residentsByCity.get(cityId).removeAll(new HashSet<>(passengers));
         state.nearby.invalidateResidentSample();
         syncPopulation(cityId);
-        return List.copyOf(passengers);
     }
 
     /** 老档的开拓队只有人数，落户时按原规则补发编号。 */
@@ -609,7 +684,7 @@ final class ResidentRoster {
             for (int i = byId.size() - 1; i >= garrison && candidates.size() < limit; i--) {
                 Resident resident = byId.get(i);
                 if (resident.duty == ResidentDuty.CITIZEN && resident.bornDay < this.state.day && !resident.childAt(this.state.day)
-                        && !protectedResident.test(resident.id) && !carryingSupplies(city.id, resident.id)) {
+                        && !protectedResident.test(resident.id) && !protectsLivelihood(resident)) {
                     candidates.addLast(resident);
                 }
             }
@@ -649,10 +724,21 @@ final class ResidentRoster {
         return moved;
     }
 
-    /** 避开正在履行本城工单或携带猎获的居民。 */
+    /** 避开正在履行本城工单、狩猎、捕鱼或携带猎获的居民。 */
     boolean availableForExpedition(Resident resident) {
         return resident.duty == ResidentDuty.CITIZEN && resident.hazardHealth > 0
-                && sim.civic().worker(resident.id) == null && !carryingSupplies(resident.cityId, resident.id);
+                && sim.civic().worker(resident.id) == null && !protectsLivelihood(resident);
+    }
+
+    boolean protectsLivelihood(Resident resident) {
+        var job = sim.civic().worker(resident.id);
+        if (job != null && (job.kind == CivicJob.Kind.FARM || CivicBook.farmMaterial(job) || job.hasCargo())) return true;
+        var pursuit = sim.civic().huntPursuit(resident.cityId);
+        var cargo = sim.civic().huntCargo(resident.cityId);
+        var fishing = sim.civic().fishingOrder(resident.cityId);
+        var city = sim.city(resident.cityId);
+        return pursuit != null && pursuit.worker() == resident.id || cargo != null && cargo.worker() == resident.id
+                || fishing != null && city != null && fishing.owner() == city.polityId && fishing.worker() == resident.id;
     }
 
     boolean carryingSupplies(int cityId, int residentId) {

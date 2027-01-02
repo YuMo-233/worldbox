@@ -66,13 +66,16 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (x == nextX && z == nextZ) return movement;
         SimControl sim = SimHost.peek(level.getServer());
         var job = sim == null ? null : sim.civic().worker(getResidentId());
-        if (job == null) return movement;
+        var mealCity = job == null && sim != null && behaviour != null && behaviour.seekingMeal()
+                ? sim.city(getCityId()) : null;
+        if (job == null && mealCity == null) return movement;
+        int owner = job == null ? mealCity.polityId : job.owner;
 
         // 碰墙时原版可能只沿一个轴滑动，因此也要检查单轴落脚。
-        boolean xOpen = civicAxisOpen(sim, job.owner, x, z, nextX, z);
-        boolean zOpen = civicAxisOpen(sim, job.owner, x, z, x, nextZ);
+        boolean xOpen = civicAxisOpen(sim, owner, x, z, nextX, z);
+        boolean zOpen = civicAxisOpen(sim, owner, x, z, x, nextZ);
         if (xOpen && zOpen && (x == nextX || z == nextZ
-                || civicDiagonalOpen(sim, job.owner, x, z, nextX, nextZ))) return movement;
+                || civicDiagonalOpen(sim, owner, x, z, nextX, nextZ))) return movement;
 
         if (civicFoot != null) {
             BlockPos cell = blockPosition();
@@ -480,9 +483,14 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         return ResidentActivity.decode(entityData.get(DATA_ACTIVITY));
     }
 
+    public boolean isSeekingMeal() {
+        return getActivity() == ResidentActivity.SEEKING_FOOD;
+    }
+
     @Override
     protected void customServerAiStep() {
         super.customServerAiStep();
+        FishingTrip.continueEdge(this);
         entityData.set(DATA_ACTIVITY, (byte) currentActivity().ordinal());
     }
 
@@ -491,6 +499,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (!onSiteDuty() && hasSimTask() && travelActivity == ResidentActivity.FLEEING) return ResidentActivity.FLEEING;
         if (getTarget() != null && getTarget().isAlive()) return ResidentActivity.FIGHTING;
         if (civicFoot != null) return civicActivity;
+        if (!onSiteDuty() && behaviour != null && behaviour.seekingMeal()) return ResidentActivity.SEEKING_FOOD;
         if (mealAge(tickCount) < MEAL_TICKS && mealStart >= workStart) return ResidentActivity.EATING;
         if (onSiteDuty()) {
             return switch (entityData.get(DATA_CONSTRUCTION_BLOCK)) {
@@ -501,6 +510,15 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
                         getY() - constructionFoot.getY(), getZ() - constructionFoot.getZ() - 0.5)
                         ? ResidentActivity.BUILDING : ResidentActivity.CARRYING;
             };
+        }
+        if (level() instanceof ServerLevel level) {
+            var sim = SimHost.peek(level.getServer());
+            if (sim != null && sim.usesPhysicalFood()) {
+                var order = sim.civic().fishingOrder(getCityId());
+                if (order != null && order.worker() == getResidentId() && represents(sim.resident(order.worker()))) {
+                    return ResidentActivity.FISHING;
+                }
+            }
         }
         ResidentActivity work = behaviour == null ? null : behaviour.workActivity();
         if (work != null) return work;
@@ -603,9 +621,13 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     }
 
     void setWorkDestination(BlockPos feet) {
+        setGroundDestination(feet, ResidentActivity.SEEKING_WORK);
+    }
+
+    void setGroundDestination(BlockPos feet, ResidentActivity activity) {
         if (onSiteDuty() || onCivicDuty()) return;
         fleeing = false;
-        travelActivity = ResidentActivity.SEEKING_WORK;
+        travelActivity = activity;
         setSimTarget(feet);
         behaviourDriving = hasSimTarget();
     }
@@ -631,7 +653,10 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     protected double navigationSpeed() {
-        double pace = onSiteDuty() || onCivicDuty() ? 0.163 : fleeing ? 0.255 : 0.136;
+        // 民生运输走原版地面导航，采用和猎人相同的赶路速度，保留碰撞和坡道耗时。
+        boolean provisioning = behaviourDriving && (travelActivity == ResidentActivity.FISHING
+                || travelActivity == ResidentActivity.CARRYING);
+        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : 0.136;
         return pace / getRaceProfile().movementSpeed();
     }
 

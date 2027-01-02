@@ -31,15 +31,20 @@ class SetupEnterTest {
 
     @Test
     void inputIdMapsToFieldKey() {
-        assertEquals("worldSize", SetupEnter.fieldKeyForInput("input-worldSize"));
-        assertEquals("worldSeed", SetupEnter.fieldKeyForInput("input-worldSeed"));
         assertEquals("startPopulation", SetupEnter.fieldKeyForInput("input-startPopulation"));
         assertEquals("settleMinDistance", SetupEnter.fieldKeyForInput("input-settleMinDistance"));
         assertEquals("marchSpeedBlocksPerDay", SetupEnter.fieldKeyForInput("input-marchSpeedBlocksPerDay"));
-        assertEquals("wildAiPolities", SetupEnter.fieldKeyForInput("input-wildAiPolities"));
         assertEquals("maxGameDays", SetupEnter.fieldKeyForInput("input-maxGameDays"));
         assertEquals("globalSpeed", SetupEnter.fieldKeyForInput("input-globalSpeed"));
         assertEquals("warPrepDays", SetupEnter.fieldKeyForInput("input-warPrepDays"));
+    }
+
+    @Test
+    void map_fields_cannot_be_submitted_from_inputs() {
+        for (String id : new String[]{"input-worldSize", "input-worldSeed", "input-wildAiPolities"}) {
+            assertNull(SetupEnter.fieldKeyForInput(id));
+            assertTrue(SetupEnter.submitFor(id, field -> "1").isEmpty());
+        }
     }
 
     @Test
@@ -61,28 +66,28 @@ class SetupEnterTest {
     @Test
     void submitsFocusedFieldWithTrimmedValue() {
         Map<String, String> box = new HashMap<>();
-        box.put("worldSize", "  256  ");
-        Optional<SetupEnter.Submission> submission = SetupEnter.submitFor("input-worldSize", values(box));
+        box.put("startPopulation", "  40  ");
+        Optional<SetupEnter.Submission> submission = SetupEnter.submitFor("input-startPopulation", values(box));
         assertTrue(submission.isPresent());
-        assertEquals(new SetupEnter.Submission("worldSize", "256"), submission.get());
+        assertEquals(new SetupEnter.Submission("startPopulation", "40"), submission.get());
     }
 
     @Test
     void blankValueDoesNotSubmit() {
         Map<String, String> box = new HashMap<>();
-        box.put("worldSize", "   ");
-        assertTrue(SetupEnter.submitFor("input-worldSize", values(box)).isEmpty());
+        box.put("startPopulation", "   ");
+        assertTrue(SetupEnter.submitFor("input-startPopulation", values(box)).isEmpty());
     }
 
     @Test
     void missingValueDoesNotSubmit() {
-        assertTrue(SetupEnter.submitFor("input-worldSize", values(new HashMap<>())).isEmpty());
-        assertTrue(SetupEnter.submitFor("input-worldSize", values(Map.of("worldSeed", "1"))).isEmpty());
+        assertTrue(SetupEnter.submitFor("input-startPopulation", values(new HashMap<>())).isEmpty());
+        assertTrue(SetupEnter.submitFor("input-startPopulation", values(Map.of("worldSeed", "1"))).isEmpty());
     }
 
     @Test
     void nullValueDoesNotSubmit() {
-        assertTrue(SetupEnter.submitFor("input-worldSize", values(Map.of())).isEmpty());
+        assertTrue(SetupEnter.submitFor("input-startPopulation", values(Map.of())).isEmpty());
     }
 
     @Test

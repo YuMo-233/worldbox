@@ -631,8 +631,8 @@ public final class SelectionPanel {
         int kind = SimClientState.selectedKind(), id = SimClientState.selectedId();
         anchor = SelectionAnchor.current(mc, snapshot, kind, id, scale);
         double progress = AuiHud.hudMotionEnabled() ? (System.nanoTime() - openedAt) / 120_000_000.0 : 1;
-        var next = SelectionPlacement.place(anchor, rect.width, rect.height, width, height,
-                Config.selectionPreferRight(), progress);
+        var next = SelectionPlacement.besideTools(anchor, rect.width, rect.height, width, height,
+                Config.selectionPreferRight(), progress, GodPanel.openDockFootprint());
         if (next == null) {
             // 移离画布但保留排版尺寸，转回来的第一帧即可摆正，也不会残留点击区。
             anchor = null;

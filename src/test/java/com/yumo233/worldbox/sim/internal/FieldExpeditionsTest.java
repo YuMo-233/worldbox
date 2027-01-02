@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yumo233.worldbox.sim.FieldOrder.Mode;
 import com.yumo233.worldbox.sim.FieldOrder.State;
 import com.yumo233.worldbox.sim.Mission;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimTerrain;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,6 @@ class FieldExpeditionsTest {
         assertEquals(State.OUTBOUND, report.order().state());
         assertEquals(64, sim.army(id).x);
         assertEquals(9, sim.city(world.home()).troops);
-        assertEquals(9, sim.army.replenishTroops(sim, world.home(), 12));
         assertThrows(IllegalArgumentException.class, () -> sim.recallField(world.other(), id));
 
         sim.updateArmies();
@@ -47,6 +47,19 @@ class FieldExpeditionsTest {
         assertTrue(sim.fieldReport(world.self(), id).contains("已经归队"));
         assertEquals(State.RETURNED, sim.recallField(world.self(), id).order().state());
         assertEquals(12, sim.city(world.home()).troops);
+    }
+
+    @Test
+    void dailyGarrisonCountsAnExpeditionOnlyOnce() {
+        World world = world(SimTerrain.allLand());
+        var sim = world.sim();
+        sim.dispatchField(world.self(), world.home(), Mode.GARRISON, 68, 64, 3);
+
+        sim.loop.daily.tick();
+
+        var city = sim.city(world.home());
+        int full = SimRules.garrisonForPopulation(city.population, city.policy);
+        assertEquals(full - 3, city.troops);
     }
 
     @Test

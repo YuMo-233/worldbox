@@ -12,6 +12,7 @@ import java.util.WeakHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 
@@ -20,6 +21,7 @@ import com.yumo233.worldbox.build.ArchigenxHouses;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.entity.CivicWork;
 import com.yumo233.worldbox.entity.FarmProduction;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameService;
@@ -62,7 +64,6 @@ public final class SetupService {
 
     public static final int TRIAL_MIN_POPULATION = Math.max(SimRules.EXPAND_MIN_POPULATION,
             (SimRules.ATTACK_MIN_STRENGTH + SimRules.MIN_HOME_GARRISON) * SimRules.GARRISON_PER_POPULATION);
-    private static final int FULL_STARTER_FARMLAND = 56;
 
     /** 三国开局摆几座。 */
     public static final int THREE_COUNT = 3;
@@ -336,6 +337,11 @@ public final class SetupService {
 
     /** 在已准备的暂停棋盘上一次落完试炼首都。由服务端线程调用，空字符串表示成功。 */
     public static String placeTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants) {
+        return placeTrial(server, entrants, 0, List.of());
+    }
+
+    public static String placeTrial(MinecraftServer server, List<TrialLobby.Entrant> entrants,
+                                    int aiCount, List<TrialStarts.Start> aiSites) {
         if (server == null) {
             return "服务端没就绪";
         }
@@ -354,7 +360,7 @@ public final class SetupService {
         int population = GameService.state(server).rules().startPopulation();
         int tier = SimRules.tierForPopulation(Math.max(population, TRIAL_MIN_POPULATION));
         int margin = trialCapitalMargin(tier, terrain.map().size());
-        String result = placeTrial(sim, SetupSession.get(server), entrants, population,
+        String result = placeTrial(sim, SetupSession.get(server), entrants, aiCount, aiSites, population,
                 (x, z) -> terrain.capitalReasonAt(margin, tier, x, z),
                 city -> placeTrialCapital(server, sandbox, sim, city),
                 cityId -> withdrawTrialCapital(server, sandbox, cityId));
@@ -406,6 +412,13 @@ public final class SetupService {
     static String placeTrial(SimControl sim, SetupSession session, List<TrialLobby.Entrant> entrants,
                              int population, BiFunction<Integer, Integer, SetupSites.Reason> siteReason,
                              Consumer<City> placeCapital, IntConsumer withdrawCapital) {
+        return placeTrial(sim, session, entrants, 0, List.of(), population, siteReason, placeCapital, withdrawCapital);
+    }
+
+    static String placeTrial(SimControl sim, SetupSession session, List<TrialLobby.Entrant> entrants,
+                             int aiCount, List<TrialStarts.Start> aiSites, int population,
+                             BiFunction<Integer, Integer, SetupSites.Reason> siteReason,
+                             Consumer<City> placeCapital, IntConsumer withdrawCapital) {
         if (!session.selecting() || sim.speed() != 0) {
             return "现在不是暂停选点阶段";
         }
@@ -415,6 +428,12 @@ public final class SetupService {
         if (entrants == null || entrants.isEmpty() || entrants.size() > TrialLobby.MAX_PARTICIPANTS) {
             return "试炼参战人数必须为 1 到 " + TrialLobby.MAX_PARTICIPANTS + " 人";
         }
+        if (aiCount < 0 || aiCount > TrialFixture.MAX_AI_NATIONS) {
+            return "AI 王国数量必须为 0 到 " + TrialFixture.MAX_AI_NATIONS;
+        }
+        if (entrants.size() + aiCount > TrialLobby.MAX_PARTICIPANTS) {
+            return "参战玩家与 AI 王国总数超过棋盘容量";
+        }
         if (population < 1) {
             return "开局人口必须至少为 1";
         }
@@ -423,11 +442,21 @@ public final class SetupService {
             return error;
         }
 
+        List<TrialStarts.Start> aiStarts = TrialFixture.chooseAiStarts(aiCount, sim.settleMinDistance(),
+                entrants.stream().map(TrialLobby.Entrant::start).toList(), aiSites,
+                (x, z) -> siteReason.apply(x, z) == SetupSites.Reason.OK && sim.isSettleable(x, z));
+        if (aiStarts.size() != aiCount) {
+            return "真人首都选定后，剩余起点放不下 " + aiCount + " 个 AI 王国";
+        }
+        var humanColors = entrants.stream().map(TrialLobby.Entrant::flagColor).collect(Collectors.toSet());
+        var aiColors = TrialLobby.flagColors().stream().filter(color -> !humanColors.contains(color)).limit(aiCount).toList();
+        if (aiColors.size() != aiCount) return "可用旗色不足，无法安置 AI 王国";
+
         // 正常建城会按人口配发粮食和驻军，试玩首都只补足人口下限。
         int capitalPopulation = Math.max(population, TRIAL_MIN_POPULATION);
         // 空局快照用来一起恢复国城、玩家绑定、建城事件与 ID。世界方块按建造账本逆序撤回。
         SimStateRecord before = sim.currentState();
-        List<Integer> capitals = new ArrayList<>(entrants.size());
+        List<Integer> capitals = new ArrayList<>(entrants.size() + aiCount);
         List<UUID> placed = new ArrayList<>(entrants.size());
         int attemptedCapitals = 0;
         try {
@@ -436,6 +465,13 @@ public final class SetupService {
                 int polityId = sim.foundPolity(entrant.nationName(), entrant.flagColor());
                 int cityId = sim.foundCity(polityId, start.x(), start.z(), capitalPopulation, entrant.capitalName());
                 sim.bindPlayerPolity(entrant.id().toString(), polityId);
+                capitals.add(cityId);
+            }
+            for (int i = 0; i < aiStarts.size(); i++) {
+                var start = aiStarts.get(i);
+                String nationName = SimRules.polityName(sim.seed(), sim.nextPolityId());
+                int polityId = sim.foundPolity(nationName, aiColors.get(i));
+                int cityId = sim.foundCity(polityId, start.x(), start.z(), capitalPopulation, null);
                 capitals.add(cityId);
             }
             for (int cityId : capitals) {
@@ -726,9 +762,11 @@ public final class SetupService {
                 (x, z) -> {
                     int surface = terrain.map().colorAt(x, z);
                     if (surface != TerrainPalette.GRASS && surface != TerrainPalette.FOREST) return TrialFixture.RISKY;
-                    int crops = CityLayout.starterFarmCapacity(sim.seed(), sim.nextCityId(), x, z, tier, terrain.map());
-                    if (crops == 0) return TrialFixture.RISKY;
-                    if (crops >= FULL_STARTER_FARMLAND && FarmProduction.averageDailyYield(crops) >= dailyFoodNeed
+                    var site = CityLayout.trialSite(sim.seed(), sim.nextCityId(), x, z, tier, population,
+                            SimControl.TRIAL_DAY_TICKS, terrain.map());
+                    if (site.cropCapacity() == 0) return TrialFixture.RISKY;
+                    if (CivicWork.averageDailyDeliveredYield(site.oneDayCropCapacity()) >= dailyFoodNeed
+                            && site.homePlots() >= CityPlots.filledPlots(tier, population)
                             && TrialCapitalSites.canReachFrontier(size, x, z, spacing, range, sim::isSettleable)) {
                         return TrialFixture.RECOMMENDED;
                     }

@@ -65,6 +65,11 @@ public final class PlayerDiplomacy {
         return words != null && (DECISION.matcher(words.strip()).matches() || parse(words) != null);
     }
 
+    static boolean makesEnvoyRequest(String words) {
+        String text = ORDER_END.matcher(words.strip()).replaceFirst("");
+        return (LETTER.matcher(text).matches() || ENVOY.matcher(text).matches()) && parse(words) != null;
+    }
+
     /** 只核对对外发出的请求，来信不能当成对方已接受。 */
     static String report(SimControl sim, int self, String words) {
         boolean all = words.contains("结盟") || words.contains("盟友") || words.contains("结个盟");
@@ -174,8 +179,7 @@ public final class PlayerDiplomacy {
         return switch (type) {
             case ALLIANCE -> "结盟邀请已送给" + target.name + "，等对方答复。";
             case VASSAL -> "已向" + target.name + "提出称臣要求，等对方答复。";
-            case DECLARE -> "已向" + target.name + "宣战，双方进入备战，第 "
-                    + sim.diplomacy().warStartDay(self, target.id) + " 天正式开战。";
+            case DECLARE -> result.message();
             case ATTACK -> throw new IllegalArgumentException("攻城军令不能当外交信发送");
         };
     }

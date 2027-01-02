@@ -415,7 +415,7 @@ public final class AuiHud {
             com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH,
             // Item 200：上帝面板也是我们的平面文档，zoom 必须跟着 GUI 档位补偿，
             // 否则面板会按未补偿的视口排版、按钮框和真实命中区对不上。
-            GodPanel.PATH,
+            GodPanel.PATH, RealmQuestionHud.PATH,
             // Item 242：图层行是常驻浮层，同样吃缩放补偿（色块是 GUI 像素，不补偿会偏）
             MapLayerHud.PATH,
             // Item 373 Phase 2B：王座顶栏 / 加冕 / 战报也是常驻浮层，缩放补偿要跟上

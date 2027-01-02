@@ -171,6 +171,7 @@ final class WildlifeEcology {
     }
 
     private boolean seekFarm(Creature rat) {
+        if (sim.usesPhysicalFood() || ledger.combatProtected(sim, rat)) return false;
         if (farms == null) {
             farms = new EcologyGrid<>();
             for (City city : sim.cities()) {
@@ -180,7 +181,7 @@ final class WildlifeEcology {
         City best = null;
         double nearest = RANGE * RANGE;
         for (City city : farms.candidates(rat.x, rat.z, RANGE)) {
-            if (city.food <= 0) {
+            if (city.food <= 0 || ledger.isObserved(city.x, city.z)) {
                 continue;
             }
             double dist = distanceSq(rat.x, rat.z, city.x, city.z);
@@ -200,12 +201,15 @@ final class WildlifeEcology {
         return steer(rat, CreatureState.WANDER, Math.atan2(best.z - rat.z, best.x - rat.x));
     }
 
-    /** 每城每天合并结算。捕食或惊逃会减少觅食鼠数，驻军巡守会抵掉一部分损耗。 */
+    /** 远景抽象粮库每天合并结算鼠群损耗，驻军巡守会抵掉一部分损耗。 */
     void settleCropLoss() {
+        if (sim.usesPhysicalFood()) return;
         for (var entry : foragingRats.entrySet()) {
             City city = entry.getKey();
+            if (ledger.isObserved(city.x, city.z)) continue;
             List<Creature> feeders = entry.getValue().stream()
                     .filter(rat -> !rat.isDead() && rat.state == CreatureState.IDLE
+                            && !ledger.combatProtected(sim, rat)
                             && near(rat, city.x, city.z, FARM_RADIUS) && safeLand(rat.x, rat.z))
                     .toList();
             int patrol = Math.max(0, city.troops) / 3;
@@ -297,16 +301,13 @@ final class WildlifeEcology {
         List<Creature> animals = ledger.all();
         EcologyGrid<Creature> population = indexPopulation(animals);
         for (Creature c : animals) {
-            if (!c.species.residentBeast()) {
-                continue;
-            }
+            // 在场和玩家观察范围内不使用远景生态的伤势结算。
+            if (!c.species.residentBeast() || ledger.combatProtected(sim, c)) continue;
             int x = (int) Math.floor(c.x);
             int z = (int) Math.floor(c.z);
             SimHazardRules.Kind hazard = sim.hazard.hazardAt(x, z);
             String cause = "worldbox.log.cause.starvation";
             if (hazard != SimHazardRules.Kind.SAFE) {
-                // 有真身时由方块碰撞和原版伤害冷却决定扣血，避免同一处营火再扣一次。
-                if (sim.nearby().hasCreature(c)) continue;
                 ledger.setHealth(c, SimRules.applyHit(c.health, SimHazardRules.hitDamage(hazard)));
                 cause = hazard.label();
             } else if (c.species.eatsCrops()) {
@@ -473,10 +474,7 @@ final class WildlifeEcology {
     }
 
     private int pasture(int x, int z) {
-        if (!sim.config.terrain().isSettleable(x, z)) {
-            return 0;
-        }
-        double yield = sim.foodYieldAt(x, z);
+        double yield = sim.config.terrain().pastureYield(x, z);
         return (int) Math.floor(Math.max(0, yield) * (winter ? 6 : 12));
     }
 

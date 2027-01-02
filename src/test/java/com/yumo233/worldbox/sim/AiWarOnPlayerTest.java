@@ -27,7 +27,7 @@ class AiWarOnPlayerTest {
     private static final int AI_POP = 191;
     /** 第一次 AI 外交判定落在这一天。 */
     private static final int FIRST_DIPLOMACY_DAY = SimRules.AI_DIPLOMACY_PERIOD;
-    /** 紧张后宣战的延迟上界（{@code AI_WAR_DELAY_MIN + AI_WAR_DELAY_RANGE}）也留足，跑满两周多。 */
+    /** 留出宣战后的正式备战时间。 */
     private static final int RUN_DAYS = 40;
 
     @Test
@@ -114,6 +114,7 @@ class AiWarOnPlayerTest {
         assertTrue(sim.foundCity(player, mid - CITY_GAP / 2, mid, PLAYER_POP, "玩家城") > 0,
                 "玩家城要建得起来");
         int ai = sim.foundPolity("AI", 0xFFCC6622);
+        sim.polity(ai).renown = SimRules.WAR_RENOWN_MIN;
         assertTrue(sim.foundCity(ai, mid + CITY_GAP / 2, mid, AI_POP, "AI 城") > 0,
                 "AI 城要建得起来");
         ids[0] = player;

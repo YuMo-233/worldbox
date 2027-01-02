@@ -31,6 +31,10 @@ public final class CivicStrategy {
          * 较远的步骤留到下一轮用实际现场和库存重算。
          */
         public Action nextAction(Set<Action> available, boolean harvestInProgress) {
+            return nextAction(available, harvestInProgress, false);
+        }
+
+        public Action nextAction(Set<Action> available, boolean harvestInProgress, boolean seasonAtRisk) {
             long reserve = projectedFood();
             if (available.contains(Action.HARVEST)) return Action.HARVEST;
             if (available.contains(Action.HUNT)
@@ -43,7 +47,8 @@ public final class CivicStrategy {
             if (needsWood && available.contains(Action.WOOD)) return Action.WOOD;
             if (needsStone && available.contains(Action.STONE)) return Action.STONE;
 
-            if (industry && researchOrePairs > 0 && food >= 2L * dailyNeed) {
+            if ((relief || seasonAtRisk) && available.contains(Action.HUNT)) return Action.HUNT;
+            if (industry && !relief && !seasonAtRisk && researchOrePairs > 0 && food >= 2L * dailyNeed) {
                 int target = Math.min(ORE_RESERVE, researchOrePairs);
                 // 优先补齐当前缺的一种。若两种都无库存，先采现场能确认的那种。
                 boolean canCoal = coal < target && (iron > 0 || coal == 0) && available.contains(Action.COAL);

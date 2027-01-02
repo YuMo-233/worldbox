@@ -2,6 +2,7 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,11 +37,35 @@ public final class CityBuildSavedData extends SavedData {
         }
     }
 
+    private static final Map<MinecraftServer, CityBuildSavedData> PREVIEWS = new IdentityHashMap<>();
+
     private final Map<Integer, CitySnapshot> cities = new LinkedHashMap<>();
 
     public static CityBuildSavedData get(MinecraftServer server) {
+        CityBuildSavedData preview = PREVIEWS.get(server);
+        return preview == null ? stored(server) : preview;
+    }
+
+    private static CityBuildSavedData stored(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(
                 new SavedData.Factory<>(CityBuildSavedData::new, CityBuildSavedData::load), NAME);
+    }
+
+    public static void beginPreview(MinecraftServer server) {
+        PREVIEWS.put(server, new CityBuildSavedData());
+    }
+
+    public static void discardPreview(MinecraftServer server) {
+        PREVIEWS.remove(server);
+    }
+
+    public static void publishPreview(MinecraftServer server) {
+        CityBuildSavedData preview = PREVIEWS.remove(server);
+        if (preview == null) return;
+        CityBuildSavedData stored = stored(server);
+        stored.cities.clear();
+        stored.cities.putAll(preview.cities);
+        stored.setDirty();
     }
 
     private static CityBuildSavedData load(CompoundTag tag, HolderLookup.Provider registries) {

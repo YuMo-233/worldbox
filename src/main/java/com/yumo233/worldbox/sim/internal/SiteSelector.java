@@ -203,9 +203,7 @@ final class SiteSelector {
     }
 
     List<OrderedSite> surveyCandidates(City city, ColonySurvey.Preference preference) {
-        int range = supplyRange(city);
-        int competingPolityId = sim.trialFrontier ? city.polityId : 0;
-        LandAccess access = landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range);
+        LandAccess access = colonySurveyAccess(city, null);
         Comparator<Point> nearest = Comparator.comparingLong((Point point) ->
                 squaredDistance(city.x, city.z, point.x(), point.z()))
                 .thenComparingInt(Point::z).thenComparingInt(Point::x);
@@ -219,8 +217,7 @@ final class SiteSelector {
             if (squaredDistance(city.x, city.z, x, z) < minimum
                     || preference == ColonySurvey.Preference.EAST && x <= city.x
                     || best.size() == limit && nearest.compare(point, best.element()) >= 0
-                    || !colonyLandingOpen(x, z, 0, competingPolityId)
-                    || foreignProtected(city.polityId, x, z)
+                    || !exactLandingOpen(city, point)
                     || preference == ColonySurvey.Preference.WOODLAND
                     && config.terrain().siteResources(x, z).wallBonus() <= 0) {
                 continue;
@@ -230,6 +227,53 @@ final class SiteSelector {
         }
         return best.stream().sorted(nearest)
                 .map(point -> new OrderedSite(city, point.x(), point.z(), access.pathTo(point))).toList();
+    }
+
+    List<OrderedSite> surveyArea(City city, int minX, int minZ, int maxX, int maxZ) {
+        LandAccess access = colonySurveyAccess(city, null);
+        record Landing(Point point, int steps) {}
+        Comparator<Landing> nearest = Comparator.comparingInt(Landing::steps)
+                .thenComparingInt(landing -> landing.point().z())
+                .thenComparingInt(landing -> landing.point().x());
+        int limit = ColonySurvey.CANDIDATE_LIMIT;
+        var best = new PriorityQueue<Landing>(limit, nearest.reversed());
+        for (int i = access.reachable().nextSetBit(0); i >= 0; i = access.reachable().nextSetBit(i + 1)) {
+            Point point = access.pointAt(i);
+            int x = point.x(), z = point.z();
+            if (x < minX || x > maxX || z < minZ || z > maxZ
+                    || best.size() == limit && Math.abs(x - city.x) + Math.abs(z - city.z) > best.element().steps()
+                    || !exactLandingOpen(city, point)) continue;
+            var landing = new Landing(point, access.stepsTo(i));
+            if (best.size() == limit) {
+                if (nearest.compare(landing, best.element()) >= 0) continue;
+                best.remove();
+            }
+            best.add(landing);
+        }
+        return best.stream().sorted(nearest).map(Landing::point)
+                .map(point -> new OrderedSite(city, point.x(), point.z(), access.pathTo(point))).toList();
+    }
+
+    OrderedSite findExactColonySite(City city, int x, int z) {
+        Point point = new Point(x, z);
+        if (!exactLandingOpen(city, point)) return null;
+        int range = supplyRange(city);
+        if (squaredDistance(city.x, city.z, x, z) > (long) range * range) return null;
+        LandAccess access = colonySurveyAccess(city, point);
+        return access.reaches(point) ? new OrderedSite(city, x, z, access.pathTo(point)) : null;
+    }
+
+    private boolean exactLandingOpen(City city, Point point) {
+        int competingPolityId = sim.trialFrontier ? city.polityId : 0;
+        return colonyLandingOpen(point.x(), point.z(), 0, competingPolityId)
+                && !foreignProtected(city.polityId, point.x(), point.z())
+                && (!sim.trialFrontier || Homestead.safeAt(sim, point.x(), point.z()));
+    }
+
+    LandAccess colonySurveyAccess(City city, Point target) {
+        int range = supplyRange(city);
+        return landAccess(city.polityId, city.x, city.z, range, city.x, city.z, range,
+                sim.trialFrontier ? LandSearch.REFUGE : LandSearch.ROUTE, target);
     }
 
     /** 优先精确落点，其次选八格内最近的点。可抵达同一落点时，从陆路最短的母城出发。 */
@@ -430,6 +474,12 @@ final class SiteSelector {
                 route.add(pointAt(index));
             }
             return route.reversed();
+        }
+
+        int stepsTo(int index) {
+            int steps = 0;
+            for (; previous[index] != -1; index = previous[index]) steps++;
+            return steps;
         }
 
         Point pointAt(int index) {
@@ -665,15 +715,20 @@ final class SiteSelector {
             throw new IllegalArgumentException("城策不能为空");
         }
         City city = sim.requireCity(cityId);
+        if (city.policy == policy) return;
         city.policy = policy;
+        if (sim.relocating(cityId)) return;
         int outStrength = 0;
         for (Army army : sim.state.armies.values()) {
             if (army.homeCityId == city.id && army.polityId == city.polityId) {
                 outStrength += army.strength;
             }
         }
-        city.troops = SimRules.garrisonWithTribute(
+        int capacity = SimRules.garrisonWithTribute(
                 SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength);
+        // 换城策当天不能补回刚阵亡的人员；伤亡欠账仍由日结推进。
+        city.troops = sim.manpowerDebtOf(cityId) > 0 ? Math.min(city.troops, capacity) : capacity;
+        sim.recomputePolityTroops();
     }
 public boolean isSettleable(SandboxSim sim, int x, int z) { if (!sim.isSiteLegal(x, z)) { return false; } for (City existing : sim.state.cities.values()) { if (existing.x == x && existing.z == z) { return false; } } return true; }
 }

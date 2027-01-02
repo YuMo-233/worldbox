@@ -74,6 +74,14 @@ public final class FarHuntGameTest {
         advance(level, sim, 1);
         helper.assertTrue(sim.nearby().residentX(city, worker) > startX && sim.creatureById(second.id) == second
                 && city.food == 0, "原猎人应重选附近真实猎物并徒步追赶");
+        int preyEntityId = 99;
+        helper.assertTrue(sim.nearby().trackCreature(second, preyEntityId, second.x, origin.getY(), second.z, 0),
+                "为猎物登记模拟的实体占用，猎人继续用名册推进。");
+        advance(level, sim, 80);
+        helper.assertTrue(sim.nearby().residentX(city, worker) > second.x - 4
+                && sim.creatureById(second.id) == second && sim.civic().huntCargo(city.id) == null,
+                "猎物有实体时，远景猎人应走进射程继续接近，由真身接管射击。");
+        sim.nearby().releaseCreature(second.id, preyEntityId);
         for (int i = 0; i < 160 && sim.civic().huntCargo(city.id) == null; i++) advance(level, sim, 1);
         var cargo = sim.civic().huntCargo(city.id);
         helper.assertTrue(cargo != null && cargo.worker() == worker.id && cargo.amount() == 16

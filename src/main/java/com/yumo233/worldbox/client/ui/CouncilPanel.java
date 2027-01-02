@@ -5,8 +5,11 @@ import com.sighs.apricityui.init.Element;
 import com.yumo233.worldbox.advisor.AdvisorClient;
 import com.yumo233.worldbox.advisor.FieldBrief;
 import com.yumo233.worldbox.advisor.ReliefWatch;
+import com.yumo233.worldbox.advisor.TrialModel;
+import com.yumo233.worldbox.net.RealmQuestionClient;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.RealmQuestion;
 import com.yumo233.yumoai.ui.PlanDetailScreen;
 import com.yumo233.yumoai.ui.TextWrap;
 import com.yumo233.yumoai.ui.YumoAiUi;
@@ -14,9 +17,13 @@ import net.minecraft.client.Minecraft;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 
+import java.util.List;
+
 /** 只在沙盘的 V 键窗口内挂接奏报。翻阅只读快照，不会消耗模型请求或动用军队。 */
 public final class CouncilPanel {
-    private static final String[] TOPICS = {"overview", "supply", "defense"};
+    private static final String[] TOPICS = {"overview", "supply", "defense", "pending"};
+    private static final int QUESTIONS_PAGE = 3;
+    private static final int MODEL_STATUS_REFRESH_TICKS = 20;
     private static final String[] STOCK_RESOURCES = {"wood", "stone", "coal", "iron", "diamond"};
     private static CouncilPanel open;
 
@@ -27,9 +34,11 @@ public final class CouncilPanel {
     private int page = -1;
     private CouncilLayout layout;
     private int nextRefresh;
+    private int nextModelStatusRefresh;
     private String previousKey = "";
     private ReliefWatch.Route shownRoute;
     private ReliefWatch.Route keptRoute;
+    private List<PendingRow> shownQuestions;
 
     /** 明确指令未经过模型，不会触发历史轮数变化。 */
     public static void showOrders() {
@@ -77,6 +86,11 @@ public final class CouncilPanel {
         if (title != null) title.setTextContent(tr("chat"));
         Element field = doc.getElementById("ya-input");
         if (field != null) field.setAttribute("placeholder", tr("prompt"));
+        if (doc.getElementById("wb-trial-model-status") == null) {
+            Element modelStatus = panel.insertBefore(doc.createElement("div"), log);
+            modelStatus.setAttribute("id", "wb-trial-model-status");
+            modelStatus.getClassList().add("wb-off");
+        }
         Element side = doc.getElementById("wb-side");
         if (side == null) {
             // 作为同级元素插入，不移动聊天树，避免打断焦点、流式消息和计划卡绑定。
@@ -127,14 +141,17 @@ public final class CouncilPanel {
                 });
             }
             sheet.appendChild(doc.createElement("div")).setAttribute("id", "wb-evidence");
+            Element questions = add(side, "div", "wb-questions");
+            add(questions, "div", "wb-question-receipt");
+            add(questions, "div", "wb-question-list");
         }
         for (int i = 0; i < tabs.length; i++) {
             tabs[i] = doc.getElementById("wb-tab-" + TOPICS[i]);
-            tabs[i].setTextContent(tr(TOPICS[i]));
+            tabs[i].setTextContent(i == QUESTIONS_PAGE ? "待决" : tr(TOPICS[i]));
         }
         // 聊天文档可能重用，清除上次关窗时的选中标记。
         for (Element tab : tabs) tab.getClassList().remove("wb-current");
-        switchPage(0);
+        switchPage(RealmQuestionClient.questions().isEmpty() ? 0 : QUESTIONS_PAGE);
     }
 
     private Element add(Element parent, String tag, String id) {
@@ -174,7 +191,10 @@ public final class CouncilPanel {
         if (page == index) return;
         if (page >= 0) tabs[page].getClassList().remove("wb-current");
         page = index;
-        doc.getElementById("wb-brief").setScrollTop(0);
+        boolean pending = page == QUESTIONS_PAGE;
+        visible("wb-brief", !pending);
+        visible("wb-questions", pending);
+        doc.getElementById(pending ? "wb-questions" : "wb-brief").setScrollTop(0);
         tabs[page].getClassList().add("wb-current");
         previousKey = "";
         nextRefresh = 0;
@@ -192,11 +212,15 @@ public final class CouncilPanel {
             }
         }
         resize();
+        SimSnapshot snapshot = SimClientState.snapshot();
+        refreshModelStatus(snapshot);
+        var questions = RealmQuestionClient.questions();
+        text("wb-tab-pending", questions.isEmpty() ? "待决" : "待决 " + questions.size());
+        if (page == QUESTIONS_PAGE) refreshQuestions(questions);
         if (nextRefresh-- > 0) return;
         nextRefresh = 5;
         Element empty = log.querySelector(".ya-empty");
         if (empty != null && !tr("empty").equals(empty.getTextContent())) empty.setTextContent(tr("empty"));
-        SimSnapshot snapshot = SimClientState.snapshot();
         int self = AdvisorClient.selfPolityId();
         int focus = SimClientState.selectedKind() == SimSnapshot.SELECT_CITY ? SimClientState.selectedId() : 0;
         SimSnapshot.CityInfo city = snapshot == null || focus <= 0 ? null : snapshot.city(focus);
@@ -211,6 +235,7 @@ public final class CouncilPanel {
         var alerts = AdvisorClient.alerts();
         String defense = alerts.isEmpty() ? tr("defense") : tr("urgent", alerts.size());
         if (!defense.equals(tabs[2].getTextContent())) tabs[2].setTextContent(defense);
+        if (page == QUESTIONS_PAGE) return;
         shownRoute = report == null ? null : report.route();
         visible("wb-response", report != null && snapshot != null);
         boolean special = site != null && page == 0 || army != null && page != 1 && report == null
@@ -270,6 +295,75 @@ public final class CouncilPanel {
 
     private SimSnapshot lastSnapshot;
     private String lastReceipt = "";
+
+    private void refreshModelStatus(SimSnapshot snapshot) {
+        boolean running = snapshot != null && snapshot.phase() == SimSnapshot.PHASE_RUNNING && snapshot.trialTime() >= 0;
+        if (!running) {
+            nextModelStatusRefresh = 0;
+            visible("wb-trial-model-status", false);
+            return;
+        }
+        if (nextModelStatusRefresh-- > 0) return;
+        nextModelStatusRefresh = MODEL_STATUS_REFRESH_TICKS - 1;
+        String message = TrialModel.status();
+        text("wb-trial-model-status", message);
+        visible("wb-trial-model-status", !message.isBlank());
+    }
+
+    private void refreshQuestions(List<RealmQuestion> questions) {
+        String receipt = RealmQuestionView.receipt(RealmQuestionClient.recentReceipt());
+        text("wb-question-receipt", receipt.isEmpty() ? "" : "最近回执 · " + receipt);
+        visible("wb-question-receipt", !receipt.isEmpty());
+
+        var snapshot = SimClientState.snapshot();
+        var rows = questions.stream().map(question -> new PendingRow(question,
+                RealmQuestionView.targetCity(snapshot, question) != null,
+                RealmQuestionClient.responding(question))).toList();
+        if (rows.equals(shownQuestions)) return;
+        shownQuestions = rows;
+        var list = doc.getElementById("wb-question-list");
+        list.setInnerHTML("");
+        if (rows.isEmpty()) {
+            questionElement(list, "div", "wb-question-empty").setTextContent("暂无待决请示");
+            return;
+        }
+        for (var row : rows) addQuestion(list, row);
+    }
+
+    private void addQuestion(Element list, PendingRow row) {
+        var question = row.question();
+        var entry = questionElement(list, "div", "wb-question-row");
+        questionElement(entry, "div", "wb-question-title").setTextContent(RealmQuestionView.title(question));
+        questionElement(entry, "div", "wb-question-reason").setTextContent(question.reason());
+        String details = RealmQuestionView.expiry(question) + (row.responding() ? " · 正在提交" : "");
+        questionElement(entry, "div", "wb-question-meta").setTextContent(details);
+        var actions = questionElement(entry, "div", "wb-question-actions");
+        for (var action : RealmQuestionView.Action.values()) {
+            var button = questionElement(actions, "button", "wb-question-button");
+            if (action == RealmQuestionView.Action.ACCEPT) button.getClassList().add("wb-question-danger");
+            button.setAttribute("type", "button");
+            button.setTextContent(action.labelFor(question));
+            boolean enabled = action == RealmQuestionView.Action.LOCATE ? row.locatable() : !row.responding();
+            if (!enabled) {
+                button.setAttribute("disabled", "disabled");
+                continue;
+            }
+            button.addEventListener("click", e -> {
+                e.preventDefault();
+                if (open == this && page == QUESTIONS_PAGE) {
+                    RealmQuestionView.act(Minecraft.getInstance(), question, action);
+                }
+            });
+        }
+    }
+
+    private Element questionElement(Element parent, String tag, String cssClass) {
+        var element = parent.appendChild(doc.createElement(tag));
+        element.getClassList().add(cssClass);
+        return element;
+    }
+
+    private record PendingRow(RealmQuestion question, boolean locatable, boolean responding) {}
 
     private void armyBrief(SimSnapshot snapshot, SimSnapshot.ArmyInfo army, int self) {
         text("wb-scope", tr("date", tr("unit", army.id()), snapshot.day()));

@@ -11,6 +11,7 @@ import java.util.UUID;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameState;
+import com.yumo233.worldbox.game.RealmCommandAccess;
 import com.yumo233.worldbox.sim.Mission;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
@@ -67,6 +68,9 @@ public final class MissionServer {
                 ? findMission(viewer, payload.missionId()) : null;
         MissionReceiptPayload receipt;
         try {
+            if (GameService.isTrial(server) && !RealmCommandAccess.canIssue(player)) {
+                throw new IllegalArgumentException("请在沙盘内退出旁观后再办理委托。");
+            }
             Mission mission = apply(viewer.access.sim(), viewer.access.polityId(), payload);
             viewer.session.acknowledge(mission);
             receipt = new MissionReceiptPayload(player.getUUID(), viewer.session.scope, payload.requestId(),

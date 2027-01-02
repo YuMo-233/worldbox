@@ -5,11 +5,14 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimHazardRules;
@@ -31,7 +34,7 @@ public final class ResidentDeathHandler {
 
     private ResidentDeathHandler() {}
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onLivingDeath(LivingDeathEvent event) {
         // 只有服务端有权威状态；客户端收到的是同一条事件的副本，不记账。
         if (!(event.getEntity() instanceof AbstractResident resident)) {
@@ -47,7 +50,8 @@ public final class ResidentDeathHandler {
 
         DamageSource source = event.getSource();
         String cause = causeId(source);
-        String killer = killerName(source);
+        Entity attacker = killerEntity(source);
+        String killer = killerName(attacker);
 
         int cityId = resident.getCityId();
         String raceKey = resident.getRaceKey();
@@ -55,15 +59,24 @@ public final class ResidentDeathHandler {
         long day = 0L;
 
         SimControl sim = SimHost.peek(server);
-        if (sim != null) {
-            day = sim.day();
-            Resident removed = sim.removeResident(resident.getResidentId());
-            if (removed != null) {
-                // 名册是权威：以名册里的城 / 职业为准（实体上的字段可能是 /summon 时手写的）。
-                cityId = removed.cityId;
-                duty = removed.duty.name();
+        Resident person = sim == null ? null : sim.resident(resident.getResidentId());
+        if (person != null) {
+            if (!resident.represents(person) || cityId != person.cityId
+                    || sim.nearby().residentEntityId(person.id) != resident.getId()) return;
+            Resident removed = sim.removeResident(person.id);
+            if (removed == null) return;
+            cityId = removed.cityId;
+            duty = removed.duty.name();
+            if (removed.duty == ResidentDuty.SOLDIER) {
+                var city = sim.city(cityId);
+                if (city != null && city.troops > 0) city.troops--;
             }
+            emitReaction(level, sim, attacker, removed);
+        } else if (resident.hasOwner()) {
+            // 已退场或上一局的真身仍在播放死亡流程。
+            return;
         }
+        if (sim != null) day = sim.day();
 
         ResidentDeaths.get(server).record(new ResidentDeaths.Death(
                 resident.getResidentId(), cityId, raceKey, duty, day, cause, killer));
@@ -72,6 +85,17 @@ public final class ResidentDeathHandler {
         SimHazardRules.Kind hazardRule = SimHazardRules.forDamageCause(cause);
         WorldBoxMod.LOGGER.info("[worldbox] 居民死亡 residentId={} cause={} hazardRule={} killer={} race={} duty={} city={}",
                 resident.getResidentId(), cause, hazardRule.id(), killer.isEmpty() ? "-" : killer, raceKey, duty, cityId);
+    }
+
+    private static void emitReaction(ServerLevel level, SimControl sim, Entity attacker, Resident victim) {
+        if (attacker instanceof CreatureEntity beast) {
+            var animal = beast.currentCreature();
+            if (animal != null && sim.creatureById(animal.id) == animal) {
+                sim.emitCreatureKilledResident(animal, victim);
+            }
+        } else if (SandboxDimension.isSandbox(level) && VanillaThreats.isThreat(attacker)) {
+            sim.emitVanillaThreatKilledResident(VanillaThreats.langKey(attacker), victim);
+        }
     }
 
     /**
@@ -95,11 +119,12 @@ public final class ResidentDeathHandler {
      * <p>用原版 {@code DamageSource} 自己给的实体，不按伤害类型硬编码名字 ——
      * 模组加的武器 / 宠物只要走原版 {@code hurt}，这里就能记上。</p>
      */
-    private static String killerName(DamageSource source) {
-        Entity killer = source.getEntity();
-        if (killer == null) {
-            killer = source.getDirectEntity();
-        }
+    private static Entity killerEntity(DamageSource source) {
+        Entity attacker = source.getEntity();
+        return attacker == null ? source.getDirectEntity() : attacker;
+    }
+
+    private static String killerName(Entity killer) {
         if (killer == null) {
             return "";
         }

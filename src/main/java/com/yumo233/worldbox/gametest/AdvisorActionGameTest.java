@@ -27,6 +27,8 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.internal.WarCounsel;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -171,7 +173,7 @@ public class AdvisorActionGameTest {
 
     // ------------------------------------------------------------ G255
 
-    /** G255：宣战没带确认标记 → 不动；带上确认标记 → 真的开战。 */
+    /** G255：客户端确认标记只能发起请示，服务端确认后才能开始备战。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g255")
     public static void war_needs_confirmation(GameTestHelper helper) {
         SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
@@ -179,8 +181,8 @@ public class AdvisorActionGameTest {
         int enemy = sim.foundPolity("敌", 0xFF0000FF);
         sim.foundCityForce(me, 60, 60, 100, "城甲");
         sim.foundCityForce(enemy, 160, 60, 100, "敌城");
-        // 宣战有外交门槛（SimRules.WAR_RENOWN_MIN = 50 声望），对局里是每天涨一点慢慢攒的。
-        // 这里直接给够，测的是「确认前后生不生效」，不是声望怎么涨。
+        sim.bindPlayerPolity("test-player", me);
+        // 声望已满足时，验证两种确认方式分别能做什么。
         sim.polity(me).renown = SimRules.WAR_RENOWN_MIN;
 
         // 就算客户端直接把宣战包发上来也没用：没 confirmed 就不执行
@@ -191,13 +193,14 @@ public class AdvisorActionGameTest {
         check(sim.stance(me, enemy) == Stance.PEACE,
                 "确认前两国应还是和平，实际 " + sim.stance(me, enemy));
 
-        // 计划卡片点了「就这么干」之后，客户端补上 confirmed 才真打
+        // 客户端标记即使传到了模拟入口，也只能产生王国请示。
         AiActionResultPayload confirmed = AiActionService.apply(sim, me, action(
                 AiActionService.KIND_SEND_MAIL, Integer.toString(enemy), "declare_war", "看你不爽",
                 AiActionService.CONFIRMED));
-        check(confirmed.ok(), "带确认标记的宣战应成功，实际：" + confirmed.message());
-        // 宣战不是立刻打起来：sim.diplomacy().declareWar 先把双方置 TENSION，记下 warStartDay = 今天 +
-        // warPrepDays（默认 5 天），到日子由 dailyTick 才转 WAR。所以确认后应该马上看到 TENSION。
+        check(confirmed.ok() && confirmed.message().contains("手动确认"), confirmed.message());
+        check(sim.stance(me, enemy) == Stance.PEACE && sim.outbox(me).isEmpty(), "客户端标记不能使宣战生效");
+        var approved = WarCounsel.executeApprovedOrder(sim, me, enemy, MailType.DECLARE_WAR);
+        check(approved.ok(), "已获授权的宣战应进入备战，实际：" + approved.message());
         check(sim.stance(me, enemy) == Stance.TENSION,
                 "确认后两国应先进入备战（TENSION），实际 " + sim.stance(me, enemy));
         // 备战期满转正式开战：tick 一天 = 一天。
@@ -318,6 +321,11 @@ public class AdvisorActionGameTest {
         check(!wrongTarget.ok() && wrongTarget.message().contains("目标王国"), wrongTarget.message());
         check(sim.stance(polity, enemy) == Stance.PEACE && sim.armies().isEmpty(), "拒绝的军令不改变局势");
 
+        var peaceOrder = AiActionService.apply(sim, polity, player, confirmed);
+        check(!peaceOrder.ok() && peaceOrder.message().contains("宣战"), peaceOrder.message());
+        check(sim.stance(polity, enemy) == Stance.PEACE && sim.armies().isEmpty(), "攻城军令不能隐式宣战");
+        var approved = WarCounsel.executeApprovedOrder(sim, polity, enemy, MailType.DECLARE_WAR);
+        check(approved.ok(), approved.message());
         AiActionResultPayload queued = AiActionService.apply(sim, polity, player, confirmed);
         check(queued.ok() && queued.message().contains("备战") && queued.message().contains("敌城"), queued.message());
         check(sim.stance(polity, enemy) == Stance.TENSION && sim.armies().isEmpty(), "备战先排期，暂不出兵");

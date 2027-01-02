@@ -1,10 +1,10 @@
 package com.yumo233.worldbox.sim;
 
-/** 玩家落点或城市自主搜寻范围。旧档选区只用于读档时结清旧工单。 */
+/** 玩家落点、地图矩形或市民自主搜寻范围。BOX 只用于识别旧档选区。 */
 public record CivicArea(String source, int x0, int z0, int x1, int z1) {
     public CivicArea {
         boolean point = "POINT".equals(source) || "PHOTO".equals(source);
-        if ((!point && !"NEAR".equals(source) && !"BOX".equals(source)) || x0 > x1 || z0 > z1
+        if ((!point && !"NEAR".equals(source) && !"AREA".equals(source) && !"BOX".equals(source)) || x0 > x1 || z0 > z1
                 || point && (x0 != x1 || z0 != z1)) throw new IllegalArgumentException("请重新标出目标。");
     }
 

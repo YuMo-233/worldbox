@@ -4,21 +4,27 @@ import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.CreatureState;
+import com.yumo233.worldbox.sim.ResidentDuty;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 
-/** 近景野兽由模拟决定目的地，原版处理移动和受伤。认领后同步血量，确认死亡时摘除名册。 */
+/** 近景野兽由原版处理寻路、接敌和受伤，并与模拟名册同步位置、血量和死亡。 */
 public abstract class CreatureEntity extends SimAgentEntity {
+    private static final byte ATTACK_HIT_EVENT = -63;
+    private final WildlifeContact contact = new WildlifeContact(this);
     private SimControl.Point previousIntent;
     private SimControl simulation;
+    private int attackStart = -100;
 
     boolean claim(SimControl sim, Creature source) {
         if (!isAlive() || source.isDead() || sim.creatureById(getCreatureId()) != source) return false;
@@ -29,12 +35,9 @@ public abstract class CreatureEntity extends SimAgentEntity {
         if (!hasOwner()) {
             simulation = sim;
             super.setHealth(source.health);
-            bindPosition(source, () -> {
-                if (currentCreature() != source || !nearby.trackCreature(source, owner,
-                        getX(), getY(), getZ(), getYRot())) return false;
-                followIntent(source, nearby.destination(source));
-                return true;
-            }, () -> {
+            setStateName(source.state.name());
+            bindPosition(source, () -> currentCreature() == source && nearby.trackCreature(source, owner,
+                    getX(), getY(), getZ(), getYRot()), () -> {
                 nearby.releaseCreature(source.id, owner);
                 simulation = null;
             });
@@ -43,7 +46,7 @@ public abstract class CreatureEntity extends SimAgentEntity {
     }
 
     // 重开后可能重用编号，旧实体不能改写新一局的同号动物。
-    private Creature currentCreature() {
+    Creature currentCreature() {
         if (simulation == null) return null;
         Creature source = simulation.creatureById(getCreatureId());
         return represents(source) ? source : null;
@@ -61,10 +64,50 @@ public abstract class CreatureEntity extends SimAgentEntity {
         super.tick();
     }
 
+    @Override
+    protected void customServerAiStep() {
+        Creature source = currentCreature();
+        if (source != null && isAlive()) {
+            if (simulation.speed() <= 0) {
+                contact.stop();
+                previousIntent = null;
+                if (hasSimTarget()) endTrip();
+            } else if (contact.drive(source)) {
+                previousIntent = null;
+            } else {
+                followIntent(source, simulation.nearby().destination(source));
+            }
+        }
+        super.customServerAiStep();
+    }
+
+    /** 猎人追击中刷新威胁，羊鼠会在已加载地形上另找安全路线。 */
+    public boolean fleeFrom(LivingEntity threat) {
+        return !level().isClientSide && currentCreature() != null
+                && WildlifeContact.isSmallPrey(getSpecies()) && contact.fleeFrom(threat);
+    }
+
     @Override public boolean hurt(DamageSource cause, float amount) {
-        // 两次实体更新之间，模拟战斗也可能先扣过血。
         refreshHealth();
-        return super.hurt(cause, amount);
+        boolean hit = super.hurt(cause, amount);
+        if (hit && !level().isClientSide && isAlive() && currentCreature() != null
+                && cause.getEntity() instanceof LivingEntity attacker) contact.hurtBy(attacker);
+        return hit;
+    }
+
+    void animateAttack() {
+        swing(InteractionHand.MAIN_HAND);
+        level().broadcastEntityEvent(this, ATTACK_HIT_EVENT);
+    }
+
+    @Override public void handleEntityEvent(byte event) {
+        if (event == ATTACK_HIT_EVENT) attackStart = tickCount;
+        else super.handleEntityEvent(event);
+    }
+
+    /** 客户端以此渲染短时扑咬、冲撞或挥击。 */
+    public float attackAge(float age) {
+        return age - attackStart;
     }
 
     @Override public void setHealth(float value) {
@@ -79,19 +122,31 @@ public abstract class CreatureEntity extends SimAgentEntity {
         if (!dead) return;
         Creature source = currentCreature();
         if (source == null) return;
-        String reason = cause.is(DamageTypeTags.IS_FIRE) ? "worldbox.log.cause.fire"
-                : cause.getEntity() instanceof AbstractResident ? "worldbox.log.cause.hunted"
-                : "worldbox.log.cause.world";
+        String reason = deathReason(cause, source);
         if (simulation.removeCreature(source.id, reason)) {
             source.health = 0;
             simulation.emitCreatureKilled(source, reason, getX(), getZ());
         }
     }
 
+    private String deathReason(DamageSource cause, Creature source) {
+        if (cause.is(DamageTypeTags.IS_FIRE)) return "worldbox.log.cause.fire";
+        if (cause.getEntity() instanceof CreatureEntity predator
+                && predator.getSpecies().prey().contains(source.species.key())) {
+            return "worldbox.log.cause.eaten_by." + predator.getSpeciesKey();
+        }
+        if (cause.getEntity() instanceof RealmSoldier) return "worldbox.log.cause.soldier";
+        if (cause.getEntity() instanceof AbstractResident resident) {
+            if (resident.getDuty() == ResidentDuty.SOLDIER) return "worldbox.log.cause.soldier";
+            if (resident.getTarget() != this) return "worldbox.log.cause.hunted";
+        }
+        return "worldbox.log.cause.world";
+    }
+
     void followIntent(Creature source, SimControl.Point goal) {
+        setStateName(source.state.name());
         if (goal == previousIntent) return;
         previousIntent = goal;
-        setStateName(source.state.name());
         if (goal == null || distanceToSqr(goal.x(), getY(), goal.z()) < 0.18) {
             setSimTarget(Double.NaN, Double.NaN);
         } else {
@@ -134,6 +189,10 @@ public abstract class CreatureEntity extends SimAgentEntity {
     @Override
     protected double navigationSpeed() {
         double base = Math.max(0.01, getAttributeValue(Attributes.MOVEMENT_SPEED));
+        if (WildlifeContact.isSmallPrey(getSpecies())) {
+            // 居民奔跑的有效移动属性为 0.255，猎物主动逃跑仍可以追上。
+            return (CreatureState.FLEE.name().equals(getStateName()) ? 0.20 : 0.15) / base;
+        }
         double walk = Math.min(0.33, 0.26 + base * 0.5);
         return switch (getStateName()) {
             case "HUNT", "FLEE" -> walk * 1.32 / base;

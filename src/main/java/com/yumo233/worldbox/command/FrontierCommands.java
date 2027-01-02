@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.RealmCommandAccess;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -99,6 +100,9 @@ public final class FrontierCommands {
         SandboxSim sim = SimHost.peek(source.getServer());
         if (sim == null) {
             return failure(source, "沙盘还没准备好，稍后再试。");
+        }
+        if (!RealmCommandAccess.canIssue(player)) {
+            return failure(source, "请在沙盘内退出旁观后再指挥开拓队。");
         }
         int round = IntegerArgumentType.getInteger(context, "round");
         int armyId = IntegerArgumentType.getInteger(context, "armyId");

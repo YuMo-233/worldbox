@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim;
 
+import java.util.Comparator;
+import java.util.List;
+
 /** 城市粮食保护基于真实日账，同一模拟日内重复检查不会推进恢复计数。 */
 public final class CivicFood {
     private static final int ENTER_DAYS = 2;
@@ -24,6 +27,43 @@ public final class CivicFood {
     public static int dailyNeed(City city) {
         return (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
                 * SimRules.foodConsumptionMultiplier(city.policy));
+    }
+
+    public record Arrival(int amount, int ticks) {}
+
+    /** 含入仓日耗的可用粮估算，以首次可能断粮为下界。 */
+    public static long reserveUntil(int stock, int dailyNeed, int trialTime, int horizonTicks,
+                                    List<Arrival> deliveries) {
+        long reserve = Math.max(0, stock);
+        long minimum = reserve;
+        long nextSettlement = SimControl.TRIAL_DAY_TICKS - Math.max(0, trialTime);
+        var ordered = deliveries.stream().filter(a -> a.ticks() <= horizonTicks)
+                .sorted(Comparator.comparingInt(Arrival::ticks)).toList();
+        for (var arrival : ordered) {
+            while (nextSettlement <= arrival.ticks()) {
+                reserve -= dailyNeed;
+                minimum = Math.min(minimum, reserve);
+                nextSettlement += SimControl.TRIAL_DAY_TICKS;
+            }
+            reserve += arrival.amount();
+        }
+        while (nextSettlement <= horizonTicks) {
+            reserve -= dailyNeed;
+            minimum = Math.min(minimum, reserve);
+            nextSettlement += SimControl.TRIAL_DAY_TICKS;
+        }
+        return minimum;
+    }
+
+    public static long reliefTarget(City city, int turnoverDays) {
+        return (long) dailyNeed(city) * (turnoverDays + 1L);
+    }
+
+    public static int returnTicks(double x, double z, int depotX, int depotZ, int waitingTicks) {
+        if (!Double.isFinite(x) || !Double.isFinite(z)) return Integer.MAX_VALUE;
+        double distance = Math.abs(x - depotX - 0.5) + Math.abs(z - depotZ - 0.5);
+        // 远景每两模拟刻走一格。地形绕路、交货和等待一并留出余量。
+        return (int) Math.min(Integer.MAX_VALUE, Math.ceil(distance * 4) + waitingTicks + 20);
     }
 
     public static boolean conserve(SimControl sim, City city, boolean wasConserving, int harvestCycleDays) {

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <link rel="stylesheet" href="hud.css">
+    <title>国事请示</title>
+    <style>
+        #realm-question-anchor {
+            position: absolute; left: 0; top: 52px; width: 100vw;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        #realm-question-card {
+            display: flex; box-sizing: border-box; flex-direction: column; gap: 4px;
+            width: min(280px, 60vw); padding: 8px; border-radius: var(--wb-radius-md);
+            border: 1px solid var(--wb-color-text-tertiary); border-top-color: var(--wb-color-accent-primary);
+            background-color: var(--wb-color-bg-raised); background-image: var(--wb-parchment-fiber);
+            box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+            color: var(--wb-color-text-primary); font-size: var(--wb-font-body); line-height: 18px;
+        }
+        #rq-meta { display: flex; flex-direction: row; justify-content: space-between; gap: 4px; }
+        #rq-heading, #rq-expiry, #rq-guide { color: var(--wb-color-text-secondary); font-size: 12px; }
+        #rq-expiry { text-align: right; }
+        #rq-heading { font-weight: 600; }
+        #rq-title { font-size: var(--wb-font-key); font-weight: 600; }
+        #rq-title, #rq-reason, #rq-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #rq-status { color: var(--wb-color-accent-info); }
+        #realm-question-card.rq-no-status #rq-status { display: none; }
+        #rq-actions { display: flex; flex-direction: row; gap: 4px; }
+        #rq-actions button {
+            flex: 1 1 auto; min-width: 24px; min-height: 24px; padding: 0 4px; white-space: nowrap;
+            border: 1px solid var(--wb-color-text-tertiary); border-radius: var(--wb-radius-sm);
+            background-color: var(--wb-color-bg-surface); color: var(--wb-color-text-secondary);
+            font-size: var(--wb-font-key);
+        }
+        #realm-question-card.rq-armed #rq-actions button { color: var(--wb-color-text-primary); }
+        #realm-question-card.rq-armed #rq-actions #rq-accept {
+            border-color: var(--wb-color-accent-danger); color: var(--wb-color-accent-danger);
+        }
+        #realm-question-card.rq-armed #rq-actions button.rq-unavailable { color: var(--wb-color-text-tertiary); }
+        #realm-question-card.rq-armed #rq-actions button.rq-hover {
+            background-color: var(--wb-color-bg-raised); outline: 2px solid var(--wb-color-accent-primary);
+            outline-offset: -2px;
+        }
+        #realm-question-card.rq-receipt-only #rq-pending { display: none; }
+        #rq-pending { display: flex; flex-direction: column; gap: 4px; }
+    </style>
+</head>
+<body class="wb-body">
+    <div id="realm-question-anchor">
+        <div id="realm-question-card" class="rq-no-status">
+            <div id="rq-pending">
+                <div id="rq-meta">
+                    <span id="rq-heading"></span>
+                    <span id="rq-expiry"></span>
+                </div>
+                <div id="rq-title"></div>
+                <div id="rq-reason"></div>
+                <div id="rq-actions">
+                    <button id="rq-accept" type="button"></button>
+                    <button id="rq-reject" type="button"></button>
+                    <button id="rq-locate" type="button"></button>
+                </div>
+                <div id="rq-guide">按住 Alt 操作 · V 查看奏报</div>
+            </div>
+            <div id="rq-status"></div>
+        </div>
+    </div>
+</body>
+</html>

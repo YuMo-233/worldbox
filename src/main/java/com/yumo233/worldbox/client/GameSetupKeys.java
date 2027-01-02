@@ -15,12 +15,11 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 
 /**
- * 对局设置键位。
+ * 选图和准备大厅的共用键位。
  *
  * <p>设置默认 <b>J</b>。键位名与分类使用语言文件中的 {@code worldbox.key.*}。</p>
  *
- * <p>不限制「必须在沙盘里才能开」：等待开局时玩家多半还站在主世界，入口要一直能用。
- * 界面里的「开始对局」服务端自己会判沙盘层在不在。</p>
+ * <p>大厅开放时返回大厅，其余时候打开选图与对局设置。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class GameSetupKeys {

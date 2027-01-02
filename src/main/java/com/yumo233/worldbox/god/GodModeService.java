@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.god;
 
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -20,8 +21,7 @@ import net.minecraft.world.phys.Vec3;
  * 命令包于是被业务包拽进每一条编译链。搬到本服务后命令层只剩「解析 on/off、把回执打给来源」，
  * 面板与指令走同一个 {@link #toggle(CommandSourceStack, boolean)}。</p>
  *
- * <p>权限不在这里另判一套：门走了 {@link GodPermissions#allowed(CommandSourceStack)}，
- * 拒绝文案也走它（{@link GodPermissions#denyMessage(CommandSourceStack)}），
+ * <p>开关和拒绝文案都由 {@link GodPermissions} 判定，
  * 跟 sculpt / order / disaster 是同一处口径。</p>
  *
  * <p>回执只回文本（{@code Result#message()}），由调用方决定往聊天层还是往面板发；
@@ -57,8 +57,10 @@ public final class GodModeService {
         }
         // 上帝视角 = 旁观者模式，也是「上帝工具」的一部分：卡开着的非房主（哪怕有 op）不许切。
         // 判定跟 sculpt / order / disaster 同一条口径（GodPermissions），文案也走同一处（GodAccess#denyMessage）。
-        if (!GodPermissions.allowed(source, GodActionKind.VIEW_GOD_ON)) {
-            return Result.fail(GodPermissions.denyMessage(source, GodActionKind.VIEW_GOD_ON));
+        GodActionKind kind = !on && GameService.isTrial(source.getServer())
+                ? GodActionKind.VIEW_GOD_OFF : GodActionKind.VIEW_GOD_ON;
+        if (!GodPermissions.allowed(source, kind)) {
+            return Result.fail(GodPermissions.denyMessage(source, kind));
         }
         if (!SandboxDimension.isSandbox(player.level())) {
             return Result.fail("你现在不在沙盘里，/worldbox god 只在沙盘里好使");

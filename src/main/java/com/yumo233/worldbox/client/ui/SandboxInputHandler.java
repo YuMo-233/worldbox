@@ -80,10 +80,23 @@ public final class SandboxInputHandler {
     private static boolean leftPressConsumed;
     private static boolean rightMenuPressConsumed;
     private static boolean godStrokeButtonDown;
+    private static boolean nearStart, heldStart;
+    private static boolean playerAreaStart;
 
     private SandboxInputHandler() {}
 
     // ------------------------------------------------------------------ 事件
+
+    static boolean canDragTool(int x, int y) {
+        Minecraft client = Minecraft.getInstance();
+        return client.screen == null && client.getOverlay() == null && ViewPhase.inSandbox(client)
+                && !ViewTransition.active() && !PlacementInput.placementActive(client)
+                && !leftPressConsumed && pressedButton == null && !GodAim.strokeActive()
+                && (!ViewPhase.near(client) || GodPanel.cursorHeld())
+                && !RealmQuestionHud.covers(client, x, y)
+                && !AuiHud.coversSpeedMenu(AuiHud.toLayout(x), AuiHud.toLayout(y))
+                && GodPanel.checkTool(x, y, false);
+    }
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
@@ -91,6 +104,33 @@ public final class SandboxInputHandler {
         int button = event.getButton();
         boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
         boolean right = button == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
+        // 调试拖放只走工具手势，不能因换页或短距离移动退回普通点击。
+        if (left && AiscaffoldBridge.swipeDispatching()) {
+            double x = GodAim.mouseGuiX(minecraft), y = GodAim.mouseGuiY(minecraft);
+            if (event.getAction() == InputConstants.PRESS) {
+                if (canDragTool((int) Math.round(x), (int) Math.round(y)) && GodPanel.pressTool(x, y)) {
+                    leftPressConsumed = true;
+                    event.setCanceled(true);
+                }
+            } else if (event.getAction() == InputConstants.RELEASE) {
+                leftPressConsumed = false;
+                if (AiscaffoldBridge.swipeCancelled()) {
+                    GodPanel.cancelToolDrag();
+                    event.setCanceled(true);
+                } else if (GodPanel.releaseTool(x, y)) {
+                    event.setCanceled(true);
+                }
+            }
+            return;
+        }
+        if (RealmQuestionHud.handleMouseButton(minecraft, button, event.getAction())) {
+            if (left) {
+                leftPressConsumed = event.getAction() == InputConstants.PRESS;
+                reset();
+            }
+            event.setCanceled(true);
+            return;
+        }
         if (event.getAction() == InputConstants.PRESS) {
             if (left) {
                 leftPressConsumed = false;
@@ -126,6 +166,11 @@ public final class SandboxInputHandler {
                     }
                     return;
                 }
+                if (left && !grabbed && GodPanel.pressTool(aimGuiX, aimGuiY)) {
+                    leftPressConsumed = true;
+                    event.setCanceled(true);
+                    return;
+                }
                 if (left && tapHud(aimGuiX, aimGuiY, true)) {
                     leftPressConsumed = true;
                     event.setCanceled(true);
@@ -140,8 +185,21 @@ public final class SandboxInputHandler {
                         return;
                     }
                 }
+                if (right && PlayerTools.targeting()) {
+                    PlayerTools.cancel();
+                    reset();
+                    rightMenuPressConsumed = true;
+                    event.setCanceled(true);
+                    return;
+                }
                 if (right && GodAim.tap(minecraft, aimGuiX, aimGuiY, button)) {
                     reset();
+                    event.setCanceled(true);
+                    return;
+                }
+                if (left && ViewPhase.near(minecraft) && !grabbed && GodPanel.cursorHeld()
+                        && PlayerTools.available() && !godMapCovered(minecraft, aimGuiX, aimGuiY)) {
+                    beginGesture(button, minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
                     event.setCanceled(true);
                     return;
                 }
@@ -172,6 +230,11 @@ public final class SandboxInputHandler {
             return;
         }
         if (event.getAction() == InputConstants.RELEASE) {
+            if (left && GodPanel.releaseTool(GodAim.mouseGuiX(minecraft), GodAim.mouseGuiY(minecraft))) {
+                leftPressConsumed = false;
+                event.setCanceled(true);
+                return;
+            }
             if (right && rightMenuPressConsumed) {
                 rightMenuPressConsumed = false;
                 event.setCanceled(true);
@@ -273,6 +336,8 @@ public final class SandboxInputHandler {
 
     @SubscribeEvent
     public static void onScreenOpening(ScreenEvent.Opening event) {
+        reset();
+        RealmQuestionHud.cancelAction();
         endGodStroke();
     }
 
@@ -284,6 +349,9 @@ public final class SandboxInputHandler {
         if (event.getKey() == GLFW.GLFW_KEY_H && event.getModifiers() == 0 && GodPanel.toggleHud()) return;
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && Minecraft.getInstance().screen == null) {
             CouncilMap.clear();
+            reset();
+            PlayerTools.cancel();
+            RealmQuestionHud.cancelAction();
         }
         // Item 409：P 打开并聚焦上帝面板固定钮（再按失焦）；焦点在固定钮上时 Enter / 空格切换钉住。
         // 只在完整上帝面板（屏幕未开、沙盘内）且还没被别的功能占用时生效，P 不与既有热键冲突。
@@ -386,7 +454,7 @@ public final class SandboxInputHandler {
     static boolean godMapCovered(Minecraft minecraft, double guiX, double guiY) {
         if (!Double.isFinite(guiX) || !Double.isFinite(guiY) || guiX < 0 || guiY < 0
                 || guiX >= minecraft.getWindow().getGuiScaledWidth() || guiY >= minecraft.getWindow().getGuiScaledHeight()
-                || GodPanel.covers(guiX, guiY)) return true;
+                || GodPanel.covers(guiX, guiY) || RealmQuestionHud.covers(minecraft, guiX, guiY)) return true;
         guiX = AuiHud.toLayout(guiX);
         guiY = AuiHud.toLayout(guiY);
         return AuiHud.coversControls(guiX, guiY)
@@ -429,7 +497,10 @@ public final class SandboxInputHandler {
 
     /** 手势只在「没开界面 + 沙盘 + 俯瞰段 + 不在过渡」里成立。 */
     private static boolean gestureAllowed(Minecraft minecraft) {
-        return minecraft.screen == null && minecraft.level != null && ViewPhase.overview(minecraft)
+        boolean near = ViewPhase.near(minecraft);
+        if (pressedButton != null && !simulated && (near != nearStart || heldStart && !GodPanel.cursorHeld())) return false;
+        return minecraft.screen == null && minecraft.level != null && minecraft.isWindowActive()
+                && (ViewPhase.overview(minecraft) || near && GodPanel.cursorHeld() && !minecraft.mouseHandler.isMouseGrabbed())
                 && !com.yumo233.worldbox.client.render.ViewTransition.active();
     }
 
@@ -439,6 +510,9 @@ public final class SandboxInputHandler {
         }
         pressedButton = button;
         pressX = windowX;
+        nearStart = ViewPhase.near(Minecraft.getInstance());
+        heldStart = GodPanel.cursorHeld();
+        playerAreaStart = SandboxDragButtons.clickSelectButton(button) && PlayerTools.available();
         pressY = windowY;
         lastX = windowX;
         lastY = windowY;
@@ -492,14 +566,22 @@ public final class SandboxInputHandler {
         }
         boolean wasDragging = dragging;
         boolean wasSimulated = simulated;
+        boolean startedPlayerArea = playerAreaStart;
         reset();
         if (pressed != button || wasSimulated) {
             return;
         }
+        Minecraft minecraft = Minecraft.getInstance();
         if (wasDragging) {
+            if (startedPlayerArea && PlayerTools.available()) {
+                var from = groundAt(minecraft, pressX, pressY);
+                var to = groundAt(minecraft, releaseX, releaseY);
+                if (from != null && to != null) {
+                    PlayerTools.area(from.blockX(), from.blockZ(), to.blockX(), to.blockZ());
+                }
+            }
             return;
         }
-        Minecraft minecraft = Minecraft.getInstance();
         if (godMapCovered(minecraft, guiX(minecraft, releaseX), guiY(minecraft, releaseY))) {
             return;
         }
@@ -524,10 +606,12 @@ public final class SandboxInputHandler {
 
     /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
     public static void reset() {
+        GodPanel.cancelToolDrag();
         endGodStroke();
         pressedButton = null;
         dragging = false;
         simulated = false;
+        playerAreaStart = false;
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
         EventLogPanel.endResize();
@@ -562,11 +646,16 @@ public final class SandboxInputHandler {
             var plate = NameplateOverlay.pick(minecraft, guiX, guiY);
             if (plate != null && (plate.kind() == SimSnapshot.SELECT_CITY && snapshot.city(plate.id()) != null
                     || plate.kind() == SimSnapshot.SELECT_ARMY && snapshot.army(plate.id()) != null)) {
+                if (plate.kind() == SimSnapshot.SELECT_CITY && PlayerTools.city(plate.id())) return true;
                 toggleStrategic(plate.kind(), plate.id(), null);
                 return true;
             }
         }
         ScreenProjector.Camera camera = camera(minecraft);
+        if (snapshot != null && PlayerTools.targeting()) {
+            var ground = InspectionPicking.selectedGround(minecraft, camera, snapshot, guiX, guiY, useCrosshair);
+            if (ground != null && PlayerTools.point(ground.blockX(), ground.blockZ())) return true;
+        }
         var individual = InspectionPicking.individual(minecraft, camera, guiX, guiY, useCrosshair);
         if (individual != null && IndividualSelection.matches(individual)) {
             select(SimSnapshot.SELECT_NONE, 0);
@@ -594,6 +683,7 @@ public final class SandboxInputHandler {
         }
         var point = InspectionPicking.selectedGround(minecraft, camera, snapshot, guiX, guiY, useCrosshair);
         if (point != null) {
+            if (PlayerTools.point(point.blockX(), point.blockZ())) return true;
             var city = TerritoryClaim.cityAt(snapshot.cities(), TerritoryGround.height(),
                     FarTerrainClient.seaLevel(), point.blockX(), point.blockZ());
             if (city != null && !LandInspection.resourceAt(minecraft.level, point.blockX(), point.blockZ())) {
@@ -605,6 +695,31 @@ public final class SandboxInputHandler {
         }
         select(SimSnapshot.SELECT_NONE, 0);
         return false;
+    }
+
+    private static ScreenRay.Hit groundAt(Minecraft mc, double x, double y) {
+        double gx = guiX(mc, x), gy = guiY(mc, y);
+        var snapshot = SimClientState.snapshot();
+        if (snapshot == null || godMapCovered(mc, gx, gy)) return null;
+        return InspectionPicking.selectedGround(mc, camera(mc), snapshot, gx, gy, false);
+    }
+
+    @SubscribeEvent
+    public static void drawArea(net.neoforged.neoforge.client.event.RenderGuiEvent.Post event) {
+        if (!dragging || simulated || !playerAreaStart) return;
+        if (!PlayerTools.available()) {
+            playerAreaStart = false;
+            return;
+        }
+        Minecraft client = Minecraft.getInstance();
+        if (!gestureAllowed(client)) return;
+        int x0 = (int) guiX(client, Math.min(pressX, lastX));
+        int y0 = (int) guiY(client, Math.min(pressY, lastY));
+        int x1 = (int) guiX(client, Math.max(pressX, lastX));
+        int y1 = (int) guiY(client, Math.max(pressY, lastY));
+        var graphics = event.getGuiGraphics();
+        graphics.fill(x0, y0, x1, y1, (OverlayPalette.BG_RAISED & 0xFFFFFF) | (48 << 24));
+        graphics.renderOutline(x0, y0, x1-x0, y1-y0, OverlayPalette.TEXT_PRIMARY);
     }
 
     static void markMapSite(int x, int z) {

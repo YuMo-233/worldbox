@@ -18,7 +18,7 @@ final class TrialTickets {
 
     private static final String WITHDRAWN = "已撤回准备，未下令。";
     private static final String NO_TICKET = "未收到待办确认，未下令。";
-    static final String MODEL_CHANGED = "生成计划的试玩模型已变化或不可用，未下令。请重新下令或手动办事。";
+    static final String MODEL_CHANGED = "生成计划的试玩模型已变化或不可用，未下令。请重新下令，或从地图使用玩家工具。";
     private static final String SCOPE_CHANGED = "计划所属对局或会话已变化，未下令。";
 
     private final Exchange exchange;

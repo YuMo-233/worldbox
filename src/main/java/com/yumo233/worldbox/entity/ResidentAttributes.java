@@ -29,11 +29,12 @@ public final class ResidentAttributes {
         }
     }
 
-    /** 按表项建一份属性：血量 / 移动速度 / 攻击力三项，其余沿用 {@code Mob} 的默认集。 */
+    /** 居民能迈上地面路线允许的一格台阶，避免坡路每一步都停下起跳。 */
     public static AttributeSupplier create(RaceProfile profile) {
         return Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, profile.maxHealth())
                 .add(Attributes.MOVEMENT_SPEED, profile.movementSpeed())
+                .add(Attributes.STEP_HEIGHT, 1.0)
                 .add(Attributes.ATTACK_DAMAGE, profile.attackDamage())
                 .build();
     }

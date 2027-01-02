@@ -22,6 +22,26 @@ record SelectionPlacement(int left, int top, boolean right) {
         return new SelectionPlacement(fit(x, viewWidth - width), fit(target.y - 16, viewHeight - height), right);
     }
 
+    /** 尽量跟随目标；工具展开后优先换侧，其次挪到工具上方。确实放不下就暂时让位。 */
+    static SelectionPlacement besideTools(Anchor target, double width, double height, double viewWidth,
+            double viewHeight, boolean preferRight, double progress, GodPanelLayout.Box tools) {
+        var first = place(target, width, height, viewWidth, viewHeight, preferRight, progress);
+        if (first == null || tools == null || first.clear(width, height, tools)) return first;
+        var other = place(target, width, height, viewWidth, viewHeight, !first.right, progress);
+        if (other.clear(width, height, tools)) return other;
+        int left = (int) Math.floor(tools.x() - MARGIN - width);
+        if (left >= MARGIN) return new SelectionPlacement(left, first.top, false);
+        int right = (int) Math.ceil(tools.right() + MARGIN);
+        if (right + width <= viewWidth - MARGIN) return new SelectionPlacement(right, first.top, true);
+        int top = (int) Math.floor(tools.y() - MARGIN - height);
+        if (top >= MARGIN) return new SelectionPlacement(first.left, top, first.right);
+        return null;
+    }
+
+    private boolean clear(double width, double height, GodPanelLayout.Box tools) {
+        return !new GodPanelLayout.Box(left, top, width, height).overlaps(tools);
+    }
+
     private static int fit(double value, double remaining) {
         return Math.clamp(Math.round(value), MARGIN, Math.max(MARGIN, (int) Math.floor(remaining) - MARGIN));
     }

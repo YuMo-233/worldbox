@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.HitResult;
 
-import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
@@ -153,11 +152,6 @@ public final class GodActionService {
             case VIEW_GOD_ON -> view(source, true);
             case VIEW_GOD_OFF -> view(source, false);
         };
-        // 3D 快捷栏的「最近用过」在这里记：面板按钮与快捷栏格子都走这一个入口，
-        // 所以两条路记出来的顺序天然一致。只记**真执行成功**的（点了个没选城的「扩张」不算用过）。
-        if (result.ok()) {
-            remember(player, kind);
-        }
         LOGGER.info("[worldbox] god panel {} → ok={} {}", kind.id(), result.ok(), result.message());
         if (point != null) {
             // 判据读这一行：带落点的动作最后实际用了哪个格、是从哪来的（光标 / 视线回退）
@@ -167,19 +161,6 @@ public final class GodActionService {
         return result;
     }
 
-    /** 把这次用的能力挪到快捷栏最前面（顺序落在 {@code GameSavedData}，读档 / 重开都还在）。 */
-    private static void remember(ServerPlayer player, GodActionKind kind) {
-        MinecraftServer server = player.getServer();
-        if (server == null || kind == null) {
-            return;
-        }
-        boolean changed = GameSavedData.get(server).touchGodRecent(kind.id());
-        // Item 261：槽位位置固定之后，这里每次都用「格子号=能力」把当前映射打全 ——
-        // 门禁要证明「连用三个能力后每格位置没变」，读的就是这行，不能只在变化时打。
-        LOGGER.info("[worldbox] god panel 快捷栏槽位 变化={} {} 槽位映射={}",
-                changed, GodRecents.describe(GameSavedData.get(server).godRecents()),
-                GodRecents.slots(GameSavedData.get(server).godRecents()));
-    }
 
     // ---------------------------------------------------------------- 各类动作
 

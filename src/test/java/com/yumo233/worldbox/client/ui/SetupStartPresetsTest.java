@@ -88,7 +88,7 @@ class SetupStartPresetsTest {
     }
 
     @Test
-    void scene_ids_are_unique_prefixed_and_clickable() {
+    void scene_ids_are_unique_and_prefixed() {
         List<String> ids = SetupStartPresets.ids();
         assertEquals(ids.size(), new LinkedHashSet<>(ids).size(), "开局预设 id 有重复：" + ids);
         for (String id : ids) {
@@ -97,8 +97,6 @@ class SetupStartPresetsTest {
             assertFalse(id.startsWith("preset-"),
                     "不许用 preset- 前缀：那条前缀被单字段档位的页面契约独占：" + id);
             assertNotNull(SetupStartPresets.byId(id), "byId 找不到自己：" + id);
-            assertTrue(SetupButtons.clickableIds().contains(id),
-                    "开局预设 " + id + " 不在命中框清单里，点了不会有反应");
             List<SetupHitTest.Box> boxes = new ArrayList<>();
             boxes.add(new SetupHitTest.Box(id, 10, 10, 20, 10));
             assertEquals(id, SetupHitTest.hit(boxes, 20, 15), id + " 的命中框打不中自己");
@@ -108,25 +106,13 @@ class SetupStartPresetsTest {
     }
 
     @Test
-    void page_styles_and_language_files_carry_the_presets() throws IOException {
+    void legacy_scenes_are_absent_from_the_map_picker() throws IOException {
         String html = resource("worldbox/pages/hud/setup.html");
-        String css = resource("worldbox/pages/hud/hud.css");
-        String zh = resource("assets/worldbox/lang/zh_cn.json");
-        String en = resource("assets/worldbox/lang/en_us.json");
-        assertTrue(html.contains("id=\"ui-start-presets\""), "setup.html 缺开局预设那一排的容器");
-        assertTrue(css.contains(".wb-start-presets {"), "hud.css 缺 .wb-start-presets 样式");
-        for (SetupStartPresets.Scene scene : SetupStartPresets.SCENES) {
-            assertTrue(html.contains("id=\"" + scene.id() + "\""),
-                    "setup.html 里没有开局预设按钮 id=" + scene.id());
-            String key = SetupStartPresets.labelKey(scene);
-            assertTrue(html.contains(key), "setup.html 里 " + scene.id() + " 没有引用名字键 " + key);
-            assertTrue(zh.contains("\"" + key + "\": "), "zh_cn.json 缺 " + key);
-            assertTrue(en.contains("\"" + key + "\": "), "en_us.json 缺 " + key);
+        assertFalse(html.contains("id=\"ui-start-presets\""));
+        for (String id : SetupStartPresets.ids()) {
+            assertFalse(html.contains("id=\"" + id + "\""), id);
+            assertFalse(SetupButtons.clickableIds().contains(id), id);
         }
-        assertTrue(zh.contains("\"worldbox.hud.setup.start_preset.title\": "),
-                "zh_cn.json 缺这一排的标题");
-        assertTrue(en.contains("\"worldbox.hud.setup.start_preset.title\": "),
-                "en_us.json 缺这一排的标题");
     }
 
     @Test

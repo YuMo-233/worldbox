@@ -1,11 +1,16 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.LinkedHashMap;
+import java.util.function.BooleanSupplier;
+
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
@@ -17,21 +22,24 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
 public final class FoodOrderGameTest {
-    @GameTest(template = "empty", batch = "food_order", timeoutTicks = 240)
+    @GameTest(template = "empty", batch = "food_order", timeoutTicks = 1240)
     public static void food_order_hunt_waits_for_real_kill(GameTestHelper helper) {
         var level = helper.getLevel();
         int center = 256 + 5;
         int chunk = center >> 4;
         boolean forced = level.setChunkForced(chunk, chunk, true);
         level.getChunk(chunk, chunk);
-        helper.runAfterDelay(8, () -> checkHunt(helper, level, new BlockPos(center, 155, center),
-                () -> { if (forced) level.setChunkForced(chunk, chunk, false); }));
+        var origin = new BlockPos(center, 155, center);
+        Runnable release = () -> { if (forced) level.setChunkForced(chunk, chunk, false); };
+        com.yumo233.worldbox.gametest.EntityTickFixture.ready(helper, level, origin, release,
+                () -> checkHunt(helper, level, origin, release));
     }
 
     private static void checkHunt(GameTestHelper helper, ServerLevel level, BlockPos origin, Runnable releaseChunk) {
@@ -41,57 +49,95 @@ public final class FoodOrderGameTest {
         int polityId = sim.foundPolity("猎场王国", 0xff4488ff);
         City city = sim.city(sim.foundCityForce(polityId, origin.getX(), origin.getZ(), 20, "猎场"));
         city.food = 0;
-        var town = sim.civic().manage(city);
+        sim.civic().manage(city);
         var hunter = new HumanResident(ResidentEntityTypes.HUMAN_RESIDENT.get(), level);
         hunter.setCityId(city.id);
-        var originalHunter = sim.residentsOf(city.id).getFirst();
+        var originalHunter = sim.residentsOf(city.id).stream().filter(resident -> !resident.childAt(sim.day()))
+                .findFirst().orElseThrow();
+        originalHunter.job = ResidentJob.HUNTER;
+        originalHunter.duty = ResidentDuty.CITIZEN;
         hunter.setResidentId(originalHunter.id);
-        hunter.bindPosition(originalHunter, () -> true, () -> {});
         hunter.setOutfit(ResidentJob.HUNTER, 1);
-        hunter.setPos(origin.getX() + 8.5, origin.getY(), origin.getZ() + 0.5);
+        hunter.setDuty(ResidentDuty.CITIZEN);
+        double startX = origin.getX() + 5.5;
+        hunter.setPos(startX, origin.getY(), origin.getZ() + 0.5);
         hunter.setOnGround(true);
+        hunter.setPersistenceRequired();
+        BooleanSupplier reportPosition = () -> sim.nearby().trackResident(originalHunter, city, hunter.getId(),
+                hunter.getX(), hunter.getY(), hunter.getZ(), hunter.getYRot(), hunter.getActivity());
+        hunter.bindPosition(originalHunter, reportPosition, () -> sim.nearby().releaseResident(originalHunter.id, hunter.getId()));
         var sheep = new SheepCreature(CreatureEntityTypes.SHEEP_CREATURE.get(), level);
-        var floor = new java.util.LinkedHashMap<BlockPos, net.minecraft.world.level.block.state.BlockState>();
+        var changed = new LinkedHashMap<BlockPos, BlockState>();
         for (int x = 0; x <= 10; x++) {
             for (int z = -1; z <= 1; z++) {
-                BlockPos ground = origin.offset(x, -1, z);
-                floor.put(ground, level.getBlockState(ground));
-                level.setBlockAndUpdate(ground, Blocks.STONE.defaultBlockState());
+                for (int y = -1; y <= 2; y++) {
+                    BlockPos pos = origin.offset(x, y, z);
+                    changed.put(pos, level.getBlockState(pos));
+                    level.setBlockAndUpdate(pos, (y == -1 ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+                }
             }
         }
         Runnable cleanup = () -> {
             hunter.discard();
             sheep.discard();
-            floor.forEach(level::setBlockAndUpdate);
+            changed.forEach(level::setBlockAndUpdate);
             releaseChunk.run();
         };
         boolean started = false;
         try {
-            helper.assertTrue(level.addFreshEntity(hunter), "猎人应进入激活区块");
+            helper.assertTrue(reportPosition.getAsBoolean() && level.addFreshEntity(hunter), "猎人真身应登记并进入激活区块");
             double x = origin.getX() + 10.5;
             double z = origin.getZ() + 0.5;
             var source = sim.addCreature(sheep.getSpecies(), x, z);
             sheep.setCreatureId(source.id);
             sheep.setPos(x, origin.getY(), z);
             sheep.setNoAi(true);
+            sheep.setPersistenceRequired();
             helper.assertTrue(sheep.claim(sim, source), "派猎前必须先绑定实际猎物名册");
             helper.assertTrue(level.addFreshEntity(sheep), "真羊应进入激活区块");
             String receipt = FoodOrder.run(level, sim, city, "hunt");
             helper.assertTrue(receipt.contains("已派猎人追猎") && sheep.isAlive() && city.food == 0,
                     "实际派猎时只确认派出");
             helper.assertTrue(FoodOrder.report(sim, city).contains("还在打猎"), "出猎后尚未入库");
-            // 单独的模拟账不挂到全局服务器。推进瞄准，再由后续游戏刻执行原版返程导航。
-            for (int tick = 0; tick < 12; tick++) sim.pollAdvance();
-            hunter.behaviourGoal().decide(level, sim, level.getGameTime() + 12);
-            helper.assertTrue(!sheep.isAlive() && sim.creatureById(source.id) == null
-                    && city.food == 0 && town.game == 0 && sim.currentState().deliveries.isEmpty(),
-                    "已击毙并摘除真羊，但原猎人还没到交粮点，不能入账");
-            helper.assertTrue(FoodOrder.recall(sim, city).contains("已停猎"), "停猎应保留在途猎获");
-            awaitDelivery(helper, level, sim, city, hunter, cleanup, 160);
+            helper.assertTrue(hunter.distanceToSqr(sheep) >= 25 && sheep.getHealth() == sheep.getMaxHealth(),
+                    "五格外派猎应只设置追赶路线");
+            awaitKill(helper, level, sim, city, hunter, sheep, source, startX, cleanup, 90);
             started = true;
         } finally {
             if (!started) cleanup.run();
         }
+    }
+
+    private static void awaitKill(GameTestHelper helper, ServerLevel level, SandboxSim sim, City city,
+                                  AbstractResident hunter, CreatureEntity sheep, Creature source,
+                                  double startX, Runnable cleanup, int remaining) {
+        helper.runAfterDelay(2, () -> {
+            try {
+                for (int tick = 0; tick < 2; tick++) sim.pollAdvance();
+                FoodOrder.tickHunts(level, sim);
+                FoodOrder.advanceCargo(level, sim, hunter, true);
+                var cargo = sim.civic().huntCargo(city.id);
+                helper.assertTrue(city.food == 0 && sim.civic().town(city.id).game == 0
+                        && sim.currentState().deliveries.isEmpty(), "猎人尚未回仓，粮食不能入账");
+                if (sheep.isAlive()) {
+                    helper.assertTrue(cargo == null && sim.creatureById(source.id) == source,
+                            "真羊仍活着时不能有猎获在途");
+                    helper.assertTrue(remaining > 0, "猎人未能走近并击毙真羊，当前距离 " + hunter.distanceTo(sheep));
+                    awaitKill(helper, level, sim, city, hunter, sheep, source, startX, cleanup, remaining - 2);
+                    return;
+                }
+                helper.assertTrue(hunter.getX() > startX + 2 && hunter.distanceToSqr(sheep) <= 2.25
+                        && sheep.getLastHurtByMob() == hunter, "原猎人必须实际跑到近身距离并击毙真羊");
+                helper.assertTrue(sim.creatureById(source.id) == null && cargo != null
+                        && cargo.worker() == hunter.getResidentId() && cargo.amount() == 16,
+                        "已击毙并摘除真羊，十六份猎获应在原猎人手中");
+                helper.assertTrue(FoodOrder.recall(sim, city).contains("已停猎"), "停猎应保留在途猎获");
+                awaitDelivery(helper, level, sim, city, hunter, cleanup, 128);
+            } catch (RuntimeException | Error error) {
+                cleanup.run();
+                throw error;
+            }
+        });
     }
 
     private static void awaitDelivery(GameTestHelper helper, ServerLevel level, SandboxSim sim, City city,

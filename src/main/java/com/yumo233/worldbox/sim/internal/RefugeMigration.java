@@ -3,7 +3,9 @@ package com.yumo233.worldbox.sim.internal;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CityTrend.Cause;
+import com.yumo233.worldbox.sim.CivicBook;
 import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.CivicJob;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
@@ -56,7 +58,7 @@ final class RefugeMigration {
             City city = harvest.city();
             if (isTraveling(sim, city.id) || sim.rosterSize(city.id) == 0 || mustHold(sim, city)
                     || sim.countArmiesFrom(city.id) > 0 || !needsRefuge(sim, harvest)
-                    || !sim.civic().readyToRelocate(city.id)) continue;
+                    || !sim.civic().readyToRelocate(city.id) || waitingForFoodRelief(sim, city)) continue;
             Point current = new Point(city.x, city.z);
             Landing landing = findLanding(sim, city, current);
             if (landing == null) continue;
@@ -65,6 +67,14 @@ final class RefugeMigration {
             sim.state.cityTrends.cause(city, Cause.MIGRATION);
             sim.frontierNotice(city.polityId, city.name + "缺粮或遭灾，居民已携城中库存踏上撤离路线。");
         }
+    }
+
+    private static boolean waitingForFoodRelief(SandboxSim sim, City city) {
+        if (city.food < CivicFood.dailyNeed(city) || ResidentMigration.disasterDamage(sim, city)) return false;
+        var hunt = sim.civic().huntPursuit(city.id);
+        return hunt != null && hunt.owner() == city.polityId && !hunt.recalled()
+                || sim.civic().jobs().stream().anyMatch(job -> job.cityId == city.id && job.owner == city.polityId
+                        && job.assigned() && (CivicBook.harvest(job) || job.urgent && job.kind == CivicJob.Kind.FARM));
     }
 
     private static boolean mustHold(SandboxSim sim, City city) {
@@ -133,7 +143,8 @@ final class RefugeMigration {
         int losses = (int) Math.min(population - minimum, Math.max(1, population / SimRules.FAMINE_DIVISOR));
         if (losses <= 0) return;
         for (var resident : sim.residentsOf(city.id).reversed()) {
-            if (resident.duty != ResidentDuty.CITIZEN || sim.removeResident(resident.id) == null) continue;
+            if (resident.duty != ResidentDuty.CITIZEN || sim.roster.protectsLivelihood(resident)
+                    || sim.removeResident(resident.id) == null) continue;
             sim.emitChronicleEvent(SimEventKind.ENVIRONMENT_HAZARD, city.polityId, 0,
                     journey.currentX(), journey.currentZ(), SimEvent.KEY_ENVIRONMENT_HAZARD,
                     ChronicleText.names(city.name, resident.name, TRAVEL_FAMINE),

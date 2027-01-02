@@ -12,11 +12,7 @@ import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 
 /**
- * 野兽层（ADR 0028 S5 / ADR 0024）：野兽表的读取入口、咬人 / 杀兵、最近居民 / 城查询，
- * 以及野兽与袭城的各类事件记账。
- *
- * <p>方法体与原来逐行一致，只把对 {@link SandboxSim} 的调用改成 {@code this.sim.*}，
- * 可见性收成包内可见（对外契约仍走 {@link SandboxSim} 的同名委托）。</p>
+ * 野兽表的读取入口、远景接触伤亡、最近居民及城镇查询，以及野兽与袭城事件。
  */
 final class CreatureService {
 
@@ -33,71 +29,61 @@ final class CreatureService {
         return this.state.creatures;
     }
 
-    /**
-     * 野兽咬死一个居民（ADR 0024 第 3 节：落名册，同步人口）。
-     *
-     * <p>走名册的唯一入口 {@link SandboxSim#removeResidents}，**不许**任何代码绕过它直接改
-     * {@code city.population}。咬到士兵时一并扣该城驻军，让「兵死了但兵还在」不发生。</p>
-     *
-     * @param damage 这次命中的伤害；够不上 {@link SimRules#RESIDENT_HIT_POINTS} 就不算咬死
-     * @return 被咬死的那个居民；咬不死（伤害不够 / 城里只剩最后一个人）返回 {@code null}
-     */
     Resident biteResident(int cityId, float damage) {
-        if (damage < SimRules.RESIDENT_HIT_POINTS) {
-            return null;
-        }
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        if (roster == null || roster.size() <= 1) {
-            return null; // 名册底线：城再空也留一个人
-        }
-        Resident victim = roster.get(roster.size() - 1);
-        this.sim.removeResidents(cityId, 1, "被野兽咬死");
         City city = this.state.cities.get(cityId);
-        if (city != null && victim.duty == ResidentDuty.SOLDIER) {
-            city.troops = Math.max(0, city.troops - 1);
-        }
-        return victim;
+        List<Resident> roster = this.state.residentsByCity.get(cityId);
+        if (city == null || roster == null || roster.isEmpty()) return null;
+        return biteResident(spot(city, roster.getLast()), damage);
     }
 
-    /**
-     * 驻军打死一个士兵（野兽 / 强盗的击杀是要付代价的：ADR 0024 第 3 节）。
-     *
-     * <p>同样走名册入口（{@link SandboxSim#removeResident}，它内部调 {@code syncPopulation}），
-     * 再按被杀者的军人身份扣该城驻军。</p>
-     *
-     * @return 被杀的士兵；城没兵或名册里没有士兵时返回 {@code null}
-     */
     Resident killSoldier(int cityId) {
         City city = this.state.cities.get(cityId);
-        if (city == null || city.troops <= 0) {
-            return null;
-        }
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        if (roster == null) {
-            return null;
-        }
-        for (Resident resident : roster) {
-            if (resident.duty != ResidentDuty.SOLDIER) {
-                continue;
-            }
-            Resident victim = this.sim.removeResident(resident.id);
-            if (victim != null) {
-                city.troops = Math.max(0, city.troops - 1);
-                return victim;
+        if (city == null || city.troops <= 0) return null;
+        for (Resident resident : this.sim.residentsOf(cityId)) {
+            if (resident.duty == ResidentDuty.SOLDIER) {
+                Resident victim = biteResident(spot(city, resident), SimRules.RESIDENT_HIT_POINTS);
+                if (victim != null) return victim;
             }
         }
         return null;
+    }
+
+    /** 只摘掉接触到的居民，真身和观察范围里的角色交由实体战斗。 */
+    Resident biteResident(SandboxSim.ResidentSpot spot, float damage) {
+        Resident victim = spot.resident();
+        City city = this.state.cities.get(victim.cityId);
+        if (damage < SimRules.RESIDENT_HIT_POINTS || city == null || city.population <= 1
+                || combatProtected(spot)) return null;
+        Resident killed = this.sim.removeResident(victim.id);
+        if (killed != null && killed.duty == ResidentDuty.SOLDIER) {
+            city.troops = Math.max(0, city.troops - 1);
+        }
+        return killed;
+    }
+
+    boolean combatProtected(SandboxSim.ResidentSpot spot) {
+        return this.sim.nearby().hasResident(spot.resident().id) || creatures().isObserved(spot.x(), spot.z());
+    }
+
+    private SandboxSim.ResidentSpot spot(City city, Resident resident) {
+        return new SandboxSim.ResidentSpot(resident, this.sim.nearby().residentX(city, resident),
+                this.sim.nearby().residentZ(city, resident));
     }
 
     /**
      * 离 {@code (x, z)} 最近、且在 {@code radius} 格内的居民及其当前模拟坐标。
      */
     SandboxSim.ResidentSpot nearestResident(double x, double z, double radius) {
+        return nearestResident(0, x, z, radius, false);
+    }
+
+    SandboxSim.ResidentSpot nearestResident(int cityId, double x, double z, double radius, boolean soldiersOnly) {
         double range = Math.max(0.0d, radius);
         double radiusSq = range * range;
         SandboxSim.ResidentSpot best = null;
         double bestSq = Double.MAX_VALUE;
         for (City city : this.state.cities.values()) {
+            if ((cityId > 0 && city.id != cityId) || (soldiersOnly && city.troops <= 0)) continue;
             double reach = range + sim.nearby().residentReach(city);
             double cityDx = city.x - x;
             double cityDz = city.z - z;
@@ -109,6 +95,7 @@ final class CreatureService {
                 continue;
             }
             for (Resident resident : roster) {
+                if (soldiersOnly && resident.duty != ResidentDuty.SOLDIER) continue;
                 double rx = sim.nearby().residentX(city, resident);
                 double rz = sim.nearby().residentZ(city, resident);
                 double dx = rx - x;
@@ -168,8 +155,12 @@ final class CreatureService {
 
     /** 野兽咬死了居民：带城与被咬者名字。 */
     void emitCreatureKilledResident(Creature creature, Resident victim) {
+        emitCreatureKilledResident(creature, victim, this.sim.cityX(victim.cityId), this.sim.cityZ(victim.cityId));
+    }
+
+    void emitCreatureKilledResident(Creature creature, Resident victim, double x, double z) {
         this.sim.emit(SimEventKind.CREATURE_KILLED_RESIDENT, this.sim.cityPolity(victim.cityId), 0,
-                this.sim.cityX(victim.cityId), this.sim.cityZ(victim.cityId),
+                floor(x), floor(z),
                 SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(creature.species), victim.name,
                 this.sim.cityName(victim.cityId));
     }

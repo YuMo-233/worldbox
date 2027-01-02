@@ -5,6 +5,8 @@ import java.util.Set;
 import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.RealmCommandAccess;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
@@ -67,7 +69,7 @@ public final class GodPermissions {
         ServerPlayer player = source.getPlayer();
         MinecraftServer server = source.getServer();
         if (GameService.isTrial(server)) {
-            return trialDenial(null);
+            return trialDenial(player, null);
         }
         if (player == null || server == null) {
             return GodTools.DENY_MESSAGE;
@@ -152,7 +154,7 @@ public final class GodPermissions {
         ServerPlayer player = source.getPlayer();
         MinecraftServer server = source.getServer();
         if (GameService.isTrial(server)) {
-            return trialDenial(kind);
+            return trialDenial(player, kind);
         }
         if (player == null || server == null) {
             return GodTools.DENY_MESSAGE;
@@ -165,8 +167,8 @@ public final class GodPermissions {
     }
 
     /**
-     * 上帝面板对这个玩家可不可见：房主 / op 恒可见；卡开着时，房主只要开放过动作，
-     * 非房主也能看见面板（没开放的动作由服务端逐动作拒掉）。卡关着不看开放清单。
+     * 面板可见权限。试赛房主可在本局旁观期间退出该视角。
+     * 自由沙盘按房主、OP、规则卡及共享动作配置决定面板是否可见。
      */
     public static boolean panelAllowed(MinecraftServer server, ServerPlayer player) {
         if (server == null || player == null) {
@@ -175,19 +177,31 @@ public final class GodPermissions {
         if (allowed(server, player)) {
             return true;
         }
-        return !GameService.isTrial(server) && cardOn(server) && !sharedActions(server).isEmpty();
+        if (GameService.isTrial(server)) {
+            return trialAllowed(server, player, GodActionKind.VIEW_GOD_OFF);
+        }
+        return cardOn(server) && !sharedActions(server).isEmpty();
     }
 
     private static boolean trialAllowed(MinecraftServer server, ServerPlayer player, GodActionKind kind) {
-        return GameService.trialCommander(player)
-                && (isCountryAction(kind) || GameService.trialHost(player) && cardOn(server));
+        if (!GameService.trialCommander(player)) return false;
+        if (kind == GodActionKind.VIEW_GOD_OFF) {
+            return GameService.trialHost(player) && player.isSpectator() && SandboxDimension.isSandbox(player.level());
+        }
+        return RealmCommandAccess.canIssue(player) && (isCountryAction(kind) || GameService.trialHost(player) && cardOn(server));
     }
 
     private static boolean isCountryAction(GodActionKind kind) {
         return kind == GodActionKind.SETTLE || kind == GodActionKind.ORDER_EXPAND || kind == GodActionKind.ORDER_ATTACK;
     }
 
-    private static String trialDenial(GodActionKind kind) {
+    private static String trialDenial(ServerPlayer player, GodActionKind kind) {
+        if (kind == GodActionKind.VIEW_GOD_OFF) {
+            return "只有在沙盘内旁观的参战房主可以退出这个视角";
+        }
+        if (GameService.trialCommander(player) && !RealmCommandAccess.canIssue(player)) {
+            return "请在沙盘内退出旁观后再使用这个工具";
+        }
         return isCountryAction(kind) ? "只有本局参战者可以给自己的王国下令"
                 : "试赛中只有参战的房主在开启上帝工具后才能动这个世界";
     }

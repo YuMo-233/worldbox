@@ -30,7 +30,7 @@ final class ArmyEncounters {
     }
 
     boolean fought(Army army) {
-        return this.fought.contains(army);
+        return this.fought.contains(army) || service.fronts.engaged(army.id);
     }
 
     void resolve(List<Step> steps, Phase phase) {

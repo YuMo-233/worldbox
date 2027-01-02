@@ -11,7 +11,6 @@ import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
-import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -44,7 +43,7 @@ class RoyalCapitalArcTest {
         assertEquals(refuge, sim.polity(defender).capitalCityId);
         assertEquals(refugeTroops, sim.city(refuge).troops);
         assertEquals(refugePopulation + 1, sim.city(refuge).population);
-        assertEquals(population - SimRules.CIVILIAN_LOSS_PER_SOLDIER, sim.residentCount());
+        assertEquals(population - 1, sim.residentCount());
         assertEquals(nextId, sim.nextResidentId());
         Resident escaped = onlyKing(sim, refuge);
         assertEquals(king.id, escaped.id);

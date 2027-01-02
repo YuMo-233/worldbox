@@ -11,6 +11,7 @@ import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameSetupService;
 import com.yumo233.worldbox.god.GodActionKind;
+import com.yumo233.worldbox.god.GodActionService;
 import com.yumo233.worldbox.god.GodModeService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SettleService;
@@ -33,6 +34,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.level.GameType;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
@@ -120,12 +122,45 @@ public class TrialPermissionsGameTest {
             state.setParticipants(List.of(entrant.getUUID(), host.getUUID()));
             GameTestSupport.check(GodPermissions.allowed(server, host, GodActionKind.DISASTER_FIRE),
                     "参战的房主在开卡后可用世界工具");
+            GameTestSupport.check(!GodPermissions.allowed(server, host, GodActionKind.VIEW_GOD_OFF),
+                    "当前未旁观的房主没有退出旁观动作");
+            entrant.setGameMode(GameType.SPECTATOR);
+            GameTestSupport.check(!GodPermissions.panelAllowed(server, entrant)
+                            && !GodModeService.toggle(entrant.createCommandSourceStack(), false).ok(),
+                    "普通参战者进入旁观后不能借上帝面板切创造模式");
+            entrant.setGameMode(GameType.CREATIVE);
             GameTestSupport.check(command(server, entrant.createCommandSourceStack().withPermission(4),
                     "worldbox diplo respond " + mail + " reject " + rival) == 0,
                     "带 OP 的参战者不能代另一国答复");
+            var hostSource = host.createCommandSourceStack();
+            GameTestSupport.check(GodModeService.toggle(hostSource, true).ok() && host.isSpectator(),
+                    "参战房主可以进入旁观视角");
+            GameTestSupport.check(!GodPermissions.allowed(server, host, GodActionKind.ORDER_EXPAND)
+                            && !GodPermissions.allowed(server, host, GodActionKind.DISASTER_FIRE),
+                    "参战房主在旁观中不能使用国家军令或世界工具");
+            var advisorWhileWatching = AiActionService.handle(server, host, sim, advisorSend);
+            GameTestSupport.check(!advisorWhileWatching.ok() && advisorWhileWatching.message().contains("旁观"),
+                    "已有本国的旁观玩家不能通过军师发信");
+            GameTestSupport.check(!DiplomacyService.handle(host,
+                            DiplomacyActionPayload.ofSend(own, MailType.THREAT, "旁观期间")).ok(),
+                    "已有本国的旁观玩家不能通过外交面板发信");
+            GameTestSupport.check(command(server, host.createCommandSourceStack(),
+                    "worldbox diplo respond " + mail + " reject " + rival) == 0,
+                    "已有本国的旁观玩家不能通过命令答复");
+            GameTestSupport.check(GameSetupService.rule(host, "godToolsEnabled", "false").ok(),
+                    "旁观房主可以关闭对局的世界工具规则卡");
+            for (GodActionKind kind : GodActionKind.values()) {
+                GameTestSupport.check(GodPermissions.allowed(server, host, kind) == (kind == GodActionKind.VIEW_GOD_OFF),
+                        "关卡后旁观房主的权限仅保留退出视角：" + kind);
+            }
+            GameTestSupport.check(GodPermissions.panelAllowed(server, host)
+                            && GodActionService.apply(host, GodActionKind.VIEW_GOD_OFF).ok() && !host.isSpectator(),
+                    "关卡后旁观房主可从面板退出并恢复下令");
+            GameTestSupport.check(!GodPermissions.panelAllowed(server, host),
+                    "退出旁观后，关闭的规则卡继续限制房主的世界工具面板");
             GameTestSupport.check(command(server, host.createCommandSourceStack(),
                     "worldbox diplo respond " + mail + " reject " + rival) == 1,
-                    "收信国可以自行答复");
+                    "收信国退出旁观后可以自行答复");
         } finally {
             GameService.resetForTesting(server);
             SimHost.clearSaved(server);

@@ -38,7 +38,7 @@ class TrialCodecTest {
     }
 
     @Test
-    void fullViewRoundTripsWithCoordinatesSeatColorsSwapsAndCountdown() {
+    void fullViewRoundTripsWithCoordinatesSeatColorsSwapsCountdownAndAiCapacity() {
         List<TrialView.Player> players = List.of(
                 new TrialView.Player(HOST, "房主", TrialView.Role.PARTICIPANT, "青岚国", "海门城", BLUE, "西岸-3", true, GUEST),
                 new TrialView.Player(GUEST, "来客", TrialView.Role.SPECTATOR, "", "", 0, null, false, null));
@@ -46,7 +46,7 @@ class TrialCodecTest {
                 new TrialView.Start("西岸-3", -120, 340),
                 new TrialView.Start("东谷-5", 128, -48));
         TrialView view = new TrialView(ROUND, TrialView.Phase.COUNTDOWN, GUEST, HOST, players, starts,
-                List.of(BLUE, RED), 3, "请准备");
+                List.of(BLUE, RED), 3, 8, 2, 3, "请准备");
         roundTrip(TrialView.STREAM_CODEC, view);
     }
 
@@ -80,6 +80,9 @@ class TrialCodecTest {
             buf.writeNullable(HOST, (buffer, id) -> buffer.writeUUID(id));
             buf.writeVarInt(0);
             buf.writeUtf("");
+            buf.writeVarInt(0);
+            buf.writeVarInt(0);
+            buf.writeVarInt(12);
             buf.writeVarInt(Integer.MAX_VALUE);
             assertThrows(DecoderException.class, () -> TrialView.STREAM_CODEC.decode(buf));
         });

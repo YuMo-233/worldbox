@@ -31,7 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /** 只定位与移除真实资源。居民往返、入库和结算由工单处理。 */
-final class CivicHarvest {
+public final class CivicHarvest {
     private static final int CROWN_REACH = 6;
     private static final String NO_WAREHOUSE_SPACE = "剩余仓位不足，须先为这批物资腾出位置。";
     private enum StoneSource { LOOSE, EXPOSED, SHALLOW }
@@ -44,6 +44,26 @@ final class CivicHarvest {
     private record Leaf(BlockPos pos, int distance) {}
 
     private CivicHarvest() {}
+
+    public record Target(int x, int z, String item) {}
+
+    /** 使用临时工单查实物和落脚处，无须登记工单或改变现场。 */
+    public static Target inspect(ServerLevel level, SimControl sim, City city, CivicJob.Kind kind, CivicArea area) {
+        if (!CivicWork.validCity(sim, city)) return null;
+        var probe = new CivicJob();
+        probe.id = -1;
+        probe.cityId = city.id;
+        probe.owner = city.polityId;
+        probe.kind = kind;
+        probe.area = area == null ? CivicArea.near(city) : area;
+        if (kind == CivicJob.Kind.FARM) {
+            probe.preferred = com.yumo233.worldbox.sim.CivicStrategy.Action.HARVEST.name();
+            if (CivicRecovery.availableForHarvest(sim, city, probe, "GRAIN") < FarmProduction.GRAIN_PER_CROP) return null;
+        }
+        boolean found = kind == CivicJob.Kind.FARM ? CivicFarms.locate(level, sim, city, probe)
+                : locate(level, sim, city, probe);
+        return found ? new Target(probe.x, probe.z, kind == CivicJob.Kind.FARM ? "GRAIN" : probe.item) : null;
+    }
 
     static boolean locate(ServerLevel level, SimControl sim, City city, CivicJob job) {
         if (!validRequest(level, sim, city, job)) return false;
@@ -255,9 +275,10 @@ final class CivicHarvest {
                             && HarvestSite.safeShallowRock(survey, pos, surface, this::open)
                             ? new Source(surface, "STONE", List.of(pos), HarvestSite.state(level, pos)) : null;
                 }
+                boolean loose = HarvestSite.looseRock(survey, pos);
                 return area.contains(pos.getX(), pos.getZ())
-                        && (HarvestSite.looseRock(survey, pos) || stoneSource == StoneSource.EXPOSED && exposedStone(pos))
-                        && (!job.automatic || safeStoneArea(pos))
+                        && (loose || stoneSource == StoneSource.EXPOSED && exposedStone(pos))
+                        && (loose && !job.automatic || safeStoneArea(pos))
                         ? new Source(pos, "STONE", List.of(pos), null) : null;
             }
             BlockState state = HarvestSite.state(level, pos);
@@ -275,11 +296,11 @@ final class CivicHarvest {
         }
 
         private boolean canUseExposedRock() {
-            return job.kind == CivicJob.Kind.STONE && job.automatic && "NEAR".equals(area.source());
+            return job.kind == CivicJob.Kind.STONE && (!job.automatic || "NEAR".equals(area.source()));
         }
 
         private boolean canUseShallowRock() {
-            return canUseExposedRock() && sim.usesPhysicalFood();
+            return canUseExposedRock() && "NEAR".equals(area.source()) && sim.usesPhysicalFood();
         }
 
         private boolean shallowFoot(BlockPos feet) {

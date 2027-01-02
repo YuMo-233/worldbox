@@ -31,30 +31,33 @@ class GameSetupPageTest {
         String html = resource("worldbox/pages/hud/setup.html");
         String[] ids = {
                 // 顶部状态与唯一主按钮
-                "ui-title", "ui-status", "ui-start", "ui-msg",
+                "ui-title", "ui-status", "ui-start", "ui-msg", "ui-continue",
+                "ui-map", "ui-map-preview", "ui-map-size", "ui-map-seed", "ui-map-slots",
+                "ui-ai-less", "ui-ai-count", "ui-ai-more",
                 // 简单档卡片区 + 每张卡的标题与括号明细（明细由 Java 按当前值写；
                 // 游戏速度卡的按钮本身就是 1x/2x/4x/8x，不挂明细）
-                "ui-cards", "title-worldSize", "detail-worldSize", "title-startPopulation",
+                "ui-cards", "title-startPopulation",
                 "detail-startPopulation", "title-maxGameDays", "detail-maxGameDays",
-                "title-globalSpeed", "title-wildAiPolities", "detail-wildAiPolities",
+                "title-globalSpeed",
                 "title-godToolsEnabled", "detail-godToolsEnabled",
                 // 高级设置折叠
                 "ui-advanced-toggle", "ui-advanced", "ui-rule-hint",
-                // 操作按钮（下一局/结束/暂停/恢复收在高级区）
-                "ui-next", "ui-end", "ui-pause", "ui-resume",
+                // 对局控制收在高级区，下一局沿用选图。
+                "ui-end", "ui-pause", "ui-resume",
         };
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
         }
         for (String field : new String[] {
-                "worldSize", "startPopulation", "maxGameDays", "wildAiPolities", "godToolsEnabled"}) {
+                "startPopulation", "maxGameDays", "godToolsEnabled"}) {
             assertTrue(html.contains("id=\"detail-" + field + "\""),
                     "setup.html 缺 " + field + " 的明细节点");
         }
         assertFalse(html.contains("id=\"detail-globalSpeed\""),
                 "游戏速度卡不挂明细，setup.html 不该有 detail-globalSpeed");
-        for (int i = 0; i < 10; i++) {
-            assertTrue(html.contains("id=\"rule-line-" + i + "\""), "「当前规则」第 " + i + " 行没有容器");
+        for (int i = 0; i < SetupButtons.RULE_FIELDS.size(); i++) {
+            String field = SetupButtons.RULE_FIELDS.get(i);
+            assertTrue(SetupButtons.isEditable(field) == html.contains("id=\"rule-line-" + i + "\""), field);
         }
         // 键位提示不许写死在页面里（要按玩家改过的键位显示，文案在语言文件）
         assertTrue(!html.contains("按 J"), "键位提示不能硬编码在这个页面里");
@@ -65,7 +68,7 @@ class GameSetupPageTest {
         String html = resource("worldbox/pages/hud/setup.html");
         for (String field : SetupButtons.RULE_FIELDS) {
             if (SetupButtons.GOD_TOOLS_FIELD.equals(field)) continue;
-            assertTrue(html.contains("<input class=\"wb-input\" id=\"input-" + field + "\""));
+            assertTrue(SetupButtons.isEditable(field) == html.contains("<input class=\"wb-input\" id=\"input-" + field + "\""), field);
             assertFalse(html.contains("id=\"apply-" + field + "\""));
             assertFalse(SetupButtons.clickableIds().contains("apply-" + field));
         }
@@ -134,6 +137,7 @@ class GameSetupPageTest {
         assertTrue(HudResources.UI_FILES.contains("setup.html"),
                 "新页面必须加进 UI_FILES，否则客户端启动时不会解压，ApricityScreen 会拿到空文档");
         assertTrue(HudResources.UI_FILES.contains("hud.css"), "样式表要一起解压");
+        assertTrue(HudResources.UI_FILES.contains("setup-map.css"), "选图和大厅的样式表要一起解压");
         // 页面内容变了就得升版本，不然老客户端目录里留着旧 page + 新 css，样式对不上
         assertTrue(Integer.parseInt(HudResources.UI_VERSION) >= 6,
                 "加了 setup.html 之后 UI_VERSION 要 >= 6（当前 " + HudResources.UI_VERSION + "）");

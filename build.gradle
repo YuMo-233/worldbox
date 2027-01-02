@@ -185,7 +185,7 @@ neoForge {
         gameTestServer {
             type = "gameTestServer"
             systemProperty 'neoforge.enabledGameTestNamespaces', providers.systemProperty('worldbox.gameTestNamespace').getOrElse(project.mod_id)
-            ['worldbox.trialLife.seed', 'worldbox.trialLife.baselineDays'].each { key ->
+            ['worldbox.trialLife.seed', 'worldbox.trialLife.baselineDays', 'worldbox.trialLife.observer'].each { key ->
                 def value = providers.systemProperty(key)
                 if (value.isPresent()) systemProperty key, value.get()
             }
@@ -412,7 +412,8 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 sourceSets.main.resources.srcDir generateModMetadata
 // 自治长测独立选择，复用空场地，不随常规游戏测试启动。
 tasks.named('processResources') {
-    ['trial_life', 'trial_mine', 'trial_mine_works'].each { suite ->
+    ['trial_life', 'trial_mine', 'trial_mine_works', 'realm_opening', 'realm_relief', 'realm_contact', 'realm_army',
+     'realm_fishing', 'realm_wildlife', 'realm_desert'].each { suite ->
         from('src/main/resources/data/worldbox/structure/empty.nbt') {
             into "data/${suite}/structure"
         }

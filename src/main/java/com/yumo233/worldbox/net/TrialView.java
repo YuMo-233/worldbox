@@ -7,6 +7,8 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.game.RealmMapPreset;
+import com.yumo233.worldbox.game.TrialLobby;
 
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
@@ -18,7 +20,7 @@ import net.minecraft.resources.ResourceLocation;
 /** 服务端为每个收件人发送的完整试玩报名状态。 */
 public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
         List<Player> players, List<Start> starts, List<Integer> flagColors, int countdownSeconds,
-        String message) implements CustomPacketPayload {
+        int requestedAiNeighbors, int aiNeighbors, int participantLimit, String message) implements CustomPacketPayload {
 
     public static final Type<TrialView> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "trial_view"));
@@ -42,6 +44,12 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
 
     public record Start(String id, int x, int z) {}
 
+    public TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId, List<Player> players,
+                     List<Start> starts, List<Integer> flagColors, int countdownSeconds, String message) {
+        this(roundId, phase, viewerId, hostId, players, starts, flagColors, countdownSeconds,
+                0, 0, phase == Phase.CLOSED ? 0 : TrialLobby.MAX_PARTICIPANTS, message);
+    }
+
     public TrialView {
         players = List.copyOf(players);
         starts = List.copyOf(starts);
@@ -60,6 +68,9 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
         buf.writeNullable(view.hostId(), (buffer, id) -> buffer.writeUUID(id));
         buf.writeVarInt(view.countdownSeconds());
         buf.writeUtf(view.message(), MESSAGE_LIMIT);
+        buf.writeVarInt(view.requestedAiNeighbors());
+        buf.writeVarInt(view.aiNeighbors());
+        buf.writeVarInt(view.participantLimit());
         writeList(buf, view.players(), PLAYER_LIMIT, TrialView::writePlayer);
         writeList(buf, view.starts(), START_LIMIT, TrialView::writeStart);
         writeList(buf, view.flagColors(), COLOR_LIMIT, FriendlyByteBuf::writeInt);
@@ -78,10 +89,19 @@ public record TrialView(long roundId, Phase phase, UUID viewerId, UUID hostId,
             throw new DecoderException("试玩倒数无效：" + countdown);
         }
         String message = buf.readUtf(MESSAGE_LIMIT);
+        int requestedAi = buf.readVarInt();
+        int actualAi = buf.readVarInt();
+        int capacity = buf.readVarInt();
+        if (!RealmMapPreset.validAiNeighbors(requestedAi) || actualAi < 0 || actualAi > requestedAi
+                || capacity < 0 || capacity > TrialLobby.MAX_PARTICIPANTS
+                || (phase == Phase.CLOSED ? capacity != 0 || requestedAi != 0 : capacity == 0 || actualAi >= capacity)) {
+            throw new DecoderException("试玩席位数量无效");
+        }
         List<Player> players = readList(buf, PLAYER_LIMIT, TrialView::readPlayer);
         List<Start> starts = readList(buf, START_LIMIT, TrialView::readStart);
         List<Integer> colors = readList(buf, COLOR_LIMIT, FriendlyByteBuf::readInt);
-        return new TrialView(roundId, phase, viewer, host, players, starts, colors, countdown, message);
+        return new TrialView(roundId, phase, viewer, host, players, starts, colors, countdown,
+                requestedAi, actualAi, capacity, message);
     }
 
     private static void writePlayer(FriendlyByteBuf buf, Player player) {

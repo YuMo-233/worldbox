@@ -730,6 +730,7 @@ public final class AdvisorClient {
         if (TRIAL.input.checkingTurn()) return "正在核对新说法，暂时不能确认旧计划。";
         if (card != null && TrialTickets.MODEL_CHANGED.equals(card.confirmationProblem())) return TrialTickets.MODEL_CHANGED;
         if (action == null) return shortAnswer ? "" : "当前没有待确认的命令。";
+        if (TrialConsent.needsWarButton(action)) return "请在计划详情里点“执行计划”确认开战。";
         if (!TrialConsent.permits(action, turn.words(), adjacent))
             return "还没下令。请核对计划后说“确认执行”，或在详情里点“执行计划”。";
         YumoAiUi.confirmCurrentPlan();
@@ -930,7 +931,11 @@ public final class AdvisorClient {
             if (reply != null) return reply;
         }
         if (accept) {
-            if (PLANS.pending(displayedPlan, planScope())) {
+            var scope = planScope();
+            if (PLANS.pending(displayedPlan, scope)) {
+                if (TrialConsent.needsWarButton(PLANS.pendingAction(displayedPlan, scope))) {
+                    return "请在计划详情里点“执行计划”确认开战。";
+                }
                 toolTurn = null;
                 YumoAiSession.history().addUser(words);
                 YumoAiUi.confirmCurrentPlan();

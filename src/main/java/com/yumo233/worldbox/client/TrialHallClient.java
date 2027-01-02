@@ -19,7 +19,7 @@ public final class TrialHallClient {
 
     private TrialHallClient() {}
 
-    /** Called by the existing J-key handler before it opens the free-mode settings screen. */
+    /** J 键回到当前准备大厅。没有活跃大厅时由键位处理器打开选图。 */
     public static boolean openIfActive() {
         Minecraft client = Minecraft.getInstance();
         TrialView view = TrialClient.latest();

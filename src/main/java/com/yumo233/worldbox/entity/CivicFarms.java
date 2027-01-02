@@ -1,7 +1,10 @@
 package com.yumo233.worldbox.entity;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout.FarmSlot;
@@ -15,6 +18,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 
 /** 农夫只在已经施工落地且有本城权属的田上劳动。 */
 public final class CivicFarms {
@@ -38,7 +42,8 @@ public final class CivicFarms {
         return new CivicWork.Result(book.extraFields(city.id) > approved, message);
     }
 
-    private record Plot(FarmSlot field, BlockPos crop, boolean mature) {}
+    private record Plot(FarmSlot field, BlockPos crop, boolean mature, boolean scouting) {}
+    private record Stand(Plot plot, BlockPos feet, int score) {}
 
     static boolean available(ServerLevel level, City city) {
         return !readyPlots(level, city).isEmpty();
@@ -77,35 +82,44 @@ public final class CivicFarms {
     }
 
     static boolean locate(ServerLevel level, SimControl sim, City city, CivicJob job) {
-        var plots = orderPlots(level, sim, city, job);
+        return locateReachable(level, sim, city, job, null);
+    }
+
+    static boolean locateReachable(ServerLevel level, SimControl sim, City city, CivicJob job, BlockPos departure) {
+        boolean scout = job.automatic && Action.HARVEST.name().equals(job.preferred);
+        var plots = orderPlots(level, sim, city, job, scout);
         var lockedTarget = job.locked ? new BlockPos(job.x, job.y, job.z) : null;
-        Plot selected = null;
-        BlockPos feet = null;
-        int bestScore = Integer.MIN_VALUE;
+        Map<BlockPos, Stand> harvest = new HashMap<>();
+        Map<BlockPos, Stand> upcoming = new HashMap<>();
+        Map<BlockPos, Stand> sow = new HashMap<>();
         for (Plot plot : plots) {
             BlockPos crop = plot.crop();
             if (lockedTarget != null && !crop.equals(lockedTarget)) continue;
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockPos stand = crop.relative(side);
-                if (!ResidentWorksites.standable(level, stand)) continue;
-                var batch = batch(plots, plot, stand);
-                int distance = Math.abs(stand.getX() - city.x) + Math.abs(stand.getZ() - city.z);
-                int score = (plot.mature() ? 100_000 : 0) + batch.size() * 32 - distance;
-                if (score > bestScore) {
-                    selected = plot;
-                    feet = stand;
-                    bestScore = score;
+            for (BlockPos search : BlockPos.betweenClosed(crop.offset(-2, -1, -2), crop.offset(2, 1, 2))) {
+                BlockPos feet = search.immutable();
+                if (distance(feet, crop) > 3 || !canWorkFrom(level, feet, crop)) continue;
+                var candidates = plot.mature() ? harvest : plot.scouting() ? upcoming : sow;
+                int score = (int) plots.stream().filter(other -> canBatch(plot, feet, other)).count() * 32
+                        - Math.abs(feet.getX() - city.x) - Math.abs(feet.getZ() - city.z);
+                var prior = candidates.get(feet);
+                if (prior == null || score > prior.score()) {
+                    candidates.put(feet, new Stand(plot, feet, score));
                 }
             }
         }
+        Stand selected = reachableStand(level, sim, city, job, departure, harvest);
+        if (selected == null) selected = reachableStand(level, sim, city, job, departure, upcoming);
+        if (selected == null) selected = reachableStand(level, sim, city, job, departure, sow);
         if (selected == null) {
             job.reason = available(level, city, job) ? "指定范围内没有空闲且能站到田边的收麦或补种位置。"
                     : unavailable(level, city, job);
             return false;
         }
-        job.x = selected.crop().getX();
-        job.y = selected.crop().getY();
-        job.z = selected.crop().getZ();
+        var crop = selected.plot().crop();
+        var feet = selected.feet();
+        job.x = crop.getX();
+        job.y = crop.getY();
+        job.z = crop.getZ();
         job.footX = feet.getX();
         job.footY = feet.getY();
         job.footZ = feet.getZ();
@@ -113,20 +127,37 @@ public final class CivicFarms {
         return true;
     }
 
+    private static Stand reachableStand(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                        BlockPos departure, Map<BlockPos, Stand> stands) {
+        var preferred = stands.values().stream().min(Comparator.comparingInt(Stand::score).reversed()
+                .thenComparing(Stand::feet)).orElse(null);
+        if (preferred == null || departure == null) return preferred;
+        var feet = CivicRemoteRoute.selectWorkFoot(level, sim, city, job, departure, preferred.feet(), stands.keySet());
+        return feet == null ? null : stands.get(feet);
+    }
+
+    private static boolean canWorkFrom(ServerLevel level, BlockPos feet, BlockPos crop) {
+        return (ResidentWorksites.standable(level, feet) || HarvestSite.standable(level, feet))
+                && CivicRemoteRoute.clearLine(level, Vec3.atBottomCenterOf(feet).add(0, 1.5, 0),
+                        Vec3.atBottomCenterOf(crop).add(0, 0.5, 0));
+    }
+
     static int work(ServerLevel level, SimControl sim, City city, CivicJob job) {
         if (job.hasCargo()) return 0;
         BlockPos target = new BlockPos(job.x, job.y, job.z);
         BlockPos feet = new BlockPos(job.footX, job.footY, job.footZ);
-        var plots = orderPlots(level, sim, city, job);
+        var plots = orderPlots(level, sim, city, job, false);
         var anchor = plots.stream().filter(p -> p.crop().equals(target)).findFirst().orElse(null);
-        if (anchor == null || !ResidentWorksites.standable(level, feet) || distance(feet, target) != 1) {
+        if (anchor == null || distance(feet, target) > REACH || !canWorkFrom(level, feet, target)) {
             job.reason = "到场时目标田格已变化，等待重新派工。";
             return 0;
         }
         int grain = 0;
         int planted = 0;
         List<Long> harvested = new ArrayList<>();
-        for (Plot plot : batch(plots, anchor, feet)) {
+        List<Long> replanted = new ArrayList<>();
+        for (Plot plot : plots) {
+            if (!canBatch(anchor, feet, plot) || !canWorkFrom(level, feet, plot.crop())) continue;
             if (anchor.mature()) {
                 long source = plot.crop().asLong();
                 int collected = FarmProduction.reap(level, plot.crop());
@@ -134,19 +165,26 @@ public final class CivicFarms {
                     harvested.add(source);
                     grain += collected;
                     // 农户收完就地播下保留的种子。缺水、缺光时留下空格，日后再派补种工。
-                    FarmProduction.plant(level, plot.field(), plot.crop());
+                    if (FarmProduction.plant(level, plot.field(), plot.crop())) replanted.add(source);
                 }
             } else if (FarmProduction.plant(level, plot.field(), plot.crop())) {
                 planted++;
             }
         }
-        if (grain > 0) job.sourceBlocks = harvested.stream().mapToLong(Long::longValue).toArray();
+        if (grain > 0) {
+            job.sourceBlocks = harvested.stream().mapToLong(Long::longValue).toArray();
+            job.replantedBlocks = replanted.stream().mapToLong(Long::longValue).toArray();
+        }
         job.reason = planted > 0 ? "已实际补种 " + planted + " 格小麦，待成熟后收割。"
                 : grain > 0 ? "" : "本次没有收成，田格需要重新核查。";
         return grain;
     }
 
     private static List<Plot> readyPlots(ServerLevel level, City city) {
+        return readyPlots(level, city, false);
+    }
+
+    private static List<Plot> readyPlots(ServerLevel level, City city, boolean scout) {
         var plots = new ArrayList<Plot>();
         for (var field : CityBuilder.farmSlotsOf(level.getServer(), city.id)) {
             for (int x = field.minX() + 1; x < field.maxX(); x++) {
@@ -154,31 +192,35 @@ public final class CivicFarms {
                     var crop = new BlockPos(x, field.cropY(), z);
                     if (!CityBuilder.ownsFarmCrop(level.getServer(), city.id, crop)) continue;
                     boolean mature = ResidentWorksites.canHarvest(level, crop);
-                    if (mature || FarmProduction.canPlant(level, field, crop)) plots.add(new Plot(field, crop, mature));
+                    // 只在去程规划中预留临熟地块。实际动手和库存只认现场成熟麦。
+                    if (!mature && scout && FarmProduction.nearlyRipe(level, crop)
+                            && FarmProduction.waterPresent(level, field.waterSource())
+                            && FarmProduction.hasCanalWater(level, field, x, field.minZ() + field.depth() / 2)) {
+                        plots.add(new Plot(field, crop, false, true));
+                        continue;
+                    }
+                    if (mature || FarmProduction.canPlant(level, field, crop)) plots.add(new Plot(field, crop, mature, false));
                 }
             }
         }
         return plots;
     }
 
-    private static List<Plot> orderPlots(ServerLevel level, SimControl sim, City city, CivicJob job) {
-        return readyPlots(level, city).stream().filter(plot -> matchesWork(job, plot) && inOrder(job, plot.crop())
+    private static List<Plot> orderPlots(ServerLevel level, SimControl sim, City city, CivicJob job, boolean scout) {
+        return readyPlots(level, city, scout).stream().filter(plot -> matchesWork(job, plot) && inOrder(job, plot.crop())
                 && !reserved(sim, job, plot.crop())).toList();
     }
 
     private static boolean matchesWork(CivicJob job, Plot plot) {
-        if (Action.HARVEST.name().equals(job.preferred)) return plot.mature();
-        if (Action.SOW.name().equals(job.preferred)) return !plot.mature();
+        if (Action.HARVEST.name().equals(job.preferred)) return plot.mature() || plot.scouting();
+        if (Action.SOW.name().equals(job.preferred)) return !plot.mature() && !plot.scouting();
         return true;
     }
 
-    private static List<Plot> batch(List<Plot> plots, Plot anchor, BlockPos feet) {
-        var batch = new ArrayList<Plot>();
-        for (Plot plot : plots) {
-            if (plot.field().equals(anchor.field()) && plot.mature() == anchor.mature()
-                    && distance(feet, plot.crop()) <= REACH) batch.add(plot);
-        }
-        return batch;
+    private static boolean canBatch(Plot anchor, BlockPos feet, Plot plot) {
+        return plot.field().equals(anchor.field()) && plot.mature() == anchor.mature()
+                && plot.scouting() == anchor.scouting()
+                && distance(feet, plot.crop()) <= REACH;
     }
 
     private static boolean inOrder(CivicJob job, BlockPos crop) {
@@ -193,7 +235,8 @@ public final class CivicFarms {
                     if (source == crop.asLong()) return true;
                 }
             }
-            if ((other.stage == CivicJob.Stage.OUTBOUND || other.stage == CivicJob.Stage.WORKING)
+            // 重叠的作业范围归先到场的工人收割，其他人已锁定的目标格仍由下方逐格预约保护。
+            if (!job.locked && (other.stage == CivicJob.Stage.OUTBOUND || other.stage == CivicJob.Stage.WORKING)
                     && Math.abs(other.footX - crop.getX()) + Math.abs(other.footY - crop.getY())
                         + Math.abs(other.footZ - crop.getZ()) <= REACH) return true;
         }

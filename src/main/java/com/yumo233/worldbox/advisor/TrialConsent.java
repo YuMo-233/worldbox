@@ -36,10 +36,28 @@ final class TrialConsent {
     }
 
     static boolean permits(Stashed action, String words, boolean adjacent) {
-        if (action == null) return false;
+        if (action == null || needsWarButton(action)) return false;
         if (shortAnswer(words)) return adjacent && immediate(action);
         if (dangerous(action)) return normalized(words).equals("确认执行");
         return AdvisorDispatch.control(words) == AdvisorDispatch.Control.CONFIRM;
+    }
+
+    static boolean needsWarButton(Stashed action) {
+        return switch (action) {
+            case SendMail mail -> hostile(mail.kind());
+            case ReplyMail reply -> "counter".equals(reply.option()) && hostile(reply.counterKind());
+            case Orders orders -> orders.orders().stream().anyMatch(spec -> {
+                var args = new EmperorCommand(spec.kind(), spec.args()).plainArgs();
+                return switch (spec.kind()) {
+                    case AiActionService.KIND_SEND_MAIL -> args.size() >= 2
+                            && hostile(AdvisorMailKind.parse(args.get(1)));
+                    case AiActionService.KIND_RESPOND_MAIL -> args.size() >= 3 && "counter".equals(args.get(1))
+                            && hostile(AdvisorMailKind.parse(args.get(2)));
+                    default -> false;
+                };
+            });
+            default -> false;
+        };
     }
 
     static boolean dangerous(Stashed action) {

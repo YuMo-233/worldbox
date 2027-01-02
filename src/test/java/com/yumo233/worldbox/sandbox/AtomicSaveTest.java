@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -24,6 +25,34 @@ class AtomicSaveTest {
 
     private static final byte[] ONE = {'w', 'o', 'r', 'l', 'd', 'b', 'o', 'x', 1};
     private static final byte[] TWO = {'w', 'o', 'r', 'l', 'd', 'b', 'o', 'x', 2, 2};
+
+    @Test
+    void transientDenialRetriesOnlyTheMove(@TempDir Path dir) throws IOException {
+        int[] calls = {0};
+        Path file = dir.resolve("worldbox_sim.state");
+        AtomicSave.write(file, ONE);
+        AtomicSave.writeInternal(file, TWO, true, (temp, target) -> {
+            if (++calls[0] < 3) throw new AccessDeniedException("busy");
+            Files.move(temp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        });
+        assertEquals(3, calls[0]);
+        assertArrayEquals(TWO, AtomicSave.read(file));
+        assertArrayEquals(ONE, AtomicSave.read(AtomicSave.backupOf(file)));
+    }
+
+    @Test
+    void persistentDenialLeavesPreviousCopyReadable(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("worldbox_sim.state");
+        AtomicSave.write(file, ONE);
+        int[] calls = {0};
+        assertThrows(AccessDeniedException.class, () -> AtomicSave.writeInternal(file, TWO, true, (temp, target) -> {
+            calls[0]++;
+            throw new AccessDeniedException(file.toString());
+        }));
+        assertEquals(4, calls[0]);
+        assertFalse(Files.exists(dir.resolve("worldbox_sim.state.tmp")));
+        assertArrayEquals(ONE, AtomicSave.read(file));
+    }
 
     @Test
     void writeThenReadGivesTheSameBytes(@TempDir Path dir) throws IOException {

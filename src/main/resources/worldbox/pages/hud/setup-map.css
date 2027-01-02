@@ -1,0 +1,100 @@
+.wb-setup-screen .wb-setup {
+    width: min(720px, calc(100vw - 24px));
+    border-radius: 14px;
+}
+
+.wb-setup-screen .wb-map-choice {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px;
+    flex: 0 0 auto;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 10px;
+    background-color: var(--wb-color-bg-raised);
+}
+
+.wb-setup-screen .wb-map-picture {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 156px;
+    height: 156px;
+    flex: 0 0 auto;
+    overflow: hidden;
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 6px;
+    background-color: var(--wb-color-bg-base);
+}
+
+.wb-setup-screen #ui-map-preview { width: 100%; height: 100%; }
+.wb-setup-screen #ui-map-preview-status { padding: 8px; text-align: center; }
+
+.wb-setup-screen .wb-map-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.wb-setup-screen .wb-map-name { font-size: 18px; font-weight: 700; line-height: 24px; }
+.wb-setup-screen .wb-map-meta, .wb-setup-screen .wb-map-seed {
+    font-size: 13px;
+    line-height: 17px;
+    color: var(--wb-color-text-secondary);
+}
+.wb-setup-screen .wb-map-stepper, .wb-setup-screen .wb-map-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    font-size: 14px;
+}
+.wb-setup-screen #ui-ai-count { min-width: 14px; text-align: center; }
+.wb-setup-screen .wb-map-stepper .wb-btn,
+.wb-setup-screen .wb-map-actions .wb-btn,
+.wb-setup-screen .wb-map-controls .wb-btn {
+    width: auto;
+    min-width: 28px;
+    min-height: 28px;
+    height: auto;
+    font-size: 14px;
+}
+
+.wb-setup-screen .wb-map-controls #ui-start {
+    background-color: var(--wb-color-accent-primary);
+    border-color: var(--wb-color-accent-primary);
+    color: var(--wb-color-bg-raised);
+}
+.wb-setup-screen .wb-map-controls #ui-start.wb-btn-off,
+.wb-setup-screen .wb-map-stepper .wb-btn-off {
+    background-color: var(--wb-color-bg-surface);
+    border-color: var(--wb-color-text-tertiary);
+    color: var(--wb-color-text-tertiary);
+}
+.wb-setup-screen .wb-btn:focus, .wb-setup-screen .wb-input:focus,
+.wb-trial .wb-btn:focus, .wb-trial .wb-input:focus, .wb-trial .wb-letter-choice:focus {
+    outline: 2px solid var(--wb-color-accent-primary);
+}
+.wb-setup-screen .wb-map-choice.wb-hidden, .wb-setup-screen .wb-map-actions.wb-hidden,
+.wb-setup-screen #ui-map-preview.wb-hidden, .wb-setup-screen #ui-continue.wb-hidden { display: none; }
+
+.wb-trial .wb-trial-seats {
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--wb-color-text-secondary);
+    white-space: normal;
+}
+
+@media (max-width: 440px) {
+    .wb-setup-screen .wb-map-picture { width: 124px; height: 124px; }
+    .wb-setup-screen .wb-map-choice { gap: 8px; }
+}
+
+@media (max-width: 340px) {
+    .wb-setup-screen .wb-map-picture { width: 104px; height: 104px; }
+}

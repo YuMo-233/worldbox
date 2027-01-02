@@ -4,6 +4,7 @@ import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.ui.AiscaffoldBridge;
 import com.yumo233.worldbox.client.ui.GodAim;
 import com.yumo233.worldbox.client.ui.GodPanel;
+import com.yumo233.worldbox.client.ui.GodPanelPauseOverlay;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -19,6 +20,7 @@ public final class PlacementInjectHook {
 
     public static void install() {
         AiscaffoldBridge.install("放置和工具栏", PlacementInjectHook::click);
+        AiscaffoldBridge.installToolSwipe();
     }
 
     private static boolean click(double guiX, double guiY, int button) {
@@ -28,7 +30,8 @@ public final class PlacementInjectHook {
             // 注入点击必须先问面板：鼠标落点正好压着同位置的原版按钮时，Screen.mouseClicked
             // 会被那个隐藏按钮直接吃掉，面板永远收不到这一下。
             if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT
-                    && (minecraft.screen instanceof PauseScreen || minecraft.screen instanceof InventoryScreen)
+                    && (minecraft.screen instanceof PauseScreen && GodPanelPauseOverlay.drawn()
+                        || minecraft.screen instanceof InventoryScreen)
                     && GodPanel.tap(guiX, guiY)) {
                 return true;
             }

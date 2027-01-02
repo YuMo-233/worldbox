@@ -107,7 +107,7 @@ final class TrialPlanner {
     private void fallback() {
         var text = facts.entrySet().stream().filter(e -> e.getKey().startsWith("f")).map(Map.Entry::getValue)
                 .collect(java.util.stream.Collectors.joining("\n"));
-        finish(text.isBlank() ? "这次没核实出可行方案。请补充目标或从办事面板查实况。"
+        finish(text.isBlank() ? "这次没核实出可行方案。请补充目标，或从地图选择目标后使用玩家工具。"
                 : "暂时没核实出完整方案。已查到的实况如下。\n" + text, false);
     }
 

@@ -82,6 +82,10 @@ public interface SimControl extends SimView {
 
     ColonySurvey surveyColonySite(int polityId, int x, int z);
 
+    ColonySurvey surveyColonyArea(int polityId, int cityId, int x1, int z1, int x2, int z2);
+
+    ColonyOrderResult orderExactColony(int polityId, int cityId, int x, int z);
+
     /** 由指定母城按正常资源与陆路门槛派开拓队。调用方负责验证操作权限。 */
     ColonyOrderResult orderCityExpansion(int cityId);
 

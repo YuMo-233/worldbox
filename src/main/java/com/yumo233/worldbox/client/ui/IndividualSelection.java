@@ -239,7 +239,7 @@ public final class IndividualSelection {
         if (entity instanceof AbstractResident resident) {
             cityId = resident.getCityId();
             occupation = occupation(resident.getDuty(), resident.getJob());
-            behavior = activity(resident.getActivity());
+            behavior = activity(ResidentActivityPresentation.current(resident.getActivity(), resident.isSeekingMeal()));
         } else if (entity instanceof CreatureEntity creature) {
             for (var state : CreatureState.values()) {
                 if (state.name().equals(creature.getStateName())) {

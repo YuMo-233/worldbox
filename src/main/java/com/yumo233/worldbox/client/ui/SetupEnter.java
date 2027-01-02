@@ -30,7 +30,7 @@ public final class SetupEnter {
     static {
         Map<String, String> map = new LinkedHashMap<>();
         for (String field : SetupButtons.RULE_FIELDS) {
-            if (!SetupButtons.GOD_TOOLS_FIELD.equals(field)) {
+            if (SetupButtons.isEditable(field) && !SetupButtons.GOD_TOOLS_FIELD.equals(field)) {
                 map.put(INPUT_PREFIX + field, field);
             }
         }

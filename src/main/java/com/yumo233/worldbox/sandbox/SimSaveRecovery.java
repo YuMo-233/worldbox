@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sandbox;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
@@ -11,9 +12,7 @@ import java.time.format.DateTimeFormatter;
  * 坏档救援：把读不出来的模拟存档原样留一份，再给操作者一句人话。
  *
  * <h2>为什么要有这一层</h2>
- * <p>模拟存档解析失败时，{@link SimSavedData} 会把内存档置空，{@code SimHost} 据此走自动开局。
- * 这一步本身是对的（不崩、能进游戏），但盘上那份坏档还在原位，下一次存档直接把它覆盖掉——
- * 玩家几百回合的城就这么没了，而且全程没有任何提示。</p>
+ * <p>模拟存档读取失败时，留一份原样副本，便于后续找回进度。</p>
  *
  * <p>所以这里只做两件事，且都在<b>覆盖之前</b>做完：</p>
  * <ol>
@@ -53,6 +52,15 @@ public final class SimSaveRecovery {
     /** 世界根目录下的原子副本：{@code <world>/data/worldbox_sim.state}。 */
     public static Path mirrorFile(Path worldRoot) {
         return worldRoot.resolve("data").resolve(MIRROR_FILE_NAME);
+    }
+
+    static boolean hasSavedFiles(Path worldRoot) {
+        Path mirror = mirrorFile(worldRoot);
+        return !isMissing(dataFile(worldRoot)) || !isMissing(mirror) || !isMissing(AtomicSave.backupOf(mirror));
+    }
+
+    static boolean isMissing(Path file) {
+        return Files.notExists(file, LinkOption.NOFOLLOW_LINKS);
     }
 
     /** UTC 时间戳 {@code yyyyMMdd-HHmmss}；同一秒内重复救援由 {@link #uniqueBackup} 兜。 */
@@ -96,13 +104,13 @@ public final class SimSaveRecovery {
     }
 
     /**
-     * 给操作者看的那句话。必须同时说清三件事：档坏了、旧档在哪、这次是新建的世界。
+     * 说明读取失败、备份位置和原档处理结果。
      *
      * <p>备份没成功时不许假装成功——要明确说备份失败并让人自己去拷，否则等于把唯一的线索也弄丢。
      */
     public static String notice(boolean copied, Path backup, Exception failure) {
         String head = "[worldbox] 模拟存档损坏，读不出来";
-        String tail = "本次已按空存档自动开局（新建世界），旧档没有被删除";
+        String tail = "保留原档";
         if (copied && backup != null) {
             return head + "；旧档已备份到 data/" + backup.getFileName() + "；" + tail + "。";
         }
