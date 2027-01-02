@@ -19,36 +19,13 @@ public final class NearbyActors {
     private final Map<Resident, RoutinePosition> routinePositions = new HashMap<>();
     private SimControl routineSim;
     private long daylight;
-    private long housingRevision = -1L;
     private long generation;
     private long residentSampleVersion;
     private long creaturePositionVersion;
 
     private record ResidencePlan(CityLayout.Plan plan, double reach) {}
 
-    /** 住户与岗位的地址只随城市/户型/职业变化；作息随钟点走，不能每轮扫描连地址一起清掉。 */
-    private static final class RoutinePosition {
-        final SimControl.Point home;
-        final SimControl.Point work;
-        final ResidentJob job;
-        final int cityId;
-        final int family;
-        double workFraction;
-        boolean homeTime;
-
-        RoutinePosition(SimControl.Point home, SimControl.Point work, ResidentJob job, int cityId, int family) {
-            this.home = home;
-            this.work = work;
-            this.job = job;
-            this.cityId = cityId;
-            this.family = family;
-        }
-
-        SimControl.Point home() { return home; }
-        SimControl.Point work() { return work; }
-        double workFraction() { return workFraction; }
-        boolean homeTime() { return homeTime; }
-
+    private record RoutinePosition(SimControl.Point home, SimControl.Point work, double workFraction, boolean homeTime) {
         SimControl.Point sample() {
             return new SimControl.Point(home.x() + (work.x() - home.x()) * workFraction,
                     home.z() + (work.z() - home.z()) * workFraction);
@@ -100,7 +77,6 @@ public final class NearbyActors {
         residencePlans.clear();
         routinePositions.clear();
         routineSim = null;
-        housingRevision = -1L;
     }
 
     public boolean trackResident(Resident resident, City city, int entityId, double x, double z, float yaw) {
@@ -260,15 +236,9 @@ public final class NearbyActors {
     /** 有实体世界时按其同一时钟接续步行，保留归还的脚位直到远景真的移动。 */
     public void updateResidentRoutines(SimControl sim, long dayTime, IntFunction<CityLayout.Plan> plans) {
         boolean running = sim.speed() > 0;
-        boolean changed = routineSim != sim;
+        boolean changed = routineSim != sim || running;
         routineSim = sim;
-        // 作息钟点每次扫描都要跟上；缓存里的静态地址只在真正换局、换宅或换户型时失效。
-        daylight = dayTime;
-        long housing = ResidentRoutine.housingRevision(sim);
-        if (housing != housingRevision) {
-            housingRevision = housing;
-            changed = true;
-        }
+        if (changed) daylight = dayTime;
         changed |= residencePlans.keySet().removeIf(id -> sim.city(id) == null);
         for (City city : sim.cities()) {
             var plan = plans.apply(city.id);
@@ -297,28 +267,21 @@ public final class NearbyActors {
                 return walkRoutine(city, resident, body);
             });
         }
-        // 地址缓存留着，但作息位置随钟点变化：运行中仍要让近景快照重新取样。
-        if (changed || running) invalidateResidentSample();
+        if (changed) invalidateResidentSample();
     }
 
     private RoutinePosition routinePosition(City city, Resident resident) {
         if (routineSim == null) return null;
-        int id = resident.id;
-        int family = ResidentRoutine.household(routineSim, city, id);
-        RoutinePosition routine = routinePositions.get(resident);
-        if (routine == null || routine.job != resident.job || routine.cityId != city.id || routine.family != family) {
+        return routinePositions.computeIfAbsent(resident, person -> {
+            int id = person.id;
             var plans = residencePlans.get(city.id);
             var plan = plans == null ? null : plans.plan();
             var home = ResidentRoutine.address(routineSim, city, id, plan).yard();
-            var work = resident.job == ResidentJob.CHILD ? home
-                    : ResidentRoutine.workplace(routineSim, city, resident.job, id, plan);
-            routine = new RoutinePosition(home, work, resident.job, city.id, family);
-            routinePositions.put(resident, routine);
-        }
-        routine.workFraction = resident.job == ResidentJob.CHILD ? 0
-                : ResidentRoutine.atWork(routineSim, daylight, id);
-        routine.homeTime = ResidentRoutine.homeTime(routineSim, daylight, id);
-        return routine;
+            boolean child = resident.job == ResidentJob.CHILD;
+            var work = child ? home : ResidentRoutine.workplace(routineSim, city, resident.job, id, plan);
+            return new RoutinePosition(home, work, child ? 0 : ResidentRoutine.atWork(routineSim, daylight, id),
+                    ResidentRoutine.homeTime(routineSim, daylight, id));
+        });
     }
 
     private boolean walkRoutine(City city, Resident resident, Body body) {
