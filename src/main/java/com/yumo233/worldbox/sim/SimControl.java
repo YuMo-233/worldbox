@@ -112,7 +112,21 @@ public interface SimControl extends SimView {
      * 用本国可调兵力攻打目标国。{@code targetCityId == 0} 时自动选城。
      * 调用方传入已确认归属的王国号。拒绝原因由结果返回。
      */
-    AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId);
+    default AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
+        return orderPolityAttack(selfPolityId, targetPolityId, targetCityId, 0);
+    }
+
+    /** {@code sourceCityId == 0} 时自动选出兵城，指定出兵城的军令须在正式开战后提交。 */
+    AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId, int sourceCityId);
+
+    /** 只读预演正式交战双方的出兵军令。{@code targetCityId == 0} 时自动选城，成功结果中的军队编号为 0。 */
+    default AttackOrderResult previewPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
+        return previewPolityAttack(selfPolityId, targetPolityId, targetCityId, 0);
+    }
+
+    /** 只读预演出兵。{@code sourceCityId == 0} 时自动选出兵城，否则只核算指定城。 */
+    AttackOrderResult previewPolityAttack(int selfPolityId, int targetPolityId, int targetCityId, int sourceCityId);
+
     default AttackOrderResult orderDetachment(int self, int city, int target, int troops) {
         return AttackOrderResult.refused("当前对局不能指定出兵人数。");
     }

@@ -240,6 +240,16 @@ public final class CivicBook {
         return 4;
     }
 
+    private static final int MAX_OPEN_PER_CITY = 24;
+    private static final int MAX_JOBS = 4096;
+
+    /** 只读检查。已有结单可以按 post 的规则腾出位置。 */
+    public boolean canPost(City city) {
+        return nextId != Integer.MAX_VALUE
+                && entries.values().stream().filter(job -> job.cityId == city.id && job.active()).count() < MAX_OPEN_PER_CITY
+                && (entries.size() < MAX_JOBS || entries.values().stream().anyMatch(job -> !job.active()));
+    }
+
     public CivicJob post(City city, CivicJob.Kind kind, CivicArea area, boolean automatic, boolean urgent) {
         if (area.legacySelection()) throw new IllegalArgumentException("请在地图上点一下具体位置。");
         manage(city);
@@ -247,14 +257,15 @@ public final class CivicBook {
         for (CivicJob job : entries.values()) if (job.cityId == city.id) {
             if (job.active()) open++; else closed++;
         }
-        if (closed >= 12 || entries.size() >= 4096) {
+        if (closed >= 12 || entries.size() >= MAX_JOBS) {
             var it = entries.values().iterator();
             while (it.hasNext()) {
                 var old = it.next();
-                if (!old.active() && (old.cityId == city.id || entries.size() >= 4096)) { it.remove(); break; }
+                if (!old.active() && (old.cityId == city.id || entries.size() >= MAX_JOBS)) { it.remove(); break; }
             }
         }
-        if (open >= 24 || entries.size() >= 4096 || nextId == Integer.MAX_VALUE) throw new IllegalArgumentException("工单已满，请先查看未完成的工作。");
+        if (open >= MAX_OPEN_PER_CITY || entries.size() >= MAX_JOBS || nextId == Integer.MAX_VALUE)
+            throw new IllegalArgumentException("工单已满，请先查看未完成的工作。");
         CivicJob j = new CivicJob();
         j.id = nextId++; j.owner = city.polityId; j.cityId = city.id;
         j.area = area; j.kind = kind; j.automatic = automatic; j.urgent = urgent;
@@ -290,7 +301,7 @@ public final class CivicBook {
         free(j);
         j.progress = 0;
         j.waitTicks = SimControl.TRIAL_HOUR_TICKS;
-        if (!j.area.point()) j.locked = false;
+        if (!j.area.retainsTarget()) j.locked = false;
         change(j, CivicJob.Stage.BLOCKED, "先让居民抢收，稍后恢复这项工作。");
     }
 
@@ -301,7 +312,7 @@ public final class CivicBook {
         free(j);
         j.progress = 0; j.failures = Math.min(8, j.failures + 1);
         j.waitTicks = Math.min(SimControl.TRIAL_DAY_TICKS, 10 << j.failures);
-        if (!j.area.point()) j.locked = false;
+        if (!j.area.retainsTarget()) j.locked = false;
         change(j, CivicJob.Stage.BLOCKED, why);
     }
     public void close(CivicJob j, boolean complete, String why) {

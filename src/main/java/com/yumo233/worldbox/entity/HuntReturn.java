@@ -424,7 +424,9 @@ final class HuntReturn {
     private static boolean canReach(AbstractResident worker, BlockPos feet) {
         if (atDepot(worker, feet)) return true;
         // 长距离先走已核对的路段，到城边后再由原版导航核对最后几格。
-        if (worker.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) > 24 * 24) return true;
+        // 超出导航搜索预算时，不能把未搜索到的炉位当作不可达而另找仓位。
+        double range = Math.min(24.0, worker.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE));
+        if (worker.blockPosition().distManhattan(feet) >= range) return true;
         var path = worker.getNavigation().createPath(feet, 0);
         return path != null && path.canReach();
     }

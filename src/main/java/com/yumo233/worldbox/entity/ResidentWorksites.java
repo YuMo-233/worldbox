@@ -172,6 +172,30 @@ final class ResidentWorksites {
         return null;
     }
 
+    /** 逐段走到实地门前。院子的二维锚点可能落在较低一层，或恰好位于台阶边缘。 */
+    @Nullable
+    static BlockPos homeApproach(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
+        BlockPos door = address.door();
+        Direction out = address.house().doorFacing();
+        Direction side = out.getClockWise();
+        double currentDistance = resident.distanceToSqr(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
+        var targets = new HashSet<BlockPos>();
+        for (int ahead = 1; ahead <= 5; ahead++) {
+            for (int across = -3; across <= 3; across++) {
+                BlockPos column = door.relative(out, ahead).relative(side, across);
+                BlockPos top = surface(level, column.getX(), column.getZ());
+                if (top == null) continue;
+                BlockPos feet = top.above();
+                if (!standable(level, feet) || feet.distSqr(door) + 2 >= currentDistance) continue;
+                // 屋顶也可能露天。只接纳不高于门槛的落脚点。
+                if (feet.getY() <= door.getY() && level.isPositionEntityTicking(feet)) targets.add(feet);
+            }
+        }
+        if (targets.isEmpty()) return null;
+        var path = resident.getNavigation().createPath(targets, 0);
+        return path != null && path.canReach() && targets.contains(path.getTarget()) ? path.getTarget() : null;
+    }
+
     static boolean homeDoorPresent(ServerLevel level, ResidentRoutine.Address address) {
         if (address.house() == null) return false;
         BlockPos door = address.door();

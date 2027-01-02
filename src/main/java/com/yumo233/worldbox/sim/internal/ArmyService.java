@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Army;
@@ -520,42 +521,85 @@ final class ArmyService {
         }
     }
 
-    AttackOrderResult orderPolityAttack(int self, int enemy, int targetCityId) {
-        String blocked = attackBlocked(self, enemy);
-        if (blocked != null) {
-            return AttackOrderResult.refused(blocked);
+    private record AttackPlan(AttackChoice choice, String refusal) {
+        static AttackPlan refused(String reason) {
+            return new AttackPlan(null, reason);
         }
-        if (targetCityId != 0 && sim.relocating(targetCityId)) {
-            return AttackOrderResult.refused("目标城正在迁居，不能攻打原址");
-        }
-        if (targetCityId != 0 && !hasExpectedOwner(targetCityId, enemy)) {
-            return AttackOrderResult.refused("指定城不存在或已易主，请重新选择目标王国的城");
-        }
+    }
+
+    AttackOrderResult previewPolityAttack(int self, int enemy, int targetCityId, int sourceCityId) {
+        AttackPlan plan = planPolityAttack(self, enemy, targetCityId, sourceCityId, true);
+        if (plan.refusal() != null) return AttackOrderResult.refused(plan.refusal());
+        return plan.choice().result(0, false, -1L);
+    }
+
+    AttackOrderResult orderPolityAttack(int self, int enemy, int targetCityId, int sourceCityId) {
+        AttackPlan plan = planPolityAttack(self, enemy, targetCityId, sourceCityId, sourceCityId != 0);
+        if (plan.refusal() != null) return AttackOrderResult.refused(plan.refusal());
+        AttackChoice choice = plan.choice();
         Stance stance = this.sim.stance(self, enemy);
-        long warStartDay = this.state.diplomacy.warStartDay(self, enemy);
-        PendingAttack pending = this.state.pendingAttacks.get(self);
-        if (pending != null && (pending.targetPolityId() != enemy || pending.targetCityId() != targetCityId)) {
-            return AttackOrderResult.refused("本国已有一条待出兵军令，开战结算后才能再次安排");
-        }
-        AttackChoice choice = chooseAttack(self, enemy, targetCityId);
-        if (choice == null) {
-            return AttackOrderResult.refused("目标国无可攻城市，或本国无可出兵城市。出兵至少 "
-                    + SimRules.ATTACK_MIN_STRENGTH + " 人，也要留下守军。可以先补足兵力或等在外的军队回来。"
-                    + (targetCityId == 0 ? "自动择城时会跳过守城档。" : ""));
-        }
-        if (this.state.nextArmyId == Integer.MAX_VALUE) {
-            return AttackOrderResult.refused("军队编号已经用尽");
-        }
         if (stance == Stance.WAR) {
             this.state.pendingAttacks.remove(self);
             return choice.result(launchOrderedAttack(choice), false, -1L);
         }
+        long warStartDay = this.state.diplomacy.warStartDay(self, enemy);
         if (stance == Stance.TENSION && warStartDay < this.state.day) {
             return AttackOrderResult.refused("双方正在备战，等待正式开战后才能安排出兵");
         }
         if (stance != Stance.TENSION) return AttackOrderResult.refused("请先确认宣战，再安排出兵。");
         this.state.pendingAttacks.put(self, new PendingAttack(self, enemy, targetCityId, warStartDay));
         return choice.result(0, false, warStartDay);
+    }
+
+    private AttackPlan planPolityAttack(int self, int enemy, int targetCityId, int sourceCityId, boolean requireWar) {
+        String blocked = attackBlocked(self, enemy);
+        if (blocked != null) {
+            return AttackPlan.refused(blocked);
+        }
+        if (targetCityId != 0 && sim.relocating(targetCityId)) {
+            return AttackPlan.refused("目标城正在迁居，不能攻打原址");
+        }
+        if (targetCityId != 0 && !hasExpectedOwner(targetCityId, enemy)) {
+            return AttackPlan.refused("指定城不存在或已易主，请重新选择目标王国的城");
+        }
+        if (sourceCityId != 0 && sim.relocating(sourceCityId)) {
+            return AttackPlan.refused("指定出兵城正在迁居，暂时不能出兵");
+        }
+        if (sourceCityId != 0 && !hasExpectedOwner(sourceCityId, self)) {
+            return AttackPlan.refused("指定出兵城不存在或已易主，请重新选择本国城市");
+        }
+        if (requireWar) {
+            Stance stance = this.sim.stance(self, enemy);
+            if (stance == Stance.TENSION) {
+                return AttackPlan.refused("双方正在备战，等待正式开战后才能安排出兵");
+            }
+            if (stance != Stance.WAR) {
+                return AttackPlan.refused("双方尚未正式开战，请先宣战。");
+            }
+        }
+        PendingAttack pending = this.state.pendingAttacks.get(self);
+        if (pending != null && (pending.targetPolityId() != enemy || pending.targetCityId() != targetCityId)) {
+            return AttackPlan.refused("本国已有一条待出兵军令，开战结算后才能再次安排");
+        }
+        AttackChoice choice = chooseAttack(self, enemy, targetCityId, sourceCityId);
+        if (choice == null) {
+            if (sourceCityId != 0) {
+                City source = this.state.cities.get(sourceCityId);
+                if (sim.expansion.newColonyMustMature(source)) {
+                    return AttackPlan.refused("指定出兵城刚建立，请等新城站稳后再出兵。");
+                }
+                if (sim.countArmiesFrom(sourceCityId) >= SimRules.MAX_ARMIES_PER_CITY) {
+                    return AttackPlan.refused("指定出兵城的部队都在外，请等部队回城。");
+                }
+            }
+            String unavailable = sourceCityId == 0 ? "暂无可用的出兵方案。" : "指定出兵城兵力不足，请补兵或等部队回城。";
+            return AttackPlan.refused(unavailable + "出兵至少 " + SimRules.ATTACK_MIN_STRENGTH
+                    + " 人，还要留下守军。" + (targetCityId == 0 ? "自动选城会跳过守城档。" : ""));
+        }
+        if (this.state.nextArmyId == Integer.MAX_VALUE) {
+            return AttackPlan.refused("军队编号已经用尽");
+        }
+        return new AttackPlan(choice, null);
     }
 
     void dispatchPendingAttacks() {
@@ -575,7 +619,7 @@ final class ArmyService {
             }
             iterator.remove();
             if (stance == Stance.WAR && this.state.day >= order.warStartDay() && this.state.nextArmyId != Integer.MAX_VALUE) {
-                AttackChoice choice = chooseAttack(self, enemy, order.targetCityId());
+                AttackChoice choice = chooseAttack(self, enemy, order.targetCityId(), 0);
                 if (choice != null) {
                     launchOrderedAttack(choice);
                 }
@@ -637,9 +681,9 @@ final class ArmyService {
         });
     }
 
-    private boolean hasExpectedOwner(int cityId, int enemy) {
+    private boolean hasExpectedOwner(int cityId, int polityId) {
         City city = this.state.cities.get(cityId);
-        return city != null && city.polityId == enemy && !sim.relocating(city.id);
+        return city != null && city.polityId == polityId && !sim.relocating(city.id);
     }
 
     private String attackBlocked(int self, int enemy) {
@@ -668,14 +712,15 @@ final class ArmyService {
         return null;
     }
 
-    private AttackChoice chooseAttack(int self, int enemy, int targetCityId) {
+    private AttackChoice chooseAttack(int self, int enemy, int targetCityId, int sourceCityId) {
         Polity attacker = this.state.polities.get(self);
         Polity defender = this.state.polities.get(enemy);
+        Set<Integer> sources = sourceCityId == 0 ? attacker.cityIds : Set.of(sourceCityId);
         List<City> targets = (targetCityId == 0 ? defender.cityIds.stream() : java.util.stream.Stream.of(targetCityId))
                 .filter(id -> hasExpectedOwner(id, enemy)).map(this.state.cities::get).toList();
         AttackChoice best = null;
         double bestDefense = Double.POSITIVE_INFINITY;
-        for (int sourceId : attacker.cityIds) {
+        for (int sourceId : sources) {
             City source = this.state.cities.get(sourceId);
             if (source == null || source.polityId != self || sim.relocating(source.id)
                     || this.sim.expansion.newColonyMustMature(source)) {

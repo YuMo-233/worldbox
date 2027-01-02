@@ -6,6 +6,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import com.yumo233.worldbox.advisor.TrialFacts;
@@ -19,6 +20,8 @@ import com.yumo233.worldbox.entity.FoodOrder;
 import com.yumo233.worldbox.entity.HuntFollowUp;
 import com.yumo233.worldbox.entity.MineSurvey;
 import com.yumo233.worldbox.net.PlayerToolsNetwork.WorkItem;
+import com.yumo233.worldbox.net.PreviewInfo.Cost;
+import com.yumo233.worldbox.sim.AttackOrderResult;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CivicArea;
@@ -27,7 +30,7 @@ import com.yumo233.worldbox.sim.ColonySurvey;
 import com.yumo233.worldbox.sim.DevelopmentFocus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SimControl;
-import com.yumo233.worldbox.sim.Stance;
+import com.yumo233.worldbox.sim.internal.WarCounsel;
 
 import net.minecraft.server.level.ServerLevel;
 
@@ -47,14 +50,18 @@ final class PlayerToolService {
         boolean fieldConstruction() { return tool == Tool.FOOD && option.endsWith(":field"); }
     }
 
-    record Reply(boolean ok, String message, String token, List<WorkItem> jobs) {
-        Reply(boolean ok, String message, String token) { this(ok, message, token, List.of()); }
+    record Reply(boolean ok, String message, String token, List<WorkItem> jobs, PreviewInfo preview) {
+        Reply(boolean ok, String message, String token) { this(ok, message, token, List.of(), null); }
+        Reply(boolean ok, String message, String token, List<WorkItem> jobs) { this(ok, message, token, jobs, null); }
+        static Reply approved(String text, String token, PreviewInfo preview) {
+            return new Reply(true, text, token, List.of(), preview);
+        }
         static Reply success(String text) { return new Reply(true, text, ""); }
         static Reply refused(String text) { return new Reply(false, text, ""); }
         static Reply from(CivicWork.Result result) { return new Reply(result.accepted(), result.message(), ""); }
     }
 
-    private record PreviewKey(Tool tool, int cityId, CivicArea area, boolean fieldConstruction) {}
+    private record PreviewKey(Tool tool, int cityId, int targetId, CivicArea area, String action) {}
     private record MinePlacement(int cityId, int homeX, int homeZ, int x, int z, int baseX, int baseY, int baseZ, int turn) {
         static MinePlacement of(City city, MineSurvey.Site site) {
             return new MinePlacement(city.id, city.x, city.z, site.x(), site.z(),
@@ -62,34 +69,42 @@ final class PlayerToolService {
         }
     }
     private record FieldPlacement(int x, int z, int approvedFields, CityLayout.Plan layout) {}
-    private record Preview(PreviewKey key, String token, long expires, ColonySurvey.Candidate colony, MinePlacement mine,
-                           FieldPlacement field) {}
+    private record AttackPlacement(int sourceCityId, int sourceX, int sourceZ, int targetCityId, int strength, int distance) {
+        static AttackPlacement of(SimControl sim, AttackOrderResult result) {
+            City source = sim.city(result.sourceCityId());
+            return new AttackPlacement(source.id, source.x, source.z, result.targetCityId(), result.strength(), result.distance());
+        }
+    }
+    private record Preview(PreviewKey key, String token, long expires, Object plan) {}
 
     static final class Previews {
         private final Map<Tool, Preview> latest = new EnumMap<>(Tool.class);
 
-        String remember(Command command, ColonySurvey.Candidate colony, MinePlacement mine) {
-            return remember(command, colony, mine, null);
-        }
-
-        private String remember(Command command, ColonySurvey.Candidate colony, MinePlacement mine, FieldPlacement field) {
+        String remember(Command command, Object plan) {
             String token = UUID.randomUUID().toString();
-            latest.put(command.tool(), new Preview(key(command), token, System.nanoTime() + PREVIEW_LIFETIME, colony, mine, field));
+            latest.put(command.tool(), new Preview(key(command), token, System.nanoTime() + PREVIEW_LIFETIME,
+                    Objects.requireNonNull(plan)));
             return token;
         }
 
-        Preview consume(Command command, String token) {
+        <T> T consume(Command command, String token, Class<T> planType) {
             Preview preview = latest.get(command.tool());
             if (preview == null || !preview.key().equals(key(command)) || !preview.token().equals(token)
-                    || System.nanoTime() - preview.expires() >= 0) {
+                    || System.nanoTime() - preview.expires() >= 0 || !planType.isInstance(preview.plan())) {
                 throw new IllegalArgumentException("没有可确认的勘察结果，请重新勘察和确认。");
             }
             latest.remove(command.tool());
-            return preview;
+            return planType.cast(preview.plan());
         }
 
         private static PreviewKey key(Command command) {
-            return new PreviewKey(command.tool(), command.cityId(), command.area(), command.fieldConstruction());
+            String action = switch (command.option()) {
+                case "preview" -> "start";
+                case "preview:attack" -> "launch";
+                default -> command.option().startsWith("preview:")
+                        ? "start:" + command.option().substring("preview:".length()) : command.option();
+            };
+            return new PreviewKey(command.tool(), command.cityId(), command.id(), command.area(), action);
         }
     }
 
@@ -121,21 +136,26 @@ final class PlayerToolService {
             case GATHER, EXPAND, MINE -> "preview";
             default -> "start";
         };
+        if (tool == Tool.GATHER && area != null && (option.equals("preview") || option.equals("start"))) {
+            option += ":auto";
+        }
         boolean valid = switch (tool) {
             case FOOD -> option.equals("start") || option.equals("status") || option.equals("cancel")
                     || option.equals("sow") || option.equals("harvest")
-                    || cityId > 0 && area == null && (option.equals("preview:field") || option.equals("start:field"))
+                    || (cityId > 0 && area == null || cityId == 0 && area != null)
+                            && (option.equals("preview:field") || option.equals("start:field"))
                     || option.startsWith("policy:") && CityPolicy.fromId(option.substring(7)) != null;
-            case GATHER -> option.matches("(?:preview|start)(?::(?:wood|ore|stone|food|fish))?");
+            case GATHER -> area == null ? option.matches("(?:preview|start)(?::(?:wood|ore|stone|food|fish))?")
+                    : cityId == 0 && option.matches("(?:preview|start):(?:auto|wood|ore|stone|food|fish)");
             case EXPAND -> option.equals("preview") || option.equals("start")
                     || area == null && (option.equals("status") || option.equals("hold") || option.equals("resume"));
             case MINE -> option.equals("preview") || option.equals("start") || option.equals("status");
             case HUNT -> option.equals("start") || option.equals("fish") || option.equals("status") || option.equals("recall")
                     || cityId > 0 && area == null && (option.equals("sow_after") || option.equals("resume"));
             case WAR -> switch (option) {
-                case "start" -> cityId == 0 && (id > 0 || area != null);
+                case "start", "declare" -> cityId == 0 && (id > 0 || area != null);
                 case "betray" -> cityId == 0 && id > 0;
-                case "attack" -> cityId == 0 && id > 0 && (area == null || area.point());
+                case "preview:attack", "launch" -> id > 0 && area != null && area.point();
                 case "defend" -> cityId > 0 && id == 0 && area == null;
                 default -> false;
             };
@@ -160,15 +180,16 @@ final class PlayerToolService {
     static Reply execute(ServerLevel level, SimControl sim, int owner, Command command, Previews previews, String token) {
         City explicit = command.cityId() == 0 ? null : requireCity(sim, owner, command.cityId());
         return switch (command.tool()) {
-            case FOOD -> command.fieldConstruction() ? field(level, sim, explicit, command, previews, token)
+            case FOOD -> command.fieldConstruction() ? field(level, sim, owner, explicit, command, previews, token)
                     : cityOrders(level, sim, owner, explicit, command);
             case RESEARCH -> cityOrders(level, sim, owner, explicit, command);
-            case GATHER -> gather(level, sim, cityFor(sim, owner, explicit, command.area()), command);
+            case GATHER -> command.area() == null ? gather(level, sim, cityFor(sim, owner, explicit, null), command)
+                    : gatherAutomatically(level, sim, owner, command, previews, token);
             case HUNT -> hunt(level, sim, cityFor(sim, owner, explicit, command.area()), command);
             case WORK -> work(level, sim, owner, explicit, command);
             case EXPAND -> expand(sim, owner, explicit, command, previews, token);
             case MINE -> mine(level, sim, owner, explicit, command, previews, token);
-            case WAR -> war(sim, owner, explicit, command);
+            case WAR -> war(sim, owner, explicit, command, previews, token);
         };
     }
 
@@ -199,6 +220,15 @@ final class PlayerToolService {
         Comparator<City> order = area == null ? Comparator.comparingInt(city -> city.id) : closestTo(area);
         return sim.cities().stream().filter(city -> owned(city, owner)).min(order)
                 .orElseThrow(() -> new IllegalArgumentException("本国没有可以出工的城市。"));
+    }
+
+    private static List<City> siteSources(SimControl sim, int owner, City explicit, CivicArea area) {
+        if (explicit != null) return List.of(explicit);
+        int capital = sim.polity(owner).capitalCityId;
+        Comparator<City> order = area == null
+                ? Comparator.comparing((City city) -> city.id != capital).thenComparingInt(city -> city.id)
+                : closestTo(area);
+        return sim.cities().stream().filter(city -> owned(city, owner)).sorted(order).toList();
     }
 
     private static List<City> selectedCities(SimControl sim, int owner, City explicit, CivicArea area) {
@@ -250,8 +280,9 @@ final class PlayerToolService {
         };
     }
 
-    private static Reply field(ServerLevel level, SimControl sim, City city, Command command, Previews previews, String token) {
+    private static Reply field(ServerLevel level, SimControl sim, int owner, City city, Command command, Previews previews, String token) {
         if (!sim.usesPhysicalFood()) return Reply.refused("当前对局未启用实物施工工单。");
+        if (command.area() != null) return mapField(level, sim, owner, command, previews, token);
         if (sim.relocating(city.id)) return Reply.refused("这座城正在迁移，请改选出发城。");
         var layout = CityBuilder.planOf(level.getServer(), city.id);
         int approvedFields = sim.civic().extraFields(city.id);
@@ -262,20 +293,59 @@ final class PlayerToolService {
             String text = "在「" + city.name + "」附近登记开新田，由居民选择有水的空地。施工需要木材 "
                     + cost.woodCost + " 份、石料 " + cost.stoneCost + " 份。";
             var placement = new FieldPlacement(city.x, city.z, approvedFields, layout);
-            return new Reply(true, text, previews.remember(command, null, null, placement));
+            var info = new PreviewInfo("在「" + city.name + "」附近开田",
+                    List.of(new Cost("wood", cost.woodCost), new Cost("stone", cost.stoneCost)));
+            return Reply.approved(text, previews.remember(command, placement), info);
         }
-        var approved = previews.consume(command, token).field();
-        if (approved == null || layout != approved.layout() || approvedFields != approved.approvedFields()
+        var approved = previews.consume(command, token, FieldPlacement.class);
+        if (layout != approved.layout() || approvedFields != approved.approvedFields()
                 || city.x != approved.x() || city.z != approved.z()) {
             return Reply.refused("农田布局或批准数量已变，请重新确认开田。");
         }
         return Reply.from(CivicFarms.expandResult(level, sim, city));
     }
 
+    private static Reply mapField(ServerLevel level, SimControl sim, int owner, Command command, Previews previews, String token) {
+        if (command.readOnly()) {
+            var survey = CityBuilder.previewFarm(level, sim, owner, command.area());
+            var approved = survey.approval();
+            if (approved == null) return Reply.refused(survey.message());
+            var field = approved.field();
+            String summary = "开田 " + field.minX() + "," + field.minZ() + "–" + field.maxX() + "," + field.maxZ()
+                    + " · " + sim.city(approved.cityId()).name;
+            var info = new PreviewInfo(summary, List.of(new Cost("wood", approved.woodCost()), new Cost("stone", approved.stoneCost())));
+            return Reply.approved(survey.message(), previews.remember(command, approved), info);
+        }
+        var approved = previews.consume(command, token, CityBuilder.FarmApproval.class);
+        var result = CityBuilder.startFarm(level, sim, owner, approved);
+        return new Reply(result.approval() != null, result.message(), "");
+    }
+
     private static Reply research(ServerLevel level, SimControl sim, City city, String option) {
         if (option.equals("status")) return Reply.success(TrialFacts.query(level, sim, city, -1, -1, "research"));
         sim.setDevelopmentFocus(city.id, DevelopmentFocus.RESEARCH);
         return Reply.success("已将余粮优先用于科研。" + TrialFacts.query(level, sim, city, -1, -1, "research"));
+    }
+
+    private static Reply gatherAutomatically(ServerLevel level, SimControl sim, int owner, Command command,
+                                             Previews previews, String token) {
+        if (command.readOnly()) {
+            GatherResource preferred = switch (command.option()) {
+                case "preview:wood" -> GatherResource.WOOD;
+                case "preview:ore" -> GatherResource.ORE;
+                case "preview:stone" -> GatherResource.STONE;
+                case "preview:food" -> GatherResource.FOOD;
+                case "preview:fish" -> GatherResource.FISH;
+                default -> null;
+            };
+            var result = MapGather.preview(level, sim, owner, command.area(), preferred);
+            if (result.plan() == null) return new Reply(false, result.message(), "", result.jobs());
+            var info = new PreviewInfo(String.join("、", result.jobs().stream().map(WorkItem::label).toList()), List.of());
+            return new Reply(true, result.message(), previews.remember(command, result.plan()), result.jobs(), info);
+        }
+        var approved = previews.consume(command, token, MapGather.Plan.class);
+        var result = MapGather.start(level, sim, owner, approved);
+        return new Reply(result.ok(), result.message(), "");
     }
 
     private static Reply gather(ServerLevel level, SimControl sim, City city, Command command) {
@@ -368,11 +438,12 @@ final class PlayerToolService {
             case "resume_ore" -> { return setResourceWorkPaused(level, sim, selected, CivicJob.Kind.ORE, false); }
             default -> { }
         }
+        boolean cityStatus = explicit != null && command.id() == 0 && command.readOnly();
         var jobs = sim.civic().jobs().stream().filter(job -> job.owner == owner && owned(sim.city(job.cityId), owner))
                 .filter(job -> !scoped || selected.stream().anyMatch(city -> city.id == job.cityId))
                 .filter(job -> command.id() == 0 || command.id() == job.id)
                 .sorted(Comparator.comparing((CivicJob job) -> !job.active()).thenComparingInt(job -> -job.id))
-                .limit(PlayerToolsNetwork.JOB_LIMIT).toList();
+                .limit(PlayerToolsNetwork.JOB_LIMIT - (cityStatus ? 1 : 0)).toList();
         if (command.id() != 0 && jobs.isEmpty()) return Reply.refused("所选本国城市没有这张工单。");
         if (!command.readOnly()) {
             CivicJob job = jobs.getFirst();
@@ -384,6 +455,7 @@ final class PlayerToolService {
         }
         var lines = new ArrayList<String>();
         var active = new ArrayList<WorkItem>();
+        if (cityStatus) active.add(cityWorkStatus(sim, explicit));
         if (command.id() == 0) {
             lines.add(TrialFacts.expansionStatus(sim, owner));
             lines.add((scoped ? "所选范围内" : "全国") + "有 " + selected.size() + " 座本国城市。");
@@ -395,9 +467,21 @@ final class PlayerToolService {
             lines.add(label);
             if (job.active() && !job.stopAfterDelivery) active.add(new WorkItem(job.id, label));
         }
-        String summary = explicit != null && command.id() == 0 ? TrialFacts.query(level, sim, explicit, -1, -1, "work")
+        String summary = cityStatus ? TrialFacts.query(level, sim, explicit, -1, -1, "work")
                 : String.join("\n", lines);
         return new Reply(true, summary, "", active);
+    }
+
+    private static WorkItem cityWorkStatus(SimControl sim, City city) {
+        var flags = new ArrayList<String>();
+        var town = sim.civic().town(city.id);
+        if (town != null && town.owner == city.polityId && town.relief) flags.add("relief");
+        if (FoodOrder.hunting(sim, city)) flags.add("hunt");
+        if (sim.polity(city.polityId).expansionPaused) flags.add("expansion_paused");
+        if (TrialFacts.resourceWorkPaused(sim, city, CivicJob.Kind.WOOD)) flags.add("wood_paused");
+        if (TrialFacts.resourceWorkPaused(sim, city, CivicJob.Kind.ORE)) flags.add("ore_paused");
+        if (FoodOrder.huntingPaused(sim, city)) flags.add("hunt_paused");
+        return new WorkItem(0, "city:" + String.join(",", flags));
     }
 
     private static Reply setResourceWorkPaused(ServerLevel level, SimControl sim, List<City> selected, CivicJob.Kind kind, boolean paused) {
@@ -427,17 +511,26 @@ final class PlayerToolService {
             return Reply.success(TrialFacts.expansionStatus(sim, owner));
         }
         if (command.readOnly()) {
-            City city = cityFor(sim, owner, explicit, command.area());
             var area = command.area();
-            ColonySurvey survey = area == null ? sim.surveyColonyCandidates(owner, city.id, ColonySurvey.Preference.ANY)
-                    : sim.surveyColonyArea(owner, city.id, area.x0(), area.z0(), area.x1(), area.z1());
+            ColonySurvey survey = null;
+            for (City city : siteSources(sim, owner, explicit, area)) {
+                var current = area == null ? sim.surveyColonyCandidates(owner, city.id, ColonySurvey.Preference.ANY)
+                        : sim.surveyColonyArea(owner, city.id, area.x0(), area.z0(), area.x1(), area.z1());
+                if (survey == null || !current.candidates().isEmpty()) survey = current;
+                if (!current.candidates().isEmpty()) break;
+            }
+            if (survey == null) return Reply.refused("本国没有可以派出开拓队的城市。");
             if (survey.candidates().isEmpty()) return Reply.refused(survey.reason());
             var candidate = survey.candidates().getFirst();
             String text = "确认后从「" + candidate.cityName() + "」派往第一处候选：\n"
                     + String.join("\n", survey.candidates().stream().map(PlayerToolService::describeColony).toList());
-            return new Reply(true, text, previews.remember(command, candidate, null));
+            var landing = candidate.landing();
+            var info = new PreviewInfo("建城 " + landing.x() + "," + landing.z() + " · " + candidate.cityName(),
+                    List.of(new Cost("population", candidate.migrants()), new Cost("food", candidate.food()),
+                            new Cost("escort", candidate.escort())));
+            return Reply.approved(text, previews.remember(command, candidate), info);
         }
-        var approved = previews.consume(command, token).colony();
+        var approved = previews.consume(command, token, ColonySurvey.Candidate.class);
         int x = approved.landing().x(), z = approved.landing().z();
         var current = sim.surveyColonyArea(owner, approved.cityId(), x, z, x, z);
         if (current.candidates().isEmpty()) return Reply.refused(current.reason());
@@ -466,13 +559,21 @@ final class PlayerToolService {
         if (!sim.usesPhysicalFood()) return Reply.refused("当前对局未启用实物施工工单。");
         int x = command.area().x0(), z = command.area().z0();
         if (command.readOnly()) {
-            City city = cityFor(sim, owner, explicit, command.area());
-            var site = MineSurvey.inspect(level, sim, city, x, z, true);
-            if (!site.ok()) return Reply.refused(site.message());
-            String text = TrialFacts.query(level, sim, city, x, z, "build_mine");
-            return new Reply(true, text, previews.remember(command, null, MinePlacement.of(city, site)));
+            String reason = null;
+            for (City city : siteSources(sim, owner, explicit, command.area())) {
+                var site = MineSurvey.inspect(level, sim, city, x, z, true);
+                if (!site.ok()) {
+                    if (reason == null) reason = site.message();
+                    continue;
+                }
+                String text = TrialFacts.query(level, sim, city, x, z, "build_mine");
+                var info = new PreviewInfo("建矿 " + x + "," + z + " · " + city.name,
+                        List.of(new Cost("wood", MineWorks.WOOD_COST), new Cost("stone", MineWorks.STONE_COST)));
+                return Reply.approved(text, previews.remember(command, MinePlacement.of(city, site)), info);
+            }
+            return Reply.refused(reason == null ? "本国没有可以施工的城市。" : reason);
         }
-        MinePlacement approved = previews.consume(command, token).mine();
+        var approved = previews.consume(command, token, MinePlacement.class);
         City city = requireCity(sim, owner, approved.cityId());
         var site = MineSurvey.inspect(level, sim, city, x, z, true);
         if (!site.ok()) return Reply.refused(site.message());
@@ -480,7 +581,8 @@ final class PlayerToolService {
         return Reply.from(MineWorks.request(level, sim, city, x, z));
     }
 
-    private static Reply war(SimControl sim, int owner, City explicit, Command command) {
+    private static Reply war(SimControl sim, int owner, City explicit, Command command, Previews previews, String token) {
+        if (command.readOnly() || command.option().equals("launch")) return attack(sim, owner, command, previews, token);
         if (command.option().equals("defend")) {
             if (sim.wars().stream().noneMatch(war -> war.polityA() == owner || war.polityB() == owner)) {
                 return Reply.refused("本国当前未正式交战。");
@@ -500,22 +602,34 @@ final class PlayerToolService {
         if (target <= 0 || target == owner || sim.polity(target) == null || sim.polity(target).cityIds.isEmpty()) {
             return Reply.refused("请在地图上选中一个仍有城市的对方王国。");
         }
-        if (command.option().equals("attack")) return attack(sim, owner, target, command.area());
+        if (command.option().equals("declare")) {
+            var result = WarCounsel.declareFromMap(sim, owner, target);
+            return new Reply(result.ok(), result.message(), "");
+        }
         MailType type = command.option().equals("betray") ? MailType.BETRAY : MailType.DECLARE_WAR;
         var result = sim.sendMail(owner, target, type, "");
         return new Reply(result.ok(), result.message(), "");
     }
 
-    private static Reply attack(SimControl sim, int owner, int enemy, CivicArea point) {
-        if (sim.stance(owner, enemy) != Stance.WAR) return Reply.refused("双方当前未正式交战，无法出兵。");
-        int targetCity = 0;
-        if (point != null) {
-            var city = sim.cities().stream().filter(town -> owned(town, enemy) && town.x == point.x0()
-                    && town.z == point.z0()).findFirst().orElse(null);
-            if (city == null) return Reply.refused("目标城已迁移、易主或没有居民，请重新选城。");
-            targetCity = city.id;
+    private static Reply attack(SimControl sim, int owner, Command command, Previews previews, String token) {
+        var approved = command.readOnly() ? null : previews.consume(command, token, AttackPlacement.class);
+        int enemy = command.id();
+        var point = command.area();
+        var targets = sim.cities().stream().filter(city -> owned(city, enemy) && city.x == point.x0() && city.z == point.z0())
+                .limit(2).toList();
+        if (targets.size() != 1) return Reply.refused("请重新选中对方王国的一座明确城市。");
+        City target = targets.getFirst();
+        var planned = sim.previewPolityAttack(owner, enemy, target.id, command.cityId());
+        if (!planned.success()) return Reply.refused(planned.reason());
+        var current = AttackPlacement.of(sim, planned);
+        if (command.readOnly()) {
+            String summary = "从「" + planned.sourceCityName() + "」出兵前往「" + planned.targetCityName() + "」";
+            String text = summary + "，派出 " + planned.strength() + " 人，路程 " + planned.distance() + " 格。";
+            return Reply.approved(text, previews.remember(command, current),
+                    new PreviewInfo(summary, List.of(new Cost("troops", planned.strength()))));
         }
-        var result = sim.orderPolityAttack(owner, enemy, targetCity);
+        if (!current.equals(approved)) return Reply.refused("目标城、出发城或可派兵力已变，请重新预览出兵。");
+        var result = sim.orderPolityAttack(owner, enemy, target.id, command.cityId());
         if (!result.success()) return Reply.refused(result.reason());
         return Reply.success("「" + result.sourceCityName() + "」已派出 " + result.strength() + " 人前往「"
                 + result.targetCityName() + "」。");

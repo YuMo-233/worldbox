@@ -505,15 +505,16 @@ public class ResidentBehaviourGoal extends Goal {
                 resident.clearSimDestination();
             }
         }
-        // 先走到门外附近，再为室内精确脚点寻路。
-        if (address.house() != null && resident.distanceToSqr(
-                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 12 * 12) {
-            homeFoot = ResidentWorksites.homeInterior(level, resident, address);
-        }
+        boolean nearHouse = address.house() != null && resident.distanceToSqr(
+                address.door().getX() + 0.5, resident.getY(), address.door().getZ() + 0.5) <= 12 * 12;
+        if (nearHouse) homeFoot = ResidentWorksites.homeInterior(level, resident, address);
         if (homeFoot != null) {
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
-        } else if (resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 1
-                && !resident.hasSimTask()) {
+        } else if (nearHouse && !resident.hasSimTask()) {
+            BlockPos approach = ResidentWorksites.homeApproach(level, resident, address);
+            if (approach != null) resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
+        } else if (!resident.hasSimTask()
+                && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > 1) {
             goTo(address.yard().x(), address.yard().z(), WALK_SPEED, ResidentActivity.GOING_HOME);
         }
         return true;

@@ -160,7 +160,7 @@ public final class SandboxCameraController {
         event.setRoll(0.0F);
     }
 
-    /** 请示卡和持键笔刷需要在 AUI 吞掉释放光标期间的滚轮前先命中。 */
+    /** 请示卡、工具格和持键笔刷需要在 AUI 吞掉释放光标期间的滚轮前先命中。 */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onCursorScrolling(InputEvent.MouseScrollingEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -235,6 +235,7 @@ public final class SandboxCameraController {
         return AuiHud.coversSpeedMenu(layoutX, layoutY)
                 || EndingPanel.scrollWheel(layoutX, layoutY, delta)
                 || SelectionPanel.scrollWheel(layoutX, layoutY, delta)
+                || GodPanel.scrollWheel(layoutX, layoutY, delta)
                 || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY);
     }
 

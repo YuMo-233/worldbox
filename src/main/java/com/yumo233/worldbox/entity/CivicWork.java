@@ -63,6 +63,32 @@ public final class CivicWork {
         return requestResult(level, sim, city, Kind.FARM, site, "", action.name());
     }
 
+    /** 地图命令须先复核现场。登记后原采集点无效时，沿用重试流程。 */
+    public static Result requestConfirmed(ServerLevel level, SimControl sim, City city, Kind kind, CivicArea area,
+                                          CivicHarvest.Target target) {
+        if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level) || !validCity(sim, city))
+            return Result.blocked("需要本局有居民的出发城。");
+        var book = sim.civic();
+        if (book.reserved(target.x(), target.z())) return Result.blocked("所选采集点已有工单。");
+        if (!book.canPost(city)) return Result.blocked("工单已满，请先查看未完成的工作。");
+        String preferred = switch (kind) {
+            case FARM -> CivicStrategy.Action.HARVEST.name();
+            case ORE -> target.item();
+            case WOOD, STONE -> "";
+        };
+        var job = enqueue(sim, city, kind, area.confirmed(), false, false, preferred);
+        job.x = target.x();
+        job.y = target.y();
+        job.z = target.z();
+        job.item = target.item();
+        job.locked = true;
+        return jobResult(job, "", restriction(book.manage(city), kind));
+    }
+
+    private static String restriction(CivicBook.Town town, Kind kind) {
+        return kind == Kind.WOOD && town.stopWood ? "停伐" : kind == Kind.ORE && town.stopOre ? "停采" : "";
+    }
+
     private static Result requestResult(ServerLevel level, SimControl sim, City city, Kind kind, CivicArea site,
                                         String clause, String farmPreference) {
         if (!sim.usesPhysicalFood() || !SandboxDimension.isSandbox(level) || !validCity(sim, city))
@@ -73,8 +99,7 @@ public final class CivicWork {
                 || Math.abs((long) site.z0() - city.z) > HarvestSite.SEARCH_RADIUS))
             return Result.blocked("目标超过" + city.name + "居民的往返范围，请改选更近的出发城。");
         var book = sim.civic();
-        var town = book.manage(city);
-        String restriction = kind == Kind.WOOD && town.stopWood ? "停伐" : kind == Kind.ORE && town.stopOre ? "停采" : "";
+        String restriction = restriction(book.manage(city), kind);
         String preferred = kind != Kind.ORE ? farmPreference : clause.contains("铁") ? "IRON" : clause.contains("煤") ? "COAL"
                 : clause.contains("钻石") ? "DIAMOND" : "";
         for (var old : new ArrayList<>(book.jobs())) {

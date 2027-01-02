@@ -15,6 +15,8 @@ class CityLayoutCapacityTest {
             net.neoforged.fml.loading.LoadingModList.of(java.util.List.of(), java.util.List.of(),
                     java.util.List.of(), java.util.List.of(), java.util.Map.of());
         }
+        net.neoforged.fml.loading.FMLPaths.loadAbsolutePaths(
+                java.nio.file.Path.of("build", "tmp", "test-world").toAbsolutePath());
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
     }

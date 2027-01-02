@@ -1,6 +1,5 @@
 package com.yumo233.worldbox.gametest;
 
-import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sim.SimEnding;
@@ -14,7 +13,7 @@ import net.minecraft.server.MinecraftServer;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
-@GameTestHolder(WorldBoxMod.MODID)
+@GameTestHolder("living_ending")
 @PrefixGameTestTemplate(false)
 public class LivingCivilizationsEndingGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "living_civilizations_time_limit")

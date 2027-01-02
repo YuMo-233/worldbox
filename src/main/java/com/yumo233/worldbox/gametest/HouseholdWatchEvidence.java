@@ -53,6 +53,7 @@ final class HouseholdWatchEvidence {
     private final Set<Integer> harvests = new HashSet<>();
     private ServerLevel level;
     private ChunkPos observerChunk;
+    private int observerDistance;
     private FakePlayer observer;
     private City capital;
     private Member first;
@@ -68,7 +69,9 @@ final class HouseholdWatchEvidence {
         this.level = level;
         this.capital = capital;
         observerChunk = new ChunkPos(capital.x >> 4, capital.z >> 4);
-        level.getChunkSource().addRegionTicket(TICKET, observerChunk, 3, observerChunk);
+        // 旁观者不生成普通玩家的模拟票。覆盖近景半径和 4 格回收缓冲，外加两级实体激活差。
+        observerDistance = 2 + Math.ceilDiv(com.yumo233.worldbox.Config.RESIDENT_ENTITY_RADIUS.get() + 4, 16);
+        level.getChunkSource().addRegionTicket(TICKET, observerChunk, observerDistance, observerChunk);
         observer = new FakePlayer(level, new GameProfile(new UUID(1, 80400), "FamilyWatchNear"));
         observer.setGameMode(GameType.SPECTATOR);
         observer.setNoGravity(true);
@@ -85,7 +88,7 @@ final class HouseholdWatchEvidence {
                 level.removePlayerImmediately(observer, Entity.RemovalReason.DISCARDED);
             }
         } finally {
-            level.getChunkSource().removeRegionTicket(TICKET, observerChunk, 3, observerChunk);
+            level.getChunkSource().removeRegionTicket(TICKET, observerChunk, observerDistance, observerChunk);
         }
     }
 
@@ -300,6 +303,7 @@ final class HouseholdWatchEvidence {
             var workplace = ResidentRoutine.workplace(sim, city, person.job, id, plan);
             var order = sim.civic().worker(id);
             last = clock() + " 脚位=" + position + " 实体=" + entityId + " 作息=" + (homeTime ? "夜" : "日")
+                    + " 实体刻=" + entity.tickCount + " 已激活=" + level.isPositionEntityTicking(entity.blockPosition())
                     + " 行为=" + activity + " 职业=" + person.job + " 工位锚=" + workplace
                     + (order == null ? "" : " 工单=" + order.id + "/" + order.stage + " 工单脚位=" + workFoot(order));
 

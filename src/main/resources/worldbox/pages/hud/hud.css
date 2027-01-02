@@ -1303,8 +1303,6 @@ body.form-hidden #selpanel {
 .wb-god-grid { width: 138px; height: 128px; flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
 .wb-god-cell { flex-direction: column; gap: 2px; width: 68px; height: 63px; padding: 0; }
 .wb-god-cell.wb-god-cell-danger { border-top: 2px solid var(--wb-color-accent-danger); }
-.wb-god-all .wb-god-cell { height: 41px; width: 33px; gap: 0; }
-.wb-god-all .wb-god-grid .wb-god-ico { width: 20px; height: 20px; }
 .wb-god-desk { width: 156px; height: 128px; flex: 1 1 auto; padding: 2px 3px; gap: 1px;
     border: 1px solid var(--wb-color-text-secondary); border-radius: 3px; color: var(--wb-color-text-primary); background-color: var(--wb-color-bg-raised); }
 .wb-desk-head { flex: 0 0 auto; height: 26px; border-bottom: 1px solid var(--wb-color-bg-base); }
@@ -1339,7 +1337,6 @@ body.form-hidden #selpanel {
 .wb-god-roomy .wb-drawer-icon { width: 21px; height: 21px; }
 .wb-god-roomy .wb-god-grid { width: 262px; height: 176px; gap: 6px; }
 .wb-god-roomy .wb-god-cell { width: 61px; height: 76px; gap: 6px; }
-.wb-god-roomy.wb-god-all .wb-god-cell { height: 54px; gap: 2px; }
 .wb-god-roomy .wb-god-cell .wb-god-ico { width: 28px; height: 28px; }
 .wb-god-roomy .wb-god-desk { height: 176px; padding: 6px 8px; gap: 6px; }
 .wb-god-roomy .wb-god-brush { gap: 6px; }
@@ -1353,8 +1350,6 @@ body.form-hidden #selpanel {
 .wb-god-narrow .wb-drawer-icon { display: none; }
 .wb-god-narrow .wb-god-grid { width: 110px; }
 .wb-god-narrow .wb-god-cell { width: 54px; }
-.wb-god-narrow.wb-god-all .wb-god-cell { width: 35px; height: 30px; }
-.wb-god-narrow.wb-god-all .wb-god-ico { display: none; }
 .wb-god-narrow .wb-god-tools .wb-god-btn { min-width: 37px; padding: 0 3px; }
 .wb-god .wb-hidden, .wb-god.wb-hidden, .wb-god-cat.wb-hidden, .wb-god-cell.wb-hidden,
 .wb-god-brush-row.wb-hidden, .wb-god-settings-row.wb-hidden, .wb-god-main.wb-hidden, .wb-god-settings.wb-hidden,
@@ -1547,18 +1542,66 @@ body.form-hidden #selpanel {
 .wb-god .wb-god-slot-empty { background-color: var(--wb-color-bg-base); border-color: var(--wb-color-text-tertiary); }
 .wb-god-carry { position: fixed; width: 28px; height: 28px; pointer-events: none; z-index: 98; }
 .wb-god-carry.wb-hidden { display: none; }
-.wb-dual-tools .wb-god-main { height: 164px; }
-.wb-player-tools .wb-player-cell { width: 33px; height: 61px; gap: 3px; font-size: var(--wb-font-body); }
-.wb-player-tools .wb-player-cell .wb-god-ico { width: 28px; height: 28px; }
-.wb-player-tools.wb-god-narrow .wb-god-grid { width: 126px; }
-.wb-player-tools.wb-god-narrow .wb-player-cell { width: 30px; }
-.wb-dual-tools.wb-god-roomy .wb-god-main { height: 192px; }
-.wb-dual-tools.wb-god-roomy .wb-god-cat { height: 26px; }
-.wb-player-tools.wb-god-roomy .wb-player-cell { width: 61px; height: 84px; gap: 4px; font-size: var(--wb-font-key); }
-.wb-player-tools.wb-god-roomy .wb-player-cell .wb-god-ico { width: 38px; height: 38px; }
-.wb-god-roomy .wb-god-bar { gap: 6px; padding: 6px; }
-.wb-god-roomy .wb-god-slot { width: 36px; height: 36px; }
-.wb-god-roomy .wb-god-slot .wb-god-ico { width: 28px; height: 28px; }
+/* 王国双行工具。列数与整列滚动窗口同步，窄档保留箭头和短名称。 */
+.wb-god.wb-god-detail { width: 378px; max-width: 378px; border-radius: 7px; }
+.wb-god-detail.wb-god-roomy { width: 490px; max-width: 490px; }
+.wb-god-detail.wb-god-narrow { width: 310px; max-width: 310px; }
+.wb-god .wb-god-tools { height: 34px; padding: 4px; gap: 3px; background-color: var(--wb-color-bg-base); border-radius: 6px; }
+.wb-god .wb-god-cats { flex-direction: row; flex: 1 1 0; gap: 2px; align-items: center; }
+.wb-god .wb-observing { padding: 0 6px; font-size: var(--wb-font-key); font-weight: 600; color: var(--wb-color-text-primary); }
+.wb-god .wb-god-cat, .wb-god .wb-god-tools .wb-god-btn { border: none; border-radius: 5px; min-width: 36px; padding: 0 4px; height: 26px; background-color: var(--wb-color-bg-base); color: var(--wb-color-text-secondary); justify-content: center; }
+.wb-god .wb-god-cat { font-weight: 600; color: var(--wb-color-text-primary); }
+.wb-god .wb-drawer-icon { display: none; }
+.wb-god-roomy .wb-drawer-icon { display: flex; width: 17px; height: 17px; }
+.wb-god .wb-god-cat.wb-god-cat-on, .wb-god .wb-god-tools .wb-god-btn.wb-selected, .wb-god .wb-god-tools .wb-god-pin.wb-on { background-color: var(--wb-color-accent-mint-ink); color: var(--wb-color-bg-raised); }
+.wb-god-narrow .wb-god-tools { gap: 1px; padding: 2px; }
+.wb-god-narrow .wb-god-cats { gap: 1px; }
+.wb-god-narrow .wb-god-cat, .wb-god-narrow .wb-god-tools .wb-god-btn { min-width: 34px; padding: 0 2px; }
+.wb-god .wb-god-main { padding: 4px; gap: 4px; height: 136px; justify-content: center; align-items: center; }
+.wb-god .wb-god-grid { width: 148px; height: 128px; gap: 4px; justify-content: center; align-content: center; overflow: hidden; }
+.wb-god .wb-god-cell { width: 72px; height: 62px; border-radius: 6px; border: 1px solid var(--wb-color-bg-base); background-color: var(--wb-color-bg-raised); }
+.wb-god .wb-god-cell .wb-god-ico { width: 32px; height: 32px; }
+.wb-god .wb-god-desk { height: 128px; padding: 0 4px; border: none; background-color: var(--wb-color-bg-surface); }
+.wb-god .wb-god-brush { gap: 1px; }
+.wb-god .wb-god-brush-row { gap: 2px; }
+.wb-god .wb-god-brush-row .wb-god-btn { height: 26px; }
+.wb-god-narrow .wb-god-grid { width: 130px; }
+.wb-god-narrow .wb-god-cell { width: 63px; }
+.wb-god .wb-grid-nav { width: 28px; height: 46px; font-size: 20px; font-weight: 600; color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); border: none; }
+.wb-god .wb-grid-nav.wb-edge { background-color: var(--wb-color-bg-surface); color: var(--wb-color-text-tertiary); }
+.wb-player-tools .wb-god-grid { width: 300px; }
+.wb-player-tools .wb-player-cell { width: 72px; }
+.wb-player-tools.wb-god-roomy .wb-god-grid { width: 476px; }
+.wb-player-tools.wb-god-roomy .wb-player-cell { width: 92px; font-size: var(--wb-font-key); }
+.wb-player-tools.wb-god-roomy .wb-player-cell .wb-god-ico { width: 36px; height: 36px; }
+.wb-player-tools.wb-god-narrow .wb-god-grid { width: 233px; }
+.wb-player-tools.wb-god-narrow .wb-player-cell { width: 75px; }
+.wb-god .wb-god-bar { gap: 4px; padding: 4px; background-color: var(--wb-color-bg-base); border-radius: 5px; }
+.wb-god .wb-god-slot { width: 29px; height: 29px; border-radius: 4px; }
+.wb-god-roomy .wb-god-slot { width: 34px; height: 34px; }
+.wb-god-roomy .wb-god-bar { gap: 8px; }
+.wb-slot-key { font-size: var(--wb-font-body); color: var(--wb-color-text-secondary); }
+.wb-god .wb-god-slot.wb-god-slot-empty { background-color: var(--wb-color-bg-surface); }
+.wb-god .wb-god-cell.wb-pointed { border: 1px solid var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); }
+.wb-god .wb-god-cell.wb-god-cell-on { border: 2px solid var(--wb-color-accent-warning); background-color: var(--wb-color-accent-lemon); }
+.wb-disasters .wb-god-grid { width: 365px; flex-wrap: nowrap; gap: 5px; }
+.wb-disasters .wb-god-cell { width: 118px; height: 126px; gap: 6px; font-size: var(--wb-font-key); }
+.wb-disasters.wb-god-roomy .wb-god-grid { width: 476px; gap: 7px; }
+.wb-disasters.wb-god-roomy .wb-god-cell { width: 154px; }
+.wb-disasters.wb-god-narrow .wb-god-grid { width: 296px; gap: 4px; }
+.wb-disasters.wb-god-narrow .wb-god-cell { width: 96px; gap: 4px; }
+.wb-disaster-range { color: var(--wb-color-accent-sakura-ink); background-color: var(--wb-color-accent-sakura); padding: 1px 5px; border-radius: 4px; font-size: var(--wb-font-key); }
+.wb-disaster-effect { font-size: var(--wb-font-body); white-space: normal; text-align: center; color: var(--wb-color-text-secondary); }
+.wb-god .wb-god-tools .wb-view-command { background-color: var(--wb-color-bg-surface); }
+.wb-preview-cost { color: var(--wb-color-accent-mint-ink); font-weight: 600; }
+.wb-realm-receipt { display: flex; flex-direction: column; position: fixed; box-sizing: border-box; padding: 5px 9px; border-radius: 5px; border-left: 4px solid var(--wb-color-accent-mint-ink); background-color: var(--wb-color-bg-raised); color: var(--wb-color-text-primary); font-size: var(--wb-font-key); line-height: 18px; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }
+.wb-city-actions { display: flex; flex-direction: column; flex: 0 0 auto; gap: 3px; padding: 3px; background-color: var(--wb-color-bg-surface); border-radius: 5px; }
+.wb-city-row { display: flex; flex-direction: row; gap: 3px; }
+.wb-city-task { font-size: var(--wb-font-body); color: var(--wb-color-text-primary); line-height: 17px; white-space: normal; overflow-wrap: anywhere; }
+.wb-city-action, .wb-city-next { display: flex; flex: 1 1 0; justify-content: center; align-items: center; min-height: 25px; font-size: var(--wb-font-body); color: var(--wb-color-accent-mint-ink); background-color: var(--wb-color-accent-mint); border-radius: 4px; }
+.wb-city-next { flex: 0 0 auto; align-self: flex-end; width: 48px; color: var(--wb-color-text-secondary); background-color: var(--wb-color-bg-base); }
+.wb-city-action[aria-disabled="true"] { color: var(--wb-color-text-tertiary); background-color: var(--wb-color-bg-base); }
+.wb-city-actions.wb-hidden, .wb-city-action.wb-hidden, .wb-city-next.wb-hidden, .wb-realm-receipt.wb-hidden, .wb-god .wb-hidden { display: none; }
 
 /* 悬停名：贴在鼠标所在能力格的上方，面板 / 快捷栏同一套底色与边。
    坐标由 GodPanel 每 tick 写内联 left/top（fixed = 视口坐标，不跟 #god 的偏移叠加）。 */
@@ -1606,7 +1649,7 @@ body.form-hidden #selpanel {
     display: none;
 }
 
-.wb-god-detail .wb-god-msg { min-width: 0; background-color: var(--wb-color-bg-raised); padding: 2px 6px; border-radius: 3px; }
+.wb-god .wb-god-msg { min-width: 0; background-color: var(--wb-color-bg-raised); padding: 2px 6px; border-radius: 3px; }
 /* ==================== #selpanel 主次分层：核心 ≤5 行 + 可点「+N」展开（Item 411） ==================== */
 /* Item 410 审计 §5-1 / Item 411：常态默认收起 —— 只留核心 ≤5 行（城：城市/政体/人口/驻军/粮食；
    军：所属政体/兵力/来源城/目标城/每步格数），其余行（含折算三行 wb-selx）由 SelectionFold 算出来
@@ -2644,8 +2687,7 @@ body.wb-sel-expanded #sel-details { padding-bottom: 5px; }
 body.wb-sel-dense #selpanel { padding: 2px 4px; gap: 0; }
 body.wb-sel-dense #selpanel .wb-row { height: 18px; }
 #selpanel .wb-sel-more { font-size: var(--wb-font-body); }
-#selpanel #sel-manage { right: 43px; min-height: 24px; font-size: var(--wb-font-body); }
-#selpanel #sel-follow:focus, #selpanel #sel-manage:focus { border: 2px solid var(--wb-color-accent-sky-ink); }
+#selpanel #sel-follow:focus { border: 2px solid var(--wb-color-accent-sky-ink); }
 #selpanel .wb-sel-header { min-height: 24px; padding: 0 4px; background-color: var(--wb-color-accent-sky); }
 #selpanel .wb-row { height: 19px; gap: 5px; padding: 0 3px; font-size: var(--wb-font-body); }
 #selpanel .wb-key { color: var(--wb-color-text-secondary); font-size: var(--wb-font-body); }

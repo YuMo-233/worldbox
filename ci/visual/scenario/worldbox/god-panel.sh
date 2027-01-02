@@ -818,7 +818,7 @@ RECT_MARK=$(client_log | wc -l)
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
 note "  语言参数=$LANG_CODE"
-# 完整面板的根矩形（俯瞰段这一档就是 184×57）：G509d/e 判「排出来了 / 宽度收住」读它。
+# 完整工具箱的根矩形用于 G509d/e 的排版判据。
 # 近景段的根矩形是快捷栏那条（9 格 200×28），两者不是一块东西，分开记，别混用。
 A_RECT_FULL=$(printf '%s' "$GOD_A" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
 note "  A 段完整面板根矩形：$A_RECT_FULL"
@@ -831,9 +831,13 @@ echo "== A 段取证：RECT 探针（面板 + yumoai 聊天 HUD 面板） =="
 if probe_rects; then
   CATN=$(rect_count 'wb-god-cat:')
   CELLN=$(rect_count 'wb-god-cell:')
+  CAT_IDS=$(rect_lines | awk 'index($(NF-4),"el=wb-god-cat:") == 1 && substr($(NF-1),3)+0 > 0 && substr($NF,3)+0 > 0 {
+    sub(/^el=wb-god-cat:/,"",$(NF-4)); print $(NF-4)
+  }' | LC_ALL=C sort -u | paste -sd ' ' -)
   note "  A 段命中框：分类 tab $CATN 个、能力按钮 $CELLN 条"
+  note "  A 段分类 ID：$CAT_IDS"
 else
-  CATN=""; CELLN=""
+  CATN=""; CELLN=""; CAT_IDS=""
   note "FAIL A 段 RECT 探针 15 秒内没等到 RECT-END：命中框个数测不出（不是 0）"
 fi
 dbg_rect_dump "A" "$RECT_MARK"
@@ -867,10 +871,10 @@ if printf '%s' "$GOD_A" | grep -q "来源=AUI"; then
 else
   note "FAIL A 有权限时面板不在场（读数为 $GOD_A）"
 fi
-if [ "$CATN" -ge 4 ] 2>/dev/null; then
-  note "PASS A 四个分类 tab 都有命中框（$CATN ≥ 4）"
+if [ "$CAT_IDS" = "god-cat-disaster god-cat-terrain" ]; then
+  note "PASS A 世界工具分类为地形、灾害"
 else
-  note "FAIL A 分类 tab 命中框不足（实得 $CATN，期望 ≥ 4）"
+  note "FAIL A 世界工具分类不符（实得 ${CAT_IDS:-空}）"
 fi
 if [ "$CELLN" -ge 1 ] 2>/dev/null; then
   note "PASS A 当前分类的能力按钮有命中框（$CELLN ≥ 1）"

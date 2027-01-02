@@ -158,12 +158,24 @@
         <div class="wb-title"><translation>worldbox.hud.setup.rules_edit</translation></div>
         <div class="wb-inputs">
             <div class="wb-row">
-                <span class="wb-key"><translation>worldbox.hud.setup.rule.start_population</translation></span>
-                <input class="wb-input" id="input-startPopulation" type="text" value="80">
+                <span class="wb-key"><translation>worldbox.hud.setup.card.ai_war</translation></span>
+                <span class="wb-val" id="value-aiWar">-</span>
+                <button class="wb-btn wb-btn-mini wb-btn-off" id="apply-aiWar" disabled><translation>worldbox.hud.setup.toggle</translation></button>
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.settle_min_distance</translation></span>
-                <input class="wb-input" id="input-settleMinDistance" type="text" value="100">
+                <input class="wb-input" id="input-settleMinDistance" type="text" value="100" disabled>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key"><translation>worldbox.hud.setup.rule.war_prep_days</translation></span>
+                <input class="wb-input" id="input-warPrepDays" type="text" value="5" disabled>
+            </div>
+        </div>
+        <div class="wb-setup-divider"></div>
+        <div class="wb-inputs">
+            <div class="wb-row">
+                <span class="wb-key"><translation>worldbox.hud.setup.rule.start_population</translation></span>
+                <input class="wb-input" id="input-startPopulation" type="text" value="80">
             </div>
             <div class="wb-row">
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.march_speed</translation></span>
@@ -181,10 +193,6 @@
                 <span class="wb-key"><translation>worldbox.hud.setup.rule.god_tools</translation></span>
                 <span class="wb-val" id="value-godToolsEnabled"><translation>worldbox.hud.off</translation></span>
                 <button class="wb-btn wb-btn-mini" id="apply-godToolsEnabled"><translation>worldbox.hud.setup.toggle</translation></button>
-            </div>
-            <div class="wb-row">
-                <span class="wb-key"><translation>worldbox.hud.setup.rule.war_prep_days</translation></span>
-                <input class="wb-input" id="input-warPrepDays" type="text" value="5">
             </div>
         </div>
         <div class="wb-hint" id="ui-rule-hint"><translation>worldbox.hud.setup.rule_hint</translation></div>

@@ -611,7 +611,7 @@ public final class DiplomacyOffice {
     // ---------------------------------------------------------------- 宣战
 
     /**
-     * 宣战：公开通牒，不需要对方同意。
+     * 外交宣战：玩家发起政务请示，AI 直接执行。通牒公开发布，无需对方同意。
      *
      * <p>门槛 {@link SimRules#WAR_RENOWN_MIN} 声望。通过后：写一封 {@code DECLARE_WAR} 信（直接
      * {@code ACCEPTED}，因为通牒没有「待答复」这一说）、把双方置 {@link Stance#TENSION}、
@@ -658,7 +658,7 @@ public final class DiplomacyOffice {
         Stance current = sim.stance(from, to);
         Alliance allyMine = allianceOf(from);
         if (allyMine != null && allyMine.has(to)) {
-            return "你们还在「" + allyMine.name + "」里，想宣战先退盟";
+            return allianceDeclarationProblem(allyMine);
         }
         if (current == Stance.ALLIANCE || current == Stance.VASSAL) {
             return "双方仍有同盟或附庸关系，须先解除关系才能宣战";
@@ -676,6 +676,26 @@ public final class DiplomacyOffice {
     Result executeDeclaration(SandboxSim sim, int from, int to) {
         String problem = declarationProblem(sim, from, to);
         if (problem != null) return Result.fail(problem);
+        return scheduleDeclaration(sim, from, to);
+    }
+
+    Result executeMapDeclaration(SandboxSim sim, int from, int to) {
+        String problem = declarationProblem(sim, from, to);
+        if (problem != null) return Result.fail(problem);
+        // 地图主动宣战要保护王国的每一份盟约。
+        for (Alliance alliance : alliances.values()) {
+            if (alliance.has(from) && alliance.has(to)) {
+                return Result.fail(allianceDeclarationProblem(alliance));
+            }
+        }
+        return scheduleDeclaration(sim, from, to);
+    }
+
+    private static String allianceDeclarationProblem(Alliance alliance) {
+        return "你们还在「" + alliance.name + "」里，想宣战先退盟";
+    }
+
+    private Result scheduleDeclaration(SandboxSim sim, int from, int to) {
         Polity attacker = sim.polity(from);
         Polity defender = sim.polity(to);
         long key = SimRules.stanceKey(from, to);

@@ -8,7 +8,7 @@
 #   二、打一次矩形探针：读 #god 根矩形与文档视口，量面板高度占比
 #   三、切灾害分类 tab → 再探一次：分类变了、能力格行池没重建、面板矩形纹丝不动
 #   四、点灾害分类里的「放火」格 → 选中态回执 + 选中格读数
-#   五、点工具行「设置」翻开次级层 → 显示设置与笔刷档位的命中框都出来
+#   五、分别打开地图与设置，再回地形工作台 → 读取图层、开关和笔刷档位命中框
 #   六、拍次级层翻开后的全景图
 set -uo pipefail
 
@@ -212,23 +212,30 @@ CELLS_LOG=$(client_log | grep -a -oE '\[god-cells\] count=12 icons=12' | tail -1
 note "  行池读数：${CELLS_LOG:-没读到}"
 echo "CELLS_LOG=$CELLS_LOG" >>"$READINGS"
 
-echo "== 四、点工具行「设置」翻开次级层 ==" | tee -a "$READINGS"
-MARK3=$(client_log | wc -l)
+echo "== 四、依次检查地图、设置和地形笔刷 ==" | tee -a "$READINGS"
+godtap 'wb-god-btn:god-map-toggle' map-toggle || true
+rects || true
+rect_block >>"$RECT_SNAP"
+SET_LAYER_N=$(rect_block | grep -aE 'el=wb-god-btn:god-layer-(kingdom|alliance|war) ' | grep -ac 'w=[1-9]')
 godtap 'wb-god-btn:god-settings-toggle' settings-toggle || true
 sleep 2
 rects || true
 rect_block >>"$RECT_SNAP"
-SET_LAYER_N=$(rect_block | grep -a 'el=wb-god-btn:god-layer-' | grep -ac 'w=[1-9]')
-SET_TOGGLE_N=$(rect_block | grep -a 'el=wb-god-btn:god-toggle-' | grep -ac 'w=[1-9]')
-BRUSH_N=$(rect_block | grep -a 'el=wb-god-btn:god-brush-' | grep -ac 'w=[1-9]')
-note "  次级层翻开：图层按钮=$SET_LAYER_N 开关按钮=$SET_TOGGLE_N 笔刷档位=$BRUSH_N"
+SET_TOGGLE_N=$(rect_block | grep -aE 'el=wb-god-btn:god-toggle-(hud|labels) ' | grep -ac 'w=[1-9]')
+PANEL_OPEN=$(rect_fields '#god')
+shot_valid god-tabs-after.png
+godtap 'wb-god-btn:god-return' return || true
+rects || true
+godtap 'wb-god-cat:god-cat-terrain' cat-terrain || true
+rects || true
+rect_block >>"$RECT_SNAP"
+BRUSH_N=$(rect_block | grep -aE 'el=wb-god-btn:god-brush-(r|a)-[0-9]+ ' | grep -ac 'w=[1-9]')
+note "  地图图层按钮=$SET_LAYER_N 设置开关=$SET_TOGGLE_N 地形笔刷档位=$BRUSH_N"
 echo "SET_LAYER_N=$SET_LAYER_N" >>"$READINGS"
 echo "SET_TOGGLE_N=$SET_TOGGLE_N" >>"$READINGS"
 echo "BRUSH_N=$BRUSH_N" >>"$READINGS"
-PANEL_OPEN=$(rect_fields '#god')
 note "  次级层翻开后面板根矩形：$PANEL_OPEN"
 echo "PANEL_OPEN=$PANEL_OPEN" >>"$READINGS"
-shot_valid god-tabs-after.png
 
 echo "== 产物 ==" | tee -a "$READINGS"
 ls -l "$READINGS" "$RECT_SNAP" "$OUT"/god-tabs-before.png "$OUT"/god-tabs-after.png 2>/dev/null | tee -a "$READINGS"

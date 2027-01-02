@@ -11,7 +11,7 @@ class GodStrokeTest {
     private final GodStroke stroke = new GodStroke();
 
     @Test
-    void eachPressAppliesImmediatelyIncludingFormerConfirmationActions() {
+    void eachGestureStartsWithOneActionAvailable() {
         for (GodActionKind kind : GodActionKind.values()) {
             stroke.begin(kind);
             assertTrue(stroke.applyAt(12, 34, 100L, 12), kind.id());
@@ -45,15 +45,29 @@ class GodStrokeTest {
     }
 
     @Test
-    void settlementAndDisastersCanRepeatAtDifferentCellsWithTheirOwnCadence() {
-        for (GodActionKind kind : new GodActionKind[] {GodActionKind.SETTLE,
-                GodActionKind.DISASTER_FIRE, GodActionKind.DISASTER_PLAGUE, GodActionKind.DISASTER_QUAKE}) {
+    void disastersCanRepeatAtDifferentCellsWithTheirOwnCadence() {
+        for (GodActionKind kind : new GodActionKind[] {GodActionKind.DISASTER_FIRE,
+                GodActionKind.DISASTER_PLAGUE, GodActionKind.DISASTER_QUAKE}) {
+            assertTrue(GodStroke.brush(kind), kind.id());
             stroke.begin(kind);
             assertTrue(stroke.applyAt(5, 5, 0L, 12), kind.id());
             assertFalse(stroke.applyAt(50, 50, 10L, 12), kind.id());
             assertFalse(stroke.applyAt(5, 5, 1000L, 12), kind.id());
             assertTrue(stroke.applyAt(50, 50, 1000L, 12), kind.id());
         }
+    }
+
+    @Test
+    void settlementUsesAMapTargetAndRunsOncePerGesture() {
+        GodActionKind kind = GodActionKind.SETTLE;
+        assertTrue(GodStroke.usesPoint(kind));
+        assertFalse(GodStroke.brush(kind));
+        stroke.begin(kind);
+        assertTrue(stroke.applyAt(5, 5, 0L, 12));
+        assertFalse(stroke.applyAt(50, 50, 1000L, 12));
+        stroke.end();
+        stroke.begin(kind);
+        assertTrue(stroke.applyAt(50, 50, 1000L, 12));
     }
 
     @Test

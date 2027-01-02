@@ -464,8 +464,11 @@ public final class SandboxSim implements SimView, SimControl {
         requireCity(cityId).developmentFocus = java.util.Objects.requireNonNull(focus);
     }
     @Override public void orderAttack(int cityId, int targetCityId) { army.orderAttack(this, cityId, targetCityId); }
-    @Override public AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId) {
-        return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId);
+    @Override public AttackOrderResult orderPolityAttack(int selfPolityId, int targetPolityId, int targetCityId, int sourceCityId) {
+        return this.army.orderPolityAttack(selfPolityId, targetPolityId, targetCityId, sourceCityId);
+    }
+    @Override public AttackOrderResult previewPolityAttack(int selfPolityId, int targetPolityId, int targetCityId, int sourceCityId) {
+        return this.army.previewPolityAttack(selfPolityId, targetPolityId, targetCityId, sourceCityId);
     }
     @Override public AttackOrderResult orderDetachment(int self, int city, int target, int troops) {
         return army.orderDetachment(self, city, target, troops);

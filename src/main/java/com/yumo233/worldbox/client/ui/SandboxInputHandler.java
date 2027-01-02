@@ -11,6 +11,8 @@ import com.sighs.apricityui.init.Element;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -51,9 +53,10 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * <b>右键</b>按下-拖动 = 平移相机；<b>左键</b>短按（没越过
  * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）= 点选名牌、个体或城区，或移动放置预览；
  * 左键拖动不触发点选；
- * 右键短按 = 取消放置预览（没有预览时什么都不做）。</p>
+ * 右键短按 = 放下地图工具，或取消开局放置预览。</p>
  *
- * <p>近景左键查看生物。上帝工具选中时接管地图左右键。切换视角时结束正在按住的手势。</p>
+ * <p>近景左键查看生物。王国工具在松手时拾取目标。上帝工具区分单次施放和按住笔刷。
+ * 切换视角时结束正在按住的手势。</p>
  *
  * <p>G：按 id 顺序循环切换城市（Tab 还给原版玩家列表，本模组不再接）。选中先本地生效（面板立刻变），同时发
  * {@link SimSelectPayload} 给服务端，让 HUD 状态跟着走。</p>
@@ -69,19 +72,17 @@ public final class SandboxInputHandler {
 
     /** 正在按的键（{@code null} = 没按）；左键（点选）或右键（平移）。 */
     private static Integer pressedButton;
-    private static double pressX;
-    private static double pressY;
-    private static double lastX;
-    private static double lastY;
-    /** 已经越过短按阈值，转成平移了。 */
-    private static boolean dragging;
+    private enum Gesture { MAP, REALM_TOOL, GOD_TOOL, TOOL_RIGHT }
+    private static Gesture gesture = Gesture.MAP;
+    private static ClientLevel gestureLevel;
+    private static long realmAimAtPress;
+    private static PlayerTools.Target realmAreaStart;
+    private static final PointerMotion MOTION = new PointerMotion();
     /** 这一轮手势是调试命令打进来的，别让帧轮询拿真鼠标位置去掺和。 */
     private static boolean simulated;
     private static boolean leftPressConsumed;
     private static boolean rightMenuPressConsumed;
-    private static boolean godStrokeButtonDown;
-    private static boolean nearStart, heldStart;
-    private static boolean playerAreaStart;
+    private static boolean nearStart, heldStart, grabbedStart;
 
     private SandboxInputHandler() {}
 
@@ -134,7 +135,6 @@ public final class SandboxInputHandler {
         if (event.getAction() == InputConstants.PRESS) {
             if (left) {
                 leftPressConsumed = false;
-                endGodStroke();
             }
             if (right) rightMenuPressConsumed = false;
             if (ViewTransition.active()) {
@@ -142,7 +142,15 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
-            if (minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
+            if (pressedButton != null && (left || right)) {
+                if (button != pressedButton) {
+                    leftPressConsumed = left;
+                    rightMenuPressConsumed = right;
+                }
+                event.setCanceled(true);
+                return;
+            }
+            if (mapInputAvailable(minecraft)) {
                 double aimGuiX = GodAim.mouseGuiX(minecraft);
                 double aimGuiY = GodAim.mouseGuiY(minecraft);
                 double hudX = AuiHud.toLayout(aimGuiX);
@@ -176,30 +184,23 @@ public final class SandboxInputHandler {
                     event.setCanceled(true);
                     return;
                 }
-                if (left && GodAim.active()) {
-                    reset();
-                    if (GodAim.beginStroke(minecraft, aimGuiX, aimGuiY)) {
-                        godStrokeButtonDown = GodAim.strokeActive();
+                if (left && PlayerTools.targeting()) {
+                    if (godMapCovered(minecraft, aimGuiX, aimGuiY)) {
                         leftPressConsumed = true;
-                        event.setCanceled(true);
-                        return;
+                    } else {
+                        beginMouseGesture(minecraft, button, Gesture.REALM_TOOL);
+                        if (!grabbed) realmAreaStart = pickAreaCorner(minecraft, aimGuiX, aimGuiY);
                     }
-                }
-                if (right && PlayerTools.targeting()) {
-                    PlayerTools.cancel();
-                    reset();
-                    rightMenuPressConsumed = true;
                     event.setCanceled(true);
                     return;
                 }
-                if (right && GodAim.tap(minecraft, aimGuiX, aimGuiY, button)) {
-                    reset();
+                if (left && GodAim.beginStroke(minecraft, aimGuiX, aimGuiY)) {
+                    beginMouseGesture(minecraft, button, Gesture.GOD_TOOL);
                     event.setCanceled(true);
                     return;
                 }
-                if (left && ViewPhase.near(minecraft) && !grabbed && GodPanel.cursorHeld()
-                        && PlayerTools.available() && !godMapCovered(minecraft, aimGuiX, aimGuiY)) {
-                    beginGesture(button, minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
+                if (right && (PlayerTools.targeting() || GodAim.active())) {
+                    beginMouseGesture(minecraft, button, Gesture.TOOL_RIGHT);
                     event.setCanceled(true);
                     return;
                 }
@@ -222,11 +223,8 @@ public final class SandboxInputHandler {
             if (!SandboxDragButtons.gestureButton(event.getButton())) {
                 return;
             }
-            if (pressedButton != null) {
-                return;
-            }
-            beginGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
-            if (left) event.setCanceled(true);
+            beginMouseGesture(minecraft, button, Gesture.MAP);
+            event.setCanceled(true);
             return;
         }
         if (event.getAction() == InputConstants.RELEASE) {
@@ -243,7 +241,6 @@ public final class SandboxInputHandler {
             boolean wasConsumed = left && leftPressConsumed;
             if (left) {
                 leftPressConsumed = false;
-                endGodStroke();
             }
             // Item 372：日志拖动把手松手 —— 落到最后指针位置并落盘记住，不交给相机手势。
             if (EventLogPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -274,10 +271,10 @@ public final class SandboxInputHandler {
             }
             if (!gestureAllowed(minecraft)) {
                 reset();
-                return;
+            } else {
+                finishGesture(button, minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
             }
-            finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
-            if (left) event.setCanceled(true);
+            event.setCanceled(true);
             return;
         }
         reset();
@@ -288,7 +285,8 @@ public final class SandboxInputHandler {
     public static void onAttack(InputEvent.InteractionKeyMappingTriggered event) {
         if (!event.isAttack()) return;
         Minecraft minecraft = Minecraft.getInstance();
-        boolean held = leftPressConsumed && GLFW.glfwGetMouseButton(
+        boolean held = (leftPressConsumed || pressedButton != null && pressedButton == GLFW.GLFW_MOUSE_BUTTON_LEFT)
+                && GLFW.glfwGetMouseButton(
                 minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
         if (minecraft.screen == null && (ViewPhase.overview(minecraft)
                 || ViewPhase.near(minecraft) && (held || IndividualSelection.underCrosshair(minecraft) != null))) {
@@ -306,7 +304,7 @@ public final class SandboxInputHandler {
         Minecraft minecraft = Minecraft.getInstance();
         // Item 409：上帝面板底部收纳条每帧采指针、做接近预测与弹出/收回动效（早于下面所有早退）。
         GodPanel.frame(minecraft);
-        sampleGodStroke(minecraft);
+        RealmHover.tick(minecraft);
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
@@ -332,13 +330,21 @@ public final class SandboxInputHandler {
             return;
         }
         dragTo(minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
+        if (gesture == Gesture.GOD_TOOL) sampleGodStroke(minecraft);
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGH)
     public static void onScreenOpening(ScreenEvent.Opening event) {
+        var minecraft = Minecraft.getInstance();
+        if (event.getScreen() instanceof PauseScreen && mapInputAvailable(minecraft)) {
+            if (!PlacementInput.placementActive(minecraft) && cancelArmedTool()) {
+                event.setCanceled(true);
+            } else {
+                CouncilMap.clear();
+            }
+        }
         reset();
         RealmQuestionHud.cancelAction();
-        endGodStroke();
     }
 
     @SubscribeEvent
@@ -347,12 +353,6 @@ public final class SandboxInputHandler {
             return;
         }
         if (event.getKey() == GLFW.GLFW_KEY_H && event.getModifiers() == 0 && GodPanel.toggleHud()) return;
-        if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && Minecraft.getInstance().screen == null) {
-            CouncilMap.clear();
-            reset();
-            PlayerTools.cancel();
-            RealmQuestionHud.cancelAction();
-        }
         // Item 409：P 打开并聚焦上帝面板固定钮（再按失焦）；焦点在固定钮上时 Enter / 空格切换钉住。
         // 只在完整上帝面板（屏幕未开、沙盘内）且还没被别的功能占用时生效，P 不与既有热键冲突。
         if (event.getKey() == GLFW.GLFW_KEY_P && GodPanel.toggleDockFocus()) {
@@ -466,57 +466,59 @@ public final class SandboxInputHandler {
                 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
     }
 
-    /** 真鼠标两帧之间也可能划过面板，移动事件只结束手势，实际释放由采样负责。 */
+    /** 记录两帧之间越过的阈值和面板，避免绕回起点的拖动被当成短按。 */
     public static void onPointerMove(long window, double windowX, double windowY) {
-        if (!godStrokeButtonDown || !GodAim.strokeActive()) {
+        if (pressedButton == null || simulated) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (window == minecraft.getWindow().getWindow() && !minecraft.mouseHandler.isMouseGrabbed()
+        if (window != minecraft.getWindow().getWindow()) return;
+        MOTION.observe(windowX, windowY);
+        if (gesture == Gesture.GOD_TOOL && GodAim.strokeActive() && !grabbedStart
                 && godMapCovered(minecraft, guiX(minecraft, windowX), guiY(minecraft, windowY))) {
-            endGodStroke();
+            GodAim.endStroke();
         }
     }
 
     private static void sampleGodStroke(Minecraft minecraft) {
-        if (!godStrokeButtonDown) {
-            return;
+        if (GLFW.glfwGetMouseButton(minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS) {
+            GodAim.continueStroke(minecraft, GodAim.mouseGuiX(minecraft), GodAim.mouseGuiY(minecraft));
+        } else {
+            reset();
         }
-        if (!GodAim.strokeActive() || !minecraft.isWindowActive()
-                || GLFW.glfwGetMouseButton(minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) != GLFW.GLFW_PRESS) {
-            endGodStroke();
-            return;
-        }
-        GodAim.continueStroke(minecraft, GodAim.mouseGuiX(minecraft), GodAim.mouseGuiY(minecraft));
     }
 
-    private static void endGodStroke() {
-        godStrokeButtonDown = false;
-        GodAim.endStroke();
-    }
-
-    /** 手势只在「没开界面 + 沙盘 + 俯瞰段 + 不在过渡」里成立。 */
+    /** 自由光标支持地图拖拽。瞄准工具也能用近景准星短按。 */
     private static boolean gestureAllowed(Minecraft minecraft) {
+        if (!mapInputAvailable(minecraft)) return false;
+        boolean grabbed = minecraft.mouseHandler.isMouseGrabbed();
         boolean near = ViewPhase.near(minecraft);
-        if (pressedButton != null && !simulated && (near != nearStart || heldStart && !GodPanel.cursorHeld())) return false;
-        return minecraft.screen == null && minecraft.level != null && minecraft.isWindowActive()
-                && (ViewPhase.overview(minecraft) || near && GodPanel.cursorHeld() && !minecraft.mouseHandler.isMouseGrabbed())
-                && !com.yumo233.worldbox.client.render.ViewTransition.active();
+        if (pressedButton != null && !simulated && (minecraft.level != gestureLevel || near != nearStart
+                || grabbed != grabbedStart || heldStart && !GodPanel.cursorHeld())) return false;
+        return ViewPhase.overview(minecraft) || near && GodPanel.cursorHeld() && !grabbed || gesture != Gesture.MAP;
     }
 
-    private static void beginGesture(int button, double windowX, double windowY) {
+    private static boolean mapInputAvailable(Minecraft minecraft) {
+        return minecraft.screen == null && minecraft.getOverlay() == null && minecraft.isWindowActive()
+                && ViewPhase.inSandbox(minecraft) && !ViewTransition.active();
+    }
+
+    private static void beginMouseGesture(Minecraft minecraft, int button, Gesture kind) {
+        beginGesture(minecraft, button, minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos(), kind);
+    }
+
+    private static void beginGesture(Minecraft minecraft, int button, double windowX, double windowY, Gesture kind) {
         if (!SandboxDragButtons.gestureButton(button)) {
             return;
         }
         pressedButton = button;
-        pressX = windowX;
-        nearStart = ViewPhase.near(Minecraft.getInstance());
+        gesture = kind;
+        gestureLevel = minecraft.level;
+        realmAimAtPress = kind == Gesture.REALM_TOOL ? PlayerTools.aimRevision() : 0;
+        nearStart = ViewPhase.near(minecraft);
         heldStart = GodPanel.cursorHeld();
-        playerAreaStart = SandboxDragButtons.clickSelectButton(button) && PlayerTools.available();
-        pressY = windowY;
-        lastX = windowX;
-        lastY = windowY;
-        dragging = false;
+        grabbedStart = minecraft.mouseHandler.isMouseGrabbed();
+        MOTION.start(windowX, windowY);
     }
 
     /** 鼠标挪到窗口像素 ({@code windowX}, {@code windowY})：先判阈值，越过就按帧补位移。 */
@@ -524,72 +526,87 @@ public final class SandboxInputHandler {
         if (pressedButton == null) {
             return;
         }
-        if (!dragging) {
-            if (!CameraDragMath.isDrag(windowX - pressX, windowY - pressY)) {
-                return;
-            }
-            dragging = true;
-            // 越过阈值这一下把「按下点到当前点」的整段位移补上，拖拽起点才对得上手指
-            double dx = windowX - pressX;
-            double dy = windowY - pressY;
-            lastX = windowX;
-            lastY = windowY;
-            panBy(dx, dy);
-            return;
+        MOTION.observe(windowX, windowY);
+        if (!MOTION.dragging) return;
+        double dx = windowX - MOTION.lastX;
+        double dy = windowY - MOTION.lastY;
+        MOTION.lastX = windowX;
+        MOTION.lastY = windowY;
+        if (SandboxDragButtons.panButton(pressedButton) && !grabbedStart && (dx != 0.0D || dy != 0.0D)) {
+            SandboxCameraController.panPixels(dx, dy);
         }
-        double dx = windowX - lastX;
-        double dy = windowY - lastY;
-        lastX = windowX;
-        lastY = windowY;
-        if (dx == 0.0D && dy == 0.0D) {
-            return;
-        }
-        panBy(dx, dy);
     }
 
-    /** 只有右键拖动会平移（ADR 0021）；左键越过阈值只是「这次松手不算点击」，不平移。 */
-    private static void panBy(double dxPixels, double dyPixels) {
-        if (pressedButton == null || !SandboxDragButtons.panButton(pressedButton)) {
-            return;
+    static final class PointerMotion {
+        double pressX, pressY, lastX, lastY;
+        boolean dragging;
+
+        void start(double x, double y) {
+            pressX = lastX = x;
+            pressY = lastY = y;
+            dragging = false;
         }
-        SandboxCameraController.panPixels(dxPixels, dyPixels);
+
+        void observe(double x, double y) {
+            dragging |= CameraDragMath.isDrag(x - pressX, y - pressY);
+        }
     }
 
-    /**
-     * 松手：拖过就收尾（右键的位移已经按帧补完，左键拖动什么都不做），
-     * 没拖过就是短按 —— 左键 = 点选（按松开落点算，ADR 0016 §4），右键 = 取消放置预览。
-     */
+    /** 先补最后一段位移，再用松手点处理一次点击、框选或取消。 */
     private static void finishGesture(int button, double releaseX, double releaseY) {
-        int pressed = pressedButton;
-        if (!dragging && CameraDragMath.isDrag(releaseX - pressX, releaseY - pressY)) {
-            dragTo(releaseX, releaseY);
-        }
-        boolean wasDragging = dragging;
-        boolean wasSimulated = simulated;
-        boolean startedPlayerArea = playerAreaStart;
-        reset();
-        if (pressed != button || wasSimulated) {
-            return;
-        }
+        if (pressedButton == null || pressedButton != button || simulated) return;
+        dragTo(releaseX, releaseY);
+        boolean shortClick = !MOTION.dragging;
+        boolean useCrosshair = grabbedStart;
+        Gesture finished = gesture;
+        long aim = realmAimAtPress;
+        PlayerTools.Target areaStart = realmAreaStart;
         Minecraft minecraft = Minecraft.getInstance();
-        if (wasDragging) {
-            if (startedPlayerArea && PlayerTools.available()) {
-                var from = groundAt(minecraft, pressX, pressY);
-                var to = groundAt(minecraft, releaseX, releaseY);
-                if (from != null && to != null) {
-                    PlayerTools.area(from.blockX(), from.blockZ(), to.blockX(), to.blockZ());
-                }
+        double x = useCrosshair ? GodAim.mouseGuiX(minecraft) : guiX(minecraft, releaseX);
+        double y = useCrosshair ? GodAim.mouseGuiY(minecraft) : guiY(minecraft, releaseY);
+        if (finished == Gesture.GOD_TOOL) {
+            GodAim.releaseStroke(minecraft, x, y, shortClick);
+        }
+        reset();
+        if (finished == Gesture.GOD_TOOL) return;
+        if (finished == Gesture.REALM_TOOL) {
+            if (aim != PlayerTools.aimRevision()) return;
+            if (shortClick) {
+                clickRealmTool(minecraft, x, y, useCrosshair);
+            } else if (areaStart != null) {
+                finishArea(minecraft, areaStart, x, y);
             }
             return;
         }
-        if (godMapCovered(minecraft, guiX(minecraft, releaseX), guiY(minecraft, releaseY))) {
-            return;
+        if (!shortClick) return;
+        if (SandboxDragButtons.clickSelectButton(button)) {
+            if (!PlayerTools.targeting() && !GodAim.active()) pickAt(minecraft, x, y, useCrosshair);
+        } else {
+            rightClick(minecraft, x, y);
         }
-        if (SandboxDragButtons.clickSelectButton(pressed)) {
-            pickAt(minecraft, releaseX, releaseY);
-            return;
+    }
+
+    private static boolean clickRealmTool(Minecraft minecraft, double x, double y, boolean useCrosshair) {
+        if (!PlayerTools.targeting()) return false;
+        var target = RealmHover.pick(minecraft, x, y, useCrosshair);
+        if (target != null) PlayerTools.click(target);
+        return true;
+    }
+
+    private static boolean rightClick(Minecraft minecraft, double x, double y) {
+        if (godMapCovered(minecraft, x, y)) return true;
+        if (PlacementInput.placementActive(minecraft)) return PlacementInput.cancelPreview();
+        return cancelArmedTool();
+    }
+
+    private static boolean cancelArmedTool() {
+        if (PlayerTools.targeting()) {
+            PlayerTools.clearAim();
+            return true;
         }
-        PlacementInput.cancelPreview();
+        if (!GodAim.active()) return false;
+        GodAim.cancel();
+        return true;
     }
 
     /** 窗口像素 → GUI 逻辑像素（横）。 */
@@ -607,11 +624,12 @@ public final class SandboxInputHandler {
     /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
     public static void reset() {
         GodPanel.cancelToolDrag();
-        endGodStroke();
+        GodAim.endStroke();
         pressedButton = null;
-        dragging = false;
+        gesture = Gesture.MAP;
+        gestureLevel = null;
+        realmAreaStart = null;
         simulated = false;
-        playerAreaStart = false;
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
         EventLogPanel.endResize();
@@ -630,7 +648,8 @@ public final class SandboxInputHandler {
      * @return 是否点中了地块、城、军队或个体
      */
     public static boolean pickAt(Minecraft minecraft, double windowX, double windowY) {
-        return pickAt(minecraft, guiX(minecraft, windowX), guiY(minecraft, windowY), false);
+        double x = guiX(minecraft, windowX), y = guiY(minecraft, windowY);
+        return clickRealmTool(minecraft, x, y, false) || pickAt(minecraft, x, y, false);
     }
 
     private static boolean pickAt(Minecraft minecraft, double guiX, double guiY, boolean useCrosshair) {
@@ -646,16 +665,11 @@ public final class SandboxInputHandler {
             var plate = NameplateOverlay.pick(minecraft, guiX, guiY);
             if (plate != null && (plate.kind() == SimSnapshot.SELECT_CITY && snapshot.city(plate.id()) != null
                     || plate.kind() == SimSnapshot.SELECT_ARMY && snapshot.army(plate.id()) != null)) {
-                if (plate.kind() == SimSnapshot.SELECT_CITY && PlayerTools.city(plate.id())) return true;
                 toggleStrategic(plate.kind(), plate.id(), null);
                 return true;
             }
         }
         ScreenProjector.Camera camera = camera(minecraft);
-        if (snapshot != null && PlayerTools.targeting()) {
-            var ground = InspectionPicking.selectedGround(minecraft, camera, snapshot, guiX, guiY, useCrosshair);
-            if (ground != null && PlayerTools.point(ground.blockX(), ground.blockZ())) return true;
-        }
         var individual = InspectionPicking.individual(minecraft, camera, guiX, guiY, useCrosshair);
         if (individual != null && IndividualSelection.matches(individual)) {
             select(SimSnapshot.SELECT_NONE, 0);
@@ -683,7 +697,6 @@ public final class SandboxInputHandler {
         }
         var point = InspectionPicking.selectedGround(minecraft, camera, snapshot, guiX, guiY, useCrosshair);
         if (point != null) {
-            if (PlayerTools.point(point.blockX(), point.blockZ())) return true;
             var city = TerritoryClaim.cityAt(snapshot.cities(), TerritoryGround.height(),
                     FarTerrainClient.seaLevel(), point.blockX(), point.blockZ());
             if (city != null && !LandInspection.resourceAt(minecraft.level, point.blockX(), point.blockZ())) {
@@ -697,29 +710,74 @@ public final class SandboxInputHandler {
         return false;
     }
 
-    private static ScreenRay.Hit groundAt(Minecraft mc, double x, double y) {
-        double gx = guiX(mc, x), gy = guiY(mc, y);
-        var snapshot = SimClientState.snapshot();
-        if (snapshot == null || godMapCovered(mc, gx, gy)) return null;
-        return InspectionPicking.selectedGround(mc, camera(mc), snapshot, gx, gy, false);
+    /** 用两次地图拾取复现框选，供没有拖动输入的调试客户端核对预览与确认。 */
+    public static boolean debugArea(int x0, int y0, int x1, int y1) {
+        Minecraft client = Minecraft.getInstance();
+        if (pressedButton != null || !PlayerTools.targeting() || client.mouseHandler.isMouseGrabbed()
+                || !CameraDragMath.isDrag(x1 - x0, y1 - y0)) return false;
+        var start = pickAreaCorner(client, x0, y0);
+        return start != null && finishArea(client, start, x1, y1);
+    }
+
+    private static boolean finishArea(Minecraft client, PlayerTools.Target start, double x, double y) {
+        var end = pickAreaCorner(client, x, y);
+        return end != null && !end.equals(start) && PlayerTools.area(start.x0(), start.z0(), end.x0(), end.z0());
+    }
+
+    private static PlayerTools.Target pickAreaCorner(Minecraft minecraft, double x, double y) {
+        var target = RealmHover.pick(minecraft, x, y, false);
+        return target != null && target.city() == 0 ? target : null;
     }
 
     @SubscribeEvent
     public static void drawArea(net.neoforged.neoforge.client.event.RenderGuiEvent.Post event) {
-        if (!dragging || simulated || !playerAreaStart) return;
-        if (!PlayerTools.available()) {
-            playerAreaStart = false;
+        if (gesture != Gesture.REALM_TOOL || !MOTION.dragging || realmAreaStart == null
+                || realmAimAtPress != PlayerTools.aimRevision()) {
+            var area = PlayerTools.areaPreview();
+            Minecraft mc = Minecraft.getInstance();
+            if (area != null && !mc.options.hideGui && mc.screen == null && mc.getOverlay() == null
+                    && ViewPhase.inSandbox(mc) && !ViewTransition.active() && !EndingPanel.available()) {
+                drawOrderArea(mc, event.getGuiGraphics(), area);
+            }
             return;
         }
         Minecraft client = Minecraft.getInstance();
         if (!gestureAllowed(client)) return;
-        int x0 = (int) guiX(client, Math.min(pressX, lastX));
-        int y0 = (int) guiY(client, Math.min(pressY, lastY));
-        int x1 = (int) guiX(client, Math.max(pressX, lastX));
-        int y1 = (int) guiY(client, Math.max(pressY, lastY));
+        int x0 = (int) guiX(client, Math.min(MOTION.pressX, MOTION.lastX));
+        int y0 = (int) guiY(client, Math.min(MOTION.pressY, MOTION.lastY));
+        int x1 = (int) guiX(client, Math.max(MOTION.pressX, MOTION.lastX));
+        int y1 = (int) guiY(client, Math.max(MOTION.pressY, MOTION.lastY));
         var graphics = event.getGuiGraphics();
         graphics.fill(x0, y0, x1, y1, (OverlayPalette.BG_RAISED & 0xFFFFFF) | (48 << 24));
         graphics.renderOutline(x0, y0, x1-x0, y1-y0, OverlayPalette.TEXT_PRIMARY);
+    }
+
+    /** 松手后的框按沙盘格重投影，平移或缩放不会改变已预览的范围。 */
+    private static void drawOrderArea(Minecraft client, net.minecraft.client.gui.GuiGraphics graphics, PlayerTools.Target area) {
+        var camera = camera(client);
+        var pixel = com.yumo233.worldbox.client.pixel.SandboxPixelRenderer.readout();
+        boolean flat = pixel != null && pixel.worldLocked();
+        int sea = FarTerrainClient.seaLevel();
+        int[] xs = {area.x0(), area.x1() + 1, area.x1() + 1, area.x0()};
+        int[] zs = {area.z0(), area.z0(), area.z1() + 1, area.z1() + 1};
+        for (int i = 0; i < 4; i++) {
+            int next = (i + 1) % 4;
+            int steps = Math.clamp(Math.abs(xs[next] - xs[i]) + Math.abs(zs[next] - zs[i]), 8, 80);
+            for (int n = 0; n <= steps; n++) {
+                double t = (double) n / steps;
+                double x = xs[i] + t * (xs[next] - xs[i]);
+                double z = zs[i] + t * (zs[next] - zs[i]);
+                double y = flat ? com.yumo233.worldbox.far.OceanPlane.height(sea)
+                        : Math.max(sea, FarTerrainClient.surfaceYAt(Math.min(area.x1(), (int) x), Math.min(area.z1(), (int) z)));
+                var p = ScreenProjector.project(camera, x, y, z);
+                if (!ScreenProjector.visible(camera, p, Double.POSITIVE_INFINITY)) continue;
+                int px = (int) Math.round(p.screenX()), py = (int) Math.round(p.screenY());
+                if (GodPanel.covers(px, py)) continue;
+                int r = n == 0 || n == steps ? 2 : 1;
+                graphics.fill(px-r, py-r, px+r+1, py+r+1, OverlayPalette.TEXT_PRIMARY);
+                graphics.fill(px-r+1, py-r+1, px+r, py+r, OverlayPalette.BG_RAISED);
+            }
+        }
     }
 
     static void markMapSite(int x, int z) {
@@ -837,7 +895,7 @@ public final class SandboxInputHandler {
         double cx = minecraft.getWindow().getScreenWidth() * 0.5D;
         double cy = minecraft.getWindow().getScreenHeight() * 0.5D;
         simulated = true;
-        beginGesture(button, cx, cy);
+        beginGesture(minecraft, button, cx, cy, Gesture.MAP);
         if (pressedButton == null) {
             reset();
             LOGGER.info("[worldbox] 拖拽手势 button={} 未接管（不是左右键，交还原版）", button);
@@ -845,7 +903,7 @@ public final class SandboxInputHandler {
         }
         dragTo(cx + dxPixels, cy + dyPixels);
         int pressed = pressedButton;
-        boolean taken = dragging && SandboxDragButtons.panButton(pressed);
+        boolean taken = MOTION.dragging && SandboxDragButtons.panButton(pressed);
         reset();
         if (!taken) {
             LOGGER.info("[worldbox] 拖拽手势 button={} 位移=({},{}) 未接管（左键拖动不平移，交还原版）",
@@ -858,60 +916,38 @@ public final class SandboxInputHandler {
         return true;
     }
 
-    /** 短按注入（GUI 逻辑像素 + GLFW 键号），包括脚手架缺少的右键。 */
+    /** 注入已完成的短按，坐标为 GUI 逻辑像素。 */
     public static boolean debugTapButton(int button, double guiX, double guiY) {
+        return tapButton(button, guiX, guiY, true);
+    }
+
+    /** 脚手架只接管沙盘工具和界面，让剩余点击继续交给注入链。 */
+    public static boolean injectTapButton(int button, double guiX, double guiY) {
+        return tapButton(button, guiX, guiY, false);
+    }
+
+    private static boolean tapButton(int button, double guiX, double guiY, boolean inspectMap) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (ViewTransition.active()) {
-            return false;
-        }
-        if (minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
-            double hudX = AuiHud.toLayout(guiX);
-            double hudY = AuiHud.toLayout(guiY);
-            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT ? AuiHud.speedMenuTapped(hudX, hudY)
-                    : AuiHud.coversSpeedMenu(hudX, hudY)) return true;
-        }
+        // 定向注入不依赖系统前台焦点。真人手势仍在失焦时中止。
+        if (minecraft.screen != null || minecraft.getOverlay() != null || !ViewPhase.inSandbox(minecraft)
+                || ViewTransition.active() || !SandboxDragButtons.gestureButton(button)) return false;
+        if (pressedButton != null) return true;
         reset();
-        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && minecraft.screen == null && ViewPhase.inSandbox(minecraft)) {
-            if (PlacementInput.placementActive(minecraft)) {
-                if (!minecraft.mouseHandler.isMouseGrabbed() && !placementButton(guiX, guiY)
-                        && tapHud(guiX, guiY, false)) return true;
-                return PlacementInput.handleClick(guiX, guiY, button);
-            }
-            if (tapHud(guiX, guiY, false)) {
-                return true;
-            }
+        if (SandboxDragButtons.panButton(button)) {
+            return rightClick(minecraft, guiX, guiY);
         }
-        if (GodAim.tap(minecraft, guiX, guiY, button)) {
-            return true;
+        if (PlacementInput.placementActive(minecraft)) {
+            return !minecraft.mouseHandler.isMouseGrabbed() && !placementButton(guiX, guiY)
+                    && tapHud(guiX, guiY, false) || PlacementInput.handleClick(guiX, guiY, button);
         }
-        if (ViewPhase.near(minecraft) && button == GLFW.GLFW_MOUSE_BUTTON_LEFT && !GodAim.active()) {
-            return pickAt(minecraft, guiX, guiY, false);
-        }
-        if (!gestureAllowed(minecraft) || !SandboxDragButtons.gestureButton(button)) {
-            LOGGER.info("[worldbox] 短按注入 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));
-            return false;
-        }
-        double wx = guiXToWindow(minecraft, guiX);
-        double wy = guiYToWindow(minecraft, guiY);
-        beginGesture(button, wx, wy);
-        finishGesture(button, wx, wy);
-        return true;
+        return tapHud(guiX, guiY, false) || clickRealmTool(minecraft, guiX, guiY, false)
+                || GodAim.tap(minecraft, guiX, guiY, button) || inspectMap && pickAt(minecraft, guiX, guiY, false);
     }
 
     /** 模拟一次短按点选（窗口像素）。 */
     public static boolean debugClickAt(double windowX, double windowY) {
         reset();
         return pickAt(Minecraft.getInstance(), windowX, windowY);
-    }
-
-    private static double guiXToWindow(Minecraft minecraft, double guiX) {
-        return guiX * minecraft.getWindow().getScreenWidth()
-                / (double) minecraft.getWindow().getGuiScaledWidth();
-    }
-
-    private static double guiYToWindow(Minecraft minecraft, double guiY) {
-        return guiY * minecraft.getWindow().getScreenHeight()
-                / (double) minecraft.getWindow().getGuiScaledHeight();
     }
 
     /**
@@ -932,7 +968,7 @@ public final class SandboxInputHandler {
     }
 
     static void focusPoint(Minecraft minecraft, int x, int z) {
-        endGodStroke();
+        reset();
         minecraft.player.setPos(x + 0.5d, minecraft.player.getY(), z + 0.5d);
     }
 

@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -9,36 +10,27 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.client.ui.PlayerTools.Target;
-import com.yumo233.worldbox.client.ui.PlayerTools.WaterSelection;
 import com.yumo233.worldbox.net.GatherResource;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 
 class PlayerToolsTest {
     @Test
-    void retainsEightToolsAndPreservesTheResourceWhenConfirming() {
-        assertEquals(List.of("player.food", "player.gather", "player.expand", "player.hunt",
-                "player.war", "player.work", "player.research", "player.mine"), PlayerTools.ids());
-        assertEquals("start:wood", PlayerTools.startOptionForPreview("preview:wood"));
-        assertEquals("start:field", PlayerTools.startOptionForPreview("preview:field"));
-        assertEquals("start", PlayerTools.startOptionForPreview("preview"));
+    void keepsDailyRationsTogetherOnTheReceipt() {
+        String text = PlayerTools.brief("Dev城：临时增粮，已入仓 224 / 336 份，日耗 56 份，剩约 10 天。正在核对熟麦。");
+        assertTrue(text.contains("日耗 56 份"), text);
+        assertTrue(text.contains("\n"));
     }
 
     @Test
-    void fishingMapModesAcceptOnlyTheirOwnShapesAndRejectCityLabels() {
-        var point = Target.point(10, 10);
-        var drag = Target.area(11, 12, 10, 10);
-        var cityLabel = Target.city(city(1, 1, 10, 10, 10));
-        assertTrue(WaterSelection.POINT.accepts(point));
-        assertFalse(WaterSelection.POINT.accepts(drag));
-        assertFalse(WaterSelection.POINT.accepts(cityLabel));
-        assertTrue(WaterSelection.AREA.accepts(drag));
-        assertFalse(WaterSelection.AREA.accepts(point));
-        assertFalse(WaterSelection.AREA.accepts(cityLabel));
+    void exposesRealmToolsWithDedicatedWoodAndOreChoices() {
+        assertEquals(List.of("player.food", "player.gather", "player.field", "player.mine", "player.wood",
+                "player.expand", "player.research", "player.declare", "player.attack", "player.ore"), PlayerTools.ids());
+        assertEquals("伐木", PlayerTools.label("player.wood"));
+        assertEquals("采矿", PlayerTools.label("player.ore"));
     }
 
     @Test
     void resourceCodeChoosesFishingIndependentlyOfTheDisplayText() {
-        assertEquals("渔猎", PlayerTools.label("player.hunt"));
         var fish = GatherResource.fromId(GatherResource.FISH.id());
         assertEquals("preview:fish", fish.previewOption());
         assertEquals("start:fish", fish.startOption());
@@ -55,10 +47,13 @@ class PlayerToolsTest {
     }
 
     @Test
-    void paginatesWorkOrdersWithinTheMinimumGuiHeight() {
-        assertEquals(12, PlayerToolMenu.pageSize(24, 2, 240));
-        assertEquals(9, PlayerToolMenu.pageSize(9, 2, 240));
-        assertEquals(2, PlayerToolMenu.pageSize(24, 2, 100));
+    void confirmsAnAreaOnlyWithAPointInsideTheOriginalBounds() {
+        var area = Target.area(12, 12, 10, 10);
+        assertTrue(area.acceptsConfirmation(Target.point(10, 10)));
+        assertTrue(area.acceptsConfirmation(Target.city(city(1, 1, 12, 12, 10))));
+        assertFalse(area.acceptsConfirmation(Target.point(13, 12)));
+        assertFalse(area.acceptsConfirmation(Target.area(10, 10, 11, 11)));
+        assertFalse(Target.area(0, 0, 2, 2).acceptsConfirmation(Target.auto()));
     }
 
     @Test
@@ -92,6 +87,19 @@ class PlayerToolsTest {
         assertEquals(0, PlayerTools.uniqueForeignPolity(List.of(own, first, other), range, 1));
         assertEquals(0, PlayerTools.uniqueForeignPolity(List.of(other, first, own), range, 1));
         assertEquals(0, PlayerTools.uniqueForeignPolity(List.of(own, abandoned, outside), range, 1));
+    }
+
+    @Test
+    void sortieRequiresOneLivingEnemyCityInsideTheArea() {
+        Target range = Target.area(5, 5, 20, 20);
+        CityInfo first = city(2, 2, 5, 5, 10);
+        CityInfo second = city(3, 2, 20, 20, 10);
+        CityInfo abandoned = city(4, 2, 12, 12, 0);
+        CityInfo outside = city(5, 2, 21, 12, 10);
+
+        assertEquals(first, PlayerTools.uniqueEnemyCity(List.of(first, abandoned, outside), range, 2));
+        assertNull(PlayerTools.uniqueEnemyCity(List.of(first, second), range, 2));
+        assertNull(PlayerTools.uniqueEnemyCity(List.of(abandoned, outside), range, 2));
     }
 
     private static CityInfo city(int id, int polity, int x, int z, int population) {

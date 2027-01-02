@@ -30,6 +30,8 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CivicArea;
+import com.yumo233.worldbox.sim.CivicBook;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
@@ -498,13 +500,146 @@ public final class CityBuilder {
         return rec == null ? List.of() : rec.farmSlots;
     }
 
+    public record FarmApproval(int cityId, int homeX, int homeZ, int approvedFields, CityLayout.Plan layout,
+                               CityLayout.FarmSlot field, int woodCost, int stoneCost) {}
+
+    public record FarmSurvey(FarmApproval approval, String message) {}
+
+    public static FarmSurvey previewFarm(ServerLevel level, SimControl sim, int owner, CivicArea area) {
+        if (!SandboxDimension.isSandbox(level) || !sim.usesPhysicalFood()) {
+            return new FarmSurvey(null, "本局没有启用实体农田。");
+        }
+        State state = STATES.get(level.getServer());
+        if (state == null) return new FarmSurvey(null, "施工布局尚未就绪，请稍后再勘察。");
+        if (area == null || area.x0() < 0 || area.z0() < 0 || area.x1() >= sim.size() || area.z1() >= sim.size()) {
+            return new FarmSurvey(null, "请在沙盘内选一个开田地点或范围。");
+        }
+        var candidates = sim.cities().stream().filter(city -> eligibleFarmCity(sim, owner, city))
+                .filter(city -> reachesFarmSelection(city, area))
+                .sorted(Comparator.comparingLong((City city) -> farmDistance(city, area)).thenComparingInt(city -> city.id))
+                .toList();
+        CityLayout.FarmSlot unloaded = null;
+        for (City city : candidates) {
+            CityRecord rec = liveSite(level.getServer(), city.id);
+            int count = sim.civic().extraFields(city.id);
+            if (farmExpansionProblem(city, rec, count) != null || rec.building.containsKey(Stage.FARM)) continue;
+            var waiting = new ArrayList<CityLayout.FarmSlot>(1);
+            var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
+                    count + 1, area, site -> {
+                        if (!outsideOtherTowns(sim, city, site) || overlapsOtherFarm(state, city.id, site)) return false;
+                        if (!farmChunksReady(level, site, false)) {
+                            if (waiting.isEmpty()) waiting.add(site);
+                            return false;
+                        }
+                        return farmGroundProblem(level, state, rec, site) == null;
+                    });
+            if (field != null) {
+                var approval = new FarmApproval(city.id, city.x, city.z, count, rec.plan, field,
+                        Stage.FARM.woodCost, Stage.FARM.stoneCost);
+                return new FarmSurvey(approval, "由「" + city.name + "」在（" + field.minX() + "，" + field.minZ()
+                        + "）至（" + field.maxX() + "，" + field.maxZ() + "）开田，共 " + field.cropCapacity()
+                        + " 个规划麦格。施工需木材 " + approval.woodCost() + " 份、石料 " + approval.stoneCost() + " 份。");
+            }
+            if (unloaded == null && !waiting.isEmpty()) unloaded = waiting.getFirst();
+        }
+        if (unloaded != null) {
+            farmChunksReady(level, unloaded, true);
+            return new FarmSurvey(null, "已预约载入选区内的候选田块和水源，请稍后重新勘察。");
+        }
+        return new FarmSurvey(null, "这里暂时无法开田。请在本国城边框选有天然水源的平缓肥土。");
+    }
+
+    public static FarmSurvey startFarm(ServerLevel level, SimControl sim, int owner, FarmApproval approval) {
+        if (!SandboxDimension.isSandbox(level) || !sim.usesPhysicalFood()) {
+            return new FarmSurvey(null, "本局没有启用实体农田。");
+        }
+        if (approval == null) return new FarmSurvey(null, "请先勘察并确认田块。");
+        City city = sim.city(approval.cityId());
+        if (!eligibleFarmCity(sim, owner, city) || city.x != approval.homeX() || city.z != approval.homeZ()) {
+            return new FarmSurvey(null, "原定施工城市已改变，请重新勘察。");
+        }
+        CityRecord rec = liveSite(level.getServer(), city.id);
+        int count = sim.civic().extraFields(city.id);
+        String problem = farmExpansionProblem(city, rec, count);
+        if (problem != null) return new FarmSurvey(null, problem);
+        if (rec.building.containsKey(Stage.FARM)) return new FarmSurvey(null, "本城正在施工农田，请完工后重新勘察。");
+        if (rec.plan != approval.layout() || count != approval.approvedFields()
+                || approval.woodCost() != Stage.FARM.woodCost || approval.stoneCost() != Stage.FARM.stoneCost) {
+            return new FarmSurvey(null, "城市布局、已批准田块或施工费用已变，请重新勘察。");
+        }
+        State state = STATES.get(level.getServer());
+        var field = approval.field();
+        if (!outsideOtherTowns(sim, city, field) || overlapsOtherFarm(state, city.id, field)) {
+            return new FarmSurvey(null, "预览田块已被其他城市占用，请重新勘察。");
+        }
+        if (!farmChunksReady(level, field, true)) {
+            return new FarmSurvey(null, "预览田块或水源尚未载入，请稍后重新勘察。");
+        }
+        problem = farmGroundProblem(level, state, rec, field);
+        if (problem != null) return new FarmSurvey(null, problem);
+        rec.fixedFarms.put(field.index(), field);
+        approveFarm(sim, city, state, rec, count, field);
+        return new FarmSurvey(approval, registeredFarm(field));
+    }
+
+    private static boolean eligibleFarmCity(SimControl sim, int owner, City city) {
+        return city != null && owner > 0 && city.polityId == owner && city.population > 0 && !sim.relocating(city.id);
+    }
+
+    private static long farmDistance(City city, CivicArea area) {
+        long dx = city.x - Math.clamp(city.x, area.x0(), area.x1());
+        long dz = city.z - Math.clamp(city.z, area.z0(), area.z1());
+        return dx * dx + dz * dz;
+    }
+
+    private static boolean reachesFarmSelection(City city, CivicArea area) {
+        int reach = CityLayout.extraFarmReach(city.tier);
+        return Math.abs(city.x - Math.clamp(city.x, area.x0(), area.x1())) <= reach
+                && Math.abs(city.z - Math.clamp(city.z, area.z0(), area.z1())) <= reach;
+    }
+
+    private static boolean overlapsOtherFarm(State state, int cityId, CityLayout.FarmSlot field) {
+        for (CityRecord other : state.cities.values()) {
+            if (other.cityId == cityId) continue;
+            if (other.farmSlots.stream().anyMatch(field::overlaps)
+                    || other.fixedFarms.values().stream().anyMatch(field::overlaps)) return true;
+        }
+        return false;
+    }
+
     /** 批准一块新田，只登记需求，由 FARM 队列按原流程施工。 */
     public static String requestFarmExpansion(ServerLevel level, SimControl sim, City city) {
         int count = sim.civic().extraFields(city.id);
-        if (count >= com.yumo233.worldbox.sim.CivicBook.MAX_EXTRA_FIELDS) return "本城已达到扩田上限。";
         State state = STATES.get(level.getServer());
         CityRecord rec = liveSite(level.getServer(), city.id);
-        if (rec == null || rec.plan == null || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, rec.demandPopulation(city), count)) {
+        String problem = farmExpansionProblem(city, rec, count);
+        if (problem != null) return problem;
+        // 每天跳过已验证有障碍的地点，单次只检查少量已加载地块。
+        if (rec.rejectedDay != sim.day()) {
+            rec.rejectedDay = sim.day();
+            rec.rejectedFields.clear();
+        }
+        int[] inspected = {0};
+        var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
+                count + 1, site -> {
+                    if (rec.rejectedFields.contains(site) || !outsideOtherTowns(sim, city, site)
+                            || overlapsOtherFarm(state, city.id, site)) return false;
+                    if (++inspected[0] > 8 || !farmChunksReady(level, site, false)) return true;
+                    if (farmGroundProblem(level, state, rec, site) == null) return true;
+                    rec.rejectedFields.add(site);
+                    return false;
+                });
+        if (field == null) return "城外无合适空地。开田需要平缓肥土、附近天然水源并避开其他城市保护区。";
+        if (inspected[0] > 8) return "前几块候选地有障碍，正在改选田址。";
+        if (!farmChunksReady(level, field, true)) return "已预约载入候选田块和水源，请稍后再申请开田。";
+        approveFarm(sim, city, state, rec, count, field);
+        return registeredFarm(field);
+    }
+
+    private static String farmExpansionProblem(City city, CityRecord rec, int count) {
+        if (count >= CivicBook.MAX_EXTRA_FIELDS) return "本城已达到扩田上限。";
+        if (rec == null || rec.plan == null
+                || rec.plan.fingerprint() != CityLayout.fingerprint(city.tier, rec.demandPopulation(city), count)) {
             return "本城正在更新布局或还有一块扩田未排进施工，请稍后再申请。";
         }
         if (rec.plan.farmSlots().stream().filter(field -> field.index() < 0).count() < count) {
@@ -514,49 +649,40 @@ public final class CityBuilder {
         if (count > 0 && queue != null && queue.stream().anyMatch(change -> isExpansion(rec, change))) {
             return "上一块扩田仍在施工，请完工后再开下一块。";
         }
-        // 限制单次实物检查，障碍点冷却后再查。未加载的候选地只发一次加载请求。
-        if (rec.rejectedDay != sim.day()) {
-            rec.rejectedDay = sim.day();
-            rec.rejectedFields.clear();
-        }
-        int[] inspected = {0};
-        var field = CityLayout.nextFarmSite(rec.plan, sim.size(), SandboxParams.get().seaLevel(), rec.terrain,
-                count + 1, site -> {
-                    if (rec.rejectedFields.contains(site) || !outsideOtherTowns(sim, city, site)) return false;
-                    if (++inspected[0] > 8 || !farmChunksReady(level, site)) return true;
-                    if (farmSiteClear(level, state, rec, site)) return true;
-                    rec.rejectedFields.add(site);
-                    return false;
-                });
-        if (field == null) return "城外无合适空地。开田需要平缓肥土、附近天然水源并避开其他城市保护区。";
-        if (inspected[0] > 8) return "前几块候选地有障碍，正在改选田址。";
-        if (!farmChunksReady(level, field)) return "已预约载入候选田块和水源，请稍后再申请开田。";
-        var approved = new ArrayList<>(rec.farmSlots);
-        approved.add(field);
-        rec.farmSlots = List.copyOf(approved);
-        state.dirty = true;
-        sim.civic().manage(city);
-        sim.civic().extraFields(city.id, count + 1);
-        return "已登记开田，位置（" + field.minX() + "，" + field.minZ() + "），共 " + field.cropCapacity()
-                + " 个规划麦格，待居民施工和作物成熟。";
+        return null;
     }
 
-    private static boolean farmSiteClear(ServerLevel level, State state, CityRecord rec, CityLayout.FarmSlot field) {
+    private static String farmGroundProblem(ServerLevel level, State state, CityRecord rec, CityLayout.FarmSlot field) {
         var source = level.getFluidState(field.waterSource());
-        if (!source.isSource() || !source.is(FluidTags.WATER)) return false;
+        if (!source.isSource() || !source.is(FluidTags.WATER)) return "候选田块的天然供水已失效。";
         for (int x = field.minX(); x <= field.maxX(); x++) {
             for (int z = field.minZ(); z <= field.maxZ(); z++) {
                 int ground = rec.terrain.groundY(x, z) - 1;
-                if (!level.getBlockState(new BlockPos(x, ground, z)).is(BlockTags.DIRT)) return false;
+                if (!level.getBlockState(new BlockPos(x, ground, z)).is(BlockTags.DIRT)) return "拟开田地块的表土已改变。";
                 for (int y = ground; y <= field.cropY() + 1; y++) {
                     var pos = new BlockPos(x, y, z);
                     if (state.owner.containsKey(pos.asLong()) || (y > ground && !level.getBlockState(pos).canBeReplaced())) {
-                        return false;
+                        return "拟开田地块已有施工、建筑或地面障碍。";
                     }
                 }
             }
         }
-        return true;
+        return null;
+    }
+
+    private static void approveFarm(SimControl sim, City city, State state, CityRecord rec,
+                                    int count, CityLayout.FarmSlot field) {
+        var approved = new ArrayList<>(rec.farmSlots);
+        approved.add(field);
+        rec.farmSlots = List.copyOf(approved);
+        sim.civic().manage(city);
+        sim.civic().extraFields(city.id, count + 1);
+        state.dirty = true;
+    }
+
+    private static String registeredFarm(CityLayout.FarmSlot field) {
+        return "已登记开田，位置（" + field.minX() + "，" + field.minZ() + "），共 " + field.cropCapacity()
+                + " 个规划麦格，待居民施工和作物成熟。";
     }
 
     private static boolean isExpansion(CityRecord rec, Change change) {
@@ -575,18 +701,19 @@ public final class CityBuilder {
         return true;
     }
 
-    private static boolean farmChunksReady(ServerLevel level, CityLayout.FarmSlot field) {
+    private static boolean farmChunksReady(ServerLevel level, CityLayout.FarmSlot field, boolean request) {
         boolean ready = true;
         for (int cx = field.minX() >> 4; cx <= field.maxX() >> 4; cx++) {
             for (int cz = field.minZ() >> 4; cz <= field.maxZ() >> 4; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) != null) continue;
+                if (!request) return false;
                 requestChunk(level, cx, cz);
                 ready = false;
             }
         }
         var source = field.waterSource();
         if (level.getChunkSource().getChunkNow(source.getX() >> 4, source.getZ() >> 4) != null) return ready;
-        requestChunk(level, source.getX() >> 4, source.getZ() >> 4);
+        if (request) requestChunk(level, source.getX() >> 4, source.getZ() >> 4);
         return false;
     }
 
@@ -1497,7 +1624,7 @@ public final class CityBuilder {
         prepareTerrain(level, sim, city, rec);
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, rec.demandPopulation(city),
                 sim.size(), SandboxParams.get().seaLevel(), rec.terrain, extraFields(sim, city), rec.farmSlots,
-                site -> outsideOtherTowns(sim, city, site), physicalTrial(sim), rec.compactHomes(city.tier));
+                site -> outsideOtherTowns(sim, city, site), physicalTrial(sim), rec.compactHomes(city.tier), rec.fixedFarms);
     }
 
     private static boolean trialHousesReady(ServerLevel level, SimControl sim, State state, CityRecord rec, City city) {
@@ -2362,6 +2489,7 @@ public final class CityBuilder {
                 rec.housingModes = snap.housingModes();
                 rec.settledPopulation = snap.settledPopulation();
                 rec.farmSlots = FarmPlots.decode(snap.plots());
+                for (var field : snap.fixedFarms()) rec.fixedFarms.put(field.index(), field);
                 boolean hasPlaced = snap.placed().length == snap.positions().length;
                 for (int i = 0; i < snap.positions().length; i++) {
                     long pos = snap.positions()[i];
@@ -2407,7 +2535,8 @@ public final class CityBuilder {
                         rec.city == null ? rec.savedStone : rec.city.stone,
                         rec.city == null ? rec.savedCollectionDay : rec.city.lastConstructionCollectionDay,
                         rec.paidStages, rec.housingModes, rec.settledPopulation, FarmPlots.encode(rec.farmSlots),
-                        rec.paidHomes.stream().mapToLong(Long::longValue).sorted().toArray()));
+                        rec.paidHomes.stream().mapToLong(Long::longValue).sorted().toArray(),
+                        List.copyOf(rec.fixedFarms.values())));
             }
             for (CityBuildSavedData.CitySnapshot snap : new ArrayList<>(data.cities())) {
                 if (!live.contains(snap.cityId())) {
@@ -2512,6 +2641,7 @@ public final class CityBuilder {
         int cursor;
         int settledPopulation;
         List<CityLayout.FarmSlot> farmSlots = List.of();
+        final Map<Integer, CityLayout.FarmSlot> fixedFarms = new LinkedHashMap<>();
         final List<Long> missing = new ArrayList<>();
         final Set<Stage> maintenance = java.util.EnumSet.noneOf(Stage.class);
         final Set<CityLayout.FarmSlot> rejectedFields = new HashSet<>();

@@ -14,10 +14,17 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.internal.SiteSelector.Point;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
@@ -177,59 +184,110 @@ public final class LivingRoadsGameTest {
     }
 
     private static BlockPos gradeCrossing(ServerLevel level, BlockPos source, BlockPos target, List<City> cities) {
-        // 从两条已铺主街出发，优先找短小的折线，绕开城建和农田。选定整条线路后才动方块。
-        for (int offset = 0; offset <= BANK_MARGIN - 2; offset++) {
-            for (int sign : offset == 0 ? new int[]{1} : new int[]{1, -1}) {
-                int row = Z + sign * offset;
-                for (int firstTurn = source.getX() + 1; firstTurn < WATER_X - 1; firstTurn++) {
-                    for (int lastTurn = target.getX() - 1; lastTurn > WATER_X + 1; lastTurn--) {
-                        List<BlockPos> grade = crossingProfile(source, target, firstTurn, lastTurn, row);
-                        if (grade.isEmpty() || grade.stream().anyMatch(pos -> !canGrade(level, pos, cities))) continue;
-                        BlockPos river = null;
-                        for (BlockPos floor : grade) {
-                            boolean channel = floor.getX() == WATER_X;
-                            prepareColumn(level, floor, channel);
-                            if (channel) river = floor;
-                        }
-                        LOGGER.info("[living-roads] 实物接驳街口 {} -> {}，绕行 {} 格，水面 {}",
-                                source, target, offset, river);
-                        return river;
-                    }
+        City sender = cities.getFirst();
+        City receiver = cities.getLast();
+        var west = approaches(level, sender, source, -1, cities);
+        var east = approaches(level, receiver, target, 1, cities);
+        // 两岸分别从实际连通的街道出发，优先选择总接驳距离最短的共同河段。
+        var rows = IntStream.rangeClosed(Z - BANK_MARGIN + 2, Z + BANK_MARGIN - 2).boxed()
+                .filter(row -> west.containsKey(row) && east.containsKey(row))
+                .sorted(Comparator.comparingInt(row -> west.get(row).distance + east.get(row).distance))
+                .toList();
+        for (int row : rows) {
+            var first = west.get(row);
+            var last = east.get(row);
+            int low = Math.max(first.minBankY(), last.minBankY());
+            int high = Math.min(first.maxBankY(), last.maxBankY());
+            if (low > high) continue;
+            int riverY = Math.clamp((first.street.getY() + last.street.getY()) / 2, low, high);
+            var river = new BlockPos(WATER_X, riverY, row);
+            var grade = new ArrayList<>(first.gradeTo(riverY));
+            grade.addAll(last.gradeTo(riverY));
+            grade.add(river);
+            if (grade.stream().anyMatch(pos -> !canGrade(level, pos, cities))) continue;
+            for (BlockPos floor : grade) prepareColumn(level, floor, floor.equals(river));
+            LOGGER.info("[living-roads] 实物接驳街口 {} / {}，路网出口 {} / {}，过河点 {}",
+                    source, target, first.street, last.street, river);
+            return river;
+        }
+        throw new AssertionError("两城街口之间无可用试验段 " + source + " -> " + target
+                + "，可达河岸行数 " + west.size() + "/" + east.size() + "，两岸相对 " + rows.size());
+    }
+
+    private static Map<Integer, BankApproach> approaches(ServerLevel level, City city,
+            BlockPos street, int side, List<City> cities) {
+        var server = level.getServer();
+        var plan = CityBuilder.planOf(server, city.id);
+        var palette = CityMaterial.of(city.tier);
+        var checked = new HashSet<BlockPos>();
+        var streets = new ArrayDeque<BlockPos>();
+        var exits = new ArrayList<BlockPos>();
+        streets.add(street);
+        checked.add(street);
+        while (!streets.isEmpty()) {
+            BlockPos pos = streets.removeFirst();
+            boolean exit = false;
+            for (var direction : Direction.Plane.HORIZONTAL) {
+                BlockPos next = pos.relative(direction);
+                int x = next.getX();
+                int z = next.getZ();
+                if (!inBank(x, z, side)) continue;
+                BlockPos top = surface(level, x, z);
+                var state = level.getBlockState(top);
+                int radius = Math.max(Math.abs(x - city.x), Math.abs(z - city.z));
+                int edge = plan.cityPlan().innerRadius();
+                boolean road = radius <= edge && state.equals(palette.road());
+                boolean platform = plan.platform() != null && radius > edge
+                        && radius <= plan.platform().columnDelta().length / 2
+                        && (state.equals(palette.groundTop()) || state.equals(palette.slope()));
+                if ((road || platform) && state.equals(plan.blocks().get(top.asLong()))
+                        && CityBuilder.ownsBlock(server, top) && level.getBlockState(top.above()).isAir()
+                        && level.getBlockState(top.above(2)).isAir() && Math.abs(top.getY() - pos.getY()) <= 1) {
+                    if (checked.add(top)) streets.addLast(top);
+                } else if (canGrade(level, top, cities)) {
+                    exit = true;
+                }
+            }
+            if (exit) exits.add(pos);
+        }
+
+        var bank = new HashMap<Integer, BankApproach>();
+        var frontier = new ArrayDeque<BankApproach>();
+        var surveyed = new HashSet<BlockPos>();
+        for (BlockPos exit : exits) frontier.addLast(new BankApproach(exit, exit, null, 0));
+        while (!frontier.isEmpty()) {
+            BankApproach entry = frontier.removeFirst();
+            if (entry.pos.getX() == WATER_X + side && entry.distance > 0) bank.putIfAbsent(entry.pos.getZ(), entry);
+            for (var direction : Direction.Plane.HORIZONTAL) {
+                BlockPos next = entry.pos.relative(direction).atY(0);
+                if (!inBank(next.getX(), next.getZ(), side) || !surveyed.add(next)) continue;
+                BlockPos top = surface(level, next.getX(), next.getZ());
+                if (canGrade(level, top, cities)) {
+                    frontier.addLast(new BankApproach(top, entry.street, entry, entry.distance + 1));
                 }
             }
         }
-        throw new AssertionError("两城街口之间没有避开城建与农田的试验段 " + source + " -> " + target);
+        LOGGER.info("[living-roads] 街口 {}：{} 格相连城街、{} 处可修接驳、{} 行可到河岸",
+                street, checked.size(), exits.size(), bank.size());
+        return bank;
     }
 
-    private static List<BlockPos> crossingProfile(BlockPos source, BlockPos target, int firstTurn, int lastTurn, int row) {
-        List<BlockPos> path = new ArrayList<>();
-        path.add(source);
-        appendStraight(path, firstTurn, Z);
-        appendStraight(path, firstTurn, row);
-        appendStraight(path, lastTurn, row);
-        appendStraight(path, lastTurn, Z);
-        appendStraight(path, target.getX(), Z);
-        int span = path.size() - 1;
-        int rise = target.getY() - source.getY();
-        if (Math.abs(rise) > span - 2) return List.of();
-        int bank = firstTurn - source.getX() + Math.abs(row - Z) + WATER_X - 1 - firstTurn;
-        List<BlockPos> grade = new ArrayList<>(span - 1);
-        for (int step = 1; step < span; step++) {
-            // 河道和紧邻两岸等高，其余相邻格最多差一级。
-            int ramp = Math.min(step, bank) + Math.max(0, step - bank - 2);
-            int y = source.getY() + Math.round((float) rise * ramp / (span - 2));
-            grade.add(path.get(step).atY(y));
-        }
-        return grade;
+    private static boolean inBank(int x, int z, int side) {
+        return x >= SOURCE_X - BANK_MARGIN && x <= TARGET_X + BANK_MARGIN
+                && (x - WATER_X) * side > 0 && Math.abs(z - Z) <= BANK_MARGIN - 2;
     }
 
-    private static void appendStraight(List<BlockPos> path, int x, int z) {
-        BlockPos last = path.getLast();
-        int dx = Integer.compare(x, last.getX());
-        int dz = Integer.compare(z, last.getZ());
-        while (last.getX() != x || last.getZ() != z) {
-            last = last.offset(dx, 0, dz);
-            path.add(last);
+    private record BankApproach(BlockPos pos, BlockPos street, BankApproach previous, int distance) {
+        int minBankY() { return street.getY() - distance; }
+        int maxBankY() { return street.getY() + distance; }
+
+        List<BlockPos> gradeTo(int bankY) {
+            var grade = new ArrayList<BlockPos>(distance);
+            for (BankApproach step = this; step.distance > 0; step = step.previous) {
+                int y = street.getY() + Math.round((float) (bankY - street.getY()) * step.distance / distance);
+                grade.add(step.pos.atY(y));
+            }
+            return grade;
         }
     }
 

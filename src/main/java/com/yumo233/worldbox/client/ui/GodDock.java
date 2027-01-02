@@ -67,6 +67,20 @@ public final class GodDock {
         return new GodPanelLayout.Box(x, y, STRIP_WIDTH, STRIP_HEIGHT);
     }
 
+    static GodPanelLayout.Box avoidCard(GodPanelLayout.Box strip, GodPanelLayout.Box card, int width) {
+        if (card == null || !strip.overlaps(card)) return strip;
+        double left = card.x() - GodPanelLayout.GAP - strip.w();
+        double right = card.right() + GodPanelLayout.GAP;
+        if (left >= GodPanelLayout.EDGE && (right + strip.w() > width - GodPanelLayout.EDGE
+                || strip.x() - left <= right - strip.x())) {
+            return new GodPanelLayout.Box(left, strip.y(), strip.w(), strip.h());
+        }
+        if (right + strip.w() <= width - GodPanelLayout.EDGE) {
+            return new GodPanelLayout.Box(right, strip.y(), strip.w(), strip.h());
+        }
+        return strip;
+    }
+
     /** 普通感应区：高度 3× 小条高，覆盖整个底部带并向左右各多 {@link #HOT_ZONE_SIDE_PAD}。 */
     public static GodPanelLayout.Box hotZone(GodPanelLayout.Box strip, int viewportHeight) {
         return new GodPanelLayout.Box(strip.x() - HOT_ZONE_SIDE_PAD,
@@ -96,7 +110,11 @@ public final class GodDock {
     /** 只在面板露出时接管指针，包括工具间的空白。向下收起后必须让地图重新可点。 */
     public static boolean overPanel(double px, double py, GodPanelLayout.Box placed, double progress) {
         if (placed == null || progress <= 0) return false;
-        return inside(placed, px, py - dockShift(progress, placed.h()));
+        return overPanel(px, py, placed, progress, GodPanelLayout.BOTTOM_INSET);
+    }
+
+    static boolean overPanel(double px, double py, GodPanelLayout.Box placed, double progress, double bottom) {
+        return placed != null && progress > 0 && inside(placed, px, py - dockShift(progress, placed.h(), bottom));
     }
 
     /** 指针在临时放大的走廊里。 */
@@ -167,15 +185,15 @@ public final class GodDock {
         return !motion || durationMs <= 0 || elapsedMs >= durationMs;
     }
 
-    /** 收起位移：progress=0 时把根节点下移 (panelHeight + HIDE_CLEARANCE)，progress=1 时不偏移。 */
-    public static double dockShift(double progress, double panelHeight) {
+    /** 为聊天框让位时，收起位移也要包含面板额外抬高的距离。 */
+    public static double dockShift(double progress, double panelHeight, double baseBottom) {
         double p = Math.max(0.0, Math.min(1.0, progress));
-        return (1.0 - p) * (panelHeight + HIDE_CLEARANCE);
+        return (1.0 - p) * (panelHeight + HIDE_CLEARANCE + Math.max(0, baseBottom - GodPanelLayout.BOTTOM_INSET));
     }
 
     /** 面板 inline bottom：正常落点 bottom 再减去收起位移（CSS bottom 向下为负）。 */
     public static double bottomOffset(double baseBottom, double progress, double panelHeight) {
-        return baseBottom - dockShift(progress, panelHeight);
+        return baseBottom - dockShift(progress, panelHeight, baseBottom);
     }
 
     /** 动画末端底板不足半条把手高时，直接交给收纳条，避免底缘空一帧。 */

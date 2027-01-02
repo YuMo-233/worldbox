@@ -34,6 +34,8 @@ public final class SelectionPanel {
     private static int lastKind = Integer.MIN_VALUE;
     private static int lastSelectedId = Integer.MIN_VALUE;
     private static long lastSelection;
+    private static final CityActions CITY_ACTIONS = new CityActions();
+    private static CityActions.Page cityPage;
 
     // ---- Item 411：主次分层（常态默认收起核心 ≤5 行 + 可点「+N」展开；展开态只在会话内记） ----
     /** 会话内的展开记忆：{@code false} = 默认收起（核心 ≤5 行），{@code true} = 点过「+N」展开过。 */
@@ -86,15 +88,6 @@ public final class SelectionPanel {
         }
         update(snapshot, kind, id, card);
         updateFollowControl(individual != null);
-        Element manage = doc.getElementById("sel-manage");
-        if (manage != null) {
-            if (kind == SimSnapshot.SELECT_CITY && PlayerTools.canManageCity(id)) {
-                manage.getClassList().remove("wb-hidden");
-            } else {
-                manage.getClassList().add("wb-hidden");
-                if (doc.getFocusedElement() == manage) doc.clearFocus();
-            }
-        }
     }
 
     /** 面板文档活着没（调试 / 截图脚本读它）。 */
@@ -134,6 +127,8 @@ public final class SelectionPanel {
         generation = -1L;
         lastCard = null;
         anchor = null;
+        CITY_ACTIONS.reset();
+        cityPage = null;
     }
 
     private static boolean ensureDocument() {
@@ -172,9 +167,11 @@ public final class SelectionPanel {
             appliedPosX = appliedPosY = Integer.MIN_VALUE;
             lastCard = null;
             bindFollowKey();
-            bindManageKey();
         }
         applyLabels();
+        var selectedCity = kind == SimSnapshot.SELECT_CITY ? snapshot.city(id) : null;
+        cityPage = CITY_ACTIONS.update(selectedCity);
+        renderCityActions();
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
         if (kind != lastKind || id != lastSelectedId || lastSelection != SimClientState.selectionRevision()) {
             lastSelection = SimClientState.selectionRevision();
@@ -194,12 +191,13 @@ public final class SelectionPanel {
             return;
         }
         if (lastCard != null) renderCard(null);
+        setText(doc, "sel-title", selectedCity == null ? tr("worldbox.panel.title") : selectedCity.name());
 
         boolean geometryChanged = kind != lastKind;
         lastSelectedId = id;
         StringBuilder key = new StringBuilder().append(kind).append(':').append(id);
         if (kind == SimSnapshot.SELECT_CITY) {
-            SimSnapshot.CityInfo city = snapshot.city(id);
+            SimSnapshot.CityInfo city = selectedCity;
             key.append('|').append(city == null ? -1 : city.population())
                     .append('|').append(city == null ? -1 : city.food())
                     .append('|').append(city == null ? -1 : city.troops())
@@ -252,7 +250,6 @@ public final class SelectionPanel {
         }
         lastLabelsKey = labelsKey;
         setText(doc, "sel-title", tr("worldbox.panel.title"));
-        setText(doc, "sel-manage", CivicInspectionText.label("调度", "Orders"));
         setText(doc, "lb-city", tr("worldbox.panel.city"));
         setText(doc, "lb-polity", tr("worldbox.panel.polity"));
         setText(doc, "lb-pop", tr("worldbox.panel.population"));
@@ -509,6 +506,45 @@ public final class SelectionPanel {
         String text = value == null || value.isEmpty() ? "-" : value;
         if (!text.equals(element.getTextContent())) {
             element.setTextContent(text);
+        }
+    }
+
+    private static void renderCityActions() {
+        var container = doc.getElementById("city-actions");
+        if (container == null) return;
+        setHidden(container, cityPage == null);
+        if (cityPage == null) return;
+        setText(doc, "city-task", cityPage.text());
+        setAttribute(doc.getElementById("city-task"), "title", cityPage.detail());
+        for (int i = 0; i < CityActions.PAGE_SIZE; i++) {
+            String id = "city-action-" + i;
+            var node = doc.getElementById(id);
+            if (node == null) continue;
+            boolean present = i < cityPage.actions().size();
+            setHidden(node, !present);
+            if (!present) continue;
+            var action = cityPage.actions().get(i);
+            setText(doc, id, action.label());
+            setAttribute(node, "title", action.detail());
+            setAttribute(node, "aria-disabled", Boolean.toString(cityPage.pending() || !action.enabled()));
+        }
+        var next = doc.getElementById("city-next");
+        if (next != null) {
+            setHidden(next, cityPage.next().isEmpty());
+            setText(doc, "city-next", cityPage.next());
+        }
+    }
+
+    private static void setHidden(Element element, boolean hidden) {
+        var classes = element.getClassList();
+        if (hidden == classes.contains("wb-hidden")) return;
+        if (hidden) classes.add("wb-hidden");
+        else classes.remove("wb-hidden");
+    }
+
+    private static void setAttribute(Element element, String attribute, String value) {
+        if (element != null && !value.equals(element.getAttribute(attribute))) {
+            element.setAttribute(attribute, value);
         }
     }
 
@@ -780,13 +816,6 @@ public final class SelectionPanel {
         if (minecraft != null && minecraft.screen != null) {
             return false;
         }
-        Element manage = doc.getElementById("sel-manage");
-        if (manage != null && !manage.getClassList().contains("wb-hidden") && hit(rootBox(), guiX, guiY)
-                && hit(manage.getBoundingClientRect(), guiX, guiY)) {
-            manage.focus();
-            PlayerTools.manageCity(lastSelectedId);
-            return true;
-        }
         Element follow = doc.getElementById("sel-follow");
         if (follow != null && !follow.getClassList().contains("wb-hidden") && hit(rootBox(), guiX, guiY)
                 && hit(follow.getBoundingClientRect(), guiX, guiY)) {
@@ -795,6 +824,7 @@ public final class SelectionPanel {
             updateFollowControl(true);
             return true;
         }
+        if (handleCityActionClick(guiX, guiY)) return true;
         String id = foldBadgeId();
         if (id == null) {
             return false;
@@ -810,18 +840,6 @@ public final class SelectionPanel {
         resetDetailScroll();
         AuiHud.refreshFold();
         return true;
-    }
-
-    private static void bindManageKey() {
-        Element button = doc.getElementById("sel-manage");
-        if (button == null) return;
-        button.addEventListener("keydown", event -> {
-            if (!(event instanceof KeyEvent key) || key.repeat || doc.getFocusedElement() != button
-                    || !(SetupEnter.isEnter(key.key) || key.keyCode == 32) || rootBox() == null
-                    || button.getClassList().contains("wb-hidden") || Minecraft.getInstance().screen != null) return;
-            event.preventDefault();
-            PlayerTools.manageCity(lastSelectedId);
-        });
     }
 
     private static void bindFollowKey() {
@@ -851,6 +869,47 @@ public final class SelectionPanel {
             button.getClassList().add("wb-hidden");
             if (doc.getFocusedElement() == button) doc.clearFocus();
         }
+    }
+
+    private static boolean handleCityActionClick(double guiX, double guiY) {
+        if (cityPage == null || !hit(rootBox(), guiX, guiY) || !cityControlHit("city-actions", guiX, guiY)) {
+            return false;
+        }
+        var snapshot = SimClientState.snapshot();
+        var city = snapshot != null && SimClientState.selectedKind() == SimSnapshot.SELECT_CITY
+                ? snapshot.city(SimClientState.selectedId()) : null;
+        if (!CITY_ACTIONS.appliesTo(city)) return true;
+        if (!cityPage.next().isEmpty() && cityControlHit("city-next", guiX, guiY)) {
+            CITY_ACTIONS.nextPage();
+            cityPage = CITY_ACTIONS.update(city);
+            renderCityActions();
+            return true;
+        }
+        for (int i = 0; i < cityPage.actions().size(); i++) {
+            if (!cityControlHit("city-action-" + i, guiX, guiY)) continue;
+            var action = cityPage.actions().get(i);
+            if (!cityPage.pending() && action.enabled()) {
+                CITY_ACTIONS.submit(action);
+                cityPage = CITY_ACTIONS.update(city);
+                renderCityActions();
+            }
+            return true;
+        }
+        return true;
+    }
+
+    private static boolean cityControlHit(String id, double guiX, double guiY) {
+        var element = doc.getElementById(id);
+        if (element == null || element.getClassList().contains("wb-hidden")
+                || !hit(element.getBoundingClientRect(), guiX, guiY)) return false;
+        for (var parent = element.getParentNode(); parent instanceof Element ancestor;
+                parent = ancestor.getParentNode()) {
+            if (ancestor.getClassList().contains("wb-hidden")) return false;
+            if ("sel-details".equals(ancestor.getAttribute("id"))) {
+                return hit(ancestor.getBoundingClientRect(), guiX, guiY);
+            }
+        }
+        return true;
     }
 
     /** 云端场景 / 调试：按按钮真实包围盒中心走一遍 {@link #handleFoldClick}（跟鼠标点击同一条路）。 */

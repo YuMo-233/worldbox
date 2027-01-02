@@ -109,30 +109,39 @@ public final class TerritoryArtLayer {
      */
     public static void render(Matrix4f modelView, Matrix4f projection) {
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
+        if (snapshot == null || snapshot.cities().isEmpty()) {
             release();
             return;
+        }
+        if (!snapshot.territory()) {
+            release();
         }
 
         // 填充/边界只在俯瞰段走 art RT；近景段让位给旧路径（见 fillInArtPath 的注释）。
         if (fillInArtPath()) {
-            boolean outline = outlineFor(snapshot);
-            // 图层取色表每帧算一次：政体数很少（<64），比逐格重建便宜几个量级；
-            // 切图层时这张表变了 ⇒ 签名变 ⇒ 立刻重建，画面下一帧就跟着换。
-            // 联盟色是服务端结盟时定下的（Alliance.colorArgb），跟快照一起来，客户端不自己编。
-            MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
-            long signature = signature(snapshot, outline, colors);
-            VoxelSurface surface = FarTerrainClient.renderedSurface();
-            long now = System.currentTimeMillis();
-            if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
-                rebuild(snapshot, signature, outline, colors, surface, now);
+            TerritoryClaim claim = null;
+            if (snapshot.territory()) {
+                boolean outline = outlineFor(snapshot);
+                // 图层取色表每帧算一次，切图层时随几何签名更新，联盟色沿用服务端快照。
+                MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
+                long signature = signature(snapshot, outline, colors);
+                VoxelSurface surface = FarTerrainClient.renderedSurface();
+                long now = System.currentTimeMillis();
+                if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
+                    rebuild(snapshot, signature, outline, colors, surface, now);
+                }
+                claim = lastClaim;
+                if (handle != null) {
+                    drawGeometry(handle, modelView, projection);
+                }
             }
-            if (handle != null) {
-                drawGeometry(handle, modelView, projection);
+            MeshUploader.MeshHandle highlight = TerritoryOverlayRenderer.highlightedMesh(snapshot, claim);
+            if (highlight != null) {
+                drawGeometry(highlight, modelView, projection);
             }
         }
 
-        if (snapshot.territoryBeam()) {
+        if (snapshot.territory() && snapshot.territoryBeam()) {
             drawBeams(snapshot, Minecraft.getInstance(), modelView, projection);
         }
     }
