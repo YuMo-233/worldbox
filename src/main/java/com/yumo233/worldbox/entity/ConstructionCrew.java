@@ -541,12 +541,14 @@ public final class ConstructionCrew {
                 continue;
             }
             if (!job.worker.onGround() || !foot.equals(job.worker.blockPosition())) {
-                if (!state.tryPathProbe(now)) return;
-                probes++;
-                var path = job.worker.getNavigation().createPath(foot, 0);
-                if (path == null || !path.canReach()) {
-                    job.pendingFeet.removeFirst();
-                    continue;
+                if (!beyondVanillaPathBudget(job.worker, foot)) {
+                    if (!state.tryPathProbe(now)) return;
+                    probes++;
+                    var path = job.worker.getNavigation().createPath(foot, 0);
+                    if (path == null || !path.canReach()) {
+                        job.pendingFeet.removeFirst();
+                        continue;
+                    }
                 }
             }
             job.pendingFeet.removeFirst();
@@ -554,6 +556,16 @@ public final class ConstructionCrew {
             job.progress.start(now, Math.sqrt(distanceToFoot(job.worker, foot)));
             return;
         }
+    }
+
+    /**
+     * 原版 createPath(foot, 0) 只按 FOLLOW_RANGE 限制可走的距离：超出预算时返回空路径或截断路径，
+     * 不能据此判定远处的脚位不可达（同 HuntReturn.canReach）。远处直接交给逐段导航，
+     * 真走不到时由 FootProgress.stalled 在 FOOT_STALL_TICKS 后换下一个候选。
+     */
+    private static boolean beyondVanillaPathBudget(AbstractResident worker, BlockPos foot) {
+        double range = Math.min(24.0, worker.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE));
+        return worker.blockPosition().distManhattan(foot) >= range;
     }
 
     /** 城消失、暂停、离开近景或队列耗尽时，归还居民的移动目标。 */
