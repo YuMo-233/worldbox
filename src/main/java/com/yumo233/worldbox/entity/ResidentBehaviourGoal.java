@@ -445,6 +445,7 @@ public class ResidentBehaviourGoal extends Goal {
                 CityBuilder.planOf(resident.level().getServer(), city.id)).yard();
     }
 
+    private static final org.slf4j.Logger FAMDBG = com.mojang.logging.LogUtils.getLogger();
     private boolean nightRoutine;
     private ResidentRoutine.Address nightAddress;
     private BlockPos homeFoot;
@@ -472,6 +473,9 @@ public class ResidentBehaviourGoal extends Goal {
                 nightRoutine = false;
                 resident.clearSimDestination();
                 leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
+                if (id == 12 || id == 162) FAMDBG.info("[FAMDBG] wake id={} now={} pos=({},{},{}) leavingHome={} sleptInHouse={}",
+                        id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
+                        String.format("%.2f", resident.getZ()), leavingHome, homeFoot);
                 nightAddress = null;
                 homeFoot = null;
                 homeOutside = null;
@@ -511,6 +515,11 @@ public class ResidentBehaviourGoal extends Goal {
             homeOutside = null;
             resident.clearSimDestination();
         }
+        boolean fam = id == 12 || id == 162;
+        if (fam) FAMDBG.info("[FAMDBG] review id={} now={} pos=({},{},{}) onGround={} current={} nightRoutine={} task={} tgt=({},{}) homeFoot={} homeOutside={} meal={} leavingHome={}",
+                id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
+                String.format("%.2f", resident.getZ()), resident.onGround(), current, nightRoutine, resident.hasSimTask(),
+                resident.simTargetX(), resident.simTargetZ(), homeFoot, homeOutside, meal, leavingHome);
         if (homeFoot != null) {
             if (!ResidentWorksites.homeDoorPresent(level, address)
                     || !ResidentWorksites.usableHomeFoot(level, homeFoot)) {
@@ -535,10 +544,12 @@ public class ResidentBehaviourGoal extends Goal {
                         address.door().getY(), address.door().getZ() + 0.5);
         if (nearHouse && doorDistance <= 10 * 10 && homeFoot == null) {
             homeFoot = ResidentWorksites.homeInterior(level, resident, address);
+            if (fam) FAMDBG.info("[FAMDBG] chooseInterior id={} near={} doorDistSq={} result={}", id, nearHouse, doorDistance, homeFoot);
         }
         if (homeFoot != null) {
             homeOutside = null;
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
+            if (fam) FAMDBG.info("[FAMDBG] setInterior id={} foot={} taskAfter={} tgt=({},{})", id, homeFoot, resident.hasSimTask(), resident.simTargetX(), resident.simTargetZ());
             return true;
         }
         if (homeOutside != null) {
@@ -563,8 +574,10 @@ public class ResidentBehaviourGoal extends Goal {
             if (approach != null) {
                 homeOutside = approach;
                 resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
+                if (fam) FAMDBG.info("[FAMDBG] setOutside id={} foot={} taskAfter={} tgt=({},{})", id, approach, resident.hasSimTask(), resident.simTargetX(), resident.simTargetZ());
                 return true;
             }
+            if (fam) FAMDBG.info("[FAMDBG] noApproach id={} near={} doorDistSq={}", id, nearHouse, doorDistance);
         }
         if (!resident.hasSimTask()
                 && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > (nearHouse ? 4 : 1)) {
