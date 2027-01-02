@@ -110,6 +110,11 @@ public final class GodPanel {
      * 否则面板明明在屏幕中间，{@link #tap} 却在左上角那片虚空里找格子，真人和脚本都点不中。
      */
     private static Box lastPlaced;
+
+    private static double dockBottom() {
+        return lastPlaced == null ? 0 : doc.getViewportSize().height() - lastPlaced.bottom();
+    }
+
     private static Box nearToolsDefault;
     private static Box nearToolsOverride;
     /** 上一次打日志的框快照指纹，变了才重打。 */
@@ -167,6 +172,7 @@ public final class GodPanel {
     }
 
     private static String iconOf(String id) {
+        if ("player.declare".equals(id)) return "player-war";
         if (isPlayerTool(id)) return id.replace('.', '-');
         GodActionKind kind = GodActionKind.fromId(id);
         return kind == null ? "" : kind.iconName();
@@ -187,7 +193,9 @@ public final class GodPanel {
         if (beltReadFailed) return;
         try {
             var legacy = snapshot.godRecents();
+            boolean firstLoad = !belt.needsRebind();
             slotIds = belt.load(legacy == null ? List.of() : legacy);
+            if (firstLoad && belt.needsRebind()) rebindUntil = Util.getMillis() + 6500;
         } catch (java.io.IOException error) {
             beltReadFailed = true;
             LOGGER.warn("[worldbox] 读取玩家快捷栏失败", error);
@@ -201,9 +209,10 @@ public final class GodPanel {
         GodAim.cancel();
         GodSelection.clear();
         playerTab = true;
-        allTools = false;
         showTray(Tray.POWERS);
         PlayerTools.choose(id);
+        int column = PlayerTools.ids().indexOf(id) % ToolGridScroll.columnCount(PlayerTools.ids().size());
+        gridOffset = Math.clamp(gridOffset, Math.max(0, column - gridColumns + 1), column);
         NAME_BAR.show(playerToolName(id), Util.getMillis());
         return true;
     }
@@ -220,7 +229,98 @@ public final class GodPanel {
     /** 名字条上一帧是不是画着的（用来在它淡到 0 时打一次性 {@code [god-toast] gone}）。 */
     private static boolean nameBarShown;
     private enum Tray { POWERS, SETTINGS, MAP }
-    private static boolean allTools;
+    private static int gridOffset;
+    private static int gridColumns = ToolGridScroll.WIDE_COLUMNS;
+    private static String lastFeedback = "";
+    private static long feedbackUntil;
+    private static long rebindUntil;
+
+    private static void shiftGrid(double delta) {
+        if (!playerTab || press != null) return;
+        gridOffset = ToolGridScroll.scroll(PlayerTools.ids().size(), gridColumns, gridOffset, delta);
+        refreshGrid();
+    }
+
+    static boolean scrollWheel(double x, double y, double delta) {
+        if (!visible() || !fullPanel() || collapsed || tray != Tray.POWERS || !godActions
+                || !GodDock.overPanel(x, y, lastPlaced, dockEnabled ? dockProgress : 1.0, dockBottom())) return false;
+        Element.DOMRect grid = doc.getElementById("god-grid").getBoundingClientRect();
+        Element.DOMRect root = doc.getElementById("god").getBoundingClientRect();
+        if (grid == null || root == null || lastPlaced == null) return true;
+        double localX = x - lastPlaced.x() + root.x;
+        double localY = y - lastPlaced.y() + root.y - (dockEnabled ? GodDock.dockShift(dockProgress, lastPlaced.h(), dockBottom()) : 0);
+        if (localX >= grid.x && localX < grid.x + grid.width && localY >= grid.y && localY < grid.y + grid.height) {
+            shiftGrid(delta);
+        }
+        return true;
+    }
+
+    /** 只排整列，隐藏的格子也从点击区移除。 */
+    private static void refreshGrid() {
+        List<String> tools = PlayerTools.ids();
+        int count = tools.size();
+        gridOffset = ToolGridScroll.clampOffset(count, gridColumns, gridOffset);
+        var shown = ToolGridScroll.visibleIndices(count, gridColumns, gridOffset);
+        boolean scroll = playerTab && ToolGridScroll.columnCount(count) > gridColumns;
+        String active = playerTab ? PlayerTools.activeId() : "";
+        for (int i = 0; i < count; i++) {
+            Element cell = doc.getElementById(tools.get(i));
+            setHidden(cell, !playerTab || !shown.contains(i));
+            toggleClass(cell, "wb-god-cell-on", tools.get(i).equals(active));
+        }
+        Element prev = doc.getElementById("god-prev");
+        Element next = doc.getElementById("god-next");
+        setHidden(prev, !scroll);
+        setHidden(next, !scroll);
+        toggleClass(prev, "wb-edge", gridOffset == 0);
+        toggleClass(next, "wb-edge", gridOffset + gridColumns >= ToolGridScroll.columnCount(count));
+    }
+
+    /** 面板自动收回时仍保留目标、费用和结果。 */
+    private static void refreshReceipt() {
+        Element receipt = doc.getElementById("realm-receipt");
+        long now = Util.getMillis();
+        String feedback = playerEnabled ? PlayerTools.feedback() : "";
+        if (!lastFeedback.equals(feedback)) {
+            lastFeedback = feedback;
+            feedbackUntil = now + 5000;
+        }
+        boolean aiming = playerEnabled && PlayerTools.targeting();
+        String value = aiming || now < feedbackUntil ? feedback : "";
+        if (value.isBlank() && now < rebindUntil) value = HudText.tr("worldbox.realm.rebind");
+        boolean hidden = value.isBlank() || !godActions || isInventoryOverlay(Minecraft.getInstance());
+        setHidden(receipt, hidden);
+        if (hidden) return;
+        int split = value.indexOf('\n');
+        setText(doc.getElementById("realm-target"), split < 0 ? value : value.substring(0, split));
+        Element cost = doc.getElementById("realm-cost");
+        setHidden(cost, split < 0);
+        toggleClass(cost, "wb-preview-cost", split >= 0 && PlayerTools.showingCosts());
+        if (split >= 0) setText(cost, value.substring(split + 1));
+        Size viewport = doc.getViewportSize();
+        double width = Math.min(split < 0 && value.length() <= 18 ? 296 : 400, viewport.width() - 16);
+        setStyle(receipt, "width", Math.round(width) + "px");
+        double bottom = fullPanel() ? 34 : 48;
+        if (lastPlaced != null && fullPanel() && dockProgress > 0.0) {
+            bottom = Math.max(bottom, viewport.height() - lastPlaced.y() - GodDock.dockShift(dockProgress, lastPlaced.h(), dockBottom()) + 5);
+        }
+        var card = SelectionPanel.rootBox();
+        double left = (viewport.width() - width) / 2;
+        if (card != null && card.y + card.height > viewport.height() - bottom - 66
+                && card.y < viewport.height() - bottom && left < card.x + card.width && left + width > card.x) {
+            if (card.x >= width + 14) left = card.x - width - 6;
+            else if (viewport.width() - card.x - card.width >= width + 14) left = card.x + card.width + 6;
+            else bottom = viewport.height() - card.y + 6;
+        }
+        Box chat = llmPanelBox();
+        if (chat != null && left < chat.right() && left + width > chat.x()
+                && viewport.height() - bottom > chat.y() && viewport.height() - bottom - 54 < chat.bottom()) {
+            bottom = viewport.height() - chat.y() + 6;
+        }
+        setStyle(receipt, "left", Math.round(left) + "px");
+        setStyle(receipt, "bottom", Math.round(Math.min(viewport.height() - 74, bottom)) + "px");
+    }
+
     private static Tray tray = Tray.POWERS;
     /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
     private static String placementKey = "";
@@ -312,7 +412,7 @@ public final class GodPanel {
         if (player != playerEnabled) {
             cancelToolDrag();
             playerTab = player;
-            allTools = false;
+            gridOffset = 0;
             if (!player) PlayerTools.cancel();
         }
         playerEnabled = player;
@@ -337,6 +437,7 @@ public final class GodPanel {
             if (attached && doc != null && doc.isActive()) {
                 setHidden(doc.getElementById("god"), true);
                 setHidden(doc.getElementById("god-strip"), true);
+                setHidden(doc.getElementById("realm-receipt"), true);
                 setHidden(doc.getElementById("god-tip"), true);
                 setHidden(doc.getElementById("god-aim"), true);
                 BOXES.clear();
@@ -384,6 +485,7 @@ public final class GodPanel {
         GodActionKind kind = GodActionKind.fromHtmlId(cell);
         String tool = from >= 0 && from < slotIds.size() ? slotIds.get(from)
                 : isPlayerTool(cell) ? cell : kind == null ? "" : kind.id();
+        if (GodAim.isControl(kind)) return false;
         if (tool.isEmpty()) return begin && from >= 0;
         if (from < 0 && !usable(tool)) return false;
         if (!begin) return press == null && belt != null && !beltReadFailed;
@@ -519,6 +621,7 @@ public final class GodPanel {
         }
         String id = shownSlot(index);
         if (!attached || press != null || !usable(id)) return false;
+        if (exitObservationOnly) { runControl(GodActionKind.VIEW_GOD_OFF); return true; }
         if (isPlayerTool(id)) return choosePlayer(id);
         GodActionKind selected = GodActionKind.fromId(id);
         if (selected == null) {
@@ -553,7 +656,6 @@ public final class GodPanel {
         message = "";
         messageOk = true;
         tray = Tray.POWERS;
-        if (!source.equals("panel")) allTools = false;
         boolean changed = result == GodSelection.Result.CHANGED;
         boolean groupSwitch = kind.group() != activeGroup;
         if (groupSwitch) {
@@ -683,8 +785,8 @@ public final class GodPanel {
         Box shared = llm == null ? null : Box.intersection(self, llm);
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
         return String.format(Locale.ROOT,
-                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 语言=%s 视角段=%s 快捷栏格=%s 选中格=%d 选中能力=%s 背包面板=%s 悬停=%s 文案=[%s]",
-                rect.x, rect.y, rect.width, rect.height, activeGroup.name(),
+                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 语言=%s 视角段=%s 快捷栏格=%s 选中格=%d 选中能力=%s 背包面板=%s 悬停=%s 王国工具=%s 文案=[%s]",
+                rect.x, rect.y, rect.width, rect.height, playerTab ? "PLAYER" : activeGroup.name(),
                 message.isEmpty() ? "-" : message,
                 viewportWidth, viewportHeight, boxText(band, 'd'), boxText(llm, 'd'),
                 shared == null ? 0 : 1, HudText.language(), near ? "NEAR" : "OVERVIEW",
@@ -692,7 +794,7 @@ public final class GodPanel {
                 near ? slotOf(GodSelection.selected()) : cellIndexOf(GodSelection.selected()),
                 GodSelection.selected().isEmpty() ? "-" : GodSelection.selected(),
                 inventoryPanelShown ? "开" : "关", hoverLabel(),
-                labelTexts());
+                PlayerTools.activeId().isEmpty() ? "none" : PlayerTools.activeId(), labelTexts());
     }
 
     private static String boxText(Box box, char digits) {
@@ -715,7 +817,9 @@ public final class GodPanel {
      */
     private static String labelTexts() {
         StringBuilder out = new StringBuilder();
+        if (playerEnabled) appendLabel(out, doc.getElementById("god-cat-player"));
         for (GodActionKind.Group group : GodActionKind.Group.values()) {
+            if (doc.getElementById("god-cat-" + group.htmlSuffix()) == null) continue;
             appendLabel(out, doc.getElementById("god-cat-" + group.htmlSuffix()));
         }
         out.append(" | ");
@@ -878,7 +982,9 @@ public final class GodPanel {
         inventoryPanelShown = false;
         NAME_BAR.clear();
         tray = Tray.POWERS;
-        allTools = false;
+        gridOffset = 0;
+        lastFeedback = "";
+        feedbackUntil = rebindUntil = 0;
         collapsed = false;
         GodAim.clear();
         probeTicks = 0;
@@ -968,6 +1074,7 @@ public final class GodPanel {
         }
         // 悬停名与名字条都排在最后：它们要读刚算好的命中框与落点
         refreshHover(full && godActions && press == null);
+        refreshReceipt();
         if (!GodAim.active() || !godActions || Minecraft.getInstance().screen != null) {
             setHidden(doc.getElementById("god-aim"), true);
         }
@@ -1002,8 +1109,9 @@ public final class GodPanel {
         boolean powers = expanded && tray == Tray.POWERS;
         setHidden(doc.getElementById("god-tools"), !expanded);
         setHidden(doc.getElementById("god-expand"), !tools || !collapsed);
-        setHidden(doc.getElementById("god-main"), !powers);
-        setHidden(doc.getElementById("god-bar"), !godActions || full && collapsed);
+        setHidden(doc.getElementById("god-main"), !powers || exitObservationOnly);
+        setHidden(doc.getElementById("god-observing"), !exitObservationOnly);
+        setHidden(doc.getElementById("god-bar"), !godActions || full && (collapsed || exitObservationOnly));
         setHidden(doc.getElementById("god-settings"), godActions && (!expanded || powers));
         setHidden(doc.getElementById("god-settings-layers"), godActions && tray != Tray.MAP);
         setHidden(doc.getElementById("god-settings-toggles"), godActions && tray != Tray.SETTINGS);
@@ -1013,20 +1121,13 @@ public final class GodPanel {
             Size viewport = doc.getViewportSize();
             Box chat = llmPanelBox();
             double space = viewport.width() - (chat == null ? 0 : chat.right() + GodPanelLayout.GAP);
-            boolean roomy = expanded && space >= 638 && viewport.height() >= 380;
+            boolean roomy = expanded && !exitObservationOnly && space >= 510 && viewport.height() >= 320;
             boolean narrow = expanded && viewport.width() < 388;
+            gridColumns = narrow ? ToolGridScroll.NARROW_COLUMNS : roomy ? 5 : ToolGridScroll.WIDE_COLUMNS;
             toggleClass(root, "wb-god-roomy", roomy);
             toggleClass(root, "wb-god-narrow", narrow);
             toggleClass(root, "wb-god-collapsed", tools && collapsed);
             toggleClass(root, "wb-god-display", !godActions);
-            toggleClass(root, "wb-god-all", allTools);
-            setHidden(doc.getElementById("god-count"), !roomy);
-            if (roomy) {
-                var mode = godTools(Minecraft.getInstance(), SimClientState.snapshot());
-                int count = playerTab ? PlayerTools.ids().size()
-                        : (int) java.util.Arrays.stream(GodActionKind.values()).filter(mode::allows).count();
-                setText(doc.getElementById("god-count"), HudText.tr("worldbox.god.tools.count", count));
-            }
         }
         setLayerSelected("god-map-toggle", tray == Tray.MAP);
         setLayerSelected("god-settings-toggle", tray == Tray.SETTINGS);
@@ -1121,15 +1222,21 @@ public final class GodPanel {
                 sent.radius(), sent.amount());
     }
 
+    private static Box stripPlacement(int width, int height) {
+        var card = SelectionPanel.rootBox();
+        return GodDock.avoidCard(GodDock.stripBox(lastPlaced, width, height),
+                card == null ? null : new Box(card.x, card.y, card.width, card.height), width);
+    }
+
     /** 和点击共用外框，防止鼠标放在工具上时仍在下方画地图落点。 */
     static boolean covers(double x, double y) {
         x = AuiHud.toLayout(x);
         y = AuiHud.toLayout(y);
         if (!attached || doc == null || !doc.isActive()) return false;
-        if (GodDock.overPanel(x, y, lastPlaced, dockEnabled ? dockProgress : 1.0)) return true;
+        if (GodDock.overPanel(x, y, lastPlaced, dockEnabled ? dockProgress : 1.0, dockBottom())) return true;
         if (!dockEnabled || lastPlaced == null || !GodDock.stripVisible(true, dockProgress)) return false;
         Size size = doc.getViewportSize();
-        return size != null && GodDock.inside(GodDock.stripBox(lastPlaced,
+        return size != null && GodDock.inside(stripPlacement(
                 (int) Math.round(size.width()), (int) Math.round(size.height())), x, y);
     }
 
@@ -1253,6 +1360,7 @@ public final class GodPanel {
                     || kind != null && !GodSelection.available(kind, citySelected)));
             Element icon = doc.getElementById("god-slot-ico-" + i);
             setHidden(icon, id.isEmpty());
+            setHidden(doc.getElementById("god-key-" + i), !id.isEmpty());
             if (!id.isEmpty()) setAttr(icon, "src", "/worldbox/icons/" + iconOf(id) + ".png");
         }
     }
@@ -1278,13 +1386,20 @@ public final class GodPanel {
         }
     }
 
+    private static GodActionKind viewCommand() {
+        Minecraft client = Minecraft.getInstance();
+        var kind = client.player != null && client.player.isSpectator() ? GodActionKind.VIEW_GOD_OFF : GodActionKind.VIEW_GOD_ON;
+        return actionAllowed(client, SimClientState.snapshot(), kind) ? kind : null;
+    }
+
     private static boolean inGrid(GodActionKind kind) {
-        if (exitObservationOnly) return kind == GodActionKind.VIEW_GOD_OFF;
-        return canUsePowers && !playerTab && (allTools || kind.group() == activeGroup)
+        if (kind.group() == GodActionKind.Group.VIEW) return false;
+        return canUsePowers && !playerTab && kind.group() == activeGroup && activeGroup != GodActionKind.Group.CIV
                 && actionAllowed(Minecraft.getInstance(), SimClientState.snapshot(), kind);
     }
 
     private static void toggleClass(Element el, String name, boolean on) {
+        if (el == null || el.getClassList().contains(name) == on) return;
         if (on) el.getClassList().add(name);
         else el.getClassList().remove(name);
     }
@@ -1297,7 +1412,7 @@ public final class GodPanel {
     private static boolean brushVisible() {
         if (!canUsePowers || playerTab) return false;
         GodActionKind held = heldTool();
-        return held == null ? !allTools && activeGroup == GodActionKind.Group.TERRAIN : GodStroke.terrain(held);
+        return held == null ? activeGroup == GodActionKind.Group.TERRAIN : GodStroke.terrain(held);
     }
 
     /** 台面只解释实际生效的参数。天罚显示服务端半径，不能误用地形笔刷。 */
@@ -1309,15 +1424,16 @@ public final class GodPanel {
         setHidden(doc.getElementById(BRUSH_CUSTOM_ID), !brush);
         setHidden(doc.getElementById("god-brush-amount"), !step);
         setHidden(doc.getElementById("god-notes"), brush);
-        if (playerTab) {
-            String active = PlayerTools.activeId();
-            setText(doc.getElementById("god-desk-title"), active.isEmpty() ? HudText.tr("worldbox.realm.desk.title") : playerToolName(active));
-            setText(doc.getElementById("god-effect"), active.isEmpty() ? HudText.tr("worldbox.realm.desk.target") : PlayerTools.status());
-            setText(doc.getElementById("god-range"), HudText.tr("worldbox.realm.desk.order"));
-            setText(doc.getElementById("god-gesture"), HudText.tr("worldbox.realm.desk.drag"));
-            setHidden(doc.getElementById("god-release"), true);
-            return;
+        boolean disasters = !playerTab && activeGroup == GodActionKind.Group.DISASTER;
+        toggleClass(doc.getElementById("god"), "wb-disasters", disasters);
+        setHidden(doc.getElementById("god-desk"), playerTab || disasters);
+        if (disasters) {
+            for (DisasterKind hazard : List.of(DisasterKind.FIRE, DisasterKind.PLAGUE, DisasterKind.QUAKE)) {
+                setText(doc.getElementById("god-impact-" + hazard.name().toLowerCase(Locale.ROOT)),
+                        HudText.tr("worldbox.god.tools.impact", DisasterService.defaultRadius(hazard)));
+            }
         }
+        if (playerTab || disasters) return;
         String title = kind == null ? HudText.tr(brush ? "worldbox.god.tools.terrain" : "worldbox.god.tools.ready")
                 : HudText.tr("worldbox.god.tools.active", HudText.tr("worldbox.god.action." + kindKey(kind.id())));
         setText(doc.getElementById("god-desk-title"), title);
@@ -1359,22 +1475,15 @@ public final class GodPanel {
         toggleClass(doc.getElementById("god"), "wb-player-tools", playerTab);
         toggleClass(doc.getElementById("god"), "wb-dual-tools", playerEnabled && canUsePowers);
         setHidden(doc.getElementById("god-cat-player"), !playerEnabled);
-        toggleClass(doc.getElementById("god-cat-player"), "wb-god-cat-on", playerTab);
-        setHidden(doc.getElementById("god-cat-all"), !canUsePowers);
-        String active = PlayerTools.activeId();
-        for (String id : PlayerTools.ids()) {
-            Element cell = doc.getElementById(id);
-            setHidden(cell, !playerTab);
-            toggleClass(cell, "wb-god-cell-on", id.equals(active));
-        }
-        toggleClass(doc.getElementById("god-cat-all"), "wb-god-cat-on", allTools);
+        toggleClass(doc.getElementById("god-cat-player"), "wb-god-cat-on", tray == Tray.POWERS && playerTab);
+        refreshGrid();
         for (GodActionKind.Group group : GodActionKind.Group.values()) {
             Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
             if (cat == null) {
                 continue;
             }
-            setHidden(cat, !canUsePowers);
-            if (!playerTab && !allTools && group == activeGroup) {
+            setHidden(cat, !canUsePowers || group == GodActionKind.Group.CIV);
+            if (tray == Tray.POWERS && !playerTab && group == activeGroup) {
                 cat.getClassList().add("wb-god-cat-on");
             } else {
                 cat.getClassList().remove("wb-god-cat-on");
@@ -1385,7 +1494,7 @@ public final class GodPanel {
             if (cell == null) {
                 continue;
             }
-            if (inGrid(kind)) {
+            if (kind.group() == GodActionKind.Group.VIEW ? kind == viewCommand() : inGrid(kind)) {
                 cell.getClassList().remove("wb-hidden");
             } else {
                 cell.getClassList().add("wb-hidden");
@@ -1501,7 +1610,7 @@ public final class GodPanel {
         if (lastPlaced != null && rootRect != null) {
             dx = lastPlaced.x() - rootRect.x;
             boolean dockNow = godActions && full && !isInventoryOverlay(Minecraft.getInstance());
-            double shift = dockNow ? GodDock.dockShift(dockProgress, lastPlaced.h()) : 0.0;
+            double shift = dockNow ? GodDock.dockShift(dockProgress, lastPlaced.h(), dockBottom()) : 0.0;
             dy = lastPlaced.y() + shift - rootRect.y;
         }
         // 子节点在父容器收起时仍可能保留旧矩形，只登记当前页。
@@ -1521,15 +1630,20 @@ public final class GodPanel {
             for (String id : List.of("god-pin", "god-collapse", "god-map-toggle", "god-settings-toggle")) {
                 addBox(id, doc.getElementById(id), dx, dy);
             }
+            var view = viewCommand();
+            if (view != null) addBox(view.htmlId(), doc.getElementById(view.htmlId()), dx, dy);
+            if (playerEnabled) addBox("cat-player", doc.getElementById("god-cat-player"), dx, dy);
+            if (canUsePowers) for (GodActionKind.Group group : GodActionKind.Group.values()) {
+                String key = "cat-" + group.htmlSuffix();
+                addBox(key, doc.getElementById("god-" + key), dx, dy);
+            }
             if (tray != Tray.POWERS) addBox("god-return", doc.getElementById("god-return"), dx, dy);
             else {
-                if (playerEnabled) addBox("cat-player", doc.getElementById("god-cat-player"), dx, dy);
-                if (playerTab) for (String id : PlayerTools.ids()) addBox(id, doc.getElementById(id), dx, dy);
-                if (canUsePowers) for (GodActionKind.Group group : GodActionKind.Group.values()) {
-                    String key = "cat-" + group.htmlSuffix();
-                    addBox(key, doc.getElementById("god-" + key), dx, dy);
+                if (playerTab) {
+                    addBox("god-prev", doc.getElementById("god-prev"), dx, dy);
+                    addBox("god-next", doc.getElementById("god-next"), dx, dy);
+                    for (String id : PlayerTools.ids()) addBox(id, doc.getElementById(id), dx, dy);
                 }
-                if (canUsePowers) addBox("cat-all", doc.getElementById("god-cat-all"), dx, dy);
                 for (GodActionKind kind : GodActionKind.values()) {
                     if (inGrid(kind)) addBox(kind.htmlId(), doc.getElementById(kind.htmlId()), dx, dy);
                 }
@@ -1544,7 +1658,7 @@ public final class GodPanel {
         } else if (godActions && full) {
             addBox("god-expand", doc.getElementById("god-expand"), dx, dy);
         }
-        if (godActions && !(full && collapsed)) {
+        if (godActions && !(full && (collapsed || exitObservationOnly))) {
             for (int i = 0; i < shownSlotCount() && i < GodRecents.SLOTS; i++) {
                 addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
             }
@@ -1564,7 +1678,7 @@ public final class GodPanel {
                 LOGGER.info(line);
             }
         }
-        LOGGER.info("[worldbox] 上帝面板 可见={} 分类={} 根rect={}", visible(), activeGroup.name(),
+        LOGGER.info("[worldbox] 上帝面板 可见={} 分类={} 根rect={}", visible(), playerTab ? "PLAYER" : activeGroup.name(),
                 rectDebug());
     }
 
@@ -1586,6 +1700,10 @@ public final class GodPanel {
             probeTicks--;
         }
         String id = full ? hoveredCellId() : null;
+        for (String tool : PlayerTools.ids()) toggleClass(doc.getElementById(tool), "wb-pointed", tool.equals(id));
+        for (GodActionKind kind : GodActionKind.values()) {
+            toggleClass(doc.getElementById(kind.htmlId()), "wb-pointed", kind.htmlId().equals(id));
+        }
         String name = hoverText(id);
         Box cell = name == null ? null : boxById(id);
         Size viewport = doc.getViewportSize();
@@ -1631,7 +1749,8 @@ public final class GodPanel {
     }
 
     private static String hoverText(String id) {
-        if (isPlayerTool(id)) return playerToolName(id);
+        if (isPlayerTool(id)) return HudText.tr("worldbox.realm.aim." + id.substring(7));
+        if ("god-cell-sculpt-undo".equals(id)) return HudText.tr("worldbox.realm.undo");
         int index = slotIndexOf(id);
         if (index >= 0 && index < shownSlotCount()) {
             String key = shownSlot(index);
@@ -1878,7 +1997,7 @@ public final class GodPanel {
         }
         int vw = (int) Math.round(size.width());
         int vh = (int) Math.round(size.height());
-        Box stripBox = GodDock.stripBox(lastPlaced, vw, vh);
+        Box stripBox = stripPlacement(vw, vh);
         setStyle(strip, "left", String.format(Locale.ROOT, "%.1fpx", stripBox.x()));
         setStyle(strip, "bottom", String.format(Locale.ROOT, "%.1fpx", vh - stripBox.bottom()));
 
@@ -1935,7 +2054,7 @@ public final class GodPanel {
         boolean approachActive = now < dockApproachUntilMs;
         // 收起时只感应底部小条。展开后，整块底板（含设置和按钮间隙）都能保持展开。
         boolean inHot = valid && (GodDock.inHotZone(px, py, stripBox, vh)
-                || GodDock.overPanel(px, py, lastPlaced, dockProgress));
+                || GodDock.overPanel(px, py, lastPlaced, dockProgress, dockBottom()));
         boolean inApproach = approachActive && valid && GodDock.inApproachZone(px, py, stripBox, vh);
         if (dockDismissedHover && valid
                 && !inHot
@@ -2146,6 +2265,16 @@ public final class GodPanel {
     // ---------------------------------------------------------------- 点一下 → 动作包
 
     /** id → 动作。人和脚本走同一条路（真鼠标经 {@link #tap}，注入的 tap 也进 {@link #tap}）。 */
+    private static void runControl(GodActionKind kind) {
+        PlayerTools.clearAim();
+        GodAim.cancel();
+        GodSelection.clear();
+        if (!GodAim.runControl(Minecraft.getInstance(), kind)) {
+            message = HudText.tr("worldbox.realm.close_bag");
+            messageOk = false;
+        }
+    }
+
     private static void activate(String id) {
         if (id == null) {
             return;
@@ -2166,6 +2295,8 @@ public final class GodPanel {
         }
         switch (id) {
             case "god-settings-toggle", "god-map-toggle", "god-return" -> {
+                PlayerTools.clearAim();
+                GodAim.cancel();
                 Tray next = id.equals("god-map-toggle") ? Tray.MAP : Tray.SETTINGS;
                 showTray(id.equals("god-return") || tray == next ? Tray.POWERS : next);
                 return;
@@ -2180,20 +2311,11 @@ public final class GodPanel {
                 if (playerEnabled) {
                     GodAim.cancel();
                     playerTab = true;
-                    allTools = false;
                     showTray(Tray.POWERS);
                 }
                 return;
             }
-            case "cat-all" -> {
-                if (canUsePowers) {
-                    PlayerTools.cancel();
-                    playerTab = false;
-                    allTools = true;
-                    showTray(Tray.POWERS);
-                }
-                return;
-            }
+            case "god-prev", "god-next" -> { shiftGrid(id.equals("god-prev") ? 1 : -1); return; }
         }
         // 「重看教程」是个动作不是状态位：点一下就把服务端档上的已广播标记清掉，
         // 下一次进世界会再念一次引导。服务端回一句确认，这里不本地改状态。
@@ -2219,7 +2341,7 @@ public final class GodPanel {
         }
         if (isPlayerTool(id)) { choosePlayer(id); return; }
         if (GodActionKind.VIEW_GOD_OFF.htmlId().equals(id) && exitObservationOnly) {
-            selectKind(GodActionKind.VIEW_GOD_OFF, "panel", -1);
+            runControl(GodActionKind.VIEW_GOD_OFF);
             return;
         }
         if (!canUsePowers) return;
@@ -2229,7 +2351,6 @@ public final class GodPanel {
             GodActionKind.Group group = GodActionKind.Group.valueOf(
                     id.substring("cat-".length()).toUpperCase(Locale.ROOT));
             if (group != activeGroup) GodAim.cancel();
-            allTools = false;
             activeGroup = group;
             showTray(Tray.POWERS);
             return;
@@ -2267,6 +2388,7 @@ public final class GodPanel {
         if (kind == null) {
             return;
         }
+        if (GodAim.isControl(kind)) { runControl(kind); return; }
         // Item 299：选中能力进入瞄准态，左键才落点（右键取消）——不再一按就执行。
         // Item 363：点能力格 = 改「当前选中的能力」，详细面板 / 快捷栏 / 背包面板三处一起亮
         selectKind(kind, id.startsWith("god-slot-") ? "slot" : "panel",

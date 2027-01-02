@@ -15,6 +15,7 @@ import com.yumo233.worldbox.sim.ResidentJob;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.AABB;
 
@@ -247,9 +248,39 @@ public final class FoodOrder {
         return dispatchFish(level, sim, city, area, true);
     }
 
+    /** 用与实际派工相同的居民筛选和陆路检查勘察捕鱼。 */
+    public static FishingShore.Site inspectFishing(ServerLevel level, SimControl sim, City city, CivicArea area,
+                                                  BlockPos selectedWater) {
+        if (!canFish(sim, city) || hunting(sim, city)) return null;
+        try {
+            return findFish(level, sim, city, area, selectedWater).site();
+        } catch (IllegalArgumentException unavailable) {
+            return null;
+        }
+    }
+
+    public static CivicWork.Result fishAtConfirmed(ServerLevel level, SimControl sim, City city, CivicArea area,
+                                                   BlockPos selectedWater, FishingShore.Site approved) {
+        if (!canFish(sim, city) || hunting(sim, city)) return CivicWork.Result.blocked("本城当前无法派人捕鱼。");
+        try {
+            var trip = findFish(level, sim, city, area, selectedWater);
+            if (!trip.site().equals(approved)) return CivicWork.Result.blocked("鱼群或下水点已变，请重新勘察。");
+            return CivicWork.Result.accepted(sendFisher(level, sim, city, trip, true));
+        } catch (IllegalArgumentException unavailable) {
+            return CivicWork.Result.blocked(unavailable.getMessage());
+        }
+    }
+
     private static String dispatchFish(ServerLevel level, SimControl sim, City city, CivicArea area, boolean ordered) {
         if (!canFish(sim, city)) throw new IllegalArgumentException("选一座有居民、没有迁居的城市才能派人捕鱼。");
         if (hunting(sim, city)) return "本城已有猎人在行动或回城，未重复派人。";
+        return sendFisher(level, sim, city, findFish(level, sim, city, area, null), ordered);
+    }
+
+    private record FishDispatch(Resident worker, AbstractResident body, FishingShore.Site site,
+                                double x, double y, double z) {}
+
+    private static FishDispatch findFish(ServerLevel level, SimControl sim, City city, CivicArea area, BlockPos selectedWater) {
         var terrain = new HuntTerrain(level, sim, city);
         var workers = sim.residentsOf(city.id).stream()
                 .filter(r -> FarHunt.available(sim, city, r) && !busyHunter(sim, r.id))
@@ -267,25 +298,28 @@ public final class FoodOrder {
             var start = terrain.footing(x, y, z);
             if (start == null) continue;
             if (++attempts > 4) break;
-            var site = FishingShore.find(level, sim, city, start, area);
+            var site = FishingShore.find(level, sim, city, start, area, selectedWater);
             if (site == null) continue;
-            var bank = site.bank();
-            var water = site.shallows();
-            var order = new FishingOrder(city.id, city.polityId, person.id, site.fish(),
-                    bank.getX(), bank.getY(), bank.getZ(), water.getX(), water.getY(), water.getZ(),
-                    HuntReturn.returnClock(level, sim) + FarHunt.TIMEOUT, ordered, x,
-                    Double.isFinite(y) ? y : start.getY(), z, 0);
-            sim.civic().putFishingOrder(order);
-            if (ordered) sim.civic().manage(city).stopHunt = false;
-            if (body != null) body.clearSimDestination();
-            recent.remove(city);
-            fishingResults.remove(city);
-            HuntReturn.clearReport(city);
-            FarHunt.clearReport(city);
-            return fishingStatus(order);
+            return new FishDispatch(person, body, site, x, Double.isFinite(y) ? y : start.getY(), z);
         }
         throw new IllegalArgumentException(attempts == 0 ? "暂时没有能安全出发的猎人。"
                 : "没找到能靠近活鱼的浅水岸线。请换一段河岸或等鱼群靠近。");
+    }
+
+    private static String sendFisher(ServerLevel level, SimControl sim, City city, FishDispatch trip, boolean ordered) {
+        var bank = trip.site().bank();
+        var water = trip.site().shallows();
+        var order = new FishingOrder(city.id, city.polityId, trip.worker().id, trip.site().fish(),
+                bank.getX(), bank.getY(), bank.getZ(), water.getX(), water.getY(), water.getZ(),
+                HuntReturn.returnClock(level, sim) + FarHunt.TIMEOUT, ordered, trip.x(), trip.y(), trip.z(), 0);
+        sim.civic().putFishingOrder(order);
+        if (ordered) sim.civic().manage(city).stopHunt = false;
+        if (trip.body() != null) trip.body().clearSimDestination();
+        recent.remove(city);
+        fishingResults.remove(city);
+        HuntReturn.clearReport(city);
+        FarHunt.clearReport(city);
+        return fishingStatus(order);
     }
 
     private static String fishingStatus(FishingOrder order) {

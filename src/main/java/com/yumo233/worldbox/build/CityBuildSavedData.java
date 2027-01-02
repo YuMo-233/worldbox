@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -29,7 +30,15 @@ public final class CityBuildSavedData extends SavedData {
     /** 一座城的快照：地形高度网格 + 被改坐标及原方块。 */
     public record CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
                                long[] positions, int[] originals, int[] placed,
-                               int wood, int stone, long collectionDay, int paidStages, int housingModes) {
+                               int wood, int stone, long collectionDay, int paidStages, int housingModes,
+                               List<CityLayout.FarmSlot> fixedFarms) {
+        public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
+                            long[] positions, int[] originals, int[] placed,
+                            int wood, int stone, long collectionDay, int paidStages, int housingModes) {
+            this(cityId, originX, originZ, half, heights, positions, originals, placed, wood, stone,
+                    collectionDay, paidStages, housingModes, List.of());
+        }
+
         public CitySnapshot(int cityId, int originX, int originZ, int half, int[] heights,
                             long[] positions, int[] originals) {
             this(cityId, originX, originZ, half, heights, positions, originals, new int[0],
@@ -68,7 +77,7 @@ public final class CityBuildSavedData extends SavedData {
         stored.setDirty();
     }
 
-    private static CityBuildSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
+    static CityBuildSavedData load(CompoundTag tag, HolderLookup.Provider registries) {
         CityBuildSavedData data = new CityBuildSavedData();
         ListTag list = tag.getList("cities", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
@@ -88,9 +97,25 @@ public final class CityBuildSavedData extends SavedData {
             int stone = c.contains("stone", Tag.TAG_INT) ? Math.max(0, c.getInt("stone")) : -1;
             long day = c.contains("collectionDay", Tag.TAG_LONG) ? c.getLong("collectionDay") : Long.MIN_VALUE;
             data.cities.put(cityId, new CitySnapshot(cityId, originX, originZ, half, heights, positions, originals,
-                    placed, wood, stone, day, c.getInt("paidStages"), c.getInt("housingModes")));
+                    placed, wood, stone, day, c.getInt("paidStages"), c.getInt("housingModes"), readFixedFarms(c)));
         }
         return data;
+    }
+
+    private static List<CityLayout.FarmSlot> readFixedFarms(CompoundTag city) {
+        ListTag fields = city.getList("fixedFarms", Tag.TAG_COMPOUND);
+        List<CityLayout.FarmSlot> result = new ArrayList<>(fields.size());
+        for (int i = 0; i < fields.size(); i++) {
+            CompoundTag field = fields.getCompound(i);
+            int index = field.getInt("index");
+            int width = field.getInt("width");
+            int depth = field.getInt("depth");
+            if (index < -3 || index >= 0 || width < 3 || width > 16 || depth < 4 || depth > 16
+                    || !field.contains("water", Tag.TAG_LONG)) continue;
+            result.add(new CityLayout.FarmSlot(index, field.getInt("minX"), field.getInt("minZ"),
+                    width, depth, field.getInt("cropY"), BlockPos.of(field.getLong("water"))));
+        }
+        return List.copyOf(result);
     }
 
     @Override
@@ -112,6 +137,21 @@ public final class CityBuildSavedData extends SavedData {
                 c.putInt("stone", snap.stone());
                 c.putLong("collectionDay", snap.collectionDay());
                 c.putInt("paidStages", snap.paidStages());
+            }
+            if (!snap.fixedFarms().isEmpty()) {
+                ListTag fields = new ListTag();
+                for (CityLayout.FarmSlot site : snap.fixedFarms()) {
+                    CompoundTag field = new CompoundTag();
+                    field.putInt("index", site.index());
+                    field.putInt("minX", site.minX());
+                    field.putInt("minZ", site.minZ());
+                    field.putInt("width", site.width());
+                    field.putInt("depth", site.depth());
+                    field.putInt("cropY", site.cropY());
+                    field.putLong("water", site.waterSource().asLong());
+                    fields.add(field);
+                }
+                c.put("fixedFarms", fields);
             }
             list.add(c);
         }

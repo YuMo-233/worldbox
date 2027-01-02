@@ -104,6 +104,7 @@ public final class HudResources {
     private static final List<String> ICON_NAMES = List.of(
             "player-food", "player-gather", "player-expand", "player-hunt",
             "player-war", "player-work", "player-research", "player-mine",
+            "player-field", "player-attack", "player-wood", "player-ore",
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
             "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
             "grip", "caret-down", "caret-up",
@@ -264,7 +265,8 @@ public final class HudResources {
     // 保持样式顺序，避免每次开面板重复读取外部文件。
     static String styledPage(String file) throws IOException {
         String page = requiredText(file);
-        for (String css : List.of("hud.css", "ending.css")) {
+        for (String css : UI_FILES) {
+            if (!css.endsWith(".css")) continue;
             String link = "<link rel=\"stylesheet\" href=\"" + css + "\">";
             if (page.contains(link)) page = page.replace(link, "<style>\n" + requiredText(css) + "\n</style>");
         }

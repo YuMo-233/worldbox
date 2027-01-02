@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -48,6 +49,10 @@ public final class FishingShore {
     private FishingShore() {}
 
     public static Site find(ServerLevel level, SimControl sim, City city, BlockPos start, CivicArea area) {
+        return find(level, sim, city, start, area, null);
+    }
+
+    static Site find(ServerLevel level, SimControl sim, City city, BlockPos start, CivicArea area, BlockPos selectedWater) {
         if (start == null) return null;
         CivicArea searchArea = area == null ? CivicArea.near(city) : area;
         int radius = HarvestSite.SEARCH_RADIUS;
@@ -67,6 +72,14 @@ public final class FishingShore {
         Predicate<BlockPos> onLand = pos -> Math.abs(pos.getX() - city.x) <= radius + 1
                 && Math.abs(pos.getZ() - city.z) <= radius + 1 && legal.test(pos) && dryStand(terrain, pos);
         if (!onLand.test(start)) return null;
+        Set<BlockPos> connectedWater = new HashSet<>();
+        if (selectedWater != null) {
+            if (!inSearch.test(selectedWater) || !openWater(terrain, selectedWater)) return null;
+            visitWater(terrain, selectedWater, inSearch, pos -> {
+                connectedWater.add(pos);
+                return false;
+            });
+        }
 
         var reserved = new HashSet<UUID>();
         for (var order : sim.civic().fishingOrders()) reserved.add(order.fish());
@@ -82,7 +95,10 @@ public final class FishingShore {
 
         Map<BlockPos, Site> shores = new HashMap<>();
         var natural = new NaturalBank(terrain, sim, city);
-        for (AbstractFish candidate : fish) collectShore(terrain, candidate, inSearch, natural, shores);
+        for (AbstractFish candidate : fish) {
+            collectShore(terrain, candidate, inSearch, natural, shores,
+                    selectedWater == null ? pos -> true : connectedWater::contains);
+        }
         if (shores.containsKey(start)) return shores.get(start);
         BlockPos nearest = shores.keySet().stream().min(Comparator.comparingDouble((BlockPos pos) -> start.distSqr(pos))
                 .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getY).thenComparingInt(BlockPos::getZ))
@@ -93,10 +109,10 @@ public final class FishingShore {
     }
 
     private static void collectShore(BlockGetter terrain, AbstractFish fish, Predicate<BlockPos> allowed,
-                                     NaturalBank natural, Map<BlockPos, Site> shores) {
+                                     NaturalBank natural, Map<BlockPos, Site> shores, Predicate<BlockPos> selectedWater) {
         visitWater(terrain, fish.blockPosition(), allowed, water -> {
             Vec3 feet = Vec3.atBottomCenterOf(water);
-            if (fish.distanceToSqr(feet) <= REACH_SQUARED && shallow(terrain, water, allowed)
+            if (selectedWater.test(water) && fish.distanceToSqr(feet) <= REACH_SQUARED && shallow(terrain, water, allowed)
                     && clearLine(terrain, feet.add(0, 1.5, 0), fish.getBoundingBox().getCenter())) {
                 collectBanks(terrain, fish.getUUID(), water, allowed, natural, shores);
             }

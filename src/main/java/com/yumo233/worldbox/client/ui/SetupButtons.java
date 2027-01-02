@@ -23,6 +23,7 @@ public final class SetupButtons {
 
     /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
     public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
+    public static final String AI_WAR_TOGGLE = "apply-aiWar";
 
     /** 默认游戏模式的两个按钮 id（item 364，挂在简单档 {@code card-gameMode} 上）：旁观者 / 创造。 */
     public static final List<String> GAME_MODE_IDS = List.of("gameMode-spectator", "gameMode-creative");
@@ -48,6 +49,7 @@ public final class SetupButtons {
         ids.addAll(List.of(ADVANCED_TOGGLE, START_MAP, CONTINUE, AI_LESS, AI_MORE));
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
+        ids.add(AI_WAR_TOGGLE);
         ids.addAll(GAME_MODE_IDS);
         ids.addAll(AUTO_DISASTER_IDS);
         ids.add(GOD_TOOLS_TOGGLE);

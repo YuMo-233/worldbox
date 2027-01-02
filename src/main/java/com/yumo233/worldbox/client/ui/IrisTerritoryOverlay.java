@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.IrisCompat;
+import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -46,7 +47,7 @@ public final class IrisTerritoryOverlay {
         NeoForge.EVENT_BUS.register(IrisTerritoryOverlay.class);
     }
 
-    /** 光影正在使用、领土开关已开且当前处于沙盘时接管绘制。 */
+    /** 光影正在使用、光影领土路径已开启且当前处于沙盘时接管绘制。 */
     public static boolean active() {
         if (!IrisCompat.active() || !Config.IRIS_TERRITORY_SCREEN_SPACE.get()) {
             return false;
@@ -61,11 +62,11 @@ public final class IrisTerritoryOverlay {
             return;
         }
         if (!active()) {
-            release();
+            releaseBuffer();
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
+        if (snapshot == null || snapshot.cities().isEmpty()) {
             release();
             return;
         }
@@ -74,16 +75,25 @@ public final class IrisTerritoryOverlay {
             return;
         }
 
-        TerritoryClaim claim = TerritoryOverlayRenderer.claimFor(snapshot, MapLayerColors.current(snapshot));
+        Vec3 camera = event.getCamera().getPosition();
         boolean overview = ViewState.get().progress() >= 0.5F;
-        FarGeometry geometry = overview ? claim.artGeometry() : claim.outlineGeometry();
-        if (geometry.quadCount() == 0) {
+        TerritoryClaim claim = null;
+        if (snapshot.territory()) {
+            claim = TerritoryOverlayRenderer.claimFor(snapshot, MapLayerColors.current(snapshot));
+            FarGeometry geometry = overview ? claim.artGeometry() : claim.outlineGeometry();
+            if (geometry.quadCount() > 0) {
+                float opacity = overview ? 1.0F : TerritoryOverlayRenderer.lineOpacity(minecraft, camera.y);
+                uploadIfNeeded(geometry, overview, opacity);
+            } else {
+                releaseBuffer();
+            }
+        } else {
             releaseBuffer();
+        }
+        MeshUploader.MeshHandle highlight = TerritoryOverlayRenderer.highlightedMesh(snapshot, claim);
+        if (buffer == null && highlight == null) {
             return;
         }
-        Vec3 camera = event.getCamera().getPosition();
-        float opacity = overview ? 1.0F : TerritoryOverlayRenderer.lineOpacity(minecraft, camera.y);
-        uploadIfNeeded(geometry, overview, opacity);
 
         // 世界已结束，手部和 GUI 还没清深度。事件的相机和矩阵与主目标属于同一轮绘制。
         minecraft.getMainRenderTarget().bindWrite(true);
@@ -92,19 +102,26 @@ public final class IrisTerritoryOverlay {
         TERRITORY.setupRenderState();
         try {
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            buffer.bind();
-            buffer.drawWithShader(modelView, event.getProjectionMatrix(), RenderSystem.getShader());
+            if (buffer != null) {
+                buffer.bind();
+                buffer.drawWithShader(modelView, event.getProjectionMatrix(), RenderSystem.getShader());
+            }
+            if (highlight != null) {
+                VertexBuffer highlightBuffer = highlight.vertexBuffer();
+                highlightBuffer.bind();
+                highlightBuffer.drawWithShader(modelView, event.getProjectionMatrix(), RenderSystem.getShader());
+            }
         } finally {
             VertexBuffer.unbind();
             TERRITORY.clearRenderState();
         }
 
         long now = System.currentTimeMillis();
-        if (now - lastLogAt >= 1000L) {
+        if (buffer != null && now - lastLogAt >= 1000L) {
             lastLogAt = now;
             // screen=true 是既有取证脚本匹配的功能开关标记。
             WorldBoxMod.LOGGER.info("[iris-territory] screen=true mode={} quads={} depth=world",
-                    overview ? "fill+border" : "border", geometry.quadCount());
+                    overview ? "fill+border" : "border", uploadedGeometry.quadCount());
         }
     }
 

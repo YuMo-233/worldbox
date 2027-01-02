@@ -2,7 +2,7 @@ package com.yumo233.worldbox.client.ui;
 
 import com.yumo233.worldbox.god.GodActionKind;
 
-/** 一次按住的释放节奏。首次落点立即释放，后续每次只采当前格，不补发积压的位置。 */
+/** 一次按住的释放节奏。只有笔刷能在这次按住期间重复释放。 */
 final class GodStroke {
     private GodActionKind kind;
     private boolean applied;
@@ -16,8 +16,11 @@ final class GodStroke {
     }
 
     static boolean usesPoint(GodActionKind kind) {
-        return terrain(kind) || kind == GodActionKind.SETTLE
-                || (kind != null && kind.group() == GodActionKind.Group.DISASTER);
+        return brush(kind) || kind == GodActionKind.SETTLE;
+    }
+
+    static boolean brush(GodActionKind kind) {
+        return terrain(kind) || (kind != null && kind.group() == GodActionKind.Group.DISASTER);
     }
 
     void begin(GodActionKind kind) {
@@ -34,7 +37,7 @@ final class GodStroke {
     }
 
     boolean ready(long now, int radius) {
-        return active() && (!applied || (usesPoint(kind) && now - lastAt >= intervalMs(radius)));
+        return active() && (!applied || (brush(kind) && now - lastAt >= intervalMs(radius)));
     }
 
     boolean applyAt(int x, int z, long now, int radius) {
@@ -62,7 +65,6 @@ final class GodStroke {
             return 100L + (long) radius * radius / 32L;
         }
         return switch (kind) {
-            case SETTLE -> 750L;
             case DISASTER_FIRE -> 250L;
             case DISASTER_PLAGUE, DISASTER_QUAKE -> 500L;
             default -> 0L;
@@ -74,7 +76,7 @@ final class GodStroke {
             return Math.max(1, radius / 4);
         }
         return switch (kind) {
-            case SETTLE, DISASTER_PLAGUE -> 24;
+            case DISASTER_PLAGUE -> 24;
             case DISASTER_QUAKE -> 8;
             default -> 3;
         };

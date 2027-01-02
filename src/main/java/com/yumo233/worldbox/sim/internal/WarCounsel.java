@@ -117,6 +117,16 @@ public final class WarCounsel {
         return new SimControl.MailResult(result.ok(), result.message());
     }
 
+    /** 玩家在地图上主动宣战。owner 由服务端按当前玩家身份确定。 */
+    public static SimControl.MailResult declareFromMap(SimControl ctl, int owner, int target) {
+        SandboxSim sim = (SandboxSim) ctl;
+        if (!sim.isPlayerPolity(owner)) {
+            return new SimControl.MailResult(false, "只有玩家王国可以从地图宣战。");
+        }
+        var result = sim.diplomacy().executeMapDeclaration(sim, owner, target);
+        return new SimControl.MailResult(result.ok(), result.message());
+    }
+
     /** 仅供服务端已核销的军师确认单执行。仍按现时外交关系核验。 */
     public static SimControl.MailResult executeApprovedOrder(SimControl ctl, int from, int to, MailType type) {
         var result = execute((SandboxSim) ctl, from, to, type);

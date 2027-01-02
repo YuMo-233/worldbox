@@ -33,6 +33,8 @@ public final class SelectionPanel {
     private static int lastKind = Integer.MIN_VALUE;
     private static int lastSelectedId = Integer.MIN_VALUE;
     private static long lastSelection;
+    private static final CityActions CITY_ACTIONS = new CityActions();
+    private static CityActions.Page cityPage;
 
     // ---- Item 411：主次分层（常态默认收起核心 ≤5 行 + 可点「+N」展开；展开态只在会话内记） ----
     /** 会话内的展开记忆：{@code false} = 默认收起（核心 ≤5 行），{@code true} = 点过「+N」展开过。 */
@@ -118,6 +120,8 @@ public final class SelectionPanel {
         generation = -1L;
         lastCard = null;
         anchor = null;
+        CITY_ACTIONS.reset();
+        cityPage = null;
     }
 
     private static boolean ensureDocument() {
@@ -157,6 +161,9 @@ public final class SelectionPanel {
             lastCard = null;
         }
         applyLabels();
+        var selectedCity = kind == SimSnapshot.SELECT_CITY ? snapshot.city(id) : null;
+        cityPage = CITY_ACTIONS.update(selectedCity);
+        renderCityActions();
         boolean strategic = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
         if (kind != lastKind || id != lastSelectedId || lastSelection != SimClientState.selectionRevision()) {
             lastSelection = SimClientState.selectionRevision();
@@ -176,12 +183,13 @@ public final class SelectionPanel {
             return;
         }
         if (lastCard != null) renderCard(null);
+        setText(doc, "sel-title", selectedCity == null ? tr("worldbox.panel.title") : selectedCity.name());
 
         boolean geometryChanged = kind != lastKind;
         lastSelectedId = id;
         StringBuilder key = new StringBuilder().append(kind).append(':').append(id);
         if (kind == SimSnapshot.SELECT_CITY) {
-            SimSnapshot.CityInfo city = snapshot.city(id);
+            SimSnapshot.CityInfo city = selectedCity;
             key.append('|').append(city == null ? -1 : city.population())
                     .append('|').append(city == null ? -1 : city.food())
                     .append('|').append(city == null ? -1 : city.troops())
@@ -483,6 +491,45 @@ public final class SelectionPanel {
         }
     }
 
+    private static void renderCityActions() {
+        var container = doc.getElementById("city-actions");
+        if (container == null) return;
+        setHidden(container, cityPage == null);
+        if (cityPage == null) return;
+        setText(doc, "city-task", cityPage.text());
+        setAttribute(doc.getElementById("city-task"), "title", cityPage.detail());
+        for (int i = 0; i < CityActions.PAGE_SIZE; i++) {
+            String id = "city-action-" + i;
+            var node = doc.getElementById(id);
+            if (node == null) continue;
+            boolean present = i < cityPage.actions().size();
+            setHidden(node, !present);
+            if (!present) continue;
+            var action = cityPage.actions().get(i);
+            setText(doc, id, action.label());
+            setAttribute(node, "title", action.detail());
+            setAttribute(node, "aria-disabled", Boolean.toString(cityPage.pending() || !action.enabled()));
+        }
+        var next = doc.getElementById("city-next");
+        if (next != null) {
+            setHidden(next, cityPage.next().isEmpty());
+            setText(doc, "city-next", cityPage.next());
+        }
+    }
+
+    private static void setHidden(Element element, boolean hidden) {
+        var classes = element.getClassList();
+        if (hidden == classes.contains("wb-hidden")) return;
+        if (hidden) classes.add("wb-hidden");
+        else classes.remove("wb-hidden");
+    }
+
+    private static void setAttribute(Element element, String attribute, String value) {
+        if (element != null && !value.equals(element.getAttribute(attribute))) {
+            element.setAttribute(attribute, value);
+        }
+    }
+
     // ------------------------------------------------------------------
     // 面板滚动（item 258：四行决策指标落在折线以下，只能滚出来）
     // ------------------------------------------------------------------
@@ -751,6 +798,7 @@ public final class SelectionPanel {
         if (minecraft != null && minecraft.screen != null) {
             return false;
         }
+        if (handleCityActionClick(guiX, guiY)) return true;
         String id = foldBadgeId();
         if (id == null) {
             return false;
@@ -765,6 +813,47 @@ public final class SelectionPanel {
         foldExpanded = !foldExpanded;
         resetDetailScroll();
         AuiHud.refreshFold();
+        return true;
+    }
+
+    private static boolean handleCityActionClick(double guiX, double guiY) {
+        if (cityPage == null || !hit(rootBox(), guiX, guiY) || !cityControlHit("city-actions", guiX, guiY)) {
+            return false;
+        }
+        var snapshot = SimClientState.snapshot();
+        var city = snapshot != null && SimClientState.selectedKind() == SimSnapshot.SELECT_CITY
+                ? snapshot.city(SimClientState.selectedId()) : null;
+        if (!CITY_ACTIONS.appliesTo(city)) return true;
+        if (!cityPage.next().isEmpty() && cityControlHit("city-next", guiX, guiY)) {
+            CITY_ACTIONS.nextPage();
+            cityPage = CITY_ACTIONS.update(city);
+            renderCityActions();
+            return true;
+        }
+        for (int i = 0; i < cityPage.actions().size(); i++) {
+            if (!cityControlHit("city-action-" + i, guiX, guiY)) continue;
+            var action = cityPage.actions().get(i);
+            if (!cityPage.pending() && action.enabled()) {
+                CITY_ACTIONS.submit(action);
+                cityPage = CITY_ACTIONS.update(city);
+                renderCityActions();
+            }
+            return true;
+        }
+        return true;
+    }
+
+    private static boolean cityControlHit(String id, double guiX, double guiY) {
+        var element = doc.getElementById(id);
+        if (element == null || element.getClassList().contains("wb-hidden")
+                || !hit(element.getBoundingClientRect(), guiX, guiY)) return false;
+        for (var parent = element.getParentNode(); parent instanceof Element ancestor;
+                parent = ancestor.getParentNode()) {
+            if (ancestor.getClassList().contains("wb-hidden")) return false;
+            if ("sel-details".equals(ancestor.getAttribute("id"))) {
+                return hit(ancestor.getBoundingClientRect(), guiX, guiY);
+            }
+        }
         return true;
     }
 

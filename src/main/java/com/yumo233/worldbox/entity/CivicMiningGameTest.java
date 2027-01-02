@@ -42,6 +42,75 @@ public final class CivicMiningGameTest {
     private static final long SEED = 44620261210L;
     private static final int WALK_TICKS = 600;
 
+    @GameTest(template = "empty", batch = "trial_mine_selection", timeoutTicks = 160)
+    public static void civic_mining_does_not_fall_back_to_neighboring_ore(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var previous = SandboxParams.get();
+        var previousLevel = SandboxLevels.level(server);
+        long previousSeed = previousLevel == null ? 0L : previousLevel.getSeed();
+        try {
+            SandboxParams.set(new SandboxParams(SIZE));
+            var rebuilt = SandboxLevels.rebuild(server, SEED);
+            helper.assertTrue(rebuilt.ok(), rebuilt.message());
+            var level = SandboxLevels.level(server);
+            BlockPos ore = findOre(level);
+            BlockPos neighbor = HarvestSite.oreFootprint(level, ore.getX() >> 4, ore.getZ() >> 4).stream()
+                    .map(site -> new BlockPos(site.x(), site.y(), site.z()))
+                    .filter(site -> !site.equals(ore) && level.getBlockState(site).is(Blocks.IRON_ORE))
+                    .findFirst().orElseThrow();
+            prepareMiningFace(level, ore, neighbor);
+            prepareMiningFace(level, neighbor, ore);
+            var sim = SimHost.startEmpty(server);
+            sim.setTrialFrontier(true);
+            BlockPos home = ore.west(14);
+            int owner = sim.foundPolity("矿区测试国", 0xff336699);
+            var city = sim.city(sim.foundCityForce(owner, home.getX(), home.getZ(), 20, "矿边城"));
+            var point = new CivicArea("POINT", ore.getX(), ore.getZ(), ore.getX(), ore.getZ());
+            var area = new CivicArea("AREA", ore.getX(), ore.getZ(), ore.getX(), ore.getZ());
+            var expected = new CivicHarvest.Target(ore.getX(), ore.getY(), ore.getZ(), "IRON");
+            helper.assertTrue(expected.equals(CivicHarvest.inspect(level, sim, city, Kind.ORE, point))
+                            && expected.equals(CivicHarvest.inspect(level, sim, city, Kind.ORE, area)),
+                    "点选和单格选区应指向范围内的实际矿格");
+
+            level.setBlockAndUpdate(ore, Blocks.STONE.defaultBlockState());
+            var neighborPoint = new CivicArea("POINT", neighbor.getX(), neighbor.getZ(), neighbor.getX(), neighbor.getZ());
+            var expectedNeighbor = new CivicHarvest.Target(neighbor.getX(), neighbor.getY(), neighbor.getZ(), "IRON");
+            helper.assertTrue(expectedNeighbor.equals(CivicHarvest.inspect(level, sim, city, Kind.ORE, neighborPoint)),
+                    "同一矿脉的另一格应仍可单独采掘");
+            helper.assertTrue(CivicHarvest.inspect(level, sim, city, Kind.ORE, point) == null
+                            && CivicHarvest.inspect(level, sim, city, Kind.ORE, area) == null,
+                    "所选格耗尽后，点选和框选都不能改挖范围外的矿格");
+
+            var job = new CivicJob();
+            job.id = -1;
+            job.cityId = city.id;
+            job.owner = owner;
+            job.kind = Kind.ORE;
+            job.area = neighborPoint;
+            helper.assertTrue(CivicHarvest.locate(level, sim, city, job), "应能建立相邻矿格的动工对照");
+            job.locked = true;
+            job.area = point;
+            helper.assertTrue(CivicHarvest.take(level, sim, city, job) == 0
+                            && level.getBlockState(neighbor).is(Blocks.IRON_ORE) && job.sourceBlocks.length == 0,
+                    "动工复核应拒绝已锁定但超出原范围的矿格");
+        } finally {
+            SimHost.reset(server);
+            SandboxParams.set(previous);
+            SandboxLevels.rebuild(server, previousSeed);
+        }
+        helper.succeed();
+    }
+
+    private static void prepareMiningFace(ServerLevel level, BlockPos ore, BlockPos neighbor) {
+        int awayX = Integer.compare(ore.getX(), neighbor.getX());
+        int awayZ = awayX == 0 ? Integer.compare(ore.getZ(), neighbor.getZ()) : 0;
+        BlockPos floor = ore.offset(awayX, 0, awayZ);
+        level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(floor.above(), Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(floor.above(2), Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(ore.above(), Blocks.AIR.defaultBlockState());
+    }
+
     @GameTest(template = "empty", batch = "trial_mine", timeoutTicks = 160)
     public static void civic_mining_exact_site_returns_once(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
@@ -192,7 +261,8 @@ public final class CivicMiningGameTest {
                 "到场劳动后应采下标点处的一份真矿石。" + CivicWork.describe(job));
         CivicWork.tick(level, sim);
         var depot = new BlockPos(job.footX, job.footY, job.footZ);
-        helper.assertTrue(depot.equals(departure), "工单应选出城内炉火旁的交货脚位。" + CivicWork.describe(job));
+        helper.assertTrue(depot.equals(departure), "工单应选出城内炉火旁的交货脚位。炉边=" + departure
+                + " 实际=" + depot + " 居民=" + worker.blockPosition() + " " + CivicWork.describe(job));
         double returnDistance = horizontalDistance(worker, depot);
         for (int tick = 0; tick < WALK_TICKS && returnDistance - horizontalDistance(worker, depot) < 2; tick++) {
             assertInTransit(helper, sim, city, job, stock);

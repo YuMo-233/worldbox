@@ -45,7 +45,7 @@ public final class CivicHarvest {
 
     private CivicHarvest() {}
 
-    public record Target(int x, int z, String item) {}
+    public record Target(int x, int y, int z, String item) {}
 
     /** 使用临时工单查实物和落脚处，无须登记工单或改变现场。 */
     public static Target inspect(ServerLevel level, SimControl sim, City city, CivicJob.Kind kind, CivicArea area) {
@@ -62,7 +62,7 @@ public final class CivicHarvest {
         }
         boolean found = kind == CivicJob.Kind.FARM ? CivicFarms.locate(level, sim, city, probe)
                 : locate(level, sim, city, probe);
-        return found ? new Target(probe.x, probe.z, kind == CivicJob.Kind.FARM ? "GRAIN" : probe.item) : null;
+        return found ? new Target(probe.x, probe.y, probe.z, kind == CivicJob.Kind.FARM ? "GRAIN" : probe.item) : null;
     }
 
     static boolean locate(ServerLevel level, SimControl sim, City city, CivicJob job) {
@@ -232,9 +232,8 @@ public final class CivicHarvest {
             for (int cx = bounds.minX() >> 4; cx <= bounds.maxX() >> 4; cx++) {
                 for (int cz = bounds.minZ() >> 4; cz <= bounds.maxZ() >> 4; cz++) {
                     var vein = HarvestSite.oreFootprint(level, cx, cz);
-                    if (pointed && vein.stream().noneMatch(this::inArea)) continue;
                     for (Position pos : vein) {
-                        if (pointed || inArea(pos)) candidates.add(new BlockPos(pos.x(), pos.y(), pos.z()));
+                        if (inArea(pos)) candidates.add(new BlockPos(pos.x(), pos.y(), pos.z()));
                     }
                 }
             }
@@ -281,6 +280,7 @@ public final class CivicHarvest {
                         && (loose && !job.automatic || safeStoneArea(pos))
                         ? new Source(pos, "STONE", List.of(pos), null) : null;
             }
+            if (!area.contains(pos.getX(), pos.getZ())) return null;
             BlockState state = HarvestSite.state(level, pos);
             if (!HarvestSite.mineable(survey, pos, state)) return null;
             String item = state.is(Blocks.COAL_ORE) ? "COAL" : state.is(Blocks.IRON_ORE) ? "IRON" : "DIAMOND";
@@ -288,7 +288,6 @@ public final class CivicHarvest {
             if (job.locked && job.item != null && !job.item.isBlank() && !job.item.equals(item)) return null;
             var vein = HarvestSite.oreFootprint(level, pos.getX() >> 4, pos.getZ() >> 4);
             if (vein.stream().noneMatch(block -> block.x() == pos.getX() && block.y() == pos.getY() && block.z() == pos.getZ())) return null;
-            if (!(pointed ? vein.stream().anyMatch(this::inArea) : area.contains(pos.getX(), pos.getZ()))) return null;
             for (Position block : vein) {
                 if (foreignArmyAt(block.x(), block.z())) return null;
             }

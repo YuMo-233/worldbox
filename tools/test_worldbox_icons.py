@@ -87,13 +87,16 @@ class WorldboxIcons(unittest.TestCase):
             for src in re.findall(r'src="/worldbox/icons/([^"]+)"', text(path)):
                 self.assertIn(src, [name + ".png" for name in icons], path)
         god = text(PAGES / "god.html")
-        player = text(JAVA / "client/ui/PlayerTools.java")
-        tools = re.findall(r'^[ ]{8}[A-Z_]+\("([a-z]+)",', player, re.M)
-        self.assertGreaterEqual(len(tools), 8)
-        self.assertCountEqual(("player-" + k for k in tools), (n for n in icons if n.startswith("player-")))
+        tools = ["food", "gather", "field", "mine", "wood", "expand", "research", "declare", "attack", "ore"]
+        self.assertEqual(tools, re.findall(r'id="player\.([a-z]+)"', god))
+        source = text(JAVA / "client/ui/PlayerTools.java")
+        self.assertEqual(tools, re.findall(r'^        [A-Z_]+\("([a-z]+)",', source, re.M))
+        self.assertCountEqual({"player-" + ("war" if k == "declare" else k) for k in tools}
+                              | {"player-work", "player-hunt"}, [n for n in icons if n.startswith("player-")])
         for key in tools:
             entry = god.split(f'id="player.{key}"', 1)[1].split("</div>", 1)[0]
-            self.assertIn(f'src="/worldbox/icons/player-{key}.png"', entry)
+            icon = "war" if key == "declare" else key
+            self.assertIn(f'src="/worldbox/icons/player-{icon}.png"', entry)
         kinds = text(JAVA / "god/GodActionKind.java")
         actions = re.findall(r'^\s*([A-Z_]+)\("[^"]+", Group\.', kinds, re.M)
         wanted = {"god-" + action.lower().replace("_", "-") for action in actions}

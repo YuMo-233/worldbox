@@ -241,13 +241,11 @@ public class GameSetupScreen extends ApricityScreen {
             send(GameSetupActionPayload.ofRule(preset.fieldKey(), preset.value()));
             return true;
         }
-        // AI 宣战卡（item 303）：两个开关按钮直接下发同一条规则字段。
-        if ("aiWar-on".equals(id)) {
-            send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "true"));
-            return true;
-        }
-        if ("aiWar-off".equals(id)) {
-            send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "false"));
+        boolean toggleAiWar = SetupButtons.AI_WAR_TOGGLE.equals(id);
+        if (toggleAiWar || SetupButtons.AI_WAR_IDS.contains(id)) {
+            if (state == null || !state.canControl()) return false;
+            boolean enabled = toggleAiWar ? !state.aiCanDeclareWarOnPlayer() : "aiWar-on".equals(id);
+            send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", Boolean.toString(enabled)));
             return true;
         }
         // 默认游戏模式卡（item 364）：两个按钮直接下发同一条规则字段；游玩中玩家自己切模式不拦。
@@ -483,6 +481,7 @@ public class GameSetupScreen extends ApricityScreen {
         setHintText("ui-msg", messageText(state));
         paintCards(state);
         paintDurationCard(state);
+        paintAiWar(state);
         paintDisasterCard(state);
         paintRuleLines(state);
         paintInputs(state, state.canControl());
@@ -619,14 +618,7 @@ public class GameSetupScreen extends ApricityScreen {
         }
         setDetailText("duration", total);
         setText("duration-now", now);
-        // AI 宣战卡（item 303）：明细显示当前开关，两个按钮按当前值高亮；可点性与别的卡一样看 canControl。
-        // AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，所以正文一律由客户端下发。
-        boolean aiWarOn = state.aiCanDeclareWarOnPlayer();
-        setDetailText("aiWar", HudText.tr(
-                aiWarOn ? "worldbox.hud.setup.ai_war.state.on" : "worldbox.hud.setup.ai_war.state.off"));
         boolean can = state.canControl();
-        setPresetStyle("aiWar-on", can, aiWarOn);
-        setPresetStyle("aiWar-off", can, !aiWarOn);
         // 默认游戏模式卡（item 364）：明细显示当前选择，两个按钮按当前值高亮；旧存档没有字段时按旁观者。
         boolean creative = "creative".equalsIgnoreCase(fieldValue(state.fields(), "defaultGameMode"));
         setDetailText("gameMode", HudText.tr(creative
@@ -639,6 +631,17 @@ public class GameSetupScreen extends ApricityScreen {
             lastDurationNow = now;
             LOGGER.info("[worldbox] 时长卡 总={} 剩={}", total, now);
         }
+    }
+
+    private void paintAiWar(GameUiStatePayload state) {
+        boolean enabled = state.aiCanDeclareWarOnPlayer();
+        boolean canControl = state.canControl();
+        String status = HudText.tr(enabled ? "worldbox.hud.setup.ai_war.state.on" : "worldbox.hud.setup.ai_war.state.off");
+        setDetailText("aiWar", status);
+        setText("value-aiWar", status);
+        setPresetStyle("aiWar-on", canControl, enabled);
+        setPresetStyle("aiWar-off", canControl, !enabled);
+        setEnabled(SetupButtons.AI_WAR_TOGGLE, canControl, "wb-btn wb-btn-mini");
     }
 
     private void paintRuleLines(GameUiStatePayload state) {

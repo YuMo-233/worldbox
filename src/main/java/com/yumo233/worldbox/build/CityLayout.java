@@ -25,11 +25,12 @@ import net.minecraft.world.level.block.state.properties.DoorHingeSide;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
 
-import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.plan.CityPlanner;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
+import com.yumo233.worldbox.sim.CivicArea;
+import com.yumo233.worldbox.sim.SimRules;
 
 /**
  * 城市建造器（M3）的纯布局：只吃 {@code (seed, cityId, x, z, tier, population, food)} 和一张地形高度表，
@@ -131,6 +132,10 @@ public final class CityLayout {
         return buildRadius(tier) + 1;
     }
 
+    static int extraFarmReach(int tier) {
+        return Math.min(82, wallRadius(tier) + 42);
+    }
+
     public static int wallRingCount(int tier) {
         return SimRules.wallsForTier(clampTier(tier));
     }
@@ -205,6 +210,12 @@ public final class CityLayout {
         boolean contains(int x, int z) {
             return x >= minX && x <= maxX() && z >= minZ && z <= maxZ();
         }
+
+        boolean overlaps(FarmSlot other) {
+            return minX <= other.maxX() && other.minX <= maxX()
+                    && minZ <= other.maxZ() && other.minZ <= maxZ();
+        }
+
         public int maxX() {
             return minX + width - 1;
         }
@@ -292,18 +303,34 @@ public final class CityLayout {
     static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int boardSize,
                      int seaLevel, TerrainHeight terrain, int extraFields, List<FarmSlot> previous,
                      Predicate<FarmSlot> allowed, boolean physicalTrial, boolean compactHomes) {
+        return plan(seed, cityId, cityX, cityZ, tier, population, boardSize, seaLevel, terrain, extraFields,
+                previous, allowed, physicalTrial, compactHomes, Map.of());
+    }
+
+    static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int boardSize,
+                     int seaLevel, TerrainHeight terrain, int extraFields, List<FarmSlot> previous,
+                     Predicate<FarmSlot> allowed, boolean physicalTrial, boolean compactHomes,
+                     Map<Integer, FarmSlot> fixedFarms) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
                 boardSize, seaLevel, terrain, physicalTrial);
+        builder.fixedFarms = fixedFarms;
         return builder.build(extraFields, previous, allowed, compactHomes);
     }
 
     static FarmSlot nextFarmSite(Plan plan, int boardSize, int seaLevel, TerrainHeight terrain, int index,
                                  Predicate<FarmSlot> allowed) {
+        return nextFarmSite(plan, boardSize, seaLevel, terrain, index, null, allowed);
+    }
+
+    static FarmSlot nextFarmSite(Plan plan, int boardSize, int seaLevel, TerrainHeight terrain, int index,
+                                 CivicArea area, Predicate<FarmSlot> allowed) {
         var layout = plan.cityPlan();
         var builder = new Builder(layout.seed(), layout.cityId(), layout.cityX(), layout.cityZ(), layout.tier(),
                 layout.population(), boardSize, seaLevel, terrain);
         builder.farmSlots.addAll(plan.farmSlots());
-        return builder.findExtraFarm(index, occupiedColumns(plan.blocks()), allowed);
+        Set<Long> occupied = occupiedColumns(plan.blocks());
+        return area == null ? builder.findExtraFarm(index, occupied, allowed)
+                : builder.findSelectedFarm(index, occupied, area, allowed);
     }
 
     private static Set<Long> occupiedColumns(Map<Long, BlockState> blocks) {
@@ -403,6 +430,8 @@ public final class CityLayout {
         final List<WallRing> rings = new ArrayList<>();
         final List<Annex> annexes = new ArrayList<>();
         final List<FarmSlot> farmSlots = new ArrayList<>();
+        Map<Integer, FarmSlot> fixedFarms = Map.of();
+        final Set<Long> reservedFarmColumns = new HashSet<>();
         final Set<Long> houseCells = new HashSet<>();
         final Set<Long> doorApproaches = new HashSet<>();
         final Set<Long> farmPassage = new HashSet<>();
@@ -455,12 +484,21 @@ public final class CityLayout {
 
         private void planStreets(int houseCapacity) {
             cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population, houseCapacity, plannerSpec(tier),
-                    terrain::groundY, field -> farmSite(field) != null);
+                    terrain::groundY, field -> {
+                        var site = farmSite(field);
+                        return site != null && fixedFarms.values().stream().noneMatch(site::overlaps);
+                    });
             for (CityPlan.FarmZone field : cityPlan.farms()) farmSlots.add(farmSite(field));
         }
 
         Plan build(int extraFields, List<FarmSlot> previous, Predicate<FarmSlot> allowed, boolean compactHomes) {
             int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
+            for (FarmSlot field : fixedFarms.values()) {
+                for (int x = field.minX(); x <= field.maxX(); x++) {
+                    for (int z = field.minZ(); z <= field.maxZ(); z++) reservedFarmColumns.add(columnKey(x, z));
+                }
+                reservedFarmColumns.add(columnKey(field.waterSource().getX(), field.waterSource().getZ()));
+            }
             // 规划按 HOUSE_CAP 填满，人口只决定多摆前几栋。
             planStreets(CityPlots.HOUSE_CAP[tier]);
             buildCenter(false);
@@ -642,7 +680,8 @@ public final class CityLayout {
                 state = COBBLESTONE;
             }
             long key = BlockPos.asLong(x, y, z);
-            if (stage != Stage.FARM && farmPassage.contains(key)) return;
+            if (stage != Stage.FARM && (farmPassage.contains(key)
+                    || reservedFarmColumns.contains(columnKey(x, z)))) return;
             blocks.put(key, state);
             placements.put(key, new Placement(stage, structure, groundwork || state.isAir() || stage == Stage.PLATFORM));
         }
@@ -995,7 +1034,8 @@ public final class CityLayout {
             // 任何一格被占了就整块放弃，绝不「挪一挪接着盖」。
             for (int z = minZ; z < minZ + size; z++) {
                 for (int x = minX; x < minX + size; x++) {
-                    if (!inBoard(x, z) || houseCells.contains(BlockPos.asLong(x, 0, z))) {
+                    if (!inBoard(x, z) || reservedFarmColumns.contains(columnKey(x, z))
+                            || houseCells.contains(BlockPos.asLong(x, 0, z))) {
                         return;
                     }
                 }
@@ -1541,13 +1581,19 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 农田
 
+        private static final int EXTRA_FARM_WIDTH = 13;
+        private static final int EXTRA_FARM_DEPTH = 7;
+
         private void buildExtraFarms(int count, List<FarmSlot> previous, Predicate<FarmSlot> allowed) {
             Set<Long> occupied = occupiedColumns(blocks);
             stage = Stage.FARM;
             for (int index = 1; index <= count; index++) {
-                FarmSlot field = previousFarm(index, occupied, previous, allowed);
-                if (field == null) field = findExtraFarm(index, occupied, allowed);
-                if (field == null) break;
+                FarmSlot field = fixedFarms.get(-index);
+                if (field == null) {
+                    field = previousFarm(index, occupied, previous, allowed);
+                    if (field == null) field = findExtraFarm(index, occupied, allowed);
+                    if (field == null) continue;
+                }
                 farmSlots.add(field);
                 if (physicalTrial) reserveFarmLane(field);
                 buildFarm(field);
@@ -1566,10 +1612,10 @@ public final class CityLayout {
         }
 
         private FarmSlot findExtraFarm(int index, Set<Long> occupied, Predicate<FarmSlot> allowed) {
-            int width = 13;
-            int depth = 7;
+            int width = EXTRA_FARM_WIDTH;
+            int depth = EXTRA_FARM_DEPTH;
             int start = wallRadius(1) + 8;
-            int limit = Math.min(82, wallRadius(tier) + 42);
+            int limit = extraFarmReach(tier);
             for (int radius = start; radius <= limit; radius += 2) {
                 for (int along = -radius; along <= radius; along += 2) {
                     FarmSlot site = extraFarmAt(index, cx + along, cz - radius, width, depth, occupied, allowed);
@@ -1580,6 +1626,23 @@ public final class CityLayout {
                     if (site != null) return site;
                     site = extraFarmAt(index, cx - radius, cz - along, width, depth, occupied, allowed);
                     if (site != null) return site;
+                }
+            }
+            return null;
+        }
+
+        private FarmSlot findSelectedFarm(int index, Set<Long> occupied, CivicArea area, Predicate<FarmSlot> allowed) {
+            int limit = extraFarmReach(tier);
+            int marginX = area.point() ? 0 : EXTRA_FARM_WIDTH / 2;
+            int marginZ = area.point() ? 0 : EXTRA_FARM_DEPTH / 2;
+            int minX = Math.max(cx - limit, area.x0() + marginX);
+            int maxX = Math.min(cx + limit, area.x1() - marginX);
+            int minZ = Math.max(cz - limit, area.z0() + marginZ);
+            int maxZ = Math.min(cz + limit, area.z1() - marginZ);
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int x = minX; x <= maxX; x++) {
+                    FarmSlot field = extraFarmAt(index, x, z, EXTRA_FARM_WIDTH, EXTRA_FARM_DEPTH, occupied, allowed);
+                    if (field != null) return field;
                 }
             }
             return null;
@@ -1632,6 +1695,7 @@ public final class CityLayout {
         }
 
         private boolean isFarmColumn(int x, int z) {
+            if (reservedFarmColumns.contains(columnKey(x, z))) return true;
             for (FarmSlot field : farmSlots) {
                 if (field.contains(x, z) || field.waterSource().getX() == x && field.waterSource().getZ() == z) {
                     return true;

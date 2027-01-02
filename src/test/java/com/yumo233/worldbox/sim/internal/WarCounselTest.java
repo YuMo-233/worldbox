@@ -44,6 +44,82 @@ class WarCounselTest {
     }
 
     @Test
+    void mapDeclarationStartsPreparationWithoutCreatingAnApproval() {
+        Scene scene = scene(true);
+        var sim = scene.sim();
+        int prepDays = 6;
+        sim.diplomacy().setWarPrepDays(prepDays);
+        int renown = sim.polity(scene.from()).renown;
+
+        var result = WarCounsel.declareFromMap(sim, scene.from(), scene.to());
+        assertTrue(result.ok(), result.message());
+        assertEquals(Stance.TENSION, scene.stance());
+        assertEquals(sim.day() + prepDays, sim.diplomacy().warStartDay(scene.from(), scene.to()));
+        assertEquals(renown, sim.polity(scene.from()).renown);
+        assertTrue(sim.realmDecisions().questions(scene.from()).isEmpty());
+        assertFalse(WarCounsel.declareFromMap(sim, scene.from(), scene.to()).ok());
+        var outbox = sim.outbox(scene.from());
+        assertEquals(1, outbox.size());
+        assertEquals(MailType.DECLARE_WAR, outbox.getFirst().type);
+        assertEquals(MailStatus.ACCEPTED, outbox.getFirst().status);
+    }
+
+    @Test
+    void mapDeclarationLeavesPendingDiplomaticApprovalToItsOwnPath() {
+        Scene scene = scene(true);
+        var sim = scene.sim();
+        assertTrue(sim.sendMail(scene.from(), scene.to(), MailType.DECLARE_WAR, "").ok());
+        assertEquals(Stance.PEACE, scene.stance());
+        RealmQuestion pending = question(scene);
+
+        assertTrue(WarCounsel.declareFromMap(sim, scene.from(), scene.to()).ok());
+        assertEquals(pending, question(scene));
+        assertEquals(RealmQuestion.Status.CHANGED, reply(scene, pending, scene.from(), true).status());
+        assertEquals(Stance.TENSION, scene.stance());
+        assertEquals(1, sim.outbox(scene.from()).size());
+    }
+
+    @Test
+    void mapDeclarationRejectsAnAiOwnerAndHonorsTheTruce() {
+        Scene scene = scene(false);
+        var sim = scene.sim();
+        assertFalse(WarCounsel.declareFromMap(sim, scene.from(), scene.to()).ok());
+        assertEquals(Stance.PEACE, scene.stance());
+
+        sim.bindPlayerPolity("player", scene.from());
+        sim.diplomacy().startTruce(scene.from(), scene.to(), sim.day());
+        sim.setStance(scene.from(), scene.to(), Stance.TRUCE);
+        assertFalse(WarCounsel.declareFromMap(sim, scene.from(), scene.to()).ok());
+        assertEquals(Stance.TRUCE, scene.stance());
+        assertEquals(-1L, sim.diplomacy().warStartDay(scene.from(), scene.to()));
+        assertTrue(sim.outbox(scene.from()).isEmpty());
+    }
+
+    @Test
+    void mapDeclarationHonorsACommonAllianceBeyondTheFirst() {
+        Scene scene = scene(true);
+        var sim = scene.sim();
+        int firstAlly = sim.foundPolity("先盟友", 0xFF00FF00);
+        int secondAlly = sim.foundPolity("后盟友", 0xFF00FFFF);
+        sim.diplomacy().foundAlliance(sim, scene.from(), firstAlly, "先盟");
+        var shared = sim.diplomacy().foundAlliance(sim, scene.to(), secondAlly, "共同盟约");
+        sim.formAlliance(scene.to(), scene.from());
+        assertEquals(Stance.PEACE, scene.stance());
+        assertTrue(shared.has(scene.from()));
+        int renown = sim.polity(scene.from()).renown;
+
+        var result = WarCounsel.declareFromMap(sim, scene.from(), scene.to());
+        assertFalse(result.ok());
+        assertTrue(result.message().contains(shared.name));
+        assertEquals(Stance.PEACE, scene.stance());
+        assertTrue(shared.has(scene.from()));
+        assertTrue(shared.has(scene.to()));
+        assertEquals(renown, sim.polity(scene.from()).renown);
+        assertEquals(-1L, sim.diplomacy().warStartDay(scene.from(), scene.to()));
+        assertTrue(sim.outbox(scene.from()).isEmpty());
+    }
+
+    @Test
     void refusalCoolsDownAndAChangedTargetInvalidatesApproval() {
         Scene player = scene(true);
         player.sim().updateAiDiplomacy();

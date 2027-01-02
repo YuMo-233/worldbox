@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Item 200 上帝面板的判据汇总：**只读场景脚本落下的读数与日志**，不自己拍图、不改判据。
 #
-#   G509 有权限时面板常驻显示：来源=AUI + 四个分类 tab 都有命中框 + 当前分类的能力按钮有命中框
+#   G509 有权限时面板常驻显示，地形、灾害和视角均有命中框，当前分类的能力可点。
 #        + 根矩形四个数都是正数（面板真的排出来了，不是空壳）
 #   G510 （Item 249 起改口径）没权限时只留显示设置栏：来源=AUI（面板不拆）+ 上帝段命中框 0 条
 #        + 显示设置栏 5 条命中框都在 + 面板自报 mode=display 的设置读数
@@ -73,12 +73,12 @@ else
   bad "G509a 有权限时面板不在场（读数为 ${A_READ:-空}）"
 fi
 A_BOXES=$(line_of "A 段命中框：")
-CAT_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*tab \([0-9]*\) 个.*/\1/p')
+CAT_IDS=$(line_of "A 段分类 ID：" | sed 's/.*分类 ID：//')
 CELL_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*按钮 \([0-9]*\) 条.*/\1/p')
-if [ "${CAT_N:-0}" -ge 4 ] 2>/dev/null; then
-  ok "G509b 四个分类 tab 都有命中框（分类 $CAT_N ≥ 4）"
+if [ "$CAT_IDS" = "god-cat-disaster god-cat-terrain" ]; then
+  ok "G509b 地形、灾害分类均有命中框"
 else
-  bad "G509b 分类 tab 命中框不足（实得 ${CAT_N:-空}，期望 ≥ 4）"
+  bad "G509b 世界工具分类不符（实得 ${CAT_IDS:-空}）"
 fi
 if [ "${CELL_N:-0}" -ge 1 ] 2>/dev/null; then
   ok "G509c 当前分类的能力按钮有命中框（能力 $CELL_N ≥ 1）"

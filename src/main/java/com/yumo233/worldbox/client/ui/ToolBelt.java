@@ -17,6 +17,7 @@ final class ToolBelt {
     private final Path path;
     private final Predicate<String> allowed;
     private List<String> slots;
+    private boolean needsRebind;
 
     ToolBelt(Path path, Predicate<String> allowed) {
         this.path = path;
@@ -28,16 +29,37 @@ final class ToolBelt {
         boolean saved = Files.exists(path);
         List<String> source = saved ? Files.readAllLines(path, StandardCharsets.UTF_8) : initial;
         var result = new ArrayList<>(Collections.nCopies(COUNT, ""));
+        boolean removedBinding = false;
         for (int i = 0; i < Math.min(COUNT, source.size()); i++) {
-            String id = source.get(i);
-            if (!id.isBlank() && allowed.test(id) && !result.contains(id)) result.set(i, id);
+            String oldId = source.get(i);
+            if (oldId.isBlank()) continue;
+            String id = migrateId(oldId);
+            if (id.isEmpty() || !allowed.test(id)) {
+                removedBinding = true;
+            } else if (!result.contains(id)) {
+                result.set(i, id);
+            }
         }
-        if (!saved) store(result);
+        if (!saved || !source.equals(result)) store(result);
+        needsRebind = removedBinding;
         return slots = List.copyOf(result);
     }
 
+    /** 本次载入清掉了无法对应到可用工具的旧绑定。 */
+    boolean needsRebind() { return needsRebind; }
+
+    private static String migrateId(String id) {
+        return switch (id) {
+            case "settle", "order.expand" -> "player.expand";
+            case "player.war", "order.attack", "player.work", "player.hunt" -> "";
+            case "sculpt.undo", "view.god_on", "view.god_off" -> "";
+            default -> id;
+        };
+    }
+
     List<String> drop(String tool, int from, int to) throws IOException {
-        if (slots == null || !allowed.test(tool) || tool.isBlank() || from >= COUNT || to >= COUNT) return slots;
+        if (slots == null || tool == null || tool.isBlank() || !tool.equals(migrateId(tool)) || !allowed.test(tool)
+                || from >= COUNT || to >= COUNT) return slots;
         var result = new ArrayList<>(slots);
         if (from >= 0) {
             if (!tool.equals(slots.get(from))) return slots;

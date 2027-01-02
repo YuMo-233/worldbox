@@ -6,8 +6,8 @@
 #        分类确实切过去（rectDebug 分类=DISASTER）+ [god-cells] count=12 行池仍在
 #   G536 能力格命中正常：点「放火」格后有 [god-select] 回执（changed=1）+ 面板选中读数 选中能力=…
 #   G537 选中态描边在：面板 选中格=8（wb-god-cell-on 挂在点过的那格上，rectDebug 自报）
-#   G538 次级层仍可达：点工具行「设置」后，图层三选一 3 条 + 名牌/HUD 开关 2 条 + 笔刷档位
-#        命中框都出来（收进次级层不等于摸不到）
+#   G538 图层、设置和笔刷都可达：地图的王国/同盟/战事图层 3 条，设置的名牌/HUD 开关 2 条，
+#        地形工作台的笔刷档位至少 6 条，均有命中框。
 #   G539 两张全景证据图（默认主视图 / 次级层翻开）都在
 #
 # 编号从 G534 起（写这条时的最大号是 G533）。
@@ -92,12 +92,12 @@ else
   bad "G537 选中态读数不对（选中格=${SEL_COUNT:-空} 选中能力=${SEL_KIND:-空}，面板读数：${PANEL_SEL:-空}）"
 fi
 
-echo "== G538 次级层仍可达 ==" | tee -a "$GATE_RESULT"
+echo "== G538 地图、设置和地形笔刷仍可达 ==" | tee -a "$GATE_RESULT"
 SET_LAYER_N="$(field_of SET_LAYER_N)"
 SET_TOGGLE_N="$(field_of SET_TOGGLE_N)"
 BRUSH_N="$(field_of BRUSH_N)"
 if [ "${SET_LAYER_N:-}" = "3" ]; then
-  ok "G538a 次级层翻开后图层三选一 3 条命中框都在"
+  ok "G538a 地图页的王国、同盟、战事图层均有命中框"
 else
   bad "G538a 图层按钮命中框只有 ${SET_LAYER_N:-空} 条（期望 3）"
 fi
@@ -107,7 +107,7 @@ else
   bad "G538b 开关按钮命中框只有 ${SET_TOGGLE_N:-空} 条（期望 2）"
 fi
 if [ -n "${BRUSH_N:-}" ] && [ "${BRUSH_N}" -ge 6 ] 2>/dev/null; then
-  ok "G538c 笔刷档位命中框 $BRUSH_N 条（≥6，档位行真的收进次级层还能摸到）"
+  ok "G538c 地形工作台的笔刷档位有 $BRUSH_N 条命中框（≥6）"
 else
   bad "G538c 笔刷档位命中框只有 ${BRUSH_N:-空} 条（期望 ≥6）"
 fi

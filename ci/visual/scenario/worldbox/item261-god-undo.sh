@@ -129,7 +129,7 @@ done
 client_log | tail -n +$(( RECT_MARK + 1 )) | grep -a 'RECT doc=' >"$RECT_SNAP" || true
 # 地形那一组不一定默认展开：先点分类 tab 切到「地形」，再重读一遍命中框，
 # 否则读到的是隐藏格（w=0），间距判据会假红。
-SCULPT_CAT=$(grep -aE 'el=wb-god-cat:god-cat-sculpt' "$RECT_SNAP" | head -1)
+SCULPT_CAT=$(grep -aF 'el=wb-god-cat:god-cat-terrain ' "$RECT_SNAP" | head -1)
 if [ -n "${SCULPT_CAT:-}" ]; then
     SCX=$(rect_field "$SCULPT_CAT" x); SCY=$(rect_field "$SCULPT_CAT" y)
     SCW=$(rect_field "$SCULPT_CAT" w); SCH=$(rect_field "$SCULPT_CAT" h)

@@ -169,6 +169,15 @@ public final class ViewCommands {
                 .then(Commands.literal("aim")
                         .then(Commands.literal("status")
                                 .executes(context -> aimStatus(context.getSource())))
+                        .then(Commands.literal("area")
+                                .then(Commands.argument("x0", IntegerArgumentType.integer())
+                                .then(Commands.argument("y0", IntegerArgumentType.integer())
+                                .then(Commands.argument("x1", IntegerArgumentType.integer())
+                                .then(Commands.argument("y1", IntegerArgumentType.integer())
+                                        .executes(ctx -> com.yumo233.worldbox.client.ui.SandboxInputHandler.debugArea(
+                                                IntegerArgumentType.getInteger(ctx, "x0"), IntegerArgumentType.getInteger(ctx, "y0"),
+                                                IntegerArgumentType.getInteger(ctx, "x1"), IntegerArgumentType.getInteger(ctx, "y1")) ? 1 : 0))))))
+
                         .then(Commands.literal("cursor")
                                 .then(Commands.argument("x", IntegerArgumentType.integer())
                                         .then(Commands.argument("y", IntegerArgumentType.integer())

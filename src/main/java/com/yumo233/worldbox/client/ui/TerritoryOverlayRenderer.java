@@ -15,6 +15,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 
 import org.joml.Matrix4f;
 
@@ -25,6 +26,7 @@ import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.pixel.TerritoryArtLayer;
+import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -64,7 +66,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class TerritoryOverlayRenderer {
 
-    private static final MeshUploader UPLOADER = new VanillaMeshUploader();
+    private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
     /** 相机离地超过这么多格 → 自动只画轮廓（最远视图）。 */
     public static final double OUTLINE_DISTANCE = 600.0;
@@ -100,7 +102,13 @@ public final class TerritoryOverlayRenderer {
     private static boolean lastOutline = false;
     private static TerritoryClaim lastClaim;
 
-    /** 光影领土宣称图沿用现有签名和重建间隔，缓存按关卡实例区分。 */
+    /** 临时轮廓由三条路径共用，命中变化时独立于基础领土网格更新。 */
+    private static TerritoryClaim highlightClaim;
+    private static int highlightPolityId;
+    private static int highlightColor;
+    private static MeshUploader.MeshHandle highlightHandle;
+
+    /** 光影和临时轮廓的宣称图沿用现有签名和重建间隔，缓存按关卡实例区分。 */
     private static ClientLevel irisClaimLevel;
     private static VoxelSurface irisClaimSurface;
     private static TerritoryClaim irisClaim;
@@ -117,6 +125,13 @@ public final class TerritoryOverlayRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             release();
+            releaseHighlight();
+            return;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null || snapshot.cities().isEmpty()) {
+            release();
+            releaseHighlight();
             return;
         }
         // 光影领土路径启用时，本阶段由 IrisTerritoryOverlay 提交几何。
@@ -130,26 +145,25 @@ public final class TerritoryOverlayRenderer {
             release();
             return;
         }
-        SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null || !snapshot.territory() || snapshot.cities().isEmpty()) {
-            release();
-            return;
-        }
-
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        // 只画边界线（工单 Item 166 第 8 条）：近景 3D 世界不填色，几何与相机距离无关，签名里不再有画法位。
-        float opacity = lineOpacity(minecraft, cameraPos.y);
 
-        // 图层（Item 218）：这条近景兜底路径只有一层边界线，线色同样跟着图层走。
-        MapLayerColors colors = MapLayerColors.current(snapshot);
-        long signature = signature(snapshot, colors);
-        VoxelSurface surface = FarTerrainClient.renderedSurface();
-        long now = System.currentTimeMillis();
-        if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
-            rebuild(snapshot, signature, colors, surface, now);
+        TerritoryClaim claim = null;
+        if (snapshot.territory()) {
+            // 图层（Item 218）：近景兜底路径的边界线色同样跟着图层走。
+            MapLayerColors colors = MapLayerColors.current(snapshot);
+            long signature = signature(snapshot, colors);
+            VoxelSurface surface = FarTerrainClient.renderedSurface();
+            long now = System.currentTimeMillis();
+            if (BUILD.shouldRebuild(signature, surface, handle != null, now, rebuildIntervalMillis())) {
+                rebuild(snapshot, signature, colors, surface, now);
+            }
+            claim = lastClaim;
+        } else {
+            release();
         }
-        if (handle == null) {
+        MeshUploader.MeshHandle highlight = highlightedMesh(snapshot, claim);
+        if (handle == null && highlight == null) {
             return;
         }
 
@@ -163,13 +177,19 @@ public final class TerritoryOverlayRenderer {
             // 的是地形着色器，领土几何只有 Position + Color，会被它采样成一片平色（看起来像没画）。
             ShaderInstance shader = GameRenderer.getPositionColorShader();
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, opacity);
             // debugQuads 自带的透明状态是 NO_TRANSPARENCY，这里补上混合，alpha 0.30 才看得见地面
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.depthMask(false);
             RenderSystem.disableCull();
-            UPLOADER.draw(handle, modelView, event.getProjectionMatrix(), shader);
+            if (handle != null) {
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, lineOpacity(minecraft, cameraPos.y));
+                UPLOADER.draw(handle, modelView, event.getProjectionMatrix(), shader);
+            }
+            if (highlight != null) {
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                UPLOADER.draw(highlight, modelView, event.getProjectionMatrix(), shader);
+            }
         } finally {
             // Item 193：shaderColor 是全局状态（RenderSystem.shaderColor，默认 {1,1,1,1}），之后画的所有东西
             // 都还会再乘它一遍 —— GUI 的文字、面板、按钮全在 AFTER_LEVEL 之后画，还回去之前整层 GUI
@@ -316,7 +336,50 @@ public final class TerritoryOverlayRenderer {
         return lastQuads;
     }
 
-    /** 给 {@link IrisTerritoryOverlay} 提供当前关卡的宣称图。 */
+    /** 根据当前工具命中返回临时轮廓，基础领土关闭时按同一规则计算宣称图。 */
+    public static MeshUploader.MeshHandle highlightedMesh(SimSnapshot snapshot, TerritoryClaim claim) {
+        int polityId = PlayerTools.highlightedPolity();
+        SimSnapshot.PolityInfo polity = polityId > 0 ? snapshot.polity(polityId) : null;
+        if (polity == null) {
+            releaseHighlight();
+            return null;
+        }
+        if (claim == null) {
+            claim = claimFor(snapshot, MapLayerColors.current(snapshot));
+        }
+        int color = polity.colorArgb();
+        if (claim != highlightClaim || polityId != highlightPolityId || color != highlightColor) {
+            releaseHighlight();
+            FarGeometry geometry = claim.highlightedOutline(polityId, color);
+            if (geometry.quadCount() > 0) {
+                highlightHandle = UPLOADER.upload(geometry.asAnnotation(), false);
+            }
+            highlightClaim = claim;
+            highlightPolityId = polityId;
+            highlightColor = color;
+        }
+        return highlightHandle;
+    }
+
+    private static void releaseHighlight() {
+        if (highlightHandle != null) {
+            UPLOADER.close(highlightHandle);
+            highlightHandle = null;
+        }
+        highlightClaim = null;
+        highlightPolityId = 0;
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) {
+            release();
+            releaseHighlight();
+            clearIrisClaim();
+        }
+    }
+
+    /** 给光影路径和临时轮廓提供当前关卡的宣称图。 */
     public static TerritoryClaim claimFor(SimSnapshot snapshot, MapLayerColors colors) {
         if (snapshot == null) {
             return null;

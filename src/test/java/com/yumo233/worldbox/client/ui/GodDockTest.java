@@ -15,6 +15,18 @@ class GodDockTest {
             new GodPanelLayout.Box(222, VH - 2 - 34, 196, 34);
 
     @Test
+    void collapsedStripMovesToTheFreeSideOfTheCityCard() {
+        var strip = new GodPanelLayout.Box(515, 454, 128, 24);
+        var city = new GodPanelLayout.Box(562, 234, 214, 242);
+        var moved = GodDock.avoidCard(strip, city, 854);
+        assertEquals(city.x() - GodPanelLayout.GAP, moved.right());
+        assertFalse(moved.overlaps(city));
+        assertEquals(strip, GodDock.avoidCard(strip, null, 854));
+        assertEquals(224 + GodPanelLayout.GAP, GodDock.avoidCard(
+                new GodPanelLayout.Box(160, 454, 128, 24), new GodPanelLayout.Box(10, 234, 214, 242), 500).x());
+    }
+
+    @Test
     void openPanelOwnsGapsAndSettingsButNotTheMapAfterSlidingDown() {
         var panel = new GodPanelLayout.Box(61.5, 170, 304, 68);
         var strip = GodDock.stripBox(panel, 427, 240);
@@ -147,6 +159,16 @@ class GodDockTest {
         assertEquals(0.0, GodDock.progressAt(1.0, 0.0, 0.0, GodDock.CLOSE_MS, false), 1e-12);
         assertTrue(GodDock.motionComplete(0, GodDock.OPEN_MS, false));
         assertFalse(GodDock.motionComplete(10, GodDock.OPEN_MS, true));
+    }
+
+    @Test
+    void chatAboveBottomDoesNotLeaveAHiddenToolbarOnTheMap() {
+        var placed = new GodPanelLayout.Box(32, 214, 310, 214);
+        double bottom = 480 - placed.bottom();
+        assertTrue(480 - GodDock.bottomOffset(bottom, 0, placed.h()) - placed.h() >= 480);
+        double top = 480 - GodDock.bottomOffset(bottom, 0.5, placed.h()) - placed.h();
+        assertTrue(GodDock.overPanel(150, top + 1, placed, 0.5, bottom));
+        assertFalse(GodDock.overPanel(150, top - 1, placed, 0.5, bottom));
     }
 
     @Test

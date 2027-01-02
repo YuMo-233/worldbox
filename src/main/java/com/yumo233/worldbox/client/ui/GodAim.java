@@ -30,13 +30,15 @@ import net.minecraft.Util;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * 上帝工具的持用态。选中后，左键按下立即沿光标射线落点。按住可沿地图继续释放，右键放下。
+ * 上帝工具的持用态。笔刷按下起笔，单次工具在左键短按松开时执行，右键短按放下。
  * 放置预览与工具用同一套 {@link ScreenRay} 取点，服务端复核距离、权限和边界。
  */
 public final class GodAim {
 
     private static final int BG_RAISED = OverlayPalette.BG_RAISED;
     private static final int TEXT_PRIMARY = OverlayPalette.TEXT_PRIMARY;
+    private static final String NO_GROUND = "worldbox.god.aim.no_ground";
+    private static final String TOO_FAR = "worldbox.god.aim.too_far";
 
     private static GodActionKind selected;
     private static final GodStroke STROKE = new GodStroke();
@@ -47,7 +49,7 @@ public final class GodAim {
     private static double lastAppliedGuiY;
 
     /** 光标坐标（GUI 逻辑像素）：真鼠标读 {@code mouseHandler}，调试命令注入的优先。 */
-    private static double probeTicks;
+    private static long probeUntil;
     private static double probeX = Double.NaN;
     private static double probeY = Double.NaN;
 
@@ -55,6 +57,7 @@ public final class GodAim {
     private static boolean hasCell;
     private static int cellX;
     private static int cellZ;
+    private static String hintKey = "";
 
     /** 落点最后一次变化时打的行，避免每帧刷屏（判据读的是这一条）。 */
     private static String lastLogKey = "";
@@ -77,6 +80,7 @@ public final class GodAim {
         }
         selected = kind;
         hasCell = false;
+        hintKey = "";
         lastLogKey = "";
     }
 
@@ -85,6 +89,7 @@ public final class GodAim {
         endStroke();
         selected = null;
         hasCell = false;
+        hintKey = "";
         lastLogKey = "";
     }
 
@@ -96,11 +101,16 @@ public final class GodAim {
         return active() ? selected.id() : "";
     }
 
+    /** 当前落点不可用的短原因，有效时为空。 */
+    public static String hint() {
+        return hintKey.isEmpty() ? "" : HudText.tr(hintKey);
+    }
+
     // ------------------------------------------------------------------ 光标
 
-    /** 注入光标位置（GUI 逻辑像素，给云端脚本用），{@code ticks} 以内都算有效。 */
+    /** 注入光标位置（GUI 逻辑像素，调试脚本用），超时自动恢复真鼠标。 */
     public static void setPointer(double guiX, double guiY) {
-        probeTicks = 8.0D;
+        probeUntil = net.minecraft.Util.getMillis() + 8000L;
         probeX = guiX;
         probeY = guiY;
         LOGGER.info("[worldbox] 瞄准 光标注入=({},{})", fmt(guiX), fmt(guiY));
@@ -108,21 +118,23 @@ public final class GodAim {
 
     /** 收掉注入的坐标（回到真鼠标）。 */
     public static void clearPointer() {
-        probeTicks = 0.0D;
+        probeUntil = 0L;
         probeX = Double.NaN;
         probeY = Double.NaN;
     }
 
     /** 真光标（GUI 逻辑像素）：调试注入的有效期间优先，否则读游戏鼠标。 */
-    private static double cursorX(Minecraft minecraft) {
-        if (probeTicks > 0.0D && !Double.isNaN(probeX)) {
+    static boolean pointerInjected() { return net.minecraft.Util.getMillis() < probeUntil; }
+
+    static double cursorX(Minecraft minecraft) {
+        if (pointerInjected() && !Double.isNaN(probeX)) {
             return probeX;
         }
         return mouseGuiX(minecraft);
     }
 
-    private static double cursorY(Minecraft minecraft) {
-        if (probeTicks > 0.0D && !Double.isNaN(probeY)) {
+    static double cursorY(Minecraft minecraft) {
+        if (pointerInjected() && !Double.isNaN(probeY)) {
             return probeY;
         }
         return mouseGuiY(minecraft);
@@ -149,7 +161,9 @@ public final class GodAim {
      * <p>在渲染线程调用：读相机必须跟渲染帧同拍，否则射线会跟屏幕上画的对不上。</p>
      */
     public static void render(GuiGraphics graphics, Minecraft minecraft) {
-        if (!active() || !toolsAvailable(minecraft)) {
+        if (!toolsAvailable(minecraft, selected)) {
+            hasCell = false;
+            hintKey = "";
             GodPanel.aimLabel(null, null);
             return;
         }
@@ -158,10 +172,12 @@ public final class GodAim {
         double gy = cursorY(minecraft);
         if (SandboxInputHandler.godMapCovered(minecraft, gx, gy)) {
             hasCell = false;
+            hintKey = "";
             GodPanel.aimLabel(null, null);
             return;
         }
         int[] hit = pick(camera, gx, gy);
+        hintKey = GodStroke.usesPoint(selected) ? pointProblem(minecraft, hit) : "";
         String key;
         if (hit == null) {
             hasCell = false;
@@ -218,7 +234,9 @@ public final class GodAim {
         int y = (int) Math.round(gy);
         String text = nameOf(actionId());
         Box bounds = new Box(x - 8, y - 8, 16, 16);
-        if (sculpting()) {
+        if (!hintKey.isEmpty()) {
+            text = hint();
+        } else if (sculpting()) {
             int r = GodPanel.brushRadius();
             int step = GodPanel.brushAmount();
             if (hasCell && r > 0) bounds = drawBrush(graphics, camera, r, bounds);
@@ -241,10 +259,10 @@ public final class GodAim {
     public static boolean tap(Minecraft minecraft, double guiX, double guiY, int button) {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             boolean consumed = beginStroke(minecraft, guiX, guiY);
-            endStroke();
+            releaseStroke(minecraft, guiX, guiY, true);
             return consumed;
         }
-        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && active() && toolsAvailable(minecraft)) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && toolsAvailable(minecraft, selected)) {
             cancel();
             return true;
         }
@@ -254,7 +272,7 @@ public final class GodAim {
     /** 地图左键按下。返回是否接管，命中界面或射线落空时仍拦下地图的其他点击。 */
     public static boolean beginStroke(Minecraft minecraft, double guiX, double guiY) {
         endStroke();
-        if (!active() || !toolsAvailable(minecraft)) {
+        if (!toolsAvailable(minecraft, selected)) {
             return false;
         }
         if (SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)) {
@@ -263,7 +281,9 @@ public final class GodAim {
         STROKE.begin(selected);
         strokeLevel = minecraft.level;
         strokePhase = ViewState.get().phase();
-        sample(minecraft, guiX, guiY, true);
+        if (GodStroke.brush(selected)) {
+            sample(minecraft, guiX, guiY, true);
+        }
         return true;
     }
 
@@ -272,12 +292,29 @@ public final class GodAim {
         if (!STROKE.active()) {
             return;
         }
-        if (strokeLevel != minecraft.level || strokePhase != ViewState.get().phase()
-                || !toolsAvailable(minecraft) || SandboxInputHandler.godMapCovered(minecraft, guiX, guiY)) {
+        if (!strokeAllowed(minecraft, guiX, guiY)) {
             endStroke();
             return;
         }
-        sample(minecraft, guiX, guiY, false);
+        if (GodStroke.brush(selected)) {
+            sample(minecraft, guiX, guiY, false);
+        }
+    }
+
+    /** 单次工具只在同一次短按松开时执行，笔刷松开时停止采样。 */
+    public static void releaseStroke(Minecraft minecraft, double guiX, double guiY, boolean shortClick) {
+        try {
+            if (shortClick && STROKE.active() && !GodStroke.brush(selected) && strokeAllowed(minecraft, guiX, guiY)) {
+                sample(minecraft, guiX, guiY, true);
+            }
+        } finally {
+            endStroke();
+        }
+    }
+
+    private static boolean strokeAllowed(Minecraft minecraft, double guiX, double guiY) {
+        return strokeLevel == minecraft.level && strokePhase == ViewState.get().phase()
+                && toolsAvailable(minecraft, selected) && !SandboxInputHandler.godMapCovered(minecraft, guiX, guiY);
     }
 
     public static void endStroke() {
@@ -291,14 +328,29 @@ public final class GodAim {
         return STROKE.active();
     }
 
-    private static boolean toolsAvailable(Minecraft minecraft) {
-        if (minecraft.screen != null || minecraft.player == null || !SandboxDimension.isSandbox(minecraft.level)
+    static boolean isControl(GodActionKind kind) {
+        return kind == GodActionKind.SCULPT_UNDO || kind == GodActionKind.VIEW_GOD_ON
+                || kind == GodActionKind.VIEW_GOD_OFF;
+    }
+
+    /** 供明确的无目标面板按钮调用，权限仍由客户端和服务端各自复核。 */
+    static boolean runControl(Minecraft minecraft, GodActionKind kind) {
+        if (!isControl(kind) || !toolsAvailable(minecraft, kind)) {
+            return false;
+        }
+        endStroke();
+        send(kind, false, 0, 0, 0, 0, mouseGuiX(minecraft), mouseGuiY(minecraft));
+        return true;
+    }
+
+    private static boolean toolsAvailable(Minecraft minecraft, GodActionKind kind) {
+        if (kind == null || minecraft.screen != null || minecraft.player == null || !SandboxDimension.isSandbox(minecraft.level)
                 || minecraft.options.hideGui || ViewTransition.active() || SetupClientState.selecting()
                 || PhotoModeClient.active() || EndingPanel.available()) {
             return false;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        return GodPanel.actionAllowed(minecraft, snapshot, selected);
+        return GodPanel.actionAllowed(minecraft, snapshot, kind);
     }
 
     static int[] pick(ScreenProjector.Camera camera, double guiX, double guiY) {
@@ -331,36 +383,45 @@ public final class GodAim {
                 return;
             }
             int[] hit = pick(camera, guiX, guiY);
-            if (hit == null) {
-                if (initial) {
+            hintKey = pointProblem(minecraft, hit);
+            if (!hintKey.isEmpty()) {
+                if (initial && hit == null) {
                     LOGGER.info("[worldbox] 瞄准 光标=({},{}) 落点=- 未发（射线没打到地面） 能力={}",
                             fmt(guiX), fmt(guiY), actionId());
+                } else if (initial) {
+                    LOGGER.info("[worldbox] 瞄准 落点=({},{}) 未发（超过作用距离） 能力={}", hit[0], hit[1], actionId());
                 }
                 return;
             }
             x = hit[0];
             z = hit[1];
-            // 越距的光标格在服务端会回退到准星。拦住它，避免落在地图上的另一格。
-            if (Math.hypot(x + 0.5D - minecraft.player.getX(), z + 0.5D - minecraft.player.getZ())
-                    > GodActionService.reach()) {
-                if (initial) {
-                    LOGGER.info("[worldbox] 瞄准 落点=({},{}) 未发（超过作用距离） 能力={}", x, z, actionId());
-                }
-                return;
-            }
         }
         if (STROKE.applyAt(x, z, now, samplingRadius)) {
             lastAppliedCamera = camera;
             lastAppliedGuiX = guiX;
             lastAppliedGuiY = guiY;
-            PacketDistributor.sendToServer(new GodActionPayload(actionId(), hasPoint, x, z, radius, amount));
-            if (hasPoint) {
-                LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 笔刷=r{} a{} 光标=({},{})",
-                        x, z, actionId(), radius, amount, fmt(guiX), fmt(guiY));
-            } else {
-                LOGGER.info("[worldbox] 瞄准 落点=- 已发 能力={} 光标=({},{})",
-                        actionId(), fmt(guiX), fmt(guiY));
-            }
+            send(selected, hasPoint, x, z, radius, amount, guiX, guiY);
+        }
+    }
+
+    private static String pointProblem(Minecraft minecraft, int[] hit) {
+        if (hit == null) {
+            return NO_GROUND;
+        }
+        // 服务端收到越距格会回退到准星，客户端拦住它以免作用在另一格。
+        double distance = Math.hypot(hit[0] + 0.5D - minecraft.player.getX(), hit[1] + 0.5D - minecraft.player.getZ());
+        return distance > GodActionService.reach() ? TOO_FAR : "";
+    }
+
+    private static void send(GodActionKind kind, boolean hasPoint, int x, int z, int radius, int amount,
+                             double guiX, double guiY) {
+        PacketDistributor.sendToServer(new GodActionPayload(kind.id(), hasPoint, x, z, radius, amount));
+        if (hasPoint) {
+            LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 笔刷=r{} a{} 光标=({},{})",
+                    x, z, kind.id(), radius, amount, fmt(guiX), fmt(guiY));
+        } else {
+            LOGGER.info("[worldbox] 瞄准 落点=- 已发 能力={} 光标=({},{})",
+                    kind.id(), fmt(guiX), fmt(guiY));
         }
     }
 
