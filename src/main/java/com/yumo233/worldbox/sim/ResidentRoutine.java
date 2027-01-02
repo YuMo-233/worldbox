@@ -18,6 +18,8 @@ public final class ResidentRoutine {
     private static final int DEPART_FOR_WORK = 500;
     private static final int COMMUTE = 2_500;
     private static final Map<SimControl, Map<Integer, HouseholdHousing>> HOUSING = new WeakHashMap<>();
+    /** 分房巡检的修订号：只有住户/住宅真被重排，近景地址缓存才需要整批失效。 */
+    private static final Map<SimControl, long[]> HOUSING_REVISION = new WeakHashMap<>();
 
     private ResidentRoutine() {}
 
@@ -87,7 +89,15 @@ public final class ResidentRoutine {
         for (Resident resident : sim.residentsOf(city.id)) {
             households.merge(household(sim, city, resident.id), 1, Integer::sum);
         }
-        homes.survey(plan.houses(), completed, households);
+        if (homes.survey(plan.houses(), completed, households)) {
+            HOUSING_REVISION.computeIfAbsent(sim, ignored -> new long[1])[0]++;
+        }
+    }
+
+    /** 分房修订号；没有巡检过就是 0。只在服务端主线程读。 */
+    public static long housingRevision(SimControl sim) {
+        long[] revision = HOUSING_REVISION.get(sim);
+        return revision == null ? 0L : revision[0];
     }
 
     @Nullable

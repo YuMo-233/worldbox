@@ -16,10 +16,14 @@ final class HouseholdHousing {
     private List<House> planned = List.of();
     private Set<House> habitable = Set.of();
 
-    void survey(List<House> planned, List<House> completed, Map<Integer, Integer> households) {
+    /** 返回分房状态是否真的变了；只是重复巡检时，近景地址缓存无需作废。 */
+    boolean survey(List<House> planned, List<House> completed, Map<Integer, Integer> households) {
         var lots = Set.copyOf(planned);
+        var nextHabitable = Set.copyOf(completed);
+        boolean changed = !planned.equals(this.planned) || !nextHabitable.equals(habitable);
+        var previous = Map.copyOf(residents);
         this.planned = planned;
-        habitable = Set.copyOf(completed);
+        habitable = nextHabitable;
         residents.entrySet().removeIf(entry -> !households.containsKey(entry.getKey()) || !lots.contains(entry.getValue()));
 
         Map<House, Integer> occupied = new HashMap<>();
@@ -40,6 +44,7 @@ final class HouseholdHousing {
             residents.put(family.getKey(), address);
             addVacancy(vacancies, address, vacancy.getKey() - family.getValue());
         }
+        return changed || !residents.equals(previous);
     }
 
     @Nullable
