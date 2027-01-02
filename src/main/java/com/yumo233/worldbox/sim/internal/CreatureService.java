@@ -48,7 +48,8 @@ final class CreatureService {
         City city = this.state.cities.get(cityId);
         List<Resident> roster = this.state.residentsByCity.get(cityId);
         if (city == null || roster == null || roster.isEmpty()) return null;
-        return hitResident(spot(city, roster.getLast()), damage / SimRules.RESIDENT_HIT_POINTS);
+        return hitResident(spot(city, roster.getLast()), damage / SimRules.RESIDENT_HIT_POINTS,
+                SimResidentDeath.Cause.BEAST_ATTACK);
     }
 
     Resident killSoldier(int cityId) {
@@ -56,15 +57,15 @@ final class CreatureService {
         if (city == null || city.troops <= 0) return null;
         for (Resident resident : this.sim.residentsOf(cityId)) {
             if (resident.duty == ResidentDuty.SOLDIER) {
-                Resident victim = hitResident(spot(city, resident), 1.0f);
+                Resident victim = hitResident(spot(city, resident), 1.0f, SimResidentDeath.Cause.BEAST_ATTACK);
                 if (victim != null) return victim;
             }
         }
         return null;
     }
 
-    /** 远景按居民满血比例结算，只在血尽时摘名册。 */
-    Resident hitResident(SandboxSim.ResidentSpot spot, float woundFraction) {
+    /** 远景按居民满血比例结算，只在血尽时摘名册；死因由调用方按实际凶手传入。 */
+    Resident hitResident(SandboxSim.ResidentSpot spot, float woundFraction, SimResidentDeath.Cause cause) {
         Resident victim = spot.resident();
         City city = this.state.cities.get(victim.cityId);
         if (!(woundFraction > 0) || city == null || this.sim.resident(victim.id) != victim
@@ -75,8 +76,8 @@ final class CreatureService {
             return null;
         }
         if (city.population <= 1) return null;
-        // 远距离击杀不经过实体伤害链，必须在摘名册时补死亡记录，否则统计里凭空少人。
-        Resident killed = this.sim.roster.removeResident(victim.id, SimResidentDeath.Cause.BATTLE_LOSS);
+        // 远距离击杀不经过实体伤害链，必须在摘名册时按实际凶手补死亡记录，否则统计里凭空少人。
+        Resident killed = this.sim.roster.removeResident(victim.id, cause);
         if (killed != null) {
             killed.hazardHealth = 0;
             if (killed.duty == ResidentDuty.SOLDIER) city.troops = Math.max(0, city.troops - 1);

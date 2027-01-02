@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.entity;
 
+import com.yumo233.worldbox.sim.SimHazardRules;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,9 +22,11 @@ import net.minecraft.world.level.saveddata.SavedData;
  * <p>居民一死，名册里就查不到他了；但玩家 / 门禁要知道「他是怎么死的、谁打死的」，
  * 所以死亡记录单独落一份存档：{@link #get} 按编号查最近一次死亡。</p>
  *
- * <p>死因 / 凶手<b>不自己造词</b>：全部来自原版 {@code DamageSource} ——
- * 死因用 {@code getMsgId()}（{@code fall} / {@code player_attack} / {@code in_fire} …），
- * 凶手用 {@code getEntity()} 的名字。原版死亡提示用的也是这两条，所以账本和聊天栏对得上。</p>
+ * <p>死因 / 凶手<b>不自己造词</b>。实体层死因取原版 {@code DamageSource} 的伤害类型注册名
+ * （{@code fall} / {@code player_attack} / {@code in_fire} …，见 {@code ResidentDeathHandler}），
+ * 凶手取 {@code getEntity()} 的名字；模拟层摘名册记 {@code SimResidentDeath.Cause#id()}
+ * （{@code old_age} / {@code battle_loss} / {@code beast_attack}，环境危害沿用 {@code SimHazardRules.Kind#id()}）。
+ * 两边都按原值保存；同一环境危害的两种写法用 {@link Death#canonicalCause()} 归并后再统计。</p>
  *
  * <p>只留最近 {@link #LIMIT} 条：这是诊断账本，不是家族史（A3 才做战史）。超了从最老的开始丢，
  * 免得存档无限膨胀。</p>
@@ -42,11 +46,19 @@ public final class ResidentDeaths extends SavedData {
      * @param raceKey    种族键（human / zombie / skeleton，{@code /summon} 散兵可能为空）
      * @param duty       死时职务
      * @param day        死在第几天（模拟日；模拟核心没起来时记 0）
-     * @param cause      死因，原版 {@code DamageSource#getMsgId()}
+     * @param cause      死因原值：实体层为原版伤害类型注册名，模拟层为 {@code SimResidentDeath.Cause#id()}
      * @param killer     凶手名；没有实体凶手时是空串
      */
     public record Death(int residentId, int cityId, String raceKey, String duty,
                         long day, String cause, String killer) {
+
+        /**
+         * 统计 / 展示归类用的死因：环境危害的实体伤害别名与模拟 Kind id 折成同一个 Kind id，
+         * 其余死因原样返回。账本里保存和 {@link #cause()} 暴露的仍是原值。
+         */
+        public String canonicalCause() {
+            return SimHazardRules.canonicalCause(this.cause);
+        }
 
         /**
          * 一行诊断文本，{@code /worldbox residents info} / {@code list} 直接用。

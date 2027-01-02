@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
 import com.yumo233.worldbox.net.CivicInspectionNetwork.CityReading;
+import com.yumo233.worldbox.sim.SimHazardRules;
 
 /** 详情面板的短文案，读数缺失时保留未知状态。 */
 final class CivicInspectionText {
@@ -50,20 +51,20 @@ final class CivicInspectionText {
     }
 
     static String cause(String source) {
-        return switch (source) {
-            case "fall" -> label("坠落", "Fall");
-            case "cliff" -> label("坠崖", "Fall from cliff");
-            case "drown" -> label("溺水", "Drowning");
+        // 先折成规范 Kind id：实体伤害链的 in_fire / drown / fall / explosion / dragon_breath …
+        // 与模拟层的 fire / water / cliff / tnt / ender_dragon … 显示同一套文案。
+        return switch (SimHazardRules.canonicalCause(source)) {
+            case "cliff" -> label("坠落", "Fall");
             case "water" -> label("溺水", "Drowning");
             case "lava" -> label("岩浆", "Lava");
-            case "in_fire", "on_fire", "fire" -> label("火焰", "Fire");
+            case "fire" -> label("火焰", "Fire");
             case "starve", "starvation" -> label("饥饿", "Starvation");
             case "old_age" -> label("寿终", "Old age");
             case "plague" -> label("瘟疫", "Plague");
             case "overcapacity" -> label("人口超出承载量", "Overcrowding");
             case "battle_loss" -> label("战死", "Killed in battle");
+            case "beast_attack" -> label("被野兽咬死", "Killed by a beast");
             case "player_attack", "mob_attack" -> label("遭到攻击", "Attack");
-            case "explosion", "player_explosion" -> label("爆炸", "Explosion");
             case "tnt" -> label("爆炸", "Explosion");
             case "ender_dragon" -> label("末影龙", "Ender dragon");
             case "wither" -> label("凋零", "Wither");

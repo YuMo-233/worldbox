@@ -89,7 +89,10 @@ final class HazardService {
         }
     }
 
-    /** 危害规则 id 直接作为死亡账本的 cause，和实体伤害链的 msgId 保持同一套可读字面量。 */
+    /**
+     * 危害规则 id 直接作为死亡账本 cause 原值（{@code Kind.id()}）；实体伤害链记的是原版伤害类型注册名，
+     * 两者由 {@link SimHazardRules#canonicalCause(String)} 归并后再统计 / 展示。
+     */
     private static SimResidentDeath.Cause hazardCause(SimHazardRules.Kind kind) {
         return switch (kind) {
             case LAVA -> SimResidentDeath.Cause.LAVA;

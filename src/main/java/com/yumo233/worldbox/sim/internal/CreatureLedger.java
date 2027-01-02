@@ -16,6 +16,7 @@ import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid;
@@ -858,7 +859,10 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         SandboxSim.ResidentSpot opponent = raidOpponent != null ? raidOpponent : defender;
         if (opponent == null) return;
         float healthBefore = opponent.resident().hazardHealth;
-        Resident killed = contacts.hitResident(opponent, RESIDENT_WOUND_FRACTION);
+        // 远景没有实体伤害链：死因按实际凶手分流，强盗袭城算战死，狼/野猪等常驻野兽咬死单记野兽袭击。
+        SimResidentDeath.Cause deathCause = creature.species.raider()
+                ? SimResidentDeath.Cause.BATTLE_LOSS : SimResidentDeath.Cause.BEAST_ATTACK;
+        Resident killed = contacts.hitResident(opponent, RESIDENT_WOUND_FRACTION, deathCause);
         if (killed != null) {
             contacts.emitCreatureKilledResident(creature, killed, opponent.x(), opponent.z());
         } else if (defender == null && !opponent.resident().childAt(sim.day())

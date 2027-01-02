@@ -89,6 +89,20 @@ public final class SimHazardRules {
         };
     }
 
+    /**
+     * 死亡账本统计与展示用的归并死因：同一环境危害在实体层记的是原版伤害类型注册名
+     * （in_fire / drown / fall / explosion / dragon_breath …），模拟层记的是 {@link Kind#id()}
+     * （fire / water / cliff / tnt / ender_dragon …）。这里把两边都折成 {@link Kind#id()}；
+     * 认不出的普通伤害与已有的非环境死因原样返回。只用于归并，不改账本里保存的原值。
+     */
+    public static String canonicalCause(String cause) {
+        if (cause == null) {
+            return "";
+        }
+        Kind kind = forDamageCause(cause);
+        return kind == Kind.SAFE ? cause : kind.id();
+    }
+
     /** 这次命中扣多少模拟血。 */
     public static float hitDamage(Kind kind) {
         if (kind == null || kind == Kind.SAFE) {

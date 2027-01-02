@@ -224,7 +224,8 @@ final class LivingWorldEvidence implements AutoCloseable {
         var deaths = new HashMap<String, Integer>();
         for (ResidentDeaths.Death death : ResidentDeaths.get(server).all()) {
             if (seenDeaths.add(death)) {
-                deaths.merge(death.day() + "/" + death.cause(), 1, Integer::sum);
+                // 按归并死因分桶：实体伤害链与模拟摘名册对同一种环境危害的两种字面量合成一档。
+                deaths.merge(death.day() + "/" + death.canonicalCause(), 1, Integer::sum);
                 population.death(death);
                 recordedDeaths++;
             }

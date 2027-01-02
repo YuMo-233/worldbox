@@ -8,14 +8,16 @@ public record SimResidentDeath(int residentId, int cityId, String raceKey, Resid
         STARVATION("starvation"),
         OVERCAPACITY("overcapacity"),
         BATTLE_LOSS("battle_loss"),
-        // 模拟层环境危害（HazardService）与远距离袭城击杀也摘名册，必须同样留下死亡记录。
+        // 模拟层环境危害（HazardService）与远距离击杀也摘名册，必须同样留下死亡记录。
         LAVA("lava"),
         FIRE("fire"),
         DROWNING("water"),
         FALL("cliff"),
         EXPLOSION("tnt"),
         ENDER_DRAGON("ender_dragon"),
-        WITHER("wither");
+        WITHER("wither"),
+        // 非 raider 的 hostile 野兽（狼/野猪）远景咬死居民：不是战死，单独记死因。
+        BEAST_ATTACK("beast_attack");
 
         private final String id;
 

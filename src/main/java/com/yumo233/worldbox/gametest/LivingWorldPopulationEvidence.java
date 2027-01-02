@@ -90,9 +90,9 @@ final class LivingWorldPopulationEvidence {
     void death(ResidentDeaths.Death death) {
         deaths.put(death.residentId(), death);
         unresolvedDepartures.remove(death.residentId());
-        deathCauses.merge(death.cause(), 1, Integer::sum);
+        deathCauses.merge(death.canonicalCause(), 1, Integer::sum);
         deathCausesByCity.computeIfAbsent(death.cityId(), id -> new TreeMap<>())
-                .merge(death.cause(), 1, Integer::sum);
+                .merge(death.canonicalCause(), 1, Integer::sum);
     }
 
     void log(Logger logger, String group, long seed, long day, String at) {
@@ -132,7 +132,7 @@ final class LivingWorldPopulationEvidence {
         ResidentDeaths.Death death = deaths.get(person.id);
         return "#" + person.id + " " + person.name + " born=" + person.born + " firstCity=" + person.firstCity
                 + " parents=" + person.parents + " city=" + person.city + " lastSeen=" + person.lastSeen
-                + " death=" + (death != null ? death.day() + "/" + death.cause()
+                + " death=" + (death != null ? death.day() + "/" + death.canonicalCause()
                         : person.lastSeen == day ? "alive_at_sample" : "no_death_record")
                 + " adultJob=" + person.adultJob + " training=" + person.training + " actualWork=" + person.work
                 + " trainedWorkWithCargo=" + person.trainedWorkWithCargo;
