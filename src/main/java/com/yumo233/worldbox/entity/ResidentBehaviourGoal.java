@@ -453,6 +453,8 @@ public class ResidentBehaviourGoal extends Goal {
     private BlockPos homeOutside;
     private long nextHomeReview;
     private BlockPos leavingHome;
+    private boolean diagResting;
+    private int diagRestingSince;
 
     private boolean advanceHomeRoutine(ServerLevel level, @Nullable SimControl sim, @Nullable City city, long now) {
         if (sim == null || city == null || sim.relocating(city.id)
@@ -470,12 +472,13 @@ public class ResidentBehaviourGoal extends Goal {
         if (!ResidentRoutine.homeTime(sim, level.getDayTime(), id)) {
             if (!nightRoutine && leavingHome == null) return false;
             if (nightRoutine) {
+                var wakeActivity = resident.getActivity();
                 nightRoutine = false;
                 resident.clearSimDestination();
                 leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
-                if (id == 12 || id == 162) FAMDBG.info("[FAMDBG] wake id={} now={} pos=({},{},{}) leavingHome={} sleptInHouse={}",
+                FAMDBG.info("[FAMDBG] wake id={} now={} pos=({},{},{}) activityAtWake={} homeFootAtWake={} leavingHome={}",
                         id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                        String.format("%.2f", resident.getZ()), leavingHome, homeFoot);
+                        String.format("%.2f", resident.getZ()), wakeActivity, homeFoot, leavingHome);
                 nightAddress = null;
                 homeFoot = null;
                 homeOutside = null;
@@ -515,11 +518,12 @@ public class ResidentBehaviourGoal extends Goal {
             homeOutside = null;
             resident.clearSimDestination();
         }
-        boolean fam = id == 12 || id == 162;
-        if (fam) FAMDBG.info("[FAMDBG] review id={} now={} pos=({},{},{}) onGround={} current={} nightRoutine={} task={} tgt=({},{}) homeFoot={} homeOutside={} meal={} leavingHome={}",
+        boolean fam = true;
+        if (fam) FAMDBG.info("[FAMDBG] review id={} now={} pos=({},{},{}) onGround={} current={} activity={} sleeping={} nightRoutine={} task={} tgt=({},{}) homeFoot={} homeOutside={} meal={} leavingHome={} atFoot={} duty={}/{}",
                 id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                String.format("%.2f", resident.getZ()), resident.onGround(), current, nightRoutine, resident.hasSimTask(),
-                resident.simTargetX(), resident.simTargetZ(), homeFoot, homeOutside, meal, leavingHome);
+                String.format("%.2f", resident.getZ()), resident.onGround(), current, resident.getActivity(), resident.isSleeping(), nightRoutine, resident.hasSimTask(),
+                resident.simTargetX(), resident.simTargetZ(), homeFoot, homeOutside, meal, leavingHome, atHomeFoot(),
+                resident.onSiteDuty(), resident.onCivicDuty());
         if (homeFoot != null) {
             if (!ResidentWorksites.homeDoorPresent(level, address)
                     || !ResidentWorksites.usableHomeFoot(level, homeFoot)) {
@@ -596,8 +600,19 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     boolean restingAtHome() {
-        return nightRoutine && current == SimControl.Behaviour.GO_HOME && atHomeFoot()
+        boolean resting = nightRoutine && current == SimControl.Behaviour.GO_HOME && atHomeFoot()
                 && meal == null && !resident.hasSimTask() && !resident.onSiteDuty() && !resident.onCivicDuty();
+        if (resting != diagResting) {
+            int tick = resident.tickCount;
+            if (resting) diagRestingSince = tick;
+            FAMDBG.info("[FAMDBG] rest id={} on={} tick={} since={} sleptTicks={} pos=({},{},{}) activity={} isSleeping={} homeFoot={} task={} atFoot={} current={} night={} meal={} duty={}/{}",
+                    resident.getResidentId(), resting, tick, diagRestingSince, resting ? 0 : tick - diagRestingSince,
+                    String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()), String.format("%.2f", resident.getZ()),
+                    resident.getActivity(), resident.isSleeping(), homeFoot, resident.hasSimTask(), atHomeFoot(), current,
+                    nightRoutine, meal, resident.onSiteDuty(), resident.onCivicDuty());
+            diagResting = resting;
+        }
+        return resting;
     }
 
     private ResidentWork.HuntReceipt returningHunt;

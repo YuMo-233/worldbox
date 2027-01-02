@@ -154,7 +154,7 @@ final class ResidentWorksites {
     @Nullable
     static BlockPos homeInterior(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
         int diagId = resident.getResidentId();
-        boolean fam = diagId == 12 || diagId == 162;
+        boolean fam = true;
         if (!homeDoorPresent(level, address)) {
             if (fam) FAMDBG.info("[FAMDBG] homeInterior id={} doorMissing door={}", diagId, address.door());
             return null;
@@ -240,7 +240,7 @@ final class ResidentWorksites {
         var front = door.relative(address.house().doorFacing());
         if (resident.distanceToSqr(front.getX() + 0.5, front.getY(), front.getZ() + 0.5) < 2.25) return null;
         if (!level.isPositionEntityTicking(front)) return null;
-        boolean fam = resident.getResidentId() == 12 || resident.getResidentId() == 162;
+        boolean fam = true;
         for (int dy : new int[] {0, -1, -2, 1}) {
             var foot = front.above(dy);
             boolean ap = approachFoot(level, foot);
@@ -280,7 +280,7 @@ final class ResidentWorksites {
             }
         }
         candidates.sort(Comparator.comparingDouble(feet -> feet.distSqr(door)));
-        boolean fam = resident.getResidentId() == 12 || resident.getResidentId() == 162;
+        boolean fam = true;
         if (fam) FAMDBG.info("[FAMDBG] homeApproach id={} from=({},{},{}) door={} candidates={}",
                 resident.getResidentId(), String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
                 String.format("%.2f", resident.getZ()), door, candidates);
