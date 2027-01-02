@@ -323,7 +323,7 @@ final class WildlifeEcology {
             String cause = "worldbox.log.cause.starvation";
             if (hazard != SimHazardRules.Kind.SAFE) {
                 ledger.setHealth(c, SimRules.applyHit(c.health, SimHazardRules.hitDamage(hazard)));
-                cause = hazard.label();
+                cause = "worldbox.log.cause." + hazard.id();
             } else if (c.species.eatsCrops()) {
                 // 灾害投放的蝗群即使有粮也会衰退。老存档里蝗虫的出生日可能恒为 0。
                 City city = sim.nearestCity(c.x, c.z, SimRules.CREATURE_LOCUST_EAT_RADIUS);

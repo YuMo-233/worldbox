@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.sim.ResidentActivity;
 import com.yumo233.worldbox.sim.ResidentJob;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -80,7 +81,7 @@ public final class ResidentHeldItemLayer extends ItemInHandLayer<AbstractResiden
         float workAge = entity.workAge(age);
         float mealAge = entity.mealAge(age);
         var action = entity.getActivity();
-        if (action == com.yumo233.worldbox.sim.ResidentActivity.CARRYING) {
+        if (action == ResidentActivity.CARRYING) {
             ItemStack load = cargo.get(entity.carriedLoad());
             if (load != null) renderProp(entity, load, entity.getMainArm(), 1F, -1, poses, buffers, light);
             return;
@@ -89,19 +90,13 @@ public final class ResidentHeldItemLayer extends ItemInHandLayer<AbstractResiden
             renderProp(entity, ration, entity.getMainArm(), 0.74F, -1, poses, buffers, light);
             return;
         }
-        if (action == com.yumo233.worldbox.sim.ResidentActivity.GOING_HOME
-                || action == com.yumo233.worldbox.sim.ResidentActivity.FLEEING) return;
-        var task = ResidentPlayerModel.task(entity.workAction());
-        ResidentJob job = task.active(workAge) ? switch (task) {
-            case FARM -> ResidentJob.FARMER;
-            case BUILD -> ResidentJob.BUILDER;
-            case MINE -> ResidentJob.MINER;
-            case CHOP -> ResidentJob.WOODCUTTER;
-            default -> entity.getJob();
-        } : entity.getJob();
+        if (action == ResidentActivity.GOING_HOME || action == ResidentActivity.FLEEING) return;
+        ResidentJob job = ResidentPlayerModel.taskJob(entity.getJob(), action, entity.workAction(), workAge);
         ItemStack prop = props.get(job);
         if (prop == null) return;
-        boolean working = ResidentWorkPose.forJob(job).active(workAge) && speed < 0.65F;
+        var eventPose = ResidentPlayerModel.task(entity.workAction());
+        boolean working = (eventPose == ResidentWorkPose.NONE ? ResidentWorkPose.forJob(job) : eventPose)
+                .active(workAge) && speed < 0.65F;
         if (job == ResidentJob.CHILD && !ResidentWorkPose.PLAY.active(workAge)) return;
         int bowFrame = job == ResidentJob.HUNTER && working ? ResidentWorkPose.bowFrame(workAge) : -1;
         float scale = switch (job) {

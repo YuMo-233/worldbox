@@ -3,6 +3,7 @@ package com.yumo233.worldbox.sim.internal;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.CivicFood;
+import com.yumo233.worldbox.sim.HousingCapacity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimHazardRules.Kind;
 import com.yumo233.worldbox.sim.SimTerrain;
@@ -39,7 +40,8 @@ class TrialSettlementTest {
         origin.policy = CityPolicy.DEFEND;
         world.fires.add(new TestWorld.Column(origin.x, origin.z));
         receiver.food = 10 * receiver.population;
-        sim.life().setCompletedHomes(receiver.id, 0);
+        int homesToFitAnotherResident = Math.ceilDiv(receiver.population + 1, HousingCapacity.PER_HOME);
+        sim.life().setCompletedHomes(receiver.id, homesToFitAnotherResident - 1);
         // Keep existing parents inside their cooldown on both days.
         sim.residentsOf(receiver.id).forEach(person -> person.lastBirthDay = sim.day());
         List<Integer> receiverIds = residentIds(sim, receiver);
@@ -137,15 +139,18 @@ class TrialSettlementTest {
         SandboxSim sim = trial(terrain, SimWorldProbe.SAFE);
         int nation = sim.foundPolity("河岸", 0xff008833);
         City city = sim.city(sim.foundCityForce(nation, 48, 64, 80, "荒城"));
-        city.food = 159;
+        sim.setMarchSpeed(24);
+        int dailyNeed = CivicFood.dailyNeed(city);
+        int seedGrain = Math.toIntExact(CityGrowth.seedReserve(city.population));
+        int openingFood = 4 * dailyNeed + seedGrain;
+        city.food = openingFood;
         List<Integer> residents = residentIds(sim, city);
         int hunter = residents.getLast();
-        int dailyNeed = CivicFood.dailyNeed(city);
         sim.civic().putHuntCargo(new CivicFood.HuntCargo(city.id, nation, hunter, 12, false));
 
         sim.tick();
         assertFalse(sim.relocating(city.id));
-        assertEquals(159 - dailyNeed, city.food);
+        assertEquals(openingFood - dailyNeed, city.food);
         assertEquals(12, sim.civic().huntCargo(city.id).amount());
         // Simulate the two depot receipts at the food ledger boundary.
         assertTrue(sim.deliverFood(city.id, 5, true));
@@ -153,7 +158,7 @@ class TrialSettlementTest {
         sim.tick();
         assertFalse(sim.relocating(city.id));
         assertEquals(residents, residentIds(sim, city));
-        assertEquals(159 + 5 - 2 * dailyNeed, city.food);
+        assertEquals(openingFood + 5 - 2 * dailyNeed, city.food);
         assertEquals(7, sim.civic().huntCargo(city.id).amount());
 
         assertTrue(sim.deliverFood(city.id, 7, true));
@@ -162,7 +167,8 @@ class TrialSettlementTest {
         assertTrue(sim.relocating(city.id));
         assertEquals(48, city.x);
         assertEquals(residents, residentIds(sim, city));
-        assertEquals(159 + 12 - 3 * dailyNeed, city.food);
+        assertEquals(openingFood + 12 - 3 * dailyNeed, city.food);
+        assertEquals(72, sim.life().refuge(city.id).targetX());
     }
 
     private static SandboxSim trial(SimTerrain terrain, SimWorldProbe probe) {

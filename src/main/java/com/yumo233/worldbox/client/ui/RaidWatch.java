@@ -2,16 +2,45 @@ package com.yumo233.worldbox.client.ui;
 
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.CreatureRaid.RaidStage;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SimRules;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
+
 /** 仅在玩家点选后跟随。预警没有队伍，只看被盯上的城市。 */
 final class RaidWatch {
-    private static int following;
+    private static Watch following;
     private static Vec3 camera;
 
     private RaidWatch() {}
+
+    record Point(float x, float z) {}
+
+    // 离城最近的人随队形变化。只在点选时取领头人，此后按同一个成员编号找位置。
+    record Watch(int raidId, int memberId) {
+        Watch(SimSnapshot.RaidInfo raid) {
+            this(raid.id(), raid.leadId());
+        }
+
+        boolean active(SimSnapshot.RaidInfo raid) {
+            return marching(raid) && raid.id() == raidId;
+        }
+
+        Point position(SimSnapshot.RaidInfo raid, List<SimSnapshot.CreatureInfo> creatures) {
+            if (!active(raid)) return null;
+            // 领头人有独立坐标，即使野兽快照已满也可跟随。
+            if (raid.leadId() == memberId) return new Point(raid.x(), raid.z());
+            for (var member : creatures) {
+                if (member.id() == memberId && member.species() == CreatureSpecies.BANDIT
+                        && member.health() > 0 && Float.isFinite(member.x()) && Float.isFinite(member.z())) {
+                    return new Point(member.x(), member.z());
+                }
+            }
+            return null;
+        }
+    }
 
     static boolean marching(SimSnapshot.RaidInfo raid) {
         return raid != null && raid.remaining() > 0 && raid.leadId() > 0 && raid.stage() != RaidStage.MUSTERING
@@ -31,12 +60,12 @@ final class RaidWatch {
     }
 
     static boolean following(SimSnapshot.RaidInfo raid) {
-        return camera != null && marching(raid) && following == raid.id();
+        return following != null && following.active(raid);
     }
 
     static void stop() {
         camera = null;
-        following = 0;
+        following = null;
     }
 
     static void watch(SimSnapshot snapshot, boolean toggle) {
@@ -55,14 +84,15 @@ final class RaidWatch {
             return;
         }
         SandboxInputHandler.focusPoint(client, (int) Math.floor(raid.x()), (int) Math.floor(raid.z()));
-        following = raid.id();
+        following = new Watch(raid);
         camera = client.player.position();
     }
 
-    static void tick(Minecraft client, SimSnapshot.RaidInfo raid) {
-        if (camera == null) return;
+    static void tick(Minecraft client, SimSnapshot snapshot) {
+        if (following == null) return;
+        Point target = following.position(snapshot.raid(), snapshot.creatures());
         var player = client.player;
-        if (player == null || !following(raid) || IndividualSelection.followingResident()
+        if (player == null || target == null || IndividualSelection.followingResident()
                 || client.options.keyUp.isDown() || client.options.keyDown.isDown()
                 || client.options.keyLeft.isDown() || client.options.keyRight.isDown()
                 || Math.hypot(player.getX() - camera.x, player.getZ() - camera.z) > 0.2) {
@@ -70,8 +100,8 @@ final class RaidWatch {
             return;
         }
         if (client.screen != null || client.isPaused()) return;
-        double dx = raid.x() - player.getX();
-        double dz = raid.z() - player.getZ();
+        double dx = target.x() - player.getX();
+        double dz = target.z() - player.getZ();
         double distance = Math.hypot(dx, dz);
         if (distance < 0.02) return;
         double step = Math.min(1, 1.5 / distance);

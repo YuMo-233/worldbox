@@ -32,6 +32,10 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 public final class ResidentWorksitesGameTest {
     @GameTest(template = "empty", batch = "resident_home_door", timeoutTicks = 1500)
     public static void resident_walks_through_wooden_door_in_both_directions(GameTestHelper helper) {
+        walkDoor(helper, false);
+    }
+
+    static void walkDoor(GameTestHelper helper, boolean stairs) {
         var level = helper.getLevel();
         var origin = new BlockPos(296, 158, 280);
         var roomChunk = new net.minecraft.world.level.ChunkPos(origin);
@@ -54,28 +58,40 @@ public final class ResidentWorksitesGameTest {
             try {
                 for (int z = -4; z <= 6; z++) {
                     for (int x = 0; x <= 6; x++) {
-                        for (int y = 0; y <= 3; y++) {
-                            BlockPos pos = origin.offset(x, y, z);
+                        int floor = stairs && z < 0 ? -2 : 0;
+                        for (int y = floor; y <= 3; y++) {
+                            BlockPos pos = stairs ? origin.offset(z, y, x) : origin.offset(x, y, z);
                             saved.put(pos, level.getBlockState(pos));
                             boolean wall = z >= 0 && (z == 0 || z == 6 || x == 0 || x == 6);
-                            var block = y == 0 || z >= 0 && (y == 3 || wall) ? Blocks.STONE : Blocks.AIR;
+                            var block = y == floor || z >= 0 && (y == 3 || wall) ? Blocks.STONE : Blocks.AIR;
                             level.setBlock(pos, block.defaultBlockState(), Block.UPDATE_CLIENTS);
                         }
                     }
                 }
+                var facing = stairs ? Direction.WEST : Direction.NORTH;
+                var entrance = stairs ? origin.offset(0, 0, 3) : origin.offset(3, 0, 0);
                 var house = new CityLayout.House(0, origin.getX(), origin.getZ(), 7, origin.getY(),
-                        origin.getX() + 3, origin.getZ(), Direction.NORTH);
-                BlockPos outside = origin.offset(3, 1, -3);
+                        entrance.getX(), entrance.getZ(), facing);
+                BlockPos outside = stairs ? origin.offset(-3, -1, 3) : origin.offset(3, 1, -3);
                 var yard = new SimControl.Point(outside.getX() + 0.5, outside.getZ() + 0.5);
                 var address = new ResidentRoutine.Address(house, yard);
-                var door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.NORTH);
+                if (stairs) {
+                    var stair = Blocks.OAK_STAIRS.defaultBlockState().setValue(
+                            net.minecraft.world.level.block.StairBlock.FACING, Direction.EAST);
+                    level.setBlock(entrance.west().below(), Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    level.setBlock(entrance.west(), stair, Block.UPDATE_CLIENTS);
+                    level.setBlock(entrance.west(2).below(), stair, Block.UPDATE_CLIENTS);
+                    helper.assertTrue(ResidentWorksites.approachFoot(level, entrance.west().above())
+                            && !ResidentWorksites.approachFoot(level, entrance.west()), "门前脚位必须在楼梯上方");
+                }
+                var door = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing);
                 level.setBlock(address.door(), door, Block.UPDATE_CLIENTS);
                 level.setBlock(address.door().above(), door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Block.UPDATE_CLIENTS);
                 resident.setPos(outside.getX() + 0.5, outside.getY(), outside.getZ() + 0.5);
                 resident.setOnGround(true);
                 BlockPos room = ResidentWorksites.homeInterior(level, resident, address);
-                BlockPos indoors = origin.offset(3, 1, 4);
-                helper.assertTrue(room != null && room.getZ() > address.door().getZ()
+                BlockPos indoors = address.door().relative(facing.getOpposite(), 4);
+                helper.assertTrue(room != null && (stairs ? room.getX() > address.door().getX() : room.getZ() > address.door().getZ())
                         && ResidentWorksites.usableHomeFoot(level, indoors), "门后应有可休息的室内地面");
                 helper.assertTrue(level.addFreshEntity(resident), "居民应进入激活区块");
                 helper.runAfterDelay(4, () -> {
@@ -84,8 +100,9 @@ public final class ResidentWorksitesGameTest {
                     awaitDoorTrip(helper, resident, address.door(), indoors, 180, false,
                             "居民应穿过木门走进住宅", cleanup, () -> {
                                 var exit = ResidentWorksites.homeExit(level, resident, address);
-                                helper.assertTrue(exit != null && exit.getZ() < address.door().getZ()
-                                        && exit.getX() == address.door().getX(), "晨间应能找到门外的落脚点");
+                                helper.assertTrue(exit != null && (stairs ? exit.getX() < address.door().getX()
+                                        && exit.getZ() == address.door().getZ() : exit.getZ() < address.door().getZ()
+                                        && exit.getX() == address.door().getX()), "晨间应能找到门外的落脚点");
                                 resident.setGroundDestination(outside, ResidentActivity.SEEKING_WORK);
                                 awaitDoorTrip(helper, resident, address.door(), outside, 180, false,
                                         "居民应能开门返岗", cleanup, () -> {

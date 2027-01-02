@@ -1,7 +1,5 @@
 package com.yumo233.worldbox.entity;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 
 import org.jetbrains.annotations.Nullable;
@@ -163,6 +161,8 @@ final class ResidentWorksites {
             }
         }
         if (targets.isEmpty()) return null;
+        // 留出门内的第一格给后来者，避免第一位睡在唯一的出入口。
+        if (targets.size() > 1) targets.remove(door.relative(house.doorFacing().getOpposite()));
         var path = resident.getNavigation().createPath(targets, 0);
         if (path == null || !path.canReach() || !targets.contains(path.getTarget())) return null;
         BlockPos from = resident.blockPosition();
@@ -183,13 +183,14 @@ final class ResidentWorksites {
         var house = address.house();
         var from = resident.blockPosition();
         BlockPos door = address.door();
-        if (Math.abs(resident.getY() - door.getY()) > 0.75 || from.getX() <= house.minX()
-                || from.getX() >= house.maxX() || from.getZ() <= house.minZ() || from.getZ() >= house.maxZ()) return null;
+        if (Math.abs(resident.getY() - door.getY()) > 0.75 || !from.equals(door)
+                && (from.getX() <= house.minX() || from.getX() >= house.maxX()
+                || from.getZ() <= house.minZ() || from.getZ() >= house.maxZ())) return null;
         var outside = door.relative(house.doorFacing());
         var targets = new HashSet<BlockPos>();
         for (int step = 0; step < 3; step++) {
             BlockPos column = outside.relative(house.doorFacing(), step);
-            for (int dy = -1; dy <= 1; dy++) {
+            for (int dy = -step - 1; dy <= 1; dy++) {
                 var feet = column.above(dy);
                 if (approachFoot(level, feet) && level.isPositionEntityTicking(feet)) targets.add(feet);
             }
@@ -204,52 +205,31 @@ final class ResidentWorksites {
         return null;
     }
 
-    /** 接近住宅时优先走到门口正前方，绕屋角时允许路线长于普通闲逛视距。 */
+    /** 远处按门前三维目标分段接近。近处直达失败后，只做一次门侧多目标寻路。 */
     @Nullable
-    static BlockPos doorstep(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
+    static BlockPos homeApproach(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address,
+                                 @Nullable BlockPos failed) {
         if (!homeDoorPresent(level, address)) return null;
-        var door = address.door();
-        var front = door.relative(address.house().doorFacing());
-        if (resident.distanceToSqr(front.getX() + 0.5, front.getY(), front.getZ() + 0.5) < 2.25) return null;
-        if (!level.isPositionEntityTicking(front)) return null;
-        for (int dy : new int[] {0, -1, -2, 1}) {
-            var foot = front.above(dy);
-            if (!approachFoot(level, foot)) continue;
-            var path = resident.getNavigation().createPath(foot, 0, 44);
-            if (path != null && path.canReach() && path.getTarget().equals(foot)) return foot;
-        }
-        return null;
-    }
-
-    /** 逐段走到实地门前。院子的二维锚点可能落在较低一层，或恰好位于台阶边缘。 */
-    @Nullable
-    static BlockPos homeApproach(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
         BlockPos door = address.door();
         Direction out = address.house().doorFacing();
         Direction side = out.getClockWise();
-        double currentDistance = resident.distanceToSqr(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
-        var candidates = new ArrayList<BlockPos>();
-        for (int ahead = 1; ahead <= 5; ahead++) {
-            for (int across = -3; across <= 3; across++) {
+        var candidates = new HashSet<BlockPos>();
+        for (int ahead = 1; ahead <= 4; ahead++) {
+            for (int across = -2; across <= 2; across++) {
                 BlockPos column = door.relative(out, ahead).relative(side, across);
-                // 不靠高度图猜脚位：从门槛高度向下找该列最高的实地/台阶顶面，允许台阶和整块地面混用。
-                for (int dy = 0; dy >= -8; dy--) {
+                for (int dy = 0; dy >= -ahead - 1; dy--) {
                     BlockPos feet = column.above(dy);
-                    if (feet.getY() > door.getY() || !approachFoot(level, feet)) continue;
-                    if (feet.distSqr(door) + 2 < currentDistance && level.isPositionEntityTicking(feet)) {
-                        candidates.add(feet);
-                    }
+                    if (!approachFoot(level, feet) || !level.isPositionEntityTicking(feet)) continue;
+                    if (feet.equals(failed) || resident.distanceToSqr(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5) < 1) break;
+                    if (across == 0 && ahead == 1 && failed == null) return feet;
+                    candidates.add(feet);
                     break;
                 }
             }
         }
-        candidates.sort(Comparator.comparingDouble(feet -> feet.distSqr(door)));
-        // 远道而来也要能绕到自家门前：逐个用归家视距验证真实可达，不能只信几何最近。
-        for (BlockPos feet : candidates) {
-            var path = resident.getNavigation().createPath(feet, 0, 44);
-            if (path != null && path.canReach() && path.getTarget().equals(feet)) return feet;
-        }
-        return null;
+        if (candidates.isEmpty()) return null;
+        var path = resident.getNavigation().createPath(candidates, 0);
+        return path != null && path.canReach() && candidates.contains(path.getTarget()) ? path.getTarget() : null;
     }
 
     static boolean homeDoorPresent(ServerLevel level, ResidentRoutine.Address address) {
@@ -280,10 +260,11 @@ final class ResidentWorksites {
         if (!HarvestSite.inside(level, feet)) return false;
         LevelChunk chunk = loaded(level, feet.getX(), feet.getZ());
         if (chunk == null) return false;
-        var foot = chunk.getBlockState(feet);
-        return foot.getBlock() instanceof StairBlock && foot.getValue(StairBlock.HALF) == Half.BOTTOM
-                && foot.getFluidState().isEmpty()
-                && chunk.getBlockState(feet.above()).isAir() && chunk.getBlockState(feet.above(2)).isAir();
+        // 导航节点在楼梯上方，脚可踩在半级或整级上。
+        var stair = chunk.getBlockState(feet.below());
+        return stair.getBlock() instanceof StairBlock && stair.getValue(StairBlock.HALF) == Half.BOTTOM
+                && stair.getFluidState().isEmpty()
+                && chunk.getBlockState(feet).isAir() && chunk.getBlockState(feet.above()).isAir();
     }
 
     static boolean usableHomeFoot(ServerLevel level, BlockPos feet) {

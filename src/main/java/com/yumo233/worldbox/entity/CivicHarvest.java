@@ -6,11 +6,11 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
-import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -24,7 +24,6 @@ import com.yumo233.worldbox.sim.internal.FieldDestinations;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.worldgen.SandboxSurfaceOres.Position;
 
-import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -34,19 +33,19 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /** 只定位与移除真实资源。居民往返、入库和结算由工单处理。 */
 public final class CivicHarvest {
     private static final int CROWN_REACH = 6;
     private static final int WOOD_SURVEY_DISTANCE = 2;
-    private static final int WOOD_SURVEY_TICKS = 100;
-    private static final int WOOD_SURVEY_MAX_WAIT = 400;
-    private static final TicketType<ChunkPos> WOOD_SURVEY_TICKET = TicketType.create(
-            "worldbox_civic_wood_survey", Comparator.comparingLong(ChunkPos::toLong), WOOD_SURVEY_TICKS);
-    private static final WeakHashMap<City, WoodSurvey> WOOD_SURVEYS = new WeakHashMap<>();
+    static final int WOOD_SURVEY_MAX_WAIT = 400;
+    static final int WOOD_SURVEY_RETRY_TICKS = 480;
+    private static final TicketType<Integer> WOOD_SURVEY_TICKET = TicketType.create(
+            "worldbox_civic_wood_survey", Integer::compare, WOOD_SURVEY_MAX_WAIT + 100);
+    private static final WeakHashMap<City, WoodSurveyState> WOOD_SURVEYS = new WeakHashMap<>();
     private static final String WOOD_SURVEY_PENDING = "正在勘察附近林地，等区块就绪后重新查找。";
+    private static final String WOOD_SURVEY_INCOMPLETE = "本轮林地勘察结束，部分区块加载超时，稍后复查。";
     private static final String NO_WAREHOUSE_SPACE = "剩余仓位不足，须先为这批物资腾出位置。";
     private enum StoneSource { LOOSE, EXPOSED, SHALLOW }
 
@@ -56,7 +55,47 @@ public final class CivicHarvest {
 
     private record Source(BlockPos surface, String item, List<BlockPos> blocks, BlockState state) {}
     private record Leaf(BlockPos pos, int distance) {}
-    private record WoodSurvey(Bounds bounds, int next, ChunkPos center, long startedAt) {}
+    private record WoodSurveyState(int owner, Bounds bounds, WoodSurvey survey) {}
+
+    /** 每轮按距离遍历一次。就绪的格子已经随当次定位检查过。 */
+    static final class WoodSurvey {
+        private final List<ChunkPos> cells;
+        private int next;
+        private ChunkPos pending;
+        private long deadline;
+        private boolean timedOut;
+
+        WoodSurvey(List<ChunkPos> cells) {
+            this.cells = cells;
+        }
+
+        ChunkPos advance(long now, Predicate<ChunkPos> ready) {
+            if (coolingDown(now)) return null;
+            if (pending != null) {
+                if (!ready.test(pending)) {
+                    if (now < deadline) return pending;
+                    timedOut = true;
+                }
+                pending = null;
+            } else if (next == cells.size()) {
+                next = 0;
+                timedOut = false;
+            }
+            while (next < cells.size()) {
+                ChunkPos center = cells.get(next++);
+                if (ready.test(center)) continue;
+                pending = center;
+                deadline = now + WOOD_SURVEY_MAX_WAIT;
+                return pending;
+            }
+            deadline = now + WOOD_SURVEY_RETRY_TICKS;
+            return null;
+        }
+
+        boolean coolingDown(long now) {
+            return pending == null && next == cells.size() && now < deadline;
+        }
+    }
 
     private CivicHarvest() {}
 
@@ -90,9 +129,9 @@ public final class CivicHarvest {
                 || search.canUseShallowRock() && select(search, search.candidates(true), StoneSource.SHALLOW)) {
             return true;
         }
+        if (job.reason.isEmpty()) search.surveyWood();
         if (job.reason.isEmpty()) {
-            if (search.surveyWood()) job.reason = WOOD_SURVEY_PENDING;
-            else job.reason = job.locked ? "原采集点已无可取资源，或落脚处、占用及采集权限有变。"
+            job.reason = job.locked ? "原采集点已无可取资源，或落脚处、占用及采集权限有变。"
                     : "指定范围内暂未确认有符合要求、可站立且无争夺的采集点。";
         }
         return false;
@@ -100,6 +139,13 @@ public final class CivicHarvest {
 
     static boolean awaitingWoodSurvey(CivicJob job) {
         return WOOD_SURVEY_PENDING.equals(job.reason);
+    }
+
+    static boolean woodSurveyCoolingDown(ServerLevel level, City city) {
+        var state = WOOD_SURVEYS.get(city);
+        return state != null && state.owner() == city.polityId
+                && state.bounds().equals(bounds(city, CivicArea.near(city), 0))
+                && state.survey().coolingDown(level.getServer().getTickCount());
     }
 
     private static boolean select(Search search, List<BlockPos> candidates, StoneSource stoneSource) {
@@ -217,7 +263,7 @@ public final class CivicHarvest {
         private List<BlockPos> candidates(boolean shallow) {
             if (job.locked) return List.of(new BlockPos(job.x, job.y, job.z));
             int extra = pointed && job.kind == CivicJob.Kind.WOOD ? HarvestSite.MAX_TREE_WIDTH + CROWN_REACH : 0;
-            Bounds bounds = bounds(extra);
+            Bounds bounds = bounds(city, area, extra);
             if (bounds.empty()) return List.of();
             List<BlockPos> candidates = switch (job.kind) {
                 case WOOD -> HarvestSite.loadedTreeRoots(survey, bounds.minX(), bounds.minZ(), bounds.maxX(), bounds.maxZ());
@@ -237,54 +283,31 @@ public final class CivicHarvest {
                     .toList();
         }
 
-        private Bounds bounds(int extra) {
-            int radius = HarvestSite.SEARCH_RADIUS;
-            int edge = SandboxParams.get().size() - 2;
-            return new Bounds(
-                    (int) Math.max(Math.max(1, city.x - radius), (long) area.x0() - extra),
-                    (int) Math.max(Math.max(1, city.z - radius), (long) area.z0() - extra),
-                    (int) Math.min(Math.min(edge, city.x + radius), (long) area.x1() + extra),
-                    (int) Math.min(Math.min(edge, city.z + radius), (long) area.z1() + extra));
-        }
-
-        private boolean surveyWood() {
-            if (job.kind != CivicJob.Kind.WOOD || !job.automatic || job.locked || !"NEAR".equals(area.source())) return false;
+        private void surveyWood() {
+            if (job.kind != CivicJob.Kind.WOOD || !job.automatic || job.locked || !"NEAR".equals(area.source())) return;
             var town = sim.civic().town(city.id);
-            if (town == null || town.owner != city.polityId || town.stopWood) return false;
-            Bounds bounds = bounds(0);
-            if (bounds.empty()) return false;
-            long now = level.getServer().getTickCount();
-            WoodSurvey previous = WOOD_SURVEYS.get(city);
+            if (town == null || town.owner != city.polityId || town.stopWood) return;
+            Bounds bounds = bounds(city, area, 0);
+            if (bounds.empty()) return;
             var chunks = level.getChunkSource();
-            if (previous != null && previous.bounds().equals(bounds)) {
-                long age = now - previous.startedAt();
-                if (age < WOOD_SURVEY_TICKS || age < WOOD_SURVEY_MAX_WAIT && needsWoodSurvey(level, previous.center())) {
-                    chunks.addRegionTicket(WOOD_SURVEY_TICKET, previous.center(), WOOD_SURVEY_DISTANCE, previous.center());
-                    return true;
+            var state = WOOD_SURVEYS.get(city);
+            if (state == null || state.owner() != job.owner || !state.bounds().equals(bounds)) {
+                if (state != null && state.survey().pending != null) {
+                    chunks.removeRegionTicket(WOOD_SURVEY_TICKET, state.survey().pending, WOOD_SURVEY_DISTANCE, city.id);
                 }
+                state = new WoodSurveyState(job.owner, bounds, new WoodSurvey(surveyCells(bounds, origin)));
+                WOOD_SURVEYS.put(city, state);
             }
-            List<ChunkPos> pending = surveyCells(bounds, origin);
-            int start = previous != null && previous.bounds().equals(bounds) ? previous.next() : 0;
-            for (int i = 0; i < pending.size(); i++) {
-                int index = Math.floorMod(start + i, pending.size());
-                ChunkPos center = pending.get(index);
-                var missing = missingSurveyChunks(level, center);
-                if (missing.isEmpty()) continue;
-                chunks.addRegionTicket(WOOD_SURVEY_TICKET, center, WOOD_SURVEY_DISTANCE, center);
-                WOOD_SURVEYS.put(city, new WoodSurvey(bounds, index + 1, center, now));
-                // getChunkFuture 在主线程调用会阻塞。由后台提交后，让区块系统异步加载。
-                CompletableFuture.runAsync(() -> {
-                    for (ChunkPos chunk : missing) {
-                        chunks.getChunkFuture(chunk.x, chunk.z, ChunkStatus.FULL, true)
-                                .exceptionally(error -> {
-                                    WorldBoxMod.LOGGER.debug("林地勘察未能加载区块 {}", chunk, error);
-                                    return null;
-                                });
-                    }
-                }, Util.backgroundExecutor());
-                return true;
+            WoodSurvey survey = state.survey();
+            ChunkPos previous = survey.pending;
+            ChunkPos pending = survey.advance(level.getServer().getTickCount(), center -> surveyChunksReady(level, center));
+            if (!Objects.equals(previous, pending)) {
+                if (previous != null) chunks.removeRegionTicket(WOOD_SURVEY_TICKET, previous, WOOD_SURVEY_DISTANCE, city.id);
+                // 服务器区块管理器沿此票据异步推进到 FULL，覆盖勘察格及核验用的外圈。
+                if (pending != null) chunks.addRegionTicket(WOOD_SURVEY_TICKET, pending, WOOD_SURVEY_DISTANCE, city.id);
             }
-            return false;
+            if (pending != null) job.reason = WOOD_SURVEY_PENDING;
+            else if (survey.timedOut) job.reason = WOOD_SURVEY_INCOMPLETE;
         }
 
         private List<BlockPos> oreCandidates(Bounds bounds) {
@@ -465,19 +488,24 @@ public final class CivicHarvest {
         return cells;
     }
 
-    private static boolean needsWoodSurvey(ServerLevel level, ChunkPos center) {
-        return !missingSurveyChunks(level, center).isEmpty();
+    private static Bounds bounds(City city, CivicArea area, int extra) {
+        int radius = HarvestSite.SEARCH_RADIUS;
+        int edge = SandboxParams.get().size() - 2;
+        return new Bounds(
+                (int) Math.max(Math.max(1, city.x - radius), (long) area.x0() - extra),
+                (int) Math.max(Math.max(1, city.z - radius), (long) area.z0() - extra),
+                (int) Math.min(Math.min(edge, city.x + radius), (long) area.x1() + extra),
+                (int) Math.min(Math.min(edge, city.z + radius), (long) area.z1() + extra));
     }
 
-    private static List<ChunkPos> missingSurveyChunks(ServerLevel level, ChunkPos center) {
-        var missing = new ArrayList<ChunkPos>();
+    private static boolean surveyChunksReady(ServerLevel level, ChunkPos center) {
         var chunks = level.getChunkSource();
         for (int x = center.x - WOOD_SURVEY_DISTANCE; x <= center.x + WOOD_SURVEY_DISTANCE; x++) {
             for (int z = center.z - WOOD_SURVEY_DISTANCE; z <= center.z + WOOD_SURVEY_DISTANCE; z++) {
-                if (chunks.getChunkNow(x, z) == null) missing.add(new ChunkPos(x, z));
+                if (chunks.getChunkNow(x, z) == null) return false;
             }
         }
-        return missing;
+        return true;
     }
 
     private static int midpoint(int min, int max) { return (int) Math.floorDiv((long) min + max, 2L); }

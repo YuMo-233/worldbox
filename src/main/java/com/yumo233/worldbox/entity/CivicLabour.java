@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.entity;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import org.jetbrains.annotations.Nullable;
@@ -20,33 +22,50 @@ import net.minecraft.server.level.ServerLevel;
 final class CivicLabour {
     private CivicLabour() {}
 
-    @Nullable
-    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job,
-                                   @Nullable BlockPos target, Set<Integer> excluded) {
-        return choose(level, sim, city, job, target, excluded, null);
+    static final int ENTITY_PROBES = 3;
+    static final int ROSTER_PROBES = 4;
+
+    /** 同一张工单的重试只排除已试过的人。只保留前几名，避免每次换人都重扫全城。 */
+    static final class Candidates<T> {
+        private final List<T> workers;
+        private final int[] ids;
+        private final double[] costs;
+
+        Candidates(int limit) {
+            workers = new ArrayList<>(limit);
+            ids = new int[limit];
+            costs = new double[limit];
+        }
+
+        void offer(T worker, int id, double cost) {
+            if (!Double.isFinite(cost)) return;
+            int index = 0;
+            while (index < workers.size() && (costs[index] < cost
+                    || costs[index] == cost && ids[index] < id)) index++;
+            if (index == ids.length) return;
+            if (workers.size() == ids.length) workers.removeLast();
+            for (int i = workers.size(); i > index; i--) {
+                costs[i] = costs[i - 1];
+                ids[i] = ids[i - 1];
+            }
+            costs[index] = cost;
+            ids[index] = id;
+            workers.add(index, worker);
+        }
+
+        List<T> workers() { return workers; }
     }
 
-    @Nullable
-    static AbstractResident choose(ServerLevel level, SimControl sim, City city, CivicJob job,
-                                   @Nullable BlockPos target, Set<Integer> excluded, @Nullable CivicShift shift) {
-        if (job.cityId != city.id || job.owner != city.polityId) return null;
-        ResidentJob vocation = CivicShift.vocation(job);
+    /** 规划阶段没有班次，仅探查是否有人可用，首个合格者即可结束。 */
+    static List<AbstractResident> localCandidates(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                                  Set<Integer> excluded, @Nullable CivicShift shift) {
+        if (job.cityId != city.id || job.owner != city.polityId) return List.of();
+        var observers = CivicPresence.observers(level);
+        if (observers.centers().isEmpty()) return List.of();
+        var best = new Candidates<AbstractResident>(ENTITY_PROBES);
         var feet = new BlockPos(job.footX, job.footY, job.footZ);
-        double x = city.x + 0.5;
-        double z = city.z + 0.5;
-        if (target != null) {
-            x = target.getX() + 0.5;
-            z = target.getZ() + 0.5;
-        } else if (job.locked) {
-            x = job.x + 0.5;
-            z = job.z + 0.5;
-        } else if (job.area != null && !"NEAR".equals(job.area.source())) {
-            x = ((double) job.area.x0() + job.area.x1()) / 2 + 0.5;
-            z = ((double) job.area.z0() + job.area.z1()) / 2 + 0.5;
-        }
-        AbstractResident best = null;
-        double bestCost = Double.POSITIVE_INFINITY;
-        for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
+        for (var entity : level.getAllEntities()) {
+            if (!(entity instanceof AbstractResident resident) || resident.isRemoved()) continue;
             if (excluded.contains(resident.getResidentId()) || resident.getCityId() != city.id
                     || job.kind == CivicJob.Kind.FARM && !resident.onGround()
                     || resident.resting() || resident.fleeing()
@@ -54,45 +73,36 @@ final class CivicLabour {
                     || ConstructionCrew.employs(level, resident)
                     || MineLabour.reserved(sim, resident.getResidentId())) continue;
             if (CivicPresence.find(level, resident.getResidentId()) != resident
-                    || !CivicPresence.nearPlayer(level, resident.getX(), resident.getZ())) continue;
+                    || !observers.near(resident.getX(), resident.getZ())) continue;
             var person = sim.resident(resident.getResidentId());
             if (!eligible(sim, city, person)) continue;
             var behaviour = resident.behaviourGoal();
             if (behaviour == null || !behaviour.canAcceptCivicWork() || !fit(resident, level, sim)) continue;
-            double distance = Math.sqrt(resident.distanceToSqr(x, resident.getY(), z));
-            double cost = shift == null ? distance
-                    : shift.score(person, resident.getX(), resident.getZ(), feet, true);
+            if (shift == null) return List.of(resident);
+            double cost = shift.score(person, resident.getX(), resident.getZ(), feet, true);
             if (!Double.isFinite(cost)) {
                 if (job.kind != CivicJob.Kind.FARM) continue;
-                cost = distance + 64; // 农务按真正可达的脚位复核班次。
+                cost = Math.sqrt(resident.distanceToSqr(job.x + 0.5, resident.getY(), job.z + 0.5)) + 64;
             }
-            if (person.job != vocation) cost += 12;
+            if (person.job != CivicShift.vocation(job)) cost += 12;
             if (resident.hasSimTarget()) cost += 20;
             if (job.failures > 0 && job.lastWorker == person.id) cost += 64;
-            if (cost < bestCost || (cost == bestCost && best != null
-                    && resident.getResidentId() < best.getResidentId())) {
-                best = resident;
-                bestCost = cost;
-            }
+            best.offer(resident, person.id, cost);
         }
-        return best;
+        return best.workers();
     }
 
-    @Nullable
-    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job,
-                                     @Nullable BlockPos target, Set<Integer> excluded) {
-        return chooseFromRoster(level, sim, city, job, target, excluded, null);
-    }
-
-    @Nullable
-    static Resident chooseFromRoster(ServerLevel level, SimControl sim, City city, CivicJob job,
-                                     @Nullable BlockPos target, Set<Integer> excluded, @Nullable CivicShift shift) {
-        if (job.cityId != city.id || job.owner != city.polityId) return null;
-        ResidentJob vocation = CivicShift.vocation(job);
+    static List<Resident> rosterCandidates(ServerLevel level, SimControl sim, City city, CivicJob job,
+                                           Set<Integer> excluded, @Nullable CivicShift shift) {
+        if (job.cityId != city.id || job.owner != city.polityId) return List.of();
+        var metrics = ResidentTickMetrics.current();
+        long start = metrics == null ? 0 : System.nanoTime();
+        int visits = 0;
+        var best = new Candidates<Resident>(ROSTER_PROBES);
+        var observers = CivicPresence.observers(level);
         var feet = new BlockPos(job.footX, job.footY, job.footZ);
-        Resident best = null;
-        double bestCost = Double.POSITIVE_INFINITY;
-        for (Resident resident : sim.residentsOf(city.id)) {
+        for (Resident resident : shift == null ? sim.residentsOf(city.id) : shift.roster()) {
+            visits++;
             if (excluded.contains(resident.id) || !eligible(sim, city, resident) || CivicPresence.assigned(sim, resident.id)
                     || FoodOrder.busyHunter(sim, resident.id) || MineLabour.reserved(sim, resident.id)) continue;
             if (job.kind == CivicJob.Kind.FARM && sim.nearby().hasResident(resident.id)) continue;
@@ -102,23 +112,24 @@ final class CivicLabour {
                     || !entity.behaviourGoal().canAcceptCivicWork())) continue;
             double x = sim.nearby().residentX(city, resident);
             double z = sim.nearby().residentZ(city, resident);
-            if (CivicPresence.nearPlayer(level, x, z)) continue;
-            int targetX = target != null ? target.getX() : job.locked ? job.x : city.x;
-            int targetZ = target != null ? target.getZ() : job.locked ? job.z : city.z;
-            double distance = Math.hypot(x - targetX, z - targetZ);
-            double cost = shift == null ? distance : shift.score(resident, x, z, feet, false);
+            if (observers.near(x, z)) continue;
+            if (shift == null) {
+                if (!Double.isFinite(x) || !Double.isFinite(z)) continue;
+                best.offer(resident, resident.id, 0);
+                break;
+            }
+            double cost = shift.score(resident, x, z, feet, false);
             if (!Double.isFinite(cost)) {
                 if (job.kind != CivicJob.Kind.FARM) continue;
-                cost = distance + 64; // 农务按真正可达的脚位复核班次。
+                // 农务按真正可达的脚位复核班次。
+                cost = Math.hypot(x - job.x, z - job.z) + 64;
             }
-            if (resident.job != vocation) cost += 12;
+            if (resident.job != CivicShift.vocation(job)) cost += 12;
             if (job.failures > 0 && resident.id == job.lastWorker) cost += 64;
-            if (cost < bestCost || (cost == bestCost && best != null && resident.id < best.id)) {
-                best = resident;
-                bestCost = cost;
-            }
+            best.offer(resident, resident.id, cost);
         }
-        return best;
+        if (metrics != null) metrics.roster(System.nanoTime() - start, visits);
+        return best.workers();
     }
 
     static boolean eligible(SimControl sim, City city, @Nullable Resident resident) {

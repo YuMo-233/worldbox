@@ -44,7 +44,10 @@ public final class ResidentEntityService {
         }
         ServerLevel level = server.getLevel(SandboxDimension.KEY);
         if (level != null) {
+            var metrics = ResidentTickMetrics.current();
+            long start = metrics == null ? 0 : System.nanoTime();
             tick(level);
+            if (metrics != null) metrics.residents(System.nanoTime() - start);
         }
     }
 
@@ -310,7 +313,7 @@ public final class ResidentEntityService {
         }
         var fishing = CivicPresence.fishingWorker(sim, resident);
         if (fishing != null) {
-            var activity = sim.civic().fishingOrder(city.id) == null ? ResidentActivity.GOING_HOME : ResidentActivity.HUNTING;
+            var activity = sim.civic().fishingOrder(city.id) == null ? ResidentActivity.GOING_HOME : ResidentActivity.FISHING;
             sim.nearby().moveUnobservedResident(city, resident, fishing.lastX(), fishing.lastY(), fishing.lastZ(), activity);
         }
     }

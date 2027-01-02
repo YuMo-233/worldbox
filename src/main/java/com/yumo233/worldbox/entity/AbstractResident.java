@@ -161,13 +161,40 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     private int mealStart = -100, workStart = -100;
     private ResidentActivity workAction = ResidentActivity.UNKNOWN;
 
+    static final class WorkEvent {
+        private WorkEvent() {}
+
+        static byte encode(@Nullable ResidentActivity civic, boolean onSite, int held) {
+            if (civic != null) return switch (civic) {
+                case FARMING -> HOE;
+                case WOODCUTTING -> CHOP;
+                case MINING -> MINE;
+                default -> WORK;
+            };
+            if (!onSite) return WORK;
+            // 采集与施工共用工地脚位。收工时手持槽会被清空，发事件时就要区分工具。
+            return switch (held) {
+                case -1 -> CHOP;
+                case -2 -> MINE;
+                default -> BUILD;
+            };
+        }
+
+        @Nullable static ResidentActivity decode(byte event) {
+            return switch (event) {
+                case HOE -> ResidentActivity.FARMING;
+                case BUILD -> ResidentActivity.BUILDING;
+                case CHOP -> ResidentActivity.WOODCUTTING;
+                case MINE -> ResidentActivity.MINING;
+                case WORK -> ResidentActivity.UNKNOWN;
+                default -> null;
+            };
+        }
+    }
+
     void gesture(boolean eating) {
-        byte event = eating ? MEAL : onCivicDuty() ? switch (civicActivity) {
-            case FARMING -> HOE;
-            case WOODCUTTING -> CHOP;
-            case MINING -> MINE;
-            default -> WORK;
-        } : onSiteDuty() ? BUILD : WORK;
+        byte event = eating ? MEAL : WorkEvent.encode(onCivicDuty() ? civicActivity : null,
+                onSiteDuty(), entityData.get(DATA_CONSTRUCTION_BLOCK));
         handleEntityEvent(event);
         level().broadcastEntityEvent(this, event);
     }
@@ -176,17 +203,16 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         if (event == MEAL) {
             mealStart = tickCount;
             workStart = -100;
-        } else if (event == WORK || event == HOE || event == BUILD || event == CHOP || event == MINE) {
-            workStart = tickCount;
-            mealStart = -100;
-            workAction = switch (event) {
-                case HOE -> ResidentActivity.FARMING;
-                case BUILD -> ResidentActivity.BUILDING;
-                case CHOP -> ResidentActivity.WOODCUTTING;
-                case MINE -> ResidentActivity.MINING;
-                default -> ResidentActivity.UNKNOWN;
-            };
-        } else super.handleEntityEvent(event);
+            return;
+        }
+        var action = WorkEvent.decode(event);
+        if (action == null) {
+            super.handleEntityEvent(event);
+            return;
+        }
+        workStart = tickCount;
+        mealStart = -100;
+        workAction = action;
     }
 
     public ResidentActivity workAction() { return workAction; }
@@ -795,9 +821,10 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
                 || travelActivity == ResidentActivity.CARRYING);
         boolean commuting = behaviourDriving && (travelActivity == ResidentActivity.GOING_HOME
                 || travelActivity == ResidentActivity.SEEKING_WORK);
-        // 归家/上工是整段通勤，不是闲逛：原 0.22 实测约 0.1 格/刻，480 刻的试玩日里远户往返后没有睡觉和实割的时间。
-        // 通勤按赶路速度走原版导航，其他活动档位不变。
-        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163 : commuting ? 0.6 : 0.136;
+        // 只在回住宅途中赶路，过门时恢复普通步速。
+        boolean returning = commuting && behaviour != null && behaviour.returningToHouse();
+        double pace = onCivicDuty() || fleeing || provisioning ? 0.255 : onSiteDuty() ? 0.163
+                : returning ? 0.255 : commuting ? 0.22 : 0.136;
         return pace / getRaceProfile().movementSpeed();
     }
 

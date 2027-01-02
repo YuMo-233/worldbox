@@ -59,7 +59,17 @@ class ArmyDirectiveTest {
 
     @Test
     void attackAndHoldReadBackActualState() {
-        var result = ArmyDirective.parse(sim, me, attack()).execute(sim, me);
+        var attackOrder = ArmyDirective.parse(sim, me, attack());
+        var peaceful = attackOrder.execute(sim, me);
+        assertFalse(peaceful.ok(), peaceful.message());
+        assertTrue(peaceful.message().contains("请先确认宣战"), peaceful.message());
+        sim.setStance(me, opponent, Stance.TENSION);
+        var preparing = attackOrder.execute(sim, me);
+        assertFalse(preparing.ok(), preparing.message());
+        assertEquals(0, sim.army(army).targetCityId);
+        assertFalse(sim.army(army).marching);
+        sim.setStance(me, opponent, Stance.WAR);
+        var result = attackOrder.execute(sim, me);
         assertTrue(result.ok(), result.message());
         assertTrue(result.message().contains("河港"));
         assertTrue(result.message().contains("守军 " + sim.city(target).troops));
@@ -76,6 +86,7 @@ class ArmyDirectiveTest {
 
     @Test
     void illegalTargetsNeverReplaceCurrentMarch() {
+        sim.setStance(me, opponent, Stance.WAR);
         sim.orderArmy(army, target);
         String id = String.valueOf(army);
         for (var args : List.of(List.of(id, "-1"), List.of(id, "abc"), List.of(id, "99999"),

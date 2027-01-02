@@ -139,7 +139,8 @@ public final class CivicPlanner {
                 if (goals.needsExpansion(delivered)) available.add(Action.EXPAND);
             }
         }
-        if (!town.stopWood && jobs.stream().noneMatch(job -> job.kind == CivicJob.Kind.WOOD)) {
+        if (!town.stopWood && !CivicHarvest.woodSurveyCoolingDown(level, city)
+                && jobs.stream().noneMatch(job -> job.kind == CivicJob.Kind.WOOD)) {
             available.add(Action.WOOD);
         }
         if (jobs.stream().noneMatch(job -> job.kind == CivicJob.Kind.STONE)) {
@@ -220,8 +221,8 @@ public final class CivicPlanner {
     }
 
     private static boolean workerAvailable(ServerLevel level, SimControl sim, City city, CivicJob site) {
-        return CivicLabour.choose(level, sim, city, site, null, Set.of()) != null
-                || CivicLabour.chooseFromRoster(level, sim, city, site, null, Set.of()) != null;
+        return !CivicLabour.localCandidates(level, sim, city, site, Set.of(), null).isEmpty()
+                || !CivicLabour.rosterCandidates(level, sim, city, site, Set.of(), null).isEmpty();
     }
 
     /** 定位探查使用未入账的候选，仅复用实际工单的现场校验。 */

@@ -7,6 +7,7 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.HoeItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.PickaxeItem;
 
@@ -41,6 +42,7 @@ public enum ResidentWorkPose {
         return switch (held.getItem()) {
             case AxeItem ignored -> CHOP;
             case PickaxeItem ignored -> MINE;
+            case HoeItem ignored -> FARM;
             case BlockItem ignored -> BUILD;
             default -> forJob(job);
         };

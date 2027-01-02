@@ -311,7 +311,7 @@ public final class EventLogPanel {
         }
         // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
         boolean compact = narrowLog();
-        RaidWatch.tick(Minecraft.getInstance(), snapshot.raid());
+        RaidWatch.tick(Minecraft.getInstance(), snapshot);
         String warning = raidTitle(snapshot);
         StringBuilder key = new StringBuilder().append(HudText.language()).append(compact).append(warning).append('|').append(clearedSeq)
                 .append('|').append(filterWar).append('/').append(filterMine).append('|');

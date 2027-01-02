@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.Stance;
 
 /**
  * 带条件待办的求值规则（G428 ~ G430）。
@@ -76,6 +77,7 @@ class PendingOrdersTest {
 
     @Test
     void dayConditionWaitsUntilDay30() {
+        sim.setStance(mine, enemy, Stance.WAR);
         String reply = schedule(KIND_ORDER_ARMY, List.of(Integer.toString(army), Integer.toString(target)),
                 new PendingOrders.Condition(30, 0), "出兵打「北岭堡」", false);
         assertTrue(reply.startsWith("已记下：第 30 天时出兵打「北岭堡」"), reply);

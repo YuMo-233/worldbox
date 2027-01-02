@@ -7,6 +7,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Battle;
+import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SimControl;
@@ -63,8 +64,8 @@ public class AllianceBonusCombatGameTest {
         Battle baseline = fight(SEED, 0, 0);
         Battle armored = fight(SEED, 3, 0);
 
-        check(baseline.defenderLosses() == 18, "无联盟基线守方损失应钉在 18，实际 " + baseline.defenderLosses());
-        check(armored.defenderLosses() == 16, "守方 3 级护甲后守方损失应降到 16，实际 " + armored.defenderLosses());
+        check(baseline.defenderLosses() == 26, "无联盟守城基线损失应为 26，实际 " + baseline.defenderLosses());
+        check(armored.defenderLosses() == 24, "守方 3 级护甲后损失应降到 24，实际 " + armored.defenderLosses());
         check(armored.defenderLosses() < baseline.defenderLosses(),
                 "3 级护甲必须让守方损失严格更少：" + armored.defenderLosses() + " vs " + baseline.defenderLosses());
         check(!armored.cityCaptured(), "这场仗攻方兵力不足以破城");
@@ -81,8 +82,8 @@ public class AllianceBonusCombatGameTest {
         Battle baseline = fight(SEED, 0, 0);
         Battle damaged = fight(SEED, 0, 4);
 
-        check(baseline.defenderLosses() == 18, "无联盟基线守方损失应钉在 18，实际 " + baseline.defenderLosses());
-        check(damaged.defenderLosses() == 19, "攻方 4 级伤害后守方损失应升到 19，实际 " + damaged.defenderLosses());
+        check(baseline.defenderLosses() == 26, "无联盟守城基线损失应为 26，实际 " + baseline.defenderLosses());
+        check(damaged.defenderLosses() == 27, "攻方 4 级伤害后守方损失应升到 27，实际 " + damaged.defenderLosses());
         check(damaged.defenderLosses() > baseline.defenderLosses(),
                 "4 级伤害必须让守方损失严格更多：" + damaged.defenderLosses() + " vs " + baseline.defenderLosses());
 
@@ -91,15 +92,15 @@ public class AllianceBonusCombatGameTest {
 
     // ------------------------------------------------------------ G134
 
-    /** G134：双方都无联盟时，Battle 三字段与接线前完全一致（固定 seed 钉期望值）。 */
+    /** G134：双方都无联盟时，Battle 三字段与无联盟倍率的守城公式逐位一致。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g134")
     public static void alliance_bonus_absent_matches_baseline(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         Battle battle = fight(SEED, 0, 0);
 
-        check(battle.attackerLosses() == STRENGTH, "接线前无联盟基线攻方全灭（100），实际 " + battle.attackerLosses());
-        check(battle.defenderLosses() == 18, "接线前无联盟基线守方损失 18，实际 " + battle.defenderLosses());
-        check(!battle.cityCaptured(), "接线前无联盟基线没有破城");
+        check(battle.attackerLosses() == STRENGTH, "无联盟守城基线攻方全灭（100），实际 " + battle.attackerLosses());
+        check(battle.defenderLosses() == 26, "无联盟守城基线损失 26，实际 " + battle.defenderLosses());
+        check(!battle.cityCaptured(), "无联盟守城基线没有破城");
         check(AllianceBonuses.NONE.attackMultiplier() == 1.0d, "NONE 的攻方乘数必须正好 1.0");
         check(AllianceBonuses.NONE.defenseMultiplier() == 1.0d, "NONE 的守方乘数必须正好 1.0");
 
@@ -237,6 +238,8 @@ public class AllianceBonusCombatGameTest {
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
         int defenderCity = sim.foundCityForce(defender, DEFENDER_X, DEFENDER_Z, pop, "守城");
         int attackerCity = sim.foundCityForce(attacker, ATTACKER_X, ATTACKER_Z, pop, "攻方城");
+        // 与单测的固定守城场景一致：120 名守军，城防 ×1.15。
+        sim.setCityPolicy(defenderCity, CityPolicy.DEFEND);
 
         if (defLevel > 0) {
             joinAlliance(sim, defender, "守盟", 0xFF00FF00, defLevel);

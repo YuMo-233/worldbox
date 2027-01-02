@@ -165,16 +165,23 @@ class RealmExpansionRulesTest {
         });
         var sim = fixture.sim();
         var city = fixture.city();
+        int refugeX = 80;
+        sim.setMarchSpeed(refugeX - HOME);
+        var refuge = sim.city(sim.foundCityForce(city.polityId, refugeX, HOME, 25, "东城"));
+        refuge.food = Math.toIntExact(CityGrowth.seedReserve(city.population + refuge.population));
         var job = sim.civic().post(city, CivicJob.Kind.FARM, CivicArea.near(city), true, true);
-        assertTrue(sim.civic().claim(job, sim.residentsOf(city.id).getLast().id));
+        int worker = sim.residentsOf(city.id).getLast().id;
+        assertTrue(sim.civic().claim(job, worker));
         city.food = CivicFood.dailyNeed(city);
         var hunger = new DayLedger.Harvest(city, 0.15, false, CityGrowth.FoodState.RATIONED, city.food,
                 -CivicFood.dailyNeed(city), city.population, SiteResources.NONE);
         RefugeMigration.depart(sim, List.of(hunger));
         assertFalse(sim.relocating(city.id));
+        assertSame(job, sim.civic().worker(worker));
         city.food = 0;
         RefugeMigration.depart(sim, List.of(hunger));
-        assertTrue(sim.relocating(city.id));
+        assertEquals(refuge.id, sim.life().refuge(city.id).targetCityId());
+        assertEquals(0, city.food);
     }
 
     @Test

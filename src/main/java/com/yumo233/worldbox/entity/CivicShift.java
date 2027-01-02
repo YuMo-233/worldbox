@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.entity;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import com.yumo233.worldbox.build.CityBuilder;
@@ -24,7 +25,9 @@ final class CivicShift {
     private static final int CARE_BUFFER = SimControl.TRIAL_HOUR_TICKS;
     private static final int ROUTE_BUFFER = SimControl.TRIAL_HOUR_TICKS / 2;
 
-    private final ServerLevel level;
+    private final long daylight;
+    private final boolean scheduled;
+    private final List<Resident> roster;
     private final SimControl sim;
     private final City city;
     private final CivicJob job;
@@ -34,14 +37,16 @@ final class CivicShift {
     private final Set<Integer> caregivers = new HashSet<>();
 
     CivicShift(ServerLevel level, SimControl sim, City city, CivicJob job) {
-        this.level = level;
+        daylight = level.getDayTime();
+        scheduled = scheduled(level, sim, city, job);
+        roster = sim.residentsOf(city.id);
         this.sim = sim;
         this.city = city;
         this.job = job;
         plan = CityBuilder.planOf(level.getServer(), city.id);
-        remaining = untilEvening(sim.trialTime(), level.getDayTime(), sim.speed());
+        remaining = untilEvening(sim.trialTime(), daylight, sim.speed());
         foodSecure = city.food >= 2L * CivicFood.dailyNeed(city);
-        for (Resident child : sim.residentsOf(city.id)) {
+        for (Resident child : roster) {
             if (!child.childAt(sim.day())) continue;
             caregivers.add(child.parentA);
             caregivers.add(child.parentB);
@@ -76,17 +81,21 @@ final class CivicShift {
         return ResidentRoutine.homeTime(sim, level.getDayTime(), worker.id) && scheduled(level, sim, city, job);
     }
 
+    List<Resident> roster() { return roster; }
+
     double score(Resident person, double x, double z, BlockPos feet, boolean embodied) {
+        if (scheduled && ResidentRoutine.homeTime(sim, daylight, person.id)) return Double.POSITIVE_INFINITY;
         var home = ResidentRoutine.address(sim, city, person.id, plan).yard();
         double outbound = distance(x, z, feet.getX() + 0.5, feet.getZ() + 0.5);
-        double inbound = distance(feet.getX() + 0.5, feet.getZ() + 0.5, city.x + 0.5, city.z + 0.5);
-        double homeward = distance(city.x + 0.5, city.z + 0.5, home.x(), home.z());
         boolean caregiver = caregivers.contains(person.id);
-        // 留出仓口和地形余量。真身的走路速度跟真实刻走，名册每两个模拟刻走一格。
-        double trip = tripTicks(outbound, inbound, homeward, labourTicks(sim, city, job, person),
-                embodied, sim.speed(), caregiver && foodSecure);
-        if (!canStart(scheduled(level, sim, city, job), ResidentRoutine.homeTime(sim, level.getDayTime(), person.id),
-                trip, remaining)) return Double.POSITIVE_INFINITY;
+        if (scheduled) {
+            double inbound = distance(feet.getX() + 0.5, feet.getZ() + 0.5, city.x + 0.5, city.z + 0.5);
+            double homeward = distance(city.x + 0.5, city.z + 0.5, home.x(), home.z());
+            // 留出仓口和地形余量。真身的走路速度跟真实刻走，名册每两个模拟刻走一格。
+            double trip = tripTicks(outbound, inbound, homeward, labourTicks(sim, city, job, person),
+                    embodied, sim.speed(), caregiver && foodSecure);
+            if (!canStart(scheduled, false, trip, remaining)) return Double.POSITIVE_INFINITY;
+        }
         // 工地相近时优先住得近的人，同时保留擅长职业和失败换人的既有排序。
         double fromHome = distance(home.x(), home.z(), feet.getX() + 0.5, feet.getZ() + 0.5);
         return outbound + fromHome * 0.5 + (caregiver ? 6 : 0);

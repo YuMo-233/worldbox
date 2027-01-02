@@ -44,7 +44,6 @@ class RestoreStateTest {
         }
         City first = sim.city(c1);
         first.tier = 4;
-        first.walls = 3;
         first.troops = 41;
         first.tech = 77;
 
@@ -88,6 +87,25 @@ class RestoreStateTest {
             assertEquals(city.troops, other.troops, "城的驻军存档值要保住");
             assertEquals(city.foundedDay, other.foundedDay);
         }
+    }
+
+    @Test
+    void legacy_wall_count_is_read_but_stays_disabled_after_restore() {
+        SandboxSim original = populated();
+        City city = original.cities().iterator().next();
+        city.walls = 3;
+        SimStateRecord legacy = original.currentState();
+        legacy.dataVersion = 17;
+
+        SimStateRecord decoded = SimStateRecord.decode(legacy.encode());
+        assertEquals(17, decoded.dataVersion);
+        assertEquals(3, decoded.cities.getFirst().walls(), "旧版城墙字段仍应可读");
+
+        SandboxSim restored = fresh();
+        restored.restoreState(decoded);
+        assertEquals(0, restored.city(city.id).walls, "旧版城墙数不能启用现行机制中的城墙");
+        SimStateRecord resaved = SimStateRecord.decode(restored.currentState().encode());
+        assertEquals(0, resaved.cities.getFirst().walls(), "再次存档应写入已归零的城墙数");
     }
 
     @Test

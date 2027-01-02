@@ -281,7 +281,8 @@ public class ResidentBehaviourGoal extends Goal {
                 && ResidentRoutine.homeTime(sim, level.getDayTime(), person.id)) {
             var address = ResidentRoutine.address(sim, city, person.id, CityBuilder.planOf(level.getServer(), city.id));
             if (ResidentWorksites.homeDoorPresent(level, address)) {
-                if (address.equals(nightAddress) && atHomeFoot() && ResidentWorksites.usableHomeFoot(level, homeFoot)) {
+                if (address.equals(nightAddress) && (atHomeFoot() || homeResting && resident.blockPosition().equals(homeFoot))
+                        && ResidentWorksites.usableHomeFoot(level, homeFoot)) {
                     stopMeal();
                     if (person.eatRation(sim.day())) resident.gesture(true);
                     return false;
@@ -470,23 +471,34 @@ public class ResidentBehaviourGoal extends Goal {
         if (resident.isSleeping() || resident.isPassenger()) return false;
         int id = resident.getResidentId();
         if (!ResidentRoutine.homeTime(sim, level.getDayTime(), id)) {
-            if (!nightRoutine && leavingHome == null) return false;
+            if (!nightRoutine && nightAddress == null) return false;
             if (nightRoutine) {
                 nightRoutine = false;
                 homeResting = false;
                 resident.clearSimDestination();
-                leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
-                nightAddress = null;
                 homeFoot = null;
                 homeOutside = null;
-                if (leavingHome != null) {
-                    resident.setGroundDestination(leavingHome, ResidentActivity.SEEKING_WORK);
-                    return true;
-                }
+                nextHomeReview = now;
             }
             if (leavingHome != null && resident.hasSimTask()
                     && resident.simTargetX() == leavingHome.getX() + 0.5
                     && resident.simTargetZ() == leavingHome.getZ() + 0.5) return true;
+            if (nightAddress != null && nightAddress.house() != null
+                    && ResidentWorksites.homeDoorPresent(level, nightAddress)) {
+                var house = nightAddress.house();
+                var pos = resident.blockPosition();
+                boolean inside = pos.getX() > house.minX() && pos.getX() < house.maxX()
+                        && pos.getZ() > house.minZ() && pos.getZ() < house.maxZ()
+                        && Math.abs(resident.getY() - nightAddress.door().getY()) <= 0.75;
+                if (inside || pos.equals(nightAddress.door())) {
+                    if (now < nextHomeReview) return true;
+                    nextHomeReview = now + 8;
+                    leavingHome = ResidentWorksites.homeExit(level, resident, nightAddress);
+                    if (leavingHome != null) resident.setGroundDestination(leavingHome, ResidentActivity.SEEKING_WORK);
+                    return true;
+                }
+            }
+            nightAddress = null;
             leavingHome = null;
             resident.clearSimDestination();
             current = resident.getJob() == ResidentJob.CHILD
@@ -507,8 +519,8 @@ public class ResidentBehaviourGoal extends Goal {
             nextHomeReview = now;
             resident.clearSimDestination();
         }
-        if (now < nextHomeReview) return true;
-        nextHomeReview = now + (homeFoot == null ? 16 : 32);
+        if (now < nextHomeReview && (homeOutside == null || resident.hasSimTask())) return true;
+        nextHomeReview = now + (homeFoot == null ? 8 : 24);
         var address = ResidentRoutine.address(sim, city, id, CityBuilder.planOf(level.getServer(), city.id));
         if (!address.equals(nightAddress)) {
             nightAddress = address;
@@ -549,25 +561,16 @@ public class ResidentBehaviourGoal extends Goal {
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
             return true;
         }
+        BlockPos failed = homeOutside;
         if (homeOutside != null) {
-            if (!nearHouse || !ResidentWorksites.approachFoot(level, homeOutside)) {
-                homeOutside = null;
-                resident.clearSimDestination();
-            } else if (resident.hasSimTask() && resident.simTargetX() == homeOutside.getX() + 0.5
-                    && resident.simTargetZ() == homeOutside.getZ() + 0.5) {
-                return true;
-            } else if (!atFoot(homeOutside)) {
-                homeOutside = null;
-                resident.clearSimDestination();
-            } else if (doorDistance <= 10 * 10) {
-                return true;
-            } else {
-                homeOutside = null;
-            }
+            if (nearHouse && ResidentWorksites.approachFoot(level, homeOutside)
+                    && resident.hasSimTask() && resident.simTargetX() == homeOutside.getX() + 0.5
+                    && resident.simTargetZ() == homeOutside.getZ() + 0.5) return true;
+            homeOutside = null;
+            resident.clearSimDestination();
         }
         if (nearHouse) {
-            BlockPos approach = ResidentWorksites.doorstep(level, resident, address);
-            if (approach == null) approach = ResidentWorksites.homeApproach(level, resident, address);
+            BlockPos approach = ResidentWorksites.homeApproach(level, resident, address, failed);
             if (approach != null) {
                 homeOutside = approach;
                 resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
@@ -586,6 +589,10 @@ public class ResidentBehaviourGoal extends Goal {
                 && resident.distanceToSqr(foot.getX() + 0.5, resident.getY(), foot.getZ() + 0.5) <= 0.42 * 0.42;
     }
 
+    boolean returningToHouse() {
+        return nightRoutine && nightAddress != null && nightAddress.house() != null && homeFoot == null;
+    }
+
     private boolean atHomeFoot() {
         return atFoot(homeFoot);
     }
@@ -599,7 +606,11 @@ public class ResidentBehaviourGoal extends Goal {
         }
         // 到点那一实机刻锁存：原版惯性或旁人推挤会让居民滑出 0.42 格到点圈，
         // 但已经进屋走到脚位的睡眠不能被下一 tick 的脚位距离重新否定。
-        if (!homeResting && atHomeFoot()) homeResting = true;
+        if (homeResting && !resident.blockPosition().equals(homeFoot)) homeResting = false;
+        if (!homeResting && atHomeFoot() && resident.onGround()) {
+            homeResting = true;
+            nextMealSearch = 0;
+        }
         return homeResting;
     }
 
@@ -894,7 +905,7 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     boolean canAcceptCivicWork() {
-        return current != SimControl.Behaviour.FLEE && !defense.hasOpponent() && work == null
+        return (nightRoutine || nightAddress == null) && current != SimControl.Behaviour.FLEE && !defense.hasOpponent() && work == null
                 && !seekingMeal() && !restingAtHome();
     }
 

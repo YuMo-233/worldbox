@@ -38,8 +38,8 @@ class AllianceBonusCombatTest {
         Battle baseline = fight(SEED, 0, 0);
         Battle armored = fight(SEED, 3, 0);
 
-        assertEquals(18, baseline.defenderLosses(), "无联盟基线守方损失应钉在 18");
-        assertEquals(16, armored.defenderLosses(), "守方 3 级联盟护甲 +10% 后守方损失应降到 16");
+        assertEquals(26, baseline.defenderLosses(), "无联盟守城基线损失应为 26");
+        assertEquals(24, armored.defenderLosses(), "守方 3 级联盟护甲 +10% 后损失应降到 24");
         assertTrue(armored.defenderLosses() < baseline.defenderLosses(),
                 "3 级护甲必须让守方损失严格更少：" + armored.defenderLosses() + " vs " + baseline.defenderLosses());
         assertFalse(armored.cityCaptured(), "这场仗攻方兵力不足以破城");
@@ -51,22 +51,22 @@ class AllianceBonusCombatTest {
         Battle baseline = fight(SEED, 0, 0);
         Battle damaged = fight(SEED, 0, 4);
 
-        assertEquals(18, baseline.defenderLosses(), "无联盟基线守方损失应钉在 18");
-        assertEquals(19, damaged.defenderLosses(), "攻方 4 级联盟伤害 +10% 后守方损失应升到 19");
+        assertEquals(26, baseline.defenderLosses(), "无联盟守城基线损失应为 26");
+        assertEquals(27, damaged.defenderLosses(), "攻方 4 级联盟伤害 +10% 后守方损失应升到 27");
         assertTrue(damaged.defenderLosses() > baseline.defenderLosses(),
                 "4 级伤害必须让守方损失严格更多：" + damaged.defenderLosses() + " vs " + baseline.defenderLosses());
     }
 
     // ---------------------------------------------------------------- G134
 
-    /** G134：双方都无联盟时，战斗三个字段与改动前逐位一致（固定 seed 钉住期望值）。 */
+    /** G134：双方都无联盟时，三个结果字段与无联盟倍率的守城公式逐位一致。 */
     @Test
     void alliance_bonus_absent_matches_baseline() {
         Battle battle = fight(SEED, 0, 0);
 
-        assertEquals(STRENGTH, battle.attackerLosses(), "接线前无联盟基线攻方全灭（100）");
-        assertEquals(18, battle.defenderLosses(), "接线前无联盟基线守方损失 18");
-        assertFalse(battle.cityCaptured(), "接线前无联盟基线没有破城");
+        assertEquals(STRENGTH, battle.attackerLosses(), "无联盟基线攻方全灭（100）");
+        assertEquals(26, battle.defenderLosses(), "无联盟守城基线损失 26");
+        assertFalse(battle.cityCaptured(), "无联盟守城基线没有破城");
         assertEquals(1.0d, AllianceBonuses.NONE.attackMultiplier(), 0.0d, "NONE 的攻方乘数必须正好 1.0");
         assertEquals(1.0d, AllianceBonuses.NONE.defenseMultiplier(), 0.0d, "NONE 的守方乘数必须正好 1.0");
     }
@@ -154,6 +154,9 @@ class AllianceBonusCombatTest {
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
         int defenderCity = sim.foundCityForce(defender, DEFENDER_X, DEFENDER_Z, pop, "守城");
         int attackerCity = sim.foundCityForce(attacker, ATTACKER_X, ATTACKER_Z, pop, "攻方城");
+        // 守城档有 120 名守军，城防 ×1.15。第 1 天固定扰动约为攻 0.93757、守 0.91539，
+        // 守方损失 round(120 × 攻力 / (攻力 + 守力) × 0.5)，无盟、护甲与伤害依次为 26、24、27。
+        sim.setCityPolicy(defenderCity, CityPolicy.DEFEND);
 
         if (defLevel > 0) {
             joinAlliance(sim, defender, "守盟", 0xFF00FF00, defLevel);

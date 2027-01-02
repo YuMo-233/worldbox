@@ -66,7 +66,7 @@ final class RefugeMigration {
             sim.life().setRefuge(journey(city, landing, current));
             sim.nearby().invalidateResidentSample();
             sim.state.cityTrends.cause(city, Cause.MIGRATION);
-            sim.frontierNotice(city.polityId, city.name + "缺粮或遭灾，居民已携城中库存踏上撤离路线。");
+            sim.frontierNotice(city.polityId, city.name + "缺粮或遭灾，居民已踏上撤离路线。");
         }
     }
 
@@ -90,18 +90,22 @@ final class RefugeMigration {
     private static boolean needsRefuge(SandboxSim sim, DayLedger.Harvest harvest) {
         City city = harvest.city();
         if (ResidentMigration.disasterDamage(sim, city)) return true;
-        if (harvest.foodBalance() >= 0 || city.food >= CityGrowth.seedReserve(city.population)) return false;
-        long lastMove = sim.life().lastRelocationDay(city.id);
-        if (lastMove >= 0 && sim.day() - lastMove < RECOVERY_DAYS) return false;
+        if (harvest.foodBalance() >= 0 || recovering(sim, city)) return false;
+        // 明知旧址无法耕种，就在还有路粮时撤离。
         if (!supportsFarms(sim, city, new Point(city.x, city.z), harvest.fertility())) return true;
         // 有田的城等两天的实际断粮证据，避免两次收成之间一缺粮就抛弃田地。
         var history = sim.state.cityTrends.history().getOrDefault(city.id, List.of());
-        if (city.food >= 0 || history.size() < 2) return false;
+        if (history.size() < 2) return false;
         var previous = history.getLast();
         var earlier = history.get(history.size() - 2);
         return previous.polityId() == city.polityId && earlier.polityId() == city.polityId
                 && previous.value().day() == sim.day() - 1 && earlier.value().day() == sim.day() - 2
                 && previous.value().food() < 0 && earlier.value().food() < 0;
+    }
+
+    private static boolean recovering(SandboxSim sim, City city) {
+        long lastMove = sim.life().lastRelocationDay(city.id);
+        return lastMove >= 0 && sim.day() - lastMove < RECOVERY_DAYS;
     }
 
     /** 每个已推进的模拟日最多走行军格数。路被截断时从当前位置重查。 */
@@ -139,8 +143,7 @@ final class RefugeMigration {
     }
 
     private static void loseHungryTravelers(SandboxSim sim, City city, RefugeJourney journey, int population) {
-        int guards = Math.max(SimRules.MIN_HOME_GARRISON, Math.max(city.troops, sim.missions.floor(city)));
-        long minimum = (long) guards + 2; // 王位和守军之外仍给安顿留一名居民。
+        long minimum = settlementPopulation(sim, city);
         int losses = (int) Math.min(population - minimum, Math.max(1, population / SimRules.FAMINE_DIVISOR));
         if (losses <= 0) return;
         for (var resident : sim.residentsOf(city.id).reversed()) {
@@ -152,6 +155,11 @@ final class RefugeMigration {
                     city.name, resident.name, TRAVEL_FAMINE);
             if (--losses == 0) break;
         }
+    }
+
+    private static long settlementPopulation(SandboxSim sim, City city) {
+        int guards = Math.max(SimRules.MIN_HOME_GARRISON, Math.max(city.troops, sim.missions.floor(city)));
+        return (long) guards + 2; // 王位和守军之外仍给安顿留一名居民。
     }
 
     private static void advance(SandboxSim sim, City city, RefugeJourney journey) {
@@ -166,11 +174,15 @@ final class RefugeMigration {
             LandAccess access = sim.site.refugeAccess(city, radius(sim, city, current), current, target);
             if (access.reaches(target)) path = access.pathTo(target);
         }
-        if (path == null) {
+        if (path == null || !provisionedLanding(sim, city, landing, path.size())) {
             LandAccess access = sim.site.refugeAccess(city, radius(sim, city, current), current, null);
-            landing = findLanding(sim, city, access);
-            if (landing == null) return;
-            path = access.pathTo(landing.point());
+            Landing alternative = findLanding(sim, city, access);
+            if (alternative != null) {
+                landing = alternative;
+                path = access.pathTo(landing.point());
+            }
+            // 没有更有保障的落点时，仍走现存通路，避免受阻或旧档队伍困在途中。
+            if (path == null) return;
         }
         if (path.size() <= sim.marchSpeed()) {
             arrive(sim, city, landing);
@@ -202,14 +214,18 @@ final class RefugeMigration {
         int steps = Integer.MAX_VALUE;
         for (City candidate : sim.cities()) {
             Point point = new Point(candidate.x, candidate.z);
-            if (!access.reaches(point) || !canReceive(sim, city, candidate)) continue;
+            if (!access.reaches(point)) continue;
             int distance = access.pathTo(point).size();
-            if (distance < steps) {
+            if (distance < steps && canReceive(sim, city, candidate, transitRations(sim, city, distance))) {
                 best = new Landing(candidate.id, point);
                 steps = distance;
             }
         }
-        if (best != null || !maySettleNewSite(sim, city)) return best;
+        if (best != null || !maySettleNewSite(sim, city) || recovering(sim, city)
+                || sim.rosterSize(city.id) < settlementPopulation(sim, city)) return best;
+        // 抵达当天走城市日账，落户后还需留下播种储备。粮随原城号携带，不另建库存。
+        long landingRations = newSiteRations(city);
+        if (city.food < landingRations) return null;
 
         var candidates = new ArrayList<Farmland>();
         var otherJourneys = sim.life().refuges().values();
@@ -218,6 +234,7 @@ final class RefugeMigration {
             Point point = access.pointAt(i);
             long distance = SiteSelector.squaredDistance(city.x, city.z, point.x(), point.z());
             if (distance < minimum * minimum || !sim.site.refugeLandingOpen(city, point)) continue;
+            if (city.food < landingRations + transitRations(sim, city, access.stepsTo(i))) continue;
             boolean reserved = otherJourneys.stream().anyMatch(other -> other.cityId() != city.id
                     && other.targetCityId() == 0 && SiteSelector.squaredDistance(point.x(), point.z(),
                     other.targetX(), other.targetZ()) < (long) sim.settleMinDistance() * sim.settleMinDistance());
@@ -260,23 +277,39 @@ final class RefugeMigration {
                 >= SimRules.FOOD_CONSUMPTION_PER_CAPITA * SimRules.foodConsumptionMultiplier(city.policy);
     }
 
+    private static boolean provisionedLanding(SandboxSim sim, City city, Landing landing, int steps) {
+        long travelFood = transitRations(sim, city, steps);
+        if (landing.cityId() != 0) return canReceive(sim, city, sim.city(landing.cityId()), travelFood);
+        return city.food >= newSiteRations(city) + travelFood;
+    }
+
+    private static long newSiteRations(City city) {
+        return CivicFood.dailyNeed(city) + CityGrowth.seedReserve(city.population);
+    }
+
+    private static long transitRations(SandboxSim sim, City city, int steps) {
+        // 启程当天的口粮已经扣除，抵达当天由落脚地支付。
+        return (long) Math.max(0, Math.ceilDiv(steps, sim.marchSpeed()) - 1) * CivicFood.dailyNeed(city);
+    }
+
     private static boolean landingOpen(SandboxSim sim, City city, Landing landing) {
         Point point = landing.point();
-        if (landing.cityId() != 0) return canReceive(sim, city, sim.city(landing.cityId()));
+        if (landing.cityId() != 0) return canReceive(sim, city, sim.city(landing.cityId()), 0);
         if (!maySettleNewSite(sim, city) || !sim.site.refugeLandingOpen(city, point)) return false;
         double yield = sim.foodYieldAt(point.x(), point.z());
         return Double.isFinite(yield) && SimRules.capacityFor(yield) >= city.population
                 && supportsFarms(sim, city, point, yield);
     }
 
-    private static boolean canReceive(SandboxSim sim, City from, City to) {
+    private static boolean canReceive(SandboxSim sim, City from, City to, long transitRations) {
         if (to == null || to.id == from.id || to.polityId != from.polityId || isTraveling(sim, to.id)
                 || sim.rosterSize(to.id) == 0
                 || sim.site.foreignProtected(to.polityId, to.x, to.z) || ResidentMigration.disasterDamage(sim, to)
                 || !Homestead.safeAt(sim, to.x, to.z)) return false;
         long population = (long) from.population + to.population;
+        long carriedOnArrival = Math.max(0, from.food) - transitRations;
         if (population > SimRules.capacityFor(sim.foodYieldAt(to.x, to.z))
-                || (long) to.food + Math.max(0, from.food) < CityGrowth.seedReserve((int) population)
+                || carriedOnArrival < 0 || to.food + carriedOnArrival < CityGrowth.seedReserve((int) population)
                 || to.food < CivicFood.dailyNeed(to)) return false;
         if (sim.life().hasHousingSurvey(to.id)
                 && population > (long) sim.life().completedHomes(to.id) * RESIDENTS_PER_HOME) return false;

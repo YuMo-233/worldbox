@@ -4,9 +4,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.CreatureRaid.RaidStage;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.CreatureState;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 class RaidWatchTest {
     private SimSnapshot.RaidInfo raid(RaidStage stage, int lead) {
@@ -24,6 +28,32 @@ class RaidWatchTest {
         assertTrue(RaidWatch.marching(raid(RaidStage.RETREATING, 17)));
         assertFalse(RaidWatch.marching(raid(RaidStage.OVER, 17)));
         assertFalse(RaidWatch.marching(null));
+    }
+
+    @Test void overtakingDoesNotSwitchTheCameraToAnotherBandit() {
+        var start = raid(RaidStage.APPROACH, 17);
+        var watch = new RaidWatch.Watch(start);
+        assertEquals(new RaidWatch.Point(start.x(), start.z()), watch.position(start, List.of()));
+        var overtaken = raid(RaidStage.ENGAGED, 23);
+        var original = new SimSnapshot.CreatureInfo(17, CreatureSpecies.BANDIT, CreatureState.HUNT, 8, 39, 72);
+        var other = new SimSnapshot.CreatureInfo(23, CreatureSpecies.BANDIT, CreatureState.HUNT, 10, 41, 79);
+        assertEquals(new RaidWatch.Point(original.x(), original.z()),
+                watch.position(overtaken, List.of(other, original)));
+        assertNull(watch.position(overtaken, List.of(other)));
+        assertNull(watch.position(raid(RaidStage.OVER, 17), List.of(original)));
+        assertNull(watch.position(new SimSnapshot.RaidInfo(2, 9, 60, RaidStage.APPROACH, 2, 17, 41, 79),
+                List.of(original)));
+    }
+
+    @Test void unavailableMemberNeverRedirectsToTheNewLeader() {
+        var watch = new RaidWatch.Watch(raid(RaidStage.APPROACH, 17));
+        var retreat = raid(RaidStage.RETREATING, 23);
+        for (var invalid : List.of(
+                new SimSnapshot.CreatureInfo(17, CreatureSpecies.WOLF, CreatureState.FLEE, 10, 38, 72),
+                new SimSnapshot.CreatureInfo(17, CreatureSpecies.BANDIT, CreatureState.FLEE, 0, 38, 72),
+                new SimSnapshot.CreatureInfo(17, CreatureSpecies.BANDIT, CreatureState.FLEE, 10, Float.NaN, 72))) {
+            assertNull(watch.position(retreat, List.of(invalid)));
+        }
     }
 
     @Test void oldWarningAndOtherCitiesNeverRedirectToCurrentTroops() {

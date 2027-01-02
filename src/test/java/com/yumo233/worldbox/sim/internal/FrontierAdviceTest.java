@@ -37,7 +37,7 @@ class FrontierAdviceTest {
 
         assertEquals(List.of(
                 "(64,34) 可建城，从「母城」走 30 格陆路可达，水源距 2 格，需有可耕地和收成才有粮。",
-                "(64,109) 可建城，从「母城」走 45 格陆路可达，林地占 60%，有利筑墙，岩矿占 33%，有利研究。"), advice);
+                "(64,109) 可建城，从「母城」走 45 格陆路可达，林地占 60%，有利就地采木，岩矿占 33%，有利研究。"), advice);
         assertArrayEquals(before, sim.currentState().encode(), "参谋建议不应改动模拟状态");
         assertExactOrder(sim, HOME, HOME - SPACING, SPACING);
         assertExactOrder(opening(terrain), HOME, HOME + 45, 45);

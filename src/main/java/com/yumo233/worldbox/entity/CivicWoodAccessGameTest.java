@@ -49,6 +49,7 @@ public final class CivicWoodAccessGameTest {
             sim.setTrialFrontier(true);
             int owner = sim.foundPolity("采木测试国", 0xff336699);
             City city = sim.city(sim.foundCityForce(owner, CENTER - 17, CENTER - 10, 20, "采木测试城"));
+            city.wood = 0;
             var town = sim.civic().manage(city);
             BlockPos site = uncachedLand(level, sim, city);
             var area = new CivicArea("NEAR", site.getX(), site.getZ(), site.getX(), site.getZ());
@@ -89,9 +90,8 @@ public final class CivicWoodAccessGameTest {
             boolean scheduled = false;
             try {
                 var chunk = new ChunkPos(root);
-                if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) == null
-                        || level.getChunkSource().getChunkNow(chunk.x + 1, chunk.z) == null) {
-                    helper.assertTrue(remaining > 0, "自动勘察应加载目标区块及树冠核验用的相邻区块。");
+                if (!surveyLoaded(level, chunk)) {
+                    helper.assertTrue(remaining > 0, "自动勘察应加载目标格和完整的外围核验区块。");
                     CivicHarvest.locate(level, sim, city, job);
                     awaitSurvey(helper, level, sim, city, job, root, cleanup, remaining - 1);
                     scheduled = true;
@@ -103,6 +103,16 @@ public final class CivicWoodAccessGameTest {
                 if (!scheduled) cleanup.run();
             }
         });
+    }
+
+    private static boolean surveyLoaded(ServerLevel level, ChunkPos center) {
+        var chunks = level.getChunkSource();
+        for (int x = center.x - 2; x <= center.x + 2; x++) {
+            for (int z = center.z - 2; z <= center.z + 2; z++) {
+                if (chunks.getChunkNow(x, z) == null) return false;
+            }
+        }
+        return true;
     }
 
     private static BlockPos unindexedColumn(ServerLevel level, SandboxSim sim, City city, ChunkPos chunk) {
@@ -129,6 +139,9 @@ public final class CivicWoodAccessGameTest {
         }
         level.setBlock(root.below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
         level.setBlock(root.east().below(), Blocks.GRASS_BLOCK.defaultBlockState(), 2);
+        job.area = new CivicArea("NEAR", root.getX(), root.getZ(), root.getX(), root.getZ());
+        helper.assertTrue(!CivicHarvest.locate(level, sim, city, job) && !CivicHarvest.awaitingWoodSurvey(job)
+                && city.wood == 0, "区块就绪后空地勘察应结束，零库存不得凭空增加。");
         for (int y = 0; y < 3; y++) level.setBlock(root.above(y), Blocks.OAK_LOG.defaultBlockState(), 2);
         for (BlockPos pos : BlockPos.betweenClosed(root.offset(-1, 3, -1), root.offset(1, 3, 1))) {
             level.setBlock(pos, Blocks.OAK_LEAVES.defaultBlockState(), 2);
@@ -137,7 +150,6 @@ public final class CivicWoodAccessGameTest {
         helper.assertTrue(Arrays.stream(SandboxTreeIndex.indexedColumns(level, chunk.x, chunk.z))
                 .noneMatch(column -> (int) (column >> 32) == root.getX() && (int) column == root.getZ()),
                 "现场新增的树根列尚未进入远景索引。");
-        job.area = new CivicArea("NEAR", root.getX(), root.getZ(), root.getX(), root.getZ());
         var book = sim.civic();
         var competing = book.post(city, CivicJob.Kind.WOOD, job.area, false, false);
         competing.x = root.getX();
@@ -147,15 +159,14 @@ public final class CivicWoodAccessGameTest {
         book.close(competing, false, "测试释放采集点");
         helper.assertTrue(CivicHarvest.locate(level, sim, city, job) && root.equals(new BlockPos(job.x, job.y, job.z)),
                 "无需等待远景索引即可从已加载区块认出树根。" + job.reason);
-        int stock = city.wood;
         job.locked = true;
         helper.assertTrue(book.claim(job, sim.residentsOf(city.id).getFirst().id), "应由同城居民领单。");
         book.change(job, CivicJob.Stage.WORKING, "");
         job.amount = CivicHarvest.take(level, sim, city, job);
         helper.assertTrue(job.amount == 3 && level.getBlockState(root).isAir()
-                && job.sourceBlocks.length == 3 && city.wood == stock, "采下实木时只记录在途凭证。");
+                && job.sourceBlocks.length == 3 && city.wood == 0, "采下实木时只记录在途凭证。");
         book.change(job, CivicJob.Stage.RETURNING, "");
-        helper.assertTrue(CivicRecovery.deposit(sim, city, job) == 3 && city.wood == stock + 3
+        helper.assertTrue(CivicRecovery.deposit(sim, city, job) == 3 && city.wood == 3
                 && CivicRecovery.deposit(sim, city, job) == 0, "木料在返仓结算时只入库一次。");
     }
 }

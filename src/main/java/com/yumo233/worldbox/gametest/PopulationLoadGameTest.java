@@ -53,6 +53,8 @@ public class PopulationLoadGameTest {
     private static final int SITE_STEP = 4;
     private static final int SPEED = 4;
     private static final int WARMUP_TICKS = 80;
+    private static final double MAX_P95_MILLIS = 50.0;
+    private static final double MIN_TPS = 19.0;
     private static final int FORMULA_MEASURED_TICKS = 200;
     private static final int PHYSICAL_MEASURED_TICKS =
             (SimRules.AI_DIPLOMACY_PERIOD * SimControl.TRIAL_DAY_TICKS + SPEED - 1) / SPEED;
@@ -122,6 +124,12 @@ public class PopulationLoadGameTest {
         if (!condition) throw new AssertionError(message);
     }
 
+    // GameTestServer 不等待下一刻，同时核对完整刻处理能力和包含刻间开销的持续速率。
+    static boolean meetsTarget(ServerTickSamples.Stats stats, long wallNanos) {
+        return stats.p95Millis() > 0 && stats.p95Millis() <= MAX_P95_MILLIS
+                && stats.sustainedTps(wallNanos) >= MIN_TPS;
+    }
+
     private static final class Scenario implements AutoCloseable {
         private final MinecraftServer server;
         private final int target;
@@ -178,7 +186,7 @@ public class PopulationLoadGameTest {
                     server.getWorldData().worldGenOptions().seed(), Config.BUILD_TICK_BUDGET_MILLIS.get(),
                     watchCity.x, watchCity.z, observerDistance);
             sim.setSpeed(SPEED);
-            samples = new ServerTickSamples(server);
+            samples = new ServerTickSamples(server, Math.max(WARMUP_TICKS, measuredTicks));
             wallStartNanos = System.nanoTime();
         }
 
@@ -363,6 +371,9 @@ public class PopulationLoadGameTest {
                         target, mode(), production.rationed(), production.delivered());
                 check(production.rationed() > 0, "Expected actual resident rations from measured daily settlement");
                 check(production.delivered() > 0, "Expected at least one autonomous worker delivery");
+                check(meetsTarget(measured, wallNanos),
+                        "Expected measurement p95 <= " + MAX_P95_MILLIS + " ms and sustained TPS >= " + MIN_TPS
+                        + ", got p95=" + measured.p95Millis() + " ms, sustained TPS=" + measured.sustainedTps(wallNanos));
             }
         }
 
@@ -437,10 +448,34 @@ public class PopulationLoadGameTest {
             double wallSeconds = wallNanos / 1_000_000_000.0;
             LOGGER.info("[living-load] target={} mode={} phase={} ticks={} meanMs={} p95Ms={} estimatedTps={} "
                             + "wallSeconds={} wallTps={} "
-                            + "day={} roster={} near={} far={} real={}",
+                            + "day={} roster={} near={} far={} real={} sustainedTps={} meetsTarget={}",
                     target, mode(), phase, stats.ticks(), stats.meanMillis(), stats.p95Millis(), stats.tps(),
                     wallSeconds, stats.ticks() / wallSeconds,
-                    population.day(), population.total(), population.near(), population.far(), population.real());
+                    population.day(), population.total(), population.near(), population.far(), population.real(),
+                    stats.sustainedTps(wallNanos), meetsTarget(stats, wallNanos));
+            for (var cadence : ServerTickSamples.Cadence.values()) {
+                var group = samples.atCadence(cadence);
+                if (group.isEmpty()) continue;
+                var timing = ServerTickSamples.summarize(group, group.size());
+                var peak = group.stream().max(Comparator.comparingLong(ServerTickSamples.Tick::total)).orElseThrow();
+                LOGGER.info("[living-load-time] target={} mode={} phase={} cadence={} ticks={} meanMs={} p95Ms={} "
+                                + "over50={} rosterVisits={} meanBeforePostMs={} meanCivicMs={} meanRosterWithinCivicMs={} "
+                                + "meanResidentsMs={} meanOtherPostMs={} peakTick={} peakMs={} peakBeforePostMs={} "
+                                + "peakCivicMs={} peakRosterWithinCivicMs={} peakResidentsMs={} peakOtherPostMs={}",
+                        target, mode(), phase, cadence, group.size(), timing.meanMillis(), timing.p95Millis(),
+                        group.stream().filter(t -> t.total() > MAX_P95_MILLIS * 1_000_000).count(),
+                        group.stream().mapToLong(ServerTickSamples.Tick::visits).sum(),
+                        meanMs(group, ServerTickSamples.Tick::beforePost), meanMs(group, ServerTickSamples.Tick::civic),
+                        meanMs(group, ServerTickSamples.Tick::roster), meanMs(group, ServerTickSamples.Tick::residents),
+                        meanMs(group, ServerTickSamples.Tick::otherPost), peak.number(), peak.total() / 1e6,
+                        peak.beforePost() / 1e6, peak.civic() / 1e6, peak.roster() / 1e6, peak.residents() / 1e6,
+                        peak.otherPost() / 1e6);
+            }
+        }
+
+        private static double meanMs(List<ServerTickSamples.Tick> group,
+                                     java.util.function.ToLongFunction<ServerTickSamples.Tick> nanos) {
+            return group.stream().mapToLong(nanos).average().orElseThrow() / 1e6;
         }
 
         @Override

@@ -222,8 +222,8 @@ class CityPolicyTest {
         // 双方都由玩家控制，避免半路交锋被当成攻城。另有独立用例验证守城档不自动出兵。
         sim.bindPlayerPolity("red", red);
         sim.bindPlayerPolity("blue", blue);
-        // 固定第 10 日抵达三级城墙，兵力在扩张与守城两档的防御之间。
-        sim.city(attacker).troops = 280;
+        // 第 10 日抵达。计入该格的战斗补正，兵力仍介于两档城策的有效防御之间。
+        sim.city(attacker).troops = 150;
         sim.setStance(red, blue, Stance.WAR);
         sim.orderAttack(attacker, defender);
         for (int i = 0; i < 40; i++) {

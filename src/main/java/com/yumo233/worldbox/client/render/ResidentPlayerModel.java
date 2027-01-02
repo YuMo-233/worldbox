@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.client.render;
 
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.sim.ResidentActivity;
+import com.yumo233.worldbox.sim.ResidentJob;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -34,12 +36,15 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         float meal = envelope(e.mealAge(age), 28) * (1 - walk);
         float chew = Mth.sin(clock * 0.94F) * meal;
         float workAge = e.workAge(age);
+        ResidentActivity activity = e.getActivity();
         ResidentWorkPose work = ResidentWorkPose.NONE;
-        if (workAge >= 0 && workAge < ResidentWorkPose.MAX_TICKS) {
+        if (workAge >= 0 && workAge < ResidentWorkPose.MAX_TICKS && activity != ResidentActivity.FISHING) {
             work = task(e.workAction());
-            if (work == ResidentWorkPose.NONE) work = ResidentWorkPose.forTask(e.getJob(), e.getMainHandItem());
+            if (work == ResidentWorkPose.NONE) {
+                work = ResidentWorkPose.forTask(activityJob(activity, e.getJob()), e.getMainHandItem());
+            }
         }
-        if (e.getActivity() == com.yumo233.worldbox.sim.ResidentActivity.FIGHTING) {
+        if (activity == ResidentActivity.FIGHTING) {
             // 不覆盖原版真实出剑。未挥击时收臂护胸，随脚步前倾。
             if (!e.swinging && !e.getMainHandItem().isEmpty()) {
                 ModelPart hand = e.getMainArm() == HumanoidArm.LEFT ? pose.leftArm : pose.rightArm;
@@ -58,7 +63,7 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         ModelPart main = left ? pose.leftArm : pose.rightArm;
         ModelPart off = left ? pose.rightArm : pose.leftArm;
         float side = left ? -1F : 1F;
-        if (e.getActivity() == com.yumo233.worldbox.sim.ResidentActivity.CARRYING) {
+        if (activity == ResidentActivity.CARRYING) {
             float rise = Mth.cos(stride * 1.3324F) * 0.05F * walk;
             main.xRot = -1.14F + rise;
             off.xRot = -1.09F + rise;
@@ -76,13 +81,24 @@ final class ResidentPlayerModel extends PlayerModel<AbstractResident> {
         pose.hat.copyFrom(pose.head);
     }
 
-    static ResidentWorkPose task(com.yumo233.worldbox.sim.ResidentActivity action) {
+    // 短事件定挥动时机，持续活动让临时换岗者在挥动间隙和刚进入近景时也拿对工具。
+    static ResidentJob taskJob(ResidentJob usual, ResidentActivity activity, ResidentActivity event, float age) {
+        if (activity == ResidentActivity.FISHING) return ResidentJob.NONE; // 浅水徒手抓鱼
+        return activityJob(task(event).active(age) ? event : activity, usual);
+    }
+
+    static ResidentWorkPose task(ResidentActivity action) {
+        return ResidentWorkPose.forJob(activityJob(action, ResidentJob.NONE));
+    }
+
+    private static ResidentJob activityJob(ResidentActivity action, ResidentJob usual) {
         return switch (action) {
-            case FARMING -> ResidentWorkPose.FARM;
-            case MINING -> ResidentWorkPose.MINE;
-            case WOODCUTTING -> ResidentWorkPose.CHOP;
-            case BUILDING -> ResidentWorkPose.BUILD;
-            default -> ResidentWorkPose.NONE;
+            case HUNTING -> ResidentJob.HUNTER;
+            case FARMING -> ResidentJob.FARMER;
+            case MINING -> ResidentJob.MINER;
+            case WOODCUTTING -> ResidentJob.WOODCUTTER;
+            case BUILDING -> ResidentJob.BUILDER;
+            default -> usual;
         };
     }
 

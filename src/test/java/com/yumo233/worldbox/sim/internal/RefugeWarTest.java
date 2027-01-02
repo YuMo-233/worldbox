@@ -131,12 +131,20 @@ class RefugeWarTest {
         sim.setTrialFrontier(true);
         sim.polity(west.polityId).renown = SimRules.WAR_RENOWN_MIN;
         west.troops = 80;
+        var refused = sim.orderPolityAttack(west.polityId, east.polityId, east.id);
+        assertFalse(refused.success(), refused.reason());
+        assertTrue(refused.reason().contains("请先确认宣战"), refused.reason());
+        var declaration = sim.diplomacy().declareWar(sim, west.polityId, east.polityId);
+        assertTrue(declaration.ok(), declaration.message());
+        assertEquals(Stance.TENSION, sim.stance(west.polityId, east.polityId));
         var order = sim.orderPolityAttack(west.polityId, east.polityId, east.id);
         assertTrue(order.queued(), order.reason());
+        assertEquals(sim.diplomacy().warStartDay(west.polityId, east.polityId), order.warStartDay());
 
         startJourney(east);
         sim.state.day = order.warStartDay();
-        sim.setStance(west.polityId, east.polityId, Stance.WAR);
+        sim.diplomacy().dailyTick(sim);
+        assertEquals(Stance.WAR, sim.stance(west.polityId, east.polityId));
         sim.army.dispatchPendingAttacks();
 
         assertFalse(sim.state.pendingAttacks.containsKey(west.polityId));

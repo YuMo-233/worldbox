@@ -149,21 +149,30 @@ class FrontierRaceTest {
     }
 
     @Test
-    void trialPlayersOnlyDispatchExplicitlyWhileAutoExpansionUsesAnUnclaimedSite() {
+    void queuedExpansionWorksForBothKingdomsAndUsesAnUnclaimedSite() {
         Race race = new Race(SimTerrain.allLand(), true);
         race.sim.setPlayerPolity(race.west);
+        race.sim.expansion.updateExpansion();
+        assertTrue(race.sim.state.colonyExpeditions.isEmpty(), "开局没有分城令，双方都不应立即派队");
+
+        race.sim.setColonyTarget(race.west, SITE_X, ROW);
         race.sim.orderExpand(race.westHome);
         race.sim.expansion.updateExpansion();
-        assertTrue(race.sim.state.colonyExpeditions.isEmpty());
+        assertEquals(1, race.sim.state.colonyExpeditions.size(), "玩家城的分城令应由日结派队");
+        var westernOrder = race.sim.state.colonyExpeditions.entrySet().iterator().next();
+        assertEquals(race.west, race.sim.army(westernOrder.getKey()).polityId);
+        assertEquals(SITE_X, westernOrder.getValue().siteX);
+        assertEquals(ROW, westernOrder.getValue().siteZ);
 
-        race.order(race.west);
         race.sim.setColonyTarget(race.east, SITE_X, ROW);
         race.sim.orderExpand(race.eastHome);
         race.sim.expansion.updateExpansion();
         assertEquals(2, race.sim.state.cities.size());
         assertEquals(2, race.sim.state.colonyExpeditions.size());
-        assertEquals(1, race.sim.state.colonyExpeditions.values().stream()
-                .filter(expedition -> expedition.siteX == SITE_X && expedition.siteZ == ROW).count());
+        var easternOrder = race.sim.state.colonyExpeditions.entrySet().stream()
+                .filter(entry -> race.sim.army(entry.getKey()).polityId == race.east).findFirst().orElseThrow().getValue();
+        assertTrue(SiteSelector.squaredDistance(SITE_X, ROW, easternOrder.siteX, easternOrder.siteZ)
+                >= (long) SPACING * SPACING, "日结派队应避开他国开拓队预留范围");
     }
 
     private static void march(SandboxSim sim, Army army, int steps) {

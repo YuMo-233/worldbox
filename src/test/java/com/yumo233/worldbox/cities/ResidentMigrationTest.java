@@ -4,12 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.HousingCapacity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
@@ -68,23 +72,32 @@ class ResidentMigrationTest {
     }
 
     @Test
-    void floodDisplacementUsesExistingHousesAndBreaksDistanceTiesByCityId() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+    void fireDisplacementUsesExistingHousesAndBreaksDistanceTiesByCityId() {
+        int nearX = 176;
+        int nearHousing = CityPlots.HOUSE_CAP[4] * HousingCapacity.PER_HOME;
+        SimTerrain terrain = new SimTerrain() {
+            @Override
+            public boolean isSettleable(int x, int z) { return true; }
+
+            @Override
+            public double foodYield(int x, int z) { return x == nearX ? 1.10d : 1.0d; }
+        };
+        Set<Integer> burningCenters = new HashSet<>(Set.of(240));
+        SandboxSim sim = withFiresAt(terrain, burningCenters);
         int kingdom = sim.foundPolity("河谷", 0xFF552211);
-        City near = town(sim, kingdom, 176, 599, 3600); // 现有住房只余一个名额。
+        City near = town(sim, kingdom, nearX, nearHousing - 1, nearHousing * SimRules.START_FOOD_DAYS);
         City other = town(sim, kingdom, 304, 100, 900);
         City foreign = town(sim, sim.foundPolity("海岸", 0xFF335577), 230, 100, 900);
         City source = town(sim, kingdom, 240, 150, 1000);
-        source.walls = 0;
         Resident first = sim.residentsOf(source.id).getLast();
-        SandboxSim restored = new SandboxSim(SEED, SIZE);
+        SandboxSim restored = withFiresAt(terrain, burningCenters);
         restored.restoreState(SimStateRecord.decode(sim.currentState().encode()));
 
         sim.tick();
         restored.tick();
 
         assertEquals(147, source.population);
-        assertEquals(600, near.population);
+        assertEquals(nearHousing, near.population);
         assertEquals(102, other.population);
         assertEquals(100, foreign.population);
         assertEquals(near.id, sim.resident(first.id).cityId);
@@ -94,8 +107,9 @@ class ResidentMigrationTest {
             assertEquals(city.population, ids.size());
             assertEquals(ids, restored.residentsOf(city.id).stream().map(r -> r.id).toList());
         }
+        burningCenters.clear();
         sim.tick();
-        assertEquals(2, relocations(sim).size(), "城墙恢复后结束灾后迁徙");
+        assertEquals(2, relocations(sim).size(), "火灾结束后停止撤离");
     }
 
     @Test
@@ -128,13 +142,11 @@ class ResidentMigrationTest {
 
     @Test
     void competingSourcesShareTheSamePostHarvestFoodReserve() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SandboxSim sim = withFiresAt(SimTerrain.allLand(), Set.of(224, 384));
         int kingdom = sim.foundPolity("河谷", 0xFF552211);
         City safe = town(sim, kingdom, 64, 100, 485); // 当天净收 20，保留 5 天口粮后只够加一人。
         City first = town(sim, kingdom, 224, 150, 1000);
         City second = town(sim, kingdom, 384, 150, 1000);
-        first.walls = 0;
-        second.walls = 0;
 
         sim.tick();
 
@@ -147,11 +159,10 @@ class ResidentMigrationTest {
 
     @Test
     void aPresentResidentStaysInTheCityWhileOtherCiviliansEvacuate() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SandboxSim sim = withFiresAt(SimTerrain.allLand(), Set.of(256));
         int kingdom = sim.foundPolity("河谷", 0xFF552211);
         City safe = town(sim, kingdom, 64, 100, 1000);
         City source = town(sim, kingdom, 256, 150, 1000);
-        source.walls = 0;
         List<Resident> residents = sim.residentsOf(source.id);
         Resident near = residents.getLast();
         Resident other = residents.get(residents.size() - 2);
@@ -184,16 +195,14 @@ class ResidentMigrationTest {
 
     @Test
     void singleEvacueeDoesNotReserveGarrisonForUnusedPlaces() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SandboxSim sim = withFiresAt(SimTerrain.allLand(), Set.of(256));
         int kingdom = sim.foundPolity("河谷", 0xFF552211);
         City receiver = town(sim, kingdom, 64, 10, 900);
         City source = town(sim, kingdom, 256, 60, 1000);
-        source.walls = 0;
         Resident displaced = sim.residentsOf(source.id).getLast();
         // 接收城的前十名居民更早入籍，其余居民在日结对账时加入。
         receiver.population = 108;
         receiver.tier = SimRules.tierForPopulation(receiver.population);
-        receiver.walls = SimRules.wallsForTier(receiver.tier);
 
         sim.tick();
 
@@ -242,6 +251,11 @@ class ResidentMigrationTest {
         assertEquals(SimRules.garrisonForPopulation(captured.population, CityPolicy.MUSTER), captured.troops);
         assertEquals(first, sim.army(armyId).polityId);
         assertEquals(8, sim.army(armyId).strength);
+    }
+
+    private static SandboxSim withFiresAt(SimTerrain terrain, Set<Integer> burningCenters) {
+        return new SandboxSim(SEED, SIZE, terrain, (x, z) ->
+                z == Z && burningCenters.contains(x) ? SimHazardRules.Kind.FIRE : SimHazardRules.Kind.SAFE);
     }
 
     private static City town(SandboxSim sim, int kingdom, int x, int population, int food) {

@@ -21,6 +21,8 @@ class RefugeMigrationTest {
     private static final int HOME_X = 48;
     private static final int FARM_X = 72;
     private static final int CENTER_Z = 64;
+    private static final int MARCH_SPEED = 4;
+    private static final int TRAVEL_DAYS = Math.ceilDiv(FARM_X - HOME_X, MARCH_SPEED);
 
     private static final class Terrain implements SimTerrain {
         boolean blocked;
@@ -34,7 +36,7 @@ class RefugeMigrationTest {
         sim.setTrialFrontier(true);
         sim.setSettleMinDistance(16);
         sim.setSpeed(1);
-        sim.setMarchSpeed(4);
+        sim.setMarchSpeed(MARCH_SPEED);
         return sim;
     }
 
@@ -42,7 +44,8 @@ class RefugeMigrationTest {
         int owner = sim.foundPolity("西岸", 0xff008833);
         int id = sim.foundCityForce(owner, HOME_X, CENTER_Z, 80, "西京");
         City city = sim.city(id);
-        city.food = 132;
+        city.food = (TRAVEL_DAYS + 1) * CivicFood.dailyNeed(city)
+                + Math.toIntExact(CityGrowth.seedReserve(city.population));
         city.wood = 17;
         city.stone = 21;
         city.coal = 5;
@@ -115,35 +118,161 @@ class RefugeMigrationTest {
         assertFalse(restored.relocating(city.id));
     }
 
-    @Test void travelConsumesDailyRationsAndArrivalChargesOnlyOnce() {
+    @Test void travelPaysExactDailyRationsAndLeavesSeedGrainAfterArrival() {
         SandboxSim sim = trial(new Terrain());
         City city = capital(sim);
         int daily = CivicFood.dailyNeed(city);
+        int initialFood = city.food;
+        long seedGrain = CityGrowth.seedReserve(city.population);
+        var residents = sim.residentsOf(city.id).stream().map(person -> person.id).toList();
+
         sim.tick();
         assertTrue(sim.relocating(city.id));
-        assertEquals(132 - daily, city.food);
-        sim.tick();
-        assertEquals(132 - 2 * daily, city.food);
-        assertEquals(80, city.population);
+        assertEquals(initialFood - daily, city.food);
+        for (int day = 1; day < TRAVEL_DAYS; day++) {
+            sim.tick();
+            assertTrue(sim.relocating(city.id));
+            assertEquals(initialFood - (day + 1) * daily, city.food);
+        }
 
-        int king = king(sim, city.id);
-        var victim = sim.residentsOf(city.id).getLast();
-        sim.tick();
-        assertEquals(132 - 3 * daily, city.food);
-        assertEquals(79, city.population);
-        assertNull(sim.resident(victim.id));
-        assertEquals(king, king(sim, city.id));
-        assertTrue(sim.chronicle().stream().anyMatch(row -> row.name().contains("迁居途中饥荒")));
-
-        for (int i = 0; i < 3; i++) sim.tick();
-        assertTrue(sim.relocating(city.id));
-        int beforeArrival = city.population;
-        int arrivalNeed = CivicFood.dailyNeed(city);
         sim.tick();
         assertFalse(sim.relocating(city.id));
         assertEquals(FARM_X, city.x);
-        assertEquals(-arrivalNeed, city.food);
-        assertEquals(beforeArrival - 1, city.population);
+        assertEquals(seedGrain, city.food);
+        assertEquals(residents, sim.residentsOf(city.id).stream().map(person -> person.id).toList());
+        assertFalse(sim.chronicle().stream().anyMatch(row -> row.name().contains("迁居途中饥荒")));
+    }
+
+    @Test void cityNeedsEnoughFoodForTheRoadAndSeedGrainToSettleBareLand() {
+        SandboxSim sim = trial(new Terrain());
+        City city = capital(sim);
+        int needed = city.food - CivicFood.dailyNeed(city);
+
+        for (int stock : List.of(-1, 0, needed - 1)) {
+            city.food = stock;
+            famine(sim, city);
+            assertFalse(sim.relocating(city.id));
+            assertEquals(stock, city.food);
+        }
+
+        city.food = needed;
+        famine(sim, city);
+        assertTrue(sim.relocating(city.id));
+        assertEquals(needed, city.food);
+    }
+
+    @Test void aDetourNeedsTheFoodForItsActualLength() {
+        SimTerrain terrain = new SimTerrain() {
+            @Override public boolean isSettleable(int x, int z) { return x != 60 || z == CENTER_Z + 4; }
+            @Override public double foodYield(int x, int z) { return x >= FARM_X && z == CENTER_Z ? 1.4 : 0.3; }
+        };
+        SandboxSim sim = trial(terrain);
+        City city = capital(sim);
+        int daily = CivicFood.dailyNeed(city);
+        city.food -= daily;
+        famine(sim, city);
+        assertFalse(sim.relocating(city.id));
+
+        // 过河再回到原纬度，多走八格。
+        city.food += 2 * daily;
+        famine(sim, city);
+        assertEquals(FARM_X, sim.life().refuge(city.id).targetX());
+        assertEquals(CENTER_Z, sim.life().refuge(city.id).targetZ());
+    }
+
+    @Test void starvingCityCanReachSupportedTownInOneDayButCannotAffordAnOvernightStop() {
+        SandboxSim sim = trial(new Terrain());
+        City from = capital(sim);
+        City to = sim.city(sim.foundCityForce(from.polityId, FARM_X, CENTER_Z, 25, "东城"));
+        to.food = 500;
+        sim.life().setCompletedHomes(to.id, Math.ceilDiv(from.population + to.population, HousingCapacity.PER_HOME));
+        var refugees = sim.residentsOf(from.id).stream().map(person -> person.id).toList();
+        int fundedStock = to.food;
+        from.food = -CivicFood.dailyNeed(from);
+
+        sim.setMarchSpeed(FARM_X - HOME_X - 1);
+        famine(sim, from);
+        assertFalse(sim.relocating(from.id));
+        assertEquals(fundedStock, to.food);
+
+        sim.setMarchSpeed(FARM_X - HOME_X);
+        famine(sim, from);
+        assertEquals(to.id, sim.life().refuge(from.id).targetCityId());
+        sim.tick();
+        assertNull(sim.city(from.id));
+        assertEquals(105, to.population);
+        assertEquals(fundedStock - CivicFood.dailyNeed(to), to.food);
+        for (int resident : refugees) assertEquals(to.id, sim.resident(resident).cityId);
+    }
+
+    @Test void aConvoyShortOfFoodChoosesACloserTownThatCanFeedIt() {
+        SandboxSim sim = trial(new Terrain());
+        City from = capital(sim);
+        famine(sim, from);
+        RefugeMigration.advance(sim);
+        assertEquals(new Point(HOME_X + MARCH_SPEED, CENTER_Z), RefugeMigration.position(sim, from.id));
+
+        City to = sim.city(sim.foundCityForce(from.polityId, HOME_X + 2 * MARCH_SPEED, CENTER_Z, 25, "东城"));
+        int arrivalStock = 500;
+        to.food = arrivalStock;
+        var refugees = sim.residentsOf(from.id).stream().map(person -> person.id).toList();
+        from.food = 0;
+        RefugeMigration.advance(sim);
+        assertNull(sim.city(from.id));
+        assertEquals(arrivalStock, to.food);
+        for (int resident : refugees) assertEquals(to.id, sim.resident(resident).cityId);
+    }
+
+    @Test void farmCityNeedsConsecutiveFamineEvenWhenItsReliefCanFundTheMove() {
+        SandboxSim sim = trial(new Terrain());
+        City city = capital(sim);
+        sim.setRefugeCheck((cityId, x, z, population) -> true);
+        int daily = CivicFood.dailyNeed(city);
+        int fundedStock = city.food - daily;
+        sim.state.day = 1;
+        city.food = -daily;
+        sim.state.cityTrends.closeDay(sim.day(), sim.cities());
+        sim.state.day++;
+        city.food = fundedStock;
+        famine(sim, city);
+        assertFalse(sim.relocating(city.id));
+
+        city.food = -daily;
+        sim.state.cityTrends.closeDay(sim.day(), sim.cities());
+        sim.state.day++;
+        city.food = fundedStock;
+        famine(sim, city);
+        assertEquals(FARM_X, sim.life().refuge(city.id).targetX());
+    }
+
+    @Test void onlyOneSurvivorCannotStaffASettlementOnBareLand() {
+        SandboxSim sim = trial(new Terrain());
+        int owner = sim.foundPolity("西岸", 0xff008833);
+        City city = sim.city(sim.foundCityForce(owner, HOME_X, CENTER_Z, 1, "西京"));
+        city.food = 100;
+        famine(sim, city);
+        assertFalse(sim.relocating(city.id));
+        assertEquals(1, sim.rosterSize(city.id));
+        assertEquals(100, city.food);
+    }
+
+    @Test void aNewSiteGetsTimeToRecoverBeforeAnotherMove() {
+        SandboxSim sim = trial(new Terrain());
+        City city = capital(sim);
+        famine(sim, city);
+        for (int i = 0; i < TRAVEL_DAYS; i++) RefugeMigration.advance(sim);
+        assertEquals(FARM_X, city.x);
+        assertFalse(sim.relocating(city.id));
+
+        sim.setRefugeCheck((cityId, x, z, population) -> x != FARM_X || z != CENTER_Z);
+        sim.state.day++;
+        famine(sim, city);
+        assertFalse(sim.relocating(city.id));
+        assertEquals(FARM_X, city.x);
+
+        sim.state.day += 12;
+        famine(sim, city);
+        assertTrue(sim.relocating(city.id));
     }
 
     @Test void aStarvedConvoyRetainsItsKingGarrisonAndARealCivilianRoster() {
@@ -166,6 +295,7 @@ class RefugeMigrationTest {
         assertTrue(sim.residentsOf(city.id).stream().anyMatch(resident -> resident.duty == ResidentDuty.CITIZEN));
         assertTrue(city.population < 80);
         assertEquals(city.population, sim.residentsOf(city.id).size());
+        assertTrue(sim.chronicle().stream().anyMatch(row -> row.name().contains("迁居途中饥荒")));
     }
 
     @Test void defenseAndActiveGarrisonFloorKeepTheCityHome() {
@@ -281,13 +411,16 @@ class RefugeMigrationTest {
         };
         SandboxSim sim = trial(corridor);
         City city = capital(sim);
-        sim.setRefugeCheck((cityId, x, z, population) -> x == 124 && z == CENTER_Z);
+        int distantSite = 124;
+        city.food = Math.ceilDiv(distantSite - HOME_X, MARCH_SPEED) * CivicFood.dailyNeed(city)
+                + Math.toIntExact(CityGrowth.seedReserve(city.population));
+        sim.setRefugeCheck((cityId, x, z, population) -> x == distantSite && z == CENTER_Z);
         famine(sim, city);
         assertFalse(sim.relocating(city.id));
 
         sim.state.day++;
         famine(sim, city);
-        assertEquals(124, sim.life().refuge(city.id).targetX());
+        assertEquals(distantSite, sim.life().refuge(city.id).targetX());
     }
 
     @Test void wholeCityWaitsForItsHuntCargoBeforeDeparting() {

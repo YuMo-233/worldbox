@@ -235,7 +235,7 @@ public final class CivicWork {
         var t = book.town(city.id);
         if (t == null || t.owner != city.polityId || t.conserve && !urgent || sim.speed() <= 0
                 || !validCity(sim, city)) return;
-        if (wood && !t.stopWood && !busy(book, city, Kind.WOOD)) {
+        if (wood && !t.stopWood && !CivicHarvest.woodSurveyCoolingDown(level, city) && !busy(book, city, Kind.WOOD)) {
             enqueue(sim, city, Kind.WOOD, CivicArea.near(city), true, urgent, "");
         } else if (stone && !busy(book, city, Kind.STONE)) {
             enqueue(sim, city, Kind.STONE, CivicArea.near(city), true, urgent, "");
@@ -265,7 +265,10 @@ public final class CivicWork {
             CivicPresence.stop(level);
             return;
         }
+        var metrics = ResidentTickMetrics.current();
+        long start = metrics == null ? 0 : System.nanoTime();
         tick(level, sim);
+        if (metrics != null) metrics.civic(System.nanoTime() - start);
     }
 
     static boolean validCity(SimControl sim, City city) {
@@ -451,19 +454,19 @@ public final class CivicWork {
         }
         boolean found = job.kind == Kind.FARM ? CivicFarms.locate(level, sim, city, job)
                 : CivicHarvest.locate(level, sim, city, job);
-        if (!found) delay(level, sim, job, job.reason);
+        if (!found) {
+            if (CivicHarvest.awaitingWoodSurvey(job)) defer(book, job, job.reason);
+            else delay(level, sim, job, job.reason);
+        }
         return found;
     }
 
     private static Start start(ServerLevel level, SimControl sim, City city, CivicJob job) {
         var book = sim.civic();
         if (job.kind == Kind.FARM) return startFarm(level, sim, city, job);
-        var target = new BlockPos(job.x, job.y, job.z);
         var tried = new LinkedHashSet<Integer>();
         var shift = new CivicShift(level, sim, city, job);
-        for (int i = 0; i < 3; i++) {
-            var entity = CivicLabour.choose(level, sim, city, job, target, tried, shift);
-            if (entity == null) break;
+        for (var entity : CivicLabour.localCandidates(level, sim, city, job, tried, shift)) {
             tried.add(entity.getResidentId());
             if (book.reserved(job.x, job.z, job.id) || !book.claim(job, entity.getResidentId())) continue;
             job.locked = true;
@@ -471,9 +474,7 @@ public final class CivicWork {
             CivicLabour.move(entity, foot(job), job.kind == Kind.WOOD);
             return started(job);
         }
-        for (int i = 0; i < 4; i++) {
-            var resident = CivicLabour.chooseFromRoster(level, sim, city, job, target, tried, shift);
-            if (resident == null) break;
+        for (var resident : CivicLabour.rosterCandidates(level, sim, city, job, tried, shift)) {
             tried.add(resident.id);
             var departure = CivicRemoteRoute.departure(level, sim, city, resident);
             if (departure == null) continue;
@@ -493,14 +494,12 @@ public final class CivicWork {
 
     private static Start startFarm(ServerLevel level, SimControl sim, City city, CivicJob job) {
         var book = sim.civic();
-        var target = new BlockPos(job.x, job.y, job.z);
         var attempts = FARM_ATTEMPTS.computeIfAbsent(job, ignored -> new FarmAttempts());
         var sites = CivicFarms.worksites(level, sim, city, job);
         var shift = new CivicShift(level, sim, city, job);
         int embodiedProbes = 0, rosterProbes = 0;
-        for (; embodiedProbes < 3; embodiedProbes++) {
-            var entity = CivicLabour.choose(level, sim, city, job, target, attempts.workers, shift);
-            if (entity == null) break;
+        for (var entity : CivicLabour.localCandidates(level, sim, city, job, attempts.workers, shift)) {
+            embodiedProbes++;
             int id = entity.getResidentId();
             attempts.workers.add(id);
             var departure = BlockPos.containing(entity.getX(), entity.getY() + 0.125, entity.getZ());
@@ -514,9 +513,8 @@ public final class CivicWork {
             CivicRemoteRoute.moveFarm(level, sim, city, job, entity, site.feet(), false);
             return started(job);
         }
-        for (; rosterProbes < 4; rosterProbes++) {
-            var resident = CivicLabour.chooseFromRoster(level, sim, city, job, target, attempts.workers, shift);
-            if (resident == null) break;
+        for (var resident : CivicLabour.rosterCandidates(level, sim, city, job, attempts.workers, shift)) {
+            rosterProbes++;
             attempts.workers.add(resident.id);
             var departure = farmDeparture(level, sim, city, resident);
             if (departure == null) {
@@ -535,7 +533,7 @@ public final class CivicWork {
             job.locked = true;
             return started(job);
         }
-        if (embodiedProbes == 3 || rosterProbes == 4) {
+        if (embodiedProbes == CivicLabour.ENTITY_PROBES || rosterProbes == CivicLabour.ROSTER_PROBES) {
             defer(book, job, "正在换人核查可通行的田边脚位。");
             return Start.BLOCKED;
         }

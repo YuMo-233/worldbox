@@ -13,8 +13,7 @@ import org.jetbrains.annotations.Nullable;
 /** 近景导航和远景位置共用同一套地址与作息。 */
 public final class ResidentRoutine {
     private static final int DAY_TICKS = 24_000;
-    // 试玩日只有 480 刻，22:00 才动身时远距离住户走到天亮也进不了门；提前一小时归家，留出入屋与同睡余量。
-    private static final int DEPART_FOR_HOME = 15_000;
+    private static final int DEPART_FOR_HOME = 16_000;
     private static final int DEPART_FOR_WORK = 500;
     private static final int COMMUTE = 2_500;
     private static final Map<SimControl, Map<Integer, HouseholdHousing>> HOUSING = new WeakHashMap<>();

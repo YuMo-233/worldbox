@@ -262,6 +262,18 @@ final class CivicPresence {
         return plan != null && plan.jobs().contains(job.id);
     }
 
+    /** 仅在一次派工筛选中使用，换人时玩家位置不变。 */
+    record Observers(List<SimControl.Point> centers, double radius) {
+        boolean near(double x, double z) {
+            return EntityActivation.distanceSquared(centers, x, z) <= radius * radius;
+        }
+    }
+
+    static Observers observers(ServerLevel level) {
+        return new Observers(Config.RESIDENT_ENTITY_CAP.get() <= 0 ? List.of() : EntityActivation.centers(level),
+                Config.RESIDENT_ENTITY_RADIUS.get());
+    }
+
     static boolean nearPlayer(ServerLevel level, double x, double z) {
         return nearPlayer(level, x, z, Config.RESIDENT_ENTITY_RADIUS.get());
     }

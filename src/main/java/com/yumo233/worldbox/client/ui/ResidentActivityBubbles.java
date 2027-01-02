@@ -97,11 +97,9 @@ public final class ResidentActivityBubbles {
         // 一枚气泡含图案、底板、边框与尾巴，只混合一次。图集已留四格羽化边距。
         graphics.flush();
         boolean blend = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
-        float[] color = RenderSystem.getShaderColor();
-        float r = color[0], g = color[1], b = color[2], a = color[3];
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
         try {
+            RenderSystem.enableBlend();
+            RenderSystem.defaultBlendFunc();
             for (Bubble bubble : bubbles) {
                 float softness = focus.softness(bubble.left() + ResidentBubbleLayout.SIZE * 0.5,
                         bubble.top() + ResidentBubbleLayout.SIZE * 0.5);
@@ -112,7 +110,8 @@ public final class ResidentActivityBubbles {
                         CELL_W * ResidentBubbleLayout.BLUR_LEVELS, ATLAS_HEIGHT);
             }
         } finally {
-            RenderSystem.setShaderColor(r, g, b, a);
+            // 后续整层 HUD 都会乘上这个颜色，不能把入场时残留的透明度传下去。
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             if (!blend) RenderSystem.disableBlend();
         }
     }

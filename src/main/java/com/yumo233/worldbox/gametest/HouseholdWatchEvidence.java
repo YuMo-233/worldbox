@@ -119,7 +119,7 @@ final class HouseholdWatchEvidence {
         if (time == AFTERNOON) {
             finishNight();
             if (nights == NIGHT_COUNT) {
-                if (harvests.isEmpty()) failures.add("三晚后的白天均无同户居民亲临工位收割的凭据 "
+                if (harvests.isEmpty()) failures.add("三晚后的白天均无同户居民亲临农田收割并交仓的凭据 "
                         + first.id + "/" + second.id);
                 HouseholdWatchGameTest.check(failures.isEmpty(), String.join("，", failures));
                 LOGGER.info("[living-family] {}", summary());
@@ -150,13 +150,22 @@ final class HouseholdWatchEvidence {
         List<Resident> adults = sim.residentsOf(capital.id).stream()
                 .filter(person -> person.duty == ResidentDuty.CITIZEN && !person.childAt(day) && person.hazardHealth > 0)
                 .sorted(Comparator.comparingInt(person -> person.id)).toList();
-        int best = -1;
+        // 只在观察开始前检查住址和职业。选定后不因换房、失业或下线换人。
+        var plan = CityBuilder.planOf(level.getServer(), capital.id);
+        int pairs = 0, housed = 0;
+        int best = 0;
         for (Resident child : adults) {
             int root = ResidentRoutine.household(sim, capital, child.id);
             for (Resident relative : adults) {
                 if (relative.id >= child.id) break;
                 if (ResidentRoutine.household(sim, capital, relative.id) != root) continue;
-                int score = selectionWeight(child, live) + selectionWeight(relative, live);
+                pairs++;
+                var address = ResidentRoutine.address(sim, capital, child.id, plan);
+                if (address.house() == null || !physicalDoor(address.door()).present()
+                        || !address.house().equals(ResidentRoutine.address(sim, capital, relative.id, plan).house())) continue;
+                housed++;
+                if (!live.containsKey(child.id) || !live.containsKey(relative.id)) continue;
+                int score = (child.job == ResidentJob.FARMER ? 1 : 0) + (relative.job == ResidentJob.FARMER ? 1 : 0);
                 if (score <= best) continue;
                 first = new Member(relative);
                 second = new Member(child);
@@ -164,7 +173,9 @@ final class HouseholdWatchEvidence {
             }
         }
         if (first == null) {
-            HouseholdWatchGameTest.check(day < LAST_SELECTION_DAY, "首都未形成同户成年居民对，首都="
+            LOGGER.info("[living-family] {} 等待成年农户 同户对={} 有实门={} 近景人数={}", clock(), pairs, housed, live.size());
+            HouseholdWatchGameTest.check(day < LAST_SELECTION_DAY, "未找到有实门、二人均在场且至少一人务农的同户成年对，同户对="
+                    + pairs + " 有实门=" + housed + " 首都="
                     + capital.id + " 城址=" + capital.x + "," + capital.z + " 家人样本="
                     + sim.residentsOf(capital.id).stream().filter(person -> person.parentA != 0).limit(6)
                             .map(person -> person.describe() + " 年龄=" + person.ageAt(day)).toList());
@@ -174,10 +185,6 @@ final class HouseholdWatchEvidence {
                 first.label(), second.label(), clock(), capital.id, capital.x, capital.z);
         first.sample(sim, live.get(first.id));
         second.sample(sim, live.get(second.id));
-    }
-
-    private static int selectionWeight(Resident person, Map<Integer, AbstractResident> live) {
-        return (live.containsKey(person.id) ? 4 : 0) + (person.job == ResidentJob.FARMER ? 1 : 0);
     }
 
     private void finishNight() {
@@ -211,6 +218,12 @@ final class HouseholdWatchEvidence {
         return feet.getX() > house.minX() && feet.getX() < house.maxX()
                 && feet.getZ() > house.minZ() && feet.getZ() < house.maxZ()
                 && Math.abs(position.y - house.floorY() - 1) <= 0.75;
+    }
+
+    private static boolean outsideDoor(CityLayout.House house, BlockPos door, Vec3 position) {
+        var out = house.doorFacing();
+        var cell = BlockPos.containing(position);
+        return (cell.getX() - door.getX()) * out.getStepX() + (cell.getZ() - door.getZ()) * out.getStepZ() > 0;
     }
 
     private record Door(String description, boolean present) {}
@@ -267,14 +280,18 @@ final class HouseholdWatchEvidence {
         private CityLayout.House enteredHouse;
         private CityLayout.House sleptIn;
         private BlockPos sleptDoor;
+        private BlockPos approachingDoor;
+        private boolean exiting;
         private int entryEntity;
         private int sleepEntity;
         private int leaveEntity;
         private int previousEntity;
+        private int previousTick;
         private Vec3 previousPosition;
         private BlockPos feet;
         private boolean resting;
-        private final Set<Integer> farmWork = new HashSet<>();
+        private CivicJob farmWork;
+        private int farmEntity, previouslyDelivered;
 
         Member(Resident person) {
             id = person.id;
@@ -289,6 +306,7 @@ final class HouseholdWatchEvidence {
             resting = false;
             if (entity == null || entity.getCityId() != cityId || person == null || city == null) {
                 previousPosition = null;
+                farmWork = null;
                 last = clock() + " 无对应真身 名册城市=" + cityId;
                 rememberClockSample();
                 return;
@@ -297,6 +315,7 @@ final class HouseholdWatchEvidence {
             feet = entity.blockPosition();
             int entityId = entity.getId();
             boolean walked = previousPosition != null && previousEntity == entityId
+                    && previousTick + 1 == entity.tickCount && level.isPositionEntityTicking(feet)
                     && previousPosition.distanceToSqr(position) <= 2.25;
             boolean homeTime = ResidentRoutine.homeTime(sim, level.getDayTime(), id);
             ResidentActivity activity = entity.getActivity();
@@ -304,13 +323,20 @@ final class HouseholdWatchEvidence {
             var order = sim.civic().worker(id);
             last = clock() + " 脚位=" + position + " 实体=" + entityId + " 作息=" + (homeTime ? "夜" : "日")
                     + " 实体刻=" + entity.tickCount + " 已激活=" + level.isPositionEntityTicking(entity.blockPosition())
-                    + " 行为=" + activity + " 职业=" + person.job + " 工位锚=" + workplace
+                    + " 行为=" + activity + " 餐食=" + person.mealState() + " 职业=" + person.job + " 工位锚=" + workplace
                     + (order == null ? "" : " 工单=" + order.id + "/" + order.stage + " 工单脚位=" + workFoot(order));
 
             rememberClockSample();
 
+            // 连续观察同一真身由外进门、穿过门格、抵达室内。室内绕门一圈不计。
+            if (!walked || door == null || !physicalDoor(door).present()) {
+                approachingDoor = null;
+                enteredHouse = null;
+            } else if (atDoor(door, position) && !atDoor(door, previousPosition)) {
+                approachingDoor = outsideDoor(house, door, previousPosition) ? door : null;
+            }
             if (homeTime && house != null && indoorsWithRoof(house, position)) {
-                if (walked && atDoor(door, previousPosition) && physicalDoor(door).present()) {
+                if (walked && door.equals(approachingDoor) && atDoor(door, previousPosition)) {
                     enteredHouse = house;
                     entryEntity = entityId;
                     entry = last + " 实门=" + door.toShortString();
@@ -323,19 +349,30 @@ final class HouseholdWatchEvidence {
                     rest = last + " 实门=" + door.toShortString();
                 }
             } else if (homeTime) enteredHouse = null;
+            if (door == null || !atDoor(door, position)) approachingDoor = null;
             if (homeTime && activity == ResidentActivity.SLEEPING && !resting && rejectedSleep == null) {
                 rejectedSleep = last + " 未观察到由实门步行入屋并在屋内停留";
             }
-            if (!homeTime && sleptIn != null && exit == null && sleepEntity == entityId && walked
-                    && inside(sleptIn, previousPosition) && atDoor(sleptDoor, position) && physicalDoor(sleptDoor).present()) {
-                leaveEntity = entityId;
-                exit = last + " 离开门址=" + sleptDoor.toShortString();
+            if (!walked || sleptIn == null || sleepEntity != entityId || !physicalDoor(sleptDoor).present()) {
+                exiting = false;
+            } else if (!homeTime && exit == null) {
+                if (atDoor(sleptDoor, position)) {
+                    if (inside(sleptIn, previousPosition)) exiting = true;
+                } else {
+                    if (exiting && atDoor(sleptDoor, previousPosition) && outsideDoor(sleptIn, sleptDoor, position)) {
+                        leaveEntity = entityId;
+                        exit = last + " 离开门址=" + sleptDoor.toShortString();
+                    }
+                    exiting = false;
+                }
             }
             if (!homeTime && exit != null && leaveEntity == entityId && !inside(sleptIn, position)) {
-                recordWork(sim, entity, order, activity);
+                recordWork(entity, order, activity);
             }
+            recordDelivery(entity, walked);
             previousPosition = position;
             previousEntity = entityId;
+            previousTick = entity.tickCount;
         }
 
         private void rememberClockSample() {
@@ -358,27 +395,48 @@ final class HouseholdWatchEvidence {
             }
         }
 
-        private void recordWork(SimControl sim, AbstractResident entity, CivicJob order, ResidentActivity activity) {
+        private void recordWork(AbstractResident entity, CivicJob order, ResidentActivity activity) {
             BlockPos slot = order == null ? null : workFoot(order);
             double reach = order != null && order.kind == CivicJob.Kind.FARM ? 0.49 : 1.5;
             boolean atOrder = order != null && order.stage == CivicJob.Stage.WORKING && slot != null && entity.onGround()
                     && Math.abs(entity.getY() - slot.getY()) <= 0.75
                     && entity.distanceToSqr(slot.getX() + 0.5, entity.getY(), slot.getZ() + 0.5) <= reach * reach;
-            if (atOrder && order.kind == CivicJob.Kind.FARM) farmWork.add(order.id);
+            if (atOrder && order.kind == CivicJob.Kind.FARM) {
+                farmWork = order;
+                farmEntity = entity.getId();
+                previouslyDelivered = order.delivered;
+            }
             boolean visiblyWorking = switch (activity) {
                 case BUILDING, COOKING, CASTING, WOODCUTTING, MINING, WORKING -> entity.onGround();
                 default -> false;
             };
             if (work == null && (atOrder || visiblyWorking && order == null)) work = last;
-            if (farmWork.isEmpty()) return;
-            for (CivicJob job : sim.civic().jobs()) {
-                if (job.kind != CivicJob.Kind.FARM || !farmWork.contains(job.id) || job.lastWorker != id
-                        || job.sourceBlocks.length == 0 || (job.amount <= 0 && job.delivered <= 0) || !harvests.add(job.id)) continue;
-                cropReceipt = clock() + " 居民=#" + id + " 工单=" + job.id + " 收割地块=" + job.sourceBlocks.length
-                        + " 首格=" + BlockPos.of(job.sourceBlocks[0]).toShortString()
-                        + " 携带=" + job.amount + " 已交付=" + job.delivered;
-                LOGGER.info("[living-family] {}", cropReceipt);
+        }
+
+        // 工单可跨过傍晚。要亲眼看到同一真身到仓，且此刻交付量刚刚增加。
+        private void recordDelivery(AbstractResident entity, boolean walked) {
+            var job = farmWork;
+            if (job == null) return;
+            if (!walked || farmEntity != entity.getId() || job.lastWorker != id) {
+                farmWork = null;
+                return;
             }
+            if (!job.active()) farmWork = null;
+            int increment = job.delivered - previouslyDelivered;
+            previouslyDelivered = job.delivered;
+            var depot = workFoot(job);
+            if (increment <= 0 || job.sourceBlocks.length == 0 || depot == null
+                    || !(atDepot(previousPosition, depot) || atDepot(entity.position(), depot))
+                    || !harvests.add(job.id)) return;
+            cropReceipt = clock() + " 居民=#" + id + " 实体=" + farmEntity + " 工单=" + job.id
+                    + " 收割地块=" + job.sourceBlocks.length + " 首格=" + BlockPos.of(job.sourceBlocks[0]).toShortString()
+                    + " 交仓点=" + depot.toShortString() + " 脚位=" + entity.position() + " 本次入库=" + increment;
+            LOGGER.info("[living-family] {}", cropReceipt);
+        }
+
+        private static boolean atDepot(Vec3 position, BlockPos depot) {
+            double dx = position.x - depot.getX() - 0.5, dz = position.z - depot.getZ() - 0.5;
+            return Math.abs(position.y - depot.getY()) <= 0.75 && dx * dx + dz * dz <= 0.49 * 0.49;
         }
 
         private BlockPos workFoot(CivicJob order) {
@@ -389,9 +447,9 @@ final class HouseholdWatchEvidence {
             entry = rest = exit = work = cropReceipt = rejectedSleep = null;
             nightPosition = daytimePosition = null;
             enteredHouse = sleptIn = null;
-            sleptDoor = null;
+            sleptDoor = approachingDoor = null;
+            exiting = false;
             resting = false;
-            farmWork.clear();
         }
 
         boolean commuted() {
