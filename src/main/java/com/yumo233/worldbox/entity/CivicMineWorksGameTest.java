@@ -21,6 +21,7 @@ import com.yumo233.worldbox.sim.CivicJob.Stage;
 import com.yumo233.worldbox.sim.CivicSites.Mine;
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentJob;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.worldgen.NaturalOreRegrowth;
@@ -201,6 +202,11 @@ public final class CivicMineWorksGameTest {
         SandboxSim sim = SimHost.startEmpty(level.getServer());
         sim.setTrialFrontier(true);
         sim.setSpeed(1);
+        // 本用例手动推进实体和施工节拍，不跑 SimHost 的试玩钟。工人按试玩昼夜判断能否上工，
+        // 钟冻结在开局午夜会让所有居民永远处于归家时段；先把试玩钟固定到白天正午再派工。
+        int noon = SimControl.TRIAL_DAY_TICKS / 2;
+        for (int tick = 0; tick < noon; tick++) sim.pollAdvance();
+        helper.assertTrue(sim.trialTime() == noon, "夹具应把试玩钟固定在白天正午。实际=" + sim.trialTime());
         int owner = sim.foundPolity("矿区测试国", 0xff336699);
         int cityId = sim.foundCityForce(owner, hearth.getX(), hearth.getZ(), 20, "矿边城");
         City city = sim.city(cityId);
@@ -251,18 +257,29 @@ public final class CivicMineWorksGameTest {
         HumanResident worker = spawnWorker(helper, level, sim, city);
         BlockPos departure = worker.blockPosition();
         boolean assigned = false;
+        int employedTicks = 0;
+        int onSiteTicks = 0;
+        double furthest = 0;
         for (int elapsed = 0; elapsed < 1800 && !mine.complete; elapsed++) {
             nextTick.run();
             level.tickNonPassenger(worker);
             MineWorks.tick(level, sim);
             assigned |= ConstructionCrew.employs(level, worker);
+            if (ConstructionCrew.employs(level, worker)) employedTicks++;
+            if (worker.onSiteDuty()) onSiteTicks++;
+            furthest = Math.max(furthest, Math.sqrt(worker.distanceToSqr(departure.getX() + 0.5, departure.getY(), departure.getZ() + 0.5)));
             ConstructionCrew.finishTick(level, true);
             helper.assertTrue(city.wood == INITIAL_WOOD - (mine.paid ? WOOD_COST : 0)
                             && city.stone == INITIAL_STONE - (mine.paid ? STONE_COST : 0),
                     "料款应在首格施工时结清一次。" + mine.issue);
         }
         helper.assertTrue(assigned && !departure.equals(worker.blockPosition()) && mine.paid && mine.complete,
-                "居民应亲自从城内走到工地并建成工棚。进度=" + mine.progress + " " + mine.issue);
+                "居民应亲自从城内走到工地并建成工棚。进度=" + mine.progress + " " + mine.issue
+                        + " 受雇刻=" + employedTicks + "/1800 在岗刻=" + onSiteTicks + " 最远离出发点=" + Math.round(furthest * 10) / 10.0
+                        + " 钟=" + sim.trialTime() + " 昼=" + level.getDayTime() + " 刻=" + level.getGameTime()
+                        + " 现坐标=" + worker.blockPosition() + " 出发=" + departure + " 活动=" + worker.getActivity()
+                        + " 可施工=" + worker.canWorkConstruction() + " 落地=" + worker.onGround()
+                        + " 在岗=" + worker.onSiteDuty() + " 有任务=" + worker.hasSimTask() + " 导航完=" + worker.getNavigation().isDone());
         helper.assertTrue(blueprint.entrySet().stream().allMatch(e -> level.getBlockState(e.getKey()).equals(e.getValue())),
                 "完工记录应与真实世界内的工棚方块一致");
         helper.assertTrue(vein.stream().allMatch(p -> level.getBlockState(p).is(Blocks.IRON_ORE)) && city.iron == 0,
