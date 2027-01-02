@@ -65,7 +65,8 @@ class SandboxDaylightWiringTest {
 
         String panel = Files.readString(JAVA.resolve("client/ui/GodPanel.java"));
         assertTrue(panel.contains("cacheBoxes(full, godActions);"));
-        assertTrue(panel.contains("String id = SetupHitTest.hit(BOXES, guiX, guiY);"));
+        assertTrue(panel.contains("String id = SetupHitTest.hit(BOXES, AuiHud.toLayout(guiX), AuiHud.toLayout(guiY));"),
+                "点击应先把 GUI 坐标换算成面板布局坐标，再查命中框");
         assertTrue(panel.contains("activate(id);"));
         int settingsStart = panel.indexOf("if (!godActions || tray == Tray.SETTINGS)");
         int toolsStart = panel.indexOf("if (godActions && full && !collapsed)", settingsStart);

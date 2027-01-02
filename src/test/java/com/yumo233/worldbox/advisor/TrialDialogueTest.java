@@ -53,7 +53,10 @@ class TrialDialogueTest {
         var research = new AdvisorDispatch.Turn(identity, board, SimSnapshot.SELECT_CITY, 1, null, null, "",
                 "把这座城的发展重点改成科研", List.of(), binding);
         String researchFacts = TrialDialogue.state(research);
-        assertTrue(TrialDialogue.fallbackCurrentPolicy(research, "未知").contains("确认后生效"));
+        String researchFallback = TrialDialogue.fallbackCurrentPolicy(research, "未知");
+        assertTrue(researchFallback.contains("不用改城策"), "科研是独立发展方向，不能说要先换城策");
+        assertTrue(researchFallback.contains("玩家工具") && researchFallback.contains("“优先科研”"),
+                "只读回退应指向玩家工具里现存的优先科研入口");
         assertTrue(researchFacts.contains("优先科研是城市的发展方向，与扩张、守城、征兵这三种长期城策独立"));
         assertTrue(researchFacts.contains("玩家确认后设置科研方向，无需切换城策"));
         assertTrue(researchFacts.contains("余粮，是额外研究加点的条件之一"));

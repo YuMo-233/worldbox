@@ -16,9 +16,10 @@ import org.junit.jupiter.api.Test;
 class PlacementSurfaceGeometryTest {
     @Test
     void previewTracksCapitalTier() {
-        assertEquals(10, PlacementSurfaceGeometry.radius(List.of()));
-        assertEquals(16, PlacementSurfaceGeometry.radius(List.of("startPopulation|80")));
-        assertEquals(42, PlacementSurfaceGeometry.radius(List.of("startPopulation|250")));
+        // 预览跟随 CityPlots.BUILD_RADIUS：默认人口 20 → 一档 32；80 → 二档 48；250 → 三档 88。
+        assertEquals(32, PlacementSurfaceGeometry.radius(List.of()));
+        assertEquals(48, PlacementSurfaceGeometry.radius(List.of("startPopulation|80")));
+        assertEquals(88, PlacementSurfaceGeometry.radius(List.of("startPopulation|250")));
     }
 
     @Test

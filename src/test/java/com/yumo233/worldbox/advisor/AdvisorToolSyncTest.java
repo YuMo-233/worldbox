@@ -172,12 +172,18 @@ class AdvisorToolSyncTest {
         assertEquals(AiActionService.KIND_SEND_MAIL, AdvisorTools.SEND_MAIL);
 
         String source = Files.readString(AI_ACTION_SERVICE, StandardCharsets.UTF_8);
-        int phaseCheck = source.indexOf("GameService.state(server).phase() != GamePhase.RUNNING");
-        int polityLookup = source.indexOf("sim.playerPolityId(player.getUUID().toString())");
-        assertTrue(phaseCheck > 0, "AiActionService 里找不到 phase 校验，工单前提变了");
+        int stateRead = source.indexOf("GameState game = GameService.state(server);");
+        int phaseCheck = source.indexOf("if (game.phase() != GamePhase.RUNNING)", Math.max(0, stateRead));
+        int polityLookup = source.indexOf("int owner = polityOf(sim, player);", Math.max(0, phaseCheck));
+        assertTrue(stateRead > 0, "AiActionService 里找不到读取对局状态，工单前提变了");
+        assertTrue(phaseCheck > stateRead, "AiActionService 里找不到 phase 校验，工单前提变了");
         assertTrue(polityLookup > phaseCheck,
                 "phase 校验必须排在「取玩家王国」之前，否则沙盘里会先报「你还没有王国」而不是「对局不在进行中」");
-        assertTrue(source.contains("对局不在进行中"), "phase 校验的失败文案得是玩家看得懂的那句");
+        assertTrue(source.substring(phaseCheck, polityLookup).contains("对局不在进行中"),
+                "phase 校验的失败文案得是玩家看得懂的那句");
+        assertTrue(source.contains("public static int polityOf(SimControl sim, ServerPlayer player)")
+                && source.contains("sim.playerPolityId(player.getUUID().toString())"),
+                "polityOf 应仍是服务端取玩家王国的入口");
     }
 
     // ------------------------------------------------------------ 工具

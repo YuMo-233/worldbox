@@ -26,6 +26,9 @@ import com.yumo233.worldbox.sim.Stance;
  * 与 {@code AdvisorContext.worldOverview}（{@code query_world(scope=world)} 的内容）一个字符都不许变。
  * 本次改动只该影响「没有自己的王国」那条分支。</p>
  *
+ * <p>基准随后只随产品明确改动刷新过一次：城市不再新建城墙，{@code AdvisorContext} 不再输出
+ * 已废弃的「墙 N」，故各城明细行同步去掉该字段；其余行文、顺序和总览保持逐字节钉住。</p>
+ *
  * <p>{@code query_world(scope=self)} 走的是 {@code SnapshotBackend.worldSummary()} →
  * {@code AdvisorClient.detailText}，那段依赖 Minecraft 语言文件，单测源集加载不了；
  * 但它本次<b>一行没动</b>（改动只在守卫条件上），所以这里用上下文 + 世界总览两条路径当回归网，
