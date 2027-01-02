@@ -445,7 +445,6 @@ public class ResidentBehaviourGoal extends Goal {
                 CityBuilder.planOf(resident.level().getServer(), city.id)).yard();
     }
 
-    private static final org.slf4j.Logger FAMDBG = com.mojang.logging.LogUtils.getLogger();
     private boolean nightRoutine;
     private ResidentRoutine.Address nightAddress;
     private BlockPos homeFoot;
@@ -453,14 +452,15 @@ public class ResidentBehaviourGoal extends Goal {
     private BlockPos homeOutside;
     private long nextHomeReview;
     private BlockPos leavingHome;
-    private boolean diagResting;
-    private int diagRestingSince;
+    /** 已经走到室内脚并进入居家睡眠；到点后原版惯性可能再滑出 0.42 格，睡着后不能每刻用脚位圈把睡眠否定。 */
+    private boolean homeResting;
 
     private boolean advanceHomeRoutine(ServerLevel level, @Nullable SimControl sim, @Nullable City city, long now) {
         if (sim == null || city == null || sim.relocating(city.id)
                 || !resident.represents(sim.resident(resident.getResidentId()))) {
             if (nightRoutine && current == SimControl.Behaviour.GO_HOME) resident.clearSimDestination();
             nightRoutine = false;
+            homeResting = false;
             leavingHome = null;
             nightAddress = null;
             homeFoot = null;
@@ -472,13 +472,10 @@ public class ResidentBehaviourGoal extends Goal {
         if (!ResidentRoutine.homeTime(sim, level.getDayTime(), id)) {
             if (!nightRoutine && leavingHome == null) return false;
             if (nightRoutine) {
-                var wakeActivity = resident.getActivity();
                 nightRoutine = false;
+                homeResting = false;
                 resident.clearSimDestination();
                 leavingHome = nightAddress == null ? null : ResidentWorksites.homeExit(level, resident, nightAddress);
-                FAMDBG.info("[FAMDBG] wake id={} now={} pos=({},{},{}) activityAtWake={} homeFootAtWake={} leavingHome={}",
-                        id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                        String.format("%.2f", resident.getZ()), wakeActivity, homeFoot, leavingHome);
                 nightAddress = null;
                 homeFoot = null;
                 homeOutside = null;
@@ -499,6 +496,7 @@ public class ResidentBehaviourGoal extends Goal {
         }
         if (!nightRoutine || current != SimControl.Behaviour.GO_HOME) {
             nightRoutine = true;
+            homeResting = false;
             leavingHome = null;
             current = SimControl.Behaviour.GO_HOME;
             work = null;
@@ -514,22 +512,19 @@ public class ResidentBehaviourGoal extends Goal {
         var address = ResidentRoutine.address(sim, city, id, CityBuilder.planOf(level.getServer(), city.id));
         if (!address.equals(nightAddress)) {
             nightAddress = address;
+            homeResting = false;
             homeFoot = null;
             homeOutside = null;
             resident.clearSimDestination();
         }
-        boolean fam = true;
-        if (fam) FAMDBG.info("[FAMDBG] review id={} now={} pos=({},{},{}) onGround={} current={} activity={} sleeping={} nightRoutine={} task={} tgt=({},{}) homeFoot={} homeOutside={} meal={} leavingHome={} atFoot={} duty={}/{}",
-                id, now, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                String.format("%.2f", resident.getZ()), resident.onGround(), current, resident.getActivity(), resident.isSleeping(), nightRoutine, resident.hasSimTask(),
-                resident.simTargetX(), resident.simTargetZ(), homeFoot, homeOutside, meal, leavingHome, atHomeFoot(),
-                resident.onSiteDuty(), resident.onCivicDuty());
         if (homeFoot != null) {
             if (!ResidentWorksites.homeDoorPresent(level, address)
                     || !ResidentWorksites.usableHomeFoot(level, homeFoot)) {
+                homeResting = false;
                 homeFoot = null;
                 resident.clearSimDestination();
-            } else if (atHomeFoot()) {
+            } else if (homeResting || atHomeFoot()) {
+                // 到点就锁存睡眠，不再重发位移目标；晨起由下方离屋分支清锁。
                 if (resident.hasSimTask()) resident.clearSimDestination();
                 return true;
             } else if (resident.hasSimTask() && resident.simTargetX() == homeFoot.getX() + 0.5
@@ -548,12 +543,10 @@ public class ResidentBehaviourGoal extends Goal {
                         address.door().getY(), address.door().getZ() + 0.5);
         if (nearHouse && doorDistance <= 10 * 10 && homeFoot == null) {
             homeFoot = ResidentWorksites.homeInterior(level, resident, address);
-            if (fam) FAMDBG.info("[FAMDBG] chooseInterior id={} near={} doorDistSq={} result={}", id, nearHouse, doorDistance, homeFoot);
         }
         if (homeFoot != null) {
             homeOutside = null;
             resident.setGroundDestination(homeFoot, ResidentActivity.GOING_HOME);
-            if (fam) FAMDBG.info("[FAMDBG] setInterior id={} foot={} taskAfter={} tgt=({},{})", id, homeFoot, resident.hasSimTask(), resident.simTargetX(), resident.simTargetZ());
             return true;
         }
         if (homeOutside != null) {
@@ -578,10 +571,8 @@ public class ResidentBehaviourGoal extends Goal {
             if (approach != null) {
                 homeOutside = approach;
                 resident.setGroundDestination(approach, ResidentActivity.GOING_HOME);
-                if (fam) FAMDBG.info("[FAMDBG] setOutside id={} foot={} taskAfter={} tgt=({},{})", id, approach, resident.hasSimTask(), resident.simTargetX(), resident.simTargetZ());
                 return true;
             }
-            if (fam) FAMDBG.info("[FAMDBG] noApproach id={} near={} doorDistSq={}", id, nearHouse, doorDistance);
         }
         if (!resident.hasSimTask()
                 && resident.distanceToSqr(address.yard().x(), resident.getY(), address.yard().z()) > (nearHouse ? 4 : 1)) {
@@ -600,19 +591,16 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     boolean restingAtHome() {
-        boolean resting = nightRoutine && current == SimControl.Behaviour.GO_HOME && atHomeFoot()
-                && meal == null && !resident.hasSimTask() && !resident.onSiteDuty() && !resident.onCivicDuty();
-        if (resting != diagResting) {
-            int tick = resident.tickCount;
-            if (resting) diagRestingSince = tick;
-            FAMDBG.info("[FAMDBG] rest id={} on={} tick={} since={} sleptTicks={} pos=({},{},{}) activity={} isSleeping={} homeFoot={} task={} atFoot={} current={} night={} meal={} duty={}/{}",
-                    resident.getResidentId(), resting, tick, diagRestingSince, resting ? 0 : tick - diagRestingSince,
-                    String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()), String.format("%.2f", resident.getZ()),
-                    resident.getActivity(), resident.isSleeping(), homeFoot, resident.hasSimTask(), atHomeFoot(), current,
-                    nightRoutine, meal, resident.onSiteDuty(), resident.onCivicDuty());
-            diagResting = resting;
+        boolean eligible = nightRoutine && current == SimControl.Behaviour.GO_HOME && meal == null
+                && !resident.hasSimTask() && !resident.onSiteDuty() && !resident.onCivicDuty();
+        if (!eligible) {
+            homeResting = false;
+            return false;
         }
-        return resting;
+        // 到点那一实机刻锁存：原版惯性或旁人推挤会让居民滑出 0.42 格到点圈，
+        // 但已经进屋走到脚位的睡眠不能被下一 tick 的脚位距离重新否定。
+        if (!homeResting && atHomeFoot()) homeResting = true;
+        return homeResting;
     }
 
     private ResidentWork.HuntReceipt returningHunt;

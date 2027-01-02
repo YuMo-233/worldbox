@@ -34,7 +34,6 @@ import net.minecraft.world.phys.AABB;
 
 /** 工位取自已加载的实体世界，靠近后再次验证方块和原料。 */
 final class ResidentWorksites {
-    private static final org.slf4j.Logger FAMDBG = com.mojang.logging.LogUtils.getLogger();
     private static final CropBlock WHEAT = (CropBlock) Blocks.WHEAT;
     private static final int FARM_PROBE_LIMIT = 32;
     private static final int HEARTH_DEPTH_LIMIT = 16;
@@ -153,33 +152,18 @@ final class ResidentWorksites {
     /** 在门后的室内找可站立的位置。还在施工或被拆开的房间先不用。 */
     @Nullable
     static BlockPos homeInterior(ServerLevel level, AbstractResident resident, ResidentRoutine.Address address) {
-        int diagId = resident.getResidentId();
-        boolean fam = true;
-        if (!homeDoorPresent(level, address)) {
-            if (fam) FAMDBG.info("[FAMDBG] homeInterior id={} doorMissing door={}", diagId, address.door());
-            return null;
-        }
+        if (!homeDoorPresent(level, address)) return null;
         var house = address.house();
         BlockPos door = address.door();
         var targets = new HashSet<BlockPos>();
-        var grid = new StringBuilder();
         for (int z = house.minZ() + 1; z < house.maxZ(); z++) {
             for (int x = house.minX() + 1; x < house.maxX(); x++) {
                 BlockPos feet = new BlockPos(x, door.getY(), z);
-                boolean usable = usableHomeFoot(level, feet);
-                boolean available = availableHomeFoot(level, resident, feet);
-                if (available) targets.add(feet);
-                if (fam) grid.append(available ? 'A' : usable ? 'U' : standable(level, feet) ? 's' : '-');
+                if (availableHomeFoot(level, resident, feet)) targets.add(feet);
             }
-            if (fam) grid.append('/');
         }
-        if (fam) FAMDBG.info("[FAMDBG] homeInterior id={} from=({},{},{}) door={} house=[x{}..{} z{}..{}] targets={} grid={}",
-                diagId, String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()), String.format("%.2f", resident.getZ()),
-                door, house.minX(), house.maxX(), house.minZ(), house.maxZ(), targets.size(), grid);
         if (targets.isEmpty()) return null;
         var path = resident.getNavigation().createPath(targets, 0);
-        if (fam) FAMDBG.info("[FAMDBG] homeInterior id={} path={} canReach={} target={} nodes={}",
-                diagId, path == null ? "null" : "ok", path != null && path.canReach(), path == null ? "-" : path.getTarget(), famNodes(path));
         if (path == null || !path.canReach() || !targets.contains(path.getTarget())) return null;
         BlockPos from = resident.blockPosition();
         if (from.getY() == door.getY() && from.getX() > house.minX() && from.getX() < house.maxX()
@@ -189,19 +173,7 @@ final class ResidentWorksites {
             var step = path.getNode(i);
             if (step.x == door.getX() && step.y == door.getY() && step.z == door.getZ()) return path.getTarget();
         }
-        if (fam) FAMDBG.info("[FAMDBG] homeInterior id={} reject=noDoorNode door={}", diagId, door);
         return null;
-    }
-
-    private static String famNodes(@Nullable net.minecraft.world.level.pathfinder.Path path) {
-        if (path == null) return "[]";
-        var out = new StringBuilder("[");
-        for (int i = 0; i < Math.min(path.getNodeCount(), 24); i++) {
-            var n = path.getNode(i);
-            if (i > 0) out.append(' ');
-            out.append(n.x).append(',').append(n.y).append(',').append(n.z);
-        }
-        return out.append(']').toString();
     }
 
     /** 先走过自家门槛，再选工位。远处工位在另一层时，直线中间点常会落在屋墙内。 */
@@ -240,18 +212,10 @@ final class ResidentWorksites {
         var front = door.relative(address.house().doorFacing());
         if (resident.distanceToSqr(front.getX() + 0.5, front.getY(), front.getZ() + 0.5) < 2.25) return null;
         if (!level.isPositionEntityTicking(front)) return null;
-        boolean fam = true;
         for (int dy : new int[] {0, -1, -2, 1}) {
             var foot = front.above(dy);
-            boolean ap = approachFoot(level, foot);
-            if (fam) FAMDBG.info("[FAMDBG] doorstep id={} pos=({},{},{}) front={} dy={} foot={} approachFoot={}",
-                    resident.getResidentId(), String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                    String.format("%.2f", resident.getZ()), front, dy, foot, ap);
-            if (!ap) continue;
+            if (!approachFoot(level, foot)) continue;
             var path = resident.getNavigation().createPath(foot, 0, 44);
-            if (fam) FAMDBG.info("[FAMDBG] doorstep id={} foot={} path={} canReach={} target={} nodes={}",
-                    resident.getResidentId(), foot, path == null ? "null" : "ok", path != null && path.canReach(),
-                    path == null ? "-" : path.getTarget(), famNodes(path));
             if (path != null && path.canReach() && path.getTarget().equals(foot)) return foot;
         }
         return null;
@@ -280,20 +244,10 @@ final class ResidentWorksites {
             }
         }
         candidates.sort(Comparator.comparingDouble(feet -> feet.distSqr(door)));
-        boolean fam = true;
-        if (fam) FAMDBG.info("[FAMDBG] homeApproach id={} from=({},{},{}) door={} candidates={}",
-                resident.getResidentId(), String.format("%.2f", resident.getX()), String.format("%.2f", resident.getY()),
-                String.format("%.2f", resident.getZ()), door, candidates);
         // 远道而来也要能绕到自家门前：逐个用归家视距验证真实可达，不能只信几何最近。
-        int idx = 0;
         for (BlockPos feet : candidates) {
             var path = resident.getNavigation().createPath(feet, 0, 44);
-            boolean hit = path != null && path.canReach() && path.getTarget().equals(feet);
-            if (fam && (hit || idx < 6)) FAMDBG.info("[FAMDBG] homeApproach id={} idx={} foot={} path={} canReach={} target={} nodes={}",
-                    resident.getResidentId(), idx, feet, path == null ? "null" : "ok", path != null && path.canReach(),
-                    path == null ? "-" : path.getTarget(), famNodes(path));
-            if (hit) return feet;
-            idx++;
+            if (path != null && path.canReach() && path.getTarget().equals(feet)) return feet;
         }
         return null;
     }
