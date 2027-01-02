@@ -52,9 +52,11 @@ final class CivicInspectionText {
     static String cause(String source) {
         return switch (source) {
             case "fall" -> label("坠落", "Fall");
+            case "cliff" -> label("坠崖", "Fall from cliff");
             case "drown" -> label("溺水", "Drowning");
+            case "water" -> label("溺水", "Drowning");
             case "lava" -> label("岩浆", "Lava");
-            case "in_fire", "on_fire" -> label("火焰", "Fire");
+            case "in_fire", "on_fire", "fire" -> label("火焰", "Fire");
             case "starve", "starvation" -> label("饥饿", "Starvation");
             case "old_age" -> label("寿终", "Old age");
             case "plague" -> label("瘟疫", "Plague");
@@ -62,6 +64,9 @@ final class CivicInspectionText {
             case "battle_loss" -> label("战死", "Killed in battle");
             case "player_attack", "mob_attack" -> label("遭到攻击", "Attack");
             case "explosion", "player_explosion" -> label("爆炸", "Explosion");
+            case "tnt" -> label("爆炸", "Explosion");
+            case "ender_dragon" -> label("末影龙", "Ender dragon");
+            case "wither" -> label("凋零", "Wither");
             case "generic" -> label("通用伤害", "Generic damage");
             default -> source.isBlank() ? label("未确认", "Unknown") : source;
         };

@@ -740,6 +740,16 @@ public final class SetupService {
 
     /** 取真实棋盘的候选首都。预览阶段只读取生成器地形和高度图。 */
     public static TrialCapitalChoices trialCapitalChoices(MinecraftServer server, int configuredPopulation) {
+        SimControl sim = SimHost.peek(server);
+        if (sim == null) throw new IllegalArgumentException("试玩棋盘地形未准备好");
+        return trialCapitalChoices(server, Math.max(configuredPopulation, TRIAL_MIN_POPULATION), sim.nextCityId());
+    }
+
+    /**
+     * 按实际人口和将要施工的城市编号试算候选首都，不把人口抬到试玩下限。
+     * 负载用例的小城按自己的等级、宅数和编号取首田，与 {@code placeTrialCapital} 的施工口径一致。
+     */
+    public static TrialCapitalChoices trialCapitalChoices(MinecraftServer server, int population, int cityId) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         SimControl sim = SimHost.peek(server);
         if (sandbox == null || sim == null
@@ -747,9 +757,9 @@ public final class SetupService {
                 || generator.boardTerrain() == null) {
             throw new IllegalArgumentException("试玩棋盘地形未准备好");
         }
+        if (population <= 0 || cityId <= 0) throw new IllegalArgumentException("候选首都的人口和编号必须为正");
         TrialGrid terrain = trialGrid(server, sandbox, sim);
         if (terrain == null) throw new IllegalArgumentException("试玩高度图未准备好");
-        int population = Math.max(configuredPopulation, TRIAL_MIN_POPULATION);
         int tier = SimRules.tierForPopulation(population);
         int size = terrain.map().size();
         int margin = trialCapitalMargin(tier, size);
@@ -764,7 +774,7 @@ public final class SetupService {
                 (x, z) -> {
                     int surface = terrain.map().colorAt(x, z);
                     if (surface != TerrainPalette.GRASS && surface != TerrainPalette.FOREST) return TrialFixture.RISKY;
-                    var site = CityLayout.trialSite(sim.seed(), sim.nextCityId(), x, z, tier, population,
+                    var site = CityLayout.trialSite(sim.seed(), cityId, x, z, tier, population,
                             SimControl.TRIAL_DAY_TICKS, terrain.map());
                     if (site.cropCapacity() == 0) return TrialFixture.RISKY;
                     if (CivicWork.averageDailyDeliveredYield(site.oneDayCropCapacity()) >= dailyFoodNeed

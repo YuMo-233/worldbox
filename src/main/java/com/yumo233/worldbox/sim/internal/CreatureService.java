@@ -10,6 +10,7 @@ import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHazardRules;
@@ -74,7 +75,8 @@ final class CreatureService {
             return null;
         }
         if (city.population <= 1) return null;
-        Resident killed = this.sim.removeResident(victim.id);
+        // 远距离击杀不经过实体伤害链，必须在摘名册时补死亡记录，否则统计里凭空少人。
+        Resident killed = this.sim.roster.removeResident(victim.id, SimResidentDeath.Cause.BATTLE_LOSS);
         if (killed != null) {
             killed.hazardHealth = 0;
             if (killed.duty == ResidentDuty.SOLDIER) city.troops = Math.max(0, city.troops - 1);

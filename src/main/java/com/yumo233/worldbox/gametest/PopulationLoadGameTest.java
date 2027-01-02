@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.gametest;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +49,8 @@ public class PopulationLoadGameTest {
     private static final String POPULATION_PROPERTY = "worldbox.living.population";
     private static final int BOARD_SIZE = 512;
     private static final int CITY_COUNT = 16;
+    private static final int SITE_MARGIN = 16;
+    private static final int SITE_STEP = 4;
     private static final int SPEED = 4;
     private static final int WARMUP_TICKS = 80;
     private static final int FORMULA_MEASURED_TICKS = 200;
@@ -179,45 +182,112 @@ public class PopulationLoadGameTest {
             wallStartNanos = System.nanoTime();
         }
 
+        private int residentsFor(int index) {
+            return target / CITY_COUNT + (index < target % CITY_COUNT ? 1 : 0);
+        }
+
         private City seedCities() {
             int[] kingdoms = {
                     sim.foundPolity("Load North", 0xFF4FA3FF),
                     sim.foundPolity("Load South", 0xFFE1B34D),
                     sim.foundPolity("Load West", 0xFF7CBD79)
             };
-            int created = 0;
-            City watchCity = null;
-            for (int z = 40; z < BOARD_SIZE - 32 && created < CITY_COUNT; z += 72) {
-                for (int x = 40; x < BOARD_SIZE - 32 && created < CITY_COUNT; x += 72) {
-                    int residents = target / CITY_COUNT + (created < target % CITY_COUNT ? 1 : 0);
-                    Site site = settleableSite(x, z, residents);
-                    if (site == null) continue;
-                    int cityId = sim.foundCityForce(kingdoms[created % kingdoms.length], site.x(), site.z(),
-                            residents, "Load City " + (created + 1));
-                    City city = sim.city(cityId);
-                    if (physical) city.food = OPENING_RATION_DAYS * CivicFood.dailyNeed(city);
-                    if (watchCity == null) watchCity = city;
-                    created++;
+            int spacing = sim.settleMinDistance();
+            check(spacing > 0, "Expected a positive settlement spacing, found " + spacing);
+            int capitalResidents = residentsFor(0);
+            int capitalId = sim.nextCityId();
+            int capitalTier = SimRules.tierForPopulation(capitalResidents);
+            // 先按真实下一城编号和实际人口取试玩候选首都；此时还没有城，试算用的编号就是首都落位后的编号。
+            var choices = SetupService.trialCapitalChoices(server, capitalResidents, capitalId);
+            var map = SandboxHeightmapFactory.baseMap(level, sim.size(), SandboxParams.get().seaLevel());
+            Site capital = null;
+            var rejected = new StringBuilder();
+            for (var start : choices.starts()) {
+                if (!SetupService.homesteadCenter(level, start.x(), start.z(), capitalResidents)) {
+                    rejected.append(' ').append(start.id()).append('@').append(start.x()).append(',').append(start.z())
+                            .append(":center");
+                    continue;
                 }
+                var site = CityLayout.trialSite(sim.seed(), capitalId, start.x(), start.z(), capitalTier,
+                        capitalResidents, SimControl.TRIAL_DAY_TICKS, map);
+                if (site.oneDayCropCapacity() > 0) {
+                    capital = new Site(start.x(), start.z());
+                    LOGGER.info("[living-load] target={} capitalStart={} at={},{} population={} tier={} starterCrops={} oneDayCrops={} homes={} choices={}",
+                            target, start.id(), start.x(), start.z(), capitalResidents, capitalTier,
+                            site.cropCapacity(), site.oneDayCropCapacity(), site.homePlots(), choices.starts().size());
+                    break;
+                }
+                rejected.append(' ').append(start.id()).append('@').append(start.x()).append(',').append(start.z())
+                        .append(":crops=").append(site.cropCapacity()).append(",oneDay=").append(site.oneDayCropCapacity());
             }
-            check(created == CITY_COUNT, "Expected " + CITY_COUNT + " populated sites, found " + created);
+            check(capital != null, "No trial capital start has a one-day starter field for " + capitalResidents
+                    + " residents at city #" + capitalId + "; rejected=" + rejected);
+
+            List<Site> candidates = spacedCandidates(residentsFor(0));
+            List<Site> taken = new ArrayList<>();
+            int cityId = sim.foundCityForce(kingdoms[0], capital.x(), capital.z(), capitalResidents, "Load City 1");
+            check(cityId == capitalId, "Expected the trial capital to take city #" + capitalId + ", found #" + cityId);
+            City watchCity = sim.city(cityId);
+            if (physical) watchCity.food = OPENING_RATION_DAYS * CivicFood.dailyNeed(watchCity);
+            taken.add(capital);
+            LOGGER.info("[living-load] target={} spacing={} candidates={} city=1 x={} z={} population={} tier={}",
+                    target, spacing, candidates.size(), capital.x(), capital.z(), capitalResidents, capitalTier);
+            for (int index = 1; index < CITY_COUNT; index++) {
+                int residents = residentsFor(index);
+                Site site = nextSpacedSite(candidates, taken, spacing, residents);
+                check(site != null, "Could not place load city #" + (index + 1) + " at least " + spacing
+                        + " blocks from " + taken.size() + " cities");
+                int id = sim.foundCityForce(kingdoms[index % kingdoms.length], site.x(), site.z(), residents,
+                        "Load City " + (index + 1));
+                City city = sim.city(id);
+                if (physical) city.food = OPENING_RATION_DAYS * CivicFood.dailyNeed(city);
+                long nearest = nearestSquared(taken, site);
+                taken.add(site);
+                LOGGER.info("[living-load] target={} spacing={} city={} x={} z={} population={} tier={} nearest={}",
+                        target, spacing, index + 1, site.x(), site.z(), residents, city.tier,
+                        (int) Math.round(Math.sqrt(nearest)));
+            }
+            check(taken.size() == CITY_COUNT, "Expected " + CITY_COUNT + " populated sites, found " + taken.size());
             return watchCity;
         }
 
-        private Site settleableSite(int centerX, int centerZ, int residents) {
-            Site best = null;
-            double bestYield = 0;
-            for (int z = centerZ - 16; z <= centerZ + 16; z += 4) {
-                for (int x = centerX - 16; x <= centerX + 16; x += 4) {
+        /** 与正式建城同一口径：地形可建、地力承载得起最大一份人口。 */
+        private List<Site> spacedCandidates(int residents) {
+            List<Site> candidates = new ArrayList<>();
+            int size = sim.size();
+            for (int z = SITE_MARGIN; z <= size - SITE_MARGIN; z += SITE_STEP) {
+                for (int x = SITE_MARGIN; x <= size - SITE_MARGIN; x += SITE_STEP) {
                     if (!sim.isSettleable(x, z)) continue;
-                    double yield = sim.foodYieldAt(x, z);
-                    if (yield > bestYield && SimRules.capacityFor(yield) >= residents) {
-                        bestYield = yield;
-                        best = new Site(x, z);
-                    }
+                    if (SimRules.capacityFor(sim.foodYieldAt(x, z)) >= residents) candidates.add(new Site(x, z));
+                }
+            }
+            return candidates;
+        }
+
+        /** 在可承载且离每座已选城市都不小于 spacing 的候选里取最远的一个，把其余 15 城铺开。 */
+        private Site nextSpacedSite(List<Site> candidates, List<Site> taken, int spacing, int residents) {
+            long minimum = (long) spacing * spacing;
+            Site best = null;
+            long bestSquared = -1;
+            for (Site candidate : candidates) {
+                if (SimRules.capacityFor(sim.foodYieldAt(candidate.x(), candidate.z())) < residents) continue;
+                long nearest = nearestSquared(taken, candidate);
+                if (nearest >= minimum && nearest > bestSquared) {
+                    best = candidate;
+                    bestSquared = nearest;
                 }
             }
             return best;
+        }
+
+        private static long nearestSquared(List<Site> sites, Site point) {
+            long nearest = Long.MAX_VALUE;
+            for (Site site : sites) {
+                long dx = (long) point.x() - site.x();
+                long dz = (long) point.z() - site.z();
+                nearest = Math.min(nearest, dx * dx + dz * dz);
+            }
+            return nearest;
         }
 
         private City openTrialCapital() {

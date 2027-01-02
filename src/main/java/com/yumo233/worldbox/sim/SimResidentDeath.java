@@ -7,7 +7,15 @@ public record SimResidentDeath(int residentId, int cityId, String raceKey, Resid
         OLD_AGE("old_age"),
         STARVATION("starvation"),
         OVERCAPACITY("overcapacity"),
-        BATTLE_LOSS("battle_loss");
+        BATTLE_LOSS("battle_loss"),
+        // 模拟层环境危害（HazardService）与远距离袭城击杀也摘名册，必须同样留下死亡记录。
+        LAVA("lava"),
+        FIRE("fire"),
+        DROWNING("water"),
+        FALL("cliff"),
+        EXPLOSION("tnt"),
+        ENDER_DRAGON("ender_dragon"),
+        WITHER("wither");
 
         private final String id;
 

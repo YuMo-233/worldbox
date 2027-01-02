@@ -9,6 +9,7 @@ import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHazardRules;
+import com.yumo233.worldbox.sim.SimResidentDeath;
 import com.yumo233.worldbox.sim.SimWorldProbe;
 
 /**
@@ -74,7 +75,8 @@ final class HazardService {
                 if (!kind.lethal() && resident.hazardHealth > 0.0f) {
                     continue;
                 }
-                Resident removed = this.sim.removeResident(resident.id);
+                // 未激活居民由模拟层直接摘册；按具体危害记死亡账，别让环境事故变成无名消失。
+                Resident removed = this.sim.roster.removeResident(resident.id, hazardCause(kind));
                 if (removed == null) {
                     continue;
                 }
@@ -85,5 +87,19 @@ final class HazardService {
                         SimEvent.KEY_ENVIRONMENT_HAZARD, city.name, resident.name, kind.label());
             }
         }
+    }
+
+    /** 危害规则 id 直接作为死亡账本的 cause，和实体伤害链的 msgId 保持同一套可读字面量。 */
+    private static SimResidentDeath.Cause hazardCause(SimHazardRules.Kind kind) {
+        return switch (kind) {
+            case LAVA -> SimResidentDeath.Cause.LAVA;
+            case FIRE -> SimResidentDeath.Cause.FIRE;
+            case WATER -> SimResidentDeath.Cause.DROWNING;
+            case CLIFF -> SimResidentDeath.Cause.FALL;
+            case TNT -> SimResidentDeath.Cause.EXPLOSION;
+            case ENDER_DRAGON -> SimResidentDeath.Cause.ENDER_DRAGON;
+            case WITHER -> SimResidentDeath.Cause.WITHER;
+            case SAFE -> throw new IllegalArgumentException("SAFE 不是致命危害");
+        };
     }
 }
