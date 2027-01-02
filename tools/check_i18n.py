@@ -48,7 +48,6 @@ WHITELIST = {
     'worldbox.god.toggle.hud': ('HUD', '专有名词缩写 HUD（Heads-Up Display），中英文界面一致'),
     'worldbox.diplomacy.suzerain_row': ('%s', '纯占位符，无文案'),
     'worldbox.diplomacy.full.row': ('[%s #%s] %s', '占位符+编号格式，无英文单词'),
-    'worldbox.ach.count': ('%s/%s', '进度格式化：占位符+斜杠'),
     'worldbox.log.where_one': ('%s · %s', '位置格式化：占位符+间隔点'),
     'worldbox.panel.fold_value': ('%s × %s = %s（%s~%s）', '计算展开格式：占位符+运算符号，无英文单词'),
 }

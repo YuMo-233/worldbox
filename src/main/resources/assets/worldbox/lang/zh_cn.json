@@ -650,7 +650,7 @@
   "worldbox.god.tools.preferences": "偏好设置",
   "worldbox.god.tools.strategic": "战略",
   "worldbox.god.tools.ready": "请选择工具",
-  "worldbox.god.tools.active": "%s",
+  "worldbox.god.tools.active": "已选 %s",
   "worldbox.god.tools.pick": "选工具，再点地图",
   "worldbox.god.tools.terrain": "地形笔刷",
   "worldbox.god.tools.impact": "半径 %s 格",
@@ -920,5 +920,5 @@
   "worldbox.panel.city_task.cost_escort": "护卫",
   "worldbox.panel.city_task.hold_expand": "暂停开拓",
   "worldbox.panel.city_task.resume_expand": "恢复开拓",
-  "worldbox.panel.city_task.next": "%s/%s ›"
+  "worldbox.panel.city_task.next": "%s/%s 页›"
 }
